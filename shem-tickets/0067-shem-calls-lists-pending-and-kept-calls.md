@@ -385,3 +385,15 @@ EXAMPLES
   name Golem gives a queued `deliver` (matched as `deliver` or
   `<type>.{deliver}`). Still outside this ticket: an actor's own timers
   and a `triggerAt` made inside an agent (decision 504, with ticket 32).
+- 2026-12-17: Golem's queued calls verified on Golem (S7 on main
+  8aa9f93f, then scripts/calls.mjs alone: 7 of 7 ok). `workers/find`
+  carries `pendingInvocationCount` and the queued `deliver`'s method name
+  as the code reads them: the queued triggers were listed as triggered,
+  pending, with their idempotency keys, and gone once run. The first S7
+  run failed only on the check's order: all three triggers were sent at
+  once, and the third took the actor's spinning first turn, so it never
+  queued. The first is now sent alone, its 202 awaited, then the other
+  two. The same S7 run found shem-golem's setup red since b29fce9b: the
+  static inspection-gate check did not know `queuedCalls`, which reads
+  `actorOplog` inside `callsRoute`, after the gate. Fixed in 8aa9f93f,
+  with a mutant (`queuedCalls` answered before the gate).

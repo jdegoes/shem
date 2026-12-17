@@ -106,9 +106,12 @@ await check("golem-calls-cancelled", async () => {
 await check("golem-calls-queued", async () => {
   // (calls queued in Golem's invocation queue: a turnonce actor spins about 3 s in its first turn, so the triggers
   // sent meanwhile wait in its agent's queue; the listing reads them from its oplog, as triggered calls with their
-  // idempotency keys, and drops each once it has run)
+  // idempotency keys, and drops each once it has run). The first is sent alone, and its 202 awaited, so it is the one
+  // that takes the turn: sent together, any of the three could, and the one the check waits for never queue.
   const t = encodeURIComponent(`arg:${JSON.stringify({ run: `calls-q-${run}` })}`)
-  const sent = [1, 2, 3].map((n) => post(`/turnonce/${t}/bump`, undefined, { prefer: "respond-async", "idempotency-key": `calls-q-${run}-${n}` }))
+  const trigger = (n) => post(`/turnonce/${t}/bump`, undefined, { prefer: "respond-async", "idempotency-key": `calls-q-${run}-${n}` })
+  const first = await trigger(1)
+  const sent = [first, ...await Promise.all([2, 3].map(trigger))]
   const keys = [2, 3].map((n) => `calls-q-${run}-${n}`)
   let seen = []
   for (let i = 0; i < 40 && !keys.every((k) => seen.some((c) => c.idempotencyKey === k)); i++) {
@@ -124,7 +127,7 @@ await check("golem-calls-queued", async () => {
     assert.deepEqual([c.kind, c.status, c.target.actor, c.target.method], ["triggered", "pending", "turnonce", "bump"])
     assert.ok(!Number.isNaN(Date.parse(c.submitted)), `submitted: ${c.submitted}`)
   }
-  for (const r of await Promise.all(sent)) assert.equal(r.status, 202, r.text)
+  for (const r of sent) assert.equal(r.status, 202, r.text)
   // (each run: none queued)
   for (let i = 0; ; i++) {
     const r = await get(`/?calls&actor=turnonce&key=${t}&kind=triggered`)

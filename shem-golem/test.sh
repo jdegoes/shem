@@ -333,8 +333,8 @@ echo "$ac"
 # created (no agent made), 401 without the token, and shem inspect --url
 ins=$(checked inspect 2 node scripts/inspect.mjs "$run" 2>&1) || fail=1
 echo "$ins"
-# the router's GET /?calls (ticket 67) answers 501 behind its inspection gate, held on the ruling on listing Golem
-# agents; 401 without the token; shem calls --url exits 5
+# the router's GET /?calls (ticket 67) lists kept calls and the calls queued in an agent's Golem queue (read from its
+# oplog, decision 502), behind its inspection gate; 401 without the token; shem calls --url
 cl=$(checked calls 2 node scripts/calls.mjs "$run" 2>&1) || fail=1
 echo "$cl"
 # the router's GET /?events (ticket 68) answers 501 behind its inspection gate (no process-wide stream), naming --golem;
