@@ -1,15 +1,15 @@
 ---
 id: 70
 title: "shem cancel interrupts a submitted call"
-state: open
+state: closed
 kind: feature
 area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-17
 decisions: [495, 496, 501]
-resolution: null
-closed_by: null
+resolution: "shem cancel and Invocation.cancel interrupt a submitted call through POST /<actor>/<key>/<method>/receipts/<handle>/cancel on every router (memory, SQLite, Cluster, Cloudflare, Golem with Shem's own interruption) and answer {cancelled, end}; Golem check written, to run in a slot"
+closed_by: f6182a22
 ---
 
 ## Problem
@@ -267,3 +267,47 @@ EXAMPLES
   of its sh blocks against test/cli-app.ts with the exit code it states
   (exit 5's meaning joins the skill's exit codes with the first command
   that writes it).
+- 2026-12-17: done on branch cli-inspection. The Effect API is
+  `Invocation.cancel(D)(receipt)`, an Effect of `{ cancelled, end }`, `end`
+  the JSON end the route answers (encoded values), so the API, the route
+  and the CLI print one shape; the Provider SPI gained an optional
+  `cancel`, and a provider without it dies with `Unsupported` (its router
+  501). `cancelled` is true when the call had not ended at cancel's first
+  look and its end is an interruption. Memory and SQLite read the client
+  record and interrupt as a caller that goes away; Cluster reads
+  `~callee`/`~call` and sends the callee its end; Cloudflare's object
+  reads the receipt and stops the invocation; Golem's router (new
+  `cancelRoute` and `cancelLook`, one dispatch line) reads the call's
+  `ShemInbox` (a get of one known agent: nothing listed) and interrupts
+  it in its actor, not `cancel-invocation`. Tests: test/cli-cancel.ts
+  (CANCEL1-13, through `shem serve`, in process on SQLite and memory,
+  `Http.handler`, `Http.provider`); test/properties/providers.ts cancels
+  at every point of a call's life, each class on every run, on memory,
+  SQLite with restarts and `Http.provider` (a mutant answering
+  `cancelled: true` for an ended call fails it); shem-cluster
+  test/ticket70.ts; shem-cloudflare test/ticket70-cancel.mjs; Golem
+  scripts/cancel.mjs (in test.sh and parallel-names.txt) written, not
+  run here (no Golem runs on this branch): criterion 2 on Golem, and the
+  route there, are held for a slot. No MCP tool: ticket 62 names none.
+- 2026-12-17: open points for the coordinator. (1) `shem cancel` with no
+  receipt is effect/cli's refusal: `shem: Missing required argument:
+  receipt`, then the usage pointer `shem: see 'shem cancel --help'`, as
+  every command's missing argument is (the guide: "a mistake one line and
+  where the usage is"); making the argument optional to print one line
+  would change the help's usage to `[<receipt>]`, against the sketch.
+  (2) A route 500 (the cancel failed) maps to exit 1 by the shared exit
+  table. (3) Golem's `cancelLook` calls `ShemInbox.client.get` directly:
+  once ticket 32's `helperCall` lands (branch chunking) it must go
+  through `helperCall(helper.inbox, { handle })` (a comment marks it).
+- 2026-12-17: decision 503 drops `helperCall`: the comment marking the
+  cancel's inbox call for it is removed (a plain client is right). The
+  static rules that remain: the receipt's handle comes from the caller,
+  so the cancel route now asks the inbox only once Golem's metadata says
+  it is there (`isThere`), and no longer deletes an inbox its look made:
+  a handle never submitted answers `NOT_SUBMITTED` without any call, so
+  no agent is named from an outside key and none deleted.
+- 2026-12-17: the first Golem run's `golem-cancel-ended` got
+  17975115132 for 17975115129: scripts/cancel.mjs's counter
+  (`run * 10 + 7`) was inspect.mjs's counter too, three calls further
+  on. It has a key of its own now (`run * 100 + 70`).
+  `golem-cancel-cli-url` runs the core's bin (ticket 65's Log).

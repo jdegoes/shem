@@ -12,11 +12,31 @@
 // (its `cli/app.js`): the rest of the command line is Node's.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { builtinModules } from "node:module"
+import { Transform } from "node:stream"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const here = dirname(fileURLToPath(import.meta.url))
+/** A stream of the Worker's stdout without Shem's event log lines (`shem-event {...}` at a line's start, ticket 68): a
+ *  partial line is passed on at once unless it may be one. */
+const MARK = "shem-event {"
+const withoutEventLines = () => {
+  let rest = ""
+  return new Transform({
+    transform(chunk, _encoding, done) {
+      const lines = (rest + chunk.toString("utf8")).split("\n")
+      const last = lines.pop() ?? ""
+      const kept = lines.filter((l) => !l.startsWith(MARK)).map((l) => l + "\n")
+      const held = MARK.startsWith(last) || last.startsWith(MARK)
+      rest = held ? last : ""
+      const out = kept.join("") + (held ? "" : last)
+      done(null, out === "" ? undefined : out)
+    },
+    flush(done) { done(null, rest === "" || rest.startsWith(MARK) ? undefined : rest) }
+  })
+}
+
 /** The compatibility date and flags of this package's Miniflare tests. */
 export const COMPATIBILITY_DATE = "2026-08-01"
 /** The path an actor's object takes its eviction on (inside the Worker only: no route of its reaches it). */
@@ -149,9 +169,10 @@ export const make = (imports = { esbuild: () => import("esbuild"), miniflare: ()
         durableObjects: { SHEM: { className: "ShemActor", useSQLite: true } }, durableObjectsPersist: store,
         // (no request.cf: Miniflare would fetch it from the network and cache it in the working folder's .wrangler/)
         cf: false,
-        // (the Worker's console: its stdout is the command's stdout, as an implementation's console is on memory; the
-        // runtime's own lines on stderr)
-        handleRuntimeStdio: (stdout, stderr) => { stdout.pipe(process.stdout, { end: false }); stderr.pipe(process.stderr, { end: false }) }
+        // (the Worker's console: its stdout is the command's stdout, as an implementation's console is on memory, but for
+        // the objects' event log lines (ticket 68: what wrangler tail carries from a deployed Worker), which are no
+        // command's answer; the runtime's own lines on stderr)
+        handleRuntimeStdio: (stdout, stderr) => { stdout.pipe(withoutEventLines(), { end: false }).pipe(process.stdout, { end: false }); stderr.pipe(process.stderr, { end: false }) }
       })
     } finally { if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before }
     const unhook = () => { for (const [s, kept] of signals) for (const l of process.listeners(s)) if (!kept.includes(l)) process.off(s, l) }

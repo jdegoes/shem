@@ -83,6 +83,13 @@ const post = async (mf, path, body, headers = {}) => {
   const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", headers, body, signal: AbortSignal.timeout(10000) })
   return { status: r.status, text: await r.text() }
 }
+/** A 202 answering a call triggered at a time for the actor of `id`: its body the timer's reference (ticket 71). */
+const kept = (got, id) => {
+  assert.equal(got.status, 202, got.text)
+  const ref = JSON.parse(got.text)
+  assert.deepEqual(ref, { actor: { actor: "clerk25cf", key: `arg:${JSON.stringify({ id })}` }, method: "note", timer: ref.timer })
+  assert.match(ref.timer, /^t-/)
+}
 const runs = async (mf) => JSON.parse((await post(mf, "/runs", "")).text)
 /** The path of `clerk25cf`'s method for the actor of `id`. */
 const path = (id, method) => `/clerk25cf/${encodeURIComponent(`arg:${JSON.stringify({ id })}`)}/${method}`
@@ -109,7 +116,7 @@ try {
     try {
       await check("T25-CF1 the route by hand: 202 once kept; 400 for Trigger-At soon, a streaming method, an argument that does not decode; none of those runs", async () => {
         const at = Date.now() + 400
-        assert.deepEqual(await trigger(mf, "a", 1, at, "t25-cf-hand"), { status: 202, text: "null" })
+        kept(await trigger(mf, "a", 1, at, "t25-cf-hand"), "a")
         assert.equal((await post(mf, path("a", "note"), JSON.stringify({ n: 2 }), { prefer: "respond-async", "trigger-at": "soon" })).status, 400)
         // (the protocol's headers, as Http.handler answers: Preference-Applied on every respond-async 202, and the time
         // kept echoed as toISOString prints it; Trigger-At read strictly as RFC 3339, so "1" is no time)
@@ -137,7 +144,7 @@ try {
       await check("T25-CF2 the caller gone at once and the actor's object evicted before the time: run exactly once, at or after its time, with its key", async () => {
         const want = await derived(mf, "t25-cf-evict")
         const at = Date.now() + 800
-        assert.deepEqual(await trigger(mf, "b", 3, at, "t25-cf-evict"), { status: 202, text: "null" })
+        kept(await trigger(mf, "b", 3, at, "t25-cf-evict"), "b")
         assert.equal((await post(mf, `/evict/${encodeURIComponent(objectOf("b"))}`, "")).text, "evicted")
         // (the control, judged only while it is not yet due: on a loaded machine the steps before can take past its time)
         const early3 = await ranOf(mf, 3)
@@ -177,7 +184,7 @@ try {
     try {
       want = await derived(first, "t25-cf-restart")
       at = Date.now() + 1500
-      assert.deepEqual(await trigger(first, "c", 4, at, "t25-cf-restart"), { status: 202, text: "null" })
+      kept(await trigger(first, "c", 4, at, "t25-cf-restart"), "c")
       assert.deepEqual(await ranOf(first, 4), [], "the control: it is not due before the restart")
     } finally { await first.dispose() }
     const second = make(persist)

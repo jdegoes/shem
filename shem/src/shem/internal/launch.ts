@@ -280,27 +280,67 @@ export interface Provider {
   readonly attach: (d: ActorDefinitionBase<any, any, any>, method: string, handle: string, id?: ActorId<string>) => unknown
   /** Every wire delivered to an actor, as it happens (where the provider observes it). */
   readonly events?: Stream.Stream<ProviderEvent>
-  /** Fire and forget: deliver a message now or at a time, not awaiting its result. */
-  readonly trigger: (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, message: { readonly _tag: string; readonly argument: unknown }, at?: Date, key?: string) => Effect.Effect<void>
+  /** Fire and forget: deliver a message now or at a time, not awaiting its result. At a time, the timer's id (ticket 71:
+   *  opaque, unguessable, `t-...`), which `cancelTimer` takes; a provider that gives none (void) keeps a timer no cancel
+   *  reaches (its reference cancels nothing). */
+  readonly trigger: (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, message: { readonly _tag: string; readonly argument: unknown }, at?: Date, key?: string) => Effect.Effect<string | void>
   /** Fire and forget a function call at a time, kept with the provider's other durable work until it has run (`f`: the
    *  implementation the caller sees, run in this process; `argument`: its JSON). A provider without it leaves
    *  `Fn.client(F).triggerAt` to run the call in the caller's process. */
-  readonly triggerFunction?: (f: FunctionService, argument: unknown, at: Date, key: string) => Effect.Effect<void>
+  readonly triggerFunction?: (f: FunctionService, argument: unknown, at: Date, key: string) => Effect.Effect<string | void>
+  /** Drop a timed trigger that has not fired (ticket 71, `POST .../timers/<id>/cancel`), atomically against its firing:
+   *  `{cancelled: true}` when it was pending (the call then never runs, after any restart too), else
+   *  `{cancelled: false}` (it fired, was cancelled before, or never existed; `fired`, its time, where kept). `target`:
+   *  where the timer is kept, as its reference names it (an actor's key as a call's route spells it). One that cannot
+   *  cancel in its present configuration answers `Unsupported` (the route's 501); one without it, 501 too. */
+  readonly cancelTimer?: (target: TimerTarget, timer: string) => Effect.Effect<TimerCancelled | Unsupported>
   /** A function implemented in this process (an implementation Layer built over the provider): what a function call kept
    *  by `triggerFunction` runs after a restart, if nothing registered or hosted implements its name. */
   readonly implemented?: (f: FunctionService) => void
+  /** The live actors of a type, a page at a time, in key order (ticket 65, `GET /<actor>`): read where the platform
+   *  keeps them, and from what the provider stores for the rest (decision 496); nothing is woken or written. A provider
+   *  that cannot list in its present configuration answers `Unsupported` (the route's 501); one without it lists
+   *  nothing (501 too). */
+  readonly list?: (actor: string, page: PageRequest) => Effect.Effect<ActorPage | Unsupported>
+  /** One actor, read-only (ticket 66, `GET /<actor>/<key>`): its snapshot as stored, split by its implementation
+   *  (`inspectedOf`), with its timers and stored sends; `undefined` for an actor that does not exist (never created, an
+   *  argument key never called), which inspecting does not bring to life. `key` as a call's route spells it
+   *  (`canonicalId`). Runs no turn, fires no timer, sends and writes nothing. */
+  readonly inspect?: (actor: string, key: string) => Effect.Effect<Inspected | undefined | Unsupported>
+  /** The calls it keeps for later (ticket 67, `GET /?calls`): receipts' calls (running, or ended while they can be
+   *  attached), triggers not yet applied, calls at a time not yet run, in any order; at least those in `scope` (the
+   *  router leaves out the rest, and adds an actor's open invocations from `inspect`). One that cannot list them in its
+   *  present configuration answers `Unsupported` (the route's 501). Reads only: nothing runs, is applied or removed. */
+  readonly calls?: (scope: CallScope) => Effect.Effect<ReadonlyArray<ListedCall> | Unsupported>
+  /** Cancel a submitted invocation (ticket 70, `POST .../receipts/<handle>/cancel`): interrupt the invocation itself, as
+   *  its caller going away would, and answer once it has ended (its finalizers run, its end kept) whether this cancel
+   *  ended it and its end (`internal/cancel.ts`). A handle never submitted, or of another method or actor type, is no
+   *  invocation of the receipt: nothing is interrupted, and it answers `{cancelled: false, end: {interrupted: true}}`,
+   *  as attach answers it. `id`: the receipt's actor. One that cannot cancel in its present configuration answers
+   *  `Unsupported` (the route's 501); one without it, 501 too. */
+  readonly cancel?: (d: ActorDefinitionBase<any, any, any>, method: string, handle: string, id?: ActorId<string>) => Effect.Effect<Cancelled | Unsupported>
 }
-/** What a provider reports for each wire delivered to an actor. */
+/** What a provider reports for each wire delivered to an actor, and for each element and end an actor's invocation
+ *  answers a caller that is no actor (an HTTP or Effect caller), under that actor (ticket 68), marked `toCaller`.
+ *  `actor`: the actor as `<type>/<key>`; `method`, an invoke's; `end`, an end's tag (not its value). */
 export interface ProviderEvent {
   readonly actor: string
   readonly wire: "init" | "invoke" | "call" | "element" | "end"
   readonly handle?: string
   readonly method?: string
+  readonly end?: CallEnd
+  /** An element or end the actor answered its caller, which is no actor (not a wire delivered to the actor). */
+  readonly toCaller?: true
 }
 /** No implementation backs a definition, the one found does not match it, or what a call needs cannot be read by the
  *  code now running (`unavailable.ts`). */
 export { Unavailable } from "./unavailable.js"
 import { Unavailable } from "./unavailable.js"
+import { pageFrom, type ActorPage, type CallEnd, type CallScope, type ListedCall, type PageRequest, type Stamps, type Unsupported } from "./inspection.js"
+import type { Inspected } from "./inspect.js"
+import type { Cancelled } from "./cancel.js"
+import { freshTimerId, TIMER_CANCELLED, TIMER_NOT_PENDING, timerRefOf, timerTargetOf, type TimerCancelled, type TimerRef, type TimerTarget } from "./timers.js"
+import { isUnsupported } from "./inspection.js"
 
 /** A definition's shape, for comparing a definition with the one an implementation was built from. */
 export const fingerprint = (d: { readonly kind: string } & Record<string, any>): string => {
@@ -327,19 +367,34 @@ export const refusedTurnWaitOf = (given: Duration.Input | undefined, lease: Dura
  *  and submitted invocations across restarts. */
 export type StoreService = SystemStore
 export class Store extends Context.Service<Store, StoreService>()("shem/Store") {}
+/** A SQLite store's time columns (ticket 65), added to a table made before them: its rows' times unknown (null). */
+export const stampColumns = (db: { exec: (sql: string) => void; prepare: (sql: string) => { all: () => Array<unknown> } }): void => {
+  const columns = new Set((db.prepare("pragma table_info(shem_actors)").all() as Array<{ name: string }>).map((c) => c.name))
+  // (another process sharing the file may add them first: its column is the same)
+  const add = (column: string) => { try { db.exec(`alter table shem_actors add column ${column} integer`) } catch (e) { if (!/duplicate column/i.test(String(e))) throw e } }
+  if (!columns.has("created")) add("created")
+  if (!columns.has("active")) add("active")
+}
+/** A row's times, if it has them (a row from before the columns has none). */
+export const stampsOf = (row: { created?: number | bigint | null; active?: number | bigint | null } | undefined): Stamps | undefined =>
+  row === undefined || row.created == null || row.active == null ? undefined : { created: Number(row.created), active: Number(row.active) }
 /** A store in this process (survives a provider, not the process). */
 export const memoryStore: Layer.Layer<Store> = Layer.sync(Store, () => {
   const m = new Map<string, string>()
+  // (each entry's first and last write, with the write: ticket 65's created and active times)
+  const times = new Map<string, Stamps>()
+  const stamp = (id: string) => { const now = Date.now(); times.set(id, { created: times.get(id)?.created ?? now, active: now }) }
   let clients: string | undefined
   return {
-    save: (id, snap) => Effect.sync(() => { m.set(id, snap) }),
+    save: (id, snap) => Effect.sync(() => { m.set(id, snap); stamp(id) }),
     load: (id) => m.get(id),
-    remove: (id) => Effect.sync(() => { m.delete(id) }),
+    remove: (id) => Effect.sync(() => { m.delete(id); times.delete(id) }),
     swap: (id, expected, next) => Effect.sync(() => {
       if (m.get(id) !== expected) return false
-      if (next === undefined) m.delete(id); else m.set(id, next)
+      if (next === undefined) { m.delete(id); times.delete(id) } else { m.set(id, next); stamp(id) }
       return true
     }),
+    stamps: (id) => times.get(id),
     ids: () => [...m.keys()],
     saveClients: (json) => Effect.sync(() => { clients = json }),
     loadClients: () => clients
@@ -355,26 +410,32 @@ export const sqliteStore = (path: string): Layer.Layer<Store> => Layer.sync(Stor
   // closing it would leave a -wal file beside it, which a fresh file of the same name, after `rm .shem/store.db`, would
   // take as its own. Ticket 57, `test/sqlite-store-shared.ts`)
   db.exec("pragma busy_timeout = 5000")
-  db.exec("create table if not exists shem_actors (id text primary key, snapshot text not null)")
+  db.exec("create table if not exists shem_actors (id text primary key, snapshot text not null, created integer, active integer)")
   db.exec("create table if not exists shem_runtime (k text primary key, v text not null)")
-  const put = db.prepare("insert into shem_actors (id, snapshot) values (?, ?) on conflict(id) do update set snapshot = excluded.snapshot")
+  stampColumns(db)
+  // (each entry's first write's time, `created`, and its last's, `active`, set by the statement that writes it: ticket
+  // 65's times, with no write of their own, decision 496)
+  const put = db.prepare("insert into shem_actors (id, snapshot, created, active) values (?, ?, ?, ?) on conflict(id) do update set snapshot = excluded.snapshot, active = excluded.active")
   const get = db.prepare("select snapshot from shem_actors where id = ?")
   const all = db.prepare("select id from shem_actors")
   const del = db.prepare("delete from shem_actors where id = ?")
+  const times = db.prepare("select created, active from shem_actors where id = ?")
   const putClients = db.prepare("insert into shem_runtime (k, v) values ('clients', ?) on conflict(k) do update set v = excluded.v")
   const getClients = db.prepare("select v from shem_runtime where k = 'clients'")
   // (each one statement: the comparison and the change are one, against any connection to the file)
-  const insertIfAbsent = db.prepare("insert into shem_actors (id, snapshot) values (?, ?) on conflict(id) do nothing")
-  const updateIf = db.prepare("update shem_actors set snapshot = ? where id = ? and snapshot = ?")
+  const insertIfAbsent = db.prepare("insert into shem_actors (id, snapshot, created, active) values (?, ?, ?, ?) on conflict(id) do nothing")
+  const updateIf = db.prepare("update shem_actors set snapshot = ?, active = ? where id = ? and snapshot = ?")
   const deleteIf = db.prepare("delete from shem_actors where id = ? and snapshot = ?")
   return {
     file: path,
-    save: (id, snap) => Effect.sync(() => { put.run(id, snap) }),
+    save: (id, snap) => Effect.sync(() => { const now = Date.now(); put.run(id, snap, now, now) }),
     remove: (id) => Effect.sync(() => { del.run(id) }),
     swap: (id, expected, next) => Effect.sync(() => {
-      if (expected === undefined) return next === undefined ? get.get(id) === undefined : insertIfAbsent.run(id, next).changes > 0
-      return (next === undefined ? deleteIf.run(id, expected) : updateIf.run(next, id, expected)).changes > 0
+      const now = Date.now()
+      if (expected === undefined) return next === undefined ? get.get(id) === undefined : insertIfAbsent.run(id, next, now, now).changes > 0
+      return (next === undefined ? deleteIf.run(id, expected) : updateIf.run(next, now, id, expected)).changes > 0
     }),
+    stamps: (id) => stampsOf(times.get(id) as { created?: number | null; active?: number | null } | undefined),
     load: (id) => (get.get(id) as { snapshot?: string } | undefined)?.snapshot,
     ids: () => (all.all() as Array<{ id: string }>).map((r) => r.id),
     saveClients: (json) => Effect.sync(() => { putClients.run(json) }),
@@ -451,6 +512,14 @@ const makeProvider = (store?: StoreService, refusedTurnWait = refusedTurnWaitOf(
   const provider: Provider & { readonly stop: () => void } = {
     stop: () => sys.stop(),
     platform: "memory",
+    // (what this system hosts and created, or its store holds: ticket 65)
+    list: (actor, page) => Effect.sync(() => pageFrom(sys.list(actor), page)),
+    // (its snapshot as this system holds it, or its store: ticket 66)
+    inspect: (actor, key) => Effect.sync(() => sys.inspect({ actor, key } as ActorId<string>)),
+    // (its client records, triggered requests and timers, held in memory as in its store: ticket 67)
+    calls: () => Effect.sync(() => sys.calls()),
+    // (the invocation interrupted as an attached caller going away interrupts it, answered once its end is kept: ticket 70)
+    cancel: (d, method, handle) => awaiting<Cancelled>((ok) => { sys.cancel(d, method, handle, ok) }),
     host: (impl, functions) => Effect.sync(() => {
       const already = hosted.get(impl.definition.name)
       if (already) {
@@ -469,10 +538,11 @@ const makeProvider = (store?: StoreService, refusedTurnWait = refusedTurnWaitOf(
     register: (f) => Effect.sync(() => { registered.set(f.definition.name, f); sys.functionsChanged() }),
     implemented: (f) => { implementations.set(f.definition.name, f); sys.functionsChanged() },
     // kept in the store as a timer whose wire is the call, until the call has ended (with a store, it survives a restart)
-    triggerFunction: (f, argument, at, key) => awaiting<void>((ok, fail) => {
+    triggerFunction: (f, argument, at, key) => awaiting<string>((ok, fail) => {
       const handle = `ft-${fresh()}`
       triggeredWith.set(handle, f)
-      sys.callAt(f.definition.name, argument, at.getTime(), key, handle, (made, e) => { if (made) return ok(); triggeredWith.delete(handle); fail(e) })
+      const timer = freshTimerId()
+      sys.callAt(f.definition.name, argument, at.getTime(), key, handle, (made, e) => { if (made) return ok(timer); triggeredWith.delete(handle); fail(e) }, timer)
     }),
     start: (actor, how) => awaiting<ActorId<string>>((ok, fail) => {
       if (!hosted.has(actor)) throw new Error(`no implementation of ${actor} is hosted`)
@@ -504,14 +574,16 @@ const makeProvider = (store?: StoreService, refusedTurnWait = refusedTurnWaitOf(
     }),
     attach: (d, method, handle) => portFor(d, method, handle),
     events: Stream.fromPubSub(pubsub),
-    trigger: (d, id, message, at, key) => awaiting<void>((ok, fail) => {
-      const done = (made: boolean, e?: unknown) => made ? ok() : fail(e)
+    trigger: (d, id, message, at, key) => awaiting<string | void>((ok, fail) => {
       // with a time: a durable timer (with a store, it survives a restart), a time already passed too, so a call
       // triggered for a time already passed does not overtake one triggered before it, due no later and still waiting on its
       // timer (its due time comes first, and ties go in the order set, adversarial pass 103); without one: at once
-      if (at) sys.invokeAt(d, id, message._tag, message.argument, at.getTime(), key ?? fresh(), done)
-      else sys.fire(d, id, message._tag, message.argument, key ?? fresh(), done)
-    })
+      // (at a time, answered with the timer's id once it is kept: ticket 71)
+      if (at) { const timer = freshTimerId(); sys.invokeAt(d, id, message._tag, message.argument, at.getTime(), key ?? fresh(), (made, e) => made ? ok(timer) : fail(e), timer) }
+      else sys.fire(d, id, message._tag, message.argument, key ?? fresh(), (made, e) => made ? ok() : fail(e))
+    }),
+    // (a timer still armed dropped, from memory and then the store: ticket 71)
+    cancelTimer: (target, timer) => awaiting<TimerCancelled>((ok, fail) => { sys.cancelTimer(target, timer, ok, fail) })
   }
   // (its in-process system, for the bookkeeping property to read on a real provider, pass 109: not API)
   Object.defineProperty(provider, SYSTEM, { value: sys, enumerable: false })
@@ -728,8 +800,9 @@ declare const ID: unique symbol
 type Triggers<Sg extends Signature, All = ArgumentsOfSigs<Sg>, R = never> = Streams<Sg> extends true ? {} : {
   /** Deliver now; do not await the result. */
   readonly trigger: (...argument: ArgsAll<Sg["argument"], All>) => Effect.Effect<void, never, R>
-  /** Deliver at a time; do not await the result. */
-  readonly triggerAt: (at: Date, ...argument: ArgsAll<Sg["argument"], All>) => Effect.Effect<void, never, R>
+  /** Deliver at a time; do not await the result. Answers the timer's reference (ticket 71), which
+   *  `Invocation.cancelTimer` takes to drop it before it fires. */
+  readonly triggerAt: (at: Date, ...argument: ArgsAll<Sg["argument"], All>) => Effect.Effect<TimerRef, never, R>
 }
 /** A submitted invocation's receipt: serializable; any process sharing the
  *  provider's store can re-attach with `Invocation.attach`. */
@@ -800,7 +873,10 @@ const clientOf = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, id
       submit,
       // fire and forget, with the caller's idempotency key (or a fresh one)
       trigger: (argument?: unknown) => Effect.flatMap(sender, (s) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => s.provider.trigger(d, s.id, { _tag: tag, argument }, undefined, k))),
-      triggerAt: (at: Date, argument?: unknown) => Effect.andThen(whenOf(`${d.name}.${tag}`, at), Effect.flatMap(sender, (s) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => s.provider.trigger(d, s.id, { _tag: tag, argument }, at, k))))
+      // (answered with the timer's reference, ticket 71: the provider's id, or, from one that gives none, a reference
+      // no cancel reaches)
+      triggerAt: (at: Date, argument?: unknown) => Effect.andThen(whenOf(`${d.name}.${tag}`, at), Effect.flatMap(sender, (s) => Effect.flatMap(Effect.service(IdempotencyKey), (k) =>
+        Effect.map(s.provider.trigger(d, s.id, { _tag: tag, argument }, at, k), (timer) => timerRefOf({ actor: s.id.actor, key: s.id.key, method: tag }, typeof timer === "string" ? timer : freshTimerId())))))
     })
   }
   if (started !== undefined) senderOf(started.provider as Provider, started.id)
@@ -879,6 +955,30 @@ type AttachReceipt<D extends ActorDefinitionBase<any, any, any>> = <R extends Re
   // (by the receipt's own `method`, as the runtime attaches it: a receipt rebuilt from its parts carries no signature,
   // decision 271)
   Effect.Effect<R extends unknown ? Call<SignatureOf<D["methods"][R["method"]]>> : never, never, ShemProvider | ActorAvailableOf<D> | UnionDefinition<D>>
+/**
+ * Cancel a submitted invocation by its receipt (ticket 70): it is interrupted, as its caller going away would interrupt
+ * it, so every attachment still waiting ends interrupted, and every later attach answers interrupted at once; answered
+ * once it has ended, with whether this cancel ended it (`cancelled`) and its end, as the cancel route answers it (its
+ * values as JSON: `{result}`, `{error}`, `{interrupted: true}`, `{defect}`). An invocation that had already ended keeps
+ * its end (`cancelled: false`); a second cancel answers as the first left it; a handle never submitted answers
+ * `{cancelled: false, end: {interrupted: true}}`. A provider that cannot cancel is a defect of the call.
+ */
+// (none for a definition typed as a union, as `Invocation.attach`)
+export const cancelInvocation = <D extends ActorDefinitionBase<any, any, any>>(d: D): NotUnion<D, CancelReceipt<D>> =>
+  ((receipt: Receipt<Signature>) =>
+    Effect.gen(function* () {
+      const provider = yield* ShemProvider
+      sameDefinition((yield* actorKey(d.name)).definition, d)
+      // (a receipt of a method the definition no longer has: `Unavailable`, as its attach dies, ticket 13)
+      if (!Object.hasOwn(d.methods, receipt.method)) return yield* Effect.die(new Unavailable({ kind: "actor", name: d.name, reason: { _tag: "NoSuchMethod", method: receipt.method }, ran: true }))
+      if (provider.cancel === undefined) return yield* Effect.die(new Error(`the provider (${provider.platform}) cannot cancel a submitted call`))
+      yield* provider.start(d.name, { id: receipt.actor as ActorId<string> })
+      const c = yield* provider.cancel(d, receipt.method, receipt.handle, receipt.actor as ActorId<string>)
+      if (isUnsupported(c)) return yield* Effect.die(new Error(c.error))
+      return c
+    })) as never
+type CancelReceipt<D extends ActorDefinitionBase<any, any, any>> = (receipt: Receipt<SignatureOf<D["methods"][keyof D["methods"]]>>) =>
+  Effect.Effect<Cancelled, never, ShemProvider | ActorAvailableOf<D> | UnionDefinition<D>>
 /** The Schema of receipts of method `m`, so they can be stored and passed,
  *  and decoded back to typed receipts. */
 export const receiptSchema = <Sg extends Signature>(m: Definition<Sg>): Schema.Codec<Receipt<Sg>, { readonly actor: { readonly actor: Sg["owner"]; readonly key: string }; readonly method: Sg["name"]; readonly handle: string }> =>
@@ -949,10 +1049,39 @@ export const oneValueClient = (what: string, call: (argument?: unknown) => Effec
   const fire = (argument: unknown, at?: Date) => Effect.flatMap(Effect.context<never>(), (ctx) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.sync(() => {
     const c = Effect.provideService(call(argument), IdempotencyKey, k ?? fresh())
     const logged = Effect.ignore(Effect.tapCause(c, (cause) => Effect.logWarning(`a triggered call of ${what} failed`, cause)))
-    Effect.runFork(Effect.provide(at ? Effect.andThen(sleepUntil(at.getTime()), logged) : logged, ctx) as Effect.Effect<void>)
+    if (at === undefined) { Effect.runFork(Effect.provide(logged, ctx) as Effect.Effect<void>); return undefined }
+    // (at a time: a timer of this process, cancellable here until it fires, ticket 71; it leaves the list as it fires,
+    // in the step that starts the call, so a cancel either drops it or finds it gone)
+    const timer = freshTimerId()
+    const fiber = Effect.runFork(Effect.provide(Effect.andThen(sleepUntil(at.getTime()), Effect.suspend(() => { inProcessTimers.delete(timer); return logged })), ctx) as Effect.Effect<void>)
+    inProcessTimers.set(timer, () => { Effect.runFork(Fiber.interrupt(fiber)) })
+    return timer
   })))
-  return Object.assign(call, { schemas, description, trigger: (a?: unknown) => fire(a), triggerAt: (at: Date, a?: unknown) => Effect.andThen(whenOf(what, at), fire(a, at)) })
+  return Object.assign(call, { schemas, description, trigger: (a?: unknown) => Effect.asVoid(fire(a)),
+    triggerAt: (at: Date, a?: unknown) => Effect.andThen(whenOf(what, at), Effect.map(fire(a, at), (timer): TimerRef => ({ function: what, timer: timer! }))) })
 }
+/** The timers of calls triggered at a time in this process (a client no provider keeps them for: a composite's, an
+ *  intercepted one's): each one's cancel, while it has not fired (ticket 71). */
+const inProcessTimers = new Map<string, () => void>()
+/**
+ * Drop a timed trigger before it fires (ticket 71), by the reference `triggerAt` answered: `{cancelled: true}` when it
+ * was pending (the call then never runs, after a restart too), `{cancelled: false}` when it is not (it fired, was
+ * cancelled before, or never existed; `fired`, its time, where the provider keeps it). A timer of this process (a
+ * composite's or an intercepted client's `triggerAt`) is dropped here; every other by the provider that keeps it
+ * (`Http.provider` sends the route). A provider that cannot cancel is a defect of the call.
+ */
+export const cancelTimer = (ref: TimerRef): Effect.Effect<TimerCancelled> => Effect.gen(function* () {
+  const here = inProcessTimers.get(ref.timer)
+  if (here !== undefined) { inProcessTimers.delete(ref.timer); here(); return TIMER_CANCELLED }
+  const provider = yield* Effect.serviceOption(ShemProvider)
+  // (no provider here, and no timer of this process: none was kept here, or it has fired)
+  if (Option.isNone(provider)) return TIMER_NOT_PENDING
+  const cancel = provider.value.cancelTimer
+  if (cancel === undefined) return yield* Effect.die(new Error(`the provider (${provider.value.platform}) cannot cancel a timed trigger`))
+  const c = yield* cancel(timerTargetOf(ref), ref.timer)
+  if (isUnsupported(c)) return yield* Effect.die(new Error(c.error))
+  return c
+})
 /** The time a call is triggered at: a Date that is a time, or a defect (an Invalid Date ran the call at once, adversarial
  *  pass 102). */
 const whenOf = (what: string, at: unknown): Effect.Effect<void> =>
@@ -996,7 +1125,7 @@ export const fnClient: {
     : Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.suspend(() => Effect.provideService(start(svc, argument) as Effect.Effect<unknown, unknown>, IdempotencyKey, k ?? fresh()))))
   const description = (f as { description?: string }).description
   if (streams(f as Definition<Signature>)) return Object.assign(call, { schemas: sc, description }) as never
-  const client = oneValueClient(String(f.name), call as never, sc, description) as { triggerAt: (at: Date, argument?: unknown) => Effect.Effect<void, never, unknown> }
+  const client = oneValueClient(String(f.name), call as never, sc, description) as { triggerAt: (at: Date, argument?: unknown) => Effect.Effect<TimerRef, never, unknown> }
   const inProcess = client.triggerAt
   // `triggerAt` kept by the provider where it keeps durable work (memory and SQLite: a timer in its store, until the call
   // has ended), so a restart before its time runs it after (ticket 1: it ran in the caller's process, and a restart lost
@@ -1004,8 +1133,10 @@ export const fnClient: {
   client.triggerAt = (at, argument) => Effect.andThen(whenOf(String(f.name), at), Effect.flatMap(Effect.serviceOption(ShemProvider), (p) => {
     const keep = Option.isSome(p) ? p.value.triggerFunction : undefined
     if (keep === undefined) return inProcess(at, argument)
+    // (answered with the timer's reference, ticket 71: the provider's id, or, from one that gives none, a reference no
+    // cancel reaches)
     return Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) =>
-      Effect.suspend(() => keep(svc, toJson(sc.argument, argument), at, k ?? fresh()))))
+      Effect.map(Effect.suspend(() => keep(svc, toJson(sc.argument, argument), at, k ?? fresh())), (timer) => timerRefOf({ fn: String(f.name) }, typeof timer === "string" ? timer : freshTimerId()))))
   }))
   return client as never
 }

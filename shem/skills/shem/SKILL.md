@@ -96,6 +96,23 @@ shem serve --port 8787 &
 shem create counter '{"start":5}' --url http://127.0.0.1:8787
 shem submit counter '{"start":0}' next --url http://127.0.0.1:8787 |
   shem attach @- --url http://127.0.0.1:8787
+# interrupt a submitted call; prints how it ended (exit 0 once it has)
+shem submit counter '{"start":0}' next --url http://127.0.0.1:8787 |
+  shem cancel @- --yes --url http://127.0.0.1:8787
+# a call at a time prints its timer's reference; drop it before it fires
+shem trigger counter '{"start":0}' add by:=1 --at 2099-01-01T00:00:00Z \
+  --url http://127.0.0.1:8787 |
+  shem timers cancel @- --yes --url http://127.0.0.1:8787
+# the live actors of one type, one key per line
+shem actors counter --url http://127.0.0.1:8787
+# one actor's state, read-only
+shem inspect counter '{"start":0}' --state --url http://127.0.0.1:8787
+# what is kept for later: receipts, triggers, calls at a time
+shem calls --url http://127.0.0.1:8787
+# each wire delivered to a counter meanwhile, one JSON line each
+shem events counter --for 1s --url http://127.0.0.1:8787
+# an actor's turns: kept on Golem only; here, exit 5
+shem history counter '{"start":0}' --url http://127.0.0.1:8787   # exit 5
 # no application answered
 shem call fn/greet name=Ada --url http://127.0.0.1:1    # exit 3
 ```
@@ -104,7 +121,35 @@ shem call fn/greet name=Ada --url http://127.0.0.1:1    # exit 3
 without its provider. `shem dev` serves and reloads on each change of
 the sources, keeping the store. `shem restart --url <url>` stops and
 starts the application behind `shem serve` or `shem dev` over what it
-kept, to test recovery. `--url` also reaches any deployment; a named
+kept, to test recovery. `shem cancel <receipt> --yes` interrupts a
+submitted call and prints `{"cancelled":<bool>,"end":<end>}` (exit 0
+once the call has ended; `cancelled` false, with a note on stderr, when
+it had ended already, so `| jq -e .cancelled` tells them apart); an
+attachment waiting on it ends interrupted; `--dry-run` prints the
+request and sends nothing. `shem trigger ... --at <time>` prints the
+timer's reference, and `shem timers cancel <timer> --yes` drops it if it
+has not fired: `{"cancelled":true}` (its call never runs), or
+`{"cancelled":false}` (it fired, was cancelled before, or never existed;
+exit 0 either way, a note on stderr). `shem actors <actor>` lists the
+actors of a type that exist, keys ready for `shem call` (`--json` with their times
+and turn); it reads only, and a deployment answers it only for a
+verified caller (exit 4 otherwise). `shem inspect <actor> <key>` shows
+one actor without calling it: its state, mode, open calls, what it
+serves, timers and outbox (`--state` the state alone, `--json` the
+document). `shem calls` lists what the provider keeps for later:
+submitted calls (each with its receipt for `shem attach`), triggers
+not yet applied and calls at a time with when they are due and their
+timer's reference (for `shem timers cancel`)
+(`--state ended` the receipts whose calls ended, `--kind`, `--json`).
+`shem events [<actor> [<key>]]` follows the wires delivered to actors
+(invoke, element, end, ...) as they come, one JSON line each, until
+`--limit` lines, `--for` a duration or Ctrl-C: run it beside the calls
+to watch (on Cloudflare `--wrangler <worker>`, on Golem `--golem` for
+one actor). `shem history <actor> <key>` shows an actor's past turns
+(input, wires sent, state after) where its provider keeps a log: on
+Golem, the agent's oplog (`--url`, or `--golem`); memory, SQLite, Cluster and
+Cloudflare keep none, so it exits 5 there (use `shem inspect`).
+`--url` also reaches any deployment; a named
 target (`--target <name>`, `shem targets` lists them from `shem.json`)
 holds its URL and headers.
 
@@ -122,7 +167,9 @@ holds its URL and headers.
   argument (stderr says what); **3** no application answered: check the
   module builds and its Layer starts (`shem doctor`), or the `--url`;
   **4** not authorized: headers are missing or wrong (ask the user;
-  do not guess credentials); **130** interrupted by a signal.
+  do not guess credentials); **5** not supported here: this provider
+  or deployment cannot serve the command (stderr says what to use
+  instead); **130** interrupted by a signal.
 
 ```sh
 # {"error":...,"issues":[...]} on stderr
@@ -160,8 +207,9 @@ limits are on its page: <https://degoes.net/shem/docs/providers.md>.
 
 ## 7. Tools for agents over MCP
 
-`shem mcp` serves the application as MCP tools on stdio (list, describe;
-and with `--allow-writes` call, trigger, create, submit and attach).
+`shem mcp` serves the application as MCP tools on stdio (list, describe,
+actors, inspect, calls, events; and with `--allow-writes` call, trigger, create,
+submit and attach).
 Register it with `claude mcp add shem -- npx shem mcp --allow-writes`.
 
 ```sh

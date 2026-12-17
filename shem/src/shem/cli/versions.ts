@@ -188,7 +188,9 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
     serving(next.success)
     const ms = Date.now() - began
     process.stderr.write(`${lineOf(options.json, "step", `restarted${isCrash ? " after a crash" : ""} in ${seconds(ms)}`)}\n`)
-    return answer(200, { restarted: true, crash: isCrash, ms })
+    // (what the new application found kept in its store and took up, as its ports file says: ticket 72's kept)
+    const kept = next.success.info.kept
+    return answer(200, { restarted: true, crash: isCrash, ms, ...(kept !== null && typeof kept === "object" ? { kept } : {}) })
   }))
   const restartRoute = async (request: Request): Promise<Response> => {
     let body: { crash?: unknown; actor?: unknown; key?: unknown }

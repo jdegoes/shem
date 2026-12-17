@@ -1,15 +1,15 @@
 ---
 id: 62
 title: "shem mcp serves an application to coding agents over MCP"
-state: in-progress
+state: closed
 kind: feature
 area: [core, docs]
 assignee: agent (ticket 62 branch)
 created: 2026-12-16
 updated: 2026-12-17
 decisions: [495, 496, 501]
-resolution: null
-closed_by: null
+resolution: "shem mcp serves an application to coding agents over MCP: list, describe, the writes behind --allow-writes, and the inspection tools actors, inspect, calls and events, with or without a module"
+closed_by: f6182a22
 ---
 
 ## Problem
@@ -334,3 +334,22 @@ against Claude Code's documentation when writing the guide.
 - 2026-12-17: verified on Golem by the coordinator (S7 of shem-golem's
   test:parallel at 78608691, 151 ok): `mcp-url` passes, so
   criterion 17's Golem half holds; criterion 13 still waits on 65 to 68.
+- 2026-12-17: the `actors` inspection tool is in, with ticket 65 (branch
+  `cli-inspection`): read-only, offered with or without a module, the
+  route's `--json` answer; 403 a tool error saying inspection is off,
+  401 as the wire says, 501 with `unsupported` and `instead`
+  (test/cli-mcp.ts, MCP10). Criterion 13 holds for `actors`; `inspect`,
+  `calls` and `events` still wait on tickets 66 to 68.
+- 2026-12-17: the `inspect` inspection tool is in, with ticket 66 (branch
+  `cli-inspection`): read-only, offered with or without a module,
+  `actor` and `key` or `id`, the route's `--json` answer; a key never
+  created 404 and made no actor; 403 a tool error saying inspection is
+  off (test/cli-mcp.ts, MCP11). Criterion 13 holds for `actors` and
+  `inspect`; `calls` and `events` still wait on tickets 67 and 68.
+- 2026-12-17: the `calls` (ticket 67, MCP12) and `events` (ticket 68,
+  MCP13) inspection tools are in, on branch `cli-inspection`: `events`
+  is read-only, offered with or without a module, takes `actor`, `key`
+  or `id`, `wait` (seconds, default 5, at most 60) and `limit`, and
+  answers `{status, events, waited}`; 403 is a tool error saying
+  inspection is off. Criterion 13 now holds for every inspection tool,
+  and every criterion holds, so the ticket is closed.

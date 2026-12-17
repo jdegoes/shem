@@ -21,6 +21,7 @@ so (see `src/shem-golem.ts` and decision 145):
 | a call through the HTTP router | a pool `ShemInbox`, keyed by call, polled |
 | a submitted call (its receipt) | a kept `ShemInbox`: its elements and end |
 | a function's `triggerAt` | a scheduled `run` of a new `ShemFunction` |
+| a timed call through the router | a `ShemTimer` agent; its `fire` scheduled |
 | a helper agent whose call ended | deleted through Golem's REST API |
 | `Budget` | quota tokens (`budget`: reserve, then commit) |
 | an actor in another component | the same agent shape, reached by name |
@@ -2194,6 +2195,46 @@ The router sends each invocation itself, as `Http.handler` does
   `new Date` reads, sent no `Preference-Applied`, and answered 404 for an
   unknown method with `Trigger-At: soon`, and then for `/nosuch`, a
   receipts route or an over-long path with it.
+- A timed call through the router (ticket 71: either route with a
+  `Trigger-At`) is kept by a `ShemTimer` agent of its own, named by the
+  timer's id (`t-` and a UUID, unguessable; never the idempotency key):
+  the router checks the call as above, arms the agent with the call and
+  its target (`arm`, awaited), and has Golem schedule its `fire` at the
+  time; the 202's body is the timer's reference
+  (`{"actor":{...},"method":...,"timer":...}` or
+  `{"function":...,"timer":...}`) and its `Shem-Timer` header the id. At
+  its time `fire` forwards the call, as the routes above did: an actor
+  method's invoke scheduled to its agent's `deliver`, a function's run to
+  a new `ShemFunction`, each now (so a timed call comes up to two of
+  Golem's scheduler rounds, about 4 s, after its time). `POST
+  /shem/<actor>/<key>/<method>/timers/<id>/cancel` and `POST
+  /shem/fn/<name>/timers/<id>/cancel` ask the timer's agent to `cancel`:
+  Golem runs one agent's invocations one at a time, so `cancel` and
+  `fire` are exclusive, and exactly one finds the timer pending.
+  `{"cancelled":true}` marks it cancelled in the agent's durable state
+  (its oplog and a snapshot after each invocation), so its `fire` forwards
+  nothing, after any restart, a `fire` delivered twice included;
+  `{"cancelled":false}` when it fired, was cancelled before, never
+  existed, or is another target's (the agent compares the target it was
+  armed with, the key canonical). 400, 404 and 405 as `Http.handler`
+  answers them; no actor is looked up or started. A `fire` has the agent
+  deleted after it (`reap`). An id with no agent (never made, or deleted
+  after its `fire`) is answered `{"cancelled":false}` without asking:
+  Golem's metadata says it is not there, so no agent is made for an id
+  from outside and none is deleted (decision 503). Held, each needing an
+  edit of code ticket 32 rewrites: an actor's own `triggerAt` and a function's
+  (`trigger` with a time, `triggerFunction`, in a provider's Effect code)
+  keep their scheduled `deliver` and `run` and return no id, so the
+  reference `Actor.client(A).m.triggerAt` makes inside a Golem actor or
+  worker cancels nothing (`{"cancelled":false}`) and is not listed by
+  `shem calls`. A router's timer is listed by `shem calls` (ticket 67:
+  its `ShemTimer` agents, found by `workers/find`, each asked its new
+  read-only `look`) but not shown by `shem inspect` (its timers are the
+  actor's own). A timer armed before a deploy fires
+  with its revision's code (it only forwards the call, which runs on the
+  current code). `scripts/timers.mjs` checks it (`golem-timers-actor`,
+  `golem-timers-fn`, `golem-timers-fired`, `golem-timers-refusals`,
+  `golem-timers-race`, generated, and `golem-timers-cli-url`).
 
 ### What a caller holds
 
@@ -2337,8 +2378,9 @@ The sweep interrupts that call's invocation. Each look reads every
 watched router, whether or not it has polled, starting from the one
 after the last router the previous look read, and stops at the first
 one ended. Each read is a host call, made one at a time: Golem's
-metadata read is synchronous, and its enumeration (`getAgents`) scans
-every agent of the component. So the look under way at an interrupt,
+metadata read is synchronous, and its enumeration (`getAgents`, which
+Shem never calls: listing agents is an administration API, decision
+502) scans every agent of the component. So the look under way at an interrupt,
 or else the next, reads that router. From Golem's interrupt to the end
 wire, the watcher adds one 100 ms sleep between two looks and at most
 two sweeps (one due before the look that finds the router, and the one
@@ -3112,7 +3154,7 @@ and another component's actor type).
   `counter` and `Counter`, `my-x` and `myX`, and `abc`, `ABC` and `a-b-c`
   are each one name. `host` refuses them in one component, and refuses an
   actor type whose agent name is a helper agent's (`call`, `function`,
-  `inbox`, `function-input`, `reaper`, `mover`, `settler`, `http`;
+  `inbox`, `function-input`, `reaper`, `mover`, `settler`, `http`, `timer`;
   `other-call` under
   `scope: "other"`).
   The router answers 404 for a name it does not serve whose agent name is

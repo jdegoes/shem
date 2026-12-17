@@ -1,15 +1,15 @@
 ---
 id: 56
 title: "shem serve runs an application as a local server"
-state: in-progress
+state: closed
 kind: feature
 area: [core, http, provider-sqlite, docs]
 assignee: agent (ticket 56 branch)
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495, 496, 501]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: f6182a22
 ---
 
 ## Problem
@@ -365,3 +365,11 @@ EXAMPLES
   <f>` is `--provider sqlite:<f>`). Only the inspection criteria remain
   (14, 15's verifier, 18's inspection docs: tickets 65 to 69), so the
   ticket stays in progress.
+- 2026-12-17: criteria 14, 15 and 18's inspection part met with ticket
+  65 (branch `cli-inspection`): bound to loopback the inspection routes
+  answer without credentials, `--no-inspect` turns them off (403, `shem
+  actors` exits 4), beyond loopback they answer only through the
+  module's `inspection` verifier (`Cli.app`), and `--inspect` is no
+  flag; test/cli-actors.ts (ACT12, ACT13). Documented in the guide,
+  guides/cli.md and the Providers overview, with the reverse-proxy
+  limit. Every criterion now holds, so the ticket is closed.

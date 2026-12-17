@@ -237,7 +237,13 @@ shem trigger <target> [argument]     send a call without waiting for it
 shem submit <actor> <key> <method> [argument]
                                      call; print a receipt, not waiting
 shem attach <receipt>                wait for a submitted call
+shem cancel <receipt>                interrupt a submitted call
 shem create <actor> [argument]       create an actor with a fresh key
+shem actors <actor>                  list an actor type's live actors
+shem inspect <actor> <key>           show one actor: state, mode, calls
+shem calls [<actor> [<key>]]         list the calls kept: receipts, timed
+shem events [<actor> [<key>]]        follow calls as they are delivered
+shem history <actor> <key>           one actor's turns, where kept
 shem list [actor]                    list actors, methods and functions
 shem describe <target> [method]      one target in full, with examples
 shem schema --openapi                the HTTP surface as OpenAPI 3.1
@@ -380,13 +386,20 @@ shem call counter '{"start":0}' add by=x
 | 2 | a usage mistake (400 or 404 among them) |
 | 3 | no application answered |
 | 4 | not authorized (401 or 403) |
+| 5 | not supported here (501) |
 
 A usage mistake is in the command line, or names no actor, method or
 function, or gives a key or argument that does not decode. No
 application answered when it did not start (its Layer failed, or lacks
 an implementation it lists, which only a JavaScript module can), `--url`
 cannot be reached or the connection was lost, or what answered is not
-Shem (a body that is not JSON, such as a gateway's error page).
+Shem (a body that is not JSON, such as a gateway's error page). Not
+supported here is a command the provider cannot serve, such as
+[`shem actors`](#live-actors-shem-actors) on a Cloudflare Worker given no
+API token: the router answers 501, and `shem` prints its
+`{"error", "unsupported", "instead"}` and exits 5. A deployment that
+answers an inspection command's `GET` with a Shem 405 runs a Shem from
+before the inspection routes: exit 5 too, saying so.
 `shem doctor` reports these conditions as checks instead: it exits 1
 when a check fails, 2 for a mistake in its own command line.
 
@@ -422,6 +435,383 @@ shem list counter
 the wire carries), so an agent can build a valid argument without
 reading the source. `list` needs the module, also with `--url`: a
 deployment has no listing route.
+
+## Live actors: `shem actors`
+
+`list` reads definitions; `actors` lists the actors of one type that
+exist: created by `create`, or brought to life by a call to an `arg:`
+key. Each key is printed as Shem prints keys, one per line, in key
+order, ready to pass to `call`:
+
+```sh
+shem actors counter --url http://localhost:8787
+# arg:{"start":0}
+# create:7d7e3fe3-...
+shem actors counter --json --limit 1
+# {"actor":"counter","actors":[{"key":"arg:{\"start\":0}",
+#  "created":"2026-12-16T10:00:00.000Z","active":"2026-12-16T10:05:00.000Z",
+#  "turn":12}],"next":"arg:{\"start\":0}"}
+shem actors counter --limit 1
+# arg:{"start":0}
+# stderr: shem: more: --after 'arg:{"start":0}'
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--limit <n>` | at most n actors (1 to 1000, default 100) |
+| `--after <cursor>` | the page after this one: the `next` a page printed |
+| `--json` | keys, `created` and `active` where kept, `turn`, and `next` |
+
+Pages are in key order, so a cursor is the last key printed: following
+`next` until it is `null` lists every actor that existed throughout
+once. An actor created during a listing may or may not appear. Listing
+creates and changes nothing; a type with none prints nothing (exit 0).
+`fn/<name>` is refused (functions have no instances), and with the
+module loaded an unknown type is refused with what the application has
+(exit 2).
+
+It reads the route `GET /<actor>` (see
+[HTTP](/docs/guides/http/#inspection-routes)), which a router answers
+only when given an inspection verifier: over `--url`, send its
+credentials with `-H` or a named target's `headers`:
+
+```sh
+shem actors counter --url https://app.example.com \
+  -H "Authorization: Bearer $SHEM_INSPECT_TOKEN"
+```
+
+A router without a verifier answers 403 and one that refuses the
+request 401 (exit 4); `shem serve` bound to loopback answers without
+one. Where each provider lists from:
+
+- **Memory**: in process, only the command's own actors, so nothing (a
+  note points at `serve`); under `serve --memory`, the server's.
+- **SQLite**: the store's actors, `created` and `active` stored with
+  each snapshot write.
+- **Cluster**: any runner, from the store every runner shares, with the
+  same times.
+- **Cloudflare**: the account REST API's object list, each object then
+  asked for its name and times (which wakes it); 501 without an API
+  token.
+- **Golem**: the component's `Shem<D>` agents, from one paged
+  `workers/find` listing through Golem's REST API (at most 10,000 of
+  the component's agents: 503 beyond), each one's `created` its
+  `createdAt` and no `active` (Golem keeps no last-active time); 501
+  without `cleanup`. An actor whose key is longer than an agent id
+  allows (kept as a hash) is not listed.
+
+## One actor: `shem inspect`
+
+`inspect` shows one actor as its provider keeps it: its turn, its state
+as its state Schema encodes it, the mode it is in, the calls it waits
+on, the invocations it serves, its timers and its outbox. The key is
+given as `call` takes it:
+
+```sh
+shem inspect desk '"d1"' --url http://localhost:8787
+# desk arg:"d1"  turn 4
+# state    {"log":["counted"]}
+# mode     outer 3 > inner "deep"
+# calls    search q1 -> fn/search  r-6a1f...
+# serving  count from external  c-90b2...
+# timers   2026-12-24T09:00:00.000Z count
+# outbox   none
+shem inspect counter '{"start":0}' --state
+# 4
+shem inspect counter '{"start":0}' --json
+# {"actor":"counter","key":"arg:{\"start\":0}","turn":3,"readable":true,
+#  "state":4,"mode":null,"calls":[],"serving":[],"timers":[],"outbox":[]}
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | the whole actor as one JSON document (the route's) |
+| `--state` | only the state's JSON, for `jq` and diffs (not with `--json`) |
+
+Each part is `none` when empty. `mode` names the mode entered, its
+state (none for a mode that is a call), and after `>` the mode active
+within it. A call is its slot and key (a mode that is a call: the
+mode's name), its target (an actor's id, `fn/<name>`, or `external`),
+and its handle; a sleep shows as a timer, not a call. A timer is its
+time and the method of a call triggered at that time (else its wire).
+A snapshot the running code cannot read (after a deploy that changed
+its Schema) is shown all the same, undivided, with an `unread` line
+giving the reason (`readable: false` and `reason` in `--json`).
+
+Inspecting creates and changes nothing: a key never created (an `arg:`
+key never called, an unknown `create:` id) is a 404, exit 2, and stays
+one. `fn/<name>` is refused (functions have no instances), and with the
+module loaded so is an unknown type (exit 2). In process on memory the
+command's own run has no actors (a note points at `serve`); on SQLite,
+starting the application resumes its pending work (due timers, kept
+calls) before the actor is read, and a note says how much: to see an
+actor exactly as it stands, inspect the running server with `--url`.
+
+It reads the route `GET /<actor>/<key>` (see
+[HTTP](/docs/guides/http/#inspection-routes)), behind the same
+inspection gate as `actors`: 403 or 401, exit 4; 501 or a Shem 405 from
+an older deployment, exit 5. Where each provider reads it:
+
+- **Memory** and **SQLite**: the actor's snapshot and its timers.
+- **Cluster**: any runner, from the store every runner shares. Its
+  timers are those still in the actor's stored outbox; one already
+  handed to Cluster's own message storage is not listed.
+- **Cloudflare**: the actor's object's storage (snapshot, alarm timers,
+  stored sends), which wakes the object.
+- **Golem**: the actor's agent, asked by a read-only method only once
+  Golem says the agent exists (so a key never created makes no agent);
+  each inspect is an invocation, recorded in the agent's oplog.
+
+## What is kept: `shem calls`
+
+`calls` answers "did my trigger run, and when will this `--at` fire":
+it lists the calls the provider keeps beyond the request that made
+them. Submitted calls (receipts), running or ended; triggered calls not
+yet applied; and calls at a time, with when each is due. Timed calls
+come first, by due time, then the rest by handle:
+
+```sh
+shem calls --url http://localhost:8787
+# timed      2026-12-24T10:00:00.000Z fn/remind  ft-e4bb...  timer t-da8a...
+# submitted  running   counter arg:{"start":0} hold  c-d42cfb54-...
+shem calls --state ended --url http://localhost:8787
+# submitted  error     counter arg:{"start":0} fail  c-67b63478-...
+shem calls fn/remind --json --url http://localhost:8787
+# {"calls":[{"kind":"timed","target":{"fn":"remind"},"handle":"ft-e4bbb578-...",
+#  "status":"pending","at":"2026-12-24T10:00:00.000Z",
+#  "idempotencyKey":"877b54ed-...","submitted":"2026-12-17T08:17:40.962Z",
+#  "timer":{"function":"remind","timer":"t-da8a286d-..."}}],"next":null}
+```
+
+A timed call carries its `timer` reference while it can be cancelled, so
+one whose reference was lost is still found and dropped:
+
+```sh
+shem calls fn/remind --kind timed --json --url http://localhost:8787 \
+  | jq -c '.calls[0].timer' | shem timers cancel @- --yes --url http://localhost:8787
+```
+
+A coding agent that lost a receipt finds it, and waits for the call:
+
+```sh
+shem calls counter --kind submitted --json --url http://localhost:8787 \
+  | jq -c '.calls[0].receipt' | shem attach @- --url http://localhost:8787
+```
+
+| Argument or flag | Meaning |
+| --- | --- |
+| (none) | every call the application keeps |
+| `<actor>` | calls to actors of that type |
+| `<actor> <key>` | calls to that actor, and what it serves now (`open`) |
+| `fn/<name>` | that function's kept calls (a function has no key) |
+| `--state s` | `pending` (default), `ended` (receipts ended) or `all` |
+| `--kind k` | `submitted`, `triggered`, `timed` or `open` (repeatable) |
+| `--idempotency-key key` | only the calls made with that key |
+| `--limit n`, `--after cursor` | a page at a time, as `shem actors` |
+| `--json` | the route's document: each call with its receipt, key and times |
+
+Each line is the call's kind, its status (`running`, `pending`, an ended
+call's end: `result`, `error`, `interrupted` or `defect`; a timed call's
+due time), its target and its handle. `--json` gives each call's
+`kind`, `target` (`{"actor","key","method"}` or `{"fn"}`), `handle`,
+`status`, `end` (its tag, not its value: `shem attach` reads that),
+`at`, `receipt` (as `submit` printed it, ready for `attach`),
+`idempotencyKey`, and `submitted` and `ended` times. A triggered or
+timed call leaves the listing once it has run; a submitted one stays,
+ended, for as long as it can be attached. Listing changes nothing: no
+call runs, is applied or is removed because it was listed.
+
+`--state ended` with `--kind timed` or `triggered` is refused (they are
+never ended: they leave once applied), as are `fn/<name>` with a key,
+`--kind open` without a key, an unknown actor or function (with a
+did-you-mean, given the module) and a key that does not decode: exit 2.
+In process on memory nothing outlives the command, so the list is empty
+and a note points at `serve`; on SQLite, starting the application takes
+up its due work first, so a timer already due may run and leave the
+list before it is read (a note says how much was taken up).
+
+It reads the route `GET /?calls` (see
+[HTTP](/docs/guides/http/#inspection-routes)), behind the same
+inspection gate as `actors`: 403 or 401, exit 4; 501 or a Shem 405,
+exit 5. Where each provider reads it:
+
+- **Memory** and **SQLite**: their receipts' records (which keep each
+  call's idempotency key and its submission and end times), kept
+  triggers and timers.
+- **Cluster**: any runner. Receipts from Shem's records in the shared
+  store; triggered and timed calls read natively from Effect Cluster's
+  message storage (its unprocessed messages, each one's submission time
+  its id's).
+- **Cloudflare**: one actor (`<actor> <key>`) from its object's
+  storage, with no API token; anything wider from every object the
+  account REST API lists (the API token `shem actors` uses), else 501.
+- **Golem**: from the router's component's helper agents, listed by
+  one paged `workers/find` listing through Golem's REST API: receipts
+  (each one's inbox, `submitted` its creation) and calls at a time made
+  through the router (each one's `ShemTimer`, with its reference); for
+  one actor, the invocations it serves. 501 without `cleanup`. Not
+  listed: an actor's own timers (`shem inspect` shows them), calls
+  waiting in Golem's invocation queue, and a `triggerAt` made inside
+  an agent.
+
+## As it happens: `shem events`
+
+`events` answers "what is my application doing right now": it follows
+the calls as they are delivered, one JSON line each on stdout, from the
+moment it starts until `--limit` lines, `--for` a duration, or Ctrl-C:
+
+```sh
+shem events counter --for 30s --url http://localhost:8787
+# {"at":"2026-12-17T09:00:00.120Z","actor":"counter","key":"arg:{\"start\":0}",
+#  "wire":"invoke","method":"next","handle":"c-8a2e..."}
+# {"at":"2026-12-17T09:00:00.124Z","actor":"counter","key":"arg:{\"start\":0}",
+#  "wire":"end","handle":"c-8a2e...","end":"result"}
+shem events --limit 1 --url http://localhost:8787 | jq -r .actor
+```
+
+| Argument or flag | Meaning |
+| --- | --- |
+| (none) | every actor's events |
+| `<actor>`, `<actor> <key>` | one type's, one actor's |
+| `--limit n` | stop after `n` lines (exit 0) |
+| `--for duration` | stop after `1s`, `5m`, ... (exit 0) |
+| `--wrangler <worker>` | read a Worker's log through `wrangler tail` |
+| `--golem [-- args...]` | follow one agent's oplog: `golem agent oplog` |
+
+Each line is `at`, `actor`, `key`, `wire` (`init`, `invoke`, `call`,
+`element` or `end`), an invoke's `method`, the call's `handle`, and an
+end's tag (`end`: `result`, `error`, `interrupted`, `defect`); never a
+value. A call's elements and end answered to an outside caller come
+under the actor serving it. Nothing delivered before the command started
+is printed, and a reader that goes away (`| head -1`) ends it with exit
+0.
+
+It reads the route `GET /?events` (see
+[HTTP](/docs/guides/http/#following-events)), behind the same
+inspection gate as `actors`: 403 or 401, exit 4; 501 or a Shem 405,
+exit 5; the server going away mid-stream, exit 3. Where each provider
+reads it:
+
+- **Memory** and **SQLite** over `serve`: `ShemProvider.events`. In
+  process on memory nothing else delivers, so it exits 5 naming
+  `serve`; on SQLite it prints what the store's pending work delivers
+  while it runs (work resumed as the application starts may come before
+  it listens).
+- **Cloudflare**: the Worker answers 501; each object writes each event
+  to its log, and `shem events --wrangler <worker>` runs `wrangler tail
+  <worker> --format json` and prints those lines (Wrangler may sample
+  a busy Worker's log). Under `cloudflare-local` the lines are kept off
+  the command's output.
+- **Golem**: the router answers 501; each actor's agent's oplog records
+  the wires delivered to it, and `shem events <actor> <key> --golem --
+  -L` follows it: `golem agent oplog <agent> --format json` (its id as
+  Shem names it; the words after `--` passed on, `-L` for a local
+  server), then every half second `--from` the entry after the last
+  read, printing each `deliver`'s wire and each element or end it hands
+  a caller that is no actor, once its invocation is over. No log line is
+  written per call. A key Golem has no agent for exits 2.
+- **Cluster**: 501, exit 5: no stream of its events yet.
+
+Exit 2: `fn/<name>` (functions have no events of their own), an unknown
+actor (with a did-you-mean, given the module), a key that does not
+decode, a bad `--limit` or `--for`, `--wrangler` with `--url` or
+`--golem`, `--golem` without a key, words after `--` without `--golem`.
+Exit 3 also when Wrangler or Golem is missing or fails (their stderr
+passes through).
+
+## Turn by turn: `shem history`
+
+`history` answers "how did this actor get here": its turns, oldest
+first, each with the wire it applied, the wires it sent, and its state
+after, where its provider keeps a log of them. Only Golem does (each
+agent's oplog); memory, SQLite, Cluster and Cloudflare keep an actor's
+latest snapshot, which `shem inspect` shows, and no history, so there
+the command says so and exits 5:
+
+```sh
+shem history counter '{"start":0}' --url $GOLEM_URL
+# turn 1  2026-12-17T10:00:01.000Z  init {"start":0}
+#   state {"n":0}
+# turn 2  2026-12-17T10:00:02.000Z  invoke add {"by":2}
+#   -> end {"result":2}
+#   state {"n":2}
+# turn 3  2026-12-17T10:00:03.000Z  invoke next null
+#   -> end result
+#   state {"n":3}
+shem history counter '{"start":0}' --provider sqlite
+# {"error":"ShemProvider.persistent keeps no history of an actor's turns,
+#  only its latest snapshot","unsupported":"history","instead":"shem inspect"}
+# shem: ShemProvider.persistent keeps no history of an actor's turns, only
+#  its latest snapshot; see shem inspect                          (exit 5)
+```
+
+| Argument or flag | Meaning |
+| --- | --- |
+| `<actor> <key>` | the actor (its key as for `call`) |
+| `--limit n` | at most `n` turns (1 to 1000, default 100) |
+| `--after turn` | the turns after this one |
+| `--golem [-- args...]` | read the agent's oplog: `golem agent oplog` |
+| `--raw` | with `--golem`: Golem's own entries, unmapped |
+| `--json` | the page as one document |
+
+With `--json` the page is `{"actor", "key", "turns", "next", "starts"}`:
+each turn has its number (from 1, where the log starts), `at` (the log's
+time), `input` (`wire`, and an invoke's `method`, `handle` and
+`argument`), `sent` (each wire it sent, `to` `external` for a caller
+that is no actor) and `state` (after it). `next` is the turn to give
+`--after` for the next page (`null` on the last), and `starts` says
+where the log starts (`creation`). Without `--json`, a `more:` line on
+stderr gives the next page's command.
+
+Where each provider stands:
+
+| Provider | History | In process | `--url`, `serve` |
+| --- | --- | --- | --- |
+| memory | none (snapshots only) | exit 5 | 501, exit 5 |
+| SQLite | none (snapshots only) | exit 5 | 501, exit 5 |
+| Cluster | none (inputs kept for an hour) | (not in process) | 501, exit 5 |
+| Cloudflare | none (snapshots only) | (not in process) | 501, exit 5 |
+| Golem | the agent's oplog | (not in process) | the router reads it |
+
+- **Memory** and **SQLite**: in process the command exits 5 at once
+  when `--provider` names them, before anything is built, so a store is
+  not opened; otherwise once the module's Layer is built. Over `--url`
+  (`serve`, `Http.handler`) the route answers 501.
+- **Cluster**: its message storage holds an actor's inputs only until
+  Shem's collector deletes them (`RETENTION`, an hour), and none of its
+  states: a window that is easy to misread, so it is not shown as a
+  history (501).
+- **Golem**: the router reads the actor's agent's oplog through Golem's
+  REST API with `cleanup`'s credentials (paged; only once Golem's
+  metadata says the agent exists, so a key never created is 404 and
+  makes no agent; 501 naming `cleanup` on a router without it). From
+  outside, `shem history <actor> <key> --golem` reads the same oplog
+  through `golem agent oplog <agent> --format json` (its id as Shem
+  names it; the words after `--` passed on, `-L` for a local server).
+  Either way it maps each wire the agent applied (its `shem-event` log
+  line, with the value from the `deliver` that carried it) to a turn, and the snapshot
+  the agent takes after each invocation to the state after its last
+  turn. An end handed to a caller's inbox shows its value; one only
+  logged shows its tag. A wire the agent sent itself, or a timer's,
+  shows its kind and handle. A body Golem left out (an entry over its
+  size limit, with `-- --omit-payloads`) shows as `{"omitted": <bytes>}`.
+  The history starts where the oplog starts, at the agent's creation;
+  one that starts later says so on stderr. With `--golem`, `--raw` prints
+  the oplog's entries as Golem gives them (`--after` an entry's index,
+  `--limit` entries), for what the mapping leaves out. The command reads
+  only: it never runs a turn, replays or reverts (`golem agent revert`
+  stays Golem's).
+
+It reads the route `GET /<actor>/<key>/history` (see
+[HTTP](/docs/guides/http/#an-actors-history)), behind the same
+inspection gate as `actors`: 403 or 401, exit 4; 501 or a Shem 405,
+exit 5; 404 (an actor never created), exit 2. Exit 2 also for
+`fn/<name>` (a function call has no actor's log), an unknown actor
+(with a did-you-mean, given the module), a key that does not decode,
+`--limit` out of range, `--raw` without `--golem` or with `--json`,
+`--golem` with `--url`, and words after `--` without `--golem`; an
+agent Golem does not have is exit 2 too. Exit 3 when Golem's CLI is
+missing or fails (its stderr passes through).
 
 ## Describing a target
 
@@ -755,12 +1145,16 @@ shem create counter start:=5        # {"key":"create:7d7e3fe3-..."}
 shem call counter create:7d7e3fe3-... next
 shem trigger counter '{"start":0}' next    # null, once it is kept
 shem trigger fn/greet name=Ada --at 2026-12-24T09:00:00Z
+# {"function":"greet","timer":"t-91aa3c2e-..."}
 shem submit counter '{"start":0}' next | shem attach @-
 ```
 
 `create` prints `{"key": ...}`; pass that key as it is (`jq -r .key`
 extracts it). `trigger` sends `Prefer: respond-async` (and `Trigger-At`
-with `--at`, RFC 3339 only) and prints the 202's body, `null`. A method
+with `--at`, RFC 3339 only) and prints the 202's body: `null`, or with
+`--at` the timer's reference, which
+[`shem timers cancel`](#cancelling-a-timed-trigger-shem-timers-cancel)
+takes to drop it before it fires. A method
 or function that streams cannot be triggered (its elements need a
 caller): with the module `trigger` refuses it, and without it, over
 `--url`, it stops the call the deployment started and says so; both
@@ -786,6 +1180,131 @@ long as the `shem` command, so:
   are kept, but a timer (`trigger --at`) fires only while some process
   runs the application: the next `shem` command, or `shem serve`. A
   deployment's (`--url`) fire on their own.
+
+## Cancelling a submitted call: `shem cancel`
+
+`shem cancel <receipt>` interrupts the call a receipt names, waits for
+it to end, and prints how it ended. The receipt is what `submit`
+printed: a JSON word, `@file` or `@-`.
+
+```sh
+shem submit counter '{"start":0}' hold --url $SHEM_URL > r.json
+shem cancel @r.json --yes --url $SHEM_URL
+# {"cancelled":true,"end":{"interrupted":true}}
+shem cancel @r.json --yes --url $SHEM_URL
+# {"cancelled":false,"end":{"interrupted":true}}
+# shem: the call had already ended; nothing was cancelled
+shem cancel @r.json --yes --url $SHEM_URL | jq -e .cancelled   # exit 1
+shem cancel @r.json --dry-run --url $SHEM_URL
+# {"dryRun":true,"route":"POST /counter/arg%3A%7B%22start%22%3A0%7D/hold/receipts/c-.../cancel"}
+```
+
+It sends `POST /<actor>/<key>/<method>/receipts/<handle>/cancel`
+([HTTP](/docs/guides/http/#cancelling-a-submitted-call)) and exits 0
+whenever the call has ended, cancelled or not: `cancelled` says whether
+this command ended it, and `end` is the call's end as the wire spells it
+(`{"result": ...}`, `{"error": ...}`, `{"interrupted":true}` or
+`{"defect": ...}`). When it cancelled nothing (the call had ended, or
+the handle was never submitted) stderr says so, and
+`| jq -e .cancelled` fails, so a script can tell the two apart.
+
+It keeps one law, on every provider: once `cancel` has answered, every
+`attach` of the receipt, and every attachment still waiting, ends as
+`end` says. A call still running (before its turn, mid-turn,
+mid-stream, parked on a request, across a restart) ends interrupted, so
+an attachment waiting on it prints `{"interrupted":true}` on stderr and
+exits 1 (a stream's attachment keeps the elements it printed), and the
+actor serves it no more. A call that had ended keeps its end: `attach`
+still answers it. A second cancel answers `cancelled: false` and the end
+the first left. A receipt rebuilt with another method or actor type
+interrupts nothing, as `attach` treats it.
+
+- **Confirmation.** Cancelling changes a running call, so off a terminal
+  it needs `--yes`; on one (stdin and stderr) it asks
+  `cancel <actor> <key> <method> <handle>? [y/N]` on stderr, and any
+  answer but `y` cancels nothing (exit 2).
+- **`--dry-run`** checks the receipt (and, with the module, that its
+  actor and method exist), prints `{"dryRun":true,"route":"POST ..."}`
+  and sends nothing. `--yes` with it is a mistake.
+- **Memory.** In process on `ShemProvider.memory`, a receipt from an
+  earlier command names a call that ended with that command: it answers
+  `cancelled: false`, with a note. Serve the application, or use a
+  persistent store.
+- **Exit codes.** 0 the call has ended; 2 no receipt, one that is not
+  JSON or not a receipt, `fn/<name>` (functions have no receipts), a key
+  that does not decode (400), an unknown actor or method (404; with the
+  module, refused before anything is sent); 3 unreachable; 4 401 or 403;
+  5 a provider that cannot cancel (501).
+
+In Effect code the same is `Invocation.cancel(D)(receipt)`, an Effect of
+`{ cancelled, end }`; `Http.provider` sends the route.
+
+## Cancelling a timed trigger: `shem timers cancel`
+
+`shem timers cancel <timer>` drops a call triggered at a time
+(`trigger --at`, a `Trigger-At` header, `triggerAt`) before it fires.
+The timer is the reference `trigger --at` printed: a JSON word, `@file`
+or `@-`.
+
+```sh
+shem trigger fn/remind to=ops --at 2026-12-24T09:00:00Z --url $SHEM_URL > t.json
+# t.json: {"function":"remind","timer":"t-da8a286d-..."}
+shem timers cancel @t.json --yes --url $SHEM_URL
+# {"cancelled":true}
+shem timers cancel @t.json --yes --url $SHEM_URL
+# {"cancelled":false}
+# shem: the timer was not pending (it fired, was cancelled before, or
+#   never existed); nothing was cancelled
+shem timers cancel @t.json --dry-run --url $SHEM_URL
+# {"dryRun":true,"route":"POST /fn/remind/timers/t-da8a286d-.../cancel"}
+```
+
+A reference names where the timer is kept (an actor's method, its key as
+Shem prints it, or a function) and an opaque id the provider made: not
+the idempotency key (the same key twice makes two timers), and
+unguessable, since holding the reference is what lets one cancel. It
+sends `POST /<actor>/<key>/<method>/timers/<id>/cancel` or `POST
+/fn/<name>/timers/<id>/cancel`
+([HTTP](/docs/guides/http/#timed-triggers-cancelled)) and exits 0 either
+way: `{"cancelled":true}` when the timer was pending and is now dropped,
+`{"cancelled":false}` when it was not (it fired, its call running or
+run; it was cancelled before; or it never existed), with a note on
+stderr, so `| jq -e .cancelled` tells them apart. A provider that keeps
+a fired timer's record may add `"fired"`, its time.
+
+It keeps one law, on every provider: after `{"cancelled":true}` the call
+never runs, on that provider, after any restart, at-least-once delivery
+included; after `{"cancelled":false}` it ran, runs, or never existed. A
+cancel never stops a call that has begun (that is
+[`shem cancel`](#cancelling-a-submitted-call-shem-cancel), for a
+receipt), and a cancel raced against the firing answers `true` exactly
+when the call never runs.
+
+- **Finding timers.** [`shem calls --kind timed`](#what-is-kept-shem-calls)
+  lists each pending timer with its reference (`--json`), due time and
+  idempotency key; `shem inspect` shows an actor's timers with their ids.
+- **Confirmation.** Off a terminal it needs `--yes`; on one (stdin and
+  stderr) it asks `cancel the timer <id> of <target>? [y/N]` on stderr,
+  and any answer but `y` cancels nothing (exit 2).
+- **`--dry-run`** checks the reference (and, with the module, that its
+  actor and method, or function, exist), prints
+  `{"dryRun":true,"route":"POST ..."}` and sends nothing. `--yes` with
+  it is a mistake.
+- **Memory.** In process on `ShemProvider.memory`, a timer set by an
+  earlier command ended with that command: it answers
+  `{"cancelled":false}`, with a note. On SQLite, one command's timer is
+  cancelled by the next. Serve the application, or use a persistent
+  store.
+- **Exit codes.** 0 answered (`cancelled` true or false); 2 no
+  reference, one that is not JSON or not a timer reference, a key that
+  does not decode (400), an unknown actor, method or function (404; with
+  the module, refused before anything is sent), `shem timers` without
+  `cancel`; 3 unreachable; 4 401 or 403; 5 a provider that cannot cancel
+  (501).
+
+In Effect code a call's `triggerAt` answers the reference, and
+`Invocation.cancelTimer(ref)` is an Effect of `{ cancelled }`;
+`Http.provider` sends the route.
 
 ## Serving: `shem serve`
 
@@ -813,6 +1332,7 @@ shem call counter create:7d7e3fe3-... next # 6, in a later command
 | `--json` | print the same object on stdout once listening |
 | `--store <file>` | the SQLite store (default `.shem/store.db`) |
 | `--memory` | no store: nothing outlives the server |
+| `--no-inspect` | the inspection routes off (403), also on loopback |
 | `--provider <name>` | any provider; `--store f` is `--provider sqlite:f` |
 
 For scripts, `--port 0 --ports-file ports.json` picks a free port and
@@ -887,8 +1407,24 @@ Cloudflare and Golem deployments serve themselves; locally,
 `shem serve --provider cloudflare-local` puts Miniflare behind the same
 port, for tests that should see Durable Objects' behaviour.
 
-The inspection routes (live actors, state, calls), and `serve`'s gate
-for them, `--no-inspect`, come with those routes.
+**Inspection.** The inspection routes (`GET /<actor>`, read by
+[`shem actors`](#live-actors-shem-actors), and `GET /<actor>/<key>`, by
+[`shem inspect`](#one-actor-shem-inspect)) are open on a loopback
+`serve`: a local developer lists without credentials. `--no-inspect`
+turns them off (403, and `shem actors` exits 4). Beyond loopback
+(`--host 0.0.0.0`) they answer 403 unless the module gives `Cli.app` an
+`inspection` verifier, and then answer what it accepts (401 for what it
+refuses):
+
+```ts
+export default Cli.app(definitions, layer, {
+  inspection: Http.bearer({ token: process.env.SHEM_INSPECT_TOKEN! })
+})
+```
+
+A reverse proxy in front of a loopback `serve` exposes the open
+inspection routes the same way it exposes calls: give such a `serve`
+`--no-inspect`, or bind it beyond loopback with a verifier.
 
 ## Developing: `shem dev`
 
@@ -1057,8 +1593,17 @@ shem restart counter null --crash -L --dry-run
 Memory keeps nothing to restart over, so `restart` refuses it. Deployed
 Cloudflare and Effect Cluster are not restarted from here: see
 [What differs between providers](/docs/providers/#what-differs-between-providers).
-Counting what resumed (`kept`: requests, triggers, timers, function
-calls) comes with `shem calls`'s store queries (ticket 67).
+On a store, the whole application's answer also counts what the new
+application found kept and took up: `"kept": {"requests", "triggers",
+"timers", "functionCalls"}`, requests sent again (submitted calls not
+yet delivered, and actors' own requests), triggers to apply, timers
+armed, and function calls kept (triggered, or at a time):
+
+```sh
+shem restart --url http://localhost:8787
+# {"restarted":true,"crash":false,"ms":410,
+#  "kept":{"requests":0,"triggers":0,"timers":1,"functionCalls":1}}
+```
 
 **Exit codes.** 0 restarted (also `"cut": false`); 2 a usage mistake
 (no `--url`; a server without the restart route; the one-actor form
@@ -1232,6 +1777,10 @@ command's, as JSON:
 | --- | --- | --- |
 | `list` | `target?` (an actor, or `fn/<name>`) | with a module |
 | `describe` | `target`, `method?` | with a module |
+| `actors` | `actor`, `limit?`, `after?` | always |
+| `inspect` | `actor`, and `key` or `id` | always |
+| `calls` | `actor`, `key`, `id` or `function`; filters, as below | always |
+| `events` | `actor?`, `key` or `id`, `wait?`, `limit?` | always |
 | `call` | target, `argument?`, `elements?`, `idempotencyKey?` | writes |
 | `trigger` | target, `argument?`, `at?`, `idempotencyKey?` | writes |
 | `create` | `actor`, `argument?` | writes |
@@ -1239,6 +1788,12 @@ command's, as JSON:
 | `attach` | `receipt` | writes |
 
 "Writes" are offered only with `--allow-writes` (Gating, below).
+
+`calls` takes `actor` (with `key` or `id` for one actor) or `function`,
+or neither for the whole application, and `state?`, `kinds?`,
+`idempotencyKey?`, `limit?` and `after?`, as `shem calls`'s flags.
+`events` waits `wait` seconds (default 5, at most 60) or until `limit`
+events, and answers `{"status": 200, "events": [...], "waited"}`.
 
 The target is named by its form, never guessed: `function` (a name), or
 `actor`, `method` and exactly one of `key` (the constructor's argument
@@ -1267,6 +1822,9 @@ submit {"actor":"counter","key":{"start":10},"method":"next"}
    "idempotencyKey":"..."}
 trigger {"function":"double","argument":2}
   {"status":202,"idempotencyKey":"..."}
+trigger {"function":"double","argument":2,"at":"2026-12-24T09:00:00Z"}
+  {"status":202,"at":"2026-12-24T09:00:00.000Z",
+   "timer":{"function":"double","timer":"t-..."},"idempotencyKey":"..."}
 ```
 
 Anything not done is a tool error (`isError`), never the server's end:
@@ -1311,8 +1869,11 @@ mistake at start (no module and no `--url`, a bad `--url`,
 are tool inputs here); 3 the application did not start, said once
 before serving; 130 on a signal.
 
-The inspection tools (`inspect`, `actors`, `calls`, `events`) join as
-their routes land.
+The inspection tools, `actors` and `inspect`, read only (`readOnlyHint`)
+and answer as `shem actors --json` and `shem inspect --json`, with their
+`status`. A router without an inspection verifier answers a tool error,
+status 403, saying inspection is off on that server. `calls` and
+`events` join as their routes land.
 
 ## Coding agents: the skill, `shem skill`
 
@@ -1684,9 +2245,16 @@ adding optional fields.
 | Command | stdout |
 | --- | --- |
 | `call`, `attach` | `Answer`; a stream's `Element` lines, then `StreamResult` |
-| `trigger` | `null` |
+| `trigger` | `null`; `--at` `TimerRef` |
 | `submit` | `Receipt` |
+| `cancel` | `Cancelled`; `--dry-run` `DryRun` |
+| `timers cancel` | `TimerCancelled`; `--dry-run` `DryRun` |
 | `create` | `Created` |
+| `actors` | the keys (text); `--json` `Actors`, each a `LiveActor` |
+| `inspect` | a summary; `--json` `Inspected`; `--state` the state's JSON |
+| `calls` | a line per call (text); `--json` `Calls`, each a `KeptCall` |
+| `events` | an `Event` line per event delivered |
+| `history` | text; `--json` `History`; `--raw` `OplogEntry` lines |
 | `list --json` | `Listed`; an actor's `ListedActor`; a `Signature` |
 | `describe --json` | `Described` |
 | `schema --openapi` | `OpenApi` |
@@ -1704,7 +2272,15 @@ adding optional fields.
 | `output-schema` | the document, an entry, or (`--list --json`) the names |
 | `--version --json` | `Version`, `{"version":"0.1.0"}` |
 
-On stderr, `call`, `trigger`, `submit`, `attach` and `create` write
+`Cancelled`'s `end` is a `ResultEnd` (`{"result": ...}`) or an `End`.
+A `KeptCall` of a timed call carries its `TimerRef` as `timer`.
+`Inspected`'s `mode` is an `InspectedMode`, `{"name", "state", "mode"}`,
+nested for a mode with modes of its own. `History`'s turns are each a
+`HistoryTurn`, their input and the wires they sent each a
+`HistoryWire`.
+
+On stderr, `call`, `trigger`, `submit`, `attach`, `cancel`, `timers
+cancel` and `create` write
 the wire's other ends, `End`: an `Error` (`{"error": ..., "issues"?:
 [Issue]}`), `Interrupted` (`{"interrupted":true}`) or a `Defect`
 (`{"defect": ..., "unavailable"?: Unavailable}`), as

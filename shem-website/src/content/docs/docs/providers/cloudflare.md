@@ -104,8 +104,78 @@ const use = Fn.implement(Use)(({ start }) => Effect.gen(function* () {
 
 ## Hosting
 
-`host` takes `actors` and `functions`, and refuses any other key. It
-returns the Durable Object class `ShemActor` and the `worker` to export.
+`host` takes `actors` and `functions`, and refuses any other key but
+`midCallBound`, `inspection` and `api`. It returns the Durable Object
+class `ShemActor` and the `worker` to export.
+
+`inspection` is the [inspection routes'](/docs/guides/http/#inspection-routes)
+verifier, or a function of the Worker's `env` giving one, so its secret
+is read from `env` (without one they answer 403). `api` gives the
+account REST API that lists the namespace's objects for
+[`shem actors`](/docs/guides/cli/#live-actors-shem-actors): a function
+of `env` answering `{ account, token }` (and `namespace` or `script`
+where several Workers have a `ShemActor` class); without it,
+`GET /<actor>` answers 501. [`shem inspect`](/docs/guides/cli/#one-actor-shem-inspect)
+needs no `api`: `GET /<actor>/<key>` asks the actor's own object, which
+reads its storage (snapshot, alarm timers, stored sends) and sends
+nothing. [`shem calls`](/docs/guides/cli/#what-is-kept-shem-calls) for
+one actor (`GET /?calls&actor=&key=`) also asks only its object (its
+receipts, alarm timers and stored sends); for an actor type, a function
+or the whole application it asks every object `api` lists, and without
+`api` answers 501. [`shem events`](/docs/guides/cli/#as-it-happens-shem-events)
+over the Worker (`GET /?events`) answers 501: a Worker has no stream
+of its objects' events. Each object writes each event it handles to
+its log as a line `shem-event {...}`, and `shem events --wrangler
+<worker>` reads them through `wrangler tail <worker> --format json`
+(Wrangler may sample a busy Worker's log, so lines can be missing
+there). Under `cloudflare-local` those lines are kept off the
+command's output.
+[`shem history`](/docs/guides/cli/#turn-by-turn-shem-history)
+(`GET /<actor>/<key>/history`) answers 501 (exit 5): an object keeps
+its actor's latest snapshot, not a history of its turns.
+[`shem cancel`](/docs/guides/cli/#cancelling-a-submitted-call-shem-cancel)
+(`POST /<actor>/<key>/<method>/receipts/<handle>/cancel`) asks the
+actor's object, which reads the receipt and interrupts a call still
+running (one parked on an alarm timer too), answering once it has
+ended.
+
+A call triggered at a time (`Trigger-At` on a method's route, on
+`POST /call` or on `/fn/<name>`) answers 202 with its timer's reference
+as the body and the timer's id (`t-` and a UUID) in `Shem-Timer`.
+[`shem timers cancel`](/docs/guides/cli/#cancelling-a-timed-trigger-shem-timers-cancel)
+(`POST /<actor>/<key>/<method>/timers/<id>/cancel`, `POST
+/fn/<name>/timers/<id>/cancel`) drops one that has not fired. An object
+has one alarm, so its timers are Shem's own list in its storage, each
+kept with its id, and the alarm is set for the earliest. An actor's
+timer is kept in its object, which the cancel reaches. A function's
+timer is kept in a function object named by the timer's id; one that
+Effect code in a function object triggers is kept in that object, and
+the one named by the id records where. The cancel deletes the timer
+from the list in one storage write, under the same lock the alarm
+holds when it takes due timers out, so exactly one of them has it.
+After `{"cancelled":true}` the call never runs, on Cloudflare, after an
+eviction or a restart, at-least-once delivery included. The answer is
+`{"cancelled":false}` once the alarm has taken the timer (it fired), after
+an earlier cancel, or for an id never made; an object keeps no record of
+a fired timer, so the answer has no `fired` time. The alarm is left as it
+is: if it wakes for a dropped timer, it finds nothing due and is set again
+for the earliest timer left. `shem calls` lists each pending timer with
+its reference and `shem inspect` with its id; in a function's
+implementation `Invocation.cancelTimer(ref)` cancels the same way.
+
+```ts
+const hosted = host({ actors: [counter], api: apiFromEnv,
+  inspection: (env) => Http.bearer({ token: env.SHEM_INSPECT_TOKEN }) })
+// wrangler secret put SHEM_CLOUDFLARE_API_TOKEN   (Workers Scripts Read)
+// wrangler secret put SHEM_INSPECT_TOKEN
+// vars: CLOUDFLARE_ACCOUNT_ID
+```
+
+A listing asks Cloudflare's List Objects for the namespace's object ids
+(10,000 a page), then each object that has stored data for the actor it
+holds, which wakes it: every object of the application, of every type,
+functions' and calls' too. Each actor stores its creation time and its
+last turn's time with its name, so the same read answers them.
 
 Its types check that the program is whole: `functions` implements every
 function the actors call, and every actor type they create or call is

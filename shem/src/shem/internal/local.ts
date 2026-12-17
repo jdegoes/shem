@@ -18,6 +18,10 @@ import type { AnyDef } from "./node.js"
 import type { Address, HostSnapshot, InOrder, Transport, Wire } from "./host.js"
 import { ActorHost, arrive, heardAll, mapExit, methodOf, SnapshotUndecodable } from "./host.js"
 import { unavailableExit, type UnavailableReason } from "./unavailable.js"
+import { endOf, keptCall, listed, storeActors, submittedCall, type CallEnd, type ListedActor, type ListedCall, type Stamps } from "./inspection.js"
+import { inspectedOf, type Inspected } from "./inspect.js"
+import { cancelledOf, endJsonOf, NOT_SUBMITTED, type Cancelled } from "./cancel.js"
+import { freshTimerId, TIMER_CANCELLED, TIMER_NOT_PENDING, type TimerCancelled, type TimerTarget } from "./timers.js"
 import { Schema } from "effect"
 import { fresh } from "../Idempotency.js"
 import { DEFAULT_LEASE, hasRoom, sizeOf } from "./bounds.js"
@@ -52,6 +56,10 @@ export interface SystemStore {
    *  and refuses the turn if the write is refused (the turn then runs again), so nothing leaves on a value the store
    *  may never hold. A store whose reads show only what it has made needs none. */
   readonly waiting?: (id: string) => Effect.Effect<void, unknown> | undefined
+  /** When an entry was first and last written (milliseconds), for a store that keeps them with each write (decision
+   *  496: no extra write; `sqliteStore` and `memoryStore` do): what `shem actors` lists as an actor's created and
+   *  active times. A store without it lists none. */
+  readonly stamps?: (id: string) => Stamps | undefined
 }
 interface ClientRecord {
   readonly actor: string
@@ -66,6 +74,11 @@ interface ClientRecord {
   held?: { readonly exit: Exit; readonly count: number }
   /** A submitted invocation's invoke, kept with its record until its actor has it, so a restart re-sends it. */
   invoke?: { readonly to: Address; readonly wire: Wire }
+  /** A submitted one's idempotency key, when it was submitted and when it ended (ms), kept in the record's own write
+   *  (`shem calls`, ticket 67, decision 496: the key is in its invoke only until delivered). */
+  key?: string
+  at?: number
+  endedAt?: number
 }
 type Impl = AnyDef & { readonly definition: ActorDefinitionBase<any, any, any> }
 export interface Events { readonly element: (v: unknown) => void; readonly end: (exit: Exit) => void }
@@ -97,7 +110,9 @@ const TRIGGERED_PREFIX = "~triggered/"
  *  record, so a restart finds every stored actor and resumes its pending work when its type is hosted (ticket 6:
  *  without them such a store's actors resumed only when each was next used). */
 const ACTOR_INDEX = "~actor/"
-interface Timer { readonly id: string; readonly at: number; readonly to: Address; readonly wire: Wire }
+interface Timer { readonly id: string; readonly at: number; readonly to: Address; readonly wire: Wire
+  /** when it was set (ms), for `shem calls` (ticket 67); none in a store from before */
+  readonly made?: number }
 
 /** What is stored for an actor: its host's snapshot, and the system's bookkeeping beside it (adversarial pass 107). */
 type Saved = HostSnapshot & {
@@ -149,8 +164,10 @@ export class LocalSystem {
   /** Whether a function call can run here now (an implementation of it is known): a call kept in the store waits for one
    *  rather than ending, so a restart that has not built the function's implementation yet does not lose it. */
   canCall?: (wire: Extract<Wire, { t: "call" }>) => boolean
-  /** Observes every wire delivered to an actor (the provider's event stream). */
-  observer?: (event: { readonly actor: string; readonly wire: Wire["t"]; readonly handle?: string; readonly method?: string }) => void
+  /** Observes every wire delivered to an actor (the provider's event stream), and each element and end an actor's
+   *  invocation answers a caller that is no actor (an HTTP or Effect caller), under that actor (ticket 68): what a
+   *  follower of an invocation called from outside sees of it. */
+  observer?: (event: { readonly actor: string; readonly wire: Wire["t"]; readonly handle?: string; readonly method?: string; readonly end?: CallEnd; readonly toCaller?: true }) => void
 
   constructor(readonly store?: SystemStore) {
     // (a store that cannot list its ids: the actors it holds, from their index entries; each entry is written once and
@@ -166,7 +183,7 @@ export class LocalSystem {
     if (saved) for (const [h, r] of JSON.parse(saved) as Array<[string, ClientRecord]>) {
       this.clients.set(h, r)
       // a submitted invocation whose invoke had not reached its actor: sent again (delivered once its type is hosted)
-      if (r.invoke && !r.outcome) this.queue.push([r.invoke.to, r.invoke.wire])
+      if (r.invoke && !r.outcome) { this.queue.push([r.invoke.to, r.invoke.wire]); this.resumedWork++; this.kept.requests++ }
     }
     // timers a previous process left (with a store, timers are durable): the one entry of a store from before (or one
     // that cannot list its ids), then each entry of its own
@@ -177,10 +194,16 @@ export class LocalSystem {
     if (legacyTimers) for (const t of JSON.parse(legacyTimers) as Array<Timer>) { if (migrate) this.migrating(() => store!.save(TIMER + t.id, JSON.stringify(t)), "moving a timer to an entry of its own"); this.arm(t) }
     if (migrate) this.migrating(() => store!.save(TIMERS, "[]"), "emptying the timers' one entry")
     for (const k of ids) if (k.startsWith(TIMER)) { const s = store!.load(k); if (s) this.arm(JSON.parse(s) as Timer) }
+    // (what of it is due now, which runs as the system starts: `shem inspect` says so, ticket 66)
+    const now = Date.now()
+    for (const t of this.timers.values()) { if (t.at <= now) this.resumedWork++; if (t.wire.t === "call") this.kept.functionCalls++; else this.kept.timers++ }
     // triggered requests a previous process sent and its receivers had not applied: sent again (at least once)
     const legacyTriggered = store?.load(TRIGGERED)
     const migrateTriggered = this.perKey && legacyTriggered !== undefined && legacyTriggered !== "[]"
-    const resend = (id: string, to: Address, wire: Wire) => { this.triggered.set(id, [to, wire]); this.queue.push([to, wire, id]) }
+    const resend = (id: string, to: Address, wire: Wire) => {
+      this.triggered.set(id, [to, wire]); this.queue.push([to, wire, id]); this.resumedWork++
+      if (wire.t === "call") this.kept.functionCalls++; else this.kept.triggers++
+    }
     // (each `[to, wire, sender?, turn?]`: one made by a turn its sender's snapshot does not hold is dropped, as below;
     // the one entry of a store that cannot list its ids names them too, adversarial pass 110)
     let stale = false
@@ -318,8 +341,8 @@ export class LocalSystem {
 
     /** Pending timers (scheduled wires), saved in the store when there is one. */
   private readonly timers = new Map<string, Timer>()
-  private schedule(to: Address, wire: Wire, at: number, done?: (ok: boolean, error?: unknown) => void): void {
-    const t: Timer = { id: fresh(), at, to, wire }
+  private schedule(to: Address, wire: Wire, at: number, done?: (ok: boolean, error?: unknown) => void, id: string = fresh()): void {
+    const t: Timer = { id, at, to, wire, made: Date.now() }
     // saved, then armed: a save the store refuses throws before the timer is armed (armed first, a schedule its caller
     // heard refused fired anyway, adversarial pass 107); inside a turn, saved with it and armed once it is
     const held = this.holding
@@ -407,17 +430,54 @@ export class LocalSystem {
   /** Invoke a method at a time, durably (fire and forget). */
   // (`done` once the timer is saved and armed, or refused: a refusal reaches the caller before anything is armed,
   // adversarial pass 107)
-  invokeAt(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, at: number, key: string = fresh(), done: (ok: boolean, error?: unknown) => void = (ok, e) => { if (!ok) throw e }): void {
+  // (its timer's id, `t-...` and unguessable, answered: the reference `triggerAt` returns, which `cancelTimer` takes,
+  // ticket 71)
+  invokeAt(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, at: number, key: string = fresh(), done: (ok: boolean, error?: unknown) => void = (ok, e) => { if (!ok) throw e }, timer: string = freshTimerId()): string {
     const m = methodOf(d, method)
-    this.schedule({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle: `t-${fresh()}`, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "void" } }, at, done)
+    this.schedule({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle: `t-${fresh()}`, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "void" } }, at, done, timer)
+    return timer
+  }
+  /**
+   * Drop a timed trigger that has not fired (ticket 71): one this system keeps armed, to `target`, is taken out of memory
+   * and then out of the store, and answered `cancelled: true` once the store has the removal (a restart never arms it
+   * again); one fired (its wire on its way, or applied), cancelled before, never made, or to another target answers
+   * `cancelled: false`. Firing takes a timer out of the armed ones in the same callback that queues its wire, and this
+   * runs in one callback too, so exactly one of them has it. A removal the store refuses arms it again and fails.
+   */
+  cancelTimer(target: TimerTarget, id: string, done: (c: TimerCancelled) => void, fail: (e: unknown) => void): void {
+    if (this.stopped) { done(TIMER_NOT_PENDING); return }
+    this.whenOpen(() => {
+      const t = this.timers.get(id)
+      const mine = t !== undefined && t.wire.t !== "end" && (t.wire as { replyTo?: { kind: string } }).replyTo?.kind === "void" && ("fn" in target
+        ? t.to.kind === "function" && t.to.name === target.fn && t.wire.t === "call"
+        : t.to.kind === "actor" && t.to.actor === target.actor && t.to.key === this.respell(target.actor, target.key) && t.wire.t === "invoke" && t.wire.method === target.method)
+      if (!mine) return done(TIMER_NOT_PENDING)
+      this.timers.delete(id)
+      const h = this.handles.get(id)
+      if (h !== undefined) { clearTimeout(h); this.handles.delete(id) }
+      const store = this.store
+      if (this.stopped || !store) return done(TIMER_CANCELLED)
+      this.write(() => this.perKey ? (store.remove ? store.remove(TIMER + id) : store.save(TIMER + id, "")) : this.saveTimers(), (ok, e) => {
+        if (ok) return done(TIMER_CANCELLED)
+        this.arm(t)
+        fail(e)
+      })
+    })
+  }
+  /** A key respelled through its type's definition, as every delivery respells it (the key as hosted here). */
+  private respell(actor: string, key: string): string {
+    const impl = this.impls.get(actor)
+    if (impl === undefined) return key
+    try { return respelled(impl.definition, key) } catch { return key }
   }
 
   /** Call a function at a time, durably (fire and forget, from Effect code; `argument` its JSON): a timer whose wire is
    *  the call, kept in the store until the call has ended, so a restart before then runs it (ticket 1: it ran in the
    *  caller's process, and a restart before its time lost it). */
-  callAt(name: string, argument: unknown, at: number, key: string, handle: string = `ft-${fresh()}`, done: (ok: boolean, error?: unknown) => void = (ok, e) => { if (!ok) throw e }): void {
-    if (this.stopped) { this.defect(`a triggerAt of ${name} after its provider stopped (its Layer's scope closed): keep the provider's Layer for as long as its clients are used`); return done(true) }
-    this.schedule({ kind: "function", name }, { t: "call", handle, name, argument, key, replyTo: { kind: "void" } }, at, done)
+  callAt(name: string, argument: unknown, at: number, key: string, handle: string = `ft-${fresh()}`, done: (ok: boolean, error?: unknown) => void = (ok, e) => { if (!ok) throw e }, timer: string = freshTimerId()): string {
+    if (this.stopped) { this.defect(`a triggerAt of ${name} after its provider stopped (its Layer's scope closed): keep the provider's Layer for as long as its clients are used`); done(true); return timer }
+    this.schedule({ kind: "function", name }, { t: "call", handle, name, argument, key, replyTo: { kind: "void" } }, at, done, timer)
+    return timer
   }
 
   private readonly transport: Transport = {
@@ -527,7 +587,7 @@ export class LocalSystem {
             // (a turn refused after this write: the request leaves memory and the one entry, or it stayed in both for
             // good, never sent, and a restart applied the request of a turn never applied, pass 109)
             () => Effect.sync(() => { held?.undoFns.push(() => { this.triggered.delete(id); this.drop(TRIGGERED) }) }))
-        }), () => { if (!this.triggered.has(id)) this.triggered.set(id, [to, wire]); this.queue.push([to, wire, id]) })
+        }), () => { if (!this.triggered.has(id)) this.triggered.set(id, [to, wire]); this.triggeredAt.set(id, Date.now()); this.queue.push([to, wire, id]) })
       }
       later(undefined, () => { this.queue.push([to, wire]) })
     },
@@ -693,6 +753,8 @@ export class LocalSystem {
     } catch (e) { return refused(e) }
     this.write(() => writes, (ok, e) => {
       if (!ok) return refused(e)
+      // (without a store, an actor's times and turn are kept here, as a store keeps them with its snapshot: ticket 65)
+      if (!this.store) this.stamp(keyOf(h.id), held.meta?.turn)
       for (const s of held.sends) s()
       then(true)
     })
@@ -905,7 +967,7 @@ export class LocalSystem {
     // (a store refusing the rewrite of the one entry is a defect here, never an exception out of a timer's callback)
     try {
       if (this.firing.delete(id)) this.drop(this.perKey ? TIMER + id : TIMERS)
-      else if (this.triggered.delete(id)) this.drop(this.perKey ? TRIGGERED_PREFIX + id : TRIGGERED)
+      else if (this.triggered.delete(id)) { this.triggeredAt.delete(id); this.drop(this.perKey ? TRIGGERED_PREFIX + id : TRIGGERED) }
     } catch (e) { this.defect(`removing ${id} from the store: ${e instanceof Error ? e.message : String(e)}`) }
   }
   /** Function calls kept in the store whose function has no implementation here yet, in order: run once one is. */
@@ -941,7 +1003,12 @@ export class LocalSystem {
   private deliverToActor(to: Extract<Address, { kind: "actor" }>, wire: Wire, kept: string | undefined, then: (parked: boolean) => void): void {
     // the key respelled through its definition (an id may come in an argument, spelled as its sender spelled it)
     const id = { actor: to.actor, key: respelled(this.impls.get(to.actor)?.definition, to.key) } as ActorId<string>
-    if (wire.t === "init") { if (!this.hosts.has(keyOf(id)) && this.store?.load(keyOf(id)) === undefined) this.pendingInit.set(keyOf(id), wire.argument); return this.host(id, () => then(false)) }
+    if (wire.t === "init") {
+      // (a creation, observed as every other wire delivered: ticket 68)
+      this.observer?.({ actor: keyOf(id), wire: "init" })
+      if (!this.hosts.has(keyOf(id)) && this.store?.load(keyOf(id)) === undefined) this.pendingInit.set(keyOf(id), wire.argument)
+      return this.host(id, () => then(false))
+    }
     const k = keyOf(id)
     // (behind a delivery the store refused: held, in order, until it is retried)
     const blocked = this.blocked.get(k)
@@ -1002,7 +1069,7 @@ export class LocalSystem {
           return then(false)
         }
         // (once: not again when a message that waited for room is tried again)
-        if (this.delivering === undefined || !this.observed.has(this.delivering)) this.observer?.({ actor: keyOf(id), wire: wire.t, ...("handle" in wire ? { handle: wire.handle } : {}), ...(wire.t === "invoke" ? { method: wire.method } : {}) })
+        if (this.delivering === undefined || !this.observed.has(this.delivering)) this.observer?.({ actor: keyOf(id), wire: wire.t, ...("handle" in wire ? { handle: wire.handle } : {}), ...(wire.t === "invoke" ? { method: wire.method } : {}), ...(wire.t === "end" ? { end: endOf(wire.exit) } : {}) })
         // a request re-sent (a restart) that this actor still serves: the elements it sent and its caller's snapshot
         // does not hold are sent again (the caller drops those it has, by number)
         if (wire.t === "invoke" && h.serves(wire.handle)) for (const w of this.emitted.get(wire.handle)?.wires ?? []) this.queue.push([wire.replyTo, w])
@@ -1133,6 +1200,8 @@ export class LocalSystem {
           const ready = got.ready
           if (r.durable && ready.length === 0) this.saveClientsLater()
           if (r.durable && ready.length > 0) { r.elements.push(...ready); this.saveClientsLater() }
+          // (each element the caller now has, in order, once: what a follower sees of the invocation, ticket 68)
+          if (this.observer !== undefined) for (let n = 0; n < ready.length; n++) this.observer({ actor: r.actor, wire: "element", handle: to.id, toCaller: true })
           const l = this.listeners.get(to.id)
           if (l) for (const v of ready) this.notices.push(() => l.element(v))
           // (the element its held end waited for: the end follows it)
@@ -1157,6 +1226,9 @@ export class LocalSystem {
   /** A client record's call ended (`outcome`): kept, if durable, and told to whoever listens. */
   private ended(handle: string, r: ClientRecord, outcome: Exit): void {
     r.outcome = outcome
+    // (the end its caller hears, under the actor that served it: what a follower sees of the invocation, ticket 68)
+    this.observer?.({ actor: r.actor, wire: "end", handle, end: endOf(outcome), toCaller: true })
+    if (r.durable) r.endedAt = Date.now()
     delete r.held
     delete r.invoke
     if (r.durable) this.saveClientsLater(); else this.clients.delete(handle)
@@ -1187,7 +1259,7 @@ export class LocalSystem {
         if (!k.startsWith(`${actorType}/`)) return next()
         this.host({ actor: actorType, key: k.slice(actorType.length + 1) } as ActorId<string>, (h) => {
           // its pending requests (the triggered requests it left are re-sent as the system starts)
-          if (h) for (const [handle, o] of h.pendingCalls()) if (!this.functionPorts.has(handle)) this.resend(h, handle, o.callee)
+          if (h) for (const [handle, o] of h.pendingCalls()) if (!this.functionPorts.has(handle)) { this.resend(h, handle, o.callee); this.resumedWork++; this.kept.requests++ }
           next()
         })
       }, () => { this.run() })
@@ -1232,6 +1304,7 @@ export class LocalSystem {
     const ctor = (by ?? impl?.definition)?.constructorSchema
     const encoded = ctor ? encode(ctor, argument) : argument
     this.pendingInit.set(keyOf(id), encoded) // as an init wire carries it
+    if (!this.store) this.stamp(keyOf(id))
     this.whenOpen(() => {
       const start = () => { this.host(id, () => { this.run(); done(id) }) } // (and what its start sent)
       // recorded in the store as an actor's creation is (`send`), so a restart knows it was created
@@ -1284,7 +1357,7 @@ export class LocalSystem {
     const wire: Wire = { t: "invoke", handle, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "client", id: handle } }
     const record = () => {
       // (a submitted one keeps its invoke with its record, durably, until its actor has it: a restart re-sends it)
-      this.clients.set(handle, { actor: keyOf(id), method, durable, elements: [], ...(durable ? { invoke: { to, wire } } : {}) })
+      this.clients.set(handle, { actor: keyOf(id), method, durable, elements: [], ...(durable ? { invoke: { to, wire }, key, at: Date.now() } : {}) })
       if (events) this.listeners.set(handle, this.decoding(m, events))
       // (a call that streams, not a receipt's: what its caller holds unread bounds the actor's turns, `bounds.ts`)
       if (events && !durable && m.schemas.emits.ast._tag !== "Never") this.unread.set(handle, { sizes: [], chars: 0 })
@@ -1361,9 +1434,29 @@ export class LocalSystem {
     }
     settle()
   }
+  /**
+   * Cancel a submitted invocation (ticket 70): interrupted as `interrupt` does (a caller going away), and answered once
+   * it has ended, its end kept (a listener is told only once the store has its write, `notify`): whether this cancel
+   * ended it, and its end. An end reached before the interruption is its end (`cancelled: false`); one already reached
+   * is answered at once. A handle this system keeps no submitted record of, or one of another method or actor type (a
+   * receipt rebuilt from its parts), is no invocation of the receipt: nothing is interrupted, as `attach` treats it.
+   */
+  cancel(d: ActorDefinitionBase<any, any, any>, method: string, handle: string, done: (c: Cancelled) => void): void {
+    if (this.stopped) { done(NOT_SUBMITTED); return }
+    this.whenOpen(() => {
+      const r = this.clients.get(handle)
+      if (!r?.durable || r.method !== method || r.actor.slice(0, r.actor.indexOf("/")) !== d.name) return done(NOT_SUBMITTED)
+      if (r.outcome) return done(cancelledOf(true, endJsonOf(r.outcome)))
+      const mine: Events = { element: () => {}, end: (x) => done(cancelledOf(false, endJsonOf(x))) }
+      const before = this.listeners.get(handle)
+      this.listeners.set(handle, before ? { element: (v) => { before.element(v) }, end: (x) => { before.end(x); mine.end(x) } } : mine)
+      this.interrupt(handle)
+    })
+  }
   /** A client record's end: its outcome, kept (a submitted one) or gone (a call's), and its listeners told. */
   private endClient(handle: string, r: ClientRecord, outcome: Exit): void {
     r.outcome = outcome
+    if (r.durable) r.endedAt = Date.now()
     delete r.invoke
     if (r.durable) this.saveClientsLater(); else this.clients.delete(handle)
     const l = this.listeners.get(handle)
@@ -1392,5 +1485,93 @@ export class LocalSystem {
   tree(id: ActorId<string>) { return this.hosts.get(keyOf(id))?.tree() }
   /** The ids of the actors running here. */
   ids(): ReadonlyArray<string> { return [...this.hosts.keys()] }
+  /** How much pending work a store held that this system took up as it started: timers due, triggered requests and
+   *  submitted invocations sent again, and requests its actors made re-sent (`shem inspect` notes it, ticket 66). */
+  resumedWork = 0
+  /** What of it, by kind (`shem restart`'s `kept`, ticket 72): requests re-sent (submitted invocations, and requests its
+   *  actors made), triggers to apply, timers armed, and function calls kept (triggered, or at a time). */
+  readonly kept = { requests: 0, triggers: 0, timers: 0, functionCalls: 0 }
+  /** When each triggered request kept in memory was made (ms; after a restart, the store's stamp of its entry). */
+  private readonly triggeredAt = new Map<string, number>()
+  /**
+   * The calls this system keeps for later (ticket 67), in no order: each submitted invocation's record (a receipt's,
+   * running or ended: kept for as long as it can be attached), each triggered request not yet applied (an invoke no
+   * caller waits on, or a function call), and each call at a time not yet run (a timer whose wire is one). Without a
+   * store, a trigger is applied as it is delivered, and kept nowhere. Reads only.
+   */
+  calls(): Array<ListedCall> {
+    const out: Array<ListedCall> = []
+    for (const [handle, r] of this.clients) {
+      if (!r.durable) continue
+      const slash = r.actor.indexOf("/")
+      out.push(submittedCall(r.actor.slice(0, slash), r.actor.slice(slash + 1), r.method, handle, r.outcome, { ...(r.key === undefined ? {} : { key: r.key }), ...(r.at === undefined ? {} : { submitted: r.at }), ...(r.endedAt === undefined ? {} : { ended: r.endedAt }) }))
+    }
+    const stamp = (entry: string) => this.perKey ? this.store?.stamps?.(entry)?.created : undefined
+    for (const [id, [to, wire]] of this.triggered) {
+      const c = keptCall(to, wire, undefined, this.triggeredAt.get(id) ?? stamp(TRIGGERED_PREFIX + id))
+      if (c !== undefined) out.push(c)
+    }
+    // (a timer still armed carries its reference, ticket 71; one firing is no longer cancellable)
+    for (const t of this.firing.values()) {
+      const c = keptCall(t.to, t.wire, t.at, t.made ?? stamp(TIMER + t.id))
+      if (c !== undefined) out.push(c)
+    }
+    for (const t of this.timers.values()) {
+      const c = keptCall(t.to, t.wire, t.at, t.made ?? stamp(TIMER + t.id), t.id)
+      if (c !== undefined) out.push(c)
+    }
+    return out
+  }
+  /**
+   * One actor, read-only (ticket 66): its snapshot (the store's, else the one running here), the timers scheduled to it,
+   * and no stored sends (a turn's sends leave as it commits); `undefined` for one that does not exist (no snapshot:
+   * never created, or an argument key never called), which this does not start. Nothing is woken or written.
+   */
+  inspect(given: ActorId<string>): Inspected | undefined {
+    const impl = this.impls.get(given.actor)
+    if (impl === undefined) return undefined
+    const id = { actor: given.actor, key: respelled(impl.definition, given.key) } as ActorId<string>
+    const k = keyOf(id)
+    let snapshot: HostSnapshot | undefined
+    if (this.store) { const saved = this.store.load(k); if (saved !== undefined && saved !== "") snapshot = JSON.parse(saved) as HostSnapshot }
+    else snapshot = this.hosts.get(k)?.snapshot()
+    if (snapshot === undefined) return undefined
+    // (a timed trigger still armed with its timer's id, ticket 71; one firing is no longer cancellable)
+    const mine = (t: Timer) => t.to.kind === "actor" && t.to.actor === id.actor && t.to.key === id.key
+    const triggered = (t: Timer) => t.wire.t === "invoke" && (t.wire as { replyTo?: { kind: string } }).replyTo?.kind === "void"
+    const timers = [...[...this.firing.values()].filter(mine), ...[...this.timers.values()].filter(mine).map((t) => triggered(t) ? { ...t, timer: t.id } : t)]
+    return inspectedOf(impl, id, snapshot, timers, [])
+  }
+  /** Without a store: when each actor was created and last ran a turn, and that turn (a store keeps them itself). */
+  private readonly stamps = new Map<string, { readonly created: number; active: number; turn?: number }>()
+  private stamp(k: string, turn?: number): void {
+    const now = Date.now()
+    const s = this.stamps.get(k)
+    if (s === undefined) this.stamps.set(k, { created: now, active: now, ...(turn === undefined ? {} : { turn }) })
+    else { s.active = now; if (turn !== undefined) s.turn = turn }
+  }
+  /**
+   * The live actors of type `actor` (ticket 65), in no order: with a store, every actor it holds (its snapshot, or the
+   * record of its creation) and every one running here; without one, every one this system has hosted or created.
+   * Reads only: no actor is woken, and nothing is written.
+   */
+  list(actor: string): ReadonlyArray<ListedActor> {
+    const prefix = `${actor}/`
+    const store = this.store
+    if (store === undefined) {
+      const keys = new Set<string>()
+      for (const k of [...this.hosts.keys(), ...this.pendingInit.keys(), ...this.stamps.keys()]) if (k.startsWith(prefix)) keys.add(k)
+      return [...keys].map((k) => {
+        const s = this.stamps.get(k)
+        return listed(k.slice(prefix.length), s === undefined ? [] : [s as Stamps], s?.turn)
+      })
+    }
+    const ids = store.ids?.() ?? [...this.indexed]
+    const found = storeActors(store, ids, actor, [INIT])
+    // (one running here whose first snapshot is still being written: listed too, its times not known yet)
+    const have = new Set(found.map((a) => a.key))
+    for (const k of [...this.hosts.keys(), ...this.pendingInit.keys()]) if (k.startsWith(prefix) && !have.has(k.slice(prefix.length))) found.push(listed(k.slice(prefix.length), [], undefined))
+    return found
+  }
 }
 void showId

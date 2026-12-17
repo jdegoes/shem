@@ -4,8 +4,90 @@
   "title": "shem's output",
   "description": "Each command's stdout lines and stderr lines. stdoutJson says when stdout is JSON; stderr's lines are each JSON (a wire end, or with --json Shem's own Message) or, without --json, shem: <text>; passthrough names another program's lines stderr carries unchanged; prompt, when a command asks a question on stderr (a line ending in [y/N]); textWith, a flag that makes stdout text unless --json is given too. Exit codes: 0 done, 1 the call failed, 2 a usage mistake, 3 no application answered, 4 not authorized, 5 not supported here, 130 a signal.",
   "$defs": {
+    "Actors": {
+      "type": "object",
+      "properties": {
+        "actor": {
+          "type": "string"
+        },
+        "actors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LiveActor"
+          }
+        },
+        "next": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "actor",
+        "actors",
+        "next"
+      ],
+      "additionalProperties": true,
+      "description": "actors --json (and GET /<actor>): the actor type, a page of its live actors in key order, and the cursor of the next page (--after), null on the last"
+    },
     "Answer": {
       "description": "a call's result: any JSON value, as the target's result Schema has it (shem list --json, shem describe give it; output-schema leaves it open)"
+    },
+    "Calls": {
+      "type": "object",
+      "properties": {
+        "calls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KeptCall"
+          }
+        },
+        "next": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "calls",
+        "next"
+      ],
+      "additionalProperties": true,
+      "description": "calls --json (and GET /?calls): a page of the calls the provider keeps, timed calls first by due time, then the rest by handle, and the cursor of the next page (--after), null on the last"
+    },
+    "Cancelled": {
+      "type": "object",
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResultEnd"
+            },
+            {
+              "$ref": "#/$defs/End"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cancelled",
+        "end"
+      ],
+      "additionalProperties": true,
+      "description": "cancel (and POST /<actor>/<key>/<method>/receipts/<handle>/cancel): whether this cancel ended the call (false: it had already ended, or the handle names no call of the receipt), and its end: {result}, {error}, {interrupted: true} or {defect}. Exit 0 either way"
     },
     "Created": {
       "type": "object",
@@ -209,6 +291,26 @@
       "additionalProperties": true,
       "description": "doctor --json: ok, and each check's id, status, what it found and (a warning or failure) one way to fix it"
     },
+    "DryRun": {
+      "type": "object",
+      "properties": {
+        "dryRun": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "route": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "dryRun",
+        "route"
+      ],
+      "additionalProperties": true,
+      "description": "cancel --dry-run and timers cancel --dry-run: the request it would send (POST and the path), sent not"
+    },
     "Element": {
       "type": "object",
       "properties": {
@@ -250,6 +352,216 @@
       ],
       "additionalProperties": true,
       "description": "an error end, on stderr: the target's typed error (exit 1, HTTP 422), or a refusal (exit 2: 400 a value that does not decode, with issues; 404 nothing of the name; exit 4: 401, 403)"
+    },
+    "Event": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "wire": {
+          "type": "string",
+          "enum": [
+            "init",
+            "invoke",
+            "call",
+            "element",
+            "end"
+          ]
+        },
+        "method": {
+          "type": "string"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "end": {
+          "type": "string",
+          "enum": [
+            "result",
+            "error",
+            "interrupted",
+            "defect"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "actor",
+        "key",
+        "wire"
+      ],
+      "additionalProperties": true,
+      "description": "events (and each line of GET /?events): one wire delivered to an actor, or an element or end an actor's invocation answered a caller that is no actor: when it was seen (ISO 8601), the actor type and key, the wire's kind, an invoke's method, the handle where the wire has one, an end's tag (never its value)"
+    },
+    "History": {
+      "type": "object",
+      "properties": {
+        "actor": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "turns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HistoryTurn"
+          }
+        },
+        "next": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "Infinity",
+                "-Infinity",
+                "NaN"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "starts": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "actor",
+        "key",
+        "turns",
+        "next"
+      ],
+      "additionalProperties": true,
+      "description": "history --json (and GET /<actor>/<key>/history where a router serves it): the actor, a page of its turns oldest first, the turn to page after for the next page (--after), null on the last, and where the log starts (creation, or its first entry)"
+    },
+    "HistoryTurn": {
+      "type": "object",
+      "properties": {
+        "turn": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "Infinity",
+                "-Infinity",
+                "NaN"
+              ]
+            }
+          ]
+        },
+        "at": {
+          "type": "string"
+        },
+        "input": {
+          "$ref": "#/$defs/HistoryWire"
+        },
+        "sent": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "wire": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "argument": {},
+              "value": {},
+              "end": {},
+              "omitted": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "to"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "state": {}
+      },
+      "required": [
+        "turn",
+        "at",
+        "input",
+        "sent"
+      ],
+      "additionalProperties": true,
+      "description": "one turn of an actor's history: its number (from 1, where the log starts), the log's time (ISO 8601), the wire it applied, the wires it sent where the log shows them (to: external for a caller that is no actor, else the agent it went to), and its state after where kept ({omitted: bytes} where the platform left the body out)"
+    },
+    "HistoryWire": {
+      "type": "object",
+      "properties": {
+        "wire": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "argument": {},
+        "value": {},
+        "end": {},
+        "omitted": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "Infinity",
+                "-Infinity",
+                "NaN"
+              ]
+            }
+          ]
+        }
+      },
+      "additionalProperties": true,
+      "description": "a wire in a history: its kind and what the log shows of it (an invoke's method, handle and argument; a call's function name; an element's value; an end's outcome, {result}, {error}, {interrupted} or {defect}, or only its tag where only that is logged); omitted (bytes) where the platform left the body out"
     },
     "Initialized": {
       "type": "object",
@@ -293,6 +605,183 @@
       ],
       "additionalProperties": true,
       "description": "init --json: the folder, the template's provider, the files written (written: false with --dry-run), those --force replaced, and the next commands"
+    },
+    "Inspected": {
+      "type": "object",
+      "properties": {
+        "actor": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "Infinity",
+                "-Infinity",
+                "NaN"
+              ]
+            }
+          ]
+        },
+        "readable": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "state": {},
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InspectedMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "calls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "slot": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "handle": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "slot",
+              "key",
+              "target",
+              "handle"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "serving": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "handle": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string"
+              },
+              "caller": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "handle",
+              "method",
+              "caller"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "timers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "wire": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string"
+              },
+              "timer": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "wire"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "outbox": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "to": {
+                "type": "string"
+              },
+              "wire": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "to",
+              "wire"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "actor",
+        "key",
+        "turn",
+        "readable",
+        "state",
+        "mode",
+        "calls",
+        "serving",
+        "timers",
+        "outbox"
+      ],
+      "additionalProperties": true,
+      "description": "inspect --json (and GET /<actor>/<key>): one actor, read-only: its key, turn, whether the running code can read its snapshot (reason, if not), its state as its state Schema encodes it (unreadable: the stored tree, undivided), its active mode, its open calls (slot, key, target, handle), the invocations it serves (handle, method, caller: an actor's id, fn/<name> or external), its timers (at, wire, method for a triggered call, and its timer id while it can be cancelled) and its outbox (sends stored and not yet delivered)"
+    },
+    "InspectedMode": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "state": {},
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InspectedMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "state",
+        "mode"
+      ],
+      "additionalProperties": true,
+      "description": "an actor's active mode: its name, its state as stored (null for a mode that is a call), and the mode active within it (a Mode.make with modes of its own), or null"
     },
     "Interrupted": {
       "type": "object",
@@ -364,6 +853,102 @@
     "JsonSchema": {
       "description": "a Schema, as JSON Schema 2020-12"
     },
+    "KeptCall": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "submitted",
+            "triggered",
+            "timed",
+            "open"
+          ]
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "actor": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "actor",
+                "key",
+                "method"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "fn": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "fn"
+              ],
+              "additionalProperties": true
+            }
+          ]
+        },
+        "handle": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "running",
+            "pending",
+            "ended"
+          ]
+        },
+        "end": {
+          "type": "string",
+          "enum": [
+            "result",
+            "error",
+            "interrupted",
+            "defect"
+          ]
+        },
+        "at": {
+          "type": "string"
+        },
+        "receipt": {
+          "$ref": "#/$defs/Receipt"
+        },
+        "idempotencyKey": {
+          "type": "string"
+        },
+        "submitted": {
+          "type": "string"
+        },
+        "ended": {
+          "type": "string"
+        },
+        "timer": {
+          "$ref": "#/$defs/TimerRef"
+        }
+      },
+      "required": [
+        "kind",
+        "target",
+        "handle",
+        "status"
+      ],
+      "additionalProperties": true,
+      "description": "one call a provider keeps: its kind (submitted: a receipt's; triggered: not yet applied; timed: not yet run; open: an invocation one actor serves now), its target (an actor's method, its key as Shem prints it, or a function), its handle, its status (running, pending, or ended with end, its tag: result, error, interrupted, defect; not its value, which attach reads), a timed call's due time at, a submitted call's receipt (for attach @-), a timed call's timer reference while it can be cancelled (for timers cancel @-), and idempotencyKey, submitted and ended (ISO 8601) where the provider keeps or stores them"
+    },
     "Listed": {
       "type": "object",
       "properties": {
@@ -411,6 +996,40 @@
       "additionalProperties": true,
       "description": "an actor: its name, its key's Schema (the constructor's argument), its methods"
     },
+    "LiveActor": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "created": {
+          "type": "string"
+        },
+        "active": {
+          "type": "string"
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "Infinity",
+                "-Infinity",
+                "NaN"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": true,
+      "description": "one live actor: its key as Shem prints it (for call, inspect); created and active (ISO 8601) where the provider keeps or stores them; turn where it can be read without waking it"
+    },
     "Message": {
       "type": "object",
       "properties": {
@@ -453,6 +1072,33 @@
       ],
       "additionalProperties": true,
       "description": "the application's OpenAPI 3.1 document"
+    },
+    "OplogEntry": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "Infinity",
+                "-Infinity",
+                "NaN"
+              ]
+            }
+          ]
+        },
+        "entry": {}
+      },
+      "required": [
+        "index",
+        "entry"
+      ],
+      "additionalProperties": true,
+      "description": "history --golem --raw: one of Golem's oplog entries as golem agent oplog --format json prints it ($type agent.oplog), unmapped"
     },
     "Receipt": {
       "type": "object",
@@ -860,6 +1506,78 @@
           "items": {
             "type": "string"
           }
+        },
+        "kept": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "triggers": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "timers": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "functionCalls": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "requests",
+            "triggers",
+            "timers",
+            "functionCalls"
+          ],
+          "additionalProperties": true
         }
       },
       "required": [
@@ -867,7 +1585,18 @@
         "crash"
       ],
       "additionalProperties": true,
-      "description": "restart's answer: restarted (false with --dry-run, which gives the url or the Golem commands, run), crash, ms; one actor's actor and key, and on Golem cut (whether a turn was cut)"
+      "description": "restart's answer: restarted (false with --dry-run, which gives the url or the Golem commands, run), crash, ms; the whole application on a store, kept: the work the new application found kept and took up (requests re-sent, triggers to apply, timers armed, function calls kept); one actor's actor and key, and on Golem cut (whether a turn was cut)"
+    },
+    "ResultEnd": {
+      "type": "object",
+      "properties": {
+        "result": {}
+      },
+      "required": [
+        "result"
+      ],
+      "additionalProperties": true,
+      "description": "a call's end with its result (as an attach's last line spells it)"
     },
     "Serving": {
       "type": "object",
@@ -1013,6 +1742,76 @@
       ],
       "additionalProperties": true,
       "description": "a named target: its name, url (a password shown as ***) or in-process provider, its header names (never values), and its file"
+    },
+    "TimerCancelled": {
+      "type": "object",
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        },
+        "fired": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "additionalProperties": true,
+      "description": "timers cancel (and POST .../timers/<id>/cancel): true when the timer was pending and is dropped (its call never runs); false when it is not pending: it fired, was cancelled before, or never existed (fired, its time, where the provider keeps it). Exit 0 either way"
+    },
+    "TimerRef": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "actor": {
+              "type": "object",
+              "properties": {
+                "actor": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "actor",
+                "key"
+              ],
+              "additionalProperties": true
+            },
+            "method": {
+              "type": "string"
+            },
+            "timer": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "actor",
+            "method",
+            "timer"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "function": {
+              "type": "string"
+            },
+            "timer": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "function",
+            "timer"
+          ],
+          "additionalProperties": true
+        }
+      ],
+      "description": "trigger --at's timer reference (and a Trigger-At 202's body): where the timer is kept (an actor's method, its key as Shem prints it, or a function) and its opaque id (also in the 202's Shem-Timer header); timers cancel takes it"
     },
     "Unavailable": {
       "type": "object",
@@ -1485,10 +2284,17 @@
       }
     },
     "trigger": {
-      "description": "null once the call is sent; a refusal on stderr",
+      "description": "null once the call is sent; with --at, once it is kept, its timer's reference (TimerRef, for timers cancel); a refusal on stderr",
       "stdoutJson": "always",
       "stdout": {
-        "type": "null"
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "$ref": "#/$defs/TimerRef"
+          }
+        ]
       },
       "stderr": {
         "anyOf": [
@@ -1545,6 +2351,72 @@
         ]
       }
     },
+    "cancel": {
+      "description": "how the submitted call ended, once it has (Cancelled), whether this cancel ended it or not; --dry-run: the request (DryRun); when it cancelled nothing, a note on stderr",
+      "stdoutJson": "always",
+      "stdout": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Cancelled"
+          },
+          {
+            "$ref": "#/$defs/DryRun"
+          }
+        ]
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/End"
+          },
+          {
+            "$ref": "#/$defs/Unsupported"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      },
+      "prompt": "before it cancels, on a terminal, without --yes"
+    },
+    "timers": {
+      "description": "timers needs a subcommand (timers cancel): usage mistakes only",
+      "stdoutJson": "never",
+      "stdout": {
+        "description": "text, not JSON: nothing"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      }
+    },
+    "timers cancel": {
+      "description": "whether the timed trigger was dropped (TimerCancelled), true or false; --dry-run: the request (DryRun); when it dropped nothing, a note on stderr",
+      "stdoutJson": "always",
+      "stdout": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TimerCancelled"
+          },
+          {
+            "$ref": "#/$defs/DryRun"
+          }
+        ]
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/End"
+          },
+          {
+            "$ref": "#/$defs/Unsupported"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      },
+      "prompt": "before it cancels, on a terminal, without --yes"
+    },
     "create": {
       "description": "the actor's fresh key",
       "stdoutJson": "always",
@@ -1561,6 +2433,116 @@
           }
         ]
       }
+    },
+    "actors": {
+      "description": "--json: a page of the type's live actors (Actors); their keys, one per line, otherwise (and, when more remain, a more: line on stderr)",
+      "stdoutJson": "--json",
+      "stdout": {
+        "$ref": "#/$defs/Actors"
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/End"
+          },
+          {
+            "$ref": "#/$defs/Unsupported"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      }
+    },
+    "inspect": {
+      "description": "--json: one actor (Inspected); --state: only its state's JSON; a short summary otherwise",
+      "stdoutJson": "--json",
+      "stdout": {
+        "$ref": "#/$defs/Inspected"
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/End"
+          },
+          {
+            "$ref": "#/$defs/Unsupported"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      },
+      "textWith": "--state"
+    },
+    "calls": {
+      "description": "--json: a page of the calls the provider keeps (Calls); a line per call otherwise: kind, status or due time, target, handle (and, when more remain, a more: line on stderr)",
+      "stdoutJson": "--json",
+      "stdout": {
+        "$ref": "#/$defs/Calls"
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/End"
+          },
+          {
+            "$ref": "#/$defs/Unsupported"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      }
+    },
+    "events": {
+      "description": "one event line per wire delivered (Event), as it comes, until stopped (--limit, --for, a reader going away)",
+      "stdoutJson": "always",
+      "stdout": {
+        "$ref": "#/$defs/Event"
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/End"
+          },
+          {
+            "$ref": "#/$defs/Unsupported"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      },
+      "passthrough": "Wrangler's or Golem's own stderr (--wrangler, --golem)"
+    },
+    "history": {
+      "description": "--json: a page of one actor's turns (History); a block per turn otherwise (turn, time, input; -> each wire sent; its state after); --golem --raw: Golem's oplog entries (OplogEntry), one per line",
+      "stdoutJson": "--json",
+      "stdout": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/History"
+          },
+          {
+            "$ref": "#/$defs/OplogEntry"
+          }
+        ]
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/End"
+          },
+          {
+            "$ref": "#/$defs/Unsupported"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      },
+      "passthrough": "Golem's own stderr (--golem)"
     },
     "list": {
       "description": "--json: every actor and function, an actor (with its methods) or a function, each Schema as JSON Schema; text otherwise",

@@ -1,5 +1,5 @@
 import { Effect, Layer, Ref } from "effect"
-import { Model } from "shem"
+import { Http, Model } from "shem"
 import { budget, cleanupFromEnv, host } from "./shem-golem.js"
 import { charge, clientApi, fnHang, fnTick, fnRegion, fnRegions, hbGen, hbReader, paced, pacedIn, gateCheck, gateShow, hrTotal, keyOf, plan, price, stamp, TriggerLog, upper, whoAmI, whoHears } from "./app.js"
 import { mainActors } from "./actors.js"
@@ -20,11 +20,13 @@ const model = Model.scripted((a) => a.system.startsWith("Scribe")
 
 // http: Http.handler's routes at /shem, so Effect code elsewhere reaches these actors with Http.provider;
 // cleanup: Golem's REST API from the environment (golem.yaml), so each call's helper agents are deleted;
-// remote: the other component's actor types, which the router serves too (as Http.handler serves those it is given)
+// remote: the other component's actor types, which the router serves too (as Http.handler serves those it is given);
+// inspection: the inspection routes (GET /<actor>, ticket 65) behind a bearer token (scripts/actors.mjs)
 host({
   actors: mainActors,
   functions: Layer.mergeAll(price, charge.pipe(Layer.provide(budget)), model, upper, gateCheck, gateShow, keyOf, whoAmI, whoHears, plan, hrTotal, clientApi, fnHang, stamp, paced, pacedIn, hbReader, hbGen, fnTick, fnRegion, fnRegions, DEPLOYS_VERSION === "v1" ? dplF1 : dplF2),
-  http: "/shem", cleanup: cleanupFromEnv, remote: [Relay, Poker, OTick, Region]
+  http: "/shem", cleanup: cleanupFromEnv, remote: [Relay, Poker, OTick, Region],
+  inspection: Http.bearer({ token: "shem-inspect-test" })
 })
 
 // ticket 14's test: what each run of the triggered function reported

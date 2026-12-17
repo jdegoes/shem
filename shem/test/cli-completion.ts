@@ -148,7 +148,7 @@ const main = async () => {
   ok("COMP2 each script parses in its shell (bash -n, zsh -n, fish --no-execute, PowerShell's parser), where installed")
 
   // ---------------------------------------------------------------- COMP3 bash: commands, flags, files
-  assert.deepEqual(await bash("shem ca"), ["call"], "bash: shem ca")
+  assert.deepEqual((await bash("shem ca")).sort(), ["call", "calls", "cancel"], "bash: shem ca")
   assert.deepEqual(await bash("shem call --id"), ["--idempotency-key"], "bash: shem call --id")
   assert.deepEqual((await bash("shem --app ")).sort(), ["app.mjs", "arg.json", "args-2.json"], "bash: shem --app <Tab>: files")
   assert.deepEqual((await bash("shem call --app ")).sort(), ["app.mjs", "arg.json", "args-2.json"], "bash: --app after the command too")
@@ -156,10 +156,10 @@ const main = async () => {
   // (after @, a break character, readline replaces only what follows it)
   assert.deepEqual((await bash("shem call fn/greet @ar")).sort(), ["arg.json", "args-2.json"], "bash: @file")
   assert.deepEqual((await zsh("shem call fn/greet @ar")).sort(), ["arg.json", "args-2.json"], "zsh: @file")
-  assert.deepEqual(await zsh("shem ca"), ["call"], "zsh: shem ca")
+  assert.deepEqual((await zsh("shem ca")).sort(), ["call", "calls", "cancel"], "zsh: shem ca")
   assert.deepEqual(await zsh("shem call --id"), ["--idempotency-key"], "zsh: shem call --id")
   assert.deepEqual((await zsh("shem --app ")).sort(), ["app.mjs", "arg.json", "args-2.json"], "zsh: shem --app <Tab>: files")
-  ok("COMP3 bash and zsh complete shem ca to call, shem call --id to --idempotency-key, files after --app and after @")
+  ok("COMP3 bash and zsh complete shem ca to call and calls, shem call --id to --idempotency-key, files after --app and after @")
 
   // ---------------------------------------------------------------- COMP4 every command and flag of the help
   const { commands, flags } = await helped()

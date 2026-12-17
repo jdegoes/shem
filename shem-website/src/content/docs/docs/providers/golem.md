@@ -32,6 +32,7 @@ Golem runs one invocation per agent at a time and recovers agents itself:
 | a call through the HTTP router | a pool `ShemInbox`, keyed by call, polled |
 | a submitted call (its receipt) | a kept `ShemInbox`: its elements and end |
 | a function's `triggerAt` | a scheduled invocation of a new `ShemFunction` |
+| a timed call through the router | a `ShemTimer` agent; its `fire` scheduled |
 | a helper agent whose call ended | deleted through Golem's REST API |
 | `Budget` | quota tokens |
 | an actor in another component | the same agent shape, reached by name |
@@ -49,6 +50,76 @@ Golem runs one invocation per agent at a time and recovers agents itself:
 | `http` | a mount path (say `/shem`) for an HTTP router |
 | `cleanup` | Golem's REST API (URL and token), to delete helper agents |
 | `remote` | definitions of actor types other components host |
+| `inspection` | the inspection routes' verifier, or a function giving it |
+
+Behind `inspection`, the router lists a type's actors
+([`shem actors`](/docs/guides/cli/#live-actors-shem-actors)) and shows
+one ([`shem inspect`](/docs/guides/cli/#one-actor-shem-inspect)). It
+shows one by a read-only method of the actor's agent, asked only once
+Golem's agent metadata says the agent exists, so a key never created
+makes no agent; each inspect is an invocation, an entry in the agent's
+oplog. The listing reads Golem's REST API (`cleanup`): one
+`workers/find` listing per request, paged, each actor with its
+`created` time (Golem's `createdAt`; Golem keeps no last-active time).
+[`shem calls`](/docs/guides/cli/#what-is-kept-shem-calls)
+(`GET /?calls`) lists the calls the router's component keeps as
+agents, found the same way: receipts (each one's inbox, running or
+ended), and calls at a time made through the router (each one's
+`ShemTimer`, until it fires or is cancelled); for one actor, the
+invocations it serves. Not listed: an actor's own timers (`shem
+inspect` shows them), calls waiting in Golem's invocation queue, and a
+`triggerAt` made inside an agent. Listing agents is an administration
+API: Shem uses it only behind the inspection gate, never when it
+delivers a call.
+[`shem events`](/docs/guides/cli/#as-it-happens-shem-events)
+(`GET /?events`) answers 501: the router has no stream of its agents'
+events. Each actor's agent's oplog records each wire delivered to it
+(its `deliver` invocations) and each end it hands its caller, and
+`shem events <actor> <key> --golem` follows one actor's through `golem
+agent oplog` on its agent (the words after `--` passed on: `-L` for a
+local server). It finds no agent: it names the one agent from the
+actor's id. No log line is written per call: one would grow an
+agent's oplog with every request.
+[`shem history`](/docs/guides/cli/#turn-by-turn-shem-history) reads
+an actor's turns from its agent's oplog: the router's `GET
+/<actor>/<key>/history` reads it through Golem's REST API (`cleanup`'s
+credentials, paged, never aborted), only
+once Golem's metadata says the agent exists (a key never created is
+404 and makes no agent; 501 without `cleanup`), and maps each wire it
+applied (its `shem-event` line, its value from the `deliver` that
+carried it) and the snapshot taken after each invocation (the state
+after). `shem history <actor> <key> --golem` reads the same oplog from
+outside through `golem agent oplog`.
+[`shem cancel`](/docs/guides/cli/#cancelling-a-submitted-call-shem-cancel)
+(`POST /<actor>/<key>/<method>/receipts/<handle>/cancel`) interrupts a
+submitted call with Shem's own interruption, as a caller that goes away
+does, not Golem's `cancel-invocation` (which cancels only an invocation
+not yet started): the router reads the call's `ShemInbox`, interrupts
+the invocation in its actor, and answers once the inbox holds its end.
+It finds no agent: the inbox is named by the receipt's handle.
+
+A timed call through the router (`Trigger-At` on an actor's method or
+`/fn/<name>`) is kept by a `ShemTimer` agent of its own, named by the
+timer's id (`t-` and a UUID): the router arms it with the call and has
+Golem schedule its `fire` at the time, and answers 202 with the timer's
+reference as the body and the id in `Shem-Timer`. At its time `fire`
+forwards the call (to the actor's agent, or a new `ShemFunction`), up
+to two scheduler rounds, about 4 s, late. [`shem timers
+cancel`](/docs/guides/cli/#cancelling-a-timed-trigger-shem-timers-cancel)
+(`POST
+/<actor>/<key>/<method>/timers/<id>/cancel`, `POST
+/fn/<name>/timers/<id>/cancel`) asks that agent to `cancel`. Golem runs
+one agent's invocations one at a time, so a cancel and the firing never
+overlap: `{"cancelled":true}` marks the timer cancelled in the agent's
+durable state, and its `fire` then forwards nothing, after any restart;
+`{"cancelled":false}` when it fired, was cancelled before, never
+existed, or belongs to another target. The law holds: after `true` the
+call never runs; after `false` it ran, runs or never existed. It finds
+no agent: the reference names it. Not yet on Golem: a reference made
+by `triggerAt` inside an actor or a function's worker cancels nothing
+(`{"cancelled":false}`; those timers stay the actor's scheduled
+`deliver` or the worker's scheduled `run`), and is not listed by
+`shem calls`.
 
 `host`'s types check that `functions` implements every function the
 actors call and needs at most Golem's host services and Shem's provider.

@@ -180,7 +180,9 @@ const main = async () => {
   // ---------------------------------------------------------------- CLI8 create, trigger, submit, attach (in process)
   const MEMORY = (what: string) => `shem: note: this application is on ShemProvider.memory, which keeps nothing past this process: ${what} ends with it; to keep it, run the application with shem serve and add its --url`
   expect(await call(["trigger", "counter", '{"start":0}', "next"]), { code: 0, out: ["null"], err: [MEMORY("a call triggered")] }, "trigger: 202, null")
-  expect(await call(["trigger", "fn/greet", "name=Later", "--at", "2999-12-24T09:00:00Z"]), { code: 0, out: ["null"] }, "trigger fn/<name> --at")
+  const timed = await call(["trigger", "fn/greet", "name=Later", "--at", "2999-12-24T09:00:00Z"])
+  expect(timed, { code: 0 }, "trigger fn/<name> --at")
+  assert.match(timed.out.join("\n"), /^\{"function":"greet","timer":"t-[^"]+"\}$/, "trigger --at prints its timer's reference")
   const badAt = await call(["trigger", "counter", '{"start":0}', "next", "--at", "tomorrow"])
   assert.equal(badAt.code, 2)
   assert.deepEqual(badAt.err, ['shem: --at "tomorrow" is not an RFC 3339 date-time (2026-12-24T09:00:00Z)', "shem: see 'shem trigger --help'"], "--at takes RFC 3339 only, said in one line")
@@ -193,7 +195,7 @@ const main = async () => {
   usage(await call(["attach", '{"actor":1}']), /not a receipt/, "attach of JSON that is no receipt")
   usage(await call(["create", "counter", "start=x", "start=y"]), /"start" is given twice/, "create's argument is checked as call's")
   expect(await call(["create", "nosuch"]), { code: 2, out: [], err: ['{"error":"no actor \\"nosuch\\""}', "shem: this application has: counter, ticker, fn/greet, fn/boom, fn/countdown, fn/double, fn/whose"] }, "create of no actor")
-  ok("CLI8 trigger (and --at) prints null and exits 0; submit prints a receipt; create prints the key; a bad --at, receipt or argument is a mistake")
+  ok("CLI8 trigger prints null (with --at its timer's reference) and exits 0; submit prints a receipt; create prints the key; a bad --at, receipt or argument is a mistake")
 
   // ---------------------------------------------------------------- CLI9 the module: --app, $SHEM_APP, package.json
   const appDir = join(dir, "project")

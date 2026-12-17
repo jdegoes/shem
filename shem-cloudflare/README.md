@@ -168,7 +168,8 @@ created actor (and refuses a method that receives: one JSON request
 cannot carry its elements). As on a method's route, `Prefer:
 respond-async` triggers the call (202 once its actor's object keeps it,
 with `Preference-Applied: respond-async`), and a `Trigger-At` keeps it
-for that time (a timer in the actor's object; the 202 echoes the time;
+for that time (a timer in the actor's object; the 202 echoes the time
+and carries the timer's reference, its id in `Shem-Timer`, ticket 71;
 400 for a method that streams). On every `POST`, before anything else
 (so before a `/fn/` request waits for the functions Layer, and before
 `/call`'s body is read), a `Trigger-At` that is not an RFC 3339
@@ -191,6 +192,24 @@ kept, then hears the rest. A re-attached caller that goes away
 interrupts the invocation, and the record keeps that end (written with
 the snapshot that applies the interruption), so every later attach ends
 interrupted at once (ticket 20, `test/ticket15-http.mjs`'s CF5).
+A call triggered at a time is cancelled before it fires at `POST
+/<actor>/<key>/<method>/timers/<id>/cancel` or `POST
+/fn/<name>/timers/<id>/cancel` (ticket 71), which Http.handler answers
+over the Worker's provider (`cancelTimer`). An object has one alarm, so
+its timers are Shem's own list in storage (`timer:` keys; a function's,
+`ftrig:`), each kept with its id (`freshTimerId()`), the alarm at the
+earliest. An actor's timer is cancelled in its object (`/timerCancel`);
+a function's in the function object named by its id
+(`shem.fn/<digest of "timer:<id>">`, where the Worker keeps it), which
+sends the cancel on (`/fntimerCancel`) to the function object that keeps
+one Effect code there triggered (its id, `tptr:<id>`, recorded first).
+The timer is deleted in one storage write under the object's lock, the
+one its alarm takes due timers out under, so a cancel either drops it
+(`{"cancelled":true}`: it never runs, after an eviction or a restart too)
+or finds it gone (`{"cancelled":false}`: fired, cancelled before, or
+never made). The alarm is left set; woken for nothing due, it is set
+again for the earliest left. `/calls` lists each pending timer with its
+reference and `/inspect` with its id (`test/ticket71-timers.mjs`).
 The routes serve functions too (ticket 23): `POST /fn/<name>` for every
 function the `functions` Layer implements (not one implemented from
 another definition than the actors call), each call run in a function

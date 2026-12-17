@@ -302,3 +302,14 @@ EXAMPLES
 - 2026-12-17: verified on Golem by the coordinator (S7 of shem-golem's
   test:parallel on main with this ticket, 153 ok): `output-url` passes.
   Criteria 5 and 6 still wait on the held commands (65 to 71, 76, 77).
+- 2026-12-17: criterion 5 in part, with ticket 65 (branch
+  `cli-inspection`): `actors`'s entry, and its 501 (exit 5) and 403
+  (exit 4) answers validated by the checker (test/cli-actors.ts, ACT11);
+  `exitOf` maps 501 to 5. The other inspection commands come with
+  tickets 66 to 71.
+- 2026-12-17: criterion 5 further, with ticket 66 (branch
+  `cli-inspection`): `inspect`'s entry (`--json` the `Inspected`
+  document, `--state` the state's JSON, text otherwise), its 403 and 401
+  (exit 4) and Shem 405 (exit 5) answers validated by the checker
+  (test/cli-inspect.ts, IN9). The other inspection commands come with
+  tickets 67 to 71.

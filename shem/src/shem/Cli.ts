@@ -28,14 +28,16 @@
  * created), 1 for a call that failed (an error, interruption or defect), 2
  * for a usage mistake (the command line, 400, 404), 3 when no application
  * answered (it did not start, `--url` cannot be reached, or what answered is
- * not Shem), 4 for 401 or 403.
+ * not Shem), 4 for 401 or 403, 5 when it is not supported here (a 501: a
+ * route the provider cannot serve, such as `shem actors` on Cloudflare
+ * without an API token; decisions 496 and 501).
  *
  * This module is the entry (`shem/cli`); the command line lives in `cli/`, one module per command, with the
  * command tree assembled in `cli/root.ts` (its header maps the modules and says how to add a command).
  */
 export { app, appKey } from "./cli/app.js"
 export { Application, Loader } from "./cli/module.js"
-export type { AnyApp, App, Headers, Implements, Made, MadeApp, TypedApp } from "./cli/app.js"
+export type { AnyApp, App, AppOptions, Headers, Implements, Made, MadeApp, TypedApp } from "./cli/app.js"
 export type { LocalOptions, LocalProvider, LocalRun } from "./cli/provider.js"
 export { Launchers } from "./cli/provider.js"
 export { keyOf, sourceOf } from "./cli/args.js"

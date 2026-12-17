@@ -110,7 +110,9 @@ const main = async (spawn: Spawn) => {
 
   // ---------------------------------------------------------------- SERVE3 a timer fires while serve runs
   const soon = new Date(Date.now() + 1000).toISOString()
-  expect(await shem(["trigger", "fn/remind", "note=soon", "--at", soon, "--url", a.url]), { code: 0, out: ["null"], err: /^$/ }, "trigger --at")
+  const timed = await shem(["trigger", "fn/remind", "note=soon", "--at", soon, "--url", a.url])
+  expect(timed, { code: 0, err: /^$/ }, "trigger --at")
+  assert.match(timed.out.join("\n"), /^\{"function":"remind","timer":"t-[^"]+"\}$/, "trigger --at prints its timer's reference")
   await waitFor("the trigger --at one second ahead ran", () => reminders().includes("soon"))
   ok("SERVE3 trigger fn/<name> --at a second ahead exits 0, and the function runs while serve runs")
 

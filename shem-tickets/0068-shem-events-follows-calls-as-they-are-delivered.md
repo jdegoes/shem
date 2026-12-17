@@ -1,15 +1,15 @@
 ---
 id: 68
 title: "shem events follows calls as they are delivered"
-state: open
+state: closed
 kind: feature
 area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem, docs]
-assignee: unassigned
+assignee: agent (branch cli-inspection)
 created: 2026-12-16
 updated: 2026-12-17
 decisions: [495, 496, 501]
-resolution: null
-closed_by: null
+resolution: "shem events and GET /?events follow the wires delivered to actors on memory and SQLite, behind the inspection gate; Cloudflare objects log each event, read with --wrangler; Golem's --golem follows an actor's agent's oplog (no log line per call, decision 502); Cluster answers 501; an events MCP tool; Golem check written, to run in a slot"
+closed_by: f6182a22
 ---
 
 ## Problem
@@ -270,3 +270,75 @@ EXAMPLES
   of its sh blocks against test/cli-app.ts with the exit code it states
   (exit 5's meaning joins the skill's exit codes with the first command
   that writes it).
+- 2026-12-17: built on branch `cli-inspection`. `GET /?events` on
+  `Http.handler` (`followEvents`, `internal/inspection.ts`'s `eventsOf`,
+  `eventLine`), behind the inspection gate: 200 NDJSON with
+  `Cache-Control: no-store`, scoped by `actor` and `key`; 400 for `fn`,
+  a key without its actor or one that does not decode, 404 an unknown
+  actor; 501 where the provider has no `events`. `shem events`
+  (`cli/events.ts`), its `Event` output schema, the skill's line, the
+  MCP `events` tool (ticket 62), the guide, guides/cli.md, guides/http.md
+  and the Providers pages.
+- 2026-12-17: choices and adjustments. Open questions: values stay out;
+  the end's tag is in (`ProviderEvent.end`, `{result, error, interrupted,
+  defect}`); Cluster is a documented limit (501, exit 5); `--wrangler`
+  and `--golem` stay flags (ticket 78 may name targets later). The
+  local system now reports `init`, and the elements and end an
+  invocation answers a caller that is no actor (an HTTP or in-process
+  client) under the serving actor, so criterion 1's end line exists
+  over `serve`; `ProviderEvent` marks those `toCaller: true`
+  (held-bound's taps, which count elements delivered to an actor, skip
+  them). `serve` flushes a response's headers at once (an event stream
+  with nothing yet delivered otherwise never answered).
+  Golem's passthrough flags go after `--` (`shem events counter <key>
+  --golem -- -L`). In process on SQLite, work resumed at the very start
+  may run before the command subscribes; the test uses a timer due
+  2.5 s in. The MCP tool waits `wait` seconds (default 5, at most 60)
+  or `limit` events, since a tool call must answer. Cloudflare and Golem
+  write each event as a log line `shem-event {json}`; under
+  `cloudflare-local` those lines are filtered off the command's stdout.
+  Golem: `GET /?events` answers 501 from a new `eventsRoute` (one
+  dispatch line), and each actor's agent logs its events from a new
+  `logEvents`, called once after `host.receive` in `deliverOne`; no
+  agent is listed or found (`--golem` names the one agent from the
+  actor's id), and no `golemRest` call is added.
+- 2026-12-17: tests. test/cli-events.ts (EV1 to EV5, EV7 to EV13:
+  criteria 1 to 5, 7, 8, 9's exit and 405, 10 and 11 against stand-in
+  `wrangler` and `golem`, 12, 13); the provider properties (memory, and
+  `GET /?events` through `Http.handler`, each with a follower: the same
+  outcomes and final state, and each add's invoke then end: criterion
+  6); test/cli-mcp.ts MCP13; shem-cloudflare test/ticket68-events.mjs
+  (T68-CF1 to 4, Miniflare: the Worker's 501 and gate, the objects' log
+  lines equal per actor to memory's for the same calls, and `--wrangler`
+  reading them: criteria 9 and 10); shem-cluster test/ticket68.ts
+  (T68-CL1: 501, exit 5). Golem's check, shem-golem scripts/events.mjs
+  (the router's 501 and gate, `--url` exit 5, `--golem` without a key
+  exit 2, and `--golem` on a counter's agent printing its invoke and
+  end: criteria 9 and 11), is written and typechecked, not run (no Golem
+  servers in this session): it runs in a slot. Every other criterion
+  holds, so the ticket is closed.
+- 2026-12-17: decision 502: no log line per delivered call on Golem
+  (each is an oplog entry in a never-deleted agent, growing with every
+  request). `logEvents` and its call in `deliver` are removed. `shem
+  events <actor> <key> --golem` now follows the actor's agent's oplog
+  through `golem agent oplog` (decision 503 drops ticket 32's bounded
+  oplog search, so the ordinary oplog API is used, an admin path):
+  a first read for where it ends, then every 500 ms `--from` the entry
+  after the last read; each `deliver` invocation's wire is an event, and
+  each element or end it hands a caller that is no actor (a host call
+  whose request carries the wire to an inbox), printed once the
+  invocation is over (`oplogEvents`). An agent Golem does not have exits
+  2. The brief's interim exit 5 was not needed. History follows: a
+  `deliver`'s wire is its turn from its start (so the wires it sends are
+  found without event lines), an event line an older deployment wrote
+  is that same turn, and an end handed to an inbox is `external`.
+  test/cli-events.ts EV11 checks `--golem` over a stand-in `golem`;
+  scripts/events.mjs (`golem-events-golem`) on a Golem server, to run in
+  a slot.
+- 2026-12-17: scripts/events.mjs fixed after the first Golem run
+  (ticket 65's Log): `golem-events-unsupported`'s 401 checks sent the
+  token, so the router answered its 501; they now send none, on each
+  scope. `golem-events-cli-url` and `golem-events-golem` run the core's
+  bin (the follow bounded by its `--for 90s` and killed at 120 s); the
+  counter has a key of its own (`run * 100 + 68`), not inspect.mjs's
+  key never created.

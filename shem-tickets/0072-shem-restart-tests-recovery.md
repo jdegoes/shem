@@ -300,3 +300,12 @@ EXAMPLES
   test:parallel at e8ce5e07, 152 ok): `restart-actor-idle` and
   `restart-actor-mid-turn` pass. Criteria 5 (`kept`, ticket 67) and the
   rest waiting on held tickets remain.
+- 2026-12-17: criterion 5 met with ticket 67 (branch cli-inspection): the
+  whole application's answer on a store carries `"kept": {"requests",
+  "triggers", "timers", "functionCalls"}`, counted by the local provider as
+  it resumes (`serve` passes it through its ports file). test/cli-calls.ts
+  CALLS14 keeps an actor's request to a function, two timers and a function
+  call at a time, and expects `{requests: 1, triggers: 0, timers: 2,
+  functionCalls: 1}`. A kept trigger exists only between its write and its
+  application (milliseconds on a live server), so the test seeds none; the
+  count comes from the same resume path that re-sends it.

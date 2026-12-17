@@ -59,3 +59,30 @@ export { isImplementation } from "./internal/implement.js"
  *  whether there is room, and a function run's Channel run ahead of its caller within it. */
 export { CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, runAhead, sizeOf } from "./internal/bounds.js"
 export { refusedTurnWaitOf } from "./internal/launch.js"
+// the inspection routes' shared parts (decision 496, tickets 65 to 71): their paths, the gate's refusal, the 501, the
+// listing's page; and a SQLite store's time columns (ticket 65)
+export { actorsBody, DEFAULT_LIMIT, inspectionGate, inspectionPath, inspectionVerifierOf, isKey, isUnsupported, listed, MAX_LIMIT, NOT_ENABLED, notEnabled, pageFrom, pageOf, storeActors, turnOf, unsupported } from "./internal/inspection.js"
+export type { ActorPage, GateRefusal, InspectionPath, InspectionVerifier, ListedActor, PageRequest, Stamps, Unsupported } from "./internal/inspection.js"
+// an actor's history (ticket 69): the route's page, the document, and Golem's oplog mapped to it (its host API's entries)
+export { HISTORY_DEFAULT, HISTORY_MAX, historyPageFrom, historyQueryOf } from "./internal/inspection.js"
+export type { History, HistoryPage, HistoryTurn, HistoryWire } from "./internal/inspection.js"
+export { historyOfOplog, oplogDocumentOfHost, oplogDocumentOfRest } from "./internal/history.js"
+export type { OplogDocument } from "./internal/history.js"
+// the calls a provider keeps, as `shem calls` lists them (ticket 67): the document a provider's `calls` answers, made
+// from what it keeps, and the router's page of it
+export { CALL_KINDS, CALL_STATES, callCursor, callPageFrom, callsOf, endOf, inScope, isCallCursor, isoOf, keptCall, openCalls, submittedCall } from "./internal/inspection.js"
+export type { CallEnd, CallKind, CallPage, CallReceipt, CallScope, CallsRequest, CallState, CallTarget, ListedCall } from "./internal/inspection.js"
+// the events a provider reports, as `shem events` prints them (ticket 68): a line from an event, and the log line a
+// provider without a process-wide stream writes for each (`EVENT_MARK`), which `shem events --wrangler` and `--golem` read
+export { EVENT_MARK, EVENT_WIRES, eventLine, eventLog, eventOfLog, eventsOf, inEventScope, isEventLine } from "./internal/inspection.js"
+export type { EventLine, EventScope, EventWire } from "./internal/inspection.js"
+export { stampColumns, stampsOf } from "./internal/launch.js"
+// one actor, as `shem inspect` shows it (ticket 66): the document a provider's `inspect` answers, made from its parts
+export { addressText, inspectedOf } from "./internal/inspect.js"
+export type { Inspected, InspectedMode } from "./internal/inspect.js"
+// cancelling a submitted invocation (ticket 70): the route's path, an end as it answers it, and its answer
+export { cancelledOf, cancelPathFor, cancelPathOf, CANNOT_CANCEL, endJsonOf, INTERRUPTED, isCancelled, NOT_SUBMITTED } from "./internal/cancel.js"
+export type { Cancelled, CancelEnd, CancelPath } from "./internal/cancel.js"
+// timed triggers' references and their cancel (ticket 71): the routes' paths, the `Shem-Timer` header, the answers
+export { CANNOT_CANCEL_TIMER, freshTimerId, isTimerCancelled, isTimerRef, SHEM_TIMER, TIMER_CANCELLED, TIMER_NOT_PENDING, timerCancelPathFor, timerCancelPathOf, timerRefOf, timerTargetOf } from "./internal/timers.js"
+export type { TimerCancelled, TimerCancelPath, TimerRef, TimerTarget } from "./internal/timers.js"

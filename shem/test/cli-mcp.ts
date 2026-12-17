@@ -7,6 +7,8 @@
 import assert from "node:assert/strict"
 import { type ChildProcess, spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { join, resolve } from "node:path"
 import { tempDir } from "./temp.js"
 
@@ -103,7 +105,7 @@ const main = async () => {
   // ---------------------------------------------------------------- MCP1 read-only by default; seven tools with --allow-writes
   const ro = await started(["--app", app])
   const roTools = await ro.tools()
-  assert.deepEqual(roTools.map((t) => [t.name, t.annotations?.readOnlyHint]), [["list", true], ["describe", true]], "read-only: list and describe, readOnlyHint")
+  assert.deepEqual(roTools.map((t) => [t.name, t.annotations?.readOnlyHint]), [["list", true], ["describe", true], ["actors", true], ["inspect", true], ["calls", true], ["events", true]], "read-only: list, describe, actors, inspect, calls and events, readOnlyHint")
   assert.match(ro.err, /^shem: mcp: 2 actors, 5 functions, read-only \(give --allow-writes to call\)\n/, "the start line")
   const refusedCall = await ro.call("call", { actor: "counter", key: { start: 0 }, method: "add", argument: { by: 2 } })
   assert.equal(refusedCall.isError, true, "a write by name, without --allow-writes: a tool error")
@@ -112,8 +114,8 @@ const main = async () => {
   const rw = await started(["--app", app, "--allow-writes"])
   const rwTools = await rw.tools()
   assert.deepEqual(rwTools.map((t) => [t.name, t.annotations?.readOnlyHint]),
-    [["list", true], ["describe", true], ["call", false], ["trigger", false], ["create", false], ["submit", false], ["attach", false]], "--allow-writes: all seven")
-  ok("MCP1 shem mcp lists list and describe, readOnlyHint, by default, and a write called by name answers a tool error naming --allow-writes; with --allow-writes all seven tools")
+    [["list", true], ["describe", true], ["actors", true], ["inspect", true], ["calls", true], ["events", true], ["call", false], ["trigger", false], ["create", false], ["submit", false], ["attach", false]], "--allow-writes: all eleven")
+  ok("MCP1 shem mcp lists list, describe, actors, inspect, calls and events, readOnlyHint, by default, and a write called by name answers a tool error naming --allow-writes; with --allow-writes all eleven tools")
 
   // ---------------------------------------------------------------- MCP2 calls: a method, a function, a stream, a receiving method
   answers(await rw.call("call", { actor: "counter", key: { start: 0 }, method: "add", argument: { by: 2 } }), { status: 200, result: 2, idempotencyKey: K }, "counter add")
@@ -138,7 +140,10 @@ const main = async () => {
   assert.equal(typeof (submitted.structuredContent?.receipt as { handle?: unknown }).handle, "string", "submit answers the receipt")
   answers(await rw.call("attach", { receipt: submitted.structuredContent?.receipt }), { status: 200, result: 11 }, "attach with its receipt answers the result")
   const at = new Date(Date.now() + 60_000).toISOString()
-  answers(await rw.call("trigger", { actor: "counter", key: { start: 0 }, method: "reset", at }), { status: 202, at, idempotencyKey: K }, "trigger at a time: 202, at echoed")
+  const timed = await rw.call("trigger", { actor: "counter", key: { start: 0 }, method: "reset", at })
+  const timer = timed.structuredContent?.timer as { timer?: unknown } | undefined
+  assert.ok(typeof timer?.timer === "string" && timer.timer.startsWith("t-"), `trigger at a time answers the timer's reference: ${JSON.stringify(timed.structuredContent)}`)
+  answers(timed, { status: 202, at, idempotencyKey: K, timer: { actor: { actor: "counter", key: 'arg:{"start":0}' }, method: "reset", timer: timer!.timer } }, "trigger at a time: 202, at echoed, its timer")
   answers(await rw.call("trigger", { function: "double", argument: 2 }), { status: 202, idempotencyKey: K }, "trigger now: 202")
   fails(await rw.call("trigger", { function: "countdown", argument: { from: 2 } }), 400, { error: /streams, so it cannot be triggered/ }, "a stream cannot be triggered")
   fails(await rw.call("trigger", { function: "double", at: "tomorrow" }), 400, { error: /not an RFC 3339 date-time/ }, "a bad at")
@@ -200,7 +205,7 @@ const main = async () => {
   await waitFor("shem serve listening", () => existsSync(ports), 30_000)
   const url = (JSON.parse(readFileSync(ports, "utf8")) as { url: string }).url
   const remote = await started(["--url", url, "--allow-writes"])
-  assert.deepEqual((await remote.tools()).map((t) => t.name), ["call", "trigger", "create", "submit", "attach"], "no module: list and describe are not offered")
+  assert.deepEqual((await remote.tools()).map((t) => t.name), ["actors", "inspect", "calls", "events", "call", "trigger", "create", "submit", "attach"], "no module: list and describe are not offered")
   assert.match(remote.err, /^shem: mcp: http:\/\/127\.0\.0\.1:\d+, no module: list and describe are not offered \(a deployment has no route that lists its API; give --app for them\), writes allowed/, "the start line says why")
   answers(await remote.call("call", { actor: "counter", key: { start: 0 }, method: "add", argument: { by: 2 } }), { status: 200, result: 2, idempotencyKey: K }, "a call over --url")
   answers(await remote.call("call", { function: "countdown", argument: { from: 2 } }), { status: 200, elements: [2, 1], result: "liftoff", idempotencyKey: K }, "a stream over --url")
@@ -214,13 +219,13 @@ const main = async () => {
   fails(await remote.call("trigger", { function: "countdown", argument: { from: 2 } }), 400, { error: /streams, so it cannot be triggered.*the call sent was stopped/ }, "a stream triggered without the module: stopped")
   assert.equal(await remote.close(), 0)
   const withModule = await started(["--url", url, "--app", mcpApp])
-  assert.deepEqual((await withModule.tools()).map((t) => t.name), ["list", "describe"], "over --url with a module: list and describe")
+  assert.deepEqual((await withModule.tools()).map((t) => t.name), ["list", "describe", "actors", "inspect", "calls", "events"], "over --url with a module: list, describe, actors, inspect, calls and events")
   assert.equal(await withModule.close(), 0)
   serve.kill("SIGTERM")
   assert.equal(await served, 0)
   const dead = await started(["--url", url, "--allow-writes"])
   fails(await dead.call("call", { function: "greet", argument: { name: "x" } }), undefined, { unreachable: /^cannot reach http:\/\/127\.0\.0\.1:\d+/ }, "a dead --url: unreachable")
-  assert.equal((await dead.tools()).length, 5, "the server keeps running")
+  assert.equal((await dead.tools()).length, 9, "the server keeps running")
   assert.equal(await dead.close(), 0)
   ok("MCP7 over --url without a module, list and describe are not offered and the start line says why; calls, streams, elements, failures, create and submit answer as in process; a dead --url answers unreachable and the server keeps running")
 
@@ -266,6 +271,106 @@ const main = async () => {
   assert.deepEqual([empty.code, empty.out], [0, ""], "stdin closed at once: exit 0, nothing on stdout")
   assert.ok(everyLine.length > 50, "the sessions wrote")
   for (const l of everyLine) assert.equal((JSON.parse(l) as { jsonrpc?: string }).jsonrpc, "2.0", `stdout carries only JSON-RPC: ${l.slice(0, 200)}`)
+  // ---------------------------------------------------------------- MCP10 the actors tool (ticket 65)
+  const lister = await started(["--app", app, "--allow-writes"])
+  const createdKey = (await lister.call("create", { actor: "counter", argument: { start: 3 } })).structuredContent?.key as string
+  await lister.call("call", { actor: "counter", key: { start: 0 }, method: "next" })
+  const keys = [createdKey, 'arg:{"start":0}'].sort()
+  const listedAll = await lister.call("actors", { actor: "counter" })
+  assert.equal(listedAll.isError, false, JSON.stringify(listedAll.structuredContent))
+  const { actors: listedActors, ...rest0 } = listedAll.structuredContent as { actors: Array<{ key: string; created: string; active: string; turn: number }> }
+  assert.deepEqual(rest0, { status: 200, actor: "counter", next: null })
+  assert.deepEqual(listedActors.map((a) => a.key), keys, "actors counter: both, in key order")
+  for (const a of listedActors) assert.ok(a.created <= a.active && typeof a.turn === "number", `${a.key}: created, active, turn`)
+  const page = await lister.call("actors", { actor: "counter", limit: 1 })
+  assert.deepEqual([page.isError, (page.structuredContent?.actors as Array<{ key: string }>).map((a) => a.key), page.structuredContent?.next], [false, [keys[0]], keys[0]], "a page of one, next its key")
+  const rest = await lister.call("actors", { actor: "counter", after: keys[0] })
+  assert.deepEqual((rest.structuredContent?.actors as Array<{ key: string }>).map((a) => a.key), [keys[1]], "after it, the rest")
+  fails(await lister.call("actors", { actor: "fn/greet" }), 400, { error: /functions have no instances/ }, "fn/greet")
+  fails(await lister.call("actors", { actor: "counter", limit: 0 }), 400, { error: /out of range/ }, "limit 0")
+  fails(await lister.call("actors", { actor: "countr" }), 404, { hint: /did you mean counter/ }, "an unknown type, with the module's hint")
+  // (MCP11, the inspect tool: by key and by id, the same document twice; refusals in Shem's words)
+  const inspected = await lister.call("inspect", { actor: "counter", key: { start: 0 } })
+  assert.equal(inspected.isError, false, JSON.stringify(inspected.structuredContent))
+  const { turn: inspectedTurn, ...inspectedRest } = inspected.structuredContent as { turn: number }
+  assert.equal(typeof inspectedTurn, "number")
+  assert.deepEqual(inspectedRest, { status: 200, actor: "counter", key: 'arg:{"start":0}', readable: true, state: 1, mode: null, calls: [], serving: [], timers: [], outbox: [] }, "inspect counter {start:0}: its state after next")
+  assert.deepEqual((await lister.call("inspect", { actor: "counter", id: 'arg:{"start":0}' })).structuredContent, inspected.structuredContent, "by id, the same; inspecting changed nothing")
+  assert.equal((await lister.call("inspect", { actor: "counter", id: createdKey })).structuredContent?.state, 3, "a created counter by its id")
+  fails(await lister.call("inspect", { actor: "counter", key: { start: 9 } }), 404, { error: 'no actor "counter" with key "arg:{\\"start\\":9}"' }, "a key never created: 404")
+  fails(await lister.call("inspect", { actor: "fn/greet", key: null }), 400, { error: /functions have no instances/ }, "fn/greet")
+  fails(await lister.call("inspect", { actor: "counter" }), 400, { error: /needs its key/ }, "no key")
+  fails(await lister.call("inspect", { actor: "counter", key: null, id: "arg:" }), 400, { error: /not both/ }, "key and id")
+  fails(await lister.call("inspect", { actor: "countr", key: null }), 404, { hint: /did you mean counter/ }, "an unknown type, with the module's hint")
+  assert.deepEqual(((await lister.call("actors", { actor: "counter" })).structuredContent?.actors as Array<{ key: string }>).map((a) => a.key), keys, "inspecting {start:9} made no actor")
+  // (MCP12, the calls tool (ticket 67): a receipt, ended; a call at a time, pending; refusals in Shem's words)
+  const kept = (await lister.call("submit", { actor: "counter", key: { start: 0 }, method: "next" })).structuredContent?.receipt as { handle: string }
+  await lister.call("attach", { receipt: kept })
+  const due = "2099-01-01T00:00:00.000Z"
+  await lister.call("trigger", { actor: "counter", key: { start: 0 }, method: "reset", at: due })
+  const ended = await lister.call("calls", { state: "ended" })
+  assert.equal(ended.isError, false, JSON.stringify(ended.structuredContent))
+  const endedCalls = ended.structuredContent?.calls as Array<{ kind: string; handle: string; status: string; end?: string; receipt?: unknown }>
+  assert.deepEqual(endedCalls.map((c) => [c.kind, c.handle, c.status, c.end]), [["submitted", kept.handle, "ended", "result"]], "calls ended: the receipt, its end a result")
+  assert.deepEqual(endedCalls[0]!.receipt, kept, "with its receipt, as submit answered it")
+  const pendingCalls = await lister.call("calls", { actor: "counter", kinds: ["timed"] })
+  assert.deepEqual((pendingCalls.structuredContent?.calls as Array<{ kind: string; at: string; target: unknown }>).map((c) => [c.kind, c.at, c.target]),
+    [["timed", due, { actor: "counter", key: 'arg:{"start":0}', method: "reset" }]], "calls counter timed: the reset due in 2099")
+  assert.equal(pendingCalls.structuredContent?.status, 200)
+  assert.deepEqual((await lister.call("calls", { actor: "counter", kinds: ["timed"] })).structuredContent, pendingCalls.structuredContent, "listing again: the same")
+  fails(await lister.call("calls", { function: "double", key: null }), 400, { error: /not both/ }, "function and key")
+  fails(await lister.call("calls", { state: "ended", kinds: ["timed"] }), 400, { error: /ended/ }, "ended timed calls")
+  fails(await lister.call("calls", { kinds: ["open"] }), 400, { error: /open/ }, "open without a key")
+  fails(await lister.call("calls", { actor: "countr" }), 404, { hint: /did you mean counter/ }, "an unknown type, with the module's hint")
+  // (MCP13, the events tool (ticket 68): what arrives within the wait, from the call made meanwhile; refusals)
+  const following = lister.call("events", { actor: "counter", key: { start: 0 }, wait: 10, limit: 2 })
+  await sleep(500)
+  answers(await lister.call("call", { actor: "counter", key: { start: 0 }, method: "next" }), { status: 200, result: 3, idempotencyKey: "" }, "a call while following")
+  const followed = await following
+  assert.equal(followed.isError, false, JSON.stringify(followed.structuredContent))
+  const seen = followed.structuredContent?.events as Array<{ actor: string; key: string; wire: string; method?: string; handle?: string; end?: string }>
+  assert.deepEqual(seen.map((e) => [e.actor, e.key, e.wire, e.method ?? null, e.end ?? null]), [["counter", 'arg:{"start":0}', "invoke", "next", null], ["counter", 'arg:{"start":0}', "end", null, "result"]], "the call's invoke and end")
+  assert.equal(seen[0]!.handle, seen[1]!.handle)
+  assert.ok((followed.structuredContent?.waited as number) < 10, "back once the limit is reached")
+  const quiet = await lister.call("events", { actor: "ticker", wait: 0.5 })
+  assert.deepEqual([quiet.isError, quiet.structuredContent?.status, quiet.structuredContent?.events], [false, 200, []], "nothing within the wait")
+  fails(await lister.call("events", { actor: "fn/greet" }), 400, { error: /function/ }, "events fn/greet")
+  fails(await lister.call("events", { key: null }), 400, { error: /needs its actor/ }, "a key without its actor")
+  fails(await lister.call("events", { wait: 0 }), 400, { error: /wait/ }, "wait 0")
+  fails(await lister.call("events", { limit: 0 }), 400, { error: /limit/ }, "limit 0")
+  fails(await lister.call("events", { actor: "countr" }), 404, { hint: /did you mean counter/ }, "events of an unknown type, with the module's hint")
+  assert.equal(await lister.close(), 0)
+  const closedPorts = join(dir, "closed-ports.json")
+  const closed = spawn(process.execPath, [bin, "serve", "--app", mcpApp, "--port", "0", "--ports-file", closedPorts, "--no-inspect"], { cwd: root, env: { PATH: process.env.PATH ?? "" } })
+  const closedEnd = new Promise<number>((done) => closed.on("close", (code) => done(code ?? -1)))
+  await waitFor("shem serve --no-inspect listening", () => existsSync(closedPorts), 30_000)
+  const off = await started(["--url", (JSON.parse(readFileSync(closedPorts, "utf8")) as { url: string }).url])
+  fails(await off.call("actors", { actor: "counter" }), 403, { error: "inspection is not enabled on this server", hint: /inspection is off on this server/ }, "inspection off: 403")
+  fails(await off.call("inspect", { actor: "counter", key: { start: 0 } }), 403, { error: "inspection is not enabled on this server", hint: /inspection is off on this server/ }, "inspect, inspection off: 403")
+  fails(await off.call("calls", {}), 403, { error: "inspection is not enabled on this server", hint: /inspection is off on this server/ }, "calls, inspection off: 403")
+  fails(await off.call("events", {}), 403, { error: "inspection is not enabled on this server", hint: /inspection is off on this server/ }, "events, inspection off: 403")
+  assert.equal(await off.close(), 0)
+  closed.kill("SIGTERM")
+  assert.equal(await closedEnd, 0)
+  const stand = createServer((req, res) => {
+    const unsupported = (req.url ?? "").startsWith("/u/")
+    res.writeHead(unsupported ? 501 : 401, { "content-type": "application/json", "cache-control": "no-store" })
+      .end(JSON.stringify(unsupported ? { error: "cannot list here", unsupported: "actors", instead: "golem agent list" } : { error: "the request is not verified" }))
+  })
+  await new Promise<void>((go) => stand.listen(0, "127.0.0.1", go))
+  const standUrl = `http://127.0.0.1:${(stand.address() as AddressInfo).port}`
+  const refusedSession = await started(["--url", standUrl])
+  fails(await refusedSession.call("actors", { actor: "counter" }), 401, { error: "the request is not verified" }, "a refused credential: 401")
+  assert.equal(await refusedSession.close(), 0)
+  const unsupportedSession = await started(["--url", `${standUrl}/u`])
+  fails(await unsupportedSession.call("actors", { actor: "counter" }), 501, { unsupported: "actors", instead: "golem agent list" }, "a provider that cannot list: 501")
+  assert.equal(await unsupportedSession.close(), 0)
+  stand.close()
+  ok("MCP13 the events tool (read-only) answers the events that arrived within its wait (a call's invoke and end, back once limit is reached; none within the wait: an empty list); fn/, a key without its actor, a bad wait or limit and an unknown type refused; inspection off a tool error 403 saying so")
+  ok("MCP12 the calls tool (read-only) lists a submitted call ended with its receipt and a call at a time pending with its due time, the same twice; function with key, ended timed calls, open without a key and an unknown type refused; inspection off a tool error 403 saying so")
+  ok("MCP11 the inspect tool (read-only) shows one actor by key or id (its state, mode, calls, serving, timers, outbox, turn), the same twice; a key never created 404 and made no actor; fn/, no key, key and id, an unknown type refused; inspection off a tool error 403 saying so")
+  ok("MCP10 the actors tool (read-only) lists an actor type's live actors in key order with created, active and turn, paged by limit and after; fn/, a bad limit and an unknown type are refused; over --url a router with inspection off is a tool error 403 saying so, a refused credential 401, a provider that cannot list 501 with unsupported and instead")
+
   ok("MCP9 a Layer that fails: one shem: line, exit 3, before any MCP message; no module and no --url, --max-elements 0, --idempotency-key or --at: exit 2 (--json: its lines as JSON); over every session stdout carried only JSON-RPC")
 }
 

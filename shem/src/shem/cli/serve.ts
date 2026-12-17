@@ -3,7 +3,9 @@
  * command reaches it with `--url`, and what `create`, `submit` and `trigger` leave, and timers, live as long as it runs
  * (on a store, across its restarts). It verifies no request, so it listens on 127.0.0.1 unless told otherwise, and,
  * bound to loopback, answers only requests addressed to a loopback name (the `Host` check, against DNS rebinding,
- * decision 496). A stop leaves the calls' pending work in the store, where it resumes at the next start: it closes the
+ * decision 496). Its inspection routes (`shem actors`, decision 496) are open bound to loopback, and beyond it answer
+ * only what the module's `inspection` verifier (`Cli.app`'s option) accepts, 403 without one; `--no-inspect` turns
+ * them off everywhere. A reverse proxy in front of a loopback `serve` exposes them as it exposes calls (decision 501). A stop leaves the calls' pending work in the store, where it resumes at the next start: it closes the
  * listener, cuts the open exchanges without interrupting their calls, and closes the provider's scope; then exit 0.
  *
  * A module is served in a process of its own (a version, `versions.ts`, as `dev` serves each of its own), behind this
@@ -26,6 +28,8 @@ import { formOf, FRONT, frontValue, holdStore, shownPath } from "./provider.js"
 import { Done, firstLine, JsonMessages, mistake, say } from "./errors.js"
 import { root } from "./shared.js"
 import { runOf, started } from "./transport.js"
+import { inspectionPath, notEnabled } from "../internal/inspection.js"
+import type { Verifier } from "../Http.js"
 import { EVICT_PATH, front, RESTART_HEADER, RESTART_PATH, started as startedVersion } from "./versions.js"
 
 /** Whether `serve` stopped as asked (a signal), its scope closed: `main` then exits 0, not 130. */
@@ -43,6 +47,28 @@ export const memoryFlag = Flag.Boolean("memory").pipe(Flag.withDescription("no s
 export const portsFileFlag = Flag.String("ports-file").pipe(Flag.withMetavar("file"),
   Flag.withDescription("written once listening: {\"url\", \"port\", \"host\", \"provider\", \"store\", \"app\", \"pid\"}; removed on a stop"), Flag.optional)
 
+export const noInspectFlag = Flag.Boolean("no-inspect").pipe(
+  Flag.withDescription("turn the inspection routes off (shem actors and the like: 403), even bound to loopback"), Flag.withoutNegation, Flag.withDefault(false))
+/**
+ * Who may use the inspection routes (decision 496): `open`, anyone (bound to loopback, where only this machine reaches
+ * the port, and the Host check keeps web pages out); `module`, only what the module's `inspection` verifier accepts
+ * (beyond loopback: none without one, 403); `off` (`--no-inspect`), no one (403). A front (serve's, dev's) tells its
+ * versions in `INSPECTION`, as each listens on loopback behind it.
+ */
+export type InspectionMode = "open" | "module" | "off"
+export const INSPECTION = "SHEM_SERVE_INSPECTION"
+export const inspectionModeOf = (loopback: boolean, noInspect: boolean): InspectionMode => noInspect ? "off" : loopback ? "open" : "module"
+/** The inspection verifier and gate of an application `serve` runs, by its mode (read at each request, as the mode is
+ *  known once listening): the verifier `started` builds the handler with, and the handler wrapped, answering 403 where
+ *  no one may inspect. */
+export const inspectionGate = (mode: () => InspectionMode | undefined, own: Verifier | undefined) => ({
+  verifier: ((request, body) => mode() === "open" ? Effect.succeed(true) : own !== undefined && mode() === "module" ? own(request, body) : Effect.succeed(false)) satisfies Verifier,
+  gate: (handle: (request: Request) => Promise<Response>) => (request: Request): Promise<Response> => {
+    const m = mode()
+    if ((m === "off" || (m === "module" && own === undefined)) && inspectionPath(request.method, new URL(request.url)) !== undefined) return Promise.resolve(notEnabled())
+    return handle(request)
+  }
+})
 /** An address a loopback interface answers on. */
 export const isLoopback = (address: string) => /^127\./.test(address) || address === "::1" || /^::ffff:127\./i.test(address)
 /** The names a request to a loopback server may be addressed to (its `Host`, the port aside). */
@@ -85,6 +111,8 @@ export const listening = (handle: (request: Request) => Promise<Response>, port:
       catch { res.writeHead(400).end(); return }
       handle(request).then(async (response) => {
         res.writeHead(response.status, Object.fromEntries(response.headers))
+        // (the headers sent at once, before any of the body: a stream with nothing to say yet, `GET /?events`, is answered)
+        res.flushHeaders()
         // (written as the client takes it, so a slow client holds a stream back)
         if (response.body) for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
           if (res.destroyed) break
@@ -173,8 +201,8 @@ export const hangupStops = Effect.gen(function* () {
 })
 
 export const serve = Command.make("serve", {
-  port: portFlag, host: hostFlag, store: storeFlag, memory: memoryFlag, portsFile: portsFileFlag
-}, ({ port, host, store, memory, portsFile }) => Effect.gen(function* () {
+  port: portFlag, host: hostFlag, store: storeFlag, memory: memoryFlag, portsFile: portsFileFlag, noInspect: noInspectFlag
+}, ({ port, host, store, memory, portsFile, noInspect }) => Effect.gen(function* () {
   const located: Located = yield* servable("serve", port, store, memory)
   const { app, path: modulePath } = located
   const shared = yield* root
@@ -188,6 +216,10 @@ export const serve = Command.make("serve", {
   const ports = Option.map(portsFile, (f) => paths.resolve(f))
   let stopping = false
   let loopbackOnly = true
+  // (the inspection routes' mode: a version's from its front, else known once listening)
+  const told = isVersion ? process.env[INSPECTION] as InspectionMode | undefined : undefined
+  let inspectionMode: InspectionMode | undefined = told === "open" || told === "module" || told === "off" ? told : undefined
+  const inspection = inspectionGate(() => inspectionMode, app[appKey].inspection)
   const said = (url: string, address: AddressInfo, provider: string, info: unknown, memoryProvider: boolean, storeFile: unknown) => Effect.gen(function* () {
     yield* say("step", `serving ${shownModule(paths, modulePath)} at ${url} on ${provider}${typeof storeFile === "string" ? ` ${shownPath(storeFile)}` : ""} (Ctrl-C stops)`)
     if (memoryProvider) yield* say("note", "note: this application is on ShemProvider.memory: nothing it keeps outlives the server")
@@ -210,7 +242,7 @@ export const serve = Command.make("serve", {
     // (the first finalizer to run, on a stop: a second signal while stopping exits 130 at once)
     const arm = yield* secondSignalExits
     yield* hangupStops
-    const application = yield* started(app, run, { ...(refusal === undefined ? {} : { refusal }), hold: (file) => Effect.map(holdStore(file), (h) => { held = h }) })
+    const application = yield* started(app, run, { ...(refusal === undefined ? {} : { refusal }), hold: (file) => Effect.map(holdStore(file), (h) => { held = h }), inspection: inspection.verifier })
     // (a version answers its front's eviction of one actor (shem restart <actor> <key>), where its provider can)
     const evicting = (request: Request): Promise<Response> => request.json().then(
       async (b: { name?: unknown }) => {
@@ -218,14 +250,16 @@ export const serve = Command.make("serve", {
         await application.evict(b.name)
         return new Response(null, { status: 204 })
       }, () => new Response(null, { status: 400 }))
-    const handle = isVersion ? (request: Request) => request.method === "POST" && new URL(request.url).pathname === EVICT_PATH ? evicting(request) : application.handle(request)
+    const appHandle = inspection.gate(application.handle)
+    const handle = isVersion ? (request: Request) => request.method === "POST" && new URL(request.url).pathname === EVICT_PATH ? evicting(request) : appHandle(request)
       : (request: Request) => request.method === "POST" && new URL(request.url).pathname === RESTART_PATH
       ? Promise.resolve(new Response(JSON.stringify({ error: "this serve runs an application given in process (Cli.run's app), not a module it can start again: serve the module (shem serve --app <module>) to restart it" }),
         { status: 409, headers: { "content-type": "application/json", [RESTART_HEADER]: "1" } }))
-      : application.handle(request)
+      : appHandle(request)
     const server = yield* listening(handle, port, host, () => loopbackOnly, () => stopping)
     const address = server.address() as AddressInfo
     loopbackOnly = isLoopback(address.address)
+    inspectionMode ??= inspectionModeOf(loopbackOnly, noInspect)
     const url = urlOf(address)
     const provider = application.provider
     const info = { url, port: address.port, host: address.address, provider, store: application.store, app: Option.getOrNull(modulePath), pid: process.pid }
@@ -233,7 +267,8 @@ export const serve = Command.make("serve", {
     yield* Effect.addFinalizer((exit) => Effect.andThen(Effect.sync(() => { stopping = true }), arm(exit)))
     yield* said(url, address, provider, info, application.memory, application.store)
     // (last: the ports file is the readiness signal, so what serve says at its start is said before it)
-    if (Option.isSome(ports)) yield* portsFileWritten(ports.value, info)
+    // (with, on a store, the work it found kept there and took up: what a front's restart answers, ticket 72's kept)
+    if (Option.isSome(ports)) yield* portsFileWritten(ports.value, application.kept === undefined ? info : { ...info, kept: application.kept() })
     // (until stopped; a server failing after it started is unforeseen, exit 1)
     return yield* Effect.callback<never>((resume) => { server.on("error", (e) => resume(Effect.die(e))) })
   })).pipe(stopsOnRequest)
@@ -257,6 +292,8 @@ export const serve = Command.make("serve", {
     // (each version holds the store (one process per store) in this front's name: its URL and pid, which a command
     // over the store is told)
     process.env[FRONT] = frontValue(url, located.home)
+    // (and who may inspect, by where this front listens: each version listens on loopback behind it)
+    process.env[INSPECTION] = inspectionModeOf(loopbackOnly, noInspect)
     let n = 0
     const flags = versionFlags(paths, store, memory, shared.provider, shared.golemServer)
     const jsonLines = yield* JsonMessages
@@ -276,5 +313,6 @@ export const serve = Command.make("serve", {
     { command: "shem serve", description: "serve on http://127.0.0.1:8787, on .shem/store.db; then, in another shell, SHEM_URL=http://127.0.0.1:8787 shem create counter start:=5" },
     { command: "shem serve --provider cloudflare-local", description: "Miniflare behind the same port, Durable Object storage in .shem/cloudflare/" },
     { command: "shem serve --port 0 --ports-file ports.json &", description: "for scripts: a free port, its URL in ports.json once listening" },
-    { command: "shem serve --host 0.0.0.0 --port 8080", description: "in a container: reachable from outside (serve verifies no request)" }
+    { command: "shem serve --host 0.0.0.0 --port 8080", description: "in a container: reachable from outside (serve verifies no request; inspection only with the module's verifier)" },
+    { command: "shem serve --no-inspect", description: "the inspection routes off (shem actors answers 403, exit 4), even on loopback" }
   ]))

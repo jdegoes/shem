@@ -157,11 +157,18 @@ export interface Started {
   readonly store: string | null
   /** One actor's object evicted, where the provider can (cloudflare-local). */
   readonly evict?: (name: string) => Promise<void>
+  /** On a store (SQLite), how much pending work it held that starting took up (`LocalSystem.resumedWork`, ticket 66). */
+  readonly resumed?: () => number
+  /** On a store, that work by kind (`LocalSystem.kept`): what `shem restart` reports the new application found
+   *  (ticket 72's `kept`). */
+  readonly kept?: () => { readonly requests: number; readonly triggers: number; readonly timers: number; readonly functionCalls: number }
 }
 /** The application started, in the scope: its Layer on the provider `run` chose (or its own), then its
  *  `Http.handler`; or a provider package's launcher's run (cloudflare-local, golem-local). Not starting is exit 3,
  *  said. `options` as `provider.ts`'s `open` takes them. */
-export const started = (app: App, run: Run, options?: { readonly refusal?: string; readonly hold?: (store: string) => Effect.Effect<void, Done, Scope.Scope> }): Effect.Effect<Started, Done, Scope.Scope> => Effect.gen(function* () {
+// (`inspection`: the inspection routes' verifier (decision 496). In process the command and the application are one
+// process, so it lets every request through (`openInspection`); `serve` gives its own, by where it listens.)
+export const started = (app: App, run: Run, options?: { readonly refusal?: string; readonly hold?: (store: string) => Effect.Effect<void, Done, Scope.Scope>; readonly inspection?: Http.Verifier }): Effect.Effect<Started, Done, Scope.Scope> => Effect.gen(function* () {
   const a = app[appKey]
   const opened = yield* open(a.layer as never, run, options)
   if (opened._tag === "There")
@@ -169,29 +176,33 @@ export const started = (app: App, run: Run, options?: { readonly refusal?: strin
       ...(opened.run.evict === undefined ? {} : { evict: opened.run.evict }) }
   const context = opened.context
   // (a Layer that lacks an implementation it lists, unchecked in JavaScript, fails here: the application did not start)
-  const handle = yield* Effect.provideContext(Http.handler(...(a.definitions as ReadonlyArray<ActorDefinitionBase<any, any, any>>)) as Effect.Effect<Http.Handler, never, any>, context).pipe(
+  const handle = yield* Effect.provideContext(Http.handler(...(a.definitions as ReadonlyArray<ActorDefinitionBase<any, any, any>>), { inspection: options?.inspection ?? openInspection }) as Effect.Effect<Http.Handler, never, any>, context).pipe(
     Effect.catchCause((cause) => Effect.andThen(say("not-started", `the application did not start: ${prettyCause(cause).replace(/^Service not found: shem\/fn\/(.*)$/, "its Layer does not implement fn/$1").replace(/^Service not found: shem\/actor\/(.*)$/, "its Layer does not host $1")}`), Effect.fail(new Done({ code: 3 })))))
   // (what create, submit and trigger leave behind lives in the provider, which, on memory, ends with this process)
-  const provider = Context.getOrUndefined(context as Context.Context<ShemProvider>, ShemProvider) as { readonly platform?: string; readonly [SYSTEM]?: { readonly store?: unknown } } | undefined
+  const provider = Context.getOrUndefined(context as Context.Context<ShemProvider>, ShemProvider) as { readonly platform?: string; readonly [SYSTEM]?: { readonly store?: unknown; readonly resumedWork?: number; readonly kept?: { readonly requests: number; readonly triggers: number; readonly timers: number; readonly functionCalls: number } } } | undefined
   const local = provider?.platform === "memory" && provider[SYSTEM] !== undefined
   const memory = local && provider![SYSTEM]!.store === undefined, persistent = local && provider![SYSTEM]!.store !== undefined
   const platform = provider?.platform ?? "unknown"
   return { handle, platform, memory, persistent, includesProvider: opened.includesProvider,
-    provider: opened.includesProvider ? (memory ? "memory" : persistent ? "persistent" : platform) : opened.provider, store: opened.store }
+    provider: opened.includesProvider ? (memory ? "memory" : persistent ? "persistent" : platform) : opened.provider, store: opened.store,
+    ...(persistent ? { resumed: () => provider![SYSTEM]!.resumedWork ?? 0, kept: () => ({ ...(provider![SYSTEM]!.kept ?? { requests: 0, triggers: 0, timers: 0, functionCalls: 0 }) }) } : {}) }
 })
 
+/** The inspection verifier of an application started in the command's own process: every request (no network
+ *  reaches it). */
+export const openInspection: Http.Verifier = () => Effect.succeed(true)
 /** Why a request over `--url` got no answer: `unsent`, nothing listening or no such host (the request was never sent);
  *  else the connection was lost after it was, so the call may run (cut off). */
 export interface Unanswered { readonly unsent: boolean; readonly base: string; readonly message: string }
 /** A request sent to `--url`, its answer: the module's headers, then each `-H` appended (as curl sends a header given
  *  twice), the request's own last. `signal` also aborts it (`shem mcp`: a tool call cancelled, a stream cut short). */
 export const sent = (where: Where, path: string,
-  init: { readonly body?: string; readonly headers: Record<string, string>; readonly signal?: AbortSignal }): Effect.Effect<Response, Unanswered> => Effect.gen(function* () {
+  init: { readonly body?: string; readonly headers: Record<string, string>; readonly signal?: AbortSignal; readonly method?: "GET" | "POST" }): Effect.Effect<Response, Unanswered> => Effect.gen(function* () {
   const bytes = new TextEncoder().encode(init.body ?? "")
   const { base, headers } = yield* outgoing(where, bytes)
   for (const [h, v] of Object.entries(init.headers)) headers.set(h, v)
   return yield* Effect.tryPromise({
-    try: (signal) => fetch(`${base}${path}`, { method: "POST", headers, signal: init.signal === undefined ? signal : AbortSignal.any([signal, init.signal]),
+    try: (signal) => fetch(`${base}${path}`, { method: init.method ?? "POST", headers, signal: init.signal === undefined ? signal : AbortSignal.any([signal, init.signal]),
       ...(init.body === undefined ? {} : { body: bytes }) }),
     catch: (e) => e
   }).pipe(Effect.mapError((e): Unanswered => {
@@ -211,7 +222,10 @@ export interface Connection {
   readonly memory: boolean
   /** In process, whether the module's Layer includes its provider (the memory note then names no --provider). */
   readonly includesProvider: boolean
-  readonly send: (path: string, init: { readonly body?: string; readonly headers: Record<string, string> }) => Effect.Effect<Response, Done>
+  /** A request (`POST`, or `GET` for an inspection route) and its answer. */
+  readonly send: (path: string, init: { readonly body?: string; readonly headers: Record<string, string>; readonly method?: "GET" | "POST" }) => Effect.Effect<Response, Done>
+  /** In process on a store: the pending work starting took up (`Started.resumed`). */
+  readonly resumed?: () => number
 }
 export const connect = (where: Where): Effect.Effect<Connection, Done, Scope.Scope> => Effect.gen(function* () {
   if (Option.isSome(where.url)) {
@@ -220,14 +234,14 @@ export const connect = (where: Where): Effect.Effect<Connection, Done, Scope.Sco
         Effect.fail(new Done({ code: 3, cutOff: !u.unsent })))))
     return { memory: false, includesProvider: true, send }
   }
-  const { handle, memory, includesProvider, platform } = yield* started((where.app as Option.Some<App>).value, (where.run as Option.Some<Run>).value)
+  const { handle, memory, includesProvider, platform, resumed } = yield* started((where.app as Option.Some<App>).value, (where.run as Option.Some<Run>).value)
   const here = platform !== "cloudflare-local" && platform !== "golem-local"
   const send: Connection["send"] = (path, init) => Effect.tryPromise({
-    try: (signal) => handle(new Request(`http://shem${path}`, { method: "POST", headers: init.headers, signal, ...(init.body === undefined ? {} : { body: new TextEncoder().encode(init.body) }) })),
+    try: (signal) => handle(new Request(`http://shem${path}`, { method: init.method ?? "POST", headers: init.headers, signal, ...(init.body === undefined ? {} : { body: new TextEncoder().encode(init.body) }) })),
     catch: (e) => e
   }).pipe(here ? Effect.orDie : Effect.catch((e) =>
     Effect.andThen(say("unreachable", `the connection to ${platform} was lost: ${firstLine(e)}`), Effect.fail(new Done({ code: 3, cutOff: true })))))
-  return { memory, includesProvider, send }
+  return { memory, includesProvider, send, ...(resumed === undefined ? {} : { resumed }) }
 })
 /** A request to the application, and its answer (`connect`, then one `send`). `use` reads the answer while the
  *  application runs. */

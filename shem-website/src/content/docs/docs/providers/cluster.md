@@ -33,6 +33,7 @@ Layer.launch(host({
 | a function call | a `ShemFn` entity per call |
 | a timer (`Timer.Sleep`) | a persisted `DeliverLater` (Cluster's `DeliverAt`) |
 | a function's `triggerAt` | a persisted `RunAt` to its `ShemFn` entity |
+| a timed trigger's cancel | a persisted `CancelTimer` to the timer's entity |
 | a call from Effect code | a `ShemCall` entity, polled for news |
 | a receipt | the `ShemCall`'s record in the store |
 | a call from outside | a runner's HTTP port, as `Http.handler` answers |
@@ -170,7 +171,45 @@ call's record, which backs its receipt: attach to it any time later. A
 receipt whose handle was never submitted ends interrupted at once, as on
 memory and SQLite. An attached caller that goes away interrupts the
 invocation, and the actor writes that end to the record, after anything
-it sent it before, so every later attach ends interrupted at once. A
+it sent it before, so every later attach ends interrupted at once.
+[`shem cancel`](/docs/guides/cli/#cancelling-a-submitted-call-shem-cancel)
+(`POST .../receipts/<handle>/cancel`, through any runner's `http` port)
+interrupts the call the same way without attaching to it, and answers
+once the actor has written its end.
+
+A call triggered at a time (`Trigger-At` on a method's route or on
+`/fn/<name>`, or `triggerAt` from Effect code) answers its timer's
+reference: a 202 with the reference as the body and the timer's id in
+`Shem-Timer`. The id is the persisted message's own (`t-` and a random
+UUID): the `DeliverLater`'s, for an actor, and the `RunAt`'s, for a
+function, whose `ShemFn` entity it also names.
+[`shem timers cancel`](/docs/guides/cli/#cancelling-a-timed-trigger-shem-timers-cancel)
+(`POST /<actor>/<key>/<method>/timers/<id>/cancel`, `POST
+/fn/<name>/timers/<id>/cancel`, through any runner's `http` port) drops
+one that has not fired. Cluster's message storage is not read for it:
+the timer waits there, so Shem keeps its own record of each one in the
+shared store, written before the timer is handed to the cluster. The
+entity a timer reaches takes the record out as the timer's first copy
+arrives (the on-time one or the persisted one): from then on the timer
+has fired. A cancel is a persisted message to that same entity, which
+handles it one message at a time with the timer's copies, so exactly
+one of the cancel and the firing finds the record. A cancel that finds
+it marks it cancelled and answers `{"cancelled":true}` once the mark is
+written. Every copy that arrives later is dropped before anything else,
+without even restoring the actor, so after `true` the call never runs,
+on any runner, after any restart, a copy delivered again included. The
+answer is `{"cancelled":false}` once the timer has fired, after an
+earlier cancel, for an id never made, and for a reference with another
+actor, key, method or function. No record of a fired timer is kept, so
+the answer has no `fired` time. A cancelled timer's record stays until
+its persisted copy arrives and 15 minutes after that, past any on-time
+copy or delivery again, and then each runner's once-a-minute sweep
+removes it. `shem calls` lists a pending timer with its reference (read
+from the message storage, as below) and leaves out a cancelled one;
+`shem inspect` lists an actor's pending timed calls with their ids, from
+Shem's records.
+
+A
 call's record is opened by its caller before the
 invocation is sent, so a stream element that arrives after the record
 was collected, however late, is dropped rather than making a record
@@ -220,7 +259,7 @@ take a new lease.
 | `sqlite` | the SQLite file all runners share |
 | `runner` | this runner's address: `{ port, host?, listenHost? }` |
 | `sharding` | Effect Cluster sharding settings, over Shem's defaults |
-| `http` | an HTTP port, `{ port, host? }`, answering as `Http.handler` does |
+| `http` | an HTTP port, `{ port, host?, inspection? }`, answering as `Http.handler` does (`inspection`: the [inspection routes](/docs/guides/http/#inspection-routes)' verifier, which list and inspect from the shared store; a timer already handed to Cluster's message storage is not shown by `inspect`, except a call triggered at a time, shown with its timer's id from Shem's own record, and is listed by `shem calls`, read from that storage, a pending timed call with its timer's reference; `GET /?events` answers 501: Cluster has no stream of its events yet; `GET /<actor>/<key>/history` answers 501: its message storage keeps an actor's inputs only until Shem's collector deletes them, an hour, and none of its states) |
 | `retention` | how long a processed message is kept, default `"1 hour"` |
 
 Like every Shem options object, it refuses a key it does not read.
@@ -440,6 +479,13 @@ says which.
   a new run.
 - A killed runner's actors resume once its shard locks expire (fifteen
   seconds with `shardingDefaults`).
+- A timed trigger's cancel decides from Shem's own record of the timer,
+  not from Cluster's message storage, where the timer itself waits: a
+  cancelled timer stays there until its time and is dropped when it
+  arrives. Over a `Store` that cannot list its ids, a cancelled timer's
+  record is never swept, one small record per cancelled timer. Runners
+  of Shem Cluster protocol 1 knew no such record, so this release is
+  protocol 2: stop every runner of an older Shem before starting it.
 
 :::note[Dependencies]
 The package pins `effect` and `@effect/platform-node` at 4.1.2, the

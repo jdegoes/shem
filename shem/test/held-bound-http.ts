@@ -64,7 +64,7 @@ await Effect.runPromise(Effect.gen(function* () {
       }
     })
     const reached = yield* Queue.unbounded<void>()
-    yield* Effect.forkScoped(Stream.runForEach(ShemProvider.events, (e) => e.actor.startsWith("hbtaph/") && e.wire === "element" ? Queue.offer(reached, undefined) : Effect.void))
+    yield* Effect.forkScoped(Stream.runForEach(ShemProvider.events, (e) => e.actor.startsWith("hbtaph/") && e.wire === "element" && e.toCaller === undefined ? Queue.offer(reached, undefined) : Effect.void))
     yield* Effect.yieldNow
     const encoder = new TextEncoder()
     let feed!: ReadableStreamDefaultController<Uint8Array>

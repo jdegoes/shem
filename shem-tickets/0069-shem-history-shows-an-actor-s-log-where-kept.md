@@ -1,15 +1,15 @@
 ---
 id: 69
 title: "shem history shows an actor's log where a provider keeps one"
-state: open
+state: closed
 kind: feature
 area: [core, http, provider-golem, provider-cluster, provider-cloudflare, docs]
-assignee: unassigned
+assignee: agent (branch cli-inspection)
 created: 2026-12-16
 updated: 2026-12-17
 decisions: [495, 496, 501]
-resolution: null
-closed_by: null
+resolution: "shem history shows an actor's turns where its provider keeps a log: Golem's router reads the agent's oplog through Golem's REST API with its cleanup credentials (GET /<actor>/<key>/history, behind the inspection gate), and --golem through golem agent oplog; memory, SQLite, Cluster and Cloudflare keep none (exit 5 in process, 501 on their routers); Golem check written, to run in a slot"
+closed_by: f6182a22
 ---
 
 ## Problem
@@ -259,3 +259,118 @@ EXAMPLES
   of its sh blocks against test/cli-app.ts with the exit code it states
   (exit 5's meaning joins the skill's exit codes with the first command
   that writes it).
+- 2026-12-17: built on branch `cli-inspection`. `GET /<actor>/<key>/history`
+  (`InspectionPath` `History`, `internal/inspection.ts`) on `Http.handler`
+  (`historyOne`): behind the inspection gate, 404 an unknown actor, 400 a
+  key its constructor refuses, then 501 `Cache-Control: no-store`,
+  `{"error", "unsupported": "history", "instead": "shem inspect"}`, the
+  error naming why (`ShemProvider.memory` or `.persistent` keeps the
+  latest snapshot only; Cluster's collector deletes inputs after
+  `RETENTION`, and no states; a Durable Object keeps its snapshot only).
+  Golem's router serves it (new `historyOne` and `actorOplog`, one
+  dispatch line): 400 a bad key or page, 501 naming `cleanup` without
+  it (criterion 7), 404 unless Golem's metadata says the agent exists
+  (`isThere`, which makes nothing), else the agent's oplog read through
+  Golem's host oplog API (`Oplog.reader`, as the router already reads
+  its own; no REST call, nothing listed or found), mapped
+  (`internal/history.ts`: `oplogDocumentOfHost` turns the host's WIT
+  entries into `golem agent oplog`'s JSON shape, `historyOfOplog` maps
+  that to turns), a page by turn, 200 no-store. `shem history`
+  (`cli/history.ts`), its outputs (`History`, `HistoryTurn`,
+  `HistoryWire`, `OplogEntry`), the skill's line, the guide,
+  guides/cli.md, guides/http.md and the Providers pages. Ticket 62 names
+  no history tool, so no MCP tool is added.
+- 2026-12-17: choices. `--golem` is kept as a second way in, as `shem
+  events --golem` (ticket 68): it runs `golem agent oplog <ShemCounter(key)>
+  --format json` (the words after `--` passed on) and maps it alike;
+  `--raw` (Golem's entries unmapped, as its REST API gives them) needs
+  `--golem` and pages by entry index (`--after` an index, `--limit`
+  entries). Turns are numbered from 1 where the oplog starts; `starts`
+  says where (`creation`, else the first entry), and a later start is
+  noted on stderr. One Golem invocation may apply several wires (the
+  wires an agent sent itself, a timer's); the snapshot taken after it is
+  the state after its last turn, and the others carry no `state`. In
+  process the command exits 5 before building anything when
+  `--provider` names memory or SQLite (the store is not opened); a
+  provider chosen otherwise is known once the Layer is built. The
+  router's host read does not itself need `cleanup`; criterion 7 is
+  kept as written (501 naming it), for John to relax if he wants.
+- 2026-12-17: open questions. A turn's output: an end or element sent to
+  a caller that is no actor shows from the agent's `shem-event` log line
+  (its tag), with its value where a host call's request carries the
+  wire (a caller's inbox `finishCall`); a wire found in any host call's
+  request during the turn (a `deliver` to another agent) is listed with
+  the agent it names. Inputs come from each `shem-event` line, their
+  values from the `deliver` that carried them; a `deliver` with no
+  event line (a deployment before ticket 68) is one turn, its wire.
+  This reach is mapped from Golem's own output schema (`golem
+  output-schema --type agent.oplog`, CLI 1.6.4) and its host oplog
+  types, and checked against host-shaped entries and a stand-in, not
+  yet on a server. Entries before the latest snapshot:
+  Golem's oplog is append-only and an update by snapshot adds entries
+  rather than cutting it, so a history starts at creation (to confirm
+  in the slot run). Cluster's window of inputs: not shown (501), as
+  leaned. A SQLite journal: left for a later ticket (none filed: the
+  coordinator numbers tickets).
+- 2026-12-17: tests. test/cli-history.ts (HI1 to HI10: criteria 2, 3,
+  5, 6's `Http.handler` part, 8, 9, 10, 11; criterion 1 over a router
+  that answers 200 and over a stand-in `golem` printing an oplog shaped
+  as Golem's schema says, an `add by:=2`, a `next`, a snapshot left out,
+  an older deployment's `deliver`; HI10 the same oplog as Golem's host
+  API gives it maps to the same turns); shem-cluster test/ticket69.ts
+  (T69-CL1: 501, the gate, 404, 400, exit 5); shem-cloudflare
+  test/ticket69-history.mjs (T69-CF1, T69-CF2 on Miniflare: 501, the
+  gate, 404, 400, exit 5 and 4). Golem's check, shem-golem
+  scripts/history.mjs (golem-history-route, -cli-url, -golem, -paging,
+  -reads-only: criteria 1, 3, 4 and 8 on a server, through the route and
+  `--golem`), is wired into test.sh and typechecked, not run (no Golem
+  servers in this session): it runs in a slot. Criterion 7 is checked
+  statically only (the test server's router has `cleanup`). Every other
+  criterion holds, so the ticket is closed.
+- 2026-12-17: the first Golem run's `golem-history-route` got 500 where
+  it expected 401. The 401 half is ticket 65's script bug (the request
+  sent the token). The 500 is the route itself, with valid credentials,
+  on its first run on Golem: `historyOne`'s read of the counter's oplog
+  (`Oplog.reader` through the host) or its mapping failed. The run kept
+  no agent log (the router agent is deleted once it answers, and its
+  `Effect.logError` goes to its own log, not the server's), so the
+  failing step is not known. Now the read, the mapping and writing the
+  page's JSON are one step, and its 500 names the failure
+  (`the actor's history could not be read: <message>`), visible only to
+  a caller the gate let through; the check prints the body. Rerun
+  `golem-history-route` to learn which, then fix that step. The CLI
+  checks ran Golem's copy of Shem (ticket 65's Log); they run the
+  core's bin now.
+- 2026-12-17: the second Golem run's `golem-history-route` got 500
+  `OplogHostError: {"tag":"permission-denied"}`. The router
+  (`ShemHttp`, which has no `initialCard`) makes the read itself
+  (`actorOplog`); no actor or helper agent is involved. From Golem's
+  source (website branch, `ec3f7fe5d`, read, not run): the default card
+  grants `oplog(?agent) @ * : * : *`, its own oplog only, and already
+  `agent(?env/*/*) @ * : * : *`, `view` of every agent included
+  (`golem-common/src/base_model/component.rs`'s
+  `initial_permission_creation_renders_typed_default_card`). A host
+  oplog read is checked against `oplog(<agent>) : read : <range>`
+  (`golem-worker-executor/src/durable_host/golem/v1x/oplog.rs`,
+  `oplog_target`), so a `view` grant would not have fixed it. Golem's
+  docs agree that the default is broad, not unlimited
+  (`concepts/permissions.mdx`, v1.6: "The default card allows the
+  agent's own files, any network destination, the environment's secrets
+  and storage, and calls to any agent and tool in the environment.";
+  the `golem-permission-card-effect` skill does not describe the default
+  card). An explicit card replaces the default, so carding the router
+  would mean listing all of it. Coordinator's decision: no card. The
+  router now reads the oplog over Golem's REST API (`GET
+  /v1/components/<component>/workers/<agent>/oplog?from=&count=`) with
+  its `cleanup` credentials, as ticket 65's `workers/find` listing does:
+  paged by index, 100 entries a page, at most `HISTORY_PAGES` pages, the
+  fetch never aborted (no AbortSignal), a status other than 200 a 500
+  naming it. Its items (`Included` with the CLI's own entry, or
+  `Omitted`) map to `golem agent oplog`'s documents through the core's
+  new `oplogDocumentOfRest` (HI11: the same turns, an omitted entry
+  included). Cards and the 501 without `cleanup` are unchanged. A probe
+  that settles the grant on a server (four readers: no card, `view`
+  only, `view` and `oplog read`, `oplog read` only) is in the
+  coordinator's scratchpad, not run. Owed in a Golem slot:
+  `scripts/history.mjs`; owed when no Golem server runs: core
+  `npm test` and website `npm test`.

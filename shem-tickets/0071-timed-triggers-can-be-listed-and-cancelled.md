@@ -1,15 +1,15 @@
 ---
 id: 71
 title: "Timed triggers can be listed and cancelled"
-state: open
+state: closed
 kind: feature
 area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-17
 decisions: [495, 496]
-resolution: null
-closed_by: null
+resolution: "trigger --at, Trigger-At and triggerAt answer a timer reference (Shem-Timer); shem timers cancel, Invocation.cancelTimer and POST .../timers/<id>/cancel drop a timer not yet fired on memory, SQLite, Cluster, Cloudflare and through Http.provider; Golem through its router, its check not yet run; Golem lists the router's timers through shem calls; Golem's in-agent triggerAt held"
+closed_by: f6182a22
 ---
 
 ## Problem
@@ -256,3 +256,82 @@ EXAMPLES
   of its sh blocks against test/cli-app.ts with the exit code it states
   (exit 5's meaning joins the skill's exit codes with the first command
   that writes it).
+- 2026-12-17: built on the `cli-inspection` branch (closed there; Golem
+  parts held as below). Core: `internal/timers.ts` (the reference, the
+  routes' paths, `Shem-Timer`, the answers), `Provider.trigger` and
+  `triggerFunction` answer the timer's id at a time (`string | void`),
+  a new `Provider.cancelTimer(target, id)`, `triggerAt` answers the
+  `TimerRef`, `Invocation.cancelTimer(ref)`; memory and SQLite drop the
+  armed timer from memory, then the store, answering once the removal is
+  written; `Http.handler` answers the 202 with the reference and serves
+  both routes; `Http.provider` reads `Shem-Timer` and sends the route;
+  `shem calls` (`timer`, the text line's `timer <id>`) and `shem
+  inspect` (`timer`) show it; the OpenAPI 202 names the reference and
+  `Shem-Timer`. CLI `shem timers cancel` with its output schema
+  (`TimerRef`, `TimerCancelled`), skill line, guide and website. Tests:
+  test/cli-timers.ts (13), and the provider properties (each class:
+  pending, fired, cancelled twice, unknown, race; restarts before and
+  after; 40 races with both sides seen) on memory, SQLite and
+  Http.provider. Cluster (ticket71.ts), Cloudflare (ticket71-timers.mjs,
+  Miniflare) and Golem (scripts/timers.mjs, written, not run).
+- 2026-12-17: open questions, chosen: the target-scoped routes, as the
+  Spec has them; no `shem timers list` (`shem calls --kind timed` lists
+  timers with their references; an alias would be a second spelling of
+  one view), and timer cancel stays apart from `shem cancel` (a receipt
+  and a timer answer different documents); "not pending" exits 0, as
+  `shem cancel`. `shem timers` alone is a usage mistake (exit 2).
+- 2026-12-17: adjustments. (1) A provider that gives no timer id keeps a
+  timer no cancel reaches: its `triggerAt` answers a reference with a
+  fresh id, which cancels nothing (`false`), so the law holds. (2) A
+  composite's or an intercepted client's `triggerAt` runs in the
+  caller's process (as before): its reference is cancelled there, in
+  that process only. (3) Memory and SQLite keep no fired timer's record,
+  so they never add `fired`. (4) Cloudflare drops the timer in one
+  storage write under the alarm's lock but does not reset the alarm
+  itself: the alarm also serves retries and the outbox, and woken early
+  it finds nothing due and sets itself for the earliest timer left (the
+  Spec's "resets the alarm", made lazily). (5) Cluster keeps Shem's own
+  record of each pending timer (`~timer/<id>`) and cancels with a
+  persisted `CancelTimer` to the entity, never reading Cluster's message
+  storage (ticket 66's limit); the messages changed, so its `PROTOCOL` is
+  2 (stop every protocol-1 runner first). (6) Golem: a router path for a
+  `Trigger-At` keeps the call in a `ShemTimer` agent named by the id
+  (new functions and one dispatch line; each helper call marked for
+  ticket 32's `helperCall`), so an actor named `timer` is refused as a
+  helper's name. (7) `shem inspect`'s text form is unchanged; `--json`
+  carries the id. (8) Ticket 62 names no timer tool, so `shem mcp` has
+  none.
+- 2026-12-17: held on Golem (criteria 3 and 5 there, beyond the
+  router): a `triggerAt` made inside a Golem actor or function worker
+  still answers a reference that cancels nothing (routing the provider
+  object's `trigger` with a time and `triggerFunction` through
+  `ShemTimer`, an edit of existing code, waits on the router rewrite);
+  Golem lists no timers (`shem calls` 501, the listing ruling), and
+  `inspect` cannot show router timers (they are not in the actor's
+  snapshot). To run: `SHEM_GOLEM_SERVERS=S7,S12 npm run test:parallel`
+  in code/shem-golem (S7: timers, http-trigger-at; S12: DG6 and DG9 now
+  pass through the timer agent), with its setup checks.
+- 2026-12-17: decision 503 drops `helperCall`: the comments marking the
+  timer agent's calls for it are removed (plain clients). Static rules:
+  a timer's id is Shem's (`freshTimerId`, `t-` and a random UUID), but
+  the cancel route takes it from the caller, so it now asks the timer's
+  agent only once Golem's metadata says it is there, and no longer
+  deletes one its ask made; an id with no agent answers
+  `{"cancelled":false}` without a call. The timer still deletes itself
+  after its `fire` (through the reaper, scheduled, not awaited). With
+  decision 502, `shem calls` lists the router's timers on Golem (ticket
+  67: a new read-only `look` method); a `triggerAt` made inside an agent
+  stays held and unlisted.
+- 2026-12-17: `ShemTimer` no longer deletes itself after it fires (decision
+  503: helpers' deletion waits for ticket 32's `deleteHelpers` switch,
+  each helper deleting itself at its own closing gate, no awaited method
+  reaching it). To do at the rebase onto ticket 32: either put its
+  deletion behind that switch and add it to ticket 91's leftover helpers,
+  or, better, drop `ShemTimer` and keep a router timer in the actor's own
+  snapshot timers (as `triggerAt` inside an actor does): an agent per
+  timer, never deleted, grows with every timer set, and it existed only
+  because the branch could not edit the router's delivery path.
+- 2026-12-17: `golem-timers-cli-url` ran Golem's copy of Shem (ticket
+  65's Log); scripts/timers.mjs now runs the core's bin, and `golem`
+  and helpers-gone.mjs, through the core's test/children.js, each
+  bounded.

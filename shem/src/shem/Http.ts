@@ -18,12 +18,24 @@
  * RFC 3339 date-time, `parseRfc3339`; on any POST, anything else is
  * 400 before the path is even read), at that time. Such a 202 carries
  * `Preference-Applied: respond-async`, and, for a `Trigger-At`, a
- * `Trigger-At` header with the time kept (`toISOString`). The rest of the
- * client API:
+ * `Trigger-At` header with the time kept (`toISOString`), and, for a
+ * `Trigger-At`, the timer's id in `Shem-Timer` and its reference as the
+ * body (ticket 71; `null` otherwise). The rest of the client API:
  *
  *     POST /<actor>                            create: the constructor's argument; 200 { "key": ... }
  *     POST /<actor>/<key>/<method>/receipts    submit: the argument; 202 with the receipt, once kept
  *     POST /<actor>/<key>/<method>/receipts/<handle>   attach: answered as the call is
+ *     POST /<actor>/<key>/<method>/receipts/<handle>/cancel   cancel: interrupted; 200 {"cancelled", "end"} once ended
+ *     POST /<actor>/<key>/<method>/timers/<id>/cancel   a timed trigger dropped before it fires; 200 {"cancelled"}
+ *     POST /fn/<name>/timers/<id>/cancel                the same, for a function's
+ *
+ * and an inspection route (decision 496), behind the handler's `inspection` verifier (`HandlerOptions`: 403
+ * without one, `verified`'s 401 for what it refuses; `bearer` is its verifier), every other `GET` still 405:
+ *
+ *     GET /<actor>?limit=&after=               the type's live actors, a page in key order (ticket 65)
+ *     GET /<actor>/<key>                       one actor, read-only: its state, mode, open calls, timers (ticket 66)
+ *     GET /?calls&actor=&key=&fn=&state=&kind=&idempotency-key=&limit=&after=
+ *                                              the calls the provider keeps: receipts', triggers, timed (ticket 67)
  *
  * A method (or function) that receives takes its body as NDJSON, read as
  * it comes while the answer streams back (NDJSON): first, for a call with
@@ -38,7 +50,7 @@
  * It requires each listed actor type to be available, so an HTTP surface
  * over an actor that is neither hosted nor resolved does not compile.
  */
-import { Cause, Effect, Exit, Fiber, Layer, Option, Scope } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from "effect"
 import type { Channel, Schema } from "effect"
 import { Schema as SchemaValue } from "effect"
 import * as Ch from "effect/Channel"
@@ -75,6 +87,10 @@ import { methodOf } from "./internal/host.js"
 import { keyOfSegment, keySegment } from "./internal/path.js"
 import { openApi as openApiOf, type OpenApiDocument, type OpenApiOptions } from "./internal/openapi.js"
 import { fresh, IdempotencyKey } from "./Idempotency.js"
+import { CANNOT_CANCEL, cancelPathFor, cancelPathOf, isCancelled, type CancelPath, type Cancelled } from "./internal/cancel.js"
+import type { Unsupported } from "./internal/inspection.js"
+import { CANNOT_CANCEL_TIMER, freshTimerId, isTimerCancelled, SHEM_TIMER, timerCancelPathFor, timerCancelPathOf, timerRefOf, type TimerCancelled, type TimerCancelPath, type TimerRef } from "./internal/timers.js"
+import { actorsBody, callPageFrom, callsOf, eventLine, eventsOf, inEventScope, inspectionGate, inspectionPath, isUnsupported, openCalls, pageOf, unsupported as unsupportedResponse } from "./internal/inspection.js"
 
 /** A path of no route's shape (404), and the routes there are. */
 const NOT_A_ROUTE = "not a route: use POST /<actor>/<key>/<method>, /<actor>, /<actor>/<key>/<method>/receipts[/<handle>] or /fn/<name>"
@@ -83,8 +99,10 @@ const json = (status: number, body: unknown) =>
 /** The 202 answering a triggered call (`Prefer: respond-async`): `Preference-Applied: respond-async` (RFC 7240) says the
  *  call was kept, not run now and awaited; with a `Trigger-At`, the time kept, echoed as `toISOString` prints it, so a
  *  client can tell a server that kept the time from one that ignored it. */
-const accepted = (at: Date | undefined) => new Response("null", {
-  status: 202, headers: { "content-type": "application/json", "preference-applied": "respond-async", ...(at !== undefined ? { "trigger-at": at.toISOString() } : {}) }
+// (with a `Trigger-At`, the timer's reference as the body and its id in `Shem-Timer`, ticket 71: `null` and no header
+// for a call sent now)
+const accepted = (at: Date | undefined, timer?: TimerRef) => new Response(timer === undefined ? "null" : JSON.stringify(timer), {
+  status: 202, headers: { "content-type": "application/json", "preference-applied": "respond-async", ...(at !== undefined ? { "trigger-at": at.toISOString() } : {}), ...(timer !== undefined ? { [SHEM_TIMER]: timer.timer } : {}) }
 })
 /** 0000-01-01T00:00:00Z and 9999-12-31T23:59:59.999Z: the instants RFC 3339 (four-digit years) can write in UTC. */
 const FIRST_INSTANT = -62167219200000
@@ -131,9 +149,28 @@ const receives = (m: Definition<Signature>) => m.schemas.receives.ast._tag !== "
 /** The actor definitions among `Ds`, and the functions'. */
 type ActorDefs<Ds extends ReadonlyArray<unknown>> = Extract<Ds[number], ActorDefinitionBase<any, any, any>>
 type FnSigs<Ds extends ReadonlyArray<unknown>> = Ds[number] extends infer F ? F extends Definition<infer Sg> ? (F extends ActorDefinitionBase<any, any, any> ? never : Sg) : never : never
-export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, any, any> | Fn<any>>>(...definitions: Ds):
+/**
+ * `Http.handler`'s options, given after the definitions: `inspection`, the verifier of the inspection routes (decision
+ * 496: `GET /<actor>`, ticket 65, and those of tickets 66 to 69). Without it they answer 403 `{"error": "inspection is
+ * not enabled on this server"}`; with it, they run under `Http.verified(inspection)` (401 for what it refuses). The
+ * call routes (`POST`) never pass through it.
+ *
+ *     const handle = yield* Http.handler(Counter, Greet, { inspection: Http.bearer({ token }) })
+ */
+export interface HandlerOptions { readonly inspection?: Verifier }
+const isHandlerOptions = (x: unknown): x is HandlerOptions =>
+  typeof x === "object" && x !== null && !Array.isArray(x) && (x as { kind?: unknown }).kind === undefined
+export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, any, any> | Fn<any> | HandlerOptions>>(...given: Ds):
   Effect.Effect<(request: Request) => Promise<Response>, never, ShemProvider | ActorAvailableOf<ActorDefs<Ds>> | FnAvailableOf<FnSigs<Ds>>> =>
   Effect.gen(function* () {
+    // (the options, if any, last: told from a definition by having no `kind`)
+    const last = given[given.length - 1]
+    const options: HandlerOptions = isHandlerOptions(last) ? last : {}
+    const definitions = (isHandlerOptions(last) ? given.slice(0, -1) : given) as ReadonlyArray<ActorDefinitionBase<any, any, any> | Fn<any>>
+    if (definitions.some(isHandlerOptions)) throw new Error("Http.handler: its options come last, after the definitions")
+    refuseUnknownKeys("Http.handler", options, ["inspection"])
+    if (options.inspection !== undefined && options.inspection !== null) refuseValue("Http.handler", "inspection", options.inspection, isFunction, "a verifier (Http.bearer, Http.hmacSha256 or a function of the request)")
+    const inspection = options.inspection ?? undefined
     const provider: Provider = yield* Effect.service(ShemProvider)
     const actorDefs = definitions.filter((d): d is ActorDefinitionBase<any, any, any> => (d as { kind: string }).kind === "actor")
     const byName = new Map(actorDefs.map((d) => [d.name as string, d]))
@@ -160,7 +197,170 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       // (`issues`, Standard Schema's shape, say which part and why, as every Shem router says it: `issuesOf`)
       catch { return json(400, { error: what.startsWith("the actor") ? "the argument does not match the actor's constructor" : "the argument does not match the method's Schema", issues: issuesOf(schema, body ?? null) }) }
     }
+    /** An inspection route's answer, once the gate has let it through (decision 496). */
+    const inspect = async (request: Request): Promise<Response> => {
+      const url = new URL(request.url)
+      const path = inspectionPath(request.method, url)!
+      if (path._tag === "Calls") return listCalls(url)
+      if (path._tag === "Events") return followEvents(url, request.signal)
+      const d = byName.get(path.actor)
+      if (!d) return json(404, { error: `no actor ${JSON.stringify(path.actor)}` })
+      if (path._tag === "Inspect") return inspectOne(d, path.key)
+      if (path._tag === "History") return historyOne(d, path.key)
+      // ---- GET /<actor>: the type's live actors, a page at a time (ticket 65)
+      const page = pageOf(url)
+      if (typeof page === "string") return json(400, { error: page })
+      if (provider.list === undefined) return unsupportedResponse({ error: `this server's provider (${provider.platform}) cannot list its actors`, unsupported: "actors", instead: "a provider that lists its actors (memory, SQLite, Cluster; Cloudflare with an API token; Golem with cleanup)" })
+      const listed = await Effect.runPromiseExit(provider.list(d.name, page))
+      if (Exit.isFailure(listed)) return json(500, { defect: "the actors could not be listed" })
+      if (isUnsupported(listed.value)) return unsupportedResponse(listed.value)
+      return new Response(JSON.stringify(actorsBody(d.name, listed.value)), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } })
+    }
+    /** ---- GET /<actor>/<key>: one actor, read-only (ticket 66): 404 for one that does not exist (inspecting starts
+     *  none), 400 for a key its constructor refuses, as calls say them. */
+    const inspectOne = async (d: ActorDefinitionBase<any, any, any>, key: string): Promise<Response> => {
+      let id: ActorId<string>
+      try { id = canonicalId(d, { actor: d.name, key } as ActorId<string>) } catch { return json(400, { error: "the key does not match the actor's constructor", issues: keyIssuesOf(d.constructorSchema, key) }) }
+      if (provider.inspect === undefined) return unsupportedResponse({ error: `this server's provider (${provider.platform}) cannot inspect its actors`, unsupported: "inspect", instead: "a provider that hosts its actors (memory, SQLite, Cluster, Cloudflare, Golem)" })
+      const got = await Effect.runPromiseExit(provider.inspect(d.name, id.key))
+      if (Exit.isFailure(got)) return json(500, { defect: "the actor could not be inspected" })
+      if (got.value === undefined) return json(404, { error: `no actor ${JSON.stringify(d.name)} with key ${JSON.stringify(id.key)}` })
+      if (isUnsupported(got.value)) return unsupportedResponse(got.value)
+      return new Response(JSON.stringify({ ...got.value, key: id.key }), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } })
+    }
+    /** ---- GET /<actor>/<key>/history: one actor's turns (ticket 69). No provider `Http.handler` serves keeps a log of
+     *  an actor's turns (memory, SQLite and Cloudflare keep its latest snapshot; Cluster's message storage holds its
+     *  inputs until Shem's collector deletes them, and no states), so, once the actor and key are known (404, 400 as
+     *  calls say them), it answers 501 with the reason, naming `shem inspect` (decisions 496 and 501). */
+    const historyOne = (d: ActorDefinitionBase<any, any, any>, key: string): Response => {
+      try { canonicalId(d, { actor: d.name, key } as ActorId<string>) } catch { return json(400, { error: "the key does not match the actor's constructor", issues: keyIssuesOf(d.constructorSchema, key) }) }
+      // (the local system, memory's or SQLite's, as launch.ts marks it: `SYSTEM`, by its registered symbol)
+      const local = (provider as unknown as Record<symbol, { readonly store?: unknown } | undefined>)[Symbol.for("shem/internal/system")]
+      const named = provider.platform === "memory" && local !== undefined ? (local.store === undefined ? "ShemProvider.memory" : "ShemProvider.persistent") : `this server's provider (${provider.platform})`
+      return unsupportedResponse(provider.platform === "effect-cluster"
+        ? { error: "the Effect Cluster provider keeps no history of an actor's turns: its message storage holds an actor's inputs only until Shem's collector deletes them (RETENTION, an hour), and none of its states", unsupported: "history", instead: "shem inspect" }
+        : provider.platform === "cloudflare"
+          ? { error: "a Cloudflare Durable Object keeps no history of an actor's turns, only its latest snapshot", unsupported: "history", instead: "shem inspect" }
+          : { error: `${named} keeps no history of an actor's turns, only its latest snapshot`, unsupported: "history", instead: "shem inspect" })
+    }
+    /** ---- GET /?calls: the calls the provider keeps (ticket 67), a page at a time, in order (timed by due time, then
+     *  the rest by handle): 404 for an actor or function this handler does not serve, 400 for a key its constructor
+     *  refuses and a query it cannot read; for one actor, its open invocations too (from `inspect`). */
+    const listCalls = async (url: URL): Promise<Response> => {
+      const asked = callsOf(url)
+      if (typeof asked === "string") return json(400, { error: asked })
+      let scope = asked.scope
+      if (scope.fn !== undefined && !fns.has(scope.fn)) return json(404, { error: `no function ${JSON.stringify(scope.fn)}` })
+      const d = scope.actor === undefined ? undefined : byName.get(scope.actor)
+      if (scope.actor !== undefined && d === undefined) return json(404, { error: `no actor ${JSON.stringify(scope.actor)}` })
+      if (d !== undefined && scope.key !== undefined) {
+        try { scope = { ...scope, key: canonicalId(d, { actor: d.name, key: scope.key } as ActorId<string>).key } } catch { return json(400, { error: "the key does not match the actor's constructor", issues: keyIssuesOf(d.constructorSchema, asked.scope.key!) }) }
+      }
+      if (provider.calls === undefined) return unsupportedResponse({ error: `this server's provider (${provider.platform}) cannot list the calls it keeps`, unsupported: "calls", instead: "a provider that lists its kept calls (memory, SQLite, Cluster, Cloudflare); shem inspect <actor> <key> for one actor's timers" })
+      const got = await Effect.runPromiseExit(provider.calls(scope))
+      if (Exit.isFailure(got)) return json(500, { defect: "the calls could not be listed" })
+      if (isUnsupported(got.value)) return unsupportedResponse(got.value)
+      const all = [...got.value]
+      // (one actor: the invocations it serves now, as inspect shows them; none for one that does not exist)
+      if (d !== undefined && scope.key !== undefined && provider.inspect !== undefined && (asked.kinds.length === 0 || asked.kinds.includes("open")) && asked.state !== "ended") {
+        const one = await Effect.runPromiseExit(provider.inspect(d.name, scope.key))
+        if (Exit.isSuccess(one) && one.value !== undefined && !isUnsupported(one.value)) all.push(...openCalls(d.name, scope.key, one.value.serving))
+      }
+      return new Response(JSON.stringify(callPageFrom(all, { ...asked, scope })), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } })
+    }
+    /** ---- GET /?events: the wires delivered from now on (ticket 68), one NDJSON line each, until the client goes: 404 for
+     *  an actor this handler does not serve, 400 for a key its constructor refuses and a query it cannot read, 501 where
+     *  the provider reports no events. Nothing from before the request (no history). */
+    const followEvents = (url: URL, signal: AbortSignal): Response => {
+      const asked = eventsOf(url)
+      if (typeof asked === "string") return json(400, { error: asked })
+      let scope = asked
+      const d = scope.actor === undefined ? undefined : byName.get(scope.actor)
+      if (scope.actor !== undefined && d === undefined) return json(404, { error: `no actor ${JSON.stringify(scope.actor)}` })
+      if (d !== undefined && scope.key !== undefined) {
+        try { scope = { ...scope, key: canonicalId(d, { actor: d.name, key: scope.key } as ActorId<string>).key } } catch { return json(400, { error: "the key does not match the actor's constructor", issues: keyIssuesOf(d.constructorSchema, asked.key!) }) }
+      }
+      const events = provider.events
+      if (events === undefined) return unsupportedResponse(provider.platform === "cloudflare"
+        ? { error: "a Cloudflare Worker has no process-wide stream of its objects' events", unsupported: "events", instead: "shem events --wrangler <worker> (the objects' event log lines, through wrangler tail <worker> --format json)" }
+        : provider.platform === "effect-cluster"
+          ? { error: "the Effect Cluster provider has no stream of its events yet", unsupported: "events", instead: "the application served on memory or SQLite (shem serve), followed with shem events --url" }
+          : { error: `this server's provider (${provider.platform}) reports no events`, unsupported: "events", instead: "a provider that reports its events (memory, SQLite)" })
+      const encoder = new TextEncoder()
+      let fiber: Fiber.Fiber<void> | undefined
+      const stop = () => { if (fiber !== undefined) { const f = fiber; fiber = undefined; Effect.runFork(Fiber.interrupt(f)) } }
+      const body = new ReadableStream<Uint8Array>({
+        // (subscribed before the answer is returned: every event after the request is in it)
+        start: (controller) => {
+          fiber = Effect.runFork(Stream.runForEach(events, (e) => Effect.sync(() => {
+            const line = eventLine(e, Date.now())
+            if (inEventScope(line, scope)) controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`))
+          })).pipe(Effect.ensuring(Effect.sync(() => { try { controller.close() } catch { /* cancelled already */ } }))))
+          signal.addEventListener("abort", stop, { once: true })
+        },
+        cancel: stop
+      })
+      return new Response(body, { status: 200, headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } })
+    }
+    /** An inspection route behind the gate (`inspectionGate`, the one every router runs: 403 without a verifier, 401 for
+     *  what it refuses), before anything about the route is read. */
+    const gated = async (request: Request): Promise<Response> => {
+      const refused = await Effect.runPromise(inspectionGate(inspection, request))
+      return refused === undefined ? inspect(request) : json(refused.status, refused.body)
+    }
+    /**
+     * `POST /<actor>/<key>/<method>/receipts/<handle>/cancel` (ticket 70): the submitted invocation interrupted, as its
+     * caller going away would, answered 200 once it has ended: `{"cancelled", "end"}` (`internal/cancel.ts`). 400 for a
+     * path not URI-encoded or a key that does not decode; 404 for no such actor, method or actor with that key (as
+     * attach answers them); 501 where the provider cannot cancel. No body is read: the receipt's handle says it all. No
+     * verifier of its own: whoever holds a receipt can already interrupt its invocation, by attaching and going away.
+     */
+    const cancelRoute = async (path: CancelPath | "bad"): Promise<Response> => {
+      if (path === "bad") return json(400, { error: "the path is not URI-encoded" })
+      const d = byName.get(path.actor)
+      if (!d) return json(404, { error: `no actor ${JSON.stringify(path.actor)}` })
+      if (!Object.hasOwn(d.methods, path.method))
+        return json(404, { error: `${d.name} has no method ${JSON.stringify(path.method)}`, unavailable: { kind: "actor", name: d.name, reason: { _tag: "NoSuchMethod", method: path.method }, ran: true } satisfies UnavailableJson })
+      let id: ActorId<string>
+      try { id = canonicalId(d, { actor: path.actor, key: path.key } as ActorId<string>) } catch { return json(400, { error: "the key does not match the actor's constructor", issues: keyIssuesOf(d.constructorSchema, path.key) }) }
+      if (provider.cancel === undefined) return unsupportedResponse(CANNOT_CANCEL(provider.platform))
+      const started = await Effect.runPromiseExit(provider.start(path.actor, { id }))
+      if (Exit.isFailure(started)) return json(404, { error: `no actor ${JSON.stringify(path.actor)} with key ${JSON.stringify(id.key)}` })
+      const c = await Effect.runPromiseExit(provider.cancel(d, path.method, path.handle, id))
+      if (Exit.isFailure(c)) return json(500, { defect: "the call could not be cancelled" })
+      return isUnsupported(c.value) ? unsupportedResponse(c.value) : json(200, c.value)
+    }
+    /**
+     * `POST /<actor>/<key>/<method>/timers/<id>/cancel` and `POST /fn/<name>/timers/<id>/cancel` (ticket 71): a timed
+     * trigger dropped if it has not fired, answered 200 `{"cancelled": <bool>}` (`internal/timers.ts`). 400 for a path
+     * not URI-encoded or a key that does not decode; 404 for no such actor, method or function (as the call routes
+     * answer them); 501 where the provider cannot cancel. No body is read, no actor is started (the provider keeps the
+     * timer, not the actor), and no verifier of its own: as every call route, a router behind `Http.verified` verifies it.
+     */
+    const timerRoute = async (path: TimerCancelPath | "bad"): Promise<Response> => {
+      if (path === "bad") return json(400, { error: "the path is not URI-encoded" })
+      let target = path.target
+      if ("fn" in target) {
+        if (!Object.hasOwn(Object.fromEntries(fns), target.fn) || !fns.has(target.fn)) return json(404, { error: `no function ${JSON.stringify(target.fn)}` })
+      } else {
+        const d = byName.get(target.actor)
+        if (!d) return json(404, { error: `no actor ${JSON.stringify(target.actor)}` })
+        if (!Object.hasOwn(d.methods, target.method))
+          return json(404, { error: `${d.name} has no method ${JSON.stringify(target.method)}`, unavailable: { kind: "actor", name: d.name, reason: { _tag: "NoSuchMethod", method: target.method }, ran: false } satisfies UnavailableJson })
+        try { target = { ...target, key: canonicalId(d, { actor: target.actor, key: target.key } as ActorId<string>).key } } catch { return json(400, { error: "the key does not match the actor's constructor", issues: keyIssuesOf(d.constructorSchema, target.key) }) }
+      }
+      if (provider.cancelTimer === undefined) return unsupportedResponse(CANNOT_CANCEL_TIMER(provider.platform))
+      const c = await Effect.runPromiseExit(provider.cancelTimer(target, path.timer))
+      if (Exit.isFailure(c)) return json(500, { defect: "the timer could not be cancelled" })
+      return isUnsupported(c.value) ? unsupportedResponse(c.value) : json(200, c.value)
+    }
     return async (request: Request): Promise<Response> => {
+      // (an inspection route, `GET` only (decision 496): behind the gate, 403 without a verifier)
+      if (request.method === "GET") {
+        let path: ReturnType<typeof inspectionPath>
+        try { path = inspectionPath(request.method, new URL(request.url)) } catch { path = undefined }
+        if (path !== undefined) return gated(request)
+      }
       if (request.method !== "POST") return json(405, { error: "use POST /<actor>/<key>/<method>, /<actor>, /<actor>/<key>/<method>/receipts[/<handle>] or /fn/<name>" })
       // (`Trigger-At`, an RFC 3339 date-time (`parseRfc3339`, strictly: `new Date` read "1" as a time): on every POST, one
       // that is none is refused, 400, before anything else, the path included, so every route answers it alike, as every
@@ -168,6 +368,12 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       const atHeader = request.headers.get("trigger-at")
       const atGiven = atHeader === null ? undefined : parseRfc3339(atHeader)
       if (atHeader !== null && atGiven === undefined) return json(400, { error: "Trigger-At is not an RFC 3339 date-time (2026-12-24T09:00:00Z)" })
+      // ---- POST /<actor>/<key>/<method>/receipts/<handle>/cancel: a submitted invocation cancelled (ticket 70)
+      const cancelling = cancelPathOf(request.url)
+      if (cancelling !== undefined) return cancelRoute(cancelling)
+      // ---- POST /<actor>/<key>/<method>/timers/<id>/cancel, /fn/<name>/timers/<id>/cancel: a timed trigger dropped (ticket 71)
+      const dropping = timerCancelPathOf(request.url)
+      if (dropping !== undefined) return timerRoute(dropping)
       let parts: Array<string>
       try { parts = new URL(request.url).pathname.split("/").filter(Boolean).map(decodeURIComponent); if (parts.length >= 3 && parts.length <= 5) parts[1] = keyOfSegment(parts[1]!) } catch { return json(400, { error: "the path is not URI-encoded" }) }
       // ---- POST /<actor>: create an actor of the type, its argument the constructor's; answers its key
@@ -209,7 +415,8 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
           let encoded: unknown
           try { encoded = toJson(svc.definition.schemas.argument, argument) } catch { return json(400, { error: "the argument does not match the method's Schema" }) }
           const kept = await Effect.runPromiseExit(keep(svc, encoded, at ?? new Date(), k))
-          return Exit.isSuccess(kept) ? accepted(at) : json(500, { defect: "the call could not be kept" })
+          // (with a `Trigger-At`, its timer's reference, ticket 71; without one it is sent now: no timer)
+          return Exit.isSuccess(kept) ? accepted(at, at === undefined ? undefined : timerRefOf({ fn: name }, typeof kept.value === "string" ? kept.value : freshTimerId())) : json(500, { defect: "the call could not be kept" })
         }
       } else {
         const [actor, key, method, receipts, handle] = parts
@@ -248,7 +455,9 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
             const id = await idOf()
             if (id instanceof Response) return id
             const sent = await Effect.runPromiseExit(provider.trigger(d, id, { _tag: method, argument }, at, k))
-            return Exit.isSuccess(sent) ? accepted(at) : json(500, { defect: at !== undefined ? "the call could not be kept" : "the call could not be sent" })
+            // (with a `Trigger-At`, its timer's reference, ticket 71)
+            return Exit.isSuccess(sent) ? accepted(at, at === undefined ? undefined : timerRefOf({ actor: id.actor, key: id.key, method }, typeof sent.value === "string" ? sent.value : freshTimerId()))
+              : json(500, { defect: at !== undefined ? "the call could not be kept" : "the call could not be sent" })
           }
         } else if (parts.length === 4) {
           open = async () => json(500, { defect: "unreachable" })
@@ -484,6 +693,35 @@ export const hmacSha256 = (options: { readonly header: string; readonly secret: 
 }
 
 /**
+ * A verifier for a bearer token: `Authorization: Bearer <token>`, compared in constant time; a request without one,
+ * with another scheme or with another token is refused (401). The inspection routes' verifier (decision 496: a body's
+ * HMAC signs nothing a `GET` sends, so it would be one constant, replayable for ever); a client sends it with `-H`, a
+ * named target's `headers`, or `Http.provider`'s `headers`:
+ *
+ *     const handle = yield* Http.handler(Counter, { inspection: Http.bearer({ token: process.env.SHEM_INSPECT_TOKEN! }) })
+ *     // shem actors counter --url https://app.example.com -H "Authorization: Bearer $SHEM_INSPECT_TOKEN"
+ *
+ * The token must be a non-empty string (an unset environment variable would let anyone in).
+ */
+export const bearer = (options: { readonly token: string }): Verifier => {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new Error(`Http.bearer: the options ${shown(options)} are not an object`)
+  refuseUnknownKeys("Http.bearer", options, ["token"])
+  if (typeof options.token !== "string") throw new Error(`Http.bearer: token ${shown(options.token)} is not a string (a missing token would let anyone in)`)
+  if (options.token === "") throw new Error("Http.bearer: the token is empty")
+  const expected = new TextEncoder().encode(options.token)
+  return (request) => Effect.sync(() => {
+    const given = request.headers.get("authorization")
+    const m = given === null ? null : /^Bearer[ \t]+(.*)$/i.exec(given)
+    if (m === null) return false
+    const actual = new TextEncoder().encode(m[1]!.trim())
+    // (constant time: every byte of the longer compared, the lengths folded in)
+    let diff = actual.length ^ expected.length
+    for (let i = 0; i < Math.max(actual.length, expected.length); i++) diff |= (actual[i] ?? 0) ^ (expected[i] ?? 0)
+    return diff === 0
+  })
+}
+
+/**
  * A client-only provider over an `Http.handler` endpoint (a Shem
  * application hosted on memory, SQLite or Effect Cluster, or on Cloudflare,
  * whose Worker serves the same routes), so Effect code elsewhere calls
@@ -663,13 +901,15 @@ export const provider = (url: string, options: {
    * and that must not pass as kept. (A defect, as every other answer outside the protocol is here (`expect`): the
    * Provider's `trigger` has no error channel, and a caller cannot recover from a server that speaks another protocol.)
    */
-  const kept = (what: string, r: Response, at: Date | undefined): Effect.Effect<void> => Effect.flatMap(expect(what, 202, r, () => true as const), () => {
+  // (at a time, the timer's id the server's `Shem-Timer` gives, ticket 71; an older server's none)
+  const kept = (what: string, r: Response, at: Date | undefined): Effect.Effect<string | void> => Effect.flatMap(expect(what, 202, r, () => true as const), (): Effect.Effect<string | void> => {
     const applied = (r.headers.get("preference-applied") ?? "").split(",").some((t) => t.trim().toLowerCase() === "respond-async")
     if (!applied) return Effect.die(new Error(`${base} answered 202 to ${what} without Preference-Applied: respond-async, so it may not have kept the call (a server that does not know Shem's triggered calls)`))
     if (at === undefined) return Effect.void
     const echo = r.headers.get("trigger-at")
     const echoed = echo === null ? undefined : parseRfc3339(echo)
-    return echoed?.getTime() === at.getTime() ? Effect.void
+    const timer = r.headers.get(SHEM_TIMER)
+    return echoed?.getTime() === at.getTime() ? Effect.succeed(timer ?? undefined)
       : Effect.die(new Error(`${base} answered 202 to ${what} with ${echo === null ? "no Trigger-At" : `Trigger-At: ${echo}`}, not ${at.toISOString()}, so it did not keep the call for its time (a server that ignores Trigger-At runs it now)`))
   })
   const p: Provider = {
@@ -708,6 +948,28 @@ export const provider = (url: string, options: {
       return invoke(`${actorPath(id, method)}/receipts/${encodeURIComponent(handle)}`, () => undefined, decoding(m), streams(m), false,
         receives(m) ? { argument: false, element: (v) => toJson(m.schemas.receives, v) } : undefined)
     },
+    // POST /<actor>/<key>/<method>/receipts/<handle>/cancel (ticket 70): the invocation interrupted where it runs, answered
+    // once it has ended; a 501 (the endpoint's provider cannot cancel) is the provider's `Unsupported`
+    cancel: (_d, method, handle, id) => Effect.suspend(() => {
+      if (id === undefined) return unsupported(`cancel ${handle} without its receipt's actor`)
+      return Effect.flatMap(posted(cancelPathFor(actorPath(id, method), handle), undefined), (r) => Effect.flatMap(jsonOf(r), (j): Effect.Effect<Cancelled | Unsupported> => {
+        if (r.status === 200 && isCancelled(j)) return Effect.succeed(j)
+        if (r.status === 501 && isUnsupported(j)) return Effect.succeed(j)
+        if (r.status === 404 && unavailableJson(j)) return Effect.die(unavailableOf((j as { unavailable: unknown }).unavailable))
+        return Effect.die(new Error(`${base} answered ${r.status} to the cancel of ${id.actor}.${method}'s ${handle}: ${JSON.stringify(j)}`))
+      }))
+    }),
+    // POST /<actor>/<key>/<method>/timers/<id>/cancel, /fn/<name>/timers/<id>/cancel (ticket 71): a timed trigger dropped
+    // where the endpoint keeps it; a 501 (the endpoint's provider cannot cancel) is the provider's `Unsupported`
+    cancelTimer: (target, timer) => Effect.suspend(() => {
+      const ref = timerRefOf(target, timer)
+      return Effect.flatMap(posted(timerCancelPathFor(ref, keySegment), undefined), (r) => Effect.flatMap(jsonOf(r), (j): Effect.Effect<TimerCancelled | Unsupported> => {
+        if (r.status === 200 && isTimerCancelled(j)) return Effect.succeed(j)
+        if (r.status === 501 && isUnsupported(j)) return Effect.succeed(j)
+        if (r.status === 404 && unavailableJson(j)) return Effect.die(unavailableOf((j as { unavailable: unknown }).unavailable))
+        return Effect.die(new Error(`${base} answered ${r.status} to the cancel of the timer ${timer}: ${JSON.stringify(j)}`))
+      }))
+    }),
     // a function's `triggerAt`: POST /fn/<name> with `Trigger-At` (and `Prefer: respond-async`), kept where the endpoint
     // runs until the call has ended, answered 202 once kept (ticket 21: it ran in this process, and a restart lost it)
     triggerFunction: (f, argument, at, key) => Effect.suspend(() => {
@@ -728,7 +990,7 @@ export const provider = (url: string, options: {
         return Effect.flatMap(posted(actorPath(id, message._tag), none ? undefined : toJson(m.schemas.argument, message.argument), key ?? fresh(), at, true),
           (r) => kept(`the triggered call of ${id.actor}.${message._tag}`, r, at))
       }
-      return Effect.sync(() => {
+      return Effect.sync((): void => {
         // sent from this process (at its time, if it has one), and a failure is logged rather than dropped
         const run = Effect.ignore(Effect.tapCause(Effect.provideService(call(d, id, message._tag, message.argument, true) as Effect.Effect<unknown, unknown>, IdempotencyKey, key),
           (cause) => Effect.logWarning(`a triggered call of ${id.actor}.${message._tag} through ${base} failed`, cause)))

@@ -26,7 +26,7 @@ import { Done, firstLine, JsonMessages, mistake, say, shemTextOf } from "./error
 import { root } from "./shared.js"
 import {
   hangupStops, hostFlag, isLoopback, listening, memoryFlag, portFlag, portsFileFlag, portsFileWritten, secondSignalExits, servable,
-  shownModule, stopsOnRequest, storeFlag, urlOf, versionFlags
+  shownModule, stopsOnRequest, storeFlag, urlOf, versionFlags, INSPECTION, inspectionModeOf
 } from "./serve.js"
 import { bin, childEnv, front, seconds, shemLine, started } from "./versions.js"
 
@@ -169,6 +169,8 @@ export const dev = Command.make("dev", {
     const url = urlOf(address)
     // (each version holds the store in this front's name: its URL and pid)
     process.env[FRONT] = frontValue(url, home)
+    // (who may inspect, by where dev listens: its versions listen on loopback behind it, serve's rule)
+    process.env[INSPECTION] = inspectionModeOf(loopbackOnly, false)
     yield* Effect.addFinalizer((exit) => Effect.andThen(Effect.sync(() => { stopping = true }), arm(exit)))
 
     // the version running, stopped when dev stops (and when this process exits, however it does)

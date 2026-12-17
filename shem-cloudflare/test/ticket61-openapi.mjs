@@ -71,7 +71,7 @@ try {
     ]
     for (const [id, sent] of cases) {
       const a = await checks.answer(id, await worker(sent)), b = await checks.answer(id, await local(sent))
-      assert.deepEqual(a, b, `${id} ${JSON.stringify(sent)}`)
+      assert.deepEqual(normalized([a]), normalized([b]), `${id} ${JSON.stringify(sent)}`)  // (a timer's id is the provider's own)
     }
   })
 } finally {

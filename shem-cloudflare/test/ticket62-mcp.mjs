@@ -1,5 +1,5 @@
 // Ticket 62, on Miniflare: `shem mcp --url` against the Worker (its local server's URL), spoken to as an MCP client
-// does (JSON-RPC lines on stdin and stdout): with no module, only the write tools are offered, and a method's call,
+// does (JSON-RPC lines on stdin and stdout): with no module, actors and the write tools are offered, and a method's call,
 // a stream and a failure answer as against Http.handler (shem's test/cli-mcp.ts): {status, result, idempotencyKey}.
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
@@ -64,7 +64,7 @@ try {
     await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t62", version: "1" } })
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`)
     const tools = (await request("tools/list")).result.tools.map((t) => t.name)
-    assert.deepEqual(tools, ["call", "trigger", "create", "submit", "attach"], "no module: no list or describe")
+    assert.deepEqual(tools, ["actors", "inspect", "calls", "events", "call", "trigger", "create", "submit", "attach"], "no module: actors, inspect, calls, events and the write tools, no list or describe")
     const added = await call("call", { actor: "counter", key: { start: 0 }, method: "add", argument: { by: 2 } })
     assert.equal(added.isError, false, JSON.stringify(added))
     assert.equal(typeof added.structuredContent.idempotencyKey, "string")

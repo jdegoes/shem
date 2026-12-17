@@ -1,15 +1,15 @@
 ---
 id: 65
 title: "shem actors lists an actor type's live actors"
-state: open
+state: closed
 kind: feature
 area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-17
 decisions: [495, 496, 501]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: f6182a22
 ---
 
 ## Problem
@@ -326,3 +326,135 @@ EXAMPLES
   of its sh blocks against test/cli-app.ts with the exit code it states
   (exit 5's meaning joins the skill's exit codes with the first command
   that writes it).
+- 2026-12-17: done on branch `cli-inspection`. Built:
+  - The gate, shared by tickets 66 to 71: `internal/inspection.ts`
+    (`inspectionPath`, `pageOf`, `pageFrom`, `actorsBody`, `notEnabled`,
+    `unsupported`, `storeActors`; exported from `shem/provider`);
+    `Http.handler(...defs, { inspection })`, the routes under
+    `Http.verified(inspection)`, 403 without one, every other `GET` 405;
+    `Http.bearer({ token })`; `Provider.list`; `exitOf` maps 501 to 5.
+  - `shem actors` (`cli/actors.ts`), its outputs (`Actors`, `LiveActor`
+    in `cli/outputs.ts`), and an `actors` tool in `shem mcp` (ticket 62).
+  - `shem serve`: inspection open on loopback, `--no-inspect`, beyond
+    loopback the module's verifier (`Cli.app`'s `inspection`); a front
+    passes the mode to its versions (`SHEM_SERVE_INSPECTION`), `dev` too.
+  - Memory and SQLite: `created` and `active` in the snapshot write they
+    already make (two columns of `shem_actors`, migrated on open).
+  - Cluster lists from the SQLite store every runner shares, not its
+    message tables: the messages cannot enumerate actors that are idle
+    (research/shem-provider-native-listing.md), and the store is what
+    the Plan names; `http: { port, inspection }`.
+  - Cloudflare: `host`'s `api` (`apiFromEnv`: `CLOUDFLARE_ACCOUNT_ID`,
+    the secret `SHEM_CLOUDFLARE_API_TOKEN`) and `inspection` (a verifier
+    or a function of `env`); List Namespaces by class, List Objects by
+    cursor, each object's `/name` (name, created, active, turn, written
+    with each turn). Checked on Miniflare with a stand-in for the API
+    (test/ticket65-actors.mjs). Unverified on a real account:
+    `hasStoredData` and freshness.
+  - Golem: `host`'s `inspection` (a verifier, or a function read per
+    request); the route lists the component's `Shem<D>` agents through
+    the host API (`getAgents`), not REST, so no request leaves the
+    agent; 501 without `cleanup`. Its check, scripts/actors.mjs (in
+    test.sh after openapi), is written and not yet run.
+- 2026-12-17: limits found, for John: Golem's `created` needs REST
+  `workers/find` (`createdAt`), a `golemRest` call per listing, which
+  the brief forbids without asking, so Golem lists no times (the host's
+  `AgentMetadata` has no creation time); and an actor whose key exceeds
+  Golem's agent-id length (kept as `h:` and a hash) is not listed, its
+  key being only in its state. Both documented (Providers overview,
+  guides/cli.md). Criterion 13's Golem and Cloudflare parts are their
+  suites' checks, not the core property suite, which covers memory,
+  SQLite and `GET /<actor>` through `Http.handler`.
+- 2026-12-17: rebased onto main with ticket 80: `shem actors`'s line in
+  the skill (section 4, against `shem serve`, run by SKILL3) and exit 5's
+  meaning in its exit codes.
+- 2026-12-17: the Golem run's `build-old` failed (TS2353 at src/main.ts
+  29: the frozen earlier provider, scripts/old-revision, has no
+  `inspection`). scripts/old-revision/apply.sh now strips `inspection`
+  from src/main.ts's `host` (the only option or import this branch added
+  to the app), failing loudly if its line is not there as written;
+  test.sh saves and restores src/main.ts with the provider. Checked with
+  no server: a copy of the app, apply.sh, `tsc --noEmit` and `golem
+  build --force-build` pass, and a second apply.sh fails loudly.
+- 2026-12-17: the hold on Golem's times is lifted (decision 502:
+  listing agents is an admin API, used by the CLI, the inspection routes,
+  deploy scripts and tests, never on a runtime path). Golem's `GET
+  /<actor>` now lists from one `workers/find` listing per request through
+  Golem's REST API (`cleanup`), paged by its cursor, 200 agents a page,
+  at most 50 pages: a component with more agents answers 503 rather than
+  a partial list (an adjustment: the spec names no bound). Each actor's
+  `created` is Golem's `createdAt`; Golem keeps no last-active time, so
+  `active` is omitted, as the Spec says. The fetch is a new function
+  (`findAgents`) with no AbortSignal, not `golemRest`, whose fetch carries
+  `AbortSignal.timeout`; `golemRest` is unchanged. The host's
+  `getAgents` is no longer called anywhere. Without `cleanup` the answer
+  is the 501 as before. scripts/actors.mjs checks the times
+  (`golem-actors-times`); to run in a Golem slot.
+- 2026-12-17: the first Golem run of the branch (b21da183) failed the
+  gate checks (`golem-inspect-gate`, `golem-calls-gate` 200,
+  `golem-events-unsupported` 501, `golem-history-route` 500, each where
+  401 was expected). Root cause: the check scripts, not the router.
+  Their `get = (path, auth = token)` sent the token when called as
+  `get(path, undefined)`: a JavaScript default applies to an explicit
+  `undefined`, so every "without credentials" request was
+  authenticated. Golem's router did gate first (its 403 and 401 came
+  before any route), but it read a verifier of no parameters
+  (`() => Effect.succeed(false)`) as a function giving one, so such a
+  verifier answered 500 (closed, not open). Fixed: the gate is one
+  function in the core, `inspectionGate` and `inspectionVerifierOf`
+  (internal/inspection.ts, exported from shem/provider), run by
+  `Http.handler` and by Golem's `inspectionRoute` before anything of the
+  route is read; a verifier of any arity is itself, a function of none
+  gives one or none. test/inspection-gate.ts (GATE1 to GATE3) sends every
+  route class (listing, inspect, calls, events, history), where it would
+  answer 200, 400, 404 or 501, a request without credentials, with
+  another token or scheme, or to a verifier that refuses, fails, dies or
+  throws, on memory and SQLite: 401, or 403 without a verifier; and a
+  mutant of Http.handler per class (the gate skipped for it) fails it.
+  Golem's order is checked from the source (shem-golem
+  scripts/inspection-gate.mjs, in test.sh's setup, with a mutant per
+  class, one in `routed`, the refusal dropped and an open verifier).
+  The cancels of tickets 70 and 71 are call routes (`POST`), not gated,
+  as ticket 70's spec says. The scripts now call `anonymous(path)`,
+  `withToken(path, t)` and `get(path)`, three functions
+  (scripts/inspection-checks.mjs), and send each class's 200, 400 and
+  404 requests without credentials too.
+- 2026-12-17: the same run's CLI checks failed with
+  `ERR_MODULE_NOT_FOUND @effect/platform-node-shared`: the scripts ran
+  node_modules/shem's bin, Golem's installed copy of Shem, which has the
+  library's dependencies only (shem-golem's lock has no CLI
+  dependency). Every inspection script now runs the core's
+  `../../shem/bin/shem.mjs`, as restart-actor.mjs does, through
+  inspection-checks.mjs: every process spawned through the core's
+  test/children.js (`runWithChildren`), killed at its timeout, every
+  request bounded (90 s).
+- 2026-12-17: the same run stopped scripts/actors.mjs as hung after
+  `golem-actors-times`. It was not stuck: `golem-actors-paged` walked
+  the whole counter type one actor a page, and each page is one
+  `workers/find` listing of every counter (decision 502). The server's
+  log shows 76 distinct `limit=1` pages in the 2 silent minutes (about
+  1.6 s each, over 82 counters), so the walk would have needed more
+  than the progress bound, and grows with the server's counters. Now it
+  walks from the key before this run's three, one a page, three pages,
+  checks each `next` is its page's last key, and a page of two after a
+  cursor; at most 10 listings in all. calls.mjs had the same walk
+  (`all("&state=all", 1)` over every call on the server, 90 s silent):
+  it now pages within one counter's scope.
+- 2026-12-17: no-credentials requests by construction. Every
+  unauthenticated inspection request in the tests goes through a helper
+  of its own, built with no headers and checked to carry no
+  Authorization header before it is sent: core test/anon.ts
+  (`anonRequest`, `getAnon`; cli-actors, -calls, -events, -history,
+  -inspect, inspection-gate), Cluster's `reqAnon` (ticket65 to 69),
+  Cloudflare's `getAnon` (ticket65 to 69, whose `get` now requires a
+  token), Golem's `getAnon` (scripts/inspection-checks.mjs). No helper
+  has a token as its default. Gate order per provider: Cluster's `http`
+  hands every request it can parse to `Http.handler` (shem-cluster.ts,
+  `listen` and the `front` Layer), and ticket65.ts now sends each route
+  class a request without credentials on both runners (403, 401).
+  Cloudflare's Worker routed `/call` itself before Http.handler, so a
+  `GET /call` (the listing of a type named "call") answered 405, not
+  401: `serve` now sends every GET to Http.handler and keeps only the
+  other methods of `/call`; ticket65-actors.mjs sends every route class,
+  `/call` among them, without credentials (401, 403 without a
+  verifier). Its objects are reached only through the Worker.

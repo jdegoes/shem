@@ -1,5 +1,5 @@
 // `shem mcp --url` (ticket 62, criterion 17's Golem half) against the ShemHttp router, spoken to as an MCP client does
-// (JSON-RPC lines on stdin and stdout): with no module, only the write tools are offered, and a call of the counter's
+// (JSON-RPC lines on stdin and stdout): with no module, actors and the write tools are offered, and a call of the counter's
 // `add` answers {status: 200, result, idempotencyKey} as against Http.handler (shem's test/cli-mcp.ts), running once
 // (the counter's `next`, read over HTTP before and after, moves by exactly the call's 2 and its own 1). stdout carries
 // JSON-RPC only, over the whole session, and closing stdin exits 0. The command is the core's bin/shem.mjs, run in a
@@ -63,7 +63,7 @@ await check("mcp-url", async () => {
     assert.equal(typeof init.result?.serverInfo?.name, "string", JSON.stringify(init))
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`)
     const tools = (await request("tools/list")).result.tools.map((t) => t.name)
-    assert.deepEqual(tools, ["call", "trigger", "create", "submit", "attach"], "no module: the write tools, no list or describe")
+    assert.deepEqual(tools, ["actors", "inspect", "calls", "events", "call", "trigger", "create", "submit", "attach"], "no module: actors, inspect, calls, events and the write tools, no list or describe")
     const added = (await request("tools/call", { name: "call", arguments: { actor: "counter", key, method: "add", argument: { by: 2 } } })).result
     assert.equal(added?.isError, false, JSON.stringify(added))
     assert.equal(typeof added.structuredContent.idempotencyKey, "string", JSON.stringify(added))

@@ -96,6 +96,19 @@ and the provider runs.
 The runner that sets a timer also sends it on time, and the actor fires
 each timer once, whichever copy arrives first.
 
+A call triggered at a time answers its timer's reference (ticket 71),
+its id the persisted message's (`t-` and a random UUID). Shem keeps its
+own record of each such timer in the shared store (`~timer/<id>`),
+written before the timer is handed to the cluster, since Cluster's
+message storage is not read. The entity the timer reaches takes the
+record out as the first copy arrives. A cancel (`cancelTimer`, `POST
+.../timers/<id>/cancel`) is a persisted `CancelTimer` to the same
+entity, handled one message at a time with the timer's copies: it
+answers `true` only if the record is still there, marking it cancelled,
+and every copy that comes after is dropped before the actor is even
+restored. The record goes 15 minutes after its persisted copy arrives
+(each runner sweeps once a minute). This made the protocol 2.
+
 A function's `triggerAt` from Effect code (`Fn.client(F).triggerAt`) is
 the provider's `triggerFunction`: a persisted `RunAt` message to the
 call's own `ShemFn` entity, delivered at its time (Cluster's

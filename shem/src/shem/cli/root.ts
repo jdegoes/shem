@@ -3,7 +3,7 @@
  * entry and re-exports from here; the modules of `cli/`:
  *
  *     root.ts       this: the command tree, `run`, `main`, the Node layer
- *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts describe.ts schema.ts serve.ts dev.ts restart.ts try.ts check.ts init.ts
+ *     call.ts trigger.ts submit.ts attach.ts cancel.ts timers.ts create.ts actors.ts inspect.ts calls.ts events.ts history.ts list.ts describe.ts schema.ts serve.ts dev.ts restart.ts try.ts check.ts init.ts
  *     doctor.ts mcp.ts output-schema.ts skill.ts
  *                   one command each (call and trigger share `send.ts`; try generates with `shapes.ts`; init writes `templates.ts`;
  *                   check runs another command through `run`, given as `Nested`)
@@ -44,7 +44,14 @@ import * as NodeStdio from "@effect/platform-node-shared/NodeStdio"
 import * as NodeTerminal from "@effect/platform-node-shared/NodeTerminal"
 import type { App } from "./app.js"
 import { Application } from "./module.js"
+import { actors } from "./actors.js"
+import { inspect } from "./inspect.js"
+import { calls } from "./calls.js"
+import { events } from "./events.js"
+import { history } from "./history.js"
 import { attach } from "./attach.js"
+import { cancel } from "./cancel.js"
+import { timers } from "./timers.js"
 import { call } from "./call.js"
 import { check, Nested } from "./check.js"
 import { complete, completion, Tree } from "./completion.js"
@@ -73,7 +80,7 @@ import { version } from "./version.js"
 import { JSON_MESSAGES } from "./versions.js"
 
 /** The commands, in the order help lists them: one line each. */
-const commands = [call, trigger, submit, attach, create, list, describe, schema, tryCommand, check, targets, serve, dev, restart, deploy, init, doctor, mcp, completion, outputSchemaCommand, skill] as const
+const commands = [call, trigger, submit, attach, cancel, timers, create, actors, inspect, calls, events, history, list, describe, schema, tryCommand, check, targets, serve, dev, restart, deploy, init, doctor, mcp, completion, outputSchemaCommand, skill] as const
 /** Every command has its outputs in `OUTPUTS` (outputs.ts): a command without an entry fails here, at compile time. */
 export const commandNames: ReadonlyArray<Named> = commands.map((c) => c.name) satisfies ReadonlyArray<Named>
 
@@ -86,7 +93,7 @@ const shem = root.pipe(
     "key:       JSON, the constructor's argument ('{\"start\":0}', '\"alice\"'); null, a singleton; arg:... create:...",
     "argument:  one JSON word, @file, @- (stdin), or pairs: text=hi by:=2 (= a string, := JSON)",
     "output:    the answer on stdout, a stream as {\"element\":...}, then {\"result\":...}; errors on stderr",
-    "exit:      0 done, 1 the call failed, 2 a usage mistake, 3 no application answered, 4 not authorized",
+    "exit:      0 done, 1 the call failed, 2 a usage mistake, 3 no application answered, 4 not authorized, 5 not supported here",
     "json:      --json: a command's document on stdout, and shem's own stderr lines as JSON (shem output-schema has every shape)"
   ].join("\n")),
   Command.withExamples([

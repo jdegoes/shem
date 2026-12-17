@@ -237,6 +237,31 @@
 1	T25-CF4 through Http.provider, the caller gone once Actor.client(A).m.triggerAt returns
 1	T61-CF1 the Worker answers each operation of Http.openApi's document, from its examples, as Http.handler does
 1	T62-CF1 shem mcp --url to the Worker, with no module, offers the write tools; a method's call, a stream and a failure answer as against Http.handler
+1	T65-CF1 with an inspection verifier and the account API, GET /counter lists the counters only (no desk, ticker, function, call or lease object), in key order, with created no later than active and the turn; every POST route answers without the token
+1	T65-CF2 following next, two a page, yields every counter exactly once, in key order
+1	T65-CF3 a refused token is 401 and a missing one 401; an unknown type 404, a bad limit or cursor 400, all behind the gate
+1	T65-CF4 without a verifier, GET /counter is 403 (inspection is not enabled); calls answer as before
+1	T65-CF5 with a verifier and no account API, GET /counter is 501 with Cache-Control
+1	T66-CF1 GET /counter/<key> shows the counter's state as the calls left it (start 1, next twice
+1	T66-CF2 a key never created (an arg
+1	T66-CF3 without a verifier, GET /counter/<key> is 403 (inspection is not enabled)
+1	T67-CF1 with a verifier and no account API, GET /?calls for one actor lists, from its object alone, a submitted call ended with its receipt and key and a call at a time pending with its due time and key; listing twice is the same and the counter's state is as it was
+1	T67-CF2 without the account API, the whole application, an actor type and a function are 501 with Cache-Control: no-store, naming the API; a refused or missing token 401; a query it cannot read 400
+1	T67-CF3 with the account API, GET /?calls lists the whole application's kept calls from every object it lists (a function call at a time too), by actor type and function, paged by one each once, timed calls first by due time
+1	T67-CF4 without a verifier, GET /?calls is 403 (inspection is not enabled)
+1	T68-CF1 the Worker's GET /?events is 501 (Cache-Control
+1	T68-CF2 each object logs each event as Shem's event log line
+1	T68-CF3 shem events --wrangler <worker> (a stand-in wrangler printing those log lines as wrangler tail --format json prints invocations) prints the same lines, scoped
+1	T68-CF4 without a verifier, the Worker's GET /?events is 403 (inspection is not enabled)
+1	T69-CF1 the Worker's GET /<actor>/<key>/history is 501 (no-store; unsupported history; instead shem inspect; an object keeps its latest snapshot only) behind its verifier (401 without the token), after 404 and 400; reading changes nothing; shem history --url exits 5 with the reason
+1	T69-CF2 without a verifier, the Worker's GET /<actor>/<key>/history is 403 (inspection is not enabled), and shem history --url exits 4
+1	T70-CF1 a call parked on a request (an alarm's hour-long timer) is cancelled
+1	T70-CF2 a call that had ended answers its end with cancelled false, and its attach still does; a handle never submitted answers cancelled false, interrupted; 405, 404 actor or method, 400 key
+1	T71-CF1 an actor method triggered at a time answers 202 with its reference and Shem-Timer (its route and POST /call); listed with its reference and inspected with its id; cancelled
+1	T71-CF2 a timer that fired answers cancelled false and its effect stands; an id never made, or another method's, answers false; 404 no actor, 404 NoSuchMethod, 400 a key that does not decode or a path not URI-encoded
+1	T71-CF3 a function triggered at a time through /fn/<name> answers its reference and Shem-Timer; cancelled true, again false; never runs past its time, after a restart; the one left alone runs; fired answers false; an id never made false
+1	T71-CF4 a function triggered at a time by Effect code in a function object answers its reference; cancelled there by Invocation.cancelTimer (true, then false), or through the Worker's route (true, again false), it never runs, after a restart too; the one left alone runs
+1	T71-CF5 racing a cancel against the firing (actor and function timers, cancels sent around the due time)
 1	TAF-CF1 a /fn/ request with a bad Trigger-At while the functions Layer is still building
 1	TAF-CF2 a /fn/ request with a bad Trigger-At whose functions Layer failed to build
 1	TAF-CF3 POST /call with a bad Trigger-At

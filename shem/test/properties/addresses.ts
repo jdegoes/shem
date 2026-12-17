@@ -337,7 +337,7 @@ const pathOf = (r: Req) => {
 const STATUS_KNOWN: ReadonlyArray<Known> = []
 /** The exit code `Cli.run` gives a status (src/shem/Cli.ts, ruling D11): done 0, a usage mistake 2, not authorized
  *  4, a call that failed 1. */
-const exitFor = (status: number) => status === 200 || status === 202 ? 0 : status === 400 || status === 404 ? 2 : status === 401 || status === 403 ? 4 : 1
+const exitFor = (status: number) => status === 200 || status === 202 ? 0 : status === 400 || status === 404 ? 2 : status === 401 || status === 403 ? 4 : status === 501 ? 5 : 1
 let statusServer: { readonly ctx: Ctx; readonly handle: Http.Handler } | undefined
 const statusesAgree = (rs: ReadonlyArray<Req>) => Effect.gen(function* () {
   if (!statusServer) {

@@ -31,6 +31,18 @@
 1	A7 foundation, stopping, and one-turn methods that must end
 1	A8 provided values and linked children
 1	A9 non-JSON state round-trips through its Schema
+1	ACT1 shem actors counter prints each live counter's key, one per line, in key order, exit 0; each printed key, passed to call, reaches that actor
+1	ACT10 Http.handler without an inspection verifier answers GET /counter 403 (inspection is not enabled); with one, 401 for what it refuses and 200, no-store, for what it accepts (404, 400 behind it); POST routes answer as before; GET on any other path is 405; a bad option is refused
+1	ACT11 a router answering 501 exits 5 with its error and instead; a Shem 405 (JSON) exits 5 saying the deployment may run an older Shem; a 405 without a Shem body exits 1; 403 and 401 exit 4
+1	ACT12 shem serve bound to loopback answers GET /counter 200 without credentials and shem actors --url lists; with --no-inspect it answers 403 (inspection is not enabled) and shem actors exits 4, calls unaffected
+1	ACT13 shem serve --host 0.0.0.0 answers inspection routes 403 unless the module supplies an inspection verifier, then 401 for what it refuses and 200 for what it accepts (-H and a --target with that header); --inspect is an unknown flag
+1	ACT2 a type with no actors prints nothing, exit 0; --json prints {"actor":"ticker","actors":[],"next":null}, and for counter each actor's created (no later than active) and turn
+1	ACT3 with more actors than --limit, the text form ends with shem
+1	ACT4 --limit 0, --limit 1001 and --limit x exit 2 with a shem
+1	ACT5 an unknown actor with the module exits 2 with a did-you-mean hint; fn/greet exits 2 (functions have no instances); a missing or second positional exits 2
+1	ACT6 in process on ShemProvider.memory, shem actors prints nothing, exits 0 and notes on stderr that memory keeps nothing, pointing at shem serve
+1	ACT7 a module whose Layer fails exits 3; an unreachable --url exits 3
+1	ACT8 shem actors --help prints its help on stdout, exit 0; shem --help lists actors
 1	ADV1 a second call on a Call.one slot leaves no request running once the invocation ends
 1	ADV10-1 a tool named finish is refused, or the model is offered each tool name once
 1	ADV10-2 an implementation made by a second copy of shem is hosted, as its provider and clients interoperate
@@ -483,6 +495,32 @@
 1	CA6 compact
 1	CA7 a restored harness resumes its SDK session
 1	CA8 a prompt while another runs forks the SDK session
+1	CALLS1 a persistent application with a call submitted, a method triggered an hour ahead and a function triggered --at lists them (timed, timed by due time, then submitted running), each with its idempotency key and submission time; the receipt as submit printed it; exit 0
+1	CALLS10 in process on ShemProvider.memory, shem calls lists nothing, exits 0 and notes on stderr that memory keeps nothing, pointing at shem serve
+1	CALLS11 shem calls --url lists what a shem serve keeps (a function triggered --at through it)
+1	CALLS12 a module whose Layer fails exits 3; an unreachable --url exits 3
+1	CALLS13 shem calls --help prints its help on stdout, exit 0; shem --help lists calls
+1	CALLS14 shem restart's answer counts the work the new application found kept (kept
+1	CALLS2 once a submitted call ends it leaves the pending listing and is listed under --state ended with its end's tag (result, error) and end time; --state all lists all five
+1	CALLS3 a timed call (an actor's method, a function) is listed until it has run, then no more; it ran once; listing again lists the same (listing changes nothing); the route's query mistakes are 400, an unknown actor or function 404
+1	CALLS4 <actor>, <actor> <key> and fn/<name> narrow the listing to that type, actor or function; <actor> <key> adds the invocations it serves (open); --kind (repeatable) and --idempotency-key filter
+1	CALLS5 a listed submitted call's receipt, given to shem attach, attaches to that call
+1	CALLS6 an unknown --kind or --state, --state ended with --kind timed or triggered, fn/<name> with a key, --kind open without a key, a bad --limit or cursor, an unknown actor or function, and a key that does not decode each exit 2 with a shem
+1	CALLS7 with more calls than --limit, the text form ends with shem
+1	CALLS9 GET /?calls is 403 (inspection is not enabled) without an inspection verifier, 401 when it refuses, 200 when it accepts; the command exits 4 on 403 and 401, 5 on a 501 (its error and instead) or a Shem 405, 1 on another 405
+1	CANCEL1 a submitted call still running, cancelled with --yes
+1	CANCEL10 in process on memory, a receipt from an earlier command answers cancelled
+1	CANCEL11 on a terminal (stdin and stderr) cancel asks cancel <actor> <key> <method> <handle>? [y/N] on stderr
+1	CANCEL12 Http.handler's cancel route and Invocation.cancel, in process on memory and through Http.provider
+1	CANCEL13 shem cancel --help matches the sketch (description, usage, the receipt, --yes, --dry-run, the inherited flags, the examples with | jq -e .cancelled); shem --help lists cancel
+1	CANCEL2 after a cancel, shem attach of the receipt answers {"interrupted":true} at once, exit 1
+1	CANCEL3 a call that ended with a result
+1	CANCEL4 a second cancel of the same receipt answers cancelled
+1	CANCEL5 a receipt whose handle was never submitted answers 200 {"cancelled":false,"end":{"interrupted":true}}, the stderr line, exit 0; | jq -e .cancelled exits non-zero for it
+1	CANCEL6 a streaming call cancelled after two elements
+1	CANCEL7 refusals exit 2 with one line on stderr
+1	CANCEL8 --url unreachable exits 3; a verifier's 401 or 403 exits 4; a provider's 501 exits 5 with its error and instead
+1	CANCEL9 --dry-run prints the route it would send ({"dryRun":true,"route":"POST /counter/.../cancel"}), sends no request (the test server saw none), exit 0
 1	CHECK1 a call every provider answers alike
 1	CHECK10 shem check --help matches the sketch; shem --help lists it
 1	CHECK2 a deliberately divergent stub provider
@@ -515,11 +553,11 @@
 1	CLI5 errors name the wrong part (no actor, no method, no function, issues for a bad argument), with a hint line from the module; a receiving method is refused
 1	CLI6 fn/<name>
 1	CLI7 output
-1	CLI8 trigger (and --at) prints null and exits 0; submit prints a receipt; create prints the key; a bad --at, receipt or argument is a mistake
+1	CLI8 trigger prints null (with --at its timer's reference) and exits 0; submit prints a receipt; create prints the key; a bad --at, receipt or argument is a mistake
 1	CLI9 the module
 1	COMP1 shem completion bash, zsh, fish and powershell each print a script on stdout, nothing on stderr, exit 0
 1	COMP2 each script parses in its shell (bash -n, zsh -n, fish --no-execute, PowerShell's parser), where installed
-1	COMP3 bash and zsh complete shem ca to call, shem call --id to --idempotency-key, files after --app and after @
+1	COMP3 bash and zsh complete shem ca to call and calls, shem call --id to --idempotency-key, files after --app and after @
 1	COMP4 every command and flag that shem --help and each command's --help list is offered by every shell's script
 1	COMP5 no shell, tcsh, sh, pwsh or an extra word is a mistake, said with where the usage is on stderr, exit 2
 1	COMP6 the script is the same with no module, a module that is no application, a missing one, or a good one
@@ -579,6 +617,18 @@
 1	DOC8 --json prints one document matching the text, ok false exactly when the exit code is 1
 1	DOC9 versions fails on two copies of effect, and on a provider package pinning another effect than the one resolved
 1	DROP306 an element that arrives after its stream's end is dropped
+1	EV1 over serve, a call to counter's next prints an invoke line (method next, its handle), then that handle's end line (end result); nothing delivered before the command started
+1	EV10 --wrangler runs wrangler tail <worker> --format json and prints the Shem event lines its documents carry, in the same shape, scoped; its failure exits 3 with Wrangler's stderr and a shem
+1	EV11 --golem <actor> <key> follows that actor's agent's oplog (golem agent oplog <its id as shem-golem names it> --format json, then --from the entry after the last read, the words after -- passed on): each deliver's wire and each end it handed a caller that is no actor, for invocations over, nothing from before; no such agent exits 2, no golem 3
+1	EV12 fn/greet, an unknown actor, a key that does not decode, --for x, --limit 0, --wrangler with --url or --golem, --golem without a key, a third word and words after -- without --golem each exit 2
+1	EV13 shem events --help prints its help on stdout and exits 0; an event log line is read back from a platform's line or JSON document, split anywhere
+1	EV2 a streaming call prints its element lines between its invoke and end, in order
+1	EV3 <actor> prints only that type's lines, <actor> <key> only that actor's
+1	EV4 --limit 2 exits 0 after two lines; --for 1s exits 0 after a second with whatever came; | head -1 exits without an error (exit 0 under pipefail)
+1	EV5 Ctrl-C exits 130; the server going away mid-stream (killed, or stopped) exits 3 with a shem
+1	EV7 in process on memory the command exits 5 naming shem serve (Unsupported on stderr); on SQLite a timer due in the store fires while it runs and its wires are printed
+1	EV8 GET /?events is 403 (inspection is not enabled) without a verifier, 401 when it refuses, 200 NDJSON (no-store) when it accepts, with what is delivered after the request and nothing before; 404 an unknown actor, 400 a bad key, a key without its actor and fn; the command exits 4 on 403 and 401
+1	EV9 a router's 501 (unsupported events, instead naming --wrangler or --golem) or a Shem 405 exits 5, its body and a shem
 1	Effect.ensuring, Effect.onExit and Effect.acquireRelease run their cleanup when the yielded effect dies
 1	Effect.ensuring, Effect.onExit and Effect.acquireRelease run their cleanup when the yielded effect fails
 1	Effect.ensuring, Effect.onExit and Effect.acquireRelease run their cleanup when the yielded effect is interrupted
@@ -609,6 +659,12 @@
 1	G5 an actor id saved as JSON and given back to fromId
 1	G6 a function that emits, and one that receives until it has heard enough
 1	G7 the docs' park() and server-side interception examples run as written
+1	GATE1 Http.handler on memory and SQLite answers every inspection route class (listing, inspect, calls, events, history), where it would answer 200, 400, 404 or 501, 403 without a verifier and 401 without credentials, with another token or scheme, or a verifier that refuses, fails, dies or throws, before the route is read; let through, each answers as its route; POST routes, the cancels among them, pass no gate
+1	GATE2 inspectionGate answers 403 without a verifier, 401 unless the verifier answers true (refused, failed, died, threw, not a boolean), nothing for one accepted; inspectionVerifierOf takes a verifier of any arity as itself, a function of none giving a verifier or none as what it gives
+1	GATE3 a mutant of Http.handler skipping the gate for one route class (listing, inspect, calls, events, history) fails that class's check, and only its
+2	GET /<actor> through Http.handler lists the actors a sequence brought to life, paged without loss
+2	GET /<actor>/<key> through Http.handler inspects each counter as the model's final state
+1	GET /?calls through Http.handler lists each call timed ahead and each receipt ended, paged without loss
 1	H1 the hero's test
 1	H1-H2 a harness on a workspace
 1	H10 an agent answers with a tool call
@@ -642,16 +698,34 @@
 1	HC2 a signed provider reaches a verified endpoint; null is no argument; a stream that is not NDJSON says so
 1	HC3 a handler mounted under a prefix; a streaming call carries its idempotency key
 1	HC4 functions over HTTP
+1	HI1 in process on memory and SQLite the command exits 5 with the reason on stderr (Unsupported, then a shem
+1	HI10 an oplog as Golem's host oplog API gives it ({tag, val} entries, WIT datetimes, snapshot bytes), as Golem's router reads it, maps to the same turns as golem agent oplog's JSON
+1	HI11 an oplog as Golem's REST API pages it (Included and Omitted items), as Golem's router reads it for GET /<actor>/<key>/history, maps to the same turns as golem agent oplog's JSON
+1	HI2 GET /<actor>/<key>/history on Http.handler is 403 without a verifier, 401 when it refuses; then 404 an unknown actor, 400 a key its constructor refuses, else 501 no-store with error, unsupported history and instead shem inspect; reading changes nothing
+1	HI3 over --url a router's 200 (Golem's) prints its page (text
+1	HI4 fn/greet, an unknown actor, a key that does not decode or that its constructor refuses, --limit 0 or 1001, --after -1, --raw without --golem or with --json, --golem with --url, no key, a third word and words after -- without --golem each exit 2
+1	HI5 --golem reads the actor's agent's oplog (golem agent oplog <ShemCounter(key)> --format json, the words after -- passed on)
+1	HI6 a turn whose snapshot body Golem left out shows {"omitted"
+1	HI7 --limit and --after page by turn, no turn repeated or skipped (next names the turn to page after, null on the last); --raw prints Golem's entries unmapped (--after an index, --limit entries)
+1	HI8 an agent Golem does not have exits 2 (no actor with that key), golem failing or missing exits 3 with its stderr and a shem
+1	HI9 shem history --help prints its help on stdout and exits 0
 1	HR1 Http.handler serves creation, submission, re-attachment, and methods and functions that receive
 1	HR2 Http.provider
 1	HR3 over a real HTTP server and Node's fetch, a call that receives streams both ways at once
 1	Harness.loop refuses each option's value of another type, naming the option
+1	Http.bearer accepts Authorization
 2	Http.handler arrives as memory's direct call (encoded body; no body, null where the types allow), answering r's JSON
+1	Http.handler with GET /?events followed gives the model's outcomes and final state, and the follower sees each add's invoke, then its end
 2	Http.handler, the same handler mounted under a prefix, and Cli.run give one status for every request
 1	Http.hmacSha256 and Http.signHmacSha256 refuse a secret, header or prefix of another type, and a missing secret
+2	Http.provider in front of Http.handler answers 40 cancels raced against their timers' firing (due and sent 0 to 15 ms apart) true exactly when the call never ran, and both sides win some
 2	Http.provider in front of Http.handler answers each failing callee as the table says
 2	Http.provider in front of Http.handler arrives as memory's direct call
+2	Http.provider in front of Http.handler cancels a submitted call at every point of its life (before its turn, mid-turn, mid-stream, parked on a request, after its end, a handle never submitted, each across a restart and not) as the model does
+2	Http.provider in front of Http.handler cancels timed triggers as the law says, every class (pending, fired, cancelled twice, an id never made, a race; a restart before the cancel, after it, none)
 2	Http.provider in front of Http.handler gives the model's outcomes and final state
+2	Http.provider in front of Http.handler never fires a cancelled timer, answers false for a fired one, and answers a cancel raced against the firing true exactly when the call never ran (random delays and restarts)
+2	Http.provider in front of Http.handler with cancels among the operations gives the model's outcomes and final state (after a cancel every attach answers interrupted, unless the call had ended)
 1	Http.provider refuses a fetch that is no function, headers that are not strings, options that are no object
 1	I1 Fn.intercept on a client gives a client
 1	I1 a function invocation carries the caller's key, or a fresh one
@@ -662,6 +736,18 @@
 1	I5 the identity changes nothing; intercept agrees with interceptAll on its methods and leaves the rest
 1	I6 an unknown method, an around given an implementation, and a target that is neither Layer nor client are refused
 1	I7 Fn.intercept on an implementation's Layer is server-side
+1	IN1 after add by:=2 twice from start:0, shem inspect counter '{"start":0}' --state prints {"n":4}, the state as its Schema encodes it, exit 0 (the key as JSON or as Shem prints it)
+1	IN10 in process on ShemProvider.memory every key is 404 (exit 2), with the memory note on stderr pointing at shem serve
+1	IN12 a module whose Layer fails exits 3; an unreachable --url exits 3
+1	IN13 shem inspect --help prints its help on stdout, exit 0; shem --help lists inspect
+1	IN2 --json prints one document with actor, key, turn, readable, state, mode, calls, serving, timers and outbox
+1	IN3 a machine with modes shows the active mode's name and state (null for Schema.Void), nested for a Mode.make with modes of its own, and null when none is active
+1	IN4 an open Call.many request shows in calls with its slot and key, a submitted call's handle in serving, a mode that is a call by its mode's name, a pending trigger --at in timers; the store's resumption is said on stderr
+1	IN5 inspecting changes nothing
+1	IN6 a key never created (create
+1	IN7 an unknown actor type, fn/hang, a missing key, a bare-word key and a key that does not decode exit 2 with the words the CLI uses for calls
+1	IN8 a snapshot written by Schemas the running code cannot read is shown with readable false and a reason, the stored tree undivided, exit 0
+1	IN9 GET /<actor>/<key> is 403 (inspection is not enabled) without an inspection verifier, 401 when it refuses, 200 (no-store) when it accepts; over --url 403 and 401 exit 4 and a Shem 405 from an older router exits 5
 1	INIT1 init --provider memory and init (sqlite) write the files and print them with the next commands; npm install, npm run build and npm test pass in each
 1	INIT2 in each, call counter '{"start":0}' next prints 1 and call fn/greet name=Ada the greeting, with no flags; sqlite's create key is called by a later command; memory's create prints the memory note
 1	INIT3 the sqlite template's shem serve serves its store; call over --url reaches the key create made
@@ -692,7 +778,11 @@
 1	MC2 an MCP server's tools imported as registered Shem functions
 1	MC3 function implementations run in spans named after their functions
 1	MC4 an MCP server's tools as a loop harness's tools
-1	MCP1 shem mcp lists list and describe, readOnlyHint, by default, and a write called by name answers a tool error naming --allow-writes; with --allow-writes all seven tools
+1	MCP1 shem mcp lists list, describe, actors, inspect, calls and events, readOnlyHint, by default, and a write called by name answers a tool error naming --allow-writes; with --allow-writes all eleven tools
+1	MCP10 the actors tool (read-only) lists an actor type's live actors in key order with created, active and turn, paged by limit and after; fn/, a bad limit and an unknown type are refused; over --url a router with inspection off is a tool error 403 saying so, a refused credential 401, a provider that cannot list 501 with unsupported and instead
+1	MCP11 the inspect tool (read-only) shows one actor by key or id (its state, mode, calls, serving, timers, outbox, turn), the same twice; a key never created 404 and made no actor; fn/, no key, key and id, an unknown type refused; inspection off a tool error 403 saying so
+1	MCP12 the calls tool (read-only) lists a submitted call ended with its receipt and a call at a time pending with its due time, the same twice; function with key, ended timed calls, open without a key and an unknown type refused; inspection off a tool error 403 saying so
+1	MCP13 the events tool (read-only) answers the events that arrived within its wait (a call's invoke and end, back once limit is reached; none within the wait
 1	MCP2 call answers {status
 1	MCP3 one session on memory
 1	MCP4 key and id both or neither, a function with an actor, elements where none are received, an unknown field
@@ -806,7 +896,15 @@
 1	SKILL4 shem skill prints the packaged SKILL.md byte for byte, --path an existing folder holding it, both exit 0 with no module found; an unknown flag exits 2
 1	SKILL5 cp -r "$(shem skill --path)" .claude/skills/ installs it where Claude Code reads a project's skills
 2	SQLite, restarted, answers each failing callee as the table says
+2	SQLite, with restarts answers 40 cancels raced against their timers' firing (due and sent 0 to 15 ms apart) true exactly when the call never ran, and both sides win some
+2	SQLite, with restarts cancels a submitted call at every point of its life (before its turn, mid-turn, mid-stream, parked on a request, after its end, a handle never submitted, each across a restart and not) as the model does
+2	SQLite, with restarts cancels timed triggers as the law says, every class (pending, fired, cancelled twice, an id never made, a race; a restart before the cancel, after it, none)
+2	SQLite, with restarts never fires a cancelled timer, answers false for a fired one, and answers a cancel raced against the firing true exactly when the call never ran (random delays and restarts)
+2	SQLite, with restarts with cancels among the operations gives the model's outcomes and final state (after a cancel every attach answers interrupted, unless the call had ended)
 2	SQLite, with restarts, gives the model's outcomes and final state
+2	SQLite, with restarts, inspects each counter as the model's final state, changing no row
+1	SQLite, with restarts, keeps and lists each call timed ahead and each receipt ended, paged without loss, changing no row
+2	SQLite, with restarts, lists the actors a sequence brought to life, paged without loss, changing no row
 2	Schema.is(s)(undefined) iff undefined extends the type of s
 2	Shem's run-time predicates (emptyAst, nothingAst, takesNothingOf, voidMember, mayBeLeftOut) read each Schema as tsc reads its type
 1	ShemProvider.remote refuses options that are no object, and lists that are not of definitions of their kind
@@ -832,6 +930,14 @@
 1	T6-1 a store without ids
 1	T6-2 a store without ids
 1	T6-3 a store without ids
+1	TIMERS11 shem calls lists each pending timer with its reference, due time and idempotency key (--json; the text line ends with timer <id>), inspect shows its id, and a reference read from calls --json cancels through @-; a cancelled one leaves the listing
+1	TIMERS12 on a terminal timers cancel asks cancel the timer <id> of <target>? [y/N] on stderr
+1	TIMERS13 triggerAt answers the timer reference (an actor method's, Fn.client's) and Invocation.cancelTimer drops it (true, then false; a fired one false; the call never runs), in process on memory, through Http.provider (the routes), and for a composite's in-process timer; Http.handler's routes answer 405, 400, 404 (actor, method with NoSuchMethod, function), 200 false for a key never created, a key respelled, a Trigger-At 202 with the reference and Shem-Timer (null and none without), and 501 where the provider cannot cancel
+1	TIMERS14 shem timers cancel --help matches the sketch (description, usage, the timer, --yes, --dry-run, the inherited flags, the examples); shem --help lists timers
+1	TIMERS2 shem trigger without --at still prints null, and its 202 carries no Shem-Timer
+1	TIMERS7 refusals exit 2
+1	TIMERS8 --url unreachable exits 3; a verifier's 401 or 403 exits 4; a provider's 501 exits 5 with its error and instead
+1	TIMERS9 --dry-run prints the route it would send (POST /fn/<name>/timers/<id>/cancel, POST /<actor>/<key>/<method>/timers/<id>/cancel), sends no request, exit 0
 1	TP-1 Http.provider's trigger returns once the server has the call
 1	TP-2 on SQLite, the server stopped at once after trigger returned and restarted
 1	TP-3 a 202 answering Prefer
@@ -939,8 +1045,17 @@
 2	limits / workspaces on disk
 6	loop harness bookkeeping
 2	mayBeLeftOut(s) iff Shem's types let the argument be left out
+2	memory answers 40 cancels raced against their timers' firing (due and sent 0 to 15 ms apart) true exactly when the call never ran, and both sides win some
 2	memory answers each failing callee as the table says
+2	memory cancels a submitted call at every point of its life (before its turn, mid-turn, mid-stream, parked on a request, after its end, a handle never submitted, each across a restart and not) as the model does
+2	memory cancels timed triggers as the law says, every class (pending, fired, cancelled twice, an id never made, a race; a restart before the cancel, after it, none)
 2	memory gives the model's outcomes and final state
+2	memory inspects each counter a sequence brought to life as the model's final state, and changes nothing
+1	memory keeps, and lists, each call timed ahead and each receipt ended, paged without loss, and listing changes nothing
+2	memory lists the actors a sequence brought to life, once each, in key order, paged without loss
+2	memory never fires a cancelled timer, answers false for a fired one, and answers a cancel raced against the firing true exactly when the call never ran (random delays and restarts)
+1	memory with ShemProvider.events followed gives the model's outcomes and final state, and the follower sees each add's invoke, then its end
+2	memory with cancels among the operations gives the model's outcomes and final state (after a cancel every attach answers interrupted, unless the call had ended)
 2	memory's direct call of the function receives a (undefined when left out) and answers r
 8	names like Object.prototype's members
 2	nothingAst(s) and takesNothingOf(s) iff the type of s is voidish

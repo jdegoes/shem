@@ -79,7 +79,7 @@ const server = (store?: Layer.Layer<ShemProvider.Store>) =>
 const opened = (name: string, first: number, size: number, scope: Scope.Scope) => Effect.gen(function* () {
   const input = yield* Queue.unbounded<{ count: number; size: number }>()
   const events = yield* Queue.unbounded<string>()
-  yield* Effect.forkIn(Stream.runForEach(ShemProvider.events, (e) => e.actor.startsWith("hbtap/") && e.wire === "element" ? Queue.offer(events, e.wire) : Effect.void), scope)
+  yield* Effect.forkIn(Stream.runForEach(ShemProvider.events, (e) => e.actor.startsWith("hbtap/") && e.wire === "element" && e.toCaller === undefined ? Queue.offer(events, e.wire) : Effect.void), scope)
   yield* Effect.yieldNow
   const call = Actor.client(Tap)().pour({ name, first, size }) as never as import("effect").Channel.Channel<string, unknown, number, { count: number; size: number }>
   const pull = yield* Ch.toTransform(call)(Queue.take(input) as never, scope)

@@ -13,6 +13,8 @@ export interface CaptureOptions {
   readonly isTTY?: boolean
   /** Whether stdin is a terminal (default: not). */
   readonly stdinIsTTY?: boolean
+  /** Whether stderr is a terminal (default: not). */
+  readonly stderrIsTTY?: boolean
   /** What stdin holds (default: nothing). */
   readonly stdin?: string
   /** The environment (default: empty). */
@@ -41,6 +43,7 @@ export const captured = (args: ReadonlyArray<string>, options: CaptureOptions = 
     args: Effect.succeed(args),
     stdoutIsTerminal: Effect.succeed(options.isTTY ?? false),
     stdinIsTerminal: Effect.succeed(options.stdinIsTTY ?? false),
+    stderrIsTerminal: Effect.succeed(options.stderrIsTTY ?? false),
     stdin: options.stdin === undefined ? Stream.empty : Stream.make(new TextEncoder().encode(options.stdin))
   })
   const code = yield* Cli.run(args, options.app === undefined ? {} : { app: options.app }).pipe(

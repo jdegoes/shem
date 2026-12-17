@@ -108,5 +108,5 @@ export const openApiChecks = (doc: J) => {
 /** Outcomes with what differs from server to server (a created actor's key, a receipt's handle) written alike. */
 export const normalized = (outcomes: ReadonlyArray<Outcome>): ReadonlyArray<Outcome> => outcomes.map((o) => ({
   ...o,
-  body: JSON.parse(JSON.stringify(o.body, (k, v) => typeof v === "string" && v.startsWith("create:") ? "create:..." : k === "handle" && typeof v === "string" ? "<handle>" : v))
+  body: JSON.parse(JSON.stringify(o.body, (k, v) => typeof v === "string" && v.startsWith("create:") ? "create:..." : k === "handle" && typeof v === "string" ? "<handle>" : k === "timer" && typeof v === "string" ? "<timer>" : v))
 }))

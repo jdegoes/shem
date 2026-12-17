@@ -1,7 +1,8 @@
 // Tickets 21 and 25: through the ShemHttp router, a call with `Prefer: respond-async` and a `Trigger-At` header (RFC
 // 3339) is kept by Golem until it runs, as Http.handler keeps it through its provider: a function's
 // (`POST /fn/<name>`, as Golem's `triggerFunction` keeps it, a scheduled invocation of a new worker agent) and an actor
-// method's (`POST /<actor>/<key>/<method>`, its `triggerAt`, a scheduled invocation of the actor's agent), with
+// method's (`POST /<actor>/<key>/<method>`, its `triggerAt`; since ticket 71 each kept by a timer agent of its own,
+// whose Golem scheduled `fire` forwards the call at its time, answered with the timer's reference), with
 // `Idempotency-Key` as the key, answered 202 once kept; 400 for a time that is none, an argument that does not decode,
 // or a function or method that streams or receives. With `Prefer: respond-async` alone, the call is sent now (202). The
 // caller goes at once: a function's triggerAt and an actor method's are each sent through Http.provider from a child
@@ -106,7 +107,10 @@ await check("router-fn-trigger-at-routes", async () => {
 await check("router-actor-trigger-at", async () => {
   const tag = `${run}-actor-at`, due = Date.now() + 12000, key = `t25-${run}`
   const kept = await post(marker, JSON.stringify({ run: tag, n: 1 }), { ...respondAsync, "trigger-at": new Date(due).toISOString(), "idempotency-key": key })
-  assert.deepEqual(kept, { status: 202, text: "null" })
+  // (its body the timer's reference, ticket 71: before, `null`)
+  assert.equal(kept.status, 202, kept.text)
+  const ref = JSON.parse(kept.text)
+  assert.deepEqual([ref.actor?.actor, typeof ref.actor?.key, ref.method, /^t-./.test(ref.timer)], ["marker", "string", "mark", true], kept.text)
   await keptUntil(tag, due, Idempotency.derive(key, "request", 0), "ShemFunction(")
 })
 

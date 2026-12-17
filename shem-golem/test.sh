@@ -50,6 +50,9 @@ if part setup; then
   node scripts/oplog-read-check.mjs
   # nothing awaits the creator, and it deletes nothing (G30, G32, G38): read from the source, with its mutants
   node scripts/creator-gate.mjs
+  # the router answers no inspection route before its gate (decision 496, tickets 65 to 69): read from the source, with
+  # a mutant per route class (the gate itself, inspectionGate, is the core's: its test/inspection-gate.ts)
+  node scripts/inspection-gate.mjs
   # `shem --provider golem-local`'s checks before anything starts (ticket 57; local.mjs): no golem CLI, a
   # --golem-server not answering, the note that nothing is kept
   node scripts/cli-local.mjs
@@ -66,7 +69,7 @@ run=$(date +%s)
 # (with its permission cards, 5f4810b's: the current ones without what tickets 20, 24 and 26 added, self-view, an
 # inbox's `finish`, the reaper's `reap`, the settler's `settle` and the waker's `wake`, and the pool inboxes' `finishCall`
 # and `pushCall`, and the inboxes' `pushAll`, `pushCallAll` and `waitRoom`, the stream bound's: scripts/old-revision/apply.sh)
-cp src/shem-golem.ts golem-temp/current-provider.ts && cp golem.yaml golem-temp/current-golem.yaml
+cp src/shem-golem.ts golem-temp/current-provider.ts && cp src/main.ts golem-temp/current-main.ts && cp golem.yaml golem-temp/current-golem.yaml
 # the agents this run makes are deleted at its end (scripts/run-agents.mjs; on an early exit too): Golem keeps each,
 # and an idle one in memory for hours, so runs that left theirs filled the server's memory
 node scripts/run-agents.mjs snapshot "$D/golem-temp/agents-before.json"
@@ -78,7 +81,7 @@ signalled=""
 for sig in TERM INT HUP; do trap "signalled=$sig; exit 130" $sig; done
 early_sweep() {
   local s=$? out
-  cp "$D/golem-temp/current-provider.ts" "$D/src/shem-golem.ts"; cp "$D/golem-temp/current-golem.yaml" "$D/golem.yaml"
+  cp "$D/golem-temp/current-provider.ts" "$D/src/shem-golem.ts"; cp "$D/golem-temp/current-main.ts" "$D/src/main.ts"; cp "$D/golem-temp/current-golem.yaml" "$D/golem.yaml"
   [[ $swept == 1 ]] && exit $s
   if [[ -n $signalled ]]; then echo "# test.sh: stopped (SIG$signalled): no sweep, the server and its data go with the stop"; exit $s; fi
   if out=$(node "$D/scripts/run-agents.mjs" sweep "$D/golem-temp/agents-before.json"); then echo "ok - run-agents-deleted (after an early exit): ${out#\# }"
@@ -94,7 +97,7 @@ old_phase() { # run, create mode: sets oldmade
   else
     bash scripts/old-revision/apply.sh golem-temp/current-golem.yaml
     golem build --force-build -Y >/dev/null && node scripts/deploy.mjs -L >/dev/null
-    cp golem-temp/current-provider.ts src/shem-golem.ts && cp golem-temp/current-golem.yaml golem.yaml
+    cp golem-temp/current-provider.ts src/shem-golem.ts && cp golem-temp/current-main.ts src/main.ts && cp golem-temp/current-golem.yaml golem.yaml
   fi
   oldmade=$(node scripts/old-agents.mjs "$2" "$1" 2>&1) || true
   old=$(node scripts/deployment.mjs)
@@ -321,6 +324,31 @@ echo "$hr"
 # its examples, a status it lists, a body its schema accepts, the same answer as in process
 oa=$(checked openapi 2 node scripts/openapi.mjs "$run" 2>&1) || fail=1
 echo "$oa"
+# the router lists an actor type's live actors behind its inspection gate (ticket 65): GET /counter, paged (a few pages
+# from this run's keys: each page is a listing of every counter), 401 without the token, and shem actors --url (the
+# core's bin, as every inspection check runs it: scripts/inspection-checks.mjs)
+ac=$(checked actors 2 node scripts/actors.mjs "$run" 2>&1) || fail=1
+echo "$ac"
+# the router shows one actor, read-only, behind its inspection gate (ticket 66): GET /counter/<key>, 404 for a key never
+# created (no agent made), 401 without the token, and shem inspect --url
+ins=$(checked inspect 2 node scripts/inspect.mjs "$run" 2>&1) || fail=1
+echo "$ins"
+# the router's GET /?calls (ticket 67) answers 501 behind its inspection gate, held on the ruling on listing Golem
+# agents; 401 without the token; shem calls --url exits 5
+cl=$(checked calls 2 node scripts/calls.mjs "$run" 2>&1) || fail=1
+echo "$cl"
+# the router's GET /?events (ticket 68) answers 501 behind its inspection gate (no process-wide stream), naming --golem;
+# shem events --url exits 5; shem events counter <key> --golem reads one agent's event log lines (golem agent stream)
+ev=$(checked events 2 node scripts/events.mjs "$run" 2>&1) || fail=1
+echo "$ev"
+# an actor's history (ticket 69): the router's GET /<actor>/<key>/history reads the agent's oplog (host API) behind its gate;
+# shem history --url prints it; shem history counter <key> --golem maps the same oplog (golem agent oplog)
+hi=$(checked history 2 node scripts/history.mjs "$run" 2>&1) || fail=1
+echo "$hi"
+# shem cancel (ticket 70): the router's POST .../receipts/<handle>/cancel interrupts a submitted call with Shem's own
+# interruption (a running one, a stream mid-way), answers an ended one's end and a handle never submitted; shem cancel --url
+cn=$(checked cancel 2 node scripts/cancel.mjs "$run" 2>&1) || fail=1
+echo "$cn"
 # each call's helper agents are deleted once it ends (ticket 10): a waiter, a function's worker and input agents (a
 # receiving function's too), an inbox read by a waiter, by the router, and one whose router's caller went away
 uuid='[0-9a-f]\{8\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{12\}'
@@ -366,6 +394,11 @@ echo "$ta"
 # a function's and an actor method's, its caller gone at once; respond-async alone sends it now; the refusals
 tr=$(checked http-trigger-at 2 node scripts/http-trigger-at.mjs "$run" 2>&1) || fail=1
 echo "$tr"
+# a timed trigger through the router is kept by a timer agent of its own (ticket 71): its 202 carries the reference and
+# Shem-Timer; POST .../timers/<id>/cancel drops a pending one (it never runs), answers false for one fired, cancelled
+# before, never made or another target's, races its firing with exactly one outcome; shem trigger --at / timers cancel --url
+tm=$(checked timers 2 node scripts/timers.mjs "$run" "${comp:-none}" 2>&1) || fail=1
+echo "$tm"
 # a created id never created, looked up or called above (through a waiter, the router, a function's worker, another
 # component's actor type), leaves no agent behind (ticket 24): Golem made one to address it, and it stayed
 ng=$(node scripts/helpers-gone.mjs "${comp:-none}" 40 "ShemWorkspace(\"create:never-made-$run\")" "ShemWorkspace(\"create:never-http-$run\")" \

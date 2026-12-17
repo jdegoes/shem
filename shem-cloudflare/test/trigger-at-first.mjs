@@ -120,7 +120,9 @@ try {
     try {
       const at = new Date(Date.now() + 1500)
       const got = await post(mf, "/call", call("bump", "later"), { "trigger-at": at.toISOString(), "idempotency-key": "k-taf4" })
-      assert.deepEqual([got.status, got.text, got.applied, got.at], [202, "null", "respond-async", at.toISOString()], JSON.stringify(got))
+      // (its body the timer's reference, ticket 71)
+      const ref = JSON.parse(got.text)
+      assert.deepEqual([got.status, ref, got.applied, got.at], [202, { actor: { actor: "tallytaf", key: "arg:" }, method: "bump", timer: ref.timer }, "respond-async", at.toISOString()], JSON.stringify(got))
       assert.equal((await post(mf, "/call", call("seen"))).text, '{"_tag":"Success","value":[]}\n', "run before its time")
       await sleep(2500)
       assert.equal((await post(mf, "/call", call("seen"))).text, '{"_tag":"Success","value":["later"]}\n', "not run at its time")

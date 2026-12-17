@@ -10,4 +10,4 @@ const atFlag = Flag.String("at").pipe(Flag.withMetavar("time"), Flag.withDescrip
 
 export const trigger = Command.make("trigger", { target: targetArg, rest: restArg, key: keyFlag, at: atFlag },
   ({ target, rest, key, at }) => sendCall("trigger", target, rest, key, at)).pipe(
-  Command.withDescription("send a call without waiting for its end (Prefer: respond-async; --at for a time); print null"))
+  Command.withDescription("send a call without waiting for its end (Prefer: respond-async; --at for a time); print null, or with --at the timer's reference (for timers cancel)"))

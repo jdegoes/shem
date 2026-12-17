@@ -116,6 +116,61 @@ A receipt of any of the definition's methods attaches. One rebuilt by hand
 attaches only to an invocation of its own method and actor type; another
 ends interrupted.
 
+`Invocation.cancel(D)(receipt)` interrupts a submitted call without
+attaching to it, waits for it to end, and answers how it ended:
+
+```ts
+const ended = yield* Invocation.cancel(Counter)(receipt)
+// { cancelled: true, end: { interrupted: true } }
+```
+
+`end` is the call's end as the wire spells it (`{ result }`, `{ error }`,
+`{ interrupted: true }` or `{ defect }`), `cancelled` whether this cancel
+ended it. The law: once cancel has answered, every attach of the
+receipt, and every attachment still waiting, ends as `end` says. A call
+still running (before its turn, mid-turn, mid-stream, parked on a
+request, across a restart) ends interrupted and its actor serves it no
+more; one that had ended keeps its end (`cancelled: false`), so a second
+cancel answers what the first left. A handle never submitted, or a
+receipt rebuilt with another method or actor type, answers
+`{ cancelled: false, end: { interrupted: true } }` and interrupts
+nothing. Over HTTP it is
+[`POST .../receipts/<handle>/cancel`](/docs/guides/http/#cancelling-a-submitted-call),
+from a shell
+[`shem cancel`](/docs/guides/cli/#cancelling-a-submitted-call-shem-cancel).
+
+## Timed triggers
+
+A call's `triggerAt(at, argument)` answers once the provider keeps the
+timer, with the timer's reference: where it is kept and an opaque,
+unguessable id the provider made. `Invocation.cancelTimer(ref)` drops it
+if it has not fired:
+
+```ts
+const t = yield* c.add.triggerAt(at, { by: 1 })
+// { actor: { actor: "counter", key: 'arg:{"start":0}' },
+//   method: "add", timer: "t-28e6..." }
+yield* Invocation.cancelTimer(t)   // { cancelled: true }
+yield* Invocation.cancelTimer(t)   // { cancelled: false }
+```
+
+The law: after `{ cancelled: true }` the call never runs, on that
+provider, after any restart, at-least-once delivery included; after
+`{ cancelled: false }` the call ran, runs, or never existed (it fired,
+was cancelled before, or the id was never made). Exactly one of a cancel
+and the timer's firing has the timer, so a cancel raced against the
+firing answers `true` exactly when the call never runs, and a cancel
+never stops a call that has begun. The id is not the idempotency key:
+the same key twice makes two timers. A composite's or an intercepted
+client's `triggerAt` runs in the caller's process, and its reference is
+cancelled there only. Timers inside an actor (`Timer.Sleep`, a durable
+schedule) are its own state, not cancelled from outside. Over HTTP it is
+[`POST .../timers/<id>/cancel`](/docs/guides/http/#timed-triggers-cancelled),
+from a shell
+[`shem timers cancel`](/docs/guides/cli/#cancelling-a-timed-trigger-shem-timers-cancel);
+each provider's limits are in
+[Providers](/docs/providers/#cancelling-a-timed-trigger).
+
 ## Stores
 
 | Layer | Store |

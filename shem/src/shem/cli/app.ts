@@ -8,6 +8,7 @@ import { methodOf } from "../internal/host.js"
 import type { ActorAvailableOf, FnAvailableOf } from "../internal/launch.js"
 import type { ShemProvider } from "../internal/launch.js"
 import { isFunction, isStringRecord, refuseNonObject, refuseValue } from "../internal/options.js"
+import type { Verifier } from "../Http.js"
 import type { Target } from "./args.js"
 import type { Where } from "./transport.js"
 
@@ -22,6 +23,9 @@ type Provides<D> = ShemProvider | Implements<D>
 /** Headers for each request over `--url`, as `Http.provider` takes them: fixed (a token), or computed from the
  *  request's body (a signature, `Http.signHmacSha256`). */
 export type Headers = Record<string, string> | ((body: Uint8Array) => Promise<Record<string, string>>)
+/** `Cli.app`'s options: `headers` sent over `--url`, and `inspection`, the inspection routes' verifier for `shem serve`
+ *  beyond loopback. */
+export interface AppOptions { readonly headers?: Headers; readonly inspection?: Verifier }
 
 /** The key an application's definitions and Layer sit under: only `Cli.app` makes one (a hand-built object, or a
  *  spread with other definitions, is no application). */
@@ -37,7 +41,8 @@ export interface TypedApp<D extends Def> { readonly [appKey]: Made<D> }
  *  written by hand under the key (exported, for declarations), or `Cli.app`'s entry respread, is none. */
 class MadeAppClass {
   // (`layer`: with its provider, or without it, requiring `ShemProvider`; which, is found when it starts, `provider.ts`)
-  protected constructor(readonly definitions: ReadonlyArray<Def>, readonly layer: Layer.Layer<never, unknown, ShemProvider>, readonly headers: Headers | undefined) {}
+  protected constructor(readonly definitions: ReadonlyArray<Def>, readonly layer: Layer.Layer<never, unknown, ShemProvider>, readonly headers: Headers | undefined,
+    readonly inspection: Verifier | undefined) {}
   private made(): true { return true }
 }
 /** One application's: its Layer provides the provider and each of its definitions (invariant in them: an
@@ -48,8 +53,8 @@ class MadeClass<in out D extends Def> extends MadeAppClass {
 }
 export type MadeApp = MadeAppClass
 export type Made<D extends Def> = MadeClass<D>
-const made = <D extends Def>(definitions: ReadonlyArray<D>, layer: Layer.Layer<any, unknown, any>, headers: Headers | undefined): Made<D> =>
-  new (MadeClass as unknown as new (d: typeof definitions, l: typeof layer, h: Headers | undefined) => Made<D>)(definitions, layer, headers)
+const made = <D extends Def>(definitions: ReadonlyArray<D>, layer: Layer.Layer<any, unknown, any>, headers: Headers | undefined, inspection: Verifier | undefined): Made<D> =>
+  new (MadeClass as unknown as new (d: typeof definitions, l: typeof layer, h: Headers | undefined, i: Verifier | undefined) => Made<D>)(definitions, layer, headers, inspection)
 /**
  * An application for the `shem` command: its actor and function definitions and the Layer that runs them, in one of
  * two forms, each checked when it compiles (a missing implementation, or any other requirement, does not):
@@ -62,16 +67,18 @@ const made = <D extends Def>(definitions: ReadonlyArray<D>, layer: Layer.Layer<a
  *   57): memory, sqlite, cloudflare-local, golem-local.
  *
  * `headers`, as `Http.provider`'s, are sent with each request over `--url`, before any `--header`: a record (a token)
- * or a function of the body (a signature, `Http.signHmacSha256`).
+ * or a function of the body (a signature, `Http.signHmacSha256`). `inspection`, the inspection routes' verifier when
+ * `shem serve` listens beyond loopback (decision 496: `Http.bearer`, say; bound to loopback, `serve` needs none).
  */
 export const app: {
-  <const Ds extends ReadonlyArray<Def>, E>(definitions: Ds, layer: Layer.Layer<Provides<Ds[number]>, E, never>, options?: { readonly headers?: Headers }): App<Ds>
-  <const Ds extends ReadonlyArray<Def>, E>(definitions: Ds, implementations: Layer.Layer<Implements<Ds[number]>, E, ShemProvider>, options?: { readonly headers?: Headers }): App<Ds>
-} = <const Ds extends ReadonlyArray<Def>>(definitions: Ds, layer: Layer.Layer<any, unknown, any>, options?: { readonly headers?: Headers }): App<Ds> => {
+  <const Ds extends ReadonlyArray<Def>, E>(definitions: Ds, layer: Layer.Layer<Provides<Ds[number]>, E, never>, options?: AppOptions): App<Ds>
+  <const Ds extends ReadonlyArray<Def>, E>(definitions: Ds, implementations: Layer.Layer<Implements<Ds[number]>, E, ShemProvider>, options?: AppOptions): App<Ds>
+} = <const Ds extends ReadonlyArray<Def>>(definitions: Ds, layer: Layer.Layer<any, unknown, any>, options?: AppOptions): App<Ds> => {
   refuseNonObject("Cli.app", options)
-  refuseUnknownKeys("Cli.app", options ?? {}, ["headers"])
+  refuseUnknownKeys("Cli.app", options ?? {}, ["headers", "inspection"])
   if (options?.headers !== null) refuseValue("Cli.app", "headers", options?.headers, (h) => isFunction(h) || isStringRecord(h), "a record of strings, or a function of the body giving one")
-  return { [appKey]: made<Ds[number]>(definitions, layer, options?.headers ?? undefined) } as App<Ds>
+  if (options?.inspection !== null) refuseValue("Cli.app", "inspection", options?.inspection, isFunction, "a verifier (Http.bearer, say)")
+  return { [appKey]: made<Ds[number]>(definitions, layer, options?.headers ?? undefined, options?.inspection ?? undefined) } as App<Ds>
 }
 export const isApp = (x: unknown): x is App =>
   typeof x === "object" && x !== null && (x as App)[appKey] instanceof MadeAppClass && Array.isArray((x as App)[appKey].definitions) && Layer.isLayer((x as App)[appKey].layer)

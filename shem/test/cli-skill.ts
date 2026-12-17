@@ -57,8 +57,8 @@ const frontMatter = (t: string): { readonly fields: Record<string, string>; read
 const commandLines = (t: string): ReadonlyArray<{ readonly line: string; readonly exit: number }> => {
   const lines: Array<{ line: string; exit: number }> = []
   for (const [, block] of t.matchAll(/^```sh\n([\s\S]*?)^```$/gm))
-    // (a line ending in | goes on on the next)
-    for (const line of block!.replace(/\|\n\s*/g, "| ").split("\n")) {
+    // (a line ending in | or \ goes on on the next)
+    for (const line of block!.replace(/\|\n\s*/g, "| ").replace(/ \\\n\s*/g, " ").split("\n")) {
       if (line.trim() === "" || line.trim().startsWith("#")) continue
       const stated = /#\s*exit (\d+)/.exec(line)
       lines.push({ line, exit: stated === null ? 0 : Number(stated[1]) })

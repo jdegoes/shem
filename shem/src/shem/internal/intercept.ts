@@ -30,6 +30,7 @@ import type { ArgsAll, ArgsOf, ArgumentsOfSigs } from "./actor.js"
 import type { Call, MessageOf, NotUnion, SignatureOfMessage, Streams } from "./forms.js"
 import type { AnyClient, Client, ClientRequirements, FnClient, Implementation as _I, ProvidedFn } from "./launch.js"
 import { intercept as interceptImplementation, oneValueClient } from "./launch.js"
+import type { TimerRef } from "./timers.js"
 import { fnClient } from "./launch.js"
 import type { FnAvailableOf } from "./launch.js"
 import { after as afterDef, afterAll as afterAllDef, before as beforeDef, beforeAll as beforeAllDef, interceptImplementation as interceptActorImplementation, oneValueMethods } from "./intercept-server.js"
@@ -91,7 +92,7 @@ type MethodSig<D extends ActorDefinitionBase<any, any, any>, K> = SignatureOf<D[
 declare const ID: unique symbol
 type MethodCallV<Sg extends Signature, R> = ((...argument: ArgsAll<Sg["argument"], ArgumentsOfSigs<Sg>>) => Call<Sg, R>) & (Streams<Sg> extends true ? {} : {
   readonly trigger: (...argument: ArgsAll<Sg["argument"], ArgumentsOfSigs<Sg>>) => Effect.Effect<void, never, R>
-  readonly triggerAt: (at: Date, ...argument: ArgsAll<Sg["argument"], ArgumentsOfSigs<Sg>>) => Effect.Effect<void, never, R>
+  readonly triggerAt: (at: Date, ...argument: ArgsAll<Sg["argument"], ArgumentsOfSigs<Sg>>) => Effect.Effect<TimerRef, never, R>
 })
 /** An actor's client, intercepted (client-side): each method a call, with `trigger` and `triggerAt` where it answers one
  *  value, and no `submit`; `Actor.idOf` gives the actor it calls. */

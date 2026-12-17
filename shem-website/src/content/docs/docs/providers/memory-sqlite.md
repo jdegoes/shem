@@ -122,12 +122,24 @@ What Shem keeps, whatever the store:
 | one input to an actor | a turn on the host's queue |
 | the actor's state and routes | a snapshot each turn (persistent) |
 | a function call | run in this process by the executor |
-| a timer, a `triggerAt` call | stored, fired after a restart (persistent) |
+| a timer, a `triggerAt` call | stored, fired after a restart; cancellable |
 | a trigger | kept until its actor has applied it (persistent) |
-| a receipt | kept in the store, attachable from any process over it |
+| a receipt | kept in the store; any process over it attaches or cancels it |
 
 With `ShemProvider.memory`, timers go with the provider: when its scope
 ends, so do they.
+
+A `triggerAt` answers its timer's reference (`t-` and a random UUID),
+and `Invocation.cancelTimer` (or `shem timers cancel`) drops a timer
+still armed: out of memory, then out of the store, answered
+`{ cancelled: true }` once the store has the removal, so no later
+process fires it. A timer that has fired (its wire on its way or
+applied), one cancelled before and an id never made answer
+`{ cancelled: false }`. A removal the store refuses arms the timer again
+and fails the cancel. In process on memory, a timer from an earlier
+`shem` command is gone with that command (`false`, with the memory
+note); with `shem serve --memory`, or a deployment, it is cancellable
+until it fires.
 
 A streaming call's caller holds at most 10,000 unread elements or
 8,000,000 characters before its producer waits, as on Cloudflare and

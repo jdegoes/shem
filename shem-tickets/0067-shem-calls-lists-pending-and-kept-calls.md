@@ -1,10 +1,10 @@
 ---
 id: 67
 title: "shem calls lists pending and kept calls"
-state: open
+state: in-progress
 kind: feature
 area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem, docs]
-assignee: unassigned
+assignee: agent (ticket 67)
 created: 2026-12-16
 updated: 2026-12-17
 decisions: [495, 496, 501]
@@ -290,3 +290,73 @@ EXAMPLES
   of its sh blocks against test/cli-app.ts with the exit code it states
   (exit 5's meaning joins the skill's exit codes with the first command
   that writes it).
+- 2026-12-17: built on branch cli-inspection, all but Golem's listing.
+  `GET /?calls` (internal/inspection.ts's `callsOf`, `callPageFrom`,
+  `openCalls`; Http.ts's `listCalls`) behind ticket 65's gate, over a new
+  optional `Provider.calls(scope)` that returns every kept call; the router
+  filters, adds `open` for one actor, orders (timed by due time, then by
+  handle; cursor `0:<at>|<handle>` or `1:<handle>|<kind>`) and pages.
+  `shem calls` (cli/calls.ts), its `OUTPUTS` entry (`Calls`, `KeptCall`),
+  the MCP `calls` tool, the skill's line, the guide, guides/cli.md,
+  guides/http.md and the Providers pages. Memory and SQLite list their
+  client records (which now keep each receipt's idempotency key and its
+  submission and end times, in the write they already made), triggered
+  requests and timers. Cluster reads its receipts' records (the key now
+  stored with them) and, natively, `cluster_messages` (unprocessed
+  requests, their submission time from the snowflake id). Cloudflare
+  answers one actor from its object (`/calls`) with no API, anything wider
+  over every object the account REST API lists, else 501.
+- 2026-12-17: open questions answered as leaned. An `--idempotency-key`
+  filter (`idempotency-key=` on the route; the MCP tool's
+  `idempotencyKey`): yes. `open` application-wide: no; `--kind open`
+  without a key is 400 (exit 2). Adjustments: `--state ended` with any
+  kind but `submitted` is 400 (only receipts end); a `key` that is not
+  `arg:` or `create:` is 400; `end` is the end's tag only (`result`,
+  `error`, `interrupted`, `defect`), its value read by attaching.
+- 2026-12-17: Golem's path is held on John's ruling on listing Golem
+  agents (`getAgents`, REST `workers/find`, `golem agent list`): its
+  router answers `GET /?calls` 501 (`unsupported: "calls"`, `instead`
+  naming `shem inspect` and the oplog), exit 5, behind the gate. Checked
+  statically (tsc); scripts/calls.mjs (golem-calls-unsupported, -gate,
+  -cli) is wired into test.sh and not yet run on Golem. Criterion 11's
+  Golem part is all that remains.
+- 2026-12-17: tests. test/cli-calls.ts (CALLS1 to 7, 9 to 14; criterion 8
+  by the property suite); test/cli-mcp.ts MCP12; the provider properties
+  (memory, SQLite with restarts, `GET /?calls` through `Http.handler`:
+  timed calls listed with due time and key, receipts ended, paging once
+  each, listing twice the same and no store row changed); shem-cluster
+  test/ticket67.ts (T67-CL1); shem-cloudflare test/ticket67-calls.mjs
+  (T67-CF1 to 4, Miniflare, per actor without the API and application-wide
+  through the REST stand-in).
+- 2026-12-17: ticket 72's criterion 5 is in: `shem restart`'s answer
+  carries `kept`, `{requests, triggers, timers, functionCalls}`, counted by
+  the provider as it resumes (CALLS14).
+- 2026-12-17: the hold is lifted (decision 502). Golem's `GET /?calls`
+  is implemented, behind the gate: one `workers/find` listing (as ticket
+  65's, bounded, never aborted, 503 past the bound) of the router
+  component's inbox agents, keeping the receipts (`rc-` handles), each
+  looked at read-only (`attach` with no router: no watcher, no element;
+  running, or ended with its end's tag; `submitted` the inbox's
+  `createdAt`), and of its `ShemTimer` agents, each asked a new read-only
+  `look` (a new method on the agent ticket 71 added), those not fired
+  nor cancelled listed `timed` with their due time, idempotency key and
+  timer reference; for one actor, `open` from its agent's `inspect`, once
+  Golem's metadata says it is there. Only agents the listing found are
+  asked, plain clients (decision 503: no `helperCall`), none awaited
+  that can delete its agent, none deleted. 400, 404 as `Http.handler`;
+  501 without `cleanup`. scripts/calls.mjs checks it (golem-calls-list,
+  -ended, -scope, -cancelled, -gate, -cli); to run in a Golem slot.
+- 2026-12-17: what criterion 11 still lacks on Golem, so the ticket stays
+  in progress: calls queued in Golem's invocation queue (triggered calls
+  not yet dispatched, with their idempotency keys) need each actor
+  agent's oplog read (`PendingAgentInvocation`), not yet done; an
+  actor's own timers are in its snapshot, but `inspect`'s `timers` carry
+  no handle, so they are not listed as calls (shown by `shem inspect`);
+  a `triggerAt` made inside an actor or a function's worker is held with
+  ticket 71's router rewrite. No receipt's `ended` time: the inbox keeps
+  none.
+- 2026-12-17: scripts/calls.mjs fixed after the first Golem run
+  (ticket 65's Log): `golem-calls-gate` sends its requests without
+  credentials (they sent the token: 200), `golem-calls-cli` runs the
+  core's bin, and `golem-calls-scope` pages one a page within one
+  counter's calls, not over every call on the server (90 s silent).

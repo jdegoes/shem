@@ -19,6 +19,13 @@ import { refuseNonObject, shown } from "./options.js"
 import { keySegment, refName } from "./path.js"
 import { mayBeLeftOut, takesNothingOf } from "./tools.js"
 
+/** A timer reference (ticket 71): an actor method's or a function's, with its id. */
+const TIMER_REF = {
+  anyOf: [
+    { type: "object", properties: { actor: { type: "object", properties: { actor: { type: "string" }, key: { type: "string" } }, required: ["actor", "key"] }, method: { type: "string" }, timer: { type: "string" } }, required: ["actor", "method", "timer"] },
+    { type: "object", properties: { function: { type: "string" }, timer: { type: "string" } }, required: ["function", "timer"] }
+  ]
+}
 /** Shem's version, which a document names (`x-shem-version`); test/cli.ts checks it is package.json's. */
 export const SHEM_VERSION = "0.1.0"
 
@@ -201,12 +208,13 @@ export const openApi = (definitions: ReadonlyArray<ActorDefinitionBase<any, any,
       "200": { description: "the result", content: json(result) },
       ...(triggers ? {
         "202": {
-          description: "triggered (Prefer: respond-async, or Trigger-At): the call is kept, and runs without a caller",
+          description: "triggered (Prefer: respond-async, or Trigger-At): the call is kept, and runs without a caller; with a Trigger-At, the body is the timer's reference (POST .../timers/<id>/cancel drops it before it fires), else null",
           headers: {
             "Preference-Applied": { description: "respond-async", schema: { type: "string", const: "respond-async" } },
-            "Trigger-At": { description: "the time kept, with a Trigger-At", schema: { type: "string", format: "date-time" } }
+            "Trigger-At": { description: "the time kept, with a Trigger-At", schema: { type: "string", format: "date-time" } },
+            "Shem-Timer": { description: "the timer's id, with a Trigger-At", schema: { type: "string" } }
           },
-          content: json({ type: "null" })
+          content: json({ anyOf: [{ type: "null" }, TIMER_REF] })
         }
       } : {}),
       "409": ref("responses", "Interrupted"),

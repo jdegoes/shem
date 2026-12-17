@@ -56,6 +56,7 @@ definitions and implementations.
 | actors' clients, joined | `Actor.taggedUnion({ a, b })` | a union of them |
 | a client, intercepted | `Fn.intercept`, `Actor.intercept` | the same kind |
 | a submitted call | `Invocation.attach(D)(receipt)` | an Effect of a call |
+| a submitted call, stopped | `Invocation.cancel(D)(receipt)` | how it ended |
 
 `Actor.client` gives **the actor for an argument** (get-or-create): the
 one actor of `D` for that constructor argument, created on its first

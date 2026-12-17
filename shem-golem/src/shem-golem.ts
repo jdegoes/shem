@@ -107,6 +107,13 @@ import type { InOrder } from "shem/internal/heard"
 import { traceVariable } from "./cards.js"
 import type { ActorDefinitionBase, ActorId, ActorImpl, AnyActorImpl, Address, DeclaredRequirements, Definition, FunctionService, HostSnapshot, Relabelled, HostedTogether, HostOptions, Signature, Transport, Wire, WireExit } from "shem/provider"
 import { refuseUnknownKeys } from "shem/internal/function"
+import { actorsBody, inspectionGate, inspectionPath, inspectionVerifierOf, isKey, pageFrom, pageOf } from "shem/provider"
+import type { ListedActor, ListedCall } from "shem/provider"
+import { callPageFrom, callsOf, keptCall, openCalls, submittedCall } from "shem/provider"
+import { inspectedOf } from "shem/provider"
+import { historyOfOplog, historyPageFrom, historyQueryOf, oplogDocumentOfRest, type OplogDocument } from "shem/provider"
+import { cancelledOf, cancelPathOf, endJsonOf, NOT_SUBMITTED, type CancelPath } from "shem/provider"
+import { freshTimerId, SHEM_TIMER, TIMER_CANCELLED, TIMER_NOT_PENDING, timerCancelPathOf, timerRefOf, type TimerCancelPath, type TimerTarget } from "shem/provider"
 
 const pascal = (s: string) => s.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join("")
 /** The Golem agent type name of a Shem actor type. */
@@ -209,7 +216,9 @@ const actorAgent = (name: string, description?: string) => defineAgent({
     touch: method({ input: {}, success: Schema.Void, description: "Makes this actor's agent and does nothing else (its creator passes it no environment)" }),
     // (what a test's handshake reads, as the other providers' tests read their internals: `scripts/held-bound.mjs`)
     // (for tests' handshakes, scripts/held-bound.mjs: how many, and the calls whose callers they wait on, as JSON)
-    waiting: method({ input: {}, success: Schema.String, description: "The wires that wait, unapplied, for room for what a caller of this actor holds (for tests)" })
+    waiting: method({ input: {}, success: Schema.String, description: "The wires that wait, unapplied, for room for what a caller of this actor holds (for tests)" }),
+    // (asked by a router for `GET /<actor>/<key>`, ticket 66, only of an agent Golem's metadata says is there: read-only)
+    inspect: method({ input: {}, success: Schema.String, description: "This actor as shem inspect shows it, as JSON (null: it holds no actor); reads only" })
   }
 })
 /** An inbox agent's definition, by type name (one per hosting component): the same in every component, so an actor
@@ -759,6 +768,11 @@ const SETTLE_LOOK = 10_000, SETTLE_LOOKS = 60
 const MOVER_TRIES = 5
 /** How a move reads an agent's oplog: pages of so many entries, back from its last, at most so many pages. */
 const OPLOG_PAGE = 100, OPLOG_PAGES = 20
+/** How many pages (of `OPLOG_PAGE` entries) of an actor agent's oplog `GET /<actor>/<key>/history` reads at most (ticket 69). */
+const HISTORY_PAGES = 10_000
+/** A listing's bound (decision 502): `workers/find` pages of `FIND_COUNT` agents, at most `FIND_PAGES` of them; and how many
+ *  of the agents found a listing of calls asks at once. */
+const FIND_COUNT = 200, FIND_PAGES = 50, LIST_LOOKS = 8
 /** Golem's rendering of an agent id with one string parameter, as its REST API names agents. */
 const agentIdText = (type: string, param: string) =>
   `${type}(${JSON.stringify(param).replace(/[\u007f-\u009f]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))})`
@@ -801,6 +815,19 @@ const State = Schema.Struct({ key: Schema.String, host: Schema.NullOr(Schema.Str
  *  meanwhile (an actor driving itself would otherwise hold its agent, and no caller nor timer would reach it). */
 const LOCAL_BATCH = 1000
 type State = typeof State.Type
+/**
+ * An actor agent's actor as `shem inspect` shows it (ticket 66), as JSON: its snapshot (`host`), its timers (the wires
+ * it set itself, by their time) and its outbox (the wires it sent itself and has not yet delivered, `local`), split by
+ * its implementation; `null` for an agent that holds no actor. Reads only: it changes nothing in the agent's state.
+ */
+const inspectAgent = (impl: AnyActorImpl, name: string, s: State): string => {
+  if (s.host === null) return "null"
+  const self: Address = { kind: "actor", actor: name, key: s.key }
+  const wireOf = (text: string): Wire | undefined => { try { return fromJson(text) as Wire } catch { return undefined } }
+  const timers = (s.timers ?? []).flatMap((t) => { const w = wireOf(t.wire); return w === undefined ? [] : [{ at: t.at, wire: w }] })
+  const outbox = (s.local ?? []).flatMap((text) => { const w = wireOf(text); return w === undefined ? [] : [{ to: self, wire: w }] })
+  return JSON.stringify(inspectedOf(impl as never, { actor: name, key: s.key } as ActorId<string>, JSON.parse(s.host) as HostSnapshot, timers, outbox))
+}
 
 /** The host services Golem's dispatcher provides to agent code (`RetryClient`,
  *  `QuotaClient`, ...): the SDK does not export their union, but its router's
@@ -845,9 +872,15 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    *  neither hosts nor lists here is 404), and its function implementations
    *  resolve them (`ShemProvider.remote({ actors })`). */
   readonly remote?: ReadonlyArray<ActorDefinitionBase<any, any, any>>
+  /** The inspection routes' verifier (decision 496: `GET /<actor>`, ticket 65), or a function giving it, read at each
+   *  request (so from the environment or a secret, as `cleanup`): without one they answer 403; with one, what it
+   *  refuses is 401. Listing actors needs `cleanup` too (501 without it): only its reaping keeps the agents Golem makes
+   *  for ids never created out of the list. */
+  readonly inspection?: ShemHttp.Verifier | (() => ShemHttp.Verifier | undefined)
 }, ..._check: HostedTogether<DeclaredRequirements<As> | Relabelled<As>>) => {   // (a loop harness's tool checks; an actor type listed twice is refused when it runs)
   // (a key it does not read is refused: a misspelled `http` or `scope` served no router, decision 286)
-  refuseUnknownKeys("host", options, ["actors", "functions", "scope", "http", "cleanup", "remote"])
+  refuseUnknownKeys("host", options, ["actors", "functions", "scope", "http", "cleanup", "remote", "inspection"])
+  if (options.inspection !== undefined && typeof options.inspection !== "function") throw new Error("host: inspection is not a verifier, or a function giving one")
   if (options.cleanup !== undefined && typeof options.cleanup !== "function") throw new Error("host: cleanup is not a function giving Golem's REST API URL and token")
   const prefix = "Shem" + pascal(options.scope ?? "")
   /** Whether this component's test trace is on (above): its own setting, named by its scope, which no agent of another
@@ -1374,7 +1407,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           return there
         }),
         // (nothing: its sender's next wire follows, and an agent that holds no actor leaves after that one)
-        touch: () => Effect.void
+        touch: () => Effect.void,
+        inspect: () => Effect.map(Ref.get(state), (s) => inspectAgent(impl, name, s))
       }
       },
       snapshot: Snapshot.ref<State>()
@@ -1629,6 +1663,107 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    *  sender awaits it, bounded, as an awaited call it can give up on. A failed send is answered, not a defect, so that
    *  the agent goes on. Made with the pool (`pool`, by the deploy) and kept, updated as a pool inbox is. Its card lets
    *  it read no variable but its id, as the creator's, so an agent a send makes gets nothing from it. */
+  // ---- listing Golem's agents (decision 502: an admin API, used by the inspection routes only, behind their gate, never
+  // on a delivery, timer or other per-request path), through Golem's REST API (`cleanup`), as scripts/update-agents.mjs
+  // pages it
+  /** A component's id as Golem's REST API spells it: this component's, for a type it hosts (`own`), else the one Golem
+   *  says implements the agent type `type`; `undefined` for a type no component implements. */
+  const restComponentOf = (type: string, own: boolean): Effect.Effect<string | undefined, unknown> => Effect.gen(function* () {
+    if (own) return uuidText(((yield* Agents.getSelfMetadata).agentId.componentId as unknown as { readonly uuid: { readonly highBits: bigint; readonly lowBits: bigint } }).uuid)
+    const registered = yield* Reflection.getAgentType(type)
+    return registered === undefined ? undefined : uuidText((registered.implementedBy as unknown as { readonly uuid: { readonly highBits: bigint; readonly lowBits: bigint } }).uuid)
+  }) as Effect.Effect<string | undefined, unknown>
+  /**
+   * The agents of the agent type `type` (its id's name, as Shem names it or in kebab-case) of the component `component`,
+   * each with its id's parameter (the text between its parentheses) and its creation time (ISO 8601, where Golem gives
+   * one), through one listing of `workers/find`, paged by its cursor, `FIND_COUNT` agents a page, at most `FIND_PAGES`
+   * pages: `"too many"` if more remain. The fetch has no AbortSignal and is never aborted (decision 502): one Golem does
+   * not answer ends with the inspection request that asked. A status other than 200 fails.
+   */
+  const findAgents = (api: { readonly url: string; readonly token: string }, component: string, type: string): Effect.Effect<Array<{ readonly param: string; readonly created?: string }> | "too many", unknown> => Effect.gen(function* () {
+    const kebab = kebabName(type)
+    const out: Array<{ readonly param: string; readonly created?: string }> = []
+    let cursor: unknown = undefined
+    for (let page = 0; page < FIND_PAGES; page++) {
+      const r = yield* Effect.tryPromise(() => fetch(`${api.url.replace(/\/+$/, "")}/v1/components/${component}/workers/find`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${api.token}`, "content-type": "application/json" },
+        body: JSON.stringify({ count: FIND_COUNT, precise: false, ...(cursor ? { cursor } : {}) })
+      }).then(async (res) => ({ status: res.status, text: await res.text() })))
+      if (r.status !== 200) return yield* Effect.fail(new Error(`Golem's workers/find answered ${r.status}: ${r.text.slice(0, 200)}`))
+      const body = JSON.parse(r.text) as { readonly workers?: ReadonlyArray<{ readonly agentId?: { readonly agentId?: string }; readonly createdAt?: unknown }>; readonly cursor?: unknown }
+      for (const w of body.workers ?? []) {
+        const id = w.agentId?.agentId ?? ""
+        const open = id.indexOf("(")
+        if (open < 0 || !id.endsWith(")") || (id.slice(0, open) !== type && id.slice(0, open) !== kebab)) continue
+        const at = typeof w.createdAt === "string" || typeof w.createdAt === "number" ? new Date(w.createdAt) : undefined
+        out.push({ param: id.slice(open + 1, -1), ...(at === undefined || Number.isNaN(at.getTime()) ? {} : { created: at.toISOString() }) })
+      }
+      cursor = body.cursor
+      if (!cursor) return out
+    }
+    return "too many" as const
+  }) as Effect.Effect<Array<{ readonly param: string; readonly created?: string }> | "too many", unknown>
+  /** An agent id's parameter as Shem writes it (a JSON string: a key, a handle, a timer's id), or none. */
+  const paramText = (param: string): string | undefined => {
+    try { const v = JSON.parse(param) as unknown; return typeof v === "string" ? v : undefined } catch { return undefined }
+  }
+  /**
+   * The live actors of a type on Golem (ticket 65): its agents (`Shem<D>`), by one `workers/find` listing, each one's key
+   * read from its id and its `created` from Golem's `createdAt` (Golem keeps no last-active time, so no `active`); an
+   * agent whose id holds a hash of a long key (`agentKey`) is not listed (its key is only in its state). Wakes no agent.
+   */
+  const restActors = (api: { readonly url: string; readonly token: string }, actor: string): Effect.Effect<Array<ListedActor> | "too many", unknown> => Effect.gen(function* () {
+    const type = agentName(actor)
+    const component = yield* restComponentOf(type, hosted.has(actor))
+    if (component === undefined) return []
+    const found = yield* findAgents(api, component, type)
+    if (found === "too many") return found
+    return found.flatMap(({ param, created }) => {
+      const key = paramText(param)
+      return key !== undefined && isKey(key) ? [{ key, ...(created === undefined ? {} : { created }) }] : []
+    })
+  }) as Effect.Effect<Array<ListedActor> | "too many", unknown>
+  /**
+   * The calls this component keeps as agents (ticket 67), by one `workers/find` listing of each helper type: receipts,
+   * its inboxes kept for them (`rc-` handles), each looked at as a cancel looks (`attach` with no router: no watcher, no
+   * element; running, or ended with its end's tag), `submitted` its agent's creation; and timed calls, its timer agents
+   * (`ShemTimer`, made by the router's `Trigger-At`), each looked at (`look`), those not yet fired nor cancelled. Only
+   * agents the listing found are asked (no agent is made for a name from outside), and none is deleted. Not here: an
+   * actor's own timers (in its snapshot, `inspect`), calls queued in Golem's invocation queue (its oplog), and a
+   * `triggerAt` made inside an agent (ticket 71's Log).
+   */
+  const restCalls = (api: { readonly url: string; readonly token: string }, want: { readonly receipts: boolean; readonly timers: boolean }): Effect.Effect<Array<ListedCall> | "too many", unknown> => Effect.gen(function* () {
+    const component = yield* restComponentOf(helper.inbox, true)
+    if (component === undefined) return []
+    const out: Array<ListedCall> = []
+    if (want.receipts) {
+      const found = yield* findAgents(api, component, helper.inbox)
+      if (found === "too many") return found
+      const receipts = found.flatMap(({ param, created }) => { const h = paramText(param); return h !== undefined && h.startsWith("rc-") ? [{ handle: h, created }] : [] })
+      const looked = yield* Effect.forEach(receipts, ({ handle, created }) => Effect.map(
+        Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle }), (c: any) => c.attach({ from: Number.MAX_SAFE_INTEGER, router: "", actor: "", method: "" }))) as Effect.Effect<{ readonly kept: typeof Kept.Type | null; readonly end: string | null }, unknown>,
+        (r) => r.kept === null ? undefined
+          : submittedCall(r.kept.actor, r.kept.key, r.kept.method, handle, r.end === null ? null : (fromJson(r.end) as Extract<Wire, { t: "end" }>).exit ?? { _tag: "Interrupt" }, { ...(created === undefined ? {} : { submitted: Date.parse(created) }) })), { concurrency: LIST_LOOKS })
+      for (const c of looked) if (c !== undefined) out.push(c)
+    }
+    if (want.timers) {
+      const found = yield* findAgents(api, component, timerType)
+      if (found === "too many") return found
+      const timers = found.flatMap(({ param, created }) => { const t = paramText(param); return t !== undefined ? [{ timer: t, created }] : [] })
+      const looked = yield* Effect.forEach(timers, ({ timer, created }) => Effect.map(
+        Effect.scoped(Effect.flatMap(ShemTimer.client.get({ timer }), (c: any) => c.look({}))) as Effect.Effect<string, unknown>,
+        (text) => {
+          const x = JSON.parse(text) as TimerState
+          if (x.target === undefined || x.call === undefined || x.at === undefined || x.done !== undefined) return undefined
+          const t = JSON.parse(x.target) as { readonly actor: string; readonly key: string } | { readonly fn: string }
+          const to = "fn" in t ? { kind: "function", name: t.fn } : { kind: "actor", actor: t.actor, key: t.key }
+          return keptCall(to, fromJson(x.call) as never, x.at, created === undefined ? undefined : Date.parse(created), timer)
+        }), { concurrency: LIST_LOOKS })
+      for (const c of looked) if (c !== undefined) out.push(c)
+    }
+    return out
+  }) as Effect.Effect<Array<ListedCall> | "too many", unknown>
   /** Whether an agent (`name`, its Golem id) is there, by Golem's metadata, which makes nothing: of `actor`'s
    *  component, or, with none, of the component whose type its id names (`Reflection`). */
   const isThere = (actor: string | undefined, name: string): Effect.Effect<boolean> => Effect.gen(function* () {
@@ -2789,6 +2924,68 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   const sendRun = (handle: string, wire: string): Effect.Effect<void, unknown> =>
     Effect.flatMap(Effect.scoped(Effect.flatMap(Sender.client.get({ slot: senderSlot(`run/${handle}`) }), (c: any) => c.run({ handle, wire }))) as Effect.Effect<string, unknown>,
       (failed) => failed === "" ? Effect.void : Effect.fail(new Error(failed)))
+  /**
+   * A timed trigger made through the router (ticket 71: `POST /<actor>/<key>/<method>` or `POST /fn/<name>` with
+   * `Trigger-At`, `timedRoute`), kept by an agent of its own, named by the timer's id (`freshTimerId`, unguessable):
+   * `arm` keeps the call (its wire) and its target, and a Golem scheduled invocation of its `fire` at the time forwards
+   * the call then, unless its `cancel` came first: an actor method's wire scheduled to the actor's agent's `deliver`
+   * now (as `sendWire` schedules one), a function's run scheduled to its new worker now (as the router's triggered call
+   * was). Golem runs one agent's invocations one at a time, so `cancel` and `fire` are exclusive: exactly one of them
+   * finds the timer pending. Its state is durable (Golem's oplog, and a snapshot after each invocation, so an update to
+   * a later revision restores it), so a cancel answered `true` holds after any restart, and a `fire` delivered twice
+   * forwards once. The agent is kept after it fires or is cancelled (helpers' deletion waits for ticket 32's
+   * `deleteHelpers` switch, decision 503); an id never armed answers not pending.
+   */
+  const timerType = `${prefix}Timer`
+  for (const name of known.keys()) if (kebabName(agentName(name)) === kebabName(timerType))
+    throw new Error(`host: the actor type ${name} has the Golem agent name of Shem's helper agent ${timerType} (Golem compares agent names in kebab-case, ${kebabName(timerType)})`)
+  const TimerStateSchema = Schema.Struct({ target: Schema.optional(Schema.String), call: Schema.optional(Schema.String), at: Schema.optional(Schema.Number), done: Schema.optional(Schema.Literals(["fired", "cancelled"])) })
+  type TimerState = typeof TimerStateSchema.Type
+  /** A timer's target as its agent keeps and compares it: one spelling for one target (the key canonical). */
+  const timerTargetText = (t: TimerTarget): string => "fn" in t ? JSON.stringify({ fn: t.fn }) : JSON.stringify({ actor: t.actor, key: t.key, method: t.method })
+  /** A fired timer's call forwarded, scheduled now (a request to Golem's scheduler, not a dispatch that could hold the
+   *  timer's agent): an actor method's invoke to its actor's agent, a function's run to its new worker. */
+  const forwardTimed = (target: string, call: string): Effect.Effect<void, unknown> => Effect.suspend(() => {
+    const t = JSON.parse(target) as { readonly actor: string; readonly key: string } | { readonly fn: string }
+    if ("actor" in t) return sendWire(t.actor, t.key, fromJson(call) as Wire, Date.now())
+    const handle = (JSON.parse(call) as { readonly handle: string }).handle
+    return Effect.scoped(Effect.flatMap(ShemFunction.client.get({ handle }), (worker: any) => worker.run.schedule(Date.now(), { wire: call }))) as Effect.Effect<void, unknown>
+  })
+  const ShemTimer: any = defineAgent({
+    name: timerType,
+    description: "A Shem timed trigger made through the router: forwards its call at its time, unless cancelled first",
+    mode: "durable",
+    id: { timer: Schema.String },
+    snapshotting: Snapshot.define({ schema: TimerStateSchema, policy: Snapshot.policy.everyN(1) }),
+    methods: {
+      arm: method({ input: { target: Schema.String, call: Schema.String, at: Schema.Number }, success: Schema.Void, description: "Keep the call (its wire) and its target, both JSON; its fire is scheduled at `at` (once: an armed timer keeps its first)" }),
+      fire: method({ input: {}, success: Schema.Void, description: "Forward the call now, unless it was cancelled (scheduled at its time)" }),
+      cancel: method({ input: { target: Schema.String }, success: Schema.Struct({ cancelled: Schema.Boolean, armed: Schema.Boolean }), description: "Drop the call if it is pending and its target is this one; `armed`: whether this timer was ever made" }),
+      look: method({ input: {}, success: Schema.String, description: "This timer as it stands, as JSON (its target, call, time and whether it fired or was cancelled), for a listing of calls (ticket 67): reads only" })
+    }
+  }).implement({
+    init: () => Ref.make<TimerState>({}),
+    methods: (st: Ref.Ref<TimerState>) => ({
+      arm: ({ target, call, at }: { target: string; call: string; at: number }) => Ref.update(st, (x) => x.target !== undefined ? x : { target, call, at }),
+      fire: () => Effect.gen(function* () {
+        const x = yield* Ref.get(st)
+        if (x.target !== undefined && x.call !== undefined && x.done === undefined) {
+          yield* Ref.set(st, { ...x, done: "fired" })
+          yield* forwardTimed(x.target, x.call)
+        }
+        // (kept, not deleted: helpers' deletion waits for ticket 32's deleteHelpers switch, decision 503)
+      }).pipe(Effect.orDie),
+      cancel: ({ target }: { target: string }) => Effect.gen(function* () {
+        const x = yield* Ref.get(st)
+        if (x.target === undefined) return { cancelled: false, armed: false }
+        if (x.done !== undefined || x.target !== target) return { cancelled: false, armed: true }
+        yield* Ref.set(st, { ...x, done: "cancelled" })
+        return { cancelled: true, armed: true }
+      }),
+      look: () => Effect.map(Ref.get(st), (x) => JSON.stringify(x))
+    }),
+    snapshot: Snapshot.ref<TimerState>()
+  } as never)
   const deliverText = (actor: string, key: string, text: string, by?: number): Effect.Effect<void, unknown> => Effect.suspend(() => {
     const agent = agentKey(actor, key)
     const send: Effect.Effect<void, unknown> = traced() && text.includes("x-shem-test-stall-deliver") ? Effect.never
@@ -3844,6 +4041,323 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       const header = request.headers["trigger-at"]
       return header === undefined ? undefined : rfc3339(header)
     }
+    /**
+     * The inspection routes on this router (decision 496), answered as `Http.handler` answers them: their verifier
+     * (`inspection`, read at each request) applied as `Http.verified` applies it (401 for what it refuses, 403 with
+     * none), then `GET /<actor>`, the type's live actors (ticket 65): its agents, by one `workers/find` listing through
+     * Golem's REST API (`restActors`, decision 502: only here, behind the gate), a page of them in key order, each with
+     * its creation time. Only with `cleanup` (501 without it: the REST API, and the reaping that keeps the agents Golem
+     * makes for ids never created out of the list). `undefined`: not an inspection route.
+     */
+    /**
+     * `GET /<actor>/<key>`: one actor, read-only (ticket 66), by its agent's `inspect`, asked only once Golem's metadata
+     * says the agent is there (`isThere`, which makes nothing): an id never created, or an argument key never called,
+     * is 404 and no agent is made for it. 400 for a key its constructor refuses, as calls say it.
+     */
+    const inspectOne = (d: ActorDefinitionBase<any, any, any>, key: string) => Effect.gen(function* () {
+      let id: ActorId<string>
+      try { id = canonicalId(d, { actor: d.name, key } as ActorId<string>) } catch { return respond(400, { error: "the key does not match the actor's constructor", issues: keyIssuesOf(d.constructorSchema, key) }) }
+      const missing = () => respond(404, { error: `no actor ${JSON.stringify(d.name)} with key ${JSON.stringify(id.key)}` })
+      const agentKeyOf = agentKey(d.name, id.key)
+      if (!(yield* isThere(d.name, agentIdText(agentName(d.name), agentKeyOf)))) return missing()
+      const read = yield* Effect.exit(Effect.scoped(Effect.flatMap(agentOf(d.name).client.get({ key: agentKeyOf }), (target: any) => target.inspect({}))) as Effect.Effect<string, unknown>)
+      if (read._tag === "Failure") {
+        yield* Effect.logError(`inspecting ${d.name}/${id.key} failed: ${Cause.pretty(read.cause)}`)
+        return respond(500, { defect: "the actor could not be inspected" })
+      }
+      const doc = JSON.parse(read.value) as Record<string, unknown> | null
+      if (doc === null) return missing()
+      return HttpServerResponse.setHeaders(respond(200, { ...doc, key: id.key }) as unknown as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
+    })
+    /** A listing past its bound (decision 502): refused whole, never answered in part. */
+    const tooMany = `the component has more agents than a listing reads (${FIND_PAGES * FIND_COUNT}): list them with golem agent list`
+    /**
+     * `GET /?calls`: the calls kept (ticket 67), as `Http.handler` answers it (400 for a query it cannot read, 404 for an
+     * actor or function it does not know, 400 for a key its constructor refuses): receipts and timed calls from this
+     * component's helper agents (`restCalls`, one `workers/find` listing of each helper type: decision 502), and, for one
+     * actor, the invocations it serves now (`open`, by its agent's `inspect`, once Golem's metadata says the agent is
+     * there); filtered, ordered and paged by `callPageFrom`. 501 without `cleanup` (no REST API to list with); 503 past
+     * the listing's bound.
+     */
+    const callsRoute = (url: URL) => Effect.gen(function* () {
+      const noStore = (r: unknown) => HttpServerResponse.setHeaders(r as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
+      const asked = callsOf(url)
+      if (typeof asked === "string") return respond(400, { error: asked })
+      let scope = asked.scope
+      if (scope.fn !== undefined && (yield* catalog).get(scope.fn) === undefined) return respond(404, { error: `no function ${JSON.stringify(scope.fn)}` })
+      const d = scope.actor === undefined ? undefined : known.get(scope.actor)
+      if (scope.actor !== undefined && d === undefined) return respond(404, { error: `no actor ${JSON.stringify(scope.actor)}` })
+      if (d !== undefined && scope.key !== undefined) {
+        try { scope = { ...scope, key: canonicalId(d, { actor: d.name, key: scope.key } as ActorId<string>).key } }
+        catch { return respond(400, { error: "the key does not match the actor's constructor", issues: keyIssuesOf(d.constructorSchema, asked.scope.key!) }) }
+      }
+      const api = options.cleanup?.()
+      if (api === undefined)
+        return noStore(respond(501, { error: "listing the calls kept on Golem needs cleanup (Golem's REST API URL and token): its receipts and timed calls are agents, listed through it", unsupported: "calls", instead: "host({ cleanup: ShemGolem.cleanupFromEnv }) with SHEM_GOLEM_API_URL and SHEM_GOLEM_API_TOKEN; or shem inspect <actor> <key> for one actor's timers and the invocations it serves" }))
+      const kinds = asked.kinds
+      const want = { receipts: kinds.length === 0 || kinds.includes("submitted"), timers: asked.state !== "ended" && (kinds.length === 0 || kinds.includes("timed")) }
+      const listed = yield* Effect.exit(restCalls(api, want))
+      if (listed._tag === "Failure") {
+        yield* Effect.logError(`listing the calls kept failed: ${Cause.pretty(listed.cause)}`)
+        return respond(500, { defect: "the calls could not be listed" })
+      }
+      if (listed.value === "too many") return noStore(respond(503, { error: tooMany }))
+      const all = [...listed.value]
+      // (one actor: the invocations it serves now, as inspect shows them; none for one that is not there)
+      if (d !== undefined && scope.key !== undefined && (kinds.length === 0 || kinds.includes("open")) && asked.state !== "ended") {
+        const agentKeyOf = agentKey(d.name, scope.key)
+        if (yield* isThere(d.name, agentIdText(agentName(d.name), agentKeyOf))) {
+          const read = yield* Effect.exit(Effect.scoped(Effect.flatMap(agentOf(d.name).client.get({ key: agentKeyOf }), (target: any) => target.inspect({}))) as Effect.Effect<string, unknown>)
+          if (read._tag === "Success") {
+            const doc = JSON.parse(read.value) as { readonly serving?: ReadonlyArray<{ readonly handle: string; readonly method: string }> } | null
+            if (doc !== null) all.push(...openCalls(d.name, scope.key, doc.serving ?? []))
+          }
+        }
+      }
+      return noStore(respond(200, callPageFrom(all, { ...asked, scope })))
+    })
+    /**
+     * `GET /?events` (ticket 68): Golem's router has no process-wide stream of its agents' events (each actor's agent's
+     * oplog records the wires delivered to it, as its `deliver` invocations; no log line is written for them, decision
+     * 502), so it answers 501, naming `shem events <actor> <key> --golem`, which follows one agent's oplog through
+     * `golem agent oplog`.
+     */
+    const eventsRoute = () => HttpServerResponse.setHeaders(respond(501, {
+      error: "Golem has no process-wide stream of its agents' events: each actor's agent's oplog records the wires delivered to it",
+      unsupported: "events",
+      instead: "shem events <actor> <key> --golem (one actor's deliveries, from its agent's oplog through golem agent oplog)"
+    }) as unknown as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
+    /**
+     * `GET /<actor>/<key>/history` (ticket 69): one actor's turns, from its agent's oplog, read through Golem's REST
+     * API with the router's `cleanup` credentials (`actorOplog`: nothing is listed, no agent woken) and mapped to Shem's wires
+     * (`historyOfOplog`), a page of them by turn. Asked only once Golem's metadata says the agent is there (`isThere`,
+     * which makes nothing): an id never created is 404 and no agent is made for it. 400 for a key its constructor
+     * refuses or a page it cannot read; 501 without `cleanup` (criterion 7: the route is configured with the rest of
+     * the router's reads of other agents). Reads only: no invocation of the actor's agent.
+     */
+    const historyOne = (d: ActorDefinitionBase<any, any, any>, key: string, url: URL) => Effect.gen(function* () {
+      let id: ActorId<string>
+      try { id = canonicalId(d, { actor: d.name, key } as ActorId<string>) } catch { return respond(400, { error: "the key does not match the actor's constructor", issues: keyIssuesOf(d.constructorSchema, key) }) }
+      const page = historyQueryOf(url)
+      if (typeof page === "string") return respond(400, { error: page })
+      const noStore = (r: unknown) => HttpServerResponse.setHeaders(r as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
+      const api = options.cleanup?.()
+      if (api === undefined)
+        return noStore(respond(501, { error: "an actor's history on Golem needs cleanup (Golem's REST API URL and token), as the router's other reads of its agents do", unsupported: "history", instead: "host({ cleanup: ShemGolem.cleanupFromEnv }) with SHEM_GOLEM_API_URL and SHEM_GOLEM_API_TOKEN; or shem history <actor> <key> --golem" }))
+      const name = agentIdText(agentName(d.name), agentKey(d.name, id.key))
+      if (!(yield* isThere(d.name, name))) return respond(404, { error: `no actor ${JSON.stringify(d.name)} with key ${JSON.stringify(id.key)}` })
+      // (the oplog read, mapped and its page's body written as one step: a failure anywhere in it, the host's or the
+      // mapping's, is this 500, logged, and named in its body, which only a caller the gate let through sees)
+      const read = yield* Effect.exit(Effect.flatMap(actorOplog(api, d.name, name), (docs) => Effect.sync(() => {
+        const mapped = historyOfOplog(docs)
+        const shown = historyPageFrom(mapped.turns, page)
+        return JSON.parse(JSON.stringify({ actor: d.name, key: id.key, turns: shown.turns, next: shown.next, ...(mapped.starts === undefined ? {} : { starts: mapped.starts }) })) as unknown
+      })))
+      if (read._tag === "Failure") {
+        yield* Effect.logError(`reading ${d.name}/${id.key}'s history failed: ${Cause.pretty(read.cause)}`)
+        const why = Cause.squash(read.cause)
+        return respond(500, { defect: `the actor's history could not be read: ${String((why as { message?: unknown })?.message ?? why).split("\n")[0]!.slice(0, 300)}` })
+      }
+      return noStore(respond(200, read.value))
+    })
+    /**
+     * One known agent's whole oplog (`name`, an agent id as Golem renders it, which `isThere` has found, of the actor
+     * type `actor`), through Golem's REST API (`GET .../workers/<name>/oplog`, the router's `cleanup` credentials, as
+     * ticket 65's listing reads `workers/find`), each entry in the CLI's JSON shape (`oplogDocumentOfRest`). Not through
+     * the host's oplog API: Golem checks a host read of another agent's oplog against an `oplog(<agent>) : read` grant,
+     * and the router keeps Golem's default card, which grants a read of its own oplog only (ticket 69's Log). Paged by
+     * index, `OPLOG_PAGE` entries a page, at most `HISTORY_PAGES` pages, until a page comes back empty. The fetch has no
+     * AbortSignal and is never aborted (decision 502). A status other than 200 fails.
+     */
+    const actorOplog = (api: { readonly url: string; readonly token: string }, actor: string, name: string) => Effect.gen(function* () {
+      const component = yield* restComponentOf(agentName(actor), hosted.has(actor))
+      if (component === undefined) return [] as Array<OplogDocument>
+      const docs: Array<OplogDocument> = []
+      let from = 1
+      for (let page = 0; page < HISTORY_PAGES; page++) {
+        const r = yield* Effect.tryPromise(() => fetch(`${api.url.replace(/\/+$/, "")}/v1/components/${component}/workers/${encodeURIComponent(name)}/oplog?from=${from}&count=${OPLOG_PAGE}`, {
+          headers: { authorization: `Bearer ${api.token}` }
+        }).then(async (res) => ({ status: res.status, text: await res.text() })))
+        if (r.status !== 200) return yield* Effect.fail(new Error(`Golem's oplog answered ${r.status}: ${r.text.slice(0, 200)}`))
+        const items = ((JSON.parse(r.text) as { readonly entries?: ReadonlyArray<unknown> }).entries ?? [])
+        const got = items.flatMap((x) => { const d = oplogDocumentOfRest(x); return d === undefined ? [] : [d] })
+        if (got.length === 0) return docs
+        docs.push(...got)
+        from = Math.max(...got.map((d) => d.index)) + 1
+      }
+      return yield* Effect.fail(new Error(`its oplog has more than ${HISTORY_PAGES * OPLOG_PAGE} entries`))
+    }) as Effect.Effect<Array<OplogDocument>, unknown>
+    /**
+     * `POST /<actor>/<key>/<method>/receipts/<handle>/cancel` (ticket 70): a submitted invocation cancelled through
+     * Shem's own interruption, the one a re-attached caller going away causes (`interrupt`, the end handed to the actor),
+     * not Golem's `cancel-invocation`, which drops only a queued call. Its record (its inbox) is looked at as an attach
+     * looks (no watcher registered, no element read); an end it has is answered at once, nothing interrupted; else the
+     * actor is interrupted and the record looked at until its end is in (as an attach polls it), answered 200 with
+     * `{"cancelled", "end"}`. A handle never submitted (no inbox there, by Golem's metadata: nothing asked), or another method's or
+     * actor type's, answers `NOT_SUBMITTED`, as attach answers interrupted. 400, 404 and 503 as attach answers them.
+     */
+    const cancelRoute = (path: CancelPath | "bad", deadline: number, mark: Mark) => Effect.gen(function* () {
+      if (path === "bad") return respond(400, { error: "the path is not URI-encoded" })
+      const d = known.get(path.actor)
+      if (!d) return respond(404, { error: `no actor ${JSON.stringify(path.actor)}` })
+      if (!Object.hasOwn(d.methods, path.method)) return respond(404, { error: `${d.name} has no method ${JSON.stringify(path.method)}`, unavailable: { kind: "actor", name: d.name, reason: { _tag: "NoSuchMethod", method: path.method }, ran: true } satisfies UnavailableFields })
+      let id: string
+      try { id = keyOf(path.actor, path.key) } catch { return respond(400, { error: "the key does not match the actor's constructor", issues: keyIssuesOf(d.constructorSchema as Schema.Top, path.key) }) }
+      const stale = yield* current(path.actor, id, deadline, mark, {})
+      if (stale !== undefined) return respond(503, { error: stale, unavailable: { kind: "actor", name: path.actor, reason: { _tag: "NotMoved", detail: stale }, ran: true } satisfies UnavailableFields })
+      if (!(yield* exists(path.actor, id))) return respond(404, { error: `no actor ${JSON.stringify(path.actor)} with key ${JSON.stringify(id)}` })
+      const h = path.handle
+      // (the handle is the caller's: its inbox is asked only once Golem's metadata says it is there, so no agent is
+      // made, and none deleted, for a handle never submitted, decision 503)
+      if (!(yield* isThere(undefined, agentIdText(helper.inbox, h)))) return respond(200, NOT_SUBMITTED)
+      const look = cancelLook(h, path.actor, path.method)
+      const first = yield* look
+      if (first.kept === null || first.kept.actor !== path.actor || first.kept.method !== path.method) return respond(200, NOT_SUBMITTED)
+      const endOf = (end: string) => endJsonOf((fromJson(end) as Extract<Wire, { t: "end" }>).exit ?? { _tag: "Interrupt" })
+      if (first.end !== null) return respond(200, cancelledOf(true, endOf(first.end)))
+      yield* interrupt(first.kept.actor, first.kept.key, h, false, "cancel")
+      // (looked at every 25 ms, backing off to `POLL_MAX`, as an attach polls: until the end the interruption brings)
+      for (let wait = 25; ; wait = Math.min(POLL_MAX, wait * 2)) {
+        yield* Effect.sleep(wait)
+        const got = yield* look
+        if (got.end !== null) return respond(200, cancelledOf(false, endOf(got.end)))
+      }
+    })
+    /** A look at a submitted invocation's record for a cancel (ticket 70): its record and end, no element (`from` past
+     *  them all), and no watcher (`router` ""), as the provider's own attach looks. */
+    const cancelLook = (handle: string, actor: string, method: string) => Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle }), (c: any) =>
+      c.attach({ from: Number.MAX_SAFE_INTEGER, router: "", actor, method }))) as Effect.Effect<{ readonly kept: typeof Kept.Type | null; readonly elements: ReadonlyArray<string>; readonly end: string | null }>
+    /**
+     * Timed triggers on this router (ticket 71): `POST /<actor>/<key>/<method>` or `POST /fn/<name>` with a valid
+     * `Trigger-At` (with or without `Prefer: respond-async`), checked as the call routes check it, kept by a timer agent
+     * of its own (`ShemTimer`: armed, then its `fire` scheduled by Golem at the time) and answered 202 with the timer's
+     * reference as the body and its id in `Shem-Timer`, beside `Preference-Applied` and the `Trigger-At` kept; and
+     * `POST /<actor>/<key>/<method>/timers/<id>/cancel`, `POST /fn/<name>/timers/<id>/cancel`, its cancel
+     * (`timedCancel`). `undefined`: none of these, or a refusal the call routes make before they read the body (no
+     * such actor, method or function; one that streams or receives; a path or key that does not decode), left to them.
+     */
+    const timedRoute = (request: HttpServerRequest.HttpServerRequest, deadline: number) => Effect.gen(function* () {
+      const dropping = timerCancelPathOf(request.url)
+      if (dropping !== undefined) return yield* timedCancel(dropping)
+      const at = timeOf(request)
+      if (!(at instanceof Date)) return undefined
+      let parts: Array<string>
+      try { parts = new URL(request.url, "http://shem").pathname.split("/").filter(Boolean).map(decodeURIComponent); if (parts.length === 3) parts[1] = keyOfSegment(parts[1]!) } catch { return undefined }
+      const idempotencyKey = request.headers["idempotency-key"] ?? Idempotency.fresh()
+      // ---- a function's, as `functionRoute` checks it: its run, kept for a new worker, as that route's triggered call
+      if (parts.length === 2 && parts[0] === "fn") {
+        const name = parts[1]!
+        const svc = (yield* catalog).get(name)
+        if (svc === undefined) return undefined
+        const f = svc.definition
+        if (f.schemas.receives.ast._tag !== "Never" || f.schemas.emits.ast._tag !== "Never") return undefined
+        const text = yield* request.text
+        const refused = argumentRefused(f.schemas, name, text)
+        if (refused) return refused
+        let argument: unknown
+        try { argument = takesNothingOf(f.schemas.argument) || text.trim() === "" ? encodeJson(f.schemas.argument, undefined) : JSON.parse(text) }
+        catch { return respond(400, { error: "the argument does not match the method's Schema" }) }
+        const handle = `ft-${Idempotency.fresh()}`
+        return yield* keptTimer({ fn: name }, toJson({ t: "call", handle, name, argument, key: idempotencyKey, replyTo: { kind: "void" }, triggered: true }), at)
+      }
+      // ---- an actor method's, as the call route checks it: its invoke, answered to no one, for the actor's agent
+      if (parts.length !== 3 || parts[0] === undefined || parts[2] === undefined || parts[0] === "" || parts[2] === "") return undefined
+      const [actor, key, m] = parts as [string, string, string]
+      const d = known.get(actor)
+      if (!d || !Object.hasOwn(d.methods, m)) return undefined
+      const sc = (d.methods as Record<string, { schemas: MethodSchemas }>)[m]!.schemas
+      if (sc.receives.ast._tag !== "Never" || (streaming.get(actor)?.has(m) ?? false)) return undefined
+      const text = yield* request.text
+      const refused = argumentRefused(sc, m, text)
+      if (refused) return refused
+      const prepared = prepare(actor, key, m, text)
+      if ("error" in prepared) return respond(400, prepared)
+      if (!(yield* exists(actor, prepared.key))) return respond(404, { error: `no actor ${JSON.stringify(actor)} with key ${JSON.stringify(prepared.key)}` })
+      // (its agent made now, as the call route's scheduled `deliver` had it made: one of an actor type no component
+      // hosts is 404, one Golem does not start in time 503, as that route answers them)
+      const made = yield* Effect.exit(started("actor", actor, ensureMade(actor, prepared.key, true), deadline))
+      if (made._tag === "Failure") {
+        const e = notStartedOf(made.cause)
+        if (e !== undefined) return respond(503, notStartedBody(notStarted(e, false)))
+        if (hosted.has(actor)) return yield* Effect.die(made.cause)
+        return respond(404, { error: `no actor ${JSON.stringify(actor)}` })
+      }
+      const wire: Wire = { t: "invoke", handle: `wt-${Idempotency.fresh()}`, method: m, argument: prepared.argument, key: idempotencyKey, replyTo: { kind: "void" } }
+      return yield* keptTimer({ actor, key: prepared.key, method: m }, toJson(wire), at)
+    })
+    /** A timed call kept: its timer agent armed, then its `fire` scheduled at the time; 202 with the reference. One that
+     *  cannot be kept is 500, as the call routes answer it, and its agent deleted (a cancel of it answers not pending). */
+    const keptTimer = (target: TimerTarget, call: string, at: Date) => Effect.gen(function* () {
+      const timer = freshTimerId()
+      const kept = yield* Effect.exit(Effect.scoped(Effect.flatMap(ShemTimer.client.get({ timer }), (c: any) => Effect.andThen(
+        c.arm({ target: timerTargetText(target), call, at: at.getTime() }),
+        c.fire.schedule(Math.max(Math.ceil(at.getTime()), 0), {})))) as Effect.Effect<void, unknown>)
+      if (kept._tag === "Failure") {
+        yield* Effect.logError(`a timed call of ${"fn" in target ? target.fn : `${target.actor}.${target.method}`} could not be kept: ${Cause.pretty(kept.cause)}`)
+        yield* reap([agentIdText(timerType, timer)])
+        return respond(500, { defect: "the call could not be kept" })
+      }
+      return HttpServerResponse.setHeaders(respond(202, timerRefOf(target, timer)),
+        { "preference-applied": "respond-async", "trigger-at": at.toISOString(), [SHEM_TIMER]: timer })
+    })
+    /**
+     * `POST /<actor>/<key>/<method>/timers/<id>/cancel`, `POST /fn/<name>/timers/<id>/cancel` (ticket 71), answered as
+     * `Http.handler` answers them: 400 for a path not URI-encoded or a key that does not decode, 404 for no such actor,
+     * method or function, else 200 with what the timer's agent says: `{"cancelled": true}` if it was pending for this
+     * target and is now dropped (its `fire` then forwards nothing), else `{"cancelled": false}` (it fired, was cancelled
+     * before, never existed, or is another target's). No actor is looked up or started, and no body read. An id with no
+     * agent (never made, or deleted after its `fire`) is not asked, by Golem's metadata: no agent is made for it.
+     */
+    const timedCancel = (path: TimerCancelPath | "bad") => Effect.gen(function* () {
+      if (path === "bad") return respond(400, { error: "the path is not URI-encoded" })
+      let target = path.target
+      if ("fn" in target) {
+        if ((yield* catalog).get(target.fn) === undefined) return respond(404, { error: `no function ${JSON.stringify(target.fn)}` })
+      } else {
+        const d = known.get(target.actor)
+        if (!d) return respond(404, { error: `no actor ${JSON.stringify(target.actor)}` })
+        if (!Object.hasOwn(d.methods, target.method)) return respond(404, { error: `${d.name} has no method ${JSON.stringify(target.method)}`, unavailable: { kind: "actor", name: d.name, reason: { _tag: "NoSuchMethod", method: target.method }, ran: false } satisfies UnavailableFields })
+        try { target = { ...target, key: keyOf(target.actor, target.key) } } catch { return respond(400, { error: "the key does not match the actor's constructor", issues: keyIssuesOf(d.constructorSchema as Schema.Top, target.key) }) }
+      }
+      // (the id is the caller's: its timer is asked only once Golem's metadata says it is there, so no agent is made, and
+      // none deleted, for an id never made, decision 503)
+      if (!(yield* isThere(undefined, agentIdText(timerType, path.timer)))) return respond(200, TIMER_NOT_PENDING)
+      const asked = yield* Effect.exit(Effect.scoped(Effect.flatMap(ShemTimer.client.get({ timer: path.timer }), (c: any) =>
+        c.cancel({ target: timerTargetText(target) }))) as Effect.Effect<{ readonly cancelled: boolean; readonly armed: boolean }, unknown>)
+      if (asked._tag === "Failure") {
+        yield* Effect.logError(`the timer ${path.timer} could not be cancelled: ${Cause.pretty(asked.cause)}`)
+        return respond(500, { defect: "the timer could not be cancelled" })
+      }
+      return respond(200, asked.value.cancelled ? TIMER_CANCELLED : TIMER_NOT_PENDING)
+    })
+    const inspectionRoute = (request: HttpServerRequest.HttpServerRequest) => Effect.gen(function* () {
+      const url = new URL(request.url, "http://shem")
+      const path = inspectionPath(request.method, url)
+      if (path === undefined) return undefined
+      // (the gate, before anything of the route is read: Http.handler's, inspectionGate; scripts/inspection-gate.mjs
+      // checks that nothing in this router answers an inspection route before it)
+      const web = new Request(url, { method: "GET", headers: Object.entries(request.headers).filter(([, v]) => typeof v === "string") as Array<[string, string]> })
+      const refused = yield* inspectionGate(inspectionVerifierOf(options.inspection), web)
+      if (refused !== undefined) return respond(refused.status, refused.body)
+      const noStore = (r: unknown) => HttpServerResponse.setHeaders(r as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
+      if (path._tag === "Calls") return yield* callsRoute(url)
+      if (path._tag === "Events") return eventsRoute()
+      const d = known.get(path.actor)
+      if (!d) return respond(404, { error: `no actor ${JSON.stringify(path.actor)}` })
+      if (path._tag === "Inspect") return yield* inspectOne(d, path.key)
+      if (path._tag === "History") return yield* historyOne(d, path.key, url)
+      const page = pageOf(url)
+      if (typeof page === "string") return respond(400, { error: page })
+      if (options.cleanup?.() === undefined)
+        return noStore(respond(501, { error: "listing actors on Golem needs cleanup (Golem's REST API URL and token): without its reaping, the agents Golem makes for ids never created would be listed", unsupported: "actors", instead: "host({ cleanup: ShemGolem.cleanupFromEnv }) with SHEM_GOLEM_API_URL and SHEM_GOLEM_API_TOKEN; or golem agent list" }))
+      const listed = yield* Effect.exit(restActors(options.cleanup()!, d.name))
+      if (listed._tag === "Failure") {
+        yield* Effect.logError(`listing ${d.name}'s actors failed: ${Cause.pretty(listed.cause)}`)
+        return respond(500, { defect: "the actors could not be listed" })
+      }
+      if (listed.value === "too many") return noStore(respond(503, { error: tooMany }))
+      return noStore(respond(200, actorsBody(d.name, pageFrom(listed.value, page))))
+    })
     const route = Effect.gen(function* () {
       if (!traced()) return yield* routed(noMark)
       const t0 = Date.now(), steps: Array<[string, number]> = [["received", 0]]
@@ -3865,11 +4379,15 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // (for tests, traced only: the router dies here, as one whose call to an agent of its own failed would: its
       // answer, router-defect)
       if (traced() && request.headers["x-shem-test-die"] !== undefined) return yield* Effect.die(new Error("x-shem-test-die"))
+      // (an inspection route, `GET` only, behind its gate: decision 496)
+      if (request.method === "GET") { const inspected = yield* inspectionRoute(request); if (inspected !== undefined) return inspected }
       if (request.method !== "POST") return respond(405, { error: "use POST /<actor>/<key>/<method>, /<actor>, /<actor>/<key>/<method>/receipts[/<handle>] or /fn/<name>" })
       // (on any POST, a `Trigger-At` that is no time is refused first, before the path is decoded or anything looked up,
       // whatever the path, as every server refuses it; a valid one is read only by an actor's method and a function, and
       // ignored on every other route)
       if (timeOf(request) === null) return respond(400, { error: "Trigger-At is not an RFC 3339 date-time (2026-12-24T09:00:00Z)" })
+      { const cancelling = cancelPathOf(request.url); if (cancelling !== undefined) return yield* cancelRoute(cancelling, deadline, mark) }
+      { const timed = yield* timedRoute(request, deadline); if (timed !== undefined) return timed }
       // (for tests, traced only: the sender's bound on this request's creations, `createBoundForTest`)
       const bound = traced() ? Number(request.headers["x-shem-test-create-bound"] ?? "") : NaN
       createBoundForTest = bound > 0 ? bound : undefined

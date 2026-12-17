@@ -184,6 +184,13 @@
 1	SY3 the collector's connection, opened on its own, reports synchronous = FULL and fullfsync
 1	SY4 every connection a host opens reports synchronous = FULL and fullfsync
 1	SY5 with SQLite's default made NORMAL, every connection a host opens still reports synchronous = FULL and fullfsync
+1	T65-CL1 a runner's http with an inspection verifier lists every counter (made through another runner) once, in key order, paged, created no later than active; 403 without a verifier, 401 for a refused token; POST routes untouched
+1	T66-CL1 a runner's http with an inspection verifier shows an actor made through another runner as memory shows it (state, mode, calls, serving, turn); 403 without a verifier, 401 for a refused token; 404 for a key never created, which stays so; no row changed
+1	T67-CL1 a runner's http with an inspection verifier lists the calls kept through another runner: a receipt ended (its key, its receipt) from Shem's records, calls an hour ahead to an actor and a function from Cluster's message storage (due time, key, submission time from its id), by scope and key, paged once each; 403 without a verifier, 401 refused; listing changes no row
+1	T68-CL1 a runner's GET /?events is 501 (no-store; unsupported events; instead) behind the inspection gate (403 without a verifier, 401 refused), and shem events --url exits 5
+1	T69-CL1 a runner's GET /<actor>/<key>/history is 501 (no-store; unsupported history; instead shem inspect; the reason, Shem's collector deleting inputs) behind the inspection gate (403, 401), after 404 and 400; reading changes nothing; shem history --url exits 5
+1	T70-CL1 a runner's POST .../receipts/<handle>/cancel interrupts a call submitted through another runner and still running (cancelled
+1	T71-CL1 a runner's Trigger-At 202 answers the timer's reference (Shem-Timer its id), listed by calls and inspect while pending; POST .../timers/<id>/cancel through another runner drops a pending timer of an actor or a function (cancelled
 1	acknowledgements on Effect Cluster
 1	actor-to-actor
 12	audit 4
