@@ -333,6 +333,75 @@
       ],
       "description": "deploy golem --json: the environment, the router's url, the deployment made current, each component's revision, Shem's agents (moved: the updates asked; skipped with --skip-agent-updates; failed: those left on their old code, exit 1), and whether traffic was held until the new code loaded (held; false with window, the milliseconds the new deployment was current before the switch back, when the fallback ran); with --plan, Golem's plan"
     },
+    "Deployment": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "created": {
+          "type": "string"
+        },
+        "current": {
+          "type": "boolean"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "versions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "percentage": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "percentage"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "dryRun": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "created",
+        "current",
+        "message"
+      ],
+      "additionalProperties": true,
+      "description": "a deployment a platform keeps: id (on Cloudflare the Worker version it serves, which rollback takes), created (RFC 3339), whether it is the current one, its message or null; a split deployment's versions and their percentages; dryRun on rollback --dry-run's (the deployment it would make current)"
+    },
     "Described": {
       "type": "object",
       "properties": {
@@ -2890,6 +2959,51 @@
       },
       "passthrough": "Wrangler's output",
       "prompt": "before it uploads, without --yes"
+    },
+    "deployments": {
+      "description": "deployments needs a platform: usage mistakes only (see deployments cloudflare)",
+      "stdoutJson": "never",
+      "stdout": {
+        "description": "text, not JSON: nothing"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      }
+    },
+    "deployments cloudflare": {
+      "description": "--json: the Worker's deployments, newest first; one line each otherwise (id, created, current, message)",
+      "stdoutJson": "--json",
+      "stdout": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Deployment"
+        }
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      }
+    },
+    "rollback": {
+      "description": "rollback needs a platform: usage mistakes only (see rollback cloudflare)",
+      "stdoutJson": "never",
+      "stdout": {
+        "description": "text, not JSON: nothing"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      }
+    },
+    "rollback cloudflare": {
+      "description": "the deployment now current (--dry-run: the one it would make current, with dryRun)",
+      "stdoutJson": "always",
+      "stdout": {
+        "$ref": "#/$defs/Deployment"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      },
+      "passthrough": "Wrangler's output",
+      "prompt": "before it rolls back, without --yes"
     },
     "init": {
       "description": "--json: the folder, files and next commands; the files and next commands as text otherwise",

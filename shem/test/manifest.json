@@ -51,6 +51,7 @@
     "cli-check": {"oks": 10, "wall": 4, "cpu": 4, "kind": "cpu", "deadline": 204},
     "cli-deploy": {"oks": 6, "wall": 3, "cpu": 3, "kind": "cpu", "deadline": 204},
     "cli-deploy-golem": {"oks": 9, "wall": 4, "cpu": 3, "kind": "cpu", "deadline": 204},
+    "cli-rollback": {"oks": 8, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 204},
     "cli-doctor": {"oks": 11, "wall": 5, "cpu": 5, "kind": "cpu", "deadline": 204},
     "cli-output": {"oks": 8, "wall": 3, "cpu": 3, "kind": "cpu", "deadline": 204},
     "cli-skill": {"oks": 5, "wall": 10, "cpu": 6, "kind": "cpu", "deadline": 204},
