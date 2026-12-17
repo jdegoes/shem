@@ -276,6 +276,10 @@ echo "$du"
 # counter's add answers {status, result, idempotencyKey} and runs once, stdout carries JSON-RPC only
 mu=$(checked mcp-url 2 node scripts/mcp-url.mjs "$run" 2>&1) || fail=1
 echo "$mu"
+# shem restart <actor> <key> -L (ticket 72): an idle turnonce restarted with and without --crash answers "cut": false
+# with a note; one restarted mid-turn (interrupt, then resume) answers "cut": true, its caller hearing one run's 1
+ra=$(checked restart-actor 3 node scripts/restart-actor.mjs "$run" 2>&1) || fail=1
+echo "$ra"
 # an agent made by the creator, asked by its component's sender: under load, its bound and its mutant, what a call costs
 # the senders, and no creator deleted (last of the shared part: the senders' oplogs then hold its creations so far)
 checked creator-checks 3 node scripts/creator-checks.mjs "$run" || fail=1

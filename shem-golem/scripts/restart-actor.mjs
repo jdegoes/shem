@@ -7,7 +7,7 @@
 // - restart-actor-mid-turn: a `turnonce`'s first turn (a spin of about 3 s with no host call, src/app.ts) restarted
 //   while seen running, without --crash (`golem agent interrupt`, then `resume`): exit 0 with `"cut": true`; its caller
 //   over the router still hears 1 (one run), and its count is 1.
-// Not run by test.sh or the parallel run yet (ticket 72, written without a Golem slot): run it on its own server.
+// In test.sh's shared part (S7), after mcp-url; on its own:
 //   node scripts/restart-actor.mjs <run>
 // SHEM_GOLEM_HTTP and SHEM_GOLEM_API_URL (required: scripts/env.mjs), SHEM_GOLEM_DEPLOY_ARGS (default -L).
 import { need } from "./env.mjs"
