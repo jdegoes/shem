@@ -248,6 +248,8 @@ EXAMPLES
   writes it yet; its first inspection command adds it.
 - 2026-12-17: `npx skills add jdegoes/shem`: the `skills` tool (1.11.0)
   run on a local copy of jdegoes/shem's layout (`shem/skills/shem/`)
-  lists the skill, so the docs give it. The held commands (65 to 71, 76,
+  lists the skill, so the docs give it; after the sync,
+  `npx skills add jdegoes/shem --list` lists it from GitHub too. The
+  held commands (65 to 71, 76,
   77) each have a Log line saying they must add their skill line, which
   SKILL2 enforces.
