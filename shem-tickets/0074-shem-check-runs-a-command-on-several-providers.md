@@ -195,3 +195,6 @@ EXAMPLES
 - 2026-12-16: spec, use cases, help sketch and acceptance criteria added
   (research by an agent). Expected tightened: `--providers` defaults to
   `memory,sqlite`; exit 3 for a provider that cannot start.
+- 2026-12-16: ticket 73 (`shem try`) is in: `--seed` repeats its
+  arguments, and `--json` gives `findings` with `repeat` lines, for
+  `shem check -- try <target> --seed s` to compare across providers.

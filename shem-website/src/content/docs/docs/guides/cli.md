@@ -66,6 +66,7 @@ shem create <actor> [argument]       create an actor with a fresh key
 shem list [actor]                    list actors, methods and functions
 shem describe <target> [method]      one target in full, with examples
 shem schema --openapi                the HTTP surface as OpenAPI 3.1
+shem try <target>                    call it with generated arguments
 shem targets                         list the named targets (shem.json)
 shem completion <shell>              a shell completion script
 ```
@@ -126,7 +127,7 @@ the flags.
 | `--target <name>` | a [named target](#named-targets---target) (default: `SHEM_TARGET`) |
 | `--idempotency-key <key>` | the call's key, for its implementation |
 | `--at <time>` | `trigger` at an RFC 3339 time |
-| `--json` | `list`, `describe` and `targets` as JSON |
+| `--json` | `list`, `describe`, `try` and `targets` as JSON |
 | `--openapi` | `schema`'s format, OpenAPI 3.1 (required) |
 
 ## Output
@@ -351,6 +352,98 @@ shem schema
 # shem: schema needs a format: --openapi (Shem's own JSON Schemas: shem list --json)
 #                          (exit 2)
 ```
+
+## Trying a target: generated arguments
+
+`try` calls one target many times with arguments generated from its
+Schemas, one call at a time, and reports what came back by shape of
+argument and kind of outcome. A quick check after a change, before a
+commit, or in CI:
+
+```sh
+shem try fn/parse [--count n] [--seed s] [--timeout 10s]
+                  [--max-elements n] [--json] [--yes]
+shem try counter add                   # a fresh actor per case
+shem try counter '{"start":0}' add     # one actor, every case in order
+```
+
+Take a function whose argument is a string, `{ num: number }` or
+`{ list: number[] }`, which fails with `"empty"` on an empty string and,
+by a bug, defects on every list:
+
+```sh
+shem try fn/parse --count 12 --seed 815
+# fn/parse, seed 815, 12 calls
+# union member string              4  result 3  error 1  defect 0
+# union member { num: number }     4  result 4  error 0  defect 0
+# union member { list: number[] }  4  result 0  error 0  defect 4
+# empty string                     1  result 0  error 1  defect 0
+# non-empty string                 3  result 3  error 0  defect 0
+# .list: empty array               1  result 0  error 0  defect 1
+# .list: one element               1  result 0  error 0  defect 1
+# finding: case 3 (seed 815), union member { list: number[] },
+#   .list: empty array: defect "the implementation failed unexpectedly"
+#   shem call fn/parse '{"list":[]}'
+# ...                      (exit 1)
+```
+
+- **Shape classes.** The arguments are generated with Effect's
+  arbitrary from `--seed` (a fresh one when absent, always printed); the
+  same seed gives the same arguments in the same order. `try` first
+  covers each shape class of the argument's type, to a bounded depth:
+  each union member and literal, `true` and `false`, an empty and a
+  non-empty string, an empty and a one-element array or record, an
+  optional field or element absent and present, and the bounds a
+  filter declares (`minimum 1`, `maximum 5`, `length 3`). A class no
+  generated value has (Effect's arbitrary leaves optional fields out,
+  for one) gets a generated value changed at that place. Then random
+  values, until `--count` (default 100). With fewer calls than classes,
+  the classes not reached are named on stderr. A case counts under every
+  class its argument has, so the calls of a report's lines add up to
+  more than `--count`; `describe` shows the Schemas they come from.
+- **Outcomes.** A result; a typed error (grouped by its value in
+  `--json`); an interruption; a defect; refused (the server answered 400
+  to a generated argument: the deployment's Schema and the module's
+  disagree, or the generator is wrong); timed out (a call past
+  `--timeout`, stopped). A stream is read to its end, or stopped after
+  `--max-elements` (default 100) and counted as stopped.
+- **Findings.** Defects, refusals and timeouts, each with its case, the
+  seed, its shape classes, its argument (and a fresh actor's key) and
+  the `shem call` line that repeats it (with the `--app`, `--url` or
+  `--target` that `try` was given; a fresh actor's as the actor its
+  constructor's argument names). Exit 1 if there is one, else 0: errors
+  and interruptions are no finding.
+- **Actors.** `try <actor> <method>` creates a fresh actor per case
+  (`POST /<actor>`), its constructor's argument generated too, its
+  classes named `key: ...` and `argument: ...`; `try <actor> <key>
+  <method>` calls the one actor the key names, in order, so its state
+  carries from case to case.
+- **Confirmation.** `try` makes real calls. In process on memory
+  nothing outlives the command, so it asks nothing. On a persistent
+  store, with `--url` or with `--target` it asks on a terminal (`try 100
+  calls of counter add on https://...? [y/N]`) and needs `--yes` off
+  one; the fresh actors it leaves there are counted on stderr.
+
+With `--json`, one object: `target`, `seed`, `count` (the calls made),
+`classes` (each with `shape`, `calls`, `results`, `errors` by value,
+`interrupted`, `defects`, `refused`, `timedOut` and `stopped`) and
+`findings` (`case`, `shape`, `key` for a fresh actor, `argument`, `end`
+and `repeat`):
+
+```sh
+shem try fn/parse --count 12 --seed 815 --json | jq -c '.findings[0]'
+# {"case":3,"shape":"union member { list: number[] }, .list: empty array",
+#  "argument":{"list":[]},"end":{"defect":"the implementation failed unexpectedly"},
+#  "repeat":"shem call fn/parse '{\"list\":[]}'"}
+```
+
+`try` needs the module, as `list` does (it reads the Schemas), also
+with `--url`. No target, a target that is not there, a receiving target,
+a Schema with nothing to generate from (a `Schema.declare` without an
+arbitrary), a key that does not match the constructor, `--count 0` and
+a refused confirmation are usage mistakes (exit 2). An application that
+does not start, or a deployment that stops answering part way, exits 3
+with the partial report on stdout; 401 or 403 exits 4.
 
 ## Create, trigger, submit and attach
 
@@ -672,7 +765,7 @@ shem: see 'shem completion --help'
 
 A method or function that receives elements cannot be called from the
 command line yet: its body is NDJSON, which `shem` does not send. With
-the module loaded, `call`, `trigger` and `submit` refuse one (exit 2);
+the module loaded, `call`, `trigger`, `submit` and `try` refuse one (exit 2);
 with `--url` and no module, `shem` cannot know, and the deployment
 refuses the plain body (`{"defect":"line 1 sent is not an element ..."}`,
 exit 1). Call it over HTTP, or with `Http.provider`.

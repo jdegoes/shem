@@ -238,3 +238,8 @@ EXAMPLES
   `whereOf` in `cli/transport.ts` refuses it until then), and a target
   with `url` given `--provider` is a mistake (78's criterion 7). Its
   precedence: `--provider` over the target's `provider`.
+- 2026-12-16: ticket 73 (`shem try`) shipped without `--provider`: it
+  runs on the module's provider or `--url`, through `connect` in
+  `cli/transport.ts` (one application for all its calls). Here, `try`
+  gains `--provider` with the other commands; its confirmation already
+  asks for any store that is not memory.

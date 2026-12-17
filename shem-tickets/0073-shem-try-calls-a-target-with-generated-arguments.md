@@ -1,15 +1,15 @@
 ---
 id: 73
 title: "shem try calls a target with generated arguments"
-state: open
+state: closed
 kind: feature
 area: [core, tests, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: [495]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: 732017de
 ---
 
 ## Problem
@@ -219,3 +219,39 @@ EXAMPLES
   (research by an agent). Expected tightened: an actor's target is `<actor>
   [<key>] <method>` instead of `--key`, and refusals and timeouts are findings
   too.
+- 2026-12-16: implemented (`cli/try.ts`, its generation in `cli/shapes.ts`;
+  `cli/transport.ts` gained `connect`, one application built for many
+  requests; tests in `test/cli-try.ts`, TRY1 to TRY12, one per
+  criterion; documented in the guide and guides/cli.md).
+  - Shape classes: walked on the argument's type side to depth 4, at
+    most 16 members of a union and 256 classes. Besides the spec's list,
+    a string has "non-empty string" too (so the empty one has its
+    complement). A class no generated value has (Effect's arbitrary
+    never leaves an optional field present, for one) gets the first
+    generated value changed at that place, kept if it is still a value
+    of the Schema; a class neither way is named on stderr.
+  - A case counts under every class its argument has (a value is in
+    several), so a report's calls can add up to more than `--count`; a
+    finding's `shape` lists its classes. An argument in no class counts
+    under "other shapes"; a Schema with no classes has one, "any value"
+    ("no argument" for none).
+  - Adjustments: `classes` in `--json` also has `stopped` (a stream
+    stopped at `--max-elements`, which the spec counts but its JSON did
+    not show); `count` is the calls made (fewer than `--count` when a
+    run stops part way). A defect reads as the router sends it ("the
+    implementation failed unexpectedly"). A crashing actor's call is
+    interrupted, as Shem ends it: counted, not a finding.
+  - Open questions, as the ticket leaned: one call at a time (no
+    `--parallel`); an interruption is counted, not a finding; no
+    shrinking; no elements generated for receiving targets (refused).
+  - Choices: the repeat line carries the `--app`, `--url` or `--target`
+    `try` was given (never `-H`, which may hold a secret); a fresh
+    actor's repeat line names the actor its constructor's argument makes
+    (an `arg:` key), not the `create:` one, which memory does not keep.
+    A keyed target's key is checked against the constructor first (a
+    mistake, exit 2, not a refusal per case). The "not reached" and
+    "skipped" notes come after the confirmation, so a refusal is one
+    line. A stop part way (exit 3, 4, or 2 for a 404) prints the partial
+    report. `--timeout` takes a number and `ms`, `s`, `m` or `h`.
+  - Deferred: `--provider` (ticket 57): `try` runs on whatever the module
+    or `--url` names, as `call` does; `shem check -- try` (ticket 74).

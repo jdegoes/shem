@@ -751,6 +751,18 @@
 1	TP-3 a 202 answering Prefer
 1	TP-4 Trigger-At is RFC 3339, strictly, within four-digit years (Http.parseRfc3339), and on every POST a bad one is 400 before anything else
 1	TP-5 Http.provider's trigger and triggerAt die on a 202 without Preference-Applied or the Trigger-At echo
+1	TRY1 shem try fn/<name> calls --count times, every shape class at least once (union members, literals, true and false, empty and one-element arrays and records, optional fields absent and present, empty strings, a filter's bounds), each with its counts; exit 0
+1	TRY10 an application that does not start, or a --url that stops answering part way, exits 3 (the partial report on stdout); 401 exits 4
+1	TRY11 fresh actors left on a persistent store or deployment are counted on stderr
+1	TRY12 shem try --help matches the sketch
+1	TRY2 a function that defects on one union member
+1	TRY3 the same --seed gives the same arguments in the same order (and the same report); without --seed a fresh seed is printed, in text and --json
+1	TRY4 with --count below the number of shape classes, the classes not reached are named on stderr
+1	TRY5 try <actor> <method> creates one actor per case with a generated constructor argument; try <actor> <key> <method> calls one actor, in order
+1	TRY6 a call past --timeout is stopped and is a finding; a 400 to a generated argument is refused and is a finding; an interruption is counted, not a finding
+1	TRY7 a streaming target is read to its end or to --max-elements, then stopped, and that is no finding
+1	TRY8 --json prints one object
+1	TRY9 refusals exit 2
 2	TestRuntime answers each failing callee as the table says
 2	TestRuntime gives the model's outcomes and final state
 1	W1 workspace

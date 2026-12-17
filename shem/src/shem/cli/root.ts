@@ -3,14 +3,15 @@
  * entry and re-exports from here; the modules of `cli/`:
  *
  *     root.ts       this: the command tree, `run`, `main`, the Node layer
- *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts describe.ts schema.ts serve.ts
- *                   one command each (call and trigger share `send.ts`)
+ *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts describe.ts schema.ts serve.ts try.ts
+ *                   one command each (call and trigger share `send.ts`; try generates with `shapes.ts`)
  *     targets.ts    `shem targets`, and the named targets (shem.json) that --target picks: lookup, ${NAME}, deploy's record
  *     completion.ts `shem completion <shell>`, a script made from the tree; `shem __complete`, a target's candidates
  *     help.ts       `shem help [command]`, and how help and usage mistakes are written
  *     shared.ts     the flags every command shares (--app, --url, --header, --target): `yield* root` reads them
  *     app.ts        `Cli.app`, the module lookup (--app, $SHEM_APP, package.json) and loading
- *     transport.ts  the request: in process (the Layer, then `Http.handler`) or over --url (fetch)
+ *     transport.ts  the requests: in process (the Layer, then `Http.handler`) or over --url (fetch)
+ *     shapes.ts     try's arguments: a Schema's shape classes, and values generated from it (Effect's Arbitrary)
  *     args.ts       the words: keys, argument sources (JSON, @file, @-, pairs), targets; shared arguments and flags
  *     output.ts     stdout and stderr, a terminal's indented JSON, NDJSON streams, 404 hints
  *     exit.ts       the exit code a status gives
@@ -45,10 +46,11 @@ import { root } from "./shared.js"
 import { submit } from "./submit.js"
 import { targets } from "./targets.js"
 import { trigger } from "./trigger.js"
+import { tryCommand } from "./try.js"
 import { version } from "./version.js"
 
 /** The commands, in the order help lists them: one line each. */
-const commands = [call, trigger, submit, attach, create, list, describe, schema, targets, serve, completion] as const
+const commands = [call, trigger, submit, attach, create, list, describe, schema, tryCommand, targets, serve, completion] as const
 
 /** The root: its shared flags, a description holding the forms, and the commands. */
 const shem = root.pipe(

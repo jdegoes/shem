@@ -17,11 +17,11 @@ export interface Shared { readonly app: Option.Option<string>; readonly url: Opt
 
 /**
  * The application (loaded, or given to `Cli.run`), the deployment, and the headers: a mistake if neither is there
- * (`needsModule`: the command, `list`, `describe` or `schema`, which only a module can answer). Flags over the target (`--target`, `$SHEM_TARGET`) over
+ * (`needsModule`: the command, `list`, `describe`, `schema` or `try`, which only a module can answer). Flags over the target (`--target`, `$SHEM_TARGET`) over
  * the environment: `--url` over its `url` over `$SHEM_URL`; `--app` over its `app` over `$SHEM_APP` and package.json;
  * a `-H` replaces the target's header of its name, and is added to the rest.
  */
-export const whereOf = (shared: Shared, needsModule: false | "list" | "describe" | "schema" = false) => Effect.gen(function* () {
+export const whereOf = (shared: Shared, needsModule: false | "list" | "describe" | "schema" | "try" = false) => Effect.gen(function* () {
   const target = yield* selectedTarget(shared.target)
   const t = Option.getOrUndefined(target)
   if (t !== undefined && t.url === undefined) {
@@ -94,42 +94,56 @@ export const started = (app: App): Effect.Effect<Started, Done, Scope.Scope> => 
   return { handle, platform: provider?.platform ?? "unknown", memory: local && provider![SYSTEM]!.store === undefined, persistent: local && provider![SYSTEM]!.store !== undefined }
 })
 
-/** A request to the application, and its answer: built here (the application's Layer, then its `Http.handler`) or
- *  sent to `--url`. `use` reads the answer while the application runs. Not starting, or not reachable, is exit 3. */
-export const exchange = <A>(where: Where, path: string, init: { readonly body?: string; readonly headers: Record<string, string>; readonly keeps?: string },
-  use: (response: Response) => Effect.Effect<A, Done, Scope.Scope | Stdio.Stdio>) => Effect.scoped(Effect.gen(function* () {
-  const bytes = new TextEncoder().encode(init.body ?? "")
+/** A connection to the application: its requests (`send`, each a POST of `path`), and whether what they leave behind
+ *  ends with this process (`memory`: in process on `ShemProvider.memory`). In process, the application is built
+ *  once (`started`) and every request goes to it; over `--url`, each is a fetch. Not starting is exit 3, as is a
+ *  deployment that cannot be reached (a request cut off says so: `cutOff`). */
+export interface Connection {
+  readonly memory: boolean
+  readonly send: (path: string, init: { readonly body?: string; readonly headers: Record<string, string> }) => Effect.Effect<Response, Done>
+}
+export const connect = (where: Where): Effect.Effect<Connection, Done, Scope.Scope> => Effect.gen(function* () {
   if (Option.isSome(where.url)) {
     const { base, basic } = credentialsOf(where.url.value.replace(/\/+$/, ""))
     const own = Option.match(where.app, { onNone: () => undefined, onSome: (a) => a[appKey].headers })
-    const signed = typeof own === "function" ? yield* Effect.promise(() => own(bytes)) : own ?? {}
-    // (the module's headers, then each -H appended, as curl sends a header given twice; the call's own last)
-    const headers = new Headers()
-    for (const [h, v] of Object.entries(signed)) if (h.toLowerCase() !== "idempotency-key") headers.set(h, v)
-    for (const [h, v] of where.headers) headers.append(h, v)
-    if (!headers.has("user-agent")) headers.set("user-agent", `shem/${version}`)
-    if (basic !== undefined && !headers.has("authorization")) headers.set("authorization", basic)
-    for (const [h, v] of Object.entries(init.headers)) headers.set(h, v)
-    const response = yield* Effect.tryPromise({
-      try: (signal) => fetch(`${base}${path}`, { method: "POST", headers, signal, ...(init.body === undefined ? {} : { body: bytes }) }),
-      catch: (e) => e
-    }).pipe(Effect.catch((e) => {
-      // (nothing listening, or no such host: the request was never sent; anything else came after it was, so the call
-      // may run: cut off)
-      const cause = (e as { cause?: { code?: string } }).cause
-      const unsent = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"].includes(cause?.code ?? "")
-      return Effect.andThen(Console.error(unsent ? `shem: cannot reach ${base}: ${firstLine(cause ?? e)}` : `shem: the connection to ${base} was lost: ${firstLine(cause ?? e)}`),
-        Effect.fail(new Done({ code: 3, cutOff: !unsent })))
-    }))
-    return yield* use(response)
+    const send: Connection["send"] = (path, init) => Effect.gen(function* () {
+      const bytes = new TextEncoder().encode(init.body ?? "")
+      const signed = typeof own === "function" ? yield* Effect.promise(() => own(bytes)) : own ?? {}
+      // (the module's headers, then each -H appended, as curl sends a header given twice; the call's own last)
+      const headers = new Headers()
+      for (const [h, v] of Object.entries(signed)) if (h.toLowerCase() !== "idempotency-key") headers.set(h, v)
+      for (const [h, v] of where.headers) headers.append(h, v)
+      if (!headers.has("user-agent")) headers.set("user-agent", `shem/${version}`)
+      if (basic !== undefined && !headers.has("authorization")) headers.set("authorization", basic)
+      for (const [h, v] of Object.entries(init.headers)) headers.set(h, v)
+      return yield* Effect.tryPromise({
+        try: (signal) => fetch(`${base}${path}`, { method: "POST", headers, signal, ...(init.body === undefined ? {} : { body: bytes }) }),
+        catch: (e) => e
+      }).pipe(Effect.catch((e) => {
+        // (nothing listening, or no such host: the request was never sent; anything else came after it was, so the call
+        // may run: cut off)
+        const cause = (e as { cause?: { code?: string } }).cause
+        const unsent = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"].includes(cause?.code ?? "")
+        return Effect.andThen(Console.error(unsent ? `shem: cannot reach ${base}: ${firstLine(cause ?? e)}` : `shem: the connection to ${base} was lost: ${firstLine(cause ?? e)}`),
+          Effect.fail(new Done({ code: 3, cutOff: !unsent })))
+      }))
+    })
+    return { memory: false, send }
   }
   const { handle, memory } = yield* started((where.app as Option.Some<App>).value)
-  const response = yield* Effect.tryPromise({
-    try: (signal) => handle(new Request(`http://shem${path}`, { method: "POST", headers: init.headers, signal, ...(init.body === undefined ? {} : { body: bytes }) })),
+  const send: Connection["send"] = (path, init) => Effect.tryPromise({
+    try: (signal) => handle(new Request(`http://shem${path}`, { method: "POST", headers: init.headers, signal, ...(init.body === undefined ? {} : { body: new TextEncoder().encode(init.body) }) })),
     catch: (e) => e
   }).pipe(Effect.orDie)
-  const done = yield* use(response)
-  if (init.keeps !== undefined && memory)
+  return { memory, send }
+})
+/** A request to the application, and its answer (`connect`, then one `send`). `use` reads the answer while the
+ *  application runs. */
+export const exchange = <A>(where: Where, path: string, init: { readonly body?: string; readonly headers: Record<string, string>; readonly keeps?: string },
+  use: (response: Response) => Effect.Effect<A, Done, Scope.Scope | Stdio.Stdio>) => Effect.scoped(Effect.gen(function* () {
+  const connection = yield* connect(where)
+  const done = yield* use(yield* connection.send(path, init))
+  if (init.keeps !== undefined && connection.memory)
     yield* Console.error(`shem: note: this application is on ShemProvider.memory, which keeps nothing past this process: ${init.keeps} ends with it; to keep it, run the application with shem serve and add its --url`)
   return done
 }))

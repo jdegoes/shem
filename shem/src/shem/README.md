@@ -1487,6 +1487,7 @@ shem list counter --json
 shem describe counter add                      # in full, with examples
 shem schema --openapi > openapi.json           # the HTTP surface, OpenAPI 3.1
 source <(shem completion bash)                 # Tab completion
+shem try counter add --count 50                # generated arguments, by shape
 ```
 
 - **Commands.** `call <target> [argument]`, `trigger <target>
@@ -1495,7 +1496,8 @@ source <(shem completion bash)                 # Tab completion
   <method> [argument]` (prints the receipt), `attach <receipt>` (a JSON
   word, `@file` or `@-`; prints as `call` does), `create <actor>
   [argument]` (prints `{"key": "create:..."}`), `list [actor]`,
-  `describe <target> [method]`, `schema --openapi`, `targets [--json]`
+  `describe <target> [method]`, `try <target>` (below), `schema
+  --openapi`, `targets [--json]`
   (the named targets, below), `serve` (the application on a port,
   below) and `completion <shell>`. `-h`,
   `--help`, `<command> --help` and `help [command]` print the usage on
@@ -1562,6 +1564,37 @@ source <(shem completion bash)                 # Tab completion
   copy (`shem schema --openapi | diff - openapi.json`). The format flag
   is required (`--openapi`, the one format: Shem's own JSON Schemas are
   `list --json`); it reads the module only, and takes no `-H`.
+- **`try fn/<name>`, `try <actor> [<key>] <method>`** calls one target
+  `--count` times (default 100), one call at a time, with arguments
+  generated from its Schemas by Effect's arbitrary from `--seed` (a
+  fresh one when absent, always printed; the same seed gives the same
+  arguments in the same order). It first covers each shape class of the
+  argument's type, to a bounded depth: each union member and literal,
+  `true` and `false`, an empty and a non-empty string, an empty and a
+  one-element array or record, an optional field or element absent and
+  present, and the bounds a filter declares (`minimum 1`, `length 3`);
+  a value of a class no generated value has is made by changing one at
+  that place. Then random values until `--count`; with fewer calls than
+  classes, the classes not reached are named on stderr. `<actor>
+  <method>` creates a fresh actor per case (`POST /<actor>`), its
+  constructor's argument generated too; `<actor> <key> <method>` calls
+  the one actor in order, its state carried. stdout is the report: a
+  line per class (a case counts under every class its argument has) with
+  its calls and counts by outcome (result, typed error grouped by value,
+  interruption, defect, refused, timed out, a stream stopped at
+  `--max-elements`, default 100), then each finding: a defect, a 400 to
+  a generated argument (refused) or a call past `--timeout` (default
+  `10s`), with its case, seed, shape, argument (and key) and the `shem
+  call` line that repeats it (a fresh actor's as the actor its key makes,
+  `arg:`); `--json` gives one object (`target`, `seed`, `count`,
+  `classes`, `findings`). Exit 1 if any finding, else 0. On memory in
+  process it asks nothing; with `--url`, `--target` or a persistent
+  store it asks on a terminal (`[y/N]`) and needs `--yes` off one, and
+  says on stderr how many fresh actors it left. It needs the module
+  (the Schemas), and refuses a receiving target and a Schema with
+  nothing to generate from (a `Schema.declare` without an arbitrary)
+  (exit 2); an application that stops answering part way exits 3 with
+  the partial report, 401 or 403 exits 4.
 - **`--url <base>`** (default `$SHEM_URL`) calls a deployment, printing
   and exiting as in process; the module is optional and its Layer never
   built; it must be `http://` or `https://`. `-H 'Name: value'`
