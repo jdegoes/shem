@@ -299,3 +299,6 @@ EXAMPLES
   criterion 6 for `deployments` and `rollback` (ticket 77; and `deploy golem`,
   76); and criterion 3's Golem part, run once a Golem slot is free
   (`SHEM_GOLEM_SERVERS`, doctor-url's part).
+- 2026-12-17: verified on Golem by the coordinator (S7 of shem-golem's
+  test:parallel on main with this ticket, 153 ok): `output-url` passes.
+  Criteria 5 and 6 still wait on the held commands (65 to 71, 76, 77).
