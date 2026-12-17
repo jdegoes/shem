@@ -1,15 +1,15 @@
 ---
 id: 64
 title: "shem completion prints shell completions"
-state: open
+state: closed
 kind: feature
 area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: [495]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: 0705e264
 ---
 
 ## Problem
@@ -164,3 +164,54 @@ shem: see 'shem completion --help'
 - 2026-12-16: Expected adds powershell (effect/cli generates it) and makes
   target completion a second step: effect/cli's completions are static,
   so targets need Shem's own step (Plan, Done when).
+- 2026-12-16: built (`src/shem/cli/completion.ts`, one line in
+  `root.ts`'s `commands`; tested by `test/cli-completion.ts`, bash and
+  zsh run for real: bash's `COMPREPLY`, zsh's `compadd` under `zpty`),
+  both steps. The script is effect/cli's `Completions.generate` over
+  `Completions.fromCommand` of the tree, so a command added to
+  `commands` completes with its flags, and a choice flag (`--provider`,
+  ticket 57) completes its values, with no more work. Where effect/cli's
+  generator falls short, and what Shem does:
+  - Its scripts are static (no value computed at completion time), so
+    targets come from Shem's own `_shem` function, which wraps
+    effect/cli's (the descriptor's root renamed `shem_static`): where
+    the static script offers nothing, it completes files after `@`, else
+    asks `shem __complete <words>` (an internal entry `run` intercepts
+    before effect/cli; not a command, not in the help). The roles come
+    from the arguments' names (`target`, `actor`, `key method argument`,
+    `method`), so a new command reusing `args.ts`'s arguments completes
+    targets too.
+  - `fromCommand` leaves out the built-in `--help`/`-h` and
+    `--version`/`-v`; Shem adds them. `--app` is a string flag; Shem's
+    descriptor makes it a file.
+  - Its comments say `shem --completions <shell>` (the built-in flag
+    Shem turns off); rewritten to `shem completion <shell>`.
+  - zsh's autoload block calls `_shem` before anything appended would
+    be defined, so Shem's function goes in before it (found by its
+    comment; `scriptOf` throws if effect/cli changes it, failing COMP1).
+  - A repeatable flag (`--header`, `-H`) is offered only until it is
+    used once (each shell's used-flag filter). Not fixed: effect/cli's
+    descriptor has no repeatable flag.
+  - PowerShell's completer is registered inline and answers with the
+    typed word itself when it has nothing, so it cannot be wrapped
+    without rewriting it: PowerShell completes commands, flags, the
+    shells and `--app`'s files, not targets or `@` files (deferred,
+    documented on the website).
+- 2026-12-16: adjustments. A choice mistake is said as the help sketch
+  says (`completion: "tcsh" is not one of: bash, zsh, fish, powershell`),
+  by the presenter for any choice argument (`--name: ...` for a flag);
+  each mistake prints that line and where the usage is, as every
+  mistake does (criterion 5's "one line" read as the sketch shows it).
+  An actor's methods are all offered, receiving ones too (criterion 7).
+  The half-second limit covers loading the module; `shem __complete`
+  exits once stdout drains, so a module that holds the event loop
+  cannot keep the shell waiting.
+- 2026-12-16: not run here: fish and PowerShell are not installed on the
+  machine that built this, so their scripts are checked as text (every
+  command and flag present) and parse only where installed; open
+  question (a cache keyed by the module's modification time) left
+  open: not built.
+- 2026-12-16: rebased over ticket 78: the module is found as commands
+  now find it, a named target's `app` included (`--target`,
+  `$SHEM_TARGET`), and `targets` and `serve` (ticket 56) complete with
+  their flags with no change to the completion code.

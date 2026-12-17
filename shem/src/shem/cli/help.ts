@@ -16,7 +16,11 @@ const presenter: CliOutput.Presenter = {
     if (event._tag === "Help") return yield* (event.reason === "Requested" ? Console.log(help()) : Console.error(help()))
     // a mistake: its first error, one line, and where the usage is (not the whole usage: it would bury the error)
     const e = event.errors[0]!
-    const said = e._tag === "InvalidValue" && e.expected.startsWith("is ") ? `${e.kind === "flag" ? `--${e.option.replace(/^-+/, "")}` : e.option} ${JSON.stringify(e.value)} ${e.expected}` : e.message
+    // (a choice's, effect/cli's `"a" | "b"`, as "is not one of: a, b")
+    const choices = e._tag === "InvalidValue" && /^"[^"]*"( \| "[^"]*")+$/.test(e.expected) ? (JSON.parse(`[${e.expected.replaceAll(" | ", ",")}]`) as Array<string>).join(", ") : undefined
+    const said = e._tag === "InvalidValue" && choices !== undefined
+      ? `${e.kind === "flag" ? `--${e.option.replace(/^-+/, "")}` : event.commandPath.slice(1).join(" ")}: ${JSON.stringify(e.value)} is not one of: ${choices}`
+      : e._tag === "InvalidValue" && e.expected.startsWith("is ") ? `${e.kind === "flag" ? `--${e.option.replace(/^-+/, "")}` : e.option} ${JSON.stringify(e.value)} ${e.expected}` : e.message
     yield* Console.error(`shem: ${said.split("\n")[0]}`)
     yield* Console.error(`shem: see '${event.commandPath.join(" ")} --help'`)
   })

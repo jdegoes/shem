@@ -505,6 +505,14 @@
 1	CLI7 output
 1	CLI8 trigger (and --at) prints null and exits 0; submit prints a receipt; create prints the key; a bad --at, receipt or argument is a mistake
 1	CLI9 the module
+1	COMP1 shem completion bash, zsh, fish and powershell each print a script on stdout, nothing on stderr, exit 0
+1	COMP2 each script parses in its shell (bash -n, zsh -n, fish --no-execute, PowerShell's parser), where installed
+1	COMP3 bash and zsh complete shem ca to call, shem call --id to --idempotency-key, files after --app and after @
+1	COMP4 every command and flag that shem --help and each command's --help list is offered by every shell's script
+1	COMP5 no shell, tcsh, sh, pwsh, an extra word or --json is a mistake, said with where the usage is on stderr, exit 2
+1	COMP6 the script is the same with no module, a module that is no application, a missing one, or a good one
+1	COMP7 targets complete from the module (--app, --target, $SHEM_APP, $SHEM_TARGET), actors and fn/ names, null for a singleton's key, then the actor's methods; in process, in bash and in zsh
+1	COMP8 a module whose Layer fails completes; one that does not load, or not in time, offers and prints nothing; nothing is sent with --url
 1	CT1 a function tool
 1	CT2 an actor's method with `to` goes to that actor
 1	CT3 an unbound method tool goes to the instance's binding; not bound or bound to another type, refused as the loop refuses

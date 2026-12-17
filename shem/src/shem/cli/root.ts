@@ -6,6 +6,7 @@
  *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts describe.ts serve.ts
  *                   one command each (call and trigger share `send.ts`)
  *     targets.ts    `shem targets`, and the named targets (shem.json) that --target picks: lookup, ${NAME}, deploy's record
+ *     completion.ts `shem completion <shell>`, a script made from the tree; `shem __complete`, a target's candidates
  *     help.ts       `shem help [command]`, and how help and usage mistakes are written
  *     shared.ts     the flags every command shares (--app, --url, --header, --target): `yield* root` reads them
  *     app.ts        `Cli.app`, the module lookup (--app, $SHEM_APP, package.json) and loading
@@ -32,6 +33,7 @@ import * as NodeTerminal from "@effect/platform-node-shared/NodeTerminal"
 import { type App, Application } from "./app.js"
 import { attach } from "./attach.js"
 import { call } from "./call.js"
+import { complete, completion, Tree } from "./completion.js"
 import { create } from "./create.js"
 import { describe } from "./describe.js"
 import { Done, prettyCause } from "./errors.js"
@@ -45,7 +47,7 @@ import { trigger } from "./trigger.js"
 import { version } from "./version.js"
 
 /** The commands, in the order help lists them: one line each. */
-const commands = [call, trigger, submit, attach, create, list, describe, targets, serve] as const
+const commands = [call, trigger, submit, attach, create, list, describe, targets, serve, completion] as const
 
 /** The root: its shared flags, a description holding the forms, and the commands. */
 const shem = root.pipe(
@@ -79,7 +81,7 @@ export const layer: Layer.Layer<Command.Environment> = NodeChildProcessSpawner.l
  *     const code = yield* Cli.run(["call", "counter", "null", "next"], { app }).pipe(Effect.provide(Cli.layer))
  */
 export const run = (args: ReadonlyArray<string>, options?: { readonly app?: App }): Effect.Effect<number, never, Command.Environment> =>
-  Command.runWith(shem, { version })(helpArgs(args)).pipe(
+  (args[0] === "__complete" ? complete(shem, args.slice(1)) : Command.runWith(shem, { version })(helpArgs(args))).pipe(
     Effect.as(0),
     // (a CliError, effect/cli's own: a usage mistake, its error already on stderr)
     Effect.catch((e) => Effect.succeed(e instanceof Done ? e.code : 2)),
@@ -88,13 +90,17 @@ export const run = (args: ReadonlyArray<string>, options?: { readonly app?: App 
     Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) as never
       : Effect.as(Console.error(`shem: failed unexpectedly: ${prettyCause(cause)}`), 1)),
     Effect.provide(config),
+    Effect.provideService(Tree, shem),
     Effect.provideService(Application, options?.app === undefined ? Option.none() : Option.some(options.app)))
 
 /** The `shem` command: `run` over the process's arguments, on Node. Its exit code is set, not exited with, so stdout
- *  drains first (a signal, Ctrl-C, exits at once: 130; but 0 for `serve`, whose normal end a signal is). */
+ *  drains first (a signal, Ctrl-C, exits at once: 130; but 0 for `serve`, whose normal end a signal is). `shem
+ *  __complete` exits once stdout drains: a module it loaded (or is still loading, past the limit) may hold the process
+ *  open. */
 export const main = (): void => NodeRuntime.runMain(
   Effect.flatMap(Effect.service(Stdio.Stdio), (s) => Effect.flatMap(s.args, run)).pipe(Effect.provide(layer)),
   { disableErrorReporting: false, teardown: (exit, onExit) => {
+    if (Exit.isSuccess(exit) && process.argv[2] === "__complete") { process.stdout.write("", () => process.exit(0)); return }
     if (Exit.isSuccess(exit)) { process.exitCode = exit.value as number; onExit(0); return }
     onExit(Exit.hasInterrupts(exit) ? (servedUntilStopped() ? 0 : 130) : 1)
   } })

@@ -66,6 +66,7 @@ shem create <actor> [argument]       create an actor with a fresh key
 shem list [actor]                    list actors, methods and functions
 shem describe <target> [method]      one target in full, with examples
 shem targets                         list the named targets (shem.json)
+shem completion <shell>              a shell completion script
 ```
 
 `shem --help`, `shem <command> --help` and `shem help [command]` print
@@ -562,6 +563,61 @@ shem: cut off; to retry it as the same call: --idempotency-key 91be3cf4-...
 
 Retry with that key, and an implementation that keys its effects by it
 (a payment recorded under its key, say) does them once.
+
+## Shell completion
+
+`shem completion <shell>` prints a completion script for `bash`, `zsh`,
+`fish` or `powershell` on stdout. Install it once:
+
+```sh
+# bash: in ~/.bashrc
+source <(shem completion bash)
+
+# zsh: a file named _shem in a folder of $fpath, before compinit runs
+shem completion zsh > "${fpath[1]}/_shem"
+
+# fish
+shem completion fish > ~/.config/fish/completions/shem.fish
+
+# PowerShell: save the script, then dot-source it from $PROFILE
+shem completion powershell > ~/shem-completion.ps1
+# in $PROFILE:  . ~/shem-completion.ps1
+```
+
+The script completes the commands, their flags, the shells after
+`shem completion`, and files after `--app` and after `@` in an argument
+(`@arg.json`). In bash, zsh and fish it also completes targets from the
+application's module, found as any command finds it (`--app` on the
+line, a named target's `app`, `$SHEM_APP`, `package.json`): the actors
+and `fn/<name>` functions where a target goes, `null` where a
+singleton's key goes (no other key is guessed: a key is JSON), and then
+the actor's methods. `create`, `list`
+and `submit` take actors, and `describe <actor>` its methods.
+
+```text
+$ shem call c<Tab>                     # counter
+$ shem call ticker <Tab>               # null
+$ shem call counter '{"start":0}' <Tab>
+add    fail   feed   next   reset
+```
+
+To find targets, each Tab there loads the module (a few hundred
+milliseconds) but never builds its Layer or sends a request. A module
+that cannot be loaded, or takes longer than half a second, completes
+nothing and prints nothing, so a broken module still leaves commands and
+flags to complete. With `--url` and no module there are no targets to
+complete: a deployment has no listing route. A Cloudflare or Golem module
+that Node cannot load completes commands and flags only. PowerShell's
+script completes commands, flags and `--app`'s files, not targets.
+
+The script is the same for every application, so `shem completion` needs
+no module. A shell it does not name is a mistake (exit 2):
+
+```text
+$ shem completion tcsh
+shem: completion: "tcsh" is not one of: bash, zsh, fish, powershell
+shem: see 'shem completion --help'
+```
 
 ## Limits
 

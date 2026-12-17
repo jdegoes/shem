@@ -1450,6 +1450,7 @@ shem trigger counter '{"start":0}' next --at 2026-12-24T09:00:00Z
 shem submit counter '{"start":0}' next | shem attach @-
 shem list counter --json
 shem describe counter add                      # in full, with examples
+source <(shem completion bash)                 # Tab completion
 ```
 
 - **Commands.** `call <target> [argument]`, `trigger <target>
@@ -1459,7 +1460,8 @@ shem describe counter add                      # in full, with examples
   word, `@file` or `@-`; prints as `call` does), `create <actor>
   [argument]` (prints `{"key": "create:..."}`), `list [actor]`,
   `describe <target> [method]`, `targets [--json]` (the named targets,
-  below) and `serve` (the application on a port, below). `-h`,
+  below), `serve` (the application on a port, below) and
+  `completion <shell>`. `-h`,
   `--help`, `<command> --help` and `help [command]` print the usage on
   stdout (exit 0); `--version` prints Shem's version; `shem` alone
   prints the usage on stderr, and a mistake one line and where the
@@ -1591,6 +1593,19 @@ shem describe counter add                      # in full, with examples
   authorized (401, 403); 130 a signal (0 for `serve`, whose normal end
   a signal is). A defect is said on stderr, never
   stdout.
+- **`completion <shell>`** prints a completion script for `bash`,
+  `zsh`, `fish` or `powershell` (`source <(shem completion bash)`;
+  `shem completion zsh > "${fpath[1]}/_shem"`; fish's in
+  `~/.config/fish/completions/shem.fish`): commands, flags, the shells,
+  and files after `--app` and `@`. In bash, zsh and fish it completes
+  targets too, from the module found as any command finds it: actors and
+  `fn/<name>`, `null` for a singleton's key (no other key is guessed),
+  then an actor's methods. That loads the module on each Tab but never
+  builds its Layer or sends a request; a module that does not load, or
+  not within half a second, completes nothing and prints nothing. The
+  script is effect/cli's (`Completions.generate`) over the command tree,
+  so a new command completes with its flags; it is the same for every
+  application.
 - **Limit.** A method or function that receives cannot be called yet
   (its body is NDJSON): with the module, `call`, `trigger` and `submit`
   refuse it
