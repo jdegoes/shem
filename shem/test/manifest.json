@@ -47,6 +47,7 @@
     "cli-try": {"oks": 12, "wall": 3, "cpu": 2.7, "kind": "cpu", "deadline": 204},
     "cli-init": {"oks": 8, "wall": 30, "cpu": 15, "kind": "timer", "deadline": 255},
     "cli-check": {"oks": 10, "wall": 4, "cpu": 4, "kind": "cpu", "deadline": 204},
+    "cli-deploy": {"oks": 6, "wall": 3, "cpu": 3, "kind": "cpu", "deadline": 204},
     "cli-doctor": {"oks": 11, "wall": 5, "cpu": 5, "kind": "cpu", "deadline": 204},
     "http-client": {"oks": 4, "wall": 0.5, "cpu": 0.3, "kind": "cpu", "deadline": 204},
     "http-receipts": {"oks": 3, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204},

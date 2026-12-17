@@ -8,6 +8,7 @@
  *                   one command each (call and trigger share `send.ts`; try generates with `shapes.ts`; init writes `templates.ts`;
  *                   check runs another command through `run`, given as `Nested`)
  *     versions.ts   the application in a process of its own behind serve's and dev's port, and the restart route
+ *     deploy.ts     `shem deploy cloudflare` (shem-cloudflare's deployer runs Wrangler), `--entry` shared with golem's
  *     targets.ts    `shem targets`, and the named targets (shem.json) that --target picks: lookup, ${NAME}, deploy's record
  *     completion.ts `shem completion <shell>`, a script made from the tree; `shem __complete`, a target's candidates
  *     help.ts       `shem help [command]`, and how help and usage mistakes are written
@@ -44,6 +45,7 @@ import { call } from "./call.js"
 import { check, Nested } from "./check.js"
 import { complete, completion, Tree } from "./completion.js"
 import { create } from "./create.js"
+import { deploy } from "./deploy.js"
 import { describe } from "./describe.js"
 import { doctor } from "./doctor.js"
 import { dev } from "./dev.js"
@@ -63,7 +65,7 @@ import { tryCommand } from "./try.js"
 import { version } from "./version.js"
 
 /** The commands, in the order help lists them: one line each. */
-const commands = [call, trigger, submit, attach, create, list, describe, schema, tryCommand, check, targets, serve, dev, restart, init, doctor, mcp, completion] as const
+const commands = [call, trigger, submit, attach, create, list, describe, schema, tryCommand, check, targets, serve, dev, restart, deploy, init, doctor, mcp, completion] as const
 
 /** The root: its shared flags, a description holding the forms, and the commands. */
 const shem = root.pipe(

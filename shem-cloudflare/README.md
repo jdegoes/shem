@@ -472,6 +472,19 @@ Miniflare's namespace, never a Worker route), and `shem restart`
 restarts Miniflare over the storage. `test/cli-local.mjs` checks that
 each command prints and exits as on memory, and both restarts.
 
+`shem deploy cloudflare` (`src/deploy.mjs`, exported as
+`shem-cloudflare/deploy`) deploys such a module: the same entry and
+bundle (into `.shem/deploy/cloudflare/`), the bundle started once on
+Miniflare (a startup that throws is refused before the upload),
+`wrangler.jsonc` written once if the project has no Wrangler config
+(the binding `SHEM` to `ShemActor`, one migration creating that
+SQLite-backed class, this package's compatibility date and flags) and
+only checked from then on, then `wrangler deploy` (the project's
+Wrangler, else the one on the PATH), whose output file gives back the
+URL and version. `test/cli-deploy.mjs` runs it against a stand-in
+Wrangler (`test/wrangler-stub.mjs`), so no test reaches Cloudflare, and
+runs the files it writes on Miniflare with the config's own settings.
+
 ## Test
 
 ```sh

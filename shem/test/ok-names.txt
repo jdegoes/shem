@@ -544,6 +544,12 @@
 1	D4 a field's type changed
 1	D5 a method removed
 1	D6 pending requests whose argument the new Schemas do not read end Unavailable, to an actor and to a function
+1	DEP1 shem deploy names its platforms
+1	DEP2 deploy cloudflare refuses, each with one shem
+1	DEP3 on a terminal deploy cloudflare asks (name, account, a new wrangler.jsonc) and only y or yes deploys; --yes skips the question; --dry-run never asks
+1	DEP4 a deployer's step ends the command with its exit code (2 a mistake, 3 not started or not reached, 4 not signed in, 1 Wrangler's other refusals) and its reason as the last stderr line; not signed in is exit 4 before building
+1	DEP5 a deploy prints only the URL on stdout, Wrangler's output and the steps on stderr, the open-routes warning for a generated entry; --json one object (provider, name, url, version when reported, temporary; claimUrl and expires with --temporary) valid against its schema; --dry-run the outdir, or its JSON
+1	DEP6 deploy cloudflare --target <name> records the URL and provider cloudflare in the target (a new shem.json, or the target's file, its other keys kept); --dry-run records nothing
 1	DEV1 dev with a build serves on sqlite; an edit to a method rebuilds and reloads
 1	DEV10 a --watch path that does not exist, an empty --build, serve's own mistakes and no module exit 2; a first start or first build that fails exits 3; SIGINT exits 0, its serve stopped and the ports file removed
 1	DEV11 dev --help prints its description and flags (exit 0); shem --help lists dev

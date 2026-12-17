@@ -90,6 +90,15 @@
 1	ASB-CF5 letting go of 1,500 kept elements deletes them in batches, each its own write
 1	ASB-CF6 a caller reconnecting (/reattach) while an element is answered between reading what is kept and attaching
 1	ASB-CF7 a turn waiting for room for a caller cut off waits while the caller may come back, and goes on once its lease has lapsed 10 s and its call is fenced
+1	CD1 given a provider-less app and no wrangler.jsonc, deploy cloudflare --dry-run writes the entry, bundle and config to the outdir, runs wrangler deploy --dry-run --outdir, prints the outdir, writes nothing else in the project, and exits 0 (criterion 1)
+1	CD2 the generated config has the name, main, compatibility date and flags, the binding SHEM to ShemActor and one migration creating it; the bundle runs on Miniflare with that config and answers shem call --url for every target as memory does (criterion 2)
+1	CD3 an existing wrangler.jsonc with the binding is left byte for byte unchanged by a deploy (its main the generated bundle
+1	CD4 a first deploy writes wrangler.jsonc; adding an actor type to the app and deploying again changes no migration, nor any byte of the config (criterion 4)
+1	CD5 refusals, each exit 2 with one shem
+1	CD6 a functions Layer that fails as the Worker starts exits 3 with the Layer's error, before any upload (Miniflare); Cloudflare refusing the Worker's startup at upload exits 3 too (criterion 9)
+1	CD7 Wrangler not signed in exits 4 before building, its credentials refused at upload exit 4; Cloudflare not reached exits 3; any other refusal exits 1, Wrangler's reason on stderr (criterion 10)
+1	CD8 a deploy prints only the URL on stdout; --json one object (provider, name, url, version, temporary; claimUrl and expires with --temporary); --name is passed to Wrangler; --target records the URL (criterion 11)
+1	CD9 --entry deploys an entry the user wrote (the module not read), bundled and started as a generated one; with an entry of the user's there is no open-routes warning
 1	CF-DOC1 shem doctor --url against the Worker
 1	CF-DOC2 shem doctor --url against the Worker names each definition it does not serve
 1	CF-HB1 an actor's turn waits while its caller holds 10,000 elements unread, and is applied once the caller reads

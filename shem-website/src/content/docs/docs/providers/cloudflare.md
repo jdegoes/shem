@@ -141,6 +141,41 @@ such calls reach yourself: `Workspace.files` beside a harness whose instances
 have a workspace.
 :::
 
+## Deploying: `shem deploy cloudflare`
+
+An application module that leaves its provider out,
+`Cli.app(definitions, implementations)`, needs no entry or config written
+by hand: `shem deploy cloudflare` generates the Worker entry
+(`hostApp(application)` from `shem-cloudflare/app-host`, which gives
+`host`'s `ShemActor` and `worker`), bundles it, starts it once on
+Miniflare, writes `wrangler.jsonc` if there is none, and runs `wrangler
+deploy`, printing the Worker's URL. Install `shem-cloudflare` and
+`wrangler` in the project first.
+
+```sh
+shem deploy cloudflare --yes   # https://counter-app.<subdomain>.workers.dev
+```
+
+Files it writes and owns, and files it leaves to you:
+
+| File | Whose |
+| --- | --- |
+| `.shem/deploy/cloudflare/entry.mjs` | shem's: rewritten on every deploy |
+| `.shem/deploy/cloudflare/worker.mjs` | shem's: the bundle, rewritten too |
+| `wrangler.jsonc` | yours once written: never rewritten, only checked |
+
+The config it writes binds `SHEM` to `ShemActor` with one migration
+creating that SQLite-backed class, with this page's compatibility date
+and the flags `nodejs_compat` and `enable_request_signal`. Since every
+actor type and function lives in that one class, adding or renaming an
+actor type changes no migration. The generated entry verifies no
+request, so the deployed routes are open to anyone with the URL, which
+`deploy` warns of; deploy an entry of your own with `--entry` to wrap it
+in a verifier. A `functions` Layer that fails as the Worker starts is
+caught on Miniflare before the upload (exit 3). The flags, output and
+exit codes are in the
+[command line guide](/docs/guides/cli/#deploying-to-cloudflare-shem-deploy-cloudflare).
+
 ## Callers outside
 
 The Worker answers two forms:

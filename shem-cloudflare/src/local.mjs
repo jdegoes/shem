@@ -53,6 +53,30 @@ const cliAppOnly = {
   }
 }
 
+/** A path as a message shows it: relative to the working folder when inside it. */
+const shown = (file) => { const r = relative(process.cwd(), file); return r !== "" && !r.startsWith("..") && !isAbsolute(r) ? r : file }
+/**
+ * `entry` bundled for a Worker into `out` (as `npm run build` makes src/worker.ts): a Node module a Worker has with
+ * `nodejs_compat` stays an import, any other stops it, and `shem/cli` is `Cli.app` alone. A bundle that fails throws
+ * an Error naming the import and the file that imports it (else `module`). Shared with `deploy cloudflare`
+ * (src/deploy.mjs).
+ */
+export const bundle = async (esbuild, entry, out, module) => {
+  try {
+    await esbuild.build({ entryPoints: [entry], bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
+      outfile: out, external: ["cloudflare:*"], plugins: [workerNode, cliAppOnly], logLevel: "silent" })
+  } catch (e) {
+    const first = e?.errors?.[0]
+    if (first !== undefined) {
+      const where = first.location ? `${shown(resolve(first.location.file))}:${first.location.line}` : shown(module)
+      throw new Error(`the module cannot be bundled as a Worker: ${where} imports ${first.text}`)
+    }
+    throw new Error(`the module cannot be bundled as a Worker: ${String(e?.message ?? e).split("\n")[0]}`)
+  }
+}
+/** `hostApp` (src/app-host.ts), which a generated entry imports. */
+export const APP_HOST = join(here, "app-host.ts")
+
 /**
  * The launcher, with how it imports esbuild and Miniflare (a test gives one that fails, for a missing Miniflare).
  */
@@ -73,7 +97,7 @@ export const make = (imports = { esbuild: () => import("esbuild"), miniflare: ()
     const entry = join(work, "entry.mjs")
     writeFileSync(entry, [
       `import application from ${JSON.stringify(module)}`,
-      `import { hostApp } from ${JSON.stringify(join(here, "app-host.ts"))}`,
+      `import { hostApp } from ${JSON.stringify(APP_HOST)}`,
       "const hosted = hostApp(application)",
       "// (shem restart <actor> <key>: the object evicted (state.abort), reached through Miniflare's namespace only)",
       "export class ShemActor extends hosted.ShemActor {",
@@ -82,19 +106,7 @@ export const make = (imports = { esbuild: () => import("esbuild"), miniflare: ()
       "}",
       "export default hosted.worker", ""].join("\n"))
     const out = join(work, "worker.mjs")
-    try {
-      await esbuild.build({ entryPoints: [entry], bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
-        outfile: out, external: ["cloudflare:*"], plugins: [workerNode, cliAppOnly], logLevel: "silent" })
-    } catch (e) {
-      done()
-      const first = e?.errors?.[0]
-      if (first !== undefined) {
-        const shown = (file) => { const r = relative(process.cwd(), file); return r !== "" && !r.startsWith("..") && !isAbsolute(r) ? r : file }
-        const where = first.location ? `${shown(resolve(first.location.file))}:${first.location.line}` : shown(module)
-        throw new Error(`the module cannot be bundled as a Worker: ${where} imports ${first.text}`)
-      }
-      throw new Error(`the module cannot be bundled as a Worker: ${String(e?.message ?? e).split("\n")[0]}`)
-    }
+    try { await bundle(esbuild, entry, out, module) } catch (e) { done(); throw e }
     const store = join(home, ".shem", "cloudflare")
     mkdirSync(store, { recursive: true })
     // (Miniflare's own temporary folder, made in TMPDIR as it starts and removed without waiting at dispose: made in

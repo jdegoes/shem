@@ -1043,6 +1043,132 @@ cannot be reached, or the new application did not start (the server
 then answers 503 in plain text until restarted again or stopped); 1 a
 Golem command that failed, or anything unforeseen.
 
+## Deploying to Cloudflare: `shem deploy cloudflare`
+
+`shem deploy cloudflare` turns the application module into a Cloudflare
+Worker and deploys it with Wrangler, then prints the Worker's URL, so
+every other command reaches it with `--url`. The module must leave its
+provider out, `Cli.app(definitions, implementations)`: the Worker
+supplies its own. You need `shem-cloudflare` and `wrangler` installed in
+the project (`npm install shem-cloudflare` and `npm install -D
+wrangler`).
+
+```sh
+export SHEM_URL=$(shem deploy cloudflare --yes)
+# stderr: shem: building the Worker from ./dist/app.js in .shem/deploy/cloudflare/
+#         shem: wrote ./wrangler.jsonc
+#         shem: warning: the Worker serves the application's routes to
+#               anyone with its URL (the generated entry verifies no request)
+#         shem: running wrangler deploy
+#         (Wrangler's own output)
+shem call counter '{"start":0}' next
+# 1
+```
+
+One deploy is one local action: generate, bundle, then Wrangler's one
+deploy command.
+
+1. **The entry** is generated from the module (shem-cloudflare's
+   `hostApp`, the entry `--provider cloudflare-local` runs) and bundled
+   with esbuild as cloudflare-local bundles it, into
+   `.shem/deploy/cloudflare/`. Those files are rewritten on every deploy:
+   do not edit them. A module that imports a Node module a Worker does
+   not have stops the bundle, naming the import (exit 2).
+2. **The startup check.** The bundle is started once on Miniflare: a
+   `functions` Layer that fails as the Worker starts is reported with its
+   error before anything is uploaded (exit 3), where `wrangler deploy`
+   would refuse it after the upload.
+3. **The config.** Without a Wrangler config in the project (the folder
+   of the nearest `package.json`), `wrangler.jsonc` is written once: the
+   name, `main` (the bundle), the compatibility date and the flags
+   `nodejs_compat` and `enable_request_signal`, the Durable Object
+   binding `SHEM` to the class `ShemActor`, and one migration creating
+   that class (SQLite-backed). From then on the file is yours: `deploy`
+   never rewrites it and only checks the binding (without it, exit 2
+   naming it). A `main` other than the generated bundle is taken as your
+   own entry and deployed as it is, with a note.
+4. **`wrangler deploy`** runs, its output passed through on stderr; the
+   URL and the version it reports are read back.
+
+Every actor type and every function lives in the one class `ShemActor`,
+so adding, renaming or removing an actor type is no Durable Object
+migration: the config does not change. What a redeploy does to running
+actors is the provider's rule ([Cloudflare](/docs/providers/cloudflare/)):
+each object adopts the new code when it next starts.
+
+| Flag | Meaning |
+| --- | --- |
+| `--name <n>` | the Worker's name (default: the config's, else `name`'s) |
+| `--entry <file>` | a Worker entry you wrote, in place of the module's |
+| `--dry-run` | build, run `wrangler deploy --dry-run`; upload nothing |
+| `--outdir <dir>` | where `--dry-run` writes |
+| `--temporary` | a temporary account, no sign-in; claim it in 60 minutes |
+| `--yes` | do not ask before deploying |
+| `--json` | print the deployment as JSON |
+
+The name defaults to the Wrangler config's, else package.json's `name`
+made a Worker's (`@me/Counter_App` is `counter-app`). With `--entry` the
+module is not read: your entry is bundled, checked and deployed as a
+generated one is. `--outdir` defaults to `.shem/deploy/cloudflare/dry-run`.
+`--temporary` needs Wrangler 4.102.0 or later, and fails if Wrangler has
+credentials.
+
+On a terminal `deploy` says what it will deploy (the name, the account
+Wrangler is signed in to, whether `wrangler.jsonc` is new) and asks;
+`--yes` skips the question, and off a terminal it is required (exit 2
+without it, before anything is built). `--dry-run` never asks, writes
+nothing outside its outdir and `.shem/`, and prints the outdir:
+
+```sh
+shem deploy cloudflare --dry-run
+# stderr: ... shem: running wrangler deploy --dry-run
+#         Total Upload: 2078.33 KiB / gzip: 431.97 KiB
+#         ...
+#         --dry-run: exiting now.
+# .../.shem/deploy/cloudflare/dry-run
+#   (entry.mjs, worker.mjs, wrangler.jsonc, and Wrangler's own build in wrangler/)
+```
+
+With `--json`, stdout is one object, for a script:
+
+```sh
+shem deploy cloudflare --yes --json
+# {"provider":"cloudflare","name":"counter-app",
+#  "url":"https://counter-app.example.workers.dev",
+#  "version":"5c1e...","temporary":false}
+```
+
+`version` is the version id Wrangler reports; `--temporary` adds
+`claimUrl` and `expires`, and says the claim URL on stderr. A dry run's
+object is `{"provider":"cloudflare","dryRun":true,"outdir","config",
+"writes"}`, `writes` naming the project files a real deploy would
+write (a new `wrangler.jsonc`). `--target <name>` records the URL and
+the platform in that [named target](#named-targets---target).
+
+:::caution[Open to anyone with the URL]
+The generated entry serves the application's routes without verifying
+any request, so anyone with the Worker's URL can call it; `deploy` warns
+of this on stderr. To protect it, deploy an entry of your own with
+`--entry` that wraps the Worker with `Http.verified`.
+:::
+
+Rollback, versions, secrets, logs and sign-in stay Wrangler's. `shem
+deploy` alone, or with another word, is a usage mistake naming
+`cloudflare` and `golem` (Golem's is not available yet); memory, SQLite
+and Cluster have no platform to deploy to, and it points at `shem serve`.
+`--url`, `--header` and `--provider` are refused: `deploy` calls no
+application.
+
+**Exit codes.** 0 deployed (or the dry run built); 1 Wrangler refused
+the deploy for another reason, its reason on stderr; 2 a usage mistake
+(the command line, no module, a module with its provider or one a
+Worker cannot bundle, no name, a config without the binding, not on a
+terminal without `--yes`, Wrangler or shem-cloudflare not installed,
+each with how to fix it); 3 the Worker did not start (on Miniflare, or
+as Cloudflare refused it), or Cloudflare could not be reached; 4
+Wrangler is not signed in or its credentials were refused (`--temporary`
+deploys without them).
+
 ## Coding agents: `shem mcp`
 
 `shem mcp` serves the application to a coding agent over MCP, on stdio,

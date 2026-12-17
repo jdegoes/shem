@@ -227,6 +227,11 @@ const probeForm = (layer: Layer.Layer<never, unknown, never>) => Effect.gen(func
   return { _tag: "Out" as const }
 })
 
+/** Whether the module's Layer includes its provider (true), leaves it out (false), or fails before its form shows
+ *  (undefined), found as `open` finds it and nothing kept: `deploy` (ticket 75), whose platform supplies the provider. */
+export const includesProviderOf = (layer: Layer.Layer<never, unknown, never>) =>
+  Effect.scoped(Effect.map(probeForm(layer), (f) => f._tag === "Own" ? true : f._tag === "Out" ? false : undefined))
+
 /** How the application started: its context (the provider and implementations), or a launcher's run; and the
  *  provider's name as the start line and the ports file show it, with its store. */
 export type Opened =

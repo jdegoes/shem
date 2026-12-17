@@ -1499,6 +1499,7 @@ shem init hello                                # a new application in hello/
 shem check -- call counter '{"start":0}' add by:=2
                                                # agree: memory, sqlite (exit 0)
                                                # 2
+shem deploy cloudflare --yes                   # a Worker; prints its URL
 ```
 
 - **Commands.** `call <target> [argument]`, `trigger <target>
@@ -1513,7 +1514,8 @@ shem check -- call counter '{"start":0}' add by:=2
   (the named targets, below), `serve` (the application on a port,
   below), `dev` (`serve` that reloads on change, below), `restart`
   (the application behind them stopped and started again, below),
-  `init` (a new application, below), `doctor`,
+  `deploy cloudflare` (a Worker, its URL printed, below), `init` (a
+  new application, below), `doctor`,
   `mcp` (MCP for coding agents, below) and
   `completion <shell>`. `-h`,
   `--help`, `<command> --help` and `help [command]` print the usage on
@@ -1856,6 +1858,47 @@ shem check -- call counter '{"start":0}' add by:=2
   a file, a name npm refuses, or `--app`, `--url`, `-H` or
   `--golem-server`. Exit 1 a write that failed (`shem: cannot write
   ...`), naming the files written before it.
+- **`deploy cloudflare`** deploys a module without its provider to
+  Cloudflare as a Worker and prints its URL alone on stdout, for
+  `--url` (`export SHEM_URL=$(shem deploy cloudflare --yes)`). It
+  generates the Worker entry (shem-cloudflare's `hostApp`, as
+  cloudflare-local's), bundles it with esbuild as cloudflare-local
+  does into `.shem/deploy/cloudflare/` (rewritten each time, not to be
+  edited), starts the bundle once on Miniflare (a startup that throws
+  is exit 3, before any upload), and runs `wrangler deploy`, Wrangler's
+  output passed through on stderr. With no Wrangler config it writes
+  `wrangler.jsonc` once: the name, `main` the bundle, compatibility
+  date and flags `nodejs_compat` and `enable_request_signal`, the
+  binding `SHEM` to `ShemActor`, and one migration creating that one
+  SQLite-backed class, which holds every actor and function, so adding
+  or renaming an actor type changes no migration. From then on the
+  config is yours: never rewritten, only checked for that binding
+  (exit 2 without it); a `main` other than the bundle is your own
+  entry, deployed as it is. The name: `--name`, else the config's,
+  else package.json's `name` made a Worker's. `--entry <file>` bundles
+  an entry you wrote instead (the module not read); `--dry-run
+  [--outdir <dir>]` writes the entry, bundle and new config to the
+  outdir (default `.shem/deploy/cloudflare/dry-run`), runs `wrangler
+  deploy --dry-run`, prints the outdir and uploads nothing;
+  `--temporary` deploys to Wrangler's temporary account (Wrangler
+  4.102.0 or later), its claim URL on stderr; `--json` prints
+  `{"provider":"cloudflare","name","url","version","temporary"}`
+  (`claimUrl` and `expires` with `--temporary`); `--target <name>`
+  records the URL in that target. On a terminal it asks first (name,
+  account, a new config); `--yes` skips that, and off a terminal is
+  required. The generated entry verifies no request: anyone with the
+  URL can call the application, which `deploy` warns of on stderr.
+  The work is shem-cloudflare's (`shem-cloudflare/deploy`, found in
+  the project's dependencies) and Wrangler's, which must be installed.
+  Exit 2 a usage mistake (a module with its provider, one importing a
+  Node module a Worker lacks, no module, no name, a config without the
+  binding, Wrangler or shem-cloudflare missing, `--url`, `--provider`,
+  `--outdir` without `--dry-run`, `--dry-run --temporary`); 3 the
+  Worker did not start or Cloudflare was not reached; 4 Wrangler not
+  signed in or refused; 1 another refusal of Wrangler's. `shem deploy`
+  alone or with another word is a mistake naming `cloudflare` and
+  `golem`; memory, SQLite and Cluster have no platform and name `shem
+  serve`.
 - **`mcp`** serves the application to a coding agent over MCP on stdio
   (Effect AI's `McpServer`, as `Mcp.serve`), until the client closes
   stdin (exit 0, the Layer's scope closed): `claude mcp add shem --

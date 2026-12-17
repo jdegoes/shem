@@ -1,12 +1,12 @@
 ---
 id: 75
 title: "shem deploy cloudflare deploys an application as a Worker"
-state: open
+state: in-progress
 kind: feature
 area: [core, provider-cloudflare, docs]
-assignee: unassigned
+assignee: agent (ticket 75)
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495]
 resolution: null
 closed_by: null
@@ -296,3 +296,60 @@ EXAMPLES
   }`, collecting the actor implementations from the module's Layer; the
   generated entry is the one `src/local.mjs` writes for cloudflare-local
   (with `shem/cli` bundled as `cli/app.js` only).
+- 2026-12-17: built, every criterion but 12 met and tested; open until
+  the manual deploys (criterion 12) are recorded. `cli/deploy.ts`
+  (`deploy`, its `cloudflare` subcommand, `--entry` exported for ticket
+  76) and shem-cloudflare's `src/deploy.mjs` (`shem-cloudflare/deploy`:
+  prepare, account, build, deploy), reusing `src/local.mjs`'s bundle
+  (now its exported `bundle`) and `hostApp`. Tests: core
+  `test/cli-deploy.ts` (DEP1 to DEP6, a deployer of the test's own:
+  criteria 5, 6, 7, 10, 11 and ticket 78's criterion 10) and
+  shem-cloudflare `test/cli-deploy.mjs` (CD1 to CD9, a stand-in
+  Wrangler, `test/wrangler-stub.mjs`, and the files written run on
+  Miniflare: criteria 1 to 5, 8 to 11). Docs: guides/cli.md, the
+  Cloudflare provider page, the Shem guide, shem-cloudflare's README.
+  Checked by hand with Wrangler 4.175.0 (in a scratch folder, not
+  signed in): `wrangler deploy --dry-run` on the generated config and
+  bundle exits 0 (Total Upload 2078.33 KiB / gzip 431.97 KiB, the
+  binding `env.SHEM (ShemActor)`); `wrangler dev --local` on them
+  answered `shem call --url` for every target of shem-cloudflare's
+  test app as memory does; `wrangler whoami --json` signed out prints
+  `{"loggedIn":false}` and exits 1.
+  **Never exercised against real Cloudflare** (no deploy was made, by
+  instruction): the upload; `whoami --json` signed in (its `accounts`
+  read for the question); the `deploy` entry of Wrangler's output file
+  (`targets`, `version_id`) after a real upload, read as Wrangler
+  4.175.0's source writes it; `--temporary`'s claim lines (`Claim URL:`,
+  `Claim within:`, from the same source); and the text that classifies
+  a failed upload (exit 4 auth, 3 startup `[code: 10021]` or not
+  reached, else 1). Criterion 12 is John's: `shem deploy cloudflare
+  --yes` and `--temporary --yes` from a project with shem-cloudflare
+  and wrangler installed, recorded here.
+  Open questions decided: the storage backend is `new_sqlite_classes`
+  (it cannot change later, and **unverified here**, from memory of
+  Cloudflare's docs: the Workers Free plan offers only SQLite-backed
+  Durable Objects; Miniflare and `wrangler dev` ran it SQLite-backed);
+  protection stays a warning on stderr, with `--entry` (an entry that
+  wraps the Worker with `Http.verified`) as the way to protect it;
+  `deploy` resolves its code from shem-cloudflare in the project
+  (`shem-cloudflare/deploy`), missing it exit 2 saying to install it.
+  Adjustments: (1) the bundle is started once on Miniflare before any
+  upload (also in a dry run), so criterion 9's failing Layer is exit 3
+  before uploading; without Miniflare installed that check is skipped
+  with a note. A Layer that fails in Node is not refused there: the
+  Worker's startup is the judge. (2) A dry run without a config writes
+  the config to the outdir (`main` `worker.mjs`, beside copies of the
+  entry and bundle) and runs Wrangler there, its own build in
+  `<outdir>/wrangler/`, so Wrangler's `.wrangler/` stays in the outdir
+  too; with a config it runs on the project's. (3) Besides
+  `wrangler.jsonc`, Wrangler's other config names (`wrangler.json`,
+  `wrangler.toml`, in its order) count as the existing config; a TOML
+  one is checked for the binding by its keys only. (4) Criterion 5's
+  "one `shem:` line": the step lines (`shem: building ...`) may precede
+  it; the tests check exactly one other `shem:` line, the last.
+  (5) `shem deploy golem` is exit 2 ("not available yet") until ticket
+  76. (6) Ticket 79's schema does not exist yet: the JSON is checked
+  against its keys and types in the tests. (7) `url` is `null` in the
+  JSON, with a note, if Wrangler reports none (`workers_dev` off).
+  (8) `--temporary` checks Wrangler's version (4.102.0 or later, exit
+  2); `--name` is passed to Wrangler and must be a Worker's name.
