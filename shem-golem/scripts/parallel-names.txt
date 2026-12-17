@@ -178,6 +178,7 @@
 1	router-interrupt
 1	router-interrupt-stream
 1	router-key
+1	router-openapi
 1	router-own-environment
 1	router-receipt-interrupt
 1	router-receipt-reattach-interrupted

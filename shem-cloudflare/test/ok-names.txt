@@ -214,6 +214,7 @@
 1	T25-CF2 the caller gone at once and the actor's object evicted before the time
 1	T25-CF3 the runtime restarted before the time
 1	T25-CF4 through Http.provider, the caller gone once Actor.client(A).m.triggerAt returns
+1	T61-CF1 the Worker answers each operation of Http.openApi's document, from its examples, as Http.handler does
 1	TAF-CF1 a /fn/ request with a bad Trigger-At while the functions Layer is still building
 1	TAF-CF2 a /fn/ request with a bad Trigger-At whose functions Layer failed to build
 1	TAF-CF3 POST /call with a bad Trigger-At

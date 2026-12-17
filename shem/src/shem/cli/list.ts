@@ -1,12 +1,12 @@
 /** `shem list`: the application's actors (each with its key's type) and functions; an actor's methods; a function's
  *  signature. Briefly, TypeScript-like, or `--json` with JSON Schemas. Only a module can answer it. */
-import { Console, Effect, Option, Schema as SchemaValue } from "effect"
+import { Console, Effect, Option } from "effect"
 import type { Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import type { ActorDefinitionBase } from "../internal/actor.js"
 import type { Definition, Signature } from "../internal/function.js"
 import { methodOf } from "../internal/host.js"
-import { jsonSide } from "../internal/json.js"
+import { jsonSchemaOf, NEVER, schemaDocOf } from "../internal/openapi.js"
 import { takesNothingOf } from "../internal/tools.js"
 import { actorsOf, type App, functionsOf } from "./app.js"
 import { Done } from "./errors.js"
@@ -51,16 +51,9 @@ export const list = Command.make("list", {
 
 // ---------------------------------------------------------------- schemas, as text and as JSON Schema
 
-const SchemaDoc = (s: Schema.Top): { readonly schema: Record<string, unknown>; readonly definitions?: Record<string, unknown> } | undefined => {
-  try { return SchemaValue.toJsonSchemaDocument(SchemaValue.toCodecJson(jsonSide(s) as never) as never) as never } catch { return undefined }
-}
-/** A Schema's JSON Schema (its JSON side, as it is sent), its definitions under `$defs`. */
-export const jsonSchemaOf = (s: Schema.Top): unknown => {
-  const doc = SchemaDoc(s)
-  if (doc === undefined) return {}
-  const defs = doc.definitions ?? {}
-  return Object.keys(defs).length === 0 ? doc.schema : { ...doc.schema, $defs: defs }
-}
+// (a Schema's JSON Schema, `jsonSchemaOf`, is `internal/openapi.ts`'s, which `Http.openApi` writes its document with)
+export { jsonSchemaOf, NEVER }
+const SchemaDoc = schemaDocOf
 type J = Record<string, unknown>
 /** A JSON Schema written briefly, TypeScript-like: `{ by: number, tag?: string }`, `string[]`, `"a" | "b"`. */
 const jsonText = (j: unknown, defs: Record<string, unknown>, depth = 0): string => {
@@ -103,7 +96,6 @@ export const typeText = (s: Schema.Top): string => {
   const doc = SchemaDoc(s)
   return doc === undefined ? "unknown" : jsonText(doc.schema, (doc.definitions ?? {}) as Record<string, unknown>)
 }
-export const NEVER = (s: Schema.Top) => s.ast._tag === "Never"
 /** A function's or method's signature, briefly: ` argument -> result`, then `, emits T`, `, receives T`, `, error T`. */
 export const signatureText = (m: Definition<Signature>): string => {
   const s = m.schemas

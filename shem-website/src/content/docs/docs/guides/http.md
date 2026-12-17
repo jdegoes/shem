@@ -278,6 +278,67 @@ webhooks can share one server. Requests outside the prefix get 404.
 const api = Http.mounted("/api")(handle)
 ```
 
+## An OpenAPI document
+
+`Http.openApi(definitions, options?)` describes these routes as an
+OpenAPI 3.1 document (`shem schema --openapi` prints the same), for
+client generators, API tools and agents:
+
+- a path for each actor's create (`POST /counter`), each method's call,
+  submit and attach (`/counter/{key}/add`, `.../receipts`,
+  `.../receipts/{handle}`), and each function (`/fn/greet`); one tag per
+  actor and `functions`; dotted operation ids (`counter.add`,
+  `counter.add.submit`, `counter.add.attach`, `fn.greet`);
+- the key as a path parameter, its forms described and the
+  constructor's example as its example (`arg:{"start":0}`);
+- request and response bodies as JSON Schemas from the Schemas (with
+  their title, description, examples and default; a Schema's
+  definitions under `components.schemas`), and examples as
+  [`shem describe`](/docs/guides/cli/#describing-a-target) makes them;
+- NDJSON for a call that streams (a line's schema: `{element}`,
+  `{result}`, `{error}`, `{interrupted}` or `{defect}`) or receives
+  (`{argument}` first, then `{element}`): OpenAPI 3.1 has no schema for
+  each item of a sequence, so the schema is one line's, as its
+  description says;
+- `Idempotency-Key` on each call and submit; `Prefer` and `Trigger-At`
+  only on a call that neither streams nor receives, whose 202 carries
+  `Preference-Applied` and the time kept;
+- each status with its body: 200 (or 202), 400 (`error`, and `issues`
+  in Standard Schema's shape), 404, 409 (`interrupted`), 422 only where
+  an error is declared (`{"error": <the error's Schema>}`; a stream's
+  error is a line), and 500 (`defect`).
+
+```ts
+const doc = Http.openApi([Counter, Ticker, Greet], {
+  title: "counter", version: "1.0.0", servers: ["https://counter.example"] })
+// JSON; doc.paths["/counter/{key}/fail"].post.responses["422"] is
+// { description: "the call failed with its error",
+//   content: { "application/json": { schema: { type: "object",
+//     properties: { error: { type: "string", enum: ["nope"] } },
+//     required: ["error"] } } } }
+```
+
+`options` are `title` and `version` (`info`; else `shem application`
+and `0.0.0`) and `servers`, base URLs. The same definitions give the
+same document, its keys in a fixed order. Every provider answers the
+same routes, statuses and words, so one document serves memory, SQLite,
+Effect Cluster, Cloudflare and Golem alike; it leaves out what only one
+adds (the Worker's own `POST /call`, and its 503 with `Retry-After`
+while its functions' Layer builds), and says nothing of `Http.verified`,
+which the definitions do not know of.
+
+No router serves the document: an application's API is not listed to
+anonymous callers. To serve it, put it behind your own verifier:
+
+```ts
+const served = JSON.stringify(
+  Http.openApi([Counter, Greet], { title: "counter", version: "1.0.0" }))
+const openapi = Http.verified(partnerToken)(async () => new Response(served,
+  { headers: { "content-type": "application/json" } }))
+// GET /openapi.json; 401 without the token
+const docs = Http.mounted("/openapi.json")(openapi)
+```
+
 ## Events
 
 `ShemProvider.events` is a stream of every wire in the process, for logging

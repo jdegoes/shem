@@ -1,15 +1,15 @@
 ---
 id: 61
 title: "shem schema prints an OpenAPI document of the HTTP surface"
-state: open
+state: closed
 kind: feature
-area: [http, docs]
+area: [http, docs, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: [495]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: eaed694c
 ---
 
 ## Problem
@@ -226,3 +226,57 @@ shem: see 'shem schema --help'
   `--openapi` (it no longer repeats `list --json`); Plan and Done when name
   `Http.openApi(definitions, options?)`, unserved by default (decision
   487), and its documentation in the guide.
+- 2026-12-16: built and closed (an agent). `Http.openApi` lives in
+  `src/shem/internal/openapi.ts` (re-exported by `Http.ts`), with the
+  JSON Schema and example machinery `list` and `describe` used, moved
+  there so the CLI and `Http.openApi` share it; `cli/schema.ts` is the
+  command. Golem's bundle tree-shakes it (checked: none of it in
+  `golem-temp/ts-dist`). Validated with `@seriousme/openapi-schema-validator`
+  (a devDependency) in test/openapi.ts (OA1 to OA7) and test/cli.ts
+  (CLI18); each operation is exercised from its examples by
+  test/properties/openapi-check.ts (exported as
+  `shem/test-properties/openapi`, Ajv for the bodies), against
+  Http.handler and, compared answer by answer with Http.handler in
+  process, the Cloudflare Worker (`shem-cloudflare/test/ticket61-openapi.mjs`)
+  and the Golem router (`shem-golem/scripts/openapi.mjs`, in test.sh's
+  shared part); `ajv` added to both providers' devDependencies.
+  Adjustments and choices:
+  - Stream (and receive) operations list no 409 or 422: `Http.handler`
+    answers them 200 and puts the end in a line, so the error's Schema
+    is the `{error}` line's. 422 is listed only where an error is
+    declared, as criterion 5 asks.
+  - The key parameter's example is the segment as `keySegment` writes
+    it, before percent-encoding (`arg:{"start":0}`, `arg:` for a
+    singleton): an OpenAPI tool percent-encodes a path parameter itself,
+    and an encoded example would be encoded twice.
+  - The 400, 404, 409 and 500 responses and the `Idempotency-Key`,
+    `Prefer`, `Trigger-At` and `handle` parameters sit in `components`
+    and are referenced; a Schema's `$defs` move to `components.schemas`
+    (an OpenAPI schema's `#/$defs/...` would name the document's root),
+    by identifier, characters a component name cannot hold as `_`, two
+    different definitions of one name told apart by `_2`. The document
+    sets `jsonSchemaDialect` to 2020-12.
+  - NDJSON request examples are the body as text (`{"element":0}\n`).
+  - `Http.openApi`'s `servers` option is an array of base URLs
+    (strings). `x-shem-version` comes from a constant in
+    `internal/openapi.ts` (a Worker cannot read `package.json`); CLI18
+    checks it equals Shem's `--version`.
+  - With no module path (an application given to `Cli.run`), `info`
+    comes from the `package.json` nearest the working folder.
+  - `shem schema` without `--openapi` prints one `shem:` line (criterion
+    8), not the help sketch's second `see 'shem schema --help'` line;
+    the format is checked before the module. `-H` is refused, as
+    `describe` refuses it (nothing is sent). The inherited `--url`
+    keeps its shared help text ("call a deployment"): effect/cli's
+    shared flags have one description.
+  - Open questions: security schemes are left out (not proposed);
+    OpenAPI 3.2 (2025-09-19) has `itemSchema` on a media type for
+    sequential types (`application/x-ndjson` named among them), verified
+    in the 3.2.0 specification: it fits streams better, but this
+    document stays 3.1 as the ticket asks, the line schema under
+    `schema` with its description saying so; a move to 3.2 is for a
+    later ticket. The Worker's `POST /call` and 503 are not in the
+    document, and are named in the docs (guide, guides/http.md).
+  - The providers' checks (`T61-CF1`, `router-openapi`) compare a
+    method (call, submit, attach, create), a stream and functions with
+    Http.handler's answers, and a triggered call, a 400 and a 404.

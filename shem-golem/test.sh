@@ -300,6 +300,10 @@ fi
 if part shared; then
 hr=$(checked http-receipts 2 node scripts/http-receipts.mjs "$run" 2>&1) || fail=1
 echo "$hr"
+# the router answers Http.openApi's document as Http.handler does (ticket 61): each operation's request built from
+# its examples, a status it lists, a body its schema accepts, the same answer as in process
+oa=$(checked openapi 2 node scripts/openapi.mjs "$run" 2>&1) || fail=1
+echo "$oa"
 # each call's helper agents are deleted once it ends (ticket 10): a waiter, a function's worker and input agents (a
 # receiving function's too), an inbox read by a waiter, by the router, and one whose router's caller went away
 uuid='[0-9a-f]\{8\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{12\}'

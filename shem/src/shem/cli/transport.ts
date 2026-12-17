@@ -17,11 +17,11 @@ export interface Shared { readonly app: Option.Option<string>; readonly url: Opt
 
 /**
  * The application (loaded, or given to `Cli.run`), the deployment, and the headers: a mistake if neither is there
- * (`needsModule`: the command, `list` or `describe`, which only a module can answer). Flags over the target (`--target`, `$SHEM_TARGET`) over
+ * (`needsModule`: the command, `list`, `describe` or `schema`, which only a module can answer). Flags over the target (`--target`, `$SHEM_TARGET`) over
  * the environment: `--url` over its `url` over `$SHEM_URL`; `--app` over its `app` over `$SHEM_APP` and package.json;
  * a `-H` replaces the target's header of its name, and is added to the rest.
  */
-export const whereOf = (shared: Shared, needsModule: false | "list" | "describe" = false) => Effect.gen(function* () {
+export const whereOf = (shared: Shared, needsModule: false | "list" | "describe" | "schema" = false) => Effect.gen(function* () {
   const target = yield* selectedTarget(shared.target)
   const t = Option.getOrUndefined(target)
   if (t !== undefined && t.url === undefined) {

@@ -65,6 +65,7 @@ shem attach <receipt>                wait for a submitted call
 shem create <actor> [argument]       create an actor with a fresh key
 shem list [actor]                    list actors, methods and functions
 shem describe <target> [method]      one target in full, with examples
+shem schema --openapi                the HTTP surface as OpenAPI 3.1
 shem targets                         list the named targets (shem.json)
 shem completion <shell>              a shell completion script
 ```
@@ -126,6 +127,7 @@ the flags.
 | `--idempotency-key <key>` | the call's key, for its implementation |
 | `--at <time>` | `trigger` at an RFC 3339 time |
 | `--json` | `list`, `describe` and `targets` as JSON |
+| `--openapi` | `schema`'s format, OpenAPI 3.1 (required) |
 
 ## Output
 
@@ -302,6 +304,53 @@ load, and, as `list`, it needs the module also with `--url`. A key in
 the target (`describe counter null add`), extra words or `-H` are usage
 mistakes; a target that is not there prints the router's words and the
 hint, exit 2.
+
+## The OpenAPI document
+
+`schema --openapi` prints the application's HTTP surface as an OpenAPI
+3.1 document, for an OpenAPI client generator, an API client or viewer,
+or a coding agent with an OpenAPI tool. It is
+[`Http.openApi`](/docs/guides/http/#an-openapi-document)'s document:
+a path for each actor's create, each method's call, submit and attach,
+and each function; the bodies' JSON Schemas from the Schemas (the
+dialect `list --json` prints); NDJSON for streams; the headers; and
+each status with its body.
+
+```sh
+shem schema --openapi > openapi.json
+shem schema --openapi | jq -r '.paths | keys_unsorted[]'
+# /counter
+# /counter/{key}/next
+# /counter/{key}/next/receipts
+# /counter/{key}/next/receipts/{handle}
+# /counter/{key}/add
+# ...
+# /fn/greet
+```
+
+`info` is the `name` and `version` of the `package.json` nearest the
+module, with the Shem that wrote it as `x-shem-version`; `--url` (or
+`SHEM_URL`) sets `servers`, else there are none:
+
+```sh
+shem schema --openapi --url https://counter.example | jq -c '.info, .servers'
+# {"title":"shem","version":"0.1.0","x-shem-version":"0.1.0"}
+# [{"url":"https://counter.example"}]
+```
+
+The document is indented on a terminal and compact in a pipe, and the
+same definitions print the same bytes, so it can be committed and CI can
+check it: `shem schema --openapi | diff - openapi.json`. As `describe`,
+`schema` reads the module only (the Layer is never built, nothing is
+sent) and takes no `-H`. The format is required: `--openapi` is the one
+format, and Shem's own description, with JSON Schemas, is
+`list --json`:
+
+```sh
+shem schema
+# shem: schema needs a format: --openapi (Shem's own JSON Schemas: shem list --json)
+#                          (exit 2)
+```
 
 ## Create, trigger, submit and attach
 

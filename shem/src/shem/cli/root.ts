@@ -3,7 +3,7 @@
  * entry and re-exports from here; the modules of `cli/`:
  *
  *     root.ts       this: the command tree, `run`, `main`, the Node layer
- *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts describe.ts serve.ts
+ *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts describe.ts schema.ts serve.ts
  *                   one command each (call and trigger share `send.ts`)
  *     targets.ts    `shem targets`, and the named targets (shem.json) that --target picks: lookup, ${NAME}, deploy's record
  *     completion.ts `shem completion <shell>`, a script made from the tree; `shem __complete`, a target's candidates
@@ -39,6 +39,7 @@ import { describe } from "./describe.js"
 import { Done, prettyCause } from "./errors.js"
 import { config, helpArgs } from "./help.js"
 import { list } from "./list.js"
+import { schema } from "./schema.js"
 import { servedUntilStopped, serve } from "./serve.js"
 import { root } from "./shared.js"
 import { submit } from "./submit.js"
@@ -47,7 +48,7 @@ import { trigger } from "./trigger.js"
 import { version } from "./version.js"
 
 /** The commands, in the order help lists them: one line each. */
-const commands = [call, trigger, submit, attach, create, list, describe, targets, serve, completion] as const
+const commands = [call, trigger, submit, attach, create, list, describe, schema, targets, serve, completion] as const
 
 /** The root: its shared flags, a description holding the forms, and the commands. */
 const shem = root.pipe(

@@ -79,6 +79,7 @@
     "alarm-refused.mjs": {"oks": 5, "wall": 3, "cpu": 4.1, "kind": "cpu", "deadline": 204},
     "trigger-refused.mjs": {"oks": 4, "wall": 5.3, "cpu": 1.8, "kind": "timer", "deadline": 204},
     "ticket25-actor-trigger-at.mjs": {"oks": 4, "wall": 9.6, "cpu": 2.4, "kind": "timer", "deadline": 204},
+    "ticket61-openapi.mjs": {"oks": 1, "wall": 2.5, "cpu": 2, "kind": "cpu", "deadline": 204},
     "properties-addresses.mjs": {"oks": 3, "wall": 1.8, "cpu": 2.1, "kind": "cpu", "deadline": 204},
     "properties-timers.mjs": {"oks": 1, "wall": 7.8, "cpu": 7.1, "kind": "cpu", "deadline": 204},
     "properties-limits.mjs": {"oks": 2, "wall": 7.5, "cpu": 6, "kind": "cpu", "deadline": 204},

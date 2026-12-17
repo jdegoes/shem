@@ -2,13 +2,13 @@
  *  constructor, then every method), one of its methods, or a function; each Schema briefly, as `list` writes it, with
  *  its annotations, an example argument, and the `shem` and `curl` lines that call it. `--json`: one document, each
  *  Schema as its JSON Schema. */
-import { Arbitrary, Console, Effect, Option, SchemaAST } from "effect"
+import { Console, Effect, Option, SchemaAST } from "effect"
 import type { Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { type ActorDefinitionBase, canonicalKey } from "../internal/actor.js"
 import type { Definition, Signature } from "../internal/function.js"
 import { methodOf } from "../internal/host.js"
-import { fromJson, toJson } from "../internal/json.js"
+import { encoded, type Example, exampleOf as exampleNow } from "../internal/openapi.js"
 import { keySegment } from "../internal/path.js"
 import { takesNothingOf } from "../internal/tools.js"
 import { actorsOf, type App, functionsOf, receives, streams } from "./app.js"
@@ -72,33 +72,8 @@ export const describe = Command.make("describe", {
 
 // ---------------------------------------------------------------- examples
 
-/** An example of a Schema's values, as its JSON (`json`), or why there is none. A singleton's key is `null`. */
-type Example = { readonly _tag: "Made"; readonly json: unknown } | { readonly _tag: "None"; readonly why: string }
-/** The fixed seed every example is generated from: the same definitions print the same examples. */
-const SEED = 60
-/** A value's JSON through its Schema, if it encodes and its JSON decodes again. */
-const encoded = (s: Schema.Top, v: unknown): { readonly json: unknown } | undefined => {
-  try { const json = toJson(s, v); fromJson(s, json); return { json } } catch { return undefined }
-}
-/**
- * The Schema's first `examples` annotation that encodes (and decodes again); else the smallest value generated from
- * the Schema with a fixed seed (Effect's arbitrary, shrunk: `0`, `""`, `[]`, the fewest optional keys) that does.
- * `key`: a constructor's, `null` for a singleton.
- */
-const exampleOf = (s: Schema.Top, key = false): Effect.Effect<Example> => {
-  if (key && takesNothingOf(s)) return Effect.succeed({ _tag: "Made", json: null })
-  const given = SchemaAST.resolve(s.ast)?.examples
-  if (Array.isArray(given)) for (const e of given) { const j = encoded(s, e); if (j !== undefined) return Effect.succeed({ _tag: "Made", ...j }) }
-  let arbitrary: Arbitrary.Arbitrary<unknown>
-  try { arbitrary = Arbitrary.schema(s as never) } catch (e) { return Effect.succeed({ _tag: "None", why: `its Schema has no generator (${firstLine(e).replace(/^Unable to derive an arbitrary for /, "")}); give it an examples annotation` }) }
-  return Arbitrary.checkEffect(arbitrary, (v) => encoded(s, v) === undefined, { seed: SEED, runs: 100, size: 3 }).pipe(
-    Effect.map((r): Example => {
-      if (r._tag === "Falsified") { const j = encoded(s, r.shrunkInput) ?? encoded(s, r.initialInput); if (j !== undefined) return { _tag: "Made", ...j } }
-      return r._tag === "Exhausted" ? { _tag: "None", why: "its Schema's filters rejected every value tried; give it an examples annotation" }
-        : { _tag: "None", why: "no value tried encodes to JSON and decodes again; give it an examples annotation" }
-    }),
-    Effect.catchCause((cause) => Effect.succeed<Example>({ _tag: "None", why: `its Schema's generator failed: ${firstLine(cause)}` })))
-}
+// (`Example`, `exampleOf`: `internal/openapi.ts`'s, so `Http.openApi`'s document has the same examples)
+const exampleOf = (s: Schema.Top, key = false): Effect.Effect<Example> => Effect.sync(() => exampleNow(s, key))
 
 // ---------------------------------------------------------------- a target in full
 

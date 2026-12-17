@@ -95,7 +95,7 @@ export const Application = Context.Reference<Option.Option<App>>("shem/cli/Appli
 /** The module's absolute path: `--app` (or a target's `app`, given in its place), else `$SHEM_APP`, else the nearest
  *  `package.json`'s `"shem": {"app": ...}`, resolved against that file's folder (a `"shem"` without `"app"`, say
  *  one with only `"targets"`, names no module). */
-const modulePath = (given: Option.Option<string>) => Effect.gen(function* () {
+export const modulePath = (given: Option.Option<string>) => Effect.gen(function* () {
   const path = yield* Path.Path
   const env = yield* Config.option(Config.String("SHEM_APP")).pipe(Effect.orElseSucceed(() => Option.none<string>()))
   const flag = Option.isSome(given) ? given : env

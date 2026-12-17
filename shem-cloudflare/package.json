@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "@types/node": "24.10.1",
+    "ajv": "^8.20.0",
     "esbuild": "0.28.2",
     "miniflare": "4.20260730.0",
     "typescript": "5.9.3"

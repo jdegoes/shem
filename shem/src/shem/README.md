@@ -1422,6 +1422,41 @@ puts a handler under a prefix, so an API and webhooks share a server;
 the prefix is read as a request's path is, each segment decoded and its
 dot segments (`.`, `%2e`) resolved.
 
+`Http.openApi(definitions, options?)` describes these routes as an
+OpenAPI 3.1 document, for client generators, API tools and agents: each
+actor's create, each method's call, submit and attach, each function's
+call; the bodies' JSON Schemas (the JSON side, as `shem list --json`
+prints them, with their annotations; a Schema's definitions under
+`components.schemas`); NDJSON for a call that streams or receives (its
+schema is one line's, `{element}`, `{result}`, `{error}`,
+`{interrupted}` or `{defect}`; for a body, `{argument}` then
+`{element}`); the `Idempotency-Key`, `Prefer` and `Trigger-At` headers
+(the last two only where a call neither streams nor receives); and each
+status with its body: 200 or 202, 400 with `issues`, 404, 409, 422
+only where an error is declared (a stream's error is a line), and 500.
+Operation ids are dotted (`counter.add`, `counter.add.submit`,
+`counter.add.attach`, `fn.greet`), with one tag per actor and
+`functions`; examples are `shem describe`'s. `options` are `title` and
+`version` (`info`; else `shem application` and `0.0.0`) and `servers`,
+base URLs. The same definitions give the same document, so it can be
+committed and diffed. Every provider's router answers the same routes,
+so one document serves them all. No router serves it (an application's
+API is not listed to anonymous callers): serve it yourself, behind your
+verifier:
+
+```ts
+const doc = JSON.stringify(
+  Http.openApi([Counter, Greet], { title: "counter", version: "1.0.0" }))
+const openapi = Http.verified(partnerToken)(async () => new Response(doc,
+  { headers: { "content-type": "application/json" } }))
+const docs = Http.mounted("/openapi.json")(openapi)
+```
+
+The document says nothing of `Http.verified` (the definitions do not
+know of it), nor of what only one provider adds: the Cloudflare
+Worker's own `POST /call`, and its 503 with `Retry-After` while its
+functions' Layer builds.
+
 ## The command line
 
 The `shem` command calls an application's actors and functions from a
@@ -1450,6 +1485,7 @@ shem trigger counter '{"start":0}' next --at 2026-12-24T09:00:00Z
 shem submit counter '{"start":0}' next | shem attach @-
 shem list counter --json
 shem describe counter add                      # in full, with examples
+shem schema --openapi > openapi.json           # the HTTP surface, OpenAPI 3.1
 source <(shem completion bash)                 # Tab completion
 ```
 
@@ -1459,9 +1495,9 @@ source <(shem completion bash)                 # Tab completion
   <method> [argument]` (prints the receipt), `attach <receipt>` (a JSON
   word, `@file` or `@-`; prints as `call` does), `create <actor>
   [argument]` (prints `{"key": "create:..."}`), `list [actor]`,
-  `describe <target> [method]`, `targets [--json]` (the named targets,
-  below), `serve` (the application on a port, below) and
-  `completion <shell>`. `-h`,
+  `describe <target> [method]`, `schema --openapi`, `targets [--json]`
+  (the named targets, below), `serve` (the application on a port,
+  below) and `completion <shell>`. `-h`,
   `--help`, `<command> --help` and `help [command]` print the usage on
   stdout (exit 0); `--version` prints Shem's version; `shem` alone
   prints the usage on stderr, and a mistake one line and where the
@@ -1517,6 +1553,15 @@ source <(shem completion bash)                 # Tab completion
   and why. `--json` gives one document, the Schemas as `list --json`'s
   and `commands` as the text's lines. It reads the module only: the
   Layer is never built and nothing is sent.
+- **`schema --openapi`** prints the application's HTTP surface as an
+  OpenAPI 3.1 document, `Http.openApi`'s (see Events and HTTP): `info`
+  from the `package.json` nearest the module (its `name` and `version`)
+  and Shem's version as `x-shem-version`; `servers` from `--url` (or
+  `$SHEM_URL`), else none. Indented on a terminal, compact in a pipe;
+  the same definitions print the same bytes, so CI can check a committed
+  copy (`shem schema --openapi | diff - openapi.json`). The format flag
+  is required (`--openapi`, the one format: Shem's own JSON Schemas are
+  `list --json`); it reads the module only, and takes no `-H`.
 - **`--url <base>`** (default `$SHEM_URL`) calls a deployment, printing
   and exiting as in process; the module is optional and its Layer never
   built; it must be `http://` or `https://`. `-H 'Name: value'`
@@ -2252,7 +2297,7 @@ The names follow a few rules, so one can be guessed from another:
 | `Idempotency.ts` | idempotency keys in context, and their derivation |
 | `Invocation.ts` | receipts and re-attaching to submitted invocations |
 | `Timer.ts`, `Policy.ts`, `Budget.ts` | timers, retries and timeouts, budgets |
-| `Http.ts` | a fetch handler over actors; a client provider; webhooks |
+| `Http.ts` | a fetch handler over actors; a client; webhooks; OpenAPI |
 | `Cli.ts` | the `shem` command (`shem/cli`): `Cli.app`, `Cli.run`, `Cli.main` |
 | `cli/*` | `Cli.ts`'s modules, one per command; the tree in `cli/root.ts` |
 | `Mcp.ts` | MCP both ways, through Effect AI |
@@ -2271,6 +2316,7 @@ The names follow a few rules, so one can be guessed from another:
 | `internal/requirements.ts` | requirements computed from implementation types |
 | `internal/registry.ts` | the untyped registry |
 | `internal/path.ts` | actor keys as URL path segments; JSON Schema refs |
+| `internal/openapi.ts` | `Http.openApi`'s document; JSON Schemas; examples |
 
 Run `npm test` and `npm run properties` in `code/shem`. Both run their
 files side by side through `test/run.mjs` and `test/run-file.mjs`,

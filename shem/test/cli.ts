@@ -19,6 +19,7 @@ import { methodOf } from "../src/shem/internal/host.js"
 import { fromJson } from "../src/shem/internal/json.js"
 import { capturedPromise as run, type Captured, type CaptureOptions } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
+import { Validator } from "@seriousme/openapi-schema-validator"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const root = resolve(".")
@@ -650,6 +651,49 @@ const main = async () => {
   assert.deepEqual(JSON.parse((await import("node:fs")).readFileSync(join(none, "shem.json"), "utf8")), { targets: { staging: { url: "https://new.example.com", provider: "cloudflare" } } })
   recorder.server.close()
   ok("CLI17 named targets: shem.json or package.json's \"shem\": {\"targets\"} (the nearer wins, both a mistake), --target over $SHEM_TARGET, flags over the target over the environment, ${NAME} expanded ($${ literal, unset a mistake), literal credentials warned about, every refusal, shem targets [--json], deploy's record")
+
+  // ---------------------------------------------------------------- CLI18 schema --openapi (ticket 61)
+  const schemaRun = (args: ReadonlyArray<string>, options: CaptureOptions = {}) => call(["schema", ...args], options)
+  const printed = await schemaRun(["--openapi"])
+  expect(printed, { code: 0, err: [] }, "schema --openapi")
+  assert.equal(printed.out.length, 1, "compact in a pipe: one line")
+  const document = JSON.parse(printed.out[0]!) as Record<string, any>
+  const checked = await new Validator().validate(document as never)
+  assert.ok(checked.valid, `an OpenAPI 3.1 validator accepts it: ${String(JSON.stringify(checked.errors)).slice(0, 1000)}`)
+  assert.ok(!(await new Validator().validate({ openapi: "3.1.0", paths: {} } as never)).valid, "(and refuses a document without info)")
+  assert.deepEqual(document.info, { title: "shem", version: version, "x-shem-version": version }, "info from the nearest package.json; Shem's version")
+  assert.equal("servers" in document, false, "no servers without --url")
+  assert.deepEqual(document, Http.openApi([Counter, Ticker, Greet, Boom, Countdown, Double, Whose], { title: "shem", version }), "Http.openApi's document, for the same definitions and package data")
+  assert.deepEqual(await schemaRun(["--openapi"]), printed, "two runs, the same bytes")
+  const onTty = await schemaRun(["--openapi"], { isTTY: true })
+  assert.ok(onTty.out.length > 1 && onTty.out[0] === "{" && JSON.stringify(JSON.parse(onTty.out.join("\n"))) === printed.out[0], "indented on a terminal")
+  assert.deepEqual((await shem(["schema", "--openapi", "--app", appPath])).out, printed.out, "and in another process")
+  // (the package.json nearest the module, not the working folder's)
+  const elsewhere = tempDir(join(root, ".cli-schema-"))
+  writeFileSync(join(elsewhere, "package.json"), JSON.stringify({ name: "my-app", version: "2.0.0" }))
+  writeFileSync(join(elsewhere, "app.mjs"), `export { default } from ${JSON.stringify(appPath)}\n`)
+  assert.deepEqual(JSON.parse((await shem(["schema", "--openapi", "--app", join(elsewhere, "app.mjs")])).out[0]!).info, { title: "my-app", version: "2.0.0", "x-shem-version": version })
+  // --url: the document's server, and nothing sent
+  let schemaRequests = 0
+  const watched = await listen((req, res) => { schemaRequests++; req.resume(); res.writeHead(200, { "content-type": "application/json" }); res.end("null") })
+  assert.deepEqual(JSON.parse((await schemaRun(["--openapi", "--url", "https://x.example"])).out[0]!).servers, [{ url: "https://x.example" }])
+  assert.deepEqual(JSON.parse((await schemaRun(["--openapi", "--url", `${watched.base}/`])).out[0]!).servers, [{ url: watched.base }])
+  assert.deepEqual(JSON.parse((await schemaRun(["--openapi"], { env: { SHEM_URL: watched.base } })).out[0]!).servers, [{ url: watched.base }], "$SHEM_URL")
+  assert.equal(schemaRequests, 0, "schema sends no request")
+  watched.server.close()
+  // the mistakes: one shem: line, nothing on stdout, exit 2
+  expect(await schemaRun([]), { code: 2, out: [], err: ["shem: schema needs a format: --openapi (Shem's own JSON Schemas: shem list --json)"] }, "no format")
+  usage(await shem(["schema", "--openapi"], { cwd: tempDir(join(root, ".cli-schema-")) }), /^shem: schema reads the application's definitions, so it needs its module: [^\n]*$/, "no module")
+  usage(await run(["schema", "--openapi", "--app", join(dir, "nope.js")]), /^shem: cannot load .*nope\.js: no such file$/, "a module that does not load")
+  usage(await run(["schema", "--openapi", "--app", join(root, "dist", "test", "cli-bad.js")]), /^shem: \S+ does not default-export Cli\.app\(definitions, layer\)$/, "a module without Cli.app")
+  usage(await schemaRun(["--openapi", "--url", "ftp://x.example"]), /^shem: --url "ftp:\/\/x\.example" is not an http:\/\/ or https:\/\/ URL/, "a non-http --url")
+  usage(await schemaRun(["--openapi", "--url", "https://x.example", "-H", "Authorization: x"]), /^shem: schema sends nothing, so it takes no --header/, "-H")
+  for (const flag of [["--idempotency-key", "k"], ["--at", "2999-12-24T09:00:00Z"]]) assert.equal((await schemaRun(["--openapi", ...flag])).code, 2, `${flag[0]} is refused`)
+  for (const r of [await schemaRun([]), await schemaRun(["--openapi", "--url", "ftp://x"])]) assert.equal(r.err.length, 1, "one line")
+  // the Layer is never built
+  expect(await run(["schema", "--openapi", "--app", join(root, "dist", "test", "cli-app-broken.js")]), { code: 0, err: [] }, "a broken Layer's application has a document")
+  assert.ok((await run(["schema", "--help"])).out.some((l) => l.includes("OpenAPI 3.1")), "schema --help")
+  ok("CLI18 schema --openapi: a document an OpenAPI 3.1 validator accepts, Http.openApi's for the same definitions and package data (the package.json nearest the module); the same bytes each run, indented on a terminal; --url ($SHEM_URL) its servers, nothing sent; no format, no module, a broken module, a non-http --url, -H and the flags that send refused (exit 2, one line); the Layer never built")
 
   plain.server.close(); signed.server.close(); tokened.server.close(); html.server.close()
   await Effect.runPromise(Scope.close(scope, Exit.void))

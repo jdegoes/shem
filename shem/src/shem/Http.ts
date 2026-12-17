@@ -73,6 +73,7 @@ const unavailableJson = (j: unknown): boolean =>
   isUnavailableFields(typeof j === "object" && j !== null ? (j as { unavailable?: unknown }).unavailable : undefined)
 import { methodOf } from "./internal/host.js"
 import { keyOfSegment, keySegment } from "./internal/path.js"
+import { openApi as openApiOf, type OpenApiDocument, type OpenApiOptions } from "./internal/openapi.js"
 import { fresh, IdempotencyKey } from "./Idempotency.js"
 
 /** A path of no route's shape (404), and the routes there are. */
@@ -413,6 +414,22 @@ const lineReader = (body: Request["body"]) => {
     }
   }, { /** A line read back, to be read again first. */ unshift: (line: string) => { buffered.unshift(line) } })
 }
+
+/**
+ * The OpenAPI 3.1 document of the routes `Http.handler(...definitions)` answers (every Shem router answers the same):
+ * each actor's create (`POST /<actor>`), each method's call, submit and attach, each function's call; their bodies'
+ * JSON Schemas from the definitions' Schemas, NDJSON for a call that streams or receives (the schema one line's),
+ * the `Idempotency-Key`, `Prefer` and `Trigger-At` headers, and each status with its body. `shem schema --openapi`
+ * prints the same document. `options`: `title` and `version` (`info`; else "shem application" and "0.0.0"), and
+ * `servers`, base URLs. No router serves it (decision 487): an application that wants to serves it itself, behind
+ * its own verifier:
+ *
+ *     const doc = JSON.stringify(Http.openApi([Counter, Greet], { title: "counter", version: "1.0.0" }))
+ *     const docs: Http.Handler = async () => new Response(doc, { headers: { "content-type": "application/json" } })
+ *     const handle = Http.verified(partnerToken)(docs)
+ */
+export const openApi: (definitions: ReadonlyArray<ActorDefinitionBase<any, any, any> | Fn<any>>, options?: OpenApiOptions) => OpenApiDocument = openApiOf
+export type { OpenApiDocument, OpenApiOptions }
 
 /** A fetch handler. */
 export type Handler = (request: Request) => Promise<Response>

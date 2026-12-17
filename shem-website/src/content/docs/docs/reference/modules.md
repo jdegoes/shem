@@ -65,7 +65,7 @@ The package is not published to npm. Build it from `shem` as the
 | `Idempotency.ts` | idempotency keys in context, and their derivation |
 | `Invocation.ts` | receipts and re-attaching to submitted invocations |
 | `Timer.ts`, `Policy.ts`, `Budget.ts` | timers, retries and timeouts, budgets |
-| `Http.ts` | a fetch handler over actors; a client provider; webhooks |
+| `Http.ts` | a fetch handler over actors; a client; webhooks; OpenAPI |
 | `Cli.ts` | the `shem` command (`shem/cli`), on `effect/cli` |
 | `cli/*` | `Cli.ts`'s modules, one per command; the tree in `cli/root.ts` |
 | `Mcp.ts` | MCP both ways, through Effect AI |
@@ -104,6 +104,7 @@ API and may change at any time.
 | `internal/registry.ts` | the untyped registry |
 | `internal/tools.ts` | tools: one descriptor, for harnesses and Effect AI |
 | `internal/path.ts` | actor keys as URL path segments; JSON Schema refs |
+| `internal/openapi.ts` | `Http.openApi`'s document; JSON Schemas; examples |
 
 ## Providers outside the package
 
