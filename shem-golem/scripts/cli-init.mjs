@@ -44,7 +44,11 @@ runWithChildren(async (spawn) => {
   const own = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
   assert.deepEqual(pkg.shem, { app: "./dist/app.js", provider: "golem-local" })
   assert.equal(pkg.dependencies["@golemcloud/effect-golem"], own.dependencies["@golemcloud/effect-golem"], "the SDK at this package's version")
-  assert.equal(pkg.dependencies["shem-golem"], `file:${root}`)
+  // (the shem-golem beside the shem that ran init: this package, or, in test:parallel's clone, whose core is a link to
+  // the checkout's, the checkout's own copy of it)
+  const dep = pkg.dependencies["shem-golem"]
+  assert.ok(typeof dep === "string" && dep.startsWith("file:"), `shem-golem is a file: dependency: ${dep}`)
+  assert.equal(JSON.parse(readFileSync(join(dep.slice(5), "package.json"), "utf8")).name, "shem-golem", `${dep} is shem-golem`)
   await npm("install", "--prefer-offline")
   await npm("run", "build")
   assert.match((await npm("test")).out.join("\n"), /pass 3\n[^]*fail 0\n/, "its 3 tests pass")

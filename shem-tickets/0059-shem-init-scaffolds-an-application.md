@@ -269,3 +269,8 @@ EXAMPLES
   `shem deploy golem` against a local server (criterion 4) wait on
   ticket 76, whose checks belong in shem-golem's test.sh beside
   `scripts/cli-init.mjs`. Every other criterion holds, with a test.
+- 2026-12-17: CLI-INIT-GL1 failed shem-golem's test:parallel setup (it
+  passed run alone): in parallel's clone the core is a link to the
+  checkout's, so `init` names the checkout's shem-golem, and the check
+  wanted the clone's path. It now asks for a `file:` dependency on a
+  directory holding the shem-golem package.
