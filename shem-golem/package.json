@@ -3,6 +3,9 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "exports": {
+    "./local": "./local.mjs"
+  },
   "dependencies": {
     "@golemcloud/effect-golem": "2.0.4",
     "effect": "4.0.0",

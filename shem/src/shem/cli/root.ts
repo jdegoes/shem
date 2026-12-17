@@ -9,8 +9,11 @@
  *     targets.ts    `shem targets`, and the named targets (shem.json) that --target picks: lookup, ${NAME}, deploy's record
  *     completion.ts `shem completion <shell>`, a script made from the tree; `shem __complete`, a target's candidates
  *     help.ts       `shem help [command]`, and how help and usage mistakes are written
- *     shared.ts     the flags every command shares (--app, --url, --header, --target): `yield* root` reads them
- *     app.ts        `Cli.app`, the module lookup (--app, $SHEM_APP, package.json) and loading
+ *     shared.ts     the flags every command shares (--app, --provider, --golem-server, --url, --header, --target)
+ *     app.ts        `Cli.app`, its two forms (nothing Node's: cloudflare-local bundles it into a Worker)
+ *     module.ts     the module lookup (--app, $SHEM_APP, package.json) and loading
+ *     provider.ts   --provider: the choice, the module's form found, memory and sqlite started, the providers'
+ *                   packages' launchers (cloudflare-local, golem-local), one serve per store
  *     transport.ts  the requests: in process (the Layer, then `Http.handler`) or over --url (fetch)
  *     shapes.ts     try's arguments: a Schema's shape classes, and values generated from it (Effect's Arbitrary)
  *     args.ts       the words: keys, argument sources (JSON, @file, @-, pairs), targets; shared arguments and flags
@@ -32,7 +35,8 @@ import * as NodePath from "@effect/platform-node-shared/NodePath"
 import * as NodeRuntime from "@effect/platform-node-shared/NodeRuntime"
 import * as NodeStdio from "@effect/platform-node-shared/NodeStdio"
 import * as NodeTerminal from "@effect/platform-node-shared/NodeTerminal"
-import { type App, Application } from "./app.js"
+import type { App } from "./app.js"
+import { Application } from "./module.js"
 import { attach } from "./attach.js"
 import { call } from "./call.js"
 import { complete, completion, Tree } from "./completion.js"

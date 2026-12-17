@@ -1,0 +1,145 @@
+// `shem --provider cloudflare-local` (ticket 57): the application module bundled as a Worker (its entry `hostApp`,
+// src/app-host.ts, the entry ticket 75's `deploy cloudflare` generates) and run on Miniflare as this package's tests
+// run it (the binding SHEM to ShemActor, their compatibility date and flags), its Durable Object storage kept in
+// `.shem/cloudflare/` in the application's home, so keys outlive a command as on sqlite. Alarms fire only while
+// Miniflare runs (a command, or `shem serve`). The launcher the `shem` command finds as `shem-cloudflare/local`
+// (its `LocalProvider`, `shem/cli`): `start` gives the Worker's HTTP surface and its stop, or throws an Error saying
+// why it could not start (the command's exit 3).
+//
+// The bundle is made for a Worker (`platform: "neutral"`, as `npm run build` makes src/worker.ts): a Node module that
+// a Worker has with `nodejs_compat` stays an import, and any other (`node:sqlite`, `node:child_process`, ...) stops
+// the bundle, naming the import and the file that imports it. `shem/cli` in the module is bundled as `Cli.app` alone
+// (its `cli/app.js`): the rest of the command line is Node's.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { builtinModules } from "node:module"
+import { tmpdir } from "node:os"
+import { dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+const here = dirname(fileURLToPath(import.meta.url))
+/** The compatibility date and flags of this package's Miniflare tests. */
+export const COMPATIBILITY_DATE = "2026-08-01"
+/** The path an actor's object takes its eviction on (inside the Worker only: no route of its reaches it). */
+const EVICT = "/.shem/evict"
+export const COMPATIBILITY_FLAGS = ["nodejs_compat", "enable_request_signal"]
+/** Node's modules a Worker has with `nodejs_compat` (Cloudflare's list; the rest stop the bundle). */
+export const WORKER_NODE_MODULES = new Set(["assert", "assert/strict", "async_hooks", "buffer", "crypto", "diagnostics_channel", "dns", "dns/promises",
+  "events", "fs", "fs/promises", "http", "https", "net", "os", "path", "path/posix", "path/win32", "process", "punycode", "querystring", "stream",
+  "stream/consumers", "stream/promises", "stream/web", "string_decoder", "timers", "timers/promises", "tls", "url", "util", "util/types", "zlib"])
+const builtins = new Set(builtinModules.filter((m) => !m.startsWith("_")))
+
+/** An esbuild plugin: Node's modules a Worker has stay imports (`node:<name>`); any other stops the bundle. */
+const workerNode = {
+  name: "shem-worker-node",
+  setup(build) {
+    build.onResolve({ filter: /^(node:)?[a-z_][a-z0-9_/]*$/ }, (args) => {
+      const name = args.path.replace(/^node:/, "")
+      if (!args.path.startsWith("node:") && !builtins.has(name)) return undefined
+      if (WORKER_NODE_MODULES.has(name)) return { path: `node:${name}`, external: true }
+      return { errors: [{ text: `node:${name}, which a Worker does not have` }] }
+    })
+  }
+}
+/** An esbuild plugin: `shem/cli` (or Shem's own `Cli.js`) bundled as its `cli/app.js`, `Cli.app` alone. */
+const cliAppOnly = {
+  name: "shem-cli-app-only",
+  setup(build) {
+    build.onResolve({ filter: /(^shem\/cli$)|([\\/]Cli\.js$)/ }, async (args) => {
+      if (args.pluginData?.cliAppOnly) return undefined
+      const found = await build.resolve(args.path, { kind: args.kind, importer: args.importer, resolveDir: args.resolveDir, pluginData: { cliAppOnly: true } })
+      if (found.errors.length > 0 || !/[\\/]Cli\.(js|ts)$/.test(found.path)) return undefined
+      return { path: found.path.replace(/Cli\.(js|ts)$/, "cli/app.$1") }
+    })
+  }
+}
+
+/**
+ * The launcher, with how it imports esbuild and Miniflare (a test gives one that fails, for a missing Miniflare).
+ */
+export const make = (imports = { esbuild: () => import("esbuild"), miniflare: () => import("miniflare") }) => {
+  const tools = async () => {
+    let esbuild, Miniflare
+    try { esbuild = await imports.esbuild() } catch { throw new Error("esbuild is not installed beside shem-cloudflare (npm install -D esbuild): cloudflare-local bundles the module with it") }
+    try { ({ Miniflare } = await imports.miniflare()) } catch { throw new Error("Miniflare is not installed beside shem-cloudflare (npm install -D miniflare): cloudflare-local runs the Worker on it") }
+    return { esbuild, Miniflare }
+  }
+  return {
+  // (shem doctor: what start needs, found without bundling or starting anything)
+  check: async () => { await tools(); return "shem-cloudflare, esbuild and Miniflare installed (the Worker is bundled and started by each command)" },
+  start: async ({ module, home }) => {
+    const { esbuild, Miniflare } = await tools()
+    const work = mkdtempSync(join(tmpdir(), "shem-cloudflare-local-"))
+    const done = () => rmSync(work, { recursive: true, force: true })
+    const entry = join(work, "entry.mjs")
+    writeFileSync(entry, [
+      `import application from ${JSON.stringify(module)}`,
+      `import { hostApp } from ${JSON.stringify(join(here, "app-host.ts"))}`,
+      "const hosted = hostApp(application)",
+      "// (shem restart <actor> <key>: the object evicted (state.abort), reached through Miniflare's namespace only)",
+      "export class ShemActor extends hosted.ShemActor {",
+      "  constructor(state, env) { super(state, env); this.evictable = state }",
+      `  fetch(request) { return new URL(request.url).pathname === ${JSON.stringify(EVICT)} ? (this.evictable.abort("evicted by shem restart"), new Response("evicted")) : super.fetch(request) }`,
+      "}",
+      "export default hosted.worker", ""].join("\n"))
+    const out = join(work, "worker.mjs")
+    try {
+      await esbuild.build({ entryPoints: [entry], bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
+        outfile: out, external: ["cloudflare:*"], plugins: [workerNode, cliAppOnly], logLevel: "silent" })
+    } catch (e) {
+      done()
+      const first = e?.errors?.[0]
+      if (first !== undefined) {
+        const shown = (file) => { const r = relative(process.cwd(), file); return r !== "" && !r.startsWith("..") && !isAbsolute(r) ? r : file }
+        const where = first.location ? `${shown(resolve(first.location.file))}:${first.location.line}` : shown(module)
+        throw new Error(`the module cannot be bundled as a Worker: ${where} imports ${first.text}`)
+      }
+      throw new Error(`the module cannot be bundled as a Worker: ${String(e?.message ?? e).split("\n")[0]}`)
+    }
+    const store = join(home, ".shem", "cloudflare")
+    mkdirSync(store, { recursive: true })
+    // (Miniflare's own temporary folder, made in TMPDIR as it starts and removed without waiting at dispose: made in
+    // this one, which is removed once disposed; as test/miniflare-temp.mjs does)
+    const before = process.env.TMPDIR
+    process.env.TMPDIR = work
+    let mf
+    // (Miniflare's hook on SIGINT and SIGTERM exits 130 and 143 at once; the command's own handling, `serve`'s exit 0
+    // on a stop, stops it instead, through `stop`; its hook on the process's exit, which ends workerd, is kept)
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"].map((s) => [s, process.listeners(s)])
+    try {
+      mf = new Miniflare({
+        modules: true, scriptPath: out, modulesRoot: work, compatibilityDate: COMPATIBILITY_DATE, compatibilityFlags: COMPATIBILITY_FLAGS,
+        durableObjects: { SHEM: "ShemActor" }, durableObjectsPersist: store,
+        // (no request.cf: Miniflare would fetch it from the network and cache it in the working folder's .wrangler/)
+        cf: false,
+        // (the Worker's console: its stdout is the command's stdout, as an implementation's console is on memory; the
+        // runtime's own lines on stderr)
+        handleRuntimeStdio: (stdout, stderr) => { stdout.pipe(process.stdout, { end: false }); stderr.pipe(process.stderr, { end: false }) }
+      })
+    } finally { if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before }
+    const unhook = () => { for (const [s, kept] of signals) for (const l of process.listeners(s)) if (!kept.includes(l)) process.off(s, l) }
+    unhook()
+    try { await mf.ready; unhook() } catch (e) {
+      await mf.dispose().catch(() => undefined)
+      done()
+      throw new Error(`the Worker did not start: ${String(e?.message ?? e).split("\n")[0]}`)
+    }
+    return {
+      store,
+      handle: async (request) => {
+        const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer()
+        const r = await mf.dispatchFetch(request.url, { method: request.method, headers: [...request.headers], body, signal: request.signal })
+        return new Response(r.body, { status: r.status, statusText: r.statusText, headers: [...r.headers] })
+      },
+      // (one actor's object evicted: what it had not committed is lost, and it is restored from its storage when next
+      // reached; its callers reconnect and hear their calls' real ends)
+      evict: async (name) => {
+        const ns = await mf.getDurableObjectNamespace("SHEM")
+        await ns.get(ns.idFromName(name)).fetch(`https://shem${EVICT}`, { method: "POST", body: "{}" }).then((r) => r.body?.cancel(), () => undefined)
+      },
+      stop: async () => { await mf.dispose().catch(() => undefined); done() }
+    }
+  }
+  }
+}
+/** The launcher `shem --provider cloudflare-local` uses. */
+export const launcher = make()

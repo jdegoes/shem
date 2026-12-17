@@ -282,3 +282,12 @@ EXAMPLES
   `--url` form prints `{"restarted":false,"url":...,"crash":...}`.
 - 2026-12-16: open questions chosen. `kept` omitted for now (above);
   `"cut": false` exits 0 (nothing failed, as the spec chose).
+- 2026-12-16: ticket 57 met criterion 9: on `serve --provider
+  cloudflare-local`, the one-actor form evicts the actor's Durable
+  Object (`versions.ts` asks the version, on its `/.shem/evict`, which
+  the front does not forward from outside; the launcher reaches the
+  object through Miniflare's namespace and `state.abort`s it), and a
+  call in flight on it hears its real end; the whole application is
+  Miniflare stopped and started over `.shem/cloudflare/`, gracefully or
+  killed. shem-cloudflare's test/cli-local.mjs CLI-CF5. The golem-local
+  half waits on golem-local (ticket 57, on ticket 76).

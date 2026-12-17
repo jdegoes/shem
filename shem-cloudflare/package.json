@@ -4,6 +4,10 @@
   "license": "Apache-2.0",
   "type": "module",
   "description": "The Cloudflare provider for Shem: actors as Durable Objects, tested on Miniflare.",
+  "exports": {
+    "./local": "./src/local.mjs",
+    "./app-host": "./src/app-host.ts"
+  },
   "scripts": {
     "reinstall": "node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf \"${npm_config_local_prefix:?}/node_modules/shem\" && npm install --silent'",
     "build": "node ../shem/test/lock.mjs hold build -- 'esbuild src/worker.ts --bundle --format=esm --platform=neutral --main-fields=module,main --target=es2022 --outfile=dist/worker.mjs --external:cloudflare:*'",

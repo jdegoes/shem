@@ -1,0 +1,143 @@
+// `shem --provider cloudflare-local` (ticket 57): a module without its provider (test/cli-app.ts) bundled as a Worker
+// (src/local.mjs, src/app-host.ts) and run on Miniflare. Each command prints and exits as on memory, keys and handles
+// aside; keys and receipts outlive a command (Durable Object storage in .shem/cloudflare/); a Node-only import, or a
+// missing Miniflare, exits 3 saying which; `shem serve --provider cloudflare-local` answers --url commands. The `shem`
+// command is the installed copy of the core's (node_modules/shem/bin/shem.mjs), in processes of its own.
+//
+// Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { tempDir } from "./temp.mjs"
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..")
+const bin = join(root, "node_modules", "shem", "bin", "shem.mjs")
+const app = join(root, "test", "cli-app.ts")
+const project = tempDir(join(tmpdir(), "shem-cf-cli-"))
+writeFileSync(join(project, "package.json"), JSON.stringify({ name: "p", shem: { app } }))
+const lines = (text) => text === "" ? [] : text.replace(/\n$/, "").split("\n")
+const shem = (args, options = {}) => new Promise((done) => {
+  const child = spawn(process.execPath, [bin, ...args], { cwd: options.cwd ?? project, env: { PATH: process.env.PATH ?? "", ...options.env } })
+  let out = "", err = ""
+  child.stdout.on("data", (b) => { out += b })
+  child.stderr.on("data", (b) => { err += b })
+  child.stdin.end(options.input ?? "")
+  child.on("close", (code) => done({ code: code ?? -1, out: lines(out), err: lines(err) }))
+})
+const same = (ls) => ls.map((l) => l.replace(/create:[0-9a-f-]{36}/g, "create:K").replace(/"handle":"[^"]*"/g, "\"handle\":\"H\""))
+const MEMORY_NOTE = /^shem: note: this application is on ShemProvider\.memory/
+
+let failed = false
+const check = async (name, f) => {
+  try { await f(); console.log(`ok - ${name}`) }
+  catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.stack ?? e?.message ?? e).split("\n").slice(0, 12).join("\n  ")}`) }
+}
+
+await check("CLI-CF1 on cloudflare-local, call, create, submit and trigger print and exit as on memory (keys and handles aside)", async () => {
+  for (const args of [["call", "counter", '{"start":1}', "add", "by:=2"], ["call", "fn/greet", "name=Ada"], ["call", "ticker", "null", "count", "to:=2"],
+    ["call", "fn/countdown", "from:=2"], ["call", "counter", '{"start":0}', "fail"], ["call", "fn/boom"], ["create", "counter", "start:=5"],
+    ["submit", "counter", '{"start":10}', "add", "by:=5"], ["trigger", "fn/greet", "name=Later"], ["call", "nosuch", "null", "x"]]) {
+    const onMemory = await shem([...args, "--provider", "memory"])
+    const onCloudflare = await shem([...args, "--provider", "cloudflare-local"])
+    assert.deepEqual([onCloudflare.code, same(onCloudflare.out)], [onMemory.code, same(onMemory.out)], `${args.join(" ")}: stdout and exit code`)
+    assert.deepEqual(onCloudflare.err, onMemory.err.filter((l) => !MEMORY_NOTE.test(l)), `${args.join(" ")}: stderr, but memory's note`)
+  }
+})
+
+await check("CLI-CF2 cloudflare-local keeps keys and receipts across commands, in .shem/cloudflare/ of the package.json naming the app", async () => {
+  const made = await shem(["create", "counter", "start:=5", "--provider", "cloudflare-local"])
+  assert.equal(made.code, 0, made.err.join("\n"))
+  const key = JSON.parse(made.out[0]).key
+  assert.deepEqual(await shem(["call", "counter", key, "next", "--provider", "cloudflare-local"], { cwd: tempDir(join(tmpdir(), "shem-cf-cwd-")), env: { SHEM_APP: app } }).then((r) => r.code), 2,
+    "(another home: --app's, the working folder, has no such key)")
+  assert.deepEqual(await shem(["call", "counter", key, "next", "--provider", "cloudflare-local"]), { code: 0, out: ["6"], err: [] }, "the key, called by a later command")
+  const submitted = await shem(["submit", "counter", '{"start":3}', "next", "--provider", "cloudflare-local"])
+  assert.equal(submitted.code, 0)
+  assert.deepEqual(await shem(["attach", "@-", "--provider", "cloudflare-local"], { input: submitted.out[0] }), { code: 0, out: ["4"], err: [] }, "a receipt one command printed attaches in another")
+  assert.ok(existsSync(join(project, ".shem", "cloudflare")), "the Durable Objects' storage")
+})
+
+await check("CLI-CF3 on cloudflare-local, an implementation importing a Node-only module exits 3 naming the import; a missing Miniflare exits 3; a module with its provider exits 2", async () => {
+  const node = await shem(["call", "fn/uname", "--provider", "cloudflare-local", "--app", join(root, "test", "cli-app-node.ts")])
+  assert.equal(node.code, 3)
+  assert.deepEqual(node.out, [])
+  assert.match(node.err.join("\n"), /^shem: cloudflare-local did not start: the module cannot be bundled as a Worker: .*cli-app-node\.ts:\d+ imports node:child_process, which a Worker does not have$/)
+  // (a package that resolves as shem-cloudflare does, whose launcher cannot import Miniflare)
+  const bare = tempDir(join(tmpdir(), "shem-cf-nomf-"))
+  mkdirSync(join(bare, "node_modules", "shem-cloudflare"), { recursive: true })
+  writeFileSync(join(bare, "package.json"), JSON.stringify({ name: "bare" }))
+  writeFileSync(join(bare, "app.mjs"), `export { default } from ${JSON.stringify(app)}\n`)
+  writeFileSync(join(bare, "node_modules", "shem-cloudflare", "package.json"), JSON.stringify({ name: "shem-cloudflare", type: "module", exports: { "./local": "./local.mjs" } }))
+  writeFileSync(join(bare, "node_modules", "shem-cloudflare", "local.mjs"),
+    `import { make } from ${JSON.stringify(join(root, "src", "local.mjs"))}\nexport const launcher = make({ esbuild: () => import(${JSON.stringify(import.meta.resolve("esbuild"))}), miniflare: () => import("miniflare-not-installed") })\n`)
+  assert.deepEqual(await shem(["call", "fn/greet", "--provider", "cloudflare-local", "--app", "app.mjs"], { cwd: bare }),
+    { code: 3, out: [], err: ["shem: cloudflare-local did not start: Miniflare is not installed beside shem-cloudflare (npm install -D miniflare): cloudflare-local runs the Worker on it"] })
+  const own = await shem(["call", "fn/g", "--provider", "cloudflare-local", "--app", join(root, "test", "cli-app-own.ts")])
+  assert.equal(own.code, 2)
+  assert.deepEqual(own.err, ["shem: this module's Layer includes its provider; leave it out, Cli.app(definitions, implementations), to choose one"])
+})
+
+/** `shem serve --provider cloudflare-local` in the project, once its ports file is there. */
+const serving = async (ports) => {
+  rmSync(ports, { force: true })
+  const child = spawn(process.execPath, [bin, "serve", "--port", "0", "--ports-file", ports, "--provider", "cloudflare-local"], { cwd: project, env: { PATH: process.env.PATH ?? "" } })
+  let err = ""
+  child.stderr.on("data", (b) => { err += b })
+  const ended = new Promise((done) => child.on("close", (code) => done(code)))
+  for (const until = Date.now() + 60_000; !existsSync(ports); await new Promise((go) => setTimeout(go, 50)))
+    if (Date.now() > until) { child.kill("SIGKILL"); throw new Error(`serve did not start: ${err}`) }
+  return { child, ended, err: () => err, info: JSON.parse(readFileSync(ports, "utf8")) }
+}
+
+await check("CLI-CF4 shem serve --provider cloudflare-local answers --url commands as serve on sqlite does", async () => {
+  const ports = join(project, "ports.json")
+  const { child, ended, err: said, info } = await serving(ports)
+  assert.deepEqual([info.provider, info.store], ["cloudflare-local", join(project, ".shem", "cloudflare")], "the ports file names the provider and its storage")
+  const made = await shem(["create", "counter", "start:=5", "--url", info.url])
+  assert.equal(made.code, 0, made.err.join("\n"))
+  assert.deepEqual(await shem(["call", "counter", JSON.parse(made.out[0]).key, "next", "--url", info.url]), { code: 0, out: ["6"], err: [] })
+  assert.deepEqual(await shem(["call", "ticker", "null", "count", "to:=1", "--url", info.url]), { code: 0, out: ['{"element":1}', '{"result":"done"}'], err: [] })
+  const submitted = await shem(["submit", "counter", '{"start":0}', "next", "--url", info.url])
+  assert.deepEqual(await shem(["attach", "@-", "--url", info.url], { input: submitted.out[0] }), { code: 0, out: ["1"], err: [] })
+  child.kill("SIGTERM")
+  assert.equal(await ended, 0)
+  assert.match(said(), /^shem: serving .* on cloudflare-local .*\.shem\/cloudflare \(Ctrl-C stops\)\n$/)
+})
+
+await check("CLI-CF5 shem restart behind serve --provider cloudflare-local: the whole application (graceful or --crash) keeps its objects' storage; one actor is its object evicted, and a call in flight on it still hears its real end (ticket 72's criterion 9)", async () => {
+  const ports = join(project, "ports-restart.json")
+  const s = await serving(ports)
+  try {
+    const url = s.info.url
+    const made = await shem(["create", "counter", "start:=5", "--url", url])
+    const key = JSON.parse(made.out[0]).key
+    assert.deepEqual((await shem(["call", "counter", key, "next", "--url", url])).out, ["6"])
+    for (const crash of [false, true]) {
+      const r = await shem(["restart", "--url", url, ...(crash ? ["--crash"] : [])])
+      assert.equal(r.code, 0, r.err.join("\n"))
+      assert.deepEqual(JSON.parse(r.out[0]).restarted, true)
+      assert.deepEqual((await shem(["call", "counter", key, "next", "--url", url])).out, [crash ? "8" : "7"], `after a ${crash ? "crash" : "restart"}, the actor's state kept`)
+    }
+    // (one actor: its object evicted while a call on it waits on a slow function)
+    const inFlight = shem(["call", "job", '{"n":"a"}', "run", "millis:=1500", "--url", url])
+    await new Promise((go) => setTimeout(go, 500))
+    const one = await shem(["restart", "--url", url, "job", '{"n":"a"}'])
+    assert.equal(one.code, 0, one.err.join("\n"))
+    const answered = JSON.parse(one.out[0])
+    assert.deepEqual([answered.restarted, answered.actor, answered.key], [true, "job", 'arg:{"n":"a"}'], "the eviction answered")
+    assert.deepEqual(await inFlight, { code: 0, out: ['"worked"'], err: [] }, "the call in flight hears its real end")
+    assert.match(s.err(), /\nshem: evicted job\/arg:\{"n":"a"\} in /, "said on serve's stderr")
+    // (the version's eviction path is not reachable through serve)
+    const outside = await fetch(`${url}/.shem/evict`, { method: "POST", body: JSON.stringify({ name: `counter/${key}` }) })
+    assert.equal(outside.status, 404, "the eviction path is no route from outside")
+    assert.deepEqual((await shem(["call", "counter", key, "next", "--url", url])).out, ["9"], "nothing evicted from outside")
+  } finally {
+    s.child.kill("SIGTERM")
+    assert.equal(await s.ended, 0)
+  }
+})
+
+process.exit(failed ? 1 : 0)

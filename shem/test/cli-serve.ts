@@ -5,11 +5,12 @@
 // 0.0.0.0's warning, and the mistakes (exit 2) and failures to serve (exit 3). Processes of their own (bin/shem.mjs),
 // for the signals; the refusals in this process (Cli.run).
 import assert from "node:assert/strict"
-import type { ChildProcess } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { type ChildProcess, spawnSync } from "node:child_process"
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, request } from "node:http"
 import type { AddressInfo } from "node:net"
 import { join, resolve } from "node:path"
+import * as Cli from "../src/shem/Cli.js"
 import application from "./cli-app.js"
 import { runWithChildren, type Spawn, spawnChild } from "./children.js"
 import { capturedPromise as run, type Captured } from "./cli-capture.js"
@@ -27,8 +28,8 @@ const sleep = (ms: number) => new Promise((go) => setTimeout(go, ms))
 const env = (more: Record<string, string> = {}) => ({ PATH: process.env.PATH ?? "", SHEM_SERVE_DB: db, ...more })
 
 /** bin/shem.mjs in a process of its own, to its end. */
-const shem = (args: ReadonlyArray<string>, more: Record<string, string> = {}) => new Promise<Captured>((done) => {
-  const child = spawnChild(process.execPath, [bin, ...args], { cwd: root, env: env(more) })
+const shem = (args: ReadonlyArray<string>, more: Record<string, string> = {}, cwd = root) => new Promise<Captured>((done) => {
+  const child = spawnChild(process.execPath, [bin, ...args], { cwd, env: env(more) })
   let out = "", err = ""
   child.stdout!.on("data", (b) => { out += b })
   child.stderr!.on("data", (b) => { err += b })
@@ -51,8 +52,8 @@ const expect = (got: Captured, want: { code: number; out?: ReadonlyArray<string>
 interface Serving { readonly child: ChildProcess; readonly info: Record<string, unknown>; readonly url: string; readonly out: () => string; readonly err: () => string; readonly ended: Promise<number> }
 /** `shem serve` started with a ports file, once the file is there (a request would be answered); `spawn` (test/children.ts) stops it
  *  when the file's scope closes, however the file ends. */
-const serving = async (spawn: Spawn, args: ReadonlyArray<string>, ports: string, more: Record<string, string> = {}): Promise<Serving> => {
-  const child = spawn(process.execPath, [bin, "serve", "--port", "0", "--ports-file", ports, ...args], { cwd: root, env: env(more) })
+const serving = async (spawn: Spawn, args: ReadonlyArray<string>, ports: string, more: Record<string, string> = {}, cwd = root): Promise<Serving> => {
+  const child = spawn(process.execPath, [bin, "serve", "--port", "0", "--ports-file", ports, ...args], { cwd, env: env(more) })
   let out = "", err = ""
   child.stdout!.on("data", (b) => { out += b })
   child.stderr!.on("data", (b) => { err += b })
@@ -175,7 +176,8 @@ const main = async (spawn: Spawn) => {
   usage(await inProcess(["--memory"]), /^shem: --memory chooses the provider of a module that leaves it out/, "--memory with a module that has its provider")
   usage(await inProcess(["--store", "x.db", "--memory"]), /^shem: --store and --memory are two stores: give one$/, "--store with --memory")
   usage(await inProcess(["--port", "70000"]), /^shem: --port 70000 is not a port \(0 to 65535/, "a port out of range")
-  for (const flag of [["--nope"], ["--provider", "sqlite"], ["--inspect"], ["--idempotency-key", "k"], ["--at", "2030-01-01T00:00:00Z"]])
+  usage(await inProcess(["--provider", "sqlite"]), /^shem: this module's Layer includes its provider; leave it out, Cli.app\(definitions, implementations\), to choose one$/, "--provider with a module that has its provider")
+  for (const flag of [["--nope"], ["--inspect"], ["--idempotency-key", "k"], ["--at", "2030-01-01T00:00:00Z"]])
     usage(await inProcess(flag), /^shem: [^\n]+\nshem: see 'shem serve --help'$/, `${flag[0]} is not serve's`)
   usage(await run(["serve"], { env: {} }), /^shem: no application module: give --app <module>, set \$SHEM_APP, or add "shem": \{"app": "\.\/dist\/app\.js"\} to package\.json$/, "no module")
   const taken = createServer()
@@ -184,7 +186,7 @@ const main = async (spawn: Spawn) => {
   expect(await inProcess(["--port", String(takenPort)]), { code: 3, out: [], err: new RegExp(`^shem: cannot listen on 127\\.0\\.0\\.1:${takenPort}: the port is in use$`) }, "a port in use")
   taken.close()
   expect(await run(["serve", "--port", "0", "--app", join(root, "dist", "test", "cli-app-broken.js")]), { code: 3, out: [], err: /^shem: the application did not start: the database is not there$/ }, "a Layer that fails")
-  ok("SERVE7 --url, -H, a store flag with a module that has its provider, --store with --memory, a bad port, an unknown flag (--provider, --inspect) and no module exit 2; a port in use or a Layer that fails exits 3 with one shem: line")
+  ok("SERVE7 --url, -H, a store flag with a module that has its provider, --store with --memory, a bad port, --provider with it, an unknown flag (--inspect) and no module exit 2; a port in use or a Layer that fails exits 3 with one shem: line")
 
   // ---------------------------------------------------------------- SERVE8 help
   const help = await run(["serve", "--help"])
@@ -193,5 +195,65 @@ const main = async (spawn: Spawn) => {
   for (const flag of ["--port", "--host", "--store", "--memory", "--ports-file", "--json", "--app"]) assert.ok(help.out.some((l) => l.includes(flag)), `serve --help names ${flag}`)
   assert.ok((await run(["--help"])).out.some((l) => /^\s+serve\s/.test(l)), "shem --help lists serve")
   ok("SERVE8 serve --help prints its flags on stdout (exit 0); shem --help lists serve")
+
+  // ---------------------------------------------------------------- SERVE9 a module without its provider (ticket 57)
+  const free = join(root, "dist", "test", "cli-app-without-provider.js")
+  const project = join(dir, "project")
+  mkdirSync(join(project, "sub"), { recursive: true })
+  writeFileSync(join(project, "app.mjs"), `export { default } from ${JSON.stringify(free)}\n`)
+  writeFileSync(join(project, "package.json"), JSON.stringify({ name: "p", shem: { app: "./app.mjs" } }))
+  const store = join(project, ".shem", "store.db")
+  const projectPorts = join(project, "ports.json")
+  // (ticket 56's criterion 1: the default store beside the package.json naming the app, provider "sqlite")
+  const d = await serving(spawn, [], projectPorts, {}, join(project, "sub"))
+  assert.deepEqual([d.info.provider, d.info.store], ["sqlite", store], "provider sqlite, the store's absolute path")
+  assert.ok(existsSync(store), ".shem/store.db made beside the package.json naming the app")
+  assert.match(d.err(), new RegExp(`^shem: serving .*app\\.mjs at ${d.url.replace(/\./g, "\\.")} on sqlite ${store.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(Ctrl-C stops\\)\n$`), "the start line names the store")
+  const made9 = await shem(["create", "counter", "start:=1", "--url", d.url])
+  const key9 = (JSON.parse(made9.out[0]!) as { key: string }).key
+  // (criterion 10: one process per store; a second serve exits 3, an in-process command exits 2, each naming the URL and pid)
+  const pid = d.child.pid
+  expect(await shem(["serve", "--port", "0"], {}, project), { code: 3, out: [], err: new RegExp(`^shem: \\.shem/store\\.db is served at ${d.url.replace(/\./g, "\\.")} \\(pid ${pid}\\); stop that server first, or reach it with --url ${d.url.replace(/\./g, "\\.")}\n?$`) }, "a second serve over the store")
+  expect(await shem(["call", "counter", key9, "next", "--provider", "sqlite"], {}, project), { code: 2, out: [], err: new RegExp(`^shem: \\.shem/store\\.db is served at ${d.url.replace(/\./g, "\\.")} \\(pid ${pid}\\); add --url ${d.url.replace(/\./g, "\\.")}$`) }, "an in-process command over it")
+  expect(await shem(["call", "counter", key9, "next", "--url", d.url]), { code: 0, out: ["2"] }, "the URL it names answers")
+  d.child.kill("SIGTERM")
+  assert.equal(await d.ended, 0)
+  assert.ok(!existsSync(`${store}.serve.json`), "the hold is let go on a stop")
+  expect(await shem(["call", "counter", key9, "next", "--provider", "sqlite"], {}, project), { code: 0, out: ["3"], err: /^$/ }, "once stopped, the store opens in process, its key kept")
+  // (a serve killed: its version, which holds the store in its name, ends with it and lets the store go)
+  const k = await serving(spawn, [], projectPorts, {}, project)
+  const holder = (JSON.parse(readFileSync(`${store}.serve.json`, "utf8")) as { pid: number; url: string; holder: number })
+  assert.deepEqual([holder.pid, holder.url], [k.child.pid, k.url], "held in the serve's name, its URL and pid")
+  assert.notEqual(holder.holder, k.child.pid, "by its version, the process with the store open")
+  k.child.kill("SIGKILL")
+  await k.ended
+  rmSync(projectPorts, { force: true }) // (its ports file, which the next serving would read before it is rewritten)
+  // (a hold whose holder is gone (killed, the file left) is taken over)
+  const dead = spawnSync(process.execPath, ["-e", ""]).pid
+  writeFileSync(`${store}.serve.json`, `${JSON.stringify({ pid: dead, url: "http://127.0.0.1:1", holder: dead })}\n`)
+  expect(await shem(["call", "counter", key9, "next", "--provider", "sqlite"], {}, project), { code: 0, out: ["4"], err: /^$/ }, "a dead holder's hold: the store opens in process")
+  const t = await serving(spawn, [], projectPorts, {}, project)
+  expect(await shem(["call", "counter", key9, "next", "--url", t.url]), { code: 0, out: ["5"] }, "taken over by the next serve")
+  t.child.kill("SIGTERM")
+  assert.equal(await t.ended, 0)
+  // (criterion 9: --memory, the note, no store; --store <file>; --provider)
+  const m = await serving(spawn, ["--memory"], projectPorts, {}, project)
+  assert.deepEqual([m.info.provider, m.info.store], ["memory", null], "--memory: provider memory, store null")
+  assert.match(m.err(), /on memory \(Ctrl-C stops\)\nshem: note: this application is on ShemProvider\.memory: nothing it keeps outlives the server\n$/, "--memory: the note")
+  m.child.kill("SIGTERM")
+  assert.equal(await m.ended, 0)
+  const own = join(project, "own.db")
+  const o = await serving(spawn, ["--store", "own.db"], projectPorts, {}, project)
+  assert.deepEqual([o.info.provider, o.info.store, existsSync(own)], ["sqlite", own, true], "--store <file>")
+  o.child.kill("SIGTERM")
+  assert.equal(await o.ended, 0)
+  const pm = await serving(spawn, ["--provider", "memory"], projectPorts, {}, project)
+  assert.equal(pm.info.provider, "memory", "--provider memory")
+  pm.child.kill("SIGTERM")
+  assert.equal(await pm.ended, 0)
+  const freeApp = (await import(free)).default as Cli.App
+  expect(await run(["serve", "--store", "x.db", "--provider", "memory"], { app: freeApp }), { code: 2, out: [], err: /^shem: --store and --provider both choose the provider: give one/ }, "--store with --provider")
+  expect(await run(["serve", "--provider", "cluster"], { app: freeApp }), { code: 2, out: [], err: /^shem: --provider cluster: Cluster is not offered in process/ }, "--provider cluster")
+  ok("SERVE9 a module without its provider: served on .shem/store.db beside the package.json naming it (provider sqlite, the store's path), or --store, --memory (the note, no store) or --provider; one process per store (a second serve exits 3, an in-process command exits 2, each naming the URL and pid; a killed holder taken over)")
 }
 runWithChildren(main)

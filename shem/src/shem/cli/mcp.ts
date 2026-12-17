@@ -29,6 +29,7 @@ import { describeActor, describeSignature } from "./list.js"
 import { hintOf } from "./output.js"
 import { root } from "./shared.js"
 import { sent, started, whereOf, type Where } from "./transport.js"
+import type { Run } from "./provider.js"
 import { version } from "./version.js"
 
 const allowWritesFlag = Flag.Boolean("allow-writes").pipe(
@@ -329,7 +330,7 @@ export const mcp = Command.make("mcp", { allowWrites: allowWritesFlag, maxElemen
   } else {
     const app = (where.app as Option.Some<App>).value
     // (the Layer, built once, lives until the server ends: so what create, submit and trigger leave lasts the session)
-    const { handle, memory } = yield* started(app)
+    const { handle, memory } = yield* started(app, (where.run as Option.Some<Run>).value)
     from = "the application"
     send = (path, init) => Effect.tryPromise({
       try: () => handle(new Request(`http://shem${path}`, { method: "POST", headers: init.headers, signal: init.signal, ...(init.body === undefined ? {} : { body: init.body }) })),

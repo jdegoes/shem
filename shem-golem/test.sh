@@ -50,6 +50,9 @@ if part setup; then
   node scripts/oplog-read-check.mjs
   # nothing awaits the creator, and it deletes nothing (G30, G32, G38): read from the source, with its mutants
   node scripts/creator-gate.mjs
+  # `shem --provider golem-local`'s checks before anything starts (ticket 57; local.mjs): no golem CLI, a
+  # --golem-server not answering, the note that nothing is kept
+  node scripts/cli-local.mjs
 fi
 [[ $parts == ",setup," ]] && exit 0
 # (on the throwaway server npm test starts, scripts/golem-server.mjs: its HTTP API's base)

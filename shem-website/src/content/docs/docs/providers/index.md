@@ -35,6 +35,14 @@ who can reach the port can call every actor. Effect Cluster's runners
 serve HTTP themselves (`host`'s `http`). Golem and Cloudflare
 deployments serve themselves.
 
+One application module can run on each of them in turn, to tell a
+provider's bug from the application's: written
+[without its provider](/docs/guides/cli/#the-application-module), it
+runs on the provider the `shem` command chooses with
+[`--provider`](/docs/guides/cli/#choosing-the-provider---provider)
+(`memory`, `sqlite`, `cloudflare-local` on Miniflare; `golem-local` to
+come), each with its limits listed there.
+
 Effect Cluster, Golem and Cloudflare are packages of their own, so Shem's
 core carries none of their code. Each imports `shem`, `shem/provider`
 and, for its options checks, `shem/internal/function` (Cluster and
@@ -249,10 +257,13 @@ what you get.
   differs by what each platform lets be restarted. Memory keeps nothing
   to restart over, so it is refused. On SQLite under `shem serve` the
   whole application restarts, gracefully or as a crash, but not one
-  actor (one provider holds every actor). Deployed Cloudflare has no
-  eviction that can be commanded from outside the Worker, so it is not
-  offered. An Effect Cluster runner is restarted by its host (killing
-  one is the test, and its shards move). Golem ignores an interruption
+  actor (one provider holds every actor). On Miniflare
+  (`--provider cloudflare-local`) one actor is its object evicted, and
+  the whole application is Miniflare restarted over its storage.
+  Deployed Cloudflare has no eviction that can be commanded from
+  outside the Worker, so it is not offered. An Effect Cluster runner
+  is restarted by its host (killing one is the test, and its shards
+  move). Golem ignores an interruption
   or a simulated crash of an idle agent, and Shem's actor agents are
   idle between turns, so restarting one actor between turns cuts
   nothing (`restart` answers `"cut": false`); a cut lands only on an

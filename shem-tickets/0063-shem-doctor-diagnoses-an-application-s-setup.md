@@ -279,3 +279,11 @@ skip  url             no --url
     `shem-golem`'s `scripts/doctor-url.mjs`, run by `test.sh` after
     `router-checks` (`doctor-url`, `doctor-url-lacking`), written but
     not yet run here: Golem servers were reserved for the coordinator.
+- 2026-12-16: ticket 57 did the three items left to it: doctor reads
+  `--provider`, a target's `provider` and `$SHEM_PROVIDER`; builds a
+  module without its provider over memory for `layer` and
+  `definitions`; and checks the provider chosen without starting it
+  (cloudflare-local: shem-cloudflare, esbuild and Miniflare, not
+  Wrangler, which cloudflare-local does not use; golem-local: the
+  `golem` CLI and `--golem-server`, then a failure while its component
+  is not generated). test/cli-doctor.ts DOC11.

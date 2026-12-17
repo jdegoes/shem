@@ -20,7 +20,8 @@
 import { Config, Console, Context, Effect, Option, Path } from "effect"
 import { Argument, Command, Completions } from "effect/cli"
 import { takesNothingOf } from "../internal/tools.js"
-import { actorsOf, type App, applicationOf, functionsOf } from "./app.js"
+import { actorsOf, type App, functionsOf } from "./app.js"
+import { applicationOf } from "./module.js"
 import { expand, selectedTarget } from "./targets.js"
 
 /** The command tree (`shem` in `root.ts`, which provides it): the script is made from it. */

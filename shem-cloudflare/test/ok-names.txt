@@ -114,6 +114,11 @@
 1	CF7 the worker answers as Http does
 1	CF8 a harness with a workspace (Workspace.files
 1	CF9 Effect code elsewhere calls Cloudflare-hosted actors with the client API
+1	CLI-CF1 on cloudflare-local, call, create, submit and trigger print and exit as on memory (keys and handles aside)
+1	CLI-CF2 cloudflare-local keeps keys and receipts across commands, in .shem/cloudflare/ of the package.json naming the app
+1	CLI-CF3 on cloudflare-local, an implementation importing a Node-only module exits 3 naming the import; a missing Miniflare exits 3; a module with its provider exits 2
+1	CLI-CF4 shem serve --provider cloudflare-local answers --url commands as serve on sqlite does
+1	CLI-CF5 shem restart behind serve --provider cloudflare-local
 4	Cloudflare
 1	Cloudflare under the storage limits shim, the k-th write of each kind refused
 1	Cloudflare, an object aborted at a generated storage write

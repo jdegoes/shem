@@ -258,3 +258,11 @@ EXAMPLES
 - 2026-12-16: for ticket 72 (`shem restart`), dev's versions and
   forwarding moved to `cli/versions.ts`, shared with `serve`, which adds
   the restart route; a restart and a reload run one at a time.
+- 2026-12-16: ticket 57 landed what waited on it: `dev` serves a module
+  without its provider as `serve` does (`.shem/store.db` by default,
+  out of what it watches; `--store`, `--memory` and `--provider`
+  given to each version's serve), and refuses such a choice for a
+  module with its own provider before the first start (exit 2).
+  Criterion 8 is met (`--memory`: each reload starts empty, saying
+  so): test/cli-dev.ts DEV12, and DEV10's refusals. Nothing else here
+  waited on 57, so the ticket can close.

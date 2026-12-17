@@ -62,7 +62,9 @@ const double = Fn.implement(Double)((x) => Effect.succeed(x * 2))
 export const Whose = Fn.define("whose", { result: Schema.String })
 const whose = Fn.implement(Whose)(() => Effect.map(Effect.service(Idempotency.IdempotencyKey), (k) => k ?? "none"))
 
-export const env = Layer.mergeAll(ShemProvider.host(counter), ShemProvider.host(ticker), greet, boom, countdown, double, whose).pipe(Layer.provideMerge(ShemProvider.memory))
+// (its implementations without a provider, which test/cli-app-without-provider.ts runs on the one a command chooses)
+export const implementations = Layer.mergeAll(ShemProvider.host(counter), ShemProvider.host(ticker), greet, boom, countdown, double, whose)
+export const env = implementations.pipe(Layer.provideMerge(ShemProvider.memory))
 // (signed with `$SHEM_CLI_SECRET` when it is set, read at each request)
 export default Cli.app([Counter, Ticker, Greet, Boom, Countdown, Double, Whose], env, {
   headers: (body) => {

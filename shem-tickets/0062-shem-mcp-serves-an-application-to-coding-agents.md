@@ -329,3 +329,5 @@ against Claude Code's documentation when writing the guide.
   every exit path. Checked without Golem against `shem serve` of
   `test/cli-app.ts` (the same counter) on memory behind a proxy serving
   it under `/shem`: passing.
+- 2026-12-16: ticket 57: in process, `shem mcp` runs a module without
+  its provider on the one `--provider` chooses (memory by default).

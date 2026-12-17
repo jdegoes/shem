@@ -223,3 +223,6 @@
 1	watch-held-slot
 1	workspace
 1	xorder
+1	CLI-GL1 golem-local without the golem CLI exits 3 saying so
+1	CLI-GL2 golem-local with --golem-server not answering exits 3 saying so
+1	CLI-GL3 golem-local without --golem-server says nothing is kept past the command

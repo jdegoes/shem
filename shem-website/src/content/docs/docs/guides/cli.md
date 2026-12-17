@@ -18,20 +18,38 @@ shem call fn/greet name=Ada                 # prints "Hello, Ada!"
 
 ## The application module
 
-`shem` loads a module whose default export is `Cli.app(definitions,
-layer)`: the actor and function definitions it serves, and the Layer that
-runs them.
+`shem` loads a module whose default export is `Cli.app`: the actor and
+function definitions it serves, and the Layer that runs them, in one of
+two forms.
+
+- **Without its provider**, `Cli.app(definitions, implementations)`: a
+  Layer that hosts every listed actor type and implements every listed
+  function, and requires `ShemProvider` and nothing else. The command
+  chooses the provider ([`--provider`](#choosing-the-provider---provider)),
+  so the same module runs on memory, SQLite, Miniflare or a local Golem
+  server.
+- **With its provider**, `Cli.app(definitions, layer)`: the Layer
+  provides the provider too, and the application always runs on it.
 
 ```ts title="app.ts"
+import { Layer } from "effect"
+import { ShemProvider } from "shem"
 import * as Cli from "shem/cli"
 
-export default Cli.app([Counter, Ticker, Greet], env)
+const implementations = Layer.mergeAll(ShemProvider.host(counter, ticker), greet)
+
+// without its provider: the command chooses it
+export default Cli.app([Counter, Ticker, Greet], implementations)
+// with its provider: always memory
+// export default Cli.app([Counter, Ticker, Greet],
+//   implementations.pipe(Layer.provideMerge(ShemProvider.memory)))
 ```
 
-The Layer must provide the provider, host every listed actor type and
-implement every listed function, as `Http.handler` requires. A missing
-one does not compile. `env` is the same environment you would give a
-program; see [Running a program](/docs/guides/running/).
+Either way a missing implementation does not compile, as `Http.handler`
+requires each; nor does an implementation needing anything but the
+provider in the first form (provide it inside the Layer). The Layer is
+the same environment you would give a program; see
+[Running a program](/docs/guides/running/).
 
 The module is found in this order:
 
@@ -53,6 +71,78 @@ Node does not rewrite the specifier) and it uses only syntax that can be
 erased (no enums, namespaces or parameter properties). Shem's own
 sources use `.js` specifiers, so build them, or any module written that
 way, first.
+
+## Choosing the provider: `--provider`
+
+A module without its provider runs on the provider the command
+chooses, on every command that runs the application (`call`, `trigger`,
+`submit`, `attach`, `create`, `try`, `serve`, `mcp`; `doctor` checks it):
+
+| `--provider` | Runs on | Keeps |
+| --- | --- | --- |
+| `memory` | this process | nothing past the command |
+| `sqlite` | `ShemProvider.persistent`, `.shem/store.db` | keys, timers |
+| `sqlite:<file>` | the same, over that file | the same |
+| `cloudflare-local` | a Worker on Miniflare | `.shem/cloudflare/` |
+| `golem-local` | a local Golem server | not yet: see below |
+
+The choice is `--provider`, else the `provider` of the
+[named target](#named-targets---target) in use, else the
+`SHEM_PROVIDER` environment variable, else
+`"shem": { "provider": "sqlite" }` in the nearest `package.json`, else
+`memory` (`sqlite` for `serve`). `.shem/` is kept beside the
+`package.json` that names the module, else in the working folder; a
+relative `sqlite:<file>` is resolved against the working folder (the
+flag, the variable), the target's file or the `package.json`.
+
+```sh
+shem create counter start:=5 --provider sqlite   # {"key":"create:4ad6..."}
+shem call counter create:4ad6... next --provider sqlite   # 6, a later command
+shem call counter '{"start":0}' add by:=2 --provider cloudflare-local   # 2
+```
+
+The same command prints and exits the same on every provider, fresh
+keys and receipts' handles aside; any other difference is a bug.
+`list`, `describe` and `schema` read the definitions only, so the provider does
+not change them.
+
+- **memory**: nothing outlives the command, and `create`, `submit` and
+  `trigger` say so on stderr.
+- **sqlite**: a timer fires only while some command, or `serve`, runs
+  the application. A store a `serve` holds is refused, naming its URL
+  (see [Serving](#serving-shem-serve)).
+- **cloudflare-local**: the module is bundled as a Worker with
+  `shem-cloudflare`'s `hostApp` and run on Miniflare, as
+  `shem-cloudflare`'s tests run it. It needs `shem-cloudflare`, `esbuild`
+  and `miniflare` installed beside the module, and implementations a
+  Worker can run: one importing a Node module a Worker does not have
+  (`node:sqlite`, `node:child_process`, ...) cannot be bundled, and the
+  command says which import (exit 3). Alarms fire only while Miniflare
+  runs.
+- **golem-local**: the checks are in place (the `golem` CLI installed;
+  `--golem-server <url>`, a running local server to reuse, answering;
+  without it, a note that a throwaway server keeps nothing), but the
+  module's Golem component is not generated yet, so it exits 3 saying
+  so.
+- **Cluster** is not offered: `--provider cluster` is a mistake that
+  points at `shem-cluster`'s runners and `--url`.
+
+A module with its provider runs on it: `--provider` is refused for it
+(exit 2):
+
+```text
+shem: this module's Layer includes its provider; leave it out,
+Cli.app(definitions, implementations), to choose one
+```
+
+And `SHEM_PROVIDER` and `package.json`'s `provider`, which are
+defaults, are ignored with a note. A deployment runs on its own
+provider, so `--provider` with `--url`, or with a target that has a
+`url`, is a mistake (exit 2); `--provider` wins over `SHEM_URL`, as a
+flag wins over the environment. An unknown name, `sqlite:` with no file,
+and `--golem-server` without `golem-local` are mistakes too; a provider
+that cannot start (Miniflare or `golem` missing, a bundle that fails)
+exits 3.
 
 ## Usage
 
@@ -501,7 +591,7 @@ start.
 ```sh
 shem serve
 # stderr: shem: serving ./dist/app.js at http://127.0.0.1:8787
-#         on persistent (Ctrl-C stops)
+#         on sqlite .shem/store.db (Ctrl-C stops)
 export SHEM_URL=http://127.0.0.1:8787      # in another shell
 shem create counter start:=5               # {"key":"create:7d7e3fe3-..."}
 shem call counter create:7d7e3fe3-... next # 6, in a later command
@@ -513,7 +603,9 @@ shem call counter create:7d7e3fe3-... next # 6, in a later command
 | `--host <addr>` | the address to listen on (default `127.0.0.1`) |
 | `--ports-file <file>` | written once listening, removed on a stop |
 | `--json` | print the same object on stdout once listening |
-| `--store <file>`, `--memory` | for a module that leaves its provider out |
+| `--store <file>` | the SQLite store (default `.shem/store.db`) |
+| `--memory` | no store: nothing outlives the server |
+| `--provider <name>` | any provider; `--store f` is `--provider sqlite:f` |
 
 For scripts, `--port 0 --ports-file ports.json` picks a free port and
 writes, atomically and once a request would be answered,
@@ -521,12 +613,28 @@ writes, atomically and once a request would be answered,
 the file and read `url` from it. `--json` prints the same object as the
 one line on stdout, for an agent that starts `serve` in the background.
 
-The module is served on its own Layer's provider, which the start line
-and `provider` name (`memory`, `persistent`, or another platform);
-`store` is `null`, as the Layer chooses it. On `ShemProvider.memory`,
-`serve` notes that nothing outlives the server. `--store` and `--memory`
-choose the provider of a module that leaves it out, which `Cli.app` does
-not take yet, so with today's modules they are a mistake (exit 2).
+A module without its provider is served on SQLite, `.shem/store.db`
+beside the `package.json` naming it (the folder made if missing), unless
+`--store`, `--memory` or `--provider` chooses otherwise; the start line
+and the ports file name the provider (`sqlite`, `memory`,
+`cloudflare-local`) and its store's absolute path (`null` for memory).
+With `--memory`, `serve` notes that nothing outlives the server.
+
+A module with its provider is served on its own Layer's: the start line
+and `provider` name it (`memory`, `persistent`, or another platform), and
+`store` is `null`, as the Layer chooses it. `--store`, `--memory` and
+`--provider` are refused for it (exit 2).
+
+**One process per store.** While `serve` holds a SQLite store, a second
+`serve` over it exits 3, and a command that would open it in process
+exits 2, each naming the server:
+
+```text
+shem: .shem/store.db is served at http://127.0.0.1:8787 (pid 4242); add
+--url http://127.0.0.1:8787
+```
+
+A store left held by a `serve` that was killed is taken over.
 
 **It verifies no request.** So it listens on `127.0.0.1` unless told
 otherwise, and, bound to loopback, it answers only a request whose
@@ -556,17 +664,20 @@ place of a module runs in `serve`'s own process and is not restarted.
 
 **Exit codes.** 0 stopped by a signal; 2 a usage mistake (a bad flag,
 or `--url`, `--target` or `-H`, which call a server rather than run
-one; `$SHEM_URL` and `$SHEM_TARGET` are left alone); 3 nothing could
-be served (the Layer failed, or the port is in use or cannot be bound:
-`shem: cannot listen on 127.0.0.1:8787: the port is in use`); 1 a
-failure after it started.
+one; `$SHEM_URL` and `$SHEM_TARGET` are left alone; a store flag with a
+module that has its provider); 3 nothing could be served (the Layer
+failed, the store is served already, or the port is in use or cannot be
+bound: `shem: cannot listen on 127.0.0.1:8787: the port is in use`); 1
+a failure after it started.
 
 **As a deployment.** Memory, SQLite and Cluster have no platform to
 deploy to. For a SQLite application, `shem serve --host 0.0.0.0 --port
 8080` in a container, its store on a volume, is the deployment, with
 the limit above: no request is verified. A Cluster runner serves HTTP
 itself (`ShemCluster.host`'s `http`), so point `--url` at a runner.
-Cloudflare and Golem deployments serve themselves.
+Cloudflare and Golem deployments serve themselves; locally,
+`shem serve --provider cloudflare-local` puts Miniflare behind the same
+port, for tests that should see Durable Objects' behaviour.
 
 The inspection routes (live actors, state, calls), and `serve`'s gate
 for them, `--no-inspect`, come with those routes.
@@ -595,7 +706,7 @@ shem dev --build "npm run build"
 | `--watch <path>` | watch this file or folder (repeatable) |
 | `--build <cmd>` | build before each reload |
 | `--port`, `--host`, `--ports-file`, `--json` | as for `serve` |
-| `--store`, `--memory` | as for `serve` |
+| `--store`, `--memory`, `--provider` | as for `serve` |
 
 **What is watched.** `--watch` paths, else the folder of the
 package.json above the module, without `node_modules`, `.git` and
@@ -646,9 +757,14 @@ one line per reload, so an agent can wait for the reload it caused:
 
 `stage` is `build`, `load` or `start`.
 
-**Providers.** On a persistent store, state is kept across reloads. On
-`ShemProvider.memory` each reload starts empty, and a note says so.
-`--provider` (ticket 57) comes with that ticket.
+**Providers.** A module without its provider is served as `serve`
+serves it: on `.shem/store.db` by default (out of what is watched), or
+as `--store`, `--memory` or `--provider` choose, each version's `serve`
+given the same choice. On a persistent store, state is kept across
+reloads. On memory (`--memory`, or `ShemProvider.memory` in the Layer)
+each reload starts empty, and a note says so. A choice for a module
+whose Layer includes its provider is refused before the first start
+(exit 2).
 
 **Exit codes.** As `serve`'s: 0 stopped by a signal; 2 a usage mistake
 (`serve`'s, a `--watch` path that does not exist, or an empty
@@ -707,6 +823,12 @@ its provider can:
 
 - **SQLite**: not offered (one provider holds every actor; exit 2,
   pointing at the whole-application form).
+- **cloudflare-local** (`shem serve --provider cloudflare-local`): the
+  actor's Durable Object evicted, as Cloudflare evicts one: what it had
+  not committed is lost, and it is restored from its storage when next
+  reached; a call in flight on it reconnects and hears its real end.
+  Graceful and `--crash` are the same there. The whole application is
+  Miniflare stopped and started over its kept storage.
 - **Golem**: with `-L`, `-C` or `-E <env>` (no `--url`), a pass-through
   to the Golem CLI on the actor's agent (`Shem<Actor>("<key>")`):
   `golem agent interrupt` then `resume`, or `golem agent simulate-crash`
@@ -726,8 +848,7 @@ Memory keeps nothing to restart over, so `restart` refuses it. Deployed
 Cloudflare and Effect Cluster are not restarted from here: see
 [What differs between providers](/docs/providers/#what-differs-between-providers).
 Counting what resumed (`kept`: requests, triggers, timers, function
-calls) comes with `shem calls`'s store queries (ticket 67), as does one
-actor's eviction on a local Cloudflare under `serve` (ticket 57).
+calls) comes with `shem calls`'s store queries (ticket 67).
 
 **Exit codes.** 0 restarted (also `"cut": false`); 2 a usage mistake
 (no `--url`; a server without the restart route; the one-actor form
@@ -833,9 +954,11 @@ the argument; the request then ends. A client's cancellation interrupts
 the call it cancels. `shem mcp` sets no deadline of its own.
 
 **Where it runs.** In process, the module's Layer is built once, at
-start, and lives until `shem mcp` ends: what `create`, `submit` and
-`trigger` leave lasts the session (on `ShemProvider.memory` too, which
-the start line notes), and timers fire while it runs. With `--url`
+start, on the provider [`--provider`](#choosing-the-provider---provider)
+chooses for a module without its own, and lives until `shem mcp`
+ends: what `create`, `submit` and `trigger` leave lasts the session
+(on `ShemProvider.memory` too, which the start line notes), and timers
+fire while it runs. With `--url`
 (and `-H`, the module's `headers`, or `--target`), each tool is a
 request to the deployment. Without a module, `list` and `describe` are
 not offered, since a deployment has no route that lists its API, and
@@ -916,7 +1039,7 @@ naming the key it may misspell):
 | --- | --- |
 | `url` | the deployment, `http://` or `https://` |
 | `headers` | name to value, sent as `-H` sends them |
-| `provider` | with a `url`, its platform (`cloudflare`, `golem`, ...) |
+| `provider` | with a `url`, its platform; without one, where it runs |
 | `app` | the module, resolved against the file's folder |
 
 The platforms are `cloudflare`, `golem`, `cluster` and `http`, for the
@@ -949,11 +1072,12 @@ Basic authorization, as curl sends them.
 
 Flags win over the target, and the target over the environment: `--url`
 over its `url` over `SHEM_URL`; `--app` over its `app` over `SHEM_APP`
-and `package.json`. A `-H` of a header the target names replaces it;
-any other `-H` is added. The exit codes are the command's own: an
-unknown target is 2 (naming the targets there are, and the closest to a
-typo), a target's `url` that cannot be reached is 3, and a target's
-header refused is 4.
+and `package.json`; `--provider` over its `provider` over
+`SHEM_PROVIDER` and `package.json`. A `-H` of a header the target
+names replaces it; any other `-H` is added. The exit codes are the
+command's own: an unknown target is 2 (naming the targets there are,
+and the closest to a typo), a target's `url` that cannot be reached
+is 3, and a target's header refused is 4.
 
 `shem targets` lists them, header names but never their values:
 
@@ -974,10 +1098,15 @@ agent, `${...}` left as written:
 ```
 
 A `url` or `provider` the target does not have is left out. A target
-without a `url` names an in-process provider (`memory`,
-`sqlite[:file]`, `cloudflare-local` or `golem-local`) for a module that
-leaves its provider out; that needs `--provider`, which is not in
-`shem` yet, so such a target is listed but refused when used (exit 2).
+without a `url` runs in process on its `provider` (`memory`,
+`sqlite[:file]`, `cloudflare-local` or `golem-local`, a relative file
+resolved against the target's file), for a module that leaves its
+provider out; `--provider` replaces it, and a target with a `url` and
+`--provider` together is a mistake (exit 2):
+
+```json title="shem.json"
+{ "targets": { "dev": { "provider": "sqlite:.shem/dev.db" } } }
+```
 
 ## Retrying a call
 
@@ -1003,7 +1132,8 @@ Retry with that key, and an implementation that keys its effects by it
 
 When a first call will not work, `shem doctor` checks the setup the
 next command would use, found the same way (`--app`, `--url`, `-H`,
-`--target`, `$SHEM_APP`, `$SHEM_URL`, `package.json`), and prints one
+`--target`, `--provider`, `$SHEM_APP`, `$SHEM_URL`, `$SHEM_PROVIDER`,
+`package.json`), and prints one
 line per check: `ok`, `warn` (it works, but likely not as meant),
 `fail`, or `skip` (a check it needs failed, or it does not apply), with
 what it found, and for a warning or failure a fix on the next line.
@@ -1031,7 +1161,8 @@ The checks, in order:
   stripping).
 - `config`: `$SHEM_APP`, `$SHEM_URL` (`http://` or `https://`),
   package.json's `"shem"` and the named target are well formed; a
-  literal credential in a target warns.
+  literal credential in a target warns; `--provider` with `--url`, or
+  with a target that has one, fails.
 - `module.found`: a module is named, by which rule (`--app`, a target,
   `$SHEM_APP`, package.json), and the file is there.
 - `module.loads`: it imports; a `.ts` module whose relative imports
@@ -1041,12 +1172,22 @@ The checks, in order:
 - `versions`: one copy of effect (the application's is shem's), in
   shem's peer range, and no provider package pinning another effect
   than the one resolved (`shem-golem` pins 4.0.0).
-- `layer`: in process, the Layer builds (and closes when doctor ends).
+- `layer`: in process, the Layer builds (and closes when doctor ends);
+  a module without its provider is built over memory here, as its
+  implementations are the same on every provider.
 - `definitions`: each listed actor type is hosted and each function
   implemented, and `Http.handler` starts over them.
 - `provider`: which provider; `ShemProvider.memory` warns that nothing
   `create`, `submit` or `trigger` leave outlives a command; on SQLite,
-  the store file opens for writing.
+  the store file opens for writing. For a module without its provider,
+  the one [`--provider`](#choosing-the-provider---provider) chooses,
+  checked without starting it: memory warns; sqlite's store opens for
+  writing (or its folder can hold it: doctor does not make it) and no
+  `serve` holds it; `cloudflare-local` needs `shem-cloudflare`,
+  `esbuild` and Miniflare installed; `golem-local` the `golem` CLI, a
+  `--golem-server` that answers, and the component generation still to
+  come, so it fails. A choice a command would refuse (an unknown name,
+  `cluster`, `--provider` for a module with its own) fails.
 - `url`: with `--url`, it is reached and answers a `GET /` as Shem (405
   with a JSON `error`, which every Shem router answers).
 - `url.auth`: the headers sent are accepted (401 or 403 fails, naming

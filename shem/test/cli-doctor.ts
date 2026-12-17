@@ -6,7 +6,7 @@
 // needed (bin/shem.mjs).
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { join, resolve } from "node:path"
@@ -276,6 +276,26 @@ const main = async () => {
   assert.ok(help.out.some((l) => l.includes("--json")) && help.out.some((l) => l.includes("changes nothing")))
   assert.ok((await run(["--help"])).out.some((l) => /^\s+doctor\s/.test(l)), "shem --help lists doctor")
   ok("DOC10 a bad doctor flag (--nope, --idempotency-key, --at), a bad --url or -H, and -H without --url: one shem: line on stderr, exit 2; doctor --help")
+
+  // ---------------------------------------------------------------- DOC11 --provider (ticket 57)
+  {
+    const free = dist("cli-app-without-provider")
+    const freeApp = (await import(free)).default as Cli.App
+    const onMemory = await doctor([], { app: freeApp })
+    is(onMemory.of("layer"), "ok"); is(onMemory.of("definitions"), "ok")
+    is(onMemory.of("provider"), "warn", /^memory .*: nothing create, submit or trigger leave outlives a command$/)
+    assert.match(onMemory.of("provider").fix!, /--provider sqlite/)
+    const db = join(dir, "doc11", "store.db")
+    const onSqlite = await doctor(["--provider", `sqlite:${db}`], { app: freeApp })
+    is(onSqlite.of("provider"), "ok", /its store .*store\.db is made by the first command$/)
+    assert.ok(!existsSync(join(dir, "doc11")), "sqlite checked, nothing made")
+    is((await doctor(["--provider", "cloudflare-local"], { app: freeApp })).of("provider"), "fail", /runs the application's module, and none was loaded$/)
+    is((await doctor(["--app", free, "--provider", "cloudflare-local"])).of("provider"), "fail", /cloudflare-local .*: the shem-cloudflare package is not installed beside the application/)
+    is((await doctor(["--provider", "cluster"], { app: freeApp })).of("provider"), "fail", /Cluster is not offered in process/)
+    is((await doctor(["--provider", "sqlite"], { app: application })).of("provider"), "fail", /^this module's Layer includes its provider, and --provider chooses sqlite/)
+    is((await doctor(["--provider", "memory", "--url", "http://127.0.0.1:1"], { app: freeApp })).of("config"), "fail", /--provider chooses the provider .*--url calls a deployment/)
+  }
+  ok("DOC11 --provider: a module without its provider built over memory for its checks, the provider chosen checked and not started (memory warned of, sqlite's store not made, cloudflare-local's package, cluster and --provider for a module with its own failing), and --provider with --url a config failure")
 
   for (const s of [full, html, verified, partial]) s.server.close()
   await Effect.runPromise(Scope.close(scope, Exit.void))

@@ -290,3 +290,9 @@ EXAMPLES
   `recordDeployment(name, { url, provider: "cloudflare" })` from
   `cli/targets.ts`, which writes the URL and platform into the target
   (built and tested in test/cli.ts CLI17).
+- 2026-12-16: ticket 57 settled the open question on `host`: an adapter
+  in shem-cloudflare, `hostApp(application)` (`src/app-host.ts`), takes
+  a module without its provider and gives `host`'s `{ ShemActor, worker
+  }`, collecting the actor implementations from the module's Layer; the
+  generated entry is the one `src/local.mjs` writes for cloudflare-local
+  (with `shem/cli` bundled as `cli/app.js` only).

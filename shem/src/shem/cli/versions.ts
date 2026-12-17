@@ -17,6 +17,7 @@ import { type ChildProcess, spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { canonicalKey } from "../internal/actor.js"
 import { firstLine } from "./errors.js"
 import { Cut } from "./serve.js"
 
@@ -104,6 +105,9 @@ type Answering = { readonly _tag: "Serving"; readonly url: string } | { readonly
 
 /** The restart route's path. */
 export const RESTART_PATH = "/.shem/restart"
+/** The path a front asks its version to evict one actor's object on (`{"name": "<actor>/<key>"}`), where its provider can
+ *  (cloudflare-local): the version's own, on its loopback port; no front forwards a request to it. */
+export const EVICT_PATH = "/.shem/evict"
 /** The header every answer of the restart route carries. */
 export const RESTART_HEADER = "shem-restart"
 
@@ -179,6 +183,17 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
     const now = await answering
     const p = now._tag === "Serving" ? provider() : undefined
     if (p === "memory") return answer(409, { error: "this application is on ShemProvider.memory: it keeps nothing to restart over" })
+    if (body.actor !== undefined && p === "cloudflare-local" && now._tag === "Serving") {
+      // (one actor's object evicted, graceful or not alike: what it had not committed is lost; its callers reconnect)
+      const began = Date.now()
+      let name: string
+      try { name = `${body.actor}/${canonicalKey(body.key as string)}` } catch { return answer(400, { error: `the key ${JSON.stringify(body.key)} is not a key (arg:<json>, create:...)` }) }
+      const evicted = await fetch(`${now.url}${EVICT_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) }).then((r) => r.status, () => 0)
+      if (evicted !== 204) return answer(503, { error: `the application did not evict ${name} (${evicted === 0 ? "not reached" : `answered ${evicted}`})` })
+      const ms = Date.now() - began
+      process.stderr.write(`shem: evicted ${name} in ${seconds(ms)}\n`)
+      return answer(200, { restarted: true, crash: body.crash === true, actor: body.actor, key: body.key, ms })
+    }
     if (body.actor !== undefined) {
       if (p === "persistent")
         return answer(409, { error: `one provider holds every actor here (SQLite): restart the whole application (shem restart --url <url>, without <actor> <key>)` })
@@ -192,6 +207,8 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
   const forwarded = async (request: Request): Promise<Response> => {
     const at = new URL(request.url)
     if (request.method === "POST" && at.pathname === RESTART_PATH) return restartRoute(request)
+    // (the version's eviction path is its front's alone: from outside, no route)
+    if (at.pathname === EVICT_PATH) return new Response(JSON.stringify({ error: `no route ${at.pathname}` }), { status: 404, headers: { "content-type": "application/json" } })
     const now = await answering
     if (now._tag === "None") return new Response(`${now.why}\n`, { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } })
     const headers = new Headers(request.headers)

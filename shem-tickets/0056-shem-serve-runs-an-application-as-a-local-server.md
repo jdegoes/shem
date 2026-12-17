@@ -354,3 +354,14 @@ EXAMPLES
   given to `Cli.run` still runs in `serve`'s own process. The ports
   file, start line, stop and exit codes are unchanged
   (test/cli-serve.ts passes as it was).
+- 2026-12-16: ticket 57 landed the module without its provider, and with
+  it criteria 1 (`.shem/store.db` beside the package.json naming the
+  app, `provider: "sqlite"`, the store's absolute path), 9 (`--memory`)
+  and 10 (one process per store): test/cli-serve.ts SERVE9. The store
+  lock lives with the store choice, in the CLI (`cli/provider.ts`'s
+  `holdStore`: a `<store>.serve.json` holding the pid and URL, a dead
+  holder taken over), so it covers the stores `shem` chooses, not one a
+  module's own Layer opens. `--provider` is taken (any provider; `--store
+  <f>` is `--provider sqlite:<f>`). Only the inspection criteria remain
+  (14, 15's verifier, 18's inspection docs: tickets 65 to 69), so the
+  ticket stays in progress.

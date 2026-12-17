@@ -1,19 +1,53 @@
 /** Reaching the application: built here (its Layer, then its `Http.handler`) or a deployment over `--url` (fetch),
  *  with the headers and idempotency key a request carries. */
-import { Config, Console, Context, Effect, Layer, Option, Path, Scope, Stdio } from "effect"
+import { Config, Console, Context, Effect, Option, Path, Scope, Stdio } from "effect"
 import type { ActorDefinitionBase } from "../internal/actor.js"
 import { ShemProvider, SYSTEM } from "../internal/launch.js"
 import * as Http from "../Http.js"
 import { fresh } from "../Idempotency.js"
-import { type App, appKey, applicationOf, NO_MODULE } from "./app.js"
+import { type App, appKey } from "./app.js"
+import { type Located, locatedApplicationOf, nearestPackage, NO_MODULE } from "./module.js"
 import { Done, firstLine, mistake, prettyCause } from "./errors.js"
-import { expand, selectedTarget, warnLiterals } from "./targets.js"
+import { choiceOf, frontOf, open, type ProviderName, type Run } from "./provider.js"
+import { expand, type NamedTarget, selectedTarget, warnLiterals } from "./targets.js"
 import { version } from "./version.js"
 
-/** Where a command's requests go: an application built here, or a deployment; and the module, if one loaded. */
-export interface Where { readonly app: Option.Option<App>; readonly url: Option.Option<string>; readonly headers: ReadonlyArray<readonly [string, string]> }
+/** Where a command's requests go: an application built here, on the provider `run` chose, or a deployment; and the
+ *  module, if one loaded. */
+export interface Where {
+  readonly app: Option.Option<App>
+  readonly url: Option.Option<string>
+  readonly headers: ReadonlyArray<readonly [string, string]>
+  readonly run: Option.Option<Run>
+}
 /** The shared flags' values (`root` in `shared.ts`). */
-export interface Shared { readonly app: Option.Option<string>; readonly url: Option.Option<string>; readonly header: ReadonlyArray<string>; readonly target: Option.Option<string> }
+export interface Shared {
+  readonly app: Option.Option<string>
+  readonly provider: Option.Option<string>
+  readonly golemServer: Option.Option<string>
+  readonly url: Option.Option<string>
+  readonly header: ReadonlyArray<string>
+  readonly target: Option.Option<string>
+}
+
+/**
+ * How the application runs here (ticket 57): the provider chosen (`--provider`, else an in-process target's, else
+ * `$SHEM_PROVIDER`, else package.json's `"shem": {"provider"}`, else `fallback`), `--golem-server` (golem-local's
+ * only), and the module's file and home (`.shem/` beside the package.json naming it, else the working folder).
+ */
+export const runOf = (shared: Shared, located: Located, target: NamedTarget | undefined, fallback: ProviderName, fallbackFrom?: string) => Effect.gen(function* () {
+  const path = yield* Path.Path
+  const pkg = yield* nearestPackage
+  const home = Option.getOrElse(located.home, () => frontOf()?.home ?? path.resolve("."))
+  const fromPackage = Option.flatMap(pkg, (p) => p.provider === undefined ? Option.none() : Option.some({ file: p.file, dir: p.dir, provider: p.provider }))
+  const inProcess = target !== undefined && target.url === undefined && target.provider !== undefined ? { name: target.name, provider: target.provider, dir: target.dir } : undefined
+  const choice = yield* choiceOf(shared.provider, inProcess, fromPackage, home, fallback, fallbackFrom)
+  if (Option.isSome(shared.golemServer)) {
+    if (choice.name !== "golem-local") return yield* mistake(`--golem-server is golem-local's (a running local Golem server to reuse), and the provider is ${choice.name} (${choice.from}): give --provider golem-local with it`)
+    if (!/^https?:\/\/[^/]/i.test(shared.golemServer.value)) return yield* mistake(`--golem-server ${JSON.stringify(shared.golemServer.value)} is not an http:// or https:// URL (for example http://localhost:9881)`)
+  }
+  return { choice, golemServer: shared.golemServer, module: located.path, home } satisfies Run
+})
 
 /**
  * The application (loaded, or given to `Cli.run`), the deployment, and the headers: a mistake if neither is there
@@ -24,18 +58,25 @@ export interface Shared { readonly app: Option.Option<string>; readonly url: Opt
 export const whereOf = (shared: Shared, needsModule: false | "list" | "describe" | "schema" | "try" = false) => Effect.gen(function* () {
   const target = yield* selectedTarget(shared.target)
   const t = Option.getOrUndefined(target)
-  if (t !== undefined && t.url === undefined) {
-    if (Option.isSome(shared.url)) return yield* mistake(`target "${t.name}" runs in process (provider ${t.provider}), and --url calls a deployment: give one of them`)
-    return yield* mistake(`target "${t.name}" runs in process on ${t.provider}, which needs a module without its provider and --provider (ticket 57), not supported yet: give it a url, or use --app`)
-  }
+  const inProcessTarget = t !== undefined && t.url === undefined
+  if (inProcessTarget && Option.isSome(shared.url)) return yield* mistake(`target "${t.name}" runs in process (provider ${t.provider}), and --url calls a deployment: give one of them`)
+  // (a deployment runs on its own provider: --provider is a mistake with --url, or a target's url; $SHEM_URL, the
+  // environment's, gives way to the flag, as the environment gives way to every flag)
+  if (Option.isSome(shared.provider) && Option.isSome(shared.url))
+    return yield* mistake("--provider chooses the provider the application runs on here, and --url calls a deployment, which runs on its own: give one of them")
+  if (Option.isSome(shared.provider) && t?.url !== undefined)
+    return yield* mistake(`target "${t.name}" is a deployment (its url), which runs on its own provider: leave out --provider`)
   const path = yield* Path.Path
   const appGiven = Option.isSome(shared.app) || t?.app === undefined ? shared.app : Option.some(path.resolve(t.dir, yield* expand(t, "app", t.app)))
-  const app = yield* applicationOf(appGiven)
+  const located = yield* locatedApplicationOf(appGiven)
+  const app = Option.map(located, (l) => l.app)
   const env = yield* Config.option(Config.String("SHEM_URL")).pipe(Effect.orElseSucceed(() => Option.none<string>()))
-  const url = Option.isSome(shared.url) ? shared.url : t?.url !== undefined ? Option.some(yield* expand(t, "url", t.url)) : env
+  const url = Option.isSome(shared.url) ? shared.url : t?.url !== undefined ? Option.some(yield* expand(t, "url", t.url))
+    : inProcessTarget || Option.isSome(shared.provider) ? Option.none<string>() : env
   const flagged = Option.isSome(shared.url) ? "--url" : t?.url !== undefined ? `target "${t.name}"'s url` : "$SHEM_URL"
   if (needsModule !== false && Option.isNone(app)) return yield* mistake(`${needsModule} reads the application's definitions, so it needs its module: ${NO_MODULE.replace(/ \(or call.*$/, "")} (a deployment has no listing route)`)
-  if (Option.isNone(app) && Option.isNone(url)) return yield* mistake(NO_MODULE)
+  if (Option.isNone(app) && Option.isNone(url)) return yield* mistake(inProcessTarget || Option.isSome(shared.provider) ? NO_MODULE.replace(/ \(or call.*$/, "") : NO_MODULE)
+  if (Option.isSome(shared.golemServer) && Option.isSome(url)) return yield* mistake("--golem-server is golem-local's, and the command calls a deployment (--url, a target's url or $SHEM_URL): leave it out")
   if (shared.header.length > 0 && Option.isNone(url)) return yield* mistake("--header is sent only with --url (in process there is no HTTP request)")
   const bad = Option.isSome(url) ? urlProblem(url.value, flagged) : undefined
   if (bad !== undefined) return yield* mistake(bad)
@@ -48,7 +89,10 @@ export const whereOf = (shared: Shared, needsModule: false | "list" | "describe"
     yield* warnLiterals(t, kept, Option.isNone(shared.url))
   }
   headers.push(...given)
-  return { app, url, headers } satisfies Where
+  // (list, describe and schema read the definitions only: the provider does not change them; try calls the application)
+  const run = Option.isNone(url) && Option.isSome(located) && (needsModule === false || needsModule === "try")
+    ? Option.some(yield* runOf(shared, located.value, t, "memory")) : Option.none<Run>()
+  return { app, url, headers, run } satisfies Where
 })
 /** `--header`'s words as names and values: a word that is not `Name: value` is a mistake. */
 export const headersOf = (words: ReadonlyArray<string>) => Effect.gen(function* () {
@@ -100,21 +144,40 @@ export const outgoing = (where: Where, bytes: Uint8Array) => Effect.gen(function
   if (basic !== undefined && !headers.has("authorization")) headers.set("authorization", basic)
   return { base, headers }
 })
-/** What an application built here is: its handler, and its provider (its platform; whether it keeps nothing past the
- *  process, on `ShemProvider.memory`, or keeps a store, on `ShemProvider.persistent`). */
-export interface Started { readonly handle: Http.Handler; readonly platform: string; readonly memory: boolean; readonly persistent: boolean }
-/** The application built here, in the scope: its Layer, then its `Http.handler`. Not starting is exit 3, said. */
-export const started = (app: App): Effect.Effect<Started, Done, Scope.Scope> => Effect.gen(function* () {
+/** What an application started is: its handler, and its provider (its platform; whether it keeps nothing past the
+ *  process, on `ShemProvider.memory`, or keeps a store, on `ShemProvider.persistent`), whether the module chose it
+ *  (its Layer includes it) or the command did, its name as the start line shows it, and its store. */
+export interface Started {
+  readonly handle: Http.Handler
+  readonly platform: string
+  readonly memory: boolean
+  readonly persistent: boolean
+  readonly includesProvider: boolean
+  readonly provider: string
+  readonly store: string | null
+  /** One actor's object evicted, where the provider can (cloudflare-local). */
+  readonly evict?: (name: string) => Promise<void>
+}
+/** The application started, in the scope: its Layer on the provider `run` chose (or its own), then its
+ *  `Http.handler`; or a provider package's launcher's run (cloudflare-local, golem-local). Not starting is exit 3,
+ *  said. `options` as `provider.ts`'s `open` takes them. */
+export const started = (app: App, run: Run, options?: { readonly refusal?: string; readonly hold?: (store: string) => Effect.Effect<void, Done, Scope.Scope> }): Effect.Effect<Started, Done, Scope.Scope> => Effect.gen(function* () {
   const a = app[appKey]
-  const context = yield* Layer.build(a.layer as unknown as Layer.Layer<never, unknown>).pipe(
-    Effect.catchCause((cause) => Effect.andThen(Console.error(`shem: the application did not start: ${prettyCause(cause)}`), Effect.fail(new Done({ code: 3 })))))
+  const opened = yield* open(a.layer as never, run, options)
+  if (opened._tag === "There")
+    return { handle: opened.run.handle, platform: opened.provider, memory: false, persistent: true, includesProvider: false, provider: opened.provider, store: opened.store,
+      ...(opened.run.evict === undefined ? {} : { evict: opened.run.evict }) }
+  const context = opened.context
   // (a Layer that lacks an implementation it lists, unchecked in JavaScript, fails here: the application did not start)
   const handle = yield* Effect.provideContext(Http.handler(...(a.definitions as ReadonlyArray<ActorDefinitionBase<any, any, any>>)) as Effect.Effect<Http.Handler, never, any>, context).pipe(
     Effect.catchCause((cause) => Effect.andThen(Console.error(`shem: the application did not start: ${prettyCause(cause).replace(/^Service not found: shem\/fn\/(.*)$/, "its Layer does not implement fn/$1").replace(/^Service not found: shem\/actor\/(.*)$/, "its Layer does not host $1")}`), Effect.fail(new Done({ code: 3 })))))
   // (what create, submit and trigger leave behind lives in the provider, which, on memory, ends with this process)
   const provider = Context.getOrUndefined(context as Context.Context<ShemProvider>, ShemProvider) as { readonly platform?: string; readonly [SYSTEM]?: { readonly store?: unknown } } | undefined
   const local = provider?.platform === "memory" && provider[SYSTEM] !== undefined
-  return { handle, platform: provider?.platform ?? "unknown", memory: local && provider![SYSTEM]!.store === undefined, persistent: local && provider![SYSTEM]!.store !== undefined }
+  const memory = local && provider![SYSTEM]!.store === undefined, persistent = local && provider![SYSTEM]!.store !== undefined
+  const platform = provider?.platform ?? "unknown"
+  return { handle, platform, memory, persistent, includesProvider: opened.includesProvider,
+    provider: opened.includesProvider ? (memory ? "memory" : persistent ? "persistent" : platform) : opened.provider, store: opened.store }
 })
 
 /** Why a request over `--url` got no answer: `unsent`, nothing listening or no such host (the request was never sent);
@@ -146,6 +209,8 @@ export const sent = (where: Where, path: string,
  *  deployment that cannot be reached (a request cut off says so: `cutOff`). */
 export interface Connection {
   readonly memory: boolean
+  /** In process, whether the module's Layer includes its provider (the memory note then names no --provider). */
+  readonly includesProvider: boolean
   readonly send: (path: string, init: { readonly body?: string; readonly headers: Record<string, string> }) => Effect.Effect<Response, Done>
 }
 export const connect = (where: Where): Effect.Effect<Connection, Done, Scope.Scope> => Effect.gen(function* () {
@@ -153,14 +218,16 @@ export const connect = (where: Where): Effect.Effect<Connection, Done, Scope.Sco
     const send: Connection["send"] = (path, init) => sent(where, path, init).pipe(Effect.catch((u) =>
       Effect.andThen(Console.error(u.unsent ? `shem: cannot reach ${u.base}: ${u.message}` : `shem: the connection to ${u.base} was lost: ${u.message}`),
         Effect.fail(new Done({ code: 3, cutOff: !u.unsent })))))
-    return { memory: false, send }
+    return { memory: false, includesProvider: true, send }
   }
-  const { handle, memory } = yield* started((where.app as Option.Some<App>).value)
+  const { handle, memory, includesProvider, platform } = yield* started((where.app as Option.Some<App>).value, (where.run as Option.Some<Run>).value)
+  const here = platform !== "cloudflare-local" && platform !== "golem-local"
   const send: Connection["send"] = (path, init) => Effect.tryPromise({
     try: (signal) => handle(new Request(`http://shem${path}`, { method: "POST", headers: init.headers, signal, ...(init.body === undefined ? {} : { body: new TextEncoder().encode(init.body) }) })),
     catch: (e) => e
-  }).pipe(Effect.orDie)
-  return { memory, send }
+  }).pipe(here ? Effect.orDie : Effect.catch((e) =>
+    Effect.andThen(Console.error(`shem: the connection to ${platform} was lost: ${firstLine(e)}`), Effect.fail(new Done({ code: 3, cutOff: true })))))
+  return { memory, includesProvider, send }
 })
 /** A request to the application, and its answer (`connect`, then one `send`). `use` reads the answer while the
  *  application runs. */
@@ -169,6 +236,6 @@ export const exchange = <A>(where: Where, path: string, init: { readonly body?: 
   const connection = yield* connect(where)
   const done = yield* use(yield* connection.send(path, init))
   if (init.keeps !== undefined && connection.memory)
-    yield* Console.error(`shem: note: this application is on ShemProvider.memory, which keeps nothing past this process: ${init.keeps} ends with it; to keep it, run the application with shem serve and add its --url`)
+    yield* Console.error(`shem: note: this application is on ShemProvider.memory, which keeps nothing past this process: ${init.keeps} ends with it; to keep it, ${connection.includesProvider ? "" : "choose --provider sqlite, or "}run the application with shem serve and add its --url`)
   return done
 }))

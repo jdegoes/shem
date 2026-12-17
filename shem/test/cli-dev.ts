@@ -33,9 +33,10 @@ const ours = () => execFileSync("ps", ["-axo", "pid=,args="], { encoding: "utf8"
 // ---------------------------------------------------------------- the application, written as the test goes
 const shem = pathToFileURL(join(root, "dist", "src", "shem", "index.js")).href
 const cli = pathToFileURL(join(root, "dist", "src", "shem", "Cli.js")).href
-interface Version { readonly add?: number; readonly work?: "never" | string; readonly provider?: "sqlite" | "memory"; readonly broken?: boolean; readonly extra?: string }
+interface Version { readonly add?: number; readonly work?: "never" | string; readonly provider?: "sqlite" | "memory" | "none"; readonly broken?: boolean; readonly extra?: string }
 /** A module: a counter whose `next` adds `add`; a job whose method waits on fn/work (which never answers, or answers
- *  `<work> <id>`), each run noted in `<db>.work`; on SQLite at `db`, or memory; a Layer that fails, if `broken`. */
+ *  `<work> <id>`), each run noted in `<db>.work`; on SQLite at `db`, or memory, or none (the command chooses it,
+ *  ticket 57); a Layer that fails, if `broken`. */
 const moduleOf = (db: string, v: Version = {}) => `// ${v.extra ?? ""}
 import { appendFileSync } from "node:fs"
 import { Effect, Exit, Layer, Schema } from "effect"
@@ -62,7 +63,7 @@ const job = Actor.implement(Job)({
     })
   }
 })
-const provider = ${v.provider === "memory" ? "ShemProvider.memory" : `ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(${JSON.stringify(db)})))`}
+const provider = ${v.provider === "none" ? "Layer.empty" : v.provider === "memory" ? "ShemProvider.memory" : `ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(${JSON.stringify(db)})))`}
 ${v.broken === true ? `const broken = Layer.effectDiscard(Effect.fail(new Error("the database is not there")))` : "const broken = Layer.empty"}
 export default Cli.app([Counter, Work, Job],
   Layer.mergeAll(ShemProvider.host(counter), ShemProvider.host(job).pipe(Layer.provideMerge(work))).pipe(Layer.provideMerge(provider), Layer.provideMerge(broken)))
@@ -278,6 +279,35 @@ const main = async (spawn: Spawn) => {
   await waitFor("the serve of a killed dev ended", () => ours().length === 0)
   ok("DEV8 an application on memory: each reload starts it empty, and a note says so; dev killed (SIGKILL), its serve ends too")
 
+  // ---------------------------------------------------------------- DEV12 a module without its provider (ticket 57)
+  const f = packageOf("free", { app: "./app.js" })
+  writeFileSync(join(f.pkg, "app.js"), moduleOf(f.db, { provider: "none" }))
+  // (the default: sqlite, .shem/store.db (left out of what dev watches); an actor's state kept across a reload)
+  const fr = await devIn(spawn, f.pkg, [])
+  assert.match(fr.err(), /on sqlite \.shem\/store\.db \(Ctrl-C stops\)\n$/, "the default store, named on the start line")
+  assert.ok(existsSync(join(f.pkg, ".shem", "store.db")), ".shem/store.db made")
+  await called(fr.url, ["counter", '{"start":5}', "next"], ["6"], "free, on sqlite")
+  writeFileSync(join(f.pkg, "app.js"), moduleOf(f.db, { provider: "none", add: 10 }))
+  assert.equal((await nextReload(fr, 0)).reloaded, true)
+  await called(fr.url, ["counter", '{"start":5}', "next"], ["16"], "after the reload, the state kept and the new code")
+  assert.equal(reloads(fr).length, 1, "the store's writes reload nothing")
+  assert.equal(await stopped(fr), 0)
+  // (--memory: each reload starts empty, and says so)
+  const fm = await devIn(spawn, f.pkg, ["--memory"])
+  assert.match(fm.err(), /on memory \(Ctrl-C stops\)\nshem: note: this application is on ShemProvider\.memory: nothing it keeps outlives the server, or a reload\n$/)
+  await called(fm.url, ["counter", '{"start":5}', "next"], ["15"], "--memory")
+  writeFileSync(join(f.pkg, "app.js"), moduleOf(f.db, { provider: "none", add: 1 }))
+  assert.equal((await nextReload(fm, 0)).reloaded, true)
+  assert.match(fm.err(), /\nshem: note: this application is on ShemProvider\.memory: the reload started it empty\n$/)
+  await called(fm.url, ["counter", '{"start":5}', "next"], ["6"], "--memory: after the reload, the actor starts over")
+  assert.equal(await stopped(fm), 0)
+  // (--provider, passed to each version's serve)
+  const fp = await devIn(spawn, f.pkg, ["--provider", "sqlite:other.db"])
+  assert.match(fp.err(), /on sqlite other\.db \(Ctrl-C stops\)\n$/, "--provider sqlite:<file>, relative to the working folder")
+  await called(fp.url, ["counter", '{"start":1}', "next"], ["2"], "--provider sqlite:<file>")
+  assert.equal(await stopped(fp), 0)
+  ok("DEV12 a module without its provider: dev serves it on .shem/store.db by default, its state kept across a reload; --memory starts each reload empty, saying so; --provider passed to each version")
+
   // ---------------------------------------------------------------- DEV10 mistakes (exit 2), a first start that fails (exit 3)
   const usage = (got: Captured, err: RegExp, what: string) => { assert.equal(got.code, 2, `${what}: ${got.err.join("\n")}`); assert.deepEqual(got.out, []); assert.match(got.err.join("\n"), err, what) }
   usage(await run(["dev", "--app", appFile, "--watch", join(dir, "nothing-here")]), /^shem: --watch [^\n]*nothing-here: no such file or folder$/, "--watch a path that does not exist")
@@ -285,6 +315,8 @@ const main = async (spawn: Spawn) => {
   usage(await run(["dev", "--app", appFile, "--url", "http://127.0.0.1:1"]), /^shem: dev runs the application, it calls none: leave out --url/, "--url")
   usage(await run(["dev", "--app", appFile, "--port", "70000"]), /^shem: --port 70000 is not a port/, "a bad port")
   usage(await run(["dev", "--app", appFile, "--store", "x.db"]), /^shem: --store chooses the provider of a module that leaves it out/, "--store with a module that has its provider")
+  usage(await run(["dev", "--app", appFile, "--provider", "memory"]), /^shem: this module's Layer includes its provider; leave it out/, "--provider with a module that has its provider")
+  usage(await run(["dev", "--app", appFile, "--memory", "--provider", "memory"]), /^shem: --memory and --provider both choose the provider/, "--memory with --provider")
   usage(await run(["dev", "--app", appFile, "--nope"]), /^shem: [^\n]+\nshem: see 'shem dev --help'$/, "an unknown flag")
   usage(await run(["dev"], { env: {} }), /^shem: no application module/, "no module")
   const brokenPkg = packageOf("broken", { app: "./app.js" })
@@ -301,7 +333,7 @@ const main = async (spawn: Spawn) => {
   // ---------------------------------------------------------------- DEV11 help
   const help = await run(["dev", "--help"])
   assert.equal(help.code, 0)
-  for (const flag of ["--watch path", "--build cmd", "--port", "--host", "--store", "--memory", "--ports-file", "--json", "--app"]) assert.ok(help.out.some((l) => l.includes(flag)), `dev --help names ${flag}`)
+  for (const flag of ["--watch path", "--build cmd", "--port", "--host", "--store", "--memory", "--ports-file", "--json", "--app", "--provider"]) assert.ok(help.out.some((l) => l.includes(flag)), `dev --help names ${flag}`)
   assert.ok(help.out.some((l) => l.includes("reload it when its sources change")))
   assert.ok((await run(["--help"])).out.some((l) => /^\s+dev\s/.test(l)), "shem --help lists dev")
   ok("DEV11 dev --help prints its description and flags (exit 0); shem --help lists dev")

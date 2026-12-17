@@ -1,10 +1,10 @@
 ---
 id: 57
 title: "Run one application on a chosen provider (--provider)"
-state: open
+state: blocked
 kind: feature
 area: [core, provider-memory, provider-sqlite, provider-cloudflare, provider-golem, docs, tests]
-assignee: unassigned
+assignee: agent (ticket 57 branch)
 created: 2026-12-16
 updated: 2026-12-16
 decisions: [495]
@@ -270,3 +270,99 @@ EXAMPLES
   version, `cli/versions.ts`) behind the port; the restart route's
   one-actor refusal (`versions.ts`, answered 409 on any provider but
   SQLite's) is where those providers plug in.
+- 2026-12-16: built: `Cli.app(definitions, implementations)` (overloads
+  in `cli/app.ts`, `Cli.Implements<D>`); `--provider` and
+  `--golem-server` (shared flags); the choice, the module's form, memory
+  and sqlite, and the launchers in `cli/provider.ts`; the module lookup
+  moved to `cli/module.ts`, so `cli/app.ts` is `Cli.app` alone and a
+  Worker bundles it; cloudflare-local in shem-cloudflare
+  (`src/local.mjs`, exported as `shem-cloudflare/local`, and
+  `src/app-host.ts`'s `hostApp`); golem-local's checks in shem-golem
+  (`local.mjs`, `shem-golem/local`). Tests: test/cli.ts CLI19 (criteria
+  1 to 8; the type checks in test/cli-app-without-provider.ts),
+  test/cli-serve.ts SERVE9, shem-cloudflare's test/cli-local.mjs
+  (CLI-CF1 to CLI-CF4: criteria 3, 9 and 11 on cloudflare-local),
+  shem-golem's scripts/cli-local.mjs (CLI-GL1 to CLI-GL3, criterion 10;
+  in test.sh's setup part, and starting no Golem server). Met: 1, 2, 4
+  to 10, 12; 3 and 11 on memory, sqlite and cloudflare-local.
+- 2026-12-16: blocked on ticket 76: golem-local stops after its checks
+  (exit 3, "the application's Golem component cannot be generated yet").
+  What remains for 3 and 11 on golem-local: generate the module's Golem
+  component (ticket 76's generator, shared with `shem deploy golem`:
+  an adapter like shem-cloudflare's `hostApp` collecting the actor
+  implementations from the module's Layer for shem-golem's `host`, a
+  golem.yaml with the agents' permission cards from scripts/cards.ts,
+  the component built against effect 4.0.0), start a throwaway server
+  as scripts/golem-server.mjs does, deploy (as scripts/deploy.mjs,
+  which waits for the new revision's load), and call its router. None
+  of it needed `src/shem-golem.ts` or the deploy scripts changed so far;
+  whether the generated component can use `host` unchanged is
+  unverified (no Golem server could be run in this session).
+- 2026-12-16: adjustments. (a) `App` cannot record its form at run time
+  (a Layer's requirements are types only), so the form is found when the
+  application starts: its Layer is built with a stand-in provider, and
+  one that reads it leaves its provider out; one that builds without it
+  includes its own, which is started and, if `--provider` was given,
+  stopped again before the refusal (exit 2). (b) `submit | attach`
+  across two commands needs a provider that keeps the receipt: on
+  memory the receipt ends with `submit` (its note says so), so the
+  pipe is checked on sqlite and cloudflare-local, and on memory only
+  `submit`'s output. (c) `--provider` wins over `$SHEM_URL` (a flag
+  over the environment); with `--url` or a target's `url` it is a
+  mistake. (d) A launcher is a provider package's `local` export
+  (`Cli.LocalProvider`), resolved from the module's folder; a missing
+  package is exit 3. (e) cloudflare-local bundles `shem/cli` as
+  `cli/app.js` only, refuses Node modules a Worker lacks while
+  bundling (exit 3, naming the file, line and import), runs Miniflare
+  with `cf: false` (no network fetch, no `.wrangler/` in the working
+  folder) and without its SIGINT and SIGTERM hooks, which exited 130
+  and 143 at once (the command stops it instead, so `serve` exits 0).
+  (f) The note for a module with its provider names the ignored
+  default: `shem: note: this module's Layer includes its provider, so
+  $SHEM_PROVIDER (sqlite .shem/store.db) is ignored`.
+- 2026-12-16: open questions. Cluster in process: not offered, as the
+  Spec says (`cluster-local` over a runner was not tried). Bundle cache:
+  none; a warm cloudflare-local command takes about a second, the
+  first on a machine up to tens of seconds (workerd's start). golem-local
+  without `--golem-server` for one-shot commands: offered, with the
+  note, as the Spec says.
+- 2026-12-16: rebased on tickets 64, 61 and 73: `try` takes
+  `--provider` (it runs through `connect`, which starts the chosen
+  provider once for all its calls); `schema`, like `list` and
+  `describe`, reads the definitions only. The `--provider` check is
+  test/cli.ts CLI19 (CLI18 is `schema --openapi`).
+- 2026-12-16: rebased on tickets 62 and 63. `shem mcp` runs on the
+  provider chosen (through `whereOf`'s run). `shem doctor` takes
+  ticket 63's three items left here: `--provider`, a target's
+  `provider` and `$SHEM_PROVIDER` read (an in-process target is a
+  fact, `--provider` with a url a config failure); `layer` and
+  `definitions` build a module without its provider over memory
+  (`formOf` in `cli/provider.ts`); `provider` checks the one chosen
+  without starting it (sqlite's store writable and not made, nor held
+  by a `serve`; each launcher's new `check`: shem-cloudflare's packages,
+  golem-local's CLI and server and then its missing component). Tested
+  in test/cli-doctor.ts DOC11. Adjustment: the form probe builds a
+  Layer that reads the stand-in once more with no provider, since a
+  Layer may merge its own provider beside implementations that read
+  one optionally (test/cli-app-mcp.ts); its own then in the output, it
+  includes its provider (checked in CLI19).
+- 2026-12-16: rebased on ticket 58: `dev` passes `--provider` and
+  `--golem-server` to each version's serve, names the store on its
+  start line, and checks the module's form itself (`servable`) when a
+  choice is given (test/cli-dev.ts DEV12; ticket 58's criterion 8).
+- 2026-12-16: rebased on ticket 72, which runs a served module in a
+  version process behind serve's port. The front passes the provider
+  chosen to each version (`versionFlags`, as `dev` does), refuses a
+  choice for a module with its own provider before the first starts
+  (exit 2), and gives its versions its URL, pid and module home
+  (`SHEM_SERVE_FRONT`): a version holds the store in the front's name
+  (the lock names the front's URL and pid, the version as `holder`),
+  and keeps `.shem/` beside the package.json that named the module.
+  Killing the front ends its version, which lets the store go; a hold
+  whose holder is gone is taken over (SERVE9). Ticket 72's criterion 9
+  is met: `shem restart --url <serve> <actor> <key>` on cloudflare-local
+  evicts the actor's object (the launcher's `evict`, through Miniflare's
+  namespace; the version's `/.shem/evict`, which its front does not
+  forward), and the whole application restarts Miniflare over its
+  storage: shem-cloudflare's test/cli-local.mjs CLI-CF5. golem-local's
+  restart waits with golem-local itself (ticket 76).

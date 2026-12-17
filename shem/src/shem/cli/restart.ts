@@ -115,7 +115,7 @@ export const restart = Command.make("restart", {
   if (bad !== undefined) return yield* mistake(bad)
   const base = url.value.replace(/\/+$/, "")
   if (dryRun) return yield* printJson({ restarted: false, url: base, ...(one ?? {}), crash })
-  const where: Where = { app: Option.none(), url, headers: yield* headersOf(shared.header) }
+  const where: Where = { app: Option.none(), url, headers: yield* headersOf(shared.header), run: Option.none() }
   const response = yield* sent(where, RESTART_PATH, { body: JSON.stringify({ crash, ...(one ?? {}) }), headers: { "content-type": "application/json" } }).pipe(
     Effect.catch((u) => Effect.andThen(Console.error(u.unsent ? `shem: cannot reach ${u.base}: ${u.message}` : `shem: the connection to ${u.base} was lost: ${u.message}`), Effect.fail(new Done({ code: 3 })))))
   const text = yield* Effect.promise(() => response.text().catch(() => ""))

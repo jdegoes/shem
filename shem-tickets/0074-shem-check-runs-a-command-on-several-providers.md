@@ -198,3 +198,6 @@ EXAMPLES
 - 2026-12-16: ticket 73 (`shem try`) is in: `--seed` repeats its
   arguments, and `--json` gives `findings` with `repeat` lines, for
   `shem check -- try <target> --seed s` to compare across providers.
+- 2026-12-16: ticket 57's providers are in: `--provider` on every
+  command, memory, sqlite and cloudflare-local running; golem-local
+  waits on ticket 76's component generation.

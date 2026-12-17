@@ -455,6 +455,23 @@ of each version of ticket 13's actors (`test/deploys-app.ts`, through
 work in flight; `test/properties-deploys.mjs` runs the deploy property's
 every case.
 
+### A `shem` application module as a Worker
+
+`hostApp(application)` (`src/app-host.ts`) takes a `shem` application
+module without its provider, `Cli.app(definitions, implementations)`,
+and gives `host`'s `{ ShemActor, worker }`: it collects the actor
+implementations from the module's Layer and gives the whole Layer as
+`functions`, its actors' hosting left to `host`. `shem --provider
+cloudflare-local` (`src/local.mjs`, exported as
+`shem-cloudflare/local`) bundles the module with it as a Worker
+(refusing a Node module a Worker lacks, naming the import) and runs it
+on Miniflare, its Durable Object storage in `.shem/cloudflare/`;
+Under `shem serve --provider cloudflare-local`, `shem restart <actor>
+<key>` evicts that actor's object (`state.abort`, reached through
+Miniflare's namespace, never a Worker route), and `shem restart`
+restarts Miniflare over the storage. `test/cli-local.mjs` checks that
+each command prints and exits as on memory, and both restarts.
+
 ## Test
 
 ```sh

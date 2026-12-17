@@ -4,7 +4,7 @@
 // its working folder (package.json), a pipe between two commands, a signal, a `.ts` module loaded by Node.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { join, resolve } from "node:path"
@@ -594,7 +594,7 @@ const main = async () => {
   // (7) refusals: exit 2
   usage(await at(["call", "fn/greet", "--target", "stagign"]), /^shem: no target "stagign" in .*shem\.json; its targets are: prod, staging, tok, lit, pw, down, local, dev; did you mean staging\?$/, "an unknown target, the closest named")
   usage(await at(["call", "fn/greet", "--target", "x"], {}, dir), /^shem: no target "x": no shem\.json \(or "shem": \{"targets"\} in a package\.json\) in /, "no targets file")
-  usage(await at(["call", "fn/greet", "--target", "dev"]), /^shem: target "dev" runs in process on sqlite:\.shem\/dev\.db, which needs .*--provider \(ticket 57\), not supported yet/, "an in-process target (ticket 57)")
+  usage(await at(["call", "fn/greet", "--target", "dev", "--app", join(proj, "app.mjs")]), /^shem: this module's Layer includes its provider; leave it out/, "an in-process target with a module that includes its provider (ticket 57; CLI19 runs one)")
   usage(await at(["call", "fn/greet", "--target", "dev", "--url", plain.base]), /^shem: target "dev" runs in process .*--url calls a deployment/, "an in-process target with --url")
   const bad = join(dir, "bad-targets")
   mkdirSync(bad, { recursive: true })
@@ -694,6 +694,118 @@ const main = async () => {
   expect(await run(["schema", "--openapi", "--app", join(root, "dist", "test", "cli-app-broken.js")]), { code: 0, err: [] }, "a broken Layer's application has a document")
   assert.ok((await run(["schema", "--help"])).out.some((l) => l.includes("OpenAPI 3.1")), "schema --help")
   ok("CLI18 schema --openapi: a document an OpenAPI 3.1 validator accepts, Http.openApi's for the same definitions and package data (the package.json nearest the module); the same bytes each run, indented on a terminal; --url ($SHEM_URL) its servers, nothing sent; no format, no module, a broken module, a non-http --url, -H and the flags that send refused (exit 2, one line); the Layer never built")
+
+  // ---------------------------------------------------------------- CLI19 --provider (ticket 57)
+  {
+    const free = join(root, "dist", "test", "cli-app-without-provider.js")
+    const p57 = join(dir, "providers")
+    mkdirSync(join(p57, "sub"), { recursive: true })
+    writeFileSync(join(p57, "app.mjs"), `export { default } from ${JSON.stringify(free)}\n`)
+    writeFileSync(join(p57, "package.json"), JSON.stringify({ name: "p57", shem: { app: "./app.mjs" } }))
+    const at57 = (args: ReadonlyArray<string>, env: Record<string, string> = {}, cwd = p57) => shem(args, { cwd, env })
+    const exists = (f: string) => existsSync(f)
+    // (keys and handles aside: a fresh actor's key and a receipt's handle differ from run to run)
+    const same = (lines: ReadonlyArray<string>) => lines.map((l) => l.replace(/create:[0-9a-f-]{36}/g, "create:K").replace(/"handle":"[^"]*"/g, "\"handle\":\"H\""))
+    const db57 = join(p57, "flag.db")
+    // (3) call, create, submit and trigger print and exit the same on memory and sqlite, keys and handles aside
+    for (const args of [["call", "counter", '{"start":1}', "add", "by:=2"], ["call", "fn/greet", "name=Ada"], ["call", "ticker", "null", "count", "to:=2"],
+      ["call", "counter", '{"start":0}', "fail"], ["create", "counter", "start:=5"], ["submit", "counter", '{"start":10}', "add", "by:=5"], ["trigger", "fn/greet", "name=Later"]]) {
+      const onMemory = await at57([...args, "--provider", "memory"])
+      const onSqlite = await at57([...args, "--provider", `sqlite:${db57}`])
+      assert.deepEqual([onSqlite.code, same(onSqlite.out)], [onMemory.code, same(onMemory.out)], `${args.join(" ")}: the same stdout and exit code on memory and sqlite`)
+      assert.deepEqual(onSqlite.err, onMemory.err.filter((l) => !l.startsWith("shem: note: this application is on ShemProvider.memory")), `${args.join(" ")}: stderr the same, but memory's note`)
+    }
+    // (4) on sqlite a key create printed is called by a later command, and a receipt submit printed attaches in another
+    const created = await at57(["create", "counter", "start:=5", "--provider", `sqlite:${db57}`])
+    expect(created, { code: 0, err: [] }, "create on sqlite: no note")
+    const key57 = (JSON.parse(created.out[0]!) as { key: string }).key
+    expect(await at57(["call", "counter", key57, "next", "--provider", `sqlite:${db57}`]), { code: 0, out: ["6"], err: [] }, "the key called by a later command")
+    expect(await sh(`cd ${JSON.stringify(p57)} && node ${JSON.stringify(bin)} submit counter '{"start":3}' next --provider sqlite:flag.db | node ${JSON.stringify(bin)} attach @- --provider sqlite:flag.db`), { code: 0, out: ["4"], err: [] }, "submit | attach across two processes on sqlite")
+    expect(await at57(["create", "counter", "start:=5", "--provider", "memory"]), { code: 0, err: [`shem: note: this application is on ShemProvider.memory, which keeps nothing past this process: the actor created ends with it; to keep it, choose --provider sqlite, or run the application with shem serve and add its --url`] }, "create on memory: the note")
+    // (5) sqlite:<file> uses that file (relative to the working folder); sqlite alone .shem/store.db beside the package.json naming the app
+    expect(await at57(["call", "fn/greet", "name=F", "--provider", "sqlite:rel.db"], {}, join(p57, "sub")), { code: 0, out: ['"Hello, F!"'] }, "sqlite:<file>")
+    assert.ok(exists(join(p57, "sub", "rel.db")) && exists(db57), "sqlite:<file> made that file, relative to the working folder")
+    expect(await at57(["call", "fn/greet", "name=S", "--provider", "sqlite"], {}, join(p57, "sub")), { code: 0, out: ['"Hello, S!"'] }, "sqlite alone")
+    assert.ok(exists(join(p57, ".shem", "store.db")) && !exists(join(p57, "sub", ".shem")), "sqlite alone: .shem/store.db beside the package.json naming the app, not in the working folder")
+    // (try, ticket 73's, runs on the provider chosen too: its own store, asked for unless --yes)
+    const tried = await at57(["try", "fn/greet", "--count", "3", "--seed", "1", "--yes", "--provider", "sqlite:try.db"])
+    assert.deepEqual([tried.code, tried.out[0]], [0, "fn/greet, seed 1, 3 calls"], "try --provider sqlite:<file>")
+    assert.ok(exists(join(p57, "try.db")), "try --provider sqlite:<file> made that store")
+    expect(await at57(["try", "fn/greet", "--provider", "cluster"]), { code: 2 }, "try --provider cluster: a mistake")
+    const wd = join(dir, "providers-wd")
+    mkdirSync(wd, { recursive: true })
+    writeFileSync(join(wd, "package.json"), JSON.stringify({ name: "wd" }))
+    expect(await shem(["call", "fn/greet", "name=W", "--provider", "sqlite", "--app", free], { cwd: wd }), { code: 0, out: ['"Hello, W!"'] }, "sqlite alone, the module given by --app")
+    assert.ok(exists(join(wd, ".shem", "store.db")), "with --app, .shem/store.db in the working folder")
+    // (6) flag over $SHEM_PROVIDER over package.json's "shem": {"provider"} over the default (memory)
+    const pkg57 = join(dir, "providers-pkg")
+    mkdirSync(pkg57, { recursive: true })
+    writeFileSync(join(pkg57, "app.mjs"), `export { default } from ${JSON.stringify(free)}\n`)
+    writeFileSync(join(pkg57, "package.json"), JSON.stringify({ name: "q", shem: { app: "./app.mjs", provider: "sqlite:pkg.db" } }))
+    const made = (args: ReadonlyArray<string>, env: Record<string, string> = {}) => at57(["create", "counter", "start:=1", ...args], env, pkg57)
+    expect(await at57(["create", "counter", "start:=1"]), { code: 0, err: [/* the default */ `shem: note: this application is on ShemProvider.memory, which keeps nothing past this process: the actor created ends with it; to keep it, choose --provider sqlite, or run the application with shem serve and add its --url`] }, "no choice: memory")
+    expect(await made([]), { code: 0, err: [] }, "package.json's provider")
+    assert.ok(exists(join(pkg57, "pkg.db")), "package.json's sqlite:<file>, relative to it")
+    expect(await made([], { SHEM_PROVIDER: "sqlite:env.db" }), { code: 0, err: [] }, "$SHEM_PROVIDER over package.json's")
+    assert.ok(exists(join(pkg57, "env.db")), "$SHEM_PROVIDER's file")
+    expect(await made(["--provider", "sqlite:flag.db"], { SHEM_PROVIDER: "sqlite:env2.db" }), { code: 0, err: [] }, "--provider over $SHEM_PROVIDER")
+    assert.ok(exists(join(pkg57, "flag.db")) && !exists(join(pkg57, "env2.db")), "--provider's file, not $SHEM_PROVIDER's")
+    expect(await made(["--provider", "memory"], { SHEM_PROVIDER: "sqlite:env3.db" }), { code: 0, err: /keeps nothing past this process/ }, "--provider memory over the defaults")
+    usage(await made([], { SHEM_PROVIDER: "sqlit" }), /^shem: \$SHEM_PROVIDER "sqlit" is no provider: memory, sqlite, sqlite:<file>, cloudflare-local, golem-local; did you mean sqlite\?$/, "$SHEM_PROVIDER is checked")
+    writeFileSync(join(pkg57, "package.json"), JSON.stringify({ name: "q", shem: { app: "./app.mjs", provider: 7 } }))
+    usage(await made([]), /"shem": \{"provider"\} is not a provider's name/, "package.json's provider is checked")
+    // (7) a module that includes its provider: --provider refused, $SHEM_PROVIDER and package.json's ignored with a note
+    usage(await call(["call", "counter", "null", "next", "--provider", "sqlite"]), /^shem: this module's Layer includes its provider; leave it out, Cli.app\(definitions, implementations\), to choose one$/, "--provider with a module that has its provider")
+    expect(await call(["call", "fn/greet", "name=N"], { env: { SHEM_PROVIDER: "sqlite" } }), { code: 0, out: ['"Hello, N!"'], err: ["shem: note: this module's Layer includes its provider, so $SHEM_PROVIDER (sqlite .shem/store.db) is ignored"] }, "$SHEM_PROVIDER ignored for it, with a note")
+    assert.ok(!exists(join(root, ".shem")), "and no store made")
+    // (a Layer merging its provider beside implementations that read one optionally, as test/cli-app-mcp.ts's: its own)
+    const merged = join(root, "dist", "test", "cli-app-mcp.js")
+    usage(await call(["call", "fn/greet", "name=M", "--app", merged, "--provider", "sqlite"]), /^shem: this module's Layer includes its provider; leave it out/, "a provider merged beside implementations: the module's own")
+    expect(await call(["call", "fn/greet", "name=M", "--app", merged], { env: { SHEM_PROVIDER: "sqlite" } }), { code: 0, out: ['"Hello, M!"'] }, "and run on it, $SHEM_PROVIDER ignored")
+    assert.ok(!exists(join(root, ".shem")), "and still no store made")
+    // (8) --provider with --url, an unknown name, sqlite: without a file, cluster, --golem-server without golem-local
+    const freeApp = (await import(free)).default as Cli.App
+    const callFree = (args: ReadonlyArray<string>, env: Record<string, string> = {}) => run(args, { app: freeApp, env })
+    usage(await callFree(["call", "fn/greet", "--provider", "memory", "--url", plain.base]), /^shem: --provider chooses the provider the application runs on here, and --url calls a deployment, which runs on its own: give one of them$/, "--provider with --url")
+    expect(await callFree(["call", "fn/greet", "name=U", "--provider", "memory"], { SHEM_URL: "http://127.0.0.1:1" }), { code: 0, out: ['"Hello, U!"'] }, "--provider over $SHEM_URL (a flag over the environment)")
+    expect(await callFree(["call", "fn/greet", "name=U"], { SHEM_URL: plain.base, SHEM_PROVIDER: "sqlit" }), { code: 0, out: ['"Hello, U!"'] }, "$SHEM_URL: the provider's defaults are not read")
+    usage(await callFree(["call", "fn/greet", "--provider", "nope"]), /^shem: --provider "nope" is no provider: memory, sqlite, sqlite:<file>, cloudflare-local, golem-local$/, "an unknown name, the names listed")
+    usage(await callFree(["call", "fn/greet", "--provider", "sqlite:"]), /^shem: --provider sqlite: names no file/, "sqlite: without a file")
+    usage(await callFree(["call", "fn/greet", "--provider", "cluster"]), /^shem: --provider cluster: Cluster is not offered in process .*shem-cluster's runners and call one with --url$/, "cluster points at runners and --url")
+    usage(await callFree(["call", "fn/greet", "--golem-server", "http://localhost:9881"]), /^shem: --golem-server is golem-local's .*give --provider golem-local with it$/, "--golem-server without golem-local")
+    usage(await callFree(["call", "fn/greet", "--provider", "golem-local", "--golem-server", "localhost:9881"]), /^shem: --golem-server "localhost:9881" is not an http:\/\/ or https:\/\/ URL/, "--golem-server not a URL")
+    expect(await callFree(["list"], { SHEM_PROVIDER: "nope" }), { code: 0 }, "list reads definitions only: the provider does not change it")
+    // a provider package's launcher: found from the module's folder; its notes, its answers, its stop; a start that fails exits 3
+    const fake = join(dir, "providers-fake")
+    mkdirSync(join(fake, "node_modules", "shem-cloudflare"), { recursive: true })
+    mkdirSync(join(fake, "node_modules", "shem-golem"), { recursive: true })
+    writeFileSync(join(fake, "app.mjs"), `export { default } from ${JSON.stringify(free)}\n`)
+    writeFileSync(join(fake, "package.json"), JSON.stringify({ name: "fake" }))
+    writeFileSync(join(fake, "node_modules", "shem-cloudflare", "package.json"), JSON.stringify({ name: "shem-cloudflare", type: "module", exports: { "./local": "./local.mjs" } }))
+    writeFileSync(join(fake, "node_modules", "shem-cloudflare", "local.mjs"), [
+      "import { writeFileSync } from \"node:fs\"",
+      "export const launcher = { start: async (o) => { o.note(`fake started ${o.module.endsWith(\"app.mjs\")} in ${o.home}`)",
+      "  return { handle: async (r) => new Response(JSON.stringify(new URL(r.url).pathname), { headers: { \"content-type\": \"application/json\" } }),",
+      "    stop: async () => { writeFileSync(o.home + \"/stopped\", \"yes\") }, store: o.home + \"/.shem/cloudflare\" } } }"].join("\n"))
+    writeFileSync(join(fake, "node_modules", "shem-golem", "package.json"), JSON.stringify({ name: "shem-golem", type: "module", exports: { "./local": "./local.mjs" } }))
+    writeFileSync(join(fake, "node_modules", "shem-golem", "local.mjs"), "export default { start: async (o) => { o.note(`server ${o.golemServer}`); throw new Error(\"the golem CLI is not installed\") } }\n")
+    expect(await shem(["call", "fn/greet", "--provider", "cloudflare-local", "--app", join(fake, "app.mjs")], { cwd: fake }), { code: 0, out: ['"/fn/greet"'], err: [`shem: note: fake started true in ${fake}`] }, "a launcher answers, its notes on stderr")
+    assert.ok(exists(join(fake, "stopped")), "and is stopped when the command ends")
+    expect(await run(["call", "fn/greet", "--provider", "golem-local", "--golem-server", "http://localhost:1", "--app", join(fake, "app.mjs")]), { code: 3, out: [], err: ["shem: note: server http://localhost:1", "shem: golem-local did not start: the golem CLI is not installed"] }, "a launcher that fails: exit 3, saying why")
+    expect(await run(["call", "fn/greet", "--provider", "cloudflare-local", "--app", free]), { code: 3, out: [], err: [/* none beside dist/ */ "shem: cloudflare-local did not start: the shem-cloudflare package is not installed beside the application (npm install shem-cloudflare)"] }, "no provider package: exit 3")
+    usage(await run(["call", "fn/greet", "--provider", "cloudflare-local"], { app: freeApp }), /^shem: cloudflare-local runs the application's module, and none was loaded/, "a launcher needs the module's file")
+    usage(await call(["call", "fn/greet", "--provider", "cloudflare-local"]), /^shem: this module's Layer includes its provider/, "a launcher's provider refused for a module with its own")
+    // ticket 78: a target without a url runs in process on its provider (resolved against its file); --provider over
+    // it; a url target with --provider a mistake
+    writeFileSync(join(p57, "shem.json"), JSON.stringify({ targets: { dev: { provider: "sqlite:.shem/dev.db" }, mem: { provider: "memory" }, remote: { url: plain.base } } }))
+    const devKey = (JSON.parse((await at57(["create", "counter", "start:=7", "--target", "dev"], {}, join(p57, "sub"))).out[0]!) as { key: string }).key
+    assert.ok(exists(join(p57, ".shem", "dev.db")), "the target's sqlite file, beside its shem.json")
+    expect(await at57(["call", "counter", devKey, "next", "--target", "dev"], {}, join(p57, "sub")), { code: 0, out: ["8"], err: [] }, "an in-process target keeps its key")
+    expect(await at57(["create", "counter", "start:=1", "--target", "dev", "--provider", "memory"]), { code: 0, err: /keeps nothing past this process/ }, "--provider over the target's")
+    expect(await at57(["create", "counter", "start:=1", "--target", "dev"], { SHEM_URL: "http://127.0.0.1:1", SHEM_PROVIDER: "memory" }), { code: 0, err: [] }, "the target's provider over $SHEM_PROVIDER and $SHEM_URL")
+    usage(await at57(["call", "fn/greet", "--target", "remote", "--provider", "memory"]), /^shem: target "remote" is a deployment \(its url\), which runs on its own provider: leave out --provider$/, "a url target with --provider")
+    ok("CLI19 --provider: a module without its provider runs on memory or sqlite alike (call, create, submit | attach, trigger); sqlite keeps keys, memory says it does not; sqlite:<file> and sqlite's .shem/store.db; flag over target over $SHEM_PROVIDER over package.json over memory; a module with its provider refuses --provider and ignores the defaults with a note; --url, unknown names, cluster and --golem-server mistakes; a provider package's launcher; in-process targets")
+  }
 
   plain.server.close(); signed.server.close(); tokened.server.close(); html.server.close()
   await Effect.runPromise(Scope.close(scope, Exit.void))

@@ -249,3 +249,7 @@ The inherited flags gain one line:
     targets file there is (a new `shem.json` beside the nearest
     package.json only when there is none), so a second `shem.json`
     never shadows the first; it keeps the file's indentation.
+- 2026-12-16: completed by ticket 57: criterion 8 (a target without a
+  url runs in process on its provider, a relative sqlite file resolved
+  against its file; `--provider` over it) and criterion 7's url target
+  with `--provider` (exit 2), in test/cli.ts CLI19.

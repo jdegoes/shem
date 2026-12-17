@@ -295,3 +295,8 @@ EXAMPLES
   criterion 10): after a deploy that is not `--dry-run`, call
   `recordDeployment(name, { url, provider: "golem" })` from
   `cli/targets.ts`, as ticket 75 does.
+- 2026-12-16: ticket 57's golem-local waits on this ticket's component
+  generation: `shem-golem/local` (`local.mjs`) checks the `golem` CLI
+  and `--golem-server`, then stops (exit 3). An adapter like
+  shem-cloudflare's `hostApp` is what the generated component needs to
+  host a module without its provider.

@@ -33,8 +33,11 @@
  * This module is the entry (`shem/cli`); the command line lives in `cli/`, one module per command, with the
  * command tree assembled in `cli/root.ts` (its header maps the modules and says how to add a command).
  */
-export { app, Application, appKey, Loader } from "./cli/app.js"
-export type { AnyApp, App, Headers, Made, MadeApp, TypedApp } from "./cli/app.js"
+export { app, appKey } from "./cli/app.js"
+export { Application, Loader } from "./cli/module.js"
+export type { AnyApp, App, Headers, Implements, Made, MadeApp, TypedApp } from "./cli/app.js"
+export type { LocalOptions, LocalProvider, LocalRun } from "./cli/provider.js"
+export { Launchers } from "./cli/provider.js"
 export { keyOf, sourceOf } from "./cli/args.js"
 export { exitOf } from "./cli/exit.js"
 export { layer, main, run } from "./cli/root.js"

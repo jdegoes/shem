@@ -20,12 +20,13 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
-import { Application, modulePath } from "./app.js"
+import { Application, modulePath } from "./module.js"
+import { FRONT, frontValue, shownPath } from "./provider.js"
 import { Done, firstLine, mistake } from "./errors.js"
 import { root } from "./shared.js"
 import {
   hangupStops, hostFlag, isLoopback, jsonFlag, listening, memoryFlag, portFlag, portsFileFlag, portsFileWritten, secondSignalExits, servable,
-  shownModule, stopsOnRequest, storeFlag, urlOf
+  shownModule, stopsOnRequest, storeFlag, urlOf, versionFlags
 } from "./serve.js"
 import { bin, childEnv, front, seconds, shemLine, started } from "./versions.js"
 
@@ -110,9 +111,10 @@ export const dev = Command.make("dev", {
   const command = Option.isSome(build) ? build : Option.flatMap(pkg, (p) => p.build)
   const firstBuild = Option.isNone(command) || Option.isNone(pkg) ? Effect.void : Effect.catch(built(command.value, pkg.value.dir),
     (error) => Effect.andThen(Console.error(`shem: the build failed: ${error}`), Effect.fail(new Done({ code: 3 }))))
-  const { path: located } = yield* servable("dev", port, store, memory, firstBuild)
+  const { path: located, home } = yield* servable("dev", port, store, memory, firstBuild)
   const module = (located as Option.Some<string>).value
-  const flags = [...Option.match(store, { onNone: () => [], onSome: (s) => ["--store", paths.resolve(s)] }), ...(memory ? ["--memory"] : [])]
+  // (each version's serve chooses the provider as serve does: these flags, else $SHEM_PROVIDER, package.json, sqlite)
+  const flags = versionFlags(paths, store, memory, shared.provider, shared.golemServer)
   const ports = Option.map(portsFile, (f) => paths.resolve(f))
   const packageDir = Option.match(pkg, { onNone: () => dirname(module), onSome: (p) => p.dir })
   const roots = watched.length > 0 ? watched.map((w) => resolve(w)) : [packageDir]
@@ -155,6 +157,8 @@ export const dev = Command.make("dev", {
     const address = server.address() as AddressInfo
     loopbackOnly = isLoopback(address.address)
     const url = urlOf(address)
+    // (each version holds the store in this front's name: its URL and pid)
+    process.env[FRONT] = frontValue(url, home)
     yield* Effect.addFinalizer((exit) => Effect.andThen(Effect.sync(() => { stopping = true }), arm(exit)))
 
     // the version running, stopped when dev stops (and when this process exits, however it does)
@@ -169,7 +173,8 @@ export const dev = Command.make("dev", {
     const memoryProvider = provider === "memory"
 
     const info = { url, port: address.port, host: address.address, provider, store: first.info.store ?? null, app: module, pid: process.pid }
-    yield* Console.error(`shem: serving ${shownModule(paths, located)} at ${url} on ${provider} (Ctrl-C stops)`)
+    const storeShown = typeof first.info.store === "string" ? ` ${shownPath(first.info.store)}` : ""
+    yield* Console.error(`shem: serving ${shownModule(paths, located)} at ${url} on ${provider}${storeShown} (Ctrl-C stops)`)
     if (memoryProvider) yield* Console.error("shem: note: this application is on ShemProvider.memory: nothing it keeps outlives the server, or a reload")
     if (!loopbackOnly) yield* Console.error(`shem: warning: dev verifies no request: anyone who can reach ${address.address} port ${address.port} can call every actor and function`)
     if (json) yield* Console.log(JSON.stringify(info))

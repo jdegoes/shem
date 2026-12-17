@@ -498,6 +498,7 @@
 1	CLI16 describe
 1	CLI17 named targets
 1	CLI18 schema --openapi
+1	CLI19 --provider
 1	CLI2 call
 1	CLI3 keys
 1	CLI4 arguments
@@ -536,6 +537,7 @@
 1	DEV1 dev with a build serves on sqlite; an edit to a method rebuilds and reloads
 1	DEV10 a --watch path that does not exist, an empty --build, serve's own mistakes and no module exit 2; a first start or first build that fails exits 3; SIGINT exits 0, its serve stopped and the ports file removed
 1	DEV11 dev --help prints its description and flags (exit 0); shem --help lists dev
+1	DEV12 a module without its provider
 1	DEV2 with --build (from package.json), changes in the built module's folder and node_modules alone build and reload nothing
 1	DEV3 a build that fails leaves the previous code answering; stderr has the failure line; --json prints {"reloaded":false,"stage":"build",...}
 1	DEV4 with no build, an edit to the loaded module reloads it; a module that does not load, or is not Cli.app, leaves the previous code answering, with {"reloaded":false,"stage":"load",...}
@@ -547,6 +549,7 @@
 1	DEV9 the port and URL stay the same across reloads (every call above at one URL); the ports file is written once
 1	DOC1 a good application
 1	DOC10 a bad doctor flag (--nope, --idempotency-key, --at), a bad --url or -H, and -H without --url
+1	DOC11 --provider
 1	DOC2 cli-app-broken
 1	DOC3 a missing module and no module
 1	DOC4 config fails on a package.json "shem" that is not {"app"
@@ -760,6 +763,7 @@
 1	SERVE6 --host 0.0.0.0 warns that serve verifies no request (no Host check there); a module on memory is served on it, with the memory note; SIGHUP (a closed terminal) stops it as SIGTERM does: exit 0, the ports file removed
 1	SERVE7 --url, -H, a store flag with a module that has its provider, --store with --memory, a bad port, an unknown flag (--provider, --inspect) and no module exit 2; a port in use or a Layer that fails exits 3 with one shem
 1	SERVE8 serve --help prints its flags on stdout (exit 0); shem --help lists serve
+1	SERVE9 a module without its provider
 2	SQLite, restarted, answers each failing callee as the table says
 2	SQLite, with restarts, gives the model's outcomes and final state
 2	Schema.is(s)(undefined) iff undefined extends the type of s

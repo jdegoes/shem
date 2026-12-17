@@ -1,5 +1,6 @@
 {
   "test": {
+    "cli-local.mjs": {"oks": 5, "wall": 35, "cpu": 12, "kind": "cpu", "deadline": 255},
     "miniflare.mjs": {"oks": 10, "wall": 2.8, "cpu": 1.6, "kind": "cpu", "deadline": 204},
     "doctor-url.mjs": {"oks": 2, "wall": 3, "cpu": 2, "kind": "cpu", "deadline": 204},
     "park-intercept.mjs": {"oks": 2, "wall": 0.8, "cpu": 0.7, "kind": "cpu", "deadline": 204},

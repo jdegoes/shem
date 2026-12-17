@@ -1,8 +1,8 @@
 /**
  * `shem doctor`: the setup the next `shem` command would use, found the same way (`--app`, `--url`, `-H`, `--target`,
- * `$SHEM_APP`, `$SHEM_URL`, package.json), checked one part at a time, each `ok`, `warn`, `fail` or `skip` with what it
+ * `--provider`, `$SHEM_APP`, `$SHEM_URL`, `$SHEM_PROVIDER`, package.json), checked one part at a time, each `ok`, `warn`, `fail` or `skip` with what it
  * found and, for a warning or failure, one way to fix it. It changes nothing: in process it builds the Layer and closes
- * it; over `--url` it sends a `GET /` (every Shem router answers it 405) and, for each definition the module lists, a
+ * it (a module without its provider over `ShemProvider.memory`, the provider chosen checked, not started); over `--url` it sends a `GET /` (every Shem router answers it 405) and, for each definition the module lists, a
  * create or call whose body is not JSON (400 where it is served, 404 where not; each router refuses such a body before
  * it creates or calls anything). stdout is the report (`--json`: one document), exit 1 if a check failed; stderr only
  * says a mistake in doctor's own command line (exit 2).
@@ -14,13 +14,15 @@ import { fileURLToPath } from "node:url"
 import type { ActorDefinitionBase } from "../internal/actor.js"
 import { actorKey, fnKey, ShemProvider, SYSTEM } from "../internal/launch.js"
 import * as Http from "../Http.js"
-import { actorsOf, type App, Application, appKey, functionsOf, isApp, Loader, modulePath, packageModule } from "./app.js"
+import { actorsOf, type App, appKey, functionsOf, isApp } from "./app.js"
+import { Application, Loader, modulePath, packageModule } from "./module.js"
+import { formOf, Launchers, type Run, servedBy } from "./provider.js"
 import { Done, firstLine, mistake, prettyCause, readError } from "./errors.js"
 import { isJson } from "./args.js"
 import { printJson } from "./output.js"
 import { root } from "./shared.js"
 import { expand, type NamedTarget, selectedTarget, warnLiterals } from "./targets.js"
-import { headersOf, outgoing, urlProblem, type Where } from "./transport.js"
+import { headersOf, outgoing, runOf, urlProblem, type Where } from "./transport.js"
 import { version } from "./version.js"
 
 type Status = "ok" | "warn" | "fail" | "skip"
@@ -117,12 +119,12 @@ const loadFailure = (shown: string, file: string, e: unknown) => Effect.gen(func
 
 // ---------------------------------------------------------------- in process
 
-/** The Layer built (then closed, with the scope), each definition looked up in it, and its provider. */
-const inProcess = (app: App) => Effect.gen(function* () {
+/** The Layer built (then closed, with the scope; one without its provider over memory), each definition looked up in
+ *  it, and its provider: its own, or the one `run` chose (`chosen`, checked without starting it). */
+const inProcess = (app: App, run: Run | undefined) => Effect.gen(function* () {
   const a = app[appKey]
-  const built = yield* Layer.build(a.layer as unknown as Layer.Layer<never, unknown>).pipe(
-    Effect.map((context) => ({ ok: true as const, context })),
-    Effect.catchCause((cause) => Effect.succeed({ ok: false as const, cause })))
+  const form = yield* formOf(a.layer as unknown as Layer.Layer<never, unknown>)
+  const built = form.built._tag === "Success" ? { ok: true as const, context: form.built.value } : { ok: false as const, cause: form.built.cause }
   if (!built.ok) return [
     check("layer", "fail", `the application did not start: ${prettyCause(built.cause)}`, "make its Layer build (run it alone to see the cause)"),
     check("definitions", "skip", "the Layer did not build"),
@@ -143,6 +145,15 @@ const inProcess = (app: App) => Effect.gen(function* () {
       : check("definitions", "fail", `Http.handler does not start: ${handled}`, "give the Layer the implementation of each listed definition, made from that definition"))
   }
   // ---- provider: which, and its store
+  if (form.includesProvider === false) {
+    checks.push(run === undefined ? check("provider", "skip", "no provider chosen") : yield* chosen(run))
+    return checks
+  }
+  if (run !== undefined && (run.choice.kind === "flag" || run.choice.kind === "target")) {
+    checks.push(check("provider", "fail", `this module's Layer includes its provider, and ${run.choice.from} chooses ${run.choice.shown}: a command refuses that (exit 2)`,
+      "leave out the choice, or leave the provider out of the Layer: Cli.app(definitions, implementations)"))
+    return checks
+  }
   const provider = Context.getOrUndefined(context as Context.Context<ShemProvider>, ShemProvider) as { readonly platform?: string; readonly [SYSTEM]?: { readonly store?: { readonly file?: string } } } | undefined
   if (provider === undefined) {
     checks.push(check("provider", "fail", "the Layer provides no ShemProvider", "provide one: ShemProvider.memory, or ShemProvider.persistent over a store"))
@@ -170,6 +181,49 @@ const inProcess = (app: App) => Effect.gen(function* () {
   }
   checks.push(check("provider", "ok", local ? "persistent, on a store that names no file" : provider.platform ?? "unknown"))
   return checks
+})
+
+/** The provider chosen for a module without its own, checked without starting it: memory warned of; sqlite's store,
+ *  writable (or its folder, for the first command to make it) and not held by a `serve`; cloudflare-local and
+ *  golem-local, their packages' launchers asked (`check`). */
+const chosen = (run: Run) => Effect.gen(function* () {
+  const { choice } = run
+  const by = `${choice.shown} (${choice.from})`
+  if (choice.name === "memory")
+    return check("provider", "warn", `${by}: nothing create, submit or trigger leave outlives a command`,
+      "choose --provider sqlite (or set $SHEM_PROVIDER, or \"shem\": {\"provider\": \"sqlite\"} in package.json), or run it with shem serve and call it with --url")
+  if (choice.name === "sqlite") {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const file = choice.file!
+    const held = servedBy(file)
+    if (held !== undefined)
+      return check("provider", "warn", `${by}: served${held.url === null ? "" : ` at ${held.url}`} (pid ${held.pid}), so a command in process is refused`,
+        held.url === null ? "wait for that serve to start, then call it with --url" : `call it with --url ${held.url}`)
+    let dir = path.dirname(file)
+    while (!(yield* Effect.orElseSucceed(fs.exists(dir), () => false)) && path.dirname(dir) !== dir) dir = path.dirname(dir)
+    const exists = yield* Effect.orElseSucceed(fs.exists(file), () => false)
+    const writable = yield* (exists ? Effect.scoped(fs.open(file, { flag: "r+" })).pipe(Effect.andThen(fs.access(path.dirname(file), { writable: true }))) : fs.access(dir, { writable: true })).pipe(
+      Effect.map(() => undefined), Effect.catch((e) => Effect.succeed(readError(e))))
+    if (writable !== undefined)
+      return check("provider", "fail", `${by}: ${exists ? `its store ${file} does not open for writing` : `${dir} is not writable, so the store ${file} cannot be made`} (${writable})`,
+        "make the file and its folder writable (SQLite writes its journal beside the file), or choose another: --provider sqlite:<file>")
+    return check("provider", "ok", `${by}: its store ${file} ${exists ? "opens for writing" : "is made by the first command"}`)
+  }
+  if (Option.isNone(run.module)) return check("provider", "fail", `${by} runs the application's module, and none was loaded`, "give --app <module>")
+  const module = run.module.value
+  const find = yield* Launchers
+  const from = (yield* Path.Path).dirname(module)
+  const found = yield* Effect.tryPromise({
+    try: async () => {
+      const launcher = await find(choice.name as "cloudflare-local" | "golem-local", from)
+      return launcher.check === undefined ? "its launcher installed (not started)"
+        : await launcher.check({ module, home: run.home, note: () => {}, ...(Option.isSome(run.golemServer) ? { golemServer: run.golemServer.value } : {}) })
+    },
+    catch: (e) => firstLine(e)
+  }).pipe(Effect.map((m) => ({ ok: true as const, m })), Effect.catch((m) => Effect.succeed({ ok: false as const, m })))
+  return found.ok ? check("provider", "ok", `${by}: ${found.m}`)
+    : check("provider", "fail", `${by}: ${found.m}`, "install what it names, or choose another provider: --provider memory or sqlite")
 })
 
 // ---------------------------------------------------------------- over --url
@@ -259,7 +313,10 @@ export const diagnose = Effect.gen(function* () {
   // ---- config: $SHEM_APP, $SHEM_URL, package.json's "shem", the target
   const env = (name: string) => Config.option(Config.String(name)).pipe(Effect.orElseSucceed(() => Option.none<string>()))
   const facts: Array<string> = [], problems: Array<{ readonly message: string; readonly fix: string }> = [], warnings: Array<string> = []
-  const envApp = yield* env("SHEM_APP"), envUrl = yield* env("SHEM_URL")
+  const envApp = yield* env("SHEM_APP"), envUrl = yield* env("SHEM_URL"), envProvider = yield* env("SHEM_PROVIDER")
+  if (Option.isSome(shared.provider) && Option.isSome(shared.url))
+    problems.push({ message: "--provider chooses the provider the application runs on here, and --url calls a deployment, which runs on its own", fix: "give one of them" })
+  if (Option.isSome(envProvider)) facts.push(`$SHEM_PROVIDER ${envProvider.value}`)
   if (Option.isSome(envApp)) {
     if (envApp.value.trim() === "") problems.push({ message: "$SHEM_APP is set, and empty", fix: "unset it, or set it to the module's path" })
     else facts.push(`$SHEM_APP ${envApp.value}`)
@@ -277,8 +334,11 @@ export const diagnose = Effect.gen(function* () {
   else if (Option.isSome(selected.value)) {
     target = selected.value.value
     facts.push(`target "${target.name}" (${target.file})`)
-    // (a target without a url runs in process on its provider: ticket 57's --provider, refused until then, as whereOf does)
-    if (target.url === undefined) problems.push({ message: `target "${target.name}" runs in process on ${target.provider}, which needs a module without its provider and --provider (ticket 57), not supported yet`, fix: "give the target a url, or use --app" })
+    // (a target without a url runs in process on its provider, as whereOf runs it; --provider with a url is refused)
+    if (target.url === undefined) {
+      if (Option.isSome(shared.url)) problems.push({ message: `target "${target.name}" runs in process (provider ${target.provider}), and --url calls a deployment`, fix: "give one of them" })
+      else facts.push(`target "${target.name}" runs in process on ${target.provider}`)
+    } else if (Option.isSome(shared.provider)) problems.push({ message: `target "${target.name}" is a deployment (its url), which runs on its own provider, and --provider chooses one`, fix: "leave out --provider" })
     else {
       const u = yield* quietly(expand(target, "url", target.url))
       if (!u.ok) problems.push({ message: u.said.join("; "), fix: "set the variable, or write the value in the target" })
@@ -313,13 +373,16 @@ export const diagnose = Effect.gen(function* () {
     : check("config", "ok", facts.length > 0 ? facts.join(", ") : "no $SHEM_APP, $SHEM_URL, target, or \"shem\" in package.json"))
 
   // ---- the deployment, as whereOf finds it: --url over the target's over $SHEM_URL
-  const url = Option.isSome(shared.url) ? shared.url : targetUrl !== undefined ? Option.some(targetUrl) : envUrlProblem === undefined ? envUrl : Option.none<string>()
-  const urlNamed = Option.isSome(shared.url) || target?.url !== undefined || Option.isSome(envUrl)
+  const inProcessTarget = target !== undefined && target.url === undefined
+  const envUrlUsed = Option.isSome(shared.provider) || inProcessTarget ? Option.none<string>() : envUrl
+  const url = Option.isSome(shared.url) ? shared.url : targetUrl !== undefined ? Option.some(targetUrl) : envUrlProblem === undefined ? envUrlUsed : Option.none<string>()
+  const urlNamed = Option.isSome(shared.url) || target?.url !== undefined || Option.isSome(envUrlUsed)
   if (given.length > 0 && !urlNamed) return yield* mistake("--header is sent only with --url (in process there is no HTTP request)")
 
   // ---- module.found, module.loads, module.app
   let app: Option.Option<App> = Option.none()
   let from = path.resolve(".")
+  let located: { readonly path: Option.Option<string>; readonly home: Option.Option<string> } = { path: Option.none(), home: Option.none() }
   const configFailed = problems.length > 0
   const supplied = yield* Application
   if (Option.isSome(supplied)) {
@@ -334,8 +397,9 @@ export const diagnose = Effect.gen(function* () {
       if (Option.isSome(url)) checks.push(check("module.found", "skip", "none: a deployment needs no module (give --app to check url.definitions)"), ...rest("no module"))
       else checks.push(check("module.found", "fail", "no application module is named", `${THREE_WAYS} (or check a deployment with --url)`), ...rest("no module"))
     } else {
-      const { path: file, shown } = found.value.value
+      const { path: file, shown, home } = found.value.value
       from = path.dirname(file)
+      located = { path: Option.some(file), home }
       const rule = Option.isSome(shared.app) ? " (--app)" : targetApp !== undefined ? ` (target "${target!.name}")` : Option.isSome(envApp) && envApp.value.trim() !== "" ? " (from $SHEM_APP)" : ""
       if (!(yield* Effect.orElseSucceed(fs.exists(file), () => true)))
         checks.push(check("module.found", "fail", `${shown}${rule}: no such file`, `build it, or name the module that is there: ${THREE_WAYS}`), ...rest("no module"))
@@ -368,9 +432,16 @@ export const diagnose = Effect.gen(function* () {
   if (Option.isSome(url)) {
     const remote = "with --url the Layer is not built (a deployment runs it)"
     checks.push(check("layer", "skip", remote), check("definitions", "skip", remote), check("provider", "skip", remote))
-    checks.push(...yield* overUrl({ app, url, headers }))
+    checks.push(...yield* overUrl({ app, url, headers, run: Option.none() }))
   } else {
-    if (Option.isSome(app)) checks.push(...yield* Effect.scoped(inProcess(app.value)))
+    if (Option.isSome(app)) {
+      // (the provider as the next command would choose it; a choice that is a mistake fails the provider check)
+      const chosenRun = yield* quietly(runOf(shared, { app: app.value, ...located }, target, "memory"))
+      if (!chosenRun.ok) {
+        const layered = yield* Effect.scoped(inProcess(app.value, undefined))
+        checks.push(...layered.filter((c) => c.id !== "provider"), check("provider", "fail", chosenRun.said.join("; "), "choose memory, sqlite, sqlite:<file>, cloudflare-local or golem-local"))
+      } else checks.push(...yield* Effect.scoped(inProcess(app.value, chosenRun.value)))
+    }
     else checks.push(...["layer", "definitions", "provider"].map((id) => check(id, "skip", "no application")))
     checks.push(...["url", "url.auth", "url.definitions"].map((id) => check(id, "skip", "no --url")))
   }
