@@ -275,7 +275,7 @@ const go = (Method.implement(A.methods.go) as any)({
       lk: (ctx: any) => proceed(ctx, ctx.state, [`l:${outcome(ctx.response)}`]),
       rq: (ctx: any) => proceed(ctx, ctx.state, [`q:${outcome(ctx.response)}`]),
       fq: (ctx: any) => proceed(ctx, ctx.state, [`fq:${outcome(ctx.response)}`]),
-      // (a stream's elements are not checked here: whether one arriving after its end is delivered is not decided yet)
+      // (a stream's elements are not checked here: their order and completeness are properties/stream-order.ts's)
       sp: (ctx: any) => proceed(ctx, ctx.state, [`p:${outcome(ctx.response)}`]),
       wt: (ctx: any) => proceed(ctx, ctx.state, [`w:${outcome(ctx.response)}`]),
       hs: (ctx: any) => proceed(ctx, ctx.state, [`h:${outcome(ctx.response)}`]),

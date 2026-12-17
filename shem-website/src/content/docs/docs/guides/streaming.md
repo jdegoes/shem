@@ -190,12 +190,44 @@ client, so there the producer is held back by what Golem has taken, at
 Golem's pace, not by the client's reading (see
 [Golem](/docs/providers/golem/)).
 
+## Order within a stream
+
+Whatever order the platform delivers a stream's messages in, a caller
+hears one streaming call the same way on every provider (decision 462):
+
+```ts
+// `upto`, from the top of this page, on any provider: the platform may
+// deliver 3 before 2, or the end before 3; the caller still hears
+const heard = yield* Ch.runCollect(Fn.client(Upto)({ to: 3 })) // [1, 2, 3]
+```
+
+The laws:
+
+- **In order, each once.** The elements come in the order emitted, each
+  exactly once, so `take(n)` keeps the first n and a fold sees them in
+  sequence.
+- **The end last.** The result, failure or interruption comes once,
+  after every element emitted before it. An element the platform
+  delivers after the end is waited for, not dropped.
+- **Nothing after the end.** No `emitted` handler runs after
+  `response`.
+- **One run.** A call run again after a restart is heard as one run,
+  or ends interrupted.
+- **Your own end is at once.** When the caller interrupts the call, or
+  the provider takes the caller as gone, or the run it heard is lost,
+  the end is heard at once and the rest of the stream is not.
+
+Each element carries its index in its stream and the end carries how
+many came before it, so the receiver puts them in order and holds the
+end until they are in. Elements a caller *sends* to a method that
+receives are another direction: one that reaches it after the callee
+ended is dropped.
+
 ## Limits
 
-- A stream's elements and its end are messages like any other: Shem keeps
-  no order between messages, so where order matters, let the receiver's
-  state say what comes next. An element that arrives after its end is
-  dropped, on every provider.
+- Between different calls, and between a stream and other messages,
+  Shem keeps no order: where that matters, let the receiver's state say
+  what comes next.
 - Calls that are one value have `trigger` and `triggerAt`; streaming calls
   do not.
 - Policies (`Policy.retry`, timeouts) apply only to functions that answer

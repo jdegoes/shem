@@ -66,7 +66,7 @@
  */
 import { appendFileSync, closeSync, openSync, readSync } from "node:fs"
 import { spawn } from "node:child_process"
-import { Effect, Exit, Fiber } from "effect"
+import { Cause, Effect, Exit, Fiber } from "effect"
 import { TURN_SUFFIX } from "../src/shem-cluster.js"
 
 /** What a step waits on, one after another: `commits`, and `hops`, messages each delivered through a read loop. */
@@ -520,7 +520,7 @@ export const report = (name: string, safety: ReadonlyArray<string>, exit: Exit.E
   const live = Exit.isSuccess(exit) && !gauge.saturated()
   if (Exit.isSuccess(exit) && !live) console.log(`not ok - ${name}: liveness (${gauge.why()})`)
   else if (live) console.log(`ok - ${name}: liveness, within gates of base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms (${gauge.state()})`)
-  else if (!Exit.isSuccess(exit)) console.log(`not ok - ${name}: liveness or a control (gates: base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms; ${gauge.why()})\n  ${String(exit.cause).split("\n").slice(0, 40).join("\n  ")}`)
+  else if (!Exit.isSuccess(exit)) console.log(`not ok - ${name}: liveness or a control (gates: base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms; ${gauge.why()})\n  ${Cause.pretty(exit.cause).split("\n").slice(0, 40).join("\n  ")}`)
   return safety.length > 0 || !live
 }
 

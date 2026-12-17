@@ -172,6 +172,9 @@ const POOL_BOUND = 60_000
 const movePool = async (component, id, moverType, revision) => {
   const t = Date.now(), type = moverType.replace(/Mover$/, "Inbox")
   // (only onto a revision whose inbox is this pool's: its methods include `sweep`; an earlier provider's is not moved)
+  // (not the senders: a sender calls actors' agents, and an agent on a revision no current deployment has is refused
+  // a call by type, "invalid-type", which failed a router's send mid-deploy (deploy-router-within-golem-hold, 2026-12-17);
+  // the reaper's `pool` moves them once the deployment is current, as it makes them, deploy-senders-current)
   const meta = await rest(`components/${id}/revisions/${revision}`).catch(() => undefined)
   if (meta?.metadata?.agentMethodStreams?.[type]?.sweep === undefined) { say(`${component}: revision ${revision} has no pool inbox of this provider's; its pool inboxes not moved`); return }
   const names = Array.from({ length: 16 }, (_, n) => `${type}("pool-2-${n}")`)
@@ -463,16 +466,17 @@ try {
   }
   // (one at a time: a load waits for the lock any other holds)
   for (const [component, reaper] of reapers) say(await load(component, reaper))
-  // each router component's pool of inbox agents made (those not made yet), now, after the deploy, so that none is made
-  // on a request's path during the next one, when Golem holds every agent's creation (README, Deploy)
+  // each component's pool made (those not made yet: a router component's inboxes and watchers, and every component's
+  // senders), now, after the deploy, so that none is made on a request's path during the next one, when Golem holds
+  // every agent's creation (README, Deploy)
   for (const [component, { type, pool }] of reapers) {
     if (!pool) continue
     stopIfSignalled()
     const r = await golem(["agent", "invoke", ...where, "--no-stream", "--format", "json", `${type}()`, "pool"], { bound: Math.max(1000, DEADLINE - Date.now()) })
     let made
     try { made = json(r.stdout.split("\n").filter((l) => l.includes('"agent.invoke"')).pop() ?? "").resultJson?.value?.value } catch { made = undefined }
-    if (made === undefined) throw new Error(`${component}: its pool of inbox agents was not made: ${cliSaid(r)}`)
-    if (made > 0) say(`${component}: its ${made} pool inboxes are there`)
+    if (made === undefined) throw new Error(`${component}: its pool of agents was not made: ${cliSaid(r)}`)
+    if (made > 0) say(`${component}: its pool of ${made} slots is there`)
   }
   // 5. each component's Shem agents moved to its new revision (ticket 13)
   // (a first deploy has no environment before it: read now, though it has no agents to move yet)

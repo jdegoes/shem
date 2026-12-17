@@ -33,7 +33,7 @@ import { Actor, Fn, Harness, Model, ShemProvider, Workspace } from "../../src/sh
 import * as WorkspaceMemory from "../../src/shem/WorkspaceMemory.js"
 import { Schema } from "effect"
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { availableParallelism, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -361,9 +361,11 @@ const bundle = (dir: string, p: "cloudflare" | "cluster"): string | undefined =>
   // (`effect` itself the Shem's, one copy for both: this folder sits beside the suite's own node_modules only if linked)
   if (!existsSync(join(dir, "node_modules", "effect"))) symlinkSync(dirname(dirname(fileURLToPath(import.meta.resolve("effect")))), join(dir, "node_modules", "effect"))
   const out = join(dir, `${p}.mjs`)
+  // (each of Shem's own modules a provider imports by its package path, `shem/internal/<name>` every one there is:
+  // esbuild's alias for `shem` also takes any path under it, so one not named here became `index.js/internal/<name>`)
+  const internal = readdirSync(join(built, "internal")).filter((f) => f.endsWith(".js")).map((f) => `--alias:shem/internal/${f.slice(0, -3)}=${join(built, "internal", f)}`)
   const r = spawnSync(esbuild, [join(code, `shem-${p}/src/shem-${p}.ts`), "--bundle", "--format=esm", "--platform=node", "--target=es2022", `--outfile=${out}`,
-    `--alias:shem=${join(built, "index.js")}`, `--alias:shem/provider=${join(built, "Provider.js")}`, `--alias:shem/internal/function=${join(built, "internal/function.js")}`, `--alias:shem/internal/options=${join(built, "internal/options.js")}`,
-    `--alias:shem/internal/forms=${join(built, "internal/forms.js")}`, `--alias:shem/internal/launch=${join(built, "internal/launch.js")}`,
+    `--alias:shem=${join(built, "index.js")}`, `--alias:shem/provider=${join(built, "Provider.js")}`, ...internal,
     `--alias:shem/meta=${join(built, "Meta.js")}`, `--alias:cloudflare:workers=${stub}`, "--external:effect", "--external:effect/*", `--external:${built}/*`, "--external:@effect/*", "--log-level=error"], { encoding: "utf8" })
   return r.status === 0 ? pathToFileURL(out).href : undefined
 }

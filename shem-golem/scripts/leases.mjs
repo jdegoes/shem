@@ -10,11 +10,21 @@
 // - LS-2: one that stalls 5 s keeps its call: it is never fenced, and the call goes on;
 // - LS-3: one that stalls 12 s after its call has ended (its last elements and its end unread) has the call fenced
 //   and kept 15 minutes, and after the stall reads every element and the end;
-// - LS-4: a caller in a function's worker (`hbreader`) that vanishes (Golem interrupts its agent: nothing runs, no
-//   finalizer, nothing tells) has its call fenced 10 s after its last poll, and the actor's turn that waited on it
-//   for room goes on;
-// - LS-5: one whose agent is interrupted 5 s, then resumed, keeps its call: the turn that waited is applied once it
-//   reads.
+// - LS-4: a caller in a function's worker (`hbreader`) that vanishes (nothing of it runs, no finalizer, nothing
+//   tells: its worker busy in its own code for 25 s, `spin`) has its call fenced 10 s after its last poll, and the
+//   actor's turn that waited on it for room goes on;
+// - LS-5: one whose worker is busy 5 s keeps its call: the turn that waited is applied once it reads.
+// (A worker's stall is its own code's, not `golem agent interrupt`: an interrupted worker is resumed by Golem when
+// anything awaits it, as it was within 0.1 s while the router awaited its run, and then polls again; LS-4 and LS-5
+// interrupted it, and failed then: never fenced, and the resume refused as the agent was running. Busy in its own code,
+// it is stalled however it was sent.)
+// - LS-6: one whose worker stalls past its lease (busy in its own code: interrupting its agent does not stall it, as
+//   its router's awaited `run`, retried by Golem, resumes it within 0.1 s) while a call that does not stream is in
+//   flight (`gate.wait`, parked) hears interruption once it goes on, and the call is interrupted: never a hang.
+//   Before, it waited for good: such a call's end came only by its promise, which the fence does not complete (the
+//   inbox held the fence's end, and the caller's takes only renewed its lease), ticket 32's server log, 2026-12-16.
+// - LS-7: the same for a call that streams (`hbtap.pour`, an element read, two more held): the caller reads what it
+//   had, then hears interruption. Before, it waited for good too: its end, also by its promise only.
 //
 // Before, Golem let a caller go only once Golem had ended its router (a router it still ran was never taken for
 // gone, however long it went without polling), and a caller in a worker was never watched: LS-1 and LS-4 failed
@@ -31,7 +41,7 @@ import { request as httpRequest } from "node:http"
 import { Effect, Exit, Layer, Queue, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, Http, ShemProvider } from "shem"
-import { CALLER_LEASE, END_KEPT } from "shem/provider"
+import { CALLER_LEASE, CALLER_RENEW, END_KEPT } from "shem/provider"
 
 const run = Number(process.argv[2]) * 10 + 5
 const http = need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")
@@ -42,7 +52,8 @@ const HbTap = Actor.define("hbtap", { make: { run: Schema.Number }, methods: {
   ping: { result: Schema.String } } })
 const HbReader = Fn.define("hbreader", { receives: Schema.String, emits: Schema.String, result: Schema.Number })
 const HbNote = Actor.define("hbnote", { make: { name: Schema.String }, methods: { set: { argument: { text: Schema.String } }, get: { result: Schema.String } } })
-const env = ShemProvider.remote({ actors: [HbTally, HbTap, HbNote], functions: [HbReader] }).pipe(Layer.provideMerge(Http.provider(base)))
+const HbGate = Actor.define("gate", { make: { run: Schema.Number }, methods: { open: { result: Schema.Number }, parked: { result: Schema.Array(Schema.String) } } })
+const env = ShemProvider.remote({ actors: [HbTally, HbTap, HbNote, HbGate], functions: [HbReader] }).pipe(Layer.provideMerge(Http.provider(base)))
 /** How much later than the lease a fence may come, on a server running nothing else. A pool inbox's watch sweeps
  *  every 0.5 s (a reaper's sleep, then a call to the inbox); a single call's inbox (a call that receives, as LS-1's,
  *  and a worker's caller's, LS-4's) looks at its caller by a `check` it schedules 1.5 s after its last, which Golem's
@@ -201,7 +212,11 @@ const reader = (scope) => Effect.gen(function* () {
     whoami: (name) => cmd({ op: "whoami", name }),
     open: (name, first, size) => cmd({ op: "open", run, name, first, size }),
     read: (n = 1) => cmd({ op: "read", n }),
-    send: (count, size) => cmd({ op: "send", count, size })
+    send: (count, size) => cmd({ op: "send", count, size }),
+    gate: () => cmd({ op: "gate", run }),
+    gated: () => cmd({ op: "gated" }),
+    spin: (ms) => cmd({ op: "spin", ms }),
+    tryread: (n) => cmd({ op: "tryread", n })
   }
 })
 /** `hbreader` holding 10,000 of a pour unread, the turn after them waiting on it for room: its worker, and the call. */
@@ -220,23 +235,22 @@ const waitingOnWorker = (name) => Effect.gen(function* () {
 })
 await check("LS-4 a caller in a worker that vanishes has its call fenced 10 s after its last poll, and the turn that waited on it goes on", Effect.scoped(Effect.gen(function* () {
   const name = named("vanish")
-  const { worker, call } = yield* waitingOnWorker(name)
-  yield* step(`interrupting ${worker}`)
-  yield* golem("agent", "interrupt", "-L", worker)
-  yield* Effect.addFinalizer(() => Effect.ignore(golem("agent", "resume", "-L", worker)))
+  const { s, call } = yield* waitingOnWorker(name)
+  // (the worker gone for the check: busy in its own code past the fence and the turn after it, so nothing of it polls)
+  yield* step("the worker busy 25 s")
+  yield* Effect.forkScoped(s.spin(25_000))
   const h = yield* fencedBy(call, "", Date.now() + 25_000)
   yield* fencedInTime(h)
   yield* assert(h.interrupted === true, `a running call fenced is interrupted: ${JSON.stringify(h)}`)
   for (;;) { if ((yield* waiting).parked === 0) break }
   yield* assert((yield* total(name)) === 10_001, "the wire that waited is not applied to the fenced call")
 })))
-await check("LS-5 a caller in a worker stalled 5 s (its agent interrupted, then resumed) keeps its call", Effect.scoped(Effect.gen(function* () {
+await check("LS-5 a caller in a worker stalled 5 s (busy in its own code) keeps its call", Effect.scoped(Effect.gen(function* () {
   const name = named("pause")
-  const { s, worker, call } = yield* waitingOnWorker(name)
+  const { s, call } = yield* waitingOnWorker(name)
   const before = yield* heldOf(call, "")
-  yield* golem("agent", "interrupt", "-L", worker)
-  yield* sleep(5_000)
-  yield* golem("agent", "resume", "-L", worker)
+  const spun = yield* s.spin(5_000)
+  yield* assert(Number(spun.split(" ")[1]) >= 5_000, `the worker was busy only ${spun}`)
   // (looked at until the caller polls again: never fenced meanwhile)
   for (;;) {
     const h = yield* heldOf(call, "")
@@ -246,5 +260,41 @@ await check("LS-5 a caller in a worker stalled 5 s (its agent interrupted, then 
   }
   yield* s.read()
   yield* applied(name, 10_002)
+})))
+await check("LS-6 a caller in a worker stalled past its lease while a call that does not stream is in flight hears interruption once it resumes", Effect.scoped(Effect.gen(function* () {
+  const s = yield* reader(yield* Effect.scope)
+  const g = Actor.client(HbGate)({ run })
+  yield* s.gate()
+  // (the call parked, and its caller's lease begun: its inbox, the call's handle, watched by a take)
+  let call
+  for (;;) { const p = yield* g.parked(); if (p.length > 0) { call = p[0]; break } }
+  for (;;) { const h = yield* heldOf(call, ""); yield* step(`held ${JSON.stringify(h)}`); if (h !== null && h.lastPoll > 0) break }
+  // (the stall itself, what is checked: the worker busy in its own code past the lease, which its last touch, at most
+  // `CALLER_RENEW` before, renewed; no fiber of it runs meanwhile, so nothing touches)
+  const spun = yield* s.spin(CALLER_LEASE + CALLER_RENEW + 2_000)
+  yield* step(spun)
+  yield* assert(Number(spun.split(" ")[1]) >= CALLER_LEASE + CALLER_RENEW, `the worker was busy only ${spun}`)
+  const t = Date.now()
+  const got = yield* Effect.timeoutOrElse(s.gated(), { duration: "30 seconds", orElse: () => Effect.die(new Error("no end heard within 30 s of the stall: the caller hangs")) })
+  yield* step(`heard ${got} ${Date.now() - t} ms after the stall`)
+  yield* assert(got === "interrupted", `the call ended ${got}, not interrupted`)
+  const h = yield* heldOf(call, "")
+  yield* assert(h !== null && h.keptUntil !== undefined && h.interrupted === true, `the call was not fenced as running: ${JSON.stringify(h)}`)
+  // (the fence interrupts the call: the actor's wait ends, by the inbox's next look)
+  const until = Date.now() + 30_000
+  for (;;) { const p = yield* g.parked(); if (!p.includes(call)) break; yield* assert(Date.now() < until, `the gate's wait still parked 30 s after the end was heard`) }
+})))
+await check("LS-7 a caller in a worker stalled past its lease while a call that streams is in flight hears interruption once it resumes", Effect.scoped(Effect.gen(function* () {
+  const name = named("lapse-stream")
+  const s = yield* reader(yield* Effect.scope)
+  yield* s.open(name, 3, 1)
+  // (an element read: the call's inbox has been taken, so its caller's lease has begun)
+  yield* s.read()
+  const spun = yield* s.spin(CALLER_LEASE + CALLER_RENEW + 2_000)
+  yield* step(spun)
+  yield* assert(Number(spun.split(" ")[1]) >= CALLER_LEASE + CALLER_RENEW, `the worker was busy only ${spun}`)
+  const got = yield* Effect.timeoutOrElse(s.tryread(10), { duration: "30 seconds", orElse: () => Effect.die(new Error("no end heard within 30 s of the stall: the caller hangs")) })
+  yield* step(`heard ${got}`)
+  yield* assert(/^read \d+, then interrupted$/.test(got), `the call ended so: ${got}, not interrupted`)
 })))
 process.exit(failed ? 1 : 0)

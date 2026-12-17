@@ -170,12 +170,19 @@ try {
       assert.deepEqual((await runs("reack")).map((r) => r.done), [true])
     }],
     ["SR-CF3 a caller that heard an element of a run lost to an eviction, reconnecting to the call run again: it hears interruption, and the later run stops at once, its call forgotten; evicted again, no further run begins", async () => {
+      // (the lag, measured in this run, beside the other checks: a whole call of one element in a function object of its
+      // own, its object started, its run begun and its answer read, which is what the call below needs to yield once)
+      const probed = Date.now()
+      whole(await post("/fn/manysr", JSON.stringify({ id: "tornprobe", count: 1, size: 10 }), 60000), 1)
+      const lag = Date.now() - probed
       const answer = post("/fn/manysr", JSON.stringify({ id: "torn", count: 3000, size: 10 }), 60000)
       // (evicted once the run has yielded, not after a fixed 400 ms: on a loaded machine the call had not reached its
-      // object by then, the eviction found nothing to cut, and the run went on to its end)
-      const until = Date.now() + 10_000
+      // object by then, the eviction found nothing to cut, and the run went on to its end. Waited for at most 4 times
+      // the measured lag, at least 250 ms each, as ticket23-functions' `pastWatchdog` waits: a fixed 10 s was a bound
+      // the machine's load, not the code, decided)
+      const sent = Date.now(), bound = 4 * Math.max(lag, 250)
       while (!((await runs("torn"))[0]?.yielded >= 1)) {
-        if (Date.now() > until) throw new Error(`the run never yielded: ${JSON.stringify(await runs("torn"))}`)
+        if (Date.now() - sent > bound) throw new Error(`the run had not yielded ${Date.now() - sent} ms after its call (the bound: 4 times the ${lag} ms a one-element call took, at least 250 ms each): ${JSON.stringify(await runs("torn"))}`)
         await sleep(10)
       }
       assert.equal((await post("/evictfn/torn")).text, "evicted")

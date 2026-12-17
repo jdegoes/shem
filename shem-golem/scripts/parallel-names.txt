@@ -31,9 +31,12 @@
 1	LS-2 a router that stalls 5 s keeps its call
 1	LS-3 a router that stalls 12 s after its call ended has the call fenced and kept 15 minutes, then reads all of it
 1	LS-4 a caller in a worker that vanishes has its call fenced 10 s after its last poll, and the turn that waited on it goes on
-1	LS-5 a caller in a worker stalled 5 s (its agent interrupted, then resumed) keeps its call
+1	LS-5 a caller in a worker stalled 5 s (busy in its own code) keeps its call
+1	LS-6 a caller in a worker stalled past its lease while a call that does not stream is in flight hears interruption once it resumes
+1	LS-7 a caller in a worker stalled past its lease while a call that streams is in flight hears interruption once it resumes
 1	actor-fn-cut-once-interrupt-actor
 1	actor-fn-cut-once-interrupt-worker
+1	actor-fn-dispatch-stall
 1	actor-to-actor
 1	bad-wire
 1	bigint-key
@@ -48,6 +51,14 @@
 1	crash-alive
 1	crash-go
 1	created-other-component
+1	creation-under-load
+1	creator-again
+1	creator-bound-below-p50
+1	creator-deletes-nothing
+1	creator-gate
+1	creator-gate-mutant-awaited-create
+1	creator-gate-mutant-awaited-inbox
+1	creator-gate-mutant-reap
 1	cross-component
 1	deploy-disconnect-interrupted
 1	deploy-disconnect-prompt
@@ -66,6 +77,7 @@
 1	deploy-router-pooled
 1	deploy-router-shem-strict
 1	deploy-router-within-golem-hold
+1	deploy-senders-current
 1	deploy-signal-during-deploy
 1	deploy-signal-held-call-sent
 1	deploy-signal-in-golem-deploy
@@ -151,9 +163,14 @@
 1	router-cancel
 1	router-cancel-untraced
 1	router-defect
+1	router-deliver-late-element
+1	router-deliver-late-invoke
+1	router-deliver-stall
+1	router-first-call-stall
 1	router-fn-interrupt
 1	router-fn-provider
 1	router-fn-routes
+1	router-fn-stream-late-element
 1	router-fn-trigger-at
 1	router-fn-trigger-at-routes
 1	router-hr1-routes
@@ -161,15 +178,19 @@
 1	router-interrupt
 1	router-interrupt-stream
 1	router-key
+1	router-own-environment
 1	router-receipt-interrupt
 1	router-receipt-reattach-interrupted
 1	router-receives
+1	router-stream-late-element
+1	router-stream-late-element-untraced
 1	router-stream-live
 1	router-stream-live-ndjson
 1	router-trigger-at-protocol
 1	run-agents-deleted
 1	scribe
 1	selfcall
+1	sender-invocations-per-call
 1	settler-watch-busy-kept
 1	settler-watch-hung-deleted
 1	settler-watch-unread-router-kept

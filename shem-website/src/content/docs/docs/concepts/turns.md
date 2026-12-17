@@ -76,9 +76,12 @@ time over its own state, so that state is consistent.
 ## No message ordering
 
 Shem keeps no order between messages. Requests in flight at once, triggers
-and `triggerAt` calls against calls, timers, triggered requests, replies,
-and a stream's elements and its end may arrive in any order, even from one
-sender to one actor.
+and `triggerAt` calls against calls, timers, triggered requests and
+replies may arrive in any order, even from one sender to one actor.
+
+One stream is the exception: a caller hears a streaming call's elements
+in the order emitted, each once, and its end after the last (see
+[Streaming](/docs/guides/streaming/#order-within-a-stream)).
 
 Where order matters, let the receiver's state say what comes next, or
 await one call before making the next.

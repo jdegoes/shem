@@ -1,12 +1,13 @@
 /** A sample Shem application, hosted on Golem: a counter, a desk that
  *  prices an item while racing a timer, and a front actor that calls the
  *  counter (actor to actor). */
-import { Cause, Context, Duration, Effect, Layer, Queue, Schema, Scope, Exit, Option } from "effect"
+import { Cause, Context, Duration, Effect, Fiber, Layer, Queue, Schema, Scope, Exit, Option } from "effect"
 import * as Ch from "effect/Channel"
-import type * as Pull from "effect/Pull"
+import * as Pull from "effect/Pull"
 import { defineAgent, method, Retry } from "@golemcloud/effect-golem"
 import { Actor, Budget, Fn, Idempotency, Invocation, ShemProvider, Timer, Call, Method } from "shem"
 import type {} from "./shem-golem.js" // its `meta.golem` declarations
+import { Region } from "../other/src/region.js"
 
 /** Golem retries the price's transient failures as its definition says. */
 export const Price = Fn.define("price", {
@@ -118,6 +119,13 @@ export const ticker = Actor.implement(Ticker)({
     })
   }
 })
+
+/** A function that ticks, as the ticker does: streams 1..to, then "done" (router-fn-stream-late-element). */
+export const FnTick = Fn.define("fntick", { argument: { to: Schema.Number }, emits: Schema.Number, result: Schema.String })
+export const fnTick = Fn.implement(FnTick)(({ to }) => Ch.fromTransform(() => Effect.sync(() => {
+  let i = 0
+  return Effect.suspend(() => i >= to ? Cause.done("done") : Effect.succeed(++i))
+})) as never)
 
 /** A charge against the `credits` budget (a Golem quota resource). */
 export const Charge = Fn.define("charge", { argument: { amount: Schema.Number }, result: Schema.String, error: Schema.Literal("over budget") })
@@ -321,7 +329,11 @@ export const Gate = Actor.define("gate", {
     quote: { argument: { item: Schema.String }, result: Schema.Number, error: Schema.Literal("unknown item") },
     wait: { result: Schema.String },
     open: { result: Schema.Number },
-    go: { result: Schema.String }
+    go: { result: Schema.String },
+    // (`wait` with a tag, which its wire carries: router-deliver-late, scripts/deliver-stall.mjs)
+    hold: { argument: { tag: Schema.String }, result: Schema.String },
+    // (the `wait`s and `hold`s parked, by their invocations' handles: leases.mjs, LS-6; deliver-stall.mjs)
+    parked: { result: Schema.Array(Schema.String) }
   }
 })
 export const GateCheck = Actor.before(Gate, "quote", "gate.quote.check")
@@ -333,6 +345,8 @@ const gateInner = Actor.implement(Gate)({
     quote: ({ argument, succeed, fail }) => [argument.item === "tea" ? succeed(3) : fail("unknown item")],
     wait: ({ park }) => [park()],
     open: ({ serving, succeedFor, succeed }) => [...Object.values(serving.wait).map((h) => succeedFor(h, "opened")), succeed(Object.keys(serving.wait).length)],
+    hold: ({ park }) => [park()],
+    parked: ({ serving, succeed }) => [succeed([...Object.keys(serving.wait), ...Object.keys(serving.hold)])],
     go: Method.implement(Gate.methods.go)({
       calls: { w: Call.one(Gate.methods.wait), o: Call.one(Gate.methods.open) },
       on: {
@@ -416,6 +430,27 @@ export const whom = Actor.implement(Whom)({
     wait: Method.implement(Whom.methods.wait)({ on: { start: ({ caller, emit }) => [emit(JSON.stringify(caller))] } })
   }
 })
+
+/** router-own-environment's: an actor of this component that asks the other component's `region` for its
+ *  `APP_REGION` (an actor's call across components, so the region's agent may be made by it). */
+export const RegionAsk = Actor.define("regionask", { make: { run: Schema.String }, methods: { ask: { argument: { run: Schema.String }, result: Schema.String } } })
+export const regionAsk = Actor.implement(RegionAsk)({
+  methods: {
+    ask: Method.implement(RegionAsk.methods.ask)({
+      calls: { read: Call.one(Region.methods.read) },
+      on: {
+        start: ({ argument: state, request }) => [request.read(undefined, Actor.idFor(Region)({ run: state.run }))],
+        response: { read: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] }
+      }
+    })
+  }
+})
+/** The same from a function's worker; and streamed, so the region's element goes to the worker's inbox (an inbox of
+ *  this component that an agent of the other pushes to). */
+export const FnRegion = Fn.define("fnregion", { argument: { run: Schema.String }, result: Schema.String })
+export const fnRegion = Fn.implement(FnRegion)(({ run }) => Actor.client(Region)({ run }).read()).pipe(Layer.provide(ShemProvider.remote({ actors: [Region] })))
+export const FnRegions = Fn.define("fnregions", { argument: { run: Schema.String }, emits: Schema.String, result: Schema.String })
+export const fnRegions = Fn.implement(FnRegions)(({ run }) => Actor.client(Region)({ run }).regions() as never).pipe(Layer.provide(ShemProvider.remote({ actors: [Region] })))
 
 /** Ticket 14: a function's `triggerAt`, called from a function running in a worker agent, is kept as a Golem
  *  scheduled invocation. `plan` triggers `note` at a time, with a key of its own, and answers its worker agent's id
@@ -701,14 +736,19 @@ export const hbGen = Fn.implement(HbGen)(({ name }) => {
 /** A caller of `hbtap.pour` in Effect code, in a function's worker (a caller that reports what it reads), driven by
  *  what it receives, each a command answered once done: `{ op: "open", run, name, first, size }` opens a pour (it
  *  starts with its first read), `{ op: "read", n }` reads `n` of its elements, `{ op: "send", count, size }` sends it
- *  an element, `{ op: "close" }` goes away from it (its scope closed), `{ op: "end" }` ends this run. */
+ *  an element, `{ op: "close" }` goes away from it (its scope closed), `{ op: "end" }` ends this run.
+ *  `{ op: "gate", run }` starts a call that does not stream, `gate.wait` (it parks until `open`), and answers at once;
+ *  `{ op: "gated" }` answers how it ended: its result, or "interrupted"; `{ op: "spin", ms }` keeps the worker busy in
+ *  its own code that long, no fiber of it running meanwhile, and answers how long it was (leases.mjs, LS-6);
+ *  `{ op: "tryread", n }` reads as `read` does, saying how the call ended if it did (LS-7). */
 export const HbReader = Fn.define("hbreader", { receives: Schema.String, emits: Schema.String, result: Schema.Number })
 export const hbReader = Fn.implement(HbReader)(() => Ch.fromTransform((input: Pull.Pull<string, unknown, unknown>, scope: Scope.Scope) => Effect.gen(function* () {
   let opened: { readonly scope: Scope.Closeable; readonly pull: Pull.Pull<string, unknown, unknown>; readonly input: Queue.Queue<{ count: number; size: number }> } | undefined
   let gen: { readonly scope: Scope.Closeable; readonly pull: Pull.Pull<number, unknown, unknown> } | undefined
   let read = 0
+  let gated: Fiber.Fiber<string> | undefined
   return Effect.flatMap(Effect.orDie(input), (text) => JSON.parse(text).op === "end" ? Cause.done(read) : Effect.gen(function* () {
-    const c = JSON.parse(text) as { op: string; run: number; name: string; first: number; size: number; n: number; count: number }
+    const c = JSON.parse(text) as { op: string; run: number; name: string; first: number; size: number; n: number; count: number; ms: number }
     if (c.op === "open") {
       const inner = yield* Scope.fork(scope)
       const q = yield* Queue.unbounded<{ count: number; size: number }>()
@@ -725,11 +765,34 @@ export const hbReader = Fn.implement(HbReader)(() => Ch.fromTransform((input: Pu
     }
     // (leases.mjs: the worker this runs in, noted under `name`, for the check to interrupt and resume it)
     if (c.op === "whoami") { yield* (Actor.client(HbNote)({ name: c.name }).set({ text: String(process.env.GOLEM_AGENT_ID) }) as Effect.Effect<void>); return "noted" }
+    if (c.op === "gate") {
+      const wait = Actor.client(Gate)({ run: c.run }).wait() as never as Effect.Effect<string, unknown>
+      gated = yield* Effect.forkIn(Effect.map(Effect.exit(wait), (e: Exit.Exit<string, unknown>) =>
+        Exit.isSuccess(e) ? e.value : Exit.hasInterrupts(e) ? "interrupted" : `failed: ${String((e as any).cause).split("\n")[0]}`), scope)
+      return "gating"
+    }
+    if (c.op === "gated") return yield* Fiber.join(gated!)
+    if (c.op === "spin") {
+      // (the clock read once every million steps, each read a host call Golem records)
+      const t = Date.now()
+      let x = 0, now = t
+      while (now - t < c.ms) { for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003; now = Date.now() }
+      return `spun ${now - t} ${x}`
+    }
     if (c.op === "gread") { for (let i = 0; i < c.n; i++) yield* gen!.pull; return "read" }
     if (c.op === "gclose") { yield* Scope.close(gen!.scope, Exit.void); gen = undefined; return "closed" }
     if (c.op === "read") { for (let i = 0; i < c.n; i++) { yield* opened!.pull; read++ }; return `read ${read}` }
+    // (as `read`, but saying how the call ended if it did: LS-7)
+    if (c.op === "tryread") {
+      for (let i = 0; i < c.n; i++) {
+        const e = yield* Effect.exit(opened!.pull)
+        if (Exit.isFailure(e)) return `read ${read}, then ${Pull.isDoneCause(e.cause) ? "done" : Exit.hasInterrupts(e) ? "interrupted" : `failed: ${String((e as any).cause).split("\n")[0]}`}`
+        read++
+      }
+      return `read ${read}`
+    }
     if (c.op === "send") { yield* Queue.offer(opened!.input, { count: c.count, size: c.size }); return "sent" }
     if (c.op === "close") { yield* Scope.close(opened!.scope, Exit.void); opened = undefined; return "closed" }
     return "unknown"
   }).pipe(Effect.orDie))
-})) as never).pipe(Layer.provide(ShemProvider.remote({ actors: [HbTap, HbNote], functions: [HbGen] })))
+})) as never).pipe(Layer.provide(ShemProvider.remote({ actors: [HbTap, HbNote, Gate], functions: [HbGen] })))

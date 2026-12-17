@@ -35,8 +35,8 @@ const check = (name: string, body: Effect.Effect<ReadonlyArray<string>, unknown>
   if (wrong.length === 0) console.log(`ok - ${name}`)
   else { failed = true; console.log(`not ok - ${name}\n  ${wrong.join("\n  ")}`) }
 })
-/** The keys a function call keeps while it is under way (its input, tombstone and count of runs) and the run marks of
- *  an earlier version: none once the call is over. */
+/** The keys a function call keeps while it is under way (its input, tombstone and count of runs), and run marks
+ *  (`~run/`, which no version now writes): none once the call is over. */
 const CALL_KEYS = ["~in/", "~fnend/", "~fnrun/", "~run/"]
 const runs = () => [...log.recv.values()]
 
@@ -82,9 +82,9 @@ const rerunLarge = Effect.gen(function* () {
 })
 
 /** `a4hear` hears `a4once`'s first run; the provider restarts, so the call runs again; `"setBack"`: the store's
- *  old sequence of run numbers is set back before the restart; `"legacy"`: an earlier version's run mark (`~run/`) for
- *  the first run is written before it, so the mark, not the actor's request, finds the run again later. */
-const laterRun = (mode: "restart" | "setBack" | "legacy") => Effect.gen(function* () {
+ *  old sequence of run numbers is set back before the restart. (An earlier version's run mark, `~run/`, is not read:
+ *  state saved by an earlier version is not supported.) */
+const laterRun = (mode: "restart" | "setBack") => Effect.gen(function* () {
   const w = yield* world
   const wrong: Array<string> = []
   log.started.length = 0; log.interrupted.length = 0; log.heard.length = 0
@@ -93,8 +93,6 @@ const laterRun = (mode: "restart" | "setBack" | "legacy") => Effect.gen(function
   yield* Effect.forkDetach(Effect.provide(Actor.client(Hear)({ k: mode }).go(), ctx) as unknown as Effect.Effect<string, unknown>)
   if (!(yield* until(() => log.heard.length >= 1, 10_000))) wrong.push("the control: the first run's element was never heard")
   if (mode === "setBack") yield* w.store.save("~fnruns", "0")
-  if (mode === "legacy") for (const k of w.keys("~fnrun/")) yield* w.store.save(`~run/${k.slice("~fnrun/".length)}`, "1")
-  if (mode === "legacy" && w.keys("~run/").length !== 1) wrong.push(`the control: no run mark was written (${w.keys("~fnrun/").join(", ")})`)
   yield* Scope.close(scope, Exit.void)
   scope = yield* Scope.make()
   yield* w.start(scope)
@@ -185,7 +183,6 @@ await Effect.runPromise(Effect.gen(function* () {
   yield* check("audit 4 (Cluster): a function run again after a restart part-way through 5,000 elements gets its whole input, from the first", rerunLarge, "170 seconds")
   yield* check("audit 4 (Cluster): a later run its caller hears as interruption is stopped, and its call keeps nothing after", laterRun("restart"), "60 seconds")
   yield* check("audit 4 (Cluster): a store whose sequence of run numbers is set back still numbers a run again past the first (heard as interruption, not spliced)", laterRun("setBack"), "60 seconds")
-  yield* check("audit 4 (Cluster): a run mark an earlier version left still makes a later run heard as interruption, and that run is stopped", laterRun("legacy"), "60 seconds")
   yield* check("audit 4 (Cluster): a run whose end is made but not saved when its runner stops runs again with its whole input", endUnsaved, "60 seconds")
   yield* check("audit 4 (Cluster): an actor that interrupts a function call whose elements are still arriving leaves no run mark", marks, "60 seconds")
   yield* check("audit 4 (Cluster): a caller that interrupts its call and stops before any Done is saved leaves no record and no lease", ownerGone, "60 seconds")

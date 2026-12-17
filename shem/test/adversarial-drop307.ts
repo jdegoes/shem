@@ -1,10 +1,17 @@
 /**
- * Decision 307: a stream's elements are delivered at least once until its end arrives; an element that arrives after
- * its end is dropped, on every provider. Each case delivers a stream's end before its last element, the reordering
- * injected at the transport (a test hook on the in-process system's delivery, on TestRuntime's queue, or on the HTTP
- * response's lines), never through the public API's types, and checks that the element is dropped: no handler runs for
- * it, `done` (or the caller's end) runs exactly once, no defect is logged, and nothing of it is left stored (snapshots,
- * the system's element counts `got`/`gotIn`, its kept elements `emitted`/`sent`/`toClients`, client records).
+ * Decision 462 (superseding 307's drop): a stream's end is heard only after every element emitted before it, in order,
+ * on every provider. Each case delivers a stream's end before its last element, the reordering injected at the
+ * transport (a test hook on the in-process system's delivery, or on TestRuntime's queue; for Http, on the delivery of
+ * the provider behind `Http.handler`), never through the public API's types, and checks that the element is heard,
+ * once, before the end: the handlers run for 1, then 2, then `done` once; the caller hears [1, 2] and the end; the
+ * stored record holds [1, 2] and its outcome; no defect is logged; and nothing of the stream is left stored (snapshots,
+ * the system's element counts `got`/`gotIn`, its kept elements `emitted`/`sent`/`toClients`). On main before 462 each
+ * of these cases heard the element dropped.
+ *
+ * Two shapes keep 307's drop, as 462 keeps it: an element a caller sends to a request after the callee ended ("send to
+ * a request": not the end of that stream, so dropped, its handler not run); and a call from Effect code whose provider
+ * restarts while its end waits for the element (the call is interrupted with its provider, having heard [1]: a caller
+ * in the provider's process does not outlive it).
  *
  * Generation (decision 289): the dimensions are the direction (an element yielded to a parent actor, to an Effect
  * call, to a receipt, or sent to a request), the provider (memory, memory-durable, SQLite, TestRuntime, Http) and
@@ -17,7 +24,7 @@
  * local.ts) and kept the count for good, and stored a late element in a submitted call's record after its outcome,
  * so every re-attach replayed it.
  */
-import { Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
+import { Context, Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -185,7 +192,11 @@ const onLocal = (d: Direction, p: Prov, r: Restart): Effect.Effect<Array<string>
   const body = Effect.gen(function* () {
     if (d === "yield to a parent") yield* inCtx(Actor.client(Par)().go())
     if (d === "send to a request") yield* inCtx(Actor.client(Snd)().go())
-    if (d === "yield to a call") heard = yield* inCtx(Ch.runCollect(Actor.client(Src)().feed(2)))
+    // (across a restart, forked: its end waits for the element the hold keeps until the restart; the call itself is
+    // interrupted with its provider)
+    const live: Array<unknown> = []
+    const callFiber = d === "yield to a call" && restart ? yield* Effect.forkChild(inCtx(Ch.runForEach(Actor.client(Src)().feed(2), (x) => Effect.sync(() => { live.push(x) })))) : undefined
+    if (d === "yield to a call" && !restart) heard = yield* inCtx(Ch.runCollect(Actor.client(Src)().feed(2)))
     if (d === "yield to a receipt") {
       const receipt = yield* inCtx(Actor.client(Src)().feed.submit(2))
       attachLater = Effect.flatMap(Invocation.attach(Src)(receipt), (call) => Ch.runCollect(call))
@@ -201,21 +212,28 @@ const onLocal = (d: Direction, p: Prov, r: Restart): Effect.Effect<Array<string>
       yield* Effect.sleep(20)
     }
     if (attachLater) heard = yield* inCtx(attachLater)
+    if (callFiber) {
+      // (interrupted with its provider, having heard what came before the end)
+      const exit = yield* Effect.timeout(Fiber.await(callFiber), "5 seconds")
+      if (!Exit.isFailure(exit) || !Exit.hasInterrupts(exit)) wrong.push(`the call across the restart ended ${Exit.isSuccess(exit) ? "with its result" : String(exit.cause).split("\n")[0]}, not interrupted`)
+      heard = live
+    }
     yield* Effect.sleep(30)
     const report = d === "yield to a parent" ? yield* inCtx(Actor.client(Par)().report())
       : d === "send to a request" ? yield* inCtx(Actor.client(Snd)().report()) : []
     yield* inCtx(Actor.client(Src)().poke())
     yield* Effect.sleep(30)
-    // the element is dropped, and the end heard exactly once
-    if (d === "yield to a parent" && JSON.stringify(report) !== JSON.stringify(["yielded 1", "done 2"])) wrong.push(`the parent heard ${JSON.stringify(report)}, not ["yielded 1","done 2"]`)
+    // the element is heard, once, before the end, and the end exactly once
+    if (d === "yield to a parent" && JSON.stringify(report) !== JSON.stringify(["yielded 1", "yielded 2", "done 2"])) wrong.push(`the parent heard ${JSON.stringify(report)}, not ["yielded 1","yielded 2","done 2"]`)
     if (d === "send to a request") {
       if (JSON.stringify(report) !== JSON.stringify(["done 1"])) wrong.push(`the sender heard ${JSON.stringify(report)}, not ["done 1"]`)
       if (JSON.stringify([...RECEIVED]) !== "[1]") wrong.push(`the request's received handler ran for ${JSON.stringify([...RECEIVED])}, not [1]`)
     }
-    if ((d === "yield to a call" || d === "yield to a receipt") && JSON.stringify(heard) !== "[1]") wrong.push(`the caller heard ${JSON.stringify(heard)}, not [1]`)
+    const want = d === "yield to a call" && restart ? "[1]" : "[1,2]"
+    if ((d === "yield to a call" || d === "yield to a receipt") && JSON.stringify(heard) !== want) wrong.push(`the caller heard ${JSON.stringify(heard)}, not ${want}`)
     if (d === "yield to a receipt" && store) {
       const recs = storedRecords(store)
-      if (recs.length !== 1 || JSON.stringify(recs[0]!.elements) !== "[1]" || recs[0]!.outcome === undefined) wrong.push(`the stored record: ${JSON.stringify(recs)}`)
+      if (recs.length !== 1 || JSON.stringify(recs[0]!.elements) !== "[1,2]" || recs[0]!.outcome === undefined) wrong.push(`the stored record: ${JSON.stringify(recs)}`)
     }
     wrong.push(...leftovers(sysOf(), store))
   })
@@ -233,13 +251,13 @@ const onTestRuntime = (d: Direction): Array<string> => {
   RECEIVED.clear()
   const rt = new TestRuntime().register(src).register(par).register(sink).register(snd)
   // (its queue's entries are enqueued through `deliver`: the last element, value 2, held, and enqueued after the next
-  // end; the queue's guard then drops it, as a provider's host does)
-  const q = rt as unknown as { deliver: (to: string, message: { _tag: string; value?: unknown }, front?: boolean, guard?: string) => void }
+  // end, with its index; the end waits for it)
+  const q = rt as unknown as { deliver: (to: string, message: { _tag: string; value?: unknown }, front?: boolean, guard?: string, n?: number) => void }
   const original = q.deliver.bind(rt)
   let held: Parameters<typeof original> | undefined, released = false
-  q.deliver = (to, message, front, guard) => {
-    if (!released && held === undefined && message._tag === "Element" && message.value === 2) { held = [to, message, front, guard]; return }
-    original(to, message, front, guard)
+  q.deliver = (to, message, front, guard, n) => {
+    if (!released && held === undefined && message._tag === "Element" && message.value === 2) { held = [to, message, front, guard, n]; return }
+    original(to, message, front, guard, n)
     if (!released && held !== undefined && message._tag === "Closed") { released = true; original(...held) }
   }
   const id = d === "yield to a parent" ? Actor.idFor(Par)() : Actor.idFor(Snd)()
@@ -250,7 +268,7 @@ const onTestRuntime = (d: Direction): Array<string> => {
   rt.run()
   if (!released) wrong.push("the control: the end was never enqueued after the held element")
   const state = rt.state(id).state
-  if (d === "yield to a parent" && JSON.stringify(state) !== JSON.stringify(["yielded 1", "done 2"])) wrong.push(`the parent heard ${JSON.stringify(state)}`)
+  if (d === "yield to a parent" && JSON.stringify(state) !== JSON.stringify(["yielded 1", "yielded 2", "done 2"])) wrong.push(`the parent heard ${JSON.stringify(state)}`)
   if (d === "send to a request") {
     if (JSON.stringify(state) !== JSON.stringify(["done 1"])) wrong.push(`the sender heard ${JSON.stringify(state)}`)
     if (JSON.stringify([...RECEIVED]) !== "[1]") wrong.push(`the request's received handler ran for ${JSON.stringify([...RECEIVED])}`)
@@ -262,27 +280,29 @@ const onTestRuntime = (d: Direction): Array<string> => {
   return wrong
 }
 
-// ---------------------------------------------------------------- one case on Http (the reordering on the response's lines)
+// ---------------------------------------------------------------- one case on Http (the reordering behind its server)
 
+// (one response is ordered, so the order is made where it can be: on the delivery of the provider behind
+// `Http.handler`, whose call holds its end until the element is in, and writes the end line after it)
 const onHttp = (): Effect.Effect<Array<string>> => Effect.gen(function* () {
   const wrong: Array<string> = []
   const scope = yield* Scope.make()
   const server = yield* Layer.buildWithScope(ShemProvider.host(src).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)), scope)
+  const hold = reorder((Context.get(server, ShemProvider.ShemProvider) as unknown as Record<symbol, LocalSystem>)[SYSTEM]!, "yield to a call", false)
   const handle = yield* Effect.provide(Http.handler(Src), server)
-  let swapped = false
-  // (the NDJSON body read whole, and the end line moved before the last element's line)
-  const fetchReordered = async (input: string, init: RequestInit): Promise<Response> => {
+  const lines: Array<string> = []
+  const fetchSeen = async (input: string, init: RequestInit): Promise<Response> => {
     const res = await handle(new Request(input, init))
-    const lines = (await res.text()).split("\n").filter((l) => l !== "")
-    const lastElement = lines.map((l, i) => [l, i] as const).filter(([l]) => l.startsWith("{\"element\"")).pop()
-    if (lastElement !== undefined && lastElement[1] === lines.length - 2) { lines.splice(lastElement[1], 1); lines.push(lastElement[0]); swapped = true }
-    return new Response(lines.map((l) => l + "\n").join(""), { status: res.status, headers: res.headers })
+    const body = await res.text()
+    lines.push(...body.split("\n").filter((l) => l !== ""))
+    return new Response(body, { status: res.status, headers: res.headers })
   }
-  const client = yield* Layer.buildWithScope(ShemProvider.remote({ actors: [Src] }).pipe(Layer.provideMerge(Http.provider("http://drop307.test", { fetch: fetchReordered as typeof fetch }))), scope)
+  const client = yield* Layer.buildWithScope(ShemProvider.remote({ actors: [Src] }).pipe(Layer.provideMerge(Http.provider("http://drop307.test", { fetch: fetchSeen as typeof fetch }))), scope)
   const exit = yield* Effect.exit(Effect.timeout(Effect.provide(Ch.runCollect(Actor.client(Src)().feed(2)), client), "10 seconds"))
-  if (!swapped) wrong.push("the control: the response's lines were not reordered")
+  if (!hold.released) wrong.push("the control: the server's end was never delivered after its held element")
   if (Exit.isFailure(exit)) wrong.push(`the call ended ${String(exit.cause).split("\n")[0]}`)
-  else if (JSON.stringify(exit.value) !== "[1]") wrong.push(`the caller heard ${JSON.stringify(exit.value)}, not [1]`)
+  else if (JSON.stringify(exit.value) !== "[1,2]") wrong.push(`the caller heard ${JSON.stringify(exit.value)}, not [1,2]`)
+  if (JSON.stringify(lines) !== JSON.stringify(['{"element":1}', '{"element":2}', '{"result":2}'])) wrong.push(`the response's lines: ${JSON.stringify(lines)}`)
   wrong.push(...leftovers((Context.get(server, ShemProvider.ShemProvider) as unknown as Record<symbol, LocalSystem>)[SYSTEM]!, undefined))
   yield* Scope.close(scope, Exit.void)
   return wrong
@@ -305,8 +325,8 @@ await Effect.runPromise(Effect.gen(function* () {
     const wrong = p === "TestRuntime" ? onTestRuntime(d) : p === "Http" ? yield* silently(onHttp()) : yield* silently(onLocal(d, p, r))
     if (wrong.length > 0) failures.push(`${d} / ${p} / ${r}:\n    ${wrong.join("\n    ")}`)
   }
-  if (failures.length === 0) console.log(`ok - DROP306 an element that arrives after its stream's end is dropped: no handler after done, done once, no defect, nothing stored (every applicable shape: ${rows.length} cases)`)
-  else { failed = true; console.log(`not ok - DROP306 an element after its stream's end is dropped (${failures.length} of ${rows.length} cases fail)\n  ${failures.join("\n  ")}`) }
+  if (failures.length === 0) console.log(`ok - DROP306 an element that arrives after its stream's end is heard before the end, once, in order (decision 462); one sent to a request after its callee ended is dropped; no defect, nothing left stored (every applicable shape: ${rows.length} cases)`)
+  else { failed = true; console.log(`not ok - DROP306 an element that arrives after its stream's end is heard before it (${failures.length} of ${rows.length} cases fail)\n  ${failures.join("\n  ")}`) }
   coverage.report()
 }))
 rmSync(dir, { recursive: true, force: true })

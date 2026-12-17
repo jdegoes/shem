@@ -28,6 +28,10 @@
  *   order, each compared with what the writes before it left (one true, the next on the same entry false, a swap
  *   against an entry a plain write before it made false); while they wait, a read answers each swapped entry as it was
  *   before its swap, never a value its comparison has not chosen yet (it answered the last swap's value).
+ * - SB-9: a store built on a file whose tables are not made yet, while another process holds its write lock longer
+ *   than the busy timeout, waits for it with the event loop ticking and is built once it is let go, its tables made:
+ *   made at once with the busy timeout, it died "database is locked" as it was built (ticket27 under load, 2 copies
+ *   of 8, before their first call).
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
@@ -308,6 +312,24 @@ const sb7 = check("SB-7 a store write made while another fiber's SQL transaction
   assert.equal(store.load("sb7/rolled"), "made", "the control: the store reads its write")
 })))
 
+const sb9 = check("SB-9 a store built while another process holds the file's lock past the busy timeout waits for it, the event loop ticking, and makes its tables once it is let go", Effect.scoped(Effect.gen(function* () {
+  const file = join(dir, "sb9.db")
+  // (the file as a first runner leaves it: in WAL mode, the store's tables not made yet)
+  const first = new DatabaseSync(file); first.exec("pragma journal_mode = wal"); first.close()
+  const hold = ShemCluster.busyTimeoutForTesting + 2_000
+  const released = yield* holder(file, hold)
+  const loop = ticking()
+  const t = performance.now()
+  const store = yield* storeOn(file)
+  const waited = performance.now() - t
+  const gap = loop.stop()
+  yield* released
+  assert.ok(waited >= hold / 2, `the control: the store was built in ${Math.round(waited)} ms, not waiting for the lock`)
+  assert.ok(gap < hold / 2, `the event loop stopped for ${Math.round(gap)} ms while the store waited`)
+  yield* store.save("sb9/a", "1")
+  assert.equal(seen(file, "sb9/a"), "1")
+})))
+
 await Effect.runPromise(Effect.gen(function* () {
   yield* sb1
   yield* sb2
@@ -317,5 +339,6 @@ await Effect.runPromise(Effect.gen(function* () {
   yield* sb6
   yield* sb7
   yield* sb8
+  yield* sb9
 }))
 if (failed) process.exit(1)

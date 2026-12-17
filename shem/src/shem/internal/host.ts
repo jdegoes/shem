@@ -35,6 +35,8 @@ import { derive } from "../Idempotency.js"
 import { Schema } from "effect"
 import { reasonText, unavailableExit, type UnavailableReason } from "./unavailable.js"
 import type { Definition, Signature } from "./function.js"
+import type { InOrder } from "./heard.js"
+import { arrive, heardAll } from "./heard.js"
 
 /** Where a wire goes. */
 export type Address =
@@ -52,10 +54,17 @@ export type Wire =
       readonly run?: number }
   | { readonly t: "element"; readonly handle: string; readonly value: unknown; readonly toCaller: boolean
       /** the run of a function call that yielded it (see `Outgoing.heard`; none: it passes as before) */
-      readonly run?: number }
+      readonly run?: number
+      /** (toward its caller) its index in its stream, from 0 (a function call's: in its run): a caller hears each index
+       *  once, and the stream's end after every index below the end's `count` (decision 462; none: it passes as
+       *  before, an older sender's) */
+      readonly i?: number }
   | { readonly t: "end"; readonly handle: string; readonly exit?: Exit; readonly toCaller: boolean
       /** the run of a function call that ended (as an element's) */
-      readonly run?: number }
+      readonly run?: number
+      /** (toward its caller) how many elements its stream emitted before it: its caller hears it only once it has heard
+       *  that many (decision 462; none: heard at once, an end the receiving side makes, or an older sender's) */
+      readonly count?: number }
 
 export interface Transport {
   /** Deliver a wire (at least once; no order between wires is promised, decision 293). */
@@ -85,12 +94,21 @@ interface Outgoing {
    */
   readonly runs?: number
   readonly heard?: number
+  /** Its stream's elements by index (decision 462): every one below `next` heard, in order, and those arrived ahead of
+   *  a gap, encoded, waiting for it. */
+  readonly got?: InOrder
+  /** Its stream's end, arrived before every element it counts: applied once they are heard (decision 462). */
+  readonly held?: { readonly exit?: Exit; readonly count: number }
 }
+export type { InOrder } from "./heard.js"
+export { arrive, heardAll } from "./heard.js"
 interface Incoming {
   readonly path: Path
   readonly caller: Address
   /** How many requests this invocation has made: with its key, what derives theirs. */
   made?: number
+  /** How many elements it has emitted toward its caller: the next one's index, and its end's `count` (decision 462). */
+  emitted?: number
 }
 /** A host's whole state: the engine tree (encoded) and the routes. */
 export interface HostSnapshot {
@@ -262,6 +280,13 @@ export class ActorHost {
       ? { t: "call", handle, name: o.request.name, argument: o.request.argument, key: o.key, replyTo: this.self, by: this.id.actor, ...(run !== undefined ? { run } : {}) }
       : { t: "invoke", handle, method: o.request.name, argument: o.request.argument, key: o.key, replyTo: this.self })
   }
+  /** The end of request `handle`, as it arrived (`exit`, encoded): the request is closed. */
+  private closeRequest(handle: string, o: Outgoing, exit: Exit | undefined): void {
+    delete this.outgoing[handle]
+    // an end that does not decode (another revision's definition, say) ends the request `Unavailable` (ticket 13)
+    const decoded = this.decoded(() => mapExit(exit ?? INTERRUPT, this.target(o).schemas, decodeWith), `the end of ${o.request.name}`)
+    return this.process({ _tag: "Closed", path: o.path, exit: decoded === BAD ? unavailableExit(calleeKind(o), calleeName(o), { _tag: "EndUndecodable", method: o.request.name, detail: this.bad }, true) : decoded as Exit })
+  }
   /** One run at a time (`Outgoing.heard`): whether an answer of request `handle` is heard ("pass"), dropped (one of an
    *  earlier run), or heard as the request's interruption (one of a later run, after an element of the run heard). */
   private admitRun(handle: string, o: Outgoing, wire: Extract<Wire, { t: "element" | "end" }>): "pass" | "drop" | "lost" {
@@ -286,6 +311,9 @@ export class ActorHost {
     return this.process({ _tag: "Closed", path: o.path, exit: INTERRUPT })
   }
 
+  /** How many of request `handle`'s elements it has heard without a gap, by their indices (decision 462; none: no
+   *  numbered element heard, or no such request). */
+  heardBelow(handle: string): number | undefined { return own(this.outgoing, handle)?.got?.next }
   /** Whether this actor waits on the request `handle` (a sleep's timer is one it may wait on). */
   waits(handle: string): boolean { return own(this.outgoing, handle) !== undefined }
   /** Whether this actor serves the invocation `handle` (a request re-sent to it after a restart is one it may serve). */
@@ -307,10 +335,10 @@ export class ActorHost {
           : (() => { try { return toJson(methodOf(this.impl.definition, wire.method).schemas.argument, undefined) } catch { return undefined } })()
         // (ticket 13: a method the definition no longer has, or an argument its Schema does not read, one sent by other
         // code or kept across a deploy, ends the invocation `Unavailable`)
-        // (refused before any of its handler runs: it did not run)
+        // (refused before any of its handler runs: it did not run; its end counts no elements, decision 462)
         const refused = (reason: UnavailableReason) => {
           this.transport.defect(`${showId(this.id)}: an invocation of ${wire.method} ends Unavailable: ${reasonText(reason)}`)
-          if (wire.replyTo.kind !== "void") this.transport.send(wire.replyTo, { t: "end", handle: wire.handle, exit: unavailableExit("actor", this.id.actor, reason, false), toCaller: true })
+          if (wire.replyTo.kind !== "void") this.transport.send(wire.replyTo, { t: "end", handle: wire.handle, exit: unavailableExit("actor", this.id.actor, reason, false), toCaller: true, count: 0 })
         }
         if (!Object.hasOwn(this.impl.definition.methods, wire.method)) return refused({ _tag: "NoSuchMethod", method: wire.method })
         try { message = this.engine.messages.decode({ _tag: wire.method, argument }) as AnyMessage }
@@ -326,10 +354,26 @@ export class ActorHost {
           const admitted = this.admitRun(wire.handle, o, wire)
           if (admitted === "drop") return
           if (admitted === "lost") return this.lost(wire.handle, o)
-          const value = this.decoded(() => decodeWith(this.target(o).schemas.emits, wire.value), `an element of ${o.request.name}`)
-          // (ticket 13: an answer this code cannot read ends the request `Unavailable`, and its callee is let go)
-          if (value === BAD) return this.unreadable(wire.handle, o, { _tag: "ElementUndecodable", from: "callee", method: o.request.name, detail: this.bad })
-          return this.process({ _tag: "Element", path: o.path, value: value })
+          const heard = (encoded: unknown, at: Outgoing) => {
+            const value = this.decoded(() => decodeWith(this.target(at).schemas.emits, encoded), `an element of ${at.request.name}`)
+            // (ticket 13: an answer this code cannot read ends the request `Unavailable`, and its callee is let go)
+            if (value === BAD) return this.unreadable(wire.handle, at, { _tag: "ElementUndecodable", from: "callee", method: at.request.name, detail: this.bad })
+            this.process({ _tag: "Element", path: at.path, value: value })
+          }
+          // (every element toward its caller carries its index: one without is a sender's defect, not heard)
+          if (wire.i === undefined) return this.transport.defect(`${showId(this.id)}: an element of ${o.request.name} toward its caller without its index in its stream (decision 462)`)
+          // (in order, each index once: one ahead of a gap waits for it, one heard or waiting already is a re-send,
+          // decision 462)
+          const at = this.outgoing[wire.handle] ?? o
+          const got = arrive(at.got, wire.i, wire.value)
+          if (got === undefined) return
+          this.outgoing[wire.handle] = { ...at, got: got.state }
+          // (a handler may end the request, or an element it cannot read: what it would have heard next goes with it)
+          for (const v of got.ready) { const now = own(this.outgoing, wire.handle); if (now === undefined) return; heard(v, now) }
+          // (the element its held end waited for: the end follows it)
+          const now = own(this.outgoing, wire.handle)
+          if (now?.held !== undefined && heardAll(now.got, now.held.count)) return this.closeRequest(wire.handle, now, now.held.exit)
+          return
         }
         const i = this.incoming[wire.handle]
         if (!i) return
@@ -350,10 +394,16 @@ export class ActorHost {
           const admitted = this.admitRun(wire.handle, o, wire)
           if (admitted === "drop") return
           if (admitted === "lost") return this.lost(wire.handle, o)
-          delete this.outgoing[wire.handle]
-          // an end that does not decode (another revision's definition, say) ends the request `Unavailable` (ticket 13)
-          const exit = this.decoded(() => mapExit(wire.exit ?? INTERRUPT, this.target(o).schemas, decodeWith), `the end of ${o.request.name}`)
-          return this.process({ _tag: "Closed", path: o.path, exit: exit === BAD ? unavailableExit(calleeKind(o), calleeName(o), { _tag: "EndUndecodable", method: o.request.name, detail: this.bad }, true) : exit as Exit })
+          // an end that arrived before elements it counts is held, until they are heard (decision 462); a second copy of
+          // one held is the same end
+          const at = this.outgoing[wire.handle] ?? o
+          if (at.held !== undefined) return
+          // (its run, if none was heard yet, becomes the one heard: a later run's answer is then that run lost, 411)
+          if (wire.count !== undefined && !heardAll(at.got, wire.count)) {
+            this.outgoing[wire.handle] = { ...at, held: { ...(wire.exit !== undefined ? { exit: wire.exit } : {}), count: wire.count }, ...(at.heard === undefined && wire.run !== undefined ? { heard: wire.run, runs: Math.max(at.runs ?? 1, wire.run) } : {}) }
+            return
+          }
+          return this.closeRequest(wire.handle, at, wire.exit)
         }
         const i = this.incoming[wire.handle]
         if (!i) return
@@ -455,10 +505,20 @@ export class ActorHost {
     }
     const acts: Array<() => void> = []
     const opened: Array<Opening> = []
+    // (each element toward a caller numbered in its stream, and each end counting them: decision 462; kept on the
+    // invocation only as the turn commits, so a turn that crashes numbers nothing)
+    const emitted: Record<string, number> = {}
+    const emittedOn = (handle: string): number => emitted[handle] ?? own(this.incoming, handle)?.emitted ?? 0
     for (const o of this.engine.outputs(pre, ops)) {
       switch (o._tag) {
-        case "Send": { const act = this.elementOn(o.to.id, o.value, o.toCaller); if (act) acts.push(act); break }
-        case "End": { const act = this.endOn(o.handle.id, o.exit, o.toCaller); if (act) acts.push(act); break }
+        case "Send": {
+          const toCaller = o.toCaller !== false && (o.toCaller === true || own(this.outgoing, o.to.id) === undefined) && own(this.incoming, o.to.id) !== undefined
+          const n = toCaller ? emittedOn(o.to.id) : undefined
+          const act = this.elementOn(o.to.id, o.value, o.toCaller, n)
+          if (act) { acts.push(act); if (n !== undefined) emitted[o.to.id] = n + 1 }
+          break
+        }
+        case "End": { const act = this.endOn(o.handle.id, o.exit, o.toCaller, emittedOn(o.handle.id)); if (act) acts.push(act); break }
         case "Defect": { const m = `${showId(this.id)}: ${o.message}`; acts.push(() => this.transport.defect(m)); break }
         case "Request": {
           const [key, salt] = keyFor(o.path)
@@ -508,6 +568,8 @@ export class ActorHost {
       }
     }
     for (const [handle, n] of Object.entries(made)) acts.push(() => { const i = this.incoming[handle]; if (i) i.made = n })
+    // (before the turn's sends: an end deletes its invocation)
+    for (const [handle, n] of Object.entries(emitted)) acts.unshift(() => { const i = this.incoming[handle]; if (i) i.emitted = n })
     return { state, acts, opened, removed: ops.flatMap((op) => op.k === "del" ? [op.path] : []) }
   }
   /**
@@ -520,7 +582,7 @@ export class ActorHost {
     this.transport.defect(`${showId(this.id)}: a handler crashed: ${e instanceof Error ? e.stack ?? e.message : String(e)}`)
     if (input._tag === "Invoked") {
       const i = this.incoming[input.handle.id]
-      if (i) { delete this.incoming[input.handle.id]; this.transport.send(i.caller, { t: "end", handle: input.handle.id, exit: INTERRUPT, toCaller: true }) }
+      if (i) { delete this.incoming[input.handle.id]; this.transport.send(i.caller, { t: "end", handle: input.handle.id, exit: INTERRUPT, toCaller: true, count: i.emitted ?? 0 }) }
       return
     }
     // a forced removal that crashed (it runs no handler, but what it holds might not encode): the node goes all the
@@ -536,7 +598,7 @@ export class ActorHost {
       for (const [handle, i] of Object.entries(this.incoming)) {
         if (!gone(i.path)) continue
         delete this.incoming[handle]
-        this.transport.send(i.caller, { t: "end", handle, exit: INTERRUPT, toCaller: true })
+        this.transport.send(i.caller, { t: "end", handle, exit: INTERRUPT, toCaller: true, count: i.emitted ?? 0 })
       }
       for (const [handle, o] of Object.entries(this.outgoing)) {
         if (!gone(o.path)) continue
@@ -560,7 +622,7 @@ export class ActorHost {
       const incoming = Object.entries(this.incoming).find(([, i]) => i.path[0] === target[0] && i.path[1] === target[1] && target.length === 2)
       this.turnOnce({ _tag: "Remove", path: target }, undefined, opened)
       // an invocation removed without reaching its caller (it is no longer in the tree) is ended here
-      if (incoming && this.incoming[incoming[0]]) { delete this.incoming[incoming[0]]; this.transport.send(incoming[1].caller, { t: "end", handle: incoming[0], exit: INTERRUPT, toCaller: true }) }
+      if (incoming && this.incoming[incoming[0]]) { delete this.incoming[incoming[0]]; this.transport.send(incoming[1].caller, { t: "end", handle: incoming[0], exit: INTERRUPT, toCaller: true, count: this.incoming[incoming[0]]?.emitted ?? incoming[1].emitted ?? 0 }) }
     }
     // requests under it that were sent but never opened (their opening turn crashed)
     const under = (path: Path) => target !== undefined && target.every((x, n) => path[n] === x)
@@ -597,17 +659,19 @@ export class ActorHost {
   }
   /** An element on `handle`, encoded now and sent when the turn commits. */
   // (by the side the engine names; a call to my own actor holds one handle as both caller and callee)
-  private elementOn(handle: string, value: unknown, toCaller?: boolean): (() => void) | undefined {
+  // (`index`: an element toward its caller, its index in its stream, decision 462)
+  private elementOn(handle: string, value: unknown, toCaller?: boolean, index?: number): (() => void) | undefined {
     const o = toCaller === true ? undefined : this.outgoing[handle]
     if (o) { const w: Wire = { t: "element", handle, value: encodeWith(this.target(o).schemas.receives, value), toCaller: false }; return () => { if (this.outgoing[handle]) this.transport.send(o.callee, w) } }
     const i = toCaller === false ? undefined : this.incoming[handle]
-    if (i) { const w: Wire = { t: "element", handle, value: encodeWith(this.method(i).schemas.emits, value), toCaller: true }; return () => { if (this.incoming[handle]) this.transport.send(i.caller, w) } }
+    if (i) { const w: Wire = { t: "element", handle, value: encodeWith(this.method(i).schemas.emits, value), toCaller: true, ...(index !== undefined ? { i: index } : {}) }; return () => { if (this.incoming[handle]) this.transport.send(i.caller, w) } }
     return undefined
   }
-  /** The end of `handle`, encoded now and sent when the turn commits. */
-  private endOn(handle: string, exit: Exit, toCaller?: boolean): (() => void) | undefined {
+  /** The end of `handle`, encoded now and sent when the turn commits (`count`: toward its caller, how many elements its
+   *  invocation emitted, decision 462). */
+  private endOn(handle: string, exit: Exit, toCaller?: boolean, count?: number): (() => void) | undefined {
     const i = toCaller === false ? undefined : this.incoming[handle]
-    if (i) { const w: Wire = { t: "end", handle, exit: mapExit(exit, this.method(i).schemas, encodeWith), toCaller: true }; return () => { if (this.incoming[handle]) { delete this.incoming[handle]; this.transport.send(i.caller, w) } } }
+    if (i) { const w: Wire = { t: "end", handle, exit: mapExit(exit, this.method(i).schemas, encodeWith), toCaller: true, count: count ?? i.emitted ?? 0 }; return () => { if (this.incoming[handle]) { delete this.incoming[handle]; this.transport.send(i.caller, w) } } }
     const o = toCaller === true ? undefined : this.outgoing[handle]
     if (o) return () => { if (this.outgoing[handle]) { delete this.outgoing[handle]; this.release(handle, o) } }
     return undefined

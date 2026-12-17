@@ -210,7 +210,46 @@ The router answers as `Http.handler` does:
   and over 35 s). An agent a move interrupted is resumed before the move
   ends, and again later by its mover if Golem refuses that. An agent it
   cannot move, of this component or another, is answered 503, never
-  sent the request. An
+  sent the request.
+- A first invocation of an agent a call needs (its inbox's first read,
+  the making of another component's actor, a function's new worker)
+  that Golem does not answer is given up on, and its caller is told
+  whether the call ran. Golem once held such a call and never answered
+  it, and nothing of its own ends that wait. The bound is 60 s, the
+  longest agent start measured (46.4 s, waiting for a just-deployed
+  revision to load) plus a quarter; a router's wait ends at its
+  request's 40 s if that comes first. The router answers 503
+  `Unavailable` with `ran: false` where nothing of the call was sent.
+  A function's run, which Golem might still start, is fenced in the
+  call's inbox, which its worker asks before it runs anything. A run
+  that began first goes on and is answered as usual. One refused first
+  never runs (`ran: false`), and nothing is kept for it: a worker that
+  starts later finds the refusal, or an inbox no caller opened, which
+  refuses it too. A fence that does not answer may have run (`ran:
+  true`). In a worker, such a call ends interrupted. A trigger (a
+  fire-and-forget send) cannot be bounded this way: Golem holds the
+  agent sending it until it is dispatched. So an actor's call to a
+  function is sent through a helper agent that the actor waits for, at
+  most 60 s: a dispatch Golem never finishes holds the helper, and the
+  call ends interrupted instead of holding the actor for good. Golem's
+  interrupt does not end such a wait either, so every wire sent to an
+  actor from outside it (a router's call, its elements and ends) goes
+  through one of 16 durable sender agents, chosen by the target, which
+  sends each in the order it came. Its sender waits for it at most the
+  request's 40 s budget: one that passes it answers 503 Unavailable
+  with `ran: true`, as the sender agent may still send the call. A send
+  given up on ends its call: its caller hears it at once, nothing more
+  of the call is sent but its interrupt, and that goes through the same
+  sender agent after it, so the actor never hears the interrupt before
+  the call, or an element after a missing one. The sender agents are
+  never reclaimed yet: Golem keeps a live agent's whole history, about
+  1 KiB an invocation, so each grows with every wire it sends, as the
+  pool inboxes do: a new actor costs its sender one invocation, but each
+  call costs some too (its wire, a function call's run), so the senders
+  grow with the requests served. A rotating sender per sending agent,
+  replaced after 256 sends and deleted, is the follow-up that removes
+  this.
+- An
   earlier revision's calls are answered as the current code answers
   them, and a router of the earlier revision still hears its call's end.
 - The statuses are `Http.handler`'s for every actor type the component
@@ -288,13 +327,53 @@ snapshot needs both), invoke `deliver` only on the actor types it
 requests, creates or is requested by, invoke the function worker only if
 it calls functions, push to inboxes only if it streams, invoke the
 reaper, which deletes an agent that holds no actor, and invoke the
-settler, which completes an earlier revision's router's promise. `npm run cards`
+settler, which completes an earlier revision's router's promise. A sender, which
+sends its component's wires to actors in order, may read only its own id and
+metadata (a deploy updates it from its snapshot), invoke `deliver` on every
+actor type, send its component's function calls their runs, ask its
+component's creator for an agent and see whether that agent exists. `npm run cards`
 prints the cards for `golem.yaml`.
 
 A handler's trigger (`trigger.<call>(…)`) names a declared call, so the actor
 type it reaches is among the actor's permissions. A call triggered through the
 foundation (`Core`'s `request(id).m(…).trigger()`, with no call to await it) is
 not, so a component lists the types such calls reach, or Golem denies them.
+
+An actor reads no environment variable but its own id unless its component
+lists it in `env`, and then it reads its own component's value:
+
+```ts
+cards([
+  { component: "app:main", actors: [counter, desk] },
+  { component: "app:billing", scope: "billing", actors: [invoice],
+    env: ["REGION"] }
+])
+```
+
+Golem gives an agent that a call makes the variables its caller may read,
+ahead of its own component's. So Shem never makes an actor's agent by a call
+that passes variables: before an agent's first wire to an actor, it has the
+actor's agent made, if it does not exist yet, by its component's creator
+(`ShemCreator`), whose card lets it read no variable. The caller asks its
+component's sender, which triggers the creator and then watches Golem's
+metadata until the agent exists, within a bound; past it the call fails
+Unavailable, not sent. Nothing waits on the creator itself, and it deletes
+nothing: a Golem call into an agent deleted during it is retried, which
+makes the agent again and can stop the server. Each actor then reads
+exactly its own component's environment, however it was first called, as on
+every other provider. Routers, actors, function workers and the CLI's call
+keeper all go through it. Each agent remembers the last 1,024 agents it knows
+exist. Asking again about one it has forgotten makes nothing.
+
+An inbox that collects a call's elements from another component's actor is
+made by its reader before the call is sent, and the call says so. A push
+after the actor sends the call's end, such as a late element, has its
+creator make the inbox first, through its sender in the same way. So
+neither its first push nor a late one makes the inbox with the actor's
+variables, and an ordinary call makes no creator at all. One case is
+left, because every Golem call makes its target if it does not exist: a push
+that lands after the inbox was deleted, but before the actor has heard that
+its call was interrupted, makes the inbox again with those variables.
 
 ## Policies and budgets
 
@@ -331,6 +410,11 @@ functions resolve them:
 ```ts
 host({ actors: [counter], http: "/shem", remote: [Relay, Poker] })
 ```
+
+Each component's actors read their own component's environment, even when
+another component's router or actor reaches them first (Permission cards,
+above). A function worker is made for one call by an agent of its own
+component, so it reads its component's values too.
 
 ## Workspaces and harnesses
 
@@ -407,6 +491,9 @@ says which.
   was never fenced. So a poll that comes after its lease has lapsed
   fences the call as of the lapse, and the router hears interruption. A
   caller is never fenced before its lease has lapsed, under any load.
+  A caller in a function's worker that stalls past its lease hears
+  interruption when it goes on, whether its call streams or not; before,
+  it waited for good, as its end came only from the actor.
 - `effect` is pinned to the Golem Effect SDK's version, 4.0.0.
 - Deploy with `npm run deploy` (`scripts/deploy.mjs`), not with
   `golem deploy` alone. Golem switches traffic to new code at once and

@@ -324,6 +324,9 @@ store's atomic compare and set, `swap`. So:
   write before it writes or sends anything, and is refused (and runs
   again) if that write is; the provider's own lease renewals and wake-ups
   do not act on a value still waiting either. The
+  store's own tables, made as it starts, wait the same way, until the
+  file is free, so a runner started while another holds the lock starts
+  once it is let go. The
   collector of old messages never waits for the lock: a sweep that meets
   another process's lock is left to the next one.
   Processes take the file's write lock in turn: one waiting for it says

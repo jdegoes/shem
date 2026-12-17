@@ -217,8 +217,7 @@ const onTestRuntime = (cs: PCase): Effect.Effect<Failure | undefined> => quietly
   for (let i = N1; i < N2; i++) once()
   const s2 = sizes()
   // (its closed routes are kept, as a test tool's trace: an element that arrives after its stream's end looks its route
-  // up, and whether such an element is delivered or dropped is not decided yet (pending, pass 109); so only open
-  // routes are checked here)
+  // up to be put in order before the end, decision 462; so only open routes are checked here)
   const why = [...s1.open.map((x) => `after ${N1}: ${x}`), ...s2.open.map((x) => `after ${N2}: ${x}`)]
   return why.length === 0 ? undefined : fail(why.join("; "))
 }))

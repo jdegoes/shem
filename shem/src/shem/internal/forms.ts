@@ -128,7 +128,9 @@ export const messageClient = <D extends ActorDefinitionBase<any, any, any>>(_d: 
 
 /** What a driver offers to turn one invocation into a call. */
 export interface InvocationPort {
-  /** Start the invocation; report its elements and its one end. */
+  /** Start the invocation; report its elements and its one end, in order: each element of its stream once, in the order
+   *  emitted, and the end after the last (decision 462). The provider puts them in order where its wires arrive (a
+   *  client record, an inbox, a waiter); nothing is reported after the end. */
   readonly start: (events: { readonly element: (v: unknown) => void; readonly end: (exit: import("./function.js").Exit) => void }, idempotencyKey?: string) => void
   /** Send an element to the invocation (what it receives). */
   readonly send: (v: unknown) => void
@@ -163,13 +165,14 @@ const channelOf = (port: InvocationPort, key: string | undefined): Channel.Chann
   Ch.fromTransform((upstream: Pull.Pull<unknown, unknown, unknown>, scope: Scope.Scope) => Effect.gen(function* () {
     const out = yield* Queue.unbounded<unknown, unknown>()
     let ended = false
+    const close = (exit: import("./function.js").Exit) => {
+      ended = true
+      Queue.failCauseUnsafe(out, exit._tag === "Success" ? Cause.fail(Cause.Done(exit.value)) : exit._tag === "Failure" ? Cause.fail(exit.error) : exit._tag === "Unavailable" ? Cause.die(unavailableOf(exit)) : Cause.interrupt())
+    }
     port.start({
-      // (an element after the end is dropped, decision 307)
+      // (in order, from the provider, decision 462; nothing after the end)
       element: (v) => { if (!ended) Queue.offerUnsafe(out, v) },
-      end: (exit) => {
-        ended = true
-        Queue.failCauseUnsafe(out, exit._tag === "Success" ? Cause.fail(Cause.Done(exit.value)) : exit._tag === "Failure" ? Cause.fail(exit.error) : exit._tag === "Unavailable" ? Cause.die(unavailableOf(exit)) : Cause.interrupt())
-      }
+      end: (exit) => { if (!ended) close(exit) }
     }, key)
     yield* Scope.addFinalizer(scope, Effect.sync(() => { if (!ended) port.interrupt() }))
     // Feed what the caller sends; stop quietly when its input ends.

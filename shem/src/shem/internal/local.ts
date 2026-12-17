@@ -15,8 +15,8 @@ import type { Definition, Exit, Signature } from "./function.js"
 import type { AnyMessage, InvocationPort, MessageClient, MessageOf } from "./forms.js"
 import { channelCall, effectCall } from "./forms.js"
 import type { AnyDef } from "./node.js"
-import type { Address, HostSnapshot, Transport, Wire } from "./host.js"
-import { ActorHost, mapExit, methodOf, SnapshotUndecodable } from "./host.js"
+import type { Address, HostSnapshot, InOrder, Transport, Wire } from "./host.js"
+import { ActorHost, arrive, heardAll, mapExit, methodOf, SnapshotUndecodable } from "./host.js"
 import { unavailableExit, type UnavailableReason } from "./unavailable.js"
 import { Schema } from "effect"
 import { fresh } from "../Idempotency.js"
@@ -57,6 +57,11 @@ interface ClientRecord {
   readonly durable: boolean
   outcome?: Exit
   elements: Array<unknown>
+  /** Its elements by index (decision 462; none: none numbered yet): `elements` holds those below `next`, in order;
+   *  `ahead`, those arrived ahead of a gap, waiting for it. */
+  heard?: InOrder
+  /** Its end, arrived before elements it counts: its outcome once they are in (decision 462). */
+  held?: { readonly exit: Exit; readonly count: number }
   /** A submitted invocation's invoke, kept with its record until its actor has it, so a restart re-sends it. */
   invoke?: { readonly to: Address; readonly wire: Wire }
 }
@@ -844,7 +849,8 @@ export class LocalSystem {
     for (const [hd, e] of this.toClients) {
       const r = this.clients.get(hd)
       if (!r || r.outcome !== undefined) { this.toClients.delete(hd); continue }
-      const n = r.elements.length
+      // (what it holds without a gap: one numbered above a gap, decision 462, stays with its sender)
+      const n = r.heard?.next ?? r.elements.length
       if (n > e.base) { e.wires = e.wires.filter((w) => w.t !== "element" || ((w as { n?: number }).n ?? 0) >= n); e.base = n }
     }
   }
@@ -1003,14 +1009,13 @@ export class LocalSystem {
         // (the count before this delivery is put back if the store refuses its turn: kept, the element, retried, was
         // taken for one already had and dropped, adversarial pass 108)
         const gotBefore = wire.t === "element" || wire.t === "end" ? this.got.get(wire.handle) : undefined
-        if (wire.t === "element" && wire.toCaller) {
-          const n = (wire as { n?: number }).n
-          if (n !== undefined) {
-            if (n < (this.got.get(wire.handle) ?? 0)) return then(false)
-            this.got.set(wire.handle, n + 1)
-          }
+        // (an element toward its caller is deduplicated by its index in its stream, by the host, which may hear one out
+        // of order; the count kept, what the caller's snapshot holds, is then the host's mark below which it heard all,
+        // so a sender keeps any above it: decision 462. One without its index is a sender's defect, not delivered)
+        if (wire.t === "element" && wire.toCaller && wire.i === undefined) {
+          this.defect(`an element toward the caller of ${wire.handle} without its index in its stream (decision 462)`)
+          return then(false)
         }
-        if (wire.t === "end" && wire.toCaller) this.got.delete(wire.handle)
         // an element its caller sent that it already had (a replay after a restart): dropped
         const gotInBefore = wire.t === "element" && !wire.toCaller ? this.gotIn.get(wire.handle) : undefined
         if (wire.t === "element" && !wire.toCaller) {
@@ -1025,6 +1030,10 @@ export class LocalSystem {
         const before = this.store ? undefined : this.beforeTurn(h)
         const held = this.hold(k)
         try { h.receive(wire) } finally { this.holding = undefined; this.current = undefined }
+        if ((wire.t === "element" || wire.t === "end") && wire.toCaller) {
+          if (!h.waits(wire.handle)) this.got.delete(wire.handle)
+          else if (wire.t === "element") { const below = h.heardBelow(wire.handle); if (below !== undefined) this.got.set(wire.handle, below) }
+        }
         const counts = () => {
           if (wire.t === "element" || wire.t === "end") { if (gotBefore === undefined) this.got.delete(wire.handle); else this.got.set(wire.handle, gotBefore) }
           if (wire.t === "element" && !wire.toCaller) { if (gotInBefore === undefined) this.gotIn.delete(wire.handle); else this.gotIn.set(wire.handle, gotInBefore) }
@@ -1107,27 +1116,31 @@ export class LocalSystem {
         const r = this.clients.get(to.id)
         if (!r) return false
         if (wire.t === "element") {
-          // (one that arrives after its call's end: dropped, decision 307; kept, a submitted record stored it after its
-          // outcome, and every re-attach replayed it)
+          // (one that arrives after its call's end, a re-send: nothing is heard after the end, decision 307; kept, a
+          // submitted record stored it after its outcome, and every re-attach replayed it)
           if (r.outcome !== undefined) { this.settled(to.id); return false }
-          // (one the record has, replayed after a restart, numbered by its sender: dropped)
-          const n = (wire as { n?: number }).n
-          if (r.durable && n !== undefined && n < r.elements.length) return false
-          if (r.durable) { r.elements.push(wire.value); this.saveClientsLater() }
+          // (one the record has, by its index in its stream: dropped; one without its index is a sender's defect,
+          // decision 462)
+          if (wire.i === undefined) { this.defect(`an element toward the caller of ${to.id} without its index in its stream (decision 462)`); return false }
+          const got = arrive(r.heard, wire.i, wire.value)
+          if (got === undefined) return false
+          r.heard = got.state
+          const ready = got.ready
+          if (r.durable && ready.length === 0) this.saveClientsLater()
+          if (r.durable && ready.length > 0) { r.elements.push(...ready); this.saveClientsLater() }
           const l = this.listeners.get(to.id)
-          if (l) this.notices.push(() => l.element(wire.value))
+          if (l) for (const v of ready) this.notices.push(() => l.element(v))
+          // (the element its held end waited for: the end follows it)
+          if (r.held !== undefined && heardAll(r.heard, r.held.count)) this.ended(to.id, r, r.held.exit)
         }
         if (wire.t === "end") {
           const outcome: Exit = wire.exit ?? { _tag: "Interrupt" }
           // (a second end, replayed by its restored sender: the first is the outcome)
           if (r.outcome !== undefined) { this.settled(to.id); return false }
-          r.outcome = outcome
-          delete r.invoke
-          if (r.durable) this.saveClientsLater(); else this.clients.delete(to.id)
-          const l = this.listeners.get(to.id)
-          this.listeners.delete(to.id)
-          if (l) this.notices.push(() => l.end(outcome))
-          this.unheld(to.id)
+          if (r.held !== undefined) return false
+          // (an end before elements it counts is held until they are in, decision 462)
+          if (wire.count !== undefined && !heardAll(r.heard, wire.count)) { r.held = { exit: outcome, count: wire.count }; if (r.durable) this.saveClientsLater(); return false }
+          this.ended(to.id, r, outcome)
         }
         return false
       }
@@ -1136,6 +1149,17 @@ export class LocalSystem {
     return false
   }
 
+  /** A client record's call ended (`outcome`): kept, if durable, and told to whoever listens. */
+  private ended(handle: string, r: ClientRecord, outcome: Exit): void {
+    r.outcome = outcome
+    delete r.held
+    delete r.invoke
+    if (r.durable) this.saveClientsLater(); else this.clients.delete(handle)
+    const l = this.listeners.get(handle)
+    this.listeners.delete(handle)
+    if (l) this.notices.push(() => l.end(outcome))
+    this.unheld(handle)
+  }
   /** Recovery: restore the stored actors of a type and re-send their pending requests. */
   resume(actorType: string): void {
     // a store that cannot list its ids: the actors its index names (restored here, each re-sends its pending requests as

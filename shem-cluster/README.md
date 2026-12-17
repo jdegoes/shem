@@ -52,14 +52,35 @@ message.
 This process hands its sends to one entity over one after another, but
 Shem keeps no order between messages (decision 293): after a runner's
 end a wire may arrive after later ones, and timers to one actor may end
-in any order. A stream element that so arrives after its stream's end is
-dropped (decision 307): the actor no longer holds the request, and a
-`ShemCall` that holds the end stores nothing more. A call's record is
-opened by its caller before the invocation is sent, so a `ShemCall`
-that finds no record has been collected and drops what comes, however
-late (ticket 16: an element opened the record, and a list of the last 64
-collected calls guarded only against those). Each actor runs one
-turn at a time over its own state.
+in any order. Within one stream toward its caller the receiver puts
+them back in order (decision 462, which superseded 307's drop of an
+element that arrived after its end): each element carries its index in
+its stream (a function call's, in its run) and each end how many
+elements came before it. The actor's host, and the `ShemCall` entity
+of a call from Effect code or a receipt, keep an element that arrives
+above a gap until the gap is filled (a `ShemCall` stores it at its
+index, the indices above the gap in its record), drop one they have
+already, and hold an end, persisted, until every element it counts is
+in; a poll gives elements only up to the first gap, and the end only
+once it is made. An end nobody counts (an interruption the receiver
+makes itself, a lost run's, decision 411, or a fence) is heard at once,
+and nothing is heard after the end. A function run's sends to its
+caller go through one chain; a send given up (the provider stopping,
+or an interruption) abandons the rest, so no end is saved without an
+element it counts, and the run's `Run`, unanswered, runs again
+(`test/stream-gave-up.ts`). An actor's outbox keeps the same rule per
+destination: a send given up holds the later ones in the outbox, so an
+end never goes before an element it counts, and, unless the provider
+stops (the next runner restores the actor and sends its outbox again),
+the actor sends itself a persisted `Wake`, which sends what was held
+again, in order, and is answered once it is handed over
+(`test/outbox-gave-up.ts`; before, the end went on and its caller held
+it until the actor was next restored, for ever if nothing came for it).
+A call's record is opened by its caller before the invocation is sent,
+so a `ShemCall` that finds no record has been collected and drops what
+comes, however late (ticket 16: an element opened the record, and a
+list of the last 64 collected calls guarded only against those). Each
+actor runs one turn at a time over its own state.
 Messages are discarded sends, so entities never wait on each other: two
 actors calling each other do not deadlock. A creation, and a trigger due
 now, from Effect code return once the actor has applied them; a `submit`,
@@ -184,8 +205,12 @@ delivers it to the runner that holds the actor's shard.
   value as it was, so it is renewed again, not taken for lost (CG-7);
   a caller's read wakes no actor on a room mark still waiting, and a
   resume wakes no actor whose snapshot is still waiting. The same refused
-  turn runs alike on memory, SQLite and Cluster (CP). The message
-  storage's collector never waits
+  turn runs alike on memory, SQLite and Cluster (CP). The store's own
+  tables, made as it starts, wait for the file as a write of no shard
+  does: made at once with the busy timeout, a store started while another
+  runner held the lock longer died "database is locked" before its
+  first call (ticket 27 under load, 2 copies of 8;
+  `test/store-busy.ts` SB-9). The message storage's collector never waits
   for the lock: a sweep begins with no busy timeout, and one that meets
   another process's lock is left to the next sweep (with the busy
   timeout, a sweep stopped the whole runner for up to 5 s).
@@ -519,7 +544,6 @@ next and the call's input, tombstone and run count collected (31).
 a call sent 5,000 elements (more than an entity's mailbox holds), and
 one run again part-way through them; a later run its caller hears as
 interruption stopped; a store whose old run sequence is set back; a run
-mark an earlier version left, the later run it finds stopped; a run
 whose end is made but not saved when its runner stops (in process, and
 `audit4-end-kill.ts` over three runner processes); no run mark left after
 an actor interrupts a call; a caller stopped before its interruption is
@@ -561,22 +585,36 @@ print two results each. Safety, over everything heard, is checked
 whatever the run did, even when a gate is missed or the run is cut
 off: every answer one run's elements, each once, in order, and a
 result only that run's. A call heard through an actor that forwards
-the function's stream is judged by the contract instead
+the function's stream is judged the same way since decision 462
 (`forwardedSafety`, in `test/forwarded-safety.ts`; tickets 27, 30 and
-31): a stream's elements and its end may reach the actor in any order,
-and an element that arrives after its end is dropped (decisions 293
-and 307). So its elements are one run's, never two, each at most once,
-each one of that run's, in any order. A result with elements missing
-passes only where the file shows each missing one processed after its
-run's end, by the reply ids, which are time-ordered snowflakes. A call
-that did not end with its run's result need not be complete.
-`test/forwarded-order.ts` holds the forwarder's delivery of element 2
-at the transport and sends it after element 3, then after the run's
-end. The contract's check keeps both, and the strict check refuses
-both. It refuses an element dropped before its end, and another run's
-element spliced in. Under load, lease lapses made Effect Cluster
-deliver elements so: in one round 2 of 8 copies had elements processed
-after their run's end.
+31): its elements one run's, never two, that run's first ones, each
+once, in order, with no gap, and a result only after all of them. A
+result with elements missing fails, and the check says why each is
+missing from the file (its message to the forwarder never saved, never
+processed, or processed and not forwarded, by the reply ids, which are
+time-ordered snowflakes). A call that did not end with its run's
+result need not be complete. `test/forwarded-order.ts` holds the
+forwarder's delivery of element 2 at the transport and sends it after
+element 3, then after the run's end: the forwarder puts them back in
+order, its caller hears 1 to 6 and the result, and both checks keep
+both (before 462, the element sent after the end was dropped). A
+third case holds the forwarder's send of element 2 toward its caller
+and sends it after the end's: the caller's record holds the end until
+element 2 comes, and its caller hears 1 to 6 and the result. Under
+load a runner killed after saving that send's message, before the
+call's runner heard of it, left it to that runner's next read of its
+storage, and the end, sent again by the forwarder's next runner, came
+first: on main, which drops an element its end overtook, this case
+fails the contract's check as ticket 27's load round did (element 2
+processed by the forwarder before its run's end, and not heard), and
+with the record's hold of the end taken out it fails too. The
+contract's check refuses an element delivered again under a new index
+(its end counting it), which its caller hears twice, and another run's
+element spliced in; a weakened check that ignores duplicates keeps the
+first, so that control is what the check catches. An element toward
+its caller without its index is a defect, logged and not stored.
+Under load, lease lapses made Effect Cluster deliver elements so: in
+one round 2 of 8 copies had elements processed after their run's end.
 
 Liveness (a first element, every call's end, the shards shared, runs
 settled) is gated by bounds derived from the
@@ -963,8 +1001,8 @@ once.
   hears in its turn's own save (an actor) or its record (Effect code),
   one write, so a runner killed at any point hears the same message
   again, not a new run (ticket 31: a separate run mark, `~run/`, written
-  first, spliced two runs; marks an earlier version left are read once,
-  then removed).
+  first, spliced two runs; marks an earlier version left are not read,
+  as no state an earlier version saved is supported).
   Effect code's own calls of a function run in its process, so a
   runner's end does not run them again.
 - An entity drops a repeated id only among the last 64 it applied; the

@@ -1762,15 +1762,41 @@ The laws of `trigger.<call>`:
 Shem's one consistency guarantee is per actor: an actor runs one turn at
 a time over its own state, so that state is consistent. Shem keeps no
 order between messages: requests in flight at once, triggers and
-`triggerAt` calls against calls, timers, triggered requests, replies,
-and a stream's elements and its end may arrive in any order, even from one
-sender to one actor. Each message is applied at least once (once where a
-provider documents it), none is lost, and a retry is deduplicated. A
-stream's elements are delivered at least once until its end arrives; an
-element that arrives after its end is dropped, on every provider (no
-handler runs for it after `response`, and nothing of it is kept). Where
-order matters, let the receiver's state say what comes next, or await one
-call before making the next.
+`triggerAt` calls against calls, timers, triggered requests and replies
+may arrive in any order, even from one sender to one actor. Each message
+is applied at least once (once where a provider documents it), none is
+lost, and a retry is deduplicated. Where order matters, let the
+receiver's state say what comes next, or await one call before making
+the next.
+
+One stream is the exception (decision 462). The laws of what a caller
+hears of one streaming call, on every provider:
+
+- its elements in the order they were emitted, each exactly once (a
+  `take(n)` keeps the first n);
+- its end (result, failure or interruption) once, after the last
+  element emitted before it: an element that arrives late is waited
+  for, not dropped;
+- nothing after the end (no `emitted` handler runs after `response`);
+- a call re-run after a restart is heard as one run (its elements and
+  end), or ends interrupted (decision 411);
+- an end the caller's side makes (its own interruption of the call, a
+  provider's interruption when the caller is taken as gone or the run
+  it heard is lost) is heard at once, and what was still to come of
+  the stream is not heard.
+
+Providers carry each element's index in its stream and, on its end, how
+many came before it; the receiver puts them in order and holds the end
+until they are in. Elements a caller sends to a request that receives
+are another direction: one that reaches it after the callee ended is
+dropped.
+
+State saved by an earlier version of Shem is not supported. Shem has no
+deployments to carry over, so no provider reads what an earlier version
+wrote: an actor's snapshot, a call or receipt record, or an inbox from
+before decision 462, which has no numbering; Cluster's run marks under
+`~run/` from before ticket 31; and so on. Start a provider's store
+afresh after upgrading.
 A triggered request's argument is encoded through the Schema of the
 definition its call holds. One that does not encode is a defect, and
 only that request is dropped.

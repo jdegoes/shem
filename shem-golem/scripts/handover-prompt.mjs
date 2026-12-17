@@ -127,6 +127,8 @@ for (const agent of agents) {
 for (const [h, c] of calls) {
   const e = c.entries.find((x) => x.input.includes(h) && /\\?"t\\?":\\?"end\\?"/.test(x.input))
   c.end = e?.t
+  // (what judged the call gone, as its sender said on the end wire: traced, src/shem-golem.ts's `interrupt`)
+  c.why = e === undefined ? undefined : /\\?"why\\?":\\?"(.*?)\\?"[,}]/.exec(e.input)?.[1]?.replace(/\\"/g, '"')
   c.sender = e === undefined ? undefined : /ShemWatcher\(\\?"pool-\d+-\d+\+?\\?"\)|ShemReaper\(\)\[[0-9a-f-]+\]/.exec(e.input)?.[0]?.replace(/\\"/g, '"')
   delete c.entries
 }
@@ -228,7 +230,7 @@ const whereWent = (router, i, end, sender) => {
   if (swept.length > 2) off.push(`${swept.length} sweeps between the interrupt and the end wire, more than two`)
   // (the sweep after the read that found it ended: the one that sent its end wire, by the order judged above)
   const next = found === undefined ? undefined : (sweeps.get(sender) ?? []).find((s) => s.from >= found.to)
-  return { off, text: `${last === undefined ? "no poll of it seen" : `${Math.round(i - last)} ms after its last poll`}, read ended ${found === undefined ? "in no read of its sender's" : `${Math.round(found.to - i)} ms after the interrupt${found === underway ? ` (a read during the interrupt, which began ${Math.round(began - i)} ms from it, its status logged running, no other read before its sweep)` : ""}`}, ${ahead.length} reads of other routers ahead of that, ${again.length} of it, ${swept.length} sweeps between${next === undefined ? "" : `, the next sweep ${Math.round(next.from - i)} ms to ${Math.round(next.to - i)} ms after the interrupt`}` }
+  return { off: [...off], text: `${last === undefined ? "no poll of it seen" : `${Math.round(i - last)} ms after its last poll`}, read ended ${found === undefined ? "in no read of its sender's" : `${Math.round(found.to - i)} ms after the interrupt${found === underway ? ` (a read during the interrupt, which began ${Math.round(began - i)} ms from it, its status logged running, no other read before its sweep)` : ""}`}, ${ahead.length} reads of other routers ahead of that, ${again.length} of it, ${swept.length} sweeps between${next === undefined ? "" : `, the next sweep ${Math.round(next.from - i)} ms to ${Math.round(next.to - i)} ms after the interrupt`}` }
 }
 const proofs = new Map()
 // (each read said as it starts: a pool inbox's oplog runs to hundreds of pages, and the run's progress deadline is 3 min)
@@ -251,8 +253,20 @@ for (const [h, c] of calls) {
     golem = Math.round(covered([...queuedGaps(sender), ...hostCalls(sender, /get_agent_metadata/), ...inboxPauses], at[0], c.end))
   }
   const went = whereWent(c.router, at[0], c.end, c.sender)
+  // (and by its sender's own account, on the end wire, traced: the read that found it ended is the look before a sweep
+  // that took it as gone (`told`, the call in that sweep's `gone`), made after the router's last poll and no later than
+  // the end. Golem's log does not always show that read's answer: it logs the status it cached
+  // (`worker_service.rs`, "Writing cached agent status"), and its metadata read folds the oplog on from there
+  // (`calculate_last_known_status_with_checkpoint`), so a read that answered Interrupted can be logged as Running, or
+  // not at all: 2 of 18 cases, 2026-12-15, each ended 7 ms after its interrupt by such a sweep. An end as `lapsed`, or
+  // not said, is not the watch's steps: the router's lease had not lapsed)
+  const told = /^told: sweep \S+ at (\d+), now (\d+), last poll (\d+), gone \[([^\]]*)\]/.exec(c.why ?? "")
+  if (told === null) went.off.push(`ended as ${c.why ?? "not said"}, not by a look of its sender's that read its router ended`)
+  else if (!told[4].split(" ").includes(h)) went.off.push(`ended by a sweep whose gone was [${told[4]}], not it`)
+  else if (Number(told[1]) < Number(told[3]) || Number(told[1]) > c.end) went.off.push(`ended by a sweep at ${told[1]}, not between its last poll (${told[3]}) and its end wire (${Math.round(c.end)})`)
+  else went.off = went.off.filter((o) => o !== "its sender read it ended in no read after the interrupt")
   if (c.sender !== undefined && !c.sender.includes(`"${c.slot}"`) && !c.sender.includes(`"${c.slot}+"`)) went.off.push(`sent by ${c.sender}, not a watcher of ${c.slot}`)
-  cases.push({ h, slot: c.slot, ms: Math.round(ms), golem, shem: Math.round(ms - golem), before: Math.round(edge - at[0]), sender: c.sender, went: went.text, off: went.off })
+  cases.push({ h, slot: c.slot, ms: Math.round(ms), golem, shem: Math.round(ms - golem), before: Math.round(edge - at[0]), sender: c.sender, went: `${went.text}; ended as ${c.why ?? "not said"}`, off: went.off })
 }
 const span = (xs) => xs.length === 0 ? "none" : `${Math.round(Math.min(...xs))} ms to ${Math.round(Math.max(...xs))} ms`
 console.log(`# handover-prompt: ${calls.size} hang calls, the deploy ${Math.round((deployEnded - deployStarted) / 1000)} s; ${cases.length} routers interrupted within ${EDGE} ms of the end of a turn of ${TURN} ms or more of their watcher's, alone in their slot: ${cases.map((x) => `${x.slot} ${x.before} ms before it, end wire ${x.ms} ms after (${x.golem} ms Golem's, by ${x.sender ?? "?"}; ${x.went})`).join("; ") || "none"}; the ${others.length} others' end wires ${span(others)} after their interrupt`)

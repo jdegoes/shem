@@ -48,6 +48,8 @@ if part setup; then
   # the sweep's reader of oplog databases (scripts/oplog-read.mjs), on databases made as Golem leaves them: one just
   # made, with no table yet, holds no agent
   node scripts/oplog-read-check.mjs
+  # nothing awaits the creator, and it deletes nothing (G30, G32, G38): read from the source, with its mutants
+  node scripts/creator-gate.mjs
 fi
 [[ $parts == ",setup," ]] && exit 0
 # (on the throwaway server npm test starts, scripts/golem-server.mjs: its HTTP API's base)
@@ -267,6 +269,9 @@ if [[ "$lw $lr" == '200 "long"' ]]; then echo "ok - long-key-http"; else echo "n
 # sent elements while it runs
 rc=$(checked router-checks 2 node scripts/router-checks.mjs "$run" 2>&1) || fail=1
 echo "$rc"
+# an agent made by the creator, asked by its component's sender: under load, its bound and its mutant, what a call costs
+# the senders, and no creator deleted (last of the shared part: the senders' oplogs then hold its creations so far)
+checked creator-checks 3 node scripts/creator-checks.mjs "$run" || fail=1
 fi
 # what a caller holds unread is bounded, as on every provider (shem/internal/bounds.ts): an actor's turn that would
 # leave its caller (in a function's worker, or over HTTP) holding more waits until it reads, and a function run waits
@@ -366,6 +371,11 @@ else echo "not ok - old-agents: $oldmade"; fail=1; fi
 # each element once, then its end (Golem recovers an agent by replaying its oplog, so the call goes on and never runs
 # again; a simulated crash is not used: it leaves no evidence that it ended anything)
 part shared && { checked rerun-once 2 node scripts/rerun-once.mjs "$run" || fail=1; }
+# a router's send to an actor goes through its component's sender, awaited and bounded: one never answered holds the
+# router at most its request's budget (503 Unavailable, ran true), and one given up on ends its call, its interrupt
+# reaching the actor after it, its later elements never sent (README, Behaviour worth knowing; about 3.5 minutes, so in
+# the deploy part, before deploy-check, which deploys new revisions)
+part deploy && { checked deliver-stall 2 node scripts/deliver-stall.mjs "$run" || fail=1; }
 # a turn cut short runs again and its caller hears the run kept, its state applied once (decision 481): an actor's
 # turn interrupted while it computes and resumed (the cut proven by its oplog), its bound from an uncut control turn
 part shared && { checked rerun-turn 2 node scripts/rerun-turn.mjs "$run" || fail=1; }

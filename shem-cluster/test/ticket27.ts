@@ -113,7 +113,7 @@ const exit = await Effect.runPromise(Effect.exit(within(body, () => gauge.gate(1
 const name = "ticket 27: a streaming call whose runner dies mid-stream is heard as one run (each element once, then its end) or as interruption, never two runs spliced (a function's caller, and an actor forwarding it)"
 // (safety over everything heard, whatever the run did; then its liveness, against gates from its storage's latency)
 // (Effect code's own calls of the function: one run's elements, each once, in order; the actor's forwarded calls by the
-// contract, which keeps no order between a stream's elements and drops one arriving after its end: `forwardedSafety`)
+// contract, the same since decision 462, with the file's evidence of why an element is missing: `forwardedSafety`)
 const forwarded = (h: Heard) => h.what.startsWith("Fwd ")
 const unsafe = [...runsSafety(heard.filter((h) => !forwarded(h)), COUNT), ...forwardedSafety(sqlite, heard.filter(forwarded), COUNT), ...(account?.lost ?? [])]
 if (unsafe.length > 0 && account !== undefined) {

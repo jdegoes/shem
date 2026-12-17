@@ -24,6 +24,8 @@ import { isImplementation } from "./implement.js"
 import type { ActorIn, Engine, NodeState, Op, Path, Request } from "./engine.js"
 import { childOf, engine, freshNode, get, nodePaths } from "./engine.js"
 import { fromJson, toJson } from "./json.js"
+import type { InOrder } from "./heard.js"
+import { arrive, heardAll } from "./heard.js"
 import { derive, fresh } from "../Idempotency.js"
 /** The idempotency key of the nearest invocation node on `path` (deepest first). */
 const ikeyAt = (s: NodeState, path: Path): string | undefined => {
@@ -39,7 +41,9 @@ import { fingerprint, functionDefinitions, sameFunction } from "./launch.js"
 import { reasonText, unavailableExit, type UnavailableReason } from "./unavailable.js"
 
 type Party = { readonly kind: "void" } | { readonly kind: "client" } | { readonly kind: "actor"; readonly id: string } | { readonly kind: "function" } | { readonly kind: "timer" }
-interface Route { readonly caller: Party; readonly callerPath: Path; readonly callee: Party; readonly calleePath: Path; open: boolean }
+interface Route { readonly caller: Party; readonly callerPath: Path; readonly callee: Party; readonly calleePath: Path; open: boolean
+  /** How many elements its callee emitted toward an actor caller: the next one's index, and the end's count (462). */
+  emitted?: number }
 const handleId = () => `i-${fresh()}`
 /** As the host: timers past what every platform reaches (Cloudflare's alarms stop in 2189) never fire. */
 const LAST_TIMER = Date.UTC(2189, 0, 1)
@@ -65,7 +69,10 @@ export class Runtime {
   readonly timers = new Map<string, number>()
   private readonly listeners = new Map<string, { readonly element: (v: unknown) => void; readonly end: (exit: Exit) => void }>()
   // (`call`: a function call waiting its turn, as a provider's call wire waits in its queue: no actor's input)
-  private readonly queue: { to: string; message: ActorIn; guard?: string; call?: () => void }[] = []
+  // (`n`: toward a caller, an element's index in its stream, or an end's count of the elements before it, decision 462)
+  private readonly queue: { to: string; message: ActorIn; guard?: string; n?: number; call?: () => void }[] = []
+  /** By request handle, the indices of its elements its caller has heard, and its end, held until they are in (462). */
+  private readonly heardOn = new Map<string, { heard?: InOrder<ActorIn>; held?: { readonly to: string; readonly message: ActorIn } }>()
   private created = 0
   now = 0
 
@@ -288,12 +295,36 @@ export class Runtime {
       let delivered = 0
       while (this.queue.length > 0) {
         if (++delivered > maxDeliveries) throw new Error("runaway")
-        const { to, message, guard, call } = this.queue.shift()!
+        const { to, message, guard, n, call } = this.queue.shift()!
         if (call) { call(); continue }
         // an outcome or element for a request the node no longer holds (replaced since) is not delivered to its replacement
         if (guard !== undefined && (message._tag === "Closed" || message._tag === "Element")) {
           const r = this.running.get(to)
-          if (r && get(r.state, message.path)?.handle?.id !== guard) continue
+          if (r && get(r.state, message.path)?.handle?.id !== guard) { this.heardOn.delete(guard); continue }
+          // (each index once, and the end only once every element it counts is heard: decision 462; an element toward
+          // its caller always carries its index, `sendFrom`)
+          if (message._tag === "Element" && n === undefined) { this.defects.push(`${to}: an element toward its caller without its index in its stream (decision 462)`); continue }
+          if (n !== undefined) {
+            const h = this.heardOn.get(guard) ?? {}
+            if (message._tag === "Element") {
+              // (in order: one ahead of a gap waits for it)
+              const got = arrive(h.heard, n, message)
+              if (got === undefined) continue
+              h.heard = got.state
+              this.heardOn.set(guard, h)
+              for (const m of got.ready) {
+                const r2 = this.running.get(to)
+                if (r2 && get(r2.state, m._tag === "Element" ? m.path : message.path)?.handle?.id !== guard) break
+                this.process(to, m)
+              }
+              const held = this.heardOn.get(guard)?.held
+              if (held && heardAll(h.heard, (this.heldCount.get(guard) ?? 0))) { this.heardOn.delete(guard); this.heldCount.delete(guard); this.process(held.to, held.message) }
+              continue
+            }
+            if (h.held !== undefined) continue
+            if (!heardAll(h.heard, n)) { h.held = { to, message }; this.heldCount.set(guard, n); this.heardOn.set(guard, h); continue }
+          }
+          if (message._tag === "Closed") this.heardOn.delete(guard)
         }
         if (message._tag === "Opened") { this.open(to, message); continue }
         this.process(to, message)
@@ -330,8 +361,10 @@ export class Runtime {
   }
 
 
-  private deliver(to: string, message: ActorIn, front = false, guard?: string): void {
-    const entry = guard === undefined ? { to, message } : { to, message, guard }
+  /** By request handle, the count its held end waits for. */
+  private readonly heldCount = new Map<string, number>()
+  private deliver(to: string, message: ActorIn, front = false, guard?: string, n?: number): void {
+    const entry = { to, message, ...(guard !== undefined ? { guard } : {}), ...(n !== undefined ? { n } : {}) }
     if (front) this.queue.unshift(entry)
     else this.queue.push(entry)
   }
@@ -642,7 +675,10 @@ export class Runtime {
         }
       }
     }
-    this.deliver(to.id, { _tag: "Element", path: toCaller ? r.callerPath : r.calleePath, value }, false, toCaller ? h.id : undefined)
+    // (an element toward its caller numbered in its stream, decision 462)
+    const index = toCaller ? (r.emitted ?? 0) : undefined
+    if (index !== undefined) r.emitted = index + 1
+    this.deliver(to.id, { _tag: "Element", path: toCaller ? r.callerPath : r.calleePath, value }, false, toCaller ? h.id : undefined, index)
   }
   private endFrom(from: Party, h: { id: string }, exit0: Exit, toCallerSaid?: boolean, front = false): void {
     const r = this.routes.get(h.id)
@@ -682,6 +718,7 @@ export class Runtime {
       return void this.inbox.push(exit._tag === "Success" ? `${h.id} = ${this.inboxJson(sc?.result, exit.value)}` : exit._tag === "Failure" ? `${h.id} ! ${this.inboxJson(sc?.error, exit.error)}` : exit._tag === "Unavailable" ? `${h.id} unavailable: ${reasonText(exit.reason)}` : `${h.id} interrupted`)
     }
     if (to.kind !== "actor") return
-    this.deliver(to.id, { _tag: "Closed", path: toCaller ? r.callerPath : r.calleePath, ...(toCaller ? { exit } : {}) }, front, toCaller ? h.id : undefined)
+    // (an end toward its caller counts the elements before it, decision 462)
+    this.deliver(to.id, { _tag: "Closed", path: toCaller ? r.callerPath : r.calleePath, ...(toCaller ? { exit } : {}) }, front, toCaller ? h.id : undefined, toCaller ? (r.emitted ?? 0) : undefined)
   }
 }

@@ -69,7 +69,9 @@ export const executeCall = (
   // the call's defect but fails this Effect, so the provider can retry (Golem traps)
   let answerFailed = false
   const say = (w: Wire) => Effect.tapCause(answer(w), () => Effect.sync(() => { answerFailed = true }))
-  const end = (exit: WireExit) => say({ t: "end", handle: wire.handle, exit, toCaller: true })
+  // (each element numbered in this run, and its end counting them, a defect's interruption included: decision 462)
+  let emitted = 0
+  const end = (exit: WireExit) => say({ t: "end", handle: wire.handle, exit, toCaller: true, count: emitted })
   if (!f) return Effect.suspend(() => { defect(`no implementation of ${wire.name}`); return end({ _tag: "Interrupt" }) })
   const sc = f.definition.schemas
   return Effect.gen(function* () {
@@ -103,7 +105,7 @@ export const executeCall = (
       const pull = yield* Ch.toPull(channel)
       while (true) {
         const pulled = yield* Effect.exit(pull)
-        if (Exit.isSuccess(pulled)) { yield* say({ t: "element", handle: wire.handle, value: encode(sc.emits, pulled.value), toCaller: true }); continue }
+        if (Exit.isSuccess(pulled)) { yield* say({ t: "element", handle: wire.handle, value: encode(sc.emits, pulled.value), toCaller: true, i: emitted++ }); continue }
         const done = Pull.doneExitFromCause(pulled.cause)
         return yield* (Exit.isSuccess(done) ? Effect.succeed(done.value) : Effect.failCause(done.cause))
       }

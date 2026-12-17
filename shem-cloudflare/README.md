@@ -29,10 +29,22 @@ with its snapshot, in one write: its timers, and its sends to other
 objects, numbered, so an object evicted before they went sends them again
 and the receiver applies each once. While sends are stored, the object's
 alarm is due within a second (`OUTBOX_WATCH`), so an evicted object sends
-them from it, not only when a wire next wakes it (ticket 8). A stream
-element that arrives after its stream's end (a lower number than one
-already applied, or a request the actor no longer holds) is dropped
-(decision 307). Function calls run in the caller's function object, a
+them from it, not only when a wire next wakes it (ticket 8). A receiver
+drops a sender's wire numbered at or below the last it applied from that
+sender, except an element toward its caller, which carries its index in
+its stream: the actor's host hears each index once, in order, and holds
+the stream's end until it has heard every element the end counts
+(decision 462), so an element sent before the end but arriving after it
+is heard before the end. The same holds for a caller over a request:
+the object writes its lines in their elements' index order (each line's
+`n` is that index), an element ahead of a gap waiting for it and the end
+until every element it counts is written, and a receipt's record keeps
+elements in index order and its end only once complete, so `/attach`
+replays only that. An element toward a caller without its index is a
+defect, logged and not delivered. Nothing is
+heard after the end: an element sent to a request the actor no longer
+holds is dropped (decision 307). Function calls run in the caller's
+function object, a
 Durable Object of their own (`shem.fn/<SHA-256 of the actor's name>`, in the same
 namespace), so a long call outlives its caller's object (ticket 9). The
 actor's call, the elements it sends the call, and its interruption go

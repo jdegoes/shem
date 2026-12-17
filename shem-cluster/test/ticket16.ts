@@ -1,7 +1,8 @@
 /**
  * Ticket 16: on Effect Cluster, an element for a call from Effect code that arrives after the call's record was
- * collected (its end overtook it, decision 307, and a runner's end delayed it past a restart) is dropped however late it
- * arrives. Before the fix the element opened the record, and only the last 64 collected calls were listed (under
+ * collected (its end overtook it, and a runner's end delayed it past a restart; since decision 462 the end waits in the
+ * record for it, so here the caller, having heard the first element, goes away, and the record is collected) is
+ * dropped however late it arrives: nothing is heard after the end (decision 307). Before the fix the element opened the record, and only the last 64 collected calls were listed (under
  * `~ended-calls`) to drop one for: after 64 more calls had ended, a late element made a record that never ended. Now
  * the caller opens the record before it sends the invocation, so a `ShemCall` entity that finds none drops what comes.
  *
@@ -11,7 +12,7 @@
  * non-zero.
  */
 import assert from "node:assert/strict"
-import { Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
+import { Context, Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
 import { Actor, ShemProvider, Method } from "shem"
@@ -78,9 +79,16 @@ const lateElement = Effect.gen(function* () {
   const records = () => st.ids!().filter((k) => k.startsWith("~call/") && !k.slice("~call/".length).includes("/"))
   const body = Effect.gen(function* () {
     hold.armed = true
-    const first = yield* inCtx(Ch.runCollect(Actor.client(Src)().feed(2)))
+    // (its end waits in its record for the element held, decision 462: its caller, having heard [1], goes away, and
+    // the record is collected)
+    const first: Array<number> = []
+    const caller = yield* Effect.forkChild(inCtx(Ch.runForEach(Actor.client(Src)().feed(2), (x) => Effect.sync(() => { first.push(x) }))))
+    const waits = () => records().some((k) => (JSON.parse(st.load(k) ?? "{}") as { held?: unknown }).held !== undefined)
+    for (let i = 0; i < 100 && !waits(); i++) yield* Effect.sleep(50)
     hold.armed = false
-    assert.deepEqual(Array.from(first), [1], "the control: the first call's caller heard its end before its second element")
+    assert.ok(waits(), "the control: the first call's record holds its end for its second element")
+    assert.deepEqual(first, [1], "the control: the first call's caller heard its first element only")
+    yield* Fiber.interrupt(caller)
     const held = hold.held
     assert.ok(held !== undefined, "the control: the first call's second element was held")
     // (more calls end than the 64 the old list kept)

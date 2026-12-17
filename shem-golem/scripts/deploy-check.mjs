@@ -60,6 +60,8 @@
 //   deploy-pool-current, deploy-pool-history-bounded, deploy-pool-calls-nothing: after the deploy, the 16 pool inboxes
 //     run the deployed revision, each one's oplog ends in a snapshot taken after its last invocation, and none of their
 //     invocations since the deploy began called another agent or scheduled anything.
+//   deploy-senders-current: the 16 senders, through which every wire to an actor goes, run the deployed revision, each
+//     with a snapshot after its last invocation.
 //   deploy-disconnect-interrupted, deploy-disconnect-slot-unheld: a fourth stream, once a second, a router request to
 //     a method that never answers, its caller gone after DROPPED: each invocation is interrupted, and the router
 //     requests whose calls share a pool inbox with a gone caller, after it went, keep within SHEM of Shem's part.
@@ -165,7 +167,7 @@ const actorOf = (i, k) => i % 2 === 0
 // router's receipt of it, `t0` on the same clock; see `traced` in src/shem-golem.ts)
 const timed = (kind, i, t, p, ok) => p.then(async (x) => {
   const headersAt = Date.now(), text = await x.text(), trace = x.headers.get("x-shem-trace")
-  return { kind, i, at: t, status: x.status, ok: ok(x.status, text), text: text.slice(0, 200), ms: Date.now() - t, headersAt, ...(trace ? { trace: JSON.parse(trace), t0: Number(x.headers.get("x-shem-trace-t0")), agent: x.headers.get("x-shem-trace-agent") ?? undefined } : {}) }
+  return { kind, i, at: t, status: x.status, ok: ok(x.status, text), text: text.slice(0, x.status === 500 ? 1500 : 200), ms: Date.now() - t, headersAt, ...(trace ? { trace: JSON.parse(trace), t0: Number(x.headers.get("x-shem-trace-t0")), agent: x.headers.get("x-shem-trace-agent") ?? undefined } : {}) }
 })
   .catch((e) => ({ kind, i, at: t, status: 0, ok: false, text: String(e), ms: Date.now() - t }))
 // (a slow router request's trail, for its account if it fails: each router request carries its own idempotency key,
@@ -474,7 +476,7 @@ const golemsWait = (x) => {
 // deploy-router-within-golem-hold, deploy-router-shem-strict, deploy-router-pooled (each router request's trace: when
 // its router agent received it, `t0`, and its steps from there; see `timed`)
 {
-  const wrong = all.filter((x) => !x.ok).map((x) => `${x.kind} #${x.i} at ${at(x)}: ${x.status} ${x.text.slice(0, 80)}`)
+  const wrong = all.filter((x) => !x.ok).map((x) => `${x.kind} #${x.i} at ${at(x)}: ${x.status} ${x.text.slice(0, x.status === 500 ? 1500 : 80)}`)
   // (every router request, those sent before the deploy began included: one sent just before it can be received during
   // it, and is held to the same bound; before, only those sent during it were checked)
   const routers = of("router")
@@ -734,6 +736,24 @@ else { failed = true; console.log(`not ok - deploy-loads: ${line}: ${main.text.s
   report("deploy-pool-history-bounded", unbounded, `each pool inbox has a snapshot after its last invocation (at most ${since} entries after its end)`)
   if (invocations === 0) calling.push("no pool inbox invocation since the deploy began (the case was not made)")
   report("deploy-pool-calls-nothing", calling, `${invocations} pool inbox invocations since the deploy began, none calling another agent`)
+  // deploy-senders-current: each of the component's 16 senders (`ShemSender("pool-2-<n>")`), through which every wire
+  // to an actor goes, on the deployed revision (moved with the pool inboxes, `movePool`, or by the reaper's `pool`),
+  // with a snapshot after its last invocation, as a pool inbox: none is left on a revision a send would load
+  const sendersBehind = []
+  for (let n = 0; n < 16; n++) {
+    const name = `ShemSender("pool-2-${n}")`
+    const path = `components/${mainId}/workers/${encodeURIComponent(name)}`
+    const m = await getJson(path).catch(() => undefined)
+    if (m?.componentRevision !== deployedRev) { sendersBehind.push(`${name} on ${m?.componentRevision ?? "nothing (not there)"}`); continue }
+    const entries = (await getJson(`${path}/oplog?from=${Math.max(1, Number(m.lastOplogIndex ?? 0) - 99)}&count=100`).catch(() => undefined))?.entries ?? []
+    const ended = entries.filter((e) => entryOf(e).type === "AgentInvocationFinished").at(-1)?.oplogIndex
+    if (ended !== undefined && !entries.some((e) => e.oplogIndex > ended && entryOf(e).type === "Snapshot")) {
+      await new Promise((r) => setTimeout(r, 1000))
+      const again = (await getJson(`${path}/oplog?from=${ended + 1}&count=100`).catch(() => undefined))?.entries ?? []
+      if (!again.some((e) => entryOf(e).type === "Snapshot")) sendersBehind.push(`${name}: no snapshot after its last invocation's end (entry ${ended})`)
+    }
+  }
+  report("deploy-senders-current", sendersBehind, `the 16 senders on the deployed revision ${deployedRev}, each with a snapshot after its last invocation`)
 }
 
 // ---- a deploy that fails, or is stopped, after switching back: it switches forward first
