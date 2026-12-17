@@ -1082,17 +1082,20 @@ deploy command.
    of the nearest `package.json`), `wrangler.jsonc` is written once: the
    name, `main` (the bundle), the compatibility date and the flags
    `nodejs_compat` and `enable_request_signal`, the Durable Object
-   binding `SHEM` to the class `ShemActor`, and one migration creating
-   that class (SQLite-backed). From then on the file is yours: `deploy`
-   never rewrites it and only checks the binding (without it, exit 2
-   naming it). A `main` other than the generated bundle is taken as your
-   own entry and deployed as it is, with a note.
+   binding `SHEM` to the class `ShemActor`, and that class declared in
+   `exports` with `"storage": "sqlite"` (Cloudflare's declarative form
+   for new Workers, in place of the `migrations` array). From then on
+   the file is yours: `deploy` never rewrites it and only checks the
+   binding and that the class is declared, in `exports` or by a
+   migration (without either, exit 2 naming it). A `main` other than
+   the generated bundle is taken as your own entry and deployed as it
+   is, with a note.
 4. **`wrangler deploy`** runs, its output passed through on stderr; the
    URL and the version it reports are read back.
 
 Every actor type and every function lives in the one class `ShemActor`,
 so adding, renaming or removing an actor type is no Durable Object
-migration: the config does not change. What a redeploy does to running
+lifecycle change: the config does not change. What a redeploy does to running
 actors is the provider's rule ([Cloudflare](/docs/providers/cloudflare/)):
 each object adopts the new code when it next starts.
 

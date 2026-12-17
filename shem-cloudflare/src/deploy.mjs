@@ -66,33 +66,40 @@ export const parseJsonc = (text) => {
 }
 
 /** The config `deploy` writes once: name, the bundle, the compatibility date and flags of this package's tests, the
- *  binding, and one migration creating the class (SQLite-backed: the backend cannot change later, and Cloudflare's
- *  free plan and temporary accounts have only that one). */
+ *  binding, and the class declared in `exports` (Cloudflare's declarative form for new Workers, in place of the
+ *  `migrations` array), SQLite-backed: a namespace's storage type cannot change once it exists, and the Workers Free
+ *  plan has only SQLite-backed Durable Objects. */
 export const configOf = (name, main) => [
   "// Written once by `shem deploy cloudflare`; yours from now on: shem never rewrites it, only checks that it binds",
   `// ${BINDING} to the Durable Object class ${CLASS}, which holds every actor and function of the application.`,
   JSON.stringify({
     name, main, compatibility_date: COMPATIBILITY_DATE, compatibility_flags: COMPATIBILITY_FLAGS,
     durable_objects: { bindings: [{ name: BINDING, class_name: CLASS }] },
-    migrations: [{ tag: "v1", new_sqlite_classes: [CLASS] }]
+    exports: { [CLASS]: { type: "durable-object", storage: "sqlite" } }
   }, null, 2), ""].join("\n")
 
-/** An existing config read: its name, its main (resolved), and whether it binds SHEM to ShemActor. A TOML file is read
- *  only as far as those keys. */
+/** An existing config read: its name, its main (resolved), whether it binds SHEM to ShemActor, and whether it
+ *  declares the class, in either form: `exports` (a created Durable Object export) or a `migrations` entry creating
+ *  it (`new_sqlite_classes`, `new_classes`). A TOML file is read only as far as those keys. */
 const readConfig = (file) => {
   const text = readFileSync(file, "utf8")
   if (file.endsWith(".toml")) {
     const name = /^\s*name\s*=\s*"([^"]*)"/m.exec(text)?.[1]
     const main = /^\s*main\s*=\s*"([^"]*)"/m.exec(text)?.[1]
     const bound = /\[\[\s*durable_objects\.bindings\s*\]\][^[]*\bname\s*=\s*"SHEM"[^[]*\bclass_name\s*=\s*"ShemActor"|\[\[\s*durable_objects\.bindings\s*\]\][^[]*\bclass_name\s*=\s*"ShemActor"[^[]*\bname\s*=\s*"SHEM"/.test(text)
-    return { text, name, main: main === undefined ? undefined : resolve(dirname(file), main), bound }
+    const declared = /\[\s*exports\.ShemActor\s*\][^[]*\btype\s*=\s*"durable-object"/.test(text) || /\bnew_(sqlite_)?classes\s*=\s*\[[^\]]*"ShemActor"/.test(text)
+    return { text, name, main: main === undefined ? undefined : resolve(dirname(file), main), bound, declared }
   }
   let parsed
   try { parsed = parseJsonc(text) } catch (e) { throw refused(2, `${shown(file)} is not JSON: ${firstLine(e)}`) }
   const bindings = parsed?.durable_objects?.bindings
   const bound = Array.isArray(bindings) && bindings.some((b) => b?.name === BINDING && b?.class_name === CLASS && b?.script_name === undefined)
+  const exported = parsed?.exports?.[CLASS]
+  const migrations = Array.isArray(parsed?.migrations) ? parsed.migrations : []
+  const declared = (exported?.type === "durable-object" && (exported.state === undefined || exported.state === "created"))
+    || migrations.some((m) => [m?.new_sqlite_classes, m?.new_classes].some((c) => Array.isArray(c) && c.includes(CLASS)))
   return { text, name: typeof parsed?.name === "string" ? parsed.name : undefined,
-    main: typeof parsed?.main === "string" ? resolve(dirname(file), parsed.main) : undefined, bound }
+    main: typeof parsed?.main === "string" ? resolve(dirname(file), parsed.main) : undefined, bound, declared }
 }
 
 // ---------------------------------------------------------------- Wrangler
@@ -189,7 +196,9 @@ export const make = (imports = { esbuild: () => import("esbuild"), miniflare: ()
     const bundleFile = join(generated, "worker.mjs")
     const config = existing === undefined ? undefined : readConfig(existing)
     if (config !== undefined && !config.bound)
-      throw refused(2, `${shown(existing)} does not bind ${BINDING} to the Durable Object class ${CLASS}: add {"name": "${BINDING}", "class_name": "${CLASS}"} to its durable_objects.bindings (and a migration creating ${CLASS}, if it has none)`)
+      throw refused(2, `${shown(existing)} does not bind ${BINDING} to the Durable Object class ${CLASS}: add {"name": "${BINDING}", "class_name": "${CLASS}"} to its durable_objects.bindings`)
+    if (config !== undefined && !config.declared)
+      throw refused(2, `${shown(existing)} does not declare the Durable Object class ${CLASS}: add "exports": {"${CLASS}": {"type": "durable-object", "storage": "sqlite"}} (or a migration creating it, if it uses migrations)`)
     const ownEntry = config !== undefined && config.main !== undefined && config.main !== bundleFile
     if (ownEntry && entry !== undefined)
       throw refused(2, `${shown(existing)} names its own entry (main: ${shown(config.main)}), which is deployed as it is: give --entry, or that main, not both`)

@@ -58,7 +58,7 @@ export const implementations = Layer.mergeAll(ShemProvider.host(counter), ShemPr
 export default Cli.app([Counter, Ticker, Job, Greet, Boom, Countdown, Slow], implementations)
 
 // (shem deploy cloudflare, test/cli-deploy.mjs: the same application with one more actor type; a redeploy adds it, and
-// the config's one migration does not change)
+// the config's exports do not change)
 export const Tally = Actor.define("tally", { methods: { bump: { result: Schema.Number } } })
 const tally = Actor.implement(Tally)({ state: Schema.Number, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) }, on: { start: () => ({ state: 0 }) } })
 export const more = Cli.app([Counter, Ticker, Job, Greet, Boom, Countdown, Slow, Tally], Layer.merge(implementations, ShemProvider.host(tally)))

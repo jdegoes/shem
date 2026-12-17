@@ -1869,11 +1869,13 @@ shem deploy cloudflare --yes                   # a Worker; prints its URL
   output passed through on stderr. With no Wrangler config it writes
   `wrangler.jsonc` once: the name, `main` the bundle, compatibility
   date and flags `nodejs_compat` and `enable_request_signal`, the
-  binding `SHEM` to `ShemActor`, and one migration creating that one
-  SQLite-backed class, which holds every actor and function, so adding
-  or renaming an actor type changes no migration. From then on the
-  config is yours: never rewritten, only checked for that binding
-  (exit 2 without it); a `main` other than the bundle is your own
+  binding `SHEM` to `ShemActor`, and that one class declared in
+  `exports` with `"storage": "sqlite"` (Cloudflare's declarative form
+  for new Workers), which holds every actor and function, so adding or
+  renaming an actor type changes nothing in it. From then on the config
+  is yours: never rewritten, only checked for that binding and the
+  class, declared in `exports` or by a migration (exit 2 without
+  either); a `main` other than the bundle is your own
   entry, deployed as it is. The name: `--name`, else the config's,
   else package.json's `name` made a Worker's. `--entry <file>` bundles
   an entry you wrote instead (the module not read); `--dry-run

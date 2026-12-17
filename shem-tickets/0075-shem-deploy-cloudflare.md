@@ -325,10 +325,8 @@ EXAMPLES
   reached, else 1). Criterion 12 is John's: `shem deploy cloudflare
   --yes` and `--temporary --yes` from a project with shem-cloudflare
   and wrangler installed, recorded here.
-  Open questions decided: the storage backend is `new_sqlite_classes`
-  (it cannot change later, and **unverified here**, from memory of
-  Cloudflare's docs: the Workers Free plan offers only SQLite-backed
-  Durable Objects; Miniflare and `wrangler dev` ran it SQLite-backed);
+  Open questions decided: the storage backend is SQLite (see the next
+  entry for its form);
   protection stays a warning on stderr, with `--entry` (an entry that
   wraps the Worker with `Http.verified`) as the way to protect it;
   `deploy` resolves its code from shem-cloudflare in the project
@@ -353,3 +351,28 @@ EXAMPLES
   JSON, with a note, if Wrangler reports none (`workers_dev` off).
   (8) `--temporary` checks Wrangler's version (4.102.0 or later, exit
   2); `--name` is passed to Wrangler and must be a Worker's name.
+- 2026-12-17: the generated config declares `ShemActor` in `exports`
+  (`{"type": "durable-object", "storage": "sqlite"}`) instead of a
+  `migrations` entry, and the existing-config check accepts either form
+  (exit 2 naming the class when neither declares it; CD3). Sources,
+  accessed 2026-12-17: Cloudflare's
+  <https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/>,
+  now "Durable Object class exports" ("The `exports` field replaces the
+  imperative `migrations` array used by older Workers"; a new SQLite
+  class is `"storage": "sqlite"` under `exports`; "Storage type is
+  immutable once a namespace exists"); its legacy migrations page ("For
+  new Workers, use the declarative exports field instead of the
+  migrations array"); and the Durable Objects pricing page (the Free
+  plan has only SQLite-backed Durable Objects). Wrangler 4.175.0 (the
+  version tested) accepts it: its `config-schema.json` has `exports`
+  (`DurableObjectExport`, `storage` `sqlite` or `legacy-kv`, "mutually
+  exclusive with `migrations`"); `wrangler deploy --dry-run` on the
+  generated config exits 0 with no warning, and `wrangler dev --local`
+  on it answered every target of the test app. The first Wrangler
+  version with `exports` was not looked up (not needed: 4.175.0 takes
+  it). cloudflare-local (`src/local.mjs`) reads no Wrangler config: its
+  Miniflare options name the class themselves (`durableObjects: { SHEM:
+  "ShemActor" }`), key-value-backed, as before; left so, since its kept
+  `.shem/cloudflare/` storage would not carry over. The deploy's own
+  startup check and the tests' Miniflare runs of the generated files
+  use SQLite-backed objects, as the config declares.

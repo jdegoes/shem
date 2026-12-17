@@ -164,11 +164,14 @@ Files it writes and owns, and files it leaves to you:
 | `.shem/deploy/cloudflare/worker.mjs` | shem's: the bundle, rewritten too |
 | `wrangler.jsonc` | yours once written: never rewritten, only checked |
 
-The config it writes binds `SHEM` to `ShemActor` with one migration
-creating that SQLite-backed class, with this page's compatibility date
-and the flags `nodejs_compat` and `enable_request_signal`. Since every
-actor type and function lives in that one class, adding or renaming an
-actor type changes no migration. The generated entry verifies no
+The config it writes binds `SHEM` to `ShemActor` and declares that class
+in `exports`, SQLite-backed (`"storage": "sqlite"`; a namespace's storage
+type cannot change once it exists, and the Workers Free plan has only
+SQLite-backed Durable Objects), with this page's compatibility date and
+the flags `nodejs_compat` and `enable_request_signal`. An existing config
+may declare the class in `exports` or by a migration. Since every actor
+type and function lives in that one class, adding or renaming an actor
+type changes nothing in the config. The generated entry verifies no
 request, so the deployed routes are open to anyone with the URL, which
 `deploy` warns of; deploy an entry of your own with `--entry` to wrap it
 in a verifier. A `functions` Layer that fails as the Worker starts is

@@ -88,16 +88,16 @@ await check("CD1 given a provider-less app and no wrangler.jsonc, deploy cloudfl
   rmSync(join(dry, "out"), { recursive: true, force: true })
 })
 
-await check("CD2 the generated config has the name, main, compatibility date and flags, the binding SHEM to ShemActor and one migration creating it; the bundle runs on Miniflare with that config and answers shem call --url for every target as memory does (criterion 2)", async () => {
+await check("CD2 the generated config has the name, main, compatibility date and flags, the binding SHEM to ShemActor and the class declared in exports, SQLite-backed; the bundle runs on Miniflare with that config and answers shem call --url for every target as memory does (criterion 2)", async () => {
   const outdir = join(dry, ".shem", "deploy", "cloudflare", "dry-run")
   const config = parseJsonc(readFileSync(join(outdir, "wrangler.jsonc"), "utf8"))
   assert.deepEqual(config, {
     name: "counter-app", main: "worker.mjs", compatibility_date: "2026-08-01", compatibility_flags: ["nodejs_compat", "enable_request_signal"],
-    durable_objects: { bindings: [{ name: "SHEM", class_name: "ShemActor" }] }, migrations: [{ tag: "v1", new_sqlite_classes: ["ShemActor"] }]
+    durable_objects: { bindings: [{ name: "SHEM", class_name: "ShemActor" }] }, exports: { ShemActor: { type: "durable-object", storage: "sqlite" } }
   })
   // (Miniflare as Wrangler would set it up from the config: its main, date, flags, and SQLite-backed objects)
   const mf = new Miniflare({ modules: true, scriptPath: join(outdir, config.main), compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
-    modulesRoot: outdir, durableObjects: { SHEM: { className: "ShemActor", useSQLite: config.migrations[0].new_sqlite_classes.includes("ShemActor") } }, cf: false, host: "127.0.0.1", port: 0 })
+    modulesRoot: outdir, durableObjects: { SHEM: { className: "ShemActor", useSQLite: config.exports.ShemActor.storage === "sqlite" } }, cf: false, host: "127.0.0.1", port: 0 })
   try {
     const url = (await mf.ready).toString().replace(/\/$/, "")
     for (const args of CALLS) {
@@ -108,7 +108,7 @@ await check("CD2 the generated config has the name, main, compatibility date and
   } finally { await mf.dispose() }
 })
 
-await check("CD3 an existing wrangler.jsonc with the binding is left byte for byte unchanged by a deploy (its main the generated bundle: built and deployed; another main: deployed as it is, with a note); one without the binding exits 2 naming it (criterion 3)", async () => {
+await check("CD3 an existing wrangler.jsonc with the binding is left byte for byte unchanged by a deploy (its main the generated bundle: built and deployed; another main: deployed as it is, with a note); its class declared in exports or migrations alike; one without the binding, or the class, exits 2 naming it (criterion 3)", async () => {
   const p = projectOf()
   const text = `// mine\n{\n  "name": "my-worker", // kept\n  "main": ".shem/deploy/cloudflare/worker.mjs",\n  "compatibility_date": "2026-08-01",\n  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],\n  "durable_objects": { "bindings": [{ "name": "SHEM", "class_name": "ShemActor" }] },\n  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ShemActor"] }],\n  "vars": { "MODE": "prod" },\n}\n`
   writeFileSync(join(p, "wrangler.jsonc"), text)
@@ -118,6 +118,12 @@ await check("CD3 an existing wrangler.jsonc with the binding is left byte for by
   assert.equal(readFileSync(join(p, "wrangler.jsonc"), "utf8"), text, "byte for byte")
   assert.ok(existsSync(join(p, ".shem", "deploy", "cloudflare", "worker.mjs")), "the bundle its main names, built")
   assert.deepEqual(r.calls.map((c) => c.args), [["whoami", "--json"], ["deploy", "--config", join(p, "wrangler.jsonc")]])
+  // (the class declared in exports instead of migrations: accepted alike)
+  const declarative = text.replace('"migrations": [{ "tag": "v1", "new_sqlite_classes": ["ShemActor"] }]', '"exports": { "ShemActor": { "type": "durable-object", "storage": "sqlite" } }')
+  writeFileSync(join(p, "wrangler.jsonc"), declarative)
+  const viaExports = await shem(["deploy", "cloudflare", "--yes"], { cwd: p })
+  assert.equal(viaExports.code, 0, viaExports.err.join("\n"))
+  assert.equal(readFileSync(join(p, "wrangler.jsonc"), "utf8"), declarative, "byte for byte, in exports form too")
   // (its main another file: the user's entry, deployed as it is)
   const own = text.replace(".shem/deploy/cloudflare/worker.mjs", "src/index.ts")
   writeFileSync(join(p, "wrangler.jsonc"), own)
@@ -130,9 +136,11 @@ await check("CD3 an existing wrangler.jsonc with the binding is left byte for by
   writeFileSync(join(p, "wrangler.jsonc"), JSON.stringify({ name: "x", main: "src/index.ts", durable_objects: { bindings: [{ name: "OTHER", class_name: "ShemActor" }] } }))
   refused(await shem(["deploy", "cloudflare", "--yes"], { cwd: p }), 2, /^shem: wrangler\.jsonc does not bind SHEM to the Durable Object class ShemActor: add \{"name": "SHEM", "class_name": "ShemActor"\}/, "no binding")
   refused(await shem(["deploy", "cloudflare", "--dry-run"], { cwd: p }), 2, /^shem: wrangler\.jsonc does not bind SHEM/, "no binding, --dry-run")
+  writeFileSync(join(p, "wrangler.jsonc"), JSON.stringify({ name: "x", main: "src/index.ts", durable_objects: { bindings: [{ name: "SHEM", class_name: "ShemActor" }] } }))
+  refused(await shem(["deploy", "cloudflare", "--yes"], { cwd: p }), 2, /^shem: wrangler\.jsonc does not declare the Durable Object class ShemActor: add "exports"/, "the class declared in neither form")
 })
 
-await check("CD4 a first deploy writes wrangler.jsonc; adding an actor type to the app and deploying again changes no migration, nor any byte of the config (criterion 4)", async () => {
+await check("CD4 a first deploy writes wrangler.jsonc; adding an actor type to the app and deploying again changes neither its exports nor any byte of the config (criterion 4)", async () => {
   const p = projectOf({ name: "grow", shem: { app: "./app.mjs" } })
   writeFileSync(join(p, "app.mjs"), `export { default } from ${JSON.stringify(app)}\n`)
   const first = await shem(["deploy", "cloudflare", "--yes"], { cwd: p })
@@ -144,8 +152,8 @@ await check("CD4 a first deploy writes wrangler.jsonc; adding an actor type to t
   writeFileSync(join(p, "app.mjs"), `export { more as default } from ${JSON.stringify(app)}\n`)
   const again = await shem(["deploy", "cloudflare", "--yes"], { cwd: p })
   assert.equal(again.code, 0, again.err.join("\n"))
-  assert.equal(readFileSync(join(p, "wrangler.jsonc"), "utf8"), config, "the config, byte for byte (its one migration)")
-  assert.deepEqual(parseJsonc(config).migrations, [{ tag: "v1", new_sqlite_classes: ["ShemActor"] }])
+  assert.equal(readFileSync(join(p, "wrangler.jsonc"), "utf8"), config, "the config, byte for byte")
+  assert.deepEqual(parseJsonc(config).exports, { ShemActor: { type: "durable-object", storage: "sqlite" } }, "the one class, no export per actor type")
   assert.notEqual(readFileSync(join(p, ".shem", "deploy", "cloudflare", "worker.mjs"), "utf8"), bundle, "a new bundle")
   // (the new bundle hosts the new actor type, in the one class the config creates)
   const generated = join(p, ".shem", "deploy", "cloudflare")

@@ -91,9 +91,9 @@
 1	ASB-CF6 a caller reconnecting (/reattach) while an element is answered between reading what is kept and attaching
 1	ASB-CF7 a turn waiting for room for a caller cut off waits while the caller may come back, and goes on once its lease has lapsed 10 s and its call is fenced
 1	CD1 given a provider-less app and no wrangler.jsonc, deploy cloudflare --dry-run writes the entry, bundle and config to the outdir, runs wrangler deploy --dry-run --outdir, prints the outdir, writes nothing else in the project, and exits 0 (criterion 1)
-1	CD2 the generated config has the name, main, compatibility date and flags, the binding SHEM to ShemActor and one migration creating it; the bundle runs on Miniflare with that config and answers shem call --url for every target as memory does (criterion 2)
+1	CD2 the generated config has the name, main, compatibility date and flags, the binding SHEM to ShemActor and the class declared in exports, SQLite-backed; the bundle runs on Miniflare with that config and answers shem call --url for every target as memory does (criterion 2)
 1	CD3 an existing wrangler.jsonc with the binding is left byte for byte unchanged by a deploy (its main the generated bundle
-1	CD4 a first deploy writes wrangler.jsonc; adding an actor type to the app and deploying again changes no migration, nor any byte of the config (criterion 4)
+1	CD4 a first deploy writes wrangler.jsonc; adding an actor type to the app and deploying again changes neither its exports nor any byte of the config (criterion 4)
 1	CD5 refusals, each exit 2 with one shem
 1	CD6 a functions Layer that fails as the Worker starts exits 3 with the Layer's error, before any upload (Miniflare); Cloudflare refusing the Worker's startup at upload exits 3 too (criterion 9)
 1	CD7 Wrangler not signed in exits 4 before building, its credentials refused at upload exit 4; Cloudflare not reached exits 3; any other refusal exits 1, Wrangler's reason on stderr (criterion 10)
@@ -128,10 +128,10 @@
 1	CLI-CF3 on cloudflare-local, an implementation importing a Node-only module exits 3 naming the import; a missing Miniflare exits 3; a module with its provider exits 2
 1	CLI-CF4 shem serve --provider cloudflare-local answers --url commands as serve on sqlite does
 1	CLI-CF5 shem restart behind serve --provider cloudflare-local
+1	CLI-CF6 shem check runs a command on memory, sqlite and cloudflare-local, each fresh, and they agree
 1	CLI-INIT-CF1 init --provider cloudflare writes an application that installs (this package, esbuild, Miniflare, Wrangler), builds and passes its tests
 1	CLI-INIT-CF2 with no flags it runs on cloudflare-local
 1	CLI-INIT-CF3 its shem serve (cloudflare-local) answers call over --url, the created key's state kept
-1	CLI-CF6 shem check runs a command on memory, sqlite and cloudflare-local, each fresh, and they agree
 4	Cloudflare
 1	Cloudflare under the storage limits shim, the k-th write of each kind refused
 1	Cloudflare, an object aborted at a generated storage write
