@@ -2,7 +2,7 @@
 // exit 3 saying so; with `--golem-server` not answering, exit 3 saying so; without `--golem-server`, the note that
 // nothing is kept. The module is the core's test application without its provider (shem/test/cli-app-without-provider.ts,
 // built), through scripts/cli-local-app.mjs, so `shem-golem/local` resolves from this package. Run by test.sh; needs
-// the core built (`npm run build` in ../shem).
+// the core built (`npm run build` in ../shem). CLI-GL4 is `shem check` with golem-local (ticket 74), refused as it cannot start.
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
@@ -15,7 +15,9 @@ const bin = join(here, "..", "..", "shem", "bin", "shem.mjs")
 const app = join(here, "cli-local-app.mjs")
 const lines = (text) => text === "" ? [] : text.replace(/\n$/, "").split("\n")
 const shem = (args, path = process.env.PATH ?? "") => new Promise((done) => {
-  const child = spawn(process.execPath, [bin, ...args, "--app", app], { cwd: here, env: { PATH: path } })
+  // (--app before a `--`, after which `shem check`'s command goes)
+  const end = args.includes("--") ? args.indexOf("--") : args.length
+  const child = spawn(process.execPath, [bin, ...args.slice(0, end), "--app", app, ...args.slice(end)], { cwd: here, env: { PATH: path } })
   let out = "", err = ""
   child.stdout.on("data", (b) => { out += b })
   child.stderr.on("data", (b) => { err += b })
@@ -43,5 +45,13 @@ await check("CLI-GL3 golem-local without --golem-server says nothing is kept pas
   assert.match(r.err[0] ?? "", /^shem: note: golem-local without --golem-server starts a throwaway Golem server for this command \(tens of seconds\), which keeps nothing past it/)
   // (the component is not generated yet: ticket 76)
   assert.deepEqual([r.code, r.out], [3, []])
+})
+await check("CLI-GL4 shem check with golem-local: it cannot start (ticket 76), so exit 3 naming it, the other providers still reported; all leaves it out with a note (ticket 74)", async () => {
+  const r = await shem(["check", "--providers", "memory,golem-local", "--", "call", "fn/greet", "name=G"])
+  assert.deepEqual([r.code, r.out], [3, ["agree: memory (exit 0)", '"Hello, G!"']])
+  assert.match(r.err.join("\n"), /^shem: golem-local could not start: (the golem CLI is not installed|the application's Golem component cannot be generated yet)/m)
+  const all = await shem(["check", "--providers", "all", "--", "call", "fn/greet", "name=G"])
+  assert.deepEqual([all.code, all.out], [0, ["agree: memory, sqlite (exit 0)", '"Hello, G!"']])
+  assert.match(all.err.join("\n"), /^shem: note: --providers all leaves out golem-local: /m)
 })
 process.exit(failed ? 1 : 0)

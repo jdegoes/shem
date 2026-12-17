@@ -7,7 +7,7 @@
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -138,6 +138,24 @@ await check("CLI-CF5 shem restart behind serve --provider cloudflare-local: the 
     s.child.kill("SIGTERM")
     assert.equal(await s.ended, 0)
   }
+})
+
+await check("CLI-CF6 shem check runs a command on memory, sqlite and cloudflare-local, each fresh, and they agree (ticket 74)", async () => {
+  // (check's fresh folders under a TMPDIR of the test's own, so what is left behind shows)
+  const scratch = tempDir(join(tmpdir(), "shem-cf-check-"))
+  const checked = (command, flags = []) => shem(["check", "--providers", "memory,sqlite,cloudflare-local", ...flags, "--", ...command], { env: { TMPDIR: scratch } })
+  for (const round of [1, 2])
+    assert.deepEqual(await checked(["call", "counter", '{"start":0}', "next"]), { code: 0, out: ["agree: memory, sqlite, cloudflare-local (exit 0)", "1"], err: [] },
+      `round ${round}: a fresh counter on each provider, and in each check`)
+  const submitted = await checked(["submit", "counter", '{"start":3}', "next"])
+  assert.deepEqual([submitted.code, submitted.out[0], JSON.parse(submitted.out[1]).handle], [0, "agree: memory, sqlite, cloudflare-local (exit 0)", "handle:#1"],
+    "receipts' handles normalized")
+  assert.deepEqual(await checked(["call", "counter", '{"start":0}', "fail"]), { code: 0, out: ["agree: memory, sqlite, cloudflare-local (exit 1)", "stderr:", '{"error":"nope"}'], err: [] })
+  assert.deepEqual(readdirSync(scratch), [], "nothing left behind")
+  const kept = await checked(["create", "counter", "start:=1"], ["--keep"])
+  assert.equal(kept.code, 0, kept.err.join("\n"))
+  const where = kept.err.find((l) => l.startsWith("shem: kept cloudflare-local: "))?.slice("shem: kept cloudflare-local: ".length)
+  assert.ok(where !== undefined && where.startsWith(scratch) && existsSync(where), "--keep: the Durable Objects' storage kept, and where said")
 })
 
 process.exit(failed ? 1 : 0)

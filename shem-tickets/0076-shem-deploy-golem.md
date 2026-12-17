@@ -306,3 +306,8 @@ EXAMPLES
   add them to shem-golem's test.sh beside `scripts/cli-init.mjs`. The
   template's own `effect` is the running shem's (the CLI needs 4.1), so
   the 4.0.0 pin is this ticket's generated component's.
+- 2026-12-17: ticket 74's `shem check` waits here for golem-local: named
+  in `--providers` it cannot start (exit 3, the other providers still
+  reported), and `--providers all` leaves it out with a note
+  (shem-golem's scripts/cli-local.mjs CLI-GL4). Once golem-local starts,
+  add a check that it agrees with memory to that script.

@@ -19,6 +19,7 @@ import { isJson, keyOf, KEY_FORMS } from "./args.js"
 import { Done, mistake } from "./errors.js"
 import { typeText } from "./list.js"
 import { hintOf, printJson } from "./output.js"
+import { Preopened } from "./provider.js"
 import { type Case, noGenerator, type Part, plan } from "./shapes.js"
 import { root } from "./shared.js"
 import { type Connection, connect, type Shared, whereOf } from "./transport.js"
@@ -57,7 +58,9 @@ export const tryCommand = Command.make("try", {
   return yield* Effect.scoped(Effect.gen(function* () {
     const connection = yield* connect(where)
     const place = Option.match(where.url, { onNone: () => "this application's store", onSome: (u) => u })
-    if (!o.yes && (Option.isSome(where.url) || Option.isSome(shared.target) || !connection.memory)) yield* confirm(`try ${o.count} calls of ${t.shown} on ${place}?`, place)
+    // (under shem check the store is a fresh one of check's own, removed after the run: nothing to ask)
+    const throwaway = (yield* Preopened) !== undefined
+    if (!o.yes && !throwaway && (Option.isSome(where.url) || Option.isSome(shared.target) || !connection.memory)) yield* confirm(`try ${o.count} calls of ${t.shown} on ${place}?`, place)
     if (p.notReached.length > 0) {
       const made = p.notReached.filter((c) => !p.notMade.includes(c))
       if (made.length > 0) yield* Console.error(`shem: --count ${o.count} is fewer than the ${p.classes.length} shape classes; not reached: ${made.join(", ")}`)
@@ -226,7 +229,7 @@ const confirm = (question: string, place: string) => Effect.gen(function* () {
 // ---------------------------------------------------------------- the report
 
 /** A duration: a number and its unit (ms, s, m, h). */
-const durationOf = (text: string): { readonly ms: number } | undefined => {
+export const durationOf = (text: string): { readonly ms: number } | undefined => {
   const m = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)\s*$/.exec(text)
   if (m === null) return undefined
   const ms = Number(m[1]) * ({ ms: 1, s: 1000, m: 60_000, h: 3_600_000 } as const)[m[2] as "ms" | "s" | "m" | "h"]

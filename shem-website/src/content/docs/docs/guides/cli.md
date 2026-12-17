@@ -235,6 +235,7 @@ shem list [actor]                    list actors, methods and functions
 shem describe <target> [method]      one target in full, with examples
 shem schema --openapi                the HTTP surface as OpenAPI 3.1
 shem try <target>                    call it with generated arguments
+shem check -- <command...>           run a command on several providers
 shem targets                         list the named targets (shem.json)
 shem doctor                          check the setup; say what is wrong
 shem completion <shell>              a shell completion script
@@ -615,6 +616,112 @@ arbitrary), a key that does not match the constructor, `--count 0` and
 a refused confirmation are usage mistakes (exit 2). An application that
 does not start, or a deployment that stops answering part way, exits 3
 with the partial report on stdout; 401 or 403 exits 4.
+
+## Comparing providers: `shem check`
+
+Differences between providers are bugs. `shem check` runs one `shem`
+command on several providers, each a fresh instance of the application,
+and says whether they agree: the same stdout, stderr and exit code.
+Everything after `--` is the command, without `shem`:
+
+```sh
+shem check -- call counter '{"start":0}' add by:=2
+# agree: memory, sqlite (exit 0)
+# 2
+
+shem check --providers memory,sqlite,cloudflare-local -- \
+  submit counter '{"start":3}' next
+# shem: note: memory: this application is on ShemProvider.memory, ...
+# agree: memory, sqlite, cloudflare-local (exit 0)
+# {"actor":{"actor":"counter","key":"arg:{\"start\":3}"},"method":"next","handle":"handle:#1"}
+
+shem check -- call counter '{"start":0}' fail
+# agree: memory, sqlite (exit 1)
+# stderr:
+# {"error":"nope"}
+```
+
+They agree whatever the command's own exit code, which the verdict
+shows: check exits 0. When they differ, the providers are grouped by
+identical output, each group with its exit code, and each part that
+differs is shown as a line diff against the first group's, and check
+exits 1. Here a provider that answers `3` to every call:
+
+```text
+differ: stdout
+memory, sqlite    exit 0
+cloudflare-local  exit 0
+--- stdout: memory, sqlite
++++ stdout: cloudflare-local
+-2
++3
+```
+
+- **Providers.** `--providers` takes `memory`, `sqlite`,
+  `cloudflare-local` and `golem-local`, comma-separated (default
+  `memory,sqlite`), or `all`: memory, sqlite and each provider whose
+  package is installed beside the module and whose checks pass (the
+  others left out, each with a `shem: note:`). Cluster is not offered.
+  The module must leave its provider out, as for `--provider`.
+- **Fresh instances.** Each provider gets a new store (a new SQLite
+  file, a new Miniflare with its own storage) in a folder of its own
+  under the system's temporary folder; the providers run concurrently,
+  and the command runs on each as `shem --provider <name>` would run it,
+  stdout a pipe (compact JSON). Nothing one run makes is seen by another,
+  nor by a second `check`. The folders are removed afterwards; `--keep`
+  leaves them and prints where (`shem: kept sqlite: /tmp/.../store.db`;
+  memory keeps nothing).
+- **Normalization.** Values that differ by nature become numbered
+  placeholders, consistently within a run (stdout, then stderr): keys
+  made by `create` (`create:#1`), receipt handles (`handle:#1`), timer
+  ids (`timer:#1`) and the times a timer reference prints, and the
+  `--idempotency-key` a cut-off call prints (`key:#1`). A run that
+  prints the same key twice differs from one that prints two keys.
+  Nothing else is normalized: an error's words and JSON, the order of
+  stream elements and the exit code must agree. `shem: note:` lines are
+  shown on stderr, named by provider, and not compared.
+- **Not starting.** A provider that cannot start (its tool or package
+  missing, Miniflare failing, `--timeout` passed: default `60s`, `5m`
+  for golem-local) is named on stderr (`shem: cloudflare-local could
+  not start: ...`) and check exits 3, the other providers' verdict still
+  on stdout. golem-local cannot start until its component can be
+  generated (ticket 76), so naming it exits 3; `all` leaves it out.
+- **With `try`.** `shem check -- try fn/parse --seed 7 --json` compares
+  the findings of the same generated calls on each provider; `try` asks
+  for no confirmation there, the store being check's own.
+
+With `--json` (check's own; the command's goes after `--`), one object:
+`command`, `agree` (the providers that ran agree), `differ` (`exit`,
+`stdout`, `stderr`: the parts that differ), `runs` (each provider's
+`exit`, normalized `stdout` and `stderr` with its notes, and `ms`, the
+command's time; `kept` with `--keep`), `groups` (`providers`, `exit`,
+`stdout`, and `stderr` as compared, without notes) and `failed` (each
+provider that did not start, with its `error`):
+
+```sh
+shem check --json -- call fn/greet name=G
+# {"command":["call","fn/greet","name=G"],"agree":true,"differ":[],
+#  "runs":[{"provider":"memory","exit":0,"stdout":"\"Hello, G!\"\n","stderr":"","ms":10},
+#          {"provider":"sqlite","exit":0,"stdout":"\"Hello, G!\"\n","stderr":"","ms":10}],
+#  "groups":[{"providers":["memory","sqlite"],"exit":0,"stdout":"\"Hello, G!\"\n","stderr":""}],
+#  "failed":[]}
+```
+
+Usage mistakes exit 2: nothing after `--` (or words before it), an
+unknown provider, `sqlite:<file>` (check makes the store), a module that
+includes its provider, `--url`, `--target`, `--provider`, `-H` or
+`--app` in the command (check supplies the place; give `--app` before
+`--`), a command that does not run a call against an application
+(`check`, `serve`, `dev`, `deploy`, `rollback`, `restart`, `mcp`,
+`completion`, `help`, `doctor`, `targets`, `init`, `--version`) and one
+reads only the module, alike on every provider (`list`, `describe`,
+`schema`). A difference that is a documented limit is reported all the
+same: check hides nothing.
+
+One command runs per instance, so a sequence (`create` then `call` the
+key it printed, `submit` then `attach`) cannot be compared yet: a
+receipt `submit` printed names an instance that is gone when `attach`
+runs.
 
 ## Create, trigger, submit and attach
 

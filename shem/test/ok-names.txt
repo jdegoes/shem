@@ -483,6 +483,16 @@
 1	CA6 compact
 1	CA7 a restored harness resumes its SDK session
 1	CA8 a prompt while another runs forks the SDK session
+1	CHECK1 a call every provider answers alike
+1	CHECK10 shem check --help matches the sketch; shem --help lists it
+1	CHECK2 a deliberately divergent stub provider
+1	CHECK3 keys from create, receipt handles, timer ids (and the times a timer reference prints) and cut-off idempotency keys are normalized consistently
+1	CHECK4 shem
+1	CHECK5 --json prints one object
+1	CHECK6 refusals exit 2
+1	CHECK7 a provider that cannot start (its tool missing, its package missing, a timeout) exits 3, named on stderr, the other providers' runs on stdout; all leaves out, with a note, a provider whose launcher is missing or whose check fails
+1	CHECK8 each run starts from a fresh instance
+1	CHECK9 --keep leaves each store and prints where (memory keeps nothing); without it nothing is left behind
 1	CJ-1 the caller ended
 1	CJ-2 the caller ended
 1	CJ-3 a request that never reached the server applies exactly zero times (any kind); one that did may fail at most once

@@ -1496,6 +1496,9 @@ shem mcp --allow-writes                        # MCP on stdio, for coding agents
 source <(shem completion bash)                 # Tab completion
 shem try counter add --count 50                # generated arguments, by shape
 shem init hello                                # a new application in hello/
+shem check -- call counter '{"start":0}' add by:=2
+                                               # agree: memory, sqlite (exit 0)
+                                               # 2
 ```
 
 - **Commands.** `call <target> [argument]`, `trigger <target>
@@ -1504,7 +1507,8 @@ shem init hello                                # a new application in hello/
   <method> [argument]` (prints the receipt), `attach <receipt>` (a JSON
   word, `@file` or `@-`; prints as `call` does), `create <actor>
   [argument]` (prints `{"key": "create:..."}`), `list [actor]`,
-  `describe <target> [method]`, `try <target>` (below), `schema
+  `describe <target> [method]`, `try <target>` (below), `check --
+  <command...>` (one command on several providers, below), `schema
   --openapi`, `targets [--json]`
   (the named targets, below), `serve` (the application on a port,
   below), `dev` (`serve` that reloads on change, below), `restart`
@@ -1607,6 +1611,50 @@ shem init hello                                # a new application in hello/
   nothing to generate from (a `Schema.declare` without an arbitrary)
   (exit 2); an application that stops answering part way exits 3 with
   the partial report, 401 or 403 exits 4.
+- **`check [--providers <list>] -- <command...>`** runs one `shem`
+  command (everything after `--`, without `shem`) on each of several
+  providers, each a fresh instance (a new store, a new Miniflare, in a
+  folder of its own under the system's temporary folder), concurrently,
+  and says whether they agree: the same stdout, stderr and exit code.
+  `--providers` takes `memory`, `sqlite`, `cloudflare-local` and
+  `golem-local`, comma-separated, or `all` (memory, sqlite and each
+  provider whose package is installed beside the module and whose
+  checks pass, the others left out with a note); default
+  `memory,sqlite`. The command runs as `shem --provider <name>` would
+  run it, stdout a pipe (compact JSON). Before comparing, the values
+  that differ by nature become numbered placeholders, consistently
+  within a run: keys made by `create` (`create:#1`), receipt handles
+  (`handle:#1`), timer ids (`timer:#1`) and the times a timer reference
+  prints, and a cut-off call's `--idempotency-key` (`key:#1`); so a run
+  that prints one key twice differs from one that prints two. Nothing
+  else is: an error's words and JSON, the order of stream elements and
+  the exit code must agree. `shem: note:` lines are shown on stderr
+  (named by provider) and not compared. stdout is the verdict:
+  `agree: memory, sqlite (exit 0)` and the common output, or `differ:`
+  and the parts that differ, the providers grouped by identical output
+  with each group's exit code, and a line diff of each differing part
+  against the first group's; `--json` gives one object (`command`,
+  `agree`, `differ`, `runs` with each provider's `exit`, `stdout`,
+  `stderr` and `ms`, `groups`, and `failed`, the providers that did not
+  start). Exit 0 when they agree, whatever the command's own exit code;
+  1 when they differ; 2 a usage mistake (nothing after `--`, an unknown
+  provider, a module that includes its provider, `--url`, `--target`,
+  `--provider`, `-H` or `--app` in the command, a command that does not
+  run a call against an application: `check`, `serve`, `dev`,
+  `deploy`, `rollback`, `restart`, `mcp`, `completion`, `help`,
+  `doctor`, `targets`, `init`, `--version`; or one that reads only the module:
+  `list`, `describe`, `schema`); 3 when a provider could not start (its
+  tool or package missing, a timeout: `--timeout`, default `60s`, `5m`
+  for golem-local), named on stderr, the others still reported on
+  stdout. `--keep` leaves each store and prints where (memory keeps
+  nothing); without it nothing is left behind. `check -- try <target>
+  --seed s --json` compares the findings of the same generated calls
+  (`try` asks nothing there: the store is check's own). A difference
+  that is a documented limit (Durability) is reported all the same.
+  Limits: one command per instance, so `create` then `call` the key, or
+  `submit` then `attach`, cannot be compared yet (the receipt names an
+  instance gone); golem-local cannot start until its component is
+  generated (exit 3).
 - **`--url <base>`** (default `$SHEM_URL`) calls a deployment, printing
   and exiting as in process; the module is optional and its Layer never
   built; it must be `http://` or `https://`. `-H 'Name: value'`

@@ -122,6 +122,7 @@
 1	CLI-INIT-CF1 init --provider cloudflare writes an application that installs (this package, esbuild, Miniflare, Wrangler), builds and passes its tests
 1	CLI-INIT-CF2 with no flags it runs on cloudflare-local
 1	CLI-INIT-CF3 its shem serve (cloudflare-local) answers call over --url, the created key's state kept
+1	CLI-CF6 shem check runs a command on memory, sqlite and cloudflare-local, each fresh, and they agree
 4	Cloudflare
 1	Cloudflare under the storage limits shim, the k-th write of each kind refused
 1	Cloudflare, an object aborted at a generated storage write

@@ -233,6 +233,10 @@ export type Opened =
   | { readonly _tag: "Here"; readonly context: Context.Context<never>; readonly includesProvider: boolean; readonly provider: string; readonly store: string | null }
   | { readonly _tag: "There"; readonly run: LocalRun; readonly provider: string; readonly store: string | null }
 
+/** An application already started for the command (`shem check`, which starts each provider itself, then runs the
+ *  command over it): `open` answers it instead of starting one. None by default. */
+export const Preopened = Context.Reference<Opened | undefined>("shem/cli/Preopened", { defaultValue: () => undefined })
+
 const didNotStart = (cause: Cause.Cause<unknown>) =>
   Effect.andThen(Console.error(`shem: the application did not start: ${prettyCause(cause)}`), Effect.fail(new Done({ code: 3 })))
 /**
@@ -244,6 +248,8 @@ const didNotStart = (cause: Cause.Cause<unknown>) =>
  */
 export const open = (layer: Layer.Layer<never, unknown, never>, run: Run, options: { readonly refusal?: string; readonly hold?: (store: string) => Effect.Effect<void, Done, Scope.Scope> } = {}) =>
   Effect.gen(function* () {
+    const given = yield* Preopened
+    if (given !== undefined) return given
     const form = yield* probeForm(layer)
     const choice = run.choice
     if (form._tag === "Own") {

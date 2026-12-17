@@ -1,15 +1,15 @@
 ---
 id: 74
 title: "shem check runs a command on several providers and compares"
-state: open
+state: closed
 kind: feature
 area: [core, tests, docs]
 assignee: unassigned
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495]
-resolution: null
-closed_by: null
+resolution: "built: shem check runs one command on each provider, fresh, normalizes and compares; every criterion met (golem-local, unable to start until ticket 76, exits 3)"
+closed_by: 1adf2c19
 ---
 
 ## Problem
@@ -201,3 +201,55 @@ EXAMPLES
 - 2026-12-16: ticket 57's providers are in: `--provider` on every
   command, memory, sqlite and cloudflare-local running; golem-local
   waits on ticket 76's component generation.
+- 2026-12-16: built: `cli/check.ts` (one line in `root.ts`'s
+  `commands`). Each provider is started by check itself (`open` in
+  `cli/provider.ts`, in a fresh folder under the system's temporary
+  folder: sqlite's store, cloudflare-local's home), then the command
+  runs in process through `root.ts`'s `run` (given as `Nested`, with
+  the raw command line, to find `--`) over that instance (`Preopened`,
+  which `open` answers), its Console and Stdio captured (stdout not a
+  terminal), with `--provider <name>` added; then the instance stops
+  and, without `--keep`, its folder is removed. So a provider that
+  cannot start (exit 3) is told apart from the command's own exit 3,
+  and a stub launcher (`Cli.Launchers`) gives the divergent provider of
+  criterion 2. Tests: test/cli-check.ts CHECK1 to CHECK10 (criteria 1
+  to 10, in process with stub launchers; once through bin/shem.mjs,
+  spawned through test/children.ts, for `--`), shem-cloudflare's
+  test/cli-local.mjs CLI-CF6 (memory, sqlite and cloudflare-local
+  agree, fresh, nothing left; `--keep`), shem-golem's
+  scripts/cli-local.mjs CLI-GL4 (golem-local exits 3, starting no
+  Golem server). Every criterion met.
+- 2026-12-16: golem-local's comparison waits on ticket 76: until its
+  component is generated, golem-local cannot start, so check names it
+  on stderr and exits 3 with the other providers' verdict on stdout
+  (criterion 7's path), and `--providers all` leaves it out with a
+  note. No criterion needs golem-local itself to run.
+- 2026-12-16: adjustments. (a) `--json` also has `failed` (each
+  provider that did not start, with its `error`) and, with `--keep`, a
+  run's `kept`; `agree` says the providers that ran agree (exit 3 says
+  one did not start). `runs[].stderr` keeps the notes, `groups[].stderr`
+  is stderr as compared, without them. (b) Refused in the command also
+  `--app` (give it to check, before `--`) and `--golem-server`; check's
+  own `--url`, `--header`, `--provider` and `--target` are refused; so
+  are `doctor`, `targets` and `init` (no call against an application)
+  and a word that is no command. (c) `--providers sqlite:<file>` is
+  refused: check makes each store. (d) `--providers all` is memory,
+  sqlite and each launcher installed beside the module whose `check`
+  passes, the others left out with a note. (e) `try` asks no
+  confirmation under check (the store is check's own, removed after),
+  so `check -- try ... --seed s` compares without `--yes`. (f) Timer
+  ids and the times a timer reference prints are normalized by their
+  fields as ticket 71's spec has them (`"timer"`; `"at"` or `"due"` on
+  a line with a `"timer"`), checked on literal outputs since 71 is not
+  built. (g) A timeout during the command, not only its start, is exit
+  3 (the Spec lists "a timeout"). (h) Help: effect/cli writes USAGE as
+  `shem check [flags] [<command...>]` and lists every shared flag under
+  INHERITED FLAGS; the rest matches the sketch. (i) Text output:
+  notes on stderr as `shem: note: <provider>: ...`; agreement prints the
+  common stderr after `stderr:`; a difference prints each group's
+  providers and exit code, then for stdout and stderr a line diff
+  (`---`/`+++` headers naming the groups, ` `, `-`, `+` lines) against
+  the first group's.
+- 2026-12-16: open questions left as the Spec leaves them: sequences
+  (`--file`, `@prev`), known differences, and deployments
+  (`--targets`) are not built.

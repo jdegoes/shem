@@ -3,8 +3,10 @@
  * entry and re-exports from here; the modules of `cli/`:
  *
  *     root.ts       this: the command tree, `run`, `main`, the Node layer
- *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts describe.ts schema.ts serve.ts dev.ts restart.ts try.ts init.ts doctor.ts mcp.ts
- *                   one command each (call and trigger share `send.ts`; try generates with `shapes.ts`; init writes `templates.ts`)
+ *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts describe.ts schema.ts serve.ts dev.ts restart.ts try.ts check.ts init.ts
+ *     doctor.ts mcp.ts
+ *                   one command each (call and trigger share `send.ts`; try generates with `shapes.ts`; init writes `templates.ts`;
+ *                   check runs another command through `run`, given as `Nested`)
  *     versions.ts   the application in a process of its own behind serve's and dev's port, and the restart route
  *     targets.ts    `shem targets`, and the named targets (shem.json) that --target picks: lookup, ${NAME}, deploy's record
  *     completion.ts `shem completion <shell>`, a script made from the tree; `shem __complete`, a target's candidates
@@ -39,6 +41,7 @@ import type { App } from "./app.js"
 import { Application } from "./module.js"
 import { attach } from "./attach.js"
 import { call } from "./call.js"
+import { check, Nested } from "./check.js"
 import { complete, completion, Tree } from "./completion.js"
 import { create } from "./create.js"
 import { describe } from "./describe.js"
@@ -60,7 +63,7 @@ import { tryCommand } from "./try.js"
 import { version } from "./version.js"
 
 /** The commands, in the order help lists them: one line each. */
-const commands = [call, trigger, submit, attach, create, list, describe, schema, tryCommand, targets, serve, dev, restart, init, doctor, mcp, completion] as const
+const commands = [call, trigger, submit, attach, create, list, describe, schema, tryCommand, check, targets, serve, dev, restart, init, doctor, mcp, completion] as const
 
 /** The root: its shared flags, a description holding the forms, and the commands. */
 const shem = root.pipe(
@@ -104,6 +107,7 @@ export const run = (args: ReadonlyArray<string>, options?: { readonly app?: App 
       : Effect.as(Console.error(`shem: failed unexpectedly: ${prettyCause(cause)}`), 1)),
     Effect.provide(config),
     Effect.provideService(Tree, shem),
+    Effect.provideService(Nested, { args, run }),
     Effect.provideService(Application, options?.app === undefined ? Option.none() : Option.some(options.app)))
 
 /** The `shem` command: `run` over the process's arguments, on Node. Its exit code is set, not exited with, so stdout

@@ -227,3 +227,4 @@
 1	CLI-GL2 golem-local with --golem-server not answering exits 3 saying so
 1	CLI-GL3 golem-local without --golem-server says nothing is kept past the command
 1	CLI-INIT-GL1 init --provider golem writes an application naming golem-local that installs (this package, the Golem Effect SDK), builds, passes its tests and answers on memory
+1	CLI-GL4 shem check with golem-local
