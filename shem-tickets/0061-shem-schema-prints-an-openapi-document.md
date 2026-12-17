@@ -6,7 +6,7 @@ kind: feature
 area: [http, docs, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495]
 resolution: fixed
 closed_by: eaed694c
@@ -280,3 +280,6 @@ shem: see 'shem schema --help'
   - The providers' checks (`T61-CF1`, `router-openapi`) compare a
     method (call, submit, attach, create), a stream and functions with
     Http.handler's answers, and a triggered call, a 400 and a 404.
+- 2026-12-17: verified on Golem by the coordinator (S7 of shem-golem's
+  test:parallel at 78608691, 151 ok): `router-openapi` passes
+  again on current main.

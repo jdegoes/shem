@@ -331,3 +331,6 @@ against Claude Code's documentation when writing the guide.
   it under `/shem`: passing.
 - 2026-12-16: ticket 57: in process, `shem mcp` runs a module without
   its provider on the one `--provider` chooses (memory by default).
+- 2026-12-17: verified on Golem by the coordinator (S7 of shem-golem's
+  test:parallel at 78608691, 151 ok): `mcp-url` passes, so
+  criterion 17's Golem half holds; criterion 13 still waits on 65 to 68.

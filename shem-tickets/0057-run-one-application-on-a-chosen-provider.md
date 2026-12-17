@@ -6,7 +6,7 @@ kind: feature
 area: [core, provider-memory, provider-sqlite, provider-cloudflare, provider-golem, docs, tests]
 assignee: agent (ticket 57 branch)
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495]
 resolution: null
 closed_by: null
@@ -366,3 +366,6 @@ EXAMPLES
   forward), and the whole application restarts Miniflare over its
   storage: shem-cloudflare's test/cli-local.mjs CLI-CF5. golem-local's
   restart waits with golem-local itself (ticket 76).
+- 2026-12-17: verified on Golem by the coordinator (S7 of shem-golem's
+  test:parallel at 78608691, 151 ok): CLI-GL1 to CLI-GL3
+  (golem-local's refusals) pass; golem-local itself waits on ticket 76.

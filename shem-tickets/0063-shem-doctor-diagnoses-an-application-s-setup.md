@@ -6,7 +6,7 @@ kind: feature
 area: [core, provider-cloudflare, provider-golem, docs, tests]
 assignee: agent (ticket 63)
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495]
 resolution: "shem doctor [--json] built (cli/doctor.ts): twelve checks, in process and over --url, exit 1 on a failed check"
 closed_by: 210f959a
@@ -287,3 +287,6 @@ skip  url             no --url
   Wrangler, which cloudflare-local does not use; golem-local: the
   `golem` CLI and `--golem-server`, then a failure while its component
   is not generated). test/cli-doctor.ts DOC11.
+- 2026-12-17: verified on Golem by the coordinator (S7 of shem-golem's
+  test:parallel at 78608691, 151 ok): `doctor-url` and
+  `doctor-url-lacking` pass, so criterion 14's Golem half holds.
