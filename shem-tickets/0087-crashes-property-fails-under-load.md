@@ -19,7 +19,23 @@ runs under machine load, and passed alone each time. Neither run changed
 core's crash paths.
 
 - First failure: "the kill never fell", in a SQLite kill-timing case.
-- Second failure (during ticket 79's run): no detail recorded.
+- Second failure (during ticket 79's run), property (a) on memory-durable,
+  not shrunk, failing after 1 run:
+
+  ```text
+  counterexample (shrunk 0 times, after 1 runs):
+    go#1(many[16]; read; sleep 13; cancel 25; many[27]; note 4; fail),
+    wait 6; kills at 0.995 of the writes
+  as JSON: {"progs":[{"n":1,"steps":[{"t":"many","x":12,"xs":[16]},{"t":"read","x":6,"xs":[]},{"t":"sleep","x":13,"xs":[]},{"t":"cancel","x":25,"xs":[]},{"t":"many","x":21,"xs":[27]},{"t":"note","x":4,"xs":[]},{"t":"fail","x":0,"xs":[]}]}],"waits":[6],"kills":[0.9946941316593438]}
+  why: memory-durable: the kill never fell: 1 planned, none came before
+    the run settled; killed after write  of 27 (the last landed: )
+  ```
+
+  The kill was planned at 0.995 of the run's writes, very near its end, and
+  "the last landed" is empty. Which earlier write count the fraction is taken
+  of, and whether the loaded run wrote fewer, is the first thing to check.
+  Source: the docs session's log, lines 1949 to 1951, wrapped and copied
+  here because `/private/tmp` is not durable.
 
 Hypothesis (unverified): a kill timed to land mid-operation arrives after the
 operation has finished when the machine is loaded, and the property treats
