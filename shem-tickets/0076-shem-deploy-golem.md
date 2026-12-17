@@ -52,6 +52,13 @@ moves, so it is a larger command, not a pass-through.
   `cloud`), the agent entry, permission cards (`npm run cards`).
 - `--plan` maps to `golem deploy --plan`; `-L`/`-C`/`-E` pass through.
 - Requires the `golem` CLI; say how to install it if missing.
+- `shem rollback golem <revision>` (added from ticket 32's runs): switch the
+  deployment to that revision, then write each component's revision register
+  (`ShemDeployed("current")`, written by deploy.mjs since ticket 32) to it. A
+  rollback through Golem alone (PUT current-deployment, or `golem` rollback)
+  leaves the register on the newer revision, and every actor on the
+  rolled-back revision holds its user timers until the next deploy. Built
+  after ticket 32 lands, since the register comes from there.
 
 ## Done when
 
@@ -283,6 +290,10 @@ EXAMPLES
 12. guides/cli.md and the Golem provider page document the command, the
     files it writes and owns, why it does more than `golem deploy`, the
     cloud token, and the exit codes; the Shem guide names it.
+13. `shem rollback golem <revision>` switches the deployment to that
+    revision and sets each component's revision register to it; after it,
+    an actor's user timer set on the rolled-back revision rings, where a
+    rollback through Golem alone leaves it held (checked on a server).
 
 ## Log
 
@@ -397,3 +408,8 @@ EXAMPLES
   test.sh (criteria 1 to 7 and 9 on a server, 3 by deploy-check); the
   agent counts against ticket 13's `left[]`; exit 3 for a failing
   Layer; criterion 11 (`npm run deploy` through the library).
+- 2026-12-17: scope added (main-18, from ticket 32's runs): `shem rollback
+  golem <revision>` and criterion 13. A rollback done only through Golem
+  leaves `ShemDeployed("current")` on the newer revision, so actors on the
+  rolled-back revision hold their user timers until the next deploy. Built
+  after ticket 32 lands.
