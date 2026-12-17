@@ -6,7 +6,7 @@ kind: feature
 area: [core, provider-sqlite, provider-golem, docs]
 assignee: agent (ticket 72)
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495]
 resolution: null
 closed_by: null
@@ -296,3 +296,7 @@ EXAMPLES
   shem's bin, which lacks the command's dependencies (Golem's install
   pins effect 4.0.0). It now runs the core's `bin/shem.mjs`, as
   doctor-url and mcp-url do; to be rerun in a Golem slot.
+- 2026-12-17: verified on Golem by the coordinator (S7 of shem-golem's
+  test:parallel at e8ce5e07, 152 ok): `restart-actor-idle` and
+  `restart-actor-mid-turn` pass. Criteria 5 (`kept`, ticket 67) and the
+  rest waiting on held tickets remain.
