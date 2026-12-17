@@ -3,7 +3,9 @@
 // a bearer token): a receipt (`POST .../receipts`, its inbox), running or ended with its end's tag and its `submitted`
 // time; a timed call (`Trigger-At`, its `ShemTimer`) to an actor's method and to a function, with its due time, its
 // idempotency key and its timer reference, until it is cancelled; scoped by actor, key and function; paged; and
-// `shem calls --url` printing the same. 401 without the token; 404 for an unknown actor or function; 400 for a bad query.
+// `shem calls --url` printing the same; a trigger queued in an actor agent's invocation queue (its oplog's
+// `PendingAgentInvocation`), listed as triggered with its idempotency key until it runs. 401 without the token; 404
+// for an unknown actor or function; 400 for a bad query.
 // Run by test.sh: node scripts/calls.mjs <run>. Prints `ok - <name>` or `not ok - <name>: ...`; exits non-zero on a
 // failure. Every request and process bounded (scripts/inspection-checks.mjs).
 import assert from "node:assert/strict"
@@ -100,6 +102,37 @@ await check("golem-calls-cancelled", async () => {
   // (an id never made: not pending, and no agent made for it)
   const never = await post(`/fn/stamp/timers/t-never-${run}/cancel`)
   assert.deepEqual([never.status, JSON.parse(never.text)], [200, { cancelled: false }])
+})
+await check("golem-calls-queued", async () => {
+  // (calls queued in Golem's invocation queue: a turnonce actor spins about 3 s in its first turn, so the triggers
+  // sent meanwhile wait in its agent's queue; the listing reads them from its oplog, as triggered calls with their
+  // idempotency keys, and drops each once it has run)
+  const t = encodeURIComponent(`arg:${JSON.stringify({ run: `calls-q-${run}` })}`)
+  const sent = [1, 2, 3].map((n) => post(`/turnonce/${t}/bump`, undefined, { prefer: "respond-async", "idempotency-key": `calls-q-${run}-${n}` }))
+  const keys = [2, 3].map((n) => `calls-q-${run}-${n}`)
+  let seen = []
+  for (let i = 0; i < 40 && !keys.every((k) => seen.some((c) => c.idempotencyKey === k)); i++) {
+    const r = await get(`/?calls&actor=turnonce&key=${t}&kind=triggered`)
+    assert.equal(r.status, 200, await r.clone().text())
+    const listed = (await r.json()).calls
+    seen = [...seen, ...listed.filter((c) => !seen.some((x) => x.handle === c.handle))]
+    await sleep(100)
+  }
+  for (const k of keys) {
+    const c = seen.find((x) => x.idempotencyKey === k)
+    assert.ok(c, `the queued trigger ${k} listed (seen: ${JSON.stringify(seen)})`)
+    assert.deepEqual([c.kind, c.status, c.target.actor, c.target.method], ["triggered", "pending", "turnonce", "bump"])
+    assert.ok(!Number.isNaN(Date.parse(c.submitted)), `submitted: ${c.submitted}`)
+  }
+  for (const r of await Promise.all(sent)) assert.equal(r.status, 202, r.text)
+  // (each run: none queued)
+  for (let i = 0; ; i++) {
+    const r = await get(`/?calls&actor=turnonce&key=${t}&kind=triggered`)
+    const left = (await r.json()).calls
+    if (left.length === 0) break
+    if (i >= 60) throw new Error(`still queued after they ran: ${JSON.stringify(left)}`)
+    await sleep(500)
+  }
 })
 await check("golem-calls-gate", async () => {
   // (no credentials, or another token: 401 before anything, whatever the route would answer: 200, 400 or 404)

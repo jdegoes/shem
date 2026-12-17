@@ -2129,12 +2129,12 @@ shem skill --path                              # the skill for coding agents' fo
   provider that cannot list that scope: Golem without `cleanup`,
   Cloudflare beyond one actor without its API token) or a Shem 405. On
   Golem it lists receipts and calls at a time made through the router
-  (its helper agents, by one `workers/find` listing), not an actor's own
-  timers, calls in Golem's invocation queue, or a `triggerAt` made
-  inside an agent. In process on memory
-  it lists nothing, with a note pointing at `serve`; on SQLite, a timer
-  already due may run as the application starts, and leave the list
-  before it is read (a note says how much work starting took up).
+  (its helper agents, by one `workers/find` listing), and triggers
+  waiting in an actor's invocation queue (read from its agent's oplog),
+  not an actor's own timers or a `triggerAt` made inside an agent. In
+  process on memory it lists nothing, with a note pointing at `serve`;
+  on SQLite, a timer already due may run as the application starts, and
+  leave the list before it is read (a note says how much work starting took up).
 - **`events [<actor> [<key>]] [--limit n] [--for duration] [--wrangler
   worker | --golem [-- golem args...]]`** follows the calls as they are
   delivered, from `GET /?events`: one JSON line each on stdout (the

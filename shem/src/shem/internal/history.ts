@@ -288,3 +288,62 @@ export const oplogDocumentOfRest = (item: unknown): OplogDocument | undefined =>
   if (i.type === "Omitted") return { index, entry: { type: "Omitted", entryType: i.entryType, timestamp: i.timestamp, size: i.size } }
   return undefined
 }
+
+/** A Shem wire a string carries, as `wireIn` reads it, with the actor's key where the wire came `~keyed` (an agent
+ *  whose id holds a hash of its key). */
+const keyedWireIn = (text: string): { readonly wire: RawWire; readonly key?: string } | undefined => {
+  const wire = wireIn(text)
+  if (wire === undefined) return undefined
+  try {
+    const o = golemJson(text) as { readonly t?: unknown; readonly key?: unknown }
+    return o.t === "~keyed" && typeof o.key === "string" ? { wire, key: o.key } : { wire }
+  } catch { return { wire } }
+}
+/** A `deliver` invocation's wire (and key, where `~keyed`), from an oplog entry's `invocation`, or none. */
+const deliverOf = (inv: unknown): { readonly wire: RawWire; readonly key?: string } | undefined => {
+  const i = inv as { readonly type?: string; readonly methodName?: unknown; readonly functionInput?: { readonly value?: unknown } } | undefined
+  // (the method as Golem names it: `deliver`, or qualified, `shem-counter.{deliver}`)
+  if (i?.type !== "AgentMethodInvocation" || !/(^|[.:/{])deliver\}?$/.test(String(i.methodName ?? ""))) return undefined
+  for (const text of stringsIn(i.functionInput?.value)) { const w = keyedWireIn(text); if (w !== undefined) return w }
+  return undefined
+}
+/** A wire as one call: the same wire, whichever entry carries it. */
+const sameWire = (a: RawWire, b: RawWire): boolean => a.t === b.t && a.handle === b.handle && JSON.stringify(a) === JSON.stringify(b)
+/**
+ * The calls an actor's agent has queued and not yet run (ticket 67), from its oplog: each `deliver` Golem queued
+ * (`PendingAgentInvocation`) that no later entry started (`AgentInvocationStarted` with the same Golem idempotency key,
+ * or, where an entry carries none, the same wire) or dropped (`CancelPendingInvocation` with its key); its wire, when
+ * it was queued (`at`, ISO 8601), and the actor's key where the wire came `~keyed`; in the order queued. A queued entry
+ * whose body Golem left out for its size is not listed (its wire is not known), and a start left out removes nothing,
+ * so a call whose start Golem left out may still be listed until the oplog is read again after its end.
+ */
+export const queuedOfOplog = (docs: ReadonlyArray<OplogDocument>): Array<{ readonly wire: RawWire; readonly at: string; readonly key?: string }> => {
+  const queued: Array<{ readonly golemKey?: string; readonly wire: RawWire; readonly at: string; readonly key?: string }> = []
+  const golemKeyOf = (x: unknown): string | undefined => typeof x === "string" && x !== "" ? x : undefined
+  const drop = (i: number) => { if (i >= 0) queued.splice(i, 1) }
+  for (const { entry: e } of docs) {
+    switch (e.type) {
+      case "PendingAgentInvocation": {
+        const d = deliverOf(e.invocation)
+        if (d === undefined) break
+        const golemKey = golemKeyOf(e.invocation?.idempotencyKey)
+        queued.push({ ...(golemKey === undefined ? {} : { golemKey }), wire: d.wire, at: isoOf(e.timestamp), ...(d.key === undefined ? {} : { key: d.key }) })
+        break
+      }
+      case "AgentInvocationStarted": {
+        const golemKey = golemKeyOf(e.invocation?.idempotencyKey)
+        const byKey = golemKey === undefined ? -1 : queued.findIndex((q) => q.golemKey === golemKey)
+        if (byKey >= 0) { drop(byKey); break }
+        const d = deliverOf(e.invocation)
+        if (d !== undefined) drop(queued.findIndex((q) => (golemKey === undefined || q.golemKey === undefined) && sameWire(q.wire, d.wire)))
+        break
+      }
+      case "CancelPendingInvocation": {
+        const golemKey = golemKeyOf(e.idempotencyKey)
+        if (golemKey !== undefined) drop(queued.findIndex((q) => q.golemKey === golemKey))
+        break
+      }
+    }
+  }
+  return queued.map(({ wire, at, key }) => ({ wire, at, ...(key === undefined ? {} : { key }) }))
+}

@@ -648,11 +648,13 @@ exit 5. Where each provider reads it:
 - **Golem**: from the router's component's helper agents, listed by
   one paged `workers/find` listing through Golem's REST API: receipts
   (each one's inbox, `submitted` its creation) and calls at a time made
-  through the router (each one's `ShemTimer`, with its reference); for
-  one actor, the invocations it serves. 501 without `cleanup`. Not
-  listed: an actor's own timers (`shem inspect` shows them), calls
-  waiting in Golem's invocation queue, and a `triggerAt` made inside
-  an agent.
+  through the router (each one's `ShemTimer`, with its reference);
+  triggers waiting in an actor's invocation queue (`triggered`, with
+  their idempotency keys and when they were queued as `submitted`),
+  from the oplog of each actor agent with invocations queued; for one
+  actor, the invocations it serves. 501 without `cleanup`. Not listed:
+  an actor's own timers (`shem inspect` shows them) and a `triggerAt`
+  made inside an agent.
 
 ## As it happens: `shem events`
 
