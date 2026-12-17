@@ -1,10 +1,10 @@
 ---
 id: 56
 title: "shem serve runs an application as a local server"
-state: open
+state: in-progress
 kind: feature
 area: [core, http, provider-sqlite, docs]
-assignee: unassigned
+assignee: agent (ticket 56 branch)
 created: 2026-12-16
 updated: 2026-12-16
 decisions: [495, 496, 501]
@@ -303,3 +303,37 @@ EXAMPLES
   pending John).
 - 2026-12-16: John approved exit 5 and the reverse-proxy limit (decision
   501).
+- 2026-12-16: implemented what can be met before tickets 57 and 65:
+  `code/shem/src/shem/cli/serve.ts`, tested by `test/cli-serve.ts`
+  (SERVE1 to SERVE8) over `test/cli-app-serve.ts`. Met: 2, 3, 4, 5, 6,
+  7, 8, 11, 12, 13, 16 (calls; inspection routes get the same check, as
+  it is the server's), 17; 1 in part (the ports file and its fields;
+  not the default store); 15 in part (`--inspect` is an unknown flag);
+  18 in part (the guide, guides/cli.md and the Providers overview
+  document `serve`, its deploy-story role with the no-verification
+  limit, the `Host` check, and the memory note points at it).
+- 2026-12-16: left for ticket 57 (a module that leaves its provider
+  out): 1's default `.shem/store.db` and `provider: "sqlite"`, 9
+  (`--memory`), 10 (one process per store: `serve` knows its store, and
+  an in-process command whose application would open it, only once it
+  chooses the store; today every module's Layer opens its own, unseen).
+  `--store` and `--memory` exist and are refused (exit 2) for a module
+  with its provider, as the Plan says. Left for tickets 65 to 69: 14
+  and 15's inspection gate and `--no-inspect` (no inspection route, and
+  no `Http.handler` `inspection` verifier, exists yet), and 18's
+  inspection-default docs. So the ticket stays in progress.
+- 2026-12-16: adjustments. `$SHEM_URL` is left alone by `serve` (only a
+  `--url` on its command line is a mistake), so a shell that exported
+  it can restart the server; likewise `--target` (ticket 78) is refused
+  and `$SHEM_TARGET` left alone. A module on its own Layer reports its
+  provider as `memory` (no store), `persistent` (a store; its platform
+  string is `memory` too, which would mislead) or its platform, and
+  `store: null`, since the Layer chooses the store unseen. The `Host`
+  refusal is 403 with `{"error": ...}` (so a `shem` client exits 4).
+  The ports file is written after the start line and `--json`'s line,
+  so it is the last readiness signal. A stop cuts open exchanges
+  without aborting their requests, so the handler does not interrupt
+  their calls.
+- 2026-12-16: open questions. Request logging: not added (left to
+  `shem events`, ticket 68). The store lock's home: deferred with 10
+  (above), not chosen. Exit 0 on a signal: kept, per the Plan.

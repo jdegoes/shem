@@ -177,7 +177,7 @@ const main = async () => {
   ok("CLI7 output: indented JSON on a terminal, compact in a pipe; streams and stderr always one line")
 
   // ---------------------------------------------------------------- CLI8 create, trigger, submit, attach (in process)
-  const MEMORY = (what: string) => `shem: note: this application is on ShemProvider.memory, which keeps nothing past this process: ${what} ends with it`
+  const MEMORY = (what: string) => `shem: note: this application is on ShemProvider.memory, which keeps nothing past this process: ${what} ends with it; to keep it, run the application with shem serve and add its --url`
   expect(await call(["trigger", "counter", '{"start":0}', "next"]), { code: 0, out: ["null"], err: [MEMORY("a call triggered")] }, "trigger: 202, null")
   expect(await call(["trigger", "fn/greet", "name=Later", "--at", "2999-12-24T09:00:00Z"]), { code: 0, out: ["null"] }, "trigger fn/<name> --at")
   const badAt = await call(["trigger", "counter", '{"start":0}', "next", "--at", "tomorrow"])

@@ -1458,11 +1458,11 @@ shem describe counter add                      # in full, with examples
   <method> [argument]` (prints the receipt), `attach <receipt>` (a JSON
   word, `@file` or `@-`; prints as `call` does), `create <actor>
   [argument]` (prints `{"key": "create:..."}`), `list [actor]`,
-  `describe <target> [method]` and `targets [--json]` (the named
-  targets, below).
-  `-h`, `--help`, `<command> --help` and `help [command]` print the
-  usage on stdout (exit 0); `--version` prints Shem's version; `shem`
-  alone prints the usage on stderr, and a mistake one line and where the
+  `describe <target> [method]`, `targets [--json]` (the named targets,
+  below) and `serve` (the application on a port, below). `-h`,
+  `--help`, `<command> --help` and `help [command]` print the usage on
+  stdout (exit 0); `--version` prints Shem's version; `shem` alone
+  prints the usage on stderr, and a mistake one line and where the
   usage is (exit 2). A streaming target cannot be triggered (refused
   with the module; over `--url` without it, stopped), and only an
   actor's method can be submitted. A receipt never submitted ends
@@ -1554,15 +1554,42 @@ shem describe counter add                      # in full, with examples
   once.
 - **Memory.** In process, the application lives as long as the command:
   on `ShemProvider.memory`, what `create`, `submit` and `trigger` leave
-  ends with it (`shem` notes so on stderr), and on a persistent store a
-  timer (`trigger --at`) fires only while some process runs the
-  application.
+  ends with it (`shem` notes so on stderr, pointing at `serve`), and on
+  a persistent store a timer (`trigger --at`) fires only while some
+  process runs the application.
+- **`serve`** runs the module's `Http.handler` on a port until it is
+  stopped, so every other command reaches it with `--url` and what they
+  leave, and timers, live while it runs (on a store, across its
+  restarts; work due while none ran fires at the next start). `--port`
+  (default 8787; 0 picks a free one), `--host` (default `127.0.0.1`),
+  `--ports-file <file>` (written atomically once listening, removed on
+  a stop: `{"url", "port", "host", "provider", "store", "app", "pid"}`),
+  `--json` (that object as the one line on stdout). stderr gets one
+  line, `shem: serving ./dist/app.js at http://127.0.0.1:8787 on
+  persistent (Ctrl-C stops)`. The module is served on its own Layer's
+  provider (`store` is `null`: the Layer chooses it); `--store` and
+  `--memory`, for a module that leaves its provider out, are refused
+  (exit 2) until `Cli.app` takes one. It verifies no request: bound to
+  loopback, it answers only requests whose `Host` is `localhost`,
+  `127.0.0.1` or `[::1]` (403 otherwise, against DNS rebinding; no flag
+  turns this off), and another host (`0.0.0.0`) is warned of on stderr.
+  SIGINT or SIGTERM closes the listener, cuts open exchanges (a client
+  exits 3 with its key) without interrupting their calls, and closes
+  the provider's scope, leaving pending work in the store; exit 0 (a
+  second signal: 130). A port in use, or a Layer that fails, is exit 3;
+  `--url`, `--target`, `-H` or an unknown flag, exit 2 (`$SHEM_URL`
+  and `$SHEM_TARGET` are left alone). For memory, SQLite and
+  Cluster there is no platform to deploy to: `shem serve --host 0.0.0.0`
+  in a container is a SQLite application's deployment, with no request
+  verified (Cluster runners serve HTTP themselves). The inspection
+  routes and their gate (`--no-inspect`) come with them.
 - **Exit codes.** 0 done (a result, a receipt, a call sent, an actor
   created); 1 the call failed (an error, interruption or defect); 2 a
   usage mistake (the command line, 400, 404); 3 no application answered
   (it did not start, its Layer lacking an implementation too, `--url`
   cannot be reached or was lost, or the answer is not JSON); 4 not
-  authorized (401, 403); 130 a signal. A defect is said on stderr, never
+  authorized (401, 403); 130 a signal (0 for `serve`, whose normal end
+  a signal is). A defect is said on stderr, never
   stdout.
 - **Limit.** A method or function that receives cannot be called yet
   (its body is NDJSON): with the module, `call`, `trigger` and `submit`

@@ -123,16 +123,18 @@ const modulePath = (given: Option.Option<string>) => Effect.gen(function* () {
 export const NO_MODULE = "no application module: give --app <module>, set $SHEM_APP, or add \"shem\": {\"app\": \"./dist/app.js\"} to package.json (or call a deployment with --url)"
 /** The application given to `Cli.run`, else the module found (`--app`, `$SHEM_APP`, `package.json`) loaded; none
  *  if there is no module. */
-export const applicationOf = (flag: Option.Option<string>) => Effect.gen(function* () {
+export const applicationOf = (flag: Option.Option<string>) => Effect.map(locatedApplicationOf(flag), Option.map((l) => l.app))
+/** The same, with the module's absolute path (none for an application given to `Cli.run`): `serve` reports it. */
+export const locatedApplicationOf = (flag: Option.Option<string>) => Effect.gen(function* () {
   const given = yield* Application
-  if (Option.isSome(given)) return given
+  if (Option.isSome(given)) return Option.some({ app: given.value, path: Option.none<string>() })
   const found = yield* modulePath(flag)
-  if (Option.isNone(found)) return Option.none<App>()
+  if (Option.isNone(found)) return Option.none<{ app: App; path: Option.Option<string> }>()
   const load = yield* Loader
   const fs = yield* FileSystem.FileSystem
   const { path, shown } = found.value
   if (!(yield* Effect.orElseSucceed(fs.exists(path), () => true))) return yield* mistake(`cannot load ${shown}: no such file`)
   const loaded = yield* Effect.catch(Effect.tryPromise(() => load(path)), (e) => mistake(`cannot load ${shown}: ${firstLine(e.cause ?? e).replace(/ imported from \S+$/, "")}`))
   if (!isApp(loaded.default)) return yield* mistake(`${shown} does not default-export Cli.app(definitions, layer)`)
-  return Option.some(loaded.default)
+  return Option.some({ app: loaded.default, path: Option.some(path) })
 })

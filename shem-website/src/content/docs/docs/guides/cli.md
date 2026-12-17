@@ -191,7 +191,8 @@ an implementation it lists, which only a JavaScript module can), `--url`
 cannot be reached or the connection was lost, or what answered is not
 Shem (a body that is not JSON, such as a gateway's error page).
 
-A signal (Ctrl-C) ends `shem` with 130, as the shell expects. Anything
+A signal (Ctrl-C) ends `shem` with 130, as the shell expects, except
+`shem serve`, whose normal end a signal is (0). Anything
 unforeseen is said on stderr (`shem: failed unexpectedly: ...`, exit 1),
 never on stdout.
 
@@ -334,11 +335,86 @@ long as the `shem` command, so:
   key `create` printed names nothing the next command can call, a
   receipt has nothing to attach to, and a triggered call may never run.
   `shem` notes it on stderr (`shem: note: this application is on
-  ShemProvider.memory, ...`). Use a persistent store, or `--url`.
+  ShemProvider.memory, ...`). Run the application with
+  [`shem serve`](#serving-shem-serve) and add its `--url`, use a
+  persistent store, or call a deployment.
 - On a persistent store (`ShemProvider.persistent` over SQLite), they
   are kept, but a timer (`trigger --at`) fires only while some process
-  runs the application: the next `shem` command, or a server. A
+  runs the application: the next `shem` command, or `shem serve`. A
   deployment's (`--url`) fire on their own.
+
+## Serving: `shem serve`
+
+`shem serve` runs the module's `Http.handler` on a port until you stop
+it. Every other command reaches it with `--url`, so keys `create`
+printed and receipts `submit` printed stay valid across commands, and
+timers fire while it runs; on a persistent store, across its restarts
+too, and work that fell due while no server ran fires at the next
+start.
+
+```sh
+shem serve
+# stderr: shem: serving ./dist/app.js at http://127.0.0.1:8787
+#         on persistent (Ctrl-C stops)
+export SHEM_URL=http://127.0.0.1:8787      # in another shell
+shem create counter start:=5               # {"key":"create:7d7e3fe3-..."}
+shem call counter create:7d7e3fe3-... next # 6, in a later command
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--port <n>` | the port (default 8787; 0 picks a free one) |
+| `--host <addr>` | the address to listen on (default `127.0.0.1`) |
+| `--ports-file <file>` | written once listening, removed on a stop |
+| `--json` | print the same object on stdout once listening |
+| `--store <file>`, `--memory` | for a module that leaves its provider out |
+
+For scripts, `--port 0 --ports-file ports.json` picks a free port and
+writes, atomically and once a request would be answered,
+`{"url", "port", "host", "provider", "store", "app", "pid"}`; wait for
+the file and read `url` from it. `--json` prints the same object as the
+one line on stdout, for an agent that starts `serve` in the background.
+
+The module is served on its own Layer's provider, which the start line
+and `provider` name (`memory`, `persistent`, or another platform);
+`store` is `null`, as the Layer chooses it. On `ShemProvider.memory`,
+`serve` notes that nothing outlives the server. `--store` and `--memory`
+choose the provider of a module that leaves it out, which `Cli.app` does
+not take yet, so with today's modules they are a mistake (exit 2).
+
+**It verifies no request.** So it listens on `127.0.0.1` unless told
+otherwise, and, bound to loopback, it answers only a request whose
+`Host` is `localhost`, `127.0.0.1` or `[::1]` (any other gets 403),
+so a web page cannot reach it through a name it points at 127.0.0.1
+(DNS rebinding). No flag turns that check off. On another host
+(`--host 0.0.0.0`) there is no `Host` check, and `serve` warns on stderr
+that anyone who can reach the port can call every actor and function.
+A reverse proxy in front of a loopback `serve` exposes it the same way.
+
+**Stopping.** Ctrl-C (SIGINT) or SIGTERM stops accepting, cuts the open
+exchanges, and closes the provider's scope. A call cut off is not ended:
+its client exits 3 and prints its idempotency key, as for any lost
+connection, and its pending work stays in the store and resumes at the
+next start (a receipt `submit` printed then attaches to its end). Then
+`serve` exits 0, its normal end; a second signal while it stops exits
+130 at once.
+
+**Exit codes.** 0 stopped by a signal; 2 a usage mistake (a bad flag,
+or `--url`, `--target` or `-H`, which call a server rather than run
+one; `$SHEM_URL` and `$SHEM_TARGET` are left alone); 3 nothing could
+be served (the Layer failed, or the port is in use or cannot be bound:
+`shem: cannot listen on 127.0.0.1:8787: the port is in use`); 1 a
+failure after it started.
+
+**As a deployment.** Memory, SQLite and Cluster have no platform to
+deploy to. For a SQLite application, `shem serve --host 0.0.0.0 --port
+8080` in a container, its store on a volume, is the deployment, with
+the limit above: no request is verified. A Cluster runner serves HTTP
+itself (`ShemCluster.host`'s `http`), so point `--url` at a runner.
+Cloudflare and Golem deployments serve themselves.
+
+The inspection routes (live actors, state, calls), and `serve`'s gate
+for them, `--no-inspect`, come with those routes.
 
 ## A deployment: `--url`
 

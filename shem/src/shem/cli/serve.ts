@@ -1,0 +1,144 @@
+/**
+ * `shem serve`: the application's `Http.handler` on a local port until it is stopped (SIGINT, SIGTERM), so every other
+ * command reaches it with `--url`, and what `create`, `submit` and `trigger` leave, and timers, live as long as it runs
+ * (on a store, across its restarts). It verifies no request, so it listens on 127.0.0.1 unless told otherwise, and,
+ * bound to loopback, answers only requests addressed to a loopback name (the `Host` check, against DNS rebinding,
+ * decision 496). A stop leaves the calls' pending work in the store, where it resumes at the next start: it closes the
+ * listener, cuts the open exchanges without interrupting their calls, and closes the provider's scope; then exit 0.
+ */
+import { Console, Effect, Exit, FileSystem, Option, Path, Stdio } from "effect"
+import { Command, Flag } from "effect/cli"
+import { createServer, type Server } from "node:http"
+import type { AddressInfo } from "node:net"
+import { Readable } from "node:stream"
+import { locatedApplicationOf, NO_MODULE } from "./app.js"
+import { Done, firstLine, mistake } from "./errors.js"
+import { root } from "./shared.js"
+import { started } from "./transport.js"
+
+/** Whether `serve` stopped as asked (a signal), its scope closed: `main` then exits 0, not 130. */
+let stoppedOnRequest = false
+export const servedUntilStopped = (): boolean => stoppedOnRequest
+
+const portFlag = Flag.Int("port").pipe(Flag.withMetavar("n"), Flag.withDescription("the port (default 8787; 0 picks a free one)"), Flag.withDefault(8787))
+const hostFlag = Flag.String("host").pipe(Flag.withMetavar("addr"),
+  Flag.withDescription("the address to listen on (default 127.0.0.1; serve verifies no request)"), Flag.withDefault("127.0.0.1"))
+const storeFlag = Flag.String("store").pipe(Flag.withMetavar("file"),
+  Flag.withDescription("the SQLite store, for a module that leaves its provider out (one whose Layer includes it is served on it)"), Flag.optional)
+const memoryFlag = Flag.Boolean("memory").pipe(Flag.withDescription("no store, for a module that leaves its provider out: nothing outlives the server"), Flag.withoutNegation, Flag.withDefault(false))
+const portsFileFlag = Flag.String("ports-file").pipe(Flag.withMetavar("file"),
+  Flag.withDescription("written once listening: {\"url\", \"port\", \"host\", \"provider\", \"store\", \"app\", \"pid\"}; removed on a stop"), Flag.optional)
+const jsonFlag = Flag.Boolean("json").pipe(Flag.withDescription("print {\"url\", \"port\", ...} on stdout once listening"), Flag.withoutNegation, Flag.withDefault(false))
+
+/** An address a loopback interface answers on. */
+const isLoopback = (address: string) => /^127\./.test(address) || address === "::1" || /^::ffff:127\./i.test(address)
+/** The names a request to a loopback server may be addressed to (its `Host`, the port aside). */
+const LOOPBACK_NAMES = new Set(["localhost", "127.0.0.1", "[::1]"])
+const hostNameOf = (host: string): string => (/^\[[^\]]*\]/.exec(host)?.[0] ?? host.replace(/:\d*$/, "")).toLowerCase()
+/** Whether the command line gave `--<flag>` itself (not its environment fallback, which `serve` leaves alone). */
+const gives = (flag: string, args: ReadonlyArray<string>) => {
+  const end = args.indexOf("--")
+  return (end < 0 ? args : args.slice(0, end)).some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`))
+}
+
+/** Node's HTTP server around the handler, listening; not listening is exit 3, said. `stopping` holds back the abort
+ *  a cut exchange would send its call (a stop keeps the call's pending work). */
+const listening = (handle: (request: Request) => Promise<Response>, port: number, host: string, loopbackOnly: () => boolean, stopping: () => boolean) =>
+  Effect.acquireRelease(Effect.callback<Server, Done>((resume) => {
+    const server = createServer((req, res) => {
+      // (bound to loopback, a request whose Host is no loopback name is refused, against DNS rebinding: a page from
+      // evil.example whose name resolves to 127.0.0.1 sends its own Host)
+      if (loopbackOnly() && !LOOPBACK_NAMES.has(hostNameOf(req.headers.host ?? ""))) {
+        req.resume()
+        res.writeHead(403, { "content-type": "application/json" })
+        res.end(JSON.stringify({ error: `this server answers only requests addressed to localhost, 127.0.0.1 or [::1], not ${JSON.stringify(req.headers.host ?? "")}` }))
+        return
+      }
+      // (from the path alone, as shem-cluster's port: an absolute-form target or an odd Host makes no URL)
+      const path = (req.url ?? "/").replace(/^[a-z]+:\/\/[^/]*/i, "") || "/"
+      let url: URL
+      try { if (!path.startsWith("/")) throw new Error("not a path"); url = new URL(`http://localhost${path}`) } catch { res.writeHead(400).end(); return }
+      const headers = new Headers()
+      for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") headers.set(k, v); else if (Array.isArray(v)) for (const x of v) headers.append(k, x)
+      const abort = new AbortController()
+      res.on("close", () => { if (!res.writableFinished && !stopping()) abort.abort() })
+      const hasBody = req.method !== "GET" && req.method !== "HEAD"
+      let request: Request
+      try { request = new Request(url, { method: req.method ?? "GET", headers, signal: abort.signal, ...(hasBody ? { body: Readable.toWeb(req) as ReadableStream, duplex: "half" } : {}) } as RequestInit) }
+      catch { res.writeHead(400).end(); return }
+      handle(request).then(async (response) => {
+        res.writeHead(response.status, Object.fromEntries(response.headers))
+        // (written as the client takes it, so a slow client holds a stream back)
+        if (response.body) for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+          if (res.destroyed) break
+          if (!res.write(chunk)) await new Promise<void>((go) => { const on = () => { res.off("drain", on); res.off("close", on); go() }; res.on("drain", on); res.on("close", on) })
+        }
+        res.end()
+      }).catch((e) => { if (!res.headersSent) res.writeHead(500); res.end(String(e)) })
+    })
+    server.once("error", (e: NodeJS.ErrnoException) => {
+      const why = e.code === "EADDRINUSE" ? "the port is in use" : e.code === "EACCES" ? "permission denied" : e.code === "EADDRNOTAVAIL" ? "this machine has no such address"
+        : e.code === "ENOTFOUND" || e.code === "EAI_AGAIN" ? "no such host" : firstLine(e)
+      resume(Effect.andThen(Console.error(`shem: cannot listen on ${host}:${port}: ${why}`), Effect.fail(new Done({ code: 3 }))))
+    })
+    server.listen(port, host, () => resume(Effect.succeed(server)))
+  }), (server) => Effect.callback<void>((resume) => { server.closeAllConnections(); server.close(() => resume(Effect.void)) }))
+
+export const serve = Command.make("serve", {
+  port: portFlag, host: hostFlag, store: storeFlag, memory: memoryFlag, portsFile: portsFileFlag, json: jsonFlag
+}, ({ port, host, store, memory, portsFile, json }) => Effect.gen(function* () {
+  const shared = yield* root
+  const args = yield* Effect.flatMap(Effect.service(Stdio.Stdio), (s) => s.args)
+  if (gives("url", args)) return yield* mistake("serve runs the application, it calls none: leave out --url (other commands reach the server with it)")
+  if (gives("target", args)) return yield* mistake("serve runs the application, it calls none: leave out --target (give the module with --app)")
+  if (shared.header.length > 0) return yield* mistake("serve runs the application, it calls none: leave out --header (serve verifies no request)")
+  if (port < 0 || port > 65535) return yield* mistake(`--port ${port} is not a port (0 to 65535; 0 picks a free one)`)
+  if (Option.isSome(store) && memory) return yield* mistake("--store and --memory are two stores: give one")
+  const located = yield* locatedApplicationOf(shared.app)
+  if (Option.isNone(located)) return yield* mistake(NO_MODULE.replace(/ \(or call.*$/, ""))
+  // (every module today includes its provider (ticket 57 adds the form that leaves it out), so a store flag is refused)
+  if (Option.isSome(store) || memory)
+    return yield* mistake(`${Option.isSome(store) ? "--store" : "--memory"} chooses the provider of a module that leaves it out, and this module's Layer includes its provider, which serve runs it on: leave out ${Option.isSome(store) ? "--store" : "--memory"} (or choose the store in the Layer: ShemProvider.persistent over ShemProvider.sqliteStore(file))`)
+  const { app, path: modulePath } = located.value
+  const fs = yield* FileSystem.FileSystem
+  const paths = yield* Path.Path
+  const ports = Option.map(portsFile, (f) => paths.resolve(f))
+  let stopping = false
+  let loopbackOnly = true
+  return yield* Effect.scoped(Effect.gen(function* () {
+    // (the first finalizer to run, on a stop: a second signal while stopping exits 130 at once)
+    const again = () => process.exit(130)
+    yield* Effect.addFinalizer(() => Effect.sync(() => { process.off("SIGINT", again); process.off("SIGTERM", again) }))
+    const application = yield* started(app)
+    const server = yield* listening(application.handle, port, host, () => loopbackOnly, () => stopping)
+    const address = server.address() as AddressInfo
+    loopbackOnly = isLoopback(address.address)
+    const urlHost = address.address === "0.0.0.0" ? "127.0.0.1" : address.address === "::" ? "[::1]" : address.family === "IPv6" ? `[${address.address}]` : address.address
+    const url = `http://${urlHost}:${address.port}`
+    const provider = application.memory ? "memory" : application.persistent ? "persistent" : application.platform
+    const info = { url, port: address.port, host: address.address, provider, store: null, app: Option.getOrNull(modulePath), pid: process.pid }
+    yield* Effect.addFinalizer((exit) => Effect.sync(() => {
+      stopping = true
+      if (Exit.hasInterrupts(exit)) { process.on("SIGINT", again); process.on("SIGTERM", again) }
+    }))
+    const shown = Option.match(modulePath, { onNone: () => "the application", onSome: (p) => { const r = paths.relative(process.cwd(), p); return r.startsWith("..") ? p : `./${r}` } })
+    yield* Console.error(`shem: serving ${shown} at ${url} on ${provider} (Ctrl-C stops)`)
+    if (application.memory) yield* Console.error("shem: note: this application is on ShemProvider.memory: nothing it keeps outlives the server")
+    if (!loopbackOnly) yield* Console.error(`shem: warning: serve verifies no request: anyone who can reach ${address.address} port ${address.port} can call every actor and function`)
+    if (json) yield* Console.log(JSON.stringify(info))
+    // (last: the ports file is the readiness signal, so what serve says at its start is said before it)
+    if (Option.isSome(ports)) {
+      const temporary = `${ports.value}.${process.pid}.tmp`
+      yield* fs.writeFileString(temporary, `${JSON.stringify(info)}\n`).pipe(Effect.andThen(fs.rename(temporary, ports.value)),
+        Effect.catch((e) => Effect.andThen(Console.error(`shem: cannot write the ports file ${ports.value}: ${firstLine(e)}`), Effect.fail(new Done({ code: 3 })))))
+      yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(ports.value)))
+    }
+    // (until stopped; a server failing after it started is unforeseen, exit 1)
+    return yield* Effect.callback<never>((resume) => { server.on("error", (e) => resume(Effect.die(e))) })
+  })).pipe(Effect.onInterrupt(() => Effect.sync(() => { stoppedOnRequest = true })))
+})).pipe(Command.withDescription("serve the application on a port until stopped; other commands reach it with --url"),
+  Command.withExamples([
+    { command: "shem serve", description: "serve on http://127.0.0.1:8787; then, in another shell, SHEM_URL=http://127.0.0.1:8787 shem create counter start:=5" },
+    { command: "shem serve --port 0 --ports-file ports.json &", description: "for scripts: a free port, its URL in ports.json once listening" },
+    { command: "shem serve --host 0.0.0.0 --port 8080", description: "in a container: reachable from outside (serve verifies no request)" }
+  ]))

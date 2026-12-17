@@ -26,6 +26,15 @@ app.pipe(Layer.provideMerge(ShemProvider.persistent),
 | [Golem](/docs/providers/golem/) | `host` (`shem-golem`) | Golem's `invoke`, `stream`, and an HTTP router |
 | [Cloudflare](/docs/providers/cloudflare/) | `host` (`shem-cloudflare`) | the Worker's HTTP routes |
 
+Memory, SQLite and Effect Cluster have no platform to deploy to. An
+application on memory or SQLite is served by
+[`shem serve`](/docs/guides/cli/#serving-shem-serve), which runs its
+`Http.handler` on a port (in a container, `--host 0.0.0.0`, its SQLite
+store on a volume); it verifies no request, so beyond loopback anyone
+who can reach the port can call every actor. Effect Cluster's runners
+serve HTTP themselves (`host`'s `http`). Golem and Cloudflare
+deployments serve themselves.
+
 Effect Cluster, Golem and Cloudflare are packages of their own, so Shem's
 core carries none of their code. Each imports `shem`, `shem/provider`
 and, for its options checks, `shem/internal/function` (Cluster and

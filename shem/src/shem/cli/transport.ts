@@ -77,6 +77,23 @@ const credentialsOf = (url: string): { readonly base: string; readonly basic?: s
   const pair = at < 0 ? `${decode(m[2]!)}:` : `${decode(m[2]!.slice(0, at))}:${decode(m[2]!.slice(at + 1))}`
   return { base: `${m[1]}${m[3]}`, basic: `Basic ${Buffer.from(pair, "utf8").toString("base64")}` }
 }
+/** What an application built here is: its handler, and its provider (its platform; whether it keeps nothing past the
+ *  process, on `ShemProvider.memory`, or keeps a store, on `ShemProvider.persistent`). */
+export interface Started { readonly handle: Http.Handler; readonly platform: string; readonly memory: boolean; readonly persistent: boolean }
+/** The application built here, in the scope: its Layer, then its `Http.handler`. Not starting is exit 3, said. */
+export const started = (app: App): Effect.Effect<Started, Done, Scope.Scope> => Effect.gen(function* () {
+  const a = app[appKey]
+  const context = yield* Layer.build(a.layer as unknown as Layer.Layer<never, unknown>).pipe(
+    Effect.catchCause((cause) => Effect.andThen(Console.error(`shem: the application did not start: ${prettyCause(cause)}`), Effect.fail(new Done({ code: 3 })))))
+  // (a Layer that lacks an implementation it lists, unchecked in JavaScript, fails here: the application did not start)
+  const handle = yield* Effect.provideContext(Http.handler(...(a.definitions as ReadonlyArray<ActorDefinitionBase<any, any, any>>)) as Effect.Effect<Http.Handler, never, any>, context).pipe(
+    Effect.catchCause((cause) => Effect.andThen(Console.error(`shem: the application did not start: ${prettyCause(cause).replace(/^Service not found: shem\/fn\/(.*)$/, "its Layer does not implement fn/$1").replace(/^Service not found: shem\/actor\/(.*)$/, "its Layer does not host $1")}`), Effect.fail(new Done({ code: 3 })))))
+  // (what create, submit and trigger leave behind lives in the provider, which, on memory, ends with this process)
+  const provider = Context.getOrUndefined(context as Context.Context<ShemProvider>, ShemProvider) as { readonly platform?: string; readonly [SYSTEM]?: { readonly store?: unknown } } | undefined
+  const local = provider?.platform === "memory" && provider[SYSTEM] !== undefined
+  return { handle, platform: provider?.platform ?? "unknown", memory: local && provider![SYSTEM]!.store === undefined, persistent: local && provider![SYSTEM]!.store !== undefined }
+})
+
 /** A request to the application, and its answer: built here (the application's Layer, then its `Http.handler`) or
  *  sent to `--url`. `use` reads the answer while the application runs. Not starting, or not reachable, is exit 3. */
 export const exchange = <A>(where: Where, path: string, init: { readonly body?: string; readonly headers: Record<string, string>; readonly keeps?: string },
@@ -106,21 +123,13 @@ export const exchange = <A>(where: Where, path: string, init: { readonly body?: 
     }))
     return yield* use(response)
   }
-  const a = (where.app as Option.Some<App>).value[appKey]
-  const context = yield* Layer.build(a.layer as unknown as Layer.Layer<never, unknown>).pipe(
-    Effect.catchCause((cause) => Effect.andThen(Console.error(`shem: the application did not start: ${prettyCause(cause)}`), Effect.fail(new Done({ code: 3 })))))
-  // (a Layer that lacks an implementation it lists, unchecked in JavaScript, fails here: the application did not start)
-  const handle = yield* Effect.provideContext(Http.handler(...(a.definitions as ReadonlyArray<ActorDefinitionBase<any, any, any>>)) as Effect.Effect<Http.Handler, never, any>, context).pipe(
-    Effect.catchCause((cause) => Effect.andThen(Console.error(`shem: the application did not start: ${prettyCause(cause).replace(/^Service not found: shem\/fn\/(.*)$/, "its Layer does not implement fn/$1").replace(/^Service not found: shem\/actor\/(.*)$/, "its Layer does not host $1")}`), Effect.fail(new Done({ code: 3 })))))
-  // (what create, submit and trigger leave behind lives in the provider, which, on memory, ends with this process)
-  const provider = Context.getOrUndefined(context as Context.Context<ShemProvider>, ShemProvider) as { readonly platform?: string; readonly [SYSTEM]?: { readonly store?: unknown } } | undefined
-  const memory = provider?.platform === "memory" && provider[SYSTEM] !== undefined && provider[SYSTEM].store === undefined
+  const { handle, memory } = yield* started((where.app as Option.Some<App>).value)
   const response = yield* Effect.tryPromise({
     try: (signal) => handle(new Request(`http://shem${path}`, { method: "POST", headers: init.headers, signal, ...(init.body === undefined ? {} : { body: bytes }) })),
     catch: (e) => e
   }).pipe(Effect.orDie)
   const done = yield* use(response)
   if (init.keeps !== undefined && memory)
-    yield* Console.error(`shem: note: this application is on ShemProvider.memory, which keeps nothing past this process: ${init.keeps} ends with it`)
+    yield* Console.error(`shem: note: this application is on ShemProvider.memory, which keeps nothing past this process: ${init.keeps} ends with it; to keep it, run the application with shem serve and add its --url`)
   return done
 }))
