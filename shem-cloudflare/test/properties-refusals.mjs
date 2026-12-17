@@ -199,8 +199,10 @@ const counted = (storage, state, name, calls, inTxn = false) => new Proxy(storag
   if (typeof v !== "function") return v
   if (k === "put" || k === "delete" || k === "deleteAll" || k === "setAlarm" || k === "deleteAlarm") return (...args) => {
     const kind = inTxn && k === "put" ? "transaction put" : k === "deleteAll" ? "delete" : k === "deleteAlarm" ? "setAlarm" : k
-    // (a creation's record, "created", is a put, and a kind of its own too, pass 110)
-    if (kind === plan.kind || (plan.kind === "creation put" && k === "put" && args[0] === "created")) {
+    // (a creation's record, "created", is a put, and a kind of its own too, pass 110; since ticket 65 one put of an
+    // object, "created" with "createdAt")
+    const creation = k === "put" && (args[0] === "created" || (typeof args[0] === "object" && args[0] !== null && !Array.isArray(args[0]) && Object.hasOwn(args[0], "created")))
+    if (kind === plan.kind || (plan.kind === "creation put" && creation)) {
       plan.writes++
       if (plan.writes === plan.limit || (plan.refusing && !plan.once)) {
         plan.refusing = true
