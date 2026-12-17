@@ -19,10 +19,13 @@ provider with no id the caller sees.
 
 ## Expected
 
-A timed trigger answers its 202 with a timer id (a header and the body), `shem
-calls` (ticket 67) lists timers, and `shem timers cancel <id>` (a route, `POST
-/timers/<id>/cancel`) drops one that has not fired; one that fired is said to
-have.
+A timed trigger answers its 202 with a timer reference (its target and an
+opaque id; the id also in a `Shem-Timer` header), `shem calls` (ticket 67)
+lists timers, and `shem timers cancel <timer>` (routes `POST
+/<actor>/<key>/<method>/timers/<id>/cancel` and `POST
+/fn/<name>/timers/<id>/cancel`) drops one that has not fired, answering
+`{"cancelled":true}`; one that fired, or is not pending, answers
+`{"cancelled":false}`.
 
 ## Plan
 
@@ -36,7 +39,180 @@ have.
 - Property suite: a cancelled timer never fires, on every provider;
   documented.
 
+## Spec
+
+A call triggered at a time (`trigger --at`, `Trigger-At`, `triggerAt`) gets
+a timer reference, and `shem timers cancel <timer>` drops it if it has not
+fired.
+
+- **The reference.** Like a receipt, a timer reference names where the
+  timer is kept and an opaque id the provider made:
+  `{"actor":{"actor":"counter","key":"arg:{\"start\":0}"},
+  "method":"add","timer":"t-5c1e..."}` for an actor's method, and
+  `{"function":"remind","timer":"t-91aa..."}` for a function. The id is
+  not the idempotency key (the same key given twice makes two timers),
+  and it is unguessable, since holding the reference is what lets one
+  cancel. (The target in the reference lets a router find the object or
+  agent that keeps the timer; inference from where Cloudflare and Golem
+  keep them, README, Durability and Providers.)
+- **The 202.** A request with `Trigger-At` answers 202 as today
+  (`Preference-Applied`, the `Trigger-At` echo) plus a `Shem-Timer` header
+  holding the id, and its body is the reference instead of `null`. A
+  `Prefer: respond-async` without `Trigger-At` is unchanged (`null`, no
+  timer: it is sent now). So `shem trigger ... --at <time>` prints the
+  reference; `shem trigger` without `--at` still prints `null`.
+- **Cancel.** `shem timers cancel <timer>`, the reference as a JSON word,
+  `@file` or `@-`. Routes: `POST /<actor>/<key>/<method>/timers/<id>/cancel`
+  and `POST /fn/<name>/timers/<id>/cancel`, no body, on every router. They
+  answer 200 with `{"cancelled":true}` when the timer was pending and is
+  now dropped, or `{"cancelled":false}` when it is not pending: it fired
+  (its call is running or ran), it was cancelled before, or it never
+  existed. A provider that keeps a fired timer's record may add
+  `"fired":"<time>"`; one that does not cannot tell the three apart, and
+  says only `false`. 400, 404, 405, 401 and 403 as on the call routes.
+- **Law.** After `{"cancelled":true}`, the call never runs, on this
+  provider, after any restart, at least-once delivery included. After
+  `{"cancelled":false}`, the call ran, runs or never existed: cancel never
+  stops a call that has begun (that is `shem cancel` for a receipt, ticket
+  70; a triggered call has none).
+- **Listing.** Pending timers are listed by `shem calls` (ticket 67), each
+  with its reference, due time and idempotency key, so a timer whose
+  reference was lost can still be found and cancelled.
+- **Output and exit codes.** stdout the route's answer, one JSON object;
+  errors on stderr as one JSON line or a `shem:` line. 0 answered
+  (`cancelled` true or false; read it); 2 a usage mistake (no reference, not
+  one, 400, 404, a refused confirmation); 3 no application answered; 4 not
+  authorized.
+- **Confirmation.** As `shem cancel`: a prompt on a terminal, else `--yes`
+  (refused without it, exit 2); `--dry-run` decodes the reference and
+  prints the route it would send, sending nothing.
+- **Providers.** Each keeps triggered calls already (README, Durability);
+  each needs a capability to drop one by id, atomically against its firing.
+  - memory: the timer lives in the process. In process, a timer from an
+    earlier `shem` command is gone (`{"cancelled":false}`, with the memory
+    note); with `shem serve --memory` or a deployment it is cancellable
+    until it fires.
+  - SQLite: kept in the store; cancel in process removes it, so no later
+    process fires it.
+  - Cluster: a persisted message; whether one can be removed or must be
+    marked so delivery skips it is open (below).
+  - Cloudflare: the actor's or function object's storage and alarm
+    (shem-cloudflare README); the router sends the cancel to that object.
+  - Golem: a scheduled invocation (README, Providers). Whether Golem's
+    `agent cancel-invocation` (drop a queued call by idempotency key,
+    research/shem-cli-landscape.md) applies to a scheduled one is not
+    verified; failing that, the agent skips a cancelled id when it fires.
+- **Client API.** `triggerAt` (an actor method's, `Fn.client(F)`'s) returns
+  the reference, and a cancel takes it. Changing `triggerAt`'s result from
+  `void` to the reference compiles for callers that ignore it, and breaks
+  only code that names the type `Effect<void>` (inference); see the open
+  questions.
+- **Out of scope.** Timers inside an actor (`Timer.Sleep`, a durable
+  schedule) are its own state, changed by its methods, not cancelled from
+  outside.
+
+Open questions:
+
+- The route. The ticket first said `POST /timers/<id>/cancel`, but that is
+  a three-part path, which every router reads as actor `timers`, key
+  `<id>`, method `cancel` (Http.ts): an application with an actor named
+  `timers` would lose its method. The target-scoped routes above avoid it;
+  `/fn/<name>/timers/<id>/cancel` still meets an actor named `fn` with a
+  method `timers` and a receipt handle `cancel`, so timer ids must never
+  be `receipts` (a `t-` prefix suffices).
+- `triggerAt` returning the reference, or a new method beside it (names by
+  form, one meaning per suffix). John to decide.
+- Whether `shem timers` also gets `list` (as an alias of `shem calls
+  --timers`) and whether timer cancel should fold into `shem cancel`
+  (one verb for a receipt or a timer).
+- Should "not pending" exit 1 rather than 0? Kept 0, as `shem cancel`.
+
+## Use cases
+
+- A developer scheduled a reminder for the wrong day: `shem trigger
+  fn/remind to=ops --at 2026-12-24T09:00:00Z > t.json`, then `shem timers
+  cancel @t.json --yes` prints `{"cancelled":true}`.
+- A script retries a scheduling job: it cancels the timer it made last
+  time before making a new one, and treats `{"cancelled":false}` as "it
+  already ran".
+- A coding agent checks the law: it triggers a call a minute ahead,
+  cancels it, restarts `shem serve` (ticket 72), waits past the time, and
+  sees through `shem inspect` that the call never ran.
+- An operator finds a stray timer with `shem calls --url ...` (ticket 67)
+  and cancels it by the reference that listing prints.
+
+## Help sketch
+
+```text
+DESCRIPTION
+  drop a timed trigger (trigger --at) before it fires; print whether it
+  was dropped
+
+USAGE
+  shem timers cancel [flags] <timer>
+
+ARGUMENTS
+  timer string    the reference trigger --at printed: a JSON word, @file
+                  or @-
+
+FLAGS
+  --yes        cancel without asking (needed when not on a terminal)
+  --dry-run    check the reference and print the request; send nothing
+
+INHERITED FLAGS
+  --app module                  the application module
+  --url base                    call a deployment (default: $SHEM_URL)
+  --header, -H 'Name: value'    send a header with --url (repeatable)
+
+EXAMPLES
+  # schedule, then drop it
+  shem trigger fn/remind to=ops --at 2026-12-24T09:00:00Z > t.json
+  # (t.json: {"function":"remind","timer":"t-91aa..."})
+  shem timers cancel @t.json --yes
+  # {"cancelled":true}
+
+  # after it fired, or a second time
+  shem timers cancel @t.json --yes
+  # {"cancelled":false}
+```
+
+## Acceptance criteria
+
+1. `shem trigger <target> ... --at <time>` prints a timer reference naming
+   its target and an id; the 202 carries `Shem-Timer` with the same id
+   and the existing `Preference-Applied` and `Trigger-At` headers.
+2. `shem trigger` without `--at` still prints `null`, and its 202 carries
+   no `Shem-Timer`.
+3. Given a pending timer, `shem timers cancel <ref> --yes` prints
+   `{"cancelled":true}`, exits 0, and the call never runs, past its time
+   and across a provider restart, on memory (in one process), SQLite,
+   Cluster, Cloudflare and Golem (the property suite).
+4. Given a timer that has fired, cancel prints `{"cancelled":false}`,
+   exits 0, and the call's effect stands; a second cancel of a cancelled
+   timer answers the same.
+5. Racing a cancel against the firing, exactly one holds: `cancelled`
+   true and no run, or false and the call runs (the property suite, many
+   seeds).
+6. An id never made answers `{"cancelled":false}`, exit 0.
+7. Refusals exit 2: no reference; one that is not JSON or not a timer
+   reference; a key that does not decode (400); no such actor, method or
+   function (404); no `--yes` off a terminal; `--yes` with `--dry-run`.
+8. `--url` unreachable exits 3; a verifier's 401 or 403 exits 4.
+9. `--dry-run` sends no request and prints the route.
+10. In process on memory, a reference from an earlier command answers
+    `{"cancelled":false}` with the memory note on stderr.
+11. `Http.provider` returns the reference from `triggerAt` and cancels
+    through the routes; every router answers the routes with the same
+    statuses and words.
+12. guides/http.md (the routes, `Shem-Timer`, the 202 body), guides/cli.md,
+    the guide's command-line and timers sections, and each provider's
+    page document timers, their cancel and each limit.
+
 ## Log
 
 - 2026-12-16: proposed in research/shem-cli-roadmap.md, accepted for
   write-up by John (decision 495).
+- 2026-12-16: spec, use cases, help sketch and acceptance criteria added
+  (research by an agent). Expected tightened: the route is target-scoped
+  (`/timers/<id>/cancel` is read as actor `timers`, method `cancel`) and the
+  202 carries a reference.

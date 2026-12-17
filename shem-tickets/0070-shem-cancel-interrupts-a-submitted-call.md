@@ -23,9 +23,11 @@ already models interruption.
 ## Expected
 
 `shem cancel <receipt>` (a JSON word, `@file` or `@-`) interrupts the
-submitted call as its caller would, and prints how it ended
-(`{"interrupted":true}`, or its end if it had one). A route, `POST
-/<actor>/<key>/<method>/receipts/<handle>/cancel`, serves it on every router.
+submitted call as its caller would, waits for it to end, and prints
+`{"cancelled": <bool>, "end": <end>}`: whether this cancel ended it, and its
+end (`{"interrupted":true}`, or the end it had already reached). A route,
+`POST /<actor>/<key>/<method>/receipts/<handle>/cancel`, serves it on every
+router. `--yes` off a terminal, `--dry-run` to check without sending.
 
 ## Plan
 
@@ -35,7 +37,8 @@ submitted call as its caller would, and prints how it ended
   law: after cancel, every attach answers interrupted unless the call
   had already ended.
 - Each provider's attach machinery already ends attachments interrupted; add
-  the interrupt by handle.
+  the interrupt by handle as a provider capability, offered to Effect code
+  too (`Http.provider` sends the route).
 
 ## Done when
 
@@ -43,7 +46,183 @@ submitted call as its caller would, and prints how it ended
   with the outcome the interpreter predicts; test/cli.ts checks the command;
   guides/http.md documents the route.
 
+## Spec
+
+`shem cancel <receipt>` interrupts a submitted invocation from outside, as
+its caller going away would, and prints how the invocation ended.
+
+- **Forms.** `shem cancel <receipt>`, where the receipt is what `submit`
+  printed: a JSON word, `@file` or `@-` (stdin), read exactly as `attach`
+  reads it. Options: the inherited `--app`, `--url`, `-H`; `--yes`;
+  `--dry-run`; `--target` (ticket 78) and `--provider` (ticket 57) once
+  they land.
+- **Route.** `POST /<actor>/<key>/<method>/receipts/<handle>/cancel`, no
+  body, on every router (`Http.handler`, the Cluster runner, the Cloudflare
+  Worker, Golem's router). It answers 200 once the invocation has ended,
+  with `{"cancelled": <bool>, "end": <end>}`: `end` is the invocation's end
+  as an attach's last line spells it (`{"interrupted":true}`,
+  `{"result":...}`, `{"error":...}`, `{"defect":...}`), and `cancelled` is
+  true when this request ended it, false when it had already ended. 400 for
+  a key that does not decode, 404 for no such actor or method, 405 for not a
+  `POST`, 401 or 403 from a verifier, as on the other routes.
+- **Semantics.** The cancel interrupts the invocation itself, not one
+  attachment: every attachment still waiting ends interrupted, and every
+  later attach answers 409 at once (README, Receipts). An end reached
+  before the interruption is its end, and the answer says so
+  (`cancelled: false`). Cancel is idempotent: a second cancel answers
+  `cancelled: false` with the end the first left. A handle never submitted
+  answers `{"cancelled":false,"end":{"interrupted":true}}`, as attach
+  answers it (the server cannot tell it from a call cut off). A streaming
+  invocation's attachments see the elements already sent, then
+  `{"interrupted":true}`. A receipt rebuilt with another method or actor
+  type than its handle's ends interrupted, as attach treats it.
+- **Waits.** The answer comes once the invocation has ended (its
+  finalizers run, its end kept), so a later attach never sees it running.
+  The wait is bounded by the implementation's own cleanup, which Shem does
+  not cut short.
+- **Output.** stdout is the route's answer, one JSON object, indented on a
+  terminal and compact in a pipe. Errors on stderr as one JSON line or a
+  `shem:` line. Output is JSON already, so there is no `--json`.
+- **Exit codes.** 0 the invocation has ended (whether this cancel ended it
+  or not: read `cancelled`); 2 a usage mistake (no receipt, a receipt that
+  is not one, a function's target, 400, 404, a refused confirmation); 3 no
+  application answered; 4 not authorized. Never 1: a cancel that finds the
+  call ended with an error has done its job and says so on stdout.
+- **Confirmation.** On a terminal (stdin and stderr both TTYs) `cancel`
+  asks `cancel counter create:7d7e... next c-8a2e...? [y/N]` on stderr;
+  otherwise it needs `--yes` and refuses without it (exit 2, saying so).
+  `--dry-run` decodes the receipt, checks its actor and method against the
+  module when there is one, prints the request it would send
+  (`{"dryRun":true,"route":"POST /counter/.../cancel"}`) and sends
+  nothing (exit 0).
+- **Providers.** One law on every provider: after cancel answers, every
+  attach answers interrupted unless the invocation had already ended.
+  - memory, in process: an invocation submitted by an earlier `shem`
+    command ended with that process, so cancel finds nothing running and
+    answers `cancelled: false` with an interrupted end; `shem` adds the
+    memory note it prints for `create`, `submit` and `trigger`.
+  - SQLite, in process: the invocation's record is in the store; a cancel
+    keeps an interrupted end there, so no later process runs it.
+  - `--url` and `shem serve` (ticket 56): the route, on whatever provider
+    serves it; Cluster, Cloudflare and Golem through their routers.
+  - Golem: through Shem's own interruption (the one an aborted attach
+    already causes on Golem, README), not `golem agent cancel-invocation`,
+    which drops only a queued call by idempotency key
+    (research/shem-cli-landscape.md, Golem).
+- **Refuses.** A function's target (functions have no receipts): exit 2.
+  A `trigger`ed call (no handle) cannot be cancelled; a timed one is
+  ticket 71's. A receipt and a target's words together. `--yes` and
+  `--dry-run` together.
+- **Authorization.** The route needs no verifier of its own: whoever holds
+  a receipt can already interrupt its invocation by attaching and going
+  away, so cancel adds no power. A router behind `Http.verified` verifies
+  it as every route. (Inference: this rests on handles being unguessable;
+  check that every provider's handles are random.)
+- **Client API.** A provider capability to interrupt an invocation by
+  handle, used by the route and offered to Effect code (`Http.provider`
+  sends the route). Its name and module (`Invocation.cancel(D)(receipt)`,
+  say) are for the ticket to settle.
+
+Open questions:
+
+- Should cancel of an already-ended call exit 1 for scripts that want
+  "did my cancel take"? The spec says 0 and lets `cancelled` say it, as
+  `rm -f` is quiet; Temporal and Restate are not documented on this point
+  in the landscape note.
+- A terminate (no finalizers), as Temporal's and Restate's `kill` beside
+  `cancel` (research/shem-cli-landscape.md, Patterns 5): left out; Shem's
+  interruption runs finalizers by design.
+- Cancelling by idempotency key, or every open invocation of an actor
+  (Restate cancels by service, handler or key): left for ticket 67's
+  listing to feed `cancel` instead.
+
+## Use cases
+
+- A developer submitted a long `harness prompt` and sees it go astray:
+  `shem cancel @receipt.json --yes` stops it, and the terminal attached to
+  it ends with `{"interrupted":true}`.
+- A CI job submits a batch, keeping each receipt in a file, and on a
+  failed gate cancels them all: `for r in receipts/*.json; do shem cancel
+  "@$r" --yes; done`, exit 0 for each whatever its state.
+- A coding agent testing durability submits a call, cancels it, and
+  checks the law: `shem attach` answers `{"interrupted":true}` on every
+  provider (`shem check`, ticket 74).
+- An operator against a deployment cancels a runaway invocation found by
+  `shem calls` (ticket 67) with `--url` and a token, after `--dry-run`
+  shows the route.
+
+## Help sketch
+
+```text
+DESCRIPTION
+  interrupt a submitted call; print how it ended
+
+USAGE
+  shem cancel [flags] <receipt>
+
+ARGUMENTS
+  receipt string    the receipt submit printed: a JSON word, @file or @-
+
+FLAGS
+  --yes        cancel without asking (needed when not on a terminal)
+  --dry-run    check the receipt and print the request; send nothing
+
+INHERITED FLAGS
+  --app module                  the application module
+  --url base                    call a deployment (default: $SHEM_URL)
+  --header, -H 'Name: value'    send a header with --url (repeatable)
+
+EXAMPLES
+  # submit, then cancel it
+  shem submit counter '{"start":0}' slow > r.json
+  shem cancel @r.json --yes
+  # {"cancelled":true,"end":{"interrupted":true}}
+
+  # too late: it had ended
+  shem cancel @r.json --yes
+  # {"cancelled":false,"end":{"interrupted":true}}
+```
+
+## Acceptance criteria
+
+1. Given a submitted invocation still running, when `shem cancel <receipt>
+   --yes` runs, then stdout is `{"cancelled":true,"end":{"interrupted":
+   true}}`, the exit code is 0, and an attachment that was waiting ends
+   `{"interrupted":true}` with exit 1.
+2. After a cancel, `shem attach` of the same receipt answers
+   `{"interrupted":true}` at once (exit 1), on memory (in one process),
+   SQLite, Cluster, Cloudflare and Golem.
+3. Given an invocation that ended with a result, cancel prints
+   `{"cancelled":false,"end":{"result":...}}` and exits 0, and a later
+   attach still answers the result.
+4. A second cancel of the same receipt answers `cancelled: false` with the
+   end the first left.
+5. A receipt whose handle was never submitted answers
+   `{"cancelled":false,"end":{"interrupted":true}}`, exit 0.
+6. A streaming invocation cancelled after two elements: its attachment
+   prints the two elements on stdout, then `{"interrupted":true}` on
+   stderr, exit 1.
+7. Refusals exit 2 with one line on stderr: no receipt; a receipt that is
+   not JSON or not a receipt; `fn/<name>`; a key that does not decode
+   (400) or no such actor or method (404); no `--yes` when stdin is not a
+   terminal; `--yes` with `--dry-run`.
+8. `--url` unreachable exits 3; a verifier's 401 or 403 exits 4.
+9. `--dry-run` prints the route it would send, sends no request (a test
+   server sees none), and exits 0.
+10. In process on memory, a receipt from an earlier command answers
+    `cancelled: false` and the memory note is on stderr.
+11. The provider property suite cancels at every point of a call's life
+    (before its turn, mid-turn, mid-stream, parked on a request, after its
+    end, across a restart) and the outcome is the interpreter's.
+12. The route is on every router with the same statuses and words;
+    guides/http.md, guides/cli.md and the guide's command-line section
+    document it, and `shem cancel --help` matches the sketch.
+
 ## Log
 
 - 2026-12-16: proposed in research/shem-cli-roadmap.md, accepted for
   write-up by John (decision 495).
+- 2026-12-16: spec, use cases, help sketch and acceptance criteria added
+  (research by an agent). Expected tightened: the output is
+  `{"cancelled","end"}`, not a bare end, so a script can tell whether its
+  cancel took.
