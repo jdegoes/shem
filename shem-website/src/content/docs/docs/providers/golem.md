@@ -65,11 +65,9 @@ oplog. The listing reads Golem's REST API (`cleanup`): one
 (`GET /?calls`) lists the calls the router's component keeps as
 agents, found the same way: receipts (each one's inbox, running or
 ended), and calls at a time made through the router (each one's
-`ShemTimer`, until it fires or is cancelled); triggers waiting in an
-actor's invocation queue (`triggered`, with their idempotency keys),
-read from the oplog of each actor agent Golem's metadata says has
-invocations queued; and, for one actor, the invocations it serves. Not
-listed: an actor's own timers (`shem inspect` shows them) and a
+`ShemTimer`, until it fires or is cancelled); for one actor, the
+invocations it serves. Not listed: an actor's own timers (`shem
+inspect` shows them), calls waiting in Golem's invocation queue, and a
 `triggerAt` made inside an agent. Listing agents is an administration
 API: Shem uses it only behind the inspection gate, never when it
 delivers a call.

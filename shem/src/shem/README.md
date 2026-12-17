@@ -1749,8 +1749,6 @@ shem calls --state all                         # what is kept: receipts, timed c
 shem events counter --for 10s                  # each call as it is delivered
 shem history counter '{"start":0}' --golem     # its turns, from Golem's oplog
 shem deploy golem -L --yes                     # a Golem component; its URL
-shem deployments cloudflare                    # its deployments, newest first
-shem rollback cloudflare --yes                 # the one before made current
 shem output-schema submit                      # the Schemas of submit's lines
 shem skill --path                              # the skill for coding agents' folder
 ```
@@ -1775,9 +1773,7 @@ shem skill --path                              # the skill for coding agents' fo
   below), `dev` (`serve` that reloads on change, below), `restart`
   (the application behind them stopped and started again, below),
   `deploy cloudflare` (a Worker, its URL printed, below), `deploy golem`
-  (a Golem component, the router's URL printed, below),
-  `deployments cloudflare` and `rollback cloudflare [to]` (its
-  deployments, and an earlier one made current, below), `init` (a
+  (a Golem component, the router's URL printed, below), `init` (a
   new application, below), `doctor`,
   `mcp` (MCP for coding agents, below),
   `completion <shell>`, `output-schema [command]` (the JSON Schemas
@@ -2129,12 +2125,12 @@ shem skill --path                              # the skill for coding agents' fo
   provider that cannot list that scope: Golem without `cleanup`,
   Cloudflare beyond one actor without its API token) or a Shem 405. On
   Golem it lists receipts and calls at a time made through the router
-  (its helper agents, by one `workers/find` listing), and triggers
-  waiting in an actor's invocation queue (read from its agent's oplog),
-  not an actor's own timers or a `triggerAt` made inside an agent. In
-  process on memory it lists nothing, with a note pointing at `serve`;
-  on SQLite, a timer already due may run as the application starts, and
-  leave the list before it is read (a note says how much work starting took up).
+  (its helper agents, by one `workers/find` listing), not an actor's own
+  timers, calls in Golem's invocation queue, or a `triggerAt` made
+  inside an agent. In process on memory
+  it lists nothing, with a note pointing at `serve`; on SQLite, a timer
+  already due may run as the application starts, and leave the list
+  before it is read (a note says how much work starting took up).
 - **`events [<actor> [<key>]] [--limit n] [--for duration] [--wrangler
   worker | --golem [-- golem args...]]`** follows the calls as they are
   delivered, from `GET /?events`: one JSON line each on stdout (the
@@ -2402,41 +2398,6 @@ shem skill --path                              # the skill for coding agents' fo
   the deploy failed (the earlier deployment current, with the `golem
   deploy --revision` that switches forward), or an agent was left on its
   old code (each named, in `agents.failed`; the URL still printed).
-- **`deployments cloudflare`** lists the Worker's deployments (`wrangler
-  deployments list --json`), newest first, one line each: the version
-  it serves (its id), when (RFC 3339), `current` on the current one,
-  and its message. `--json` prints them as an array of `{"id",
-  "created", "current", "message"}` (`message` null when there is
-  none; a split deployment adds `versions`, each id and percentage).
-  **`rollback cloudflare [to]`** makes an earlier deployment current
-  (`wrangler rollback <version> --message <m> --yes`) and prints the
-  deployment now current as one such object (always JSON). `to` is an
-  id as `deployments` prints it, or its start (four characters or
-  more, naming one); left out, the latest deployment before the
-  current that serves one version whole, as Wrangler picks.
-  `--message` is the rollback's (default `shem rollback`); `--dry-run`
-  prints the deployment it would make current with `"dryRun": true`
-  and changes nothing. It asks first on a terminal (the Worker and
-  the deployment); `--yes` skips that, and off a terminal is required.
-  The Worker is `--name`, else the Wrangler config's name, else
-  package.json's, as for `deploy`; neither command reads the module,
-  so both work from a folder with only `wrangler.jsonc`. **State is
-  not rolled back**: code goes back, every actor keeps its state, and
-  each Durable Object takes up the earlier code when it next starts;
-  an actor whose snapshot the earlier code cannot decode (its state
-  Schema changed since) answers `Unavailable`, so moving back past such
-  a change is not possible. `rollback` says so on stderr. Exit 2 a
-  usage mistake (`to` naming no deployment, or the current one; no
-  earlier deployment; off a terminal without `--yes`;
-  `--skip-agent-updates`, which is for Golem; `--url`, `-H`,
-  `--provider`, `--app`, `--target`; Wrangler or shem-cloudflare
-  missing); 3 Cloudflare not reached; 4 Wrangler not signed in or
-  refused; 1 the rollback refused (Cloudflare refuses one across a
-  change of the Durable Object classes, which for Shem is only the
-  first deploy's). There is no local form: Miniflare keeps no
-  deployments. `deployments golem` and `rollback golem` are not
-  available yet; memory, SQLite and Cluster have no deployments and
-  name `shem serve`.
 - **`mcp`** serves the application to a coding agent over MCP on stdio
   (Effect AI's `McpServer`, as `Mcp.serve`), until the client closes
   stdin (exit 0, the Layer's scope closed): `claude mcp add shem --

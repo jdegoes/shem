@@ -874,14 +874,6 @@
 1	R2 SQLite store
 1	R2 provider metadata on definitions, typed by declaration merging
 1	R3 a lost request between actors is resent on recovery, and runs once
-1	RB1 shem deployments and shem rollback need a platform word
-1	RB2 deployments cloudflare and rollback cloudflare refuse --url, -H, --provider, --app, --target and --idempotency-key, rollback --skip-agent-updates and no --yes off a terminal, and a shem-cloudflare without deployments, each exit 2 with one shem
-1	RB3 rollback's <to> is a deployment listed (its id, or a unique start of four or more characters); one naming none, the current one, an ambiguous start, or no earlier deployment exit 2 before Wrangler rolls anything back; left out, the latest earlier one serving one version whole
-1	RB4 rollback --dry-run lists the deployments, rolls nothing back, and prints the deployment it would make current with "dryRun":true (indented on a terminal), the state note on stderr; it never asks
-1	RB5 on a terminal rollback cloudflare asks (the Worker, the deployment, when, its message) and only y rolls back; n exits 2 with nothing rolled back; --yes skips the question
-1	RB6 rollback cloudflare runs the rollback with its message (default
-1	RB7 a step's failure ends the command with its exit code and reason (2 no Wrangler or no shem-cloudflare, 3 Cloudflare not reached, 4 not signed in or refused, 1 the platform refused the rollback, with no state note)
-1	RB8 deployments cloudflare prints one line per deployment, newest first (id, created, current, message), or with --json the array valid against its schema; it never asks
 1	RERUN-1 a restart after the caller heard elements
 1	RERUN-2 a restart before the caller heard an element
 1	RERUN-3 two restarts, the second after it heard the second run's elements

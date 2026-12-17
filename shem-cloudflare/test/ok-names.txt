@@ -133,10 +133,6 @@
 1	CLI-INIT-CF1 init --provider cloudflare writes an application that installs (this package, esbuild, Miniflare, Wrangler), builds and passes its tests
 1	CLI-INIT-CF2 with no flags it runs on cloudflare-local
 1	CLI-INIT-CF3 its shem serve (cloudflare-local) answers call over --url, the created key's state kept
-1	CR1 deployments cloudflare --json runs wrangler deployments list --json (the Worker named
-1	CR2 rollback cloudflare <id> --yes runs wrangler rollback <id> with a message (--message, else shem rollback) and --yes, passes Wrangler's output to stderr with the state note, and prints the deployment now current as deployments --json lists it; left out, <to> is the one before the current (criterion 6)
-1	CR3 rollback cloudflare --dry-run asks Wrangler only for the deployments and prints the one it would make current with dryRun; <to> naming no deployment, or the current one, exits 2 before Wrangler rolls back (criteria 4 and 5)
-1	CR4 Wrangler signed out or its credentials refused exits 4, Cloudflare not reached exits 3, a rollback Cloudflare refuses (a Durable Object class change) exits 1 with its reason, no Wrangler exits 2 naming how to install it (criteria 5 and 7)
 4	Cloudflare
 1	Cloudflare under the storage limits shim, the k-th write of each kind refused
 1	Cloudflare, an object aborted at a generated storage write

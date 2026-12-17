@@ -360,28 +360,3 @@ EXAMPLES
   credentials (they sent the token: 200), `golem-calls-cli` runs the
   core's bin, and `golem-calls-scope` pages one a page within one
   counter's calls, not over every call on the server (90 s silent).
-- 2026-12-17: Golem's queued calls built (branch t67-golem-queued, merged
-  to main). `GET /?calls` also lists triggers waiting in an actor agent's
-  invocation queue: the agents with invocations queued (Golem's
-  `pendingInvocationCount`: for one actor its agent's metadata, else one
-  `workers/find` listing per component, `findQueued`), each one's oplog
-  read over Golem's REST API (`actorOplog`, ticket 69's paged read, no
-  AbortSignal), and its `deliver`s queued (`PendingAgentInvocation`) and
-  not started (`AgentInvocationStarted` with the same Golem idempotency
-  key, else the same wire) nor cancelled (`CancelPendingInvocation`)
-  listed as `keptCall` lists a kept wire: `triggered`, `pending`, with
-  Shem's idempotency key and when it was queued as `submitted`, a `~keyed`
-  wire's actor key used for an agent keyed by a hash (`queuedOfOplog` in
-  shem's internal/history.ts; `queuedCalls` in shem-golem.ts, one
-  dispatch in `callsRoute`). A request a caller waits on is no kept call;
-  a receipt's is listed from its inbox. Reads only, behind the inspection
-  gate (decision 502); no host oplog API, no card change. Tested in
-  test/cli-history.ts HI12 (keyed and keyless starts, a cancel, an update
-  and an omitted entry, REST items). scripts/calls.mjs
-  `golem-calls-queued` (triggers sent while a `turnonce` actor spins its
-  first turn, listed with their keys, gone once run) is written and not
-  yet run on Golem. Unverified until then: that `workers/find` items
-  carry `pendingInvocationCount` (read as 0 where absent) and the method
-  name Golem gives a queued `deliver` (matched as `deliver` or
-  `<type>.{deliver}`). Still outside this ticket: an actor's own timers
-  and a `triggerAt` made inside an agent (decision 504, with ticket 32).

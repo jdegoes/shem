@@ -46,19 +46,6 @@ export interface CloudflareDeployer {
   readonly account: (plan: CloudflarePlan) => Promise<{ readonly loggedIn: boolean; readonly account?: string }>
   readonly build: (plan: CloudflarePlan, o: { module?: string; note: (line: string) => void }) => Promise<void>
   readonly deploy: (plan: CloudflarePlan, o: { output: (text: string) => void; interactive: boolean }) => Promise<CloudflareDeployed>
-  /** The Worker's deployments, newest first (`shem deployments cloudflare`, ticket 77). */
-  readonly deployments?: (o: { project: string; name?: string; what?: string }) => Promise<{ readonly name: string; readonly deployments: ReadonlyArray<CloudflareDeployment> }>
-  /** `wrangler rollback <to>` (`shem rollback cloudflare`, ticket 77). */
-  readonly rollback?: (o: { project: string; name?: string; to: string; message: string; output: (text: string) => void }) => Promise<void>
-}
-/** A deployment as `shem deployments` prints it: the version it serves (`id`), when, whether it is the current one, its
- *  message; a split deployment's versions. */
-export interface CloudflareDeployment {
-  readonly id: string
-  readonly created: string
-  readonly current: boolean
-  readonly message: string | null
-  readonly versions?: ReadonlyArray<{ readonly id: string; readonly percentage: number }>
 }
 /** How the deployer is found: shem-cloudflare resolved from the project's folder, as Node resolves its imports. A test
  *  provides its own. */
@@ -75,7 +62,7 @@ export const Deployers = Context.Reference<(from: string) => Promise<CloudflareD
 
 /** A deployer's step, run: its rejection said on stderr (one `shem:` line), the command ended with its exit code
  *  (else 1). */
-export const step = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: (e) => e }).pipe(
+const step = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: (e) => e }).pipe(
   Effect.catch((e) => Effect.andThen(say("failed", `${firstLine(e)}`),
     Effect.fail(new Done({ code: typeof (e as { exitCode?: unknown })?.exitCode === "number" ? (e as { exitCode: number }).exitCode : 1 })))))
 
@@ -96,15 +83,15 @@ const refuseShared = (shared: { readonly url: Option.Option<string>; readonly he
 })
 
 /** Asked on a terminal (the question on stderr, the answer from stdin). */
-export const confirm = (question: string, declined = "not confirmed: nothing deployed") => Effect.gen(function* () {
+const confirm = (question: string) => Effect.gen(function* () {
   const stdio = yield* Stdio.Stdio
   yield* Console.error(`${question} [y/N]`)
   const line = yield* Stream.runHead(Stream.splitLines(Stream.decodeText(stdio.stdin))).pipe(Effect.orElseSucceed(() => Option.none<string>()))
-  if (!/^\s*y(es)?\s*$/i.test(Option.getOrElse(line, () => ""))) return yield* mistake(declined)
+  if (!/^\s*y(es)?\s*$/i.test(Option.getOrElse(line, () => ""))) return yield* mistake("not confirmed: nothing deployed")
 })
 
 /** The project's folder: the nearest package.json's (walking up from the working folder), else the working folder. */
-export const projectDir = Effect.gen(function* () {
+const projectDir = Effect.gen(function* () {
   const path = yield* Path.Path
   const fs = yield* FileSystem.FileSystem
   let dir = path.resolve(".")

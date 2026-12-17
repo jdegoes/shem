@@ -648,13 +648,11 @@ exit 5. Where each provider reads it:
 - **Golem**: from the router's component's helper agents, listed by
   one paged `workers/find` listing through Golem's REST API: receipts
   (each one's inbox, `submitted` its creation) and calls at a time made
-  through the router (each one's `ShemTimer`, with its reference);
-  triggers waiting in an actor's invocation queue (`triggered`, with
-  their idempotency keys and when they were queued as `submitted`),
-  from the oplog of each actor agent with invocations queued; for one
-  actor, the invocations it serves. 501 without `cleanup`. Not listed:
-  an actor's own timers (`shem inspect` shows them) and a `triggerAt`
-  made inside an agent.
+  through the router (each one's `ShemTimer`, with its reference); for
+  one actor, the invocations it serves. 501 without `cleanup`. Not
+  listed: an actor's own timers (`shem inspect` shows them), calls
+  waiting in Golem's invocation queue, and a `triggerAt` made inside
+  an agent.
 
 ## As it happens: `shem events`
 
@@ -1727,9 +1725,7 @@ of this on stderr. To protect it, deploy an entry of your own with
 `--entry` that wraps the Worker with `Http.verified`.
 :::
 
-Versions, secrets, logs and sign-in stay Wrangler's; the deployments
-and a rollback are `shem deployments` and `shem rollback`
-([below](#deployments-and-rollback-shem-deployments-shem-rollback)). `shem
+Rollback, versions, secrets, logs and sign-in stay Wrangler's. `shem
 deploy` alone, or with another word, is a usage mistake naming
 `cloudflare` and `golem`; memory, SQLite
 and Cluster have no platform to deploy to, and it points at `shem serve`.
@@ -1869,87 +1865,6 @@ not Golem 1.6, or shem-golem not installed, each with how to fix it. 3
 no Golem server answered. 4 Golem refused the credentials. 130 stopped
 (the deploy first switches forward, and says which deployment is
 current).
-
-## Deployments and rollback: `shem deployments`, `shem rollback`
-
-`shem deployments cloudflare` lists the Worker's deployments, newest
-first, and `shem rollback cloudflare` makes an earlier one current
-again. Both pass through to Wrangler (`wrangler deployments list
---json`, `wrangler rollback`) and read no module: the Worker is
-`--name`, else the Wrangler config's name, else package.json's, as for
-`deploy`, so a folder with only `wrangler.jsonc` is enough.
-
-```sh
-shem deployments cloudflare
-# 5c1e2a90-0000-4000-8000-000000000003  2026-12-16T10:02:11Z  current  add reset
-# 7a9f0c3d-0000-4000-8000-000000000002  2026-12-16T09:00:00Z
-# 0b7d44e1-0000-4000-8000-000000000001  2026-12-15T17:40:03Z           first deploy
-shem rollback cloudflare --yes
-# stderr: shem: running wrangler rollback 7a9f0c3d-0000-4000-8000-000000000002
-#         (Wrangler's own output)
-#         shem: note: state is not rolled back: each actor keeps its state, and
-#               one whose state the earlier code cannot read answers Unavailable
-#               (moving back past a change of an actor's state Schema is not possible)
-# {"id":"7a9f0c3d-0000-4000-8000-000000000002","created":"2026-12-17T08:00:00Z",
-#  "current":true,"message":"shem rollback"}
-```
-
-Each line of `deployments` is the version the deployment serves (its
-id, which `rollback` takes), when (RFC 3339), `current` on the current
-one, and the deployment's message. With `--json` it prints an array of
-`{"id", "created", "current", "message"}` (`message` null when there is
-none; a split deployment, part of its traffic on each of two versions,
-adds `versions`, each id and percentage, and its `id` is the version
-with the most).
-
-`rollback` prints the deployment now current, as one such object,
-always as JSON. Its `<to>` is an id as `deployments` prints it, or its
-start (four characters or more, naming one deployment); left out, it is
-the latest deployment before the current that serves one version whole,
-as Wrangler picks it. A `<to>` that names no deployment, or names the
-current one, is a usage mistake, and so is a Worker with no earlier
-deployment.
-
-| Flag | Meaning |
-| --- | --- |
-| `--name <n>` | the Worker (default: the config's, else `name`'s) |
-| `--message <text>` | `rollback`: its message (default: `shem rollback`) |
-| `--dry-run` | `rollback`: print what it would make current; change nothing |
-| `--yes` | `rollback`: do not ask before rolling back |
-| `--json` | `deployments`: print the deployments as JSON |
-
-A rollback changes what serves traffic, so on a terminal it names the
-Worker and the deployment and asks; `--yes` skips the question, and off
-a terminal it is required (exit 2 without it, before Wrangler is
-asked anything). `--dry-run` never asks and prints the deployment it
-would make current with `"dryRun": true`. `deployments` only reads and
-never asks.
-
-:::caution[State is not rolled back]
-A rollback moves the code back, not the state. Every actor keeps the
-state it has, and each Durable Object takes up the earlier code when it
-next starts. An actor whose snapshot the earlier code cannot decode,
-because its state Schema changed since, is not hosted and answers
-`Unavailable`, naming it and why, as after a deploy
-([Deploys](/docs/guides/deploys/)). So moving back past a change of an
-actor's state Schema is not possible; `rollback` says so on stderr each
-time.
-:::
-
-There is no local form: Miniflare keeps no deployments. `deployments
-golem` and `rollback golem` are not available yet. Memory, SQLite and
-Cluster have no deployments, and the commands point at `shem serve`.
-`--url`, `--header`, `--provider`, `--app` and `--target` are refused,
-and so is `--skip-agent-updates` (Golem's: Cloudflare has no agents to
-move).
-
-**Exit codes.** 0 listed, or rolled back; 1 Cloudflare refused the
-rollback (a rollback across a change of the Durable Object classes,
-which for Shem is only the first deploy's), its reason on stderr; 2 a
-usage mistake (the command line, `<to>`, no earlier deployment, not on
-a terminal without `--yes`, Wrangler or shem-cloudflare not installed);
-3 Cloudflare could not be reached; 4 Wrangler is not signed in or its
-credentials were refused.
 
 ## Coding agents: `shem mcp`
 
@@ -2475,8 +2390,6 @@ adding optional fields.
 | `restart` | `Restarted` |
 | `deploy cloudflare --json` | `Deployed` |
 | `deploy golem --json` | `DeployedGolem`, each agent left a `LeftBehind` |
-| `deployments cloudflare --json` | an array of `Deployment` |
-| `rollback cloudflare` | `Deployment` (`dryRun` with `--dry-run`) |
 | `init --json` | `Initialized` |
 | `doctor --json` | `Doctor` |
 | `mcp` | `JsonRpc`, MCP's messages only |

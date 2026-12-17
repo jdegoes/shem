@@ -13,11 +13,6 @@
 //             reported read back: the URL and version from Wrangler's output file (WRANGLER_OUTPUT_FILE_PATH), the
 //             claim URL of a temporary account from its text
 //
-// And, for `shem deployments cloudflare` and `shem rollback cloudflare` (ticket 77), on their own:
-//
-//   deployments  `wrangler deployments list --json`, read as Shem prints deployments (newest first, the current one)
-//   rollback     `wrangler rollback <version> --message <m> --yes`, its output passed through
-//
 // A step that cannot go on throws an Error with `exitCode`: 2 a usage mistake (no Wrangler, no name, a config without
 // the binding, a module a Worker cannot bundle), 3 the Worker did not start or Cloudflare could not be reached, 4 not
 // signed in or refused, 1 any other refusal of Wrangler's.
@@ -153,10 +148,7 @@ export const exitOf = (text) =>
 const reasonOf = (text) => {
   // eslint-disable-next-line no-control-regex
   const lines = text.replace(/\x1b\[[0-9;]*m/g, "").split("\n").map((l) => l.trim()).filter((l) => l !== "")
-  const at = lines.findIndex((l) => /^(✘|\[ERROR\]|ERROR|Error)/.test(l))
-  const line = (lines[at] ?? lines[lines.length - 1] ?? "no output").replace(/^✘\s*/, "").replace(/^\[ERROR\]\s*/, "")
-  // (an API failure's reason is the line after it)
-  return at >= 0 && /^A request to the Cloudflare API.* failed\.$/.test(line) && lines[at + 1] !== undefined ? `${line} ${lines[at + 1]}` : line
+  return (lines.find((l) => /^(✘|\[ERROR\]|ERROR|Error)/.test(l)) ?? lines[lines.length - 1] ?? "no output").replace(/^✘\s*/, "").replace(/^\[ERROR\]\s*/, "")
 }
 
 // ---------------------------------------------------------------- the deployer
@@ -330,69 +322,7 @@ export const make = (imports = { esbuild: () => import("esbuild"), miniflare: ()
       : new Date(Date.now() + Number(within[1]) * ({ second: 1_000, minute: 60_000, hour: 3_600_000 })[within[2]]).toISOString()
     return { ...(url === undefined ? {} : { url }), ...(version === undefined ? {} : { version }),
       ...(claimUrl === undefined ? {} : { claimUrl }), ...(expires === undefined ? {} : { expires }) }
-  },
-  /**
-   * The Worker's deployments (ticket 77, `shem deployments cloudflare`), from `wrangler deployments list --json`:
-   * `{ name, deployments }`, newest first (`deploymentsOf`). The Worker is `name`, else the config's, else
-   * package.json's, as `prepare` names it.
-   */
-  deployments: async ({ project, name, what = "shem deployments cloudflare" }) => {
-    const worker = workerOf(project, name, what)
-    const r = await run(worker.wrangler, ["deployments", "list", "--json", ...worker.args], { cwd: project })
-    if (r.code !== 0) throw failure(r.text, "wrangler deployments list failed")
-    const at = r.out.indexOf("[")
-    let raw
-    try { raw = JSON.parse(at < 0 ? r.out : r.out.slice(at)) } catch { throw refused(1, `wrangler deployments list printed no JSON: ${reasonOf(r.out)}`) }
-    if (!Array.isArray(raw)) throw refused(1, "wrangler deployments list printed no list of deployments")
-    return { name: worker.name, deployments: deploymentsOf(raw) }
-  },
-  /**
-   * `wrangler rollback <to> --message <message> --yes` (ticket 77, `shem rollback cloudflare`): the version `to`
-   * made the Worker's current deployment. `output` takes Wrangler's output as it comes.
-   */
-  rollback: async ({ project, name, to, message, output = () => {} }) => {
-    const worker = workerOf(project, name, "shem rollback cloudflare")
-    const r = await run(worker.wrangler, ["rollback", to, "--message", message, "--yes", ...worker.args], { cwd: project, output })
-    if (r.code !== 0) throw failure(r.text, "wrangler rollback failed")
   }
-})
-
-// ---------------------------------------------------------------- deployments and rollback (ticket 77)
-
-/** Wrangler, the Worker's name (`name`, else the config's, else package.json's) and the arguments naming both. */
-const workerOf = (project, name, what) => {
-  const wrangler = findWrangler(project)
-  if (wrangler === undefined) throw refused(2, `Wrangler is not installed: ${what} runs wrangler; ${INSTALL}`)
-  const existing = CONFIGS.map((c) => join(project, c)).find((f) => existsSync(f))
-  const config = existing === undefined ? undefined : readConfig(existing)
-  let pkgName
-  try { pkgName = JSON.parse(readFileSync(join(project, "package.json"), "utf8")).name } catch { /* none */ }
-  const chosen = name ?? config?.name ?? (typeof pkgName === "string" ? workerName(pkgName) : undefined)
-  if (chosen === undefined || chosen === "") throw refused(2, "the Worker needs a name: give --name <name>, or a \"name\" in wrangler.jsonc")
-  return { wrangler, name: chosen, args: [...(existing === undefined ? [] : ["--config", existing]), "--name", chosen] }
-}
-/** Wrangler's failure, as `deploy`'s: its exit code (`exitOf`) and why, with its own reason. */
-const failure = (text, otherwise) => {
-  const code = exitOf(text)
-  const why = code === 4 ? "Wrangler is not signed in, or its credentials were refused (wrangler login, or set CLOUDFLARE_API_TOKEN)"
-    : code === 3 ? "Cloudflare could not be reached" : otherwise
-  return refused(code, `${why}: ${reasonOf(text)}`)
-}
-/** A time as RFC 3339, to the second (`2026-12-16T10:02:11Z`). */
-const rfc3339 = (t) => { const d = new Date(t); return Number.isNaN(d.getTime()) ? String(t) : d.toISOString().replace(/\.\d{3}Z$/, "Z") }
-/**
- * Wrangler's deployments (`deployments list --json`, oldest first: `{ id, created_on, annotations, versions:
- * [{ version_id, percentage }] }`) as Shem prints them, newest first: `{ id, created, current, message }`, `id` the
- * version the deployment serves (the one with most traffic; a split deployment also has `versions`), `current` the
- * newest, `message` the deployment's (`workers/message`) or null.
- */
-export const deploymentsOf = (raw) => [...raw].sort((a, b) => String(b?.created_on ?? "").localeCompare(String(a?.created_on ?? ""))).map((d, i) => {
-  const versions = (Array.isArray(d?.versions) ? d.versions : []).filter((v) => typeof v?.version_id === "string")
-    .map((v) => ({ id: v.version_id, percentage: typeof v.percentage === "number" ? v.percentage : 0 }))
-  const served = versions.reduce((a, b) => (a === undefined || b.percentage > a.percentage ? b : a), undefined)
-  const message = d?.annotations?.["workers/message"]
-  return { id: served?.id ?? String(d?.id), created: rfc3339(d?.created_on), current: i === 0, message: typeof message === "string" && message !== "" ? message : null,
-    ...(versions.length > 1 ? { versions } : {}) }
 })
 /** The deployer `shem deploy cloudflare` uses. */
 export const deployer = make()

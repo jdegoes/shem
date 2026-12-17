@@ -1,10 +1,10 @@
 ---
 id: 77
 title: "shem rollback and shem deployments pass through to the platform"
-state: in-progress
+state: open
 kind: feature
 area: [provider-cloudflare, provider-golem, docs]
-assignee: agent (Cloudflare half done; Golem half on ticket 13)
+assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-17
 decisions: [495]
@@ -260,29 +260,3 @@ EXAMPLES
   agent updates already do forward (the `<` filter in
   update-agents.mjs, after ticket 13's rewrite, becomes "not on the
   target").
-- 2026-12-17: Cloudflare half built (an agent): `shem deployments
-  cloudflare` and `shem rollback cloudflare` (`cli/deployments.ts`,
-  `cli/rollback.ts`, each a parent with a `cloudflare` subcommand, so
-  `golem` joins as a second one), through shem-cloudflare's deployer
-  (`deployments`: `wrangler deployments list --json`; `rollback`:
-  `wrangler rollback <id> --message <m> --yes`, flags checked against
-  Wrangler 4.175.0); `Deployment` in outputs.ts; the skill, the guide,
-  guides/cli.md and the Cloudflare provider page. Tests: core
-  test/cli-rollback.ts (a fake deployer: criteria 4, 5, 7 and the
-  question), shem-cloudflare test/cli-rollback.mjs (the stand-in
-  Wrangler: criteria 4 to 7, the error mapping). Choices, within the
-  spec: a deployment's `id` is the Worker version it serves (the one
-  with most traffic; a split deployment adds `versions`), as `wrangler
-  rollback` takes; `<to>` may be a unique start of four or more
-  characters; left out, it is the latest earlier deployment serving one
-  version whole, as Wrangler picks; `rollback`'s stdout is always JSON
-  (the spec's Outputs), `--json` making its stderr lines JSON; `--dry-run`
-  prints the target as listed (`current: false`) with `dryRun`; after a
-  rollback the deployments are listed again for the one now current
-  (else the target, marked current, with a note); the Worker's name
-  falls back to package.json's, as for `deploy`; `--app`, `--target`
-  and `--golem-server` are refused too (read nothing). Remaining: the
-  Golem half (criteria 1 to 3, `deployments golem`, `rollback golem`,
-  `--skip-agent-updates`, the Golem provider page of criterion 8), on
-  ticket 13's branch; and a real rollback on John's Cloudflare account
-  recorded here (criterion 6), alongside ticket 75's real deploy.
