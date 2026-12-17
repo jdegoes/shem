@@ -67,6 +67,7 @@ The package is not published to npm. Build it from `shem` as the
 | `Timer.ts`, `Policy.ts`, `Budget.ts` | timers, retries and timeouts, budgets |
 | `Http.ts` | a fetch handler over actors; a client provider; webhooks |
 | `Cli.ts` | the `shem` command (`shem/cli`), on `effect/cli` |
+| `cli/*` | `Cli.ts`'s modules, one per command; the tree in `cli/root.ts` |
 | `Mcp.ts` | MCP both ways, through Effect AI |
 | `index.ts`, `core.ts` | the main and foundation entry points |
 

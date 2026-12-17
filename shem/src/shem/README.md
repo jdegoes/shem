@@ -2172,6 +2172,7 @@ The names follow a few rules, so one can be guessed from another:
 | `Timer.ts`, `Policy.ts`, `Budget.ts` | timers, retries and timeouts, budgets |
 | `Http.ts` | a fetch handler over actors; a client provider; webhooks |
 | `Cli.ts` | the `shem` command (`shem/cli`): `Cli.app`, `Cli.run`, `Cli.main` |
+| `cli/*` | `Cli.ts`'s modules, one per command; the tree in `cli/root.ts` |
 | `Mcp.ts` | MCP both ways, through Effect AI |
 | `internal/tools.ts` | tools: one descriptor, for harnesses and Effect AI |
 | `index.ts`, `core.ts` | the main and foundation entry points |

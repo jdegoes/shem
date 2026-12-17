@@ -1,0 +1,95 @@
+/**
+ * The `shem` command tree, assembled from `commands`, and how it runs (`run`, `main`). `Cli.ts` is the public
+ * entry and re-exports from here; the modules of `cli/`:
+ *
+ *     root.ts       this: the command tree, `run`, `main`, the Node layer
+ *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts
+ *                   one command each (call and trigger share `send.ts`)
+ *     help.ts       `shem help [command]`, and how help and usage mistakes are written
+ *     shared.ts     the flags every command shares (--app, --url, --header): `yield* root` reads them
+ *     app.ts        `Cli.app`, the module lookup (--app, $SHEM_APP, package.json) and loading
+ *     transport.ts  the request: in process (the Layer, then `Http.handler`) or over --url (fetch)
+ *     args.ts       the words: keys, argument sources (JSON, @file, @-, pairs), targets; shared arguments and flags
+ *     output.ts     stdout and stderr, a terminal's indented JSON, NDJSON streams, 404 hints
+ *     exit.ts       the exit code a status gives
+ *     errors.ts     `Done` (an exit code other than 0), `mistake` (exit 2), one-line errors
+ *     version.ts    Shem's version
+ *
+ * To add a command: write `cli/<name>.ts` exporting a `Command.make("<name>", ...)` (its handler reads the shared
+ * flags with `yield* root` from `shared.ts`, finds the application with `whereOf`, sends with `exchange` and writes
+ * with `answer`, or prints with `Console`), then add it to `commands` below. Golem bundles shem: nothing outside
+ * `Cli.ts` and `cli/` may import these modules.
+ */
+import { Cause, Console, Effect, Exit, Layer, Option, Stdio } from "effect"
+import { Command } from "effect/cli"
+import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner"
+import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem"
+import * as NodePath from "@effect/platform-node-shared/NodePath"
+import * as NodeRuntime from "@effect/platform-node-shared/NodeRuntime"
+import * as NodeStdio from "@effect/platform-node-shared/NodeStdio"
+import * as NodeTerminal from "@effect/platform-node-shared/NodeTerminal"
+import { type App, Application } from "./app.js"
+import { attach } from "./attach.js"
+import { call } from "./call.js"
+import { create } from "./create.js"
+import { Done, prettyCause } from "./errors.js"
+import { config, helpArgs } from "./help.js"
+import { list } from "./list.js"
+import { root } from "./shared.js"
+import { submit } from "./submit.js"
+import { trigger } from "./trigger.js"
+import { version } from "./version.js"
+
+/** The commands, in the order help lists them: one line each. */
+const commands = [call, trigger, submit, attach, create, list] as const
+
+/** The root: its shared flags, a description holding the forms, and the commands. */
+const shem = root.pipe(
+  Command.withDescription([
+    "Calls a Shem application's actors and functions over its HTTP surface: in process, or a deployment (--url).",
+    "",
+    "target:    <actor> <key> <method>, or fn/<name>",
+    "key:       JSON, the constructor's argument ('{\"start\":0}', '\"alice\"'); null, a singleton; arg:... create:...",
+    "argument:  one JSON word, @file, @- (stdin), or pairs: text=hi by:=2 (= a string, := JSON)",
+    "output:    the answer on stdout, a stream as {\"element\":...}, then {\"result\":...}; errors on stderr",
+    "exit:      0 done, 1 the call failed, 2 a usage mistake, 3 no application answered, 4 not authorized"
+  ].join("\n")),
+  Command.withExamples([
+    { command: "shem call counter '{\"start\":0}' add by:=2", description: "an actor's method, its argument {\"by\":2}" },
+    { command: "shem call fn/greet name=Ada", description: "a function" },
+    { command: "shem submit counter '{\"start\":0}' next | shem attach @-", description: "submit, then wait for the result" },
+    { command: "shem list counter --json", description: "an actor's methods, with JSON Schemas" }
+  ]),
+  Command.withSubcommands(commands))
+
+/** Effect's Node services that `Command.run` needs, from `@effect/platform-node-shared` (see `Cli.ts`'s header). */
+export const layer: Layer.Layer<Command.Environment> = NodeChildProcessSpawner.layer.pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, NodeStdio.layer, NodeTerminal.layer)))
+
+/**
+ * The command line `args` (without `shem` itself), run; its exit code. Output goes through `Console` (stdout and
+ * stderr), stdin and whether stdout is a terminal through `Stdio`, the environment (`$SHEM_APP`, `$SHEM_URL`)
+ * through the `ConfigProvider`: each a service a test provides. `app` stands for the module (no module is loaded).
+ *
+ *     const code = yield* Cli.run(["call", "counter", "null", "next"], { app }).pipe(Effect.provide(Cli.layer))
+ */
+export const run = (args: ReadonlyArray<string>, options?: { readonly app?: App }): Effect.Effect<number, never, Command.Environment> =>
+  Command.runWith(shem, { version })(helpArgs(args)).pipe(
+    Effect.as(0),
+    // (a CliError, effect/cli's own: a usage mistake, its error already on stderr)
+    Effect.catch((e) => Effect.succeed(e instanceof Done ? e.code : 2)),
+    // (anything unforeseen, a defect, said on stderr, never stdout's: stdout is only ever an answer; an interruption, a
+    // signal, stays one)
+    Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) as never
+      : Effect.as(Console.error(`shem: failed unexpectedly: ${prettyCause(cause)}`), 1)),
+    Effect.provide(config),
+    Effect.provideService(Application, options?.app === undefined ? Option.none() : Option.some(options.app)))
+
+/** The `shem` command: `run` over the process's arguments, on Node. Its exit code is set, not exited with, so stdout
+ *  drains first (a signal, Ctrl-C, exits at once: 130). */
+export const main = (): void => NodeRuntime.runMain(
+  Effect.flatMap(Effect.service(Stdio.Stdio), (s) => Effect.flatMap(s.args, run)).pipe(Effect.provide(layer)),
+  { disableErrorReporting: false, teardown: (exit, onExit) => {
+    if (Exit.isSuccess(exit)) { process.exitCode = exit.value as number; onExit(0); return }
+    onExit(Exit.hasInterrupts(exit) ? 130 : 1)
+  } })
