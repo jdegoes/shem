@@ -390,8 +390,10 @@ A deploy also moves the component's Shem agents to the new revision
 (`scripts/update-agents.mjs`): Golem keeps each agent on the revision it
 was made with until it is updated, so without it an actor would run its
 old code for ever. It lists each component's agents through Golem's REST
-API (`POST /v1/components/{id}/workers/find`, paged; never `golem agent
-list`), and for each Shem actor agent below the new revision asks for a
+API (`POST /v1/components/{id}/workers/find`, paged): listing is an
+admin and local-development API, fit for deploys, the Shem CLI's
+inspection and tests, never for a runtime path (decision 502), and
+the scripts use REST rather than the `golem agent list` command; and for each Shem actor agent below the new revision asks for a
 manual update (`.../workers/{name}/update`, `mode: "manual"`,
 `disableWakeup`), which Golem applies from Shem's snapshot when the agent
 next wakes, and for each idle or suspended function worker an automatic
