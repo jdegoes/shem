@@ -23,15 +23,18 @@ Schemas for every target, but no command serves an application.
 
 `shem mcp` runs an MCP server on stdio over the application (in process,
 `--provider`, or `--url`), with tools: `list`, `describe`, `call` (any method
-or function, its argument validated by its Schema), `submit`, `attach`, and
-the inspection tools as they land (`inspect`, `actors`, `calls`, `events`). It
-is read-only unless `--allow-writes`: without it, only `list`, `describe` and
-the inspection tools are offered.
+or function, its argument validated by its Schema), `trigger`, `create`,
+`submit`, `attach`, and the inspection tools as they land (`inspect`,
+`actors`, `calls`, `events`). It is read-only unless `--allow-writes`:
+without it, only `list`, `describe` and the inspection tools are offered.
 
 ## Plan
 
-- Build on `Mcp.serve` (effect/ai's MCP server); tool input schemas are the
-  targets' JSON Schemas.
+- Build on effect/ai's MCP server (`McpServer.layerStdio`, which `Mcp.serve`
+  uses); each tool is one CLI command's route, its input schema fixed and
+  its result the command's `--json` answer. Per-target tools (one per method
+  and function, as `Mcp.serve` makes for functions) are an option to weigh
+  (Open questions), not the default.
 - Streaming calls return their elements and end as one result (MCP has no
   streams), bounded by `--max-elements`.
 - Over `--url`, headers come from the module, `-H` or `--target`.
@@ -41,9 +44,217 @@ the inspection tools are offered.
 
 - A test connects an MCP client to `shem mcp` and lists tools, calls a method
   and a function, and is refused a write without `--allow-writes`.
+- The same test over `--url` against `Http.handler`, and on the Cloudflare
+  and Golem providers' tests for one method call.
 - Documented in guides/cli.md, with a configuration snippet.
+
+## Spec
+
+**Form.** `shem mcp [--allow-writes] [--max-elements <n>]`, with the shared
+`--app`, `--url`, `-H` (and `--provider`, `--target` once tickets 57 and 78
+land). It serves MCP over stdio until the client closes stdin.
+
+**Where it runs.** In process, the module's Layer is built once, at start,
+and lives until `shem mcp` ends: so on `ShemProvider.memory` what `create`,
+`submit` and `trigger` leave lasts the session (unlike separate `shem`
+commands), and timers fire while it runs. With `--url`, each tool is a
+request to the deployment, its module optional: without one, `list` and
+`describe` are not offered (no router lists an application's API,
+decision 487) and the start line says so.
+
+**Tools.** Each is one command; its result is that command's answer.
+
+| Tool | Input | Offered |
+| --- | --- | --- |
+| `list` | `target?` | with a module |
+| `describe` | `target`, `method?` | with a module |
+| `call` | target fields, `argument?`, `elements?`, `idempotencyKey?` | writes |
+| `trigger` | target fields, `argument?`, `at?`, `idempotencyKey?` | writes |
+| `create` | `actor`, `argument?` | writes |
+| `submit` | target fields, `argument?`, `idempotencyKey?` | writes |
+| `attach` | `receipt` | writes |
+
+The target fields name a method or a function, by form, never by
+guessing: `function` (a name), or `actor`, `method` and exactly one of
+`key` (the constructor's argument as JSON; `null` for a singleton) or `id`
+(a key as Shem prints it, `create:...`). `at` is RFC 3339. Each tool's
+`description` says what it does and its limits; read-only tools carry
+MCP's `readOnlyHint`. Inspection tools (`inspect`, `actors`, `calls`)
+join as tickets 65 to 67 land, each the command's `--json` answer; `events`
+(ticket 68) returns what arrived within a bounded wait.
+
+`attach` counts as a write: an attached request is the invocation's call,
+and a client that goes away from it interrupts the invocation
+(guides/http.md, Creating and receipts).
+
+**Results.** `structuredContent` is the answer's JSON with its `status`
+(the HTTP status, or none when nothing answered); the text content holds
+the same, compact, for clients that read only text.
+
+- Done: `{ "status": 200, "result": ... }`; a stream `{ "status": 200,
+  "elements": [ ... ], "result": ... }`; `create` `{ "key": ... }`;
+  `submit` the receipt; `trigger` `{ "status": 202 }` (with `at` echoed).
+- Not done (`isError: true`): the wire's body as it is (`{"error": ...,
+  "issues": [...]}`, `{"interrupted": true}`, `{"defect": ...}`) with its
+  status, plus `hint`, the line `shem` gives on stderr (`counter has:
+  next, add; did you mean next?`); `{"unreachable": "..."}` when `--url`
+  cannot be reached or what answered is not Shem; 401 and 403 as the
+  wire answers them.
+- Every call, trigger and submit result carries its `idempotencyKey`, so
+  an agent can retry a call cut off as the same call.
+- A stream past `--max-elements` (default 1000) stops being read, which
+  interrupts the call as any caller going away does; the result is
+  `{ "elements": [first n], "truncated": true }`, said in `call`'s
+  description. A client's MCP cancellation interrupts the call the same
+  way. `shem mcp` sets no deadline of its own, as no provider does.
+- A receiving method takes `elements` (an array), sent as NDJSON element
+  lines after the argument, the body then ended; `elements` on any other
+  target is refused (`isError`, status 400 in Shem's words).
+
+**Gating.** Shem does not know which methods only read, so every call is a
+write. Without `--allow-writes`, write tools are not listed, and calling
+one by name answers `isError` saying `--allow-writes` enables it.
+
+**Output.** stdout carries MCP's JSON-RPC only, never anything else.
+stderr: a start line (`shem: mcp: 2 actors, 4 functions, read-only (give
+--allow-writes to call)`), `shem:` messages, and nothing per call.
+
+**Exit codes.** 0 when the client closes stdin. 2 a usage mistake at start
+(the flags, no module and no `--url`, a bad `--url`). 3 in process, the
+application did not start (its Layer failed): said once, before serving.
+130 on a signal. Per-call failures never end the server: they are tool
+results.
+
+**Providers.** Each tool is a route, so the tools answer alike on every
+provider: memory, SQLite (in process or `--provider`), Cluster through a
+runner's `Http.handler` (`--url`), the Cloudflare Worker and Golem's
+router (`--url`, or `cloudflare-local`/`golem-local` with ticket 57). The
+memory provider's limit (nothing outlives the process) holds for the
+server's life, not per call; the start line notes it as `shem` does.
+
+**Refuses.** `--allow-writes` is the only way to call; `--json`,
+`--idempotency-key` and `--at` as flags (they are tool inputs);
+`--max-elements` under 1.
+
+**Open questions.**
+
+- Per-target tools (`counter.add` with its own input schema) would put
+  every Schema in `tools/list`, which agents read first; they also crowd
+  an agent's context for a large application. Rivet's MCP keeps two
+  generic tools (shem-cli-landscape.md, Rivet). A `--tools per-target`
+  option, or a method annotation, is to weigh.
+- A definition-level read-only mark (MCP's `readOnlyHint`) would let
+  reads through without `--allow-writes`; Convex tiers production access
+  (shem-cli-landscape.md, Convex). Not proposed here.
+- An HTTP transport (`--port`), as Inngest's Dev Server and Golem's
+  server offer (shem-cli-landscape.md): stdio first.
+- `elements` for receiving methods goes beyond the command line, which
+  cannot send them yet (guides/cli.md, Limits); if the CLI gains `@-`
+  elements, they should match.
+
+## Use cases
+
+- A developer adds `shem mcp --allow-writes` to Claude Code, and the
+  agent lists the application, describes `counter add`, and calls it
+  while debugging a method.
+- A coding agent investigating a production bug gets a read-only server
+  over `--url` and `-H` with the token: it can describe and inspect, and
+  cannot call anything that changes state.
+- An agent tests a change end to end in one session on memory: `create`,
+  then `call` with the key, then `submit` and `attach`, all in one
+  process, so nothing is lost between steps.
+- An agent compares providers by running two servers, one in process and
+  one with `--url` to a Cloudflare preview, and calling the same target
+  on each.
+- A CI job drives `shem mcp` with an MCP client library as a contract
+  test of the tools an agent will see.
+
+## Help sketch
+
+```text
+DESCRIPTION
+  serve the application to coding agents over MCP (stdio): list,
+  describe, and with --allow-writes call, trigger, create, submit and
+  attach; read-only by default
+
+USAGE
+  shem mcp [flags]
+
+FLAGS
+  --allow-writes          offer call, trigger, create, submit and
+                          attach (Shem cannot tell a read from a write)
+  --max-elements n        stop reading a stream after n elements
+                          (default 1000); the call is interrupted
+
+INHERITED FLAGS
+  --app module                  the application module (default:
+                                $SHEM_APP, else "shem": {"app": ...}
+                                in the nearest package.json)
+  --url base                    serve a deployment's routes (default:
+                                $SHEM_URL)
+  --header, -H 'Name: value'    send a header with --url (repeatable)
+
+GLOBAL FLAGS
+  --help, -h       Show help information
+  --version, -v    Show version information
+
+$ claude mcp add shem -- npx shem mcp --allow-writes
+$ shem mcp < /dev/null
+shem: mcp: 2 actors, 4 functions, read-only (give --allow-writes to
+call)
+(exit 0 when stdin closes)
+
+.mcp.json:
+  { "mcpServers": { "shem": { "command": "npx",
+      "args": ["shem", "mcp", "--app", "./dist/app.js"] } } }
+```
+
+The `claude mcp add` spelling and the `.mcp.json` shape are to be checked
+against Claude Code's documentation when writing the guide.
+
+## Acceptance criteria
+
+1. An MCP client on `shem mcp` (test/cli-app.ts) lists exactly `list` and
+   `describe`, both with `readOnlyHint`; with `--allow-writes`, all seven.
+2. `call` with `actor: counter, key: {start: 0}, method: add,
+   argument: {by: 2}` answers `{status: 200, result: 2, idempotencyKey}`.
+3. `call` with `function: greet` answers its result; `function: countdown`
+   answers its elements and result.
+4. In one session on memory, `create` then `call` with the printed `id`
+   answers (the actor outlives the tool call); `submit` then `attach`
+   with its receipt answers the result.
+5. Without `--allow-writes`, calling `call` by name answers `isError`
+   naming the flag, and nothing runs (the actor's state is unchanged).
+6. A target given both `key` and `id`, or neither, or `elements` for a
+   method that does not receive: `isError`, status 400, Shem's words.
+7. No such actor, method or function: `isError`, status 404, the wire's
+   error and the `hint`.
+8. A method that fails (`counter fail`): `isError`, status 422,
+   `{error: "nope"}`; a defect, status 500.
+9. `ticker count` with `to: 5` and `--max-elements 2`: two elements,
+   `truncated: true`.
+10. `counter feed` with `elements: [1, 2, 0]` answers its result.
+11. A client cancellation of a running call interrupts it; the result
+    (if sent) says `{interrupted: true}` with the idempotency key.
+12. Over `--url` without a module: `list` and `describe` are absent and
+    the start line says why; calls answer as in process. A dead `--url`:
+    `isError` with `unreachable`, the server keeps running.
+13. A module whose Layer fails (test/cli-app-broken.ts): one `shem:` line,
+    exit 3, before any MCP message. No module and no `--url`: exit 2.
+14. Nothing but JSON-RPC is ever written to stdout (checked over a whole
+    session, including errors).
+15. Closing stdin exits 0 and closes the Layer's scope.
+16. One method call passes over `--url` against the Cloudflare Worker
+    (Miniflare) and Golem's router in their providers' tests.
+17. guides/cli.md documents `shem mcp`, its tools and results, gating,
+    the stream bound, and a configuration snippet.
 
 ## Log
 
 - 2026-12-16: proposed in research/shem-cli-roadmap.md, accepted for
   write-up by John (decision 495).
+- 2026-12-16: spec, use cases, help sketch and acceptance criteria added
+  (research by an agent).
+- 2026-12-16: Expected adds `trigger` and `create` (each a route the CLI
+  has); Plan names generic tools over effect/ai's MCP server, per-target
+  tools an open question; Done when adds `--url` and provider runs.
