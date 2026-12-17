@@ -7,7 +7,7 @@ area: [docs, website]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495]
+decisions: [495, 496]
 resolution: null
 closed_by: null
 ---
@@ -103,8 +103,7 @@ How an agent gets it:
   in the installed package, so it matches that version), or with
   `--path` the folder's path, so `cp -r "$(shem skill --path)"
   .claude/skills/` installs it. It reads no module and calls nothing;
-  it exits 0. This is a proposal for John (open question below);
-  without it, guides/cli.md gives the download URL.
+  it exits 0. Approved by John (decision 496).
 - The website serves the folder's files at a fixed URL, listed in
   `llms.txt`.
 
@@ -115,10 +114,6 @@ provider pages.
 
 Open questions:
 
-- Whether to add `shem skill` (Wrangler installs skills with a global
-  `--install-skills`, research/shem-cli-landscape.md, Cloudflare
-  Wrangler; a command that only prints is the smaller step and writes
-  into no agent's folders).
 - Where the skill's folder lives in code/ (**inference:**
   `code/shem/skills/shem/`, shipped in the package's files).
 - Whether one skill or two (using an application versus writing one with
@@ -189,3 +184,4 @@ EXAMPLES
 - 2026-12-16: spec, use cases, help sketch and acceptance criteria added
   (research by an agent).
   Corrected Problem, Expected and Plan: `llms.txt` already exists.
+- 2026-12-16: John approved `shem skill` (decision 496).

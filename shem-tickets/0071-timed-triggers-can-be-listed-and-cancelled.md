@@ -7,7 +7,7 @@ area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495]
+decisions: [495, 496]
 resolution: null
 closed_by: null
 ---
@@ -29,10 +29,15 @@ lists timers, and `shem timers cancel <timer>` (routes `POST
 
 ## Plan
 
-- Ids are the provider's timer ids, opaque; each provider can find and drop
-  its own.
+- Ids are opaque, and native first (decision 496,
+  research/shem-provider-native-listing.md): Shem's own timer ids wherever
+  Shem keeps the timers (memory, SQLite, Cloudflare, Golem actors:
+  `Timer.id` or `seq` exist); Cluster's `Later.id`; on Golem, a function's
+  scheduled invocation's idempotency key. Cloudflare has no timer ids of its
+  own (one alarm per object), so its ids are Shem's list's. Each provider
+  finds and drops its own.
 - Client API too: `Fn.client(F).triggerAt` and actors' `triggerAt` return the
-  id (a breaking change: decide whether to add a new method instead).
+  timer reference (John, decision 496), not a new method beside it.
 
 ## Done when
 
@@ -50,9 +55,9 @@ fired.
   `{"actor":{"actor":"counter","key":"arg:{\"start\":0}"},
   "method":"add","timer":"t-5c1e..."}` for an actor's method, and
   `{"function":"remind","timer":"t-91aa..."}` for a function. The id is
-  not the idempotency key (the same key given twice makes two timers),
-  and it is unguessable, since holding the reference is what lets one
-  cancel. (The target in the reference lets a router find the object or
+  not the caller's idempotency key (the same key given twice makes two
+  timers), and it is unguessable, since holding the reference is what lets
+  one cancel. (The target in the reference lets a router find the object or
   agent that keeps the timer; inference from where Cloudflare and Golem
   keep them, README, Durability and Providers.)
 - **The 202.** A request with `Trigger-At` answers 202 as today
@@ -97,16 +102,27 @@ fired.
   - Cluster: a persisted message; whether one can be removed or must be
     marked so delivery skips it is open (below).
   - Cloudflare: the actor's or function object's storage and alarm
-    (shem-cloudflare README); the router sends the cancel to that object.
-  - Golem: a scheduled invocation (README, Providers). Whether Golem's
-    `agent cancel-invocation` (drop a queued call by idempotency key,
-    research/shem-cli-landscape.md) applies to a scheduled one is not
-    verified; failing that, the agent skips a cancelled id when it fires.
+    (shem-cloudflare README). An object has one alarm, which `setAlarm()`
+    replaces, so the timers are Shem's own list in storage, the alarm set
+    to the earliest; the router sends the cancel to that object, which
+    drops the timer from its list and resets the alarm.
+  - Golem: an actor's timers are in its own snapshot (`timers`, each
+    `PendingTimer { at, seq, wire }`), with a scheduled `deliver` only to
+    wake it, so cancel drops the timer from `timers`; the wake finds
+    nothing due. A function's `triggerAt` is a scheduled invocation of a
+    new worker agent: the SDK's `scheduleCancelableInvocation` returns its
+    idempotency key and a `CancellationToken` whose `cancel()` cancels it,
+    used while the scheduling agent holds the token; else (a token is
+    unlikely to survive a restore from Shem's snapshot: unverified) a
+    cancelled-id mark the worker checks when it runs. Whether Golem's REST
+    `DELETE .../invocations/{idempotency_key}` (`agent cancel-invocation`)
+    applies to a scheduled invocation is still not verified, and not
+    needed.
 - **Client API.** `triggerAt` (an actor method's, `Fn.client(F)`'s) returns
   the reference, and a cancel takes it. Changing `triggerAt`'s result from
   `void` to the reference compiles for callers that ignore it, and breaks
-  only code that names the type `Effect<void>` (inference); see the open
-  questions.
+  only code that names the type `Effect<void>` (inference). John chose
+  this over a new method (decision 496).
 - **Out of scope.** Timers inside an actor (`Timer.Sleep`, a durable
   schedule) are its own state, changed by its methods, not cancelled from
   outside.
@@ -120,8 +136,6 @@ Open questions:
   `/fn/<name>/timers/<id>/cancel` still meets an actor named `fn` with a
   method `timers` and a receipt handle `cancel`, so timer ids must never
   be `receipts` (a `t-` prefix suffices).
-- `triggerAt` returning the reference, or a new method beside it (names by
-  form, one meaning per suffix). John to decide.
 - Whether `shem timers` also gets `list` (as an alias of `shem calls
   --timers`) and whether timer cancel should fold into `shem cancel`
   (one verb for a receipt or a timer).
@@ -216,3 +230,8 @@ EXAMPLES
   (research by an agent). Expected tightened: the route is target-scoped
   (`/timers/<id>/cancel` is read as actor `timers`, method `cancel`) and the
   202 carries a reference.
+- 2026-12-16: John: `triggerAt` returns the timer reference (decision
+  496).
+- 2026-12-16: native-first listing and metadata (decision 496,
+  research/shem-provider-native-listing.md); Cloudflare enumerates by its
+  REST API.
