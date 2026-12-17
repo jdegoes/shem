@@ -246,3 +246,17 @@ EXAMPLES
   of its sh blocks against test/cli-app.ts with the exit code it states
   (exit 5's meaning joins the skill's exit codes with the first command
   that writes it).
+- 2026-12-17: probed by the coordinator on a throwaway local server
+  (Golem CLI and server 1.6.4; an Effect agent with snapshots, revisions
+  0 and 1): a manual update of an existing agent to the earlier revision
+  (`golem agent update <agent> manual 0`) succeeds and is applied, its
+  state carried from the snapshot (the next call answered the old code
+  with the count kept); an automatic one fails with UPDATE_REPLAY_FAILED
+  once the agent's history differs (the agent stays put), and succeeds
+  for an agent never called. `golem deploy --revision 0` alone moves the
+  component's current revision but leaves existing agents on the later
+  one; new agents start on the earlier. So `shem rollback golem` moves
+  actors back by manual updates to the earlier revision, as the deploy's
+  agent updates already do forward (the `<` filter in
+  update-agents.mjs, after ticket 13's rewrite, becomes "not on the
+  target").
