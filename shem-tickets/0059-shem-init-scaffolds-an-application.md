@@ -274,3 +274,8 @@ EXAMPLES
   checkout's, so `init` names the checkout's shem-golem, and the check
   wanted the clone's path. It now asks for a `file:` dependency on a
   directory holding the shem-golem package.
+- 2026-12-17: tightened on main-18's review: the dependency's real path
+  must be the shem-golem beside the real path of the shem that ran
+  `init` (this package, or the checkout's in parallel's clone);
+  CLI-INIT-GL1-MUTANT shows another copy of shem-golem is caught. Both
+  pass alone and in parallel's clone (setup part).

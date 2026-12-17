@@ -8,7 +8,7 @@
 //
 // Each check prints `ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -44,11 +44,17 @@ runWithChildren(async (spawn) => {
   const own = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
   assert.deepEqual(pkg.shem, { app: "./dist/app.js", provider: "golem-local" })
   assert.equal(pkg.dependencies["@golemcloud/effect-golem"], own.dependencies["@golemcloud/effect-golem"], "the SDK at this package's version")
-  // (the shem-golem beside the shem that ran init: this package, or, in test:parallel's clone, whose core is a link to
-  // the checkout's, the checkout's own copy of it)
-  const dep = pkg.dependencies["shem-golem"]
-  assert.ok(typeof dep === "string" && dep.startsWith("file:"), `shem-golem is a file: dependency: ${dep}`)
-  assert.equal(JSON.parse(readFileSync(join(dep.slice(5), "package.json"), "utf8")).name, "shem-golem", `${dep} is shem-golem`)
+  // (the shem-golem beside the shem that ran init, by real path: this package, or, in test:parallel's clone, whose core
+  // is a link to the checkout's, the checkout's own one; a stale or other copy fails, as CLI-INIT-GL1-MUTANT shows)
+  const ours = realpathSync(join(dirname(realpathSync(join(root, "..", "shem"))), "shem-golem"))
+  const isOurs = (dep) => typeof dep === "string" && dep.startsWith("file:") && existsSync(dep.slice(5)) && realpathSync(dep.slice(5)) === ours
+  assert.ok(isOurs(pkg.dependencies["shem-golem"]), `shem-golem is file:${ours}: ${pkg.dependencies["shem-golem"]}`)
+  // (the mutant: init naming another copy of shem-golem, its package.json the same, is caught)
+  const other = join(tmp, "other-shem-golem")
+  mkdirSync(other)
+  cpSync(join(ours, "package.json"), join(other, "package.json"))
+  assert.ok(!isOurs(`file:${other}`), "CLI-INIT-GL1-MUTANT: another copy of shem-golem passed the check")
+  console.log("ok - CLI-INIT-GL1-MUTANT init naming another copy of shem-golem is caught")
   await npm("install", "--prefer-offline")
   await npm("run", "build")
   assert.match((await npm("test")).out.join("\n"), /pass 3\n[^]*fail 0\n/, "its 3 tests pass")
