@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { runWithChildren, type Spawn, spawnChild } from "./children.js"
-import { capturedPromise as run, type Captured } from "./cli-capture.js"
+import { capturedPromise as run, type Captured, shownText } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
@@ -102,7 +102,8 @@ const devIn = async (spawn: Spawn, cwd: string, args: ReadonlyArray<string>, env
     if (exited || Date.now() > until) throw new Error(`dev did not start: ${err}`)
   const url = (JSON.parse(lines(out)[0]!) as { url: string }).url
   await waitFor("the ports file", () => { try { return (JSON.parse(readFileSync(ports, "utf8")) as { url: string }).url === url } catch { return false } })
-  return { child, url, out: () => lines(out), err: () => err, ended }
+  const runArgs = ["dev", "--port", "0", "--ports-file", ports, "--json", ...args]
+  return { child, url, out: () => lines(out), err: () => shownText(runArgs, out, err), ended }
 }
 /** The JSON lines dev printed after its start object, from the `from`th on. */
 const reloads = (d: Dev) => d.out().slice(1).map((l) => JSON.parse(l) as { reloaded: boolean; stage?: string; error?: string; ms?: number })

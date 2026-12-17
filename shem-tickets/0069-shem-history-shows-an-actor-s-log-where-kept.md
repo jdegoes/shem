@@ -6,7 +6,7 @@ kind: feature
 area: [core, http, provider-golem, provider-cluster, provider-cloudflare, docs]
 assignee: unassigned
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495, 496, 501]
 resolution: null
 closed_by: null
@@ -238,3 +238,17 @@ EXAMPLES
   pending John).
 - 2026-12-16: John approved exit 5 and the reverse-proxy limit (decision
   501).
+- 2026-12-17: ticket 79 (shem output-schema) is in: add `history`'s outputs to
+  `OUTPUTS` in `code/shem/src/shem/cli/outputs.ts` in the same commit that
+  adds the command (its stdout's Schema, `stdoutJson`, its stderr, a
+  `passthrough` or `prompt` where it has one), documented in guides/cli.md's
+  Output reference and copied to the website (`npm run output-schema` in
+  shem-website). The tests enforce it: root.ts's `commandNames` does not
+  compile without the entry, test/cli-output.ts (OUT1) fails on a command in
+  the tree without one, and the checker every CLI capture runs
+  (test/cli-capture.ts) fails on a line its entry does not describe. Use the
+  shared `--json` flag (`(yield* root).json`; effect/cli refuses a command's
+  own `--json` beside it) and `say(kind, text)` (errors.ts) for its own stderr
+  lines. A refusal where the provider cannot serve the command writes
+  `Unsupported` (`$defs`, exit 5) and its `Message` kind `unsupported`; ticket
+  79's criterion 5 (the 501 and 403 refusals, validated) closes with these.

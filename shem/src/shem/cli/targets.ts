@@ -5,9 +5,10 @@
  * platform into one (for `deploy`, tickets 75 and 76).
  */
 import { Config, Console, Effect, FileSystem, Option, Path } from "effect"
-import { Command, Flag } from "effect/cli"
-import { closest, firstLine, mistake } from "./errors.js"
+import { Command } from "effect/cli"
+import { closest, firstLine, mistake, say } from "./errors.js"
 import { printJson } from "./output.js"
+import { root } from "./shared.js"
 
 /** One named target, as its file has it (`${NAME}` unexpanded), and the file it is in. */
 export interface NamedTarget {
@@ -202,12 +203,12 @@ export const warnLiterals = (t: NamedTarget, sent: ReadonlyArray<string>, url: b
     const v = t.headers?.[h]
     if (v === undefined || !CREDENTIAL.test(h) || namesVariable(v)) continue
     const what = /^authorization$/i.test(h) ? "token" : /^proxy-authorization$/i.test(h) ? "proxy_token" : h
-    yield* Console.error(`shem: warning: target "${t.name}" holds a literal ${h} header; name an environment variable, ${variableFor(t, what)}`)
+    yield* say("note", `warning: target "${t.name}" holds a literal ${h} header; name an environment variable, ${variableFor(t, what)}`)
   }
   if (url && t.url !== undefined) {
     const m = /^[a-z][a-z0-9+.-]*:\/\/[^/@?#]*:([^/@?#]*)@/i.exec(t.url)
     if (m !== null && m[1] !== "" && !namesVariable(m[1]!))
-      yield* Console.error(`shem: warning: target "${t.name}" holds a password in its url; name an environment variable, ${variableFor(t, "password")}`)
+      yield* say("note", `warning: target "${t.name}" holds a password in its url; name an environment variable, ${variableFor(t, "password")}`)
   }
 })
 
@@ -259,12 +260,12 @@ export const recordDeployment = (name: string, deployed: { readonly url: string;
 
 /** A url as listed: a literal password in it shown as `***`, as a header's value is never shown. */
 const shownUrl = (url: string) => url.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/@?#:]*:)([^/@?#]*)@/i, (all, user: string, pass: string) => namesVariable(pass) ? all : `${user}***@`)
-const jsonFlag = Flag.Boolean("json").pipe(Flag.withDescription("the targets as JSON (header names only, never values)"), Flag.withoutNegation, Flag.withDefault(false))
 
-export const targets = Command.make("targets", { json: jsonFlag }, ({ json }) => Effect.gen(function* () {
+export const targets = Command.make("targets", {}, () => Effect.gen(function* () {
+  const { json } = yield* root
   const found = yield* targetFile
   if (Option.isNone(found)) {
-    yield* Console.error(`shem: note: no targets: ${NO_FILE} in ${(yield* Path.Path).resolve(".")} or a folder above it`)
+    yield* say("note", `note: no targets: ${NO_FILE} in ${(yield* Path.Path).resolve(".")} or a folder above it`)
     return json ? yield* printJson([]) : undefined
   }
   const ts = found.value.targets
@@ -273,7 +274,7 @@ export const targets = Command.make("targets", { json: jsonFlag }, ({ json }) =>
   const rows = ts.map((t) => [t.name, t.url === undefined ? t.provider! : shownUrl(t.url), t.url === undefined ? "(in process)" : t.provider ?? "", Object.keys(t.headers ?? {}).join(", ")])
   const widths = [0, 1, 2].map((i) => Math.max(...rows.map((r) => r[i]!.length)))
   for (const r of rows) yield* Console.log(r.map((c, i) => i < 3 ? c.padEnd(widths[i]!) : c).join("  ").trimEnd())
-  yield* Console.error(`shem: note: from ${found.value.file}`)
+  yield* say("note", `note: from ${found.value.file}`)
 })).pipe(
   Command.withDescription([
     "list the named targets (shem.json, or \"shem\": {\"targets\"} in the nearest package.json); --target <name> on any command uses one",
@@ -285,5 +286,6 @@ export const targets = Command.make("targets", { json: jsonFlag }, ({ json }) =>
   ].join("\n")),
   Command.withExamples([
     { command: "shem targets", description: "each target: name, url (or in-process provider), provider, header names" },
+    { command: "shem targets --json", description: "the targets as JSON (header names only, never values)" },
     { command: "shem call counter '{\"start\":0}' next --target staging", description: "a call to the target staging" }
   ]))

@@ -1,13 +1,13 @@
 /** Reaching the application: built here (its Layer, then its `Http.handler`) or a deployment over `--url` (fetch),
  *  with the headers and idempotency key a request carries. */
-import { Config, Console, Context, Effect, Option, Path, Scope, Stdio } from "effect"
+import { Config, Context, Effect, Option, Path, Scope, Stdio } from "effect"
 import type { ActorDefinitionBase } from "../internal/actor.js"
 import { ShemProvider, SYSTEM } from "../internal/launch.js"
 import * as Http from "../Http.js"
 import { fresh } from "../Idempotency.js"
 import { type App, appKey } from "./app.js"
 import { type Located, locatedApplicationOf, nearestPackage, NO_MODULE } from "./module.js"
-import { Done, firstLine, mistake, prettyCause } from "./errors.js"
+import { Done, firstLine, mistake, say, prettyCause } from "./errors.js"
 import { choiceOf, frontOf, open, type ProviderName, type Run } from "./provider.js"
 import { expand, type NamedTarget, selectedTarget, warnLiterals } from "./targets.js"
 import { version } from "./version.js"
@@ -170,7 +170,7 @@ export const started = (app: App, run: Run, options?: { readonly refusal?: strin
   const context = opened.context
   // (a Layer that lacks an implementation it lists, unchecked in JavaScript, fails here: the application did not start)
   const handle = yield* Effect.provideContext(Http.handler(...(a.definitions as ReadonlyArray<ActorDefinitionBase<any, any, any>>)) as Effect.Effect<Http.Handler, never, any>, context).pipe(
-    Effect.catchCause((cause) => Effect.andThen(Console.error(`shem: the application did not start: ${prettyCause(cause).replace(/^Service not found: shem\/fn\/(.*)$/, "its Layer does not implement fn/$1").replace(/^Service not found: shem\/actor\/(.*)$/, "its Layer does not host $1")}`), Effect.fail(new Done({ code: 3 })))))
+    Effect.catchCause((cause) => Effect.andThen(say("not-started", `the application did not start: ${prettyCause(cause).replace(/^Service not found: shem\/fn\/(.*)$/, "its Layer does not implement fn/$1").replace(/^Service not found: shem\/actor\/(.*)$/, "its Layer does not host $1")}`), Effect.fail(new Done({ code: 3 })))))
   // (what create, submit and trigger leave behind lives in the provider, which, on memory, ends with this process)
   const provider = Context.getOrUndefined(context as Context.Context<ShemProvider>, ShemProvider) as { readonly platform?: string; readonly [SYSTEM]?: { readonly store?: unknown } } | undefined
   const local = provider?.platform === "memory" && provider[SYSTEM] !== undefined
@@ -216,7 +216,7 @@ export interface Connection {
 export const connect = (where: Where): Effect.Effect<Connection, Done, Scope.Scope> => Effect.gen(function* () {
   if (Option.isSome(where.url)) {
     const send: Connection["send"] = (path, init) => sent(where, path, init).pipe(Effect.catch((u) =>
-      Effect.andThen(Console.error(u.unsent ? `shem: cannot reach ${u.base}: ${u.message}` : `shem: the connection to ${u.base} was lost: ${u.message}`),
+      Effect.andThen(say("unreachable", u.unsent ? `cannot reach ${u.base}: ${u.message}` : `the connection to ${u.base} was lost: ${u.message}`),
         Effect.fail(new Done({ code: 3, cutOff: !u.unsent })))))
     return { memory: false, includesProvider: true, send }
   }
@@ -226,7 +226,7 @@ export const connect = (where: Where): Effect.Effect<Connection, Done, Scope.Sco
     try: (signal) => handle(new Request(`http://shem${path}`, { method: "POST", headers: init.headers, signal, ...(init.body === undefined ? {} : { body: new TextEncoder().encode(init.body) }) })),
     catch: (e) => e
   }).pipe(here ? Effect.orDie : Effect.catch((e) =>
-    Effect.andThen(Console.error(`shem: the connection to ${platform} was lost: ${firstLine(e)}`), Effect.fail(new Done({ code: 3, cutOff: true })))))
+    Effect.andThen(say("unreachable", `the connection to ${platform} was lost: ${firstLine(e)}`), Effect.fail(new Done({ code: 3, cutOff: true })))))
   return { memory, includesProvider, send }
 })
 /** A request to the application, and its answer (`connect`, then one `send`). `use` reads the answer while the
@@ -236,6 +236,6 @@ export const exchange = <A>(where: Where, path: string, init: { readonly body?: 
   const connection = yield* connect(where)
   const done = yield* use(yield* connection.send(path, init))
   if (init.keeps !== undefined && connection.memory)
-    yield* Console.error(`shem: note: this application is on ShemProvider.memory, which keeps nothing past this process: ${init.keeps} ends with it; to keep it, ${connection.includesProvider ? "" : "choose --provider sqlite, or "}run the application with shem serve and add its --url`)
+    yield* say("note", `note: this application is on ShemProvider.memory, which keeps nothing past this process: ${init.keeps} ends with it; to keep it, ${connection.includesProvider ? "" : "choose --provider sqlite, or "}run the application with shem serve and add its --url`)
   return done
 }))

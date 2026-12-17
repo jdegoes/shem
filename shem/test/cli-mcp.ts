@@ -254,15 +254,19 @@ const main = async () => {
   const none = await run(["mcp"])
   assert.deepEqual([none.code, none.out], [2, ""], "no module and no --url: exit 2")
   assert.match(none.err, /no application module/)
-  for (const args of [["--max-elements", "0"], ["--json"], ["--idempotency-key", "k"], ["--at", "2026-12-24T09:00:00Z"]]) {
+  for (const args of [["--max-elements", "0"], ["--idempotency-key", "k"], ["--at", "2026-12-24T09:00:00Z"]]) {
     const r = await run(["mcp", "--app", app, ...args])
     assert.deepEqual([r.code, r.out], [2, ""], `${args.join(" ")}: exit 2 (${r.err})`)
   }
+  // (--json, every command's (ticket 79): its own lines as JSON, stdout still only JSON-RPC)
+  const asJson = await run(["mcp", "--app", app, "--json"])
+  assert.deepEqual([asJson.code, asJson.out], [0, ""], `--json: exit 0 (${asJson.err})`)
+  assert.deepEqual(asJson.err.trim().split("\n").map((l) => (JSON.parse(l) as { kind: string }).kind), ["step", "note"], "--json: the start line and memory's note as JSON")
   const empty = await run(["mcp", "--app", app])
   assert.deepEqual([empty.code, empty.out], [0, ""], "stdin closed at once: exit 0, nothing on stdout")
   assert.ok(everyLine.length > 50, "the sessions wrote")
   for (const l of everyLine) assert.equal((JSON.parse(l) as { jsonrpc?: string }).jsonrpc, "2.0", `stdout carries only JSON-RPC: ${l.slice(0, 200)}`)
-  ok("MCP9 a Layer that fails: one shem: line, exit 3, before any MCP message; no module and no --url, --max-elements 0, --json, --idempotency-key or --at: exit 2; over every session stdout carried only JSON-RPC")
+  ok("MCP9 a Layer that fails: one shem: line, exit 3, before any MCP message; no module and no --url, --max-elements 0, --idempotency-key or --at: exit 2 (--json: its lines as JSON); over every session stdout carried only JSON-RPC")
 }
 
 void main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })

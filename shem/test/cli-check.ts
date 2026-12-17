@@ -194,7 +194,7 @@ runWithChildren(async (spawn) => {
   expect(kept, 0, "--keep")
   const store = verdict(kept).runs.find((r) => r.provider === "sqlite")!.kept!
   assert.ok(store.startsWith(scratch) && store.endsWith("store.db") && existsSync(store), "sqlite's store kept")
-  assert.deepEqual(kept.err, ["shem: note: memory keeps nothing past its run", `shem: kept sqlite: ${store}`])
+  assert.deepEqual(kept.err, [JSON.stringify({ shem: "note: memory keeps nothing past its run", kind: "note" }), JSON.stringify({ shem: `kept sqlite: ${store}`, kind: "step" })], "with --json, its lines as JSON")
   assert.deepEqual(leftBehind().length, 1, "only sqlite's folder")
   ok("CHECK9 --keep leaves each store and prints where (memory keeps nothing); without it nothing is left behind")
 

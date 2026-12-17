@@ -17,7 +17,7 @@ import { dirname, join } from "node:path"
 import type { App } from "./app.js"
 import { appKey } from "./app.js"
 import { Tree } from "./completion.js"
-import { closest, Done, mistake } from "./errors.js"
+import { closest, Done, JsonMessages, mistake, say, shemTextOf } from "./errors.js"
 import { locatedApplicationOf, NO_MODULE } from "./module.js"
 import { onTerminal } from "./output.js"
 import { type Choice, formOf, Launchers, open, type Opened, Preopened, type ProviderName, type Run, shownPath } from "./provider.js"
@@ -67,8 +67,8 @@ export const normalize = (stdout: string, stderr: string): { readonly stdout: st
   const out = text(stdout)
   return { stdout: out, stderr: text(stderr) }
 }
-/** A `shem: note:` line: shown, not compared. */
-const isNote = (l: string) => l.startsWith("shem: note:")
+/** A `shem: note:` line (or its JSON form, with --json): shown, not compared. */
+const isNote = (l: string) => (shemTextOf(l) ?? "").startsWith("note:")
 const withoutNotes = (stderr: string) => stderr.split("\n").filter((l) => !isNote(l)).join("\n")
 
 // ---------------------------------------------------------------- a run
@@ -127,12 +127,13 @@ const runOn = (provider: ProviderName, command: ReadonlyArray<string>, app: App,
       Effect.provideService(Stdio.Stdio, stdio))
     return { code, ms: Date.now() - t0 }
   }))
-  const exit = yield* Effect.exit(Effect.timeoutOption(body, timeoutMs))
+  // (the provider's lines as text, whatever check's own --json: the nested command's own --json decides its lines)
+  const exit = yield* Effect.exit(Effect.timeoutOption(body, timeoutMs).pipe(Effect.provideService(JsonMessages, false)))
   const kept = keep && provider !== "memory" ? (stored ?? (file ?? dir)) : undefined
   if (kept === undefined) yield* Effect.sync(() => rmSync(dir, { recursive: true, force: true }))
   const notes = err.filter(isNote)
   if (Exit.isFailure(exit) || Option.isNone(exit.value)) {
-    const said = err.filter((l) => !isNote(l)).map((l) => l.replace(/^shem: /, "").replace(`${provider} did not start: `, ""))
+    const said = err.filter((l) => !isNote(l)).map((l) => (shemTextOf(l) ?? l).replace(`${provider} did not start: `, ""))
     const error = Exit.isSuccess(exit) ? `timed out after ${shownMs(timeoutMs)}${started ? " (started; the command did not end)" : " (starting)"}`
       : said[0] ?? `did not start: ${Cause.pretty(exit.cause).split("\n")[0]}`
     return { _tag: "Failed", run: { provider, error, notes, kept } satisfies Failed } as const
@@ -233,7 +234,7 @@ const providersOf = (text: string, module: Option.Option<string>) => Effect.gen(
         catch: (e) => e instanceof Error ? e.message.split("\n")[0]! : String(e)
       }).pipe(Effect.flip, Effect.option)
       if (Option.isNone(why)) chosen.push(name)
-      else yield* Console.error(`shem: note: --providers all leaves out ${name}: ${why.value}`)
+      else yield* say("note", `note: --providers all leaves out ${name}: ${why.value}`)
     }
     return chosen
   }
@@ -258,8 +259,7 @@ export const check = Command.make("check", {
   providers: Flag.String("providers").pipe(Flag.withMetavar("list"),
     Flag.withDescription("memory, sqlite, cloudflare-local, golem-local, or all (default memory,sqlite)"), Flag.withDefault("memory,sqlite")),
   timeout: Flag.String("timeout").pipe(Flag.withMetavar("duration"), Flag.withDescription("per provider (default 60s; golem-local 5m)"), Flag.optional),
-  keep: Flag.Boolean("keep").pipe(Flag.withDescription("keep each provider's store or server"), Flag.withoutNegation, Flag.withDefault(false)),
-  json: Flag.Boolean("json").pipe(Flag.withDescription("the verdict as JSON"), Flag.withoutNegation, Flag.withDefault(false))
+  keep: Flag.Boolean("keep").pipe(Flag.withDescription("keep each provider's store or server"), Flag.withoutNegation, Flag.withDefault(false))
 }, (o) => Effect.gen(function* () {
   const shared = yield* root
   const nested = yield* Nested
@@ -295,11 +295,11 @@ export const check = Command.make("check", {
   // stderr: each run's notes, each provider that did not start, and what --keep kept
   for (const r of results) {
     const notes = r._tag === "Ran" ? linesOf(r.run.stderr).filter(isNote) : r.run.notes
-    for (const n of notes) yield* Console.error(`shem: note: ${r.run.provider}: ${n.slice("shem: note: ".length)}`)
+    for (const n of notes) yield* say("note", `note: ${r.run.provider}: ${(shemTextOf(n) ?? n).slice("note: ".length)}`)
   }
-  for (const f of failed) yield* Console.error(`shem: ${f.provider} could not start: ${f.error}`)
-  if (o.keep) for (const r of results) yield* Console.error(r.run.kept === undefined ? `shem: note: ${r.run.provider} keeps nothing past its run` : `shem: kept ${r.run.provider}: ${r.run.kept}`)
-  if (o.json) {
+  for (const f of failed) yield* say("not-started", `${f.provider} could not start: ${f.error}`)
+  if (o.keep) for (const r of results) yield* (r.run.kept === undefined ? say("note", `note: ${r.run.provider} keeps nothing past its run`) : say("step", `kept ${r.run.provider}: ${r.run.kept}`))
+  if (shared.json) {
     const value = {
       command, agree: groups.length === 1, differ,
       runs: runs.map((r) => ({ provider: r.provider, exit: r.exit, stdout: r.stdout, stderr: r.stderr, ms: r.ms, ...(r.kept === undefined ? {} : { kept: r.kept }) })),

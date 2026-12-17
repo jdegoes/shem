@@ -311,3 +311,15 @@ EXAMPLES
   reported), and `--providers all` leaves it out with a note
   (shem-golem's scripts/cli-local.mjs CLI-GL4). Once golem-local starts,
   add a check that it agrees with memory to that script.
+- 2026-12-17: ticket 79 (shem output-schema) is in: add `deploy golem`'s
+  outputs (its `--json` document beside `Deployed`, and its `step` lines) to
+  `OUTPUTS` in `code/shem/src/shem/cli/outputs.ts` in the same commit that
+  adds the command (its stdout's Schema, `stdoutJson`, its stderr, a
+  `passthrough` or `prompt` where it has one), documented in guides/cli.md's
+  Output reference and copied to the website (`npm run output-schema` in
+  shem-website). The tests enforce it: test/cli-output.ts (OUT1) fails on a
+  command in the tree without one, and the checker every CLI capture runs
+  (test/cli-capture.ts) fails on a line its entry does not describe. Use the
+  shared `--json` flag (`(yield* root).json`; effect/cli refuses a command's
+  own `--json` beside it) and `say(kind, text)` (errors.ts) for its own stderr
+  lines. Ticket 79's criterion 6 names `deploy`'s `--json` document.

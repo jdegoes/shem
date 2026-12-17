@@ -1,12 +1,12 @@
 ---
 id: 79
 title: "Every shem command's JSON output is documented, with a schema"
-state: open
+state: in-progress
 kind: feature
 area: [core, docs]
-assignee: unassigned
+assignee: agent (ticket 79)
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495, 496, 501]
 resolution: null
 closed_by: null
@@ -225,3 +225,77 @@ EXAMPLES
   pending John).
 - 2026-12-16: John approved exit 5 and the reverse-proxy limit (decision
   501).
+- 2026-12-17: built. Every command's stdout and stderr lines are Effect
+  Schemas in code/shem/src/shem/cli/outputs.ts (OUTPUTS, by the words that
+  name a command: `deploy cloudflare` a subcommand's), shared shapes under
+  `$defs` (Receipt, End, Error, Issue, Interrupted, Defect, Unavailable,
+  Unsupported, Message, Element, StreamResult, the command documents). `shem
+  output-schema [command...]` (cli/output-schema.ts) prints them as one JSON
+  Schema 2020-12 document, or one command's entry with the `$defs`, or
+  `--list` the commands (`--json`: an array); an unknown command exits 2
+  naming the known ones; it reads no module and calls nothing.
+  `Cli.outputSchema()` gives the document. The website serves it at
+  /shem/schema/shem-output.json (shem-website/public/schema/shem-output.json,
+  `npm run output-schema` rewrites it), and guides/cli.md has an Output
+  reference section; the guide's The command line says it too.
+- 2026-12-17: enforced for commands to come. root.ts's `commandNames` is typed
+  so a command in `commands` without an entry does not compile;
+  test/cli-output.ts (OUT1) fails when any command in the tree (subcommands
+  included) has no entry; test/properties/output-check.ts checks every stdout
+  and stderr line of a run against its command's entry, and
+  test/cli-capture.ts runs it on every capture of every CLI suite (and
+  test/cli.ts on its spawned runs, cli-serve and cli-dev on their servers'
+  lines), so a line no shape describes fails the suite that wrote it
+  (criterion 2). It is exported as `shem/test-properties/outputs`:
+  shem-cloudflare's test/cli-local.mjs checks each run on Miniflare with it,
+  and shem-golem's scripts/doctor-url.mjs has an `output-url` check (call,
+  create, submit | attach, trigger, a 400 and a 404 with --url against the
+  Golem router, with and without --json; criterion 3), written but not yet run
+  (no Golem slot this session). Tickets 65 to 71, 76 and 77 have a Log line
+  saying each must add its entry, which these tests enforce.
+- 2026-12-17: adjustment: `--json` is a shared flag of the root (shared.ts),
+  as the open question inferred: effect/cli refuses a flag of the same name on
+  a command beside the root's (DuplicateOption), so list, describe, try,
+  check, targets, serve, dev, init, doctor and deploy cloudflare lost their
+  own `--json` and read the root's; completion and mcp now take it (their
+  tests asserted it refused, exit 2: changed, COMP5's name with it). A
+  command's help lists it among the inherited flags; targets' help gives its
+  `--json` as an example.
+- 2026-12-17: open-question choices: the kinds are the spec's (`mistake`,
+  `hint`, `note`, `cut-off`, `unreachable`, `not-started`, `not-shem`,
+  `unexpected`, `step`, `unsupported`) plus `failed` (a command's own work
+  failed: exit 1, 4 for Wrangler not signed in), as the spec's list had no
+  kind for those; warnings are `note` (their text keeps `warning:`), and
+  serve's, dev's and restart's progress lines are `step`. `output-schema call
+  <target>` does not merge describe's Schema; no `$type`. Each of Shem's lines
+  goes through `say(kind, text)` (errors.ts); a version serve or dev starts
+  learns --json from `$SHEM_JSON_MESSAGES` (internal), so its lines are JSON
+  too. `--version --json` prints `{"version"}` (the document's `version`
+  entry).
+- 2026-12-17: adjustment: an entry holds, beside `stdout` and `stderr`,
+  `stdoutJson` (`always`, `--json`, `never`: text stdout is not validated),
+  `passthrough` (another program's lines stderr carries: Wrangler's, the
+  application's own printing in serve and dev, the MCP server's logs),
+  `prompt` (try's and deploy's `[y/N]` question) and `textWith`
+  (output-schema's `--list`, text unless --json). `--list` names the
+  subcommand words too (`deploy cloudflare`), so it equals the tree's
+  commands, not only shem --help's top level.
+- 2026-12-17: adjustment: criterion 4 is tested by OUT3, which runs
+  representative cases of each kind the in-process suites reach (mistake,
+  hint, note, unreachable, not-shem, cut-off) with and without --json and
+  compares text and kind line by line, and by the checker, which refuses a
+  `shem:` line in every run of every suite given --json (dev's and serve's
+  included); the existing tests are not each run twice.
+- 2026-12-17: adjustment: criterion 9's build check (shem-website's prebuild,
+  scripts/output-schema.mjs) compares the copy with `shem output-schema` when
+  ../shem is built; Pages' CI builds the site alone, so there it checks only
+  that the copy is the document's shape, and the core's test (OUT8) holds the
+  copy equal on every core test run.
+- 2026-12-17: remaining, held with the commands: criterion 5 (a 501 from every
+  router that cannot serve an inspection command, and the in-process refusal,
+  validated against `Unsupported` with exit 5; a 403 with inspection off, exit
+  4), which needs the inspection routes of tickets 65 to 71 (`Unsupported` and
+  the kind `unsupported` are defined; `exitOf` maps no status to 5 yet);
+  criterion 6 for `deployments` and `rollback` (ticket 77; and `deploy golem`,
+  76); and criterion 3's Golem part, run once a Golem slot is free
+  (`SHEM_GOLEM_SERVERS`, doctor-url's part).

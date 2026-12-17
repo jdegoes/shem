@@ -5,13 +5,13 @@
  * one that reads the provider leaves it out), and the providers started: memory and sqlite here, cloudflare-local and
  * golem-local by their packages' launchers (`shem-cloudflare/local`, `shem-golem/local`), each a `LocalProvider`.
  */
-import { Cause, Config, Console, Context, Effect, Exit, Layer, Option, Path, Scope } from "effect"
+import { Cause, Config, Context, Effect, Exit, Layer, Option, Path, Scope } from "effect"
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join, relative } from "node:path"
 import { pathToFileURL } from "node:url"
 import { memory as memoryProvider, persistent, ShemProvider, sqliteStore } from "../internal/launch.js"
-import { closest, Done, firstLine, mistake, prettyCause } from "./errors.js"
+import { closest, Done, firstLine, mistake, say, prettyCause } from "./errors.js"
 
 /** The names `--provider` takes, as messages list them. */
 export const PROVIDERS = ["memory", "sqlite", "sqlite:<file>", "cloudflare-local", "golem-local"] as const
@@ -134,7 +134,7 @@ export const refuseServed = (store: string) => Effect.suspend(() => {
  *  Released when the scope closes. */
 export const holdStore = (store: string) => Effect.acquireRelease(Effect.suspend(() => {
   const by = servedBy(store)
-  if (by !== undefined) return Effect.andThen(Console.error(`shem: ${servedLine(store, by, "stop that server first, or reach it with --url <url>")}`), Effect.fail(new Done({ code: 3 })))
+  if (by !== undefined) return Effect.andThen(say("not-started", `${servedLine(store, by, "stop that server first, or reach it with --url <url>")}`), Effect.fail(new Done({ code: 3 })))
   const front = frontOf()
   const write = (url: string | null) => writeFileSync(lockOf(store),
     `${JSON.stringify(front === undefined ? { pid: process.pid, url } : { pid: front.pid, url: front.url, holder: process.pid })}\n`)
@@ -243,7 +243,7 @@ export type Opened =
 export const Preopened = Context.Reference<Opened | undefined>("shem/cli/Preopened", { defaultValue: () => undefined })
 
 const didNotStart = (cause: Cause.Cause<unknown>) =>
-  Effect.andThen(Console.error(`shem: the application did not start: ${prettyCause(cause)}`), Effect.fail(new Done({ code: 3 })))
+  Effect.andThen(say("not-started", `the application did not start: ${prettyCause(cause)}`), Effect.fail(new Done({ code: 3 })))
 /**
  * The application's Layer started on the provider `run` chose, in the scope. Its form is found first: built with a
  * stand-in provider, a Layer that reads it leaves its provider out, and one that builds without it includes its own
@@ -262,7 +262,7 @@ export const open = (layer: Layer.Layer<never, unknown, never>, run: Run, option
         yield* Scope.close(form.probe, Exit.void)
         return yield* mistake(options.refusal ?? "this module's Layer includes its provider; leave it out, Cli.app(definitions, implementations), to choose one")
       }
-      if (choice.kind === "default") yield* Console.error(`shem: note: this module's Layer includes its provider, so ${choice.from} (${choice.shown}) is ignored`)
+      if (choice.kind === "default") yield* say("note", `note: this module's Layer includes its provider, so ${choice.from} (${choice.shown}) is ignored`)
       return { _tag: "Here", context: form.context, includesProvider: true, provider: "", store: null } satisfies Opened as Opened
     }
     if (form._tag === "Failed") return yield* didNotStart(form.cause)
@@ -278,12 +278,12 @@ export const open = (layer: Layer.Layer<never, unknown, never>, run: Run, option
           ...(Option.isSome(run.golemServer) ? { golemServer: run.golemServer.value } : {})
         }),
         catch: (e) => e
-      }).pipe(Effect.catch((e) => Effect.andThen(Effect.forEach(notes, (n) => Console.error(`shem: note: ${n}`)),
+      }).pipe(Effect.catch((e) => Effect.andThen(Effect.forEach(notes, (n) => say("note", `note: ${n}`)),
         // (a launcher's refusal that is a usage mistake, its `exitCode` 2: said as it is, exit 2)
-        (e as { exitCode?: unknown })?.exitCode === 2 ? Effect.andThen(Console.error(`shem: ${firstLine(e)}`), Effect.fail(new Done({ code: 2 })))
-          : Effect.andThen(Console.error(`shem: ${choice.name} did not start: ${firstLine(e)}`), Effect.fail(new Done({ code: 3 }))))))
+        (e as { exitCode?: unknown })?.exitCode === 2 ? Effect.andThen(say("mistake", `${firstLine(e)}`), Effect.fail(new Done({ code: 2 })))
+          : Effect.andThen(say("not-started", `${choice.name} did not start: ${firstLine(e)}`), Effect.fail(new Done({ code: 3 }))))))
       yield* Effect.addFinalizer(() => Effect.promise(() => started.stop().catch(() => undefined)))
-      yield* Effect.forEach(notes, (n) => Console.error(`shem: note: ${n}`))
+      yield* Effect.forEach(notes, (n) => say("note", `note: ${n}`))
       return { _tag: "There", run: started, provider: choice.name, store: started.store ?? null } satisfies Opened as Opened
     }
     let provider: Layer.Layer<ShemProvider> = memoryProvider

@@ -1,10 +1,39 @@
 /** How a command ends other than done, and how an error is said in one line. */
-import { Cause, Console, Data, Effect } from "effect"
+import { Cause, Console, Context, Data, Effect } from "effect"
 
 /** A command that ended with a code other than 0, its output written. */
 export class Done extends Data.TaggedError("ShemCliDone")<{ readonly code: number; readonly cutOff?: boolean }> {}
+
+/**
+ * What one of Shem's own stderr lines is (ticket 79; `outputs.ts`'s `Message` documents each): `mistake` a usage
+ * mistake (exit 2); `hint` what the application has, a did-you-mean; `note` a note or warning; `step` progress (serving,
+ * building, reloaded); `cut-off` a call cut off, with the idempotency key to retry it; `unreachable` no answer from a
+ * deployment; `not-started` an application or provider that did not start; `not-shem` an answer that is not Shem's;
+ * `unsupported` not supported here (exit 5); `failed` the command's own work failed (exit 1, or 4 not signed in);
+ * `unexpected` a defect of shem's.
+ */
+export const KINDS = ["mistake", "hint", "note", "step", "cut-off", "unreachable", "not-started", "not-shem", "unsupported", "failed", "unexpected"] as const
+export type Kind = typeof KINDS[number]
+/** Whether Shem's own stderr lines are JSON (`--json` given): `run` sets it from the command line. */
+export const JsonMessages = Context.Reference<boolean>("shem/cli/JsonMessages", { defaultValue: () => false })
+/** One of Shem's own stderr lines, as written: `shem: <text>`, or with `--json` `{"shem":"<text>","kind":"<kind>"}`. */
+export const lineOf = (json: boolean, kind: Kind, text: string): string => json ? JSON.stringify({ shem: text, kind }) : `shem: ${text}`
+/** Shem's own line `text`, of `kind`, on stderr. */
+export const say = (kind: Kind, text: string) => Effect.flatMap(JsonMessages, (json) => Console.error(lineOf(json, kind, text)))
+/** The text of one of Shem's own lines in either form (`shem: <text>`, or JSON with `shem`), or undefined. */
+export const shemTextOf = (line: string): string | undefined => {
+  if (line.startsWith("shem: ")) return line.slice(6)
+  if (!line.startsWith("{\"shem\":")) return undefined
+  const o = (() => { try { return JSON.parse(line) as { shem?: unknown } } catch { return undefined } })()
+  return typeof o?.shem === "string" ? o.shem : undefined
+}
+/** Whether a command line asks for JSON (`--json`, before any `--`). */
+export const asksJson = (args: ReadonlyArray<string>): boolean => {
+  const end = args.indexOf("--")
+  return (end === -1 ? args : args.slice(0, end)).includes("--json")
+}
 /** A usage mistake: said on stderr, exit 2. */
-export const mistake = (message: string) => Effect.andThen(Console.error(`shem: ${message}`), Effect.fail(new Done({ code: 2 })))
+export const mistake = (message: string) => Effect.andThen(say("mistake", message), Effect.fail(new Done({ code: 2 })))
 export const firstLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0]!
 /** Why a file could not be read, plainly (a platform error's reason, not its call). */
 export const readError = (e: unknown): string => {

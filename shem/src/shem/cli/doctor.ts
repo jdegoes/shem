@@ -8,7 +8,7 @@
  * says a mistake in doctor's own command line (exit 2).
  */
 import { Config, Console, Context, Effect, FileSystem, Layer, Option, Path } from "effect"
-import { Command, Flag } from "effect/cli"
+import { Command } from "effect/cli"
 import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
 import type { ActorDefinitionBase } from "../internal/actor.js"
@@ -17,7 +17,7 @@ import * as Http from "../Http.js"
 import { actorsOf, type App, appKey, functionsOf, isApp } from "./app.js"
 import { Application, Loader, modulePath, packageModule } from "./module.js"
 import { formOf, Launchers, type Run, servedBy } from "./provider.js"
-import { Done, firstLine, mistake, prettyCause, readError } from "./errors.js"
+import { Done, firstLine, JsonMessages, mistake, prettyCause, readError } from "./errors.js"
 import { isJson } from "./args.js"
 import { printJson } from "./output.js"
 import { root } from "./shared.js"
@@ -43,7 +43,9 @@ const quietly = <A, R>(e: Effect.Effect<A, Done, R>) => Effect.gen(function* () 
   return yield* e.pipe(
     Effect.map((value) => ({ ok: true as const, value, said })),
     Effect.catch(() => Effect.succeed({ ok: false as const, said })),
-    Effect.provideService(Console.Console, console))
+    Effect.provideService(Console.Console, console),
+    // (its lines as text, whatever --json: doctor says them in its checks)
+    Effect.provideService(JsonMessages, false))
 })
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`
 const named = (d: { readonly kind?: string; readonly name: string }) => (d as { kind: string }).kind === "actor" ? d.name : `fn/${d.name}`
@@ -293,7 +295,6 @@ const overUrl = (where: Where) => Effect.gen(function* () {
 
 // ---------------------------------------------------------------- the command
 
-const jsonFlag = Flag.Boolean("json").pipe(Flag.withDescription("one JSON document: ok, and each check's id, status, message and fix"), Flag.withoutNegation, Flag.withDefault(false))
 
 /** Every check, in order. Only a mistake in doctor's own command line (`-H`, `--url`) fails (exit 2). */
 export const diagnose = Effect.gen(function* () {
@@ -454,7 +455,8 @@ export const reportText = (checks: ReadonlyArray<Check>): string => checks.flatM
   ...(c.fix === undefined ? [] : [`      fix: ${c.fix}`])
 ]).join("\n")
 
-export const doctor = Command.make("doctor", { json: jsonFlag }, ({ json }) => Effect.gen(function* () {
+export const doctor = Command.make("doctor", {}, () => Effect.gen(function* () {
+  const { json } = yield* root
   const checks = yield* diagnose
   const ok = !checks.some((c) => c.status === "fail")
   yield* json ? printJson({ ok, checks }) : Console.log(reportText(checks))

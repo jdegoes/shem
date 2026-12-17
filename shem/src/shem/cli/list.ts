@@ -2,32 +2,30 @@
  *  signature. Briefly, TypeScript-like, or `--json` with JSON Schemas. Only a module can answer it. */
 import { Console, Effect, Option } from "effect"
 import type { Schema } from "effect"
-import { Argument, Command, Flag } from "effect/cli"
+import { Argument, Command } from "effect/cli"
 import type { ActorDefinitionBase } from "../internal/actor.js"
 import type { Definition, Signature } from "../internal/function.js"
 import { methodOf } from "../internal/host.js"
 import { jsonSchemaOf, NEVER, schemaDocOf } from "../internal/openapi.js"
 import { takesNothingOf } from "../internal/tools.js"
 import { actorsOf, type App, functionsOf } from "./app.js"
-import { Done } from "./errors.js"
+import { Done, say } from "./errors.js"
 import { hintOf, printJson } from "./output.js"
 import { root } from "./shared.js"
 import { whereOf } from "./transport.js"
 
-const jsonFlag = Flag.Boolean("json").pipe(Flag.withDescription("list as JSON, with JSON Schemas"), Flag.withoutNegation, Flag.withDefault(false))
-
 export const list = Command.make("list", {
-  actor: Argument.String("actor").pipe(Argument.withDescription("an actor, to list its methods; or fn/<name>, a function's signature"), Argument.optional),
-  json: jsonFlag
-}, ({ actor, json }) => Effect.gen(function* () {
+  actor: Argument.String("actor").pipe(Argument.withDescription("an actor, to list its methods; or fn/<name>, a function's signature"), Argument.optional)
+}, ({ actor }) => Effect.gen(function* () {
   const shared = yield* root
+  const json = shared.json
   const where = yield* whereOf(shared, "list")
   const a = (where.app as Option.Some<App>).value
   if (Option.isSome(actor) && actor.value.startsWith("fn/")) {
     const f = functionsOf(a).find((x) => x.name === actor.value.slice(3))
     if (f === undefined) {
       yield* Console.error(JSON.stringify({ error: `no function ${JSON.stringify(actor.value.slice(3))}` }))
-      yield* Console.error(`shem: ${hintOf(where, { _tag: "Function", name: actor.value.slice(3) })()}`)
+      yield* say("hint", `${hintOf(where, { _tag: "Function", name: actor.value.slice(3) })()}`)
       return yield* new Done({ code: 2 })
     }
     if (json) return yield* printJson({ name: f.name, ...describeSignature(f) })
@@ -37,7 +35,7 @@ export const list = Command.make("list", {
     const d = actorsOf(a).find((x) => x.name === actor.value)
     if (d === undefined) {
       yield* Console.error(JSON.stringify({ error: `no actor ${JSON.stringify(actor.value)}` }))
-      yield* Console.error(`shem: ${hintOf(where, { _tag: "Actor", actor: actor.value })()}`)
+      yield* say("hint", `${hintOf(where, { _tag: "Actor", actor: actor.value })()}`)
       return yield* new Done({ code: 2 })
     }
     if (json) return yield* printJson(describeActor(d))

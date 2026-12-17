@@ -192,8 +192,7 @@ const main = async () => {
     [["completion", "tcsh"], new RegExp(`^shem: completion: "tcsh" is not one of: ${shells}$`)],
     [["completion", "sh"], new RegExp(`^shem: completion: "sh" is not one of: ${shells}$`)],
     [["completion", "pwsh"], new RegExp(`^shem: completion: "pwsh" is not one of: ${shells}$`)],
-    [["completion", "bash", "zsh"], /^shem: Unexpected positional argument: "zsh"$/],
-    [["completion", "bash", "--json"], /^shem: Unrecognized flag: --json/]
+    [["completion", "bash", "zsh"], /^shem: Unexpected positional argument: "zsh"$/]
   ] as const) {
     const r = await run(args)
     assert.equal(r.code, 2, `${args.join(" ")}: exit 2`)
@@ -202,7 +201,10 @@ const main = async () => {
     assert.match(r.err[0]!, said, `${args.join(" ")}: the mistake`)
     assert.equal(r.err[1], "shem: see 'shem completion --help'", `${args.join(" ")}: where the usage is`)
   }
-  ok("COMP5 no shell, tcsh, sh, pwsh, an extra word or --json is a mistake, said with where the usage is on stderr, exit 2")
+  // (--json, every command's (ticket 79): the script as ever)
+  const withJson = await run(["completion", "bash", "--json"])
+  assert.deepEqual([withJson.code, withJson.err], [0, []], "completion bash --json: the script, exit 0")
+  ok("COMP5 no shell, tcsh, sh, pwsh or an extra word is a mistake, said with where the usage is on stderr, exit 2")
 
   // ---------------------------------------------------------------- COMP6 the same script with any module or none
   for (const env of [{ SHEM_APP: notAnApp }, { SHEM_APP: join(play, "missing.js") }, { SHEM_APP: appPath }]) {

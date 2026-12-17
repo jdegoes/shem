@@ -12,7 +12,7 @@
  * without the flag. (The inspection tools, `inspect`, `actors`, `calls` and `events`, join with their routes, tickets
  * 65 to 68.)
  */
-import { Cause, Console, Context, Effect, Fiber, Layer, Logger, Option, Schema } from "effect"
+import { Cause, Context, Effect, Fiber, Layer, Logger, Option, Schema } from "effect"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as McpServer from "effect/ai/McpServer"
@@ -24,7 +24,7 @@ import { jsonSchemaOf } from "../internal/openapi.js"
 import { actorsOf, type App, definitionOf, functionsOf, receives, streams } from "./app.js"
 import { pathOf, shownTarget, type Target } from "./args.js"
 import { callable, constructorOf, exampleOf } from "./describe.js"
-import { Done, firstLine, mistake } from "./errors.js"
+import { Done, firstLine, mistake, say } from "./errors.js"
 import { describeActor, describeSignature } from "./list.js"
 import { hintOf } from "./output.js"
 import { root } from "./shared.js"
@@ -325,8 +325,8 @@ export const mcp = Command.make("mcp", { allowWrites: allowWritesFlag, maxElemen
     send = (path, init) => Effect.mapError(sent(where, path, init), (u) =>
       notDone({ unreachable: u.unsent ? `cannot reach ${u.base}: ${u.message}` : `the connection to ${u.base} was lost: ${u.message}` }))
     line = Option.isSome(where.app)
-      ? `shem: mcp: ${from}, ${counts(where.app.value)}, ${writes}`
-      : `shem: mcp: ${from}, no module: list and describe are not offered (a deployment has no route that lists its API; give --app for them), ${writes}`
+      ? `mcp: ${from}, ${counts(where.app.value)}, ${writes}`
+      : `mcp: ${from}, no module: list and describe are not offered (a deployment has no route that lists its API; give --app for them), ${writes}`
   } else {
     const app = (where.app as Option.Some<App>).value
     // (the Layer, built once, lives until the server ends: so what create, submit and trigger leave lasts the session)
@@ -336,8 +336,8 @@ export const mcp = Command.make("mcp", { allowWrites: allowWritesFlag, maxElemen
       try: () => handle(new Request(`http://shem${path}`, { method: "POST", headers: init.headers, signal: init.signal, ...(init.body === undefined ? {} : { body: init.body }) })),
       catch: (e) => notDone({ status: 500, defect: `the application failed unexpectedly: ${firstLine(e)}` })
     })
-    line = `shem: mcp: ${counts(app)}, ${writes}`
-    if (memory) note = "shem: note: this application is on ShemProvider.memory, which keeps nothing past this process: what create, submit and trigger leave lasts while shem mcp runs"
+    line = `mcp: ${counts(app)}, ${writes}`
+    if (memory) note = "note: this application is on ShemProvider.memory, which keeps nothing past this process: what create, submit and trigger leave lasts while shem mcp runs"
   }
   const offered: ReadonlyArray<Name> = [...(Option.isSome(where.app) ? ["list", "describe"] as const : []), ...WRITES]
   const serving: Serving = { where, send, from, max: maxElements, writes: allowWrites }
@@ -349,14 +349,14 @@ export const mcp = Command.make("mcp", { allowWrites: allowWritesFlag, maxElemen
     protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26, McpProtocol.v2024_11_05],
     registrations: Layer.mergeAll(registered(serving, offered), gate)
   })
-  yield* Console.error(line)
-  if (note !== undefined) yield* Console.error(note)
+  yield* say("step", line)
+  if (note !== undefined) yield* say("note", note)
   // (served in a fiber of its own: the stdio protocol interrupts the fiber that built it when stdin ends, the
   // client's close, which ends the command with 0; a signal interrupts this one)
   const fiber = yield* Effect.forkChild(Layer.launch(server).pipe(Effect.provideService(Logger.LogToStderr, true)))
   const exit = yield* Fiber.await(fiber)
   if (exit._tag === "Failure" && !Cause.hasInterruptsOnly(exit.cause)) {
-    yield* Console.error(`shem: mcp: the server failed: ${firstLine(Cause.squash(exit.cause))}`)
+    yield* say("failed", `mcp: the server failed: ${firstLine(Cause.squash(exit.cause))}`)
     return yield* new Done({ code: 1 })
   }
 }).pipe(Effect.scoped, Effect.provideService(Logger.LogToStderr, true))).pipe(Command.withDescription(

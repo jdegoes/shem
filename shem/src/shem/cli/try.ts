@@ -16,7 +16,7 @@ import { takesNothingOf } from "../internal/tools.js"
 import { fresh } from "../Idempotency.js"
 import { actorsOf, type App, functionsOf, receives } from "./app.js"
 import { isJson, keyOf, KEY_FORMS } from "./args.js"
-import { Done, mistake } from "./errors.js"
+import { Done, type Kind, mistake, say } from "./errors.js"
 import { typeText } from "./list.js"
 import { hintOf, printJson } from "./output.js"
 import { Preopened } from "./provider.js"
@@ -32,7 +32,6 @@ export const tryCommand = Command.make("try", {
   seed: Flag.Int("seed").pipe(Flag.withMetavar("s"), Flag.withDescription("the generator's seed (default: a fresh one)"), Flag.optional),
   timeout: Flag.String("timeout").pipe(Flag.withMetavar("duration"), Flag.withDescription("per call (default 10s; 500ms, 10s, 2m)"), Flag.withDefault("10s")),
   maxElements: Flag.Int("max-elements").pipe(Flag.withMetavar("n"), Flag.withDescription("read from a stream, then stop it (default 100)"), Flag.withDefault(100)),
-  json: Flag.Boolean("json").pipe(Flag.withDescription("the report as JSON"), Flag.withoutNegation, Flag.withDefault(false)),
   yes: Flag.Boolean("yes").pipe(Flag.withDescription("call a store or deployment without asking"), Flag.withoutNegation, Flag.withDefault(false))
 }, (o) => Effect.gen(function* () {
   const shared = yield* root
@@ -63,10 +62,10 @@ export const tryCommand = Command.make("try", {
     if (!o.yes && !throwaway && (Option.isSome(where.url) || Option.isSome(shared.target) || !connection.memory)) yield* confirm(`try ${o.count} calls of ${t.shown} on ${place}?`, place)
     if (p.notReached.length > 0) {
       const made = p.notReached.filter((c) => !p.notMade.includes(c))
-      if (made.length > 0) yield* Console.error(`shem: --count ${o.count} is fewer than the ${p.classes.length} shape classes; not reached: ${made.join(", ")}`)
-      if (p.notMade.length > 0) yield* Console.error(`shem: no value of these shape classes could be generated: ${p.notMade.join(", ")}`)
+      if (made.length > 0) yield* say("note", `--count ${o.count} is fewer than the ${p.classes.length} shape classes; not reached: ${made.join(", ")}`)
+      if (p.notMade.length > 0) yield* say("note", `no value of these shape classes could be generated: ${p.notMade.join(", ")}`)
     }
-    if (p.skipped > 0) yield* Console.error(`shem: note: ${p.skipped} generated values did not encode to JSON and were skipped`)
+    if (p.skipped > 0) yield* say("note", `note: ${p.skipped} generated values did not encode to JSON and were skipped`)
     const results: Array<{ readonly c: Case; readonly end: End }> = []
     let stop: number | undefined, created = 0
     for (const c of p.cases) {
@@ -77,10 +76,10 @@ export const tryCommand = Command.make("try", {
       results.push({ c, end })
     }
     const report = reportOf(t, seed, results, p.classes, shared, o.timeout)
-    if (o.json) yield* printJson(report.json)
+    if (shared.json) yield* printJson(report.json)
     else yield* Console.log(report.text.join("\n"))
     if (created > 0 && (Option.isSome(where.url) || !connection.memory))
-      yield* Console.error(`shem: note: ${created} fresh ${t.actorName} actor${created === 1 ? " was" : "s were"} left on ${place}`)
+      yield* say("note", `note: ${created} fresh ${t.actorName} actor${created === 1 ? " was" : "s were"} left on ${place}`)
     const code = stop ?? (report.findings > 0 ? 1 : 0)
     if (code !== 0) return yield* new Done({ code })
   }))
@@ -101,7 +100,7 @@ const targetOf = (a: App, where: Parameters<typeof hintOf>[0], target: string, w
     const f = functionsOf(a).find((x) => x.name === name)
     if (f === undefined) {
       yield* Console.error(JSON.stringify({ error: `no function ${JSON.stringify(name)}` }))
-      yield* Console.error(`shem: ${hintOf(where, { _tag: "Function", name })()}`)
+      yield* say("hint", `${hintOf(where, { _tag: "Function", name })()}`)
       return yield* new Done({ code: 2 })
     }
     return { _tag: "Function", shown: `fn/${name}`, name, method: f } as Target
@@ -111,13 +110,13 @@ const targetOf = (a: App, where: Parameters<typeof hintOf>[0], target: string, w
   const d = actorsOf(a).find((x) => x.name === target)
   if (d === undefined) {
     yield* Console.error(JSON.stringify({ error: `no actor ${JSON.stringify(target)}` }))
-    yield* Console.error(`shem: ${hintOf(where, { _tag: "Actor", actor: target })()}`)
+    yield* say("hint", `${hintOf(where, { _tag: "Actor", actor: target })()}`)
     return yield* new Done({ code: 2 })
   }
   const name = words[words.length - 1]!
   if (!Object.hasOwn(d.methods, name)) {
     yield* Console.error(JSON.stringify({ error: `${target} has no method ${JSON.stringify(name)}` }))
-    yield* Console.error(`shem: ${hintOf(where, { _tag: "Method", actor: target, key: "", method: name })()}`)
+    yield* say("hint", `${hintOf(where, { _tag: "Method", actor: target, key: "", method: name })()}`)
     return yield* new Done({ code: 2 })
   }
   const method = methodOf(d, name)
@@ -144,7 +143,9 @@ type End =
   | { readonly _tag: "Defect"; readonly defect: string } | { readonly _tag: "Refused"; readonly error: unknown } | { readonly _tag: "TimedOut" }
   | { readonly _tag: "Stopped"; readonly elements: number } | { readonly _tag: "Stop"; readonly code: number }
 
-const stopWith = (code: number, ...lines: ReadonlyArray<string>) => Effect.as(Effect.forEach(lines, (l) => Console.error(l)), { _tag: "Stop", code } as End)
+/** The run stopped with `code`: each line said (a string a wire body, written as it is; a pair one of Shem's own). */
+const stopWith = (code: number, ...lines: ReadonlyArray<string | readonly [Kind, string]>) =>
+  Effect.as(Effect.forEach(lines, (l) => typeof l === "string" ? Console.error(l) : say(l[0], l[1])), { _tag: "Stop", code } as End)
 /** An answer's end (a stream read to its end or to `max` elements, then stopped). */
 const endOf = (r: Response, max: number, from: string, hint: () => string | undefined) => Effect.gen(function* () {
   if (r.status === 200 && r.headers.get("content-type") === "application/x-ndjson" && r.body) {
@@ -153,13 +154,13 @@ const endOf = (r: Response, max: number, from: string, hint: () => string | unde
     let rest = "", elements = 0
     for (;;) {
       const read = yield* Effect.tryPromise(() => reader.read()).pipe(Effect.option)
-      if (Option.isNone(read)) return yield* stopWith(3, `shem: the connection to ${from} was lost`)
+      if (Option.isNone(read)) return yield* stopWith(3, ["unreachable", `the connection to ${from} was lost`])
       if (read.value.done) break
       const lines = (rest + read.value.value).split("\n")
       rest = lines.pop() ?? ""
       for (const l of lines.filter((x) => x.trim() !== "")) {
         let o: Record<string, unknown>
-        try { o = JSON.parse(l) } catch { return yield* stopWith(3, `shem: ${from} answered a stream line that is not JSON: ${l.slice(0, 200)}`) }
+        try { o = JSON.parse(l) } catch { return yield* stopWith(3, ["not-shem", `${from} answered a stream line that is not JSON: ${l.slice(0, 200)}`]) }
         if ("element" in o) { if (++elements >= max) return { _tag: "Stopped", elements } as End; continue }
         return lineEnd(o)
       }
@@ -168,8 +169,8 @@ const endOf = (r: Response, max: number, from: string, hint: () => string | unde
     return { _tag: "Defect", defect: "the stream ended without an end" } as End
   }
   const text = yield* Effect.tryPromise(() => r.text()).pipe(Effect.option)
-  if (Option.isNone(text)) return yield* stopWith(3, `shem: the connection to ${from} was lost`)
-  if (!isJson(text.value)) return yield* stopWith(3, `shem: ${from} answered ${r.status} with a body that is not JSON (is it a Shem application?): ${text.value.slice(0, 200)}`)
+  if (Option.isNone(text)) return yield* stopWith(3, ["unreachable", `the connection to ${from} was lost`])
+  if (!isJson(text.value)) return yield* stopWith(3, ["not-shem", `${from} answered ${r.status} with a body that is not JSON (is it a Shem application?): ${text.value.slice(0, 200)}`])
   const body = JSON.parse(text.value) as Record<string, unknown> | null
   const field = (k: string) => body !== null && typeof body === "object" ? body[k] : undefined
   switch (r.status) {
@@ -179,8 +180,8 @@ const endOf = (r: Response, max: number, from: string, hint: () => string | unde
     case 422: return { _tag: "Error", error: field("error") } as End
     case 500: return { _tag: "Defect", defect: String(field("defect") ?? JSON.stringify(body)) } as End
     case 401: case 403: return yield* stopWith(4, text.value.trim())
-    case 404: { const h = hint(); return yield* stopWith(2, JSON.stringify({ error: field("error") ?? body }), ...(h === undefined ? [] : [`shem: ${h}`])) }
-    default: return yield* stopWith(3, `shem: ${from} answered ${r.status}: ${text.value.trim().slice(0, 200)}`)
+    case 404: { const h = hint(); return yield* stopWith(2, JSON.stringify({ error: field("error") ?? body }), ...(h === undefined ? [] : [["hint", h] as const])) }
+    default: return yield* stopWith(3, ["not-shem", `${from} answered ${r.status}: ${text.value.trim().slice(0, 200)}`])
   }
 })
 const lineEnd = (o: Record<string, unknown>): End =>
@@ -205,7 +206,7 @@ const runCase = (connection: Connection, t: Target, c: Case, max: number, where:
     if (r.value.status !== 200) return { end: yield* endOf(r.value, max, from, hintOf(where, { _tag: "Actor", actor: t.actorName })), created }
     const text = yield* Effect.tryPromise(() => r.value.text()).pipe(Effect.option)
     const key = Option.isSome(text) && isJson(text.value) ? (JSON.parse(text.value) as { key?: unknown }).key : undefined
-    if (typeof key !== "string") return { end: yield* stopWith(3, `shem: ${from} answered a creation without a key: ${Option.getOrElse(text, () => "").slice(0, 200)}`), created }
+    if (typeof key !== "string") return { end: yield* stopWith(3, ["not-shem", `${from} answered a creation without a key: ${Option.getOrElse(text, () => "").slice(0, 200)}`]), created }
     created = true
     path = `/${encodeURIComponent(t.actorName)}/${keySegment(key)}/${encodeURIComponent(t.method.name)}`
   }

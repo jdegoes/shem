@@ -6,12 +6,12 @@
  * the Golem CLI on the actor's agent (`golem agent interrupt` then `resume`, or `simulate-crash`); behind `serve` the
  * server says whether its provider offers it (SQLite does not: one provider holds every actor).
  */
-import { Config, Console, Effect, Option } from "effect"
+import { Config, Effect, Option } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { keyWord } from "./args.js"
-import { Done, firstLine, mistake } from "./errors.js"
+import { Done, firstLine, mistake, say } from "./errors.js"
 import { printJson } from "./output.js"
 import { root } from "./shared.js"
 import { expand, selectedTarget } from "./targets.js"
@@ -75,18 +75,18 @@ const onGolem = (actor: string, key: string, crash: boolean, where: ReadonlyArra
   if (!local && !yes)
     return yield* mistake(`this restarts ${actor} ${key} (agent ${id}) in Golem environment ${where.join(" ")}, not a local one: add --yes (or --dry-run to see the commands: ${shown.join("; ")})`)
   const got = yield* golem(["agent", "get", ...where, id, "--format", "json"])
-  if (!got.ok) { yield* Console.error(`shem: golem agent get ${id} failed: ${firstLine(got.text)}`); return yield* new Done({ code: 1 }) }
+  if (!got.ok) { yield* say("failed", `golem agent get ${id} failed: ${firstLine(got.text)}`); return yield* new Done({ code: 1 }) }
   const status = statusOf(got.out)
   const running = status === "Running"
   for (const c of commands) {
     const r = yield* golem(c)
     // (a resume of an agent Golem already resumed, or never interrupted, as an idle one: nothing to resume)
     if (!r.ok && !(c[1] === "resume" && /is not suspended, interrupted, idle, or retrying/.test(r.text))) {
-      yield* Console.error(`shem: golem ${c.slice(0, 2).join(" ")} ${id} failed: ${firstLine(r.text)}`)
+      yield* say("failed", `golem ${c.slice(0, 2).join(" ")} ${id} failed: ${firstLine(r.text)}`)
       return yield* new Done({ code: 1 })
     }
   }
-  if (!running) yield* Console.error(`shem: note: the agent was ${status === undefined ? "not seen running" : (status.toLowerCase())}; Golem cut nothing (a cut lands only on an agent mid-turn)`)
+  if (!running) yield* say("note", `note: the agent was ${status === undefined ? "not seen running" : (status.toLowerCase())}; Golem cut nothing (a cut lands only on an agent mid-turn)`)
   return yield* printJson({ restarted: true, actor, key, crash, cut: running })
 })
 
@@ -117,15 +117,16 @@ export const restart = Command.make("restart", {
   if (dryRun) return yield* printJson({ restarted: false, url: base, ...(one ?? {}), crash })
   const where: Where = { app: Option.none(), url, headers: yield* headersOf(shared.header), run: Option.none() }
   const response = yield* sent(where, RESTART_PATH, { body: JSON.stringify({ crash, ...(one ?? {}) }), headers: { "content-type": "application/json" } }).pipe(
-    Effect.catch((u) => Effect.andThen(Console.error(u.unsent ? `shem: cannot reach ${u.base}: ${u.message}` : `shem: the connection to ${u.base} was lost: ${u.message}`), Effect.fail(new Done({ code: 3 })))))
+    Effect.catch((u) => Effect.andThen(say("unreachable", u.unsent ? `cannot reach ${u.base}: ${u.message}` : `the connection to ${u.base} was lost: ${u.message}`), Effect.fail(new Done({ code: 3 })))))
   const text = yield* Effect.promise(() => response.text().catch(() => ""))
   if (response.headers.get(RESTART_HEADER) !== "1") return yield* mistake(`${base} is not a shem serve or dev (deployments have no restart route)`)
   let body: { error?: unknown } = {}
   try { body = JSON.parse(text) as typeof body } catch { /* said below */ }
   if (response.status === 200) return yield* printJson(body)
   const said = typeof body.error === "string" ? body.error : text.slice(0, 200)
-  yield* Console.error(`shem: ${said}`)
-  return yield* new Done({ code: response.status === 400 || response.status === 409 ? 2 : response.status === 503 ? 3 : 1 })
+  const code = response.status === 400 || response.status === 409 ? 2 : response.status === 503 ? 3 : 1
+  yield* say(code === 2 ? "mistake" : code === 3 ? "not-started" : "failed", said)
+  return yield* new Done({ code })
 })).pipe(Command.withDescription("stop and start the application behind shem serve or dev (or one actor, where its provider can) over what it kept"),
   Command.withExamples([
     { command: "shem restart --crash --url http://127.0.0.1:8787", description: "kill the application behind serve and start it again: {\"restarted\":true,\"crash\":true,\"ms\":640}" },

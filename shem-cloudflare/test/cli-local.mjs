@@ -11,6 +11,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { outputSchema } from "shem/cli"
+import { assertOutput } from "shem/test-properties/outputs"
 import { tempDir } from "./temp.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
@@ -19,14 +21,17 @@ const app = join(root, "test", "cli-app.ts")
 const project = tempDir(join(tmpdir(), "shem-cf-cli-"))
 writeFileSync(join(project, "package.json"), JSON.stringify({ name: "p", shem: { app } }))
 const lines = (text) => text === "" ? [] : text.replace(/\n$/, "").split("\n")
-const shem = (args, options = {}) => new Promise((done) => {
+const shem = (args, options = {}) => new Promise((done, fail) => {
   const child = spawn(process.execPath, [bin, ...args], { cwd: options.cwd ?? project, env: { PATH: process.env.PATH ?? "", ...options.env } })
   let out = "", err = ""
   child.stdout.on("data", (b) => { out += b })
   child.stderr.on("data", (b) => { err += b })
   child.stdin.end(options.input ?? "")
-  child.on("close", (code) => done({ code: code ?? -1, out: lines(out), err: lines(err) }))
+  // (every line checked against shem output-schema (ticket 79): a body Miniflare's Worker sends that no shape describes,
+  // or one that differs from memory's, fails here)
+  child.on("close", (code) => { const r = { code: code ?? -1, out: lines(out), err: lines(err) }; try { assertOutput(outputs, args, r); done(r) } catch (e) { fail(e) } })
 })
+const outputs = outputSchema()
 const same = (ls) => ls.map((l) => l.replace(/create:[0-9a-f-]{36}/g, "create:K").replace(/"handle":"[^"]*"/g, "\"handle\":\"H\""))
 const MEMORY_NOTE = /^shem: note: this application is on ShemProvider\.memory/
 

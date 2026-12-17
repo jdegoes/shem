@@ -18,20 +18,24 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { canonicalKey } from "../internal/actor.js"
-import { firstLine } from "./errors.js"
+import { firstLine, lineOf, shemTextOf } from "./errors.js"
 import { Cut } from "./serve.js"
 
 /** The `shem` command each version of the application is served by (dist/src/shem/cli/versions.js, four folders down). */
 export const bin = fileURLToPath(new URL("../../../../bin/shem.mjs", import.meta.url))
+/** Set in the environment of a version a front started whose own lines are JSON (`--json`), so the version's lines
+ *  are JSON too (`main` reads it; its stdout stays the application's own printing, no `--json` document). */
+export const JSON_MESSAGES = "SHEM_JSON_MESSAGES"
 /** The environment of the processes started: this one's, less what would pick another application or deployment
- *  (they are given the module with --app). */
-export const childEnv = (): NodeJS.ProcessEnv => {
+ *  (they are given the module with --app); with `json`, `SHEM_JSON_MESSAGES=1`. */
+export const childEnv = (json = false): NodeJS.ProcessEnv => {
   const env = { ...process.env }
-  delete env.SHEM_APP; delete env.SHEM_URL; delete env.SHEM_TARGET
+  delete env.SHEM_APP; delete env.SHEM_URL; delete env.SHEM_TARGET; delete env[JSON_MESSAGES]
+  if (json) env[JSON_MESSAGES] = "1"
   return env
 }
 export const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
-export const shemLine = (line: string) => line.startsWith("shem: ") ? line.slice(6) : line
+export const shemLine = (line: string) => shemTextOf(line) ?? line
 
 /** One version of the application: a `shem serve` of its own, on a loopback port; what its ports file says. */
 export interface Version {
@@ -47,11 +51,12 @@ export interface Version {
  *  (the front says its own), and, with `holdLines`, less its `shem:` lines before it is ready (the caller says why it
  *  did not start); its stdout (the application's own printing) to stderr too, as stdout is the front's results. Not
  *  ready, its first `shem:` line. It runs in its own process group (a terminal's Ctrl-C reaches the front alone, which
- *  stops it) and with an IPC channel (it stops when the front ends, even killed). */
-export const started = (module: string, tmp: string, n: number, flags: ReadonlyArray<string>, holdLines = false) => Effect.callback<Version, string>((resume) => {
+ *  stops it) and with an IPC channel (it stops when the front ends, even killed). With `json` its `shem:` lines are
+ *  JSON, as the front's are. */
+export const started = (module: string, tmp: string, n: number, flags: ReadonlyArray<string>, holdLines = false, json = false) => Effect.callback<Version, string>((resume) => {
   const ports = join(tmp, `serve-${n}.json`)
   const child = spawn(process.execPath, [bin, "serve", "--port", "0", "--host", "127.0.0.1", "--ports-file", ports, "--app", module, ...flags],
-    { env: childEnv(), stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true })
+    { env: childEnv(json), stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true })
   const exited = new Promise<number>((done) => child.on("exit", (code, signal) => done(code ?? (signal === null ? -1 : 128))))
   let said: string | undefined, rest = "", ready = false
   child.stdout!.on("data", (b: Buffer) => process.stderr.write(b))
@@ -59,9 +64,10 @@ export const started = (module: string, tmp: string, n: number, flags: ReadonlyA
     const lines = (rest + b.toString("utf8")).split("\n")
     rest = lines.pop() ?? ""
     for (const l of lines) {
-      if (/^shem: serving .* \(Ctrl-C stops\)$/.test(l) || l.startsWith("shem: note: this application is on ShemProvider.memory")) continue
-      if (said === undefined && l.startsWith("shem: ")) said = shemLine(l)
-      if (holdLines && !ready && l.startsWith("shem: ")) continue
+      const text = shemTextOf(l)
+      if (text !== undefined && (/^serving .* \(Ctrl-C stops\)$/.test(text) || text.startsWith("note: this application is on ShemProvider.memory"))) continue
+      if (said === undefined && text !== undefined) said = text
+      if (holdLines && !ready && text !== undefined) continue
       process.stderr.write(`${l}\n`)
     }
   })
@@ -128,6 +134,8 @@ export interface FrontOptions {
   readonly command: "serve" | "dev"
   /** What a 503 says, and the line on stderr, when no application serves: what brings one back. */
   readonly until: string
+  /** Whether Shem's own lines are JSON (`--json`). */
+  readonly json: boolean
 }
 
 /**
@@ -149,7 +157,7 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
     // (a version that exits on its own: said, and none serves until what brings one back)
     void v.exited.then((code) => {
       if (v.stopped || v !== current || closing) return
-      process.stderr.write(`shem: the application stopped (exit ${code}); no application is serving until ${options.until}\n`)
+      process.stderr.write(`${lineOf(options.json, "failed", `the application stopped (exit ${code}); no application is serving until ${options.until}`)}\n`)
       hold()
       none(`shem ${options.command}: the application stopped (exit ${code}); it serves again at ${options.until}`)
     })
@@ -173,13 +181,13 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
     yield* stopCurrent(isCrash ? "crash" : "stop")
     const next = yield* Effect.result(options.start())
     if (next._tag === "Failure") {
-      process.stderr.write(`shem: restart failed: ${next.failure}; no application is serving until ${options.until}\n`)
+      process.stderr.write(`${lineOf(options.json, "not-started", `restart failed: ${next.failure}; no application is serving until ${options.until}`)}\n`)
       none(`shem ${options.command}: the application did not start again (${next.failure}); it serves again at ${options.until}`)
       return answer(503, { error: `the application did not start again: ${next.failure}` })
     }
     serving(next.success)
     const ms = Date.now() - began
-    process.stderr.write(`shem: restarted${isCrash ? " after a crash" : ""} in ${seconds(ms)}\n`)
+    process.stderr.write(`${lineOf(options.json, "step", `restarted${isCrash ? " after a crash" : ""} in ${seconds(ms)}`)}\n`)
     return answer(200, { restarted: true, crash: isCrash, ms })
   }))
   const restartRoute = async (request: Request): Promise<Response> => {
@@ -200,7 +208,7 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
       const evicted = await fetch(`${now.version.url}${EVICT_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) }).then((r) => r.status, () => 0)
       if (evicted !== 204) return answer(503, { error: `the application did not evict ${name} (${evicted === 0 ? "not reached" : `answered ${evicted}`})` })
       const ms = Date.now() - began
-      process.stderr.write(`shem: evicted ${name} in ${seconds(ms)}\n`)
+      process.stderr.write(`${lineOf(options.json, "step", `evicted ${name} in ${seconds(ms)}`)}\n`)
       return answer(200, { restarted: true, crash: body.crash === true, actor: body.actor, key: body.key, ms })
     }
     if (body.actor !== undefined) {

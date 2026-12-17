@@ -4,7 +4,7 @@
  *  Schema as its JSON Schema. */
 import { Console, Effect, Option, SchemaAST } from "effect"
 import type { Schema } from "effect"
-import { Argument, Command, Flag } from "effect/cli"
+import { Argument, Command } from "effect/cli"
 import { type ActorDefinitionBase, canonicalKey } from "../internal/actor.js"
 import type { Definition, Signature } from "../internal/function.js"
 import { methodOf } from "../internal/host.js"
@@ -12,7 +12,7 @@ import { encoded, type Example, exampleOf as exampleNow } from "../internal/open
 import { keySegment } from "../internal/path.js"
 import { takesNothingOf } from "../internal/tools.js"
 import { actorsOf, type App, functionsOf, receives, streams } from "./app.js"
-import { Done, firstLine, mistake } from "./errors.js"
+import { Done, firstLine, mistake, say } from "./errors.js"
 import { describeSignature, jsonSchemaOf, NEVER, signatureText, typeText } from "./list.js"
 import { hintOf, printJson } from "./output.js"
 import { root } from "./shared.js"
@@ -20,10 +20,10 @@ import { whereOf } from "./transport.js"
 
 export const describe = Command.make("describe", {
   target: Argument.String("target").pipe(Argument.withDescription("an actor (its constructor and every method), or fn/<name>, a function")),
-  method: Argument.String("method").pipe(Argument.withDescription("one of the actor's methods"), Argument.variadic()),
-  json: Flag.Boolean("json").pipe(Flag.withDescription("one JSON document, each Schema as its JSON Schema"), Flag.withoutNegation, Flag.withDefault(false))
-}, ({ target, method, json }) => Effect.gen(function* () {
+  method: Argument.String("method").pipe(Argument.withDescription("one of the actor's methods"), Argument.variadic())
+}, ({ target, method }) => Effect.gen(function* () {
   const shared = yield* root
+  const json = shared.json
   const where = yield* whereOf(shared, "describe")
   if (shared.header.length > 0) return yield* mistake("describe sends nothing, so it takes no --header (--url only names the base of its curl lines)")
   const a = (where.app as Option.Some<App>).value
@@ -36,7 +36,7 @@ export const describe = Command.make("describe", {
     const f = functionsOf(a).find((x) => x.name === name)
     if (f === undefined) {
       yield* Console.error(JSON.stringify({ error: `no function ${JSON.stringify(name)}` }))
-      yield* Console.error(`shem: ${hintOf(where, { _tag: "Function", name })()}`)
+      yield* say("hint", `${hintOf(where, { _tag: "Function", name })()}`)
       return yield* new Done({ code: 2 })
     }
     return yield* out([yield* callable({ _tag: "Function", name }, f, base)])
@@ -50,7 +50,7 @@ export const describe = Command.make("describe", {
   const d = actorsOf(a).find((x) => x.name === target)
   if (d === undefined) {
     yield* Console.error(JSON.stringify({ error: `no actor ${JSON.stringify(target)}` }))
-    yield* Console.error(`shem: ${hintOf(where, { _tag: "Actor", actor: target })()}`)
+    yield* say("hint", `${hintOf(where, { _tag: "Actor", actor: target })()}`)
     return yield* new Done({ code: 2 })
   }
   const key = yield* exampleOf(d.constructorSchema, true)
@@ -58,7 +58,7 @@ export const describe = Command.make("describe", {
     const name = method[0]!
     if (!Object.hasOwn(d.methods, name)) {
       yield* Console.error(JSON.stringify({ error: `${d.name as string} has no method ${JSON.stringify(name)}` }))
-      yield* Console.error(`shem: ${hintOf(where, { _tag: "Method", actor: d.name as string, key: "", method: name })()}`)
+      yield* say("hint", `${hintOf(where, { _tag: "Method", actor: d.name as string, key: "", method: name })()}`)
       return yield* new Done({ code: 2 })
     }
     return yield* out([yield* callable({ _tag: "Method", actor: d, key }, methodOf(d, name), base)])

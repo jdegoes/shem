@@ -12,7 +12,7 @@ import { Argument, Command, Flag } from "effect/cli"
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { closest, Done, firstLine, mistake } from "./errors.js"
+import { closest, Done, firstLine, mistake, say } from "./errors.js"
 import { printJson } from "./output.js"
 import { shownPath } from "./provider.js"
 import { root } from "./shared.js"
@@ -76,13 +76,13 @@ const nextOf = (dir: string, template: Template): ReadonlyArray<string> => {
 const nameFlag = Flag.String("name").pipe(Flag.withMetavar("package"), Flag.withDescription("the package's name (default: the folder's)"), Flag.optional)
 const forceFlag = Flag.Boolean("force").pipe(Flag.withDescription("write into a folder that is not empty, over files of the same name"), Flag.withoutNegation, Flag.withDefault(false))
 const dryRunFlag = Flag.Boolean("dry-run").pipe(Flag.withDescription("list the files; write none"), Flag.withoutNegation, Flag.withDefault(false))
-const jsonFlag = Flag.Boolean("json").pipe(Flag.withDescription("print {\"dir\", \"provider\", \"files\", \"next\"}"), Flag.withoutNegation, Flag.withDefault(false))
 
 export const init = Command.make("init", {
   dir: Argument.String("dir").pipe(Argument.withDescription("the folder (default: the working folder); made if missing"), Argument.optional),
-  name: nameFlag, force: forceFlag, dryRun: dryRunFlag, json: jsonFlag
-}, ({ dir, name, force, dryRun, json }) => Effect.gen(function* () {
+  name: nameFlag, force: forceFlag, dryRun: dryRunFlag
+}, ({ dir, name, force, dryRun }) => Effect.gen(function* () {
   const shared = yield* root
+  const json = shared.json
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const unused = [Option.isSome(shared.app) && "--app", Option.isSome(shared.url) && "--url", shared.header.length > 0 && "-H",
@@ -103,7 +103,7 @@ export const init = Command.make("init", {
   let existing: ReadonlyArray<string> = []
   if (Option.isSome(info)) {
     if (info.value.type !== "Directory") return yield* mistake(`${shown} is not a folder: give a folder to write the application into`)
-    const entries = yield* fs.readDirectory(target).pipe(Effect.catch((e) => Effect.andThen(Console.error(`shem: cannot read ${shown}: ${firstLine(e)}`), Effect.fail(new Done({ code: 1 })))))
+    const entries = yield* fs.readDirectory(target).pipe(Effect.catch((e) => Effect.andThen(say("failed", `cannot read ${shown}: ${firstLine(e)}`), Effect.fail(new Done({ code: 1 })))))
     const shownEntries = yield* Effect.forEach([...entries].sort(), (e) => fs.stat(path.join(target, e)).pipe(
       Effect.map((s) => s.type === "Directory" ? `${e}/` : e), Effect.orElseSucceed(() => e)))
     if (shownEntries.length > 0 && !force) return yield* mistake(`${shown} is not empty (${shownEntries.join(", ")}); --force writes over the template's files and leaves the others`)
@@ -133,9 +133,9 @@ export const init = Command.make("init", {
     const file = path.join(target, f.path)
     const wrote = yield* fs.makeDirectory(path.dirname(file), { recursive: true }).pipe(
       Effect.andThen(fs.writeFileString(file, f.text)), Effect.as(true),
-      Effect.catch((e) => Effect.andThen(Console.error(`shem: cannot write ${shownPath(file)}: ${firstLine(e)}`), Effect.succeed(false))))
+      Effect.catch((e) => Effect.andThen(say("failed", `cannot write ${shownPath(file)}: ${firstLine(e)}`), Effect.succeed(false))))
     if (!wrote) {
-      yield* Console.error(written.length === 0 ? "shem: no file was written" : `shem: written before it, to remove: ${written.map((w) => shownPath(path.join(target, w))).join(", ")}`)
+      yield* say("failed", written.length === 0 ? "no file was written" : `written before it, to remove: ${written.map((w) => shownPath(path.join(target, w))).join(", ")}`)
       return yield* new Done({ code: 1 })
     }
     written.push(f.path)

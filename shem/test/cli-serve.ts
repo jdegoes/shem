@@ -13,7 +13,7 @@ import { join, resolve } from "node:path"
 import * as Cli from "../src/shem/Cli.js"
 import application from "./cli-app.js"
 import { runWithChildren, type Spawn, spawnChild } from "./children.js"
-import { capturedPromise as run, type Captured } from "./cli-capture.js"
+import { capturedPromise as run, type Captured, shownText } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
@@ -63,9 +63,10 @@ const serving = async (spawn: Spawn, args: ReadonlyArray<string>, ports: string,
   for (const until = Date.now() + 30_000; !existsSync(ports); await sleep(20))
     if (exited || Date.now() > until) throw new Error(`serve did not start: ${err}`)
   // (what it wrote before the file, through pipes that may deliver it after)
-  await waitFor("the start line", () => err.includes("(Ctrl-C stops)\n") && (!args.includes("--json") || out.endsWith("\n")))
+  await waitFor("the start line", () => /\(Ctrl-C stops\)(\n|","kind":"step"\}\n)/.test(err) && (!args.includes("--json") || out.endsWith("\n")))
   const info = JSON.parse(readFileSync(ports, "utf8")) as Record<string, unknown>
-  return { child, info, url: info.url as string, out: () => out, err: () => err, ended }
+  const runArgs = ["serve", "--port", "0", "--ports-file", ports, ...args]
+  return { child, info, url: info.url as string, out: () => out, err: () => shownText(runArgs, out, err), ended }
 }
 /** A raw request with the given Host header: its status and body. */
 const withHost = (url: string, path: string, host: string, body: string) => new Promise<{ status: number; body: string }>((done, fail) => {

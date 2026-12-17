@@ -6,7 +6,7 @@ kind: feature
 area: [provider-cloudflare, provider-golem, docs]
 assignee: unassigned
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495]
 resolution: null
 closed_by: null
@@ -226,3 +226,16 @@ EXAMPLES
   (research by an agent).
   Expected now says state is not rolled back on either platform; Plan adds
   the Golem downgrade check first.
+- 2026-12-17: ticket 79 (shem output-schema) is in: add `rollback`'s and
+  `deployments`'s outputs (each `--json` document) to `OUTPUTS` in
+  `code/shem/src/shem/cli/outputs.ts` in the same commit that adds the command
+  (its stdout's Schema, `stdoutJson`, its stderr, a `passthrough` or `prompt`
+  where it has one), documented in guides/cli.md's Output reference and copied
+  to the website (`npm run output-schema` in shem-website). The tests enforce
+  it: root.ts's `commandNames` does not compile without the entry,
+  test/cli-output.ts (OUT1) fails on a command in the tree without one, and
+  the checker every CLI capture runs (test/cli-capture.ts) fails on a line its
+  entry does not describe. Use the shared `--json` flag (`(yield* root).json`;
+  effect/cli refuses a command's own `--json` beside it) and `say(kind, text)`
+  (errors.ts) for its own stderr lines. Ticket 79's criterion 6 (`deployments
+  --json`, `rollback --json`) closes with this.

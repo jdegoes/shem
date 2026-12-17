@@ -157,7 +157,7 @@ const claimed = await cf(["--temporary", "--yes", "--json"], { fake: { deployed:
 const claimedObject = JSON.parse(claimed.out[0]!)
 valid(claimedObject)
 assert.deepEqual(claimedObject, { provider: "cloudflare", name: "counter-app", url: deployed.url, temporary: true, claimUrl: "https://dash.cloudflare.com/claim/x", expires: "2026-12-16T13:00:00.000Z" }, "--temporary: claimUrl and expires; no version when none is reported")
-assert.ok(claimed.err.includes("shem: claim the Worker at https://dash.cloudflare.com/claim/x before 2026-12-16T13:00:00.000Z"))
+assert.ok(claimed.err.includes(JSON.stringify({ shem: "claim the Worker at https://dash.cloudflare.com/claim/x before 2026-12-16T13:00:00.000Z", kind: "step" })), "--json: the claim line as JSON")
 const dryJson = await cf(["--dry-run", "--json", "--outdir", "out"])
 assert.deepEqual(JSON.parse(dryJson.out[0]!), { provider: "cloudflare", dryRun: true, outdir: join(project, "out"), config: join(project, "wrangler.jsonc"), writes: [join(project, "wrangler.jsonc")] })
 assert.deepEqual((await cf(["--dry-run"])).out, [join(project, ".shem/deploy/cloudflare/dry-run")], "--dry-run: the outdir alone on stdout")

@@ -304,7 +304,7 @@ the flags.
 | `--target <name>` | a [named target](#named-targets---target) (default: `SHEM_TARGET`) |
 | `--idempotency-key <key>` | the call's key, for its implementation |
 | `--at <time>` | `trigger` at an RFC 3339 time |
-| `--json` | `list`, `describe`, `try` and `targets` as JSON |
+| `--json` | any command: its document as JSON (`list`, `describe`, `try`, `targets`, `doctor`, `serve`, ...), and `shem`'s own stderr lines as JSON ([Output reference](#output-reference)) |
 | `--openapi` | `schema`'s format, OpenAPI 3.1 (required) |
 
 ## Output
@@ -335,6 +335,20 @@ early (`| head -1`) is not an error.
 ```sh
 shem call ticker null count to:=3 | jq -r '.element // empty'
 ```
+
+With `--json`, which every command takes, `shem`'s own lines on stderr
+are JSON too, one object each, `{"shem": <the same text>, "kind": ...}`,
+so a script tells a usage mistake from a call cut off without reading
+words. stdout, the wire's bodies and the exit codes do not change:
+
+```sh
+shem call counter '{"start":0}' nxt --json
+# {"error":"counter has no method \"nxt\""}
+# {"shem":"counter has: next, add, fail, reset, feed; did you mean next?","kind":"hint"}
+```
+
+Every line each command writes has a JSON Schema: see the
+[Output reference](#output-reference).
 
 ## Errors
 
@@ -1597,6 +1611,110 @@ $ shem completion tcsh
 shem: completion: "tcsh" is not one of: bash, zsh, fish, powershell
 shem: see 'shem completion --help'
 ```
+
+## Output reference
+
+Every line `shem` writes is one of a closed set of shapes, each with a
+JSON Schema (draft 2020-12). `shem output-schema` prints them, and the
+site serves the same document at
+[`/shem/schema/shem-output.json`](/schema/shem-output.json)
+(<https://degoes.net/shem/schema/shem-output.json>). It reads no module
+and calls nothing, so it works wherever `shem` is installed:
+
+```sh
+shem output-schema --list
+# call
+# trigger
+# ...
+# deploy cloudflare
+# ...
+# output-schema
+shem output-schema submit | jq -c 'del(."$defs")'
+# {"description":"a receipt, for attach","stdoutJson":"always",
+#  "stdout":{"$ref":"#/$defs/Receipt"},
+#  "stderr":{"anyOf":[{"$ref":"#/$defs/End"},{"$ref":"#/$defs/Message"}]}}
+shem output-schema nosuch
+# shem: "nosuch" is no shem command: call, trigger, submit, ...   (exit 2)
+```
+
+Each command's entry has `stdout`, the Schema of each stdout line;
+`stdoutJson`, when stdout is JSON (`always`, `--json` only, or `never`
+for text such as a completion script); `stderr`, the Schema of each
+stderr line that is JSON; and, where they apply, `passthrough` (another
+program's lines carried unchanged, such as Wrangler's output or the
+application's own printing) and `prompt` (the question a command asks
+on a terminal, a line ending in `[y/N]`). A subcommand's entry is named
+by its words, `deploy cloudflare`. Where a document carries one of the
+application's Schemas (`list`, `describe`), it is `JsonSchema`, the
+Schema as its JSON Schema. A shape, once documented, changes only by
+adding optional fields.
+
+| Command | stdout |
+| --- | --- |
+| `call`, `attach` | `Answer`; a stream's `Element` lines, then `StreamResult` |
+| `trigger` | `null` |
+| `submit` | `Receipt` |
+| `create` | `Created` |
+| `list --json` | `Listed`; an actor's `ListedActor`; a `Signature` |
+| `describe --json` | `Described` |
+| `schema --openapi` | `OpenApi` |
+| `try --json` | `Report` |
+| `check --json` | `Verdict` |
+| `targets --json` | an array of `Target` |
+| `serve --json` | `Serving`, once listening |
+| `dev --json` | `Serving`, then a `Reload` line for each reload |
+| `restart` | `Restarted` |
+| `deploy cloudflare --json` | `Deployed` |
+| `init --json` | `Initialized` |
+| `doctor --json` | `Doctor` |
+| `mcp` | `JsonRpc`, MCP's messages only |
+| `completion` | a script (text) |
+| `output-schema` | the document, an entry, or (`--list --json`) the names |
+| `--version --json` | `Version`, `{"version":"0.1.0"}` |
+
+On stderr, `call`, `trigger`, `submit`, `attach` and `create` write
+the wire's other ends, `End`: an `Error` (`{"error": ..., "issues"?:
+[Issue]}`), `Interrupted` (`{"interrupted":true}`) or a `Defect`
+(`{"defect": ..., "unavailable"?: Unavailable}`), as
+[HTTP](/docs/guides/http/) describes them, each `Issue` a message and a
+path, `Unavailable` what was not available and why; `list`, `describe` and `try`
+an `Error` for a name the application lacks. `Unsupported`
+(`{"error", "unsupported", "instead"}`, exit 5) is for the inspection
+commands, which write it when a provider cannot serve them. Every
+command writes Shem's own lines: `shem: <text>`, or with `--json` a
+`Message`, `{"shem": <text>, "kind": <kind>}`. The key `shem` never
+appears in a wire body, so a reader tells Shem's lines from the
+application's by it.
+
+| Kind | Meaning |
+| --- | --- |
+| `mistake` | a usage mistake (exit 2) |
+| `hint` | what the application has, a did-you-mean |
+| `note` | a note or a warning |
+| `step` | progress: serving, building, reloaded, restarted |
+| `cut-off` | a call cut off: retry it with the idempotency key the text gives |
+| `unreachable` | no answer from a deployment, or the connection lost (exit 3) |
+| `not-started` | the application or a provider did not start (exit 3) |
+| `not-shem` | what answered is not Shem (exit 3) |
+| `unsupported` | not supported here (exit 5) |
+| `failed` | the command's own work failed (exit 1; 4 when not signed in) |
+| `unexpected` | a defect of `shem`'s own (exit 1) |
+
+```sh
+shem call counter alice next --json
+# {"shem":"the key \"alice\" is none of: ...","kind":"mistake"}   (exit 2)
+shem call fn/greet name=x --url http://127.0.0.1:1 --json
+# {"shem":"the connection to http://127.0.0.1:1 was lost: bad port","kind":"unreachable"}
+# {"shem":"to retry it as the same call: --idempotency-key 2c1b...","kind":"cut-off"}
+#                                                                        (exit 3)
+shem --version --json
+# {"version":"0.1.0"}
+```
+
+The core's CLI tests check every line each command writes in them
+against its entry (and the Cloudflare and Golem suites do the same over
+Miniflare and the Golem router), so a command added without an entry, or
+a line no shape describes, fails them.
 
 ## Limits
 

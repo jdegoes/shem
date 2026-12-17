@@ -1500,6 +1500,7 @@ shem check -- call counter '{"start":0}' add by:=2
                                                # agree: memory, sqlite (exit 0)
                                                # 2
 shem deploy cloudflare --yes                   # a Worker; prints its URL
+shem output-schema submit                      # the Schemas of submit's lines
 ```
 
 - **Commands.** `call <target> [argument]`, `trigger <target>
@@ -1516,8 +1517,9 @@ shem deploy cloudflare --yes                   # a Worker; prints its URL
   (the application behind them stopped and started again, below),
   `deploy cloudflare` (a Worker, its URL printed, below), `init` (a
   new application, below), `doctor`,
-  `mcp` (MCP for coding agents, below) and
-  `completion <shell>`. `-h`,
+  `mcp` (MCP for coding agents, below),
+  `completion <shell>` and `output-schema [command]` (the JSON Schemas
+  of every line `shem` writes, below). `-h`,
   `--help`, `<command> --help` and `help [command]` print the usage on
   stdout (exit 0); `--version` prints Shem's version; `shem` alone
   prints the usage on stderr, and a mistake one line and where the
@@ -1554,6 +1556,33 @@ shem deploy cloudflare --yes                   # a Worker; prints its URL
   With the module loaded, `shem` adds a line saying what exists, and the
   closest name to a typo (`shem: counter has: next, add; did you mean
   next?`); a 404's `unavailable` (for `Http.provider`) is not printed.
+- **`--json` and `output-schema`.** `--json`, a flag every command
+  takes, prints a command's document as JSON (`list`, `describe`,
+  `try`, `check`, `targets`, `serve`, `dev`, `init`, `doctor`,
+  `deploy cloudflare`, `--version` as `{"version"}`) and turns each of
+  Shem's own stderr lines into one JSON line, `{"shem": <the same
+  text>, "kind": ...}`, the kind one of `mistake` (exit 2), `hint`,
+  `note`, `step`, `cut-off`, `unreachable`, `not-started`,
+  `not-shem` (exit 3), `unsupported` (exit 5), `failed` and
+  `unexpected`; stdout, the wire's bodies and the exit codes do not
+  change. `shem output-schema` prints one JSON Schema 2020-12 document
+  of every command's stdout and stderr lines (the shapes shared under
+  `$defs`: `Receipt`, `End`, `Error`, `Issue`, `Unavailable`,
+  `Unsupported`, `Message`, ...); `output-schema <command>` one
+  command's entry (`deploy cloudflare` by its words), `--list` the
+  commands (`--json`: an array); an unknown command is exit 2. It reads
+  no module and calls nothing. The Schemas are Effect Schemas in
+  `cli/outputs.ts` (`Cli.outputSchema()`); every command in the tree
+  has an entry (a command without one does not compile), and the tests
+  check every line each command writes against its entry, so a command
+  added later documents its output with it.
+
+  ```sh
+  shem call counter '{"start":0}' nxt --json
+  # {"error":"counter has no method \"nxt\""}
+  # {"shem":"counter has: next, add, fail, reset, feed; did you mean next?","kind":"hint"}
+  ```
+
 - **`list`** prints each actor with its key's type and each function
   with its signature, an actor's methods, or one function (`fn/<name>`):
   `add { by: number } -> number`, with `emits`, `receives` and `error`;

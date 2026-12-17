@@ -521,7 +521,7 @@
 1	COMP2 each script parses in its shell (bash -n, zsh -n, fish --no-execute, PowerShell's parser), where installed
 1	COMP3 bash and zsh complete shem ca to call, shem call --id to --idempotency-key, files after --app and after @
 1	COMP4 every command and flag that shem --help and each command's --help list is offered by every shell's script
-1	COMP5 no shell, tcsh, sh, pwsh, an extra word or --json is a mistake, said with where the usage is on stderr, exit 2
+1	COMP5 no shell, tcsh, sh, pwsh or an extra word is a mistake, said with where the usage is on stderr, exit 2
 1	COMP6 the script is the same with no module, a module that is no application, a missing one, or a good one
 1	COMP7 targets complete from the module (--app, --target, $SHEM_APP, $SHEM_TARGET), actors and fn/ names, null for a singleton's key, then the actor's methods; in process, in bash and in zsh
 1	COMP8 a module whose Layer fails completes; one that does not load, or not in time, offers and prints nothing; nothing is sent with --url
@@ -738,6 +738,14 @@
 1	OM2 the actor hears each ask end (ended.ask) and counts it
 1	OM3 modes
 1	OM4 the same functions are an Effect AI toolkit and a Shem agent's tools
+1	OUT1 shem output-schema prints one JSON Schema 2020-12 document with an entry for every command in the tree (root.ts's commands included); --list names exactly those, --list --json as an array; output-schema <command> one entry with the $defs
+1	OUT2 the checker every CLI suite runs on every capture refuses a stdout or stderr line its command's entry does not describe, a shem
+1	OUT3 with --json each of Shem's own stderr lines is one JSON line {"shem","kind"}, its text the text line's (mistake, hint, note, unreachable, not-shem, cut-off); stdout, wire bodies and exit codes unchanged; without --json stderr is as before
+1	OUT4 --version --json prints {"version"}; list --json and doctor --json one document each, valid against their entries (serve's start line and deploy's in their suites)
+1	OUT5 Unsupported ({error, unsupported, instead}, exit 5) is defined for the inspection commands that write it, and Message's kind unsupported
+1	OUT6 output-schema nosuch exits 2 naming the known commands; --list with a command is a mistake; its --help matches the sketch
+1	OUT7 output-schema reads no module and calls no deployment
+1	OUT8 the website serves output-schema's document (public/schema/shem-output.json, equal to it), and guides/cli.md's Output reference names every shape and kind
 1	P1 Http.provider
 1	P1 SQLite
 1	P1 memory

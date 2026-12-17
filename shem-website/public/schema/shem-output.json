@@ -1,0 +1,1794 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://degoes.net/shem/schema/shem-output.json",
+  "title": "shem's output",
+  "description": "Each command's stdout lines and stderr lines. stdoutJson says when stdout is JSON; stderr's lines are each JSON (a wire end, or with --json Shem's own Message) or, without --json, shem: <text>; passthrough names another program's lines stderr carries unchanged; prompt, when a command asks a question on stderr (a line ending in [y/N]); textWith, a flag that makes stdout text unless --json is given too. Exit codes: 0 done, 1 the call failed, 2 a usage mistake, 3 no application answered, 4 not authorized, 5 not supported here, 130 a signal.",
+  "$defs": {
+    "Answer": {
+      "description": "a call's result: any JSON value, as the target's result Schema has it (shem list --json, shem describe give it; output-schema leaves it open)"
+    },
+    "Created": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": true,
+      "description": "create's answer: the actor's fresh key (create:...)"
+    },
+    "Defect": {
+      "type": "object",
+      "properties": {
+        "defect": {},
+        "unavailable": {
+          "$ref": "#/$defs/Unavailable"
+        }
+      },
+      "required": [
+        "defect"
+      ],
+      "additionalProperties": true,
+      "description": "the call died (exit 1, HTTP 500); with unavailable when what it needed was not available"
+    },
+    "Deployed": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "cloudflare"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "string"
+        },
+        "temporary": {
+          "type": "boolean"
+        },
+        "claimUrl": {
+          "type": "string"
+        },
+        "expires": {
+          "type": "string"
+        },
+        "dryRun": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "outdir": {
+          "type": "string"
+        },
+        "config": {
+          "type": "string"
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "additionalProperties": true,
+      "description": "deploy cloudflare --json: the Worker's name, url, version, whether temporary (and where to claim it, until when); with --dry-run, dryRun, outdir, config and what it writes"
+    },
+    "Described": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "actor",
+            "method",
+            "function"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "meta": {},
+        "key": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "argument": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "result": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "emits": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "receives": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "error": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "streams": {
+          "type": "boolean"
+        },
+        "triggers": {
+          "type": "boolean"
+        },
+        "example": {
+          "type": "object"
+        },
+        "commands": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "example",
+        "commands"
+      ],
+      "additionalProperties": true,
+      "description": "shem describe --json: an actor (its key, its methods), a method or a function, with its Schemas, an example and the lines that call it"
+    },
+    "Doctor": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "warn",
+                  "fail",
+                  "skip"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "fix": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "message"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "ok",
+        "checks"
+      ],
+      "additionalProperties": true,
+      "description": "doctor --json: ok, and each check's id, status, what it found and (a warning or failure) one way to fix it"
+    },
+    "Element": {
+      "type": "object",
+      "properties": {
+        "element": {}
+      },
+      "required": [
+        "element"
+      ],
+      "additionalProperties": true,
+      "description": "one element of a stream, on stdout as it arrives"
+    },
+    "End": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Error"
+        },
+        {
+          "$ref": "#/$defs/Interrupted"
+        },
+        {
+          "$ref": "#/$defs/Defect"
+        }
+      ],
+      "description": "a call's end other than its result, one line on stderr: an error, an interruption or a defect (guides/http.md)"
+    },
+    "Error": {
+      "type": "object",
+      "properties": {
+        "error": {},
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Issue"
+          }
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "additionalProperties": true,
+      "description": "an error end, on stderr: the target's typed error (exit 1, HTTP 422), or a refusal (exit 2: 400 a value that does not decode, with issues; 404 nothing of the name; exit 4: 401, 403)"
+    },
+    "Initialized": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "next": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "written": {
+          "type": "boolean",
+          "enum": [
+            false
+          ]
+        },
+        "replaced": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "dir",
+        "provider",
+        "files",
+        "next"
+      ],
+      "additionalProperties": true,
+      "description": "init --json: the folder, the template's provider, the files written (written: false with --dry-run), those --force replaced, and the next commands"
+    },
+    "Interrupted": {
+      "type": "object",
+      "properties": {
+        "interrupted": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        }
+      },
+      "required": [
+        "interrupted"
+      ],
+      "additionalProperties": true,
+      "description": "the call was interrupted (exit 1)"
+    },
+    "Issue": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "message",
+        "path"
+      ],
+      "additionalProperties": true,
+      "description": "why a value does not decode: a message and where (the path into the value)"
+    },
+    "JsonRpc": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": {
+          "type": "string",
+          "enum": [
+            "2.0"
+          ]
+        }
+      },
+      "required": [
+        "jsonrpc"
+      ],
+      "additionalProperties": true,
+      "description": "an MCP JSON-RPC 2.0 message (stdout carries the protocol only)"
+    },
+    "JsonSchema": {
+      "description": "a Schema, as JSON Schema 2020-12"
+    },
+    "Listed": {
+      "type": "object",
+      "properties": {
+        "actors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ListedActor"
+          }
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Signature"
+          }
+        }
+      },
+      "required": [
+        "actors",
+        "functions"
+      ],
+      "additionalProperties": true,
+      "description": "shem list --json: every actor and function"
+    },
+    "ListedActor": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Signature"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "key",
+        "methods"
+      ],
+      "additionalProperties": true,
+      "description": "an actor: its name, its key's Schema (the constructor's argument), its methods"
+    },
+    "Message": {
+      "type": "object",
+      "properties": {
+        "shem": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "mistake",
+            "hint",
+            "note",
+            "step",
+            "cut-off",
+            "unreachable",
+            "not-started",
+            "not-shem",
+            "unsupported",
+            "failed",
+            "unexpected"
+          ]
+        }
+      },
+      "required": [
+        "shem",
+        "kind"
+      ],
+      "additionalProperties": true,
+      "description": "one of Shem's own stderr lines with --json (without it: shem: <the same text>). kind: mistake (a usage mistake, exit 2); hint (what the application has, a did-you-mean); note (a note or warning); step (progress: serving, building, reloaded); cut-off (a call cut off: retry it with the idempotency key the text gives); unreachable (no answer from a deployment, exit 3); not-started (the application or a provider did not start, exit 3); not-shem (what answered is not Shem, exit 3); unsupported (not supported here, exit 5); failed (the command's own work failed: exit 1, 4 not signed in); unexpected (a defect of shem's, exit 1). The key shem never appears in a wire body's end"
+    },
+    "OpenApi": {
+      "type": "object",
+      "properties": {
+        "openapi": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "openapi"
+      ],
+      "additionalProperties": true,
+      "description": "the application's OpenAPI 3.1 document"
+    },
+    "Receipt": {
+      "type": "object",
+      "properties": {
+        "actor": {
+          "type": "object",
+          "properties": {
+            "actor": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "actor",
+            "key"
+          ],
+          "additionalProperties": true
+        },
+        "method": {
+          "type": "string"
+        },
+        "handle": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "actor",
+        "method",
+        "handle"
+      ],
+      "additionalProperties": true,
+      "description": "submit's receipt: the actor (its name and key), the method, and the call's handle; attach takes it"
+    },
+    "Reload": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reloaded": {
+              "type": "boolean",
+              "enum": [
+                true
+              ]
+            },
+            "ms": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "reloaded",
+            "ms"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reloaded": {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            },
+            "stage": {
+              "type": "string",
+              "enum": [
+                "build",
+                "load",
+                "start"
+              ]
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reloaded",
+            "stage",
+            "error"
+          ],
+          "additionalProperties": true
+        }
+      ],
+      "description": "dev --json: each reload, done (ms) or failed (at which stage, and why)"
+    },
+    "Report": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "Infinity",
+                "-Infinity",
+                "NaN"
+              ]
+            }
+          ]
+        },
+        "count": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "Infinity",
+                "-Infinity",
+                "NaN"
+              ]
+            }
+          ]
+        },
+        "classes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "shape": {
+                "type": "string"
+              },
+              "calls": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "results": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "errors": {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "interrupted": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "defects": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "refused": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "timedOut": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "stopped": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "shape",
+              "calls",
+              "results",
+              "errors",
+              "interrupted",
+              "defects",
+              "refused",
+              "timedOut",
+              "stopped"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "case": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "shape": {
+                "type": "string"
+              },
+              "key": {},
+              "argument": {},
+              "end": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "defect": {}
+                    },
+                    "required": [
+                      "defect"
+                    ],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "refused": {}
+                    },
+                    "required": [
+                      "refused"
+                    ],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "timedOut": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "timedOut"
+                    ],
+                    "additionalProperties": true
+                  }
+                ]
+              },
+              "repeat": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "case",
+              "shape",
+              "end",
+              "repeat"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "target",
+        "seed",
+        "count",
+        "classes",
+        "findings"
+      ],
+      "additionalProperties": true,
+      "description": "try --json: the target, the seed, the calls made, each shape class's ends, and the findings (a defect, a refusal or a timeout), each with the line that repeats it"
+    },
+    "Restarted": {
+      "type": "object",
+      "properties": {
+        "restarted": {
+          "type": "boolean"
+        },
+        "crash": {
+          "type": "boolean"
+        },
+        "ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "Infinity",
+                "-Infinity",
+                "NaN"
+              ]
+            }
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "cut": {
+          "type": "boolean"
+        },
+        "run": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "restarted",
+        "crash"
+      ],
+      "additionalProperties": true,
+      "description": "restart's answer: restarted (false with --dry-run, which gives the url or the Golem commands, run), crash, ms; one actor's actor and key, and on Golem cut (whether a turn was cut)"
+    },
+    "Serving": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "port": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "Infinity",
+                "-Infinity",
+                "NaN"
+              ]
+            }
+          ]
+        },
+        "host": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "store": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "app": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pid": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "Infinity",
+                "-Infinity",
+                "NaN"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "url",
+        "port",
+        "host",
+        "provider",
+        "store",
+        "app",
+        "pid"
+      ],
+      "additionalProperties": true,
+      "description": "serve's and dev's start line, once listening: where, on which provider and store, the module and the process"
+    },
+    "Signature": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "argument": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "result": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "emits": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "receives": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "error": {
+          "$ref": "#/$defs/JsonSchema"
+        }
+      },
+      "required": [
+        "name",
+        "result"
+      ],
+      "additionalProperties": true,
+      "description": "a method or function: its name and its Schemas (argument, result; emits a stream's elements, receives what it is sent, error its typed error)"
+    },
+    "StreamResult": {
+      "type": "object",
+      "properties": {
+        "result": {}
+      },
+      "required": [
+        "result"
+      ],
+      "additionalProperties": true,
+      "description": "a stream's result, its last line on stdout (exit 0)"
+    },
+    "Target": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "file": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "headers",
+        "file"
+      ],
+      "additionalProperties": true,
+      "description": "a named target: its name, url (a password shown as ***) or in-process provider, its header names (never values), and its file"
+    },
+    "Unavailable": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "actor",
+            "function"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "NotHosted"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "NotRegistered"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "DefinitionDiffers"
+                  ]
+                }
+              },
+              "required": [
+                "_tag"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "NoSuchMethod"
+                  ]
+                },
+                "method": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "method"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "StateUndecodable"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "detail"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "ArgumentUndecodable"
+                  ]
+                },
+                "method": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "detail"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "ElementUndecodable"
+                  ]
+                },
+                "from": {
+                  "type": "string",
+                  "enum": [
+                    "caller",
+                    "callee"
+                  ]
+                },
+                "method": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "from",
+                "detail"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "EndUndecodable"
+                  ]
+                },
+                "method": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "detail"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "NotMoved"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "detail"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "NotStarted"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "detail"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "StoreRefused"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "detail"
+              ],
+              "additionalProperties": true
+            }
+          ]
+        },
+        "ran": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "reason",
+        "ran"
+      ],
+      "additionalProperties": true,
+      "description": "what was unavailable: an actor or function, its name, the reason (tagged) and whether the call ran"
+    },
+    "Unsupported": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "unsupported": {
+          "type": "string"
+        },
+        "instead": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error",
+        "unsupported",
+        "instead"
+      ],
+      "additionalProperties": true,
+      "description": "not supported here (HTTP 501, or the same refusal in process; exit 5): error the reason in words, unsupported the command as typed (actors, calls, events, history), instead what to use (shem inspect, --wrangler, --golem, a host option). The inspection commands (tickets 65-71) write it"
+    },
+    "Verdict": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "agree": {
+          "type": "boolean"
+        },
+        "differ": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "exit",
+              "stdout",
+              "stderr"
+            ]
+          }
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "type": "string"
+              },
+              "exit": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "stdout": {
+                "type": "string"
+              },
+              "stderr": {
+                "type": "string"
+              },
+              "ms": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "kept": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "exit",
+              "stdout",
+              "stderr",
+              "ms"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "providers": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "exit": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "stdout": {
+                "type": "string"
+              },
+              "stderr": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "providers",
+              "exit",
+              "stdout",
+              "stderr"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "failed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "type": "string"
+              },
+              "error": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "error"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "command",
+        "agree",
+        "differ",
+        "runs",
+        "groups",
+        "failed"
+      ],
+      "additionalProperties": true,
+      "description": "check --json: the command, whether every provider agreed, what differs, each run (normalized) and the groups that agree, and the providers that did not start"
+    },
+    "Version": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "additionalProperties": true,
+      "description": "--version --json: Shem's version"
+    }
+  },
+  "commands": {
+    "call": {
+      "description": "the result (or a stream's elements, then its result); its other end on stderr",
+      "stdoutJson": "always",
+      "stdout": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Element"
+          },
+          {
+            "$ref": "#/$defs/StreamResult"
+          },
+          {
+            "$ref": "#/$defs/Answer"
+          }
+        ]
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/End"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      }
+    },
+    "trigger": {
+      "description": "null once the call is sent; a refusal on stderr",
+      "stdoutJson": "always",
+      "stdout": {
+        "type": "null"
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/End"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      }
+    },
+    "submit": {
+      "description": "a receipt, for attach",
+      "stdoutJson": "always",
+      "stdout": {
+        "$ref": "#/$defs/Receipt"
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/End"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      }
+    },
+    "attach": {
+      "description": "the submitted call's result (or a stream's elements, then its result); its other end on stderr",
+      "stdoutJson": "always",
+      "stdout": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Element"
+          },
+          {
+            "$ref": "#/$defs/StreamResult"
+          },
+          {
+            "$ref": "#/$defs/Answer"
+          }
+        ]
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/End"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      }
+    },
+    "create": {
+      "description": "the actor's fresh key",
+      "stdoutJson": "always",
+      "stdout": {
+        "$ref": "#/$defs/Created"
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/End"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      }
+    },
+    "list": {
+      "description": "--json: every actor and function, an actor (with its methods) or a function, each Schema as JSON Schema; text otherwise",
+      "stdoutJson": "--json",
+      "stdout": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Listed"
+          },
+          {
+            "$ref": "#/$defs/ListedActor"
+          },
+          {
+            "$ref": "#/$defs/Signature"
+          }
+        ]
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Error"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      }
+    },
+    "describe": {
+      "description": "--json: an actor, method or function in full; text otherwise",
+      "stdoutJson": "--json",
+      "stdout": {
+        "$ref": "#/$defs/Described"
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Error"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      }
+    },
+    "schema": {
+      "description": "the application's OpenAPI 3.1 document (--openapi)",
+      "stdoutJson": "always",
+      "stdout": {
+        "$ref": "#/$defs/OpenApi"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      }
+    },
+    "try": {
+      "description": "--json: the report; text otherwise",
+      "stdoutJson": "--json",
+      "stdout": {
+        "$ref": "#/$defs/Report"
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Error"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      },
+      "prompt": "before it calls a store or deployment"
+    },
+    "check": {
+      "description": "--json: the verdict; text otherwise",
+      "stdoutJson": "--json",
+      "stdout": {
+        "$ref": "#/$defs/Verdict"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      }
+    },
+    "targets": {
+      "description": "--json: the targets; a table otherwise",
+      "stdoutJson": "--json",
+      "stdout": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Target"
+        }
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      }
+    },
+    "serve": {
+      "description": "--json: the start line once listening (Serving); nothing otherwise",
+      "stdoutJson": "--json",
+      "stdout": {
+        "$ref": "#/$defs/Serving"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      },
+      "passthrough": "the application's own printing, and its versions' lines"
+    },
+    "dev": {
+      "description": "--json: the start line (Serving), then a line for each reload (Reload); nothing otherwise",
+      "stdoutJson": "--json",
+      "stdout": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Serving"
+          },
+          {
+            "$ref": "#/$defs/Reload"
+          }
+        ]
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      },
+      "passthrough": "the application's own printing, its build's output, and its versions' lines"
+    },
+    "restart": {
+      "description": "what was restarted",
+      "stdoutJson": "always",
+      "stdout": {
+        "$ref": "#/$defs/Restarted"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      }
+    },
+    "deploy": {
+      "description": "deploy needs a platform: usage mistakes only (see deploy cloudflare)",
+      "stdoutJson": "never",
+      "stdout": {
+        "description": "text, not JSON: nothing"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      }
+    },
+    "deploy cloudflare": {
+      "description": "--json: the deployment; its URL (or --dry-run's folder) otherwise",
+      "stdoutJson": "--json",
+      "stdout": {
+        "$ref": "#/$defs/Deployed"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      },
+      "passthrough": "Wrangler's output",
+      "prompt": "before it uploads, without --yes"
+    },
+    "init": {
+      "description": "--json: the folder, files and next commands; the files and next commands as text otherwise",
+      "stdoutJson": "--json",
+      "stdout": {
+        "$ref": "#/$defs/Initialized"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      }
+    },
+    "doctor": {
+      "description": "--json: the checks; a report otherwise",
+      "stdoutJson": "--json",
+      "stdout": {
+        "$ref": "#/$defs/Doctor"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      }
+    },
+    "mcp": {
+      "description": "MCP's JSON-RPC, and only it",
+      "stdoutJson": "always",
+      "stdout": {
+        "$ref": "#/$defs/JsonRpc"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      },
+      "passthrough": "the MCP server's logs"
+    },
+    "completion": {
+      "description": "a shell completion script",
+      "stdoutJson": "never",
+      "stdout": {
+        "description": "text, not JSON: a bash, zsh or fish script"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      }
+    },
+    "output-schema": {
+      "description": "the JSON Schemas of shem's output: every command's, or one command's (--list: the commands)",
+      "stdoutJson": "always",
+      "stdout": {
+        "anyOf": [
+          {
+            "type": "object"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      },
+      "textWith": "--list"
+    }
+  },
+  "version": {
+    "description": "Shem's version",
+    "stdoutJson": "--json",
+    "stdout": {
+      "$ref": "#/$defs/Version"
+    },
+    "stderr": {
+      "$ref": "#/$defs/Message"
+    }
+  }
+}

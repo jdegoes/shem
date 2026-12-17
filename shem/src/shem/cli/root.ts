@@ -4,7 +4,7 @@
  *
  *     root.ts       this: the command tree, `run`, `main`, the Node layer
  *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts describe.ts schema.ts serve.ts dev.ts restart.ts try.ts check.ts init.ts
- *     doctor.ts mcp.ts
+ *     doctor.ts mcp.ts output-schema.ts
  *                   one command each (call and trigger share `send.ts`; try generates with `shapes.ts`; init writes `templates.ts`;
  *                   check runs another command through `run`, given as `Nested`)
  *     versions.ts   the application in a process of its own behind serve's and dev's port, and the restart route
@@ -22,15 +22,18 @@
  *     args.ts       the words: keys, argument sources (JSON, @file, @-, pairs), targets; shared arguments and flags
  *     output.ts     stdout and stderr, a terminal's indented JSON, NDJSON streams, 404 hints
  *     exit.ts       the exit code a status gives
- *     errors.ts     `Done` (an exit code other than 0), `mistake` (exit 2), one-line errors
+ *     errors.ts     `Done` (an exit code other than 0), `mistake` (exit 2), `say` (Shem's own stderr lines, JSON with --json)
+ *     outputs.ts    every command's stdout and stderr lines as Schemas (`shem output-schema`), which the tests check
  *     version.ts    Shem's version
  *
  * To add a command: write `cli/<name>.ts` exporting a `Command.make("<name>", ...)` (its handler reads the shared
  * flags with `yield* root` from `shared.ts`, finds the application with `whereOf`, sends with `exchange` and writes
- * with `answer`, or prints with `Console`), then add it to `commands` below. Golem bundles shem: nothing outside
+ * with `answer`, or prints with `Console`; its own stderr lines with `say`), then add it to `commands` below and its outputs
+ * to `OUTPUTS` in `outputs.ts` (its stdout's Schema with --json, or always): the build fails without the entry, and
+ * test/cli.ts fails when a line it writes matches none. Golem bundles shem: nothing outside
  * `Cli.ts` and `cli/` may import these modules.
  */
-import { Cause, Console, Effect, Exit, Layer, Option, Stdio } from "effect"
+import { Cause, Effect, Exit, Layer, Option, Stdio } from "effect"
 import { Command } from "effect/cli"
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner"
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem"
@@ -49,11 +52,13 @@ import { deploy } from "./deploy.js"
 import { describe } from "./describe.js"
 import { doctor } from "./doctor.js"
 import { dev } from "./dev.js"
-import { Done, prettyCause } from "./errors.js"
+import { asksJson, Done, JsonMessages, prettyCause, say } from "./errors.js"
 import { config, helpArgs } from "./help.js"
 import { init } from "./init.js"
 import { list } from "./list.js"
 import { mcp } from "./mcp.js"
+import { outputSchemaCommand } from "./output-schema.js"
+import type { Named } from "./outputs.js"
 import { schema } from "./schema.js"
 import { servedUntilStopped, serve } from "./serve.js"
 import { restart } from "./restart.js"
@@ -63,9 +68,12 @@ import { targets } from "./targets.js"
 import { trigger } from "./trigger.js"
 import { tryCommand } from "./try.js"
 import { version } from "./version.js"
+import { JSON_MESSAGES } from "./versions.js"
 
 /** The commands, in the order help lists them: one line each. */
-const commands = [call, trigger, submit, attach, create, list, describe, schema, tryCommand, check, targets, serve, dev, restart, deploy, init, doctor, mcp, completion] as const
+const commands = [call, trigger, submit, attach, create, list, describe, schema, tryCommand, check, targets, serve, dev, restart, deploy, init, doctor, mcp, completion, outputSchemaCommand] as const
+/** Every command has its outputs in `OUTPUTS` (outputs.ts): a command without an entry fails here, at compile time. */
+export const commandNames: ReadonlyArray<Named> = commands.map((c) => c.name) satisfies ReadonlyArray<Named>
 
 /** The root: its shared flags, a description holding the forms, and the commands. */
 const shem = root.pipe(
@@ -76,7 +84,8 @@ const shem = root.pipe(
     "key:       JSON, the constructor's argument ('{\"start\":0}', '\"alice\"'); null, a singleton; arg:... create:...",
     "argument:  one JSON word, @file, @- (stdin), or pairs: text=hi by:=2 (= a string, := JSON)",
     "output:    the answer on stdout, a stream as {\"element\":...}, then {\"result\":...}; errors on stderr",
-    "exit:      0 done, 1 the call failed, 2 a usage mistake, 3 no application answered, 4 not authorized"
+    "exit:      0 done, 1 the call failed, 2 a usage mistake, 3 no application answered, 4 not authorized",
+    "json:      --json: a command's document on stdout, and shem's own stderr lines as JSON (shem output-schema has every shape)"
   ].join("\n")),
   Command.withExamples([
     { command: "shem call counter '{\"start\":0}' add by:=2", description: "an actor's method, its argument {\"by\":2}" },
@@ -86,6 +95,9 @@ const shem = root.pipe(
     { command: "shem describe counter add", description: "a method in full: an example argument, and the lines that call it" }
   ]),
   Command.withSubcommands(commands))
+
+/** The command tree (its commands' names and subcommands: test/cli-output.ts checks each has its outputs). */
+export const tree = shem
 
 /** Effect's Node services that `Command.run` needs, from `@effect/platform-node-shared` (see `Cli.ts`'s header). */
 export const layer: Layer.Layer<Command.Environment> = NodeChildProcessSpawner.layer.pipe(
@@ -97,8 +109,10 @@ export const layer: Layer.Layer<Command.Environment> = NodeChildProcessSpawner.l
  * through the `ConfigProvider`: each a service a test provides. `app` stands for the module (no module is loaded).
  *
  *     const code = yield* Cli.run(["call", "counter", "null", "next"], { app }).pipe(Effect.provide(Cli.layer))
+ *
+ * Shem's own stderr lines are JSON with `--json` (or `json`: a version a front started, `$SHEM_JSON_MESSAGES`).
  */
-export const run = (args: ReadonlyArray<string>, options?: { readonly app?: App }): Effect.Effect<number, never, Command.Environment> =>
+export const run = (args: ReadonlyArray<string>, options?: { readonly app?: App; readonly json?: boolean }): Effect.Effect<number, never, Command.Environment> =>
   (args[0] === "__complete" ? complete(shem, args.slice(1)) : Command.runWith(shem, { version })(helpArgs(args))).pipe(
     Effect.as(0),
     // (a CliError, effect/cli's own: a usage mistake, its error already on stderr)
@@ -106,18 +120,19 @@ export const run = (args: ReadonlyArray<string>, options?: { readonly app?: App 
     // (anything unforeseen, a defect, said on stderr, never stdout's: stdout is only ever an answer; an interruption, a
     // signal, stays one)
     Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) as never
-      : Effect.as(Console.error(`shem: failed unexpectedly: ${prettyCause(cause)}`), 1)),
+      : Effect.as(say("unexpected", `failed unexpectedly: ${prettyCause(cause)}`), 1)),
     Effect.provide(config),
     Effect.provideService(Tree, shem),
     Effect.provideService(Nested, { args, run }),
-    Effect.provideService(Application, options?.app === undefined ? Option.none() : Option.some(options.app)))
+    Effect.provideService(Application, options?.app === undefined ? Option.none() : Option.some(options.app)),
+    Effect.provideService(JsonMessages, asksJson(args) || options?.json === true))
 
 /** The `shem` command: `run` over the process's arguments, on Node. Its exit code is set, not exited with, so stdout
  *  drains first (a signal, Ctrl-C, exits at once: 130; but 0 for `serve`, whose normal end a signal is). `shem
  *  __complete` exits once stdout drains: a module it loaded (or is still loading, past the limit) may hold the process
  *  open. */
 export const main = (): void => NodeRuntime.runMain(
-  Effect.flatMap(Effect.service(Stdio.Stdio), (s) => Effect.flatMap(s.args, run)).pipe(Effect.provide(layer)),
+  Effect.flatMap(Effect.service(Stdio.Stdio), (s) => Effect.flatMap(s.args, (args) => run(args, { json: process.env[JSON_MESSAGES] === "1" }))).pipe(Effect.provide(layer)),
   { disableErrorReporting: false, teardown: (exit, onExit) => {
     if (Exit.isSuccess(exit) && process.argv[2] === "__complete") { process.stdout.write("", () => process.exit(0)); return }
     if (Exit.isSuccess(exit)) { process.exitCode = exit.value as number; onExit(0); return }

@@ -75,6 +75,10 @@
       "types": "./dist/test/properties/openapi-check.d.ts",
       "default": "./dist/test/properties/openapi-check.js"
     },
+    "./test-properties/outputs": {
+      "types": "./dist/test/properties/output-check.d.ts",
+      "default": "./dist/test/properties/output-check.js"
+    },
     "./cli": {
       "types": "./dist/src/shem/Cli.d.ts",
       "default": "./dist/src/shem/Cli.js"
@@ -96,6 +100,8 @@
     "dist/test/properties/deploys-model.d.ts",
     "dist/test/properties/openapi-check.js",
     "dist/test/properties/openapi-check.d.ts",
+    "dist/test/properties/output-check.js",
+    "dist/test/properties/output-check.d.ts",
     "bin"
   ],
   "peerDependencies": {

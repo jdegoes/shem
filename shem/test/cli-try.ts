@@ -156,7 +156,7 @@ const main = async () => {
   const missed = fewReport.classes.filter((c) => c.calls === 0).map((c) => c.shape)
   assert.ok(missed.length > 0, "some classes not reached")
   assert.equal(few.err.length, 1)
-  assert.equal(few.err[0], `shem: --count 2 is fewer than the ${names.length} shape classes; not reached: ${missed.join(", ")}`, "named on stderr")
+  assert.equal(few.err[0], JSON.stringify({ shem: `--count 2 is fewer than the ${names.length} shape classes; not reached: ${missed.join(", ")}`, kind: "note" }), "named on stderr (with --json, a JSON line)")
   ok("TRY4 with --count below the number of shape classes, the classes not reached are named on stderr (and reported with 0 calls)")
 
   // ---------------------------------------------------------------- TRY5 actors: fresh and keyed (criterion 5)

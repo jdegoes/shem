@@ -22,10 +22,10 @@ import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { Application, modulePath } from "./module.js"
 import { FRONT, frontValue, lockOf, shownPath } from "./provider.js"
-import { Done, firstLine, mistake } from "./errors.js"
+import { Done, firstLine, JsonMessages, mistake, say, shemTextOf } from "./errors.js"
 import { root } from "./shared.js"
 import {
-  hangupStops, hostFlag, isLoopback, jsonFlag, listening, memoryFlag, portFlag, portsFileFlag, portsFileWritten, secondSignalExits, servable,
+  hangupStops, hostFlag, isLoopback, listening, memoryFlag, portFlag, portsFileFlag, portsFileWritten, secondSignalExits, servable,
   shownModule, stopsOnRequest, storeFlag, urlOf, versionFlags
 } from "./serve.js"
 import { bin, childEnv, front, seconds, shemLine, started } from "./versions.js"
@@ -93,14 +93,15 @@ const loads = (module: string) => Effect.callback<void, string>((resume) => {
   child.stderr.on("data", (b) => { err += b })
   child.on("error", (e) => resume(Effect.fail(firstLine(e))))
   child.on("close", (code) => resume(code === 0 ? Effect.void
-    : Effect.fail(shemLine(err.split("\n").find((l) => l.startsWith("shem: ")) ?? `the module could not be checked (exit ${code})`))))
+    : Effect.fail(shemLine(err.split("\n").find((l) => shemTextOf(l) !== undefined) ?? `the module could not be checked (exit ${code})`))))
   return Effect.sync(() => { child.kill("SIGTERM") })
 })
 
 export const dev = Command.make("dev", {
-  watch: watchFlag, build: buildFlag, port: portFlag, host: hostFlag, store: storeFlag, memory: memoryFlag, portsFile: portsFileFlag, json: jsonFlag
-}, ({ port, host, store, memory, portsFile, json, watch: watched, build }) => Effect.gen(function* () {
+  watch: watchFlag, build: buildFlag, port: portFlag, host: hostFlag, store: storeFlag, memory: memoryFlag, portsFile: portsFileFlag
+}, ({ port, host, store, memory, portsFile, watch: watched, build }) => Effect.gen(function* () {
   const shared = yield* root
+  const json = shared.json
   const paths = yield* Path.Path
   if (Option.isSome(yield* Application)) return yield* mistake("dev reloads the application from its module's file: give --app <module>")
   if (Option.isSome(build) && build.value.trim() === "") return yield* mistake("--build is empty: give the command that builds the module (or leave out --build)")
@@ -110,7 +111,7 @@ export const dev = Command.make("dev", {
   const pkg = Option.isSome(found) ? Option.some(yield* packageOf(found.value.path)) : Option.none<{ dir: string; build: Option.Option<string> }>()
   const command = Option.isSome(build) ? build : Option.flatMap(pkg, (p) => p.build)
   const firstBuild = Option.isNone(command) || Option.isNone(pkg) ? Effect.void : Effect.catch(built(command.value, pkg.value.dir),
-    (error) => Effect.andThen(Console.error(`shem: the build failed: ${error}`), Effect.fail(new Done({ code: 3 }))))
+    (error) => Effect.andThen(say("not-started", `the build failed: ${error}`), Effect.fail(new Done({ code: 3 }))))
   const { path: located, home } = yield* servable("dev", port, store, memory, firstBuild)
   const module = (located as Option.Some<string>).value
   // (each version's serve chooses the provider as serve does: these flags, else $SHEM_PROVIDER, package.json, sqlite)
@@ -172,8 +173,9 @@ export const dev = Command.make("dev", {
 
     // the version running, stopped when dev stops (and when this process exits, however it does)
     let n = 0
-    const start = () => started(module, tmp, ++n, flags)
-    const f = yield* front({ start, command: "dev", until: "the next good change" })
+    const jsonLines = yield* JsonMessages
+    const start = () => started(module, tmp, ++n, flags, false, jsonLines)
+    const f = yield* front({ start, command: "dev", until: "the next good change", json: jsonLines })
     forwarded = f.forwarded
     let last = snapshot()
     const first = yield* Effect.catch(start(), () => Effect.fail(new Done({ code: 3 })))
@@ -186,9 +188,9 @@ export const dev = Command.make("dev", {
 
     const info = { url, port: address.port, host: address.address, provider, store: first.info.store ?? null, app: module, pid: process.pid }
     const storeShown = typeof first.info.store === "string" ? ` ${shownPath(first.info.store)}` : ""
-    yield* Console.error(`shem: serving ${shownModule(paths, located)} at ${url} on ${provider}${storeShown} (Ctrl-C stops)`)
-    if (memoryProvider) yield* Console.error("shem: note: this application is on ShemProvider.memory: nothing it keeps outlives the server, or a reload")
-    if (!loopbackOnly) yield* Console.error(`shem: warning: dev verifies no request: anyone who can reach ${address.address} port ${address.port} can call every actor and function`)
+    yield* say("step", `serving ${shownModule(paths, located)} at ${url} on ${provider}${storeShown} (Ctrl-C stops)`)
+    if (memoryProvider) yield* say("note", "note: this application is on ShemProvider.memory: nothing it keeps outlives the server, or a reload")
+    if (!loopbackOnly) yield* say("note", `warning: dev verifies no request: anyone who can reach ${address.address} port ${address.port} can call every actor and function`)
     if (json) yield* Console.log(JSON.stringify(info))
 
     // the watch: a scan of what is watched when the file system reports a change, and every half second (a report
@@ -209,7 +211,7 @@ export const dev = Command.make("dev", {
     const report = (stage: "build" | "load" | "start", error: string) => Effect.gen(function* () {
       const after = stage === "start" || f.current() === undefined
         ? "no application is serving until the next good change" : "still serving the previous code"
-      yield* Console.error(`shem: reload failed: ${error}; ${after}`)
+      yield* say("failed", `reload failed: ${error}; ${after}`)
       if (json) yield* Console.log(JSON.stringify({ reloaded: false, stage, error }))
     })
     const reload = f.swap(Effect.gen(function* () {
@@ -231,8 +233,8 @@ export const dev = Command.make("dev", {
       f.serving(next.success)
       storeOf(next.success)
       const ms = Date.now() - began
-      yield* Console.error(`shem: reloaded in ${seconds(ms)}${Option.isSome(command) ? ` (build ${seconds(buildMs)})` : ""}`)
-      if (next.success.info.provider === "memory") yield* Console.error("shem: note: this application is on ShemProvider.memory: the reload started it empty")
+      yield* say("step", `reloaded in ${seconds(ms)}${Option.isSome(command) ? ` (build ${seconds(buildMs)})` : ""}`)
+      if (next.success.info.provider === "memory") yield* say("note", "note: this application is on ShemProvider.memory: the reload started it empty")
       if (json) yield* Console.log(JSON.stringify({ reloaded: true, ms }))
     }))
     const quiet: Effect.Effect<void> = Effect.gen(function* () {

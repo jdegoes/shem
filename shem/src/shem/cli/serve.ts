@@ -23,7 +23,7 @@ import { Readable } from "node:stream"
 import { appKey } from "./app.js"
 import { type Located, locatedApplicationOf, NO_MODULE } from "./module.js"
 import { formOf, FRONT, frontValue, holdStore, shownPath } from "./provider.js"
-import { Done, firstLine, mistake } from "./errors.js"
+import { Done, firstLine, JsonMessages, mistake, say } from "./errors.js"
 import { root } from "./shared.js"
 import { runOf, started } from "./transport.js"
 import { EVICT_PATH, front, RESTART_HEADER, RESTART_PATH, started as startedVersion } from "./versions.js"
@@ -42,7 +42,6 @@ export const storeFlag = Flag.String("store").pipe(Flag.withMetavar("file"),
 export const memoryFlag = Flag.Boolean("memory").pipe(Flag.withDescription("no store, for a module that leaves its provider out: nothing outlives the server"), Flag.withoutNegation, Flag.withDefault(false))
 export const portsFileFlag = Flag.String("ports-file").pipe(Flag.withMetavar("file"),
   Flag.withDescription("written once listening: {\"url\", \"port\", \"host\", \"provider\", \"store\", \"app\", \"pid\"}; removed on a stop"), Flag.optional)
-export const jsonFlag = Flag.Boolean("json").pipe(Flag.withDescription("print {\"url\", \"port\", ...} on stdout once listening"), Flag.withoutNegation, Flag.withDefault(false))
 
 /** An address a loopback interface answers on. */
 export const isLoopback = (address: string) => /^127\./.test(address) || address === "::1" || /^::ffff:127\./i.test(address)
@@ -102,7 +101,7 @@ export const listening = (handle: (request: Request) => Promise<Response>, port:
     server.once("error", (e: NodeJS.ErrnoException) => {
       const why = e.code === "EADDRINUSE" ? "the port is in use" : e.code === "EACCES" ? "permission denied" : e.code === "EADDRNOTAVAIL" ? "this machine has no such address"
         : e.code === "ENOTFOUND" || e.code === "EAI_AGAIN" ? "no such host" : firstLine(e)
-      resume(Effect.andThen(Console.error(`shem: cannot listen on ${host}:${port}: ${why}`), Effect.fail(new Done({ code: 3 }))))
+      resume(Effect.andThen(say("not-started", `cannot listen on ${host}:${port}: ${why}`), Effect.fail(new Done({ code: 3 }))))
     })
     server.listen(port, host, () => resume(Effect.succeed(server)))
   }), (server) => Effect.callback<void>((resume) => { server.closeAllConnections(); server.close(() => resume(Effect.void)) }))
@@ -153,7 +152,7 @@ export const portsFileWritten = (file: string, info: unknown) => Effect.gen(func
   const fs = yield* FileSystem.FileSystem
   const temporary = `${file}.${process.pid}.tmp`
   yield* fs.writeFileString(temporary, `${JSON.stringify(info)}\n`).pipe(Effect.andThen(fs.rename(temporary, file)),
-    Effect.catch((e) => Effect.andThen(Console.error(`shem: cannot write the ports file ${file}: ${firstLine(e)}`), Effect.fail(new Done({ code: 3 })))))
+    Effect.catch((e) => Effect.andThen(say("not-started", `cannot write the ports file ${file}: ${firstLine(e)}`), Effect.fail(new Done({ code: 3 })))))
   yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(file)))
 })
 /** A second signal while a server stops exits 130 at once: armed when its scope closes by interruption. */
@@ -174,11 +173,12 @@ export const hangupStops = Effect.gen(function* () {
 })
 
 export const serve = Command.make("serve", {
-  port: portFlag, host: hostFlag, store: storeFlag, memory: memoryFlag, portsFile: portsFileFlag, json: jsonFlag
-}, ({ port, host, store, memory, portsFile, json }) => Effect.gen(function* () {
+  port: portFlag, host: hostFlag, store: storeFlag, memory: memoryFlag, portsFile: portsFileFlag
+}, ({ port, host, store, memory, portsFile }) => Effect.gen(function* () {
   const located: Located = yield* servable("serve", port, store, memory)
   const { app, path: modulePath } = located
   const shared = yield* root
+  const json = shared.json
   const paths = yield* Path.Path
   // (a version, spawned by a front (serve's own, or dev's) with an IPC channel: stopped as by SIGTERM when the front
   // ends, even killed, so none outlives it; the channel unreferenced: it holds no process open that would end, say on
@@ -189,9 +189,9 @@ export const serve = Command.make("serve", {
   let stopping = false
   let loopbackOnly = true
   const said = (url: string, address: AddressInfo, provider: string, info: unknown, memoryProvider: boolean, storeFile: unknown) => Effect.gen(function* () {
-    yield* Console.error(`shem: serving ${shownModule(paths, modulePath)} at ${url} on ${provider}${typeof storeFile === "string" ? ` ${shownPath(storeFile)}` : ""} (Ctrl-C stops)`)
-    if (memoryProvider) yield* Console.error("shem: note: this application is on ShemProvider.memory: nothing it keeps outlives the server")
-    if (!loopbackOnly) yield* Console.error(`shem: warning: serve verifies no request: anyone who can reach ${address.address} port ${address.port} can call every actor and function`)
+    yield* say("step", `serving ${shownModule(paths, modulePath)} at ${url} on ${provider}${typeof storeFile === "string" ? ` ${shownPath(storeFile)}` : ""} (Ctrl-C stops)`)
+    if (memoryProvider) yield* say("note", "note: this application is on ShemProvider.memory: nothing it keeps outlives the server")
+    if (!loopbackOnly) yield* say("note", `warning: serve verifies no request: anyone who can reach ${address.address} port ${address.port} can call every actor and function`)
     if (json) yield* Console.log(JSON.stringify(info))
   })
 
@@ -259,10 +259,11 @@ export const serve = Command.make("serve", {
     process.env[FRONT] = frontValue(url, located.home)
     let n = 0
     const flags = versionFlags(paths, store, memory, shared.provider, shared.golemServer)
-    const start = () => startedVersion(module, tmp, ++n, flags, true)
-    const f = yield* front({ start, command: "serve", until: "shem restart" })
+    const jsonLines = yield* JsonMessages
+    const start = () => startedVersion(module, tmp, ++n, flags, true, jsonLines)
+    const f = yield* front({ start, command: "serve", until: "shem restart", json: jsonLines })
     forwarded = f.forwarded
-    const first = yield* Effect.catch(start(), (why) => Effect.andThen(Console.error(`shem: ${why}`), Effect.fail(new Done({ code: 3 }))))
+    const first = yield* Effect.catch(start(), (why) => Effect.andThen(say("not-started", `${why}`), Effect.fail(new Done({ code: 3 }))))
     f.serving(first)
     const provider = first.info.provider as string
     const info = { url, port: address.port, host: address.address, provider, store: first.info.store ?? null, app: module, pid: process.pid }

@@ -14,7 +14,14 @@ npm run dev      # http://localhost:4321/shem/
 npm run build    # static site in dist/
 npm run links    # check every internal link and anchor in dist/
 npm test         # build, then check links
+npm run output-schema   # rewrite public/schema/shem-output.json from ../shem
 ```
+
+`public/schema/shem-output.json` is `shem output-schema`'s document (the
+JSON Schemas of every `shem` command's output), served at
+`/shem/schema/shem-output.json`. Each build checks it is that document
+when `../shem` is built (`scripts/output-schema.mjs`); the core's tests
+check it always.
 
 ## Deployment
 

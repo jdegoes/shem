@@ -11,7 +11,7 @@ import { createRequire } from "node:module"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { appKey } from "./app.js"
-import { closest, Done, firstLine, mistake } from "./errors.js"
+import { closest, Done, firstLine, JsonMessages, lineOf, mistake, say } from "./errors.js"
 import { locatedApplicationOf, NO_MODULE } from "./module.js"
 import { printJson } from "./output.js"
 import { includesProviderOf } from "./provider.js"
@@ -57,7 +57,7 @@ export const Deployers = Context.Reference<(from: string) => Promise<CloudflareD
 /** A deployer's step, run: its rejection said on stderr (one `shem:` line), the command ended with its exit code
  *  (else 1). */
 const step = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: (e) => e }).pipe(
-  Effect.catch((e) => Effect.andThen(Console.error(`shem: ${firstLine(e)}`),
+  Effect.catch((e) => Effect.andThen(say("failed", `${firstLine(e)}`),
     Effect.fail(new Done({ code: typeof (e as { exitCode?: unknown })?.exitCode === "number" ? (e as { exitCode: number }).exitCode : 1 })))))
 
 // ---------------------------------------------------------------- flags
@@ -67,7 +67,6 @@ const step = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: (e) 
 export const entryFlag = Flag.String("entry").pipe(Flag.withMetavar("file"),
   Flag.withDescription("a Worker entry you wrote, deployed instead of one generated from the module"), Flag.optional)
 export const yesFlag = Flag.Boolean("yes").pipe(Flag.withDescription("do not ask before deploying"), Flag.withoutNegation, Flag.withDefault(false))
-export const jsonFlag = Flag.Boolean("json").pipe(Flag.withDescription("print the deployment as JSON"), Flag.withoutNegation, Flag.withDefault(false))
 
 /** The shared flags a deploy refuses: it calls no application, and the platform supplies the provider. */
 const refuseShared = (shared: { readonly url: Option.Option<string>; readonly header: ReadonlyArray<string>; readonly provider: Option.Option<string>; readonly golemServer: Option.Option<string> }, platform: string) => Effect.gen(function* () {
@@ -106,8 +105,7 @@ const cloudflare = Command.make("cloudflare", {
   dryRun: Flag.Boolean("dry-run").pipe(Flag.withDescription("build the entry, bundle and config; upload nothing"), Flag.withoutNegation, Flag.withDefault(false)),
   outdir: Flag.String("outdir").pipe(Flag.withMetavar("dir"), Flag.withDescription("where --dry-run writes (default: .shem/deploy/cloudflare/dry-run)"), Flag.optional),
   temporary: Flag.Boolean("temporary").pipe(Flag.withDescription("deploy to a temporary account, no sign-in needed; claim it within 60 minutes"), Flag.withoutNegation, Flag.withDefault(false)),
-  yes: yesFlag,
-  json: jsonFlag
+  yes: yesFlag
 }, (o) => Effect.gen(function* () {
   const shared = yield* root
   yield* refuseShared(shared, "cloudflare")
@@ -135,12 +133,12 @@ const cloudflare = Command.make("cloudflare", {
     const own = yield* includesProviderOf(located.value.app[appKey].layer as never)
     if (own === true) return yield* mistake("this module's Layer includes its provider; leave it out, Cli.app(definitions, implementations), so the Worker supplies its own")
   }
-  if (plan.ownEntry) yield* Console.error(`shem: note: ${plan.configFile}'s main is not the generated bundle, so it is taken as your own entry and deployed as it is`)
+  if (plan.ownEntry) yield* say("note", `note: ${plan.configFile}'s main is not the generated bundle, so it is taken as your own entry and deployed as it is`)
   let account: string | undefined
   if (!o.dryRun && !o.temporary) {
     const who = yield* step(() => deployer.account(plan))
     if (!who.loggedIn) {
-      yield* Console.error("shem: Wrangler is not signed in: run wrangler login, or set CLOUDFLARE_API_TOKEN (or deploy to a temporary account with --temporary)")
+      yield* say("failed", "Wrangler is not signed in: run wrangler login, or set CLOUDFLARE_API_TOKEN (or deploy to a temporary account with --temporary)")
       return yield* new Done({ code: 4 })
     }
     account = who.account
@@ -148,35 +146,36 @@ const cloudflare = Command.make("cloudflare", {
   if (!o.dryRun && !o.yes)
     yield* confirm(`deploy ${plan.name} to ${o.temporary ? "a temporary Cloudflare account" : `Cloudflare (account ${account ?? "unknown"})`}${plan.configNew ? `, writing a new ${plan.configFile}` : ""}?`)
   const services = yield* Effect.context<never>()
-  const say = (line: string) => Effect.runSyncWith(services)(Console.error(line))
+  const json = yield* JsonMessages
+  const sayNow = (line: string) => Effect.runSyncWith(services)(Console.error(line))
   if (!plan.ownEntry) {
-    yield* Console.error(`shem: building the Worker from ${module ?? Option.getOrElse(o.entry, () => "")} in .shem/deploy/cloudflare/`)
-    yield* step(() => deployer.build(plan, { ...(module === undefined ? {} : { module }), note: (line) => say(`shem: note: ${line}`) }))
-    if (plan.configNew) yield* Console.error(`shem: wrote ${plan.configFile}`)
+    yield* say("step", `building the Worker from ${module ?? Option.getOrElse(o.entry, () => "")} in .shem/deploy/cloudflare/`)
+    yield* step(() => deployer.build(plan, { ...(module === undefined ? {} : { module }), note: (line) => sayNow(lineOf(json, "note", `note: ${line}`)) }))
+    if (plan.configNew) yield* say("step", `wrote ${plan.configFile}`)
   }
   if (Option.isNone(o.entry) && !plan.ownEntry)
-    yield* Console.error("shem: warning: the Worker serves the application's routes to anyone with its URL (the generated entry verifies no request)")
-  yield* Console.error(`shem: running wrangler deploy${o.dryRun ? " --dry-run" : o.temporary ? " --temporary" : ""}`)
+    yield* say("note", "warning: the Worker serves the application's routes to anyone with its URL (the generated entry verifies no request)")
+  yield* say("step", `running wrangler deploy${o.dryRun ? " --dry-run" : o.temporary ? " --temporary" : ""}`)
   // (Wrangler's own output, on stderr line by line as it comes: stdout is only the result)
   let pending = ""
   const output = (text: string) => {
     const lines = (pending + text).split("\n")
     pending = lines.pop()!
-    for (const l of lines) say(l)
+    for (const l of lines) sayNow(l)
   }
   const deployed = yield* step(() => deployer.deploy(plan, { output, interactive: terminal && !o.dryRun })).pipe(
     Effect.ensuring(Effect.suspend(() => pending === "" ? Effect.void : Console.error(pending))))
   if (o.dryRun) {
     const outdir = plan.outdir!
-    return yield* (o.json ? printJson({ provider: "cloudflare", dryRun: true, outdir, config: plan.configFile, writes: plan.writes }) : Console.log(outdir))
+    return yield* (shared.json ? printJson({ provider: "cloudflare", dryRun: true, outdir, config: plan.configFile, writes: plan.writes }) : Console.log(outdir))
   }
-  if (deployed.url === undefined) yield* Console.error("shem: note: Wrangler reported no URL (is workers_dev off in the config?)")
-  if (deployed.claimUrl !== undefined) yield* Console.error(`shem: claim the Worker at ${deployed.claimUrl}${deployed.expires === undefined ? " within 60 minutes" : ` before ${deployed.expires}`}`)
+  if (deployed.url === undefined) yield* say("note", "note: Wrangler reported no URL (is workers_dev off in the config?)")
+  if (deployed.claimUrl !== undefined) yield* say("step", `claim the Worker at ${deployed.claimUrl}${deployed.expires === undefined ? " within 60 minutes" : ` before ${deployed.expires}`}`)
   if (Option.isSome(shared.target) && deployed.url !== undefined) {
     const file = yield* recordDeployment(shared.target.value, { url: deployed.url, provider: "cloudflare" })
-    yield* Console.error(`shem: recorded in target "${shared.target.value}" (${file})`)
+    yield* say("step", `recorded in target "${shared.target.value}" (${file})`)
   }
-  if (o.json) return yield* printJson({ provider: "cloudflare", name: plan.name, url: deployed.url ?? null,
+  if (shared.json) return yield* printJson({ provider: "cloudflare", name: plan.name, url: deployed.url ?? null,
     ...(deployed.version === undefined ? {} : { version: deployed.version }), temporary: o.temporary,
     ...(deployed.claimUrl === undefined ? {} : { claimUrl: deployed.claimUrl }), ...(deployed.expires === undefined ? {} : { expires: deployed.expires }) })
   if (deployed.url !== undefined) yield* Console.log(deployed.url)

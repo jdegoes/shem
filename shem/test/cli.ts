@@ -17,7 +17,7 @@ import * as Targets from "../src/shem/cli/targets.js"
 import application, { Counter, Ticker, Greet, Boom, Countdown, Double, Whose, env } from "./cli-app.js"
 import { methodOf } from "../src/shem/internal/host.js"
 import { fromJson } from "../src/shem/internal/json.js"
-import { capturedPromise as run, type Captured, type CaptureOptions } from "./cli-capture.js"
+import { capturedPromise as run, checked, type Captured, type CaptureOptions } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
 import { Validator } from "@seriousme/openapi-schema-validator"
 
@@ -28,14 +28,14 @@ const appPath = join(root, "dist", "test", "cli-app.js")
 /** In process, over test/cli-app.ts. */
 const call = (args: ReadonlyArray<string>, options: CaptureOptions = {}) => run(args, { app: application, ...options })
 /** bin/shem.mjs in a process of its own. */
-const shem = (args: ReadonlyArray<string>, options: { readonly cwd?: string; readonly env?: Record<string, string>; readonly input?: string } = {}) =>
-  new Promise<Captured>((done) => {
+const shem = (args: ReadonlyArray<string>, options: { readonly cwd?: string; readonly env?: Record<string, string>; readonly input?: string; readonly notShem?: boolean } = {}) =>
+  new Promise<Captured>((done, failed) => {
     const child = spawn(process.execPath, [bin, ...args], { cwd: options.cwd ?? root, env: { PATH: process.env.PATH ?? "", ...options.env } })
     let out = "", err = ""
     child.stdout.on("data", (b) => { out += b })
     child.stderr.on("data", (b) => { err += b })
     child.stdin.end(options.input ?? "")
-    child.on("close", (code) => done({ code: code ?? -1, out: lines(out), err: lines(err) }))
+    child.on("close", (code) => { try { done(checked(args, { code: code ?? -1, out: lines(out), err: lines(err) }, { notShem: options.notShem ?? false })) } catch (e) { failed(e) } })
   })
 const lines = (text: string) => text === "" ? [] : text.replace(/\n$/, "").split("\n")
 const sh = (command: string) => new Promise<Captured>((done) => {
@@ -624,10 +624,10 @@ const main = async () => {
   assert.deepEqual(listedTargets[0], { name: "prod", url: "${PROD_URL}", provider: "cloudflare", headers: ["Authorization", "X-Trace"], file: join(proj, "shem.json") }, "--json, ${...} unexpanded")
   assert.deepEqual(listedTargets[7], { name: "dev", provider: "sqlite:.shem/dev.db", headers: [], file: join(proj, "shem.json") }, "--json of an in-process target")
   assert.ok(!/abc|k1|p%40ss/.test((await at(["targets", "--json"])).out.join("")), "no header value, and no password in a url, listed")
-  expect(await at(["targets", "--json"], {}, dir), { code: 0, out: ["[]"], err: /^shem: note: no targets: / }, "no targets: [] and a note")
+  expect(await at(["targets", "--json"], {}, dir), { code: 0, out: ["[]"], err: /^\{"shem":"note: no targets: .*","kind":"note"\}$/ }, "no targets: [] and a note (with --json, a JSON line)")
   const targetsHelp = (await run(["targets", "--help"])).out.join("\n")
   assert.match(targetsHelp, /TARGETS \(shem\.json\)[\s\S]*\$\{NAME\} in a value reads the environment variable NAME/, "shem targets --help shows the file's shape")
-  assert.match(targetsHelp, /--json\s+the targets as JSON \(header names only, never values\)/, "shem targets --help: --json")
+  assert.match(targetsHelp, /shem targets --json[\s\S]*the targets as JSON \(header names only, never values\)|the targets as JSON \(header names only, never values\)\n\s+shem targets --json/, "shem targets --help: --json")
   assert.match((await run(["call", "--help"])).out.join("\n"), /--target name\s+a named target \(default: \$SHEM_TARGET\)/, "every command's help: --target")
   // (10) deploy's record: the URL and platform written into the target, the rest kept; a new target added
   const home = process.cwd()

@@ -274,7 +274,8 @@ if [[ "$lw $lr" == '200 "long"' ]]; then echo "ok - long-key-http"; else echo "n
 # sent elements while it runs
 rc=$(checked router-checks 2 node scripts/router-checks.mjs "$run" 2>&1) || fail=1
 echo "$rc"
-# shem doctor --url (ticket 63): the router answers a GET as Shem, and serves each listed definition, nothing run
+# shem doctor --url (ticket 63): the router answers a GET as Shem, and serves each listed definition, nothing run;
+# and (ticket 79) call, create, submit | attach and trigger with --url, every line valid against shem output-schema
 du=$(checked doctor-url 2 node scripts/doctor-url.mjs "$run" 2>&1) || fail=1
 echo "$du"
 # shem mcp --url (ticket 62): an MCP client on the router, no module: the write tools offered, a call of the
