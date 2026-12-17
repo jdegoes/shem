@@ -1,15 +1,15 @@
 ---
 id: 59
 title: "shem init scaffolds an application"
-state: open
+state: closed
 kind: feature
 area: [core, provider-cloudflare, provider-golem, docs]
-assignee: unassigned
+assignee: agent (ticket 59 branch)
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: 2aa70367
 ---
 
 ## Problem
@@ -215,3 +215,57 @@ EXAMPLES
   (research by an agent). Expected now says every template writes the
   module without its provider (ticket 57) and that `shem` is a `file:`
   dependency while Shem is not on npm.
+- 2026-12-17: built: `shem init` (`code/shem/src/shem/cli/init.ts`,
+  its templates in `cli/templates.ts`), tested by
+  `code/shem/test/cli-init.ts` (memory and sqlite generated into a
+  temporary folder, installed with shem from this repository as their
+  `file:` dependency, built, their tests run, called with no flags,
+  served and called over `--url`; the cloudflare and golem templates'
+  files; not empty, `--force`, `--dry-run`, `--json`, the mistakes, a
+  failed write, stdin closed, help), shem-cloudflare's
+  `test/cli-init.mjs` (the cloudflare template installed, built,
+  tested, called on cloudflare-local with no flags, a created key
+  called later, served and called over `--url`) and shem-golem's
+  `scripts/cli-init.mjs` in test.sh's setup part (the golem template
+  installed, built, tested and called on memory: no server needed).
+- 2026-12-17: open questions, as chosen. The flag stays `--provider`:
+  it is the shared flag (effect/cli refuses a command flag that
+  repeats a shared one's name), read by `init` with its own four values
+  (`cloudflare-local` and `golem-local` are refused with "did you mean
+  cloudflare/golem"), and said in `init --help`'s description rather
+  than its FLAGS block. The default is `sqlite`. `init` writes no
+  `wrangler.jsonc` or `golem.yaml`: tickets 75 and 76 write each once,
+  when absent, at the first deploy, named from package.json's `name`;
+  what `init` adds for them is the provider's package (`shem-cloudflare`
+  or `shem-golem`, `file:` beside the running shem, where their deploys
+  resolve their code and where cloudflare-local and golem-local find
+  their launchers), and for cloudflare esbuild, Miniflare (at
+  shem-cloudflare's versions) and Wrangler (`^4.102.0`, which has
+  `--temporary`). No `AGENTS.md` until ticket 80 has a skill to point
+  at.
+- 2026-12-17: adjusted: the golem template does not pin `effect` to
+  4.0.0 in its package.json. The `shem` command needs effect 4.1
+  (`@effect/platform-node-shared` 4.1.2 requires `^4.1.2`; with effect
+  4.0.0 the CLI does not load, and with platform-node-shared 4.0.0
+  overridden it fails at its first pipe), so an application pinned to
+  4.0.0 cannot run `shem` at all. Its `effect` is the running shem's,
+  as in the other templates; the Golem Effect SDK (at shem-golem's
+  version) brings its own 4.0.0, and ticket 76's generated component
+  (`.shem/deploy/golem/`, its package.json pinning effect to the SDK's
+  version, per its spec) is where the pin applies: code needing a newer
+  effect fails that build (76's exit 1). Criterion 4's pin is met
+  there, when 76 lands.
+- 2026-12-17: small additions: `.wrangler` in the cloudflare
+  template's `.gitignore`; `--force` marks each file it writes over
+  (`(replaces the file there)`, and `"replaced"` in `--json`), for the
+  `--force --dry-run` use case; `--golem-server` is refused beside
+  `--app`, `--url` and `-H` (`--target` is not, since `$SHEM_TARGET`
+  fills it).
+- 2026-12-17: not testable until the tickets they need land:
+  `shem deploy cloudflare --dry-run` on the cloudflare template
+  (criterion 4) waits on ticket 75; the golem template's `shem call`
+  with no flags on golem-local (criterion 2: golem-local stops before
+  starting, exit 3, until 76 generates the component) and
+  `shem deploy golem` against a local server (criterion 4) wait on
+  ticket 76, whose checks belong in shem-golem's test.sh beside
+  `scripts/cli-init.mjs`. Every other criterion holds, with a test.

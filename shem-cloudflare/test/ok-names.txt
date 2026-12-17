@@ -119,6 +119,9 @@
 1	CLI-CF3 on cloudflare-local, an implementation importing a Node-only module exits 3 naming the import; a missing Miniflare exits 3; a module with its provider exits 2
 1	CLI-CF4 shem serve --provider cloudflare-local answers --url commands as serve on sqlite does
 1	CLI-CF5 shem restart behind serve --provider cloudflare-local
+1	CLI-INIT-CF1 init --provider cloudflare writes an application that installs (this package, esbuild, Miniflare, Wrangler), builds and passes its tests
+1	CLI-INIT-CF2 with no flags it runs on cloudflare-local
+1	CLI-INIT-CF3 its shem serve (cloudflare-local) answers call over --url, the created key's state kept
 4	Cloudflare
 1	Cloudflare under the storage limits shim, the k-th write of each kind refused
 1	Cloudflare, an object aborted at a generated storage write

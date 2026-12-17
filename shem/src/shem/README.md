@@ -1495,6 +1495,7 @@ shem doctor                                    # what is wrong, and a fix
 shem mcp --allow-writes                        # MCP on stdio, for coding agents
 source <(shem completion bash)                 # Tab completion
 shem try counter add --count 50                # generated arguments, by shape
+shem init hello                                # a new application in hello/
 ```
 
 - **Commands.** `call <target> [argument]`, `trigger <target>
@@ -1507,7 +1508,8 @@ shem try counter add --count 50                # generated arguments, by shape
   --openapi`, `targets [--json]`
   (the named targets, below), `serve` (the application on a port,
   below), `dev` (`serve` that reloads on change, below), `restart`
-  (the application behind them stopped and started again, below), `doctor`,
+  (the application behind them stopped and started again, below),
+  `init` (a new application, below), `doctor`,
   `mcp` (MCP for coding agents, below) and
   `completion <shell>`. `-h`,
   `--help`, `<command> --help` and `help [command]` print the usage on
@@ -1772,6 +1774,40 @@ shem try counter add --count 50                # generated arguments, by shape
   reconnects and hears its real end), answered `{"restarted":true,
   "actor", "key", ...}`. Counting what resumed (`kept`) waits on ticket
   67.
+- **`init [dir]`** writes a small working application into a folder
+  (the working folder by default, made if missing): `package.json`
+  (`"shem": {"app": "./dist/app.js", "provider": ...}`, scripts
+  `build` and `test`), `.npmrc`, `.gitignore`, `tsconfig.json`, a
+  `README.md`, `src/definitions.ts` (an actor `counter`, made with
+  `{ start: number }`, with methods `next` and `add`, and a function
+  `greet`), `src/implementations.ts`, `src/app.ts`
+  (`Cli.app(definitions, implementations)`, without its provider) and
+  `test/app.test.mjs` (each called through `shem` on memory); then it
+  prints the files and the next commands (`cd hello && npm install &&
+  npm run build && npm test`, `shem call counter '{"start":0}' next`,
+  `shem serve`). `--provider` names where it is meant to run:
+  `memory`, `sqlite` (the default), `cloudflare` or `golem`. Every
+  template writes the same module; the choice sets package.json's
+  provider (`memory`, `sqlite`, `cloudflare-local`, `golem-local`) and
+  adds what its deploy uses: for `cloudflare`, shem-cloudflare,
+  esbuild, Miniflare and Wrangler, and `shem deploy cloudflare` among
+  the next commands; for `golem`, shem-golem and the Golem Effect SDK
+  at shem-golem's version, and `shem deploy golem`. Those deploys
+  write their own config (`wrangler.jsonc`, `golem.yaml`) the first
+  time, from the package's name. While Shem is not on npm, `shem` (and
+  a provider's package) is a `file:` dependency on the package running
+  `init`, installed as a copy (`install-links=true`), and `effect` the
+  version it uses. `--name <package>` names the package (default: the
+  folder's name made one npm takes), `--dry-run` lists the files and
+  writes none, and `--json` prints `{"dir", "provider", "files",
+  "next"}` (`"written": false` with `--dry-run`, `"replaced"` naming
+  the files `--force` writes over). It never prompts, installs or
+  builds. Exit 2 a folder that is not empty (listing what is in it)
+  unless `--force`, which writes the template's files over those of the
+  same name and leaves the others; an unknown provider, a `dir` that is
+  a file, a name npm refuses, or `--app`, `--url`, `-H` or
+  `--golem-server`. Exit 1 a write that failed (`shem: cannot write
+  ...`), naming the files written before it.
 - **`mcp`** serves the application to a coding agent over MCP on stdio
   (Effect AI's `McpServer`, as `Mcp.serve`), until the client closes
   stdin (exit 0, the Layer's scope closed): `claude mcp add shem --

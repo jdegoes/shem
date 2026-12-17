@@ -6,7 +6,7 @@ kind: feature
 area: [core, provider-golem, docs]
 assignee: unassigned
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495]
 resolution: null
 closed_by: null
@@ -300,3 +300,9 @@ EXAMPLES
   and `--golem-server`, then stops (exit 3). An adapter like
   shem-cloudflare's `hostApp` is what the generated component needs to
   host a module without its provider.
+- 2026-12-17: ticket 59's golem template (`shem init --provider
+  golem`) waits on this ticket for two checks: its `shem call` with no
+  flags on golem-local, and `shem deploy golem` against a local server;
+  add them to shem-golem's test.sh beside `scripts/cli-init.mjs`. The
+  template's own `effect` is the running shem's (the CLI needs 4.1), so
+  the 4.0.0 pin is this ticket's generated component's.

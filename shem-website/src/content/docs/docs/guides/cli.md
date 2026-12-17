@@ -16,6 +16,84 @@ shem call counter '{"start":0}' add by:=2   # prints 2
 shem call fn/greet name=Ada                 # prints "Hello, Ada!"
 ```
 
+## A new application: `shem init`
+
+`shem init` writes a small working application into a folder (the
+working folder by default, made if missing), then prints the files and
+the next commands. It never prompts, installs or builds, so a script or
+a coding agent runs it as you do.
+
+```sh
+shem init hello
+# hello/package.json
+# hello/.npmrc
+# hello/.gitignore
+# hello/tsconfig.json
+# hello/README.md
+# hello/src/definitions.ts
+# hello/src/implementations.ts
+# hello/src/app.ts
+# hello/test/app.test.mjs
+# next:
+#   cd hello && npm install && npm run build && npm test
+#   shem call counter '{"start":0}' next
+#   shem serve
+```
+
+The application is an actor `counter` (made with `{ start: number }`,
+with methods `next` and `add`) and a function `greet`, in
+`src/definitions.ts`, their implementations in `src/implementations.ts`,
+and `src/app.ts`, the module without its provider:
+`Cli.app([Counter, Greet], implementations)`. Its test calls each through
+`shem` on memory. package.json's `"shem"` field names the module
+(`./dist/app.js`) and the provider, so `shem call` there needs no flags.
+
+`--provider` names where the application is meant to run: `memory`,
+`sqlite` (the default, so keys `shem create` prints outlive a command),
+`cloudflare` or `golem`. Every template writes the same module, so it
+runs on any provider with `--provider`; the choice sets the default
+(`memory`, `sqlite`, `cloudflare-local` or `golem-local`) and adds what
+its deploy uses:
+
+- `memory`, `sqlite`: nothing more; `shem serve` is their deploy.
+- `cloudflare`: shem-cloudflare, esbuild, Miniflare and Wrangler, and
+  `shem deploy cloudflare` among the next commands.
+- `golem`: shem-golem and the Golem Effect SDK, and `shem deploy golem`.
+
+`shem deploy cloudflare` and `shem deploy golem` write their own
+config (`wrangler.jsonc`, `golem.yaml`) the first time, named after the
+package. Shem is not on npm yet, so `shem` (and a provider's package) is
+a `file:` dependency on the copy of Shem that ran `init`, installed as
+a copy (`.npmrc` holds `install-links=true`).
+
+```sh
+shem init api --provider cloudflare --json
+# {"dir":"/home/me/api","provider":"cloudflare","files":["package.json",
+#  ...],"next":["cd api && npm install && npm run build && npm test",
+#  "shem call counter '{\"start\":0}' next","shem serve",
+#  "shem deploy cloudflare"]}
+```
+
+A folder that is not empty is refused, listing what is in it; `--force`
+writes the template's files over those of the same name and leaves the
+others. `--dry-run` lists the files and writes none, saying which it
+would replace:
+
+```sh
+shem init .
+# shem: . is not empty (package.json, src/); --force writes over the
+#       template's files and leaves the others          (exit 2)
+shem init --force --dry-run
+# package.json   (replaces the file there)
+# ...
+```
+
+`--name <package>` names the package (by default the folder's name,
+made one npm takes). An unknown provider, a `dir` that is a file, a
+name npm refuses, or `--app`, `--url`, `-H` or `--golem-server` exit
+2; a write that fails exits 1 with `shem: cannot write ...` and the
+files written before it, to remove.
+
 ## The application module
 
 `shem` loads a module whose default export is `Cli.app`: the actor and

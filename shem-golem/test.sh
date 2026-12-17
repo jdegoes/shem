@@ -53,6 +53,8 @@ if part setup; then
   # `shem --provider golem-local`'s checks before anything starts (ticket 57; local.mjs): no golem CLI, a
   # --golem-server not answering, the note that nothing is kept
   node scripts/cli-local.mjs
+  # `shem init --provider golem` (ticket 59): the template installed, built and tested, answering on memory
+  node scripts/cli-init.mjs
 fi
 [[ $parts == ",setup," ]] && exit 0
 # (on the throwaway server npm test starts, scripts/golem-server.mjs: its HTTP API's base)

@@ -3,8 +3,8 @@
  * entry and re-exports from here; the modules of `cli/`:
  *
  *     root.ts       this: the command tree, `run`, `main`, the Node layer
- *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts describe.ts schema.ts serve.ts dev.ts restart.ts try.ts doctor.ts mcp.ts
- *                   one command each (call and trigger share `send.ts`; try generates with `shapes.ts`)
+ *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts describe.ts schema.ts serve.ts dev.ts restart.ts try.ts init.ts doctor.ts mcp.ts
+ *                   one command each (call and trigger share `send.ts`; try generates with `shapes.ts`; init writes `templates.ts`)
  *     versions.ts   the application in a process of its own behind serve's and dev's port, and the restart route
  *     targets.ts    `shem targets`, and the named targets (shem.json) that --target picks: lookup, ${NAME}, deploy's record
  *     completion.ts `shem completion <shell>`, a script made from the tree; `shem __complete`, a target's candidates
@@ -46,6 +46,7 @@ import { doctor } from "./doctor.js"
 import { dev } from "./dev.js"
 import { Done, prettyCause } from "./errors.js"
 import { config, helpArgs } from "./help.js"
+import { init } from "./init.js"
 import { list } from "./list.js"
 import { mcp } from "./mcp.js"
 import { schema } from "./schema.js"
@@ -59,7 +60,7 @@ import { tryCommand } from "./try.js"
 import { version } from "./version.js"
 
 /** The commands, in the order help lists them: one line each. */
-const commands = [call, trigger, submit, attach, create, list, describe, schema, tryCommand, targets, serve, dev, restart, doctor, mcp, completion] as const
+const commands = [call, trigger, submit, attach, create, list, describe, schema, tryCommand, targets, serve, dev, restart, init, doctor, mcp, completion] as const
 
 /** The root: its shared flags, a description holding the forms, and the commands. */
 const shem = root.pipe(
