@@ -25,7 +25,8 @@ users, symmetric with Cloudflare's (decision 495).
 
 ## Expected
 
-`shem deploy golem [-L|-C|-E env] [--plan] [--skip-agent-updates] [--yes]`
+`shem deploy golem [-L|-C|-E env] [--plan] [--skip-agent-updates] [--entry
+file] [--yes]`
 generates the component from the module (manifest and agent entry, effect
 pinned to the Golem Effect SDK's version), then runs Shem's Golem deploy,
 shipped as part of the shem-golem package, and prints the router URL to use
@@ -60,7 +61,233 @@ moves, so it is a larger command, not a pass-through.
 - Documented in guides/cli.md and the Golem provider page, including why it
   does more than `golem deploy`.
 
+## Spec
+
+`shem deploy golem` turns the application module into a Golem component
+and deploys it with Shem's Golem deploy, so that every other command
+reaches it with `--url`. It has the same shape as `shem deploy
+cloudflare` (ticket 75): generate the platform's config and entry from
+the module, then run the platform's one deploy command. It differs in
+what follows, because Golem keeps each agent on the revision it was made
+with and loads a revision's code lazily: Shem's deploy holds traffic
+until each changed component's new revision has loaded, falls back to
+switching back and forward when it cannot hold, checks the revision, and
+moves Shem's actor agents to it (shem-golem's README, Deploy; ticket 13).
+
+Forms:
+
+- `shem deploy golem [-L | -C | -E <env>] [--skip-agent-updates]
+  [--entry <file>] [--yes] [--json]` deploys.
+- `shem deploy golem --plan` generates the component and runs `golem
+  deploy --plan`: it says what would change and changes nothing (no
+  upload, no switch, no agent moves).
+- `-L` (local), `-C` (cloud) and `-E <env>` pass through to `golem
+  deploy`, as Golem names its environments
+  (research/shem-cli-landscape.md, Golem). With none, Golem's own default
+  applies, as for `golem deploy`.
+
+Inputs:
+
+- The module, found as every command finds it, without its provider
+  (ticket 57); a module that includes its provider is refused. Until
+  ticket 57 lands, `--entry <file>` names an agent entry the user wrote
+  (as shem-golem's src/main.ts). The flag has the same name and meaning
+  as ticket 75's.
+- `golem.yaml` in the project folder (the nearest package.json's). When
+  absent it is written once: the app name, one component for the
+  application, environments `local` and `cloud`, the HTTP API deployment
+  that serves Shem's router (the `ShemHttp` agent at `/shem`), and the
+  component's environment for deleting helper agents (Golem's REST API
+  URL and token). From then on it is the user's: never rewritten, only
+  checked for the router's agent and path.
+- Generated files (the agent entry calling `host({ actors, functions,
+  http: "/shem", cleanup })`, the component's package.json pinning effect
+  to the Golem Effect SDK's version, and its permission cards) go to
+  `.shem/deploy/golem/`, rewritten on every deploy.
+- The `golem` CLI, at a version shem-golem supports (1.6 today, the
+  manifest's `manifestVersion`).
+
+Outputs:
+
+- stdout: the router's base URL, alone on one line (on the local server
+  `http://shem.localhost:9006/shem` by default), so `export
+  SHEM_URL=$(shem deploy golem -L --yes)` works. With `--json`, one
+  object: `{"provider":"golem","environment":"local","url":…,
+  "deployment":12,"components":[{"name":…,"revision":7}],
+  "agents":{"moved":41,"skipped":false,"failed":[]},"held":true}`.
+  `held` says whether traffic was held until the code loaded (`false`
+  when the switch-back fallback ran, with its window in milliseconds as
+  `window`).
+- With `--plan`: stdout is Golem's plan as Golem prints it; `--json`
+  gives `{"provider":"golem","plan":…}` with Golem's JSON plan inside
+  (**to verify** that `golem deploy --plan` has a JSON form).
+- stderr: each step as a `shem:` line (generated, building, uploading,
+  loading revision N, switched, moving agents), Golem's own output passed
+  through, every agent whose move Golem refused or failed with the
+  reason, and the open-routes note (as ticket 75's).
+
+Changes and confirmation: as ticket 75: on a terminal it asks, `--yes`
+skips the question, and not on a terminal without `--yes` it refuses
+(exit 2). `golem deploy` runs with its own `--yes`, since Shem asked
+already. `--plan` never asks.
+
+Exit codes:
+
+- 0: deployed, the new code loaded and current, and every Shem agent
+  moved (or `--skip-agent-updates`, said on stderr); or the plan printed.
+- 1: the deploy failed: `golem deploy` failed; the new revision did not
+  load and the earlier deployment is still current (stderr names the
+  `golem deploy --revision <n>` that switches forward, as
+  scripts/deploy.mjs does); or the deployment is current but some agent
+  was refused or failed its move (each named; `--json` lists them in
+  `agents.failed`). The component's build failing (for example, code that
+  needs a newer effect than the SDK pins) is 1, with Golem's error.
+- 2: a usage mistake: the command line; no module; a module with its
+  provider; a `golem.yaml` without Shem's router; not on a terminal
+  without `--yes`; `golem` missing or at an unsupported version (with how
+  to install it); `-L`, `-C` and `-E` given together.
+- 3: the application did not start (the component's initialization
+  failed on Golem, such as a Layer that fails), or the Golem server
+  cannot be reached (no local server running: say `golem server run`).
+- 4: not authorized: Golem refused the profile's credentials.
+
+Per provider and mode:
+
+- Golem is the only target; `--provider` (ticket 57) and `--url`, `-H`
+  and `--idempotency-key` are refused, as in ticket 75.
+- Local and cloud differ only in Golem's environment. The router's URL on
+  the cloud comes from the manifest's HTTP API deployment for that
+  environment; with none declared, `deploy` exits 2 naming the missing
+  entry.
+- After a deploy, an actor whose snapshot no longer decodes is not
+  hosted and answers `Unavailable`; a method removed answers 404 with
+  `unavailable` (shem-golem's README, Deploy). A function worker running
+  during the deploy finishes on the code it began with (a Golem limit,
+  said in the docs).
+- The first deploy of a revision can take minutes on Golem 1.6.1 on
+  macOS, as Golem loads the code (shem-golem's README); `deploy` says so
+  while it waits instead of looking hung.
+
+Refuses: the exit 2 cases; `--plan` with `--skip-agent-updates` (nothing
+moves on a plan).
+
+Open questions:
+
+- The helper-agent cleanup token on the cloud: locally the public local
+  admin token works; on the cloud it must be the user's, from a secret.
+  How `deploy` takes it (an environment variable named in the generated
+  manifest) is to settle; a deploy without it must say so, not leave
+  helper agents behind silently.
+- As ticket 75: how a deployed router is protected, and how `host` takes
+  the module's implementations (ticket 57).
+- Whether `golem deploy --plan` has a JSON output (Golem's global
+  `--format json` suggests it; unverified).
+- Where `shem deploy golem` resolves its code: **inference:** from
+  shem-golem in the project's dependencies, as ticket 75's from
+  shem-cloudflare.
+
+## Use cases
+
+- A developer with the local Golem server running runs `shem deploy
+  golem -L` and calls an actor with `shem call --url` on the printed
+  router URL.
+- A developer changes a method, deploys again, and an actor made before
+  the change answers with the new code on its next call, with no step of
+  their own.
+- A CI job runs `shem deploy golem -C --yes --json` and fails the build
+  when `agents.failed` is not empty or the exit code is not 0.
+- A coding agent runs `shem deploy golem --plan` to see which components
+  a change touches before deploying.
+- A developer who deployed with `--skip-agent-updates` reads in the docs
+  which actors keep old code and how the router moves the ones it
+  addresses.
+
+## Help sketch
+
+```text
+DESCRIPTION
+  deploy the application to Golem as a component, loading the new code
+  before traffic reaches it and moving Shem's agents to it; print the
+  router's URL
+
+USAGE
+  shem deploy golem [flags]
+
+FLAGS
+  -L                     the local environment
+  -C                     the cloud environment
+  -E env                 a named environment of golem.yaml
+  --plan                 say what would change (golem deploy --plan);
+                         change nothing
+  --skip-agent-updates   leave Shem's agents on their revisions
+  --entry file           an agent entry you wrote, deployed instead of
+                         one generated from the module
+  --yes                  do not ask before deploying
+  --json                 print the deployment as JSON
+
+INHERITED FLAGS
+  --app module           the application module (default: $SHEM_APP,
+                         else "shem": {"app": ...} in the nearest
+                         package.json)
+
+EXAMPLES
+  # deploy to the local server, then call it
+  shem deploy golem -L --yes
+  http://shem.localhost:9006/shem
+  shem call counter null next --url http://shem.localhost:9006/shem
+  1
+
+  # as JSON
+  shem deploy golem -L --yes --json
+  {"provider":"golem","environment":"local",
+   "url":"http://shem.localhost:9006/shem","deployment":12,
+   "components":[{"name":"app:main","revision":7}],
+   "agents":{"moved":41,"skipped":false,"failed":[]},"held":true}
+
+  # what would change
+  shem deploy golem -L --plan
+```
+
+## Acceptance criteria
+
+1. Given a provider-less test app and no `golem.yaml`, `shem deploy golem
+   -L --yes` on test.sh's throwaway server writes `golem.yaml` once and
+   the component under `.shem/deploy/golem/`, deploys, prints the router
+   URL on stdout and exits 0; `shem call --url` on that URL answers for
+   every target of the test app.
+2. A second deploy after a method change leaves `golem.yaml` byte for
+   byte unchanged, moves every Shem actor agent made by the first
+   (`agents.moved` counts them), and an existing actor answers with the
+   new code.
+3. During that deploy, a request sent through the router does not wait
+   for the code's load (the hold), as scripts/deploy-check.mjs checks
+   today for the repository's deploy.
+4. `--skip-agent-updates` leaves the agents on their revision and says
+   "agent updates skipped" on stderr; `--json` has `"skipped":true`.
+5. `--plan` uploads nothing, switches nothing, moves nothing, and exits
+   0.
+6. An agent whose update Golem refuses (forced through a REST proxy, as
+   `scripts/rest-proxy.mjs` does) makes the deploy exit 1, naming the
+   agent and the reason on stderr and in `agents.failed`.
+7. A new revision that cannot be loaded leaves the earlier deployment
+   current, exits 1 and prints the `golem deploy --revision` command.
+8. A module with its provider, no module, a `golem.yaml` without the
+   router, `-L` with `-C`, `--plan` with `--skip-agent-updates`, not on a
+   terminal without `--yes`, `golem` missing, and an unsupported `golem`
+   version each exit 2 with one `shem:` line naming the cause.
+9. No Golem server reachable exits 3 and names `golem server run`; a
+   component whose Layer fails at initialization exits 3.
+10. `--json` output is valid against its schema (ticket 79).
+11. The repository's `npm run deploy` in shem-golem runs through the
+    packaged library and its test.sh parts pass unchanged.
+12. guides/cli.md and the Golem provider page document the command, the
+    files it writes and owns, why it does more than `golem deploy`, the
+    cloud token, and the exit codes; the Shem guide names it.
+
 ## Log
 
 - 2026-12-16: proposed in research/shem-cli-roadmap.md, accepted for
   write-up by John (decision 495).
+- 2026-12-16: spec, use cases, help sketch and acceptance criteria added
+  (research by an agent).
+  Added `--entry` to Expected, as ticket 75's.

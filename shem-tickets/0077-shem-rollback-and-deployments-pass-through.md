@@ -22,19 +22,207 @@ differently (research/shem-cli-landscape.md, Patterns 7).
 
 `shem deployments cloudflare|golem` lists deployments and `shem rollback
 cloudflare|golem [to]` rolls back, passing through to the platform, with
-Shem's own steps where needed (Golem: moving agents back is not possible past
-a snapshot change; say so).
+Shem's own steps where needed (Golem: moving Shem's agents back to the
+rolled-back revision). State is never rolled back: an actor whose snapshot
+the earlier code cannot decode answers `Unavailable`, on both platforms, so
+moving back is not possible past a snapshot change; say so.
 
 ## Plan
 
 - After tickets 75 and 76.
+- First check on Golem's local server whether an agent can be updated to an
+  earlier revision than its own; the Spec's Golem rollback depends on it.
 
 ## Done when
 
 - Tested where the platform's local tooling allows (Golem's local server);
   documented.
 
+## Spec
+
+Two commands, one spelling for what both platforms already keep: a
+history of deployments and a way back to an earlier one
+(research/shem-cli-landscape.md, Patterns 7). Each passes through to the
+platform, with Shem's own steps only where Shem's providers need them.
+
+Forms:
+
+- `shem deployments cloudflare [--name <n>] [--json]` and `shem
+  deployments golem [-L | -C | -E <env>] [--json]` list the deployments,
+  newest first, marking the current one.
+- `shem rollback cloudflare [<to>] [--name <n>] [--message <m>]
+  [--dry-run] [--yes] [--json]` and `shem rollback golem [<to>] [-L | -C
+  | -E <env>] [--skip-agent-updates] [--dry-run] [--yes] [--json]` make
+  an earlier deployment current. `<to>` is a deployment as `deployments`
+  prints it (a Wrangler version id, a Golem deployment revision); left
+  out, the one before the current.
+- As for `deploy` (tickets 75, 76), the provider word is required, and
+  memory, SQLite and Cluster are refused, naming `shem serve`.
+
+What each maps to:
+
+- Cloudflare: `wrangler deployments list --json` and `wrangler rollback
+  [<version-id>]` (with `--message`, which skips Wrangler's prompt). The
+  Worker's name comes from `--name` or `wrangler.jsonc`, as in ticket 75.
+- Golem: the environment's deployments (Golem's REST API, as
+  scripts/deploy.mjs reads them) and `golem deploy --revision <n>`, which
+  switches the current deployment and loads nothing while that code is
+  still loaded (shem-golem's README). Then Shem's step: move Shem's
+  actor agents to the rolled-back revision, as deploy's step 5 moves
+  them forward, unless `--skip-agent-updates`.
+
+What a rollback means for state: code goes back, state does not. Every
+actor keeps the state it has. On Cloudflare each Durable Object adopts
+the rolled-back code when it next starts; on Golem each Shem agent is
+moved to it. Either way an actor whose snapshot the earlier code cannot
+decode (its state Schema changed since) is not hosted and answers
+`Unavailable`, naming it and why, as after a deploy. Moving back is not
+possible past such a snapshot change; `rollback` says so on stderr,
+naming each such actor it learns of, and the docs say it up front.
+
+Outputs:
+
+- `deployments`, default: one line per deployment, newest first: id,
+  when (RFC 3339), and `current` on the current one, then the platform's
+  message or version tag when it has one. `--json`: an array of
+  `{"id":…,"created":…,"current":true|false,"message":…}`, with
+  `revisions` (a component's revision per component) on Golem.
+- `rollback`: stdout is the deployment now current, as one `deployments
+  --json` entry (indented on a terminal, as every JSON answer); on Golem
+  with `agents` as in `deploy golem --json` (`moved`, `skipped`,
+  `failed`, and `undecodable` for actors whose snapshot the earlier code
+  refused, when known). `--dry-run` prints the deployment it would make
+  current, with `"dryRun":true`, and changes nothing.
+- stderr: `shem:` lines for each step, the platform's own output, the
+  state note above.
+
+Confirmation: `rollback` changes what serves traffic, so it asks on a
+terminal, `--yes` skips the question, and not on a terminal without
+`--yes` it refuses (exit 2). `deployments` reads only and never asks.
+
+Exit codes:
+
+- 0: listed; or rolled back, and on Golem every agent moved or skipped.
+- 1: the rollback failed: the platform refused it (on Cloudflare, a
+  rollback across a Durable Object lifecycle change, which only the
+  first deploy's migration is for Shem); or it took effect but some
+  agent's move failed or some actor's snapshot does not decode (each
+  named).
+- 2: a usage mistake: the command line; no provider word or one without
+  a platform; `<to>` names no deployment; `<to>` is the current one;
+  not on a terminal without `--yes`; the platform's CLI missing.
+- 3: the platform cannot be reached.
+- 4: not authorized by the platform.
+
+Per provider and mode: Cloudflare and Golem only. Neither command reads
+the module (the provider word and the platform's config are enough), so
+both work from a folder that has `wrangler.jsonc` or `golem.yaml` and no
+built module. `--url`, `-H`, `--idempotency-key` and `--provider` are
+refused. Golem's local server keeps deployments as the cloud does, so
+both commands work with `-L`; Cloudflare has no local deployment
+history, so there is no local form (Miniflare is not a target).
+
+Refuses: the exit 2 cases; `--skip-agent-updates` on Cloudflare (there
+is nothing to move); `--message` on Golem (no field for it: **to
+verify**).
+
+Open questions:
+
+- Whether Golem allows updating an agent to an earlier revision than its
+  own (a manual update from Shem's snapshot). **Unverified**; if it does
+  not, `rollback golem` cannot move agents back at all, and must say
+  that every actor made or moved since stays on the newer code, which
+  the router's rule (never to an agent behind the current deployment)
+  does not cover. To test on the local server before writing the
+  command.
+- Which Golem REST route lists an environment's deployments, and whether
+  `golem` has a command for it (the landscape note names none).
+- Whether rolling back on Golem needs the deploy's load hold when the
+  earlier code is no longer loaded (a long-idle revision). **Inference:**
+  yes, the same hold as ticket 76's, so a rollback never makes callers
+  wait on a load.
+
+## Use cases
+
+- A developer whose deploy broke a method runs `shem rollback cloudflare
+  --yes` and the previous Worker version serves again within seconds.
+- A CI job, after a failed smoke test, runs `shem rollback golem -C --yes
+  --json` and records which agents moved back and which actors cannot.
+- A coding agent runs `shem deployments golem -L --json` to find the
+  revision a bug appeared in, then rolls back to the one before it.
+- An operator runs `shem rollback golem --dry-run` to see which
+  deployment would become current before doing it.
+
+## Help sketch
+
+```text
+DESCRIPTION
+  make an earlier deployment current (wrangler rollback; golem deploy
+  --revision), moving Shem's agents back on Golem; print it
+
+USAGE
+  shem rollback cloudflare|golem [flags] [<to>]
+
+ARGUMENTS
+  to string              a deployment as shem deployments prints it
+                         (default: the one before the current)
+
+FLAGS
+  --name name            Cloudflare: the Worker (default: wrangler.jsonc's)
+  -L, -C, -E env         Golem: the environment
+  --message text         Cloudflare: the rollback's message
+  --skip-agent-updates   Golem: leave Shem's agents on their revisions
+  --dry-run              say which deployment would become current
+  --yes                  do not ask before rolling back
+  --json                 print the deployment as JSON
+
+EXAMPLES
+  shem deployments cloudflare
+  5c1e2a90  2026-12-16T10:02:11Z  current  add reset
+  0b7d44e1  2026-12-15T17:40:03Z           first deploy
+
+  shem rollback cloudflare --yes --json
+  {"id":"0b7d44e1-...","created":"2026-12-15T17:40:03Z",
+   "current":true,"message":"first deploy"}
+  shem: state is not rolled back: each actor keeps its state, and one
+  whose state the earlier code cannot read answers Unavailable
+```
+
+## Acceptance criteria
+
+1. On test.sh's throwaway Golem server, after two deploys of a test app
+   (ticket 76), `shem deployments golem -L` lists both, newest first,
+   the newest marked current; `--json` is valid against its schema
+   (ticket 79).
+2. `shem rollback golem -L --yes` makes the first deployment current,
+   prints it on stdout, and an actor made after the first deploy answers
+   with the first deployment's code (or, if Golem cannot move an agent
+   back, the documented limit holds and is tested as documented).
+3. A rollback across a state Schema change names the actor whose
+   snapshot does not decode, on stderr and in `agents.undecodable`, and
+   exits 1; that actor's calls answer `Unavailable`.
+4. `--dry-run` changes nothing and prints the deployment it would make
+   current with `"dryRun":true`.
+5. `rollback` with `<to>` naming no deployment, or the current one, no
+   provider word, `memory`, `--url`, `--skip-agent-updates` on
+   Cloudflare, and no `--yes` off a terminal each exit 2 with one `shem:`
+   line naming the cause.
+6. With a fake `wrangler` on the path (a script recording its
+   arguments), `shem deployments cloudflare --json` runs `wrangler
+   deployments list --json` and `shem rollback cloudflare <id> --yes`
+   runs `wrangler rollback <id>` with a message; their outputs map to the
+   documented shapes. A real rollback on a Cloudflare account is
+   recorded once in the Log.
+7. A platform that cannot be reached exits 3; refused credentials exit
+   4.
+8. guides/cli.md and both provider pages document both commands, that
+   state is not rolled back, and the snapshot limit.
+
 ## Log
 
 - 2026-12-16: proposed in research/shem-cli-roadmap.md, accepted for
   write-up by John (decision 495).
+- 2026-12-16: spec, use cases, help sketch and acceptance criteria added
+  (research by an agent).
+  Expected now says state is not rolled back on either platform; Plan adds
+  the Golem downgrade check first.
