@@ -465,7 +465,11 @@ implementations from the module's Layer and gives the whole Layer as
 cloudflare-local` (`src/local.mjs`, exported as
 `shem-cloudflare/local`) bundles the module with it as a Worker
 (refusing a Node module a Worker lacks, naming the import) and runs it
-on Miniflare, its Durable Object storage in `.shem/cloudflare/`;
+on Miniflare, its Durable Object storage in `.shem/cloudflare/`, the
+objects SQLite-backed as the config `deploy cloudflare` writes declares
+them (the folder's `backend` file says so; a folder an earlier,
+key-value-backed cloudflare-local wrote, files and no marker, is refused
+with exit 2, saying to move it aside);
 Under `shem serve --provider cloudflare-local`, `shem restart <actor>
 <key>` evicts that actor's object (`state.abort`, reached through
 Miniflare's namespace, never a Worker route), and `shem restart`

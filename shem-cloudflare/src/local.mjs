@@ -10,7 +10,7 @@
 // a Worker has with `nodejs_compat` stays an import, and any other (`node:sqlite`, `node:child_process`, ...) stops
 // the bundle, naming the import and the file that imports it. `shem/cli` in the module is bundled as `Cli.app` alone
 // (its `cli/app.js`): the rest of the command line is Node's.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { builtinModules } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
@@ -77,6 +77,28 @@ export const bundle = async (esbuild, entry, out, module) => {
 /** `hostApp` (src/app-host.ts), which a generated entry imports. */
 export const APP_HOST = join(here, "app-host.ts")
 
+/** The Durable Objects' storage backend: SQLite, as the config `deploy cloudflare` writes declares it (`exports`,
+ *  `"storage": "sqlite"`), and the only one on Cloudflare's Free plan. */
+export const BACKEND = "sqlite"
+/** The file in `.shem/cloudflare/` naming the backend that wrote it. */
+const MARKER = "backend"
+/**
+ * The store in `home` (`.shem/cloudflare/`), checked: one written by an earlier cloudflare-local, whose objects were
+ * key-value-backed (a folder with files and no marker), or one naming another backend, is refused (an Error with
+ * `exitCode` 2), never opened under SQLite-backed objects: a namespace's storage type cannot change once it exists.
+ * `mark`: a store that can be used is marked as SQLite's (made if missing).
+ */
+export const checkStore = (home, { mark = false } = {}) => {
+  const store = join(home, ".shem", "cloudflare")
+  const marker = join(store, MARKER)
+  const used = existsSync(store) && readdirSync(store).length > 0
+  const backend = existsSync(marker) ? readFileSync(marker, "utf8").trim() : used ? "key-value" : undefined
+  if (backend !== undefined && backend !== BACKEND)
+    throw Object.assign(new Error(`${shown(store)} holds Durable Objects stored ${backend === "key-value" ? "key-value-backed, by an earlier cloudflare-local" : `by the ${JSON.stringify(backend)} backend`}, and cloudflare-local now runs them SQLite-backed, as a deploy does; to start fresh, move it aside (mv ${shown(store)} ${shown(store)}.kv), which leaves its actors behind`), { exitCode: 2 })
+  if (mark) { mkdirSync(store, { recursive: true }); if (backend === undefined) writeFileSync(marker, `${BACKEND}\n`) }
+  return store
+}
+
 /**
  * The launcher, with how it imports esbuild and Miniflare (a test gives one that fails, for a missing Miniflare).
  */
@@ -89,9 +111,14 @@ export const make = (imports = { esbuild: () => import("esbuild"), miniflare: ()
   }
   return {
   // (shem doctor: what start needs, found without bundling or starting anything)
-  check: async () => { await tools(); return "shem-cloudflare, esbuild and Miniflare installed (the Worker is bundled and started by each command)" },
+  check: async ({ home } = {}) => {
+    await tools()
+    if (home !== undefined) checkStore(home)
+    return "shem-cloudflare, esbuild and Miniflare installed (the Worker is bundled and started by each command, its Durable Objects SQLite-backed)"
+  },
   start: async ({ module, home }) => {
     const { esbuild, Miniflare } = await tools()
+    checkStore(home)
     const work = mkdtempSync(join(tmpdir(), "shem-cloudflare-local-"))
     const done = () => rmSync(work, { recursive: true, force: true })
     const entry = join(work, "entry.mjs")
@@ -107,8 +134,7 @@ export const make = (imports = { esbuild: () => import("esbuild"), miniflare: ()
       "export default hosted.worker", ""].join("\n"))
     const out = join(work, "worker.mjs")
     try { await bundle(esbuild, entry, out, module) } catch (e) { done(); throw e }
-    const store = join(home, ".shem", "cloudflare")
-    mkdirSync(store, { recursive: true })
+    const store = checkStore(home, { mark: true })
     // (Miniflare's own temporary folder, made in TMPDIR as it starts and removed without waiting at dispose: made in
     // this one, which is removed once disposed; as test/miniflare-temp.mjs does)
     const before = process.env.TMPDIR
@@ -120,7 +146,7 @@ export const make = (imports = { esbuild: () => import("esbuild"), miniflare: ()
     try {
       mf = new Miniflare({
         modules: true, scriptPath: out, modulesRoot: work, compatibilityDate: COMPATIBILITY_DATE, compatibilityFlags: COMPATIBILITY_FLAGS,
-        durableObjects: { SHEM: "ShemActor" }, durableObjectsPersist: store,
+        durableObjects: { SHEM: { className: "ShemActor", useSQLite: true } }, durableObjectsPersist: store,
         // (no request.cf: Miniflare would fetch it from the network and cache it in the working folder's .wrangler/)
         cf: false,
         // (the Worker's console: its stdout is the command's stdout, as an implementation's console is on memory; the

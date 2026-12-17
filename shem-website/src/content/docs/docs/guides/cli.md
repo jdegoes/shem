@@ -196,7 +196,14 @@ not change them.
   Worker can run: one importing a Node module a Worker does not have
   (`node:sqlite`, `node:child_process`, ...) cannot be bundled, and the
   command says which import (exit 3). Alarms fire only while Miniflare
-  runs.
+  runs. Its Durable Objects are SQLite-backed, as the config `shem
+  deploy cloudflare` writes declares them (and as Cloudflare's Free plan
+  requires), so a local run stores what production stores. A
+  `.shem/cloudflare/` written by an earlier cloudflare-local, whose
+  objects were key-value-backed, is refused (exit 2): a storage type
+  cannot change once it exists, so move the folder aside
+  (`mv .shem/cloudflare .shem/cloudflare.kv`) to start fresh, leaving
+  its actors behind. `shem doctor` reports the same.
 - **golem-local**: the checks are in place (the `golem` CLI installed;
   `--golem-server <url>`, a running local server to reuse, answering;
   without it, a note that a throwaway server keeps nothing), but the

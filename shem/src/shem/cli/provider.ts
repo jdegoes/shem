@@ -279,7 +279,9 @@ export const open = (layer: Layer.Layer<never, unknown, never>, run: Run, option
         }),
         catch: (e) => e
       }).pipe(Effect.catch((e) => Effect.andThen(Effect.forEach(notes, (n) => Console.error(`shem: note: ${n}`)),
-        Effect.andThen(Console.error(`shem: ${choice.name} did not start: ${firstLine(e)}`), Effect.fail(new Done({ code: 3 }))))))
+        // (a launcher's refusal that is a usage mistake, its `exitCode` 2: said as it is, exit 2)
+        (e as { exitCode?: unknown })?.exitCode === 2 ? Effect.andThen(Console.error(`shem: ${firstLine(e)}`), Effect.fail(new Done({ code: 2 })))
+          : Effect.andThen(Console.error(`shem: ${choice.name} did not start: ${firstLine(e)}`), Effect.fail(new Done({ code: 3 }))))))
       yield* Effect.addFinalizer(() => Effect.promise(() => started.stop().catch(() => undefined)))
       yield* Effect.forEach(notes, (n) => Console.error(`shem: note: ${n}`))
       return { _tag: "There", run: started, provider: choice.name, store: started.store ?? null } satisfies Opened as Opened

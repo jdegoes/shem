@@ -1701,22 +1701,23 @@ shem deploy cloudflare --yes                   # a Worker; prints its URL
   beside the package.json naming the module, else in the working
   folder), `sqlite:<file>`, `cloudflare-local` (the module bundled as a
   Worker with `shem-cloudflare`'s `hostApp` and run on Miniflare,
-  storage in `.shem/cloudflare/`; a Node module a Worker lacks stops the
-  bundle, exit 3 naming the import), `golem-local` (the `golem` CLI and
-  `--golem-server <url>` checked; the component it would deploy is not
-  generated yet, exit 3). The choice: the flag, else an in-process
-  target's `provider`, else `$SHEM_PROVIDER`, else package.json's
-  `"shem": {"provider"}`, else `memory` (`sqlite` for `serve`). A module
-  with its provider refuses `--provider` (exit 2) and ignores the two
-  defaults with a note; `--provider` with `--url` (or a `url` target),
-  an unknown name (the names listed), `sqlite:` without a file and
-  `cluster` (run shem-cluster's runners, then `--url`) are mistakes. A
-  provider that cannot start (Miniflare or `golem` missing, a bundle
-  that fails, a `--golem-server` that does not answer) is exit 3. The
-  module's form is found when it starts: its Layer is built with a
-  stand-in provider, and one that reads it leaves its provider out,
-  unless built again with none it yields its own (a provider merged
-  beside implementations that read one optionally).
+  storage in `.shem/cloudflare/`, its Durable Objects SQLite-backed as
+  a deploy's are; a store an earlier, key-value-backed cloudflare-local
+  wrote is refused, exit 2, saying to move it aside; a Node module a
+  Worker lacks stops the bundle, exit 3 naming the import),
+  `golem-local` (the `golem` CLI and `--golem-server <url>` checked; the
+  component it would deploy is not generated yet, exit 3). The choice: the flag,
+  else an in-process target's `provider`, else `$SHEM_PROVIDER`, else
+  package.json's `"shem": {"provider"}`, else `memory` (`sqlite` for `serve`). A
+  module with its provider refuses `--provider` (exit 2) and ignores the two
+  defaults with a note; `--provider` with `--url` (or a `url` target), an
+  unknown name (the names listed), `sqlite:` without a file and `cluster` (run
+  shem-cluster's runners, then `--url`) are mistakes. A provider that cannot
+  start (Miniflare or `golem` missing, a bundle that fails, a `--golem-server`
+  that does not answer) is exit 3. The module's form is found when it starts:
+  its Layer is built with a stand-in provider, and one that reads it leaves its
+  provider out, unless built again with none it yields its own (a provider
+  merged beside implementations that read one optionally).
   `try` runs on it too; `list`, `describe` and `schema` read
   definitions only. Providers are found as
   their packages' launchers, `shem-cloudflare/local` and

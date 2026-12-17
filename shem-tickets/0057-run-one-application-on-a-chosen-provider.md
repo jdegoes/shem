@@ -369,3 +369,13 @@ EXAMPLES
 - 2026-12-17: verified on Golem by the coordinator (S7 of shem-golem's
   test:parallel at 78608691, 151 ok): CLI-GL1 to CLI-GL3
   (golem-local's refusals) pass; golem-local itself waits on ticket 76.
+- 2026-12-17: (ticket 75) cloudflare-local's Durable Objects are now
+  SQLite-backed, as `shem deploy cloudflare`'s config declares them
+  (`exports`, `"storage": "sqlite"`): local and deployed store alike.
+  `.shem/cloudflare/` is marked `backend` = `sqlite`; a store an earlier
+  cloudflare-local wrote key-value-backed (files, no marker) is refused
+  with exit 2 (a launcher's Error with `exitCode` 2 is now said as it
+  is, not as "did not start"), saying to move it aside to start fresh;
+  `shem doctor` fails its provider check the same way. Tested in
+  shem-cloudflare `test/cli-local.mjs` (CLI-CF7); CLI-CF1 to CF6
+  (eviction included) pass SQLite-backed.

@@ -7,7 +7,7 @@
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -156,6 +156,24 @@ await check("CLI-CF6 shem check runs a command on memory, sqlite and cloudflare-
   assert.equal(kept.code, 0, kept.err.join("\n"))
   const where = kept.err.find((l) => l.startsWith("shem: kept cloudflare-local: "))?.slice("shem: kept cloudflare-local: ".length)
   assert.ok(where !== undefined && where.startsWith(scratch) && existsSync(where), "--keep: the Durable Objects' storage kept, and where said")
+})
+
+await check("CLI-CF7 cloudflare-local's Durable Objects are SQLite-backed, as a deploy's config declares them: its store is marked so; a store an earlier, key-value-backed cloudflare-local wrote is refused (exit 2, saying to move it aside), never opened or mixed", async () => {
+  assert.equal(readFileSync(join(project, ".shem", "cloudflare", "backend"), "utf8"), "sqlite\n", "the store CLI-CF2 used, marked")
+  // (an old store: files, and no marker)
+  const old = tempDir(join(tmpdir(), "shem-cf-old-"))
+  writeFileSync(join(old, "package.json"), JSON.stringify({ name: "old", shem: { app } }))
+  mkdirSync(join(old, ".shem", "cloudflare", "miniflare-DurableObjectObject"), { recursive: true })
+  writeFileSync(join(old, ".shem", "cloudflare", "miniflare-DurableObjectObject", "x.sqlite"), "")
+  const refused = await shem(["call", "counter", '{"start":0}', "next", "--provider", "cloudflare-local"], { cwd: old })
+  assert.deepEqual([refused.code, refused.out], [2, []])
+  assert.deepEqual(refused.err, ["shem: .shem/cloudflare holds Durable Objects stored key-value-backed, by an earlier cloudflare-local, and cloudflare-local now runs them SQLite-backed, as a deploy does; to start fresh, move it aside (mv .shem/cloudflare .shem/cloudflare.kv), which leaves its actors behind"])
+  assert.ok(!existsSync(join(old, ".shem", "cloudflare", "backend")), "not marked")
+  const doctor = await shem(["doctor", "--provider", "cloudflare-local", "--json"], { cwd: old })
+  assert.match(JSON.stringify(JSON.parse(doctor.out[0]).checks.find((c) => c.id === "provider")), /"status":"fail".*key-value-backed/, "shem doctor fails its provider check, saying why")
+  // (moved aside: a fresh store)
+  renameSync(join(old, ".shem", "cloudflare"), join(old, ".shem", "cloudflare.kv"))
+  assert.deepEqual(await shem(["call", "counter", '{"start":0}', "next", "--provider", "cloudflare-local"], { cwd: old }), { code: 0, out: ["1"], err: [] })
 })
 
 process.exit(failed ? 1 : 0)

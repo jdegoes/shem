@@ -129,6 +129,7 @@
 1	CLI-CF4 shem serve --provider cloudflare-local answers --url commands as serve on sqlite does
 1	CLI-CF5 shem restart behind serve --provider cloudflare-local
 1	CLI-CF6 shem check runs a command on memory, sqlite and cloudflare-local, each fresh, and they agree
+1	CLI-CF7 cloudflare-local's Durable Objects are SQLite-backed, as a deploy's config declares them
 1	CLI-INIT-CF1 init --provider cloudflare writes an application that installs (this package, esbuild, Miniflare, Wrangler), builds and passes its tests
 1	CLI-INIT-CF2 with no flags it runs on cloudflare-local
 1	CLI-INIT-CF3 its shem serve (cloudflare-local) answers call over --url, the created key's state kept

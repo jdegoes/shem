@@ -1,7 +1,7 @@
 {
   "test": {
     "cli-init.mjs": {"oks": 3, "wall": 40, "cpu": 15, "kind": "timer", "deadline": 255},
-    "cli-local.mjs": {"oks": 6, "wall": 35, "cpu": 12, "kind": "cpu", "deadline": 255},
+    "cli-local.mjs": {"oks": 7, "wall": 35, "cpu": 12, "kind": "cpu", "deadline": 255},
     "cli-deploy.mjs": {"oks": 9, "wall": 25, "cpu": 40, "kind": "cpu", "deadline": 255},
     "miniflare.mjs": {"oks": 10, "wall": 2.8, "cpu": 1.6, "kind": "cpu", "deadline": 204},
     "doctor-url.mjs": {"oks": 2, "wall": 3, "cpu": 2, "kind": "cpu", "deadline": 204},

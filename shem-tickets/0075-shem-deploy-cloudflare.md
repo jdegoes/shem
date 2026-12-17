@@ -376,3 +376,14 @@ EXAMPLES
   `.shem/cloudflare/` storage would not carry over. The deploy's own
   startup check and the tests' Miniflare runs of the generated files
   use SQLite-backed objects, as the config declares.
+- 2026-12-17: cloudflare-local's Durable Objects are now SQLite-backed
+  (Miniflare's `durableObjects: { SHEM: { className: "ShemActor",
+  useSQLite: true } }`, checked against the installed Miniflare's types),
+  the backend the generated `exports` config declares, so a local run
+  stores what a deploy stores; the earlier Log line keeping it
+  key-value-backed is superseded. Its store is marked
+  (`.shem/cloudflare/backend`, `sqlite`); one an earlier
+  cloudflare-local wrote (files, no marker) is refused, exit 2, saying
+  to move it aside (`mv .shem/cloudflare .shem/cloudflare.kv`), never
+  opened or mixed; `shem doctor` fails its provider check the same way
+  (shem-cloudflare `test/cli-local.mjs` CLI-CF7; ticket 57's Log).
