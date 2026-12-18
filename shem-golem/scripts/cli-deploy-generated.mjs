@@ -10,13 +10,16 @@
 //   CLI-DG2  a second deploy after a method change leaves golem.yaml unchanged, moves the actor (agents.moved at least
 //            1, none failed), and the actor answers with the new code, its state kept (criterion 2).
 //
-// The router's URL is the one golem.yaml gives (`<app>.localhost:9006/shem`); the throwaway server listens on its own
-// port (SHEM_GOLEM_HTTP's), which a user's golem.yaml would not name, so the calls go to that port.
+// The router's URL is the one golem.yaml gives (`agents.localhost:9006/shem`, Golem's domain for it); the throwaway
+// server listens on a port of its own (SHEM_GOLEM_HTTP's), which the written golem.yaml does not name, so the calls go
+// through a proxy of this script's own that stands in for port 9006: it forwards to that port with the printed URL's
+// Host.
 // Needs the core built (`npm run build` in ../shem) and the environment scripts/golem-server.mjs sets:
 //   node scripts/golem-server.mjs -- node scripts/cli-deploy-generated.mjs
 // Prints `ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createServer, request } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -62,7 +65,16 @@ runWithChildren(async (spawn) => {
   const yaml = readFileSync(join(app, "golem.yaml"), "utf8")
   assert.match(yaml, /^app: agents$/m, "golem.yaml written for the app")
   assert.deepEqual([first.report.provider, first.report.environment, first.report.url], ["golem", "local", "http://agents.localhost:9006/shem"], "the report")
-  const url = `${http.replace(/\/\/shem\./, "//agents.")}/shem`
+  const printed = new URL(first.report.url), target = new URL(http)
+  const proxy = await new Promise((done) => {
+    const p = createServer((req, res) => {
+      const out = request({ host: "127.0.0.1", port: target.port, method: req.method, path: req.url, headers: { ...req.headers, host: printed.host } }, (r) => { res.writeHead(r.statusCode ?? 502, r.headers); r.pipe(res) })
+      out.on("error", (e) => res.writeHead(502).end(String(e)))
+      req.pipe(out)
+    }).listen(0, "127.0.0.1", () => done(p))
+  })
+  process.on("exit", () => proxy.close())
+  const url = `http://127.0.0.1:${proxy.address().port}${printed.pathname}`
   const call = async (...args) => {
     const r = await shem("call", ...args, "--url", url)
     assert.equal(r.code, 0, `call ${args.join(" ")}: ${r.err.join("\n")}`)
@@ -80,5 +92,6 @@ runWithChildren(async (spawn) => {
   assert.equal(readFileSync(join(app, "golem.yaml"), "utf8"), yaml, "golem.yaml byte for byte unchanged")
   assert.ok(second.report.agents.moved >= 1 && second.report.agents.failed.length === 0, `the actor moved: ${JSON.stringify(second.report.agents)}`)
   assert.deepEqual(await call("counter", '{"start":0}', "next"), ["11"], "the actor made by the first deploy answers with the new code, its state kept")
+  proxy.close()
   console.log("ok - CLI-DG2 a second deploy after a method change leaves golem.yaml unchanged, moves the actor, and it answers with the new code (criterion 2)")
 })

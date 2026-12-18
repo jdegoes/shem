@@ -122,12 +122,13 @@ try {
     assert.equal(await currentDeployment(), before, "the same deployment current")
   })
   await check("CLI-D5 an agent whose update Golem refuses makes the deploy exit 1, naming it on stderr and in agents.failed", async () => {
-    // (a proxy of Golem's REST API that refuses the updates of `dpl` agents, as Golem refuses one)
+    // (a proxy of Golem's REST API that refuses the updates of `dpl` agents, Golem's ShemDpl(...), as Golem refuses one;
+    // the deploy is of a changed version, so that the agents are below the new revision and their updates are asked)
     const proxy = await new Promise((resolve) => {
       const server = createServer(async (req, res) => {
         const chunks = []
         for await (const c of req) chunks.push(c)
-        if (req.method === "POST" && /\/workers\/dpl[^/]*\/update$/.test(decodeURIComponent(req.url ?? ""))) { res.writeHead(409); res.end("refused by the test's proxy"); return }
+        if (req.method === "POST" && /\/workers\/ShemDpl\([^/]*\/update$/.test(decodeURIComponent(req.url ?? ""))) { res.writeHead(409); res.end("refused by the test's proxy"); return }
         try {
           const r = await fetch(`${api}${req.url}`, { method: req.method, headers: { authorization: req.headers.authorization ?? "", ...(req.headers["content-type"] ? { "content-type": req.headers["content-type"] } : {}) }, body: chunks.length > 0 ? Buffer.concat(chunks) : undefined })
           res.writeHead(r.status, { "content-type": r.headers.get("content-type") ?? "application/json" })
@@ -139,7 +140,7 @@ try {
     try {
       const r = await deployJson([], { SHEM_GOLEM_API_URL: `http://127.0.0.1:${proxy.address().port}` })
       assert.equal(r.code, 1, `exit ${r.code}: ${r.err.slice(-8).join("\n")}`)
-      const named = r.doc.agents.failed.find((f) => f.agent.startsWith("dpl("))
+      const named = r.doc.agents.failed.find((f) => f.agent.startsWith("ShemDpl("))
       assert.ok(named !== undefined && /refused by the test's proxy/.test(named.reason), JSON.stringify(r.doc.agents.failed))
       assert.ok(r.err.some((l) => l.startsWith("shem: left on its old code: ") && l.includes(named.agent)))
     } finally { proxy.close() }

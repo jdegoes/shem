@@ -469,3 +469,25 @@ EXAMPLES
   component's revision register; an actor's user timer set on the
   rolled-back revision rings, where a rollback through Golem alone leaves
   it held". Built after ticket 32 lands.
+- 2026-12-18: criteria 1 and 2 passed on a throwaway Golem server for a
+  generated application (`scripts/cli-deploy-generated.mjs`, CLI-DG1
+  and DG2): `shem init agents --provider golem`, no golem.yaml, `shem
+  deploy golem -L --yes --json` wrote golem.yaml, generated the
+  component and deployed; `shem call --url` answered for the actor and
+  the function; after a method change a second deploy left golem.yaml
+  byte for byte unchanged, moved the actor, and it answered with the new
+  code, its state kept. Golem registers the router's route under the
+  domain golem.yaml gives (`agents.localhost:9006`), and the throwaway
+  server listens on a port of its own, so the check calls through a
+  proxy of its own that forwards with that Host. Wiring it and
+  `scripts/cli-deploy.mjs` into test.sh's deploy part waits until
+  tickets 32 and 13 land (both edit test.sh; main-18's ruling).
+- 2026-12-18: `scripts/cli-deploy.mjs`'s first run on a server: CLI-D1
+  to D4 and D6 passed (criteria 1, 2, 4, 5, 9 and 10 for a golem.yaml
+  of the user's: deployed, called through the router, a second deploy
+  moving the actor with traffic held, `--skip-agent-updates`, `--plan`
+  changing nothing, no server exiting 3). CLI-D5 (criterion 6) failed
+  in the test, not the command: its proxy refused updates of agents
+  named `dpl(...)`, and Golem names them `ShemDpl(...)`, so nothing was
+  refused and the deploy rightly exited 0. Fixed to `ShemDpl(`; its
+  rerun waits for the deploy-part slot, with the test.sh wiring.
