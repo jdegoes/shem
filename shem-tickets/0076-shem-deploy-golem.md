@@ -459,3 +459,7 @@ EXAMPLES
   server, `scripts/cli-deploy-generated.mjs` (CLI-DG1, DG2: criteria 1
   and 2 for a generated application) is written, not yet run or wired
   into test.sh, as `scripts/cli-deploy.mjs`.
+- 2026-12-17: `shem rollback golem`'s register writes held (main-18):
+  decision 509 and ticket 102 remove the request-path mover and revision
+  checks, and ticket 32 says what stays of `ShemDeployed`, so the register
+  may shrink or go. Criterion 13 is built to whatever ticket 32 leaves.
