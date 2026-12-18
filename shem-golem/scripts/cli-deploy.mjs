@@ -14,12 +14,11 @@
 //   CLI-D4  --plan exits 0 and changes nothing: the current deployment is the same after it (criterion 5).
 //   CLI-D5  an agent whose update Golem refuses (a REST proxy of this script's own refuses `dpl` agents' updates) makes
 //           the deploy exit 1, naming the agent on stderr and in agents.failed (criterion 6, as the spec says it;
-//           awaiting John's ruling against ticket 13's "succeed and report", ticket 76's Log).
+//           decision 508).
 //   CLI-D6  no Golem server answering exits 3 naming `golem server run` (criterion 9).
 //
-// Not yet wired into test.sh (it is under edit elsewhere): add `part deploy && { checked cli-deploy 4 node
-// scripts/cli-deploy.mjs || fail=1; }` beside deploy-check once those branches land (ticket 76's Log). Needs the core
-// built (`npm run build` in ../shem) and the environment scripts/golem-server.mjs sets.
+// Run by test.sh's deploy part, after deploy-check. Needs the core built (`npm run build` in ../shem) and the
+// environment scripts/golem-server.mjs sets.
 //   node scripts/cli-deploy.mjs
 // Prints `ok - <name>` or `not ok - <name>: ...`; exits non-zero on any failure.
 import assert from "node:assert/strict"
@@ -142,7 +141,9 @@ try {
       assert.equal(r.code, 1, `exit ${r.code}: ${r.err.slice(-8).join("\n")}`)
       const named = r.doc.agents.failed.find((f) => f.agent.startsWith("ShemDpl("))
       assert.ok(named !== undefined && /refused by the test's proxy/.test(named.reason), JSON.stringify(r.doc.agents.failed))
-      assert.ok(r.err.some((l) => l.startsWith("shem: left on its old code: ") && l.includes(named.agent)))
+      // (with --json, each of shem's stderr lines is a JSON object: {"shem": <text>, "kind": <kind>})
+      const said = r.err.flatMap((l) => { try { return [JSON.parse(l)] } catch { return [] } })
+      assert.ok(said.some((l) => l.kind === "failed" && l.shem?.startsWith("left on its old code: ") && l.shem.includes(named.agent)), r.err.slice(-8).join("\n"))
     } finally { proxy.close() }
   })
   await check("CLI-D6 no Golem server answering exits 3 naming golem server run", async () => {

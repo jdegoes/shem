@@ -14,7 +14,8 @@
 // server listens on a port of its own (SHEM_GOLEM_HTTP's), which the written golem.yaml does not name, so the calls go
 // through a proxy of this script's own that stands in for port 9006: it forwards to that port with the printed URL's
 // Host.
-// Needs the core built (`npm run build` in ../shem) and the environment scripts/golem-server.mjs sets:
+// Run by test.sh's deploy part, after cli-deploy. Needs the core built (`npm run build` in ../shem) and the environment
+// scripts/golem-server.mjs sets:
 //   node scripts/golem-server.mjs -- node scripts/cli-deploy-generated.mjs
 // Prints `ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"

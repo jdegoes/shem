@@ -491,3 +491,20 @@ EXAMPLES
   named `dpl(...)`, and Golem names them `ShemDpl(...)`, so nothing was
   refused and the deploy rightly exited 0. Fixed to `ShemDpl(`; its
   rerun waits for the deploy-part slot, with the test.sh wiring.
+- 2026-12-18: CLI-D5 rerun on a server (main-18's slot): the deploy
+  exited 1 with the refused `ShemDpl(...)` agent in `agents.failed`
+  (criterion 6 holds). The check's last assertion read stderr as text;
+  with `--json` each of shem's stderr lines is a JSON object
+  (`{"shem","kind"}`, as core GD5 checks), so it now parses them.
+  `scripts/cli-deploy.mjs` and `scripts/cli-deploy-generated.mjs` are
+  wired into test.sh's deploy part after deploy-check (approved by
+  main-18; tickets 32 and 13 resolve the conflicts). The deploy part's
+  run then failed before them, at deploy-check: the deploy's step after
+  the pools timed out, and router requests went unanswered from 17 s
+  after the switch. Not the executor stall of `evidence/executor-stopped/`
+  (every status checkpoint begun was written, and the server logged
+  thousands of lines a second): Golem's SQLite pool slowed, over 7,000
+  connection acquires taking 2 to 6 s from 50 s after the switch. The
+  component under test was unchanged since its last passing runs.
+  Kept at `/private/tmp/shem-golem-failed/2026-12-18T14-56-21-530Z-96472`;
+  the deploy part's rerun waits for a slot.

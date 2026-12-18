@@ -9,7 +9,8 @@
 # npm test runs it); npm run test:parallel (scripts/parallel.mjs) runs each server's share so. The parts: setup (the
 # Shem copy refreshed, cards, typecheck, names: no server needed), old (the earlier revision's agents, made and checked),
 # shared (the checks that can share a server), held-bound, throughput, latency (leases, timer-prompt and
-# interrupt-prompt, whose bounds are for a server running nothing else), watch-held, deploy (deploy-check), guard
+# interrupt-prompt, whose bounds are for a server running nothing else), watch-held, deploy (deploy-check, then
+# `shem deploy golem`'s), guard
 # (handover-prompt, then move-guard: they need only two deployments of their own, loaded, not deploy-check's, so the
 # two parts run on two servers in npm run test:parallel), deploys (ticket 13: deploys of other versions of its actors,
 # built and deployed in turn, then v1 again). Without the old part, the current app is deployed already (scripts/golem-server.mjs --prebuilt); with
@@ -441,6 +442,13 @@ part shared && { checked rerun-turn 2 node scripts/rerun-turn.mjs "$run" || fail
 # answered within 60 s (deploy-loads); and a deploy that fails, is signalled, or cannot delete its mover switches
 # forward first, within its bounds (last, as it deploys new revisions; see README, Deploy)
 part deploy && { checked deploy-check 4 node scripts/deploy-check.mjs || fail=1; }
+# `shem deploy golem` (ticket 76): this app deployed with the command (scripts/cli-deploy.mjs: the report, a second
+# deploy moving agents with traffic held, --skip-agent-updates, --plan, an agent left behind exiting 1, no server
+# exiting 3), and an application of `shem init`'s with no golem.yaml, its component generated
+# (scripts/cli-deploy-generated.mjs: golem.yaml written once, called through the router, a method changed and deployed
+# again)
+part deploy && { checked cli-deploy 4 node scripts/cli-deploy.mjs || fail=1; }
+part deploy && { checked cli-deploy-generated 4 node scripts/cli-deploy-generated.mjs || fail=1; }
 # a router Golem interrupts in the last moments of its watcher's turn, during a deploy, has its call ended as promptly
 # as one interrupted mid-turn: a turn ends only once the slot's other watcher has taken over (its own deploy: the
 # guard part, on a server of its own in a parallel run, after the deploy part in npm test)

@@ -14,7 +14,7 @@
 // ../shem-cloudflare beside it (links to code/shem and code/shem-cloudflare), its build markers rewritten for its path
 // (scripts/build-markers.mjs) so that its deploy builds nothing, and runs through that clone's scripts/golem-server.mjs:
 //
-//   S2   test.sh's deploy part: deploy-check
+//   S2   test.sh's deploy part: deploy-check, then shem deploy golem's (cli-deploy, cli-deploy-generated)
 //   S11  test.sh's guard part: handover-prompt, then move-guard (two deployments of its own, not deploy-check's)
 //   S12  test.sh's deploys part: ticket 13's actors, four versions built and deployed in turn in its own clone
 //   S1   test.sh's old part: the earlier revision's agents, deployed from its build, then old-agents-check
