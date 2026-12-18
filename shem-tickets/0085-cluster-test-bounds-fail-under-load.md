@@ -60,3 +60,11 @@ change keeps its mutant.
   points 0 and 1). adversarial67 and group-crash:fast passed alone at
   nice 19 (ADV67-1 and -2; 397 runs over 5 workloads), so group-crash
   joins this ticket's list of load-bound checks.
+- 2026-12-17: the other three rerun alone at nice 19 on main, while
+  ticket 32 built (no Golem server up): gates-derive passed (GD1 to GD7;
+  GD6 0.7 σ over 239 samples) at load 23.4 before and 22.2 after;
+  sqlite-one-writer passed (SQ1 to SQ6) at 22.2 and 19.6; ticket28
+  passed, safety and liveness, at 19.6 and 16.3. None failed alone at any
+  load, so all five failures of the full run are this ticket's: the
+  full run's own width, not the machine's load average, is what breaks
+  their bounds.
