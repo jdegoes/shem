@@ -35,6 +35,11 @@ run, load 5.2 to 6.2), main's code failed ticket25, gates-derive (GD2),
 store-busy (SB-4) and held-bound-http (HB-CH1). Ticket 32's branch failed
 GD2 and SB-4. fseventsd was then at about 99% CPU with 52 GB resident.
 
+held-bound-http failed in all 3 of 3 rounds on both main's code and
+ticket 32's branch (width 8, load 4.55 to 8.61, 2026-12-18 21:15 to
+21:28Z). A failure every time is not timing, so it is treated as a real
+bug until shown otherwise.
+
 ADV66-1 is a separate case: "absolute-form: no answer; bad host: no
 answer", with 3 s per raw request. It has failed 9 times in
 ~/.shem-test-failures since 2026-12-16, always on the absolute-form request.
@@ -60,4 +65,4 @@ That is an inference, not yet shown.
 
 - `npm test` in code/shem-cluster passes alone at its default width three
   times in a row, with the load recorded.
-- ADV66-1's cause is stated, with the fix commit.
+- ADV66-1's and held-bound-http's causes are stated, with the fix commits.
