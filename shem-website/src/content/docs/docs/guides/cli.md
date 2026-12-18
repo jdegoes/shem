@@ -203,7 +203,12 @@ not change them.
   objects were key-value-backed, is refused (exit 2): a storage type
   cannot change once it exists, so move the folder aside
   (`mv .shem/cloudflare .shem/cloudflare.kv`) to start fresh, leaving
-  its actors behind. `shem doctor` reports the same.
+  its actors behind. `shem doctor` reports the same. What the runtime
+  itself writes on stderr (a workerd warning) arrives as `shem`'s own
+  note lines, `shem: workerd:
+  <line>` (with `--json`, `{"shem":"workerd: <line>","kind":"note"}`), so
+  stderr holds only the shapes the [Output reference](#output-reference)
+  lists.
 - **golem-local**: the checks are in place (the `golem` CLI installed;
   `--golem-server <url>`, a running local server to reuse, answering;
   without it, a note that a throwaway server keeps nothing), but the

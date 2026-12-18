@@ -389,3 +389,11 @@ EXAMPLES
   `-wal` file left by a process that exits without closing the store
   would be taken up by a fresh file after `rm .shem/store.db`. Tested
   in `test/sqlite-store-shared.ts`; guide and memory-sqlite page say so.
+- 2026-12-17: cloudflare-local passed workerd's own stderr through as it
+  was, so a command could write a line no shape of `shem output-schema`
+  describes (CLI-CF1 met `workerd/io/actor-sqlite.c++:1045: warning:
+  NOSENTRY SQLite alarm handler canceled ...` in shem-cloudflare's full
+  `npm test` on main). src/local.mjs now writes each runtime stderr line
+  as Shem's own note line, `shem: workerd: <line>` (with `--json`,
+  `{"shem":"workerd: <line>","kind":"note"}`). Tested in
+  test/cli-local.mjs CLI-CF8, with a mutant: the raw line is refused.

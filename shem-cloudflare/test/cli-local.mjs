@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url"
 import { outputSchema } from "shem/cli"
 import { assertOutput } from "shem/test-properties/outputs"
 import { tempDir } from "./temp.mjs"
+import { asNotes } from "../src/local.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const bin = join(root, "node_modules", "shem", "bin", "shem.mjs")
@@ -179,6 +180,26 @@ await check("CLI-CF7 cloudflare-local's Durable Objects are SQLite-backed, as a 
   // (moved aside: a fresh store)
   renameSync(join(old, ".shem", "cloudflare"), join(old, ".shem", "cloudflare.kv"))
   assert.deepEqual(await shem(["call", "counter", '{"start":0}', "next", "--provider", "cloudflare-local"], { cwd: old }), { code: 0, out: ["1"], err: [] })
+})
+
+await check("CLI-CF8 the runtime's own stderr lines (workerd's warnings) reach the command's stderr as Shem's note lines, with and without --json, which shem output-schema accepts, where workerd's line as it is fails", async () => {
+  // (workerd's warning from the first full run that met it, split across chunks, with an empty line)
+  const warning = "workerd/io/actor-sqlite.c++:1045: warning: NOSENTRY SQLite alarm handler canceled with requestScheduledAlarm.; scheduledTime = 1797559033.924s"
+  const through = (json) => new Promise((done) => {
+    let text = ""
+    const t = asNotes(json)
+    t.on("data", (b) => { text += b }).on("end", () => done(lines(text)))
+    t.write(warning.slice(0, 40)); t.write(warning.slice(40) + "\n\n"); t.end("a last line without its newline")
+  })
+  const args = ["call", "fn/greet", "name=Ada", "--provider", "cloudflare-local"]
+  const text = await through(false)
+  assert.deepEqual(text, [`shem: workerd: ${warning}`, "shem: workerd: a last line without its newline"])
+  assertOutput(outputs, args, { code: 0, out: ["\"Hello, Ada\""], err: text })
+  const json = await through(true)
+  assert.deepEqual(json.map((l) => JSON.parse(l)), [{ shem: `workerd: ${warning}`, kind: "note" }, { shem: "workerd: a last line without its newline", kind: "note" }])
+  assertOutput(outputs, [...args, "--json"], { code: 0, out: ["\"Hello, Ada\""], err: json })
+  // (the mutant: the line as workerd writes it, which CLI-CF1 met, is refused)
+  assert.throws(() => assertOutput(outputs, args, { code: 0, out: ["\"Hello, Ada\""], err: [warning] }), /matches no shape/)
 })
 
 process.exit(failed ? 1 : 0)

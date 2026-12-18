@@ -2000,7 +2000,8 @@ shem skill --path                              # the skill for coding agents' fo
   storage in `.shem/cloudflare/`, its Durable Objects SQLite-backed as
   a deploy's are; a store an earlier, key-value-backed cloudflare-local
   wrote is refused, exit 2, saying to move it aside; a Node module a
-  Worker lacks stops the bundle, exit 3 naming the import),
+  Worker lacks stops the bundle, exit 3 naming the import; the
+  runtime's own stderr lines arrive as note lines, `shem: workerd: ...`),
   `golem-local` (the `golem` CLI and `--golem-server <url>` checked; the
   component it would deploy is not generated yet, exit 3). The choice: the flag,
   else an in-process target's `provider`, else `$SHEM_PROVIDER`, else

@@ -53,3 +53,10 @@ change keeps its mutant.
   caught.
 - The Cluster suite passes 10 full runs in a row under the standard parallel
   load, with the load recorded.
+- 2026-12-17: a full `npm test` on main 89e6965b (load 9 to 12, with
+  another session's Golem run) failed gates-derive GD6, sqlite-one-writer
+  SQ4, ticket28's liveness, adversarial67's ADV67-1 (both statuses NaN:
+  the 3 s raw-socket wait) and group-crash:fast (`the child hung` at kill
+  points 0 and 1). adversarial67 and group-crash:fast passed alone at
+  nice 19 (ADV67-1 and -2; 397 runs over 5 workloads), so group-crash
+  joins this ticket's list of load-bound checks.

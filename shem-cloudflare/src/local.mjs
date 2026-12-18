@@ -37,6 +37,23 @@ const withoutEventLines = () => {
   })
 }
 
+/** A stream of the runtime's own stderr (workerd's warnings, an implementation's console.error) as Shem's own note
+ *  lines (ticket 79: every stderr line of a command is one of its shapes): `shem: workerd: <line>`, or with --json
+ *  `{"shem":"workerd: <line>","kind":"note"}`, as the core's `lineOf` writes them; `json` as the core's `asksJson`. */
+export const asNotes = (json = (() => { const a = process.argv, end = a.indexOf("--"); return (end === -1 ? a : a.slice(0, end)).includes("--json") })()) => {
+  let rest = ""
+  const note = (l) => (json ? JSON.stringify({ shem: `workerd: ${l}`, kind: "note" }) : `shem: workerd: ${l}`) + "\n"
+  return new Transform({
+    transform(chunk, _encoding, done) {
+      const lines = (rest + chunk.toString("utf8")).split("\n")
+      rest = lines.pop() ?? ""
+      const out = lines.filter((l) => l.trim() !== "").map(note).join("")
+      done(null, out === "" ? undefined : out)
+    },
+    flush(done) { done(null, rest.trim() === "" ? undefined : note(rest)) }
+  })
+}
+
 /** The compatibility date and flags of this package's Miniflare tests. */
 export const COMPATIBILITY_DATE = "2026-08-01"
 /** The path an actor's object takes its eviction on (inside the Worker only: no route of its reaches it). */
@@ -171,8 +188,8 @@ export const make = (imports = { esbuild: () => import("esbuild"), miniflare: ()
         cf: false,
         // (the Worker's console: its stdout is the command's stdout, as an implementation's console is on memory, but for
         // the objects' event log lines (ticket 68: what wrangler tail carries from a deployed Worker), which are no
-        // command's answer; the runtime's own lines on stderr)
-        handleRuntimeStdio: (stdout, stderr) => { stdout.pipe(withoutEventLines(), { end: false }).pipe(process.stdout, { end: false }); stderr.pipe(process.stderr, { end: false }) }
+        // command's answer; the runtime's own lines on stderr, each as Shem's own note line)
+        handleRuntimeStdio: (stdout, stderr) => { stdout.pipe(withoutEventLines(), { end: false }).pipe(process.stdout, { end: false }); stderr.pipe(asNotes(), { end: false }).pipe(process.stderr, { end: false }) }
       })
     } finally { if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before }
     const unhook = () => { for (const [s, kept] of signals) for (const l of process.listeners(s)) if (!kept.includes(l)) process.off(s, l) }
