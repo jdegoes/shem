@@ -30,6 +30,11 @@ failures are timing controls and stalls, for example:
 Under the project's rule, a timing failure at load under 10 is a real
 failure, so these checks are not sound as written.
 
+At width 8 (2026-12-18, A/B over the 13 files that failed in a full
+run, load 5.2 to 6.2), main's code failed ticket25, gates-derive (GD2),
+store-busy (SB-4) and held-bound-http (HB-CH1). Ticket 32's branch failed
+GD2 and SB-4. fseventsd was then at about 99% CPU with 52 GB resident.
+
 ADV66-1 is a separate case: "absolute-form: no answer; bad host: no
 answer", with 3 s per raw request. It has failed 9 times in
 ~/.shem-test-failures since 2026-12-16, always on the absolute-form request.
