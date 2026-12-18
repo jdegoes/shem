@@ -31,6 +31,10 @@ Golem's scheduler round, and doubles every wake-up's invocations
 - The Golem package files the scheduler round as a G-number only if it is a
   genuine defect (decision 509's rule on requests).
 
+- Ticket 13's DG9 (`dg9.mjs`, in deploys.mjs) finds its kept call's worker
+  through `ShemWaker("fn:handle")`; if this ticket removes that waker too,
+  DG9 gets another anchor in the same change.
+
 ## Done when
 
 - No actor `ShemWaker` is created on Golem (a check counts agent types after
