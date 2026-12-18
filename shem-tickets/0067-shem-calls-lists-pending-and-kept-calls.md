@@ -397,3 +397,8 @@ EXAMPLES
   static inspection-gate check did not know `queuedCalls`, which reads
   `actorOplog` inside `callsRoute`, after the gate. Fixed in 8aa9f93f,
   with a mutant (`queuedCalls` answered before the gate).
+- 2026-12-17: decision 504 is all ticket 32's now (main-18, with decision
+  509): router-made timers move into the actor's own snapshot there, with
+  its mutant, and ShemTimer goes. This ticket's actor-own timers close
+  when ticket 32 lands and its checks show them listed; nothing more is
+  built for them here.

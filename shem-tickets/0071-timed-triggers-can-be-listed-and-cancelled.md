@@ -335,3 +335,8 @@ EXAMPLES
   65's Log); scripts/timers.mjs now runs the core's bin, and `golem`
   and helpers-gone.mjs, through the core's test/children.js, each
   bounded.
+- 2026-12-17: the cancel of a `triggerAt` made inside an agent comes with
+  ticket 32, which now owns all of decision 504 (main-18, with decision
+  509): it is done when ticket 32 lands and its checks show such a timer
+  listed and cancelled. Ticket 100 (timer precision) builds on that
+  snapshot after it.
