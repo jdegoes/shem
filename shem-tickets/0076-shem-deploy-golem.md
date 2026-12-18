@@ -53,12 +53,10 @@ moves, so it is a larger command, not a pass-through.
 - `--plan` maps to `golem deploy --plan`; `-L`/`-C`/`-E` pass through.
 - Requires the `golem` CLI; say how to install it if missing.
 - `shem rollback golem <revision>` (added from ticket 32's runs): switch the
-  deployment to that revision, then write each component's revision register
-  (`ShemDeployed("current")`, written by deploy.mjs since ticket 32) to it. A
-  rollback through Golem alone (PUT current-deployment, or `golem` rollback)
-  leaves the register on the newer revision, and every actor on the
-  rolled-back revision holds its user timers until the next deploy. Built
-  after ticket 32 lands, since the register comes from there.
+  deployment to that revision, then move the agents to it with the deploy's
+  own move. No revision register: ticket 32 removes `ShemDeployed`, whose
+  readers were all decision 409's newest-code backstop, which ticket 102
+  removes (decision 509). Built after ticket 32 lands.
 
 ## Done when
 
@@ -290,10 +288,9 @@ EXAMPLES
 12. guides/cli.md and the Golem provider page document the command, the
     files it writes and owns, why it does more than `golem deploy`, the
     cloud token, and the exit codes; the Shem guide names it.
-13. `shem rollback golem <revision>` switches the deployment to that
-    revision and sets each component's revision register to it; after it,
-    an actor's user timer set on the rolled-back revision rings, where a
-    rollback through Golem alone leaves it held (checked on a server).
+13. After `shem rollback golem <revision>`, an actor serves the
+    rolled-back code once the move reaches it, and its user timers ring
+    (checked on a server).
 
 ## Log
 
@@ -463,3 +460,12 @@ EXAMPLES
   decision 509 and ticket 102 remove the request-path mover and revision
   checks, and ticket 32 says what stays of `ShemDeployed`, so the register
   may shrink or go. Criterion 13 is built to whatever ticket 32 leaves.
+- 2026-12-17: `shem rollback golem` needs no register (main-18, from
+  ticket 32): ticket 32 removes `ShemDeployed` entirely, its readers being
+  the newest-code backstop ticket 102 removes (decision 509). The command
+  switches the deployment and uses the deploy's own move of agents. The
+  Plan's line and criterion 13, both added today on the register's
+  account, are rewritten for that design: criterion 13 was "sets each
+  component's revision register; an actor's user timer set on the
+  rolled-back revision rings, where a rollback through Golem alone leaves
+  it held". Built after ticket 32 lands.
