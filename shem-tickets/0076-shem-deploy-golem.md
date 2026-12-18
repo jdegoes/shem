@@ -499,12 +499,14 @@ EXAMPLES
   `scripts/cli-deploy.mjs` and `scripts/cli-deploy-generated.mjs` are
   wired into test.sh's deploy part after deploy-check (approved by
   main-18; tickets 32 and 13 resolve the conflicts). The deploy part's
-  run then failed before them, at deploy-check: the deploy's step after
-  the pools timed out, and router requests went unanswered from 17 s
-  after the switch. Not the executor stall of `evidence/executor-stopped/`
-  (every status checkpoint begun was written, and the server logged
-  thousands of lines a second): Golem's SQLite pool slowed, over 7,000
-  connection acquires taking 2 to 6 s from 50 s after the switch. The
-  component under test was unchanged since its last passing runs.
-  Kept at `/private/tmp/shem-golem-failed/2026-12-18T14-56-21-530Z-96472`;
-  the deploy part's rerun waits for a slot.
+  run then failed before them, at deploy-check, on Golem's G34 wedge
+  (sighting 7 in the G34 report of golem-bug-reports-2026-12-16): the
+  last agent instance was created at 14:55:01.93 and the last
+  environment-state load came at 14:55:02.42; after that, 101 new agents
+  (the hbtally probe last, at 14:55:15.82) logged their kv migration and
+  were never created (g34sig.py). A phase of slow SQLite connection
+  acquires before it (14:53:18 to 14:54:59) is context only. Kept at
+  `/private/tmp/shem-golem-failed/2026-12-18T14-56-21-530Z-96472`. Main's
+  deploy-check stays red until ticket 32 removes ShemMover and ticket 102
+  the request-path moves; the deploy part's rerun waits for main-18's
+  slot after tickets 32 and 13.
