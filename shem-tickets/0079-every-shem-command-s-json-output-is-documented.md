@@ -313,3 +313,12 @@ EXAMPLES
   (exit 4) and Shem 405 (exit 5) answers validated by the checker
   (test/cli-inspect.ts, IN9). The other inspection commands come with
   tickets 67 to 71.
+- 2026-12-18: criterion 5 met. Tickets 67 to 71 landed, and each of
+  their commands' 501 (exit 5) and 403 (exit 4) answers passes through
+  test/cli-capture.ts, which runs the checker on every capture:
+  `calls` (CALLS9), `events` (EV7 in process, EV9), `history` (HI1 in
+  process, HI3), `cancel` (CANCEL8) and `timers cancel` (TIMERS8), with
+  `error`, `unsupported` and `instead` on stderr, alongside ACT11 and IN9.
+  All five suites passed alone (63 ok). Still to do: criterion 6 for
+  `deploy golem`, `deployments golem` and `rollback golem`
+  (tickets 76 and 77, after tickets 32 and 13).
