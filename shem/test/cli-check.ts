@@ -33,13 +33,14 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 const divergent: Launcher = { start: async () => ({ handle: async () => json(3), stop: async () => {}, store: null }) }
 const missing: Launcher = { start: async () => { throw new Error("Miniflare is not installed (npm install miniflare)") } }
 const never: Launcher = { start: () => new Promise(() => {}) }
-const launchers = (cloudflare: Launcher) => async (name: "cloudflare-local" | "golem-local") => {
-  if (name === "cloudflare-local") return cloudflare
-  throw new Error("the shem-golem package is not installed beside the application (npm install shem-golem)")
+const launchers = (cloudflare: Launcher | undefined, golem: Launcher | undefined) => async (name: "cloudflare-local" | "golem-local") => {
+  if (name === "cloudflare-local" && cloudflare !== undefined) return cloudflare
+  if (name === "golem-local" && golem !== undefined) return golem
+  throw new Error(`the ${name === "cloudflare-local" ? "shem-cloudflare" : "shem-golem"} package is not installed beside the application (npm install ${name === "cloudflare-local" ? "shem-cloudflare" : "shem-golem"})`)
 }
-const check = (args: ReadonlyArray<string>, options: CaptureOptions & { readonly cloudflare?: Launcher } = {}): Promise<Captured> =>
+const check = (args: ReadonlyArray<string>, options: CaptureOptions & { readonly cloudflare?: Launcher; readonly golem?: Launcher } = {}): Promise<Captured> =>
   Effect.runPromise(captured(["check", ...args], options).pipe(
-    options.cloudflare === undefined ? (e) => e : Effect.provideService(Cli.Launchers, launchers(options.cloudflare) as never)))
+    options.cloudflare === undefined && options.golem === undefined ? (e) => e : Effect.provideService(Cli.Launchers, launchers(options.cloudflare, options.golem) as never)))
 const at = (args: ReadonlyArray<string>, command: ReadonlyArray<string>, options?: Parameters<typeof check>[1]) => check(["--app", appPath, ...args, "--", ...command], options)
 const expect = (got: Captured, code: number, what: string) =>
   assert.equal(got.code, code, `${what}: exit ${got.code} (stdout ${JSON.stringify(got.out)}, stderr ${JSON.stringify(got.err)})`)
@@ -206,4 +207,17 @@ runWithChildren(async (spawn) => {
     assert.ok(help.out.some((x) => x.includes(l)), `check --help says ${l}`)
   assert.ok((await captured(["--help"]).pipe(Effect.runPromise)).out.some((l) => l.trim().startsWith("check ")), "shem --help lists check")
   ok("CHECK10 shem check --help matches the sketch; shem --help lists it")
+
+  // ---------------------------------------------------------------- CHECK11 golem-local's launcher is given the module's actors
+  const given: Array<Cli.LocalOptions> = []
+  const greeting: Launcher = { start: async (o) => { given.push(o); return { handle: async () => json("Hello, Ada!"), stop: async () => {}, store: null } } }
+  const golemRun = await at(["--providers", "memory,golem-local"], ["call", "fn/greet", "name=Ada"], { golem: greeting, cloudflare: divergent })
+  expect(golemRun, 0, "golem-local agreeing with memory")
+  assert.equal(given.length, 1)
+  // (the module hosts two actors, counter and ticker: test/cli-app.ts's implementations)
+  assert.equal((given[0]!.actors ?? []).length, 2, "the module's actor implementations given to the launcher (its permission cards)")
+  const cloudGiven: Array<Cli.LocalOptions> = []
+  await at(["--providers", "memory,cloudflare-local"], ["call", "fn/greet", "name=Ada"], { cloudflare: { start: async (o) => { cloudGiven.push(o); return { handle: async () => json("Hello, Ada!"), stop: async () => {}, store: null } } } })
+  assert.deepEqual(cloudGiven.map((o) => o.actors), [[]], "none collected for cloudflare-local (the module's Layer is not built for it)")
+  ok("CHECK11 golem-local's launcher is given the module's actor implementations (for its permission cards); cloudflare-local's none")
 })

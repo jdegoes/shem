@@ -17,6 +17,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { runWithChildren } from "../../shem/dist/test/children.js"
+import { componentOf, generate, golemYaml, LOCAL } from "../generate.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const core = join(root, "..", "shem", "bin", "shem.mjs")
@@ -104,5 +105,22 @@ runWithChildren(async (spawn) => {
     assert.ok(existsSync(join(gen, "golem-temp", "agents")), "the component's wasm built")
     assert.ok(!existsSync(join(app, "golem-temp")) && !existsSync(join(app, "AGENTS.md")), "nothing of Golem's written in the project")
     console.log("ok - CLI-INIT-GL3 the generated component builds with golem build, rooted in .shem/deploy/golem")
+  }
+
+  // ---- CLI-INIT-GL4 golem-local's component (ticket 57): generated standalone into .shem/local/golem, as local.mjs
+  // generates it for a throwaway server's ports, and built with golem build (no server needed)
+  const local = join(app, LOCAL)
+  const standalone = golemYaml("agents-local", { dir: ".", localServer: { customRequestPort: 41234, mcpPort: 41235 } }).replace(/^(#.*\n)+\n?/, "")
+  const deployYaml = readFileSync(join(app, "golem.yaml"), "utf8")
+  await generate({ project: app, module: join(app, "dist", "app.js"), actors: [], component: componentOf("agents-local"), into: LOCAL, standalone })
+  const localYaml = readFileSync(join(local, "golem.yaml"), "utf8")
+  assert.ok(!/includes:/.test(localYaml) && /^app: agents-local$/m.test(localYaml) && /^ {4}dir: \.$/m.test(localYaml) && /^ {2}customRequestPort: 41234$/m.test(localYaml), `standalone: ${localYaml}`)
+  assert.equal(readFileSync(join(app, "golem.yaml"), "utf8"), deployYaml, "the deploy's golem.yaml untouched")
+  if (spawnSync("golem", ["--version"]).status !== 0) console.log("# CLI-INIT-GL4 skipped: no golem CLI")
+  else {
+    const built = spawnSync("nice", ["-n", "19", "golem", "--yes", "-A", join(local, "golem.yaml"), "build"], { cwd: local, encoding: "utf8", env: { ...process.env, SHEM_GOLEM_AGENT_API_URL: "http://localhost:9881" } })
+    assert.equal(built.status, 0, `golem build: ${(built.stdout + built.stderr).split("\n").slice(-30).join("\n")}`)
+    assert.ok(existsSync(join(local, "golem-temp", "agents")), "the component's wasm built")
+    console.log("ok - CLI-INIT-GL4 golem-local's component, generated standalone into .shem/local/golem with a server's ports, builds with golem build; the deploy's golem.yaml untouched")
   }
 })

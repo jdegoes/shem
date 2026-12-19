@@ -63,6 +63,29 @@ application with `-A .shem/deploy/golem/golem.yaml`. With `--entry
 cards are generated for it); a `golem.yaml` whose components have
 folders of their own is deployed as it is.
 
+## Running a module locally: golem-local
+
+`shem --provider golem-local` runs the same module on a local Golem
+server, for any command that runs an application (`call`, `create`,
+`submit`, `attach`, `trigger`, `serve`, `check`, ...):
+
+```sh
+shem call counter '{"start":0}' next --provider golem-local \
+  --golem-server http://localhost:9881
+# 1
+```
+
+It generates the component as `shem deploy golem` does, into
+`.shem/local/golem/` with a standalone `golem.yaml` (the app
+`<name>-local`, so it never touches the deploy's), deploys it with
+Shem's Golem deploy and sends each request to the router. With
+`--golem-server` the running server keeps its agents between commands;
+without it a throwaway server is started on free ports for the command
+and stopped after it, keeping nothing. Building and deploying take tens
+of seconds or more, so `shem serve --provider golem-local` is the way to
+make many calls. See the
+[command line](/docs/guides/cli/#choosing-the-provider---provider).
+
 ## How Shem maps onto Golem
 
 Golem runs one invocation per agent at a time and recovers agents itself:

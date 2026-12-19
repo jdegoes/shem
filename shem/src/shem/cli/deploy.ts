@@ -17,13 +17,12 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
-import { ShemProvider, type Provider } from "../internal/launch.js"
 import { appKey } from "./app.js"
 import { emptyReport, environmentOf, type GolemManifest, type GolemReport, golemVersionOf, manifestOf, readLine, readYaml, ROUTER, routerUrlOf, servesRouter, SUPPORTED_GOLEM, supportedGolem } from "./golem-deploy.js"
 import { closest, Done, firstLine, JsonMessages, lineOf, mistake, say } from "./errors.js"
 import { locatedApplicationOf, NO_MODULE } from "./module.js"
 import { printJson } from "./output.js"
-import { includesProviderOf } from "./provider.js"
+import { actorsOf, includesProviderOf } from "./provider.js"
 import { root } from "./shared.js"
 import { recordDeployment } from "./targets.js"
 
@@ -243,16 +242,6 @@ export const GolemGenerators = Context.Reference<(from: string) => Promise<Golem
     if (typeof m.generate !== "function" || typeof m.golemYaml !== "function") throw new Error(`${resolved} exports no generator`)
     return m as GolemGenerator
   }
-})
-/** The actor implementations a provider-less module's Layer hosts, collected by a provider that keeps them and does
- *  nothing else (the permission cards are derived from them); none where the Layer needs anything more to build. */
-const actorsOf = (layer: Layer.Layer<never, unknown, ShemProvider>) => Effect.sync(() => {
-  const actors: Array<unknown> = []
-  const none = () => Effect.die(new Error("not while the cards are derived"))
-  const collector = { platform: "golem", host: (impl: unknown) => Effect.sync(() => { actors.push(impl) }), register: () => Effect.void, resolve: () => Effect.void,
-    implemented: () => {}, start: none, client: () => { throw new Error("not while the cards are derived") }, call: none, registry: none(), submit: none, attach: none, trigger: none } as unknown as Provider
-  try { Effect.runSync(Effect.scoped(Layer.build(layer.pipe(Layer.provide(Layer.succeed(ShemProvider, collector)))))) } catch { /* (its actors so far) */ }
-  return actors
 })
 /** Where the generated component goes, in the project (shem-golem's `GENERATED`). */
 const GENERATED_GOLEM = ".shem/deploy/golem"

@@ -1951,8 +1951,8 @@ shem skill --path                              # the skill for coding agents' fo
   that is a documented limit (Durability) is reported all the same.
   Limits: one command per instance, so `create` then `call` the key, or
   `submit` then `attach`, cannot be compared yet (the receipt names an
-  instance gone); golem-local cannot start until its component is
-  generated (exit 3).
+  instance gone); golem-local starts a throwaway Golem server for each
+  run unless `--golem-server` names one (default timeout 5 minutes).
 - **`--url <base>`** (default `$SHEM_URL`) calls a deployment, printing
   and exiting as in process; the module is optional and its Layer never
   built; it must be `http://` or `https://`. `-H 'Name: value'`
@@ -1991,35 +1991,37 @@ shem skill --path                              # the skill for coding agents' fo
   connection lost after sending) prints its key on stderr, so a retry
   with it lets an implementation that keys its effects by it do them
   once.
-- **`--provider`** chooses where a module without its provider runs:
-  `memory` (this process; nothing outlives the command, said on
-  stderr), `sqlite` (`ShemProvider.persistent` over `.shem/store.db`
-  beside the package.json naming the module, else in the working
-  folder), `sqlite:<file>`, `cloudflare-local` (the module bundled as a
-  Worker with `shem-cloudflare`'s `hostApp` and run on Miniflare,
-  storage in `.shem/cloudflare/`, its Durable Objects SQLite-backed as
-  a deploy's are; a store an earlier, key-value-backed cloudflare-local
-  wrote is refused, exit 2, saying to move it aside; a Node module a
-  Worker lacks stops the bundle, exit 3 naming the import; the
+- **`--provider`** chooses where a module without its provider runs: `memory`
+  (this process; nothing outlives the command, said on stderr), `sqlite`
+  (`ShemProvider.persistent` over `.shem/store.db` beside the package.json
+  naming the module, else in the working folder), `sqlite:<file>`,
+  `cloudflare-local` (the module bundled as a Worker with `shem-cloudflare`'s
+  `hostApp` and run on Miniflare, storage in `.shem/cloudflare/`, its Durable
+  Objects SQLite-backed as a deploy's are; a store an earlier, key-value-backed
+  cloudflare-local wrote is refused, exit 2, saying to move it aside; a Node
+  module a Worker lacks stops the bundle, exit 3 naming the import; the
   runtime's own stderr lines arrive as note lines, `shem: workerd: ...`),
-  `golem-local` (the `golem` CLI and `--golem-server <url>` checked; the
-  component it would deploy is not generated yet, exit 3). The choice: the flag,
-  else an in-process target's `provider`, else `$SHEM_PROVIDER`, else
-  package.json's `"shem": {"provider"}`, else `memory` (`sqlite` for `serve`). A
-  module with its provider refuses `--provider` (exit 2) and ignores the two
-  defaults with a note; `--provider` with `--url` (or a `url` target), an
-  unknown name (the names listed), `sqlite:` without a file and `cluster` (run
-  shem-cluster's runners, then `--url`) are mistakes. A provider that cannot
-  start (Miniflare or `golem` missing, a bundle that fails, a `--golem-server`
-  that does not answer) is exit 3. The module's form is found when it starts:
-  its Layer is built with a stand-in provider, and one that reads it leaves its
-  provider out, unless built again with none it yields its own (a provider
-  merged beside implementations that read one optionally).
-  `try` runs on it too; `list`, `describe` and `schema` read
-  definitions only. Providers are found as
-  their packages' launchers, `shem-cloudflare/local` and
-  `shem-golem/local` (`Cli.LocalProvider`), resolved from the module's
-  folder.
+  `golem-local` (the module generated as a Golem component, as `shem deploy
+  golem` generates it, into `.shem/local/golem/`, standalone, the app
+  `<name>-local`, deployed with Shem's Golem deploy to a local server, requests
+  sent to its router: `--golem-server <url>` reuses a running one, which keeps
+  its agents, its HTTP API on 9006 or `$SHEM_GOLEM_HTTP`'s port; without it a
+  throwaway server is started and stopped for the command, said in a note; the
+  `golem` CLI, the server, its start and the deploy each exit 3 when they fail).
+  The choice: the flag, else an in-process target's `provider`, else
+  `$SHEM_PROVIDER`, else package.json's `"shem": {"provider"}`, else `memory`
+  (`sqlite` for `serve`). A module with its provider refuses `--provider` (exit
+  2) and ignores the two defaults with a note; `--provider` with `--url` (or a
+  `url` target), an unknown name (the names listed), `sqlite:` without a file
+  and `cluster` (run shem-cluster's runners, then `--url`) are mistakes. A
+  provider that cannot start (Miniflare or `golem` missing, a bundle that fails,
+  a `--golem-server` that does not answer) is exit 3. The module's form is found
+  when it starts: its Layer is built with a stand-in provider, and one that
+  reads it leaves its provider out, unless built again with none it yields its
+  own (a provider merged beside implementations that read one optionally). `try`
+  runs on it too; `list`, `describe` and `schema` read definitions only.
+  Providers are found as their packages' launchers, `shem-cloudflare/local` and
+  `shem-golem/local` (`Cli.LocalProvider`), resolved from the module's folder.
 - **Memory.** In process, the application lives as long as the command:
   on `ShemProvider.memory`, what `create`, `submit` and `trigger` leave
   ends with it (`shem` notes so on stderr, pointing at `--provider

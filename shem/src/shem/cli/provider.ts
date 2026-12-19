@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { createRequire } from "node:module"
 import { dirname, join, relative } from "node:path"
 import { pathToFileURL } from "node:url"
-import { memory as memoryProvider, persistent, ShemProvider, sqliteStore } from "../internal/launch.js"
+import { memory as memoryProvider, persistent, type Provider, ShemProvider, sqliteStore } from "../internal/launch.js"
 import { closest, Done, firstLine, mistake, say, prettyCause } from "./errors.js"
 
 /** The names `--provider` takes, as messages list them. */
@@ -160,6 +160,8 @@ export interface LocalOptions {
   readonly home: string
   /** golem-local: a running local Golem server to reuse. */
   readonly golemServer?: string
+  /** The actor implementations the module's Layer hosts (golem-local derives its agents' permission cards from them). */
+  readonly actors?: ReadonlyArray<unknown>
   /** A `shem: note:` line on stderr. */
   readonly note: (line: string) => void
 }
@@ -196,6 +198,17 @@ export const Launchers = Context.Reference<(name: "cloudflare-local" | "golem-lo
 })
 
 // ---------------------------------------------------------------- starting
+
+/** The actor implementations a provider-less module's Layer hosts, collected by a provider that keeps them and does
+ *  nothing else (the permission cards are derived from them); none where the Layer needs anything more to build. */
+export const actorsOf = (layer: Layer.Layer<never, unknown, ShemProvider>) => Effect.sync(() => {
+  const actors: Array<unknown> = []
+  const none = () => Effect.die(new Error("not while the cards are derived"))
+  const collector = { platform: "golem", host: (impl: unknown) => Effect.sync(() => { actors.push(impl) }), register: () => Effect.void, resolve: () => Effect.void,
+    implemented: () => {}, start: none, client: () => { throw new Error("not while the cards are derived") }, call: none, registry: none(), submit: none, attach: none, trigger: none } as unknown as Provider
+  try { Effect.runSync(Effect.scoped(Layer.build(layer.pipe(Layer.provide(Layer.succeed(ShemProvider, collector)))))) } catch { /* (its actors so far) */ }
+  return actors
+})
 
 /** The provider a module that leaves its own out was given (a stand-in while its form is found): any use of it marks
  *  the module as one that reads the provider. */
@@ -272,9 +285,11 @@ export const open = (layer: Layer.Layer<never, unknown, never>, run: Run, option
       const module = run.module.value
       const find = yield* Launchers
       const notes: Array<string> = []
+      // (golem-local's agents' permission cards come from the module's actors, collected without starting anything)
+      const actors = choice.name === "golem-local" ? yield* actorsOf(layer as never) : []
       const started = yield* Effect.tryPromise({
         try: async () => (await find(choice.name as "cloudflare-local" | "golem-local", dirname(module))).start({
-          module, home: run.home, note: (line) => { notes.push(line) },
+          module, home: run.home, note: (line) => { notes.push(line) }, actors,
           ...(Option.isSome(run.golemServer) ? { golemServer: run.golemServer.value } : {})
         }),
         catch: (e) => e

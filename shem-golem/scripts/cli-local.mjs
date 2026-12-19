@@ -1,14 +1,21 @@
-// `shem --provider golem-local`'s checks (ticket 57; local.mjs), which start no Golem server: without the `golem` CLI,
-// exit 3 saying so; with `--golem-server` not answering, exit 3 saying so; without `--golem-server`, the note that
-// nothing is kept. The module is the core's test application without its provider (shem/test/cli-app-without-provider.ts,
+// `shem --provider golem-local` (ticket 57; local.mjs), checked without a Golem server: without the `golem` CLI, exit 3
+// saying so; with `--golem-server` not answering, exit 3 saying so; without `--golem-server`, the note that nothing is
+// kept, and a throwaway server that does not start (a `golem` of this script's own, whose `server run` fails) exit 3
+// saying so. CLI-GL5 starts the launcher in process with stand-ins for the server, the generator and the deploy: what
+// it generates (standalone, the server's ports, the module's actors), deploys and how a request reaches the router. The module is the core's test application without its provider (shem/test/cli-app-without-provider.ts,
 // built), through scripts/cli-local-app.mjs, so `shem-golem/local` resolves from this package. Run by test.sh; needs
 // the core built (`npm run build` in ../shem). CLI-GL4 is `shem check` with golem-local (ticket 74), refused as it cannot start.
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:http"
+import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { make } from "../local.mjs"
+import { LOCAL } from "../generate.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const bin = join(here, "..", "..", "shem", "bin", "shem.mjs")
@@ -24,6 +31,14 @@ const shem = (args, path = process.env.PATH ?? "") => new Promise((done) => {
   child.stdin.end()
   child.on("close", (code) => done({ code: code ?? -1, out: lines(out), err: lines(err) }))
 })
+// (a `golem` of this script's own: its version, and a `server run` that fails at once)
+const tmp = mkdtempSync(join(tmpdir(), "shem-golem-cli-local-"))
+process.on("exit", () => rmSync(tmp, { recursive: true, force: true }))
+const stubBin = join(tmp, "bin")
+mkdirSync(stubBin)
+writeFileSync(join(stubBin, "golem"), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "golem 1.6.4"; exit 0; fi\necho "stub golem: no server here" >&2\nexit 1\n')
+chmodSync(join(stubBin, "golem"), 0o755)
+const stubbed = `${stubBin}:/usr/bin:/bin`
 let failed = false
 const check = async (name, f) => {
   try { await f(); console.log(`ok - ${name}`) }
@@ -41,17 +56,74 @@ await check("CLI-GL2 golem-local with --golem-server not answering exits 3 sayin
   assert.match(r.err.join("\n"), /^shem: golem-local did not start: --golem-server http:\/\/127\.0\.0\.1:1 does not answer/)
 })
 await check("CLI-GL3 golem-local without --golem-server says nothing is kept past the command", async () => {
-  const r = await shem(["call", "fn/greet", "name=G", "--provider", "golem-local"])
+  const r = await shem(["call", "fn/greet", "name=G", "--provider", "golem-local"], stubbed)
   assert.match(r.err[0] ?? "", /^shem: note: golem-local without --golem-server starts a throwaway Golem server for this command \(tens of seconds\), which keeps nothing past it/)
-  // (the component is not generated yet: ticket 76)
+  // (the stand-in golem's server does not start)
   assert.deepEqual([r.code, r.out], [3, []])
+  assert.match(r.err.join("\n"), /^shem: golem-local did not start: the local Golem server did not start \(exit 1\): stub golem: no server here$/m)
 })
-await check("CLI-GL4 shem check with golem-local: it cannot start (ticket 76), so exit 3 naming it, the other providers still reported; all leaves it out with a note (ticket 74)", async () => {
-  const r = await shem(["check", "--providers", "memory,golem-local", "--", "call", "fn/greet", "name=G"])
+await check("CLI-GL4 shem check with golem-local that cannot start: exit 3 naming it, the other providers still reported; all leaves it out with a note when its check fails (ticket 74)", async () => {
+  const r = await shem(["check", "--providers", "memory,golem-local", "--", "call", "fn/greet", "name=G"], stubbed)
   assert.deepEqual([r.code, r.out], [3, ["agree: memory (exit 0)", '"Hello, G!"']])
-  assert.match(r.err.join("\n"), /^shem: golem-local could not start: (the golem CLI is not installed|the application's Golem component cannot be generated yet)/m)
-  const all = await shem(["check", "--providers", "all", "--", "call", "fn/greet", "name=G"])
+  assert.match(r.err.join("\n"), /^shem: golem-local could not start: the local Golem server did not start/m)
+  const all = await shem(["check", "--providers", "all", "--", "call", "fn/greet", "name=G"], "/usr/bin:/bin")
   assert.deepEqual([all.code, all.out], [0, ["agree: memory, sqlite (exit 0)", '"Hello, G!"']])
   assert.match(all.err.join("\n"), /^shem: note: --providers all leaves out golem-local: /m)
+})
+await check("CLI-GL5 golem-local's start (stand-ins for the server, generator and deploy): the component generated standalone with the server's ports and the module's actors, deployed to that server, requests sent to its router at the app's domain, the server stopped with the run, and stopped when the deploy fails; a server given (--golem-server) reused, its HTTP port $SHEM_GOLEM_HTTP's or 9006", async () => {
+  // (the router: an HTTP server of this script's own, standing in for the Golem server's HTTP API)
+  const seen = []
+  const router = await new Promise((done) => {
+    const s = createServer(async (req, res) => {
+      let body = ""
+      for await (const c of req) body += c
+      seen.push({ method: req.method, url: req.url, host: req.headers.host, body })
+      res.writeHead(200, { "content-type": "application/json", "x-from": "router" }).end('"Hello, G!"')
+    }).listen(0, "127.0.0.1", () => done(s))
+  })
+  const port = router.address().port
+  const home = join(tmp, "project")
+  mkdirSync(home)
+  writeFileSync(join(home, "package.json"), JSON.stringify({ name: "@me/My App" }))
+  const log = { generated: [], deployed: [], stopped: 0, notes: [] }
+  const launcher = (deployCode) => make({
+    golem: () => ({ status: 0, stdout: "golem 1.6.4\n" }),
+    startServer: async () => ({ api: "http://localhost:51234", httpPort: port, localServer: { customRequestPort: port, mcpPort: 51236 }, stop: async () => { log.stopped++ } }),
+    generate: async (o) => { log.generated.push(o); return { dir: join(o.project, o.into), manifest: join(o.project, o.into, "golem.yaml") } },
+    deploy: async (o) => { log.deployed.push(o); return { code: deployCode, out: deployCode === 0 ? "deployed" : "shem-golem deploy: failed: a reason" } }
+  })
+  const actors = [{ an: "actor" }]
+  const run = await launcher(0).start({ module: join(home, "app.js"), home, note: (l) => log.notes.push(l), actors })
+  const g = log.generated[0]
+  assert.deepEqual([g.project, g.module, g.into, g.component, g.actors], [home, join(home, "app.js"), LOCAL, "my-app-local:main", actors], "generated into .shem/local/golem for the app <name>-local, with the actors")
+  assert.match(g.standalone, /^manifestVersion: 1\.6\.0$/m, "a standalone manifest")
+  assert.match(g.standalone, /^app: my-app-local$/m)
+  assert.match(g.standalone, /^ {4}dir: \.$/m, "its component in its own folder")
+  assert.match(g.standalone, new RegExp(`^localServer:\n {2}customRequestPort: ${port}\n {2}mcpPort: 51236$`, "m"), "the server's ports")
+  assert.ok(!/Written once by shem deploy golem/.test(g.standalone), "not the deploy's header")
+  assert.deepEqual(log.deployed, [{ cwd: join(home, LOCAL), manifest: join(home, LOCAL, "golem.yaml"), api: "http://localhost:51234" }], "deployed to that server")
+  assert.ok(log.notes[0].startsWith("golem-local without --golem-server starts a throwaway Golem server") && /^golem-local deployed my-app-local:main to http:\/\/localhost:51234 in \d+\.\d s$/.test(log.notes[1]), JSON.stringify(log.notes))
+  const r = await run.handle(new Request("http://shem/fn/greet?x=1", { method: "POST", body: '{"name":"G"}', headers: { "content-type": "application/json" } }))
+  assert.deepEqual([r.status, r.headers.get("x-from"), await r.text()], [200, "router", '"Hello, G!"'])
+  assert.deepEqual(seen, [{ method: "POST", url: "/shem/fn/greet?x=1", host: `my-app-local.localhost:${port}`, body: '{"name":"G"}' }], "the router at /shem, at the app's domain")
+  assert.equal(run.store, null, "a throwaway server keeps nothing")
+  await run.stop()
+  assert.equal(log.stopped, 1, "the server stopped with the run")
+  await assert.rejects(launcher(1).start({ module: join(home, "app.js"), home, note: () => {}, actors }), /^Error: the application's Golem component was not deployed \(exit 1\): shem-golem deploy: failed: a reason$/)
+  assert.equal(log.stopped, 2, "the server stopped when the deploy fails")
+  // (a server given: reused, nothing started or stopped, its HTTP API at Golem's default port, its URL the store)
+  const givenWith = (env) => make({ golem: () => ({ status: 0, stdout: "golem 1.6.4" }), reach: async () => ({}), startServer: async () => { throw new Error("started one") },
+    generate: async (o) => { log.generated.push(o); return { dir: o.project, manifest: "m" } }, deploy: async () => ({ code: 0, out: "" }), fetch: async (url) => new Response(url), env })
+  const given = givenWith({})
+  const reused = await given.start({ module: join(home, "app.js"), home, golemServer: "http://localhost:9881/", note: () => {}, actors })
+  assert.ok(!/localServer/.test(log.generated.at(-1).standalone), "no ports for a server given")
+  assert.deepEqual([reused.store, await (await reused.handle(new Request("http://shem/c/k/m"))).text()], ["http://localhost:9881/", "http://my-app-local.localhost:9006/shem/c/k/m"])
+  await reused.stop()
+  assert.equal(log.stopped, 2, "a server given is not stopped")
+  // (its HTTP API on another port, $SHEM_GOLEM_HTTP's: the component's domain and the requests on that port)
+  const ported = await givenWith({ SHEM_GOLEM_HTTP: "http://shem.localhost:41999" }).start({ module: join(home, "app.js"), home, golemServer: "http://localhost:9881", note: () => {}, actors })
+  assert.match(log.generated.at(-1).standalone, /^localServer:\n {2}customRequestPort: 41999$/m)
+  assert.equal(await (await ported.handle(new Request("http://shem/c/k/m"))).text(), "http://my-app-local.localhost:41999/shem/c/k/m")
+  router.close()
 })
 process.exit(failed ? 1 : 0)

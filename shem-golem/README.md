@@ -68,6 +68,19 @@ own (the `shem` command needs 4.1); Golem's build manages that
 by `scripts/cli-init.mjs` (CLI-INIT-GL2 and GL3: generated, and built
 with `golem build`) and, on a server, `scripts/cli-deploy-generated.mjs`.
 
+`shem --provider golem-local` (`local.mjs`, exported as
+`shem-golem/local`) generates the same component standalone into the
+project's `.shem/local/golem/` (`generate`'s `into` and `standalone`:
+its own `golem.yaml`, the app `<name>-local`, a throwaway server's
+ports), deploys it through `deployLocal` (the one seam to the deploy,
+today `scripts/deploy.mjs`, repointed when the deploy becomes a
+library) to a local server, `--golem-server`'s or a throwaway one it
+starts on free ports and stops, and sends each request to the router.
+Checked by `scripts/cli-local.mjs` (CLI-GL1 to GL5, with stand-ins for
+the server, the generator and the deploy), `scripts/cli-init.mjs`
+(CLI-INIT-GL4: the standalone component built with `golem build`) and,
+on a server, `scripts/cli-local-golem.mjs`.
+
 ## Permission cards
 
 Each actor agent type runs under a least-privilege card derived from the

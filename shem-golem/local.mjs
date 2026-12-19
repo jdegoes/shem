@@ -1,34 +1,147 @@
 // `shem --provider golem-local` (ticket 57): the launcher the `shem` command finds as `shem-golem/local` (its
-// `LocalProvider`, `shem/cli`). What it checks before anything starts, each failure an Error the command says with exit
-// 3: the `golem` CLI is installed; with `--golem-server <url>`, that server answers. Without `--golem-server` it would
-// start a throwaway local Golem server for the command (`golem server run` on free ports, as scripts/golem-server.mjs
-// does), which keeps nothing past it: said in a note.
+// `LocalProvider`, `shem/cli`). It runs the application module on a local Golem server:
 //
-// Not yet: deploying the module's component on that server (ticket 57), so after the checks the start fails, saying
-// so. The component itself is ticket 76's, shared with `shem deploy golem`: `generate` (./generate.mjs) writes it into
-// .shem/deploy/golem/, its entry hosting the module with `hostApp` (src/app-host.ts), its permission cards from
-// src/cards.ts; what remains here is a throwaway server for it and the deploy that waits for its load
-// (scripts/deploy.mjs).
-import { spawnSync } from "node:child_process"
+//   1. checks: the `golem` CLI runs; with `--golem-server <url>`, that server answers (else exit 3, saying which);
+//   2. the server: the one `--golem-server` names (its HTTP API on Golem's default port, 9006, or the port of
+//      `$SHEM_GOLEM_HTTP`, the HTTP API's base as shem-golem's scripts name it; state kept there), or a
+//      throwaway one started for the command (`golem server run` on free ports in a temporary folder, as
+//      scripts/golem-server.mjs starts one), which keeps nothing past it: said in a note;
+//   3. the component: generated from the module by ticket 76's generator (`generate`, ./generate.mjs) into the
+//      project's .shem/local/golem/, standalone (its own golem.yaml, apart from `shem deploy golem`'s: the app
+//      `<name>-local`, its permission cards from the module's actors, the server's ports);
+//   4. the deploy: through `deployLocal`, the one seam to Shem's Golem deploy (today scripts/deploy.mjs, run as `npm
+//      run deploy` runs it, which holds traffic until the new revision has loaded and moves Shem's agents); it is
+//      repointed at shem-golem's deploy library when ticket 76 moves the deploy there;
+//   5. requests: each sent to the router (`ShemHttp`, at /shem) on the server's HTTP API, at the app's domain.
+//
+// `stop` stops a throwaway server and removes its folder. `check` (for `shem doctor` and `shem check --providers all`)
+// does step 1 only.
+import { spawn, spawnSync } from "node:child_process"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { appNameOf, componentOf, golemYaml, LOCAL, generate } from "./generate.mjs"
 
-/** The launcher, with how it runs `golem` and reaches a server (a test gives its own). */
-export const make = (io = {
-  golem: (args) => spawnSync("golem", args, { encoding: "utf8", timeout: 30_000 }),
-  reach: (url) => fetch(url, { signal: AbortSignal.timeout(5_000) })
-}) => {
-  const start = async ({ golemServer, note }) => {
-    const version = io.golem(["--version"])
+const here = dirname(fileURLToPath(import.meta.url))
+/** How long a throwaway server has to write its ports (Golem's start, its first time on a machine included). */
+const SERVER_BOUND = 180_000
+/** Where a server given with --golem-server serves its HTTP API: the port of `$SHEM_GOLEM_HTTP` when set, else Golem's
+ *  default, 9006. */
+const httpPortOf = (env) => { try { return Number(new URL(env.SHEM_GOLEM_HTTP).port) || 9006 } catch { return 9006 } }
+
+/** The last lines of a text, for an error. */
+const tail = (text, n = 12) => String(text ?? "").split("\n").filter((l) => l.trim() !== "").slice(-n).join("\n")
+
+/** A throwaway local Golem server: started in a temporary folder on free ports; its API's URL, HTTP port and stop. */
+const startServer = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "shem-golem-local-"))
+  const ports = join(dir, "ports.json")
+  // (run from its own folder, so that no golem.yaml's `localServer` is read; a process group of its own, stopped whole)
+  const server = spawn("golem", ["server", "run", "--data-dir", join(dir, "data"), "--router-port", "0", "--custom-request-port", "0",
+    "--mcp-port", "0", "--ports-file", ports, "--clean", "-Y"], { cwd: dir, stdio: ["ignore", "ignore", "pipe"], detached: true })
+  let said = ""
+  server.stderr.on("data", (b) => { said = (said + b).slice(-20_000) })
+  const ended = new Promise((done) => server.once("exit", (code, signal) => done(code ?? signal)))
+  let exited
+  void ended.then((e) => { exited = e })
+  const kill = (signal) => { try { process.kill(-server.pid, signal) } catch { /* (gone) */ } }
+  // (the command killed: the server with it)
+  const onExit = () => kill("SIGKILL")
+  process.once("exit", onExit)
+  const stop = async () => {
+    process.off("exit", onExit)
+    if (exited === undefined) {
+      kill("SIGTERM")
+      const bound = new Promise((done) => setTimeout(() => done("bound"), 5_000).unref())
+      if (await Promise.race([ended, bound]) === "bound") { kill("SIGKILL"); await ended }
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
+  for (const t0 = Date.now(); !existsSync(ports); await new Promise((r) => setTimeout(r, 100))) {
+    if (exited !== undefined) { await stop(); throw new Error(`the local Golem server did not start (exit ${exited}): ${tail(said, 3) || "no output"}`) }
+    if (Date.now() - t0 > SERVER_BOUND) { await stop(); throw new Error(`the local Golem server did not start within ${SERVER_BOUND / 1000} s: ${tail(said, 3) || "no output"}`) }
+  }
+  const p = JSON.parse(readFileSync(ports, "utf8"))
+  return { api: `http://localhost:${p.routerPort}`, httpPort: p.customRequestPort, localServer: { customRequestPort: p.customRequestPort, mcpPort: p.mcpPort }, stop }
+}
+
+/** The seam to Shem's Golem deploy: the generated application (`manifest`, in `cwd`) deployed to the server at `api`.
+ *  Today scripts/deploy.mjs; repointed at the deploy library when ticket 76 moves it into this package. */
+export const deployLocal = ({ cwd, manifest, api }) => new Promise((done) => {
+  const child = spawn(process.execPath, [join(here, "scripts", "deploy.mjs"), "-A", manifest, "-L"], {
+    cwd, stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, GOLEM_BUILTIN_LOCAL_URL: api, SHEM_GOLEM_API_URL: api, SHEM_GOLEM_AGENT_API_URL: api }
+  })
+  let out = ""
+  child.stdout.on("data", (b) => { out = (out + b).slice(-40_000) })
+  child.stderr.on("data", (b) => { out = (out + b).slice(-40_000) })
+  child.once("error", (e) => done({ code: -1, out: String(e?.message ?? e) }))
+  child.once("close", (code) => done({ code: code ?? -1, out }))
+})
+
+/** The launcher, with how it runs `golem`, reaches a server, starts one, generates, deploys and sends a request (a
+ *  test gives its own). */
+export const make = (io = {}) => {
+  const golem = io.golem ?? ((args) => spawnSync("golem", args, { encoding: "utf8", timeout: 30_000 }))
+  const reach = io.reach ?? ((url) => fetch(url, { signal: AbortSignal.timeout(5_000) }))
+  const server = io.startServer ?? startServer
+  const gen = io.generate ?? generate
+  const deploy = io.deploy ?? deployLocal
+  const send = io.fetch ?? fetch
+  const env = io.env ?? process.env
+  const checked = async ({ golemServer }) => {
+    const version = golem(["--version"])
     if (version.error !== undefined || version.status !== 0)
       throw new Error(version.error?.code === "ENOENT" ? "the golem CLI is not installed (golem-local deploys the application to a local Golem server with it: https://learn.golem.cloud)"
         : `the golem CLI does not run: ${String(version.error?.message ?? version.stderr ?? "").split("\n")[0]}`)
     if (golemServer !== undefined) {
-      try { await io.reach(`${golemServer.replace(/\/+$/, "")}/healthcheck`) }
+      try { await reach(`${golemServer.replace(/\/+$/, "")}/healthcheck`) }
       catch (e) { throw new Error(`--golem-server ${golemServer} does not answer: ${String(e?.cause?.code ?? e?.message ?? e)}`) }
-    } else note("golem-local without --golem-server starts a throwaway Golem server for this command (tens of seconds), which keeps nothing past it: give --golem-server <url> to reuse a running one, and keep its state")
-    throw new Error("the application's Golem component cannot be generated yet (ticket 76's component generation, which golem-local deploys, is not built)")
+    }
+    return String(version.stdout ?? "").trim()
   }
-  // (shem doctor: the same checks, and the same end, as nothing is started before it)
-  return { start, check: start }
+  const start = async ({ module, home, golemServer, note, actors = [] }) => {
+    await checked({ golemServer })
+    if (golemServer === undefined)
+      note("golem-local without --golem-server starts a throwaway Golem server for this command (tens of seconds), which keeps nothing past it: give --golem-server <url> to reuse a running one, and keep its state")
+    let name
+    try { name = JSON.parse(readFileSync(join(home, "package.json"), "utf8")).name } catch { name = undefined }
+    const app = `${appNameOf(name)}-local`
+    const running = golemServer !== undefined
+      ? { api: golemServer.replace(/\/+$/, ""), httpPort: httpPortOf(env), ...(httpPortOf(env) === 9006 ? {} : { localServer: { customRequestPort: httpPortOf(env) } }), stop: async () => {} }
+      : await server()
+    try {
+      const standalone = golemYaml(app, { dir: ".", ...(running.localServer === undefined ? {} : { localServer: running.localServer }) }).replace(/^(#.*\n)+\n?/, "")
+      const made = await gen({ project: home, module, actors, component: componentOf(app), into: LOCAL, standalone })
+      const t0 = Date.now()
+      const deployed = await deploy({ cwd: made.dir, manifest: made.manifest, api: running.api })
+      if (deployed.code !== 0) throw new Error(`the application's Golem component was not deployed (exit ${deployed.code}): ${tail(deployed.out, 1)}`)
+      note(`golem-local deployed ${componentOf(app)} to ${running.api} in ${((Date.now() - t0) / 1000).toFixed(1)} s`)
+    } catch (e) {
+      await running.stop()
+      throw e
+    }
+    const base = `http://${app}.localhost:${running.httpPort}/shem`
+    return {
+      store: golemServer ?? null,
+      handle: async (request) => {
+        const url = new URL(request.url)
+        const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer()
+        const r = await send(`${base}${url.pathname}${url.search}`, { method: request.method, headers: [...request.headers], body, signal: request.signal })
+        // (fetch has decoded the body: its encoding and length are not this response's)
+        const headers = [...r.headers].filter(([k]) => k !== "content-encoding" && k !== "content-length")
+        return new Response(r.body, { status: r.status, statusText: r.statusText, headers })
+      },
+      stop: () => running.stop()
+    }
+  }
+  // (shem doctor, shem check --providers all: what a start needs, found without starting anything)
+  const check = async ({ golemServer }) => {
+    const version = await checked({ golemServer })
+    return golemServer !== undefined ? `${version}; ${golemServer} answers` : `${version}; a throwaway local server would be started`
+  }
+  return { start, check }
 }
 /** The launcher `shem --provider golem-local` uses. */
 export const launcher = make()

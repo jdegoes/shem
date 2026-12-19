@@ -162,7 +162,7 @@ chooses, on every command that runs the application (`call`, `trigger`,
 | `sqlite` | `ShemProvider.persistent`, `.shem/store.db` | keys, timers |
 | `sqlite:<file>` | the same, over that file | the same |
 | `cloudflare-local` | a Worker on Miniflare | `.shem/cloudflare/` |
-| `golem-local` | a local Golem server | not yet: see below |
+| `golem-local` | a local Golem server | that server's agents |
 
 The choice is `--provider`, else the `provider` of the
 [named target](#named-targets---target) in use, else the
@@ -209,11 +209,22 @@ not change them.
   <line>` (with `--json`, `{"shem":"workerd: <line>","kind":"note"}`), so
   stderr holds only the shapes the [Output reference](#output-reference)
   lists.
-- **golem-local**: the checks are in place (the `golem` CLI installed;
-  `--golem-server <url>`, a running local server to reuse, answering;
-  without it, a note that a throwaway server keeps nothing), but the
-  module's Golem component is not generated yet, so it exits 3 saying
-  so.
+- **golem-local**: the module is generated as a Golem component, as
+  `shem deploy golem` generates it, into `.shem/local/golem/` (its own
+  standalone `golem.yaml`, the app `<name>-local`, apart from the
+  deploy's), deployed to a local Golem server with Shem's Golem deploy,
+  and each request goes to its router. With `--golem-server <url>`, a
+  running local server is reused and keeps its agents between commands
+  (its HTTP API on port 9006, or the port of `SHEM_GOLEM_HTTP`). Without
+  it, a throwaway server is started for the command on free ports and
+  stopped after it, keeping nothing, said in a note. It needs the
+  `golem` CLI and `shem-golem` installed beside the module, and
+  implementations that run on the Golem Effect SDK's effect (4.0.0). It
+  is slow: building and deploying take tens of seconds or more, said in
+  a note with the time; `serve --provider golem-local` pays it once. A
+  `golem` that does not run, a `--golem-server` that does not answer, a
+  server that does not start or a deploy that fails is exit 3, saying
+  which.
 - **Cluster** is not offered: `--provider cluster` is a mistake that
   points at `shem-cluster`'s runners and `--url`.
 
@@ -1104,8 +1115,8 @@ cloudflare-local  exit 0
   missing, Miniflare failing, `--timeout` passed: default `60s`, `5m`
   for golem-local) is named on stderr (`shem: cloudflare-local could
   not start: ...`) and check exits 3, the other providers' verdict still
-  on stdout. golem-local cannot start until its component can be
-  generated (ticket 76), so naming it exits 3; `all` leaves it out.
+  on stdout. `all` leaves out a provider whose check fails (its tool or
+  package missing), with a note.
 - **With `try`.** `shem check -- try fn/parse --seed 7 --json` compares
   the findings of the same generated calls on each provider; `try` asks
   for no confirmation there, the store being check's own.
