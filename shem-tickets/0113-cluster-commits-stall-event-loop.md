@@ -62,6 +62,38 @@ established for the branch as it will land. Redo the branch side, after a
 reinstall, when this ticket is worked or at ticket 32's landing, whichever
 comes first.
 
+### Redo on a refreshed installed core (2026-12-19)
+
+The correction above found the earlier branch comparison ran on a stale
+installed core. Redone with the same scripts (`measure2.mjs`, phases calls, idle
+and held, 3 runs each, one process at a time, alone, nice 19), main at d03672bc
+against ticket 32's tree at 7d80eae8, each tree's installed core checked equal
+to its core build at the start and the end, and no other test process seen
+during any phase. A round is 20 sequential calls on a fresh runner.
+
+| Phase | Measure | main | ticket 32 |
+| --- | --- | --- | --- |
+| calls | commits per round | 579–586 | 569–583 |
+| calls | SQL statements per round | 4051–4093 | 4292–4697 |
+| calls | round time | 3.1–7.4 s | 3.1–5.6 s |
+| calls | rounds with a ~2 s call | 3 of 15 | 2 of 15 |
+| calls | worst commit, those rounds | 300–330 ms | 409 ms |
+| calls | worst commit, other rounds | 17–30 ms | 13–48 ms |
+| idle | commits in 10 s | 20–21 | 20–21 |
+| idle | worst loop gap | 18–35 ms | 31–36 ms |
+| held | commits in 10 s | 19–20 | 18–19 |
+| held | worst loop gap | 46–57 ms | 44–52 ms |
+
+Commits per round are about 29 per call on both. Ticket 32's statements
+were mostly 4671–4697 per round.
+
+(Held: beside GD3's holder, holding the file about 87% of the time.)
+
+Commits per call are equal: ticket 32 is no worse on commits, so the gate holds.
+Ticket 32 runs about 31 more SQL statements per call (+15%) inside the same
+commits; they are being listed by site, and any redundant read is removed in
+ticket 32.
+
 ## Plan
 
 1. Show the inference: time each commit's fsync separately from its SQL,
