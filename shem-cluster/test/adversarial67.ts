@@ -27,15 +27,27 @@ const dir = tempDir(join(tmpdir(), "shem-cluster-adv67-"))
 process.on("exit", () => rmSync(dir, { recursive: true, force: true }))
 const base = await portBlock(20)
 
-/** A raw request: its status line and body, or what happened instead. */
-const raw = (port: number, text: string) => Effect.promise(() => new Promise<string>((resolve) => {
+/** What a raw request got: how it ended (`answered`: bytes, then the peer closed; `closed`: closed with none; `error`:
+ *  the socket's error; `timeout after 3000 ms`: neither within the wait, whatever came), the bytes and the first 200 of
+ *  them (escaped), how long it took, and the reply's status line and body. A check that fails says it whole (`shown`),
+ *  so a failure under load can be told from a routing one. */
+interface Outcome { readonly kind: "answered" | "closed" | `error ${string}` | "timeout after 3000 ms"; readonly bytes: number; readonly head: string; readonly ms: number; readonly line: string; readonly body: string }
+const shown = (o: Outcome) => `${o.kind}, ${o.bytes} bytes in ${o.ms} ms: ${o.head}`
+/** A raw request: what it got (`Outcome`). */
+const raw = (port: number, text: string) => Effect.promise(() => new Promise<Outcome>((resolve) => {
+  const started = Date.now()
   const s = connect(port, "127.0.0.1", () => s.write(text))
-  let out = ""
+  let out = "", done = false
+  const end = (kind: Outcome["kind"]) => {
+    if (done) return
+    done = true
+    const [head = "", body = ""] = out.split("\r\n\r\n")
+    resolve({ kind, bytes: Buffer.byteLength(out), head: JSON.stringify(out.slice(0, 200)), ms: Date.now() - started, line: head.split("\r\n")[0] ?? "", body: body.trim() })
+  }
   s.on("data", (d) => { out += String(d) })
-  const answer = () => { const [head = "", body = ""] = out.split("\r\n\r\n"); return `${head.split("\r\n")[0] || "closed"} ${body}`.trim() }
-  s.on("close", () => resolve(answer()))
-  s.on("error", (e) => resolve(`error ${e.message}`))
-  setTimeout(() => { s.destroy(); resolve(answer()) }, 3000)
+  s.on("close", () => end(out === "" ? "closed" : "answered"))
+  s.on("error", (e) => end(`error ${e.message}`))
+  setTimeout(() => { end("timeout after 3000 ms"); s.destroy() }, 3000)
 }))
 const post = (port: number, target: string) => raw(port, `POST ${target} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
 
@@ -55,10 +67,12 @@ const adv1 = check("ADV67-1 a path with an empty first segment is routed as Http
   const memory = yield* Layer.build(ShemProvider.host(box as never).pipe(Layer.provideMerge(ShemProvider.memory)) as never)
   const handle = yield* (Effect.provide(Http.handler(Box), memory as never) as unknown as Effect.Effect<(r: Request) => Promise<Response>>)
   const reference = yield* Effect.promise(() => handle(new Request(`http://127.0.0.1//adv67box/arg%3A/get`, { method: "POST" })).then((r) => r.status))
-  const status = (s: string) => Number(s.split(" ")[1])
-  const plain = status(yield* post(http, "/adv67box/arg%3A/get"))
-  const doubled = status(yield* post(http, "//adv67box/arg%3A/get"))
-  assert.deepEqual({ reference, plain, doubled }, { reference: 200, plain: 200, doubled: 200 })
+  // (as before: a socket error is no status, whatever came before it)
+  const status = (o: Outcome) => o.kind.startsWith("error") ? NaN : Number(o.line.split(" ")[1])
+  const plainGot = yield* post(http, "/adv67box/arg%3A/get")
+  const doubledGot = yield* post(http, "//adv67box/arg%3A/get")
+  assert.deepEqual({ reference, plain: status(plainGot), doubled: status(doubledGot) }, { reference: 200, plain: 200, doubled: 200 },
+    `plain: ${shown(plainGot)}; doubled: ${shown(doubledGot)}`)
 })) as never)
 
 // ---------------------------------------------------------------- ADV67-2

@@ -133,6 +133,20 @@ ticket27-end. Both failed shard-move.
   main-kept/ and merge-kept/, and the script that ran it is
   /Users/john/.tmp/t32-env/cl-ab.sh.
 
+**Under window3's load (ticket 32, 2026-12-19):** adversarial67,
+adversarial66, sqlite-one-writer, store-busy, ticket21, ticket25,
+ticket30, start-bound, shard-move: failed under window3's load on the
+branch (2026-12-19 12:11:58 to 12:16:58, width 8); passed on both trees
+at lower load (main 4.75, branch 3.67); main not run at window3's load.
+
+**ADV66-1 and ADV67-1 say what their raw requests got.** Each raw
+request's outcome is in the failure message: how it ended (`answered`,
+`closed`, `error <message>`, or `timeout after 3000 ms`), the bytes and
+the first 200 of them, escaped, and the milliseconds it took. A failure
+under load can then be told from a routing one. Checked by a mutant
+that sends ADV67-1's request to an unused port of its own block: the
+message reads `doubled: error connect ECONNREFUSED ..., 0 bytes`.
+
 ## Done when
 
 - `npm test` in code/shem-cluster passes alone at its default width three

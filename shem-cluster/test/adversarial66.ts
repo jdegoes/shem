@@ -40,14 +40,27 @@ process.on("uncaughtException", (e) => { uncaught.push(String(e)) })
 const Box = Actor.define("adv66box", { methods: { get: { result: Schema.Number } } })
 const box = Actor.implement(Box)({ state: Schema.Number, methods: { get: ({ state, succeed }: any) => [succeed(state)] },
   on: { start: () => ({ state: 7 }) } } as never)
-/** A raw request: its status line, or what happened instead. */
-const raw = (port: number, text: string) => Effect.promise(() => new Promise<string>((resolve) => {
+/** What a raw request got: how it ended (`answered`: bytes, then the peer closed; `closed`: closed with none; `error`:
+ *  the socket's error; `timeout after 3000 ms`: neither within the wait, whatever came), the bytes and the first 200 of
+ *  them (escaped), how long it took, and the reply's status line and body. A check that fails says it whole (`shown`),
+ *  so a failure under load can be told from a routing one. */
+interface Outcome { readonly kind: "answered" | "closed" | `error ${string}` | "timeout after 3000 ms"; readonly bytes: number; readonly head: string; readonly ms: number; readonly line: string; readonly body: string }
+const shown = (o: Outcome) => `${o.kind}, ${o.bytes} bytes in ${o.ms} ms: ${o.head}`
+/** A raw request: what it got (`Outcome`). */
+const raw = (port: number, text: string) => Effect.promise(() => new Promise<Outcome>((resolve) => {
+  const started = Date.now()
   const s = connect(port, "127.0.0.1", () => s.write(text))
-  let out = ""
+  let out = "", done = false
+  const end = (kind: Outcome["kind"]) => {
+    if (done) return
+    done = true
+    const [head = "", body = ""] = out.split("\r\n\r\n")
+    resolve({ kind, bytes: Buffer.byteLength(out), head: JSON.stringify(out.slice(0, 200)), ms: Date.now() - started, line: head.split("\r\n")[0] ?? "", body: body.trim() })
+  }
   s.on("data", (d) => { out += String(d) })
-  s.on("close", () => resolve(out.split("\r\n")[0] || "closed"))
-  s.on("error", (e) => resolve(`error ${e.message}`))
-  setTimeout(() => { s.destroy(); resolve(out.split("\r\n")[0] || "no answer") }, 3000)
+  s.on("close", () => end(out === "" ? "closed" : "answered"))
+  s.on("error", (e) => end(`error ${e.message}`))
+  setTimeout(() => { end("timeout after 3000 ms"); s.destroy() }, 3000)
 }))
 const adv1 = check("ADV66-1 a request target the Node adapter cannot parse is answered, and does not crash the runner", Effect.scoped(Effect.gen(function* () {
   const http = base + 1
@@ -56,8 +69,8 @@ const adv1 = check("ADV66-1 a request target the Node adapter cannot parse is an
   assert.equal(yield* get, "7")
   const absolute = yield* raw(http, `POST http://x/adv66box/arg%3A/get HTTP/1.1\r\nHost: 127.0.0.1:${http}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
   const badHost = yield* raw(http, `POST /adv66box/arg%3A/get HTTP/1.1\r\nHost: a b\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
-  assert.deepEqual({ uncaught, answered: [absolute.startsWith("HTTP/1.1 "), badHost.startsWith("HTTP/1.1 ")], after: yield* get },
-    { uncaught: [], answered: [true, true], after: "7" }, `absolute-form: ${absolute}; bad host: ${badHost}`)
+  assert.deepEqual({ uncaught, answered: [absolute, badHost].map((o) => !o.kind.startsWith("error") && o.line.startsWith("HTTP/1.1 ")), after: yield* get },
+    { uncaught: [], answered: [true, true], after: "7" }, `absolute-form: ${shown(absolute)}; bad host: ${shown(badHost)}`)
 })) as never)
 
 // ---------------------------------------------------------------- ADV66-2
