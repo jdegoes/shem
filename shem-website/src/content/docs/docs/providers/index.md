@@ -42,8 +42,8 @@ provider's bug from the application's: written
 [without its provider](/docs/guides/cli/#the-application-module), it
 runs on the provider the `shem` command chooses with
 [`--provider`](/docs/guides/cli/#choosing-the-provider---provider)
-(`memory`, `sqlite`, `cloudflare-local` on Miniflare; `golem-local` to
-come), each with its limits listed there.
+(`memory`, `sqlite`, `cloudflare-local` on Miniflare, `golem-local` on
+a local Golem server), each with its limits listed there.
 
 Effect Cluster, Golem and Cloudflare are packages of their own, so Shem's
 core carries none of their code. Each imports `shem`, `shem/provider`

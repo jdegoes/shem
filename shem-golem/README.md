@@ -79,7 +79,9 @@ starts on free ports and stops, and sends each request to the router.
 Checked by `scripts/cli-local.mjs` (CLI-GL1 to GL5, with stand-ins for
 the server, the generator and the deploy), `scripts/cli-init.mjs`
 (CLI-INIT-GL4: the standalone component built with `golem build`) and,
-on a server, `scripts/cli-local-golem.mjs`.
+on a server, `scripts/cli-local-golem.mjs` (CLI-GLS1 to GLS3 with
+`--golem-server`, in the deploy part on its run's server; CLI-GLS4, a
+throwaway server, when the script is run alone).
 
 ## Permission cards
 

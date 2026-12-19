@@ -449,6 +449,10 @@ part deploy && { checked deploy-check 4 node scripts/deploy-check.mjs || fail=1;
 # again)
 part deploy && { checked cli-deploy 4 node scripts/cli-deploy.mjs || fail=1; }
 part deploy && { checked cli-deploy-generated 4 node scripts/cli-deploy-generated.mjs || fail=1; }
+# `shem ... --provider golem-local --golem-server` (ticket 57; scripts/cli-local-golem.mjs on this run's server):
+# call, create, submit and trigger as on memory, keys and receipts kept across commands, and serve answering --url
+# commands (its standalone case, a throwaway server of its own, runs only when the script is run alone)
+part deploy && { checked cli-local-golem 4 node scripts/cli-local-golem.mjs || fail=1; }
 # a router Golem interrupts in the last moments of its watcher's turn, during a deploy, has its call ended as promptly
 # as one interrupted mid-turn: a turn ends only once the slot's other watcher has taken over (its own deploy: the
 # guard part, on a server of its own in a parallel run, after the deploy part in npm test)

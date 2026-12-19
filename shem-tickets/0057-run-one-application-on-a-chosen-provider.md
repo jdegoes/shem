@@ -1,15 +1,15 @@
 ---
 id: 57
 title: "Run one application on a chosen provider (--provider)"
-state: in-progress
+state: closed
 kind: feature
 area: [core, provider-memory, provider-sqlite, provider-cloudflare, provider-golem, docs, tests]
 assignee: agent (ticket 76)
 created: 2026-12-16
 updated: 2026-12-19
 decisions: [495]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: 8e416291
 ---
 
 ## Problem
@@ -432,3 +432,24 @@ EXAMPLES
   ShemMover until ticket 32 removes it, so they may meet Golem's G34
   (main's deploy-check is red on it); if so it is recorded as G34, not
   worked around (decision 503).
+- 2026-12-19: golem-local's server checks run on a Golem server, each in
+  a slot main-18 opened, one at a time at nice 19, on origin/main
+  f9d765ca. Under scripts/golem-server.mjs (`--golem-server`): CLI-GLS1
+  (call, create, submit and trigger as on memory, criterion 3), GLS2
+  (keys and receipts kept across commands) and GLS3 (`serve` answering
+  `--url` commands, criterion 11) ok, exit 0, the longest silence 111 s.
+  Alone: CLI-GLS4 (a throwaway server started, the note that nothing is
+  kept, the answer, no server left behind, criterion 10) ok, exit 0. No
+  G34 in either run. The script is wired into test.sh's deploy part
+  after cli-deploy-generated (`checked cli-local-golem 4`), where it
+  runs GLS1 to GLS3 on that run's server; GLS4 starts a server of its
+  own, so it runs only when the script is run alone.
+- 2026-12-19: acceptance criteria checked against this log: 1, 2, 4 to
+  9 and 12 met on 2026-12-16 (CLI19, SERVE9, CLI-CF1 to CF4, the type
+  tests, the guide and guides/cli.md); 3 met on memory, sqlite and
+  cloudflare-local then, and on golem-local now (CLI-GLS1 and GLS2,
+  `submit | attach` across commands included); 10 met by CLI-GL1 to GL4
+  (exit 3 saying which) and CLI-GLS4 (the note, on a throwaway server);
+  11 met on cloudflare-local (CLI-CF4) and golem-local (CLI-GLS3). The
+  Providers overview no longer says golem-local is to come. All twelve
+  met: closed.
