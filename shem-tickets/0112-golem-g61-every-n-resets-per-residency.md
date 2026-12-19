@@ -40,6 +40,18 @@ invocations, 1.6.5 wrote 2. Golem 1.6.5 fixes it (commit 9bab8aeda,
 "Preserve snapshot progress on 1.6.x"). The report is G61 in the Golem
 bug-report package John takes to the Golem team.
 
+## Observed
+
+On 2026-12-19, in ticket 32's t20 run on Golem 1.6.4 (worker-pool.mjs on
+a loaded server), 1000 runs on one pooled worker
+(`ShemFunction("w-3-0-7")`) raised the server's RSS from 27.92 to
+29.01 GiB: 1.09 GiB per 1000 runs, over 85 samples. After 1004 runs the
+worker had 144,589 oplog entries and a snapshot at index 138,109; it was
+interrupted, resumed and answered in 1,328 ms. So a snapshot was taken at
+least once on 1.6.4 in this run. Whether that was the everyN count
+surviving one residency long enough is not established: this is an
+observation, not a conclusion.
+
 ## Plan
 
 No Shem workaround. Moving the pinned Golem to 1.6.5 fixes it, and ticket
