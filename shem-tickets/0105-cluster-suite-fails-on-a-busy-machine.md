@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-18
-updated: 2026-12-18
+updated: 2026-12-19
 decisions: []
 resolution: null
 closed_by: null
@@ -60,6 +60,78 @@ That is an inference, not yet shown.
 - Why the machine shows 12k IOPS and about 3.5 cores of system daemons at
   rest is found. Candidate causes are kept failed-run directories under
   /private/tmp being indexed, or a runaway daemon.
+
+## Findings
+
+### 2026-12-19: four more failures, from ticket 32's runs
+
+Ticket 32's lead ran Cluster's `npm test` on the branch (c3f2c863 to
+6e97d805, decision 594). Four files failed there, and kept failing when
+run again at width 4.
+
+**What failed:**
+
+- ticket10: "the calls left messages while they ran (16)".
+- gates-derive GD6: "the other held the file 0.75 of the time, not about
+  half". GD2 also failed in the width-8 run.
+- ticket31: "runs in this process neither ended nor stopped 34 s after
+  every call ended".
+- held-bound-http HB-CH1: "Operation timed out after '2m'".
+
+**The runs:**
+
+- **Run 1, the full suite at width 8,** 09:34 to 09:39Z, with nice 19.
+  - 18 files failed. The rest were storage-timing failures: "storage
+    saturated ρ 0.99", ECONNRESET, a lock refresh that went gone, and an
+    ADV66-2 timeout.
+  - Load: 9.52, 8.50 and 7.30 at 09:40Z. fseventsd was at 98.7% CPU.
+    WindowServer was at 12.7%, a Virtualization VM process at 9.7%, and
+    two `amp` processes at about 7% each.
+  - Nothing else of ticket 32's was running. Core's test and properties
+    had finished before it, Cloudflare's test ran after it, and no
+    Golem server was up. Other sessions' jobs were not recorded.
+- **Run 2, the 18 files at width 4,** about 09:43Z. Load was 4.87
+  (1 min) and 6.11 (5 min) as it ended. The four above failed again.
+- **Run 3, the four alone at width 1,** about 09:46Z, load 4.2 to 5.6.
+  All four passed. A pass on a rerun does not clear the failures.
+
+**A/B at width 4, back to back,** with nothing else running and the load
+and fseventsd's CPU sampled every 10 s:
+
+- **Main's code (903d2145),** 10:05:50 to 10:08:51Z. Load (1 min) was
+  3.68 to 4.36, and fseventsd was at 98.9 to 112.7% CPU.
+  - Failed: ticket10 (17 messages left), gates-derive (GD3 and GD6,
+    0.707 held), deploys-rolling, ticket31, held-bound-http (HB-CH1,
+    2 min timeout), shard-move and ticket27-end.
+- **Ticket 32's branch (539dd4f2),** 10:08:51 to 10:11:47Z. Load was
+  3.66 to 4.42, and fseventsd was at 98.7 to 183.2% CPU.
+  - Failed: ticket10 (16 left), gates-derive (GD6, 0.783 held),
+    held-bound-http (HB-CH1) and shard-move.
+
+**Verdict on each of the four:**
+
+| File | Fails on main (width 4, load under 4.5) | Fails on the branch |
+| --- | --- | --- |
+| ticket10 | yes | yes |
+| gates-derive GD6 | yes | yes |
+| ticket31 | yes | no, in this round; yes, in runs 1 and 2 |
+| held-bound-http HB-CH1 | yes, as in every round so far | yes |
+
+So all four also fail on main's code at the same width and load, and
+this round gives no sign that ticket 32's change causes them. That rests
+on this one A/B round, not on a single rerun. In this round main also
+failed files the branch passed: GD3, deploys-rolling, ticket31 and
+ticket27-end. Both failed shard-move.
+
+**Logs:**
+
+- Branch: /Users/john/.tmp/t32-env/ticket105-branch/. It holds
+  run1-width8.out, run2-width4.out, run3-width1.out, run1-kept/ and
+  run2-kept/, with each file's log.
+- A/B: /Users/john/.tmp/t32-env/ticket105-ab/. It holds ab.out,
+  main-width4.out, merge-width4.out, main-load.log, merge-load.log,
+  main-kept/ and merge-kept/, and the script that ran it is
+  /Users/john/.tmp/t32-env/cl-ab.sh.
 
 ## Done when
 
