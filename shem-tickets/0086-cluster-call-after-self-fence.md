@@ -97,6 +97,29 @@ confirm or refute the hypothesis, fix the recovery, and check it with a mutant.
   `value.length`. If it shows the actor's own entry (`hbtapch/arg:`) saved
   repeatedly during the re-send, the reading above is wrong.
 
+### File growth, measured (2026-12-19, ticket 32's step 3 and file-growth check)
+
+- Under the same background load (the 11 other Cluster files), the actor's 40 MB
+  snapshot insert takes 18–47 s the first time (median 28.5 s main, 31.2 s
+  ticket 32's tree; 20 samples per tree), into a file just created; the same 40
+  MB written again after the restart takes 0.03 s median (0.028–0.83 s, 21
+  rewrites). Disk throughput during the first insert is 25–40 MB/s, with no
+  page-outs or swap-outs (vm_stat), on a machine with 89% memory free.
+- With the file pre-grown before the actor's first write (a 50 MB zeroblob made
+  and dropped at the database's opening, probe-only, no source change: the WAL
+  at 50.4 MB and the database at 50.1 MB, 12,219 pages on the freelist), the
+  first 40 MB insert takes 119–134 ms (4 samples, 2 per tree); the controls,
+  interleaved, 28.9–34.0 s (4 samples). No pre-grown sample was fenced (0 of 4);
+  every control was (4 of 4, one twice). The pre-growth itself took 23–28 s
+  under that load, at the opening, before the runner held any shard.
+- So, under load, the cost is growing the file (the WAL and the database,
+  `synchronous=full`, `fullfsync=1`), not writing 40 MB: once the space exists,
+  the same bytes go in about 250 times faster.
+
+Candidate fix added to the design question (not answered here): preallocate or
+reuse file space, so that a large write does not grow the file on the loop (for
+example, grow it at opening or off the loop).
+
 ### Design question (for John; not answered here)
 
 Any burst of synchronous, fsync'd writes on the runner's event loop longer than
