@@ -1,12 +1,12 @@
 ---
 id: 87
 title: "Core's crashes properties fail under machine load"
-state: open
+state: in-progress
 kind: bug
 area: [core, tests]
-assignee: unassigned
+assignee: agent (ticket 76)
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-19
 decisions: [391]
 resolution: null
 closed_by: null
@@ -61,3 +61,28 @@ coverage; check it with a mutant.
   mutant that a missed kill would have hidden.
 - The crashes properties pass 10 full runs in a row under the standard
   parallel load.
+
+## Log
+
+- 2026-12-19: the cause, from the kept counterexample (an agent). The
+  killed run made 27 writes in all, its post-settle wait, `stopAll`
+  and reads included, and its kill, planned at write
+  `1 + floor(0.995 * total)` of the clean run's writes at settle, never
+  fell: so the clean run had made at least 28 writes by the time it
+  settled, more than the killed run made in all. Two runs of one case
+  differ in their writes because settling is polled through the actor
+  (`status`, the Sink's `log`), each poll a turn that writes, and a
+  loaded machine polls more times before the work settles. The kill
+  drawn near the end of one run's writes then lies past the other's.
+  The fix (test/properties/crashes.ts, `killedRun`; on branch t87,
+  merged once its runs pass): a killed run in
+  which no kill fell, having made fewer writes than the first kill's
+  point, ran without a crash, so the kills are drawn again over its own
+  writes and it runs again (at most 3 times, each counted in the
+  summary line). A kill that should have fallen (the run made the
+  writes) and did not is never redrawn, and fails as before. The
+  mutant (CRASHES-MUTANT, run first by the suite): a store whose kill
+  never falls must fail (a) as "the kill never fell" on SQLite and
+  memory-durable. Not yet run: ticket 32's suite window holds the
+  machine; the 10 full runs under the standard parallel load come after
+  it.
