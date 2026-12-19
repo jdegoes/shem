@@ -39,6 +39,20 @@ fsyncs on the event loop. While they run, every fiber in the runner waits,
 which fits timing failures in ticket 105's list (store-busy's event-loop
 stall, start-bound, held-bound-http).
 
+**Ticket 32's branch against main (2026-12-19).** The same measurement
+on the branch, Cluster as committed (7d80eae8) on the branch's current
+core, run right after main's. The data is in
+`/Users/john/.tmp/t32-env/lockstall/branch-*.json`. The branch is no
+worse than main on either count:
+
+- Commits per call: 28.95 to 29.15 on both (579 to 583 commits for 20
+  calls).
+- Burst rounds: 3 of 15 on the branch, 4 of 15 on main. Worst commit
+  288 ms on the branch, 463 ms on main. Slowest call 1.8 s on the
+  branch, 1.9 s on main.
+
+So this ticket is main's, not ticket 32's.
+
 ## Plan
 
 1. Show the inference: time each commit's fsync separately from its SQL,
