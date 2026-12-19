@@ -53,6 +53,15 @@ worse than main on either count:
 
 So this ticket is main's, not ticket 32's.
 
+**Correction (2026-12-19, later).** The branch side of that comparison ran
+on a stale installed core: `shem-cluster/node_modules/shem` was installed
+at 17:11Z and the lockstall run (17:44 to 18:27Z) only built, without
+reinstalling. That copy lacked the branch's `internal/launch.ts` change
+(17:18Z) and ticket 32's later core edits. So "no worse than main" is not
+established for the branch as it will land. Redo the branch side, after a
+reinstall, when this ticket is worked or at ticket 32's landing, whichever
+comes first.
+
 ## Plan
 
 1. Show the inference: time each commit's fsync separately from its SQL,
