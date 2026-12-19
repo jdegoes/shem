@@ -1,0 +1,60 @@
+---
+id: 113
+title: "Cluster: about 29 synchronous fsync'd commits per call, and bursts of slow ones stall the event loop"
+state: open
+kind: bug
+area: [provider-cluster]
+assignee: unassigned
+created: 2026-12-19
+updated: 2026-12-19
+decisions: []
+resolution: null
+closed_by: null
+---
+
+## Problem
+
+Measured on main (f9d765ca) during ticket 32's lock-stall measurement,
+2026-12-19: 3 processes per phase at nice 19, load 4.4 to 7.3, no other
+test runner. The data is in `/Users/john/.tmp/t32-env/lockstall/main-*.json`.
+
+- Cluster's SQLite store opens one `DatabaseSync` per file per process,
+  in WAL mode with `synchronous = FULL` and `fullfsync = 1`
+  (`shem-cluster.ts` about 2873-2884). Every commit is a synchronous
+  F_FULLFSYNC on the event loop.
+- 20 sequential calls make about 579 commits, about 29 per call, and
+  about 4,050 SQLite calls.
+- In 11 of 15 rounds, each call took 141 to 240 ms, and no commit took
+  over 50 ms.
+- In 4 of 15 rounds, one call took 1.5 to 1.9 s. In each such round, 5 to
+  7 commits took 229 to 463 ms each, all inside that one call, and none of
+  them crossed a checkpoint. The code's own comment (about 2978-2981)
+  records 200 to 600 ms per commit on a loaded disk.
+- Idle, and beside a process holding the file's write lock 88% of the
+  time, there is no stall: the worst event-loop gap was 18 ms, and the
+  worst read about 1 ms.
+
+Inferred, not yet shown: the slow calls are bursts of slow synchronous
+fsyncs on the event loop. While they run, every fiber in the runner waits,
+which fits timing failures in ticket 105's list (store-busy's event-loop
+stall, start-bound, held-bound-http).
+
+## Plan
+
+1. Show the inference: time each commit's fsync separately from its SQL,
+   and show the slow call's event-loop gap equals the burst.
+2. Account for the 29 commits per call: list each commit a call makes, by
+   file:line, and which could share a transaction without weakening what
+   is durable when (a call's start, its elements, its end).
+3. Propose, for the coordinator's ruling, fewer commits per call and
+   durability that does not block the event loop, with the guarantees
+   stated. No weaker durability without a ruling.
+
+## Done when
+
+- Commits per call are measured before and after, and the reduction is
+  stated with what each remaining commit makes durable.
+- No commit blocks the event loop for the length of an fsync, shown by the
+  measurement's event-loop gaps under the same load.
+- Each change keeps its durability guarantee, with a check (crash
+  between steps) and a mutant.
