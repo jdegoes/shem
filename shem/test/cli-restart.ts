@@ -36,7 +36,8 @@ const released = () => count(`${db}.released`, "released")
 /** The ledger's rows for an id: its side effect, once per idempotency key. */
 const marks = (id: string) => {
   if (!existsSync(`${db}.ledger`)) return []
-  const l = new DatabaseSync(`${db}.ledger`)
+  // (read-only, waiting out the application's write: a read during it failed "database is locked", ticket 110)
+  const l = new DatabaseSync(`${db}.ledger`, { readOnly: true, timeout: 5_000 })
   const rows = l.prepare("SELECT key FROM marks WHERE id = ?").all(id) as Array<{ key: string }>
   l.close()
   return rows.map((r) => r.key)
@@ -58,6 +59,9 @@ const expect = (got: Captured, want: { code: number; out?: ReadonlyArray<string>
 }
 const waitFor = async (what: string, test: () => boolean, ms = 30_000) => {
   for (const until = Date.now() + ms; !test(); await sleep(25)) if (Date.now() > until) throw new Error(`${what}: not within ${ms} ms`)
+}
+const waitForAsync = async (what: string, test: () => Promise<boolean>, ms = 30_000) => {
+  for (const until = Date.now() + ms; !(await test()); await sleep(25)) if (Date.now() > until) throw new Error(`${what}: not within ${ms} ms`)
 }
 interface Serving { readonly url: string; readonly err: () => string; readonly ended: Promise<number>; readonly kill: (s: NodeJS.Signals) => void }
 /** `shem serve` (or `dev`) started with a ports file, once the file is there. */
@@ -97,9 +101,20 @@ const main = async (spawn: Spawn) => {
   ok("RESTART1 serve on sqlite, a submitted call sleeping on a timer: restart --crash exits 0 printing {\"restarted\":true,\"crash\":true,\"ms\":...}; the receipt then attaches to the call's result, its side effect once per idempotency key")
 
   // ---------------------------------------------------------------- RESTART2 a call in flight is cut, its work done after
+  // (its turn taken: the actor's turn committed, serving the call and asleep on its timer, seen through `shem inspect`,
+  // not guessed from a fixed sleep, which a loaded machine outran: ticket 110)
+  const turnTaken = (id: string, ms?: number) => waitForAsync(`the call's turn taken (nap ${id} serves run on its timer)`, async () => {
+    const got = await shem(["inspect", "nap", JSON.stringify({ id }), "--json", "--url", a.url])
+    if (got.code !== 0) return false
+    const o = JSON.parse(got.out[0]!) as { serving: Array<{ method: string }>; timers: Array<unknown> }
+    return o.serving.some((s) => s.method === "run") && o.timers.length > 0
+  }, ms)
+  // (the mutant: an actor whose call was never made, so its turn is never taken: the wait fails by its name)
+  await assert.rejects(turnTaken("never", 1_000), /^Error: the call's turn taken \(nap never serves run on its timer\): not within 1000 ms$/,
+    "RESTART2-MUTANT the wait for the turn passes without one")
+  ok("RESTART2-MUTANT the wait for a call's turn fails by name when no turn is taken")
   const inFlight = shem(["call", "nap", '{"id":"b"}', "run", "id=b", "millis:=2500", "--url", a.url])
-  // (its turn taken: the actor asleep on its timer)
-  await sleep(1000)
+  await turnTaken("b")
   restarted(await shem(["restart", "--crash", "--url", a.url]), true, "restart --crash mid-call")
   const cut = await inFlight
   assert.equal(cut.code, 3, `the call in flight: exit 3 (stderr ${JSON.stringify(cut.err)})`)

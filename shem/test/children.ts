@@ -14,7 +14,7 @@
 // Spawned with `detached: false`, so each stays in the file's process group, which the runner (test/run-file.mjs)
 // kills when the file ends, and where it fails the file if a `bin/shem.mjs` process is still alive.
 import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from "node:child_process"
-import { Effect, Exit, Scope } from "effect"
+import { Cause, Effect, Exit, Scope } from "effect"
 
 const live = new Map<number, ChildProcess>()
 const ever: Array<number> = []
@@ -81,7 +81,7 @@ export const withChildren = <A>(body: (spawn: Spawn) => Promise<A>): Effect.Effe
 export const runWithChildren = (body: (spawn: Spawn) => Promise<unknown>): void => {
   void Effect.runPromiseExit(withChildren(body)).then((exit) => {
     if (Exit.isSuccess(exit)) process.exit(0)
-    console.error(exit.cause)
+    console.error(Cause.pretty(exit.cause))
     process.exit(1)
   })
 }
