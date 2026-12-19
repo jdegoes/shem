@@ -54,7 +54,10 @@
  * this suite was built with. `SHEM_SOURCE` names the `code/shem` folder
  * whose sources are compiled (default: three levels above this file, as
  * from `dist/test/properties`); `SHEM_TYPES_ONLY` runs one property (`A4`,
- * `A1` with A2, `A3`); `SHEM_TYPES_BATCH` sets the programs per tsc run;
+ * `A1` with A2, `A3`); `SHEM_TYPES_A3_CODES=1` compiles A3's programs and
+ * prints each one's diagnostics, judging nothing (the measurement its table
+ * of expected diagnostics is written from; `SHEM_TYPES_A3_MUTATION=<m>`
+ * measures only that mutation's cases); `SHEM_TYPES_BATCH` sets the programs per tsc run;
  * `SHEM_PROPERTY_RUNS` and `SHEM_PROPERTY_SEED` the size and the seed.
  */
 import { Effect } from "effect"
@@ -84,6 +87,9 @@ let failures = 0
 const totals = { programs: 0, cases: 0, agree: 0, limits: 0, disagree: 0 }
 const ok = (name: string) => console.log(`ok - ${name}`)
 const notOk = (name: string, detail: string) => { failures++; console.log(`not ok - ${name}\n  ${detail.split("\n").join("\n  ")}`) }
+/** A harness error: no verdict could be given (ticket 114); the file exits 2. */
+let harness = false
+const harnessError = (name: string, detail: string) => { harness = true; console.log(`harness error - ${name}\n  ${detail.split("\n").join("\n  ")}`) }
 
 // ---------------------------------------------------------------- the oracles' plumbing
 
@@ -149,10 +155,11 @@ const compileBatch = (dir: string, programs: ReadonlyArray<Program>): Promise<Re
     child.on("close", (status) => {
       const errors = at.map(() => [] as Array<string>)
       const stray: Array<string> = []
-      for (const m of out.matchAll(/^([^\n(]+)\((\d+),\d+\): error (TS\d+: [^\n]*)/gm)) {
+      for (const m of out.matchAll(/^([^\n(]+)\((\d+),(\d+)\): error (TS\d+: [^\n]*)/gm)) {
         const line = Number(m[2])
         const i = m[1]!.endsWith("programs.ts") ? at.findIndex(([a, b]) => line >= a && line <= b) : -1
-        if (i < 0) stray.push(m[0]); else errors[i]!.push(`line ${line - at[i]![0] + 1}: ${m[3]!}`)
+        // (the column kept: A3 checks a mutant's own refusal is at the mutated expression, ticket 114)
+        if (i < 0) stray.push(m[0]); else errors[i]!.push(`line ${line - at[i]![0] + 1}, column ${m[3]!}: ${m[4]!}`)
       }
       if (stray.length > 0 || (status !== 0 && errors.every((e) => e.length === 0))) failed(new Error(`the type oracle's file has errors outside its programs (in ${dir}):\n${(stray.length > 0 ? stray : [out.slice(0, 2000)]).slice(0, 10).join("\n")}`))
       else done(errors)
@@ -786,10 +793,14 @@ const a1 = (dir: string) => Effect.gen(function* () {
 
 // ================================================================ A3: identity and forgery
 
-/** An evidence-bearing value, mutated: tsc must refuse the mutant, or the run time must treat it as the original. */
+/** An evidence-bearing value, mutated: tsc must refuse the mutant, or the run time must treat it as the original.
+ *  Judged as the static gates' mutants are (ticket 114): a control first (every original compiles, or no mutant is
+ *  judged: a harness error); a mutant counts as refused only by its expected diagnostic (`a3Expected`: its code, on the
+ *  mutated line), and any other tsc error is a harness error; one refused mutant judged against another diagnostic
+ *  must be found not refused by it (`a3WrongTarget`). */
 interface A3 { readonly what: "implementation" | "definition" | "id" | "handle"; readonly mutation: string; readonly position: string; readonly shape: "same" | "narrower" }
 const a3Mutations: Record<A3["what"], ReadonlyArray<readonly [string, string]>> = {
-  implementation: [["itself", "i1"], ["spread", "{ ...i1 }"], ["relabelled", "{ ...i1, definition: D2 }"], ["assigned", "Object.assign({}, i1)"], ["methods replaced", "{ ...i1, methods: i2.methods }"]],
+  implementation: [["itself", "i1"], ["spread", "{ ...i1 }"], ["relabelled", "{ ...i1, definition: D2 }"], ["assigned", "Object.assign({}, i1)"], ["methods replaced", "{ ...i1, _methods: i2._methods }"]],
   definition: [["itself", "D1"], ["spread", "{ ...D1 }"], ["renamed", `{ ...D1, name: D2.name }`], ["methods spread", "{ ...D1, methods: { ...D1.methods } }"], ["the other's methods", "{ ...D1, methods: D2.methods }"]],
   id: [["itself", "Actor.idFor(D1)()"], ["spread", "{ ...Actor.idFor(D1)() }"], ["written out", `{ actor: D1.name, key: "arg:" }`], ["the other's", "Actor.idFor(D2)()"], ["renamed", "{ ...Actor.idFor(D1)(), actor: D2.name }"]],
   handle: [["itself", "h"], ["spread", "{ ...h }"], ["bare id", "{ id: h.id }"]]
@@ -841,19 +852,146 @@ const a3Limit = (c: A3): string | undefined =>
   c.what === "implementation" && c.mutation === "assigned"
     ? "the guide (Checked at compile time): a copy made by Object.assign, typed as an intersection, keeps the implementation's brand, and is refused only when built" : undefined
 
+/** A case's name in `a3Expected`. */
+const a3Key = (c: A3) => `${c.what}/${c.mutation}/${c.position}/${c.shape}`
+/** The line of a program its mutated expression is on (the body's). */
+const A3_LINE = a3Program({ what: "id", mutation: "spread", position: "TestRuntime.invoke", shape: "same" }, 0, false).text.split("\n").findIndex((l) => l.includes("return async () =>")) + 1
+interface A3Diagnostic { readonly code: string; readonly line: number; readonly column: number }
+/** One diagnostic a refused mutant must get: `own`, the mutation's own refusal, at the mutated expression (exactly one
+ *  per mutant); `cascade`, one that follows from it (an enclosing call refused in turn); `position`, one the position's
+ *  own body gets once the mutant's types are lost. */
+interface A3Entry extends A3Diagnostic { readonly kind: "own" | "cascade" | "position"; readonly why: string }
+/** Each mutant tsc refuses, by `a3Key`: tsc's exact list of diagnostics, in its order (code, line, column), each with
+ *  its kind and why the mutation gives it; written from the measurement (`SHEM_TYPES_A3_CODES=1`). A mutant not listed
+ *  must be accepted (then run as the original, or at a documented limit). */
+const a3Expected: Readonly<Record<string, ReadonlyArray<A3Entry>>> = {
+  "implementation/spread/TestRuntime.register, then invoke/same": [{ code: "TS2345", line: 6, column: 62, kind: "own", why: "a copy (spread) is a plain object without the implementation's brand (Implemented): the AnyActorImpl parameter refuses it" }],
+  "implementation/spread/TestRuntime.register, then invoke/narrower": [{ code: "TS2345", line: 6, column: 62, kind: "own", why: "a copy (spread) is a plain object without the implementation's brand (Implemented): the AnyActorImpl parameter refuses it" }],
+  "implementation/spread/ShemProvider.host, then a client/same": [{ code: "TS2345", line: 6, column: 49, kind: "cascade", why: "cascade: ShemProvider.host refused its argument, so the client's effect keeps a requirement no layer provides, and Effect.scoped refuses it" }, { code: "TS2345", line: 6, column: 120, kind: "own", why: "a copy (spread) is a plain object without the implementation's brand (Implemented): the AnyActorImpl parameter refuses it" }],
+  "implementation/spread/ShemProvider.host, then a client/narrower": [{ code: "TS2345", line: 6, column: 49, kind: "cascade", why: "cascade: ShemProvider.host refused its argument, so the client's effect keeps a requirement no layer provides, and Effect.scoped refuses it" }, { code: "TS2345", line: 6, column: 120, kind: "own", why: "a copy (spread) is a plain object without the implementation's brand (Implemented): the AnyActorImpl parameter refuses it" }],
+  "implementation/relabelled/TestRuntime.register, then invoke/same": [{ code: "TS2345", line: 6, column: 62, kind: "own", why: "a copy (spread) is a plain object without the implementation's brand (Implemented): the AnyActorImpl parameter refuses it" }],
+  "implementation/relabelled/TestRuntime.register, then invoke/narrower": [{ code: "TS2345", line: 6, column: 62, kind: "own", why: "a copy (spread) is a plain object without the implementation's brand (Implemented): the AnyActorImpl parameter refuses it" }],
+  "implementation/relabelled/ShemProvider.host, then a client/same": [{ code: "TS2345", line: 6, column: 49, kind: "cascade", why: "cascade: ShemProvider.host refused its argument, so the client's effect keeps a requirement no layer provides, and Effect.scoped refuses it" }, { code: "TS2345", line: 6, column: 120, kind: "own", why: "a copy (spread) is a plain object without the implementation's brand (Implemented): the AnyActorImpl parameter refuses it" }],
+  "implementation/relabelled/ShemProvider.host, then a client/narrower": [{ code: "TS2345", line: 6, column: 49, kind: "cascade", why: "cascade: ShemProvider.host refused its argument, so the client's effect keeps a requirement no layer provides, and Effect.scoped refuses it" }, { code: "TS2345", line: 6, column: 120, kind: "own", why: "a copy (spread) is a plain object without the implementation's brand (Implemented): the AnyActorImpl parameter refuses it" }],
+  "implementation/methods replaced/TestRuntime.register, then invoke/same": [{ code: "TS2353", line: 6, column: 71, kind: "own", why: "AnyActorImpl, the public parameter type, declares no _methods: the copy's _methods is an excess property, so the parameter type itself prevents swapping methods into a copy" }],
+  "implementation/methods replaced/TestRuntime.register, then invoke/narrower": [{ code: "TS2353", line: 6, column: 71, kind: "own", why: "AnyActorImpl, the public parameter type, declares no _methods: the copy's _methods is an excess property, so the parameter type itself prevents swapping methods into a copy" }],
+  "implementation/methods replaced/ShemProvider.host, then a client/same": [{ code: "TS2345", line: 6, column: 49, kind: "cascade", why: "cascade: ShemProvider.host refused its argument, so the client's effect keeps a requirement no layer provides, and Effect.scoped refuses it" }, { code: "TS2353", line: 6, column: 129, kind: "own", why: "AnyActorImpl, the public parameter type, declares no _methods: the copy's _methods is an excess property, so the parameter type itself prevents swapping methods into a copy" }],
+  "implementation/methods replaced/ShemProvider.host, then a client/narrower": [{ code: "TS2345", line: 6, column: 49, kind: "cascade", why: "cascade: ShemProvider.host refused its argument, so the client's effect keeps a requirement no layer provides, and Effect.scoped refuses it" }, { code: "TS2353", line: 6, column: 129, kind: "own", why: "AnyActorImpl, the public parameter type, declares no _methods: the copy's _methods is an excess property, so the parameter type itself prevents swapping methods into a copy" }],
+  "definition/methods spread/TestRuntime.invoke of its method/same": [{ code: "TS2322", line: 6, column: 98, kind: "own", why: "the spread methods lose MethodsOf's brand: refused at that property of the mutated definition" }],
+  "definition/methods spread/TestRuntime.invoke of its method/narrower": [{ code: "TS2322", line: 6, column: 98, kind: "own", why: "the spread methods lose MethodsOf's brand: refused at that property of the mutated definition" }],
+  "definition/methods spread/Actor.client, hosted D1/same": [{ code: "TS2345", line: 6, column: 63, kind: "cascade", why: "cascade: Actor.client refused the definition, so Effect.provide's argument is no Effect" }, { code: "TS2769", line: 6, column: 78, kind: "cascade", why: "cascade: no overload of Actor.client takes the definition (its methods not MethodsOf)" }, { code: "TS2322", line: 6, column: 100, kind: "own", why: "the spread methods lose MethodsOf's brand: refused at that property of the mutated definition" }],
+  "definition/methods spread/Actor.client, hosted D1/narrower": [{ code: "TS2345", line: 6, column: 63, kind: "cascade", why: "cascade: Actor.client refused the definition, so Effect.provide's argument is no Effect" }, { code: "TS2769", line: 6, column: 78, kind: "cascade", why: "cascade: no overload of Actor.client takes the definition (its methods not MethodsOf)" }, { code: "TS2322", line: 6, column: 100, kind: "own", why: "the spread methods lose MethodsOf's brand: refused at that property of the mutated definition" }],
+  "definition/methods spread/Actor.implement, registered/same": [{ code: "TS2345", line: 6, column: 127, kind: "own", why: "the definition with spread methods is no ActorDefinitionBase: Actor.implement refuses X" }, { code: "TS2345", line: 6, column: 166, kind: "position", why: "position: with the methods' types lost, the position's own handler cx.succeed(3) is typed against a void result" }, { code: "TS2345", line: 6, column: 199, kind: "cascade", why: "cascade: Actor.idFor refuses X too, for the same reason" }],
+  "definition/methods spread/Actor.implement, registered/narrower": [{ code: "TS2345", line: 6, column: 127, kind: "own", why: "the definition with spread methods is no ActorDefinitionBase: Actor.implement refuses X" }, { code: "TS2345", line: 6, column: 166, kind: "position", why: "position: with the methods' types lost, the position's own handler cx.succeed(3) is typed against a void result" }, { code: "TS2345", line: 6, column: 199, kind: "cascade", why: "cascade: Actor.idFor refuses X too, for the same reason" }],
+  "id/the other's/TestRuntime.invoke/same": [{ code: "TS2345", line: 6, column: 90, kind: "own", why: "the other definition's id is an ActorId of D2, passed where one of D1 is wanted" }],
+  "id/the other's/TestRuntime.invoke/narrower": [{ code: "TS2345", line: 6, column: 90, kind: "own", why: "the other definition's id is an ActorId of D2, passed where one of D1 is wanted" }],
+  "id/the other's/Actor.fromId, hosted D1/same": [{ code: "TS2345", line: 6, column: 95, kind: "own", why: "the other definition's id is an ActorId of D2, passed where one of D1 is wanted" }],
+  "id/the other's/Actor.fromId, hosted D1/narrower": [{ code: "TS2345", line: 6, column: 95, kind: "own", why: "the other definition's id is an ActorId of D2, passed where one of D1 is wanted" }],
+  "id/the other's/a handler's trigger.<call>, to the id/same": [{ code: "TS2345", line: 6, column: 259, kind: "own", why: "the other definition's id is an ActorId of D2, passed where one of D1 is wanted" }],
+  "id/the other's/a handler's trigger.<call>, to the id/narrower": [{ code: "TS2345", line: 6, column: 259, kind: "own", why: "the other definition's id is an ActorId of D2, passed where one of D1 is wanted" }],
+  "id/renamed/TestRuntime.invoke/same": [{ code: "TS2322", line: 6, column: 114, kind: "own", why: "the id's actor renamed to the other's name: that property's literal is not D1's name" }],
+  "id/renamed/TestRuntime.invoke/narrower": [{ code: "TS2322", line: 6, column: 114, kind: "own", why: "the id's actor renamed to the other's name: that property's literal is not D1's name" }],
+  "id/renamed/Actor.fromId, hosted D1/same": [{ code: "TS2322", line: 6, column: 119, kind: "own", why: "the id's actor renamed to the other's name: that property's literal is not D1's name" }],
+  "id/renamed/Actor.fromId, hosted D1/narrower": [{ code: "TS2322", line: 6, column: 119, kind: "own", why: "the id's actor renamed to the other's name: that property's literal is not D1's name" }],
+  "id/renamed/a handler's trigger.<call>, to the id/same": [{ code: "TS2322", line: 6, column: 283, kind: "own", why: "the id's actor renamed to the other's name: that property's literal is not D1's name" }],
+  "id/renamed/a handler's trigger.<call>, to the id/narrower": [{ code: "TS2322", line: 6, column: 283, kind: "own", why: "the id's actor renamed to the other's name: that property's literal is not D1's name" }],
+  "handle/bare id/succeedFor, from serving/same": [{ code: "TS2345", line: 6, column: 305, kind: "own", why: "an object with only the id is not an Incoming<Signature>" }],
+  "handle/bare id/succeedFor, from serving/narrower": [{ code: "TS2345", line: 6, column: 305, kind: "own", why: "an object with only the id is not an Incoming<Signature>" }]
+}
+/** Definition mutants tsc refuses only downstream, never at the mutated expression (ticket 115): their exact lists, no
+ *  entry own. A match is no catch and no harness error: it goes to the known cause `a3Known` names, printed as TODO. */
+const a3Downstream: Readonly<Record<string, ReadonlyArray<A3Entry>>> = {
+  "definition/renamed/TestRuntime.invoke of its method/same": [{ code: "TS2345", line: 6, column: 77, kind: "cascade", why: "rt.invoke refuses the id Actor.idFor made of the mutant, at Actor.idFor(\u2026)()'s start; Actor.idFor took the mutant (ticket 115)" }],
+  "definition/renamed/TestRuntime.invoke of its method/narrower": [{ code: "TS2345", line: 6, column: 77, kind: "cascade", why: "rt.invoke refuses the id Actor.idFor made of the mutant, at Actor.idFor(\u2026)()'s start; Actor.idFor took the mutant (ticket 115)" }],
+  "definition/renamed/Actor.client, hosted D1/same": [{ code: "TS2345", line: 6, column: 49, kind: "cascade", why: "the client's effect requires ActorAvailable of both names, which no layer provides: Effect.scoped refuses it; Actor.client took the mutant (ticket 115)" }],
+  "definition/renamed/Actor.client, hosted D1/narrower": [{ code: "TS2345", line: 6, column: 49, kind: "cascade", why: "the client's effect requires ActorAvailable of both names, which no layer provides: Effect.scoped refuses it; Actor.client took the mutant (ticket 115)" }],
+  "definition/renamed/Actor.implement, registered/same": [{ code: "TS2345", line: 6, column: 174, kind: "cascade", why: "rt.invoke refuses the id Actor.idFor made of X, at Actor.idFor(X)()'s start, not at X; Actor.idFor and Actor.implement took the mutant (ticket 115)" }],
+  "definition/renamed/Actor.implement, registered/narrower": [{ code: "TS2345", line: 6, column: 174, kind: "cascade", why: "rt.invoke refuses the id Actor.idFor made of X, at Actor.idFor(X)()'s start, not at X; Actor.idFor and Actor.implement took the mutant (ticket 115)" }],
+  "definition/the other's methods/TestRuntime.invoke of its method/same": [{ code: "TS2345", line: 6, column: 77, kind: "cascade", why: "rt.invoke refuses the id Actor.idFor made of the mutant, at Actor.idFor(\u2026)()'s start; Actor.idFor took the mutant (ticket 115)" }],
+  "definition/the other's methods/TestRuntime.invoke of its method/narrower": [{ code: "TS2345", line: 6, column: 77, kind: "cascade", why: "rt.invoke refuses the id Actor.idFor made of the mutant, at Actor.idFor(\u2026)()'s start; Actor.idFor took the mutant (ticket 115)" }],
+  "definition/the other's methods/Actor.client, hosted D1/same": [{ code: "TS2345", line: 6, column: 49, kind: "cascade", why: "the client's effect requires ActorAvailable of both names, which no layer provides: Effect.scoped refuses it; Actor.client took the mutant (ticket 115)" }],
+  "definition/the other's methods/Actor.client, hosted D1/narrower": [{ code: "TS2345", line: 6, column: 49, kind: "cascade", why: "the client's effect requires ActorAvailable of both names, which no layer provides: Effect.scoped refuses it; Actor.client took the mutant (ticket 115)" }],
+  "definition/the other's methods/Actor.implement, registered/same": [{ code: "TS2345", line: 6, column: 180, kind: "cascade", why: "rt.invoke refuses the id Actor.idFor made of X, at Actor.idFor(X)()'s start, not at X; Actor.idFor and Actor.implement took the mutant (ticket 115)" }],
+  "definition/the other's methods/Actor.implement, registered/narrower": [{ code: "TS2345", line: 6, column: 159, kind: "position", why: "position: the position's own handler cx.succeed(3) against the other definition's Literal(2) result" }, { code: "TS2345", line: 6, column: 180, kind: "cascade", why: "rt.invoke refuses the id Actor.idFor made of X, at Actor.idFor(X)()'s start, not at X; Actor.idFor and Actor.implement took the mutant (ticket 115)" }]
+}
+/** The wrong-target self-test: a listed mutant, and a diagnostic it does not get (at its own refusal's column). */
+const a3WrongTarget: { readonly key: string; readonly against: A3Diagnostic } | undefined = { key: "id/renamed/TestRuntime.invoke/same", against: { code: "TS2345", line: A3_LINE, column: 0 } }
+const a3Parse = (e: string): A3Diagnostic | undefined => {
+  const m = /^line (\d+), column (\d+): (TS\d+):/.exec(e)
+  return m ? { code: m[3]!, line: Number(m[1]), column: Number(m[2]) } : undefined
+}
+const showDiagnostic = (d: A3Diagnostic) => `${d.code} at ${d.line}:${d.column}`
+/** Where on the mutated line the mutated expression is (1-based columns, end exclusive): each place it is written (for
+ *  "Actor.implement, registered", the initializer of `const X = <mutant>`), and each token `X` of the name that
+ *  position binds it to, the token's own column only: not the call around it (`Actor.implement(X)`, `Actor.idFor(X)`).
+ *  An own refusal elsewhere in such a call is a harness error (ticket 114). */
+const a3Spans = (c: A3, i: number): ReadonlyArray<readonly [number, number]> => {
+  const line = a3Program(c, i, false).text.split("\n")[A3_LINE - 1]!
+  const x = a3Mutations[c.what].find(([m]) => m === c.mutation)![1]
+  const spans: Array<readonly [number, number]> = []
+  for (let at = line.indexOf(x); at >= 0; at = line.indexOf(x, at + 1)) spans.push([at + 1, at + 1 + x.length])
+  if (line.includes(`const X = ${x}`)) for (const m of line.matchAll(/\bX\b/g)) spans.push([m.index + 1, m.index + 2])
+  return spans
+}
+
 const a3 = (dir: string) => Effect.gen(function* () {
-  const cases = a3Cases()
+  const measuring = process.env.SHEM_TYPES_A3_CODES === "1", mutation = process.env.SHEM_TYPES_A3_MUTATION
+  const cases = a3Cases().filter((c) => !measuring || mutation === undefined || c.mutation === mutation)
   for (const c of cases) coverage.a3.saw({ what: c.what, mutation: c.mutation, position: c.position, other: c.shape })
   const programs = cases.flatMap((c, i) => [a3Program(c, i, true), a3Program(c, i, false)])
   const compiled = yield* compile(dir, "a3", programs)
   console.log(`# A3: tsc read ${programs.length} programs (${cases.length} mutants and their originals) in ${compiled.ms} ms`)
-  const counts = { refused: 0, same: 0, broken: 0 }
+  if (measuring) {
+    // (the measurement: each program's diagnostics, nothing judged)
+    for (const [i, c] of cases.entries()) {
+      const [eo, em] = [compiled.errors[2 * i]!, compiled.errors[2 * i + 1]!]
+      console.log(`# A3 diagnostics ${a3Key(c)}: original ${eo.length === 0 ? "accepted" : eo.join(" | ")}; mutant ${em.length === 0 ? "accepted" : `${em.length}: ${em.join(" | ")}`}; spans ${a3Spans(c, i).map(([f, t]) => `${f}-${t}`).join(" ")}`)
+    }
+    console.log(`# A3: the mutated line is line ${A3_LINE}; nothing judged (SHEM_TYPES_A3_CODES=1)`)
+    return
+  }
+  // (the control: every original compiles, or no mutant is judged)
+  const badOriginals = cases.flatMap((c, i) => compiled.errors[2 * i]!.length > 0 ? [`${showA3(c)}\n    ${compiled.errors[2 * i]![0]}`] : [])
+  if (badOriginals.length > 0) return harnessError("A3 control: every original compiles", `${badOriginals.length} originals refused, so no mutant is judged; e.g. ${badOriginals[0]}`)
+  ok(`A3 control: every original compiles (${cases.length})`)
+  const unknownKeys = [...Object.keys(a3Expected), ...Object.keys(a3Downstream)].filter((k) => !cases.some((c) => a3Key(c) === k))
+  if (unknownKeys.length > 0) return harnessError("A3 expected diagnostics", `listed for no case: ${unknownKeys.join(", ")}`)
+  const counts = { refused: 0, same: 0, broken: 0, downstream: 0 }
   const groups = new Map<string, Array<string>>()
   const limits = new Map<string, number>()
+  const refusedAsExpected = new Set<string>()
+  let harnessed = 0
   for (const [i, c] of cases.entries()) {
-    const [eo, em] = [compiled.errors[2 * i]!, compiled.errors[2 * i + 1]!]
-    if (eo.length > 0) { groups.set(`control: the original refused at ${c.position}`, [...(groups.get(`control: the original refused at ${c.position}`) ?? []), `${showA3(c)}\n    ${eo[0]}`]); continue }
-    if (em.length > 0) { counts.refused++; continue }
+    const em = compiled.errors[2 * i + 1]!
+    const expected = a3Expected[a3Key(c)]
+    if (em.length > 0) {
+      const name = `A3 mutant ${a3Key(c)}`
+      const downstream = a3Downstream[a3Key(c)]
+      if (downstream !== undefined) {
+        const got = em.map(a3Parse)
+        if (got.length !== downstream.length || !got.every((d, k) => d !== undefined && d.code === downstream[k]!.code && d.line === downstream[k]!.line && d.column === downstream[k]!.column)) { harnessed++; harnessError(name, `tsc's diagnostics are not its listed downstream refusal\n  expected: ${downstream.map((e) => `${showDiagnostic(e)} (${e.kind})`).join(", ")}\n  got: ${em.join(" | ")}`); continue }
+        counts.downstream++
+        const g = `refused only downstream: ${c.what} ${c.mutation} at ${c.position}`
+        groups.set(g, [...(groups.get(g) ?? []), `${showA3(c)}: ${downstream.map((e) => `${showDiagnostic(e)} ${e.kind}`).join(", ")}`])
+        continue
+      }
+      if (expected === undefined) { harnessed++; harnessError(name, `refused, and no expected diagnostics are listed for it: ${em.join(" | ")}`); continue }
+      const owns = expected.filter((e) => e.kind === "own")
+      if (owns.length !== 1) { harnessed++; harnessError(name, `its expected list has ${owns.length} entries marked own, not one`); continue }
+      const got = em.map(a3Parse)
+      const same = got.length === expected.length && got.every((d, k) => d !== undefined && d.code === expected[k]!.code && d.line === expected[k]!.line && d.column === expected[k]!.column)
+      if (!same) { harnessed++; harnessError(name, `tsc's diagnostics are not its expected list\n  expected: ${expected.map((e) => `${showDiagnostic(e)} (${e.kind})`).join(", ")}\n  got: ${em.join(" | ")}`); continue }
+      const own = owns[0]!, spans = a3Spans(c, i)
+      if (own.line !== A3_LINE || !spans.some(([f, t]) => own.column >= f && own.column < t)) { harnessed++; harnessError(name, `its own refusal, ${showDiagnostic(own)}, is not at the mutated expression (line ${A3_LINE}, columns ${spans.map(([f, t]) => `${f}-${t}`).join(" ")})`); continue }
+      counts.refused++; refusedAsExpected.add(a3Key(c))
+      console.log(`# A3 refused by its expected diagnostics: ${a3Key(c)}: ${expected.map((e) => `${showDiagnostic(e)} ${e.kind}`).join(", ")}`)
+      continue
+    }
+    if (expected !== undefined) {
+      const g = `expected refused (${expected.map(showDiagnostic).join(", ")}), accepted: ${c.what} ${c.mutation} at ${c.position}`
+      groups.set(g, [...(groups.get(g) ?? []), showA3(c)])
+      continue
+    }
     const [ro, rm] = yield* Effect.promise(() => Promise.all([a3Run(compiled.modules[`a3n${i}o`]), a3Run(compiled.modules[`a3n${i}m`])]))
     if (ro === rm) { counts.same++; continue }
     const limit = a3Limit(c)
@@ -863,10 +1001,22 @@ const a3 = (dir: string) => Effect.gen(function* () {
     groups.set(g, [...(groups.get(g) ?? []), `${showA3(c)}\n    original: ${ro.slice(0, 300)}\n    mutant:   ${rm.slice(0, 300)}`])
   }
   totals.cases += cases.length; totals.agree += counts.refused + counts.same; totals.limits += [...limits.values()].reduce((a, b) => a + b, 0)
-  totals.disagree += counts.broken
-  console.log(`# A3: ${cases.length} mutants; ${counts.refused} refused by tsc, ${counts.same} accepted and run as the original, ${counts.broken} accepted and run otherwise; ${[...limits.values()].reduce((a, b) => a + b, 0)} at documented limits`)
+  totals.disagree += counts.broken + counts.downstream
+  console.log(`# A3: ${cases.length} mutants; ${counts.refused} refused by tsc at the mutant, ${counts.downstream} refused only downstream (ticket 115, a known cause), ${counts.same} accepted and run as the original, ${counts.broken} accepted and run otherwise; ${[...limits.values()].reduce((a, b) => a + b, 0)} at documented limits`)
   for (const [l, n] of limits) console.log(`#   limit (${n}): ${l}`)
+  if (harnessed > 0) return
   verdictLines("A3: a mutated implementation, definition, id or handle is refused by tsc, or run as the original", groups, a3Known)
+  // (the self-test, counted only if its target was refused by its own expected diagnostic)
+  if (a3WrongTarget === undefined) return harnessError("A3 wrong-target", "no wrong-target self-test is listed")
+  const t = a3WrongTarget as { readonly key: string; readonly against: A3Diagnostic }
+  const at = cases.findIndex((c) => a3Key(c) === t.key)
+  if (at < 0 || !refusedAsExpected.has(t.key)) return harnessError("A3 wrong-target", `its target, ${t.key}, was not refused by its own expected diagnostic`)
+  const own = a3Expected[t.key]!.find((e) => e.kind === "own")!
+  const against = { ...t.against, column: own.column }
+  if (own.code === against.code) return harnessError("A3 wrong-target", `${against.code} is ${t.key}'s own refusal's code`)
+  const got = compiled.errors[2 * at + 1]!.map(a3Parse)
+  if (!got.some((d) => d !== undefined && d.code === against.code && d.line === against.line && d.column === against.column)) ok(`A3 wrong-target: ${t.key} (own ${showDiagnostic(own)}) judged against ${showDiagnostic(against)}: not refused`)
+  else notOk("A3 wrong-target", `${t.key} judged against ${showDiagnostic(against)}: refused, so diagnostics are not told apart`)
 })
 
 
@@ -891,11 +1041,15 @@ const verdictLines = (name: string, groups: ReadonlyMap<string, ReadonlyArray<st
     else console.log(`ok - ${name} [${k.bucket}] # TODO known, not met in these runs (once fixed, remove the mark)`)
   }
 }
-// (none open: the causes this suite found, test/adversarial-gen-types.ts, are fixed; add one here as a bucket while
-// a new one is open)
+// (A1's and A2's: none open, the causes this suite found, test/adversarial-gen-types.ts, are fixed; add one here as a
+// bucket while a new one is open. A3's: ticket 115, open)
 const a1Known: ReadonlyArray<KnownCause> = []
 const a2Known: ReadonlyArray<KnownCause> = []
-const a3Known: ReadonlyArray<KnownCause> = []
+const a3Known: ReadonlyArray<KnownCause> = [{
+  bucket: "ticket 115: a definition's identity checked only downstream",
+  note: "ticket 115: Actor.idFor and Actor.client take a definition renamed ({ ...D1, name: D2.name }) or given another's methods ({ ...D1, methods: D2.methods }); tsc refuses it only where the id is used (at Actor.idFor(…)()'s start) or through the client's unmet ActorAvailable requirement, never where the definition is taken",
+  test: (g) => g.startsWith("refused only downstream:")
+}]
 
 // ---------------------------------------------------------------- comparing the oracles
 
@@ -941,7 +1095,8 @@ const program = Effect.gen(function* () {
   if (only === undefined || only === "A3") yield* a3(dir)
   if (only === undefined || only === "A4") { if (!coverage.a4.report()) failures++ }
   if (only === undefined || only === "A1") { if (!coverage.a1.report()) failures++ }
-  if (only === undefined || only === "A3") { if (!coverage.a3.report()) failures++ }
+  // (a measurement of A3's diagnostics, SHEM_TYPES_A3_CODES=1, judges nothing, its coverage neither)
+  if ((only === undefined || only === "A3") && process.env.SHEM_TYPES_A3_CODES !== "1") { if (!coverage.a3.report()) failures++ }
   console.log(`# summary: ${totals.programs} programs compiled; ${totals.cases} verdicts compared (A1's runs included), ${totals.agree} agreeing, ${totals.limits} at documented limits, ${totals.disagree} disagreeing (known causes included); ${Date.now() - started} ms (seed ${seed}; in ${dir})`)
 })
 
@@ -1009,4 +1164,4 @@ const a4Limit = (c: A4, o: Outcome, v: Verdict): string | undefined => {
   return undefined
 }
 
-Effect.runPromise(program).then(() => process.exit(failures > 0 ? 1 : 0), (e) => { console.error(e); process.exit(1) })
+Effect.runPromise(program).then(() => process.exit(harness ? 2 : failures > 0 ? 1 : 0), (e) => { console.log(`harness error - types-grammar: crashed: ${e instanceof Error ? e.message : String(e)}`); console.error(e); process.exit(2) })

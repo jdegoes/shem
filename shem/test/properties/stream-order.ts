@@ -14,8 +14,11 @@
  * - TestRuntime's queue, its entries reordered as they are enqueued.
  *
  * The oracle is checked to catch what it is for: four mutants of a receiver (an end that does not wait; an element
- * heard twice; an element heard after the end; elements heard as they arrive, out of order) must each fail it on some
- * generated case, or the suite fails.
+ * heard twice; an element heard after the end; elements heard as they arrive, out of order), each naming the wrong
+ * answer it makes (`wrongs`: the end early, an element twice, something after the end, elements out of order). After a
+ * control (the unmutated model hears every case right), a mutant is caught only on a case where what it heard is wrong
+ * by its named kind and no other; a case wrong by any other kind, or a crash, is a harness error (exit 2). A
+ * wrong-target self-test judges one mutant against another's kind, and must find it not caught (ticket 114).
  *
  * Environment: `SHEM_PROPERTY_FAST=1` changes nothing (the product is small).
  */
@@ -162,7 +165,7 @@ const onTestRuntime = (count: number, seq: ReadonlyArray<Arrival>): Heard => {
 /** A model receiver (`arrive`, as the real ones use it), and mutants of it, each a bug as it would be written: each must
  *  fail the oracle somewhere.
  *  - "end does not wait": the end is heard as it arrives (decision 307's receivers, without the drop);
- *  - "heard twice": no index is remembered, so a re-send is heard again;
+ *  - "heard twice": an element already heard is heard again when re-sent, not dropped;
  *  - "heard after the end": what the stream's route kept goes with its end, so an element arriving later is heard as new;
  *  - "out of order": each new index is heard as it arrives, and the end after all of them. */
 const model = (mutant: "none" | "end does not wait" | "heard twice" | "heard after the end" | "out of order") => (count: number, seq: ReadonlyArray<Arrival>): Heard => {
@@ -180,11 +183,10 @@ const model = (mutant: "none" | "end does not wait" | "heard twice" | "heard aft
       if (mutant !== "end does not wait" && !heardAll(s, count)) { held = true; continue }
       close(); continue
     }
-    if (mutant === "heard twice") { heard.push(String(a.i + 1)); s = arrive(s, a.i, a.i + 1)?.state ?? s }
-    else if (mutant === "out of order") { if (seen.has(a.i)) continue; seen.add(a.i); heard.push(String(a.i + 1)); s = arrive(s, a.i, a.i + 1)?.state ?? s }
+    if (mutant === "out of order") { if (seen.has(a.i)) continue; seen.add(a.i); heard.push(String(a.i + 1)); s = arrive(s, a.i, a.i + 1)?.state ?? s }
     else {
       const got = arrive(s, a.i, a.i + 1)
-      if (got === undefined) continue
+      if (got === undefined) { if (mutant === "heard twice") heard.push(String(a.i + 1)); continue }
       s = got.state
       for (const v of got.ready) heard.push(String(v))
     }
@@ -234,10 +236,56 @@ for (const r of rows) {
 }
 if (failures.length === 0) console.log(`ok - ORDER462 a stream's elements are heard in order, each once, and its end once after the last, however they arrive (${rows.length} cases, ${receivers.length} receivers)`)
 else { failed = true; console.log(`not ok - ORDER462 (${failures.length} failures)\n  ${failures.slice(0, 20).join("\n  ")}`) }
-for (const m of ["end does not wait", "heard twice", "heard after the end", "out of order"] as const) {
-  const caught = rows.find((r) => oracle(r.count, model(m)(r.count, arrivals(r))) !== undefined)
-  if (caught) console.log(`ok - ORDER462 mutant "${m}" is caught (${caught.count} elements, the end ${caught.end}, ${caught.order}, re-send ${caught.resend})`)
-  else { failed = true; console.log(`not ok - ORDER462 mutant "${m}" passes every case: the oracle does not catch it`) }
+// (the oracle's mutants, each judged by the wrong answer it names, after the control; ticket 114)
+type Wrong = "the end early" | "an element twice" | "something after the end" | "out of order" | "otherwise wrong"
+/** How what a receiver heard is wrong, by kind: none, if it is right. */
+const wrongs = (count: number, heard: Heard): ReadonlyArray<Wrong> => {
+  const kinds = new Set<Wrong>()
+  const endAt = heard.findIndex((h) => h.startsWith("end "))
+  const before = endAt < 0 ? heard : heard.slice(0, endAt)
+  const firsts = before.filter((v, i) => before.indexOf(v) === i)
+  if (endAt >= 0 && endAt < heard.length - 1) kinds.add("something after the end")
+  if (firsts.length < before.length) kinds.add("an element twice")
+  if (firsts.some((v, i) => i > 0 && Number(v) < Number(firsts[i - 1]))) kinds.add("out of order")
+  if (endAt >= 0 && firsts.length < count) kinds.add("the end early")
+  if (kinds.size === 0 && oracle(count, heard) !== undefined) kinds.add("otherwise wrong")
+  return [...kinds]
+}
+const mutants = [["end does not wait", "the end early"], ["heard twice", "an element twice"], ["heard after the end", "something after the end"], ["out of order", "out of order"]] as const
+const showRow = (r: Row) => `${r.count} elements, the end ${r.end}, ${r.order}, re-send ${r.resend}`
+let harness = false
+const harnessError = (name: string, why: string) => { harness = true; console.log(`harness error - ${name}: ${why}`) }
+/** What a model receiver heard on each case, by kind; or the crash. */
+const judgeModel = (m: Parameters<typeof model>[0]): ReadonlyArray<{ readonly r: Row; readonly kinds: ReadonlyArray<Wrong> }> | string => {
+  try { return rows.map((r) => ({ r, kinds: wrongs(r.count, model(m)(r.count, arrivals(r))) })) } catch (e) { return `threw ${e instanceof Error ? e.message : String(e)}` }
+}
+const control = judgeModel("none")
+const controlWrong = typeof control === "string" ? control : control.filter((x) => x.kinds.length > 0).map((x) => `${showRow(x.r)}: ${x.kinds.join(", ")}`).join("; ")
+if (controlWrong !== "") harnessError("ORDER462 control", `the unmutated model receiver is wrong, so no mutant is judged: ${controlWrong}`)
+else {
+  console.log(`ok - ORDER462 control: the unmutated model receiver hears all ${rows.length} cases right`)
+  const outcomes = new Map<string, ReadonlyArray<{ readonly r: Row; readonly kinds: ReadonlyArray<Wrong> }>>()
+  /** The first case wrong by that kind alone, if any. */
+  const caughtBy = (judged: ReadonlyArray<{ readonly r: Row; readonly kinds: ReadonlyArray<Wrong> }>, kind: Wrong) => judged.find((x) => x.kinds.length === 1 && x.kinds[0] === kind)
+  for (const [m, kind] of mutants) {
+    const name = `ORDER462 mutant "${m}"`
+    const judged = judgeModel(m)
+    if (typeof judged === "string") { harnessError(name, judged); continue }
+    const other = judged.filter((x) => x.kinds.some((k) => k !== kind))
+    if (other.length > 0) { harnessError(name, `wrong otherwise than by its kind (${kind}) on ${other.length} cases, e.g. ${showRow(other[0]!.r)}: ${other[0]!.kinds.join(", ")}`); continue }
+    outcomes.set(m, judged)
+    const caught = caughtBy(judged, kind)
+    const n = judged.filter((x) => x.kinds.length > 0).length
+    if (caught) console.log(`ok - ${name} is caught by its kind, ${kind}, on ${n} cases, e.g. ${showRow(caught.r)}`)
+    else { failed = true; console.log(`not ok - ${name} is not caught by its kind, ${kind}: it passes every case`) }
+  }
+  // (the self-test: "heard after the end" hears nothing twice before its end, so judged against that kind it is not caught)
+  const target = outcomes.get("heard after the end")
+  if (target !== undefined) {
+    const caught = caughtBy(target, "an element twice")
+    if (caught === undefined) console.log(`ok - ORDER462 wrong-target: mutant "heard after the end" (something after the end) judged against an element twice: not caught`)
+    else { failed = true; console.log(`not ok - ORDER462 wrong-target: mutant "heard after the end" judged against an element twice: caught on ${showRow(caught.r)}, so the kinds are not told apart`) }
+  }
 }
 coverage.report()
-process.exit(failed ? 1 : 0)
+process.exit(harness ? 2 : failed ? 1 : 0)

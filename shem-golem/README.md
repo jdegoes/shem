@@ -167,7 +167,9 @@ start, and a retry that meets the deletion aborts the server (G32); and
 a durable agent stopped while it awaits an ephemeral one that then
 finishes hangs for good. `scripts/creator-gate.mjs` refuses, from the
 source, any use of the creator's client but a trigger and any deletion
-in the creator (with mutants of each). The sender's card views every
+in the creator (with mutants of each, each caught only by its own
+rule's refusal after a control, as in `scripts/inspection-gate.mjs`;
+ticket 114). The sender's card views every
 actor type and the other components' inboxes, for that look; an actor's
 card grants no such read. A router or another helper first looks the
 agent up itself and asks the sender only for one not yet made; an actor
