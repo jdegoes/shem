@@ -149,3 +149,18 @@ main.
     it on its revision. test.sh passes the old phase's two deployments to the
     check. Its setup part and Golem run come in the first slot after ticket 32
     lands (no test suites or servers during 32's window).
+
+- 2026-12-20: `t102-old` rebuilt on main-18's word on ticket 32's tree
+  (origin/receipt-retention-merge-safety at 765aaf1a), now 3322bd0f. Ticket
+  32 rewrote old-agents.mjs: the earlier build is the same Shem with other
+  user code (decision 564), so it makes no hung agents of before ticket 26
+  and no old router is called, and the G43 expectation of 76af7897 went with
+  them (G43 stays reported). What remains is the busy case: a third agent of
+  the earlier build runs `alarmrun.work` (120 s of its own computing,
+  submitted just before the move), and the move must name it alone as not
+  yet on revision `(Running)` (mutant `late-unnamed`);
+  `old-agent-busy-moved-after-its-call` checks it moves and answers once the
+  call ends. shem-golem's type-check and `node --check` pass at nice 19; its
+  Golem run comes in the first slot after ticket 32 lands. t67-on-32 is
+  rebased onto the same commit too (17405373), core built and shem-golem
+  type-checked clean.
