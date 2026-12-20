@@ -6,7 +6,7 @@ kind: feature
 area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem, docs]
 assignee: agent (ticket 67)
 created: 2026-12-16
-updated: 2026-12-17
+updated: 2026-12-19
 decisions: [495, 496, 501]
 resolution: null
 closed_by: null
@@ -402,3 +402,19 @@ EXAMPLES
   its mutant, and ShemTimer goes. This ticket's actor-own timers close
   when ticket 32 lands and its checks show them listed; nothing more is
   built for them here.
+- 2026-12-19: the Golem timers that `ShemTimer` holds were checked for
+  ticket 32 (an agent, on the coordinator's word; main-18: go). They
+  are only the router's `Trigger-At` timed triggers, and `shem calls`
+  already lists them read-only. `restCalls`' `want.timers` runs one
+  `workers/find` listing of the `ShemTimer` agents and calls `look` on
+  each. The listing was verified on Golem by scripts/calls.mjs
+  (`golem-calls-list` and `-cancelled`, 7 of 7 on 2026-12-17). Nothing
+  more is built here.
+  Ticket 32's file now has a section "ShemTimer today, for its
+  replacement", with file:line for each part: what each timer holds,
+  where it is made, fired, cancelled and listed, its checks, and what
+  is not ShemTimer's. That last part covers an actor's own timers (in
+  its snapshot, `State.timers`) and a `triggerAt` inside an agent (a
+  Golem scheduled invocation). Ticket 32 lists them when it moves them
+  into the actor's snapshot, and this ticket's criterion 11 closes on
+  that ticket's checks, as the entry above says.
