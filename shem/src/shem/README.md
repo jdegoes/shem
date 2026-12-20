@@ -2291,9 +2291,13 @@ shem skill --path                              # the skill for coding agents' fo
   storage, and one actor is its object evicted (graceful and `--crash`
   alike: what it had not committed is lost; a call in flight on it
   reconnects and hears its real end), answered `{"restarted":true,
-  "actor", "key", ...}`. On a store, the whole application's answer
-  counts what the new application found kept and took up, `"kept":
-  {"requests", "triggers", "timers", "functionCalls"}`: requests re-sent
+  "actor", "key", ...}`. On golem-local (`serve --provider
+  golem-local`) one actor is its agent on that server interrupted and
+  resumed, or (`--crash`) a simulated crash, answered with `"cut"` as
+  the Golem form is; a Golem command that fails exits 3. On a store,
+  the whole application's answer counts what the new application
+  found kept and took up, `"kept": {"requests", "triggers", "timers",
+  "functionCalls"}`: requests re-sent
   (submitted calls not yet delivered, and actors' requests), triggers
   to apply, timers armed, and function calls kept (triggered, or at a
   time).

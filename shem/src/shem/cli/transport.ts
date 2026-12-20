@@ -8,7 +8,7 @@ import { fresh } from "../Idempotency.js"
 import { type App, appKey } from "./app.js"
 import { type Located, locatedApplicationOf, nearestPackage, NO_MODULE } from "./module.js"
 import { Done, firstLine, mistake, say, prettyCause } from "./errors.js"
-import { choiceOf, frontOf, open, type ProviderName, type Run } from "./provider.js"
+import { choiceOf, frontOf, type LocalRun, open, type ProviderName, type Run } from "./provider.js"
 import { expand, type NamedTarget, selectedTarget, warnLiterals } from "./targets.js"
 import { version } from "./version.js"
 
@@ -157,6 +157,8 @@ export interface Started {
   readonly store: string | null
   /** One actor's object evicted, where the provider can (cloudflare-local). */
   readonly evict?: (name: string) => Promise<void>
+  /** One actor's agent restarted, where the provider can (golem-local): LocalRun's `restartActor`. */
+  readonly restartActor?: LocalRun["restartActor"]
   /** On a store (SQLite), how much pending work it held that starting took up (`LocalSystem.resumedWork`, ticket 66). */
   readonly resumed?: () => number
   /** On a store, that work by kind (`LocalSystem.kept`): what `shem restart` reports the new application found
@@ -173,7 +175,8 @@ export const started = (app: App, run: Run, options?: { readonly refusal?: strin
   const opened = yield* open(a.layer as never, run, options)
   if (opened._tag === "There")
     return { handle: opened.run.handle, platform: opened.provider, memory: false, persistent: true, includesProvider: false, provider: opened.provider, store: opened.store,
-      ...(opened.run.evict === undefined ? {} : { evict: opened.run.evict }) }
+      ...(opened.run.evict === undefined ? {} : { evict: opened.run.evict }),
+      ...(opened.run.restartActor === undefined ? {} : { restartActor: opened.run.restartActor }) }
   const context = opened.context
   // (a Layer that lacks an implementation it lists, unchecked in JavaScript, fails here: the application did not start)
   const handle = yield* Effect.provideContext(Http.handler(...(a.definitions as ReadonlyArray<ActorDefinitionBase<any, any, any>>), { inspection: options?.inspection ?? openInspection }) as Effect.Effect<Http.Handler, never, any>, context).pipe(

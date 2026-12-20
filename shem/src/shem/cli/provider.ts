@@ -173,6 +173,10 @@ export interface LocalRun {
   readonly store?: string | null
   /** One actor's object evicted (`shem restart <actor> <key>` on cloudflare-local), named `<actor>/<key>`. */
   readonly evict?: (name: string) => Promise<void>
+  /** One actor's agent restarted (`shem restart <actor> <key>` on golem-local): `agent` its Golem agent id, interrupted
+   *  and resumed (or, with `crash`, a simulated crash); `cut` whether it was running, so that something was cut, and
+   *  its status as Golem said it. */
+  readonly restartActor?: (o: { readonly agent: string; readonly crash: boolean }) => Promise<{ readonly cut: boolean; readonly status?: string | undefined }>
 }
 /** A provider package's launcher: its module's default export, or its `launcher`. A start that fails throws an Error
  *  whose message says why (exit 3). `check` (for `shem doctor`) finds what `start` needs without starting anything:

@@ -1593,6 +1593,12 @@ its provider can:
   reached; a call in flight on it reconnects and hears its real end.
   Graceful and `--crash` are the same there. The whole application is
   Miniflare stopped and started over its kept storage.
+- **golem-local** (`shem serve --provider golem-local`): the actor's
+  agent on the server `serve` deployed to, interrupted and resumed, or
+  with `--crash` a simulated crash, as the Golem form below does, and
+  with the same `"cut"`; `serve` says each on its stderr
+  (`shem: restarted ShemCounter("arg:\"a\"") in 0.3 s: it was idle,
+  so Golem cut nothing`). A Golem command that fails exits 3, naming it.
 - **Golem**: with `-L`, `-C` or `-E <env>` (no `--url`), a pass-through
   to the Golem CLI on the actor's agent (`Shem<Actor>("<key>")`):
   `golem agent interrupt` then `resume`, or `golem agent simulate-crash`

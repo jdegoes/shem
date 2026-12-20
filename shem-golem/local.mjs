@@ -13,6 +13,9 @@
 //      ./deploy.mjs, in process: it holds traffic until the new revision has loaded and moves Shem's agents);
 //   5. requests: each sent to the router (`ShemHttp`, at /shem) on the server's HTTP API, at the app's domain.
 //
+// `restartActor` (`shem restart <actor> <key>` behind `serve`, ticket 72) restarts one actor's agent on that server:
+// `golem agent interrupt` then `resume`, or `simulate-crash`, after reading whether it runs (Golem cuts nothing on an
+// idle agent, so it says whether a turn was cut).
 // `stop` stops a throwaway server and removes its folder. `check` (for `shem doctor` and `shem check --providers all`)
 // does step 1 only.
 import { spawn, spawnSync } from "node:child_process"
@@ -77,6 +80,29 @@ export const deployLocal = async ({ cwd, manifest, api }) => {
   } catch (e) { return { code: -1, out: `${out}${String(e?.message ?? e)}` } }
 }
 
+/** An agent's status, from `golem agent get --format json`: the first `status` field found (as `shem restart -L` reads
+ *  it). */
+const statusOf = (text) => {
+  let v
+  try { v = JSON.parse(String(text).slice(String(text).indexOf("{"))) } catch { return undefined }
+  const visit = (x) => {
+    if (x === null || typeof x !== "object") return undefined
+    if (typeof x.status === "string") return x.status
+    for (const y of Object.values(x)) { const s = visit(y); if (s !== undefined) return s }
+    return undefined
+  }
+  return visit(v)
+}
+/** A `golem` command run to its end, not blocking the process (the version serves requests meanwhile). */
+const golemAsync = (args, options) => new Promise((done) => {
+  const child = spawn("golem", args, { ...options, stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 })
+  let stdout = "", stderr = ""
+  child.stdout.on("data", (d) => { stdout += d })
+  child.stderr.on("data", (d) => { stderr += d })
+  child.on("error", (e) => done({ status: 1, stdout, stderr: String(e?.message ?? e) }))
+  child.on("close", (status) => done({ status: status ?? 1, stdout, stderr }))
+})
+
 /** The launcher, with how it runs `golem`, reaches a server, starts one, generates, deploys and sends a request (a
  *  test gives its own). */
 export const make = (io = {}) => {
@@ -87,6 +113,7 @@ export const make = (io = {}) => {
   const deploy = io.deploy ?? deployLocal
   const send = io.fetch ?? fetch
   const env = io.env ?? process.env
+  const golemRun = io.golemAsync ?? golemAsync
   const checked = async ({ golemServer }) => {
     const version = golem(["--version"])
     if (version.error !== undefined || version.status !== 0)
@@ -108,9 +135,10 @@ export const make = (io = {}) => {
     const running = golemServer !== undefined
       ? { api: golemServer.replace(/\/+$/, ""), httpPort: httpPortOf(env), ...(httpPortOf(env) === 9006 ? {} : { localServer: { customRequestPort: httpPortOf(env) } }), stop: async () => {} }
       : await server()
+    let made
     try {
       const standalone = golemYaml(app, { dir: ".", ...(running.localServer === undefined ? {} : { localServer: running.localServer }) }).replace(/^(#.*\n)+\n?/, "")
-      const made = await gen({ project: home, module, actors, component: componentOf(app), into: LOCAL, standalone })
+      made = await gen({ project: home, module, actors, component: componentOf(app), into: LOCAL, standalone })
       const t0 = Date.now()
       const deployed = await deploy({ cwd: made.dir, manifest: made.manifest, api: running.api })
       if (deployed.code !== 0) throw new Error(`the application's Golem component was not deployed (exit ${deployed.code}): ${tail(deployed.out, 1)}`)
@@ -129,6 +157,24 @@ export const make = (io = {}) => {
         // (fetch has decoded the body: its encoding and length are not this response's)
         const headers = [...r.headers].filter(([k]) => k !== "content-encoding" && k !== "content-length")
         return new Response(r.body, { status: r.status, statusText: r.statusText, headers })
+      },
+      // (one actor's agent restarted on this server: Golem ignores an interrupt or a simulated crash of an idle agent,
+      // so its status is read first and the answer says whether a turn was cut)
+      restartActor: async ({ agent, crash }) => {
+        const options = { cwd: made.dir, env: { ...process.env, GOLEM_BUILTIN_LOCAL_URL: running.api } }
+        const where = ["-A", made.manifest, "-L"]
+        const got = await golemRun(["agent", "get", ...where, agent, "--format", "json"], options)
+        if (got.status !== 0) throw new Error(`golem agent get ${agent} failed: ${tail(`${got.stdout}${got.stderr}`, 1)}`)
+        const status = statusOf(got.stdout)
+        const commands = crash ? [["agent", "simulate-crash", ...where, agent]] : [["agent", "interrupt", ...where, agent], ["agent", "resume", ...where, agent]]
+        for (const c of commands) {
+          const r = await golemRun(c, options)
+          const text = `${r.stdout}${r.stderr}`
+          // (a resume of an agent Golem already resumed, or never interrupted, as an idle one: nothing to resume)
+          if (r.status !== 0 && !(c[1] === "resume" && /is not suspended, interrupted, idle, or retrying/.test(text)))
+            throw new Error(`golem ${c.slice(0, 2).join(" ")} ${agent} failed: ${tail(text, 1)}`)
+        }
+        return { cut: status === "Running", ...(status === undefined ? {} : { status }) }
       },
       stop: () => running.stop()
     }

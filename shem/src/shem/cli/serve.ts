@@ -243,9 +243,17 @@ export const serve = Command.make("serve", {
     const arm = yield* secondSignalExits
     yield* hangupStops
     const application = yield* started(app, run, { ...(refusal === undefined ? {} : { refusal }), hold: (file) => Effect.map(holdStore(file), (h) => { held = h }), inspection: inspection.verifier })
-    // (a version answers its front's eviction of one actor (shem restart <actor> <key>), where its provider can)
+    // (a version answers its front's eviction of one actor (shem restart <actor> <key>), where its provider can: an
+    // object evicted (cloudflare-local), or an agent restarted (golem-local, given its agent id: 200 with whether a turn
+    // was cut)
     const evicting = (request: Request): Promise<Response> => request.json().then(
-      async (b: { name?: unknown }) => {
+      async (b: { name?: unknown; agent?: unknown; crash?: unknown }) => {
+        if (application.restartActor !== undefined && typeof b.agent === "string") {
+          try {
+            const r = await application.restartActor({ agent: b.agent, crash: b.crash === true })
+            return new Response(JSON.stringify({ cut: r.cut, ...(r.status === undefined ? {} : { status: r.status }) }), { status: 200, headers: { "content-type": "application/json" } })
+          } catch (e) { return new Response(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }), { status: 502, headers: { "content-type": "application/json" } }) }
+        }
         if (application.evict === undefined || typeof b.name !== "string") return new Response(null, { status: 409 })
         await application.evict(b.name)
         return new Response(null, { status: 204 })

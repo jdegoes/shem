@@ -261,7 +261,9 @@ what you get.
   whole application restarts, gracefully or as a crash, but not one
   actor (one provider holds every actor). On Miniflare
   (`--provider cloudflare-local`) one actor is its object evicted, and
-  the whole application is Miniflare restarted over its storage.
+  the whole application is Miniflare restarted over its storage. On a
+  local Golem server (`--provider golem-local`) one actor is its agent
+  interrupted and resumed, or crashed.
   Deployed Cloudflare has no eviction that can be commanded from
   outside the Worker, so it is not offered. An Effect Cluster runner
   is restarted by its host (killing one is the test, and its shards

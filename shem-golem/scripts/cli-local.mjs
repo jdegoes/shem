@@ -70,7 +70,7 @@ await check("CLI-GL4 shem check with golem-local that cannot start: exit 3 namin
   assert.deepEqual([all.code, all.out], [0, ["agree: memory, sqlite (exit 0)", '"Hello, G!"']])
   assert.match(all.err.join("\n"), /^shem: note: --providers all leaves out golem-local: /m)
 })
-await check("CLI-GL5 golem-local's start (stand-ins for the server, generator and deploy): the component generated standalone with the server's ports and the module's actors, deployed to that server, requests sent to its router at the app's domain, the server stopped with the run, and stopped when the deploy fails; a server given (--golem-server) reused, its HTTP port $SHEM_GOLEM_HTTP's or 9006", async () => {
+await check("CLI-GL5 golem-local's start (stand-ins for the server, generator and deploy): the component generated standalone with the server's ports and the module's actors, deployed to that server, requests sent to its router at the app's domain, the server stopped with the run, and stopped when the deploy fails; a server given (--golem-server) reused, its HTTP port $SHEM_GOLEM_HTTP's or 9006; one actor's agent restarted on the run's manifest and server (golem agent get, then interrupt and resume or simulate-crash), cut only when it was running (ticket 72, criterion 10)", async () => {
   // (the router: an HTTP server of this script's own, standing in for the Golem server's HTTP API)
   const seen = []
   const router = await new Promise((done) => {
@@ -85,12 +85,19 @@ await check("CLI-GL5 golem-local's start (stand-ins for the server, generator an
   const home = join(tmp, "project")
   mkdirSync(home)
   writeFileSync(join(home, "package.json"), JSON.stringify({ name: "@me/My App" }))
-  const log = { generated: [], deployed: [], stopped: 0, notes: [] }
+  const log = { generated: [], deployed: [], stopped: 0, notes: [], golem: [], agentStatus: "Idle", refuse: undefined }
   const launcher = (deployCode) => make({
     golem: () => ({ status: 0, stdout: "golem 1.6.4\n" }),
     startServer: async () => ({ api: "http://localhost:51234", httpPort: port, localServer: { customRequestPort: port, mcpPort: 51236 }, stop: async () => { log.stopped++ } }),
     generate: async (o) => { log.generated.push(o); return { dir: join(o.project, o.into), manifest: join(o.project, o.into, "golem.yaml") } },
-    deploy: async (o) => { log.deployed.push(o); return { code: deployCode, out: deployCode === 0 ? "deployed" : "shem-golem deploy: failed: a reason" } }
+    deploy: async (o) => { log.deployed.push(o); return { code: deployCode, out: deployCode === 0 ? "deployed" : "shem-golem deploy: failed: a reason" } },
+    golemAsync: async (args, options) => {
+      log.golem.push({ args, cwd: options.cwd, url: options.env.GOLEM_BUILTIN_LOCAL_URL })
+      if (log.refuse === args[1]) return { status: 1, stdout: "", stderr: "error: refused\n" }
+      if (args[1] === "get") return { status: 0, stdout: JSON.stringify({ metadata: { status: log.agentStatus } }), stderr: "" }
+      if (args[1] === "resume" && log.agentStatus !== "Running") return { status: 1, stdout: "", stderr: "error: agent is not suspended, interrupted, idle, or retrying" }
+      return { status: 0, stdout: "", stderr: "" }
+    }
   })
   const actors = [{ an: "actor" }]
   const run = await launcher(0).start({ module: join(home, "app.js"), home, note: (l) => log.notes.push(l), actors })
@@ -106,6 +113,20 @@ await check("CLI-GL5 golem-local's start (stand-ins for the server, generator an
   const r = await run.handle(new Request("http://shem/fn/greet?x=1", { method: "POST", body: '{"name":"G"}', headers: { "content-type": "application/json" } }))
   assert.deepEqual([r.status, r.headers.get("x-from"), await r.text()], [200, "router", '"Hello, G!"'])
   assert.deepEqual(seen, [{ method: "POST", url: "/shem/fn/greet?x=1", host: `my-app-local.localhost:${port}`, body: '{"name":"G"}' }], "the router at /shem, at the app's domain")
+  // (ticket 72, criterion 10: one actor's agent restarted on the server, its status read first; Golem cuts nothing idle)
+  const where = ["-A", join(home, LOCAL, "golem.yaml"), "-L"]
+  const agent = 'ShemCounter("k")'
+  assert.deepEqual(await run.restartActor({ agent, crash: false }), { cut: false, status: "Idle" }, "idle: nothing cut, a refused resume of it no failure")
+  assert.deepEqual(log.golem, [["get", "--format", "json"], ["interrupt"], ["resume"]].map(([verb, ...rest]) =>
+    ({ args: ["agent", verb, ...where, agent, ...rest], cwd: join(home, LOCAL), url: "http://localhost:51234" })), "golem agent get, interrupt, resume on the run's manifest and server")
+  log.golem.length = 0
+  log.agentStatus = "Running"
+  assert.deepEqual(await run.restartActor({ agent, crash: true }), { cut: true, status: "Running" }, "running: a turn cut")
+  assert.deepEqual(log.golem.map((g) => g.args[1]), ["get", "simulate-crash"], "--crash: a simulated crash only")
+  log.refuse = "interrupt"
+  await assert.rejects(run.restartActor({ agent, crash: false }), /^Error: golem agent interrupt ShemCounter\("k"\) failed: error: refused$/)
+  log.refuse = "get"
+  await assert.rejects(run.restartActor({ agent, crash: false }), /^Error: golem agent get ShemCounter\("k"\) failed: error: refused$/)
   assert.equal(run.store, null, "a throwaway server keeps nothing")
   await run.stop()
   assert.equal(log.stopped, 1, "the server stopped with the run")

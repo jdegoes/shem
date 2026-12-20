@@ -9,9 +9,9 @@
 import { Config, Effect, Option } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { execFile } from "node:child_process"
-import { createHash } from "node:crypto"
 import { keyWord } from "./args.js"
 import { Done, firstLine, mistake, say } from "./errors.js"
+import { golemAgentId } from "./golem-agent.js"
 import { printJson } from "./output.js"
 import { root } from "./shared.js"
 import { expand, selectedTarget } from "./targets.js"
@@ -27,21 +27,8 @@ const dryRunFlag = Flag.Boolean("dry-run").pipe(Flag.withDescription("say what w
 
 // ---------------------------------------------------------------- Golem: an actor's agent (shem-golem's README)
 
-/** An actor type's Golem agent type: `Shem` and its name in PascalCase (shem-golem's `agentName`). */
-export const golemAgentName = (actor: string): string =>
-  "Shem" + actor.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join("")
-/** An agent id as Golem renders it: `Type("param")`, U+007F to U+009F escaped as `\u00xx` (shem-golem's `agentIdText`). */
-const idText = (type: string, param: string) =>
-  `${type}(${JSON.stringify(param).replace(/[\u007f-\u009f]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))})`
-/** The most bytes Golem takes in an agent id (shem-golem's `MAX_AGENT_ID`). */
-const MAX_AGENT_ID = 512
-/** The agent id of an actor: its key, or `h:<sha256 of the key>` when the id would pass Golem's limit (shem-golem's
- *  `agentKey`). */
-export const golemAgentId = (actor: string, key: string): string => {
-  const type = golemAgentName(actor)
-  const whole = idText(type, key)
-  return new TextEncoder().encode(whole).length > MAX_AGENT_ID ? idText(type, `h:${createHash("sha256").update(key).digest("hex")}`) : whole
-}
+export { golemAgentId, golemAgentName } from "./golem-agent.js"
+
 /** A word quoted for a shell, where it needs it. */
 const quoted = (w: string) => /^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`
 /** A Golem command run, its output: done or not, and its text (stdout, then stderr). */

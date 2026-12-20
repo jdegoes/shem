@@ -6,7 +6,7 @@ kind: feature
 area: [core, provider-sqlite, provider-golem, docs]
 assignee: agent (ticket 72)
 created: 2026-12-16
-updated: 2026-12-17
+updated: 2026-12-19
 decisions: [495]
 resolution: null
 closed_by: null
@@ -309,3 +309,33 @@ EXAMPLES
   functionCalls: 1}`. A kept trigger exists only between its write and its
   application (milliseconds on a live server), so the test seeds none; the
   count comes from the same resume path that re-sends it.
+- 2026-12-19: criterion 10 built on golem-local (an agent, on the
+  coordinator's word now that ticket 57 is done). A provider's run
+  (`LocalRun`, cli/provider.ts) may offer `restartActor({ agent, crash
+  })`. shem-golem's launcher (local.mjs) offers it on the server it
+  deployed to, with the run's own manifest (`-A <.shem/local/golem/
+  golem.yaml> -L`):
+  - it reads `golem agent get --format json`;
+  - then it runs `interrupt` and `resume`, or `simulate-crash`;
+  - it resolves to `{ cut, status }`, where `cut` means the agent was
+    `Running`.
+
+  `serve`'s front (cli/versions.ts) names the agent as `shem restart
+  -L` does: the id code moved to cli/golem-agent.ts and is shared by
+  both. It asks the version on its eviction path, prints `shem:
+  restarted <agent> in <s>` (and `: it was idle, so Golem cut
+  nothing`), and answers `{"restarted":true, crash, actor, key, cut,
+  ms}`. A Golem command that fails is a 503, so exit 3, naming it.
+  Tests:
+  - core test/cli-restart.ts RESTART11: a stand-in shem-golem beside
+    the module covers idle, mid-turn with `--crash`, and a refusal;
+  - shem-golem scripts/cli-local.mjs CLI-GL5: the launcher's
+    `restartActor` against stand-in golem commands;
+  - on a server, scripts/cli-local-golem.mjs CLI-GLS3: an idle
+    counter's agent restarted gracefully and with `--crash`, `"cut":
+    false`, its state kept.
+
+  CLI-GLS3 waits for a Golem slot. The criterion is not met until it
+  passes there.
+  Documented in guides/cli.md, the Shem guide and the Providers
+  overview.
