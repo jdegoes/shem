@@ -2,7 +2,7 @@
 // runtime running one version's Worker and starts one of another version over the same persisted storage
 // (deploys-kit.mjs), as code/shem/test/deploys.ts does on SQLite; callers reach the Worker over HTTP.
 //
-// - CF1 to CF3: a compatible change, a rename by a transform, a field removed with a transform: newest code wins.
+// - CF1 to CF3: a compatible change, a rename by a transform, a field removed with a transform: moved by the deploy, each runs the new code.
 // - CF4, CF5: a field removed without a transform, a field's type changed: the actor is not hosted (Unavailable to
 //   every call and receipt), its snapshot left for a deploy that reads it.
 // - CF6: a method removed: its open invocation's receipt, an actor's open request of it, and a new call of it from a
@@ -76,7 +76,7 @@ const pending = Effect.gen(function* () {
   }), 2)
 })
 
-await check("CF1 compatible (a field added): newest code wins; the state, an open invocation and an open stream go on under it", modelCase(["compatible"]))
+await check("CF1 compatible (a field added): moved by the deploy, it runs the new code; the state, an open invocation and an open stream go on under it", modelCase(["compatible"]))
 await check("CF2 renamed by a transform: the same, the state read through the transform", modelCase(["renamed"]))
 await check("CF3 a field removed with a transform: the same", modelCase(["droppedFixed"]))
 await check("CF4 a field removed without a transform: not hosted (Unavailable), the snapshot left for a deploy that reads it", modelCase(["dropped", "droppedFixed"]))

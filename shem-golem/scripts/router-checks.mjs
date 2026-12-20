@@ -249,7 +249,7 @@ await check("creator-again", async () => {
   if (first !== start + 1 || second !== start + 2) throw new Error(`the counter read ${first}, then ${second} after the creator was asked again for its agent (should be ${start + 1}, ${start + 2})`)
 })
 // A first invocation that Golem does not answer ends, heard by its caller, and says whether the call ran
-// (src/shem-golem.ts, `started`, `FIRST_START`; a router's own wait by its deadline, `MOVE_BUDGET` from its start, and
+// (src/shem-golem.ts, `started`, `FIRST_START`; a router's own wait by its deadline, `REQUEST_BUDGET` from its start, and
 // a function's run's begin by `FENCE_RESERVE` before it, `runFenced`). `x-shem-test-stall-first` (traced only):
 // - "1": each call's inbox is held (twice `FIRST_START`) by a trigger sent before its first read, so the read waits.
 //   The router's own call to another component's actor (a new region, its call's own inbox) is answered 503,
@@ -265,7 +265,7 @@ await check("creator-again", async () => {
 //   the call goes on, and is answered 200 with its result (`stamp`'s `n`).
 // Each ends within 15 s of its bound. Before `started`, the held reads waited out the hold; a stall Golem never ends,
 // forever
-const MOVE_BUDGET = 40_000, FIRST_START = 60_000, FENCE_RESERVE = 5_000
+const REQUEST_BUDGET = 40_000, FIRST_START = 60_000, FENCE_RESERVE = 5_000
 /** What `stamp`'s runs reported to `TriggerLog(<tag>)`. */
 const stamped = (tag) => {
   const out = invokeCli(`TriggerLog("${tag}")`, "list")
@@ -291,10 +291,10 @@ await check("router-first-call-stall", async () => {
   }
   const json = (g) => { try { return JSON.parse(g.text) } catch { return undefined } }
   const got = await Promise.all([
-    timed("the router's call to an actor", `/region/${encodeURIComponent(`arg:${JSON.stringify({ run: `stall-${run}` })}`)}/read`, "", "1", MOVE_BUDGET),
+    timed("the router's call to an actor", `/region/${encodeURIComponent(`arg:${JSON.stringify({ run: `stall-${run}` })}`)}/read`, "", "1", REQUEST_BUDGET),
     timed("a function's worker's call", "/fn/fnregions", JSON.stringify({ run: `stall-fn-${run}` }), "1", FIRST_START),
-    timed("a function's run, started late", "/fn/stamp", JSON.stringify({ run: `late-${run}`, n: 1 }), "late", MOVE_BUDGET - FENCE_RESERVE),
-    timed("a function's run, begun unseen", "/fn/stamp", JSON.stringify({ run: `sent-${run}`, n: 2 }), "sent", MOVE_BUDGET - FENCE_RESERVE)])
+    timed("a function's run, started late", "/fn/stamp", JSON.stringify({ run: `late-${run}`, n: 1 }), "late", REQUEST_BUDGET - FENCE_RESERVE),
+    timed("a function's run, begun unseen", "/fn/stamp", JSON.stringify({ run: `sent-${run}`, n: 2 }), "sent", REQUEST_BUDGET - FENCE_RESERVE)])
   const wrong = []
   for (const g of got) {
     if (g.ms < g.bound || g.ms > g.bound + 15_000) wrong.push(`${g.what}: ended in ${g.ms} ms (its bound ${g.bound} ms)`)

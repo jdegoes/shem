@@ -1,6 +1,6 @@
 ---
 title: Deploys
-description: Deploy new code while actors have work in flight. The newest code wins, state is read strictly through the new Schemas, and what cannot go on ends with a typed Unavailable.
+description: Deploy new code while actors have work in flight. The deploy moves every actor to the new code, state is read strictly through the new Schemas, and what cannot go on ends with a typed Unavailable.
 ---
 
 A deploy is a restart in which the code changed. Shem keeps everything a
@@ -9,10 +9,15 @@ their pending requests. After the deploy, all of it goes on under the new
 code. This page covers what carries over, how to change a state Schema
 safely, and what happens to work the new code cannot take.
 
-## Newest code wins
+## The deploy moves every actor
 
-After a deploy, an actor's next turn runs the new handlers, on its state
-read through the new Schemas:
+A deploy moves every actor to the new code. Until it reaches an actor,
+that actor serves on its old code; once it has, the actor's next turn
+runs the new handlers, on its state read through the new Schemas.
+Nothing moves an actor sooner: a request to an actor the deploy has not
+reached yet is served on its old code (decisions 509 and 512). Shem
+promises only that, though some providers move every actor at once
+(below). Once moved:
 
 - an invocation that was open when the old code stopped is ended by the
   new code;
@@ -86,7 +91,8 @@ const answer = yield* counter.get().pipe(
   `DefinitionDiffers`, `NoSuchMethod` (with `method`),
   `StateUndecodable`, `ArgumentUndecodable`, `ElementUndecodable` (with
   `from`, `"caller"` or `"callee"`), `EndUndecodable`, `NotMoved`
-  (Golem's router could not move the actor's agent), `NotStarted` (what
+  (from a Golem router before Shem stopped moving agents on a request,
+  ticket 102: it could not move the actor's agent), `NotStarted` (what
   the call needs did not start within the provider's first-call bound,
   below) and `StoreRefused` (the store kept refusing the call's turn for
   `ShemProvider.RefusedTurnWait`; the call is still tried, so it is
@@ -202,8 +208,10 @@ These hold on every provider, as `test/deploys.ts` and the deploy
 property check. The property covers every pair of deploys over seven
 versions of an actor, with state, open invocations and open streams:
 
-- **Newest code wins.** After a deploy that reads an actor's state, its
-  next turn runs the new code on that state.
+- **The deploy moves every actor.** An actor the deploy has not reached
+  serves on its old code; once the deploy has moved it and read its
+  state, its next turn runs the new code on that state. Tests check only
+  this, not that a provider moves actors sooner.
 - **Refusal keeps the snapshot.** A deploy that cannot read a snapshot
   leaves it as it was. Deploying code that reads it gives back the actor
   as it was before the refused deploy.
@@ -239,11 +247,11 @@ versions of an actor, with state, open invocations and open streams:
     when the agent next wakes;
   - the deploy reports each agent it could not move, with the reason;
   - a function call already running finishes on the code it began with;
+  - an agent the deploy has not moved yet serves on its old code: the
+    router sends a request to it where it is and moves nothing;
   - `npm run deploy -- --skip-agent-updates` skips this step, and each
-    agent stays on its revision until something moves it;
-  - the router never sends a request to an agent behind the current
-    code: it moves the agent first, or refuses with `Unavailable`
-    (`NotMoved`, not run);
+    agent stays on its revision, on its old code, until a later deploy
+    moves it;
   - an actor refuses a wire from a Shem helper of another protocol (a
     helper left on an earlier revision), and says so.
 

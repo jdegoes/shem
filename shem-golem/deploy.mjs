@@ -364,9 +364,10 @@ export const deploy = async (options = {}) => {
     const moved = results.filter((r) => r === "moved").length, wrong = results.filter((r) => r !== "moved" && r !== "kept")
     say(`${component}: ${moved} pool inboxes moved to revision ${revision} in ${Date.now() - t} ms${wrong.length > 0 ? `; not moved: ${wrong.join("; ")}` : ""}`)
   }
-  /** Each component's Shem mover type in a deployment (a durable agent type whose description says so). */
+  /** Each component's Shem mover type in a deployment (a durable agent type whose description says so: the deploy's
+   *  loader since ticket 102, or, in a deployment of earlier code, the request path's mover, of the same name). */
   const moverTypes = async (env, d) => new Map((await rest(`envs/${env}/deployments/${d}/agent-types`)).values
-    .filter((t) => t.agentType.mode === "Durable" && t.agentType.description.startsWith("Moves a Shem actor's agent"))
+    .filter((t) => t.agentType.mode === "Durable" && /^(Loads a Shem component's revision for a deploy|Moves a Shem actor's agent)/.test(t.agentType.description))
     .map((t) => [t.implementedBy.componentName, t.agentType.type_name]))
   const componentsOf = async (env, d) => new Map((await rest(`envs/${env}/deployments/${d}/components`)).values.map((c) => [c.componentName, { revision: c.revision, id: c.id }]))
 

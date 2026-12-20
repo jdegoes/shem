@@ -1451,8 +1451,9 @@ sources change. Each reload is a deploy, in the
 [Deploys](/docs/guides/deploys/) guide's sense: the application stops as
 `serve` stops and the new code starts over the same store, so actors
 keep their state, pending work resumes, and what that guide says of a
-deploy holds (newest code wins, a snapshot read strictly through the
-new Schemas, a removed method's work ending `Unavailable`). It is a
+deploy holds (every actor moved to the new code, a snapshot read
+strictly through the new Schemas, a removed method's work ending
+`Unavailable`). It is a
 local way to try a deploy before a real one.
 
 ```sh

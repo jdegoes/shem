@@ -15,7 +15,7 @@
 // (scripts/build-markers.mjs) so that its deploy builds nothing, and runs through that clone's scripts/golem-server.mjs:
 //
 //   S2   test.sh's deploy part: deploy-check, then shem deploy golem's (cli-deploy, cli-deploy-generated)
-//   S11  test.sh's guard part: handover-prompt, then move-guard (two deployments of its own, not deploy-check's)
+//   S11  test.sh's guard part: handover-prompt (two deployments of its own, not deploy-check's)
 //   S12  test.sh's deploys part: ticket 13's actors, four versions built and deployed in turn in its own clone
 //   S1   test.sh's old part: the earlier revision's agents, deployed from its build, then old-agents-check
 //   S3   held-bound           S4   watch-held (it holds every pool inbox)
@@ -25,7 +25,7 @@
 //   S5   test.sh's latency part: leases, timer-prompt, interrupt-prompt
 //
 // S2 is the long pole (7m11s in a combined run, 2026-12-15, the last 4.5 min alone): it starts first, and its checks
-// that need no deployment of deploy-check's (handover-prompt, move-guard) run beside it on S11. S6's and S5's time
+// that need no deployment of deploy-check's (handover-prompt) run beside it on S11. S6's and S5's time
 // bounds are for a server running nothing else, and failed with other servers starting and deploying beside them (the
 // machine's load 25 to 29 of its 32 cores: throughput 26,148 characters a second of 30,000, 2026-12-14): they start
 // once every other server has started and is past its deploys (S1's old phase included), the others' checks going on.
@@ -392,7 +392,7 @@ try {
   // with 2 for each, the checks running beside S2 and S5 kept the machine's load at 25 to 30)
   const servers = [
     { id: "S2", what: "deploy-check", flags: ["--prebuilt"], ...test("deploy"), weight: HEAVY },
-    { id: "S11", what: "handover-prompt, move-guard", flags: ["--prebuilt"], ...test("guard"), weight: HEAVY },
+    { id: "S11", what: "handover-prompt", flags: ["--prebuilt"], ...test("guard"), weight: HEAVY },
     // (ticket 13's deploys: it builds and deploys in its own clone throughout)
     { id: "S12", what: "deploys (ticket 13)", flags: ["--prebuilt"], ...test("deploys"), weight: HEAVY },
     { id: "S1", what: "the earlier revision's agents (old part)", flags: [], ...test("old", { SHEM_GOLEM_OLD_APP: B }), weight: HEAVY },

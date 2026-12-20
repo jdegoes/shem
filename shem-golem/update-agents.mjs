@@ -1,4 +1,5 @@
-// Moves a component's Shem agents to its current revision (ticket 13, decision 409: newest code wins). Golem keeps each
+// Moves a component's Shem agents to its current revision (ticket 13, decisions 409 and 509: an agent behind serves on its
+// old code until this moves it; no router moves one). Golem keeps each
 // agent on the revision it was made with until it is updated, one agent at a time, and has no update of all of them
 // on the server: `golem component update-agents` lists them and asks for each in a loop (research note
 // shem-deploys-golem-updates.md). So after a deploy, for each component, this:

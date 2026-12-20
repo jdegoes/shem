@@ -1,7 +1,7 @@
 // A router's send to an actor goes through its component's sender for the actor's agent (`ShemSender`, `sendWire`),
 // awaited and bounded. Slow (about 3.5 minutes in all): run in test.sh's deploy part.
 // - router-deliver-stall: a send the sender never answers (`x-shem-test-stall-deliver` in the wire, traced only) holds
-//   the router at most its request's budget (`MOVE_BUDGET`), and its caller hears 503 Unavailable, `ran: true` (the
+//   the router at most its request's budget (`REQUEST_BUDGET`), and its caller hears 503 Unavailable, `ran: true` (the
 //   send may yet be made); then the desk answers a quote as usual. A trigger sent from the router would hold it for
 //   good: Golem's host awaits a trigger's dispatch inline and does not race it against the sender's interrupt, as it
 //   does an awaited call's (README, Behaviour worth knowing).
@@ -21,7 +21,7 @@ import { execFileSync } from "node:child_process"
 
 const run = Number(process.argv[2])
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
-const MOVE_BUDGET = 40_000, FIRST_START = 60_000
+const REQUEST_BUDGET = 40_000, FIRST_START = 60_000
 let failed = false
 const only = process.argv[3]
 const check = async (name, f) => {
@@ -43,23 +43,23 @@ const mainId = () => {
 
 await check("router-deliver-stall", async () => {
   const t = Date.now()
-  const r = await fetch(`${base}/desk/arg%3A/quote`, { method: "POST", body: JSON.stringify({ item: `x-shem-test-stall-deliver-${run}`, waitMillis: 5000 }), signal: AbortSignal.timeout(MOVE_BUDGET + 45_000) })
+  const r = await fetch(`${base}/desk/arg%3A/quote`, { method: "POST", body: JSON.stringify({ item: `x-shem-test-stall-deliver-${run}`, waitMillis: 5000 }), signal: AbortSignal.timeout(REQUEST_BUDGET + 45_000) })
   const text = await r.text(), ms = Date.now() - t
   const after = await (await fetch(`${base}/desk/arg%3A/quote`, { method: "POST", body: JSON.stringify({ item: "tea", waitMillis: 10000 }), signal: AbortSignal.timeout(60_000) })).text()
   const wrong = []
   if (r.status !== 503 || json(text)?.ran !== true || !text.includes("Unavailable")) wrong.push(`the stalled quote: ${r.status} ${text.slice(0, 300)} (should be 503 Unavailable, ran true)`)
-  if (ms < MOVE_BUDGET - 1_000 || ms > MOVE_BUDGET + 15_000) wrong.push(`the stalled quote ended in ${ms} ms, not within 15 s after ${MOVE_BUDGET} ms`)
+  if (ms < REQUEST_BUDGET - 1_000 || ms > REQUEST_BUDGET + 15_000) wrong.push(`the stalled quote ended in ${ms} ms, not within 15 s after ${REQUEST_BUDGET} ms`)
   if (!after.includes("tea: 300")) wrong.push(`the next quote: ${after.slice(0, 300)}`)
   if (wrong.length > 0) throw new Error(wrong.join("; "))
   console.log(`# the stalled quote: ${r.status} ${text.slice(0, 160)} in ${ms} ms; the next: ${after.slice(0, 100)}`)
 })
 
 await check("router-deliver-late-invoke", async () => {
-  const LATE = MOVE_BUDGET + 10_000
+  const LATE = REQUEST_BUDGET + 10_000
   const key = `arg:${JSON.stringify({ run })}`
   const gate = `${base}/gate/${encodeURIComponent(key)}`
   const parked = async () => {
-    const r = await fetch(`${gate}/parked`, { method: "POST", body: "", signal: AbortSignal.timeout(MOVE_BUDGET + 20_000) })
+    const r = await fetch(`${gate}/parked`, { method: "POST", body: "", signal: AbortSignal.timeout(REQUEST_BUDGET + 20_000) })
     const text = await r.text()
     if (r.status !== 200) throw new Error(`parked: ${r.status} ${text.slice(0, 300)}`)
     return JSON.parse(text)

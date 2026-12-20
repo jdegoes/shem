@@ -5,7 +5,7 @@
  * Each check runs v1 (`deploys-app.ts`), leaves work in flight (a state, an invocation open and kept by a receipt, a
  * stream open and kept by a receipt, requests pending), stops it, and starts another version over the same store:
  *
- * - D1 compatible (a field added): newest code wins: the state is read, every turn runs the new handlers, the open
+ * - D1 compatible (a field added): moved by the deploy, it runs the new code: the state is read, every turn runs the new handlers, the open
  *   invocation ends by the new code and the open stream goes on with it (its elements from both, in order).
  * - D2 renamed by a transform: the same, the state read through the transform.
  * - D3 a field removed with no transform: the state does not decode (strictly), so the actor is not hosted: every call
@@ -169,7 +169,7 @@ const pending = Effect.gen(function* () {
 })
 
 await Effect.runPromise(Effect.gen(function* () {
-  yield* check("D1 compatible (a field added): newest code wins; the state, an open invocation and an open stream go on under it", newestWins("compatible"))
+  yield* check("D1 compatible (a field added): moved by the deploy, it runs the new code; the state, an open invocation and an open stream go on under it", newestWins("compatible"))
   yield* check("D2 renamed by a transform: the same, the state read through the transform", newestWins("renamed"))
   yield* check("D2b a field removed with a transform (the guide's example): the same", newestWins("droppedFixed"))
   yield* check("D3 a field removed without a transform: not hosted (Unavailable to every caller and receipt), the snapshot left for a deploy that reads it", refused("dropped", "droppedFixed"))

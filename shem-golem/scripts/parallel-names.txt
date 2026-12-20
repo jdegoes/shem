@@ -5,7 +5,7 @@
 1	DG10 an agent updated to a new revision gets that revision's permission card
 1	DG11 every actor agent is moved by the deploy, and the deploy says how many and in how long
 1	DG12 an actor refuses a helper's wake-up of another Shem protocol, and says so; one of its own protocol it takes
-1	DG13 a router that cannot read the current deployment does not serve an agent behind it
+1	DG13 an agent behind serves on its old code until the deploy moves it
 1	DG2 the field removed with a transform
 1	DG3 newest code wins
 1	DG4 a method removed
@@ -157,9 +157,6 @@
 1	maker-alive
 1	maker-go
 1	mcp-url
-1	move-guard-new-router
-1	move-guard-old-router-reads-new
-1	movers-deleted
 1	names-distinct
 12	names-helper
 2	names-kebab
@@ -167,19 +164,12 @@
 1	never-created
 1	never-created-http
 1	never-created-leaves-nothing
+1	no-movers
 1	old-agent-caller-gone-then-end
-1	old-agent-concurrent-move
-1	old-agent-hung-recovers
-1	old-agent-move-after-failed-move
-1	old-agent-other-component
-1	old-agent-other-component-unmovable-503
-1	old-agent-queued-invocation-kept
-1	old-agent-resume-retried
-1	old-agent-router-gone-mid-move
-1	old-agent-unmovable-503
-1	old-agent-unmovable-mover-deleted
+1	old-agent-served-on-old-code
+1	old-agents-moved-by-the-deploy
 1	old-receipt-reattach-interrupted
-1	old-router-end-after-move
+1	old-router-call-ends
 1	oplog-read-agents
 1	oplog-read-fresh
 1	oplog-read-garbage
@@ -200,7 +190,6 @@
 1	rerun-turn-control
 1	rerun-turn-cut-once
 1	respelled-key
-1	rest-call-bounded
 1	restart-actor-idle
 1	restart-actor-mid-turn
 1	restart-dropped-as-idle

@@ -905,12 +905,15 @@ yet.
 
 ### Deploys
 
-A deploy is a restart in which the code changed, and the newest code
-wins: an actor's next turn runs the new handlers, on its state read
-through the new Schemas, and its open invocations, streams and pending
-requests go on under the new code. A function call in flight ends with
-one run, of the old code or the new, or is interrupted (the rule
-above). An actor type or function the new code no longer has waits for
+A deploy is a restart in which the code changed, and it moves every
+actor to the new code: an actor it has not reached yet serves on its old
+code, and nothing moves it sooner (decisions 509 and 512); once moved,
+its next turn runs the new handlers, on its state read through the new
+Schemas, and its open invocations, streams and pending requests go on
+under the new code. Shem promises only that; some providers move every
+actor at once, and the tests check only the promise. A function call in
+flight ends with one run, of the old code or the new, or is interrupted
+(the rule above). An actor type or function the new code no longer has waits for
 a host or an implementation, as any request to one not hosted yet does.
 
 Each snapshot carries a fingerprint of the Schemas that wrote it. One
@@ -960,7 +963,7 @@ tagged union, `UnavailableReason`:
 | `ArgumentUndecodable` | its argument does not decode (`method?`, `detail`) |
 | `ElementUndecodable` | an element does not decode (`from`: caller or callee) |
 | `EndUndecodable` | the call's end does not decode (`method?`, `detail`) |
-| `NotMoved` | Golem's router could not move the actor's agent (`detail`) |
+| `NotMoved` | an older Golem router could not move the agent (`detail`) |
 | `NotStarted` | it did not start in the first-call bound (no element, no end) |
 | `StoreRefused` | the store kept refusing the call's turn (`detail`) |
 
@@ -1049,10 +1052,10 @@ revision (a manual update from Shem's snapshot, applied when the agent
 next wakes) and idle function workers with it, and says loudly which it
 could not move; a function call already running finishes on the code it
 began with there. `npm run deploy -- --skip-agent-updates` skips that
-step, leaving each agent on its revision until something moves it. The
-router never sends a request to an agent behind the current code: it
-moves the agent, or refuses the request with `Unavailable` (`NotMoved`,
-not run). An actor refuses a wire from a Shem helper of another protocol,
+step, leaving each agent on its revision until a later deploy moves it.
+An agent the deploy has not moved yet serves on its old code: the
+router sends a request to it where it is and moves nothing. An actor
+refuses a wire from a Shem helper of another protocol,
 and says so, as Cluster refuses a runner of another protocol.
 `test/deploys.ts` and the deploy property (`test/properties/deploys.ts`)
 check this on memory and SQLite, and each provider runs the same cases.

@@ -3,7 +3,7 @@
  * Layer's scope closes) and starts one of another version (`deploys-app.ts`) over the same SQLite file, in this
  * process, as code/shem/test/deploys.ts does on SQLite:
  *
- * - C1 compatible, C2 renamed by a transform, C2b a field removed with a transform: newest code wins (the state read,
+ * - C1 compatible, C2 renamed by a transform, C2b a field removed with a transform: moved by the deploy, each runs the new code (the state read,
  *   an open invocation ended by the new code, an open stream going on under it, its elements from both).
  * - C3 a field removed without a transform, C4 a field's type changed: the actor is not hosted (every call, and the
  *   receipts of its open invocations, die with `Unavailable`), and its snapshot is left for a deploy that reads it.
@@ -278,7 +278,7 @@ const lapsed = Effect.gen(function* () {
 })
 
 await Effect.runPromise(Effect.gen(function* () {
-  yield* check("C1 compatible (a field added): newest code wins; the state, an open invocation and an open stream go on under it", newestWins("compatible"))
+  yield* check("C1 compatible (a field added): moved by the deploy, it runs the new code; the state, an open invocation and an open stream go on under it", newestWins("compatible"))
   yield* check("C2 renamed by a transform: the same, the state read through the transform", newestWins("renamed"))
   yield* check("C2b a field removed with a transform: the same", newestWins("droppedFixed"))
   yield* check("C3 a field removed without a transform: not hosted (Unavailable), the snapshot left for a deploy that reads it", refused("dropped", "droppedFixed"))

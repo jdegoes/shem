@@ -11,8 +11,8 @@
 # shared (the checks that can share a server), held-bound, throughput, latency (leases, timer-prompt and
 # interrupt-prompt, whose bounds are for a server running nothing else), watch-held, deploy (deploy-check, then
 # `shem deploy golem`'s), guard
-# (handover-prompt, then move-guard: they need only two deployments of their own, loaded, not deploy-check's, so the
-# two parts run on two servers in npm run test:parallel), deploys (ticket 13: deploys of other versions of its actors,
+# (handover-prompt: it needs only two deployments of its own, loaded, not deploy-check's, so the two parts run on two
+# servers in npm run test:parallel), deploys (ticket 13: deploys of other versions of its actors,
 # built and deployed in turn, then v1 again). Without the old part, the current app is deployed already (scripts/golem-server.mjs --prebuilt); with
 # SHEM_GOLEM_OLD_APP, the old part deploys the earlier revision from that directory, built there already, and this
 # directory holds the current build.
@@ -68,8 +68,9 @@ fi
 H="${SHEM_GOLEM_HTTP:?run through npm test, which starts a Golem server of its own (scripts/golem-server.mjs)}"
 run=$(date +%s)
 # agents of an earlier revision (the provider before tickets 20 and 26, scripts/old-revision): deploy it, make agents
-# on it (some hung, as they hung then), then build the current code, start a long call through the old router, deploy,
-# and move that call's actor at once; scripts/old-agents.mjs checks them at the end
+# on it (some hung, as they hung then), then build the current code, deploy it leaving them behind, and start a long
+# call through the old router; scripts/old-agents.mjs checks them at the end (served on their old code, then moved by
+# the deploy's move: decisions 509 and 512, ticket 102)
 # (with its permission cards, 5f4810b's: the current ones without what tickets 20, 24 and 26 added, self-view, an
 # inbox's `finish`, the reaper's `reap`, the settler's `settle` and the waker's `wake`, and the pool inboxes' `finishCall`
 # and `pushCall`, and the inboxes' `pushAll`, `pushCallAll` and `waitRoom`, the stream bound's: scripts/old-revision/apply.sh)
@@ -111,16 +112,16 @@ old_phase() { # run, create mode: sets oldmade
   # the current code deployed and loaded first (its first load can take minutes, longer than a router's call: see
   # README, Deploy), then traffic rolled back to the old deployment, whose code is loaded too, for the old router's
   # call, and forward again once that call is in its actor's agent, sent by the old router (old-agents.mjs long-seen
-  # watches the agent's oplog for it, at most 60 s; old-router-end-after-move fails if it was not seen): rolling back or
-  # forward re-activates those revisions, loads nothing, and takes well under a second, so the move comes within the call
-  # (the old agents left on their revision, --skip-agent-updates: what is checked is the router's move of them)
+  # watches the agent's oplog for it, at most 60 s; old-router-call-ends fails if it was not seen): rolling back or
+  # forward re-activates those revisions, loads nothing, and takes well under a second, so the switch comes within the
+  # call (the old agents left on their revision, --skip-agent-updates: what is checked is that they are served there,
+  # and then the deploy's move of them)
   node scripts/deploy.mjs -L --skip-agent-updates >/dev/null
   new=$(node scripts/deployment.mjs)
   golem deploy --revision "$old" -Y -L >/dev/null
   node scripts/old-agents.mjs long "$1" >/dev/null 2>&1 &
   node scripts/old-agents.mjs long-seen "$1" >/dev/null 2>&1 || true
   golem deploy --revision "$new" -Y -L >/dev/null
-  node scripts/old-agents.mjs move-long "$1" >/dev/null 2>&1 || true
 }
 part old && { old_phase "$run" create; echo "# the earlier revision's phase done (its deploys over)"; }
 fail=0
@@ -411,13 +412,11 @@ ngo=$(node scripts/helpers-gone.mjs "${other:-none}" 40 "ShemOtick(\"create:neve
 if [[ -n "$comp" && -n "$other" && "$ng $ngo" != *left* && "$ng $ngo" == *gone* ]]; then echo "ok - never-created-leaves-nothing"
 else echo "not ok - never-created-leaves-nothing: $(echo "$ng $ngo" | grep -v '^gone' | tr '\n' ' ')"; fail=1; fi
 fi
-# agents made on the earlier revision, moved to the current one by the router before it addresses them: the one hung
-# there answers, and a call left by its caller no longer hangs another; a receipt submitted there, re-attached after an
-# interrupted attach, ends interrupted (tickets 20 and 26); another component's agent is moved too; concurrent requests
-# make one move; a router gone mid-move leaves the agent moved; one that cannot be moved is 503 within 60 s, however
-# many requests come, each hearing the move's own outcome; an invocation queued to a hung agent runs after its revert;
-# the old router's call ends after its actor was moved; a settler left in complete_promise is deleted; and a REST call
-# to an API that never answers ends within its bound
+# agents made on the earlier revision, served there by the current router, which moves none and makes no ShemMover (an
+# old router's call, traffic switched forward mid-call, ends too), then moved by the deploy's move but for one hung in
+# its old code's call, which is named as left behind; moved, a call left by its caller no longer hangs another, and a
+# receipt submitted there, re-attached after an interrupted attach, ends interrupted (tickets 20 and 26); a settler left
+# in complete_promise is deleted (decisions 509 and 512, ticket 102)
 if ! part old; then :
 elif echo "$oldmade" | grep -qx "made old agents for $run"; then
   oa=$(checked old-agents-check 3 node scripts/old-agents.mjs check "$run" "${comp:-none}" "${other:-none}" 2>&1) || oafail=1
@@ -460,11 +459,6 @@ part deploy && { checked cli-local-golem 4 node scripts/cli-local-golem.mjs || f
 # as one interrupted mid-turn: a turn ends only once the slot's other watcher has taken over (its own deploy: the
 # guard part, on a server of its own in a parallel run, after the deploy part in npm test)
 part guard && { checked handover-prompt 3 node scripts/handover-prompt.mjs "$run" || fail=1; }
-# a router never moves an actor ahead of its component's current deployment, and only a router of that deployment moves
-# one: one made on the newer deployment's revision while the earlier is current, and one of the earlier deployment that
-# reads the newer as current, each leave their actor where it is and serve it (the two latest deployments, both loaded:
-# handover-prompt's and the one before it, switched between through Golem's REST API; left on the newer)
-part guard && { checked move-guard 2 node scripts/move-guard.mjs "$run" || fail=1; }
 # ticket 13: deploys with work in flight (scripts/deploys.mjs builds and deploys four versions of its actors in turn,
 # each `golem build` and deploy silent for up to a few minutes, then v1 again)
 part deploys && { checked deploys 10 node scripts/deploys.mjs "$run" || fail=1; }

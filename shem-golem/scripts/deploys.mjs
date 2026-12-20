@@ -24,10 +24,9 @@
 //   removed       `hold` removed: B's open invocation of it, and H's request of it by an actor, end Unavailable "no such
 //                 method hold", and so does a new call of it from a caller with the earlier definition over HTTP
 //                 (DG4); the rest of B goes on.
-//   compatible    again, with `--skip-agent-updates`, the agents' REST API behind a proxy that refuses the reads of the
-//                 environment: a router that cannot read the current deployment does not serve an agent behind it,
-//                 but reads again while its time allows, then refuses (503, `Unavailable` `NotMoved`, not run); with
-//                 the reads answered, the agent is moved and served, the refused call not run (DG13).
+//   compatible    again, with `--skip-agent-updates`: an agent behind serves on its old code, the router moving
+//                 nothing and making no ShemMover, until the deploy's move (scripts/update-agents.mjs) moves it (DG13,
+//                 decisions 509 and 512).
 //   v1            put back (the version the rest of the suite runs), whatever this script's end, with
 //                 `--skip-agent-updates`: the deploy says it skipped the step, and the agents stay on the revision
 //                 before (DG8).
@@ -38,7 +37,7 @@
 // Prints `ok - <name>` or `not ok - <name>: ...`; exits non-zero on any failure.
 import { need } from "./env.mjs"
 import assert from "node:assert/strict"
-import { spawn, spawnSync } from "node:child_process"
+import { spawnSync } from "node:child_process"
 import { readFileSync, renameSync, writeFileSync } from "node:fs"
 import { Effect, Layer } from "effect"
 import * as Ch from "effect/Channel"
@@ -148,50 +147,27 @@ const check = async (name, f) => {
 }
 const id = (k) => ({ id: `${k}-${run}` })
 
-const DG13 = "DG13 a router that cannot read the current deployment does not serve an agent behind it: it reads again, then refuses, Unavailable, not run"
-/** Golem's REST API behind a local proxy (scripts/rest-proxy.mjs, a process of its own: this script's event loop waits
- *  on each deploy), which refuses the environment's reads while failing. */
-const envProxy = async () => {
-  const child = spawn("node", [`${dir}scripts/rest-proxy.mjs`, api], { stdio: ["pipe", "pipe", "inherit"] })
-  const port = await new Promise((resolve, reject) => {
-    child.stdout.once("data", (d) => resolve(Number(String(d).trim())))
-    child.once("exit", (code) => reject(new Error(`rest-proxy.mjs exited ${code}`)))
-  })
-  const url = `http://127.0.0.1:${port}`
-  const control = (path, method = "POST") => fetch(`${url}/__proxy/${path}`, { method }).then((r) => r.text())
-  return { url, fail: () => control("fail"), pass: () => control("pass"), refused: async () => Number(await control("refused", "GET")) }
-}
-/** DG13 (`Now`: the definition of the version deployed when it begins, under which its actor takes a state). */
+const DG13 = "DG13 an agent behind serves on its old code until the deploy moves it: the router serves it there and moves nothing, no ShemMover is made, and the deploy's move then moves it"
+/** DG13 (`Now`: the definition of the version deployed when it begins, under which its actor takes a state): decisions
+ *  509 and 512, ticket 102. */
 const dg13 = async (Now) => {
-  // DG13: the agents' REST API behind a proxy of this script's, which refuses the reads of the environment while
-  // `failEnv` (the router reads the current deployment so, `deployed` in src/shem-golem.ts)
-  const proxy = await envProxy()
-  try {
-    await go(Actor.client(Now)(id("r")).add({ by: 2 }), [Now])
-    deploy("compatible", ["--skip-agent-updates"], { SHEM_GOLEM_AGENT_API_URL: proxy.url })
-    await check(DG13, async () => {
-      const now = await mainComponent()
-      const r0 = await meta(now.id, dplName("r"))
-      assert.ok(r0 !== undefined && Number(r0.componentRevision) < now.revision, `the control: its agent behind the router (r${r0?.componentRevision}, current ${now.revision})`)
-      await proxy.fail()
-      const t = Date.now()
-      const refused = await go(Effect.map(Effect.exit(within(Actor.client(Counter)(id("r")).add({ by: 1 }), 59)), describe))
-      const took = Date.now() - t
-      assert.match(refused, /^unavailable \(not run\): \S+ runs revision \d+, earlier than this router's \d+, and its component's current deployment could not be read/, `refused, not run: ${refused}`)
-      const refusedReads = await proxy.refused()
-      assert.ok(refusedReads >= 2, `the read tried again (${refusedReads} refused)`)
-      assert.ok(took < 59_000, `within Golem's 60 s (${took} ms)`)
-      const r1 = await meta(now.id, dplName("r"))
-      assert.equal(Number(r1.componentRevision), Number(r0.componentRevision), "the agent not moved")
-      await proxy.pass()
-      assert.equal(await go(within(Actor.client(Counter)(id("r")).get())), 2, "the refused call did not run; with the read answered, the agent is moved and served")
-      const r2 = await meta(now.id, dplName("r"))
-      assert.equal(Number(r2.componentRevision), now.revision, "moved to the current revision")
-    })
-  } finally {
-    // (the proxy kept until this script ends: the movers made through it delete themselves through it, REAP_DELAY on)
-    await proxy.pass()
-  }
+  await go(Actor.client(Now)(id("r")).add({ by: 2 }), [Now])
+  deploy("compatible", ["--skip-agent-updates"])
+  await check(DG13, async () => {
+    const now = await mainComponent()
+    const r0 = await meta(now.id, dplName("r"))
+    assert.ok(r0 !== undefined && Number(r0.componentRevision) < now.revision, `the control: its agent behind the router (r${r0?.componentRevision}, current ${now.revision})`)
+    assert.equal(await go(within(Actor.client(Counter)(id("r")).get())), 2, "served where it is")
+    const r1 = await meta(now.id, dplName("r"))
+    assert.equal(Number(r1.componentRevision), Number(r0.componentRevision), "served on its old code: the router moved nothing")
+    const movers = (await agents(now.id)).map((w) => w.agentId.agentId).filter((n) => n.startsWith("ShemMover("))
+    assert.deepEqual(movers, [], "no ShemMover left or made by the request")
+    const moved = spawnSync("node", ["scripts/update-agents.mjs", now.id], { cwd: dir, encoding: "utf8" })
+    assert.equal(moved.status, 0, `the deploy's move: ${(moved.stderr || moved.stdout).slice(-400)}`)
+    const r2 = await meta(now.id, dplName("r"))
+    assert.equal(Number(r2.componentRevision), now.revision, "moved by the deploy's move")
+    assert.equal(await go(within(Actor.client(Counter)(id("r")).get())), 2, "its state kept")
+  })
 }
 const DG12 = "DG12 an actor refuses a helper's wake-up of another Shem protocol, and says so; one of its own protocol it takes"
 /** DG12: an old helper's wake-up (decision 409's extension 9, `PROTOCOL` in src/shem-golem.ts). */

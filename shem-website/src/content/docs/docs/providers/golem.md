@@ -439,10 +439,8 @@ well-known local admin token, which is public.
 
 A `ShemReaper` agent deletes each call's helpers about two seconds after
 the call ends, once their last invocation has returned, and then deletes
-itself. The router's `ShemMover` (one per agent it moves to new code)
-deletes itself once it has had no move for two seconds, none is queued
-and it has no resume left to make, never during a move (if Golem's REST
-API refuses the deletion five times, it logs that and stays). A
+itself. A `ShemMover` is only the deploy's loader, a throwaway agent the
+deploy makes and deletes. A
 `ShemSettler` (one per call of an earlier revision's router that the
 new code ends) is looked at every 10 s and deleted once it is done, or
 once that router has ended, even if it is left waiting on it; never
@@ -691,16 +689,13 @@ says which.
   finishes on the code it began with. To skip the step, deploy with
   `npm run deploy -- -L --skip-agent-updates` (or
   `SHEM_GOLEM_SKIP_AGENT_UPDATES=1`): the agents stay where they are,
-  and the deploy says so. The router still moves an actor's agent it
-  addresses, but an actor reached only by other actors, timers or
-  receipts keeps its old code.
-- The router never sends a request to an agent left on a revision
-  earlier than both its component's current deployment's and its own.
-  When it cannot read the current deployment, it serves only an agent at
-  or past its own revision. It tries the read again while the request's
-  time allows, and then refuses: 503 with `Unavailable` (reason
-  `NotMoved`, not run), which `Http.provider` callers hear as
-  `Unavailable`.
+  and the deploy says so: each serves on its old code until a later
+  deploy moves it.
+- An agent the deploy has not moved yet serves on its old code: the
+  router sends a request to it where it is and moves nothing (decisions
+  509 and 512). Before ticket 102, the router moved such an agent first,
+  through a `ShemMover` of its own, and read the environment's current
+  deployment on the request's path to do it.
 - Shem's helpers (an actor's wakers, a caller's word that room has come)
   carry the version of Shem's Golem protocol. An actor refuses a
   helper's wire of another protocol, as Cluster refuses a runner of
