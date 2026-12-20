@@ -212,14 +212,21 @@ await check("no-movers", async () => {
 await check("old-agents-moved-by-the-deploy", async () => {
   const moved = spawnSync("node", [new URL("./update-agents.mjs", import.meta.url).pathname, main, otherComponent], { encoding: "utf8", timeout: 240000, killSignal: "SIGKILL" })
   const said = `${moved.stdout}${moved.stderr}`
-  assert.equal(moved.status, 0, `the deploy's move exited ${moved.status}: ${said.slice(-600)}`)
+  // (decision 508: an agent left behind makes the move exit 1, naming it. Left: run+7, wedged in `complete_promise` to
+  // its gone router, which Golem refuses to update (500, "an ephemeral agent cannot accept another invocation"); and
+  // run+1, hung in a call, its update queued, not applied in the move's bound)
+  assert.equal(moved.status, 1, `the deploy's move exited ${moved.status}, not 1: ${said.slice(-600)}`)
+  const refused = said.split("\n").filter((l) => l.includes(": refused: "))
+  assert.ok(refused.length === 1 && refused[0].includes(alarm(run + 7)), `run+7 alone named as refused: ${refused.join("\n")}`)
+  const late = said.split("\n").filter((l) => l.includes("not yet on revision"))
+  assert.ok(late.length === 1 && late[0].includes(alarm(run + 1)) && !late[0].includes(alarm(run + 2)) && !late[0].includes(alarm(run + 4)), `run+1 alone named as not moved: ${late.join("\n")}`)
+  assert.ok(!said.includes("failed, so it stays on its old code"), `an update failed: ${said.slice(-600)}`)
   for (const [component, name] of [[main, alarm(run + 2)], [main, alarm(run + 4)], [otherComponent, otherName]]) {
     const a = await agent(component, name)
     assert.equal(a.componentRevision, a.current, `${name} not moved: ${a.componentRevision}`)
   }
   const hung = await agent(main, alarm(run + 1))
   assert.ok(hung.componentRevision < hung.current, `the hung agent was moved: ${hung.componentRevision}`)
-  assert.ok(said.includes("not yet on revision") && said.includes(alarm(run + 1)), `the hung agent not named as left behind: ${said.slice(-600)}`)
 })
 // moved, an agent made before ticket 26 no longer hangs when its caller goes: a later call answers at once
 await check("old-agent-caller-gone-then-end", async () => {
@@ -333,4 +340,11 @@ const watchedBusy = async (owner) => {
 }
 await check("settler-watch-busy-kept", () => watchedBusy((router) => router))
 await check("settler-watch-unread-router-kept", () => watchedBusy((router) => ({ ...router, componentId: { uuid: { highBits: { $bigint: "1" }, lowBits: { $bigint: "2" } } } })))
+// this script's own deliberately wedged agents deleted (run+1 hung in a call, run+7 left in `complete_promise` if the
+// watch has not deleted it): Golem refuses to update them, so left behind they make every later deploy's move exit 1
+// (decision 508), and the parts after this one deploy onto an environment that must be clean (test cleanup, not a helper)
+for (const name of [alarm(run + 1), alarm(run + 7)]) {
+  const r = await fetch(`${api}/v1/components/${main}/workers/${encodeURIComponent(name)}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } }).catch((e) => ({ status: 0, text: async () => String(e) }))
+  if (r.status !== 200 && r.status !== 404) { failed = true; console.log(`not ok - old-agents-cleanup: ${name} not deleted: ${r.status} ${(await r.text()).slice(0, 300)}`) }
+}
 process.exit(failed ? 1 : 0)

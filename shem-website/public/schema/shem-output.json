@@ -1917,6 +1917,125 @@
       "additionalProperties": true,
       "description": "a call's end with its result (as an attach's last line spells it)"
     },
+    "RolledBackGolem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "created": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "current": {
+          "type": "boolean"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "revision": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "revision"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "agents": {
+          "type": "object",
+          "properties": {
+            "moved": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "skipped": {
+              "type": "boolean"
+            },
+            "failed": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LeftBehind"
+              }
+            },
+            "undecodable": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Undecodable"
+              }
+            }
+          },
+          "required": [
+            "moved",
+            "skipped",
+            "failed",
+            "undecodable"
+          ],
+          "additionalProperties": true
+        },
+        "dryRun": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "created",
+        "current",
+        "message",
+        "revisions"
+      ],
+      "additionalProperties": true,
+      "description": "rollback golem: the deployment now current, as deployments golem lists it, and Shem's agents (moved: the updates asked; skipped with --skip-agent-updates; failed: those left on another revision, exit 1; undecodable: each moved actor whose state the rolled-back code cannot read, not hosted, its calls answering Unavailable, exit 1); --dry-run: the deployment it would make current, with dryRun and no agents"
+    },
     "Serving": {
       "type": "object",
       "properties": {
@@ -2381,6 +2500,35 @@
       ],
       "additionalProperties": true,
       "description": "what was unavailable: an actor or function, its name, the reason (tagged) and whether the call ran"
+    },
+    "Undecodable": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "agent",
+        "actor",
+        "key",
+        "reason"
+      ],
+      "additionalProperties": true,
+      "description": "an actor whose state the code now running cannot read: its component, its agent, the actor and key, and why"
     },
     "Unsupported": {
       "type": "object",
@@ -3068,7 +3216,7 @@
       }
     },
     "rollback": {
-      "description": "rollback needs a platform: usage mistakes only (see rollback cloudflare)",
+      "description": "rollback needs a platform: usage mistakes only (see rollback cloudflare, rollback golem)",
       "stdoutJson": "never",
       "stdout": {
         "description": "text, not JSON: nothing"
@@ -3076,6 +3224,18 @@
       "stderr": {
         "$ref": "#/$defs/Message"
       }
+    },
+    "rollback golem": {
+      "description": "the deployment now current, with Shem's agents (--dry-run: the one it would make current, with dryRun)",
+      "stdoutJson": "always",
+      "stdout": {
+        "$ref": "#/$defs/RolledBackGolem"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      },
+      "passthrough": "shem-golem's rollback",
+      "prompt": "before it rolls back, without --yes"
     },
     "rollback cloudflare": {
       "description": "the deployment now current (--dry-run: the one it would make current, with dryRun)",

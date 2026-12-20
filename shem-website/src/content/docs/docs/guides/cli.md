@@ -1998,9 +1998,9 @@ actor's state Schema is not possible; `rollback` says so on stderr each
 time.
 :::
 
-There is no local form: Miniflare keeps no deployments. `rollback
-golem` is not available yet. Memory, SQLite and Cluster have no
-deployments, and the commands point at `shem serve`.
+There is no local form: Miniflare keeps no deployments. Memory, SQLite
+and Cluster have no deployments, and the commands point at `shem
+serve`.
 `--url`, `--header`, `--provider`, `--app` and `--target` are refused,
 and so is `--skip-agent-updates` (Golem's: Cloudflare has no agents to
 move).
@@ -2045,6 +2045,60 @@ mistake (`-L`, `-C` and `-E` together, no `golem.yaml`, an unknown
 environment, `golem` missing or not 1.6, shem-golem missing or too old,
 `--url`, `--app`); 3 Golem was not reached; 4 its credentials were
 refused.
+
+### On Golem: `shem rollback golem`
+
+`shem rollback golem [<to>] [-L | -C | -E <env>]` makes an earlier
+deployment of the environment current again, then moves Shem's agents
+to it. `<to>` is a deployment revision as `deployments golem` prints
+it; left out, it is the latest deployment before the current one.
+Golem's rollback switches the environment and loads nothing. Then the
+deploy's own move runs (the same step `shem deploy golem` ends with):
+every Shem actor's agent not on the rolled-back revision of its
+component, newer or older, gets a manual update to it, from Shem's
+snapshot, applied when the agent next wakes, and each idle function
+worker gets an automatic one. Until the move reaches an agent, it
+serves its code where it is, as after a deploy.
+
+```sh
+shem rollback golem -L --yes
+# stderr: shem: making deployment 11 current (Golem's rollback: it loads
+#               nothing), then moving Shem's agents to it
+#         shem-golem rollback: switching environment ... from deployment 12 to 11
+#         shem-golem update-agents: agents:main: 2 Shem agents off (2 above
+#               it) revision 6; 2 updates asked, 2 applied, ...
+#         shem: note: state is not rolled back: ...
+# {"id":"11","created":null,"current":true,"message":null,
+#  "revisions":[{"name":"agents:main","revision":6}],
+#  "agents":{"moved":2,"skipped":false,"failed":[]}}
+```
+
+It prints the deployment now current, as `deployments golem --json`
+lists it, with `agents`: `moved` (the updates asked), `skipped` (true
+with `--skip-agent-updates`, which leaves every agent where it is),
+`failed` (each agent Golem would not move, `{component, agent,
+reason}`) and `undecodable` (below). `--dry-run` prints the deployment
+it would make current with `"dryRun": true` and changes nothing. It
+asks first on a terminal; `--yes` skips the question, and off a
+terminal it is required. As `deployments golem`, it reads no module.
+
+State is not rolled back here either. A moved actor keeps its state,
+and if the earlier code cannot decode its snapshot, the actor is not
+hosted and its calls answer `Unavailable` (`StateUndecodable`), as
+after a deploy. So once the agents are moved, `rollback golem` asks
+each moved actor for its inspection (`golem agent invoke ... inspect`,
+which wakes it, so its update applies first) and names each whose
+state the rolled-back code cannot read: on stderr and in
+`agents.undecodable`, `{component, agent, actor, key, reason}`, with
+exit 1. An actor that does not answer is named in `agents.failed`.
+
+Exit codes: 0 rolled back and every agent moved (or skipped); 1 Golem
+refused the switch, or the deployment is current but an agent was left
+(each named on stderr and in `agents.failed`) or an actor's state does
+not decode under it (each named in `agents.undecodable`); 2 a usage mistake (`<to>`
+naming no deployment, or the current one; no earlier deployment;
+nothing deployed; off a terminal without `--yes`; as `deployments
+golem`'s); 3 Golem was not reached; 4 its credentials were refused.
 
 ## Coding agents: `shem mcp`
 
@@ -2573,6 +2627,7 @@ adding optional fields.
 | `deployments cloudflare --json` | an array of `Deployment` |
 | `deployments golem --json` | an array of `DeploymentGolem` |
 | `rollback cloudflare` | `Deployment` (`dryRun` with `--dry-run`) |
+| `rollback golem` | `RolledBackGolem`, each actor not read an `Undecodable` |
 | `init --json` | `Initialized` |
 | `doctor --json` | `Doctor` |
 | `mcp` | `JsonRpc`, MCP's messages only |

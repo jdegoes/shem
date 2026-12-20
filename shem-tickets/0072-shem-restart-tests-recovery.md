@@ -1,15 +1,15 @@
 ---
 id: 72
 title: "shem restart tests recovery"
-state: in-progress
+state: closed
 kind: feature
 area: [core, provider-sqlite, provider-golem, docs]
 assignee: agent (ticket 72)
 created: 2026-12-16
-updated: 2026-12-19
+updated: 2026-12-20
 decisions: [495]
-resolution: null
-closed_by: null
+resolution: done
+closed_by: ff022e02
 ---
 
 ## Problem
@@ -339,3 +339,12 @@ EXAMPLES
   passes there.
   Documented in guides/cli.md, the Shem guide and the Providers
   overview.
+
+- 2026-12-20: criterion 10 passed on a server, in
+  main-18's deploy-part slot (`SHEM_GOLEM_PARTS=deploy`, one server at
+  nice 19, Golem 1.6.4, from a clean worktree at ce89fec9: 41 ok, 0 not
+  ok, no G34): CLI-GLS3
+  restarted an idle counter's agent gracefully and with `--crash`
+  (`"cut": false`), its state kept, through `serve --provider
+  golem-local --golem-server`. Every criterion is met (5 with ticket
+  67, 9 with ticket 57, 10 now): closed.

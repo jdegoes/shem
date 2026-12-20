@@ -5,7 +5,8 @@
 // shem-deploys-golem-updates.md). So after a deploy, for each component, this:
 //
 // - lists the component's agents through Golem's REST API (`workers/find`, paged; never `golem agent list`), and
-//   keeps those below the component's current revision;
+//   keeps those not on the component's revision in the deployment (below it after a deploy; above it after a rollback,
+//   deploy.mjs's `rollback`, which moves them back);
 // - asks for a manual update (Golem saves the agent's snapshot, Shem's whole host, and loads it on the new code) of
 //   each actor agent (an agent type with Shem's actor methods `deliver`, `exists` and `waiting`), with wake-up
 //   disabled: a suspended agent takes it when something next wakes it (a call, a timer, a message), a running one at
@@ -43,12 +44,13 @@ const kindOf = (t) => {
  * Moves the Shem agents of each of `components` (`{ name, id, revision, types }`: `types`, its agent types as Golem's
  * REST API or CLI lists them, `{ type_name, methods, description }`) to `revision`. `rest(path, init)` calls Golem's REST
  * API (`/v1/<path>`, JSON, throwing on a status that is not 2xx); `say` reports, `err` says what went wrong. Returns
- * `{ clean, moved, failed }`: whether every update asked was taken and none failed, how many updates were asked, and
- * each agent refused or failed, `{ component, agent, reason }` (each also said on `err`).
+ * `{ clean, moved, failed, actors }`: whether every update asked was taken and none failed, how many updates were asked,
+ * each agent refused or failed, `{ component, agent, reason }` (each also said on `err`), and each actor agent whose
+ * update was asked and has not failed, `{ component, agent }` (`rollback` asks each whether its code reads its state).
  */
 export const updateAgents = async ({ rest, say, err = (s) => console.error(s), components, bound = 60_000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) => {
   let clean = true, moved = 0
-  const left = []
+  const left = [], actors = []
   for (const c of components) {
     const t0 = Date.now()
     const kinds = new Map()
@@ -66,7 +68,8 @@ export const updateAgents = async ({ rest, say, err = (s) => console.error(s), c
       const name = a.agentId?.agentId ?? ""
       const type = name.slice(0, name.indexOf("("))
       const kind = kinds.get(type)
-      return kind !== undefined && Number(a.componentRevision) < Number(c.revision) ? [{ name, kind, status: a.status }] : []
+      // (not on the revision: below it after a deploy, above it after a rollback, `rollback`)
+      return kind !== undefined && Number(a.componentRevision) !== Number(c.revision) ? [{ name, kind, status: a.status, above: Number(a.componentRevision) > Number(c.revision) }] : []
     })
     const asked = [], refused = [], skipped = [], already = []
     for (const a of old) {
@@ -111,9 +114,11 @@ export const updateAgents = async ({ rest, say, err = (s) => console.error(s), c
     }
     const waiting = asked.length - applied.size - failed.length
     moved += asked.length
+    for (const a of asked) if (a.kind === "actor" && !failed.some((f) => f.startsWith(`${a.name}:`))) actors.push({ component: c.name, agent: a.name })
     // (one not suspended whose update neither applied nor failed within the bound: named, as it may still run old code)
     const late = watched.filter((a) => !applied.has(a.name) && !failed.some((f) => f.startsWith(`${a.name}:`))).map((a) => `${a.name} (${a.status})`)
-    say(`${c.name}: ${old.length} Shem agents below revision ${c.revision}; ${asked.length} updates asked, ${applied.size} applied, ${waiting} queued (applied as each wakes), in ${Date.now() - t0} ms` +
+    const above = old.filter((a) => a.above).length
+    say(`${c.name}: ${old.length} Shem agents ${above === 0 ? "below" : `off (${above} above it)`} revision ${c.revision}; ${asked.length} updates asked, ${applied.size} applied, ${waiting} queued (applied as each wakes), in ${Date.now() - t0} ms` +
       (skipped.length > 0 ? `; ${skipped.length} running function calls left to finish on their code` : "") +
       (already.length > 0 ? `; ${already.length} at the revision already when asked (${already.join(", ")})` : ""))
     if (late.length > 0) err(`shem-golem update-agents: ${c.name}: not yet on revision ${c.revision} after ${bound} ms (queued, applied at its next idle moment): ${late.join(", ")}`)
@@ -123,5 +128,5 @@ export const updateAgents = async ({ rest, say, err = (s) => console.error(s), c
       for (const f of failed) err(`shem-golem update-agents: ${c.name}: failed, so it stays on its old code: ${f}`)
     }
   }
-  return { clean, moved, failed: left }
+  return { clean, moved, failed: left, actors }
 }

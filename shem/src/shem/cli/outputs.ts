@@ -161,6 +161,14 @@ const DeploymentGolem = Schema.Struct({
   id: Schema.String, created: Schema.NullOr(Schema.String), current: Schema.Boolean, message: Schema.NullOr(Schema.String),
   revisions: Schema.Array(Schema.Struct({ name: Schema.String, revision: Schema.Number }))
 }).annotate({ identifier: "DeploymentGolem", description: "a deployment Golem keeps of an environment: id (its deployment revision, which golem deploy --revision takes), created (RFC 3339) when Golem says it, else null, whether it is the current one, its version label or null, and each component's revision in it" })
+const Undecodable = Schema.Struct({ component: Schema.String, agent: Schema.String, actor: Schema.String, key: Schema.String, reason: Schema.String })
+  .annotate({ identifier: "Undecodable", description: "an actor whose state the code now running cannot read: its component, its agent, the actor and key, and why" })
+const RolledBackGolem = Schema.Struct({
+  id: Schema.String, created: Schema.NullOr(Schema.String), current: Schema.Boolean, message: Schema.NullOr(Schema.String),
+  revisions: Schema.Array(Schema.Struct({ name: Schema.String, revision: Schema.Number })),
+  agents: Schema.optionalKey(Schema.Struct({ moved: Schema.Number, skipped: Schema.Boolean, failed: Schema.Array(LeftBehind), undecodable: Schema.Array(Undecodable) })),
+  dryRun: Schema.optionalKey(Schema.Literal(true))
+}).annotate({ identifier: "RolledBackGolem", description: "rollback golem: the deployment now current, as deployments golem lists it, and Shem's agents (moved: the updates asked; skipped with --skip-agent-updates; failed: those left on another revision, exit 1; undecodable: each moved actor whose state the rolled-back code cannot read, not hosted, its calls answering Unavailable, exit 1); --dry-run: the deployment it would make current, with dryRun and no agents" })
 const Reload = Schema.Union([
   Schema.Struct({ reloaded: Schema.Literal(true), ms: Schema.Number }),
   Schema.Struct({ reloaded: Schema.Literal(false), stage: Schema.Literals(["build", "load", "start"]), error: Schema.String })
@@ -253,7 +261,8 @@ export const OUTPUTS = {
   deployments: out("deployments needs a platform: usage mistakes only (see deployments cloudflare, deployments golem)", "never", Text("nothing"), Message),
   "deployments cloudflare": out("--json: the Worker's deployments, newest first; one line each otherwise (id, created, current, message)", "--json", Schema.Array(Deployment), Message),
   "deployments golem": out("--json: the environment's deployments, newest first; one line each otherwise (id, created, current, message)", "--json", Schema.Array(DeploymentGolem), Message),
-  rollback: out("rollback needs a platform: usage mistakes only (see rollback cloudflare)", "never", Text("nothing"), Message),
+  rollback: out("rollback needs a platform: usage mistakes only (see rollback cloudflare, rollback golem)", "never", Text("nothing"), Message),
+  "rollback golem": out("the deployment now current, with Shem's agents (--dry-run: the one it would make current, with dryRun)", "always", RolledBackGolem, Message, "shem-golem's rollback", "before it rolls back, without --yes"),
   "rollback cloudflare": out("the deployment now current (--dry-run: the one it would make current, with dryRun)", "always", Deployment, Message, "Wrangler's output", "before it rolls back, without --yes"),
   init: out("--json: the folder, files and next commands; the files and next commands as text otherwise", "--json", Initialized, Message),
   doctor: out("--json: the checks; a report otherwise", "--json", Doctor, Message),

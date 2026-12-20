@@ -448,9 +448,9 @@ part deploy && { checked deploy-check 4 node scripts/deploy-check.mjs || fail=1;
 # deploy moving agents with traffic held, --skip-agent-updates, --plan, an agent left behind exiting 1, no server
 # exiting 3), and an application of `shem init`'s with no golem.yaml, its component generated
 # (scripts/cli-deploy-generated.mjs: golem.yaml written once, called through the router, a method changed and deployed
-# again)
+# again, the deployments listed, a failed start, and `shem rollback golem` across a state Schema change)
 part deploy && { checked cli-deploy 4 node scripts/cli-deploy.mjs || fail=1; }
-part deploy && { checked cli-deploy-generated 4 node scripts/cli-deploy-generated.mjs || fail=1; }
+part deploy && { checked cli-deploy-generated 8 node scripts/cli-deploy-generated.mjs || fail=1; }
 # `shem ... --provider golem-local --golem-server` (ticket 57; scripts/cli-local-golem.mjs on this run's server):
 # call, create, submit and trigger as on memory, keys and receipts kept across commands, and serve answering --url
 # commands (its standalone case, a throwaway server of its own, runs only when the script is run alone)

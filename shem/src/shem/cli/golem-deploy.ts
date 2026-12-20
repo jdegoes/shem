@@ -250,7 +250,28 @@ export interface GolemDeployer {
     readonly cwd: string
     readonly env: Readonly<Record<string, string | undefined>>
   }) => Promise<GolemHistory>
+  /** Makes an earlier deployment current and moves Shem's agents to it (ticket 77): never rejects but for a bug. An
+   *  older shem-golem has none. */
+  readonly rollback?: (options: {
+    readonly args: ReadonlyArray<string>
+    readonly cwd: string
+    readonly env: Readonly<Record<string, string | undefined>>
+    readonly to: number | undefined
+    readonly skipAgentUpdates: boolean
+    readonly out: (line: string) => void
+    readonly err: (line: string) => void
+  }) => Promise<GolemRollbackResult>
 }
+/** What shem-golem's `rollback` resolves to (its deploy.mjs says each field). */
+export interface GolemRollbackResult {
+  readonly code: number
+  readonly failure: { readonly kind: string; readonly message: string } | null
+  readonly deployment: GolemHistory["deployments"][number] | null
+  readonly previous: GolemHistory["deployments"][number] | null
+  readonly agents: { readonly moved: number; readonly skipped: boolean; readonly failed: ReadonlyArray<LeftBehind>; readonly undecodable?: ReadonlyArray<Undecodable> }
+}
+/** An actor the rolled-back code cannot read: its component and agent, the actor and key, and why. */
+export interface Undecodable { readonly component: string; readonly agent: string; readonly actor: string; readonly key: string; readonly reason: string }
 /** What shem-golem's `deployments` resolves to. */
 export interface GolemHistory {
   readonly environment: string

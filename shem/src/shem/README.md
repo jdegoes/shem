@@ -2434,7 +2434,24 @@ shem skill --path                              # the skill for coding agents' fo
   "revisions"}`, `revisions` each component's revision in it. It reads
   no module; a generated component is read where `deploy golem` roots
   it. Exit 3 Golem not reached, 4 credentials refused, 2 a usage
-  mistake. `rollback golem` is not available yet.
+  mistake.
+  **`rollback golem [to]`** makes an earlier deployment current
+  (Golem's rollback, which loads nothing; `to` a deployment revision,
+  default the latest before the current), then moves Shem's agents to
+  it with the deploy's own move: each agent not on the component's
+  revision in that deployment, newer or older, is updated to it
+  (`--skip-agent-updates` leaves them). It prints the deployment now
+  current with `agents` (`moved`, `skipped`, `failed`, `undecodable`);
+  `--dry-run`
+  prints the one it would make current with `"dryRun": true`. It asks
+  on a terminal; `--yes` skips that, and off a terminal is required.
+  State is not rolled back: a moved actor whose snapshot the earlier
+  code cannot decode is not hosted and answers `Unavailable`; the
+  rollback asks each moved actor's `inspect` (which wakes it, its
+  update applied first) and names each such actor on stderr and in
+  `agents.undecodable`. Exit 1 Golem refused the switch, an agent was
+  left, or an actor's state does not decode (each named), 2 a usage
+  mistake, 3 Golem not reached, 4 credentials refused.
 - **`deployments cloudflare`** lists the Worker's deployments (`wrangler
   deployments list --json`), newest first, one line each: the version
   it serves (its id), when (RFC 3339), `current` on the current one,
@@ -2467,8 +2484,7 @@ shem skill --path                              # the skill for coding agents' fo
   refused; 1 the rollback refused (Cloudflare refuses one across a
   change of the Durable Object classes, which for Shem is only the
   first deploy's). There is no local form: Miniflare keeps no
-  deployments. `deployments golem` and `rollback golem` are not
-  available yet; memory, SQLite and Cluster have no deployments and
+  deployments. Memory, SQLite and Cluster have no deployments and
   name `shem serve`.
 - **`mcp`** serves the application to a coding agent over MCP on stdio
   (Effect AI's `McpServer`, as `Mcp.serve`), until the client closes

@@ -14,6 +14,12 @@
 //   CLI-DG4  a third deploy, its implementations' Layer failing as the component initializes, exits 3 saying the
 //            application did not start and why, without waiting for a load that cannot come; the deployment before it
 //            still serves (criterion 9).
+//   CLI-DG5  `shem rollback golem` (ticket 77, criteria 2 to 4; ticket 76, criterion 13). Code A (a counter counting by 1
+//            and a ticker, a user timer every 1500 ms) is deployed, an actor X made and a ticker started; code B (the
+//            counter counting by 100, its state Schema a struct, so A cannot read a state B writes) is deployed, and an
+//            actor Y made on it. `--dry-run` changes nothing; `rollback golem -L --yes --json` makes A's deployment
+//            current, moves the agents back, names Y in agents.undecodable and on stderr and exits 1; X answers with
+//            A's code, Y answers Unavailable, and the ticker's timer still rings.
 //
 // The router's URL is the one golem.yaml gives (`agents.localhost:9006/shem`, Golem's domain for it); the throwaway
 // server listens on a port of its own (SHEM_GOLEM_HTTP's), which the written golem.yaml does not name, so the calls go
@@ -134,6 +140,82 @@ runWithChildren(async (spawn) => {
   assert.ok(Date.now() - t0 < 5 * 60_000, `not held to the load's bound (${Date.now() - t0} ms)`)
   assert.deepEqual(await call("counter", '{"start":0}', "next"), ["21"], "the deployment before it still serves")
   writeFileSync(impl, working)
-  proxy.close()
   console.log("ok - CLI-DG4 a deploy whose implementations' Layer fails as the component initializes exits 3, saying the application did not start and why, at once; the deployment before it still serves (criterion 9)")
+
+  // ---- CLI-DG5
+  const defs = join(app, "src", "definitions.ts")
+  writeFileSync(defs, readFileSync(defs, "utf8") + `
+/** A ticker: counts its timer's rings, one every \`every\` milliseconds. */
+export const Ticker = Actor.define("ticker", { make: { every: Schema.Number }, methods: { ticks: { result: Schema.Number } } })
+`)
+  const code = (counter) => `import { Effect, Layer, Schema } from "effect"
+import { Actor, Call, Fn, ShemProvider, Timer } from "shem"
+import { Counter, Greet, Ticker } from "./definitions.js"
+${counter}
+const ticker = Actor.implement(Ticker)({
+  state: Schema.Number,
+  calls: { wait: Call.one(Timer.Sleep) },
+  on: {
+    start: ({ argument, request }) => ({ state: 0, do: [request.wait({ millis: argument.every })] }),
+    response: { wait: ({ state, argument, request }) => ({ state: state + 1, do: [request.wait({ millis: argument.every })] }) }
+  },
+  methods: { ticks: ({ state, succeed }) => [succeed(state)] }
+})
+const greet = Fn.implement(Greet)(({ name }) => Effect.succeed(\`Hello, \${name}!\`))
+export const implementations = Layer.mergeAll(ShemProvider.host(counter), ShemProvider.host(ticker), greet)
+`
+  const codeA = code(`const counter = Actor.implement(Counter)({
+  state: Schema.Number,
+  on: { start: ({ argument }) => ({ state: argument.start }) },
+  methods: {
+    next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
+    add: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] })
+  }
+})`)
+  const codeB = code(`const counter = Actor.implement(Counter)({
+  state: Schema.Struct({ n: Schema.Number }),
+  on: { start: ({ argument }) => ({ state: { n: argument.start } }) },
+  methods: {
+    next: ({ state, succeed }) => ({ state: { n: state.n + 100 }, do: [succeed(state.n + 100)] }),
+    add: ({ state, argument, succeed }) => ({ state: { n: state.n + argument.by }, do: [succeed(state.n + argument.by)] })
+  }
+})`)
+  writeFileSync(impl, codeA)
+  await npm("run", "build")
+  await deploy("code A")
+  const A = Number(JSON.parse((await shem("deployments", "golem", "-L", "--json")).out.join("\n")).find((d) => d.current).id)
+  assert.deepEqual(await call("counter", '{"start":1000}', "next"), ["1001"], "X, made on A")
+  await call("ticker", '{"every":1500}', "ticks")
+  writeFileSync(impl, codeB)
+  await npm("run", "build")
+  await deploy("code B")
+  assert.deepEqual(await call("counter", '{"start":5000}', "next"), ["5100"], "Y, made on B")
+  const ticksBefore = Number((await call("ticker", '{"every":1500}', "ticks"))[0])
+  // (--dry-run: nothing changed)
+  const dry = await shem("rollback", "golem", "-L", "--dry-run")
+  assert.equal(dry.code, 0, `--dry-run: ${dry.err.join("\n")}`)
+  assertOutput(outputSchema(), ["rollback", "golem", "-L", "--dry-run"], dry)
+  const planned = JSON.parse(dry.out.join("\n"))
+  assert.deepEqual([Number(planned.id), planned.dryRun, planned.current], [A, true, false], "--dry-run names A's deployment")
+  assert.notEqual(Number(JSON.parse((await shem("deployments", "golem", "-L", "--json")).out.join("\n")).find((d) => d.current).id), A, "--dry-run changed nothing")
+  // (the rollback)
+  const back = await shem("rollback", "golem", "-L", "--yes", "--json")
+  assertOutput(outputSchema(), ["rollback", "golem", "-L", "--yes", "--json"], back)
+  const rolled = JSON.parse(back.out.join("\n"))
+  assert.equal(back.code, 1, `exit 1, Y named: ${back.err.slice(-20).join("\n")}`)
+  assert.deepEqual([Number(rolled.id), rolled.current], [A, true], "A's deployment current")
+  assert.ok(rolled.agents.moved >= 3, `X, Y and the ticker moved back: ${JSON.stringify(rolled.agents)}`)
+  assert.deepEqual(rolled.agents.failed, [], "none left")
+  assert.deepEqual(rolled.agents.undecodable.map((u) => [u.actor, u.key]), [["counter", 'arg:{"start":5000}']], `Y named in agents.undecodable: ${JSON.stringify(rolled.agents.undecodable)}`)
+  assert.ok(back.err.some((l) => /not hosted: the rolled-back code cannot read counter .*5000.*'s state, so its calls answer Unavailable/.test(l)), `Y named on stderr: ${back.err.join("\n")}`)
+  assert.deepEqual(await call("counter", '{"start":1000}', "next"), ["1002"], "X answers with A's code, its state kept")
+  const y = await shem("call", "counter", '{"start":5000}', "next", "--url", url)
+  assert.notEqual(y.code, 0, "Y does not answer")
+  assert.match(y.err.join("\n"), /Unavailable|unavailable/, `Y answers Unavailable: ${y.err.join("\n")}`)
+  assert.match(y.err.join("\n"), /StateUndecodable|does not decode/, `its reason: ${y.err.join("\n")}`)
+  await new Promise((done) => setTimeout(done, 4000))
+  const ticksAfter = Number((await call("ticker", '{"every":1500}', "ticks"))[0])
+  assert.ok(ticksAfter > ticksBefore, `the ticker's timer rings on A's code: ${ticksBefore} then ${ticksAfter}`)
+  proxy.close()
+  console.log("ok - CLI-DG5 rollback golem makes the earlier deployment current (--dry-run changing nothing), moves the agents back, names the actor whose state the earlier code cannot read (agents.undecodable, stderr, exit 1, its calls Unavailable), and an actor made after the first deploy answers with the earlier code, its user timer ringing (ticket 77, criteria 2 to 4; ticket 76, criterion 13)")
 })

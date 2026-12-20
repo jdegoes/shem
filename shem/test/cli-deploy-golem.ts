@@ -151,8 +151,36 @@ const deployer: GolemDeployer = {
     return { environment: "E", current: 12, deployments: [
       { revision: 12, version: "0.0.2", hash: "h12", created: null, components: [{ name: "shemapp:main", revision: 7 }] },
       { revision: 11, version: null, hash: "h11", created: "2026-12-18T10:00:00Z", components: [{ name: "shemapp:main", revision: 6 }] }] }
+  },
+  // (rollback golem: FAKE_ROLLBACK picks how it ends; what it is asked goes to `rollbacks`)
+  rollback: async (o) => {
+    rollbacks.push({ args: [...o.args], cwd: o.cwd, to: o.to, skipAgentUpdates: o.skipAgentUpdates })
+    const target = { revision: o.to ?? 11, version: null, hash: "h11", created: "2026-12-18T10:00:00Z", components: [{ name: "shemapp:main", revision: 6 }] }
+    const previous = { revision: 12, version: "0.0.2", hash: "h12", created: null, components: [{ name: "shemapp:main", revision: 7 }] }
+    o.out(`shem-golem rollback: switching environment E from deployment 12 to ${target.revision}`)
+    switch (process.env.FAKE_ROLLBACK ?? "moved") {
+      case "moved":
+        o.out("shem-golem update-agents: shemapp:main: 2 Shem agents off (2 above it) revision 6; 2 updates asked, 2 applied, 0 queued (applied as each wakes), in 5 ms")
+        return { code: 0, failure: null, deployment: target, previous, agents: { moved: 2, skipped: o.skipAgentUpdates, failed: [] } }
+      case "left": {
+        const failed = [{ component: "shemapp:main", agent: "ShemCounter(\"a\")", reason: "replay failed: a reason" }]
+        o.err('shem-golem update-agents: shemapp:main: failed, so it stays on its old code: ShemCounter("a"): replay failed: a reason')
+        return { code: 1, failure: { kind: "agents-left", message: "some agents were not moved to the rolled-back code (above)" }, deployment: target, previous, agents: { moved: 1, skipped: false, failed } }
+      }
+      case "undecodable": {
+        const undecodable = [{ component: "shemapp:main", agent: "ShemCounter(\"a\")", actor: "Counter", key: "a", reason: "ShemCounter: its state does not decode: a reason" }]
+        o.err('shem-golem rollback: shemapp:main: ShemCounter("a") is not hosted: its state does not decode under the rolled-back code, so its calls answer Unavailable: a reason')
+        return { code: 1, failure: { kind: "undecodable", message: "1 actor's state does not decode under the rolled-back code (above)" }, deployment: target, previous, agents: { moved: 2, skipped: false, failed: [], undecodable } }
+      }
+      case "refused":
+        return { code: 1, failure: { kind: "failed", message: "PUT envs/E/current-deployment: 409 a reason" }, deployment: null, previous: null, agents: { moved: 0, skipped: false, failed: [] } }
+      case "unreachable":
+        return { code: 3, failure: { kind: "unreachable", message: "PUT envs/E/current-deployment: ECONNREFUSED" }, deployment: null, previous: null, agents: { moved: 0, skipped: false, failed: [] } }
+    }
+    throw new Error(`no rollback ${process.env.FAKE_ROLLBACK}`)
   }
 }
+const rollbacks: Array<{ args: ReadonlyArray<string>; cwd: string; to: number | undefined; skipAgentUpdates: boolean }> = []
 const stoppedBy: Array<string> = []
 /** The fake golem: its version (FAKE_GOLEM_VERSION), and a plan (JSON with --format json). */
 const bin = join(work, "bin")
@@ -211,11 +239,12 @@ const deploy = async (args: ReadonlyArray<string>, options: Omit<CaptureOptions,
   const run = interruptAfter === undefined ? captured([...command, ...args], capture)
     : captured([...command, ...args], capture).pipe(Effect.timeoutOption(interruptAfter), Effect.map(Option.getOrElse((): Captured => ({ code: -1, out: [], err: [] }))))
   const withGenerator = run.pipe(Effect.provideService(GolemGenerators, async () => generator))
-  const { deployments: _history, ...older } = deployer
+  rollbacks.length = 0
+  const { deployments: _history, rollback: _rollback, ...older } = deployer
   const got = await Effect.runPromise(options.library === "default" ? withGenerator
     : withGenerator.pipe(Effect.provideService(GolemDeployers, async () => options.library === "old" ? older : deployer)))
     .finally(() => { process.chdir(before); for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved) })
-  return { ...got, runs: [...deployRuns], golem: golemCalls(), generated: [...generated] }
+  return { ...got, runs: [...deployRuns], golem: golemCalls(), generated: [...generated], rollbacks: [...rollbacks] }
 }
 const expect = (got: Captured, code: number, what: string) =>
   assert.equal(got.code, code, `${what}: exit ${got.code} (stdout ${JSON.stringify(got.out)}, stderr ${JSON.stringify(got.err)})`)
@@ -442,5 +471,48 @@ usage(await listing(["-L"], { library: "old" }), /^shem: the project's shem-gole
 const downListing = await listing(["-L"], { env: { GOLEM_BUILTIN_LOCAL_URL: closedUrl } })
 assert.deepEqual([downListing.code, downListing.runs], [3, []], "no local server: exit 3 before anything is asked")
 ok("GD11 deployments golem lists the environment's deployments newest first (its revision, when Golem says it, current, its version label; --json with each component's revision, valid against its schema), reads a generated component's application where deploy golem roots it, says when nothing is deployed, exits 3 Golem not reached (or no local server), 4 credentials refused, 1 another failure, and 2 for its usage mistakes")
+
+// ---------------------------------------------------------------- GD12 rollback golem (ticket 77, criteria 2, 4, 5, 7)
+const rollingBack = (args: ReadonlyArray<string>, options: Parameters<typeof deploy>[1] = {}) => deploy(args, { ...options, command: ["rollback", "golem"] })
+const back = await rollingBack(["-L", "--yes"])
+expect(back, 0, "rollback golem -L --yes")
+assert.deepEqual(back.rollbacks, [{ args: ["-L"], cwd: project, to: 11, skipAgentUpdates: false }], "the library asked to make 11 current (the one before the current) and move the agents")
+assert.deepEqual(JSON.parse(back.out[0]!), { id: "11", created: "2026-12-18T10:00:00Z", current: true, message: null, revisions: [{ name: "shemapp:main", revision: 6 }], agents: { moved: 2, skipped: false, failed: [], undecodable: [] } },
+  "stdout: the deployment now current, with the agents moved (valid against its schema: the capture checks it)")
+assert.ok(back.err.some((l) => l.startsWith("shem-golem rollback: switching environment E from deployment 12 to 11")), "the library's lines on stderr")
+assert.ok(back.err.some((l) => l.includes("state is not rolled back")), "the state note")
+const named = await rollingBack(["11", "-L", "--yes", "--skip-agent-updates"])
+assert.deepEqual([named.code, named.rollbacks[0]?.to, named.rollbacks[0]?.skipAgentUpdates, JSON.parse(named.out[0]!).agents.skipped], [0, 11, true, true], "<to> named, --skip-agent-updates passed on")
+const dry = await rollingBack(["-L", "--dry-run"])
+assert.deepEqual([dry.code, dry.rollbacks, JSON.parse(dry.out[0]!)], [0, [], { id: "11", created: "2026-12-18T10:00:00Z", current: false, message: null, revisions: [{ name: "shemapp:main", revision: 6 }], dryRun: true }], "--dry-run: the target with dryRun, nothing rolled back")
+const left = await rollingBack(["-L", "--yes"], { env: { FAKE_ROLLBACK: "left" } })
+expect(left, 1, "an agent left")
+assert.deepEqual(JSON.parse(left.out[0]!).agents.failed, [{ component: "shemapp:main", agent: "ShemCounter(\"a\")", reason: "replay failed: a reason" }], "the agent left, in agents.failed")
+assert.ok(left.err.includes('shem: left on its revision: shemapp:main ShemCounter("a"): replay failed: a reason'), "named on stderr")
+const undecodable = await rollingBack(["-L", "--yes"], { env: { FAKE_ROLLBACK: "undecodable" } })
+expect(undecodable, 1, "an actor whose state the rolled-back code cannot read")
+assert.deepEqual(JSON.parse(undecodable.out[0]!).agents.undecodable, [{ component: "shemapp:main", agent: "ShemCounter(\"a\")", actor: "Counter", key: "a", reason: "ShemCounter: its state does not decode: a reason" }], "named in agents.undecodable")
+assert.ok(undecodable.err.includes('shem: not hosted: the rolled-back code cannot read Counter "a"\'s state, so its calls answer Unavailable: ShemCounter: its state does not decode: a reason'), "named on stderr")
+assert.ok(undecodable.err.includes("shem: deployment 11 is current, but 1 actor's state does not decode under it (above)"), "the summary line")
+for (const [kind, code] of [["refused", 1], ["unreachable", 3]] as const) {
+  const got = await rollingBack(["-L", "--yes"], { env: { FAKE_ROLLBACK: kind } })
+  expect(got, code, `rollback golem, ${kind}`)
+  assert.deepEqual(got.out, [], `${kind}: nothing on stdout`)
+}
+const mistaken = async (args: ReadonlyArray<string>, err: RegExp, what: string, options: Parameters<typeof deploy>[1] = {}) => {
+  const got = await rollingBack(args, options)
+  expect(got, 2, what)
+  assert.deepEqual([got.out, got.rollbacks], [[], []], `${what}: nothing on stdout, nothing rolled back`)
+  assert.ok(got.err.some((l) => err.test(l)), `${what}: ${JSON.stringify(got.err)}`)
+}
+await mistaken(["9", "-L", "--yes"], /^shem: "9" names no deployment of the environment: it has 12, 11/, "<to> names no deployment")
+await mistaken(["12", "-L", "--yes"], /^shem: deployment 12 is the current one already: nothing to roll back$/, "<to> the current one")
+await mistaken(["-L"], /^shem: rollback golem changes what serves traffic: give --yes to roll back/, "off a terminal without --yes")
+await mistaken(["-L", "--yes", "--url", "https://x.example"], /^shem: rollback golem calls no application, so it takes no --url/, "--url")
+await mistaken(["-L", "--yes"], /^shem: nothing is deployed in Golem's local environment, so there is nothing to roll back/, "nothing deployed", { env: { FAKE_HISTORY: "none" } })
+await mistaken(["-L", "--yes"], /^shem: the project's shem-golem is older than this shem and cannot roll back/, "an older shem-golem", { library: "old" })
+const downBack = await rollingBack(["-L", "--yes"], { env: { GOLEM_BUILTIN_LOCAL_URL: closedUrl } })
+assert.deepEqual([downBack.code, downBack.rollbacks], [3, []], "no local server: exit 3 before anything is asked")
+ok("GD12 rollback golem makes the deployment before the current (or <to>) current through shem-golem's rollback, prints it with Shem's agents moved (--skip-agent-updates passed on), --dry-run changes nothing and prints it with dryRun, an agent left exits 1 naming it, an actor whose state the rolled-back code cannot read exits 1 naming it on stderr and in agents.undecodable (criterion 3), Golem refusing exits 1 and unreached 3, and its usage mistakes exit 2")
 
 health.close()

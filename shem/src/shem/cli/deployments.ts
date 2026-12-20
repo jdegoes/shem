@@ -3,8 +3,7 @@
  * current one marked. `deployments cloudflare` reads `wrangler deployments list --json` through shem-cloudflare's
  * deployer (`deployments`), as `deploy cloudflare` deploys through it; `deployments golem` reads the environment's
  * deployments from Golem's REST API through shem-golem's deploy library (`deployments`), as `deploy golem` deploys
- * through it. Neither it nor `rollback` reads the module: the platform word and its config are enough. `rollback golem`
- * waits on tickets 32 and 102.
+ * through it. Neither it nor `rollback` reads the module: the platform word and its config are enough.
  *
  * Shared with `rollback` (rollback.ts): the platform word's refusals, the shared flags refused, and the deployer's
  * history found.
@@ -15,7 +14,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { answers, type CloudflareDeployer, type CloudflareDeployment, Deployers, GENERATED_GOLEM, generatedComponents, GolemDeployers, golemCli, includedLocalServer, projectDir, step } from "./deploy.js"
 import { closest, Done, firstLine, mistake, say } from "./errors.js"
-import { environmentOf, type GolemDeployer, manifestOf } from "./golem-deploy.js"
+import { environmentOf, type GolemDeployer, type GolemHistory, manifestOf } from "./golem-deploy.js"
 import { printJson } from "./output.js"
 import { root } from "./shared.js"
 
@@ -33,7 +32,6 @@ const SERVED = ["memory", "sqlite", "cluster", "cloudflare-local", "golem-local"
 export const platformWord = (command: string, verb: string) => ({ platform }: { readonly platform: Option.Option<string> }) => Effect.gen(function* () {
   if (Option.isNone(platform)) return yield* mistake(`${command} needs a platform: shem ${command} cloudflare (or golem)`)
   const p = platform.value
-  if (p === "golem") return yield* mistake(`${command} golem is not available yet; shem ${command} cloudflare is`)
   if (SERVED.includes(p) || p.startsWith("sqlite:"))
     return yield* mistake(`${p} has no deployments to ${verb}: it runs where you start it, with shem serve --provider ${p}`)
   const meant = closest(p, PLATFORMS)
@@ -90,20 +88,30 @@ const cloudflare = Command.make("cloudflare", { name: workerNameFlag }, (o) => E
 /** A Golem deployment as `deployments golem` prints it: its revision as the id, when Golem says it, `current`, its
  *  version label as the message, and each component's revision in it. */
 export interface GolemListed { readonly id: string; readonly created: string | null; readonly current: boolean; readonly message: string | null; readonly revisions: ReadonlyArray<{ readonly name: string; readonly revision: number }> }
+/** A deployment of shem-golem's history as `deployments golem` prints it. */
+export const golemListed = (d: GolemHistory["deployments"][number], current: number | undefined): GolemListed =>
+  ({ id: String(d.revision), created: d.created, current: d.revision === current, message: d.version, revisions: d.components.map((c) => ({ name: c.name, revision: c.revision })) })
 /** A Golem deployment as one line: its revision, when (or -), `current` on the current one, its version label. */
 const golemLine = (d: GolemListed): string => [d.id.padStart(4), d.created ?? "-", d.current ? "current" : "       ", d.message ?? ""].join("  ").trimEnd()
 
-const golem = Command.make("golem", {
+/** The flags that pick Golem's environment, as `deploy golem`'s. */
+export const golemEnvironmentFlags = {
   local: Flag.Boolean("local").pipe(Flag.withAlias("L"), Flag.withDescription("Golem's local environment"), Flag.withoutNegation, Flag.withDefault(false)),
   cloud: Flag.Boolean("cloud").pipe(Flag.withAlias("C"), Flag.withDescription("Golem's cloud environment"), Flag.withoutNegation, Flag.withDefault(false)),
   environment: Flag.String("environment").pipe(Flag.withAlias("E"), Flag.withMetavar("env"), Flag.withDescription("a named environment of golem.yaml"), Flag.optional)
-}, (o) => Effect.gen(function* () {
-  const shared = yield* refuseShared("deployments golem", "golem")
+}
+
+/**
+ * What `deployments golem` and `rollback golem` share: the environment picked from golem.yaml, the server checked to
+ * answer when local, the application's root (a generated component's in .shem/deploy/golem) and shem-golem's deploy
+ * library found. `command` names the command in its mistakes.
+ */
+export const golemHistory = (command: string, o: { readonly local: boolean; readonly cloud: boolean; readonly environment: Option.Option<string> }) => Effect.gen(function* () {
   const picked = [o.local ? "-L" : undefined, o.cloud ? "-C" : undefined, Option.isSome(o.environment) ? "-E" : undefined].filter((f) => f !== undefined)
   if (picked.length > 1) return yield* mistake(`-L, -C and -E each pick Golem's environment: give one (${picked.join(", ")} given)`)
   const project = yield* projectDir
   const manifestFile = join(project, "golem.yaml")
-  if (!existsSync(manifestFile)) return yield* mistake(`deployments golem reads the environment from golem.yaml, and ${project} has none (shem deploy golem writes it)`)
+  if (!existsSync(manifestFile)) return yield* mistake(`${command} reads the environment from golem.yaml, and ${project} has none (shem deploy golem writes it)`)
   const text = readFileSync(manifestFile, "utf8")
   const manifest = manifestOf(text)
   const env = environmentOf(manifest, o.local ? "local" : o.cloud ? "cloud" : Option.getOrUndefined(o.environment))
@@ -122,11 +130,17 @@ const golem = Command.make("golem", {
   const rooted = generatedComponents(text, GENERATED_GOLEM).length > 0 && existsSync(generated)
   const where = [...(rooted ? ["-A", generated] : []), ...(o.local ? ["-L"] : o.cloud ? ["-C"] : Option.isSome(o.environment) ? ["-E", o.environment.value] : [])]
   const find = yield* GolemDeployers
-  const deployer = yield* step(() => find(project))
+  const deployer: GolemDeployer = yield* step(() => find(project))
+  return { env, where, cwd: rooted ? join(project, GENERATED_GOLEM) : project, deployer }
+})
+
+const golem = Command.make("golem", golemEnvironmentFlags, (o) => Effect.gen(function* () {
+  const shared = yield* refuseShared("deployments golem", "golem")
+  const { env, where, cwd, deployer } = yield* golemHistory("deployments golem", o)
   if (typeof deployer.deployments !== "function")
     return yield* mistake("the project's shem-golem is older than this shem and lists no deployments: update it (npm install shem-golem)")
   const listing = deployer.deployments as NonNullable<GolemDeployer["deployments"]>
-  const read = yield* Effect.tryPromise({ try: () => listing({ args: where, cwd: rooted ? join(project, GENERATED_GOLEM) : project, env: process.env }), catch: (e) => e })
+  const read = yield* Effect.tryPromise({ try: () => listing({ args: where, cwd, env: process.env }), catch: (e) => e })
     .pipe(Effect.map((h) => ({ history: h, kind: undefined as string | undefined, why: "" })),
       Effect.catch((e) => Effect.succeed({ history: undefined, kind: String((e as { kind?: unknown })?.kind ?? "failed"), why: firstLine(e) })))
   if (read.history === undefined) {
@@ -146,8 +160,7 @@ const golem = Command.make("golem", {
     yield* say("failed", `Golem's deployments could not be read: ${read.why}`)
     return yield* new Done({ code: 1 })
   }
-  const listed: Array<GolemListed> = read.history.deployments.map((d) => ({ id: String(d.revision), created: d.created, current: d.revision === read.history!.current, message: d.version,
-    revisions: d.components.map((c) => ({ name: c.name, revision: c.revision })) }))
+  const listed = read.history.deployments.map((d) => golemListed(d, read.history!.current))
   if (shared.json) return yield* printJson(listed)
   for (const d of listed) yield* Console.log(golemLine(d))
 })).pipe(

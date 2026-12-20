@@ -108,12 +108,17 @@ const historyOf = async ({ args, env, cwd }) => {
   try { environment = json(listed.stdout).components?.[0]?.environmentId } catch { environment = undefined }
   if (environment === undefined) throw new HistoryError("none", "no component is deployed in that environment")
   const api = (env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
-  const get = async (path) => {
+  /** A REST call (GET, or `init.method` with `init.body`): its JSON, or a HistoryError. */
+  const get = async (path, init = {}) => {
+    const method = init.method ?? "GET"
     let r
-    try { r = await fetch(`${api}/v1/${path}`, { headers: { authorization: `Bearer ${env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"}` }, signal: AbortSignal.timeout(REST_BOUND) }) }
-    catch (e) { throw new HistoryError("unreachable", `GET ${path}: ${String(e?.cause?.code ?? e?.message ?? e)}`) }
+    try {
+      r = await fetch(`${api}/v1/${path}`, { method, ...(init.body === undefined ? {} : { body: init.body }),
+        headers: { authorization: `Bearer ${env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"}`, ...(init.body === undefined ? {} : { "content-type": "application/json" }) },
+        signal: AbortSignal.timeout(REST_BOUND) })
+    } catch (e) { throw new HistoryError("unreachable", `${method} ${path}: ${String(e?.cause?.code ?? e?.message ?? e)}`) }
     const text = await r.text()
-    if (!r.ok) throw new HistoryError(r.status === 401 || r.status === 403 ? "unauthorized" : "failed", `GET ${path}: ${r.status} ${text.slice(0, 300)}`)
+    if (!r.ok) throw new HistoryError(r.status === 401 || r.status === 403 ? "unauthorized" : "failed", `${method} ${path}: ${r.status} ${text.slice(0, 300)}`)
     return text === "" ? undefined : JSON.parse(text)
   }
   return { environment, get }
@@ -159,6 +164,117 @@ export const deployments = async ({ args = [], env = process.env, cwd = process.
       created: typeof created === "string" ? created : null, components }
   }))
   return { environment, current: typeof current === "number" ? current : undefined, deployments: all.sort((a, b) => b.revision - a.revision) }
+}
+/** `golem` with `a`, in `cwd` with `env`, within GOLEM_BOUND: `{ status, stdout, stderr }`. */
+const cliRun = (a, { cwd, env }) => new Promise((done) => {
+  const child = spawn("golem", a, { cwd, env, stdio: ["ignore", "pipe", "pipe"], timeout: GOLEM_BOUND })
+  let stdout = "", stderr = ""
+  child.stdout.on("data", (d) => { stdout += d })
+  child.stderr.on("data", (d) => { stderr += d })
+  child.on("error", (e) => done({ status: 1, stdout, stderr: String(e?.message ?? e) }))
+  child.on("close", (status) => done({ status, stdout, stderr }))
+})
+/**
+ * Asks each of `actors` (`{ component, agent }`, actor agents) for its inspection, with `golem agent invoke` (`args`
+ * selecting the environment, in `cwd`, four at a time): the invocation wakes the agent, so an update queued for it is
+ * applied first, and its `inspect` reads its snapshot with the code it now runs, as a call would (ticket 77, criterion 3).
+ * Resolves to `{ undecodable, unknown }`: each actor whose state that code cannot read, `{ component, agent, actor, key,
+ * reason }`, and each whose inspection was not answered, `{ component, agent, reason }`.
+ */
+const readable = async ({ actors, args, cwd, env }) => {
+  const undecodable = [], unknown = []
+  const ask = (a) => cliRun(["agent", "invoke", ...args, "--no-stream", "--format", "json", a.agent, "inspect"], { cwd, env })
+  const queue = [...actors]
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+    for (let a; (a = queue.shift()) !== undefined;) {
+      const r = await ask(a)
+      let text
+      try { text = json(r.stdout.split("\n").filter((l) => l.includes('"agent.invoke"')).pop() ?? "").resultJson?.value?.value } catch { text = undefined }
+      if (r.status !== 0 || typeof text !== "string") { unknown.push({ ...a, reason: cliSaid(r).slice(0, 300) || `golem agent invoke exited ${r.status}` }); continue }
+      let inspected
+      try { inspected = JSON.parse(text) } catch { inspected = undefined }
+      if (inspected !== null && inspected !== undefined && inspected.readable === false)
+        undecodable.push({ ...a, actor: String(inspected.actor), key: String(inspected.key), reason: String(inspected.reason ?? "its state does not decode") })
+    }
+  }))
+  return { undecodable, unknown }
+}
+
+/**
+ * Makes an earlier deployment of the environment `args` select current again, and moves Shem's agents to it (ticket 77;
+ * decisions 509 and 513: the deploy's move, the same step 5 a deploy runs, no register). `to` is a deployment revision
+ * (default: the latest before the current one). Golem's rollback (`PUT /v1/envs/{env}/current-deployment`, as the deploy
+ * switches back) loads nothing; then every Shem actor agent and idle function worker not on the deployment's revision of
+ * its component, newer or older, is updated to it, unless `skipAgentUpdates`. State is not rolled back: each actor keeps
+ * its state, and one whose snapshot the earlier code cannot decode is not hosted. So each moved actor is then asked
+ * whether its code reads its state (`readable`), and each that does not is named: on `err` and in
+ * `agents.undecodable`, `{ component, agent, actor, key, reason }`, and the rollback exits 1. Its calls answer
+ * `Unavailable` (`StateUndecodable`).
+ *
+ * Resolves to `{ code, failure, deployment, previous, agents }`: `code` 0 rolled back and every agent moved; 1 some agent
+ * left (each in `agents.failed`) or Golem refused the switch; 2 a usage mistake (`to` names no deployment, or the current
+ * one; no earlier deployment); 3 Golem not reached; 4 credentials refused. `deployment` the deployment now current (as
+ * `deployments` lists it), `previous` the one current before; `agents` `{ moved, skipped, failed, undecodable }`. Rejects only for a
+ * bug. `out` and `err` take its lines.
+ */
+export const rollback = async ({ args = [], env = process.env, cwd = process.cwd(), to, skipAgentUpdates = false, out = (l) => process.stdout.write(`${l}\n`), err = (l) => process.stderr.write(`${l}\n`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), bound } = {}) => {
+  const say = (l) => out(`shem-golem rollback: ${l}`)
+  const result = { code: 0, failure: null, deployment: null, previous: null, agents: { moved: 0, skipped: skipAgentUpdates, failed: [], undecodable: [] } }
+  const failed = (code, kind, message) => ({ ...result, code, failure: { kind, message } })
+  const codeOf = (kind) => kind === "unreachable" ? 3 : kind === "unauthorized" ? 4 : kind === "none" ? 2 : 1
+  try {
+    const listed = await deployments({ args, env, cwd })
+    const { environment, get } = await historyOf({ args, env, cwd })
+    const current = listed.deployments.find((d) => d.revision === listed.current)
+    if (current === undefined) return failed(2, "mistake", "the environment has no current deployment")
+    const target = to === undefined
+      ? listed.deployments.find((d) => d.revision < current.revision)
+      : listed.deployments.find((d) => d.revision === Number(to))
+    if (target === undefined) return failed(2, "mistake", to === undefined ? `no deployment before the current one (${current.revision})` : `no deployment ${to} in that environment (it has ${listed.deployments.map((d) => d.revision).join(", ")})`)
+    if (target.revision === current.revision) return failed(2, "mistake", `deployment ${target.revision} is the current one`)
+    result.previous = current
+    say(`switching environment ${environment} from deployment ${current.revision} to ${target.revision}`)
+    // (Golem's switch names the record of the current deployment it replaces, its `revision`, as the deploy's switch does)
+    const record = (await get(`envs/${environment}`))?.currentDeployment
+    if (record?.deploymentRevision !== current.revision) return failed(1, "failed", `the current deployment changed while rolling back (now ${record?.deploymentRevision})`)
+    await get(`envs/${environment}/current-deployment`, { method: "PUT", body: JSON.stringify({ currentRevision: record.revision, deploymentRevision: target.revision }) })
+    const now = (await get(`envs/${environment}`))?.currentDeployment?.deploymentRevision
+    if (now !== target.revision) return failed(1, "failed", `Golem did not make deployment ${target.revision} current (it is ${now})`)
+    result.deployment = { ...target }
+    say(`deployment ${target.revision} is current`)
+    if (skipAgentUpdates) { say("agent updates skipped (--skip-agent-updates): every Shem agent stays on its revision, on its code, until something moves it"); return result }
+    // (the deploy's move, step 5: each component's agents to its revision in that deployment, from newer revisions too)
+    // (the agent types of the deployment now current, as the deploy reads them)
+    const typed = await cliRun(["agent-type", "list", ...args, "--format", "json"], { cwd, env })
+    if (typed.status !== 0) return failed(1, "failed", `golem agent-type list failed: ${cliSaid(typed).slice(0, 300)}`)
+    const types = new Map()
+    for (const t of json(typed.stdout).agentTypes ?? []) {
+      const c = t.implementedBy.componentName
+      types.set(c, [...(types.get(c) ?? []), t.agentType])
+    }
+    const ids = new Map(((await get(`envs/${environment}/deployments/${target.revision}/components`))?.values ?? []).map((c) => [String(c.componentName), String(c.id)]))
+    const components = target.components.map((c) => ({ name: c.name, id: ids.get(c.name), revision: c.revision, types: types.get(c.name) ?? [] })).filter((c) => c.id !== undefined)
+    const rest = (path, init = {}) => get(path, init)
+    const moved = await updateAgents({ rest, say, err: (l) => err(l), components, sleep, ...(bound === undefined ? {} : { bound }) })
+    result.agents.moved = moved.moved
+    result.agents.failed = [...moved.failed]
+    // (each moved actor asked whether the rolled-back code reads its state: ticket 77, criterion 3)
+    if (moved.actors.length > 0) {
+      say(`asking the ${moved.actors.length} moved actors whether the rolled-back code reads their state`)
+      const read = await readable({ actors: moved.actors, args, cwd, env })
+      for (const u of read.undecodable) err(`shem-golem rollback: ${u.component}: ${u.agent} is not hosted: its state does not decode under the rolled-back code, so its calls answer Unavailable: ${u.reason}`)
+      for (const u of read.unknown) err(`shem-golem rollback: ${u.component}: ${u.agent} did not answer whether it reads its state: ${u.reason}`)
+      result.agents.undecodable = read.undecodable
+      result.agents.failed.push(...read.unknown.map((u) => ({ component: u.component, agent: u.agent, reason: `not known whether the rolled-back code reads its state: ${u.reason}` })))
+      if (read.undecodable.length > 0) return failed(1, "undecodable", `${read.undecodable.length} actor${read.undecodable.length === 1 ? "'s" : "s'"} state does not decode under the rolled-back code (above)`)
+      if (read.unknown.length > 0) return failed(1, "agents-left", "some actors did not say whether they read their state (above)")
+    }
+    if (!moved.clean) return failed(1, "agents-left", "some agents were not moved to the rolled-back code (above)")
+    return result
+  } catch (e) {
+    if (e instanceof HistoryError) return failed(codeOf(e.kind), e.kind === "none" ? "mistake" : e.kind, e.message)
+    throw e
+  }
 }
 /** What a failed CLI call said, for an error: its first lines (the error and its cause; a trap's backtrace follows) and
  *  its last. Its last 300 characters alone were a trap's backtrace, without the trap's cause (2026-12-14). */

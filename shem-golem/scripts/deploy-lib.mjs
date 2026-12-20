@@ -12,7 +12,7 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { currentDeployment, deploy, deployments, DID_NOT_START, HistoryError } from "../deploy.mjs"
+import { currentDeployment, deploy, deployments, DID_NOT_START, HistoryError, rollback } from "../deploy.mjs"
 
 const here = dirname(dirname(fileURLToPath(import.meta.url)))
 const work = mkdtempSync(join(tmpdir(), "shem-golem-deploy-lib-"))
@@ -27,7 +27,7 @@ const node = (args, options) => new Promise((done) => {
 })
 
 // ---- the stand-in REST API: one environment, E, and one component, app:main (c1), deployed as deployment 2
-const state = { current: undefined, updates: [], refuse: false }
+const state = { current: undefined, updates: [], refuse: false, agentsAt: 2, moved: {} }
 const rest = createServer((req, res) => {
   const chunks = []
   req.on("data", (c) => chunks.push(c))
@@ -37,22 +37,30 @@ const rest = createServer((req, res) => {
     if (url === "/__deployed") { state.current = 2; return send(200, {}) }
     if (url === "/v1/envs/E") return send(200, { currentDeployment: state.current === undefined ? null : { deploymentRevision: state.current, revision: 9 } })
     if (state.refuse) return send(401, { error: "unauthorized" })
+    if (url === "/v1/envs/E/current-deployment" && req.method === "PUT") {
+      const body = JSON.parse(Buffer.concat(chunks).toString() || "{}")
+      if (body.currentRevision !== 9) return send(409, { error: "not the current revision" })
+      state.current = body.deploymentRevision
+      return send(200, {})
+    }
     if (url === "/v1/envs/E/deployments/2/components") return send(200, { values: [{ componentName: "app:main", revision: 3, id: "c1" }] })
     if (url === "/v1/envs/E/deployments/1/components") return send(200, { values: [{ componentName: "app:main", revision: 2, id: "c1" }] })
     if (url === "/v1/envs/E/deployments") return send(200, { values: [
       { environmentId: "E", revision: 1, version: "0.0.1", deploymentHash: "h1" },
       { environmentId: "E", revision: 2, version: "", deploymentHash: "h2" }] })
     if (url === "/v1/components/c1/workers/find") return send(200, { workers: [
-      { agentId: { agentId: "ShemCounter(\"a\")" }, componentRevision: 2, status: "Idle" },
-      { agentId: { agentId: "ShemCounter(\"b\")" }, componentRevision: 2, status: "Suspended" }] })
+      { agentId: { agentId: "ShemCounter(\"a\")" }, componentRevision: state.agentsAt, status: "Idle" },
+      { agentId: { agentId: "ShemCounter(\"b\")" }, componentRevision: state.agentsAt, status: "Suspended" }] })
     const update = /^\/v1\/components\/c1\/workers\/(.+)\/update$/.exec(url)
     if (update !== null) {
       const name = decodeURIComponent(update[1])
       state.updates.push(name)
-      return name === "ShemCounter(\"b\")" ? send(409, { error: "refused by the stand-in" }) : send(200, {})
+      if (name === "ShemCounter(\"b\")") return send(409, { error: "refused by the stand-in" })
+      state.moved[name] = JSON.parse(Buffer.concat(chunks).toString()).targetRevision
+      return send(200, {})
     }
-    // (an agent read back: "a" moved, "b" still on its old revision)
-    if (url.startsWith("/v1/components/c1/workers/")) return send(200, { componentRevision: decodeURIComponent(url).includes("\"b\"") ? 2 : 3, updates: [] })
+    // (an agent read back: "a" moved, "b" still on its revision)
+    if (url.startsWith("/v1/components/c1/workers/")) { const name = decodeURIComponent(url.slice("/v1/components/c1/workers/".length)); return send(200, { componentRevision: state.moved[name] ?? state.agentsAt, updates: [] }) }
     send(404, { error: `no ${url}` })
   })
 })
@@ -88,7 +96,12 @@ if (has("agent-type", "list")) {
 if (has("agent", "invoke")) {
   if (fake === "did-not-start") { console.error("error: invocation failed: agent initialization failed: Error: shem: ${DID_NOT_START}: the Layer failed: boom"); process.exit(1) }
   const method = args.at(-1)
-  console.log(JSON.stringify({ type: "agent.invoke", resultJson: { value: { value: method === "revision" ? "3" : 0 } } }))
+  if (method === "inspect" && fake === "inspect-fails") { console.error("error: invocation failed: a reason"); process.exit(1) }
+  // (inspect: ShemCounter("a") unreadable with FAKE=undecodable)
+  const inspected = fake === "undecodable" && args.includes('ShemCounter("a")')
+    ? { actor: "Counter", key: "a", turn: 3, readable: false, reason: "Counter a: its state does not decode under the current Schemas: a reason" }
+    : { actor: "Counter", key: "a", turn: 3, readable: true }
+  console.log(JSON.stringify({ type: "agent.invoke", resultJson: { value: { value: method === "revision" ? "3" : method === "inspect" ? JSON.stringify(inspected) : 0 } } }))
   process.exit(0)
 }
 console.error("the stand-in golem has no " + args.join(" ")); process.exit(2)
@@ -192,6 +205,35 @@ try {
   await refused("", "unauthorized")
   state.refuse = false
   ok("DL7 deployments(): the environment's deployments newest first, each with its version label (null when empty), hash, time (null when Golem gives none) and each component's revision; a HistoryError, unreachable or unauthorized, when it cannot be read")
+
+  // DL8: rollback(): the switch back, then the deploy's move of each agent to the earlier revision (above it), then each
+  // moved actor asked whether that code reads its state (ticket 77, criteria 2 and 3)
+  const rolled = async (options, fake = "") => {
+    state.current = 2; state.agentsAt = 3; state.moved = {}; state.updates.length = 0
+    writeFileSync(log, "")
+    const out = [], err = []
+    const r = await rollback({ args: ["-L"], env: env(fake), cwd: work, out: (l) => out.push(l), err: (l) => err.push(l), sleep: async () => {}, bound: 50, ...options })
+    return { ...r, out, err, golem: calls(), updates: [...state.updates] }
+  }
+  const back = await rolled({})
+  assert.equal(state.current, 1, "deployment 1 current")
+  assert.deepEqual([back.deployment?.revision, back.previous?.revision], [1, 2])
+  assert.deepEqual(back.updates, ['ShemCounter("a")', 'ShemCounter("b")'], "both agents, above the revision, asked to move back")
+  assert.deepEqual(state.moved, { 'ShemCounter("a")': 2 }, "a manual update to revision 2")
+  assert.deepEqual(back.golem.filter((a) => a.includes("inspect")), [["agent", "invoke", "-L", "--no-stream", "--format", "json", 'ShemCounter("a")', "inspect"]], "the moved actor asked for its inspection; b, left, not")
+  assert.deepEqual([back.code, back.failure?.kind, back.agents.failed.map((f) => f.agent), back.agents.undecodable], [1, "agents-left", ['ShemCounter("b")'], []], "b refused: exit 1, named")
+  assert.ok(back.out.some((l) => /app:main: 2 Shem agents off \(2 above it\) revision 2/.test(l)), back.out.join("\n"))
+  const bad = await rolled({}, "undecodable")
+  assert.deepEqual([bad.code, bad.failure?.kind, bad.agents.undecodable], [1, "undecodable", [{ component: "app:main", agent: 'ShemCounter("a")', actor: "Counter", key: "a", reason: "Counter a: its state does not decode under the current Schemas: a reason" }]], "the undecodable actor named")
+  assert.ok(bad.err.some((l) => l.startsWith('shem-golem rollback: app:main: ShemCounter("a") is not hosted: its state does not decode')), bad.err.join("\n"))
+  const silent = await rolled({}, "inspect-fails")
+  assert.deepEqual([silent.code, silent.agents.failed.map((f) => f.agent)], [1, ['ShemCounter("b")', 'ShemCounter("a")']], "an actor that does not answer: in failed")
+  const left = await rolled({ skipAgentUpdates: true })
+  assert.deepEqual([left.code, left.updates, left.agents.skipped, state.current], [0, [], true, 1], "--skip-agent-updates: switched, nothing moved")
+  const mistakes = [await rolled({ to: 2 }), await rolled({ to: 7 })]
+  assert.deepEqual(mistakes.map((m) => [m.code, m.failure?.kind, m.updates.length]), [[2, "mistake", 0], [2, "mistake", 0]], "the current one, or none: a usage mistake")
+  state.current = 2
+  ok("DL8 rollback(): makes the deployment before the current one current, moves each Shem agent above its revision back with a manual update (one refused: exit 1, named), asks each moved actor's inspect and names each whose state that code cannot read in agents.undecodable (exit 1) or that does not answer in agents.failed; --skip-agent-updates moves nothing; the current deployment or none named is a usage mistake")
 } finally {
   rest.close()
   rmSync(work, { recursive: true, force: true })

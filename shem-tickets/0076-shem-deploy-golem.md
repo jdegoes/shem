@@ -6,7 +6,7 @@ kind: feature
 area: [core, provider-golem, docs]
 assignee: agent (ticket 76)
 created: 2026-12-16
-updated: 2026-12-19
+updated: 2026-12-20
 decisions: [495, 508, 511]
 resolution: null
 closed_by: null
@@ -556,3 +556,22 @@ EXAMPLES
   11 on a server (test.sh's parts through the wrapper, unchanged).
   Whether Golem runs the module's Layer at agent creation or in the
   build's pre-initialization is unverified; the library handles both.
+
+- 2026-12-20: on a server, in
+  main-18's deploy-part slot (`SHEM_GOLEM_PARTS=deploy`, one server at
+  nice 19, Golem 1.6.4, from a clean worktree at ce89fec9: 41 ok, 0 not
+  ok, no G34):
+  - criterion 9: CLI-DG4 (a deploy whose Layer dies exits 3 at once,
+    the deployment before it still serving);
+  - criterion 11: the deploy part through the library (`npm run
+    deploy` and `shem deploy golem`): deliver-stall, every deploy-check
+    (held traffic, pool, signals, fails-forward, mover creation held)
+    and CLI-D1 to D6 passed.
+
+  Criterion 13 is built with `shem rollback golem` (ticket 77): the
+  rollback switches the deployment, then runs the deploy's own move
+  (update-agents.mjs, now moving every agent not on the deployment's
+  revision, newer or older); no register, no ShemMover. Its check on a
+  server is CLI-DG5 in scripts/cli-deploy-generated.mjs (an actor made
+  after the first deploy answers with the rolled-back code, and a
+  ticker's user timer still rings), which waits for the next slot.

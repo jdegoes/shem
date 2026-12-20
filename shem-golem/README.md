@@ -495,6 +495,13 @@ pass through as they are), and takes an AbortSignal for a signal.
 `currentDeployment` reads an environment's current deployment, and
 `deployments` its deployments, newest first, each with its version
 label and its components' revisions (`shem deployments golem`).
+`rollback` makes an earlier deployment current (Golem's switch, which
+loads nothing) and then moves Shem's agents to it with the deploy's own
+move (`update-agents.mjs`, which updates every agent not on the
+component's revision in the deployment, newer or older). It then asks
+each moved actor's `inspect` (which wakes it, so its update applies
+first) and names each whose state the earlier code cannot read in
+`agents.undecodable`, exiting 1 (`shem rollback golem`).
 `npm run deploy` (`scripts/deploy.mjs`) is a thin wrapper over it, and
 `shem deploy golem` calls it in process; `scripts/deployment.mjs`
 (test.sh's) wraps `currentDeployment`. A component whose application
@@ -504,8 +511,9 @@ invocation, or of the build) ends the deploy with 3 at once instead of
 at the load's bound; if it had switched back, the earlier deployment
 stays current and the `golem deploy --revision` that switches forward
 is said. Checked without a server by `scripts/deploy-lib.mjs` (setup
-part; a stand-in `golem` and REST API) and on a server by
-`scripts/cli-deploy-generated.mjs` (CLI-DG4).
+part; a stand-in `golem` and REST API; `rollback` in DL8) and on a
+server by `scripts/cli-deploy-generated.mjs` (CLI-DG4; CLI-DG5 rolls
+back across a state Schema change).
 
 Deploy with `npm run deploy` (`scripts/deploy.mjs`) or `shem deploy
 golem`, not with `golem deploy` alone: no
@@ -1926,8 +1934,10 @@ The router sends each invocation itself, as `Http.handler` does
   revision (`old-agent-served-on-old-code`); that the old router's call
   ends, its actor left where it was (`old-router-call-ends`); that no
   `ShemMover` agent exists (`no-movers`); that the deploy's move
-  (`scripts/update-agents.mjs`) moves every old agent but the hung one,
-  which it names as not yet moved (`old-agents-moved-by-the-deploy`);
+  (`scripts/update-agents.mjs`) moves every old agent but two and exits
+  1 naming them (decision 508): the hung one, not yet moved, and the one
+  left in `complete_promise`, whose update Golem refuses
+  (`old-agents-moved-by-the-deploy`);
   that, moved, a call left by its caller no longer hangs another
   (`old-agent-caller-gone-then-end`) and a re-attached receipt ends
   interrupted (`old-receipt-reattach-interrupted`); and that `watch`

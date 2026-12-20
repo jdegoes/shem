@@ -674,8 +674,10 @@ says which.
 - `shem deployments golem -L` lists the environment's deployments,
   newest first, each with its components' revisions and the current
   one marked ([command line](/docs/guides/cli/#on-golem-shem-deployments-golem));
-  `golem deploy --revision <n>` switches back to one. Shem's own
-  rollback, which also moves Shem's agents back, is not available yet.
+  `shem rollback golem -L --yes` makes an earlier one current, as
+  `golem deploy --revision <n>` does, and then moves Shem's agents to
+  it with the deploy's own move
+  ([command line](/docs/guides/cli/#on-golem-shem-rollback-golem)).
 - `npm run deploy` then moves the component's Shem agents to its new
   revision, so the new code runs them ([Deploys](/docs/guides/deploys/)):
   Golem keeps an agent on the revision it was made with until it is

@@ -6,8 +6,8 @@ kind: feature
 area: [provider-cloudflare, provider-golem, docs]
 assignee: agent (ticket 76)
 created: 2026-12-16
-updated: 2026-12-19
-decisions: [495, 507, 511]
+updated: 2026-12-20
+decisions: [495, 507, 511, 513]
 resolution: null
 closed_by: null
 ---
@@ -332,3 +332,52 @@ EXAMPLES
 
   The skill, guides/cli.md, the Shem guide and the Golem provider page
   document it.
+
+- 2026-12-20: criterion 1 passed on a server, in main-18's deploy-part
+  slot (`SHEM_GOLEM_PARTS=deploy`, Golem 1.6.4, a clean worktree at
+  ce89fec9: 41 ok, 0 not ok): CLI-DG3 (both deployments listed, newest
+  first and current, valid against the schema).
+- 2026-12-20: `shem rollback golem` built (an agent; ticket 102's
+  decision 513: no register, no ShemMover).
+  - shem-golem's deploy library gains `rollback({ args, env, cwd, to,
+    skipAgentUpdates })`. It checks `to` (default: the latest deployment
+    before the current one) and switches the environment to it with
+    Golem's REST switch (`PUT /v1/envs/{env}/current-deployment`, as the
+    deploy's switch back; it loads nothing). Then it runs the deploy's
+    move (update-agents.mjs, which now takes every agent not on the
+    deployment's revision, so agents above it move back with manual
+    updates from Shem's snapshot).
+  - Criterion 3: after the move, each moved actor is asked for its
+    `inspect` (`golem agent invoke ... inspect`). The invocation wakes
+    the agent, so its queued update applies first, and `inspect` decodes
+    the snapshot with the code it now runs. Each actor that code cannot
+    read is named on stderr and in `agents.undecodable` (`{component,
+    agent, actor, key, reason}`), and the rollback exits 1; its calls
+    answer `Unavailable` (`StateUndecodable`). An actor that does not
+    answer is named in `agents.failed`. The cost is one invocation per
+    moved actor, on the admin path (approved by the coordinator;
+    effect-golem's load-snapshot path has no hook that could record it
+    without failing the update).
+  - The command (`cli/rollback.ts`, a `golem` subcommand beside
+    `cloudflare`): `[<to>] [-L | -C | -E <env>] [--skip-agent-updates]
+    [--dry-run] [--yes]`. Its stdout is always the deployment now
+    current, as a `deployments golem` entry with `agents`
+    (`RolledBackGolem` in outputs.ts, each such actor an
+    `Undecodable`); `--dry-run` prints the target with `dryRun` and
+    changes nothing. Exit codes: 1 Golem refused the switch, an agent was
+    left or an actor does not decode; 2 usage mistakes; 3 not reached; 4
+    credentials refused.
+  - Tests:
+    - core test/cli-deploy-golem.ts GD12 (a stand-in library);
+    - shem-golem scripts/deploy-lib.mjs DL8 (the library against the
+      stand-in REST API and golem: the switch, the move back, a refusal,
+      an undecodable actor, an inspect not answered,
+      `--skip-agent-updates`, the mistakes);
+    - on a server, scripts/cli-deploy-generated.mjs CLI-DG5 (code A,
+      then code B with the counter's state a struct, then a rollback:
+      `--dry-run`, exit 1 with B's actor in `agents.undecodable` and on
+      stderr, A's actor answering with A's code, B's answering
+      Unavailable, a user timer still ringing; criteria 2 to 4, and
+      ticket 76's 13). It waits for the next slot.
+  - Documented in guides/cli.md (with the Output reference), the Shem
+    guide, the Golem provider page, the skill and shem-golem's README.
