@@ -1916,7 +1916,12 @@ without a component in `.shem/deploy/golem`, more than one, a
 `golem.yaml` without Shem's router or without its deployment in the
 environment, not on a terminal without `--yes`, `golem` missing or not
 Golem 1.6, or shem-golem not installed, each with how to fix it. 3
-no Golem server answered. 4 Golem refused the credentials. 130 stopped
+no Golem server answered, or the application did not start on Golem:
+its Layer failed as the component initialized (`shem: the application
+did not start on Golem: <why>`). The deploy does not wait for a load
+that cannot come; if it had switched traffic back, the earlier
+deployment stays current, and the `golem deploy --revision` that
+switches forward is said. 4 Golem refused the credentials. 130 stopped
 (the deploy first switches forward, and says which deployment is
 current).
 

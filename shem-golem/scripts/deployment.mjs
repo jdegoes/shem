@@ -1,13 +1,12 @@
 // The local environment's current deployment revision, for test.sh's roll back and forward (`golem deploy --revision`):
+// shem-golem's deploy library's `currentDeployment` (deploy.mjs), on this run's server.
 //   node scripts/deployment.mjs
 import { need } from "./env.mjs"
-import { execFileSync } from "node:child_process"
+import { currentDeployment } from "../deploy.mjs"
 
-const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
-const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
-const out = execFileSync("golem", ["component", "get", "-L", "shemgolem:effect-main", "--format", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
-const env = JSON.parse(out.slice(out.indexOf("{"))).environmentId
-const r = await fetch(`${api}/v1/envs/${env}`, { headers: { authorization: `Bearer ${token}` } })
-const revision = (await r.json())?.currentDeployment?.deploymentRevision
-if (r.status !== 200 || typeof revision !== "number") { console.error(`no current deployment of environment ${env}: ${r.status}`); process.exit(1) }
-console.log(revision)
+need("SHEM_GOLEM_API_URL")
+try {
+  const { environment, deployment } = await currentDeployment({ args: ["-L"] })
+  if (deployment === undefined) { console.error(`no current deployment of environment ${environment}`); process.exit(1) }
+  console.log(deployment)
+} catch (e) { console.error(`no current deployment: ${String(e?.message ?? e).split("\n")[0]}`); process.exit(1) }

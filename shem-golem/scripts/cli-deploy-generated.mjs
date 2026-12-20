@@ -9,6 +9,9 @@
 //            router's URL), and `shem call --url` answers for the actor and the function (criterion 1).
 //   CLI-DG2  a second deploy after a method change leaves golem.yaml unchanged, moves the actor (agents.moved at least
 //            1, none failed), and the actor answers with the new code, its state kept (criterion 2).
+//   CLI-DG3  a third deploy, its implementations' Layer failing as the component initializes, exits 3 saying the
+//            application did not start and why, without waiting for a load that cannot come; the deployment before it
+//            still serves (criterion 9).
 //
 // The router's URL is the one golem.yaml gives (`agents.localhost:9006/shem`, Golem's domain for it); the throwaway
 // server listens on a port of its own (SHEM_GOLEM_HTTP's), which the written golem.yaml does not name, so the calls go
@@ -93,6 +96,22 @@ runWithChildren(async (spawn) => {
   assert.equal(readFileSync(join(app, "golem.yaml"), "utf8"), yaml, "golem.yaml byte for byte unchanged")
   assert.ok(second.report.agents.moved >= 1 && second.report.agents.failed.length === 0, `the actor moved: ${JSON.stringify(second.report.agents)}`)
   assert.deepEqual(await call("counter", '{"start":0}', "next"), ["11"], "the actor made by the first deploy answers with the new code, its state kept")
-  proxy.close()
   console.log("ok - CLI-DG2 a second deploy after a method change leaves golem.yaml unchanged, moves the actor, and it answers with the new code (criterion 2)")
+
+  // ---- CLI-DG3
+  const working = readFileSync(impl, "utf8")
+  writeFileSync(impl, working.replace("export const implementations = Layer.mergeAll(ShemProvider.host(counter), greet)",
+    "export const implementations = Layer.mergeAll(ShemProvider.host(counter), greet, Layer.effectDiscard(Effect.die(new Error(\"the Layer failed on purpose\"))))"))
+  assert.notEqual(readFileSync(impl, "utf8"), working, "the Layer made to fail")
+  await npm("run", "build")
+  const t0 = Date.now()
+  const broken = await shem("deploy", "golem", "-L", "--yes")
+  const said = broken.err.join("\n")
+  assert.equal(broken.code, 3, `exit 3: ${broken.err.slice(-30).join("\n")}`)
+  assert.match(said, /shem: the application did not start on Golem: .*the Layer failed on purpose/, "says the application did not start, and why")
+  assert.ok(Date.now() - t0 < 5 * 60_000, `not held to the load's bound (${Date.now() - t0} ms)`)
+  assert.deepEqual(await call("counter", '{"start":0}', "next"), ["21"], "the deployment before it still serves")
+  writeFileSync(impl, working)
+  proxy.close()
+  console.log("ok - CLI-DG3 a deploy whose implementations' Layer fails as the component initializes exits 3, saying the application did not start and why, at once; the deployment before it still serves (criterion 9)")
 })

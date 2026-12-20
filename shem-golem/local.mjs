@@ -9,9 +9,8 @@
 //   3. the component: generated from the module by ticket 76's generator (`generate`, ./generate.mjs) into the
 //      project's .shem/local/golem/, standalone (its own golem.yaml, apart from `shem deploy golem`'s: the app
 //      `<name>-local`, its permission cards from the module's actors, the server's ports);
-//   4. the deploy: through `deployLocal`, the one seam to Shem's Golem deploy (today scripts/deploy.mjs, run as `npm
-//      run deploy` runs it, which holds traffic until the new revision has loaded and moves Shem's agents); it is
-//      repointed at shem-golem's deploy library when ticket 76 moves the deploy there;
+//   4. the deploy: through `deployLocal`, the one seam to Shem's Golem deploy (shem-golem's deploy library,
+//      ./deploy.mjs, in process: it holds traffic until the new revision has loaded and moves Shem's agents);
 //   5. requests: each sent to the router (`ShemHttp`, at /shem) on the server's HTTP API, at the app's domain.
 //
 // `stop` stops a throwaway server and removes its folder. `check` (for `shem doctor` and `shem check --providers all`)
@@ -19,11 +18,10 @@
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { join } from "node:path"
+import { deploy as golemDeploy } from "./deploy.mjs"
 import { appNameOf, componentOf, golemYaml, LOCAL, generate } from "./generate.mjs"
 
-const here = dirname(fileURLToPath(import.meta.url))
 /** How long a throwaway server has to write its ports (Golem's start, its first time on a machine included). */
 const SERVER_BOUND = 180_000
 /** Where a server given with --golem-server serves its HTTP API: the port of `$SHEM_GOLEM_HTTP` when set, else Golem's
@@ -66,19 +64,18 @@ const startServer = async () => {
   return { api: `http://localhost:${p.routerPort}`, httpPort: p.customRequestPort, localServer: { customRequestPort: p.customRequestPort, mcpPort: p.mcpPort }, stop }
 }
 
-/** The seam to Shem's Golem deploy: the generated application (`manifest`, in `cwd`) deployed to the server at `api`.
- *  Today scripts/deploy.mjs; repointed at the deploy library when ticket 76 moves it into this package. */
-export const deployLocal = ({ cwd, manifest, api }) => new Promise((done) => {
-  const child = spawn(process.execPath, [join(here, "scripts", "deploy.mjs"), "-A", manifest, "-L"], {
-    cwd, stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, GOLEM_BUILTIN_LOCAL_URL: api, SHEM_GOLEM_API_URL: api, SHEM_GOLEM_AGENT_API_URL: api }
-  })
+/** The seam to Shem's Golem deploy: the generated application (`manifest`, in `cwd`) deployed to the server at `api`
+ *  by shem-golem's deploy library (./deploy.mjs), its lines kept (the last 40,000 characters) for an error:
+ *  `{ code, out }`. */
+export const deployLocal = async ({ cwd, manifest, api }) => {
   let out = ""
-  child.stdout.on("data", (b) => { out = (out + b).slice(-40_000) })
-  child.stderr.on("data", (b) => { out = (out + b).slice(-40_000) })
-  child.once("error", (e) => done({ code: -1, out: String(e?.message ?? e) }))
-  child.once("close", (code) => done({ code: code ?? -1, out }))
-})
+  const keep = (line) => { out = `${out}${line}\n`.slice(-40_000) }
+  try {
+    const r = await golemDeploy({ args: ["-A", manifest, "-L"], cwd, out: keep, err: keep, golemOutput: keep,
+      env: { ...process.env, GOLEM_BUILTIN_LOCAL_URL: api, SHEM_GOLEM_API_URL: api, SHEM_GOLEM_AGENT_API_URL: api } })
+    return { code: r.code, out }
+  } catch (e) { return { code: -1, out: `${out}${String(e?.message ?? e)}` } }
+}
 
 /** The launcher, with how it runs `golem`, reaches a server, starts one, generates, deploys and sends a request (a
  *  test gives its own). */

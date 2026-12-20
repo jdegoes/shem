@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     "./local": "./local.mjs",
-    "./generate": "./generate.mjs"
+    "./generate": "./generate.mjs",
+    "./deploy": "./deploy.mjs"
   },
   "dependencies": {
     "@golemcloud/effect-golem": "2.0.4",

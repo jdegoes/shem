@@ -2375,8 +2375,9 @@ shem skill --path                              # the skill for coding agents' fo
   `golem`; memory, SQLite and Cluster have no platform and name `shem
   serve`.
 - **`deploy golem`** deploys the application's Golem component with
-  Shem's Golem deploy (shem-golem's `scripts/deploy.mjs`, as its `npm
-  run deploy`, found in the project's dependencies) and prints the
+  Shem's Golem deploy (shem-golem's deploy library, `shem-golem/deploy`,
+  found in the project's dependencies and called in process; `npm run
+  deploy` in shem-golem runs the same) and prints the
   router's URL alone on stdout (`export SHEM_URL=$(shem deploy golem -L
   --yes)`). It does more than `golem deploy`: Golem keeps each agent on
   its revision and loads new code lazily (minutes, on Golem 1.6.1 on
@@ -2409,7 +2410,11 @@ shem skill --path                              # the skill for coding agents' fo
   `-E` together, `--plan --skip-agent-updates`, a module with its
   provider, no `golem.yaml` or one without the router, `golem` missing
   or not 1.6, shem-golem missing, off a terminal without `--yes`); 3 no
-  Golem server answered (`golem server run`); 4 credentials refused; 1
+  Golem server answered (`golem server run`), or the application did not
+  start on Golem (its Layer failed as the component initialized: said
+  with why, at once; a deployment switched back from stays so, with the
+  `golem deploy --revision` that switches forward); 4 credentials
+  refused; 1
   the deploy failed (the earlier deployment current, with the `golem
   deploy --revision` that switches forward), or an agent was left on its
   old code (each named, in `agents.failed`; the URL still printed).

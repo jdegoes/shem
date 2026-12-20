@@ -1,6 +1,6 @@
 // `shem deploy golem` against a throwaway Golem server (ticket 76; the command is code/shem/src/shem/cli/deploy.ts, its
 // own part checked by code/shem/test/cli-deploy-golem.ts over a fake deploy). This package's own golem.yaml and
-// components are deployed with the command, which runs scripts/deploy.mjs as `npm run deploy` does; the versions of
+// components are deployed with the command, which calls this package's deploy library as `npm run deploy` does; the versions of
 // ticket 13's actors (src/deploys-app.ts, `dpl`) are switched as scripts/deploys.mjs switches them (its version file,
 // its cards written into golem.yaml, `golem build`), and golem.yaml and the version file are put back at the end.
 //

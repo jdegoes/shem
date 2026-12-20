@@ -641,8 +641,9 @@ says which.
 - `effect` is pinned to the Golem Effect SDK's version, 4.0.0.
 - Deploy with `shem deploy golem` (the
   [command line](/docs/guides/cli/#deploying-to-golem-shem-deploy-golem)),
-  or in this repository `npm run deploy` (`scripts/deploy.mjs`, which
-  `shem deploy golem` runs), not with `golem deploy` alone. Golem
+  or in this repository `npm run deploy` (`scripts/deploy.mjs`, a thin
+  wrapper over shem-golem's deploy library, `shem-golem/deploy`, which
+  `shem deploy golem` calls), not with `golem deploy` alone. Golem
   switches traffic to new code at once and
   loads it at its first use, and on macOS that load has held requests
   for 30 s to over two minutes (measured on Golem 1.6.1), before any of

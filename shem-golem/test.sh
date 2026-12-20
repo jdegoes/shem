@@ -57,6 +57,9 @@ if part setup; then
   # `shem --provider golem-local`'s checks before anything starts (ticket 57; local.mjs): no golem CLI, a
   # --golem-server not answering, the note that nothing is kept
   node scripts/cli-local.mjs
+  # shem-golem's deploy library (`shem-golem/deploy`, deploy.mjs; ticket 76) with a stand-in golem and REST API: its
+  # typed result, exit 3 for an application that did not start or a server not reached, and the wrappers over it
+  node scripts/deploy-lib.mjs
   # `shem init --provider golem` (ticket 59): the template installed, built and tested, answering on memory
   node scripts/cli-init.mjs
 fi

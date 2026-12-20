@@ -72,10 +72,10 @@ with `golem build`) and, on a server, `scripts/cli-deploy-generated.mjs`.
 `shem-golem/local`) generates the same component standalone into the
 project's `.shem/local/golem/` (`generate`'s `into` and `standalone`:
 its own `golem.yaml`, the app `<name>-local`, a throwaway server's
-ports), deploys it through `deployLocal` (the one seam to the deploy,
-today `scripts/deploy.mjs`, repointed when the deploy becomes a
-library) to a local server, `--golem-server`'s or a throwaway one it
-starts on free ports and stops, and sends each request to the router.
+ports), deploys it through `deployLocal` (the one seam to the deploy:
+the deploy library, called in process) to a local server,
+`--golem-server`'s or a throwaway one it starts on free ports and
+stops, and sends each request to the router.
 Checked by `scripts/cli-local.mjs` (CLI-GL1 to GL5, with stand-ins for
 the server, the generator and the deploy), `scripts/cli-init.mjs`
 (CLI-INIT-GL4: the standalone component built with `golem build`) and,
@@ -425,8 +425,9 @@ npm run deploy -- -L   # deploy, loading the new code before traffic reaches it
 
 A deploy also moves the component's Shem agents to the new revision
 (ticket 13, decision 409; the guide's Deploys), as its step 5
-(`scripts/update-agents.mjs`): Golem keeps each agent on the revision it
-was made with until it is updated, so without it an actor would run its
+(`update-agents.mjs`; `scripts/update-agents.mjs` runs it alone):
+Golem keeps each agent on the revision it was made with until it is
+updated, so without it an actor would run its
 old code for ever. It lists each component's agents through Golem's REST
 API (`POST /v1/components/{id}/workers/find`, paged): listing is an
 admin and local-development API, fit for deploys, the Shem CLI's
@@ -493,7 +494,32 @@ builds and deploys four versions of ticket 13's actors
 (`src/deploys-app.ts`, the version in `src/deploys-version.ts`) in turn
 with work in flight, and then v1 again.
 
-Deploy with `scripts/deploy.mjs`, not with `golem deploy` alone: no
+The deploy is a library, `shem-golem/deploy` (`deploy.mjs`, with
+`update-agents.mjs`): `deploy(options)` resolves to a typed result
+(`code`; `failure`, `{ kind, message }`, its kind `stopped`,
+`did-not-start`, `unreachable`, `unauthorized`, `agents-left` or
+`failed`; the deployment current; each component's revision; whether
+traffic was held, else the switch-back `window`; `agents`, `{ moved,
+skipped, failed }`, each agent left on its old code with Golem's reason;
+and `forward`, the command that switches forward when the earlier
+deployment is still current). It says its steps through `out` and
+`err`, gives Golem's own lines to `golemOutput` when given (else they
+pass through as they are), and takes an AbortSignal for a signal.
+`currentDeployment` reads an environment's current deployment.
+`npm run deploy` (`scripts/deploy.mjs`) is a thin wrapper over it, and
+`shem deploy golem` calls it in process; `scripts/deployment.mjs`
+(test.sh's) wraps `currentDeployment`. A component whose application
+does not start (`hostApp`'s error says `the application did not start`,
+which Golem passes on in the error of an agent's creation or
+invocation, or of the build) ends the deploy with 3 at once instead of
+at the load's bound; if it had switched back, the earlier deployment
+stays current and the `golem deploy --revision` that switches forward
+is said. Checked without a server by `scripts/deploy-lib.mjs` (setup
+part; a stand-in `golem` and REST API) and on a server by
+`scripts/cli-deploy-generated.mjs` (CLI-DG3).
+
+Deploy with `npm run deploy` (`scripts/deploy.mjs`) or `shem deploy
+golem`, not with `golem deploy` alone: no
 caller's request waits for the new code's load (a request can still
 wait while Golem holds agent creation during the deploy, see below).
 It runs `golem deploy` (its arguments passed on) through a proxy of its

@@ -57,9 +57,17 @@ export const collectApp = (application: unknown): { readonly layer: Made["layer"
   return { layer: made.layer, actors }
 }
 
-/** Hosts the module's application in this component (call it once, at module load). */
+/** What the error of a component whose application fails to start says, for shem-golem's deploy (deploy.mjs's
+ *  `DID_NOT_START`), which ends with exit 3 on it instead of waiting for a load that cannot come. */
+export const DID_NOT_START = "the application did not start"
+
+/** Hosts the module's application in this component (call it once, at module load). An application that fails to start
+ *  (its Layer failing as the component initializes) throws an Error that says `DID_NOT_START` and why. */
 export const hostApp = (application: unknown): void => {
-  const { layer, actors } = collectApp(application)
+  let collected: ReturnType<typeof collectApp>
+  try { collected = collectApp(application) }
+  catch (e) { throw new Error(`shem: ${DID_NOT_START}: ${e instanceof Error ? e.message : String(e)}`, { cause: e }) }
+  const { layer, actors } = collected
   // (the whole Layer as the functions, its actors' hosting left to `host`)
   const functions = layer.pipe(Layer.provide(Layer.effect(ShemProvider.ShemProvider,
     Effect.map(Effect.service(ShemProvider.ShemProvider), (p): ShemProvider.Provider => ({ ...p, host: () => Effect.void })))))

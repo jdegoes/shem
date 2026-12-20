@@ -6,8 +6,8 @@ kind: feature
 area: [core, provider-golem, docs]
 assignee: agent (ticket 76)
 created: 2026-12-16
-updated: 2026-12-17
-decisions: [495, 508]
+updated: 2026-12-19
+decisions: [495, 508, 511]
 resolution: null
 closed_by: null
 ---
@@ -510,3 +510,49 @@ EXAMPLES
   deploy-check stays red until ticket 32 removes ShemMover and ticket 102
   the request-path moves; the deploy part's rerun waits for main-18's
   slot after tickets 32 and 13.
+- 2026-12-19: the library move (an agent; decision 511). shem-golem's
+  deploy is now `shem-golem/deploy` (`deploy.mjs`, with
+  `update-agents.mjs`), and `deploy(options)` resolves to a typed
+  result: `code`, `failure` (`stopped`, `did-not-start`, `unreachable`,
+  `unauthorized`, `agents-left`, `failed`), `deployment`, `components`,
+  `held` and `window`, `agents` (`moved`, `skipped`, `failed`) and
+  `forward`. Its lines go through `out` and `err`, Golem's own to
+  `golemOutput` when given, and an AbortSignal stands for a signal.
+  `npm run deploy` (`scripts/deploy.mjs`), `scripts/update-agents.mjs`
+  and `scripts/deployment.mjs` (now over the library's
+  `currentDeployment`) are thin wrappers, so every script that spawns
+  them runs as before. `scripts/rest-proxy.mjs` stays a script: it is
+  a test fixture, not part of a deploy.
+  `shem deploy golem` calls the library in process
+  (`GolemDeployers` in place of `GolemDeployScripts`). `agents.moved`
+  and `agents.failed` come from its result. The line reader is gone;
+  `golemSays` reads Golem's own lines for `--plan`. An interruption
+  stops the deploy as a SIGINT does and waits for it to end.
+  golem-local's `deployLocal` calls the library too.
+  Criterion 9's second half: `hostApp` throws "shem: the application
+  did not start: ..." when the module's Layer fails as the component
+  initializes. The library recognizes it in a mover's creation, in an
+  agent read, in the reaper's answer, or in `golem deploy`'s own lines,
+  and ends with 3 at once instead of at the 10-minute load bound. If it
+  had switched back, it does not switch forward: the earlier
+  deployment stays current, and the `golem deploy --revision` that
+  switches forward is said. The command prints `shem: the application
+  did not start on Golem: ...` and exits 3.
+  Tests without a server:
+  - core test/cli-deploy-golem.ts (GD1 to GD10, over a stand-in
+    library; GD6 adds the did-not-start case and an interruption that
+    waits for the deploy's end);
+  - shem-golem's new scripts/deploy-lib.mjs (DL1 to DL6, in test.sh's
+    setup part): `deploy()` against a stand-in `golem` and REST API, for
+    the typed result, agents moved and refused, skipped, did-not-start
+    from the reaper and from the build, unreachable when Golem's lines
+    are read (golem's own code when inherited), an aborted signal, and
+    the two wrappers.
+
+  `SHEM_GOLEM_PARTS=setup bash test.sh` passes (61 oks). Not yet run on
+  a server, waiting for main-18's slot: CLI-DG3 in
+  scripts/cli-deploy-generated.mjs (a third deploy whose Layer dies:
+  exit 3 at once, the deployment before it still serving) and criterion
+  11 on a server (test.sh's parts through the wrapper, unchanged).
+  Whether Golem runs the module's Layer at agent creation or in the
+  build's pre-initialization is unverified; the library handles both.

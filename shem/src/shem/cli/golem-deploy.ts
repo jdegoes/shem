@@ -1,9 +1,8 @@
 /**
  * `shem deploy golem`'s reading (ticket 76): golem.yaml, as far as the command needs it (the environments, the HTTP
- * API deployment that serves Shem's router, the local server's HTTP port), and shem-golem's deploy report, read line by
- * line as it comes (the deployment made current, whether traffic was held, each component's revision, the agents moved
- * and those left behind). The deploy itself is shem-golem's `scripts/deploy.mjs`, which the command runs as `npm run
- * deploy` does; nothing here talks to Golem.
+ * API deployment that serves Shem's router, the local server's HTTP port), what Golem's own lines say (a server not
+ * reached, credentials refused), and the shape of shem-golem's deploy library (`shem-golem/deploy`), which the command
+ * calls in process and whose typed result it reports. Nothing here talks to Golem.
  */
 
 // ---------------------------------------------------------------- golem.yaml: a reader of the YAML it uses
@@ -217,65 +216,39 @@ export const routerUrlOf = (m: GolemManifest, env: GolemEnvironment): { readonly
   return { url: `${scheme}://${host}${ROUTER_PATH}` }
 }
 
-// ---------------------------------------------------------------- the deploy's report
+// ---------------------------------------------------------------- the deploy: shem-golem's library
 
 /** An agent the deploy left on its old revision: its component, its name, and Golem's reason. */
 export interface LeftBehind { readonly component: string; readonly agent: string; readonly reason: string }
-/** What shem-golem's deploy reported, as `deploy golem --json` gives it. */
-export interface GolemReport {
-  deployment: number | null
-  readonly components: Array<{ name: string; revision: number }>
-  moved: number
-  skipped: boolean
-  readonly failed: Array<LeftBehind>
-  held: boolean
-  window: number | undefined
-  /** The command that switches forward, when the deploy left the earlier deployment current. */
-  forward: string | undefined
-  /** A line of Golem's said the server was not reached, or refused the credentials. */
-  unreachable: boolean
-  unauthorized: boolean
+/** What shem-golem's `deploy` resolves to (its deploy.mjs says each field). */
+export interface GolemDeployResult {
+  readonly code: number
+  readonly failure?: { readonly kind: "stopped" | "did-not-start" | "unreachable" | "unauthorized" | "agents-left" | "failed"; readonly message: string } | undefined
+  readonly deployment: number | null
+  readonly components: ReadonlyArray<{ readonly name: string; readonly revision: number }>
+  readonly held: boolean
+  readonly window?: number | undefined
+  readonly agents: { readonly moved: number; readonly skipped: boolean; readonly failed: ReadonlyArray<LeftBehind> }
+  readonly forward?: string | undefined
 }
-export const emptyReport = (): GolemReport => ({ deployment: null, components: [], moved: 0, skipped: false, failed: [], held: false, window: undefined,
-  forward: undefined, unreachable: false, unauthorized: false })
+/** shem-golem's deploy library, as the command calls it. */
+export interface GolemDeployer {
+  readonly deploy: (options: {
+    readonly args: ReadonlyArray<string>
+    readonly skipAgentUpdates: boolean
+    readonly cwd: string
+    readonly env: Readonly<Record<string, string | undefined>>
+    readonly out: (line: string) => void
+    readonly err: (line: string) => void
+    readonly golemOutput: (line: string) => void
+    readonly signal: AbortSignal
+  }) => Promise<GolemDeployResult>
+}
 
-const DEPLOY = "shem-golem deploy: ", UPDATE = "shem-golem update-agents: "
-/** An agent's name and the reason after it (`Type(args): reason`). */
-const agentAndReason = (component: string, text: string): LeftBehind => {
-  const m = /^(.*?\)): (.*)$/.exec(text)
-  return m === null ? { component, agent: text, reason: "" } : { component, agent: m[1]!, reason: m[2]! }
-}
-/** One line of the deploy's output (its own, update-agents', or Golem's passed through), read into `r`. */
-export const readLine = (r: GolemReport, line: string): void => {
-  if (line.startsWith(UPDATE)) {
-    const t = line.slice(UPDATE.length)
-    let m = /^(.+?): refused: (.*)$/.exec(t)
-    if (m !== null) { r.failed.push(agentAndReason(m[1]!, m[2]!)); return }
-    m = /^(.+?): failed, so it stays on its old code: (.*)$/.exec(t)
-    if (m !== null) r.failed.push(agentAndReason(m[1]!, m[2]!))
-    return
-  }
-  if (line.startsWith(DEPLOY)) {
-    const t = line.slice(DEPLOY.length)
-    let m: RegExpExecArray | null
-    if ((m = /^switched back to deployment \d+ (\d+) ms after deployment (\d+) became current/.exec(t)) !== null) {
-      r.window = Number(m[1]); r.deployment = Number(m[2]); r.held = false
-    } else if ((m = /^deployment (\d+) is current, its new revisions loaded before it/.exec(t)) !== null) {
-      r.deployment = Number(m[1]); if (r.window === undefined) r.held = true
-    } else if ((m = /^switched to deployment (\d+) in /.exec(t)) !== null) r.deployment = Number(m[1])
-    else if ((m = /^(.+?): revision (\d+) answered in /.exec(t)) !== null) {
-      const name = m[1]!, revision = Number(m[2])
-      const known = r.components.find((c) => c.name === name)
-      if (known === undefined) r.components.push({ name, revision }); else known.revision = revision
-    } else if ((m = /^(.+?): \d+ Shem agents below revision \d+; (\d+) updates asked/.exec(t)) !== null) r.moved += Number(m[2])
-    else if (/^agent updates skipped/.test(t)) r.skipped = true
-    else if ((m = /still current: switch to the new one with (golem deploy --revision \d+.*)$/.exec(t)) !== null) r.forward = m[1]!.trim()
-    return
-  }
-  // (Golem's own lines: a server not reached, or credentials refused)
-  if (/connection refused|tcp connect error|error trying to connect|ECONNREFUSED|failed to connect|dns error/i.test(line)) r.unreachable = true
-  else if (/\b401\b|unauthori[sz]ed|authentication failed|invalid token/i.test(line)) r.unauthorized = true
-}
+/** What one of Golem's own lines says: its server not reached, or the credentials refused. */
+export const golemSays = (line: string): "unreachable" | "unauthorized" | undefined =>
+  /connection refused|tcp connect error|error trying to connect|ECONNREFUSED|failed to connect|dns error/i.test(line) ? "unreachable"
+    : /\b401\b|unauthori[sz]ed|authentication failed|invalid token/i.test(line) ? "unauthorized" : undefined
 
 /** `golem --version`'s answer: whether shem-golem supports it (Golem 1.6, the manifest's `manifestVersion`). */
 export const SUPPORTED_GOLEM = "1.6"

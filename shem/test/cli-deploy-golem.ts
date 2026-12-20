@@ -1,20 +1,21 @@
 // `shem deploy golem` (ticket 76, src/shem/cli/deploy.ts and golem-deploy.ts): the command's own part, over a deploy
-// script of the test's own in place of shem-golem's scripts/deploy.mjs (which prints the lines the real one prints, as
-// each case needs) and a `golem` of the test's own on PATH (its version, and `golem deploy --plan`), with a stand-in
+// of the test's own in place of shem-golem's deploy library (`shem-golem/deploy`: it says the lines the real one says
+// and resolves to its typed result, as each case needs) and a `golem` of the test's own on PATH (its version, and `golem deploy --plan`), with a stand-in
 // for the local server's health check. Golem's own part, against a throwaway Golem server, is shem-golem's
-// scripts/cli-deploy.mjs. Covered here: every refusal (exit 2, one shem: line), the question and --yes, the script run
-// with the environment's flags, stdout (the router's URL alone, or one JSON object valid against its schema), the
-// report read (deployment, components, agents moved, held or the fallback's window, skipped), agents left behind (exit
-// 1, each named, in agents.failed), the exit codes (3 no server, 4 credentials refused, 1 the rest, with the
-// switch-forward command), --plan, --target, the environments and golem.yaml's reader. In process (`Cli.run` with test
+// scripts/cli-deploy.mjs. Covered here: every refusal (exit 2, one shem: line), the question and --yes, the deploy
+// called with the environment's flags, stdout (the router's URL alone, or one JSON object valid against its schema),
+// the result reported (deployment, components, agents moved, held or the fallback's window, skipped), agents left
+// behind (exit 1, each named, in agents.failed), the exit codes (3 no server or an application that did not start, 4
+// credentials refused, 1 the rest, with the switch-forward command), --plan, --target, the environments and
+// golem.yaml's reader. In process (`Cli.run` with test
 // services, test/cli-capture.ts), in project folders of the test's own.
 import assert from "node:assert/strict"
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createServer, type Server } from "node:http"
 import { join, resolve } from "node:path"
-import { Effect } from "effect"
-import { type GolemGenerator, GolemDeployScripts, GolemGenerators } from "../src/shem/cli/deploy.js"
-import { environmentOf, manifestOf, readYaml, routerUrlOf, servesRouter } from "../src/shem/cli/golem-deploy.js"
+import { Effect, Option } from "effect"
+import { type GolemGenerator, GolemDeployers, GolemGenerators } from "../src/shem/cli/deploy.js"
+import { environmentOf, type GolemDeployer, type GolemDeployResult, manifestOf, readYaml, routerUrlOf, servesRouter } from "../src/shem/cli/golem-deploy.js"
 import { captured, type Captured, type CaptureOptions } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
 
@@ -67,56 +68,83 @@ const projectOf = (name: string, files: Record<string, string>) => {
 }
 const project = projectOf("app", { "package.json": JSON.stringify({ name: "shemapp", shem: { app: withoutProvider } }), "golem.yaml": GOLEM_YAML })
 
-/** The fake deploy script: what it is run with goes to FAKE_ARGS; FAKE_DEPLOY picks what it prints and how it ends. */
-const script = join(work, "deploy.mjs")
-writeFileSync(script, `import { appendFileSync } from "node:fs"
-const args = process.argv.slice(2)
-appendFileSync(process.env.FAKE_ARGS, JSON.stringify({ args, cwd: process.cwd() }) + "\\n")
-const say = (s) => console.log("shem-golem deploy: " + s)
-const err = (s) => console.error(s)
-const skip = args.includes("--skip-agent-updates")
-const end = (lines = true) => {
-  say("shemapp:main: revision 7 answered in 30 ms")
-  if (skip) say("agent updates skipped (--skip-agent-updates): every Shem agent stays on its revision until something moves it")
-  else if (lines) say("shemapp:main: 41 Shem agents below revision 7; 41 updates asked, 40 applied, 1 queued (applied as each wakes), in 900 ms")
+/** The deploy, standing in for shem-golem's library: what it is called with goes to `runs`; FAKE_DEPLOY picks what it
+ *  says and what it resolves to. */
+const deployRuns: Array<{ args: Array<string>; cwd: string; skip?: true }> = []
+const deployer: GolemDeployer = {
+  deploy: async (o) => {
+    deployRuns.push({ args: [...o.args], cwd: o.cwd, ...(o.skipAgentUpdates ? { skip: true as const } : {}) })
+    const say = (s: string) => o.out(`shem-golem deploy: ${s}`)
+    const skip = o.skipAgentUpdates
+    const components = [{ name: "shemapp:main", revision: 7 }]
+    const agents = { moved: skip ? 0 : 41, skipped: skip, failed: [] as Array<{ component: string; agent: string; reason: string }> }
+    const end = () => {
+      say("shemapp:main: revision 7 answered in 30 ms")
+      if (skip) say("agent updates skipped (--skip-agent-updates): every Shem agent stays on its revision until something moves it")
+      else say("shemapp:main: 41 Shem agents below revision 7; 41 updates asked, 40 applied, 1 queued (applied as each wakes), in 900 ms")
+    }
+    const base: GolemDeployResult = { code: 0, deployment: 12, components, held: true, agents }
+    switch (process.env.FAKE_DEPLOY) {
+      case "held":
+        o.golemOutput("Deploying shemapp (Golem's own output)")
+        say("shemapp:main: loading revision 7 with ShemMover(\"shem-golem-deploy-1\")")
+        say("deployment 12 is current, its new revisions loaded before it")
+        end(); say("deployed and loaded in 1000 ms")
+        return base
+      case "fallback":
+        say("switched back to deployment 11 4 ms after deployment 12 became current")
+        say("switched to deployment 12 in 3 ms")
+        end(); say("deployed and loaded in 1000 ms")
+        return { ...base, held: false, window: 4 }
+      case "refused": case "refused-ok": {
+        say("deployment 12 is current, its new revisions loaded before it")
+        end()
+        o.err('shem-golem update-agents: shemapp:main: refused: ShemCounter("a"): POST components/c1/workers/ShemCounter(%22a%22)/update: 409 refused by the proxy')
+        o.err('shem-golem update-agents: shemapp:main: failed, so it stays on its old code: ShemDesk("b"): replay failed: a reason')
+        const failed = [
+          { component: "shemapp:main", agent: "ShemCounter(\"a\")", reason: "POST components/c1/workers/ShemCounter(%22a%22)/update: 409 refused by the proxy" },
+          { component: "shemapp:main", agent: "ShemDesk(\"b\")", reason: "replay failed: a reason" }]
+        if (process.env.FAKE_DEPLOY === "refused-ok") return { ...base, agents: { ...agents, failed } }
+        o.err("shem-golem deploy: some agents were not moved to the new code (above)")
+        return { ...base, code: 1, failure: { kind: "agents-left", message: "some agents were not moved to the new code (above)" }, agents: { ...agents, failed } }
+      }
+      case "noload":
+        say("shemapp:main: revision 7 not loaded by its mover (on 6); loaded after the switch")
+        o.err("shem-golem deploy: deployment 11 is still current: switch to the new one with golem deploy --revision 12 -Y -L")
+        say("deployment 11, the one before the deploy, is still the current one")
+        o.err("shem-golem deploy: failed: shemapp:main: revision 7 not loaded in 600000 ms")
+        return { ...base, code: 1, failure: { kind: "failed", message: "failed: shemapp:main: revision 7 not loaded in 600000 ms" }, deployment: 11, components: [], held: false, forward: "golem deploy --revision 12 -Y -L" }
+      case "didnotstart":
+        say("shemapp:main: ShemMover(\"shem-golem-deploy-1\") not made (POST components/c1/workers: 500 shem: the application did not start: the Layer failed: boom) in 40 ms")
+        o.err("shem-golem deploy: deployment 11 is still current: switch to the new one with golem deploy --revision 12 -Y -L")
+        o.err("shem-golem deploy: the application did not start: shemapp:main: the Layer failed: boom")
+        return { ...base, code: 3, failure: { kind: "did-not-start", message: "the application did not start: shemapp:main: the Layer failed: boom" }, deployment: 11, components: [], held: false, forward: "golem deploy --revision 12 -Y -L" }
+      case "unreachable":
+        o.golemOutput("error: error sending request for url (http://localhost:9881/v1/envs): tcp connect error: Connection refused (os error 61)")
+        o.err("shem-golem deploy: failed: golem deploy exited with 1")
+        return { ...base, code: 3, failure: { kind: "unreachable", message: "failed: golem deploy exited with 1" }, deployment: null, components: [], held: false }
+      case "unauthorized":
+        o.golemOutput("error: API error: 401 Unauthorized")
+        return { ...base, code: 4, failure: { kind: "unauthorized", message: "failed: golem deploy exited with 1" }, deployment: null, components: [], held: false }
+      case "broken":
+        o.golemOutput("error: component build failed: a newer effect than the SDK pins")
+        return { ...base, code: 1, failure: { kind: "failed", message: "failed: golem deploy exited with 1" }, deployment: null, components: [], held: false }
+      case "stopped":
+        o.err("shem-golem deploy: stopped by SIGINT, before deploying")
+        return { ...base, code: 130, failure: { kind: "stopped", message: "stopped by SIGINT, before deploying" }, deployment: null, components: [], held: false }
+      case "wait": {
+        // (a deploy that runs until it is stopped: the interruption's abort ends it as a signal does, and is waited for)
+        await new Promise<void>((done) => o.signal.addEventListener("abort", () => done(), { once: true }))
+        await new Promise((done) => setTimeout(done, 50))
+        o.err(`shem-golem deploy: stopped by ${String(o.signal.reason)}, after the switch forward`)
+        stoppedBy.push(String(o.signal.reason))
+        return { ...base, code: 130, failure: { kind: "stopped", message: "stopped" } }
+      }
+    }
+    throw new Error(`no scenario ${process.env.FAKE_DEPLOY}`)
+  }
 }
-switch (process.env.FAKE_DEPLOY) {
-  case "held":
-    console.log("Deploying shemapp (Golem's own output)")
-    say("shemapp:main: loading revision 7 with ShemMover(\\"shem-golem-deploy-1\\")")
-    say("deployment 12 is current, its new revisions loaded before it")
-    end(); say("deployed and loaded in 1000 ms"); break
-  case "fallback":
-    say("switched back to deployment 11 4 ms after deployment 12 became current")
-    say("switched to deployment 12 in 3 ms")
-    end(); say("deployed and loaded in 1000 ms"); break
-  case "refused": case "refused-ok":
-    say("deployment 12 is current, its new revisions loaded before it")
-    end()
-    err('shem-golem update-agents: shemapp:main: refused: ShemCounter("a"): POST components/c1/workers/ShemCounter(%22a%22)/update: 409 refused by the proxy')
-    err('shem-golem update-agents: shemapp:main: failed, so it stays on its old code: ShemDesk("b"): replay failed: a reason')
-    if (process.env.FAKE_DEPLOY === "refused") { err("shem-golem deploy: some agents were not moved to the new code (above)"); process.exit(1) }
-    break
-  case "noload":
-    say("shemapp:main: revision 7 not loaded by its mover (on 6); loaded after the switch")
-    err("shem-golem deploy: deployment 11 is still current: switch to the new one with golem deploy --revision 12 -Y -L")
-    say("deployment 11, the one before the deploy, is still the current one")
-    err("shem-golem deploy: failed: shemapp:main: revision 7 not loaded in 600000 ms")
-    process.exit(1)
-  case "unreachable":
-    err("error: error sending request for url (http://localhost:9881/v1/envs): tcp connect error: Connection refused (os error 61)")
-    process.exit(1)
-  case "unauthorized":
-    err("error: API error: 401 Unauthorized")
-    process.exit(1)
-  case "broken":
-    err("error: component build failed: a newer effect than the SDK pins")
-    process.exit(1)
-  case "stopped":
-    err("shem-golem deploy: stopped by SIGINT, before deploying")
-    process.exit(130)
-}
-`)
+const stoppedBy: Array<string> = []
 /** The fake golem: its version (FAKE_GOLEM_VERSION), and a plan (JSON with --format json). */
 const bin = join(work, "bin")
 mkdirSync(bin)
@@ -156,13 +184,12 @@ const generator: GolemGenerator = {
   }
 }
 
-const argsFile = join(work, "args.ndjson"), golemLog = join(work, "golem.log")
-const env = { PATH: `${bin}:${process.env.PATH}`, FAKE_ARGS: argsFile, FAKE_GOLEM_LOG: golemLog, GOLEM_BUILTIN_LOCAL_URL: healthUrl }
-const runs = () => { try { return readFileSync(argsFile, "utf8").trim().split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as { args: Array<string>; cwd: string }) } catch { return [] } }
+const golemLog = join(work, "golem.log")
+const env = { PATH: `${bin}:${process.env.PATH}`, FAKE_GOLEM_LOG: golemLog, GOLEM_BUILTIN_LOCAL_URL: healthUrl }
 const golemCalls = () => { try { return readFileSync(golemLog, "utf8").trim().split("\n").filter((l) => l !== "") } catch { return [] } }
 
-const deploy = async (args: ReadonlyArray<string>, options: Omit<CaptureOptions, "env"> & { scenario?: string; cwd?: string; env?: Record<string, string | undefined>; script?: string } = {}) => {
-  writeFileSync(argsFile, "")
+const deploy = async (args: ReadonlyArray<string>, options: Omit<CaptureOptions, "env"> & { scenario?: string; cwd?: string; env?: Record<string, string | undefined>; library?: "default"; interruptAfter?: number } = {}) => {
+  deployRuns.length = 0
   writeFileSync(golemLog, "")
   generated.length = 0
   const saved = { ...process.env }
@@ -170,12 +197,14 @@ const deploy = async (args: ReadonlyArray<string>, options: Omit<CaptureOptions,
   for (const [k, v] of Object.entries(options.env ?? {})) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
   const before = process.cwd()
   process.chdir(options.cwd ?? project)
-  const { env: _vars, ...capture } = options
-  const run = captured(["deploy", "golem", ...args], capture)
+  const { env: _vars, interruptAfter, ...capture } = options
+  // (interrupted after `interruptAfter` ms: code -1)
+  const run = interruptAfter === undefined ? captured(["deploy", "golem", ...args], capture)
+    : captured(["deploy", "golem", ...args], capture).pipe(Effect.timeoutOption(interruptAfter), Effect.map(Option.getOrElse((): Captured => ({ code: -1, out: [], err: [] }))))
   const withGenerator = run.pipe(Effect.provideService(GolemGenerators, async () => generator))
-  const got = await Effect.runPromise(options.script === "default" ? withGenerator : withGenerator.pipe(Effect.provideService(GolemDeployScripts, async () => options.script ?? script)))
+  const got = await Effect.runPromise(options.library === "default" ? withGenerator : withGenerator.pipe(Effect.provideService(GolemDeployers, async () => deployer)))
     .finally(() => { process.chdir(before); for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved) })
-  return { ...got, runs: runs(), golem: golemCalls(), generated: [...generated] }
+  return { ...got, runs: [...deployRuns], golem: golemCalls(), generated: [...generated] }
 }
 const expect = (got: Captured, code: number, what: string) =>
   assert.equal(got.code, code, `${what}: exit ${got.code} (stdout ${JSON.stringify(got.out)}, stderr ${JSON.stringify(got.err)})`)
@@ -216,7 +245,7 @@ const noCloudRouter = projectOf("no-cloud-router", { "package.json": JSON.string
 usage(await deploy(["-C", "--yes"], { cwd: noCloudRouter }), /^shem: golem\.yaml has no HTTP API deployment for the cloud environment that serves Shem's router: add one under httpApi\.deployments\.cloud with the agent ShemHttp$/, "no router deployment in the environment")
 usage(await deploy(["-L", "--yes"], { env: { PATH: noGolem } }), /^shem: the golem CLI is not installed: deploy golem runs golem deploy \(install it: https:\/\/learn\.golem\.cloud\/quickstart\)$/, "golem missing")
 usage(await deploy(["-L", "--yes"], { env: { FAKE_GOLEM_VERSION: "1.5.2" } }), /^shem: golem 1\.5\.2 is not supported: deploy golem needs Golem 1\.6 \(install it: /, "an unsupported golem")
-const noPackage = await deploy(["-L", "--yes"], { script: "default" })
+const noPackage = await deploy(["-L", "--yes"], { library: "default" })
 usage(noPackage, /^shem: the shem-golem package is not installed in the project: deploy golem runs its deploy \(npm install shem-golem\)$/, "shem-golem not installed")
 ok("GD1 deploy golem refuses, each with one shem: line and exit 2 and nothing deployed: -L with -C or -E, --plan with --skip-agent-updates, off a terminal without --yes, --url, -H, --provider, --entry with no generated component and --entry with --app, a module with its provider, no golem.yaml and no module (none written), a golem.yaml without the router, two components in .shem/deploy/golem, a generated component with no module, a module the generator refuses, an unknown environment or one without the router's deployment, golem missing or unsupported, shem-golem not installed")
 
@@ -236,7 +265,7 @@ ok("GD2 on a terminal deploy golem asks (app, golem.yaml, environment) and only 
 const plain = await deploy(["-L", "--yes"])
 expect(plain, 0, "deploy -L")
 assert.deepEqual(plain.out, [URL_LOCAL], "the router's URL alone on stdout")
-assert.deepEqual(plain.runs, [{ args: ["-L"], cwd: project }], "shem-golem's deploy run in the project with -L (as npm run deploy -- -L)")
+assert.deepEqual(plain.runs, [{ args: ["-L"], cwd: project }], "shem-golem's deploy called in the project with -L (as npm run deploy -- -L)")
 assert.ok(plain.err.includes("Deploying shemapp (Golem's own output)") && plain.err.includes("shem-golem deploy: deployment 12 is current, its new revisions loaded before it"),
   "the deploy's and Golem's lines passed through on stderr")
 assert.ok(plain.err.some((l) => /^shem: deploying to the local environment with shem-golem's deploy \(golem deploy -L\): it holds traffic/.test(l)), "the step, as a shem: line")
@@ -250,14 +279,14 @@ const none = await deploy(["--yes"])
 assert.deepEqual([none.code, none.out, none.runs.map((r) => r.args)], [0, [URL_LOCAL], [[]]], "no environment flag: golem.yaml's first (Golem's default), nothing passed")
 const defaulted = projectOf("default-env", { "package.json": JSON.stringify({ name: "d" }), "golem.yaml": GOLEM_YAML.replace("  cloud:\n    server: cloud\n", "  cloud:\n    default: true\n    server: cloud\n") })
 assert.deepEqual((await deploy(["--yes"], { cwd: defaulted, env: { SHEM_GOLEM_API_URL: "u", SHEM_GOLEM_API_TOKEN: "t" } })).out, ["https://shemapp.apps.golem.cloud/shem"], "default: true picks the environment")
-ok("GD3 deploy golem runs shem-golem's deploy in the project with the environment's flag, passes its and Golem's lines to stderr, prints the router's URL alone; --json one object (environment, url, deployment, components, agents moved, held) valid against its schema")
+ok("GD3 deploy golem calls shem-golem's deploy library in the project with the environment's flag, passes its and Golem's lines to stderr, prints the router's URL alone; --json one object (environment, url, deployment, components, agents moved, held) valid against its schema")
 
 // ---------------------------------------------------------------- GD4 the fallback, and --skip-agent-updates (criterion 4)
 const fallback = JSON.parse((await deploy(["-L", "--yes", "--json"], { scenario: "fallback" })).out[0]!)
 assert.deepEqual([fallback.held, fallback.window, fallback.deployment], [false, 4, 12], "the switch back: held false, its window, the deployment")
 const skipped = await deploy(["-L", "--yes", "--json", "--skip-agent-updates"])
 expect(skipped, 0, "--skip-agent-updates")
-assert.deepEqual(skipped.runs.map((r) => r.args), [["-L", "--skip-agent-updates"]], "passed to the deploy")
+assert.deepEqual(skipped.runs.map((r) => [r.args, r.skip]), [[["-L"], true]], "passed to the deploy")
 assert.ok(skipped.err.some((l) => l.includes("agent updates skipped")), "says agent updates skipped on stderr")
 assert.deepEqual(JSON.parse(skipped.out[0]!).agents, { moved: 0, skipped: true, failed: [] })
 ok("GD4 the switch-back fallback reads as held false with its window; --skip-agent-updates goes to the deploy, says agent updates skipped on stderr, and --json has skipped true")
@@ -275,7 +304,7 @@ for (const scenario of ["refused", "refused-ok"]) {
 }
 const text = await deploy(["-L", "--yes"], { scenario: "refused" })
 assert.deepEqual([text.code, text.out], [1, [URL_LOCAL]], "the URL still printed: the deployment is current")
-ok("GD5 an agent whose update Golem refused or failed makes the deploy exit 1 (whether shem-golem's deploy exits 1 or 0), each named with its reason on stderr and in agents.failed; the URL still printed")
+ok("GD5 an agent whose update Golem refused or failed makes the deploy exit 1 (whether shem-golem's deploy ends with 1 or 0), each named with its reason on stderr and in agents.failed; the URL still printed")
 
 // ---------------------------------------------------------------- GD6 the exit codes (criteria 7, 9)
 const failing = async (scenario: string, code: number, last: string | RegExp) => {
@@ -289,10 +318,16 @@ await failing("unreachable", 3, "shem: the Golem server was not reached: start t
 await failing("unauthorized", 4, "shem: Golem refused the credentials: sign in with the profile the environment uses (golem profile), or check its token")
 await failing("broken", 1, "shem: shem-golem's deploy failed (exit 1): its reason is above")
 await failing("stopped", 130, "shem: stopped: the deploy said above which deployment is current")
+await failing("didnotstart", 3, "shem: the application did not start on Golem: shemapp:main: the Layer failed: boom (the earlier deployment is still current; golem deploy --revision 12 -Y -L switches to the new one)")
 const down = await deploy(["-L", "--yes"], { env: { GOLEM_BUILTIN_LOCAL_URL: closedUrl } })
 expect(down, 3, "no local server")
 assert.deepEqual([down.out, down.err, down.runs], [[], [`shem: no Golem server answers at ${closedUrl}: start the local one with golem server run`], []], "said before anything runs")
-ok("GD6 exit codes: 1 a revision not loaded (the golem deploy --revision command said) or another failure, 3 no local server answering (before anything runs) or Golem not reached, 4 credentials refused, 130 stopped")
+// (interrupted, the command stops the deploy as a SIGINT stops npm run deploy, and waits for it to end: the deploy has
+// ended, its stop noted, by the time the interrupted command returns)
+const cut = await deploy(["-L", "--yes"], { scenario: "wait", interruptAfter: 300 })
+assert.equal(cut.code, -1, "the command was interrupted")
+assert.deepEqual(stoppedBy, ["SIGINT"], "the deploy stopped with SIGINT, and its end waited for")
+ok("GD6 exit codes: 1 a revision not loaded (the golem deploy --revision command said) or another failure, 3 no local server answering (before anything runs), Golem not reached or an application that did not start (its initialization failed: the earlier deployment kept, the switch-forward command said), 4 credentials refused, 130 stopped; an interrupted command stops the deploy and waits for its end")
 
 // ---------------------------------------------------------------- GD7 --plan (criterion 5)
 const plan = await deploy(["-L", "--plan"])
