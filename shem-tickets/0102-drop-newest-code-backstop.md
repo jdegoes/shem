@@ -7,7 +7,7 @@ area: [semantics, provider-golem, deploy]
 assignee: agent (ticket 76's, on the coordinator's word; main-18 approved)
 created: 2026-12-17
 updated: 2026-12-20
-decisions: [509, 512, 513]
+decisions: [509, 512, 513, 516]
 resolution: null
 closed_by: null
 ---
@@ -106,3 +106,46 @@ main.
   - ok: DG12, `old-router-call-ends`, `no-movers`,
     `old-agent-caller-gone-then-end`, `old-receipt-reattach-interrupted`,
     the settler-watch checks, `run-agents-deleted`.
+
+- 2026-12-20: Golem parts on main-18's slot (Golem 1.6.5, a worktree at
+  3cd55ed3, parts setup, old, deploy, guard and deploys: 131 ok, 2 not ok, no
+  G34; kept at
+  `/private/tmp/shem-golem-failed/2026-12-20T13-01-33-884Z-53317`). Deploys
+  (DG1 to DG13, deploys-restored included), guard (`handover-prompt`), the
+  deploy part and old-agents' other checks passed. Two not ok, both
+  old-agents':
+  - `old-agent-served-on-old-code`: decision 516 (John): across a wire-format
+    change a request to an agent of the older format gets an immediate typed
+    refusal, and no router reads the old format. The refusal is on ticket 32's
+    branch, so this check is earned in ticket 32's full window and this ticket
+    closes with 32's landing.
+  - `old-agents-moved-by-the-deploy`: run+1 was refused too (500
+    INTERNAL_PREVIOUS_INVOCATION_FAILED), not "not yet on revision". The
+    check's expectation was wrong, not the move. From the server log (ANSI
+    stripped; the agents' oplogs went with old-agents' own cleanup): run+1's
+    last call came through the old router (`ShemHttp`, component revision 0),
+    which Golem interrupted at 12:35:08.49 when `hang()` left it. At
+    12:35:09.76 run+1's old code completed that router's promise, and Golem
+    failed the invocation with no retry: "Recovery decision for Error { error:
+    InvalidRequest("An ephemeral agent cannot accept another invocation or be
+    resumed") ... } retries: None". Every later update of it is refused. run+7
+    went the same way at 12:35:19.83; `hang()` makes both the same way, so the
+    earlier log line's "run+1 as not moved" was an assumption, read from a
+    not-ok cut to its last 600 characters. The 1.6.4 run kept at
+    `/private/tmp/shem-golem-failed/2026-12-20T02-21-16-232Z-18282` shows the
+    same for its run+1 and run+7 (failed 02:16:02 and 02:16:12, updates
+    refused 02:18:23). Classified as a test problem over Golem's G43, in a
+    newer form: on 1.6.1 `complete_promise` never returned; on 1.6.4 and 1.6.5
+    the completer's invocation fails for good. G43 in the bug package has this
+    evidence (not sent).
+  - The fix (approved through the coordinator; main-18: on a branch, landed
+    after ticket 32), branch `t102-old` at 76af7897, pushed: old-agents.mjs
+    expects run+1 and run+7 both refused with that cause and the move to exit
+    1 (decision 508), and adds the case of an agent in a long-running call of
+    its own: run+8 runs `alarmrun.work` (a new method: its own computing for
+    150 s, no timer, so Golem has it Running) through the old router, traffic
+    rolled back for the call and forward again once it is in run+8's oplog.
+    The move must name it alone as not yet on revision, `(Running)`, and leave
+    it on its revision. test.sh passes the old phase's two deployments to the
+    check. Its setup part and Golem run come in the first slot after ticket 32
+    lands (no test suites or servers during 32's window).

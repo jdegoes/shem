@@ -1,15 +1,15 @@
 ---
 id: 79
 title: "Every shem command's JSON output is documented, with a schema"
-state: in-progress
+state: closed
 kind: feature
 area: [core, docs]
 assignee: agent (ticket 79)
 created: 2026-12-16
-updated: 2026-12-19
+updated: 2026-12-20
 decisions: [495, 496, 501]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: 25578a9c
 ---
 
 ## Problem
@@ -328,3 +328,17 @@ EXAMPLES
   ticket 77: core GD11, and on a server CLI-DG3 of
   scripts/cli-deploy-generated.mjs, waiting for a Golem slot). Left:
   `rollback golem`, which waits on ticket 102.
+
+- 2026-12-20: criterion 6 complete. `rollback golem`'s `--json` and
+  `--dry-run` documents were validated against `rollback golem`'s schema
+  (`RolledBackGolem`) on a server by CLI-DG5, in main-18's slot (Golem 1.6.5,
+  a worktree at 3cd55ed3, parts setup, old, deploy, guard and deploys: 131 ok,
+  2 not ok, no G34; kept at
+  `/private/tmp/shem-golem-failed/2026-12-20T13-01-33-884Z-53317`); `deploy
+  golem` (CLI-D1, CLI-DG1) and `deployments golem` (CLI-DG3) passed again
+  there. The two not ok are old-agents' (ticket 102's, known causes):
+  `old-agent-served-on-old-code` waits for ticket 32 (decision 516), and
+  `old-agents-moved-by-the-deploy` was the check's expectation, not the deploy
+  (G43 on Golem 1.6.5; its fix is on branch `t102-old`). Neither touches this
+  ticket's criteria. Every criterion is met (1 to 4 and 7 to 9 on 2026-12-17,
+  3's Golem part by `output-url`, 5 on 2026-12-18, 6 now). Closed.

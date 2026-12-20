@@ -1,15 +1,15 @@
 ---
 id: 76
 title: "shem deploy golem deploys an application as a Golem component"
-state: in-progress
+state: closed
 kind: feature
 area: [core, provider-golem, docs]
 assignee: agent (ticket 76)
 created: 2026-12-16
 updated: 2026-12-20
 decisions: [495, 508, 511]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: 25578a9c
 ---
 
 ## Problem
@@ -575,3 +575,21 @@ EXAMPLES
   server is CLI-DG5 in scripts/cli-deploy-generated.mjs (an actor made
   after the first deploy answers with the rolled-back code, and a
   ticker's user timer still rings), which waits for the next slot.
+
+- 2026-12-20: criterion 13 passed on a server, in main-18's slot (Golem 1.6.5,
+  a worktree at 3cd55ed3, parts setup, old, deploy, guard and deploys: 131 ok,
+  2 not ok, no G34; kept at
+  `/private/tmp/shem-golem-failed/2026-12-20T13-01-33-884Z-53317`): CLI-DG5
+  (after `shem rollback golem`, an actor made after the first deploy answers
+  with the rolled-back code once the move reaches it, and a ticker's user
+  timer still rings). The deploy part passed whole again on 1.6.5 (CLI-D1 to
+  D6, CLI-DG1 to DG4, deploy-check, deliver-stall). The two not ok are
+  old-agents' (ticket 102's, known causes): `old-agent-served-on-old-code`
+  waits for ticket 32 (decision 516), and `old-agents-moved-by-the-deploy` was
+  the check's expectation, not the deploy (G43 on Golem 1.6.5; its fix is on
+  branch `t102-old`). Neither touches this ticket's criteria. Every criterion
+  is met: 1 and 2 (CLI-DG1, DG2, CLI-D1, D2), 3 (deploy-check's held traffic,
+  CLI-D2), 4 and 5 (CLI-D3, D4), 6 (CLI-D5, core GD5), 7 (core GD6,
+  deploy-check's fails-forward), 8 (core GD1), 9 (CLI-D6, CLI-DG4), 10 (core
+  GD3, CLI-D1), 11 (the deploy part through the library), 12 (guides/cli.md,
+  the Golem provider page, the Shem guide) and 13 (CLI-DG5). Closed.

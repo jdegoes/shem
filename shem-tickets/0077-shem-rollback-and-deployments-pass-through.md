@@ -1,15 +1,15 @@
 ---
 id: 77
 title: "shem rollback and shem deployments pass through to the platform"
-state: in-progress
+state: closed
 kind: feature
 area: [provider-cloudflare, provider-golem, docs]
 assignee: agent (ticket 76)
 created: 2026-12-16
 updated: 2026-12-20
 decisions: [495, 507, 511, 513]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: 25578a9c
 ---
 
 ## Problem
@@ -381,3 +381,22 @@ EXAMPLES
       ticket 76's 13). It waits for the next slot.
   - Documented in guides/cli.md (with the Output reference), the Shem
     guide, the Golem provider page, the skill and shem-golem's README.
+
+- 2026-12-20: criteria 2 to 4 passed on a server, in main-18's slot (Golem
+  1.6.5, a worktree at 3cd55ed3, parts setup, old, deploy, guard and deploys:
+  131 ok, 2 not ok, no G34; kept at
+  `/private/tmp/shem-golem-failed/2026-12-20T13-01-33-884Z-53317`): CLI-DG5
+  (`--dry-run` changing nothing and printing the target with `dryRun`; the
+  rollback exiting 1 with B's actor in `agents.undecodable` and on stderr, its
+  calls answering Unavailable; A's actor answering with A's code; the output
+  valid against `RolledBackGolem`). CLI-DG3 (criterion 1) passed again. The
+  two not ok are old-agents' (ticket 102's, known causes):
+  `old-agent-served-on-old-code` waits for ticket 32 (decision 516), and
+  `old-agents-moved-by-the-deploy` was the check's expectation, not the deploy
+  (G43 on Golem 1.6.5; its fix is on branch `t102-old`). Neither touches this
+  ticket's criteria. Every criterion is met: 1 (CLI-DG3), 2 to 4 (CLI-DG5,
+  core GD12, shem-golem DL8), 5 (core RB1, GD12, test/cli-rollback.ts), 6 (the
+  stand-in Wrangler, shem-cloudflare test/cli-rollback.mjs; the real account's
+  run is ticket 98, decision 507), 7 (core GD11, GD12, test/cli-rollback.ts,
+  the stand-in Wrangler) and 8 (guides/cli.md, both provider pages, the Shem
+  guide). Closed.
