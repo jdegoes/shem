@@ -261,9 +261,9 @@ export const GolemGenerators = Context.Reference<(from: string) => Promise<Golem
   }
 })
 /** Where the generated component goes, in the project (shem-golem's `GENERATED`). */
-const GENERATED_GOLEM = ".shem/deploy/golem"
+export const GENERATED_GOLEM = ".shem/deploy/golem"
 /** The components of a golem.yaml whose folder is the generated one (`dir: .shem/deploy/golem`). */
-const generatedComponents = (text: string, generated: string): Array<string> => {
+export const generatedComponents = (text: string, generated: string): Array<string> => {
   const y = readYaml(text) as { readonly components?: Readonly<Record<string, { readonly dir?: unknown }>> } | null
   const want = generated.split("\\").join("/").replace(/\/+$/, "")
   return Object.entries(y?.components ?? {}).filter(([, c]) => typeof c?.dir === "string" && c.dir.split("\\").join("/").replace(/^\.\//, "").replace(/\/+$/, "") === want).map(([name]) => name)
@@ -271,7 +271,7 @@ const generatedComponents = (text: string, generated: string): Array<string> => 
 
 const GOLEM_INSTALL = "install it: https://learn.golem.cloud/quickstart"
 /** The `golem` CLI's version, else a usage mistake: missing, or a version shem-golem does not support. */
-const golemCli = Effect.gen(function* () {
+export const golemCli = Effect.gen(function* () {
   const r = yield* Effect.sync(() => spawnSync("golem", ["--version"], { encoding: "utf8", timeout: 30_000 }))
   if (r.error !== undefined)
     return yield* mistake((r.error as { code?: string }).code === "ENOENT" ? `the golem CLI is not installed: deploy golem runs golem deploy (${GOLEM_INSTALL})` : `the golem CLI does not run: ${firstLine(r.error)}`)
@@ -282,7 +282,7 @@ const golemCli = Effect.gen(function* () {
 })
 
 /** Whether anything answers HTTP at `url` (any status): a server there. */
-const answers = (url: string) => Effect.tryPromise(() => fetch(url, { signal: AbortSignal.timeout(5_000) })).pipe(Effect.as(true), Effect.orElseSucceed(() => false))
+export const answers = (url: string) => Effect.tryPromise(() => fetch(url, { signal: AbortSignal.timeout(5_000) })).pipe(Effect.as(true), Effect.orElseSucceed(() => false))
 
 /** A command run in `cwd`, each line of its stdout and stderr given to `out` and `err` as it comes: its exit code (130
  *  when stopped by SIGINT, 127 when it did not start). Interrupted, it is sent SIGINT. */
@@ -309,7 +309,7 @@ const runLines = (command: string, args: ReadonlyArray<string>, cwd: string, out
 
 /** `localServer` of golem.yaml's includes (a throwaway server's ports, as shem-golem's scripts/golem-server.mjs writes
  *  them), merged over the manifest's: patterns of one file name, `*` its only wildcard. */
-const includedLocalServer = (project: string, patterns: ReadonlyArray<string>): Record<string, unknown> => {
+export const includedLocalServer = (project: string, patterns: ReadonlyArray<string>): Record<string, unknown> => {
   const merged: Record<string, unknown> = {}
   for (const pattern of patterns) {
     const dir = join(project, dirname(pattern))

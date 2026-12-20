@@ -505,7 +505,9 @@ and `forward`, the command that switches forward when the earlier
 deployment is still current). It says its steps through `out` and
 `err`, gives Golem's own lines to `golemOutput` when given (else they
 pass through as they are), and takes an AbortSignal for a signal.
-`currentDeployment` reads an environment's current deployment.
+`currentDeployment` reads an environment's current deployment, and
+`deployments` its deployments, newest first, each with its version
+label and its components' revisions (`shem deployments golem`).
 `npm run deploy` (`scripts/deploy.mjs`) is a thin wrapper over it, and
 `shem deploy golem` calls it in process; `scripts/deployment.mjs`
 (test.sh's) wraps `currentDeployment`. A component whose application
@@ -516,7 +518,7 @@ at the load's bound; if it had switched back, the earlier deployment
 stays current and the `golem deploy --revision` that switches forward
 is said. Checked without a server by `scripts/deploy-lib.mjs` (setup
 part; a stand-in `golem` and REST API) and on a server by
-`scripts/cli-deploy-generated.mjs` (CLI-DG3).
+`scripts/cli-deploy-generated.mjs` (CLI-DG4).
 
 Deploy with `npm run deploy` (`scripts/deploy.mjs`) or `shem deploy
 golem`, not with `golem deploy` alone: no

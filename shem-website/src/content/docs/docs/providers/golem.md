@@ -673,6 +673,11 @@ says which.
   the new revision in the seconds after it, moved actors to the new
   code, and requests to them waited 10 s to 22 s (in four of seven
   checked deploys).
+- `shem deployments golem -L` lists the environment's deployments,
+  newest first, each with its components' revisions and the current
+  one marked ([command line](/docs/guides/cli/#on-golem-shem-deployments-golem));
+  `golem deploy --revision <n>` switches back to one. Shem's own
+  rollback, which also moves Shem's agents back, is not available yet.
 - `npm run deploy` then moves the component's Shem agents to its new
   revision, so the new code runs them ([Deploys](/docs/guides/deploys/)):
   Golem keeps an agent on the revision it was made with until it is

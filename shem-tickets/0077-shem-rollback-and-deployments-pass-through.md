@@ -4,10 +4,10 @@ title: "shem rollback and shem deployments pass through to the platform"
 state: in-progress
 kind: feature
 area: [provider-cloudflare, provider-golem, docs]
-assignee: agent (Cloudflare half done; Golem half on ticket 13)
+assignee: agent (ticket 76)
 created: 2026-12-16
-updated: 2026-12-17
-decisions: [495, 507]
+updated: 2026-12-19
+decisions: [495, 507, 511]
 resolution: null
 closed_by: null
 ---
@@ -288,3 +288,47 @@ EXAMPLES
   recorded here (criterion 6), alongside ticket 75's real deploy.
 - 2026-12-17: the real rollback on a Cloudflare account (criterion 6's last
   sentence) moved to ticket 98 (decision 507); the Cloudflare half is done.
+- 2026-12-19: `shem deployments golem` built (an agent, on the
+  coordinator's word: the Golem half no longer waits on ticket 13).
+  shem-golem's deploy library gains `deployments({ args, env, cwd })`.
+  It reads Golem's REST API: `GET /v1/envs/{env}/deployments`, which
+  the `golem` 1.6.5 binary names `list_deployments`, paged, then each
+  deployment's components. It resolves to `{ environment, current,
+  deployments }`, newest first, each deployment `{ revision, version,
+  hash, created, components }`, and rejects with a `HistoryError`
+  (`unreachable`, `unauthorized`, `none`, `failed`).
+  The command (`cli/deployments.ts`, a second subcommand beside
+  `cloudflare`) prints one line per deployment: its revision (the id,
+  which `golem deploy --revision` takes), when or `-`, `current`, and
+  its version label. With `--json` it prints an array of
+  `DeploymentGolem` (`{id, created, current, message, revisions}`),
+  added to outputs.ts with the Output reference and the website's
+  schema; this is ticket 79's criterion 6 for `deployments golem`.
+  It reads no module. A generated component's application is read
+  with `-A .shem/deploy/golem/golem.yaml`, where `deploy golem` roots
+  it, and on the local server the command first checks that a server
+  answers. Exit codes: 3 Golem not reached; 4 credentials refused; 1
+  another failure; 2 its usage mistakes; nothing deployed prints `[]`
+  and a note.
+  Choices within the spec:
+  - Golem's `Deployment` (its CLI's output schema) has no creation
+    time, so `created` is null unless the REST API gives one; the
+    schema allows null.
+  - `message` is the deploy's version label (null when empty).
+  - `revisions` is `[{name, revision}]`, as `deploy golem --json`'s
+    `components`.
+  `rollback golem` still answers "not available yet": criteria 2 and
+  3, and 13 of ticket 76, wait for ticket 102 (main-18).
+  Tests:
+  - core test/cli-deploy-golem.ts GD11 (a stand-in library: the lines,
+    the JSON, the generated root, nothing deployed, exits 3, 4, 1 and
+    the refusals);
+  - test/cli-rollback.ts RB1 (only `rollback golem` is refused now);
+  - shem-golem scripts/deploy-lib.mjs DL7 (`deployments()` against the
+    stand-in REST API);
+  - on a server, scripts/cli-deploy-generated.mjs CLI-DG3 (criterion
+    1: both deployments listed, newest first and current, valid against
+    the schema), written and waiting for main-18's Golem slot.
+
+  The skill, guides/cli.md, the Shem guide and the Golem provider page
+  document it.

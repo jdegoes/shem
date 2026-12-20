@@ -12,7 +12,7 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { currentDeployment, deploy, DID_NOT_START } from "../deploy.mjs"
+import { currentDeployment, deploy, deployments, DID_NOT_START, HistoryError } from "../deploy.mjs"
 
 const here = dirname(dirname(fileURLToPath(import.meta.url)))
 const work = mkdtempSync(join(tmpdir(), "shem-golem-deploy-lib-"))
@@ -27,7 +27,7 @@ const node = (args, options) => new Promise((done) => {
 })
 
 // ---- the stand-in REST API: one environment, E, and one component, app:main (c1), deployed as deployment 2
-const state = { current: undefined, updates: [] }
+const state = { current: undefined, updates: [], refuse: false }
 const rest = createServer((req, res) => {
   const chunks = []
   req.on("data", (c) => chunks.push(c))
@@ -36,7 +36,12 @@ const rest = createServer((req, res) => {
     const url = req.url ?? ""
     if (url === "/__deployed") { state.current = 2; return send(200, {}) }
     if (url === "/v1/envs/E") return send(200, { currentDeployment: state.current === undefined ? null : { deploymentRevision: state.current, revision: 9 } })
+    if (state.refuse) return send(401, { error: "unauthorized" })
     if (url === "/v1/envs/E/deployments/2/components") return send(200, { values: [{ componentName: "app:main", revision: 3, id: "c1" }] })
+    if (url === "/v1/envs/E/deployments/1/components") return send(200, { values: [{ componentName: "app:main", revision: 2, id: "c1" }] })
+    if (url === "/v1/envs/E/deployments") return send(200, { values: [
+      { environmentId: "E", revision: 1, version: "0.0.1", deploymentHash: "h1" },
+      { environmentId: "E", revision: 2, version: "", deploymentHash: "h2" }] })
     if (url === "/v1/components/c1/workers/find") return send(200, { workers: [
       { agentId: { agentId: "ShemCounter(\"a\")" }, componentRevision: 2, status: "Idle" },
       { agentId: { agentId: "ShemCounter(\"b\")" }, componentRevision: 2, status: "Suspended" }] })
@@ -65,6 +70,7 @@ const args = process.argv.slice(2)
 appendFileSync(process.env.FAKE_LOG, JSON.stringify(args) + "\\n")
 const fake = process.env.FAKE ?? ""
 const has = (...words) => words.every((w) => args.includes(w))
+if (has("component", "list") && fake === "unreachable") { console.error("error: tcp connect error: Connection refused (os error 61)"); process.exit(1) }
 if (has("component", "list")) { console.log(JSON.stringify({ components: [{ environmentId: "E" }] })); process.exit(0) }
 if (args[0] === "deploy") {
   console.log("Deploying app (Golem's own output)")
@@ -170,6 +176,22 @@ try {
   assert.deepEqual([current.status, current.stdout.trim()], [0, "2"], current.stderr)
   assert.deepEqual(await currentDeployment({ args: ["-L"], env: env(), cwd: work }), { environment: "E", deployment: 2 })
   ok("DL6 the wrappers over it: scripts/deploy.mjs (npm run deploy: --skip-agent-updates its own, golem's lines inherited, its exit code the deploy's) and scripts/deployment.mjs (currentDeployment: the environment's current deployment)")
+
+  // DL7: deployments(): the environment's deployments, newest first, each component's revision; typed failures
+  state.current = 2
+  assert.deepEqual(await deployments({ args: ["-L"], env: env(), cwd: work }), { environment: "E", current: 2, deployments: [
+    { revision: 2, version: null, hash: "h2", created: null, components: [{ name: "app:main", revision: 3 }] },
+    { revision: 1, version: "0.0.1", hash: "h1", created: null, components: [{ name: "app:main", revision: 2 }] }] })
+  const refused = async (fake, kind) => {
+    const e = await deployments({ args: ["-L"], env: env(fake), cwd: work }).then(() => undefined, (e) => e)
+    assert.ok(e instanceof HistoryError, `${kind}: a HistoryError`)
+    assert.equal(e.kind, kind)
+  }
+  await refused("unreachable", "unreachable")
+  state.refuse = true
+  await refused("", "unauthorized")
+  state.refuse = false
+  ok("DL7 deployments(): the environment's deployments newest first, each with its version label (null when empty), hash, time (null when Golem gives none) and each component's revision; a HistoryError, unreachable or unauthorized, when it cannot be read")
 } finally {
   rest.close()
   rmSync(work, { recursive: true, force: true })

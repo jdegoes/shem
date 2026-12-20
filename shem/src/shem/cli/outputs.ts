@@ -157,6 +157,10 @@ const Deployment = Schema.Struct({
   versions: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, percentage: Schema.Number }))),
   dryRun: Schema.optionalKey(Schema.Literal(true))
 }).annotate({ identifier: "Deployment", description: "a deployment a platform keeps: id (on Cloudflare the Worker version it serves, which rollback takes), created (RFC 3339), whether it is the current one, its message or null; a split deployment's versions and their percentages; dryRun on rollback --dry-run's (the deployment it would make current)" })
+const DeploymentGolem = Schema.Struct({
+  id: Schema.String, created: Schema.NullOr(Schema.String), current: Schema.Boolean, message: Schema.NullOr(Schema.String),
+  revisions: Schema.Array(Schema.Struct({ name: Schema.String, revision: Schema.Number }))
+}).annotate({ identifier: "DeploymentGolem", description: "a deployment Golem keeps of an environment: id (its deployment revision, which golem deploy --revision takes), created (RFC 3339) when Golem says it, else null, whether it is the current one, its version label or null, and each component's revision in it" })
 const Reload = Schema.Union([
   Schema.Struct({ reloaded: Schema.Literal(true), ms: Schema.Number }),
   Schema.Struct({ reloaded: Schema.Literal(false), stage: Schema.Literals(["build", "load", "start"]), error: Schema.String })
@@ -246,8 +250,9 @@ export const OUTPUTS = {
   "deploy golem": out("--json: the deployment (or --plan's plan); the router's URL (or Golem's plan as Golem prints it) otherwise", "--json", DeployedGolem, Message,
     "shem-golem's deploy and Golem's output", "before it deploys, without --yes"),
   "deploy cloudflare": out("--json: the deployment; its URL (or --dry-run's folder) otherwise", "--json", Deployed, Message, "Wrangler's output", "before it uploads, without --yes"),
-  deployments: out("deployments needs a platform: usage mistakes only (see deployments cloudflare)", "never", Text("nothing"), Message),
+  deployments: out("deployments needs a platform: usage mistakes only (see deployments cloudflare, deployments golem)", "never", Text("nothing"), Message),
   "deployments cloudflare": out("--json: the Worker's deployments, newest first; one line each otherwise (id, created, current, message)", "--json", Schema.Array(Deployment), Message),
+  "deployments golem": out("--json: the environment's deployments, newest first; one line each otherwise (id, created, current, message)", "--json", Schema.Array(DeploymentGolem), Message),
   rollback: out("rollback needs a platform: usage mistakes only (see rollback cloudflare)", "never", Text("nothing"), Message),
   "rollback cloudflare": out("the deployment now current (--dry-run: the one it would make current, with dryRun)", "always", Deployment, Message, "Wrangler's output", "before it rolls back, without --yes"),
   init: out("--json: the folder, files and next commands; the files and next commands as text otherwise", "--json", Initialized, Message),

@@ -243,6 +243,25 @@ export interface GolemDeployer {
     readonly golemOutput: (line: string) => void
     readonly signal: AbortSignal
   }) => Promise<GolemDeployResult>
+  /** The environment's deployments, newest first (ticket 77); rejects with an Error whose `kind` is "unreachable",
+   *  "unauthorized", "none" (nothing deployed there) or "failed". An older shem-golem has none. */
+  readonly deployments?: (options: {
+    readonly args: ReadonlyArray<string>
+    readonly cwd: string
+    readonly env: Readonly<Record<string, string | undefined>>
+  }) => Promise<GolemHistory>
+}
+/** What shem-golem's `deployments` resolves to. */
+export interface GolemHistory {
+  readonly environment: string
+  readonly current: number | undefined
+  readonly deployments: ReadonlyArray<{
+    readonly revision: number
+    readonly version: string | null
+    readonly hash: string | null
+    readonly created: string | null
+    readonly components: ReadonlyArray<{ readonly name: string; readonly revision: number }>
+  }>
 }
 
 /** What one of Golem's own lines says: its server not reached, or the credentials refused. */

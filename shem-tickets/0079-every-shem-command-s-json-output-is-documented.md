@@ -6,7 +6,7 @@ kind: feature
 area: [core, docs]
 assignee: agent (ticket 79)
 created: 2026-12-16
-updated: 2026-12-17
+updated: 2026-12-19
 decisions: [495, 496, 501]
 resolution: null
 closed_by: null
@@ -322,3 +322,9 @@ EXAMPLES
   All five suites passed alone (63 ok). Still to do: criterion 6 for
   `deploy golem`, `deployments golem` and `rollback golem`
   (tickets 76 and 77, after tickets 32 and 13).
+- 2026-12-19: criterion 6 for `deploy golem` (its `DeployedGolem`,
+  already checked against the schema by core GD3 and on a server by
+  scripts/cli-deploy.mjs) and for `deployments golem` (`DeploymentGolem`,
+  ticket 77: core GD11, and on a server CLI-DG3 of
+  scripts/cli-deploy-generated.mjs, waiting for a Golem slot). Left:
+  `rollback golem`, which waits on ticket 102.

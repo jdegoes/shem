@@ -142,6 +142,15 @@ const deployer: GolemDeployer = {
       }
     }
     throw new Error(`no scenario ${process.env.FAKE_DEPLOY}`)
+  },
+  // (deployments golem: FAKE_HISTORY picks the history, or how reading it fails)
+  deployments: async (o) => {
+    deployRuns.push({ args: [...o.args], cwd: o.cwd })
+    const kind = process.env.FAKE_HISTORY ?? "two"
+    if (kind !== "two") throw Object.assign(new Error(`${kind}: as the stand-in says`), { kind })
+    return { environment: "E", current: 12, deployments: [
+      { revision: 12, version: "0.0.2", hash: "h12", created: null, components: [{ name: "shemapp:main", revision: 7 }] },
+      { revision: 11, version: null, hash: "h11", created: "2026-12-18T10:00:00Z", components: [{ name: "shemapp:main", revision: 6 }] }] }
   }
 }
 const stoppedBy: Array<string> = []
@@ -188,7 +197,7 @@ const golemLog = join(work, "golem.log")
 const env = { PATH: `${bin}:${process.env.PATH}`, FAKE_GOLEM_LOG: golemLog, GOLEM_BUILTIN_LOCAL_URL: healthUrl }
 const golemCalls = () => { try { return readFileSync(golemLog, "utf8").trim().split("\n").filter((l) => l !== "") } catch { return [] } }
 
-const deploy = async (args: ReadonlyArray<string>, options: Omit<CaptureOptions, "env"> & { scenario?: string; cwd?: string; env?: Record<string, string | undefined>; library?: "default"; interruptAfter?: number } = {}) => {
+const deploy = async (args: ReadonlyArray<string>, options: Omit<CaptureOptions, "env"> & { scenario?: string; cwd?: string; env?: Record<string, string | undefined>; library?: "default" | "old"; interruptAfter?: number; command?: ReadonlyArray<string> } = {}) => {
   deployRuns.length = 0
   writeFileSync(golemLog, "")
   generated.length = 0
@@ -197,12 +206,14 @@ const deploy = async (args: ReadonlyArray<string>, options: Omit<CaptureOptions,
   for (const [k, v] of Object.entries(options.env ?? {})) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
   const before = process.cwd()
   process.chdir(options.cwd ?? project)
-  const { env: _vars, interruptAfter, ...capture } = options
+  const { env: _vars, interruptAfter, command = ["deploy", "golem"], library: _library, ...capture } = options
   // (interrupted after `interruptAfter` ms: code -1)
-  const run = interruptAfter === undefined ? captured(["deploy", "golem", ...args], capture)
-    : captured(["deploy", "golem", ...args], capture).pipe(Effect.timeoutOption(interruptAfter), Effect.map(Option.getOrElse((): Captured => ({ code: -1, out: [], err: [] }))))
+  const run = interruptAfter === undefined ? captured([...command, ...args], capture)
+    : captured([...command, ...args], capture).pipe(Effect.timeoutOption(interruptAfter), Effect.map(Option.getOrElse((): Captured => ({ code: -1, out: [], err: [] }))))
   const withGenerator = run.pipe(Effect.provideService(GolemGenerators, async () => generator))
-  const got = await Effect.runPromise(options.library === "default" ? withGenerator : withGenerator.pipe(Effect.provideService(GolemDeployers, async () => deployer)))
+  const { deployments: _history, ...older } = deployer
+  const got = await Effect.runPromise(options.library === "default" ? withGenerator
+    : withGenerator.pipe(Effect.provideService(GolemDeployers, async () => options.library === "old" ? older : deployer)))
     .finally(() => { process.chdir(before); for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved) })
   return { ...got, runs: [...deployRuns], golem: golemCalls(), generated: [...generated] }
 }
@@ -400,5 +411,36 @@ assert.ok(entered.err.includes("shem: note: with --entry no permission cards are
 const declared = await deploy(["-L", "--yes", "--app", withoutProvider])
 assert.deepEqual([declared.code, declared.generated, declared.runs.map((r) => r.cwd)], [0, [], [project]], "a golem.yaml whose components are the user's: nothing generated, deployed from the project")
 ok("GD10 with a module and no golem.yaml, deploy golem writes golem.yaml once (never again, edits kept), generates the component into .shem/deploy/golem (the module's actors for the cards) on every deploy, and deploys it (-A its golem.yaml, in that folder), --plan included; --entry gives the generator the entry; a golem.yaml whose components are the user's generates nothing")
+
+// ---------------------------------------------------------------- GD11 deployments golem (ticket 77, criterion 1)
+const listing = (args: ReadonlyArray<string>, options: Parameters<typeof deploy>[1] = {}) => deploy(args, { ...options, command: ["deployments", "golem"] })
+const lines = await listing(["-L"])
+expect(lines, 0, "deployments golem -L")
+assert.deepEqual(lines.out, ["  12  -  current  0.0.2", "  11  2026-12-18T10:00:00Z"], "one line each, newest first, the current one marked, its version label")
+assert.deepEqual(lines.runs, [{ args: ["-L"], cwd: project }], "the library asked for -L's environment, in the project")
+const listedJson = await listing(["-L", "--json"])
+assert.deepEqual(JSON.parse(listedJson.out[0]!), [
+  { id: "12", created: null, current: true, message: "0.0.2", revisions: [{ name: "shemapp:main", revision: 7 }] },
+  { id: "11", created: "2026-12-18T10:00:00Z", current: false, message: null, revisions: [{ name: "shemapp:main", revision: 6 }] }], "--json: valid against its schema (the capture checks it)")
+const generatedRoot = projectOf("listed-generated", { "package.json": JSON.stringify({ name: "g" }), "golem.yaml": GOLEM_YAML.replace('dir: ""', "dir: .shem/deploy/golem") })
+mkdirSync(join(generatedRoot, ".shem", "deploy", "golem"), { recursive: true })
+writeFileSync(join(generatedRoot, ".shem", "deploy", "golem", "golem.yaml"), "manifestVersion: 1.6.0\n")
+assert.deepEqual((await listing(["-L"], { cwd: generatedRoot })).runs, [{ args: ["-A", join(generatedRoot, ".shem", "deploy", "golem", "golem.yaml"), "-L"], cwd: join(generatedRoot, ".shem", "deploy", "golem") }],
+  "a generated component: its application, rooted in .shem/deploy/golem, as deploy golem deploys it")
+const empty = await listing(["-L", "--json"], { env: { FAKE_HISTORY: "none" } })
+assert.deepEqual([empty.code, empty.out, empty.err.some((l) => l.includes("note: nothing is deployed in Golem's local environment yet"))], [0, ["[]"], true], "nothing deployed: [] and a note")
+for (const [kind, code] of [["unreachable", 3], ["unauthorized", 4], ["failed", 1]] as const) {
+  const got = await listing(["-L"], { env: { FAKE_HISTORY: kind } })
+  expect(got, code, `deployments golem, ${kind}`)
+  assert.deepEqual(got.out, [], `${kind}: nothing on stdout`)
+}
+usage(await listing(["-L", "-C"]), /^shem: -L, -C and -E each pick Golem's environment: give one \(-L, -C given\)$/, "deployments golem -L with -C")
+usage(await listing(["-L", "--url", "https://x.example"]), /^shem: deployments golem calls no application, so it takes no --url/, "deployments golem --url")
+usage(await listing(["-L", "--app", withoutProvider]), /^shem: deployments golem reads no module, so it takes no --app: golem\.yaml names the application$/, "deployments golem --app")
+usage(await listing(["-L"], { cwd: bare }), /^shem: deployments golem reads the environment from golem\.yaml, and .* has none \(shem deploy golem writes it\)$/, "no golem.yaml")
+usage(await listing(["-L"], { library: "old" }), /^shem: the project's shem-golem is older than this shem and lists no deployments: update it/, "an older shem-golem")
+const downListing = await listing(["-L"], { env: { GOLEM_BUILTIN_LOCAL_URL: closedUrl } })
+assert.deepEqual([downListing.code, downListing.runs], [3, []], "no local server: exit 3 before anything is asked")
+ok("GD11 deployments golem lists the environment's deployments newest first (its revision, when Golem says it, current, its version label; --json with each component's revision, valid against its schema), reads a generated component's application where deploy golem roots it, says when nothing is deployed, exits 3 Golem not reached (or no local server), 4 credentials refused, 1 another failure, and 2 for its usage mistakes")
 
 health.close()

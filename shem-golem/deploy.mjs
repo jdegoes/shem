@@ -83,13 +83,15 @@ export const whereOf = (args) => {
 const REST_BOUND = 30_000, GOLEM_BOUND = 5 * 60_000, LOAD_BOUND = 10 * 60_000
 const json = (text) => JSON.parse(text.slice(text.search(/[[{]/)))
 
-/**
- * The current deployment of the environment `args` select (as `deploy`'s do: `-L`, `-A <manifest>`, ...), read from
- * Golem's REST API (`env`'s `SHEM_GOLEM_API_URL` and `SHEM_GOLEM_API_TOKEN`, the local server's by default):
- * `{ environment, deployment }`, `deployment` undefined when the environment has none yet. Rejects when it cannot be
- * read (no component deployed there, `golem` failing, the REST API refusing).
- */
-export const currentDeployment = async ({ args = [], env = process.env, cwd = process.cwd() } = {}) => {
+/** A read of the environment's history that could not be made: `kind` "unreachable" (Golem's server not reached),
+ *  "unauthorized" (the credentials refused), "none" (no component deployed in that environment) or "failed". */
+export class HistoryError extends Error {
+  constructor(kind, message) { super(message); this.kind = kind }
+}
+const kindOfFailure = (text) => UNREACHABLE.test(text) ? "unreachable" : UNAUTHORIZED.test(text) ? "unauthorized" : "failed"
+/** The environment `args` select, and a GET of Golem's REST API (`env`'s `SHEM_GOLEM_API_URL` and
+ *  `SHEM_GOLEM_API_TOKEN`, the local server's by default) that rejects with a HistoryError. */
+const historyOf = async ({ args, env, cwd }) => {
   const listed = await new Promise((done) => {
     const child = spawn("golem", ["component", "list", ...whereOf(args), "--format", "json"], { cwd, env, stdio: ["ignore", "pipe", "pipe"], timeout: GOLEM_BOUND })
     let stdout = "", stderr = ""
@@ -98,14 +100,65 @@ export const currentDeployment = async ({ args = [], env = process.env, cwd = pr
     child.on("error", (e) => done({ status: 1, stdout, stderr: String(e?.message ?? e) }))
     child.on("close", (status) => done({ status, stdout, stderr }))
   })
-  if (listed.status !== 0) throw new Error(`golem component list failed: ${(listed.stderr || listed.stdout).trim().split("\n")[0]}`)
-  const environment = json(listed.stdout).components?.[0]?.environmentId
-  if (environment === undefined) throw new Error("no component is deployed in that environment")
+  if (listed.status !== 0) {
+    const said = (listed.stderr || listed.stdout).trim()
+    throw new HistoryError(kindOfFailure(said), `golem component list failed: ${said.split("\n")[0]}`)
+  }
+  let environment
+  try { environment = json(listed.stdout).components?.[0]?.environmentId } catch { environment = undefined }
+  if (environment === undefined) throw new HistoryError("none", "no component is deployed in that environment")
   const api = (env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
-  const r = await fetch(`${api}/v1/envs/${environment}`, { headers: { authorization: `Bearer ${env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"}` }, signal: AbortSignal.timeout(REST_BOUND) })
-  if (!r.ok) throw new Error(`GET envs/${environment}: ${r.status} ${(await r.text()).slice(0, 300)}`)
-  const deployment = (await r.json())?.currentDeployment?.deploymentRevision
+  const get = async (path) => {
+    let r
+    try { r = await fetch(`${api}/v1/${path}`, { headers: { authorization: `Bearer ${env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"}` }, signal: AbortSignal.timeout(REST_BOUND) }) }
+    catch (e) { throw new HistoryError("unreachable", `GET ${path}: ${String(e?.cause?.code ?? e?.message ?? e)}`) }
+    const text = await r.text()
+    if (!r.ok) throw new HistoryError(r.status === 401 || r.status === 403 ? "unauthorized" : "failed", `GET ${path}: ${r.status} ${text.slice(0, 300)}`)
+    return text === "" ? undefined : JSON.parse(text)
+  }
+  return { environment, get }
+}
+
+/**
+ * The current deployment of the environment `args` select (as `deploy`'s do: `-L`, `-A <manifest>`, ...), read from
+ * Golem's REST API (`env`'s `SHEM_GOLEM_API_URL` and `SHEM_GOLEM_API_TOKEN`, the local server's by default):
+ * `{ environment, deployment }`, `deployment` undefined when the environment has none yet. Rejects with a HistoryError
+ * when it cannot be read (no component deployed there, `golem` failing, the REST API refusing).
+ */
+export const currentDeployment = async ({ args = [], env = process.env, cwd = process.cwd() } = {}) => {
+  const { environment, get } = await historyOf({ args, env, cwd })
+  const deployment = (await get(`envs/${environment}`))?.currentDeployment?.deploymentRevision
   return { environment, deployment: typeof deployment === "number" ? deployment : undefined }
+}
+
+/**
+ * The deployments Golem keeps of the environment `args` select (ticket 77), newest first: `{ environment, current,
+ * deployments }`, each deployment `{ revision, version, hash, created, components }` (`version` the label the deploy
+ * gave it, `created` its time when Golem says it, else null; `components` each component's revision in it, `{ name,
+ * revision }`), `current` the current deployment's revision. Golem's REST API: the environment's deployments
+ * (`GET /v1/envs/{env}/deployments`, paged) and each one's components. Rejects with a HistoryError.
+ */
+export const deployments = async ({ args = [], env = process.env, cwd = process.cwd() } = {}) => {
+  const { environment, get } = await historyOf({ args, env, cwd })
+  const current = (await get(`envs/${environment}`))?.currentDeployment?.deploymentRevision
+  const listed = []
+  for (let cursor, pages = 0; pages < 100; pages++) {
+    const page = await get(`envs/${environment}/deployments${cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`}`)
+    listed.push(...(Array.isArray(page) ? page : page?.values ?? []))
+    cursor = Array.isArray(page) ? undefined : page?.cursor ?? page?.nextCursor
+    if (cursor === undefined || cursor === null) break
+  }
+  const revisionOf = (d) => Number(d.revision ?? d.deploymentRevision)
+  const all = await Promise.all(listed.map(async (d) => {
+    const revision = revisionOf(d)
+    const components = ((await get(`envs/${environment}/deployments/${revision}/components`))?.values ?? [])
+      .map((c) => ({ name: String(c.componentName), revision: Number(c.revision) }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+    const created = d.createdAt ?? d.created ?? d.timestamp
+    return { revision, version: typeof d.version === "string" && d.version !== "" ? d.version : null, hash: d.deploymentHash ?? null,
+      created: typeof created === "string" ? created : null, components }
+  }))
+  return { environment, current: typeof current === "number" ? current : undefined, deployments: all.sort((a, b) => b.revision - a.revision) }
 }
 /** What a failed CLI call said, for an error: its first lines (the error and its cause; a trap's backtrace follows) and
  *  its last. Its last 300 characters alone were a trap's backtrace, without the trap's cause (2026-12-14). */

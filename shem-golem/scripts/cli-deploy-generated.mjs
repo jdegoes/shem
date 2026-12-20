@@ -9,7 +9,9 @@
 //            router's URL), and `shem call --url` answers for the actor and the function (criterion 1).
 //   CLI-DG2  a second deploy after a method change leaves golem.yaml unchanged, moves the actor (agents.moved at least
 //            1, none failed), and the actor answers with the new code, its state kept (criterion 2).
-//   CLI-DG3  a third deploy, its implementations' Layer failing as the component initializes, exits 3 saying the
+//   CLI-DG3  `shem deployments golem -L` lists both deployments, newest first, the newest current; `--json` is valid
+//            against its schema, each with its components' revisions (ticket 77, criterion 1).
+//   CLI-DG4  a third deploy, its implementations' Layer failing as the component initializes, exits 3 saying the
 //            application did not start and why, without waiting for a load that cannot come; the deployment before it
 //            still serves (criterion 9).
 //
@@ -28,6 +30,8 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { runWithChildren } from "../../shem/dist/test/children.js"
+import { outputSchema } from "../../shem/dist/src/shem/cli/outputs.js"
+import { assertOutput } from "../../shem/dist/test/properties/output-check.js"
 import { need } from "./env.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
@@ -99,6 +103,24 @@ runWithChildren(async (spawn) => {
   console.log("ok - CLI-DG2 a second deploy after a method change leaves golem.yaml unchanged, moves the actor, and it answers with the new code (criterion 2)")
 
   // ---- CLI-DG3
+  const listedText = await shem("deployments", "golem", "-L")
+  assert.equal(listedText.code, 0, `deployments golem: ${listedText.err.join("\n")}`)
+  const listedJson = await shem("deployments", "golem", "-L", "--json")
+  assert.equal(listedJson.code, 0, `deployments golem --json: ${listedJson.err.join("\n")}`)
+  const history = JSON.parse(listedJson.out.join("\n"))
+  assertOutput(outputSchema(), ["deployments", "golem", "-L", "--json"], listedJson)
+  assertOutput(outputSchema(), ["deployments", "golem", "-L"], listedText)
+  assert.ok(history.length >= 2, `both deployments listed: ${JSON.stringify(history)}`)
+  assert.deepEqual(history.map((d) => Number(d.id)), [...history.map((d) => Number(d.id))].sort((a, b) => b - a), "newest first")
+  assert.equal(history[0].current, true, "the newest current")
+  assert.equal(history.filter((d) => d.current).length, 1, "one current")
+  assert.ok(history.every((d) => d.revisions.some((r) => r.name === "agents:main")), "each with its component's revision")
+  assert.ok(history[0].revisions[0].revision > history[1].revisions[0].revision, "the newest deployment has the newer revision")
+  assert.equal(listedText.out.length, history.length, "one line each")
+  assert.match(listedText.out[0], new RegExp(`^\\s*${history[0].id}  .*  current`), "the first line the current one")
+  console.log("ok - CLI-DG3 deployments golem -L lists both deployments newest first, the newest current, each with its component's revision; --json valid against its schema (ticket 77, criterion 1)")
+
+  // ---- CLI-DG4
   const working = readFileSync(impl, "utf8")
   writeFileSync(impl, working.replace("export const implementations = Layer.mergeAll(ShemProvider.host(counter), greet)",
     "export const implementations = Layer.mergeAll(ShemProvider.host(counter), greet, Layer.effectDiscard(Effect.die(new Error(\"the Layer failed on purpose\"))))"))
@@ -113,5 +135,5 @@ runWithChildren(async (spawn) => {
   assert.deepEqual(await call("counter", '{"start":0}', "next"), ["21"], "the deployment before it still serves")
   writeFileSync(impl, working)
   proxy.close()
-  console.log("ok - CLI-DG3 a deploy whose implementations' Layer fails as the component initializes exits 3, saying the application did not start and why, at once; the deployment before it still serves (criterion 9)")
+  console.log("ok - CLI-DG4 a deploy whose implementations' Layer fails as the component initializes exits 3, saying the application did not start and why, at once; the deployment before it still serves (criterion 9)")
 })

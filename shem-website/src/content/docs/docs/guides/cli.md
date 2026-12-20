@@ -1991,9 +1991,9 @@ actor's state Schema is not possible; `rollback` says so on stderr each
 time.
 :::
 
-There is no local form: Miniflare keeps no deployments. `deployments
-golem` and `rollback golem` are not available yet. Memory, SQLite and
-Cluster have no deployments, and the commands point at `shem serve`.
+There is no local form: Miniflare keeps no deployments. `rollback
+golem` is not available yet. Memory, SQLite and Cluster have no
+deployments, and the commands point at `shem serve`.
 `--url`, `--header`, `--provider`, `--app` and `--target` are refused,
 and so is `--skip-agent-updates` (Golem's: Cloudflare has no agents to
 move).
@@ -2005,6 +2005,39 @@ usage mistake (the command line, `<to>`, no earlier deployment, not on
 a terminal without `--yes`, Wrangler or shem-cloudflare not installed);
 3 Cloudflare could not be reached; 4 Wrangler is not signed in or its
 credentials were refused.
+
+### On Golem: `shem deployments golem`
+
+`shem deployments golem [-L | -C | -E <env>]` lists the deployments
+Golem keeps of an environment of `golem.yaml`, newest first, through
+shem-golem's deploy library (Golem's REST API: the environment's
+deployments, and each one's components). It reads no module: a folder
+with `golem.yaml` is enough, and a generated component's application is
+read where `shem deploy golem` roots it (`.shem/deploy/golem/`).
+
+```sh
+shem deployments golem -L
+#   12  -  current  0.0.2
+#   11  -
+shem deployments golem -L --json
+# [{"id":"12","created":null,"current":true,"message":"0.0.2",
+#   "revisions":[{"name":"agents:main","revision":7}]}, ...]
+```
+
+Each line is the deployment's revision (its id, which `golem deploy
+--revision <n>` takes), when Golem says it was made (else `-`), `current`
+on the current one, and the version label the deploy gave it. With
+`--json` it prints an array of `{"id", "created", "current", "message",
+"revisions"}`, `revisions` being each component's revision in that
+deployment. With nothing deployed in the environment it prints nothing
+(`[]` with `--json`) and says so. On the local server it first checks
+that a Golem server answers. On the cloud, `SHEM_GOLEM_API_URL` and
+`SHEM_GOLEM_API_TOKEN` give the REST API it reads, as for `deploy`.
+Exit codes: 0 listed; 1 Golem's REST API refused otherwise; 2 a usage
+mistake (`-L`, `-C` and `-E` together, no `golem.yaml`, an unknown
+environment, `golem` missing or not 1.6, shem-golem missing or too old,
+`--url`, `--app`); 3 Golem was not reached; 4 its credentials were
+refused.
 
 ## Coding agents: `shem mcp`
 
@@ -2531,6 +2564,7 @@ adding optional fields.
 | `deploy cloudflare --json` | `Deployed` |
 | `deploy golem --json` | `DeployedGolem`, each agent left a `LeftBehind` |
 | `deployments cloudflare --json` | an array of `Deployment` |
+| `deployments golem --json` | an array of `DeploymentGolem` |
 | `rollback cloudflare` | `Deployment` (`dryRun` with `--dry-run`) |
 | `init --json` | `Initialized` |
 | `doctor --json` | `Doctor` |

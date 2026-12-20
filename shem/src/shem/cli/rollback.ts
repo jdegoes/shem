@@ -92,7 +92,7 @@ const cloudflare = Command.make("cloudflare", {
 
 // ---------------------------------------------------------------- rollback
 
-export const rollback = Command.make("rollback", { platform: platformArgument }, platformWord("rollback", "roll back")).pipe(
+export const rollback = Command.make("rollback", { platform: platformArgument("cloudflare (golem: not yet)") }, platformWord("rollback", "roll back")).pipe(
   Command.withDescription("make an earlier deployment current on a platform: cloudflare (golem: not yet); print it"),
   Command.withSubcommands([cloudflare]))
 

@@ -550,7 +550,7 @@ EXAMPLES
     the two wrappers.
 
   `SHEM_GOLEM_PARTS=setup bash test.sh` passes (61 oks). Not yet run on
-  a server, waiting for main-18's slot: CLI-DG3 in
+  a server, waiting for main-18's slot: CLI-DG4 in
   scripts/cli-deploy-generated.mjs (a third deploy whose Layer dies:
   exit 3 at once, the deployment before it still serving) and criterion
   11 on a server (test.sh's parts through the wrapper, unchanged).

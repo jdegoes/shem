@@ -2418,6 +2418,16 @@ shem skill --path                              # the skill for coding agents' fo
   the deploy failed (the earlier deployment current, with the `golem
   deploy --revision` that switches forward), or an agent was left on its
   old code (each named, in `agents.failed`; the URL still printed).
+- **`deployments golem [-L | -C | -E env]`** lists the deployments
+  Golem keeps of a `golem.yaml` environment (Golem's REST API, through
+  shem-golem's deploy library), newest first, one line each: the
+  deployment revision (its id, which `golem deploy --revision` takes),
+  when (or `-`), `current` on the current one, and its version label.
+  `--json` prints an array of `{"id", "created", "current", "message",
+  "revisions"}`, `revisions` each component's revision in it. It reads
+  no module; a generated component is read where `deploy golem` roots
+  it. Exit 3 Golem not reached, 4 credentials refused, 2 a usage
+  mistake. `rollback golem` is not available yet.
 - **`deployments cloudflare`** lists the Worker's deployments (`wrangler
   deployments list --json`), newest first, one line each: the version
   it serves (its id), when (RFC 3339), `current` on the current one,

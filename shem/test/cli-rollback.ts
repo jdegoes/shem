@@ -81,9 +81,9 @@ for (const command of ["deployments", "rollback"]) {
   usage(await shem([command, "clodflare"]), /^shem: "clodflare" is no platform with deployments: cloudflare, golem; did you mean cloudflare\?$/, `${command} clodflare`)
   for (const p of ["memory", "sqlite", "sqlite:x.db", "cluster", "cloudflare-local", "golem-local"])
     usage(await shem([command, p]), new RegExp(`^shem: ${p} has no deployments to ${verb}: it runs where you start it, with shem serve --provider ${p}$`), `${command} ${p}`)
-  usage(await shem([command, "golem"]), new RegExp(`^shem: ${command} golem is not available yet; shem ${command} cloudflare is$`), `${command} golem (ticket 13)`)
 }
-ok("RB1 shem deployments and shem rollback need a platform word: none, another word, memory, sqlite, cluster and the local providers (naming shem serve), and golem (not yet) each exit 2 with one shem: line")
+usage(await shem(["rollback", "golem"]), /^shem: rollback golem is not available yet; shem rollback cloudflare is$/, "rollback golem (tickets 32 and 102)")
+ok("RB1 shem deployments and shem rollback need a platform word: none, another word, memory, sqlite, cluster and the local providers (naming shem serve), and rollback golem (not yet) each exit 2 with one shem: line")
 
 // ---------------------------------------------------------------- RB2 refusals before Wrangler is asked anything
 for (const [command, run] of [["deployments cloudflare", deployments], ["rollback cloudflare", (a: ReadonlyArray<string>) => rollback([...a, "--yes"])]] as const) {

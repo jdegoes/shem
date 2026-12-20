@@ -402,6 +402,77 @@
       "additionalProperties": true,
       "description": "a deployment a platform keeps: id (on Cloudflare the Worker version it serves, which rollback takes), created (RFC 3339), whether it is the current one, its message or null; a split deployment's versions and their percentages; dryRun on rollback --dry-run's (the deployment it would make current)"
     },
+    "DeploymentGolem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "created": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "current": {
+          "type": "boolean"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "revision": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "revision"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "id",
+        "created",
+        "current",
+        "message",
+        "revisions"
+      ],
+      "additionalProperties": true,
+      "description": "a deployment Golem keeps of an environment: id (its deployment revision, which golem deploy --revision takes), created (RFC 3339) when Golem says it, else null, whether it is the current one, its version label or null, and each component's revision in it"
+    },
     "Described": {
       "type": "object",
       "properties": {
@@ -2961,7 +3032,7 @@
       "prompt": "before it uploads, without --yes"
     },
     "deployments": {
-      "description": "deployments needs a platform: usage mistakes only (see deployments cloudflare)",
+      "description": "deployments needs a platform: usage mistakes only (see deployments cloudflare, deployments golem)",
       "stdoutJson": "never",
       "stdout": {
         "description": "text, not JSON: nothing"
@@ -2977,6 +3048,19 @@
         "type": "array",
         "items": {
           "$ref": "#/$defs/Deployment"
+        }
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      }
+    },
+    "deployments golem": {
+      "description": "--json: the environment's deployments, newest first; one line each otherwise (id, created, current, message)",
+      "stdoutJson": "--json",
+      "stdout": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/DeploymentGolem"
         }
       },
       "stderr": {

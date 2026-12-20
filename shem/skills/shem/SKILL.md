@@ -225,7 +225,9 @@ shem mcp < /dev/null
   uploading, `shem deploy golem --plan` says what would change, and
   `shem rollback cloudflare --dry-run` prints the deployment it would
   make current. `shem deployments cloudflare --json` lists the Worker's
-  deployments, newest first, and only reads. A rollback moves the code
+  deployments, and `shem deployments golem -L --json` the Golem
+  environment's (each with its components' revisions), newest first;
+  both only read. A rollback moves the code
   back, not the state: an actor whose state the earlier code cannot
   read answers Unavailable.
 - Never put a token on the command line (`-H "Authorization: ..."`)
