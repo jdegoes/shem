@@ -116,6 +116,17 @@ confirm or refute the hypothesis, fix the recovery, and check it with a mutant.
   `synchronous=full`, `fullfsync=1`), not writing 40 MB: once the space exists,
   the same bytes go in about 250 times faster.
 
+- Group-commit batching can lengthen a burst. A batch of waiting writes is made
+  in one transaction and one synchronous, fsync'd COMMIT on the loop. Measured
+  in ticket 32's hbio2 run (10 pairs, under the 10 other Cluster files): when
+  the re-send after a fence found many element writes already waiting, they were
+  batched into about 48 commits of about 1.65 MB each, at 164–179 ms per commit
+  (median), and the burst lasted 12.5–13.5 s (median), past the 12 s budget, so
+  every run was fenced a second time. In hbio (the same design with one more
+  background file), the same burst was about 244 commits of about 0.5 MB at
+  34–51 ms, 10.6–12.9 s, and often survived. Bounding a single commit's size or
+  time (the chunking candidate) bounds this too.
+
 Candidate fix added to the design question (not answered here): preallocate or
 reuse file space, so that a large write does not grow the file on the loop (for
 example, grow it at opening or off the loop).
