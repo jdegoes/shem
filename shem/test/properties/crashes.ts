@@ -278,11 +278,12 @@ const shrinkCase = (c: CCase): ReadonlyArray<CCase> => {
 
 type StoreService = ShemProvider.Store["Service"]
 /** A store over `inner` that lets `limit` writes land and drops the rest (the process died after its limit-th). */
-const dying = (inner: StoreService, limit: number | undefined, counter: { writes: number; last: string }, onDeath: () => void): StoreService => {
+const dying = (inner: StoreService, limit: number | undefined, counter: { writes: number; last: string }, onDeath: () => void, neverKill = false): StoreService => {
   let dead = false
   const write = <A extends Array<unknown>>(f: ((...a: A) => Effect.Effect<void, unknown>) | undefined, what?: string) => f && ((...a: A) => Effect.suspend(() => {
     if (dead) return Effect.void
-    if (limit !== undefined && counter.writes >= limit) { dead = true; onDeath(); return Effect.void }
+    // (the mutant, `neverKill`: a kill that should fall and does not, which the check must catch)
+    if (limit !== undefined && counter.writes >= limit && !neverKill) { dead = true; onDeath(); return Effect.void }
     counter.writes++
     counter.last = what ?? (a.length === 1 ? "~clients" : String(a[0]))
     if (process.env.SHEM_CRASHES_TRACE) process.stderr.write(`# write ${counter.writes}${limit !== undefined ? ` (limit ${limit})` : ""}: ${String(a[0]).slice(0, 60)} ${String(a[1] ?? "").slice(0, 400)}\n`)
@@ -330,9 +331,9 @@ const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_
 const app = Layer.mergeAll((ShemProvider.host as any)(a).pipe(Layer.provide(functions)), (ShemProvider.host as any)(b).pipe(Layer.provide(functions)),
   (ShemProvider.host as any)(sink), (ShemProvider.host as any)(kid)) as unknown as Layer.Layer<never, never, ShemProvider.ShemProvider>
 type StoreName = "SQLite" | "memory-durable"
-const stats = { cases: 0, kills: 0, secondKills: 0, killsMidFlight: 0, cutSubmissions: 0, writes: 0 }
+const stats = { cases: 0, kills: 0, secondKills: 0, killsMidFlight: 0, cutSubmissions: 0, writes: 0, redrawn: 0 }
 /** One run: `limits` the writes each provider in turn may make before it dies (undefined: never). */
-const onStore = (c: CCase, store: StoreName, limits: ReadonlyArray<number | undefined>): Effect.Effect<Run> => quiet(Effect.gen(function* () {
+const onStore = (c: CCase, store: StoreName, limits: ReadonlyArray<number | undefined>, neverKill = false): Effect.Effect<Run> => quiet(Effect.gen(function* () {
   const dir = store === "SQLite" ? tempDir(join(scratch, "shem-crashes-")) : undefined
   const outer = yield* Scope.make()
   const inner: StoreService = store === "SQLite"
@@ -346,7 +347,7 @@ const onStore = (c: CCase, store: StoreName, limits: ReadonlyArray<number | unde
   let scope = yield* Scope.make()
   const build = () => {
     const limit = limits[generation]
-    const s = dying(inner, limit === undefined ? undefined : counter.writes + limit, counter, () => { dead = true; killedAt.push(counter.writes); lastKeys.push(counter.last) })
+    const s = dying(inner, limit === undefined ? undefined : counter.writes + limit, counter, () => { dead = true; killedAt.push(counter.writes); lastKeys.push(counter.last) }, neverKill)
     return Layer.buildWithScope(app.pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, s))) as unknown as Layer.Layer<never>, scope)
   }
   let ctx = yield* build()
@@ -404,19 +405,35 @@ const onStore = (c: CCase, store: StoreName, limits: ReadonlyArray<number | unde
   })
   return yield* Effect.ensuring(body, Effect.suspend(() => Effect.andThen(Effect.andThen(Scope.close(scope, Exit.void), Scope.close(outer, Exit.void)), Effect.sync(() => { if (dir) rmSync(dir, { recursive: true, force: true }) }))))
 }))
-/** A run with no crash (its writes set where the kills fall), then the run with the case's kills. */
+/**
+ * A run with no crash (its writes set where the kills fall), then the run with the case's kills. Two runs of one case
+ * need not make the same number of writes: settling is polled through the actor (`status`, the Sink's `log`), each
+ * poll a turn that writes, and a loaded machine polls more times before the work settles (ticket 87: a clean run
+ * settled after more writes than the killed run made in all, so a kill at 0.995 of them never fell). A killed run in
+ * which no kill fell, having made fewer writes than the first kill's point, ran without a crash: its own writes are
+ * then the ones the kills are drawn over, and it runs again (up to `REDRAWS` times; each counted, said at the end). A
+ * kill that should have fallen (the run made the writes) and did not is never redrawn: the check fails on it.
+ */
+const REDRAWS = 3
 const memo = new Map<string, Promise<Run>>()
+const killedRun = (c: CCase, store: StoreName, neverKill = false): Effect.Effect<Run> => Effect.gen(function* () {
+  const clean = yield* onStore(c, store, [])
+  // (over the writes the work makes, until it settles: the polling after it makes many more, and nothing to cut)
+  const drawn = (r: Run) => { const total = Math.max(1, r.writesAtSettle || r.writes); return c.kills.map((f) => 1 + Math.floor(f * total)) }
+  let limits = drawn(clean)
+  let run = yield* onStore(c, store, limits, neverKill)
+  for (let i = 0; i < REDRAWS && c.kills.length > 0 && run.killedAt.length === 0 && run.writes < limits[0]!; i++) {
+    stats.redrawn++
+    limits = drawn(run)
+    run = yield* onStore(c, store, limits, neverKill)
+  }
+  return { ...run, cleanSettled: clean.settled }
+})
 const runOf = (c: CCase, store: StoreName): Effect.Effect<Run> => Effect.suspend(() => {
   const key = `${store}:${JSON.stringify(c)}`
   let t = memo.get(key)
   if (!t) {
-    t = Effect.runPromise(Effect.gen(function* () {
-      const clean = yield* onStore(c, store, [])
-      // (over the writes the work makes, until it settles: the polling after it makes many more, and nothing to cut)
-      const total = Math.max(1, clean.writesAtSettle || clean.writes)
-      const limits = c.kills.map((f) => 1 + Math.floor(f * total))
-      return { ...(yield* onStore(c, store, limits)), cleanSettled: clean.settled }
-    }))
+    t = Effect.runPromise(killedRun(c, store))
     memo.set(key, t)
     if (memo.size > 300) memo.delete(memo.keys().next().value!)
   }
@@ -478,8 +495,16 @@ if (one !== undefined) Effect.runPromise(Effect.gen(function* () {
   for (const [name, f] of [["a", heard], ["b", closed], ["c", durable]] as const) console.log(`(${name}): ${show(yield* over(f)(c))}`)
 })).then(() => process.exit(0))
 else finish(Effect.gen(function* () {
+  // (the mutant, ticket 87: a store whose kill never falls must fail (a) by its name, on each store, redraws or not: a
+  // missed kill would otherwise pass as a run that tested no crash)
+  const mutantCase: CCase = { progs: [{ n: 1, steps: [{ t: "many", x: 3, xs: [4] }, { t: "note", x: 1, xs: [] }] }], waits: [5], kills: [0.5] }
+  for (const s of STORES) {
+    const f = heard(mutantCase, yield* killedRun(mutantCase, s, true), s)
+    if (f === undefined || !f.reason.includes("the kill never fell")) throw new Error(`CRASHES-MUTANT ${s}: a kill that never fell was not caught: ${f?.reason ?? "no failure"}`)
+  }
+  console.log("# CRASHES-MUTANT a store whose kill never falls fails (a) as the kill never fell, on SQLite and memory-durable")
   yield* property("(a) SQLite and memory-durable, the provider killed after a generated number of store writes (and again during recovery): A's ended and the Sink hear what the interpreter says, once each", cases, over(heard), { ...options, known: KNOWN })
   yield* property("(b) after the crashes, once A's root interrupts what it holds, nothing stays open", cases, over(closed), options)
   yield* property("(c) after the crashes, one more restart reads back the same", cases, over(durable), options)
-  console.log(`# ${stats.cases} runs, ${stats.kills} kills (${stats.secondKills} runs killed again during recovery), ${stats.cutSubmissions} submissions cut short, ${stats.writes} store writes in all; ran in ${Date.now() - started} ms`)
+  console.log(`# ${stats.cases} runs, ${stats.kills} kills (${stats.secondKills} runs killed again during recovery), ${stats.cutSubmissions} submissions cut short, ${stats.writes} store writes in all, ${stats.redrawn} kills redrawn over a run that wrote less than its clean run (ticket 87); ran in ${Date.now() - started} ms`)
 }))

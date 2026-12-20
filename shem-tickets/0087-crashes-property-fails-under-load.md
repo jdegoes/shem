@@ -1,15 +1,15 @@
 ---
 id: 87
 title: "Core's crashes properties fail under machine load"
-state: in-progress
+state: closed
 kind: bug
 area: [core, tests]
 assignee: agent (ticket 76)
 created: 2026-12-17
 updated: 2026-12-19
 decisions: [391]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: c389f636
 ---
 
 ## Problem
@@ -86,3 +86,18 @@ coverage; check it with a mutant.
   memory-durable. Not yet run: ticket 32's suite window holds the
   machine; the 10 full runs under the standard parallel load come after
   it.
+- 2026-12-19: the 10 full runs (an agent): `node test/run.mjs
+  properties properties/crashes` ten times in a row at nice 19, on t87
+  rebased on main ece2bc24, while another session's full `node
+  test/run.mjs properties` (ticket 32's merge checkout) ran beside them,
+  load average 8.3 to 9.5. All ten passed (3 oks each, CRASHES-MUTANT
+  included), each about 3.7 s: 26 runs, 36 kills, 12 runs killed again
+  during recovery, 14 submissions cut short, 884 to 886 store writes.
+  The redraw fired 0 times in all ten (`0 kills redrawn` on every
+  summary line): at this load no killed run wrote less than its clean
+  run's settle, so these runs did not exercise it; the mutant is what
+  checks that a missed kill is caught, and the redraw is what keeps the
+  kept counterexample's case from failing. The summary-line parsing
+  (item 2) was verified safe earlier: the runner counts only lines
+  starting `ok -` and `not ok - ... # TODO` lines. Closed; merged to
+  main.
