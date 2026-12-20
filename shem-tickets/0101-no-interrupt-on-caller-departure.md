@@ -6,8 +6,8 @@ kind: task
 area: [semantics, provider-golem, provider-cloudflare, provider-cluster]
 assignee: unassigned
 created: 2026-12-17
-updated: 2026-12-17
-decisions: [509]
+updated: 2026-12-19
+decisions: [509, 512]
 resolution: null
 closed_by: null
 ---
@@ -40,3 +40,18 @@ request (G53).
 - Every provider's suite and properties pass.
 
 ## Log
+
+- 2026-12-19, coordinator: ticket 32's audit against decisions 509 and 512
+  found two existing checks that require a departed caller's call to be
+  interrupted. Both are this ticket's to change:
+  - Golem `scripts/watch-events.mjs` (lines 136–140), `watch-cancel-prompt`:
+    the caller drops its connection (not a cancel), and the check requires
+    the call interrupted within a bound. Rewrite it as an explicit-cancel
+    check, plus a check that a departed caller's answer is dropped and
+    nothing leaks.
+  - Cloudflare `test/reconnect-bounds.mjs` (line 133), RB-CF3: it requires
+    that a lapsed caller's call never reaches its end. Keep "nor runs
+    again"; drop "never reaches its end".
+- 2026-12-19, coordinator: interrupting the fiber that awaits a call is an
+  explicit cancel in Effect's model, so core `properties/lifetimes.ts`
+  (lines 532 and 773) stays as it is.
