@@ -119,6 +119,9 @@ const deployer: GolemDeployer = {
         o.err("shem-golem deploy: deployment 11 is still current: switch to the new one with golem deploy --revision 12 -Y -L")
         o.err("shem-golem deploy: the application did not start: shemapp:main: the Layer failed: boom")
         return { ...base, code: 3, failure: { kind: "did-not-start", message: "the application did not start: shemapp:main: the Layer failed: boom" }, deployment: 11, components: [], held: false, forward: "golem deploy --revision 12 -Y -L" }
+      case "sdk":
+        o.err("shem-golem deploy: the build left @golemcloud/effect-golem 9.9.9 installed, and this Shem supports 2.0.5: set it and run npm install; nothing deployed")
+        return { ...base, code: 2, failure: { kind: "unsupported-sdk", message: "the build left @golemcloud/effect-golem 9.9.9 installed, and this Shem supports 2.0.5: set it and run npm install; nothing deployed" }, deployment: null, components: [], held: false }
       case "unreachable":
         o.golemOutput("error: error sending request for url (http://localhost:9881/v1/envs): tcp connect error: Connection refused (os error 61)")
         o.err("shem-golem deploy: failed: golem deploy exited with 1")
@@ -471,6 +474,13 @@ usage(await listing(["-L"], { library: "old" }), /^shem: the project's shem-gole
 const downListing = await listing(["-L"], { env: { GOLEM_BUILTIN_LOCAL_URL: closedUrl } })
 assert.deepEqual([downListing.code, downListing.runs], [3, []], "no local server: exit 3 before anything is asked")
 ok("GD11 deployments golem lists the environment's deployments newest first (its revision, when Golem says it, current, its version label; --json with each component's revision, valid against its schema), reads a generated component's application where deploy golem roots it, says when nothing is deployed, exits 3 Golem not reached (or no local server), 4 credentials refused, 1 another failure, and 2 for its usage mistakes")
+
+// ---------------------------------------------------------------- GD13 an unsupported SDK (ticket 108)
+const sdk = await deploy(["-L", "--yes", "--json"], { scenario: "sdk" })
+expect(sdk, 2, "the build left an SDK this Shem does not support")
+assert.deepEqual(sdk.out, [], "nothing on stdout")
+assert.ok(sdk.err.some((l) => /^shem: the build left @golemcloud\/effect-golem 9\.9\.9 installed, and this Shem supports 2\.0\.5/.test(l) || l.includes('"the build left @golemcloud/effect-golem 9.9.9 installed')), `named on stderr: ${JSON.stringify(sdk.err)}`)
+ok("GD13 deploy golem whose build left a Golem Effect SDK this Shem does not support exits 2, naming the version and the supported one, and prints nothing on stdout")
 
 // ---------------------------------------------------------------- GD12 rollback golem (ticket 77, criteria 2, 4, 5, 7)
 const rollingBack = (args: ReadonlyArray<string>, options: Parameters<typeof deploy>[1] = {}) => deploy(args, { ...options, command: ["rollback", "golem"] })

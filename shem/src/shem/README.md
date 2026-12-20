@@ -2416,7 +2416,10 @@ shem skill --path                              # the skill for coding agents' fo
   deploy uses (said when unset). Exit 2 a usage mistake (`-L`, `-C`,
   `-E` together, `--plan --skip-agent-updates`, a module with its
   provider, no `golem.yaml` or one without the router, `golem` missing
-  or not 1.6, shem-golem missing, off a terminal without `--yes`); 3 no
+  or not 1.6, shem-golem missing, off a terminal without `--yes`, or a
+  build that left a Golem Effect SDK other than the one Shem supports,
+  2.0.5, as Golem 1.6.5's check may: both versions named, nothing
+  deployed); 3 no
   Golem server answered (`golem server run`), or the application did not
   start on Golem (its Layer failed as the component initialized: said
   with why, at once; a deployment switched back from stays so, with the

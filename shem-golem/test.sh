@@ -29,12 +29,19 @@ D=$(pwd -P)
 # check 41 s, the rest 34 s or less), is stopped and fails as hung, with its last lines and the server's;
 # scripts/golem-server.mjs keeps one for the whole run.
 checked() { local name=$1 minutes=$2; shift 2; node scripts/progress.mjs "$name" "$minutes" -- "$@"; }
+# The Golem the repository declares (scripts/env.mjs's GOLEM_VERSION), first on PATH as `golem` for every check, setup's
+# included (decision 515): a binary that says another version is refused, naming both
+pin=$(node scripts/golem-version.mjs --path) || { echo "$pin"; exit 1; }
+export PATH="$pin:$PATH"
+echo "ok - golem-version: $(golem --version) ($(readlink "$pin/golem"))"
 if part setup; then
   # Shem is copied at install time (install-links): refresh the copy first, under code/shem's lock (npm run reinstall,
   # code/shem/test/lock.mjs), which fails loudly while code/shem is being built or has no dist/
   if ! npm run --silent reinstall >/dev/null; then echo "not ok - reinstall: Shem not copied (said above)"; exit 1; fi
   # (that lock, checked: a reinstall or an ordering copy's build during a build of Shem, or of a Shem without dist/, fails
   # loudly and copies nothing)
+  # (the version gate's mutants: golem-server.mjs given a binary of another version, or none, refuses to start)
+  node scripts/golem-version.mjs --mutants || exit 1
   node scripts/lock-check.mjs
   # Permission cards are generated from the implementations: golem.yaml must carry the current ones.
   if ! diff <(npm run cards --silent) <(sed -n '/^agents:/,$p' golem.yaml) >/dev/null; then echo "not ok - cards: run npm run cards and update golem.yaml"; exit 1; fi

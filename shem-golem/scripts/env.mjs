@@ -10,3 +10,7 @@ export const need = (name) => {
   }
   return v
 }
+
+/** The Golem this repository is written and tested for (decision 515): scripts/golem-version.mjs runs
+ *  ~/.tmp/shem-golem-<this>/bin/golem (or GOLEM_BIN) and refuses a binary that says another version. */
+export const GOLEM_VERSION = "1.6.5"

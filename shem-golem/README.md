@@ -48,6 +48,18 @@ Shem is a dependency (`"shem": "file:../shem"`, copied by `.npmrc`'s
 `install-links`); effect is pinned to the Golem Effect SDK's version
 (4.0.0), which Shem accepts as a peer.
 
+Shem runs on Golem 1.6.5 with the Golem Effect SDK
+(`@golemcloud/effect-golem`) 2.0.5, the one that Golem release ships
+(decision 515). Golem 1.6.5's `golem build` checks the project's
+dependencies and moves its SDK to that version, installing it, and
+`golem deploy` builds the same way. `shem deploy golem` and the deploy
+library build first, then read the SDK installed for the application,
+and refuse with exit 2 when it is not one this Shem supports
+(`SUPPORTED_SDK` in deploy.mjs: this package's own SDK), naming both
+versions, before anything is uploaded. Shem does not skip Golem's
+check on the user's behalf. The generated component's `package.json`
+carries 2.0.5, so a normal deploy's check has nothing to change.
+
 An application module without its provider (`Cli.app(definitions,
 implementations)`) needs no entry: `shem deploy golem` generates the
 component with `generate` (`shem-golem/generate`, `generate.mjs`) into
@@ -1558,6 +1570,36 @@ does not show and its default log level did not record.
 script uses). It forces a full build (the copied Shem changes without the
 components' sources changing). Each run's server is fresh, so no agent
 from an earlier run keeps running old code.
+
+The server and every Golem CLI call are the Golem the repository
+declares, `GOLEM_VERSION` in `scripts/env.mjs` (1.6.5; decision 515,
+ported from ticket 32's gate). Its binary is `GOLEM_BIN`, else
+`~/.tmp/shem-golem-1.6.5/bin/golem`: a wrapper around the release
+binary (`libexec/golem` beside it, from golemcloud/golem's v1.6.5
+release for the machine) that gives it a CLI config directory of its
+own (`--config-dir ~/.tmp/shem-golem-1.6.5/config`), so a run never
+reads or writes `~/.golem` or uses another `golem` on the machine.
+Install it so:
+
+```sh
+I=~/.tmp/shem-golem-1.6.5; mkdir -p $I/libexec $I/bin $I/config
+gh release download v1.6.5 -R golemcloud/golem \
+  -p golem-aarch64-apple-darwin -O $I/libexec/golem
+chmod 755 $I/libexec/golem
+cat > $I/bin/golem <<EOF
+#!/bin/sh
+exec "$I/libexec/golem" --config-dir "$I/config" "\$@"
+EOF
+chmod 755 $I/bin/golem
+```
+
+`golem-server.mjs`, `test.sh` and `scripts/parallel.mjs` put a link to
+it first on `PATH` as `golem` (in `/private/tmp/shem-golem-bin-1.6.5`).
+`scripts/golem-version.mjs` refuses a binary that says another version,
+naming both, before any server starts (setup's mutants
+`version-unchecked`, `bin-missing`). The server's data directory and
+ports are `golem-server.mjs`'s own as before: a fresh directory under
+`/private/tmp`, and ports the OS picks.
 
 Each run deletes the agents it made (`run-agents-deleted`;
 `scripts/run-agents.mjs`, which `npm run properties` uses too). It notes

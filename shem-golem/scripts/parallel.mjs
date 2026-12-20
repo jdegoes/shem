@@ -65,6 +65,7 @@ import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { rewrite } from "./build-markers.mjs"
 import { connectBudget } from "../../shem/test/budget.mjs"
+import { pinnedGolem } from "./golem-version.mjs"
 
 const D = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const CODE = realpathSync(join(D, ".."))
@@ -345,6 +346,13 @@ if (BROKER) {
   catch (e) { console.log(`not ok - no shared budget at ${BROKER}: ${e.message}`); process.exit(1) }
 }
 
+// (the Golem the repository declares, first on PATH as `golem` for the builds and every server: decision 515)
+{
+  const pin = pinnedGolem()
+  if (pin.refusal) { console.log(`not ok - golem-version: ${pin.refusal}`); process.exit(1) }
+  process.env.PATH = `${pin.dir}:${process.env.PATH}`
+  console.log(`# golem ${pin.version} (${pin.bin})`)
+}
 // (kept from run to run, per Golem version, outside the run's directory: Golem downloads them from the network, and a
 // download failed twice in a dozen runs, once in the server fetching them: "failed while downloading built-in artifact
 // 'typescript_tools'". Named by their hash, so a copy is the file Golem would download)

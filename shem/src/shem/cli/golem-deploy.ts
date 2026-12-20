@@ -223,7 +223,7 @@ export interface LeftBehind { readonly component: string; readonly agent: string
 /** What shem-golem's `deploy` resolves to (its deploy.mjs says each field). */
 export interface GolemDeployResult {
   readonly code: number
-  readonly failure?: { readonly kind: "stopped" | "did-not-start" | "unreachable" | "unauthorized" | "agents-left" | "failed"; readonly message: string } | undefined
+  readonly failure?: { readonly kind: "stopped" | "did-not-start" | "unreachable" | "unauthorized" | "agents-left" | "unsupported-sdk" | "failed"; readonly message: string } | undefined
   readonly deployment: number | null
   readonly components: ReadonlyArray<{ readonly name: string; readonly revision: number }>
   readonly held: boolean

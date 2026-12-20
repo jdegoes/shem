@@ -12,7 +12,7 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { currentDeployment, deploy, deployments, DID_NOT_START, HistoryError, rollback } from "../deploy.mjs"
+import { currentDeployment, deploy, deployments, DID_NOT_START, HistoryError, installedSdk, rollback, SUPPORTED_SDK } from "../deploy.mjs"
 
 const here = dirname(dirname(fileURLToPath(import.meta.url)))
 const work = mkdtempSync(join(tmpdir(), "shem-golem-deploy-lib-"))
@@ -80,6 +80,15 @@ const fake = process.env.FAKE ?? ""
 const has = (...words) => words.every((w) => args.includes(w))
 if (has("component", "list") && fake === "unreachable") { console.error("error: tcp connect error: Connection refused (os error 61)"); process.exit(1) }
 if (has("component", "list")) { console.log(JSON.stringify({ components: [{ environmentId: "E" }] })); process.exit(0) }
+// (the build: on Golem 1.6.5 its check may move the SDK; FAKE=sdk-moved stands for that, writing another version)
+if (args[0] === "build") {
+  if (fake === "sdk-moved") {
+    const { mkdirSync, writeFileSync } = await import("node:fs")
+    mkdirSync("node_modules/@golemcloud/effect-golem", { recursive: true })
+    writeFileSync("node_modules/@golemcloud/effect-golem/package.json", JSON.stringify({ name: "@golemcloud/effect-golem", version: "9.9.9" }))
+  }
+  process.exit(0)
+}
 if (args[0] === "deploy") {
   console.log("Deploying app (Golem's own output)")
   if (fake === "unreachable") { console.error("error: error sending request for url (" + process.env.GOLEM_BUILTIN_LOCAL_URL + "/v1/envs): tcp connect error: Connection refused (os error 61)"); process.exit(1) }
@@ -233,7 +242,27 @@ try {
   const mistakes = [await rolled({ to: 2 }), await rolled({ to: 7 })]
   assert.deepEqual(mistakes.map((m) => [m.code, m.failure?.kind, m.updates.length]), [[2, "mistake", 0], [2, "mistake", 0]], "the current one, or none: a usage mistake")
   state.current = 2
+
+  state.current = 2
   ok("DL8 rollback(): makes the deployment before the current one current, moves each Shem agent above its revision back with a manual update (one refused: exit 1, named), asks each moved actor's inspect and names each whose state that code cannot read in agents.undecodable (exit 1) or that does not answer in agents.failed; --skip-agent-updates moves nothing; the current deployment or none named is a usage mistake")
+
+  // DL9: an SDK the build leaves that this Shem does not support (ticket 108): exit 2, named, before golem deploy
+  const sdkDir = join(work, "node_modules", "@golemcloud", "effect-golem")
+  writeFileSync(log, "")
+  state.current = undefined
+  const moved = await run({}, "sdk-moved")
+  assert.deepEqual([moved.result.code, moved.result.failure?.kind], [2, "unsupported-sdk"], JSON.stringify(moved.result))
+  assert.match(moved.result.failure.message, new RegExp(`effect-golem 9\\.9\\.9 installed, and this Shem supports ${SUPPORTED_SDK[0].replace(/\./g, "\\.")}`))
+  assert.ok(moved.err.some((l) => l.includes("effect-golem 9.9.9") && l.includes("nothing deployed")), moved.err.join("\n"))
+  assert.ok(!moved.calls.some((a) => a[0] === "deploy"), "golem deploy not run")
+  assert.equal(state.current, undefined, "nothing deployed")
+  writeFileSync(join(sdkDir, "package.json"), JSON.stringify({ name: "@golemcloud/effect-golem", version: SUPPORTED_SDK[0] }))
+  assert.equal(installedSdk(join(work, "deeper", "still")), SUPPORTED_SDK[0], "found above the application's folder")
+  const supported = await run({})
+  assert.equal(supported.result.code, 0, "the supported SDK deploys")
+  assert.ok(supported.calls.findIndex((a) => a[0] === "build") < supported.calls.findIndex((a) => a[0] === "deploy"), "built, then deployed")
+  rmSync(join(work, "node_modules"), { recursive: true, force: true })
+  ok("DL9 an SDK the build leaves that this Shem does not support (Golem 1.6.5's check moving it) makes the deploy exit 2, naming both versions, before golem deploy; the supported one, found at or above the application's folder, deploys")
 } finally {
   rest.close()
   rmSync(work, { recursive: true, force: true })

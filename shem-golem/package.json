@@ -9,7 +9,7 @@
     "./deploy": "./deploy.mjs"
   },
   "dependencies": {
-    "@golemcloud/effect-golem": "2.0.4",
+    "@golemcloud/effect-golem": "2.0.5",
     "effect": "4.0.0",
     "shem": "file:../shem"
   },

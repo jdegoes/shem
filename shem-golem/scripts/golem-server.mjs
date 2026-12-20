@@ -57,6 +57,7 @@ import { createReadStream, createWriteStream, statSync } from "node:fs"
 import { pipeline } from "node:stream/promises"
 import { createGzip } from "node:zlib"
 import { fileURLToPath } from "node:url"
+import { pinnedGolem } from "./golem-version.mjs"
 
 const D = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const ROOT = "/private/tmp"
@@ -85,6 +86,15 @@ const dash = argv.indexOf("--")
 const flags = new Set(dash < 0 ? argv : argv.slice(0, dash))
 const command = dash < 0 ? [] : argv.slice(dash + 1)
 if (command.length === 0) { console.error("usage: golem-server.mjs [--deploy | --prebuilt] [--ordering | --ordering-from=<dir>] -- <command> [args...]"); process.exit(2) }
+
+// (the Golem the repository declares, and no other: its binary first on PATH as `golem`, for this script's server and
+// CLI calls and every command's; decision 515)
+{
+  const pin = pinnedGolem()
+  if (pin.refusal) { say(`not ok - golem-version: ${pin.refusal}; not started`); process.exit(1) }
+  process.env.PATH = `${pin.dir}:${process.env.PATH}`
+  say(`golem ${pin.version} (${pin.bin})`)
+}
 
 // (servers a run killed by SIGKILL left: said, not touched; one this script would never start again is not its own)
 for (const name of readdirSync(ROOT)) {

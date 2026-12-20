@@ -637,6 +637,13 @@ says which.
   interruption when it goes on, whether its call streams or not; before,
   it waited for good, as its end came only from the actor.
 - `effect` is pinned to the Golem Effect SDK's version, 4.0.0.
+- Shem runs on Golem 1.6.5 with its Golem Effect SDK,
+  `@golemcloud/effect-golem` 2.0.5. Golem 1.6.5's build checks a
+  project's dependencies and may move its SDK to another version;
+  `shem deploy golem` builds first and refuses (exit 2, naming the
+  version installed and the one Shem supports, nothing deployed) when
+  the SDK is not 2.0.5. Set `"@golemcloud/effect-golem": "2.0.5"` and
+  run `npm install`, or update shem-golem.
 - Deploy with `shem deploy golem` (the
   [command line](/docs/guides/cli/#deploying-to-golem-shem-deploy-golem)),
   or in this repository `npm run deploy` (`scripts/deploy.mjs`, a thin

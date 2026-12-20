@@ -54,7 +54,23 @@
 // switches forward.
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"
+import { existsSync, readFileSync } from "node:fs"
+import { dirname as parentOf, join as joinPath } from "node:path"
 import { updateAgents } from "./update-agents.mjs"
+import { SDK } from "./generate.mjs"
+
+/** The Golem Effect SDK versions this Shem supports: the one it is built and tested with (this package's; ticket 108,
+ *  decision 515). Golem 1.6.5's build moves a project's SDK to the one it ships with; the deploy refuses another. */
+export const SUPPORTED_SDK = [SDK]
+/** The Golem Effect SDK installed for the application in `cwd`: its version from the nearest
+ *  node_modules/@golemcloud/effect-golem/package.json at or above `cwd`, or undefined (none installed). */
+export const installedSdk = (cwd) => {
+  for (let dir = cwd; ; dir = parentOf(dir)) {
+    const file = joinPath(dir, "node_modules", "@golemcloud", "effect-golem", "package.json")
+    if (existsSync(file)) { try { return String(JSON.parse(readFileSync(file, "utf8")).version) } catch { return undefined } }
+    if (parentOf(dir) === dir) return undefined
+  }
+}
 
 /** What hostApp's error says when the application's Layer fails as its component initializes (src/app-host.ts). */
 export const DID_NOT_START = "the application did not start"
@@ -305,9 +321,10 @@ const didNotStart = (text) => {
  * - `signal`: an AbortSignal whose abort acts as a signal does (its reason, a string, named as the signal).
  *
  * Resolves to `{ code, failure, deployment, components, held, window, agents, forward }`: `code` the exit code the
- * script ends with (0 deployed; 1 failed; 3 the application did not start, or Golem was not reached; 4 credentials
- * refused; 130 stopped); `failure`, when not 0, `{ kind, message }` (`kind`: "stopped", "did-not-start",
- * "unreachable", "unauthorized", "agents-left" or "failed"); `deployment` the deployment current at the end (null when
+ * script ends with (0 deployed; 1 failed; 2 the build left a Golem Effect SDK this Shem does not support, nothing
+ * deployed; 3 the application did not start, or Golem was not reached; 4 credentials refused; 130 stopped); `failure`,
+ * when not 0, `{ kind, message }` (`kind`: "stopped", "did-not-start", "unreachable", "unauthorized", "agents-left",
+ * "unsupported-sdk" or "failed"); `deployment` the deployment current at the end (null when
  * not known); `components` each component's revision its reaper answered, `{ name, revision }`; `held` whether the
  * deployment became current with its new revisions loaded (step 0), and `window`, the milliseconds between its switch and
  * the switch back otherwise; `agents` `{ moved, skipped, failed }` (step 5: the updates asked, and each agent left on its
@@ -488,6 +505,27 @@ export const deploy = async (options = {}) => {
   const componentsOf = async (env, d) => new Map((await rest(`envs/${env}/deployments/${d}/components`)).values.map((c) => [c.componentName, { revision: c.revision, id: c.id }]))
 
   const started = Date.now()
+  // (ticket 108: the application built first, with Golem's check, which on Golem 1.6.5 may move its Golem Effect SDK to
+  // another version and install it; the deploy then refuses an SDK this Shem does not support, before anything is
+  // uploaded. Shem does not skip Golem's check on the user's behalf: the user may want its other changes)
+  {
+    const built = await golem(["build", "-Y", ...args.filter((a) => a !== "--force-build")], { bound: LOAD_BOUND, inherit: true })
+    if (signalled !== undefined) { errLine(`shem-golem deploy: stopped by ${signalled}, before deploying`); return ended(130, "stopped", `stopped by ${signalled}, before deploying`) }
+    if (built.status !== 0) {
+      const said = cliSaid(built)
+      const why = golemSaid.didNotStart ?? didNotStart(said)
+      if (why !== undefined) { errLine(`shem-golem deploy: ${DID_NOT_START}: ${why}`); return ended(3, "did-not-start", `${DID_NOT_START}: ${why}`) }
+      const kind = golemSaid.unreachable || UNREACHABLE.test(said) ? "unreachable" : golemSaid.unauthorized || UNAUTHORIZED.test(said) ? "unauthorized" : "failed"
+      errLine(`shem-golem deploy: failed: golem build exited with ${built.status}`)
+      return ended(kind === "unreachable" ? 3 : kind === "unauthorized" ? 4 : 1, kind, `failed: golem build exited with ${built.status}`)
+    }
+    const sdk = installedSdk(cwd)
+    if (sdk !== undefined && !SUPPORTED_SDK.includes(sdk)) {
+      const message = `the build left @golemcloud/effect-golem ${sdk} installed, and this Shem supports ${SUPPORTED_SDK.join(", ")}: set "@golemcloud/effect-golem": "${SUPPORTED_SDK[0]}" in package.json and run npm install, or update shem-golem to one that supports ${sdk}; nothing deployed`
+      errLine(`shem-golem deploy: ${message}`)
+      return ended(2, "unsupported-sdk", message)
+    }
+  }
   // (the environment and its current deployment, before the deploy)
   let env, before
   try {

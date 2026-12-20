@@ -1922,7 +1922,11 @@ generated), a module the generated component cannot bundle, `--entry`
 without a component in `.shem/deploy/golem`, more than one, a
 `golem.yaml` without Shem's router or without its deployment in the
 environment, not on a terminal without `--yes`, `golem` missing or not
-Golem 1.6, or shem-golem not installed, each with how to fix it. 3
+Golem 1.6, shem-golem not installed, or a build that left a Golem Effect
+SDK (`@golemcloud/effect-golem`) other than the one Shem supports, 2.0.5
+(Golem 1.6.5's build checks a project's dependencies and may move it;
+the deploy builds first, and refuses before anything is uploaded), each
+with how to fix it. 3
 no Golem server answered, or the application did not start on Golem:
 its Layer failed as the component initialized (`shem: the application
 did not start on Golem: <why>`). The deploy does not wait for a load

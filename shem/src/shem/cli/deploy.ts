@@ -456,6 +456,8 @@ const golem = Command.make("golem", {
     yield* say("failed", "stopped: the deploy said above which deployment is current")
     return yield* new Done({ code: 130 })
   }
+  // (ticket 108: the build left a Golem Effect SDK this Shem does not support; nothing deployed)
+  if (failure?.kind === "unsupported-sdk") return yield* mistake(failure.message)
   // (deployed: the deploy ended well, or its only failure was agents it could not move, the deployment current)
   const deployed = code === 0 || failure?.kind === "agents-left" || (report.agents.failed.length > 0 && report.components.length > 0)
   if (!deployed) return yield* golemFailed({ unreachable: failure?.kind === "unreachable", unauthorized: failure?.kind === "unauthorized",
