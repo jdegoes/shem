@@ -6,7 +6,7 @@ kind: feature
 area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem, docs]
 assignee: agent (ticket 67)
 created: 2026-12-16
-updated: 2026-12-19
+updated: 2026-12-20
 decisions: [495, 496, 501]
 resolution: null
 closed_by: null
@@ -418,3 +418,15 @@ EXAMPLES
   Golem scheduled invocation). Ticket 32 lists them when it moves them
   into the actor's snapshot, and this ticket's criterion 11 closes on
   that ticket's checks, as the entry above says.
+- 2026-12-20: this ticket's last piece rides in ticket 32 (main-18's
+  ruling). Branch `t67-on-32` at 17405373, on ticket 32's tree
+  (origin/receipt-retention-merge-safety at 765aaf1a), lists a `triggerAt`
+  made inside an agent as a router's `Trigger-At` is listed: an actor's from
+  its own timers (`timed`), a function's from the timer agents
+  (`timedLook`), through the core's `actorTimedCalls` and `keeperTimedCalls`
+  (core CALLS15, with two mutants). Checked on one throwaway Golem 1.6.5
+  server at nice 19 on main-18's grant: scripts/calls.mjs 9 ok, 0 not ok, no
+  G34, `golem-calls-in-agent` and `golem-calls-in-agent-fired` included.
+  Ticket 32's lead merges the branch into 32's; this ticket closes in the
+  same push that lands 32 on main. Branch `t67-listing` (main's code before
+  32) is superseded.
