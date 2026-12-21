@@ -1,6 +1,6 @@
 ---
 id: 117
-title: "Cluster: an attachment waiting on a receipt can end in a reset connection, not a typed end, when the call is cancelled through another runner"
+title: "Cluster: a request to a runner's HTTP API can end in a reset connection, not a typed end (a receipt attachment, ticket70; a timer cancel's check, ticket71)"
 state: open
 kind: bug
 area: [provider-cluster]
@@ -73,6 +73,39 @@ a 1-minute load under 8 with no other test runner, all on 2026-12-20.
   branch 4 of 14 Cluster suite runs, main 1 of 14. Too few to attribute
   to either tree; worth more runs once this ticket has an owner.
 
+## The same reset in ticket71
+
+`test/ticket71.ts`, T71-CL1, fails under load with the same shape:
+
+```text
+Cause([Die(TypeError: fetch failed (cause: Error: read ECONNRESET))])
+```
+
+T71-CL1 sends a Trigger-At call through runner A and lists it with
+`calls` and `inspect`. It then cancels pending timers through runner B
+(`POST .../timers/<id>/cancel`), racing cancels on A and B against the
+timers' time, and reads the actor's count over HTTP. Which request was
+reset is not known: ticket71's built test had no fetch logging. The
+cancel is a candidate, not a finding.
+
+Counts (Cluster's full `npm test`, width 8, nice 19, each started at a
+1-minute load under 8, 2026-12-20):
+
+| Tree | Reset | Of runs | Where |
+| --- | --- | --- | --- |
+| Main | 4 | 9 | ABBA2 r3-6, r4-10, r4-11; rolling-suite s6 |
+| Ticket 32's branch | 1 | 10 | window7b's Cluster stage (22:37) |
+
+Main's ticket71 failed once more, in ABBA2 r2-2, with an assertion
+("Expected values to be strictly equal"), not a reset. That one is not
+counted here. The logs are in /Users/john/.tmp/t32-env/abba2/,
+/Users/john/.tmp/t32-env/rolling-suites/ and
+/Users/john/.shem-test-failures/test-2026-12-21T03-38-09-250Z-4owzqe/.
+
+Hypothesis, not traced: both tests' resets share one cause, a runner's
+HTTP server closing a request's connection when the request's fiber is
+interrupted or times out under load, instead of writing a typed answer.
+
 ## Hypotheses (not traced)
 
 - When the call is cancelled through B, the cancel's interruption
@@ -99,3 +132,6 @@ a 1-minute load under 8 with no other test runner, all on 2026-12-20.
   before the fix and passes after it.
 - Shem's guide states what a waiting attachment answers when its call is
   cancelled through another runner, if it does not already.
+- ticket71's reset is traced too: which request, and whether it has the
+  same cause as ticket70's. Both of its HTTP callers end with a typed
+  answer.
