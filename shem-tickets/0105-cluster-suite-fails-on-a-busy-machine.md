@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-18
-updated: 2026-12-19
+updated: 2026-12-20
 decisions: []
 resolution: null
 closed_by: null
@@ -146,6 +146,43 @@ the first 200 of them, escaped, and the milliseconds it took. A failure
 under load can then be told from a routing one. Checked by a mutant
 that sends ADV67-1's request to an unused port of its own block: the
 message reads `doubled: error connect ECONNREFUSED ..., 0 bytes`.
+
+**ABBA under load (ticket 32, 2026-12-20).** Four runs of Cluster's
+`npm test` at width 8, nice 19, alternating branch, main, main, branch.
+Each started with the 1-minute load under 8 and no other test runner:
+branch 08:43:10 (6.72), main 08:48:08 (5.41), main 08:53:26 (7.49) and
+branch 08:58:08 (5.18). The load came from John's own work. Failed
+files per run: branch 13, main 10, main 11, branch 16 (branch 99
+files, main 96). The logs are in /Users/john/.tmp/t32-env/abba/, one
+per run (`1-branch.log` to `4-branch.log`), and the script is
+/private/tmp/claude-501/-Users-john-Documents-git-effect-ts-miami-main/a095c612-1551-4646-b3f2-ea4c3c558121/scratchpad/abba.sh.
+
+- **On both trees** (these are 105's): gates-derive, held-bound-http,
+  shard-move and sqlite-one-writer in all 4 runs; adversarial66,
+  adversarial67, audit6-stall, store-busy, ticket21, ticket25,
+  ticket27-end, ticket30 and ticket31 in some runs of each.
+- **On main only:** lease-lapse (LL1, run 3) and output-gate (CG-2,
+  run 2).
+- **On the branch only, for ticket 32 to settle:** T32-20's control
+  (runs 1 and 4), fixed on the branch by a measured setup margin;
+  ticket70's T70-CL1 (runs 1 and 4), being counted in three more
+  rounds; and deploys-rolling (run 4), which main's code also failed on
+  2026-12-19 and is now ticket 116.
+
+**ticket25 under load.** The case at ticket25.ts:95–110 starts a
+runner, submits a triggerAt due 1000 ms later, and closes the runner.
+It then sleeps 1500 ms and asserts nothing ran ("it ran with no
+runner"). That assertion failed in run 3 (main, `1 !== 0`, 87.4 s,
+longest silence 47.8 s), and in a branch diagnostic suite at 08:38 with
+the same message (85.0 s, longest silence 50.1 s; log
+/Users/john/.tmp/t32-env/diag-load-suite.log). Inference, not measured:
+the test makes the trigger due 1000 ms after the submit whatever the
+runner's stop takes. If closing the first runner takes more than about
+1 s under load, the trigger comes due while that runner still serves,
+and it runs there. That is the same shape as T32-20's control, whose
+first runner's stop was measured past its record's deadline. The fix
+would measure the stop and make the trigger due after it, or give the
+control a verdict of "no verdict" when the stop overran.
 
 ## Done when
 
