@@ -65,6 +65,14 @@ a 1-minute load under 8 with no other test runner, all on 2026-12-20.
 - Main: log /Users/john/.tmp/t32-env/rolling-suites/s3-main.log.
 - Run alone, ticket70 passed 3 of 3 on each tree.
 
+- Ticket 32's rolling suites (2026-12-20, branch, width 8, load 5–6.3)
+  named two more resets, each on the same waiting attachment
+  (`POST …/t70counter/…/hold/receipts/<handle>`): suite s4 after 373 ms
+  (port 37002) and suite s5 after 382 ms (port 21081). The reset's delay
+  therefore varies (373, 382 and 1630 ms). Counts so far: ticket 32's
+  branch 4 of 14 Cluster suite runs, main 1 of 14. Too few to attribute
+  to either tree; worth more runs once this ticket has an owner.
+
 ## Hypotheses (not traced)
 
 - When the call is cancelled through B, the cancel's interruption
