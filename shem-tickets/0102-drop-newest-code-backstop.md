@@ -164,3 +164,14 @@ main.
   Golem run comes in the first slot after ticket 32 lands. t67-on-32 is
   rebased onto the same commit too (17405373), core built and shem-golem
   type-checked clean.
+
+- 2026-12-20: this ticket's last piece rides in ticket 32 (main-18's
+  ruling). Branch `t102-old` at 3322bd0f, on ticket 32's tree (765aaf1a):
+  old-agents.mjs keeps an agent of the earlier build busy in `alarmrun.work`
+  through the deploy's move, which must name it alone as not yet on revision
+  `(Running)` (mutant `late-unnamed`), and
+  `old-agent-busy-moved-after-its-call` checks it moves and answers once its
+  call ends. shem-golem's type-check, `node --check` and `bash -n test.sh`
+  pass at nice 19. Ticket 32's lead merges the branch into 32's, its Golem
+  run happens in 32's window, and this ticket closes in the same push that
+  lands 32 on main, with its old-part case (decision 516).
