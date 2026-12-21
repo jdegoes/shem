@@ -184,6 +184,83 @@ first runner's stop was measured past its record's deadline. The fix
 would measure the stop and make the trigger due after it, or give the
 control a verdict of "no verdict" when the stop overran.
 
+**More loaded runs (ticket 32, 2026-12-20).** ABBA2 ran 12 more runs of
+Cluster's `npm test`, from 20:18 to 21:18 (logs in
+/Users/john/.tmp/t32-env/abba2/). Six rolling suites followed, from
+21:37 to 22:09 (logs in /Users/john/.tmp/t32-env/rolling-suites/;
+those runs had deploys-rolling's timed copy in place, build output
+only). All runs were at width 8 and nice 19, each started at a 1-minute
+load under 8 with no other test runner. Each tree had 9 runs.
+
+These files failed on both trees (branch/main count of 9):
+
+| File | Branch | Main |
+| --- | --- | --- |
+| adversarial66, adversarial67 | 9 | 9 |
+| gates-derive, held-bound-http | 9 | 9 |
+| shard-move, sqlite-one-writer | 9 | 9 |
+| ticket21, ticket25 | 9 | 9 |
+| audit6-stall | 5 | 6 |
+| ticket27-end | 6 | 7 |
+| ticket30 | 5 | 7 |
+| start-bound | 4 | 6 |
+| lease-lapse | 2 | 5 |
+| store-busy | 3 | 3 |
+| ticket31 | 3 | 6 |
+| lock-ops | 3 | 2 |
+| pre-read | 5 | 1 |
+| ticket28 | 2 | 1 |
+| ticket65 | 1 | 1 |
+| ticket67 | 1 | 1 |
+
+These failed on main only: ticket71 (5), ticket10 (5), audit5-stall
+(2), ticket27 (1) and ticket66 (1). gates-hang failed on the branch only
+(2). Its control timed a commit on a free file at 2147 and 2569 ms
+against a 1500 ms limit. gates-hang.ts and gates.ts are the same on both
+trees and do not load shem-cluster's src, so this is the disk under
+load.
+
+deploys-rolling now has ticket 116, and ticket70's reset has ticket
+117.
+
+**pre-read waits on Effect Cluster's read.** It does not hang. A timed
+copy of main's built `pre-read.js` (f66eb637, build output only) ran
+alone, quiet, on 2026-12-20 at 22:09 and 22:10. Logs:
+/Users/john/.tmp/t32-env/preread/alone.log and wal.log.
+
+- 1985 table states took 19.0 s and 20.4 s, and the Layer build took
+  55 to 78 ms. The time by step, in milliseconds, totalled over all
+  states:
+
+  | Step | Total | Longest one |
+  | --- | --- | --- |
+  | Effect Cluster's `unprocessedMessages` | 13499 | 387 |
+  | Shem's `preReading` read | 3487 | 90 |
+  | Each `put` (two per state) | 756 and 1077 | 26 and 161 |
+  | `anyUnprocessed` | 77 | 3 |
+
+  Effect Cluster's read is a write transaction: it marks what it read.
+  It takes about 70% of the run, and about 6.8 ms a call when quiet.
+- The cost per state does not grow. Each block of 250 states took 1.1
+  to 4.7 s, varying with the mix of states, not with the count. The WAL
+  file held at 4.12 MB from the first 250 states to the last, and the
+  database at 40 KB.
+- The test prints nothing until it ends. Its "longest silence" in the
+  suite (191 to 203 s) is therefore its whole run, not a stall within
+  it. The run.mjs deadline of 204 s is a silence deadline, and pre-read
+  reaches it only because it is silent throughout.
+- Inference, not measured: about 6000 commits (two puts and Effect
+  Cluster's read per state) each wait for a sync. Under the suite's load,
+  a sync took over 2 s in gates-hang's control. That stretches a quiet
+  20 s (manifest wall 24.9 s) to about 200 s. A run that lands just past
+  204 s is reported as hung.
+- Proposed fix, for whoever takes 105:
+  - pre-read prints a progress line every 250 states, so silence no
+    longer stands for its whole run.
+  - Its scratch file runs with `pragma synchronous = off`. pre-read
+    checks the read's answer, not durability, so the syncs test nothing.
+  - Its deadline is then derived again from the measured wall.
+
 ## Done when
 
 - `npm test` in code/shem-cluster passes alone at its default width three
