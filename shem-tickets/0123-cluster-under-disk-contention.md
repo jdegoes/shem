@@ -35,8 +35,9 @@ What the run measured:
 - shard-move's control, with no runner joining: 17 calls had no element
   after 15 s.
 
-The changes under test touched no Cluster or storage code. A load is
-not an excuse: each failure is a finding until it is traced.
+Ticket 32's branch changes Cluster code, but not its lease, fencing or
+storage code. A load is not an excuse: each failure is a finding until
+it is traced.
 
 Evidence: `/Users/john/.shem-test-failures/test-2026-12-22T01-33-16-964Z-4cDxCs`
 and `/Users/john/.tmp/t32-env/helper-move/cluster-test-1.log`.
