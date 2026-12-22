@@ -83,3 +83,185 @@ Trace each failing suite and sort it into one of:
 - Each fix has a check and, where it applies, a mutant.
 - The Cluster suite passes under induced disk contention (a recorded
   fsync delay), with the storage probe's numbers reported.
+
+## Trace of LL2 and deploys-rolling
+
+Read-only trace (2026-12-22): logs and code only, no suite run. "Logs
+show" is what the evidence records; "inference" is reasoning from the
+code, not observed.
+
+### LL2: "writes landed after the lapse"
+
+**What the check asserts.** `test/lease-lapse.ts:138` (main; ticket 32's
+branch reads the time from c's log line instead, same rule) keeps every
+ledger entry applied by c after `lapse` and before `unblocked`. `lapse`
+is the time in the first line of c's log matching `lease lapsed at`
+(`lease-lapse.ts:72`). That line is printed by `refresh`
+(`src/shem-cluster.ts:3630`) the first time any shard Effect Cluster
+asks about has lapsed. It is runner-wide and names no shard. The check
+reads it as the ledger's shard's lapse.
+
+**Logs show.** Rerun, `lease-lapse.log` lines 205 to 213
+(`cluster-test-2.log` 489 to 490), LL2 failing after 20:39:10: c's
+entries `t19@c` and `t22@c` were applied after that line. They were
+sent about 2.75 s and 3.5 s after the block, so c applied them more
+than 7 s late. The same assertion failed in LL1 of run 1
+(`lease-lapse.log` lines 9 to 21: `t4@c` to `t11@c`). Before it, the
+same run checked that every stamp sent is in the ledger exactly once
+(`lease-lapse.ts:134`, `:136`), and that passed: nothing was lost or
+applied twice. The same failure is in at least 14 earlier failure
+folders under `/Users/john/.shem-test-failures` since 2026-12-18, three
+of them on main's code (`/Users/john/.tmp/t32-env/abba/3-main.log`,
+`abba2/r3-6-main.log` and `abba2/r4-11-main.log`, tree
+`t32-probe-main`). c's own log, with its trace, was in the test's temp
+folder and is gone, so no log shows when the ledger's shard lapsed.
+
+**What Shem promises.** The guide (`code/shem/src/shem/README.md`):
+"A write of an actor or call waits no longer than its runner's lease
+of the shard: once that lapses the write is refused (`Fenced`) and the
+entity stops there", and a stalled runner "writes nothing more of what
+it held" once another takes its shards over. The Cluster README says
+the same, "a write of an actor or call waits no longer than its
+runner's lease of the shard", and under Fencing: "every write it makes
+to Shem's store is a compare-and-set on that generation". The promise
+is per shard: writes stop at the lapse of that shard's own lease, and
+the generation compare-and-set refuses any write after another runner
+took the shard. It does not promise that a write stops when some other
+shard of the runner lapses.
+
+**Inference: the check misjudged correct behaviour.** The ledger's
+shard is confirmed later than the runner's other shards, so its lease
+lapses later than the line the check reads:
+
+- Effect Cluster checks a shard's lock before it saves each persisted
+  reply. `entityManager.js:215` calls `isShardOwned`, which is
+  `confirmShardLock` (`effect/dist/cluster/Sharding.js:1457` to 1472).
+  That calls `refresh(runner, [shard])`, for that one shard. The ledger
+  replies every 250 ms, so its shard gets these one-shard refreshes.
+- Shem's `refresh` starts `refreshing(names)` (`shem-cluster.ts:3627`),
+  which renews only the shards asked (`:3575`), and `found` confirms
+  them from when that transaction began (`:3460`). So the ledger's
+  shard is confirmed by the last refresh of it that began, often
+  after the last full refresh began. That can be after the block: the
+  gate in `unblocked` is passed when the operation is forked, and its
+  transaction can begin later on a slow file.
+- `stillHeld` (`:3349` to 3353) is per shard: confirmation plus lease
+  less 3 s. The fenced store checks it when the write is made
+  (`:3778`; `:491` for activations). A stamp applied after the first
+  shard's lapse but before the ledger's own lapse is accepted. That is
+  correct: the ledger's lock row was renewed in that later
+  transaction, so no runner could take it yet.
+- Even past that point, a write cannot land after p's takeover. p's
+  acquire moves the shard's generation in the same transaction that
+  takes the lock (`:3545` to 3550). c's write is a compare-and-set on
+  the generation, and the two serialize on the file's write lock
+  (`BEGIN IMMEDIATE`). The "each stamp once" result agrees.
+
+Not proven: c's log is gone, so the ledger's confirmation time is not
+in the evidence. A path that writes a snapshot outside the fenced
+store is not excluded by the logs, only by reading `storeOf` (`:491`)
+and `fencing.store` (`:3774` to 3786).
+
+**Branch or main.** `git -C /Users/john/.tmp/t32-merge diff
+origin/main...HEAD` changes `src/shem-cluster.ts` (698 lines, the
+due-index and receipt work). For the lease code it changes only the
+type of the testing hook (`blockRenew`, `callIdle`). `stillHeld`,
+`leased`, the fenced store and the store's write queue are unchanged,
+and main has not changed them since the merge base. In the tests, the
+branch only moves the stamp's time from the handler to c's log line.
+The behaviour, and the check's misreading, are on main too, and main's
+code failed the same way (above).
+
+**Product finding (inference, untested).** The same mechanism can cost
+liveness. `refreshes` is `single` (`:3475` to 3489, `:3481`). While a
+one-shard reply check runs, the periodic full refresh Effect Cluster
+asks each second gets that running fiber, and none of the other shards
+is renewed in that tick. When a hot shard's checks run back to back on
+a slow file (each one commit, a median of 37 to 186 ms and up to 1.8 s
+here), the other shards can go unrenewed until they lapse. The runner
+then drops them spuriously. This is not a safety problem, but it fits
+the spurious lapses in fencing, start-bound and ticket32 above.
+
+**Proposed fix.**
+
+- Product: `refreshing` renews every shard in `leases.confirmed`, not
+  only the ones asked. One statement in the same transaction, so
+  every refresh, a reply check included, renews them all, and a runner
+  has one confirmation time. The alternative: when a narrower refresh
+  ends, start one for the shards asked while it ran. Either way the
+  runner-wide lapse line then holds for every shard.
+- Product: the lapse line names its shards (or a test hook,
+  `lapsed(runner, shard, at)`), so a check can read a shard's own
+  lapse.
+- Check: LL1 and LL2 judge each stamp against the ledger's shard's own
+  lapse, not the first line.
+
+**Deterministic check and mutants (no slow disk).** A `lock-ops`-style
+case over `leasedForTesting`, with a SQL client stand-in that holds
+every commit for a fixed 1500 ms:
+
+- LP1: refresh shards A and L, then refresh only L (as `confirmShardLock`
+  does) 2 s later, then block lock operations. Assert that `stillHeld`
+  for A ends 12 s after the first refresh began, and for L 12 s after
+  the second began. A fenced save on L made between the two lapses
+  lands, and one made after L's lapse is refused (`Fenced`). Mutant:
+  drop `stillHeld` from the fenced `save` (`:3778`); the late save
+  lands and LP1 fails.
+- LP2: for 20 s, refresh L every 250 ms and the full set every second.
+  Assert A's confirmation is never older than the lease less 3 s.
+  Predicted to fail on today's code (unverified) and to pass with the
+  fix. Mutant: restore `held = asked.filter(...)` (`:3575`).
+
+### deploys-rolling: element 100 missed
+
+**What the check asserts.** For each of 12 actors, `test/deploys-rolling.ts`
+forks a streamed `watch()` (line 65), sleeps 300 ms (line 67), then
+calls `push({ x: 1 })` (line 68). The app's `push` emits only to
+`serving.watch`, the invocations open at that moment
+(`test/deploys-app.ts:83`, `:99`). After the kill, line 97 requires
+the stream to have heard `[before, 200]` and ended `ok 100`.
+
+**Logs show.**
+
+- Rerun (`deploys-rolling.log` lines 9 and 25 to 37;
+  `cluster-test-2.log` 622 and 638): only k0's stream failed. It heard
+  `[200]`, ended `ok 100` 18341 ms after the kill (01:38:53.142Z), and
+  k0 was on `compatible`. That is the runner in the test's own
+  process, which was never killed, so k0's shard did not move. In
+  run 1 (`deploys-rolling.log` lines 9 to 11 and 33 to 45;
+  `cluster-test-1.log` 1649 to 1651), k1 (v1), k2 and k8 (both
+  compatible) failed the same way.
+- In both runs every failure is a streamed watch. Line 95, the same
+  actor's watch receipt, is checked first and added nothing to
+  `wrong`, so each receipt heard both elements. Every stream heard 200
+  and the new code's end.
+- `[200]` failures are also in failure folders from main's trees:
+  `t32-main` (2026-12-19T10-07-07), `t32-probe-main` (2026-12-21
+  01-29, 01-43, 02-08, 02-43, 02-48) and agent worktrees on
+  2026-12-16. Ticket 116 recorded main failing it on 2026-12-19.
+
+**Inference: the check's own race (ticket 116), not a lost element.**
+A stream that opens after the push hears only 200: `emitFor` reaches
+only the invocations being served. Ticket 116 reproduced exactly
+`[200]` on all 12 actors by starting the stream 1500 ms late. Here the
+stream's call is a persisted message whose commits ran a median of 37
+to 186 ms (worst 1.8 s), so 300 ms does not cover its opening. A
+stream on the runner that never moved losing the element, while its
+receipt kept it, fits a late opening and nothing in the move. Not
+proven: no log records when the stream's invocation opened. The guide
+says "`emitFor(h, v)` emit an element on another invocation I serve"
+(line 2676) but not that a stream hears nothing emitted before it
+opens (ticket 116's doc gap). No product defect is indicated, so no
+root cause in product code.
+
+**Branch or main.** The branch changes only `deploys-rolling.ts`'s
+failure printout (times since the kill). `deploys-app.ts` and the
+stream path are as on main, and main fails it the same way.
+
+**Proposed fix and check (ticket 116's).** Before the push, poll a
+test-app method that answers `Object.keys(serving.watch).length` until
+both watches are served. Fail by name, "the stream was not open before
+the push", if they are not. Also print when the stream's invocation
+opened. This depends on no disk speed. Mutant: start the stream 1500
+ms late. The control must catch it as "not open". Once the wait is
+in, a `[200]` that remains would be a real loss and a product defect.
