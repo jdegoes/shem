@@ -41,6 +41,27 @@ not an excuse: each failure is a finding until it is traced.
 Evidence: `/Users/john/.shem-test-failures/test-2026-12-22T01-33-16-964Z-4cDxCs`
 and `/Users/john/.tmp/t32-env/helper-move/cluster-test-1.log`.
 
+## Rerun (2026-12-22)
+
+The 21 suites alone, with the same outside load still running: 7
+failed again, with commits at a median of 37 to 39 ms, worst 1430 to
+1769 ms.
+
+- ticket25: "it ran with no runner".
+- gates-derive GD6: the other process held the file 0.792 of the time.
+- lease-lapse LL1: the lease lapsed at 14016 ms, past its 10 to 14 s
+  window. LL2: writes landed after the lapse (t19@c, t22@c).
+- deploys-rolling: the streamed watch heard `{"elements":[200]}` and
+  missed element 100.
+- held-bound-http HB-CH1: timed out at 2 min.
+- shard-move and ticket32: failed again.
+
+LL2 and deploys-rolling are safety breaches, not timeouts: a write
+after its lease lapsed, and a streamed element lost. Trace them first.
+
+Evidence: `/Users/john/.shem-test-failures/test-2026-12-22T01-38-53-817Z-PoxJxZ`
+and `/Users/john/.tmp/t32-env/helper-move/cluster-test-2.log`.
+
 ## Fix
 
 Trace each failing suite and sort it into one of:
