@@ -1,5 +1,6 @@
 {
   "name": "shem-golem",
+  "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -8,6 +9,17 @@
     "./generate": "./generate.mjs",
     "./deploy": "./deploy.mjs"
   },
+  "files": [
+    "deploy.mjs",
+    "update-agents.mjs",
+    "local.mjs",
+    "generate.mjs",
+    "wire-envelope.mjs",
+    "dist/",
+    "src/",
+    "scripts/deploy-server.mjs",
+    "scripts/answer-kind.mjs"
+  ],
   "dependencies": {
     "@golemcloud/effect-golem": "2.0.5",
     "effect": "4.0.0",
@@ -29,12 +41,13 @@
   },
   "scripts": {
     "reinstall": "node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf \"${npm_config_local_prefix:?}/node_modules/shem\" && npm install --silent --no-audit --no-fund'",
+    "build": "tsc -p tsconfig.build.json",
     "deploy": "node scripts/deploy.mjs",
-    "test": "node scripts/golem-server.mjs -- bash test.sh",
+    "test": "node scripts/per-part.mjs",
     "test:parallel": "node scripts/parallel.mjs",
     "properties": "node scripts/golem-server.mjs --deploy -- node scripts/properties-timers.mjs",
     "properties:delivery": "node scripts/golem-server.mjs --ordering -- node scripts/properties-delivery.mjs",
     "properties:restarts": "node scripts/golem-server.mjs --ordering -- node scripts/properties-restarts.mjs",
-    "cards": "../shem-cloudflare/node_modules/.bin/esbuild scripts/cards.ts --bundle --platform=node --format=esm --alias:@golemcloud/effect-golem=./scripts/sdk-stub.mjs --outfile=golem-temp/cards.mjs --log-level=warning && node golem-temp/cards.mjs"
+    "cards": "../shem-cloudflare/node_modules/.bin/esbuild scripts/cards.ts --bundle --platform=node --format=esm --alias:@golemcloud/effect-golem=./scripts/sdk-stub.mjs --alias:golem:api/context@1.5.0=./scripts/sdk-stub.mjs --alias:golem:api/host@1.5.0=./scripts/sdk-stub.mjs --outfile=golem-temp/cards.mjs --log-level=warning && node golem-temp/cards.mjs"
   }
 }

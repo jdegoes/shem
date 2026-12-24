@@ -46,12 +46,14 @@
 // --logs=<dir>        keep each part's whole output in <dir> (made if missing)
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, statfsSync, writeFileSync, closeSync, copyFileSync } from "node:fs"
-import { availableParallelism, cpus, loadavg, setPriority } from "node:os"
+import { availableParallelism, cpus, getPriority, loadavg } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { acquire } from "./shem/test/lock.mjs"
 import { connectBudget, serveBudget } from "./shem/test/budget.mjs"
 import { remove } from "./shem/test/remove.mjs"
+import { diffNames, okNames, readNames } from "./shem/test/ok-names.mjs"
+import { lowestPriority } from "./shem/test/priority.mjs"
 
 const CODE = dirname(fileURLToPath(import.meta.url))
 const RUNNERS = ["shem", "shem-cluster", "shem-cloudflare"]
@@ -88,47 +90,13 @@ const say = (line) => console.log(`# test-all: ${line}`)
 const secs = (ms) => `${Math.floor(ms / 60_000)}m${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}s`
 const sh = (cmd) => spawnSync("sh", ["-c", cmd], { encoding: "utf8" }).stdout.trim()
 
-// ---- ok names
-/** A check's name in an ok line: what comes before its first ": ", if any; with how many times each is said. */
-/** A check's name: what an ok line says before its first ": ", less a parenthesized ending, which carries what the
- *  check measured (`timer (718 ms)`, `LO3 ... (taken by another runner 6767 ms after its last renewal)`: two runs of
- *  Cluster's suites on their own differed only there, 2026-12-15). */
-const okName = (line) => {
-  let name = line.split(": ")[0].trim()
-  if (name.endsWith(")")) {
-    // (the ending's balanced group, from its last ")" back to the "(" that opens it)
-    let depth = 0
-    for (let i = name.length - 1; i >= 0; i--) {
-      if (name[i] === ")") depth++
-      else if (name[i] === "(" && --depth === 0) { if (i > 0) name = name.slice(0, i).trim(); break }
-    }
-  }
-  return name
-}
-const okNames = (text) => {
-  const counts = new Map()
-  for (const l of text.split("\n")) {
-    const m = /^ok - (.*)$/.exec(l)
-    if (m === null) continue
-    const name = okName(m[1])
-    counts.set(name, (counts.get(name) ?? 0) + 1)
-  }
-  return counts
-}
+// ---- ok names (okName, okNames, readNames and diffNames: shem/test/ok-names.mjs, checked by its gate)
 const namesFile = (pkg) => pkg === GOLEM ? join(CODE, GOLEM, "scripts", "parallel-names.txt") : join(CODE, pkg, "test", "ok-names.txt")
-const readNames = (path) => new Map(readFileSync(path, "utf8").split("\n").filter((l) => l !== "" && !l.startsWith("#"))
-  .map((l) => { const [c, ...n] = l.split("\t"); return [n.join("\t"), Number(c)] }))
 const writeNames = (pkg, names, how) => {
   const lines = [`# The ok names of ${pkg}'s suites run on their own (${how}), each with how many times it is said;`,
     "# code/test-all.mjs checks a combined run against them. Made with node test-all.mjs --names " + pkg + " (in code/).",
     ...[...names].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([n, c]) => `${c}\t${n}`)]
   writeFileSync(namesFile(pkg), `${lines.join("\n")}\n`)
-}
-const diffNames = (want, got) => {
-  const out = []
-  for (const [n, c] of want) if ((got.get(n) ?? 0) !== c) out.push(`${n}: ${got.get(n) ?? 0} ok, ${c} on its own`)
-  for (const [n, c] of got) if (!want.has(n)) out.push(`${n}: ${c} ok, none on its own`)
-  return out
 }
 
 // ---- the environment of every part, as it is when the part starts (the locks taken, SHEM_TEST_LOCKS): npm's own
@@ -151,7 +119,7 @@ const tail = (path, n = 15) => { try { return readFileSync(path, "utf8").split("
 if (args[0] === "--names") {
   const pkg = args[1]
   if (![...RUNNERS, GOLEM].includes(pkg)) { console.error(`--names <package>: one of ${[...RUNNERS, GOLEM].join(", ")}`); process.exit(2) }
-  setPriority(19)
+  lowestPriority(); process.env.SHEM_TEST_ALL_PRIORITY = String(getPriority()) // (19, or lower started so: shem/test/priority.mjs)
   const dir = mkdtempSync(join("/tmp", "shem-names-"))
   const log = (k) => join(dir, `${k}.log`)
   const run = async (k, cmd) => {
@@ -240,7 +208,7 @@ if (own > CORES - BUDGET) say(`warning: the machine's own load, ${own.toFixed(1)
 for (const [part, files] of chosen) say(`${part}${files.length > 0 ? `: ${files.join(", ")}` : ""}`)
 if (dry) { say("dry run: nothing built or run"); process.exit(0) }
 
-setPriority(19)
+lowestPriority(); process.env.SHEM_TEST_ALL_PRIORITY = String(getPriority()) // (19, or lower started so: shem/test/priority.mjs)
 const t0 = Date.now()
 const id = `${process.pid}-${t0}`
 const runDir = mkdtempSync(join("/tmp", "shem-all-"))

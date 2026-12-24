@@ -7,7 +7,7 @@ area: [provider-golem]
 assignee: unassigned
 created: 2026-12-19
 updated: 2026-12-19
-decisions: [503, 589, 596]
+decisions: [503, 591, 598]
 resolution: null
 closed_by: null
 ---
@@ -24,11 +24,11 @@ resident agent once a minute, after each resource-usage batch. An agent
 that completes fewer than N invocations between rebuilds never writes a
 `Snapshot`.
 
-Shem's pooled workers (decision 596) have `everyN(50)` and take one call
+Shem's pooled workers (decision 598) have `everyN(50)` and take one call
 at a time. One completed 56 runs with 9,055 oplog entries and no
 snapshot; another reached oplog index 10,018. So a pooled worker's
 recovery replays its whole history, and that history grows without bound.
-This is what decision 589's snapshot rule was meant to prevent. It also
+This is what decision 591's snapshot rule was meant to prevent. It also
 fails pool-worker-restart-generation (ticket 32): no snapshot follows a
 worker's runs, so the check can't restore a worker from one. Timer agents
 share the agent type and its `everyN(50)`, so a timer agent that takes

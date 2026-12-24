@@ -56,6 +56,7 @@ import http from "node:http"
 import { Effect, Layer, Schema } from "effect"
 import { Actor, Http, ShemProvider } from "shem"
 import * as shapes from "shem/test-properties/shapes"
+import { items } from "./oplog-items.mjs"
 
 const app = process.env.SHEM_GOLEM_ORDERING_APP
 if (!app) { console.log("not ok - SHEM_GOLEM_ORDERING_APP: the copy's golem.yaml (see the top of this file)"); process.exit(1) }
@@ -145,7 +146,7 @@ const interruptedSince = async (agent, since) => {
     const r = await workers(agent, `/oplog?count=200&from=${from}`).catch(() => undefined)
     if (r?.status !== 200) return false
     const j = await r.json()
-    if (j.entries.some((e) => e.entry.type === "Interrupted" && Date.parse(e.entry.timestamp) >= since)) return true
+    if (items(j.entries).some((e) => e.entry.type === "Interrupted" && Date.parse(e.entry.timestamp) >= since)) return true
     if (!j.next || j.entries.length === 0) return false
     from = j.next.nextOplogIndex
   }

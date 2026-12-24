@@ -1,350 +1,563 @@
-// Agents made by an earlier revision of the Golem provider (scripts/old-revision/shem-golem.ts, from before tickets 20
-// and 26): Golem keeps an agent on the revision it was made with until it is updated. Such an agent kept completing a
-// router request's promise (and hung for good once the request's caller had gone, ticket 26) and left a receipt
-// interrupted by its attach without an end (ticket 20). An agent behind serves on its old code until the deploy's
-// move reaches it (decisions 509 and 512, ticket 102): the current router serves it where it is, moving nothing, and
-// the deploy's move (`shem-golem/deploy`'s step 5, scripts/update-agents.mjs) moves it, then its new code answers;
-// one hung in its old code's call cannot take its update, and the move says so. test.sh runs `create` with the old
-// revision deployed, builds, deploys and loads the current one (`--skip-agent-updates`: the old agents left behind),
-// rolls traffic back to the old deployment, starts `long` (a call through the old router), waits with `long-seen`
-// until that call is in its actor's agent, rolls forward, and at the end runs `check`.
-//   node scripts/old-agents.mjs create <run>   makes the agents (some hung, as before the fix), notes them in golem-temp
-//   node scripts/old-agents.mjs long <run>     a ring of 50 s through the old router; writes its answer to golem-temp
-//   node scripts/old-agents.mjs long-seen <run>   waits (at most 60 s) until that ring's invocation is in its actor's
-//                                              oplog, notes whether the old router sent it, in golem-temp
+// Agents made by an earlier build of this app (scripts/old-revision/apply.sh: the same Shem, only the user code
+// different, decision 566, the coordinator's ruling; before, the provider of before tickets 20 and 26, whose agents could
+// not answer the current router, its inbox's `push` and reply addresses changed since): Golem keeps an agent on the revision it was made with until it is updated. Since decision 509 (ticket 102)
+// Shem does not check a target's revision on the request path: an agent behind serves its old code until the deploy
+// moves it (scripts/deploy.mjs, step 5: scripts/update-agents.mjs), and an agent Golem will not move makes `shem deploy
+// golem` exit 1 (decision 508; core's test/cli-deploy-golem.ts GD5 and GD10 read update-agents.mjs's lines). test.sh
+// runs `create` with the old revision deployed, builds, deploys and loads the current one with `--skip-agent-updates`,
+// and at the end runs `check`:
+//   old-agent-behind-serves: an idle agent the earlier revision made answers a call through the current router on its
+//     own revision, which the call leaves as it was: no request moves it (mutant `skip-ignored`, receipt-retention-
+//     mutants.mjs, applied to scripts/deploy.mjs: the deploy moves the agents all the same, and the agent is found on
+//     the current revision). Its call, a ring, is a timer of the agent's own: create-skew's move of the helpers to the
+//     skew protocol leaves the agent's own wakers with it, decision 672 (mutant `waker-unowned`, applied to
+//     update-agents.mjs: every waker moved, so the left-behind agent's wake-ups are refused at its wakers, at the other
+//     protocol, and the ring is never answered); failing, the ends of its own and its wakers' oplogs are printed;
+//   old-agent-other-behind-serves: the same for another component's actor type;
+//   old-agent-skew-refused: an idle agent of the skew build (this Shem at the previous protocol, a test-only build,
+//     scripts/old-revision/apply-skew.sh, decision 566) is refused by the current router's call, which fails naming
+//     the protocols, and neither fails the agent nor moves it (mutant `protocol-unchecked`: the callee takes the call);
+//   (create-skew first puts every pool of the main component on the skew revision: each pool inbox made there or
+//   moved, by update-agents.mjs's move restricted to helpers (an actor's own wakers held with it, decision 672) and then
+//   to pools, `only`, decision 669, so that a nested
+//   call meets a known protocol, not whichever pool inbox its handle hashes to, as window8's did)
+//   old-agent-skew-nested-refused-pool: before any move, a function's cancel of the skew agent's timer is refused at
+//     its pool inbox (no pool inbox absent or current, its precondition, by name): 503 ProtocolRefused, ran false,
+//     naming `ShemInbox.claim` and both protocols, and the skew agent's oplog shows no invocation since;
+//   old-agent-skew-nested-refused: the pools alone moved (none behind, by name), the same cancel meets the skew
+//     agent's own refusal, naming alarmrun, and the router's cancel route answers 503;
+//   old-agent-skew-automatic-refused: an automatic update of a sleeping waker of the skew build is refused with
+//     UPDATE_REPLAY_FAILED, leaving it where it was, or (by timing) recorded as successful with the agent Failed, named
+//     as Golem's G67; moved and healthy fails: the current code refuses each replayed input (decision 669's evidence
+//     that a move is manual only, not a product path);
+//   old-agents-moved-by-deploy: the deploy's move (update-agents.mjs, run here as step 5 runs it) moves both to their
+//     component's current revision, leaves none behind, and each answers there (mutant `actors-unmoved`,
+//     receipt-retention-mutants.mjs, applied to scripts/update-agents.mjs: no actor type found, nothing moved). A third
+//     agent of the earlier build is kept busy through the move in a call of its own (`alarmrun.work`, rounds of pure
+//     arithmetic sized by a calibrating run to outlast the move, no clock, no timer, submitted through the current router just before): Golem has it Running, so its update
+//     waits for the call's end, and the move names it alone as not yet on revision, `(Running)`, within its bound
+//     (ticket 102's Done when);
+//   old-agent-busy-moved-after-its-call: that agent's call ends (it leaves Running, within twice its calibrated time, timed from
+//     here, its answer its rounds), its update
+//     then applies within MOVE_BOUND, and it answers there; its status, revision, updates and its call's end are said
+//     whatever the outcome;
+//   old-agent-queued-after-update: a ring sent to the busy agent after its manual update was asked for (`millis`
+//     QUEUED_MILLIS) begins after that update is applied, on the new code (Golem queues the update first).
+// (The hung agents of before ticket 26, and the router's move of them, its mover, its lease and its 503s, went with the
+// mover, decision 509. A receipt an earlier Shem version submitted is not served, decision 617; a router of the old
+// revision is not checked, decision 509 removed the settler.)
+//   old-agent-skew-moved-serves: once moved, the skew build's agent answers.
+//   node scripts/old-agents.mjs create <run>   makes the agents (create-skew: the skew build's, with it deployed)
 //   node scripts/old-agents.mjs check <run> <main component id> <other component id>   checks them
 // Prints `ok - <name>` or `not ok - <name>: ...` for each check; exits non-zero on any failure.
 import { need } from "./env.mjs"
 import assert from "node:assert/strict"
-import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Http, Invocation, ShemProvider } from "shem"
+import { execFile } from "node:child_process"
+import { createHash } from "node:crypto"
+import { readFileSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { componentsFor, ONLY, updateAgents } from "../update-agents.mjs"
+import { items } from "./oplog-items.mjs"
+// (a refusal named as its user knows it, decision 586: their actor, not Shem's agent type, which the reason says;
+// hoisted, as checks before its place use it)
+/** A refusal of Shem's own agent (`part`: "record ShemInbox", "function worker ShemFunction"), named so, never an actor. */
+function shemNamed(got, part, what) {
+  assert.match(got, /"kind":"shem"/, `${what}: the refusal's kind is not shem: ${got.slice(0, 400)}`)
+  assert.ok(got.includes(`Unavailable: Shem's ${part}(`), `${what}: the refusal does not name Shem's ${part}: ${got.slice(0, 400)}`)
+  assert.ok(got.includes(`"detail":"${part}(`), `${what}: the reason does not begin with Shem's ${part}: ${got.slice(0, 400)}`)
+  assert.doesNotMatch(got, /the actor Shem/, `${what}: Shem's agent named as an actor: ${got.slice(0, 400)}`)
+}
+function named(got, actor, what) {
+  assert.match(got, new RegExp(`"name":"${actor}"`), `${what}: the refusal does not name the actor ${actor}: ${got.slice(0, 400)}`)
+  assert.match(got, new RegExp(`"detail":"${actor}/`), `${what}: the reason does not begin with the actor's call: ${got.slice(0, 400)}`)
+}
 
 const [mode, runText, main, otherComponent] = process.argv.slice(2)
 const run = Number(runText)
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
 const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
-const notes = new URL(`../golem-temp/old-agents-${run}.json`, import.meta.url)
-const longAnswer = new URL(`../golem-temp/old-agents-long-${run}.json`, import.meta.url)
-const LONG = 50000   // (under the 60 s Golem gives a router request)
-const alarm = (r) => `ShemAlarmrun("arg:{\\"run\\":${r}}")`
+/** Bounds: a call's answer (Golem holds a request while a revision loads, up to 46.4 s measured: README, Deploy); the
+ *  deploy's move of two agents (update-agents.mjs's own wait is 60 s, its REST calls 30 s each). */
+const CALL_BOUND = 90_000, MOVE_BOUND = 180_000
+/** How soon a call refused by a callee of another protocol fails at the router: the first-call bound a router gives a
+ *  call that does not start (src/shem-golem.ts's `FIRST_START`, 60 s), within the call's own bound. */
+const REFUSED_BOUND = 60_000
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const HrCounter = Actor.define("hrcounter", {
-  make: { start: Schema.Number },
-  methods: { next: { result: Schema.Number }, hang: { result: Schema.Number }, open: { result: Schema.Number } }
-})
-const go = (effect) => Effect.runPromise(Effect.provide(effect, ShemProvider.remote({ actors: [HrCounter] }).pipe(Layer.provideMerge(Http.provider(base)))))
-const ring = (r, millis, ms) => fetch(`${base}/alarmrun/${encodeURIComponent(`arg:{"run":${r}}`)}/ring`, { method: "POST", body: JSON.stringify({ millis }), signal: AbortSignal.timeout(ms) })
-  .then(async (x) => `${x.status} ${await x.text()}`)
-  // (a body cut off after its headers, as a router that ends mid-answer leaves it, is no answer too)
-  .catch((e) => `no answer: ${e.name}`)
-/** A call left by its caller at 0.7 s that ends at 2 s, with no caller (what hung an agent of the old revision). */
-const leave = async (r) => { await ring(r, 2000, 700); await sleep(3500) }
-/** A Golem agent's metadata, through the REST API. */
-const agent = async (component, name) => {
-  const c = await (await fetch(`${api}/v1/components/${component}`, { headers: { authorization: `Bearer ${token}` } })).json()
-  const r = await fetch(`${api}/v1/components/${component}/workers/${encodeURIComponent(name)}`, { headers: { authorization: `Bearer ${token}` } })
-  return { current: c.revision, ...(r.status === 200 ? await r.json() : {}) }
-}
-/** An agent's oplog, through the REST API. */
-const oplog = async (component, name) => {
-  const all = []
-  for (let from = 1; ;) {
-    const j = await (await fetch(`${api}/v1/components/${component}/workers/${encodeURIComponent(name)}/oplog?count=100&from=${from}`, { headers: { authorization: `Bearer ${token}` } })).json()
-    all.push(...j.entries)
-    if (!j.next || j.entries.length === 0) return all
-    from = j.next.nextOplogIndex
-  }
-}
-/** Hang an agent of the old revision: a call left by its caller, then ended (again if the router outlived the call, so
- *  the end found its promise open: up to three times). */
-const hang = async (r) => {
-  // the agent must first exist and answer: Golem may hold the first request after a deploy past its caller's wait,
-  // and a hang counted from that timeout made no agent at all (the check then made a fresh one on the current
-  // revision, with no update to find)
-  let first
-  for (const deadline = Date.now() + 180000; Date.now() < deadline;) {
-    first = await ring(r, 100, 90000)
-    if (first === '200 "rang"') break
-    await sleep(2000)
-  }
-  if (first !== '200 "rang"') throw new Error(`the old revision's agent did not answer: ${first}`)
-  let stuck
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await leave(r)
-    stuck = await ring(r, 100, 5000)
-    if (stuck === "no answer: TimeoutError") return
-    // (a connection cut, not a timeout, is neither: try again)
-    if (!stuck.startsWith("200") && !stuck.startsWith("no answer: ")) throw new Error(`the old revision neither answered nor hung: ${stuck}`)
-  }
-  throw new Error(`the old revision did not hang: ${stuck}`)
-}
-let failed = false
-// (ONLY: a comma-separated list of the checks to run, for a quick rerun of some)
-const only = process.env.ONLY?.split(",")
-const check = async (name, f) => {
-  if (only !== undefined && !only.includes(name)) return
-  try { await f(); console.log(`ok - ${name}`) }
-  catch (e) { failed = true; console.log(`not ok - ${name}: ${String(e?.message ?? e).split("\n").join(" ")}`) }
-}
+// (the busy agent's call, `work`: rounds of pure arithmetic, reading no clock, which the engine evaluates three times
+// for the turn (decide, evolve, outputs: shem/src/shem/internal/implement.ts). So it is sized from outside, as
+// attach-past-budget.mjs sizes its turn: a `work` of CALIBRATION rounds on the busy agent itself, awaited and timed from
+// the caller, every evaluation included, then the rounds for BUSY_FOR. A fixed size measured once (2000 rounds at 60 ms)
+// ran past 720 s on a slower pace (old-2, 2026-12-21). BUSY_FOR: past the move's listing and its 60 s wait, with the
+// 30 s the check waits for Running before it. callEndBound: that pace twice over; the update's apply after the call's
+// end is then bounded on its own, MOVE_BOUND)
+const CALIBRATION = 50, BUSY_FOR = 150_000
+let workRounds, perRound
+const callEndBound = () => 2 * workRounds * perRound
+const busyKey = `arg:{"run":${run + 4}}`
+const busy = `ShemAlarmrun("arg:{\\"run\\":${run + 4}}")`
+const ringBusy = () => fetch(`${base}/alarmrun/${encodeURIComponent(busyKey)}/ring`, { method: "POST", body: JSON.stringify({ millis: 100 }), signal: AbortSignal.timeout(CALL_BOUND) })
+  .then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e.name}`)
+const alarm = `ShemAlarmrun("arg:{\\"run\\":${run + 2}}")`
+const otick = `ShemOtick("arg:{\\"run\\":\\"old${run}\\"}")`
+const ring = () => fetch(`${base}/alarmrun/${encodeURIComponent(`arg:{"run":${run + 2}}`)}/ring`, { method: "POST", body: JSON.stringify({ millis: 100 }), signal: AbortSignal.timeout(CALL_BOUND) })
+  .then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e.name}`)
+// (the skew build's agent: an alarm of another run's key)
+const skewKey = `arg:{"run":${run + 3}}`
+const skew = `ShemAlarmrun("arg:{\\"run\\":${run + 3}}")`
+// (a timer of the skew build's agent, set while the skew build is deployed: its id kept beside the server's log, for
+// old-agent-skew-nested-refused)
+const skewTimerFile = join(dirname(need("SHEM_GOLEM_SERVER_LOG")), `skew-timer-${run}.txt`)
+// (the skew phase's records, decision 584: a created actor of the skew build's (`hrcounter`, a `create:` key, so a call
+// of it asks whether it exists), a receipt of it (its record made by the skew build), and a timed function call (its
+// timer agent, `timers-<i>`, the skew build's, decision 599); kept beside the server's log for the refusal checks after the deploy)
+const skewFixtureFile = join(dirname(need("SHEM_GOLEM_SERVER_LOG")), `skew-fixture-${run}.json`)
+const INSPECT = { authorization: "Bearer shem-inspect-test" }
+const answer = (path, init = {}) => fetch(`${base}${path}`, { method: "POST", ...init, signal: AbortSignal.timeout(CALL_BOUND) })
+  .then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e.name}`)
+const ringSkew = () => fetch(`${base}/alarmrun/${encodeURIComponent(skewKey)}/ring`, { method: "POST", body: JSON.stringify({ millis: 100 }), signal: AbortSignal.timeout(CALL_BOUND) })
+  .then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e.name}`)
+const count = () => fetch(`${base}/otick/${encodeURIComponent(`arg:{"run":"old${run}"}`)}/count`, { method: "POST", body: JSON.stringify({ to: 1 }), signal: AbortSignal.timeout(CALL_BOUND) })
+  .then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e.name}`)
 
+/** Golem's REST API, JSON, throwing on a status that is not 2xx (as update-agents.mjs takes it). */
+const rest = async (path, init = {}) => {
+  const r = await fetch(`${api}/v1/${path}`, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, signal: init.signal ?? AbortSignal.timeout(30_000) })
+  const text = await r.text()
+  if (!r.ok) throw new Error(`${init.method ?? "GET"} ${path}: ${r.status} ${text.slice(0, 300)}`)
+  return text === "" ? undefined : JSON.parse(text)
+}
+/** Every agent of a component, through Golem's REST API (a check's listing, never a runtime path's). */
+const agentsOf = async (component) => {
+  const all = []
+  for (let cursor; ;) {
+    const page = await rest(`components/${component}/workers/find`, { method: "POST", body: JSON.stringify({ count: 500, precise: true, ...(cursor ? { cursor } : {}) }), signal: AbortSignal.timeout(120_000) })
+    all.push(...(page?.workers ?? []))
+    cursor = page?.cursor
+    if (!cursor) return all
+  }
+}
+/** The main component's pool inboxes (`INBOX_POOL` in src/shem-golem.ts: 16 of the pool `pool-3`). */
+const POOL_INBOXES = Array.from({ length: 16 }, (_, i) => `ShemInbox("pool-3-${i}")`)
+/** A component's id, by its name, through the CLI. */
+const componentId = (name) => new Promise((resolve, reject) => execFile("golem", ["component", "get", "-L", name, "--format", "json"], { encoding: "utf8", timeout: 60_000 },
+  (e, stdout) => { if (e) reject(e); else { try { resolve(JSON.parse(stdout.slice(stdout.indexOf("{"))).componentId) } catch (x) { reject(x) } } }))
+const says = (what) => (l) => console.log(`# ${what}: ${l}`)
+if (mode === "create-skew") {
+  // (decision 669, the nested refusal made deterministic: every pool inbox of the main component, and every helper and
+  // pool of both components, on the skew build's revision before its agents are made, so that the current build's
+  // first claim of any pool inbox is refused (old-agent-skew-nested-refused-pool) until the pools are moved
+  // (old-agent-skew-nested-refused). A pool inbox not made yet is made now, by a read of its slots, on the skew revision)
+  for (const name of POOL_INBOXES) await new Promise((resolve, reject) => execFile("golem", ["agent", "invoke", "-L", "--format", "json", name, "slots"], { encoding: "utf8", timeout: 120_000 },
+    (e, _o, stderr) => e ? reject(new Error(`${name} slots: ${stderr.slice(-300)}`)) : resolve()))
+  const ids = [await componentId("shemgolem:effect-main"), await componentId("shemgolem:effect-other")]
+  for (const only of ["helpers", "pool"]) {
+    const moved = await updateAgents({ rest, say: says(`skew move (${only})`), err: says(`skew move (${only})`), components: await componentsFor(rest, ids), only })
+    if (!moved.clean) throw new Error(`the skew build's move of its ${only} left ${moved.failed.map((f) => f.agent).join(", ")} behind`)
+  }
+  let a
+  for (const deadline = Date.now() + 180_000; Date.now() < deadline && a !== '200 "rang"'; ) { a = await ringSkew(); if (a !== '200 "rang"') await sleep(2000) }
+  if (a !== '200 "rang"') throw new Error(`the skew build's alarmrun did not answer: ${a}`)
+  // (a ring three hours away, kept as the skew agent's timer: no run reaches it)
+  const t = await fetch(`${base}/alarmrun/${encodeURIComponent(skewKey)}/ring`, { method: "POST", body: JSON.stringify({ millis: 100 }),
+    headers: { prefer: "respond-async", "trigger-at": new Date(Date.now() + 3 * 3_600_000).toISOString() }, signal: AbortSignal.timeout(CALL_BOUND) })
+  const timer = t.headers.get("shem-timer")
+  if (t.status !== 202 || timer === null) throw new Error(`the skew build's alarmrun kept no timer: ${t.status} ${await t.text()}`)
+  writeFileSync(skewTimerFile, timer)
+  const made = await answer("/hrcounter", { body: JSON.stringify({ start: 7 }) })
+  if (!made.startsWith("200 ")) throw new Error(`the skew build's hrcounter was not made: ${made.slice(0, 300)}`)
+  const key = JSON.parse(made.slice(4)).key
+  const submitted = await answer(`/hrcounter/${encodeURIComponent(key)}/next/receipts`, { headers: { "idempotency-key": `skew-${run}` } })
+  if (!submitted.startsWith("202 ")) throw new Error(`the skew build kept no receipt: ${submitted.slice(0, 300)}`)
+  const receipt = JSON.parse(submitted.slice(4)).handle
+  // (attached once at the skew protocol: its end in, so a later attach only reads it)
+  const ended = await answer(`/hrcounter/${encodeURIComponent(key)}/next/receipts/${encodeURIComponent(receipt)}`)
+  if (ended !== "200 8") throw new Error(`the skew build's receipt did not answer: ${ended.slice(0, 300)}`)
+  const timed = await answer("/fn/stamp", { body: JSON.stringify({ run: `skew-${run}`, n: 1 }), headers: { prefer: "respond-async", "trigger-at": new Date(Date.now() + 3 * 3_600_000).toISOString() } })
+  if (!timed.startsWith("202 ")) throw new Error(`the skew build kept no timed function call: ${timed.slice(0, 300)}`)
+  writeFileSync(skewFixtureFile, JSON.stringify({ key, receipt, timed: JSON.parse(timed.slice(4)) }))
+  console.log(`made the skew build's agent for ${run}`)
+  process.exit(0)
+}
 if (mode === "create") {
-  // (a) an agent hung on the old revision: a call left by its caller, then ended; the deploy's move cannot move it
-  await hang(run + 1)
-  // (g) an agent hung on the old revision whose router has ended: a settler left so, as `watch` sees it
-  await hang(run + 7)
-  // (e) an idle agent, which `long` calls through the old router
-  await ring(run + 4, 100, 30000)
-  // (b) an idle agent of the old revision, served there, then moved, then left a call (ticket 26 on an agent made
-  // before it)
-  await ring(run + 2, 100, 30000)
-  // (c) a receipt submitted to an agent of the old revision (its keeper's address has no `record`, ticket 20)
-  const made = await go(Effect.gen(function* () {
-    const c = yield* Actor.create(HrCounter)({ start: 0 })
-    const r = yield* c.hang.submit()
-    return { id: Actor.idOf(c), receipt: r }
-  }))
-  // (d) another component's actor type, made on the old revision
-  const other = await fetch(`${base}/otick/${encodeURIComponent(`arg:{"run":"old${run}"}`)}/count`, { method: "POST", body: JSON.stringify({ to: 1 }) }).then((x) => x.text())
-  assert.ok(other.includes('"result"'), other)
-  writeFileSync(notes, JSON.stringify(made))
+  // (an idle agent of each component, made on the old revision; Golem may hold the first request after a deploy past
+  // one call's wait, so each is asked again, within 180 s)
+  let a, o
+  for (const deadline = Date.now() + 180_000; Date.now() < deadline && a !== '200 "rang"'; ) { a = await ring(); if (a !== '200 "rang"') await sleep(2000) }
+  if (a !== '200 "rang"') throw new Error(`the old revision's alarmrun did not answer: ${a}`)
+  let b
+  for (const deadline = Date.now() + 180_000; Date.now() < deadline && b !== '200 "rang"'; ) { b = await ringBusy(); if (b !== '200 "rang"') await sleep(2000) }
+  if (b !== '200 "rang"') throw new Error(`the old revision's busy alarmrun did not answer: ${b}`)
+  for (const deadline = Date.now() + 180_000; Date.now() < deadline && !o?.includes('"result"'); ) { o = await count(); if (!o.includes('"result"')) await sleep(2000) }
+  if (!o.includes('"result"')) throw new Error(`the old revision's otick did not answer: ${o}`)
   console.log(`made old agents for ${run}`)
   process.exit(0)
 }
-if (mode === "long") {
-  const started = Date.now()
-  const answer = await ring(run + 4, LONG, LONG + 240000)
-  writeFileSync(longAnswer, JSON.stringify({ answer, started, ended: Date.now() }))
-  process.exit(0)
+
+/** An agent's whole oplog, its entries in order. */
+const oplogOf = async (component, name) => {
+  const entries = []
+  for (let from = 1; ;) {
+    const j = await rest(`components/${component}/workers/${encodeURIComponent(name)}/oplog?count=200&from=${from}`)
+    entries.push(...items(j.entries).map((e) => e.entry ?? e))
+    if (!j.next || (j.entries ?? []).length === 0) return entries
+    from = j.next.nextOplogIndex
+  }
 }
-/** The invocation of `long`'s ring (50 s) in its actor's oplog, if there: its entry and its wire. */
-const longInvoke = (entries) => {
-  for (const e of entries.filter((x) => x.entry.type === "AgentInvocationStarted")) {
-    const strings = []
-    const walk = (x) => { if (typeof x === "string") strings.push(x); else if (x && typeof x === "object") for (const v of Object.values(x)) walk(v) }
-    walk(e.entry)
-    for (const text of strings) {
-      try {
-        let w = JSON.parse(text)
-        if (w?.t === "~keyed") w = JSON.parse(w.wire)
-        if (w?.t === "invoke" && w.method === "ring" && w.argument?.millis === LONG) return { entry: e, wire: w }
-      } catch { /* not a wire */ }
+/** A Golem agent's metadata and its component's current revision, through the REST API. */
+const agent = async (component, name) => {
+  const c = await (await fetch(`${api}/v1/components/${component}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) })).json()
+  const r = await fetch(`${api}/v1/components/${component}/workers/${encodeURIComponent(name)}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) })
+  return { current: c.revision, ...(r.status === 200 ? await r.json() : {}) }
+}
+let failed = false
+const check = async (name, f) => {
+  try { await f(); console.log(`ok - ${name}`) }
+  catch (e) { failed = true; console.log(`not ok - ${name}: ${String(e?.message ?? e).split("\n").join(" ")}`) }
+}
+const behindServes = async (component, name, call, answered) => {
+  const before = await agent(component, name)
+  assert.ok(before.componentRevision < before.current, `not left on an earlier revision by the deploy: ${before.componentRevision} of ${before.current}`)
+  const got = await call()
+  // (a router's failure is kept in ShemLog `router`, traced runs only: said with the answer, so a failure says why)
+  const why = answered(got) ? "" : await fetch(`${base}/~log/router`, { method: "POST", signal: AbortSignal.timeout(CALL_BOUND) })
+    .then(async (x) => `; the router's log: ${x.status} ${(await x.text()).slice(-1500)}`, (e) => `; the router's log: ${e.name}`)
+  // (and, failing, the oplogs' ends of the actor and of its own wakers, `wake`'s keys in src/shem-golem.ts: where its
+  // timer's wake-up went)
+  if (!answered(got)) {
+    const key = name.slice(name.indexOf('("') + 2, -2).replace(/\\"/g, '"'), actor = name.slice(4, name.indexOf("(")).toLowerCase()
+    const wakers = [0, 1, 2].map((i) => `ShemWaker("${createHash("sha256").update(JSON.stringify([actor, key, i])).digest("hex")}")`)
+    for (const n of [name, ...wakers]) {
+      const entries = await oplogOf(component, n).catch((e) => [{ type: `unread: ${e?.message ?? e}` }])
+      for (const e of entries.slice(-25)) console.log(`# old-agent-behind-serves: ${n.slice(0, 22)} ${e.type} ${e.timestamp ?? ""} ${JSON.stringify(e).slice(0, 600)}`)
     }
   }
-  return undefined
+  assert.ok(answered(got), `it answered ${got.slice(0, 300)}${why}`)
+  const after = await agent(component, name)
+  assert.equal(after.componentRevision, before.componentRevision, `the call moved it, ${before.componentRevision} to ${after.componentRevision}`)
 }
-const longSeen = new URL(`../golem-temp/old-agents-long-seen-${run}.json`, import.meta.url)
-if (mode === "long-seen") {
-  // `long`'s call, in flight: its invocation started in its actor's agent, sent by a router of the old revision (whose
-  // reply-to has no `endTo`: the current router's says its end goes to its inbox), looked for every 200 ms for 60 s
-  const comp = execFileSync("golem", ["component", "get", "shemgolem:effect-main", "--format", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
-  const component = JSON.parse(comp.slice(comp.indexOf("{"))).componentId
-  let found
-  for (const deadline = Date.now() + 60000; found === undefined && Date.now() < deadline; await sleep(200)) {
-    try { found = longInvoke(await oplog(component, alarm(run + 4))) } catch { /* not readable yet */ }
-  }
-  const seen = found === undefined ? { at: Date.now(), found: false } : { at: Date.now(), found: true, started: found.entry.entry.timestamp, endTo: JSON.parse(found.wire.replyTo.id).endTo ?? null }
-  writeFileSync(longSeen, JSON.stringify(seen))
-  console.log(JSON.stringify(seen))
-  process.exit(found === undefined ? 1 : 0)
-}
-
-const made = JSON.parse(readFileSync(notes, "utf8"))
-const otherName = `ShemOtick("arg:{\\"run\\":\\"old${run}\\"}")`
-/** Whether an agent of the main component is gone, looked at every second for `ms`: true, or its last status. */
-const goneWithin = async (name, ms) => {
-  let status
-  for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(1000)) {
-    status = await fetch(`${api}/v1/components/${main}/workers/${encodeURIComponent(name)}`, { headers: { authorization: `Bearer ${token}` } }).then((x) => x.status)
-    if (status === 404) return true
-  }
-  return status
-}
-/** The agents of a component whose ids start with `prefix`, through Golem's REST API (`workers/find`, paged). */
-const agentsNamed = async (component, prefix) => {
+// (a refusal a handler's own call meets is a typed answer, never a defect: ordinary user code, a function cancelling
+// the skew agent's timer, meets the skew agent's refusal in its awaited cancel, and the user hears it by name; no agent
+// fails for it, decision 584. Decision 669: two cases, each deterministic. Before any move, every pool inbox is the skew
+// build's (create-skew), so the call's first claim is refused, naming the pool inbox and both protocols, and nothing of it
+// runs (old-agent-skew-nested-refused-pool). Then the pools alone are moved (update-agents.mjs's `only: "pool"`), the
+// skew agent left behind, and the cancel meets the skew agent's refusal, naming it (old-agent-skew-nested-refused). In
+// window8 the call met whichever its handle hashed to, a pool inbox or the actor)
+const timer = readFileSync(skewTimerFile, "utf8").trim()
+const cancelTimer = () => fetch(`${base}/fn/canceltimer`, { method: "POST", body: JSON.stringify({ actor: "alarmrun", key: skewKey, method: "ring", timer }), signal: AbortSignal.timeout(CALL_BOUND) })
+  .then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e.name}`)
+/** The agents of `names` not on their component's current revision, by name with theirs (absent: "absent"). */
+const behindOf = async (component, names) => {
   const out = []
-  for (let cursor; ;) {
-    const page = await (await fetch(`${api}/v1/components/${component}/workers/find`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ count: 200, precise: true, ...(cursor ? { cursor } : {}) }) })).json()
-    out.push(...(page.workers ?? []).map((w) => w.agentId?.agentId ?? "").filter((n) => n.startsWith(prefix)))
-    cursor = page.cursor
-    if (!cursor) return out
-  }
-}
-
-// an agent behind is served on its old code: an idle one of each component answers through the current router and
-// stays on its revision (no router moves it, and no ShemMover is made)
-await check("old-agent-served-on-old-code", async () => {
-  for (const [component, name, call] of [
-    [main, alarm(run + 2), () => ring(run + 2, 100, 90000)],
-    [otherComponent, otherName, () => fetch(`${base}/otick/${encodeURIComponent(`arg:{"run":"old${run}"}`)}/count`, { method: "POST", body: JSON.stringify({ to: 1 }), signal: AbortSignal.timeout(90000) }).then(async (x) => `${x.status} ${await x.text()}`)]]) {
-    const before = await agent(component, name)
-    assert.ok(before.componentRevision < before.current, `${name} was not made on an earlier revision: ${before.componentRevision}`)
-    const got = await call()
-    assert.match(got, /^200 /, `${name} answered ${got}`)
-    const after = await agent(component, name)
-    assert.equal(after.componentRevision, before.componentRevision, `${name} was moved by a request (to ${after.componentRevision})`)
-  }
-})
-// a call made through a router of the old revision, traffic switched forward mid-call, ends for its caller, its actor
-// left on its old code: proven from the actor's oplog, the call's invocation from a router of the old revision (its
-// reply-to has no `endTo`, which the current router's has), seen in flight before the switch (`long-seen`)
-await check("old-router-call-ends", async () => {
-  for (const deadline = Date.now() + LONG + 240000; !existsSync(longAnswer) && Date.now() < deadline;) await sleep(2000)
-  assert.ok(existsSync(longAnswer), `the old router's long call never answered in ${(LONG + 240000) / 1000} s`)
-  const long = JSON.parse(readFileSync(longAnswer, "utf8"))
-  const seen = existsSync(longSeen) ? JSON.parse(readFileSync(longSeen, "utf8")) : undefined
-  assert.ok(seen?.found === true, `the old router's call was never seen in its actor's agent before the switch forward: ${JSON.stringify(seen)}`)
-  assert.equal(seen.endTo, null, `the call came through the current router (its reply-to's endTo: ${seen.endTo})`)
-  assert.equal(long.answer, '200 "rang"', `the old router's call answered ${long.answer} after ${long.ended - long.started} ms`)
-  const a = await agent(main, alarm(run + 4))
-  assert.ok(a.componentRevision < a.current, `the agent was moved by a request: ${a.componentRevision}`)
-})
-// no ShemMover agent exists after the deploy with work in flight (ticket 102's Done when): none made by a request, and
-// the deploy's throwaway loaders, of that type, deleted
-await check("no-movers", async () => {
-  const movers = [...await agentsNamed(main, "ShemMover("), ...await agentsNamed(otherComponent, "ShemOtherMover(")]
-  assert.deepEqual(movers, [], "ShemMover agents left")
-})
-// the deploy's move (`shem-golem/deploy`'s step 5, run on its own) moves every agent behind but one hung in its old
-// code's call, which cannot take its update and is named as not yet moved; the ones it moved answer on the new code
-await check("old-agents-moved-by-the-deploy", async () => {
-  const moved = spawnSync("node", [new URL("./update-agents.mjs", import.meta.url).pathname, main, otherComponent], { encoding: "utf8", timeout: 240000, killSignal: "SIGKILL" })
-  const said = `${moved.stdout}${moved.stderr}`
-  // (decision 508: an agent left behind makes the move exit 1, naming it. Left: run+7, wedged in `complete_promise` to
-  // its gone router, which Golem refuses to update (500, "an ephemeral agent cannot accept another invocation"); and
-  // run+1, hung in a call, its update queued, not applied in the move's bound)
-  assert.equal(moved.status, 1, `the deploy's move exited ${moved.status}, not 1: ${said.slice(-600)}`)
-  const refused = said.split("\n").filter((l) => l.includes(": refused: "))
-  assert.ok(refused.length === 1 && refused[0].includes(alarm(run + 7)), `run+7 alone named as refused: ${refused.join("\n")}`)
-  const late = said.split("\n").filter((l) => l.includes("not yet on revision"))
-  assert.ok(late.length === 1 && late[0].includes(alarm(run + 1)) && !late[0].includes(alarm(run + 2)) && !late[0].includes(alarm(run + 4)), `run+1 alone named as not moved: ${late.join("\n")}`)
-  assert.ok(!said.includes("failed, so it stays on its old code"), `an update failed: ${said.slice(-600)}`)
-  for (const [component, name] of [[main, alarm(run + 2)], [main, alarm(run + 4)], [otherComponent, otherName]]) {
+  for (const name of names) {
     const a = await agent(component, name)
-    assert.equal(a.componentRevision, a.current, `${name} not moved: ${a.componentRevision}`)
+    if (a.componentRevision === undefined) out.push(`${name} absent`)
+    else if (a.componentRevision !== a.current) out.push(`${name} r${a.componentRevision} of ${a.current}`)
   }
-  const hung = await agent(main, alarm(run + 1))
-  assert.ok(hung.componentRevision < hung.current, `the hung agent was moved: ${hung.componentRevision}`)
-})
-// moved, an agent made before ticket 26 no longer hangs when its caller goes: a later call answers at once
-await check("old-agent-caller-gone-then-end", async () => {
-  await leave(run + 2)
-  const started = Date.now()
-  const got = await ring(run + 2, 100, 30000)
-  assert.equal(got, '200 "rang"', `a later call answered ${got} after ${Date.now() - started} ms`)
-  assert.ok(Date.now() - started < 10000, `a later call took ${Date.now() - started} ms`)
-})
-// moved, a receipt submitted on the old revision, re-attached after an interrupted attach, ends interrupted (ticket 20)
-await check("old-receipt-reattach-interrupted", () => go(Effect.gen(function* () {
-  const c = Actor.fromId(HrCounter)(made.id)
-  const r = made.receipt
-  const first = yield* Effect.exit(Effect.timeout(Effect.flatMap(Invocation.attach(HrCounter)(r), (call) => call), "2 seconds"))
-  assert.ok(Exit.isFailure(first) && !Exit.hasInterrupts(first), "the first attach timed out")
-  let open = -1
-  for (let i = 0; i < 20 && open !== 0; i++) { yield* Effect.promise(() => sleep(1000)); open = yield* c.open() }
-  assert.equal(open, 0, "the invocation was not interrupted")
-  for (const n of [1, 2]) {
-    const started = Date.now()
-    const again = yield* Effect.exit(Effect.timeout(Effect.flatMap(Invocation.attach(HrCounter)(r), (call) => call), "30 seconds"))
-    assert.ok(Exit.isFailure(again) && Exit.hasInterrupts(again), `attach ${n} after the interruption did not end interrupted (${Date.now() - started} ms): ${again}`)
-    assert.ok(Date.now() - started < 10000, `attach ${n} took ${Date.now() - started} ms`)
-  }
-})))
-// a settler is looked at by a reaper (`watch`, scheduled before it completes) until it can be deleted: once it is
-// done, or once the router whose promise it completes has ended, when a completion under way never returns (Golem's
-// `complete_promise` on an ephemeral owner that has ended); never while it is busy and that router still waits (before,
-// it was deleted ten seconds after it started, done or not, so a slow one could be deleted before it completed; and
-// the race was built with a pause read from a test-only variable in the provider). `watch` is given an agent and the
-// router whose promise it would complete:
-//   settler-watch-hung-deleted: an agent of the old revision left in `complete_promise` by a router that has ended
-//     (made by `create`, as a settler that lost the race is left) is deleted at the first look;
-//   settler-watch-busy-kept: a function's worker running a 9 s call for a router that still waits (through the router,
-//     its promise read from the worker's oplog) is not deleted while the call goes on: the call ends with every
-//     element; once done, a later look deletes it
-//   settler-watch-unread-router-kept: the same, `watch` given a router whose metadata cannot be read (its component
-//     one Golem does not have, so the read fails): such a router may still wait, so the worker is kept, and the call
-//     ends with every element (before, a failed read counted as the router having ended, and the busy agent was
-//     deleted). A read that succeeds with no agent (an agent id of a known component that names none) is a router that
-//     has ended, and the worker is deleted, as it must be
-/** `watch` invoked on a reaper of the main component, at once: `name` looked at for the router `owner` (its agent id). */
-const watchNow = (name, owner, look = 0) => {
-  // (the reaper deletes itself as `watch`'s last step, so the CLI, fetching its result, can be refused: "Worker is being
-  // deleted", after printing FINISHED or before. Either way `watch` ran to its end: nothing else deletes this phantom)
-  const r = spawnSync("golem", ["agent", "invoke", "-L", "ShemReaper()", "watch", JSON.stringify(name), JSON.stringify(JSON.stringify(owner)), String(look)], { encoding: "utf8", timeout: 60000 })
-  const said = r.stdout + r.stderr
-  if (!/FINISHED +watch/.test(said) && !(/STARTED +watch/.test(said) && /Worker is being deleted/.test(said)))
-    throw new Error(`watch did not finish: ${said.slice(-400)}`)
+  return out
 }
-/** The promise an invocation's reply-to carries, in an oplog's `AgentInvocationStarted` entries (an actor's `invoke`, or
- *  a worker's `call`), the last one: parsed, its bigints tagged. */
-const lastReplyPromise = (entries) => {
-  let found
-  for (const e of entries.filter((x) => x.entry.type === "AgentInvocationStarted")) {
-    const strings = []
-    const walk = (x) => { if (typeof x === "string") strings.push(x); else if (x && typeof x === "object") for (const v of Object.values(x)) walk(v) }
-    walk(e.entry)
-    for (const text of strings) {
-      try {
-        let w = JSON.parse(text)
-        if (w?.t === "~keyed") w = JSON.parse(w.wire)
-        if ((w?.t === "invoke" || w?.t === "call") && w.replyTo?.kind === "client") found = JSON.parse(w.replyTo.id).promise
-      } catch { /* not a wire */ }
+await check("old-agent-skew-nested-refused-pool", async () => {
+  // (precondition: every pool inbox is the skew build's, none on the current revision)
+  const onCurrent = []
+  for (const name of POOL_INBOXES) { const a = await agent(main, name); if (a.componentRevision === undefined || a.componentRevision === a.current) onCurrent.push(`${name} ${a.componentRevision === undefined ? "absent" : `r${a.componentRevision} (current)`}`) }
+  assert.deepEqual(onCurrent, [], "precondition: pool inboxes not the skew build's")
+  const before = await agent(main, skew), since = Date.now()
+  const got = await cancelTimer()
+  console.log(`# old-agent-skew-nested-refused-pool: ${got.slice(0, 400)}`)
+  assert.match(got, /^503 /, `not answered 503: ${got.slice(0, 300)}`)
+  assert.match(got, /"ProtocolRefused"/, `the user did not hear ProtocolRefused: ${got.slice(0, 400)}`)
+  assert.match(got, /"ran":false/, `the refusal did not say nothing ran: ${got.slice(0, 400)}`)
+  assert.match(got, /ShemInbox\.claim speaks Shem's Golem protocol \d+, and was called at protocol \d+/, `the refusal does not name the pool inbox and both protocols: ${got.slice(0, 400)}`)
+  // (nothing run: the skew agent was not invoked since)
+  const after = await agent(main, skew)
+  assert.equal(after.componentRevision, before.componentRevision, "the call moved the skew agent")
+  const started = items((await rest(`components/${main}/workers/${encodeURIComponent(skew)}/oplog?count=200&from=1`)).entries)
+  const invoked = started.filter((e) => (e.entry ?? e).type === "AgentInvocationStarted" && Date.parse((e.entry ?? e).timestamp) >= since)
+  assert.equal(invoked.length, 0, `the skew agent was invoked ${invoked.length} times by the refused call`)
+})
+await check("old-agent-skew-nested-refused", async () => {
+  // (the pools moved, by the deploy's move restricted to them; precondition: none behind, every pool inbox there)
+  const t0 = Date.now()
+  const moved = await updateAgents({ rest, say: says("old-agent-skew-nested-refused: move (pool)"), err: says("old-agent-skew-nested-refused: move (pool)"), components: await componentsFor(rest, [main, otherComponent]), only: "pool" })
+  assert.ok(moved.clean, `the move of the pools left ${moved.failed.map((f) => `${f.agent}: ${f.reason}`).join(", ")}`)
+  const pools = (await agentsOf(main)).map((w) => w.agentId.agentId).filter((n) => ONLY.pool.name.test(n))
+  const behind = await behindOf(main, [...new Set([...POOL_INBOXES, ...pools])])
+  assert.deepEqual(behind, [], `precondition: pools behind after their move (${Date.now() - t0} ms)`)
+  const before = await agent(main, skew)
+  assert.ok(before.componentRevision < before.current, `not left on an earlier revision by the move: ${before.componentRevision} of ${before.current}`)
+  const t1 = Date.now()
+  const got = await cancelTimer()
+  console.log(`# old-agent-skew-nested-refused: in ${Date.now() - t1} ms: ${got.slice(0, 400)}`)
+  assert.ok(!got.startsWith("200"), `the cancel was answered as if the skew agent took it: ${got.slice(0, 300)}`)
+  assert.match(got, /ProtocolRefused/, `the user did not hear ProtocolRefused: ${got.slice(0, 400)}`)
+  assert.match(got, /protocol \d+, and was called at protocol \d+/, `the refusal does not name the protocols: ${got.slice(0, 400)}`)
+  assert.match(got, /Unavailable/, `the refusal reached the user as something other than Unavailable: ${got.slice(0, 400)}`)
+  named(got, "alarmrun", "the function's cancel")
+  // (the router's cancel route, the same cancel asked over HTTP: 503, Unavailable ProtocolRefused, ran false)
+  const t2 = Date.now()
+  const routed = await fetch(`${base}/alarmrun/${encodeURIComponent(skewKey)}/ring/timers/${encodeURIComponent(timer)}/cancel`, { method: "POST", signal: AbortSignal.timeout(CALL_BOUND) })
+    .then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e.name}`)
+  console.log(`# old-agent-skew-nested-refused: the route in ${Date.now() - t2} ms: ${routed.slice(0, 400)}`)
+  assert.match(routed, /^503 /, `the router's cancel route did not answer the refusal 503: ${routed.slice(0, 300)}`)
+  assert.match(routed, /"ProtocolRefused"/, `the router's cancel route did not say ProtocolRefused: ${routed.slice(0, 400)}`)
+  assert.match(routed, /"ran":false/, `the router's cancel route did not say the cancel did not run: ${routed.slice(0, 400)}`)
+  named(routed, "alarmrun", "the router's cancel route")
+  const after = await agent(main, skew)
+  assert.notEqual(after.status, "Failed", `the refusal failed the skew agent: ${JSON.stringify(after).slice(0, 300)}`)
+  assert.equal(after.componentRevision, before.componentRevision, `the call moved it, ${before.componentRevision} to ${after.componentRevision}`)
+})
+// (decision 669's evidence, not a product path: the move is manual only. An automatic update of an agent of the skew
+// build replays its inputs, each refused by the current code's protocol guard, so the replay diverges. Golem then does
+// one of two things, by timing (G67, ~/Documents/golem-bug-reports-2026-12-16/): it fails the update,
+// UPDATE_REPLAY_FAILED, leaving the agent on its revision; or, the sleep's completion not yet delivered, it records the
+// update as successful and the agent Failed at once (G67). Either is the expected outcome, named as which; moved and
+// healthy fails the check, as it would mean an automatic update could cross a protocol change. The agent: the skew
+// agent's waker, asleep for its 3-hour timer)
+await check("old-agent-skew-automatic-refused", async () => {
+  const wakers = (await agentsOf(main)).filter((w) => w.agentId.agentId.startsWith("ShemWaker(") && !w.agentId.agentId.startsWith('ShemWaker("rc:'))
+  const { current, componentRevision: skewRevision } = await agent(main, skew)
+  const skewWakers = wakers.filter((w) => Number(w.componentRevision) === Number(skewRevision) && w.status === "Suspended")
+  assert.ok(skewWakers.length >= 1, `no waker of an earlier revision asleep: ${wakers.map((w) => `${w.agentId.agentId} r${w.componentRevision} ${w.status}`).join(", ")}`)
+  const name = skewWakers[0].agentId.agentId
+  await rest(`components/${main}/workers/${encodeURIComponent(name)}/update`, { method: "POST", body: JSON.stringify({ mode: "automatic", targetRevision: Number(current) }) })
+  // (looked at until the update has an outcome: refused; or recorded, then the agent's status once it is not Running)
+  let a, failedUpdate, succeeded
+  for (const deadline = Date.now() + MOVE_BOUND; Date.now() < deadline; await sleep(1000)) {
+    a = await agent(main, name)
+    failedUpdate = (a.updates ?? []).find((u) => /fail/i.test(u.type ?? ""))
+    succeeded = (a.updates ?? []).find((u) => u.type === "SuccessfulUpdate" && u.mode === "automatic")
+    if (failedUpdate !== undefined || (succeeded !== undefined && a.status === "Failed")) break
+  }
+  const said = `${name}: status ${a?.status}, revision ${a?.componentRevision} of ${a?.current}, updates ${JSON.stringify(a?.updates ?? []).slice(0, 600)}`
+  console.log(`# old-agent-skew-automatic-refused: ${said}`)
+  if (failedUpdate !== undefined) {
+    assert.match(JSON.stringify(failedUpdate), /UPDATE_REPLAY_FAILED/, `the update failed otherwise: ${JSON.stringify(failedUpdate).slice(0, 400)}`)
+    assert.notEqual(a.componentRevision, a.current, `the update failed, yet the agent moved: ${said}`)
+    console.log("# old-agent-skew-automatic-refused: outcome: refused, UPDATE_REPLAY_FAILED, the agent on its revision")
+    return
+  }
+  assert.ok(succeeded !== undefined, `the automatic update had no outcome within ${MOVE_BOUND} ms: ${said}`)
+  assert.equal(a.status, "Failed", `moved and healthy: the automatic update crossed the protocol change, not refused (UPDATE_REPLAY_FAILED) and not G67: ${said}`)
+  console.log("# old-agent-skew-automatic-refused: outcome: G67, the update recorded as successful and the agent Failed")
+})
+await check("old-agent-behind-serves", () => behindServes(main, alarm, ring, (t) => t === '200 "rang"'))
+await check("old-agent-other-behind-serves", () => behindServes(otherComponent, otick, count, (t) => t.startsWith("200") && t.includes('"result"')))
+await check("old-agent-skew-refused", async () => {
+  const before = await agent(main, skew)
+  assert.ok(before.componentRevision < before.current, `not left on an earlier revision by the deploy: ${before.componentRevision} of ${before.current}`)
+  // (the refusal told to the call's origin, its inbox, by the callee, decision 569: heard within the router's ordinary
+  // bound for a call that does not start, `REFUSED_BOUND`, not at the call's own timeout)
+  const t0 = Date.now()
+  const got = await ringSkew()
+  const ms = Date.now() - t0
+  assert.ok(!got.startsWith("200"), `the current router's call was served by an agent of the previous protocol: ${got.slice(0, 300)}`)
+  assert.ok(ms <= REFUSED_BOUND, `the refusal came after ${ms} ms, past ${REFUSED_BOUND} ms: ${got.slice(0, 200)}`)
+  assert.match(got, /ProtocolRefused/, `the call did not fail as ProtocolRefused: ${got.slice(0, 400)}`)
+  assert.match(got, /protocol \d+, and was called at protocol \d+/, `the refusal does not name the protocols: ${got.slice(0, 400)}`)
+  const after = await agent(main, skew)
+  assert.notEqual(after.status, "Failed", `the refusal failed the agent: ${JSON.stringify(after).slice(0, 300)}`)
+  assert.equal(after.componentRevision, before.componentRevision, `the call moved it, ${before.componentRevision} to ${after.componentRevision}`)
+  console.log(`# old-agent-skew-refused: in ${ms} ms: ${got.slice(0, 240)}`)
+})
+// (decision 584: a refusal is not absence, and a route that meets one answers it 503, Unavailable ProtocolRefused,
+// never 404 "no actor" nor the router's 500; mutants refusal-as-absent, router-refusal-500, admit-refusal-trapped)
+const fixture = JSON.parse(readFileSync(skewFixtureFile, "utf8"))
+const counterAgent = `ShemHrcounter(${JSON.stringify(fixture.key)})`
+const refused503 = (got, what) => {
+  assert.match(got, /^503 /, `${what}: not answered 503: ${got.slice(0, 300)}`)
+  assert.match(got, /"ProtocolRefused"/, `${what}: not ProtocolRefused: ${got.slice(0, 400)}`)
+  assert.match(got, /"ran":false/, `${what}: not said not to have run: ${got.slice(0, 400)}`)
+}
+const notFailed = async (name) => {
+  const a = await agent(main, name)
+  assert.notEqual(a.status, "Failed", `${name} failed: ${JSON.stringify(a).slice(0, 300)}`)
+  return a
+}
+await check("old-agent-skew-exists-refused", async () => {
+  const before = await notFailed(counterAgent)
+  assert.ok(before.componentRevision < before.current, `not left on an earlier revision by the deploy: ${before.componentRevision} of ${before.current}`)
+  const got = await answer(`/hrcounter/${encodeURIComponent(fixture.key)}/next`)
+  console.log(`# old-agent-skew-exists-refused: ${got.slice(0, 300)}`)
+  assert.doesNotMatch(got, /^404 /, `a refusal read as no such actor: ${got.slice(0, 300)}`)
+  refused503(got, "a call of the skew build's created actor")
+  named(got, "hrcounter", "a call of the skew build's created actor")
+  await notFailed(counterAgent)
+})
+await check("old-agent-skew-receipt-refused", async () => {
+  const got = await answer(`/hrcounter/${encodeURIComponent(fixture.key)}/next/receipts/${encodeURIComponent(fixture.receipt)}`)
+  console.log(`# old-agent-skew-receipt-refused: ${got.slice(0, 300)}`)
+  refused503(got, "an attach to the skew build's receipt")
+  named(got, "hrcounter", "an attach to the skew build's receipt")
+  await notFailed(counterAgent)
+})
+await check("old-agent-skew-listing-refused", async () => {
+  const t0 = Date.now()
+  const r = await fetch(`${base}/?calls&state=all&limit=1000`, { headers: INSPECT, signal: AbortSignal.timeout(CALL_BOUND) })
+    .then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e.name}`)
+  console.log(`# old-agent-skew-listing-refused: in ${Date.now() - t0} ms: ${r.slice(0, 300)}`)
+  refused503(r, "the calls listing over the skew build's record and timer agent")
+  // (named as what refused, Shem's own, never as an actor, decision 586: no user's name is known for a record or a
+  // function worker that refuses, as its owner is in the state it will not show; the receipts are read first, then
+  // the functions' timer agents, alone with `kind=timed`)
+  shemNamed(r, "record ShemInbox", "the calls listing")
+  const timed = await fetch(`${base}/?calls&kind=timed`, { headers: INSPECT, signal: AbortSignal.timeout(CALL_BOUND) })
+    .then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e.name}`)
+  console.log(`# old-agent-skew-listing-refused: timed: ${timed.slice(0, 300)}`)
+  refused503(timed, "the timed calls listing over the skew build's timer agent")
+  shemNamed(timed, "function worker ShemFunction", "the timed calls listing")
+})
+await check("old-agent-skew-inspect-refused", async () => {
+  const r = await fetch(`${base}/alarmrun/${encodeURIComponent(skewKey)}`, { headers: INSPECT, signal: AbortSignal.timeout(CALL_BOUND) })
+    .then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e.name}`)
+  console.log(`# old-agent-skew-inspect-refused: ${r.slice(0, 300)}`)
+  refused503(r, "an inspection of the skew build's actor")
+  named(r, "alarmrun", "an inspection of the skew build's actor")
+})
+await check("old-agent-skew-actor-calls-refused", async () => {
+  for (const kind of ["open", "timed"]) {
+    const r = await fetch(`${base}/?calls&actor=alarmrun&key=${encodeURIComponent(skewKey)}&kind=${kind}`, { headers: INSPECT, signal: AbortSignal.timeout(CALL_BOUND) })
+      .then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e.name}`)
+    console.log(`# old-agent-skew-actor-calls-refused: ${kind}: ${r.slice(0, 300)}`)
+    refused503(r, `the skew build's actor's ${kind} calls`)
+    // (each answered by the actor's own look, `inspect` or `timed`, never by a function worker's refusal, decision 589)
+    named(r, "alarmrun", `the skew build's actor's ${kind} calls`)
+  }
+})
+await check("old-agent-skew-record-refused", async () => {
+  // (the actor alone moved to the current code, by Golem's own per-agent update, its record left on the skew build's:
+  // the actor's look meets the record's refusal of `admit`, and answers it as its own refusal, by name)
+  const before = await notFailed(counterAgent)
+  const u = await fetch(`${api}/v1/components/${main}/workers/${encodeURIComponent(counterAgent)}/update`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ mode: "manual", targetRevision: Number(before.current), disableWakeup: true }), signal: AbortSignal.timeout(30_000) })
+  assert.ok(u.status === 200 || u.status === 204, `the actor's update was not taken: ${u.status} ${(await u.text()).slice(0, 200)}`)
+  // (a manual update is applied at the agent's next idle moment: a call wakes it, then it is looked at until moved)
+  const t0 = Date.now()
+  let moved
+  for (const deadline = Date.now() + MOVE_BOUND; Date.now() < deadline; await sleep(1000)) {
+    moved = await agent(main, counterAgent)
+    if (moved.componentRevision === before.current) break
+  }
+  assert.equal(moved?.componentRevision, before.current, `the actor was not moved within ${MOVE_BOUND} ms: ${JSON.stringify(moved).slice(0, 300)}`)
+  console.log(`# old-agent-skew-record-refused: the actor moved in ${Date.now() - t0} ms`)
+  const got = await answer(`/hrcounter/${encodeURIComponent(fixture.key)}/next/receipts/${encodeURIComponent(fixture.receipt)}`)
+  console.log(`# old-agent-skew-record-refused: ${got.slice(0, 400)}`)
+  refused503(got, "an attach to the skew build's record through the moved actor")
+  named(got, "hrcounter", "an attach to the skew build's record through the moved actor")
+  assert.match(got, /look could not answer/, `the refusal is not the actor's look's: ${got.slice(0, 400)}`)
+  await notFailed(counterAgent)
+})
+let busySent, busyReceipt, queuedSent
+/** The queued ring's argument, its mark in the busy agent's oplog. */
+const QUEUED_MILLIS = 4321
+/** The busy agent as it is: its status, revision, updates and its call's end (or that it has none yet), said whatever
+ *  the check's outcome. */
+const busyNow = async () => {
+  const a = await agent(main, busy)
+  const end = busyReceipt === undefined ? "no receipt" : await fetch(`${base}/alarmrun/${encodeURIComponent(busyKey)}/work/receipts/${encodeURIComponent(busyReceipt)}`, { method: "POST", signal: AbortSignal.timeout(5_000) })
+    .then(async (x) => `${x.status} ${(await x.text()).slice(0, 200)}`, (e) => `no end within 5 s (${e.name})`)
+  return `status ${a.status}, revision ${a.componentRevision} of ${a.current}, updates ${JSON.stringify(a.updates ?? []).slice(0, 300)}; its call: ${end}`
+}
+await check("old-agents-moved-by-deploy", async () => {
+  // (the busy agent's call, submitted (its receipt route: 202 with its handle), so no caller waits on it: Running
+  // before the move lists it. A `Prefer: respond-async` request is a trigger, answered 202 with no body)
+  const before = await agent(main, busy)
+  assert.ok(before.componentRevision < before.current, `the busy agent is not behind: ${before.componentRevision} of ${before.current}`)
+  const c0 = Date.now()
+  const cal = await answer(`/alarmrun/${encodeURIComponent(busyKey)}/work`, { body: JSON.stringify({ rounds: CALIBRATION }) })
+  assert.match(cal, new RegExp(`^200 "${CALIBRATION} rounds, \\d+"`), `the calibrating work: ${cal.slice(0, 300)}`)
+  perRound = Math.max((Date.now() - c0) / CALIBRATION, 1)
+  workRounds = Math.ceil(BUSY_FOR / perRound)
+  console.log(`# old-agents-moved-by-deploy: a work round ${perRound.toFixed(1)} ms as a caller sees it (${CALIBRATION} rounds); the busy call ${workRounds} rounds, ${BUSY_FOR} ms`)
+  const sent = await answer(`/alarmrun/${encodeURIComponent(busyKey)}/work/receipts`, { body: JSON.stringify({ rounds: workRounds }) })
+  assert.ok(sent.startsWith("202 "), `the busy agent's work was not taken: ${sent.slice(0, 300)}`)
+  busySent = Date.now()
+  busyReceipt = JSON.parse(sent.slice(4)).handle
+  let status
+  for (const deadline = Date.now() + 30_000; Date.now() < deadline && status !== "Running"; await sleep(250)) status = (await agent(main, busy)).status
+  assert.equal(status, "Running", `the busy agent was not Running within 30 s`)
+  const t0 = Date.now()
+  // (its premise: the busy agent was in its call when the move began, not only before it)
+  const began = await agent(main, busy)
+  assert.equal(began.status, "Running", `the busy agent was not busy when the move began, ${t0 - busySent} ms after its call was sent: status ${began.status}`)
+  const out = await new Promise((resolve) => execFile("node", ["scripts/update-agents.mjs", main, otherComponent], { encoding: "utf8", timeout: MOVE_BOUND, killSignal: "SIGKILL" },
+    (e, stdout, stderr) => resolve({ code: e ? (e.killed ? "killed" : e.code) : 0, text: `${stdout}${stderr}` })))
+  assert.equal(out.code, 0, `update-agents: ${out.code} after ${Date.now() - t0} ms: ${out.text.slice(-500)}`)
+  assert.doesNotMatch(out.text, /left on their old revision|stays on its old revision/, out.text.slice(-500))
+  // (an actor's update by snapshot is applied at its next idle moment: each looked at until it is, within the bound)
+  for (const [component, name] of [[main, alarm], [otherComponent, otick], [main, skew]]) {
+    let a
+    for (const deadline = t0 + MOVE_BOUND; Date.now() < deadline; await sleep(1000)) {
+      a = await agent(component, name)
+      if (a.componentRevision === a.current) break
     }
+    assert.equal(a.componentRevision, a.current, `${name} still on revision ${a.componentRevision} of ${a.current} after ${Date.now() - t0} ms: ${out.text.slice(-300)}`)
   }
-  return found
-}
-await check("settler-watch-hung-deleted", async () => {
-  const name = alarm(run + 7)
-  const entries = await oplog(main, name)
-  const start = entries.findLast((e) => e.entry.type === "Start" && e.entry.functionName === "golem::api::complete_promise")
-  assert.ok(start !== undefined && !entries.some((e) => e.oplogIndex > start.oplogIndex && (e.entry.type === "End" || e.entry.type === "Cancelled")), "the agent is not left in complete_promise")
-  const promise = lastReplyPromise(entries)
-  assert.ok(promise !== undefined, "no router's promise in its oplog")
-  watchNow(name, promise.agentId)
-  const gone = await goneWithin(name, 20000)
-  assert.equal(gone, true, `the agent left in complete_promise was not deleted (${gone})`)
+  // (after the moves, as the mutant actors-unmoved reads its failure there: the busy agent named, alone, as not yet moved: its update queued behind its call)
+  const late = out.text.split("\n").filter((l) => l.includes("not yet on revision"))
+  assert.ok(late.length === 1 && late[0].includes(`${busy} (Running)`), `the busy agent not named as not yet moved: ${late.join(" | ") || out.text.slice(-500)}`)
+  for (const name of [alarm, otick, skew]) assert.ok(!late[0].includes(name), `${name} named as not yet moved: ${late[0]}`)
+  const still = await agent(main, busy)
+  assert.ok(still.componentRevision < still.current, `the busy agent moved during its call: ${still.componentRevision}`)
+  // (decision 669's premise, R3: a call sent to an agent whose manual update is queued runs after the update, on the new
+  // code: a ring triggered now, behind the busy call and its queued update; old-agent-queued-after-update reads its
+  // agent's oplog)
+  queuedSent = Date.now()
+  const queued = await answer(`/alarmrun/${encodeURIComponent(busyKey)}/ring`, { body: JSON.stringify({ millis: QUEUED_MILLIS }), headers: { prefer: "respond-async" } })
+  assert.ok(queued.startsWith("202"), `the ring queued behind the update was not taken: ${queued.slice(0, 300)}`)
+  // (and still in its call when the move has named it: Running, timed from the submit)
+  // (its state read only on a failure: busyNow attaches the call's receipt, and an attach given up on mid-call would
+  // reach a call that must run on; a template given to assert is built whatever the outcome)
+  if (still.status !== "Running") assert.fail(`the busy agent was not Running when the move ended, ${Date.now() - busySent} ms after its call was sent: ${await busyNow()}`)
+  const [r, c] = [await ring(), await count()]
+  assert.equal(r, '200 "rang"', `moved, alarmrun answered ${r.slice(0, 300)}`)
+  assert.ok(c.startsWith("200") && c.includes('"result"'), `moved, otick answered ${c.slice(0, 300)}`)
+  console.log(`# old-agents-moved-by-deploy: both moved in ${Date.now() - t0} ms`)
 })
-/** A 9 s streaming call through the router whose worker `watch` looks at mid-call, for the router `owner(promise)` (the
- *  router's agent id from the worker's oplog given): the call must end with every element. */
-const watchedBusy = async (owner) => {
-  const r = fetch(`${base}/fn/paced`, { method: "POST", body: JSON.stringify({ n: 6, wait: 1500 }), signal: AbortSignal.timeout(60000) })
-  const res = await r
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
-  const lines = []
-  let rest = "", watched = false, watchMs
-  const began = Date.now()
-  while (true) {
-    const { done, value } = await reader.read().catch((e) => {
-      throw new Error(`${e?.message ?? e} after ${Date.now() - began} ms (watch took ${watchMs} ms): ${JSON.stringify(lines)}`)
-    })
-    if (done) break
-    const parts = (rest + value).split("\n")
-    rest = parts.pop()
-    for (const p of parts) if (p !== "") lines.push(JSON.parse(p))
-    if (!watched && lines.length >= 2) {
-      watched = true
-      const worker = lines[0].element
-      const promise = lastReplyPromise(await oplog(main, worker))
-      assert.ok(promise !== undefined, "no router's promise in the worker's oplog")
-      const w = Date.now()
-      watchNow(worker, owner(promise.agentId))
-      watchMs = Date.now() - w
-    }
+await check("old-agent-busy-moved-after-its-call", async () => {
+  assert.ok(busySent !== undefined, "its call was never sent")
+  // (first its call's end: the agent leaves Running; then its queued update, applied at that idle moment)
+  // (while it waits, the agent's status said once a minute: its metadata only, never an attach of its receipt, whose
+  // caller going away would interrupt the call)
+  let a, ended, said = Date.now()
+  for (const deadline = busySent + callEndBound(); Date.now() < deadline; await sleep(1000)) {
+    a = await agent(main, busy)
+    if (a.status !== "Running" || a.componentRevision === a.current) { ended = Date.now(); break }
+    if (Date.now() - said >= 60_000) { said = Date.now(); console.log(`# old-agent-busy-moved-after-its-call: waiting for its call's end, at ${Date.now() - busySent} ms: status ${a.status}, revision ${a.componentRevision} of ${a.current}`) }
   }
-  const elements = lines.filter((l) => Object.hasOwn(l, "element")).map((l) => l.element)
-  assert.ok(watched, `the call never began: ${JSON.stringify(lines)}`)
-  assert.equal(elements.slice(1).join(","), "1,2,3,4,5,6", `the watched worker's call was cut off: ${JSON.stringify(lines)}`)
-  assert.equal(lines[lines.length - 1].result, "done 6", JSON.stringify(lines))
-}
-await check("settler-watch-busy-kept", () => watchedBusy((router) => router))
-await check("settler-watch-unread-router-kept", () => watchedBusy((router) => ({ ...router, componentId: { uuid: { highBits: { $bigint: "1" }, lowBits: { $bigint: "2" } } } })))
-// this script's own deliberately wedged agents deleted (run+1 hung in a call, run+7 left in `complete_promise` if the
-// watch has not deleted it): Golem refuses to update them, so left behind they make every later deploy's move exit 1
-// (decision 508), and the parts after this one deploy onto an environment that must be clean (test cleanup, not a helper)
-for (const name of [alarm(run + 1), alarm(run + 7)]) {
-  const r = await fetch(`${api}/v1/components/${main}/workers/${encodeURIComponent(name)}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } }).catch((e) => ({ status: 0, text: async () => String(e) }))
-  if (r.status !== 200 && r.status !== 404) { failed = true; console.log(`not ok - old-agents-cleanup: ${name} not deleted: ${r.status} ${(await r.text()).slice(0, 300)}`) }
-}
+  if (ended === undefined) {
+    const now = await busyNow()
+    console.log(`# old-agent-busy-moved-after-its-call: at ${Date.now() - busySent} ms: ${now}`)
+    // (what it is doing, and what of the component is still behind, said for the trace)
+    const entries = await oplogOf(main, busy)
+    for (const e of entries.slice(-40)) console.log(`# old-agent-busy-moved-after-its-call: oplog ${e.type} ${e.timestamp ?? ""} ${JSON.stringify(e).slice(0, 400)}`)
+    for (const w of await agentsOf(main)) if (Number(w.componentRevision) < Number(a?.current ?? Infinity) || w.status !== "Idle") console.log(`# old-agent-busy-moved-after-its-call: agent ${w.agentId.agentId}: ${w.status}, revision ${w.componentRevision}, ${JSON.stringify(w.updates ?? []).slice(0, 300)}`)
+    assert.fail(`its call did not end within ${callEndBound().toFixed(0)} ms (twice its calibrated ${(workRounds * perRound).toFixed(0)} ms): ${now}`)
+  }
+  // (its answer read at its end: the rounds it ran; its duration is the check's own clock, submitted to ended)
+  const answered = await fetch(`${base}/alarmrun/${encodeURIComponent(busyKey)}/work/receipts/${encodeURIComponent(busyReceipt)}`, { method: "POST", signal: AbortSignal.timeout(CALL_BOUND) })
+    .then(async (x) => `${x.status} ${(await x.text()).slice(0, 300)}`, (e) => `no answer: ${e.name}`)
+  console.log(`# old-agent-busy-moved-after-its-call: its call ended ${ended - busySent} ms after it was sent (${((ended - busySent) / workRounds).toFixed(1)} ms a round, calibrated ${perRound.toFixed(1)}) and answered ${answered}`)
+  assert.match(answered, new RegExp(`^200 "${workRounds} rounds, \\d+"`), `its call did not answer its rounds: ${answered}; ${await busyNow()}`)
+  for (const deadline = ended + MOVE_BOUND; Date.now() < deadline && a.componentRevision !== a.current; await sleep(1000)) a = await agent(main, busy)
+  const now = await busyNow()
+  console.log(`# old-agent-busy-moved-after-its-call: its call ended by ${ended - busySent} ms, moved ${a.componentRevision === a.current ? `by ${Date.now() - busySent} ms` : "not"}: ${now}`)
+  assert.equal(a.componentRevision, a.current, `still on revision ${a.componentRevision} of ${a.current} ${Date.now() - ended} ms after its call ended: ${now}`)
+  const r = await ringBusy()
+  assert.equal(r, '200 "rang"', `moved, the busy agent answered ${r.slice(0, 300)}`)
+})
+await check("old-agent-queued-after-update", async () => {
+  assert.ok(queuedSent !== undefined, "the queued ring was never sent")
+  const entries = await oplogOf(main, busy)
+  const types = entries.map((e) => e.type)
+  const updated = types.lastIndexOf("SuccessfulUpdate")
+  const ring = entries.findIndex((e) => e.type === "AgentInvocationStarted" && JSON.stringify(e).includes(String(QUEUED_MILLIS)))
+  console.log(`# old-agent-queued-after-update: its update at entry ${updated}, the queued ring begun at ${ring}, of ${entries.length}`)
+  assert.ok(updated >= 0, "no update applied")
+  assert.ok(ring >= 0, "the queued ring never began")
+  assert.ok(ring > updated, `the ring queued behind the update began before it, on the old code: ${types.slice(Math.min(ring, updated), Math.max(ring, updated) + 1).join(" ")}`)
+})
+await check("old-agent-skew-moved-serves", async () => {
+  const r = await ringSkew()
+  assert.equal(r, '200 "rang"', `moved, the skew build's alarmrun answered ${r.slice(0, 300)}`)
+})
 process.exit(failed ? 1 : 0)

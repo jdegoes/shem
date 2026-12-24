@@ -15,6 +15,8 @@
 // SHEM_GOLEM_HTTP and SHEM_GOLEM_API_URL (required: scripts/env.mjs), SHEM_GOLEM_DEPLOY_ARGS (default -L).
 import { need } from "./env.mjs"
 import { execFile, execFileSync } from "node:child_process"
+import { items } from "./oplog-items.mjs"
+import { agentGone } from "../src/oplog-page.ts"
 
 const run = process.argv[2] ?? String(Date.now())
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -36,10 +38,10 @@ const oplog = async (name) => {
   for (let from = 1; ;) {
     const r = await fetch(`${api}/v1/components/${main}/workers/${encodeURIComponent(name)}/oplog?count=100&from=${from}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) })
     const text = r.status === 200 ? undefined : await r.text()
-    if (r.status === 404 || (r.status === 400 && text.includes("does not exist"))) return null
+    if (r.status !== 200 && agentGone(r.status, text)) return null
     if (r.status !== 200) throw new Error(`reading the oplog of ${name}: ${r.status} ${text.slice(0, 200)}`)
     const j = await r.json()
-    all.push(...j.entries)
+    all.push(...items(j.entries))
     if (!j.next || j.entries.length === 0) return all
     from = j.next.nextOplogIndex
   }

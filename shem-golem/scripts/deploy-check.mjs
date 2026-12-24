@@ -3,8 +3,8 @@
 // deploy until `TAIL` after it returns, each sending every `EVERY`:
 //   - router: a call through Shem's router to one of eight actors of one component or the other, made before the deploy
 //     (so moved to the new revision after it, as a user's agents are). Every request through the router creates one
-//     agent, its own ephemeral one; its call is answered through one of the router component's pool inboxes, made by the
-//     deploy (`pool`, src/shem-golem.ts), not on its path;
+//     agent, its own ephemeral one, and its call's own inbox (`ShemInbox("http-<uuid>")`), which the router makes
+//     before it sends the call (Invariant Q) and which is deleted once the call is over;
 //   - probe: a request to `DeployProbe` (src/deploy-probe.ts), an ephemeral agent through the same gateway whose method
 //     runs no Shem code; it is in the main component, so its creation loads Shem's module as a router's does: it shows
 //     when Golem holds creations, and the router requests are held to Golem's own server log, not to it;
@@ -24,16 +24,21 @@
 //     carry), then the router agent's pickup of the request's invocation; what is left of the wait held to FREE, on the
 //     revision then current;
 //   deploy-router-shem-strict: each router request to an actor that exists, whenever it was sent, answered within
-//     SHEM of its router's receipt of it (Shem's part, from its trace), its actor's move, if any, apart: no inbox or other
-//     helper is made on its path (a call's own inbox, made per call before the pool inboxes, was held as long as the
-//     router: README, Deploy); one over SHEM passes only on Golem's own record of the rest, the time an agent on its
-//     path (its actor's, its pool inbox) had an invocation queued and ran none (scripts/golem-pauses.mjs), what is left
-//     held to SHEM;
-//   deploy-router-pooled: each of those answered through a pool inbox;
+//     SHEM of its router's receipt of it (Shem's part, from its trace), its actor's move, if any, apart; one over SHEM
+//     passes only on Golem's own record of the rest, the time an agent on its path (its actor's, its call's inbox, whose
+//     creation is on the path: a call's own inbox was held as long as the router before the pool inboxes, README,
+//     Deploy) had an invocation queued and ran none, or Golem's DEBUG log shows it not running its code while it had
+//     work (scripts/golem-pauses.mjs), what is left held to SHEM;
 //   deploy-nothing-held-after: each router request and probe sent after the deploy returned answered within the
 //     reference, the most a router request during the deploy that Golem did not hold took less LAG_FACTOR times its
 //     twin's lag, plus LAG_FACTOR times its own twin's lag: no request waits for a load after it;
 //   deploy-existing-unheld: each `exists` answered within EXISTING, during the deploy too;
+//   deploy-router-await-bounded: each re-attach to a receipt kept before the deploy (its router's awaited call into the
+//     actor's agent, `look`), sent every EVERY before, during and after the deploy, answered with the call's end
+//     within ROUTER_AWAIT_HOLD of its send. Mutant `await-unbounded` (by hand: the router's `firstLook` made to wait
+//     past ROUTER_AWAIT_HOLD before its call, as an awaited call into an agent the deploy never moves would): refused;
+//   deploy-init-creates: an agent's `init` triggered to a new created id (a phantom reaper's traced `probe`, every
+//     5 EVERY) has made its agent once the trigger returns, as its metadata says, during the deploy too;
 //   deploy-loads: it returns with each component's new revision loaded, so the first requests after it, to an actor of
 //     each component, answer within Golem's 60 s (here, given 60 s).
 //   deploy-loaded-before-current: the deploy loaded every changed component's new revision before its deployment became
@@ -44,42 +49,61 @@
 //     switching back (Golem's REST API, behind a proxy, refusing the deployment's agent types, or never answering them),
 //     that is sent SIGTERM the moment it has switched back (the load before the deployment refused) or the moment its
 //     deployment is current, or whose mover deletion never answers, still switches traffic forward to the new
-//     deployment, before it deletes its throwaway movers, and exits within its bounds; and leaves no throwaway mover
+//     deployment, before it deletes its throwaway loaders, and exits within its bounds; and leaves no throwaway mover
 //     behind (the last, after it has said which it left, deleted by the check).
 //   deploy-signal-while-loading, deploy-signal-in-golem-deploy: SIGTERM while a mover loads a staged revision, or while
 //     `golem deploy` runs, before anything is current: the script stops it and exits within its bound, the earlier
 //     deployment still current, no mover left.
-//   deploy-signal-held-call-sent, deploy-signal-mover-made: SIGTERM while the held call is on its way to Golem (sent on
+//   deploy-signal-held-call-sent, deploy-signal-loader-made: SIGTERM while the held call is on its way to Golem (sent on
 //     by the test's proxy after the script stopped watching): the script says which deployment is then current; and
 //     while a mover's creation is on its way (sent on 3 s later): the mover is made and then deleted, none left. A
 //     signal's bound (STOPPED) runs from the signal, or from the answer to a mover's creation already asked for, and
-//     the time Golem's server log shows it creating or deleting one of the deploy's movers is taken off it (Golem took
+//     the time Golem's server log shows it creating or deleting one of the deploy's loaders is taken off it (Golem took
 //     9,914 ms to delete a mover whose creation its compilation held: evidence/deploy/).
-//   deploy-mover-creation-held: each mover's creation held 35 s (past a REST call's 30 s) by the test's proxy, as Golem
+//   deploy-loader-creation-held: each loader's creation held 35 s (past a REST call's 30 s) by the test's proxy, as Golem
 //     holds a creation while it compiles a revision: the deploy still loads every new revision before its deployment.
-//   deploy-pool-current, deploy-pool-history-bounded, deploy-pool-calls-nothing: after the deploy, the 16 pool inboxes
-//     run the deployed revision, each one's oplog ends in a snapshot taken after its last invocation, and none of their
-//     invocations since the deploy began called another agent or scheduled anything.
+//   deploy-call-slots-freed: after the streams, every router request's call inbox (a slot of a pool inbox, decision
+//     591, named in its trace) is freed within INBOXES_GONE, claimed on either revision, its actor moved under it or not
+//     (Invariant Q: the later of its reader's `close` and its writer's `letGo` frees it), and its pool inbox is still
+//     there, never Failed (pool inboxes are never deleted, with deletion on or off). The `writer-never-lets-go` mutant
+//     (`letGoInbox` a no-op) leaves every slot held.
+//   deploy-disconnect-interrupted: a fourth stream, once a second, a router request to a method that never answers,
+//     its caller gone after DROPPED: each invocation is interrupted (its writer, the actor, watching its reader).
+//   deploy-disconnect-prompt: each of those invocations' end, its actor's first look at its router (Golem's
+//     `get_agent_metadata` in the actor's oplog, naming the router) whose answer says the router ended, which must be
+//     followed in the same turn by the call's end (both read from the actor's oplog alone; mutant look-no-interrupt),
+//     within the watch's gap in force then (`gapAt` from the call's start, decision 681) plus PROMPT of the begin of
+//     Golem's logged interrupt of its router (`interrupt_worker`'s end less its duration,
+//     which Golem's HTTP session makes its cleanup timeout, 2 s, after the caller went: README, Disconnects), plus LAG_FACTOR times
+//     the machine's lag then, measured in the same run (`lagIn`). (The `no-writer-watch` mutant is gone with
+//     decision 509's second point; ticket 101's.)
 //   deploy-senders-current: the 16 senders, through which every wire to an actor goes, run the deployed revision, each
 //     with a snapshot after its last invocation.
-//   deploy-disconnect-interrupted, deploy-disconnect-slot-unheld: a fourth stream, once a second, a router request to
-//     a method that never answers, its caller gone after DROPPED: each invocation is interrupted, and the router
-//     requests whose calls share a pool inbox with a gone caller, after it went, keep within SHEM of Shem's part.
-//   deploy-disconnect-prompt: each of those invocations' end wire within PROMPT of Golem's logged interrupt of its
-//     router (`interrupt_worker`, which Golem's HTTP session makes its cleanup timeout, 2 s, after the caller went:
-//     README, Disconnects), plus LAG_FACTOR times the machine's lag then, measured in the same run (`lagIn`).
 // DEPLOY=<script> deploys with another script instead (for example an earlier scripts/deploy.mjs), and PLAIN=1 with
 // `golem deploy` alone, to show requests waiting for the load. SHEM_GOLEM_HTTP (required, as SHEM_GOLEM_API_URL is: scripts/env.mjs),
 // SHEM_GOLEM_API_URL and SHEM_GOLEM_DEPLOY_ARGS (default -L) point it at another server. SHEM_GOLEM_SERVER_LOG names
 // Golem's server log (by default, the file the process listening on the REST API's port writes its output to, found
 // with lsof: `golem server run > <file> 2>&1`); a late router request fails if it cannot be read. The streams' results,
 // each router agent's creation as logged among them, are written to golem-temp/deploy-check-<probe>.json.
+import { envelope } from "./envelope.mjs"
 import { need } from "./env.mjs"
+import { poolOrder } from "./pool-slots.mjs"
 import { execFile, execFileSync, spawn } from "node:child_process"
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { covered, golemShare, hostCalls, loggedPauses, queuedGaps } from "./golem-pauses.mjs"
 import { agentOf, forEachRecord, pauseReader, uriOf } from "./golem-log.mjs"
+import { methodOf, items } from "./oplog-items.mjs"
+import { gapAt } from "../src/watch-pace.ts"
+import { sayEvery } from "./said-progress.mjs"
+import { treeCopy, treeDir } from "./tree-copy.mjs"
+import { join } from "node:path"
+
+// (run in a copy of the package made now, scripts/tree-copy.mjs: golem.yaml is patched there while the deploy runs,
+// never in the tree under test, whose write voids the run, ticket 32's R10; its reports go to the tree's golem-temp,
+// built output, kept)
+process.chdir(treeCopy())
+const reports = join(treeDir, "golem-temp")
 
 // (anything this check did not expect fails it, said with where: a request that timed out while it set its actors up
 // ended it with Node's bare "TimeoutError" and no line of its own, 2026-12-14, on a server that had stopped answering)
@@ -115,15 +139,14 @@ const where = (process.env.SHEM_GOLEM_DEPLOY_ARGS ?? "-L").split(" ").filter(Boo
 // end wire is allowed PROMPT plus LAG_FACTOR times the lag measured beside it in the same run (`lagIn`): how much
 // longer than their median the `existing` invocations took that overlap its wait (one Golem round trip each, the
 // CLI's start included, sent every EVERY on two agents, so its wait always has some beside it). LAG_FACTOR is 2: from
-// Golem's interrupt to the end wire are two Golem round trips one after the other (the pool watcher's read of the
-// router's status, then its end wire to the pool inbox), each slowed at least as one `existing` invocation is. A
+// Golem's interrupt to the end are two Golem round trips one after the other (the waker's wake-up of the actor for its
+// `~watch` look, then the actor's read of the router's status), each slowed at least as one `existing` invocation is. A
 // stall of Shem's own, the machine otherwise answering, leaves the `existing` invocations at their median and the
 // bound at PROMPT, so it still fails. (Measured: a run with Spotlight indexing, load 60, 2026-12-15,
 // deploy-check-1797362384855: `existing` median 63 ms, up to 837 ms over it, an end wire 1,126 ms after the interrupt
-// not proven Golem's.) Without the watch's look at the
-// routers, 3,311 ms to 3,403 ms (evidence/watch/interrupt-prompt.txt); looking at every router in turn, one host call
-// each (300 ms to 850 ms each in a deploy), 3,545 ms (deploy-check-1797189110404): the watch now looks only at routers
-// that have stopped polling, the stalest first.
+// not proven Golem's.) Those were the pool inboxes' watchers' end wires; without their look at the routers, 3,311 ms
+// to 3,403 ms (evidence/watch/interrupt-prompt.txt); looking at every router in turn, one host call each (300 ms to
+// 850 ms each in a deploy), 3,545 ms (deploy-check-1797189110404). Now each call's writer looks at its own reader.
 // EXISTING: an invocation of an existing agent through `golem agent invoke`, the CLI's own start included. Measured: at
 // most 560 ms over 7,169 invocations in the kept checks (evidence/scripts/receipts.cjs); 1.5 s is that more than twice
 // over, still far under a hold.
@@ -149,7 +172,18 @@ const where = (process.env.SHEM_GOLEM_DEPLOY_ARGS ?? "-L").split(" ").filter(Boo
 // TAIL: how long the streams go on after the deploy returns: 4 s, longer than the 3,277 ms that Shem's part took at
 // most, so requests sent in it are answered within it and a request held for a load after the deploy shows (with `golem
 // deploy` alone, PLAIN=1, requests sent in the first second after it waited 5.2 s to 37.3 s on the second server).
-const SHEM = 5000, EXISTING = 1500, EVERY = 200, FREE = 3000, TAIL = 4000, DROPPED = 1500, PROMPT = 1000, LAG_FACTOR = 2
+// INBOXES_GONE: how long after the streams end every router request's call inbox must be gone: a call's inbox is
+// deleted a look of its writer's after its reader's close (`ROUTER_SWEEP`, 0.5 s), then once its holders have said their
+// last word (`selfDelete`, from `MOVE_POLL` on); 40 s, as test.sh's helpers-deleted allows.
+const SHEM = 5000, EXISTING = 1500, EVERY = 200, FREE = 3000, TAIL = 4000, DROPPED = 1500, PROMPT = 1000, LAG_FACTOR = 2, INBOXES_GONE = 40_000, ROUTER_SWEEP = 500
+// ROUTER_AWAIT_HOLD: how long a router's awaited call into an actor's agent may take during a deploy (decision 391's
+// parity, ticket 32): a re-attach's first look, `look` on the actor's agent, awaited by the router, while the deploy
+// moves that agent and Golem holds creations. NOT MEASURED YET: the first server run of this check measures it (its
+// `# deploy-check: router awaits` line, the most such a call took); until then it is Golem's creation hold as measured
+// (31.1 s, README, Deploy), plus SHEM for Shem's own part. Replace the first term with the measured hold, and keep this
+// comment's account of the run that measured it.
+const GOLEM_CREATION_HOLD = 31_100
+const ROUTER_AWAIT_HOLD = GOLEM_CREATION_HOLD + SHEM
 const yaml = readFileSync("golem.yaml", "utf8")
 /** golem.yaml written whole at once (a new file renamed over it): the `golem` commands this check runs meanwhile read
  *  it, and one that read it while it was being rewritten in place found it empty ("Application name not found", an
@@ -182,7 +216,8 @@ const idOf = (name) => { const o = execFileSync("golem", ["component", "get", ..
 const trailIds = { main: idOf("shemgolem:effect-main"), other: idOf("shemgolem:effect-other") }
 // (an oplog entry's body; Golem leaves out one over a size, giving only its type, time and size)
 const entryOf = (e) => e.entry ?? { type: e.entryType, timestamp: e.timestamp, omitted: e.size }
-const stringsIn = (x, out = []) => { if (typeof x === "string") out.push(x); else if (x && typeof x === "object") for (const v of Object.values(x)) stringsIn(v, out); return out }
+// (a string that is JSON, an enveloped call's body, decision 566, read into too)
+const stringsIn = (x, out = []) => { if (typeof x === "string") { out.push(x); if (/^[{[]/.test(x)) try { stringsIn(JSON.parse(x), out) } catch {} } else if (x && typeof x === "object") for (const v of Object.values(x)) stringsIn(v, out); return out }
 const restJson = (path) => fetch(`${trailApi}/v1/${path}`, { headers: trailAuth, signal: AbortSignal.timeout(10_000) }).then((r) => r.status === 200 ? r.json() : undefined, () => undefined)
 // (an agent's whole oplog, each entry's time, type and host function; read once per agent)
 const oplogOf = async (comp, agent) => {
@@ -190,7 +225,7 @@ const oplogOf = async (comp, agent) => {
   for (let from = 1; ;) {
     const j = await restJson(`components/${comp}/workers/${encodeURIComponent(agent)}/oplog?count=200&from=${from}`)
     if (j === undefined || j.entries.length === 0) break
-    entries.push(...j.entries.map((e) => ({ t: entryOf(e).timestamp, type: entryOf(e).type, fn: entryOf(e).functionName })))
+    entries.push(...items(j.entries).map((e) => ({ t: entryOf(e).timestamp, type: entryOf(e).type, fn: entryOf(e).functionName })))
     if (!j.next) break
     from = j.next.nextOplogIndex
   }
@@ -198,9 +233,11 @@ const oplogOf = async (comp, agent) => {
 }
 const oplogs = new Map()
 const cachedOplog = async (comp, agent) => oplogs.get(agent) ?? (oplogs.set(agent, await oplogOf(comp, agent)), oplogs.get(agent))
+/** A page's items (oplog-items.mjs), or undefined for a page not read. */
+const pageOf = (page) => page === undefined ? undefined : items(page.entries)
 /** One page of an agent's oplog from `from`, each entry with its strings (undefined: not read, the agent gone). */
-const oplogPage = async (comp, agent, from) => (await restJson(`components/${comp}/workers/${encodeURIComponent(agent)}/oplog?count=100&from=${from}`))?.entries
-  .map((e) => ({ i: e.oplogIndex, t: entryOf(e).timestamp, type: entryOf(e).type, method: entryOf(e).methodName ?? entryOf(e).functionName, input: stringsIn(entryOf(e).invocation ?? entryOf(e).request ?? entryOf(e).response ?? "").join(" ").slice(0, 600) }))
+const oplogPage = async (comp, agent, from) => pageOf(await restJson(`components/${comp}/workers/${encodeURIComponent(agent)}/oplog?count=100&from=${from}`))
+  ?.map((e) => ({ i: e.oplogIndex, t: entryOf(e).timestamp, type: entryOf(e).type, method: methodOf(entryOf(e)) ?? entryOf(e).functionName, input: stringsIn(entryOf(e).invocation ?? entryOf(e).request ?? entryOf(e).response ?? "").join(" ").slice(0, 600) }))
 const trails = {}
 let trailLane = Promise.resolve()
 const following = []
@@ -214,7 +251,8 @@ const follow = (i, a, t, done) => following.push((async () => {
       const tail = am === undefined ? undefined : await oplogPage(comp, a.agent, Math.max(1, Number(am.lastOplogIndex) - 99))
       const mine = (tail ?? []).find((e) => e.input.includes(`dc-${probe}-${i}"`))
       const handle = /"handle":"([^"]+)"/.exec(mine?.input ?? "")?.[1] ?? trails[i]?.handle
-      const inboxId = handle === undefined ? undefined : `ShemInbox(${JSON.stringify(handle)})`
+      // (its pool inbox, the first its reader probes: with 64 slots each, the one it holds unless that one was full)
+      const inboxId = handle === undefined ? undefined : poolOrder(handle)[0]
       const im = inboxId === undefined ? undefined : await restJson(`components/${trailIds.main}/workers/${encodeURIComponent(inboxId)}`)
       const inbox = im === undefined ? undefined : await oplogPage(trailIds.main, inboxId, 1)
       trails[i] = { read: Date.now() - t, agent: a.agent, revision: am?.componentRevision, status: am?.status, pending: am?.pendingInvocationCount, handle,
@@ -241,8 +279,13 @@ const twin = (of, i, t) => timed("twin", i, t, fetch(twinPath(of, i), { method: 
   (status, text) => status === 200 && text === '"pong"').then((x) => ({ ...x, of }))
 const probeRequest = (i, t = Date.now()) => timed("probe", i, t, fetch(`${http}/deploy-probe/ping`, { method: "POST", body: "{}", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(60_000) }),
   (status, text) => status === 200 && text === '"pong"')
-const existing = (i, agent, t = Date.now()) => new Promise((resolve) => execFile("golem", ["agent", "invoke", ...where, agent, "exists"], { encoding: "utf8", timeout: 60_000 },
+const existing = (i, agent, t = Date.now()) => new Promise((resolve) => execFile("golem", ["agent", "invoke", ...where, agent, "exists", ...envelope({})], { encoding: "utf8", timeout: 60_000 },
   (e, out, err) => resolve({ kind: "existing", i, at: t, status: e ? 1 : 200, ok: !e && /true/.test(out), text: `${out}${err}`.slice(-200), ms: Date.now() - t })))
+/** A new created id's creation, sent by an agent (a phantom reaper's traced `probe`: an `init` wire triggered to
+ *  `hrcounter`'s new key), its agent's metadata read before and once the trigger has returned: absent, then present,
+ *  during the deploy too, as a sender that reads an agent's metadata before it sends to it relies on. */
+const created = (i, t = Date.now()) => new Promise((resolve) => execFile("golem", ["agent", "invoke", ...where, "ShemReaper()", "probe", "hrcounter", `create:probe-${probe}-${i}`, '{"start":1}'], { encoding: "utf8", timeout: 60_000 },
+  (e, out, err) => resolve({ kind: "created", i, at: t, status: e ? 1 : 200, ok: !e && /after\W+_tag\W+present/.test(out) && /before\W+_tag\W+absent/.test(out), text: `${out}${err}`.slice(-300), ms: Date.now() - t })))
 
 // (its own actors made first, before the streams: the loops of `exists` below run on two actors of their own, as an
 // actor runs one invocation at a time, so on a pool actor `exists` would wait behind the router requests a hold
@@ -258,6 +301,22 @@ phase = "opening its actor that never answers (60 s)"
 await fetch(`${base}/${hangsPath}/open`, { method: "POST", signal: AbortSignal.timeout(60_000) }).then((r) => r.text())
 phase = "making its twins, a first request to each (60 s each)"
 for (const of of ["router", "probe"]) for (let k = 0; k < TWINS; k++) await fetch(twinPath(of, k), { method: "POST", body: "{}", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(60_000) }).then((r) => r.text())
+phase = "submitting the receipts its re-attaches use (60 s each)"
+// (receipts of `longturn.next`, kept ten minutes, on two actors of their own, made before the deploy: each re-attach's
+// first look is its router's awaited call into the actor's agent, deploy-router-await-bounded)
+const receipts = []
+for (let k = 0; k < 2; k++) {
+  const r = await fetch(`${base}/longturn/${encodeURIComponent(`arg:{"run":${probe * 10 + k}}`)}/next/receipts`, { method: "POST", headers: { "receipt-retention": "600000" }, signal: AbortSignal.timeout(60_000) })
+  const body = await r.text()
+  if (r.status !== 202) { console.log(`not ok - deploy-router-await-bounded: a receipt not submitted: ${r.status} ${body.slice(0, 200)}`); process.exit(1) }
+  receipts.push({ key: `arg:{"run":${probe * 10 + k}}`, handle: JSON.parse(body).handle })
+}
+const reattach = (i, t = Date.now()) => {
+  const r = receipts[i % receipts.length]
+  return timed("reattach", i, t, fetch(`${base}/longturn/${encodeURIComponent(r.key)}/next/receipts/${r.handle}`, { method: "POST", signal: AbortSignal.timeout(ROUTER_AWAIT_HOLD + 30_000) }),
+    // (a non-streamed call's re-attach answers its result bare, as the call itself does: `1`, scripts/http-receipts.mjs)
+    (status, text) => status === 200 && text.trim() === "1")
+}
 phase = "starting its streams"
 
 // (the streams, from before the deploy until TAIL after it)
@@ -271,9 +330,10 @@ const streams = [
 await new Promise((r) => setTimeout(r, (2 * POOL + 2) * EVERY))
 for (const agent of own.map((a) => a.agent))
   streams.push((async () => { for (let i = 0; streaming; i++) { const x = existing(i, agent); results.push(x); await x; await new Promise((r) => setTimeout(r, EVERY)) } })())
+streams.push((async () => { for (let i = 0; streaming; i++) { const x = created(i); results.push(x); await x; await new Promise((r) => setTimeout(r, 5 * EVERY)) } })())
+streams.push((async () => { for (let i = 0; streaming; i++) { results.push(reattach(i)); await new Promise((r) => setTimeout(r, EVERY)) } })())
 // (callers that go away: once a second, a router request to `hangs.hang`, which never answers, its caller gone after
-// DROPPED; its pool inbox's watch must interrupt it, and the router requests of the same pool slot must not wait for
-// that: deploy-disconnect-interrupted, deploy-disconnect-slot-unheld)
+// DROPPED; its actor's watch on its router must interrupt it: deploy-disconnect-interrupted, deploy-disconnect-prompt)
 phase = "reading Golem's components and current deployment"
 const dropped = []
 streams.push((async () => {
@@ -337,7 +397,10 @@ try {
     if (currentSeen === undefined && /is current, its new revisions loaded before it|switched to deployment \d+ in/.test(out)) currentSeen = Date.now()
   })
   child.stderr.on("data", (d) => { err += d })
+  // (and its time every 30 s, its last step with it: a step that takes minutes is not taken for a hang, said-progress.mjs)
+  const stop = sayEvery("deploy-check", "the deploy", () => out.split("\n").filter((l) => l.startsWith("shem-golem deploy: ")).at(-1))
   code = await new Promise((resolve) => child.on("exit", (c) => resolve(c ?? 1)))
+  stop()
 }
 finally { writeYaml(yaml) }
 const deployEnded = Date.now()
@@ -349,6 +412,7 @@ phase = "after the deploy, ending its streams and checking what they saw"
 await new Promise((r) => setTimeout(r, TAIL))
 streaming = false
 await Promise.all(streams)
+const streamsEnded = Date.now()
 const all = await Promise.all(results)
 console.log(`# deploy-check: the streams ended, ${all.length} requests answered or given up ${Date.now() - deployEnded} ms after the deploy`)
 const revisionAfter = await mainRevisionOf(await currentDeployment())
@@ -416,8 +480,8 @@ for (const x of all)
       x.pickup = (pickups.get(x.agent) ?? []).find((p) => !p.key.startsWith("init-") && p.t >= x.creation.start)?.t
     }
   }
-mkdirSync("golem-temp", { recursive: true })
-writeFileSync(`golem-temp/deploy-check-${probe}.json`, JSON.stringify({ deployStarted, deployEnded, currentSeen, revisionBefore, revisionAfter, logRead, out, results: all }))
+mkdirSync(reports, { recursive: true })
+writeFileSync(join(reports, `deploy-check-${probe}.json`), JSON.stringify({ deployStarted, deployEnded, currentSeen, revisionBefore, revisionAfter, logRead, out, results: all }))
 
 const said = out.split("\n").filter((l) => l.startsWith("shem-golem deploy:")).map((l) => l.slice(19)).join("; ")
 if (code !== 0) { console.log(`not ok - deploy-loads: the deploy failed: ${said} ${err.slice(-500)}`.replace(/\n/g, " ")); process.exit(1) }
@@ -426,12 +490,17 @@ let failed = false
 // (the checks whose bounds are times measured on a server running nothing else (SHEM, EXISTING, FREE, TAIL, PROMPT):
 // with three other servers deploying on the same machine, 2026-12-14, routers were received over FREE with no creation
 // logged for them and Shem's part went over SHEM with 5,302 ms not proven Golem's; each such failure says so)
-const timeBound = new Set(["deploy-router-within-golem-hold", "deploy-router-shem-strict", "deploy-disconnect-prompt", "deploy-disconnect-slot-unheld", "deploy-existing-unheld"])
+const timeBound = new Set(["deploy-router-within-golem-hold", "deploy-router-shem-strict", "deploy-disconnect-prompt", "deploy-existing-unheld"])
 const report = (name, wrong, line) => {
   if (wrong.length === 0) console.log(`ok - ${name}: ${line}`)
   else { failed = true; console.log(`not ok - ${name}: ${line}; ${wrong.length} wrong: ${wrong.slice(0, 6).join(", ")}${timeBound.has(name) ? " (bounds for a server running nothing else)" : ""}`) }
 }
 const of = (kind) => all.filter((x) => x.kind === kind)
+/** A router request's call's handle and its pool inbox (`ShemInbox("pool-3-<i>")`, whose slot it claimed, decision 591),
+ *  from its trace (`invoke: sent (<handle>, in <pool inbox>~<slot>~<generation>~<handle>)`). */
+const sentOf = (x) => x.trace?.map(([s]) => /^invoke: sent \((\S+), in (pool-3-\d+)~[^~]+~\d+~\d+~\S+\)$/.exec(s)).find((m) => m != null)
+const handleOf = (x) => sentOf(x)?.[1]
+const poolInboxOf = (x) => { const m = sentOf(x); return m == null ? undefined : `ShemInbox(${JSON.stringify(m[2])})` }
 const probes = of("probe")
 const at = (x) => `+${x.at - deployStarted} ms`
 const longest = (xs) => xs.length === 0 ? "none" : `${Math.max(...xs.map((x) => x.ms))} ms`
@@ -473,15 +542,15 @@ const golemsWait = (x) => {
   x.golemHeld = Math.round(golem)
   return undefined
 }
-// deploy-router-within-golem-hold, deploy-router-shem-strict, deploy-router-pooled (each router request's trace: when
+// deploy-router-within-golem-hold, deploy-router-shem-strict (each router request's trace: when
 // its router agent received it, `t0`, and its steps from there; see `timed`)
 {
   const wrong = all.filter((x) => !x.ok).map((x) => `${x.kind} #${x.i} at ${at(x)}: ${x.status} ${x.text.slice(0, x.status === 500 ? 1500 : 80)}`)
   // (every router request, those sent before the deploy began included: one sent just before it can be received during
   // it, and is held to the same bound; before, only those sent during it were checked)
   const routers = of("router")
-  const shem = [], unpooled = [], over = []
-  let proven = 0, worstFree = 0, worstShem = 0, pooled = 0, existing = 0
+  const shem = [], over = []
+  let proven = 0, worstFree = 0, worstShem = 0, existing = 0
   for (const x of routers) {
     if (x.trace === undefined) { wrong.push(`router #${x.i} at ${at(x)}: no trace (is SHEM_GOLEM_TRACE "1" in golem.yaml?)`); continue }
     const step = (prefix) => x.trace.find(([s]) => s.startsWith(prefix))
@@ -503,33 +572,29 @@ const golemsWait = (x) => {
     worstShem = Math.max(worstShem, own)
     x.shemPart = own
     if (own > SHEM) over.push(x)
-    if (x.trace.some(([s]) => / in pool-\d+-\d+\)$/.test(s))) pooled++
-    else unpooled.push(`router #${x.i} at ${at(x)}: its call had an inbox of its own (${x.trace.filter(([s]) => s.startsWith("invoke: sent") || s.startsWith("pool:")).map(([s]) => s).join("; ")})`)
   }
   report("deploy-router-within-golem-hold", wrong, `${routers.length} router requests (${routers.filter((x) => x.at < deployStarted).length} sent before ${deployLine}, the rest during it and after) and ${during(probes).length} probes during it; the longest router request ${longest(routers)}, probe ${longest(during(probes))}; ${proven} received later, each proven Golem's from its server log, the others within ${worstFree} ms (bound ${FREE} ms)`)
   // (a request over SHEM passes only on Golem's own record of the rest: its pauses on the request's path, read from the
-  // oplogs of its actor's agent and its pool inbox and from Golem's server log, scripts/golem-pauses.mjs; what is left
-  // is Shem's, held to SHEM)
+  // oplogs of its actor's agent and its call's inbox (if it is still there: deleted once the call is over, its pauses are
+  // then only those Golem's server log shows) and from Golem's server log, scripts/golem-pauses.mjs; what is left is
+  // Shem's, held to SHEM)
   let worstLeft = 0
   for (const x of over) {
     const a = actorOf(x.i, Math.floor(x.i / 2) % POOL)
-    const slot = x.trace.map(([s]) => / in (pool-\d+-\d+)\)$/.exec(s)?.[1]).find((s) => s !== undefined)
-    const names = [a.agent, ...(slot === undefined ? [] : [`ShemInbox(${JSON.stringify(slot)})`])]
-    const path = [await cachedOplog(x.i % 2 === 0 ? mainId : otherId, a.agent), ...(slot === undefined ? [] : [await cachedOplog(mainId, names[1])])]
+    const handle = handleOf(x)
+    const names = [a.agent, ...(handle === undefined ? [] : [poolInboxOf(x)])]
+    const path = [await cachedOplog(x.i % 2 === 0 ? mainId : otherId, a.agent), ...(handle === undefined ? [] : [await cachedOplog(mainId, names[1])])]
     const g = golemShare(path, x.t0, x.at + x.ms, names.map((n, k) => loggedPauses(loggedByAgent.get(n) ?? [], path[k])))
     const left = x.shemPart - g.ms
     worstLeft = Math.max(worstLeft, left)
     x.golemShare = g
-    if (left > SHEM) shem.push(`router #${x.i} at ${at(x)}: Shem's part ${x.shemPart} ms, over ${SHEM} ms, ${g.ms} ms of it proven Golem's (${g.intervals.length} pauses in the oplogs of ${a.agent}${slot === undefined ? "" : ` and ${slot}`}), ${left} ms left`)
+    if (left > SHEM) shem.push(`router #${x.i} at ${at(x)}: Shem's part ${x.shemPart} ms, over ${SHEM} ms, ${g.ms} ms of it proven Golem's (${g.intervals.length} pauses in the oplogs of ${a.agent}${handle === undefined ? "" : ` and its inbox ${handle}`}), ${left} ms left`)
   }
   report("deploy-router-shem-strict", shem, `${existing} requests to existing actors, Shem's part at most ${worstShem} ms (bound ${SHEM} ms, moves apart)${over.length === 0 ? "" : `; ${over.length} over it, each but ${SHEM} ms proven Golem's pauses from the oplogs on its path (scripts/golem-pauses.mjs), at most ${worstLeft} ms left`}`)
-  report("deploy-router-pooled", unpooled, `${pooled} of ${existing} requests to existing actors answered through the pool inboxes`)
 }
-// deploy-disconnect-interrupted, deploy-disconnect-slot-unheld (the `hangs.hang` requests whose callers went away: each
-// invocation interrupted, none left open, within 15 s of the last; and each router request to an existing actor whose
-// call shared a pool inbox with one of them, received after that caller went away during the deploy, within SHEM of
-// Shem's part, as every such request is: the watch on an inbox's callers runs in a reaper, not in the inbox, so it
-// holds up no call of the inbox. Each dropped call's slot is read from its wire in the hangs actor's oplog)
+// deploy-disconnect-interrupted (the `hangs.hang` requests whose callers went away: each invocation interrupted, none
+// left open, within 15 s of the last), and deploy-disconnect-prompt (how soon each was ended, from the hangs actor's
+// oplog: its call's wire, which names its router, and its last look at that router)
 {
   const answered = (await Promise.all(dropped.map((d) => d.answered))).filter((t) => t !== undefined)
   let open = -1
@@ -545,85 +610,125 @@ const golemsWait = (x) => {
   for (let from = 1; ;) {
     const j = await restJson(`components/${mainId}/workers/${encodeURIComponent(hangsAgent)}/oplog?count=200&from=${from}`)
     if (j === undefined || j.entries.length === 0) break
-    entries.push(...j.entries.map((e) => ({ t: entryOf(e).timestamp, input: stringsIn(entryOf(e).invocation ?? "").join(" ") })))
+    entries.push(...items(j.entries).map((e) => ({ i: e.oplogIndex, type: entryOf(e).type, t: entryOf(e).timestamp, fn: entryOf(e).functionName ?? "", input: stringsIn(entryOf(e).invocation ?? "").join(" "), all: JSON.stringify(entryOf(e)) })))
     if (!j.next) break
     from = j.next.nextOplogIndex
   }
   const calls = new Map()
   for (const e of entries) {
-    const handle = /\\?"handle\\?":\\?"([^"\\]+)/.exec(e.input)?.[1], slot = /\\?"inbox\\?":\\?"(pool-\d+-\d+)/.exec(e.input)?.[1]
+    const handle = /\\?"handle\\?":\\?"([^"\\]+)/.exec(e.input)?.[1]
     // (its router agent, from the wire's invocation context, which names the agent that sent it)
-    const router = /ShemHttp\(\)\[[0-9a-f-]+\]/.exec(e.input)?.[0]
-    if (handle !== undefined && slot !== undefined && /\\?"method\\?":\\?"hang/.test(e.input) && !calls.has(handle)) calls.set(handle, { slot, t: Date.parse(e.t), router })
+    const router = /ShemHttp\(\)\[([0-9a-f-]+)\]/.exec(e.input)
+    if (handle !== undefined && /\\?"method\\?":\\?"hang/.test(e.input) && !calls.has(handle)) calls.set(handle, { t: Date.parse(e.t), router: router?.[0], uuid: router?.[1] })
   }
-  // (each dropped call's interruption, the end wire Shem's watch sends the actor: on a failure, which calls have none)
-  // (and which of its slot's two watchers sent it, from its invocation context: src/shem-golem.ts's TAKEOVER)
-  const ends = new Map(), enders = new Map()
-  for (const h of calls.keys()) {
-    const e = entries.find((x) => x.input.includes(h) && /\\?"t\\?":\\?"end\\?"/.test(x.input))
-    if (e !== undefined) { ends.set(h, Date.parse(e.t)); enders.set(h, /ShemWatcher\(\\?"(pool-\d+-\d+\+?)\\?"\)/.exec(e.input)?.[1]) }
+  // (each dropped call's end, judged from the actor's oplog alone (window8: Golem's logged interrupt end and the look's
+  // start, two sources, came 2 ms out of order while the interrupt had begun 4 ms before the look): the first look at its
+  // router (`get_agent_metadata`, its request naming the router) whose answer, the look's `End`, says the router ended
+  // (`ROUTER_ENDED`, as `routerEnded` in src/shem-golem.ts reads it: Idle, Interrupted, Failed or Exited, or no agent),
+  // which must be followed in the same turn (before its `AgentInvocationFinished`) by a host call naming the call's
+  // handle, its end; the end's time is that answer's. Mutant `look-no-interrupt` (the watch that sees its reader ended
+  // interrupts nothing) fails it by name)
+  const ROUTER_ENDED = new Set(["Idle", "Interrupted", "Failed", "Exited"]), STATUS = ["Running", "Idle", "Suspended", "Interrupted", "Retrying", "Failed", "Exited"]
+  const statusOf = (end) => { const m = /"kind":"enum","value":\{"case":(\d+)\}/.exec(end.all); return m === null ? undefined : STATUS[Number(m[1])] }
+  const ends = new Map(), unordered = new Map()
+  for (const [h, c] of calls) {
+    if (c.uuid === undefined) continue
+    for (const look of entries.filter((x) => x.type === "Start" && /get_agent_metadata/.test(x.fn) && x.all.includes(c.uuid))) {
+      const end = entries.find((x) => x.i > look.i && x.type === "End")
+      if (end === undefined) continue
+      const status = statusOf(end)
+      if (status !== undefined && !ROUTER_ENDED.has(status)) continue
+      const finished = entries.find((x) => x.i > end.i && x.type === "AgentInvocationFinished")?.i ?? Infinity
+      const ended = entries.find((x) => x.i > end.i && x.i < finished && x.type === "Start" && x.all.includes(h))
+      ends.set(h, Date.parse(end.t))
+      if (ended === undefined) unordered.set(h, `${h}: the look that found its router ${status ?? "gone"} (oplog ${look.i}) is not followed in its turn by the call's end (no host call naming ${h} before ${finished === Infinity ? "the oplog's end" : `oplog ${finished}`})`)
+      break
+    }
   }
-  const unended = [...calls].filter(([h]) => !ends.has(h)).map(([h, c]) => `${h} in ${c.slot}, sent at ${at({ at: c.t })}: no end wire`)
+  const unended = [...calls].filter(([h]) => !ends.has(h)).map(([h, c]) => `${h}, sent at ${at({ at: c.t })}: no look of its actor's at its router`)
   // deploy-disconnect-prompt: Golem tells a router agent nothing of a caller that went away while it waits for a
   // non-streamed answer until its HTTP session's cleanup timeout (2 s by default), when it interrupts the router agent
   // and logs that (`interrupt_worker`, README, Disconnects); from then the invocation is Shem's to interrupt: each end
-  // wire within PROMPT of Golem's logged interrupt of its router
+  // within PROMPT of Golem's logged interrupt of its router
   {
     readServerLog()
-    const late = [], shemShares = [], provenPrompt = [], bounds = []
+    const late = [], shemShares = [], provenPrompt = [], bounds = [], pastFlat = new Set()
     for (const [h, c] of calls) {
       if (!ends.has(h)) continue
       const logged = c.router === undefined ? undefined : interrupts.get(c.router)
       if (logRead.path === undefined) { late.push(`${h}: Golem's server log could not be read (${logRead.why})`); continue }
       if (c.router === undefined) { late.push(`${h}: its router agent is not in its wire`); continue }
       if (logged === undefined || logged.length !== 1) { late.push(`${h}: ${logged?.length ?? "no"} interrupts of its router ${c.router} in Golem's server log`); continue }
-      const shem = ends.get(h) - logged[0].end
-      // (one over PROMPT passes only on Golem's own record of the rest: from the oplogs of its slot's watcher and pool
-      // inbox, the time the watcher had an invocation queued and ran none, the time the inbox did so while the watcher
-      // waited on it, and the time the watcher waited inside Golem's host call that reads a router's status,
-      // scripts/golem-pauses.mjs; what is left is held to PROMPT)
+      if (unordered.has(h)) { late.push(unordered.get(h)); continue }
+      // (measured from the interrupt's begin, Golem's logged end less its duration: the look may come inside the
+      // interrupt, as window8's did; no order is judged across the two sources, the order is the oplog's, above)
+      const begin = logged[0].end - logged[0].ms
+      const shem = Math.max(0, ends.get(h) - begin)
+      // (one over PROMPT passes only on Golem's own record of the rest: from the hangs actor's oplog, the time it had an
+      // invocation queued and ran none (its `~watch` turn's wake-up among them) and the time it waited inside Golem's
+      // host call that reads a router's status, with the times Golem's DEBUG log shows it not running its code while it
+      // had work, scripts/golem-pauses.mjs; what is left is held to PROMPT)
       let left = shem
-      const bound = PROMPT + LAG_FACTOR * lagIn(logged[0].end, ends.get(h))
+      // (a router Golem interrupts ends without a word: only the watch's look finds it, within the gap in force at the
+      // interrupt (`gapAt` from the call's start: `ROUTER_SWEEP` doubled to `WATCH_CAP`, src/watch-pace.ts; a later
+      // call only shortens it, decision 681), plus PROMPT, as interrupt-prompt.mjs bounds it, plus the lag measured
+      // beside it: decision 681; the flat PROMPT this bound kept is shorter than the gap in force once the watch backs off)
+      const bound = gapAt(begin - c.t, ROUTER_SWEEP) + PROMPT + LAG_FACTOR * lagIn(begin, ends.get(h))
       bounds.push(bound)
       if (shem > bound) {
-        const [wName, iName] = [`ShemWatcher(${JSON.stringify(enders.get(h) ?? c.slot)})`, `ShemInbox(${JSON.stringify(c.slot)})`]
-        const [watcher, inbox] = [await cachedOplog(mainId, wName), await cachedOplog(mainId, iName)]
-        // (the inbox's pauses only while the watcher waits on it, inside its call to the inbox; with the times Golem's
-        // DEBUG log shows either not running its code while it had work, scripts/golem-pauses.mjs's `loggedPauses`)
-        const onInbox = hostCalls(watcher, /invoke_and_await/)
-        const inboxPauses = queuedGaps(inbox).flatMap((p) => onInbox.map((w) => ({ from: Math.max(p.from, w.from), to: Math.min(p.to, w.to) })).filter((x) => x.to > x.from))
-        const inboxLogged = loggedPauses(loggedByAgent.get(iName) ?? [], inbox).flatMap((p) => onInbox.map((w) => ({ from: Math.max(p.from, w.from), to: Math.min(p.to, w.to) })).filter((x) => x.to > x.from))
-        const golems = [...queuedGaps(watcher), ...inboxPauses, ...hostCalls(watcher, /get_agent_metadata/), ...loggedPauses(loggedByAgent.get(wName) ?? [], watcher), ...inboxLogged]
-        const g = Math.round(covered(golems, logged[0].end, ends.get(h)))
+        const actor = await cachedOplog(mainId, hangsAgent)
+        const golems = [...queuedGaps(actor), ...hostCalls(actor, /get_agent_metadata/), ...loggedPauses(loggedByAgent.get(hangsAgent) ?? [], actor)]
+        const g = Math.round(covered(golems, begin, ends.get(h)))
         left = shem - g
         provenPrompt.push(g)
-        if (left > bound) late.push(`${h} in ${c.slot}: its end wire ${Math.round(shem)} ms after Golem interrupted its router, ${g} ms of it proven Golem's, ${Math.round(left)} ms left (bound ${Math.round(bound)} ms)`)
+        if (left > bound) late.push(`${h}: its end ${Math.round(shem)} ms after Golem began interrupting its router, ${g} ms of it proven Golem's, ${Math.round(left)} ms left (bound ${Math.round(bound)} ms)`)
       }
+      // (an end past the flat bound before decision 681, PROMPT and the lag, is split below, failing or not)
+      if (shem > PROMPT + LAG_FACTOR * lagIn(begin, ends.get(h))) pastFlat.add(h)
       shemShares.push(left)
     }
-    if (calls.size > 0 && shemShares.length === 0) late.push("no end wire matched to Golem's interrupt of its router (the case was not made)")
+    if (calls.size > 0 && shemShares.length === 0) late.push("no end matched to Golem's interrupt of its router (the case was not made)")
+    // (on failure, and for each end past the flat bound before decision 681 (PROMPT and the lag), ticket 32's
+    // landing: the split of a late end between the actor's looks at its router and the gaps between them, which the oplog dump, types and times alone, could not give: each late call's handle and
+    // router, Golem's interrupt of that router, each look at it with the status it read and when, each turn of the
+    // actor's from the call's send to its end with what it ran, and each wake-up the actor armed (its `wake` host
+    // calls, the times they name: a `~watch`'s due), all from the interrupt's begin; and the actor's oplog with its
+    // payloads, kept beside the run as deploy-check-<probe>-disconnect.json)
+    if (late.length > 0 || pastFlat.size > 0) {
+      const rows = []
+      for (const [h, c] of calls) {
+        if (!late.some((l) => l.startsWith(`${h}:`)) && !pastFlat.has(h)) continue
+        const logged = c.router === undefined ? undefined : interrupts.get(c.router)?.[0]
+        const begin = logged === undefined ? c.t : logged.end - logged.ms
+        const rel = (t) => `${t - begin >= 0 ? "+" : ""}${Math.round(t - begin)} ms`
+        const to = (ends.get(h) ?? begin + 5_000) + 500
+        const lines = [`${h}: router ${c.router ?? "unknown"}, sent ${rel(c.t)}, Golem's interrupt of it ${logged === undefined ? "not logged (times from its send)" : `${new Date(begin).toISOString()} for ${logged.ms} ms`}, its end ${ends.has(h) ? rel(ends.get(h)) : "none"}`]
+        for (const e of entries) {
+          const t = Date.parse(e.t)
+          if (t < begin - 1_500 || t > to) continue
+          if (e.type === "Start" && /get_agent_metadata/.test(e.fn) && c.uuid !== undefined && e.all.includes(c.uuid)) {
+            const end = entries.find((x) => x.i > e.i && x.type === "End")
+            lines.push(`  ${rel(t)} look at its router (oplog ${e.i}): read ${end === undefined ? "no answer" : (statusOf(end) ?? "no agent")}${end === undefined ? "" : ` at ${rel(Date.parse(end.t))}`}`)
+          } else if (e.type === "AgentInvocationStarted" || e.type === "AgentInvocationFinished") {
+            lines.push(`  ${rel(t)} ${e.type === "AgentInvocationStarted" ? "turn begins" : "turn ends"} (oplog ${e.i})${e.type === "AgentInvocationStarted" ? `: ${e.fn} ${/~watch/.test(e.all) ? "~watch " : ""}${/~tick/.test(e.all) ? "~tick " : ""}${e.input.slice(0, 120)}` : ""}`)
+          } else if (e.type === "Start" && /ShemWaker|\bwake\b/.test(e.all) && !/get_agent_metadata/.test(e.fn)) {
+            const times = [...new Set((e.all.match(/\b1[78]\d{11}\b/g) ?? []).map(Number))]
+            lines.push(`  ${rel(t)} a wake-up armed (oplog ${e.i}, ${e.fn}): due ${times.map(rel).join(", ") || "unread"}`)
+          }
+        }
+        for (const l of lines) console.log(`# deploy-disconnect-prompt: ${l}`)
+        rows.push({ handle: h, router: c.router, sent: c.t, interrupt: logged, end: ends.get(h), lines })
+      }
+      writeFileSync(join(reports, `deploy-check-${probe}-disconnect.json`), JSON.stringify({ rows, hangs: entries }))
+      console.log(`# deploy-disconnect-prompt: the hangs actor's oplog, with payloads, kept: deploy-check-${probe}-disconnect.json`)
+    }
     const span = (xs) => xs.length === 0 ? "none" : `${Math.round(Math.min(...xs))} ms to ${Math.round(Math.max(...xs))} ms`
-    report("deploy-disconnect-prompt", late, `${shemShares.length} end wires ${span(shemShares)} after Golem's logged interrupt of their router, Golem's proven part apart (bound ${PROMPT} ms and ${LAG_FACTOR} times the lag measured beside each: ${span(bounds)})${provenPrompt.length === 0 ? "" : `; ${provenPrompt.length} over it, ${span(provenPrompt)} of each proven Golem's from the oplogs of its slot's watcher and inbox`}`)
+    report("deploy-disconnect-prompt", late, `${shemShares.length} ends ${span(shemShares)} after Golem's logged interrupt of their router, Golem's proven part apart (bound the watch's gap in force at the interrupt plus ${PROMPT} ms and ${LAG_FACTOR} times the lag measured beside each: ${span(bounds)})${provenPrompt.length === 0 ? "" : `; ${provenPrompt.length} over the bound, Golem's proven part ${span(provenPrompt)}`}`)
   }
-  report("deploy-disconnect-interrupted", open === 0 ? [] : [`${open} still open 15 s after the last caller went away`, ...unended], `${dropped.length} callers gone ${DROPPED} ms after their request (${dropped.filter((d) => d.gone >= deployStarted && d.gone <= deployEnded).length} during the deploy), every invocation interrupted (its end wire at most ${ends.size === 0 ? "none" : `${Math.max(...[...calls].filter(([h]) => ends.has(h)).map(([h, c]) => ends.get(h) - c.t - DROPPED))} ms`} after its caller went)`)
-  // (a dropped call's slot, from its wire's time: its caller went away DROPPED after the send, so within about DROPPED
-  // of the wire)
-  const goneIn = new Map()
-  for (const { slot, t } of calls.values()) {
-    const gone = t + DROPPED
-    if (gone >= deployStarted && gone <= deployEnded) goneIn.set(slot, Math.min(goneIn.get(slot) ?? Infinity, gone))
-  }
-  const sharing = of("router").filter((x) => x.shemPart !== undefined && x.trace.some(([s]) => {
-    const slot = / in (pool-\d+-\d+)\)$/.exec(s)?.[1]
-    return slot !== undefined && goneIn.has(slot) && x.t0 > goneIn.get(slot)
-  }))
-  // (less what deploy-router-shem-strict proved Golem's pauses)
-  const slow = sharing.filter((x) => x.shemPart - (x.golemShare?.ms ?? 0) > SHEM).map((x) => `router #${x.i} at ${at(x)}: Shem's part ${x.shemPart} ms, over ${SHEM} ms, ${x.golemShare?.ms ?? 0} ms of it proven Golem's`)
-  if (answered.length > 0) slow.push(`${answered.length} hang requests answered: ${answered.join(", ").slice(0, 120)}`)
-  if (calls.size === 0) slow.push("no hang call found in the hangs actor's oplog (the case was not made)")
-  else if (goneIn.size === 0) slow.push("no caller went away during the deploy (the case was not made)")
-  else if (sharing.length === 0) slow.push("no router request shared a pool inbox with a gone caller after it went (the case was not made)")
-  report("deploy-disconnect-slot-unheld", slow, `${calls.size} dropped calls in ${new Set([...calls.values()].map((c) => c.slot)).size} pool slots (${goneIn.size} slots with a caller gone during the deploy); ${sharing.length} router requests through those slots after, Shem's part at most ${sharing.length === 0 ? "none" : `${Math.max(...sharing.map((x) => x.shemPart))} ms`} (bound ${SHEM} ms)`)
+  const wrongDisconnect = open === 0 ? [] : [`${open} still open 15 s after the last caller went away`, ...unended]
+  if (answered.length > 0) wrongDisconnect.push(`${answered.length} hang requests answered: ${answered.join(", ").slice(0, 120)}`)
+  if (calls.size === 0) wrongDisconnect.push("no hang call found in the hangs actor's oplog (the case was not made)")
+  report("deploy-disconnect-interrupted", wrongDisconnect, `${dropped.length} callers gone ${DROPPED} ms after their request (${dropped.filter((d) => d.gone >= deployStarted && d.gone <= deployEnded).length} during the deploy), every invocation interrupted (its end, its actor's last look at its router, at most ${ends.size === 0 ? "none" : `${Math.max(...[...calls].filter(([h]) => ends.has(h)).map(([h, c]) => ends.get(h) - c.t - DROPPED))} ms`} after its caller went)`)
 }
 // deploy-nothing-held-after
 {
@@ -671,6 +776,21 @@ const golemsWait = (x) => {
   report("deploy-existing-unheld", xs.filter((x) => x.ms > EXISTING).map((x) => `#${x.i} at ${at(x)}: ${x.ms} ms`),
     `${xs.length} invocations (${during(xs).length} during it), the longest ${longest(xs)} (bound ${EXISTING} ms)`)
 }
+// deploy-router-await-bounded
+{
+  const xs = of("reattach")
+  console.log(`# deploy-check: router awaits: ${xs.length} re-attaches (${during(xs).length} during the deploy), the longest ${longest(xs)} (bound ${ROUTER_AWAIT_HOLD} ms, not measured yet)`)
+  report("deploy-router-await-bounded", [
+    ...xs.filter((x) => !x.ok || x.ms > ROUTER_AWAIT_HOLD).map((x) => `#${x.i} at ${at(x)}: ${x.ms} ms, ${x.status} ${x.text.slice(0, 80)}`),
+    ...(during(xs).length === 0 ? ["no re-attach sent during the deploy (the case was not made)"] : [])
+  ], `${xs.length} re-attaches (${during(xs).length} during it), each its call's end, the longest ${longest(xs)} (bound ${ROUTER_AWAIT_HOLD} ms)`)
+}
+// deploy-init-creates
+{
+  const xs = of("created").filter((x) => x.status === 200)
+  report("deploy-init-creates", [...xs.filter((x) => !x.ok).map((x) => `#${x.i} at ${at(x)}: ${x.text}`), ...(during(xs).length === 0 ? ["no creation answered during the deploy (the case was not made)"] : [])],
+    `${xs.length} creations answered (${during(xs).length} during it), each agent absent before its init and present once the init's trigger returned`)
+}
 // deploy-loaded-before-current (this script's deploy only: not with DEPLOY or PLAIN)
 if (process.env.DEPLOY === undefined && process.env.PLAIN === undefined) {
   const loaded = [...out.matchAll(/shem-golem deploy: (\S+): revision \d+ loaded in \d+ ms, before its deployment/g)].map((m) => m[1])
@@ -685,57 +805,35 @@ const line = `the deploy (${said}), then main ${main.status} in ${main.ms} ms, o
 if (main.ok && other.ok) console.log(`ok - deploy-loads: ${line}`)
 else { failed = true; console.log(`not ok - deploy-loads: ${line}: ${main.text.slice(0, 200)} ${other.text.slice(0, 200)}`.replace(/\n/g, " ")) }
 
-// deploy-pool-current: after the deploy, each of the router component's 16 pool inboxes (`ShemInbox("pool-2-<n>")`,
-// INBOX_POOL and POOL in src/shem-golem.ts) runs the deployed revision (the reaper's `pool` updates them: a pool inbox is
-// never deleted, so nothing else moves it). deploy-pool-history-bounded: each one's oplog ends in a snapshot taken after
-// its last invocation, so it recovers, and is updated, from its state and at most one invocation's history, whatever it
-// has done (its snapshot policy: one after every invocation). Read through the REST API, its oplog's last page.
-// deploy-pool-calls-nothing: no invocation of a pool inbox from the deploy's start on called another agent or scheduled
-// anything (a host call of Golem's RPC: `golem::rpc::...`), so none waits on Golem for another agent with the calls of
-// its slot behind it; before, `checkCall` interrupted invocations and scheduled deletions, and `pollCall` and `arrived`
-// scheduled checks, from inside the inbox. Read from each inbox's oplog, its entries since the deploy began.
+// deploy-call-slots-freed: every router request's call inbox, a slot of a pool inbox (decision 591: its pool inbox and
+// handle from its trace, the router stream's, to actors of either component), freed within INBOXES_GONE of the streams'
+// end: claimed by a router on either revision, its writer moved by the deploy or not, each is released by its reader and
+// its writer (Invariant Q), and its slot is freed (the pool inbox's `held` for the call is null); each pool inbox is
+// still there, not Failed, as pool inboxes are never deleted. Golem's REST API answers 200 for one there.
 {
-  const deployedRev = await mainRevisionOf(await currentDeployment())
-  const behind = [], unbounded = [], calling = []
-  let since = 0, invocations = 0
-  for (let n = 0; n < 16; n++) {
-    const name = `ShemInbox("pool-2-${n}")`
-    const path = `components/${mainId}/workers/${encodeURIComponent(name)}`
-    const m = await getJson(path).catch(() => undefined)
-    const page = async (from) => (await getJson(`${path}/oplog?from=${from}&count=100`).catch(() => undefined))?.entries ?? []
-    if (m !== undefined) {
-      const seen = []
-      for (let from = Math.max(1, Number(m.lastOplogIndex ?? 0) - 99); from >= 1; from = Math.max(1, from - 100)) {
-        const es = await page(from)
-        seen.unshift(...es.filter((e) => !seen.some((x) => x.oplogIndex === e.oplogIndex)))
-        if (from === 1 || es.length === 0 || Date.parse(entryOf(es[0]).timestamp) < deployStarted) break
-      }
-      const mine = seen.filter((e) => Date.parse(entryOf(e).timestamp) >= deployStarted)
-      invocations += mine.filter((e) => entryOf(e).type === "AgentInvocationFinished").length
-      const rpc = mine.filter((e) => /^golem::rpc::/.test(entryOf(e).functionName ?? ""))
-      if (rpc.length > 0) calling.push(`${name}: ${rpc.length} calls (${[...new Set(rpc.map((e) => entryOf(e).functionName))].join(", ")}) in its invocations`)
-      // (a host call whose entry Golem left out cannot be told apart from a call to another agent)
-      const unseen = mine.filter((e) => entryOf(e).omitted !== undefined && entryOf(e).type === "Start")
-      if (unseen.length > 0) calling.push(`${name}: ${unseen.length} host calls whose entries Golem left out (${unseen.map((e) => `entry ${e.oplogIndex}, ${entryOf(e).omitted} bytes`).join(", ")})`)
-    }
-    if (m?.componentRevision !== deployedRev) behind.push(`${name} on ${m?.componentRevision ?? "nothing (not there)"}`)
-    if (m === undefined) { unbounded.push(`${name}: not there`); continue }
-    const last = Number(m.lastOplogIndex ?? 0)
-    const entries = await page(Math.max(1, last - 99))
-    // (its last invocation's end, and a snapshot after it: Golem writes the snapshot just after the end, so one read
-    // between the two is read again, from that end, a second later)
-    const ended = entries.filter((e) => entryOf(e).type === "AgentInvocationFinished").at(-1)?.oplogIndex
-    if (ended === undefined) { unbounded.push(`${name}: no invocation ended in its last ${entries.length} entries (to ${last})`); continue }
-    let rest = entries.filter((e) => e.oplogIndex > ended)
-    if (!rest.some((e) => entryOf(e).type === "Snapshot")) { await new Promise((r) => setTimeout(r, 1000)); rest = (await page(ended + 1)) }
-    const snap = rest.find((e) => entryOf(e).type === "Snapshot")
-    if (snap === undefined) unbounded.push(`${name}: no snapshot after its last invocation's end (entry ${ended})`)
-    else since = Math.max(since, snap.oplogIndex - ended)
+  const calls = [...new Map(of("router").map((x) => [handleOf(x), poolInboxOf(x)]).filter(([h]) => h !== undefined)).entries()]
+  const isThere = (name) => fetch(`${trailApi}/v1/components/${mainId}/workers/${encodeURIComponent(name)}`, { headers: trailAuth, signal: AbortSignal.timeout(10_000) })
+    .then(async (r) => { const text = await r.text(); return r.status === 404 ? false : r.status === 200 ? (/"status"\s*:\s*"Failed"/.test(text) ? "Failed" : true) : `${r.status}` }, (e) => `no answer (${e?.name})`)
+  const heldNow = (agent, handle) => new Promise((resolve) => execFile("golem", ["agent", "invoke", ...where, "--format", "json", agent, "held", JSON.stringify(handle)], { encoding: "utf8", timeout: 60_000 }, (e, out) => {
+    const line = out?.split("\n").find((l) => l.includes('"$type":"agent.invoke"'))
+    resolve(e || line === undefined ? `not read (${String(e?.message ?? out).replace(/\s+/g, " ").slice(-160)})` : JSON.parse(JSON.parse(line).resultJson.value.value) === null ? "freed" : "held")
+  }))
+  let left = calls
+  const said = new Map()
+  for (;;) {
+    const now = []
+    for (let i = 0; i < left.length; i += 8) now.push(...(await Promise.all(left.slice(i, i + 8).map(async ([h, a]) => [h, a, await heldNow(a, h)]))))
+    for (const [h, , v] of now) said.set(h, v)
+    left = now.filter(([, , v]) => v !== "freed").map(([h, a]) => [h, a])
+    if (left.length === 0 || Date.now() > streamsEnded + INBOXES_GONE) break
+    await new Promise((r) => setTimeout(r, 2000))
   }
-  report("deploy-pool-current", behind, `the 16 pool inboxes on the deployed revision ${deployedRev}`)
-  report("deploy-pool-history-bounded", unbounded, `each pool inbox has a snapshot after its last invocation (at most ${since} entries after its end)`)
-  if (invocations === 0) calling.push("no pool inbox invocation since the deploy began (the case was not made)")
-  report("deploy-pool-calls-nothing", calling, `${invocations} pool inbox invocations since the deploy began, none calling another agent`)
+  const wrong = left.map(([h, a]) => `${h} in ${a}: ${said.get(h) === "held" ? "its slot still held" : said.get(h)}`)
+  for (const a of new Set(calls.map(([, a]) => a))) { const v = await isThere(a); if (v !== true) wrong.push(`${a} ${v === false ? "deleted: pool inboxes are never deleted" : v}`) }
+  if (calls.length === 0) wrong.push("no router request's trace names its call's inbox (the case was not made)")
+  report("deploy-call-slots-freed", wrong, `${calls.length} router requests' call slots, ${calls.length - left.length} freed within ${Math.round((Date.now() - streamsEnded) / 1000)} s of the streams' end (bound ${INBOXES_GONE / 1000} s), each pool inbox there and not Failed`)
+  {
+  const deployedRev = await mainRevisionOf(await currentDeployment())
   // deploy-senders-current: each of the component's 16 senders (`ShemSender("pool-2-<n>")`), through which every wire
   // to an actor goes, on the deployed revision (moved with the pool inboxes, `movePool`, or by the reaper's `pool`),
   // with a snapshot after its last invocation, as a pool inbox: none is left on a revision a send would load
@@ -745,21 +843,23 @@ else { failed = true; console.log(`not ok - deploy-loads: ${line}: ${main.text.s
     const path = `components/${mainId}/workers/${encodeURIComponent(name)}`
     const m = await getJson(path).catch(() => undefined)
     if (m?.componentRevision !== deployedRev) { sendersBehind.push(`${name} on ${m?.componentRevision ?? "nothing (not there)"}`); continue }
-    const entries = (await getJson(`${path}/oplog?from=${Math.max(1, Number(m.lastOplogIndex ?? 0) - 99)}&count=100`).catch(() => undefined))?.entries ?? []
+    const entries = items((await getJson(`${path}/oplog?from=${Math.max(1, Number(m.lastOplogIndex ?? 0) - 99)}&count=100`).catch(() => undefined))?.entries)
     const ended = entries.filter((e) => entryOf(e).type === "AgentInvocationFinished").at(-1)?.oplogIndex
     if (ended !== undefined && !entries.some((e) => e.oplogIndex > ended && entryOf(e).type === "Snapshot")) {
       await new Promise((r) => setTimeout(r, 1000))
-      const again = (await getJson(`${path}/oplog?from=${ended + 1}&count=100`).catch(() => undefined))?.entries ?? []
+      const again = items((await getJson(`${path}/oplog?from=${ended + 1}&count=100`).catch(() => undefined))?.entries)
       if (!again.some((e) => entryOf(e).type === "Snapshot")) sendersBehind.push(`${name}: no snapshot after its last invocation's end (entry ${ended})`)
     }
   }
   report("deploy-senders-current", sendersBehind, `the 16 senders on the deployed revision ${deployedRev}, each with a snapshot after its last invocation`)
+  }
 }
 
 // ---- a deploy that fails, or is stopped, after switching back: it switches forward first
 // (the actors' oplogs, kept beside the requests: when and in which invocation each answered, for a slow one's account)
 const actorsOplog = {}
-const strings = (x, out = []) => { if (typeof x === "string") out.push(x); else if (x && typeof x === "object") for (const v of Object.values(x)) strings(v, out); return out }
+// (a string that is JSON, an enveloped call's body, decision 566, read into too)
+const strings = (x, out = []) => { if (typeof x === "string") { out.push(x); if (/^[{[]/.test(x)) try { strings(JSON.parse(x), out) } catch {} } else if (x && typeof x === "object") for (const v of Object.values(x)) strings(v, out); return out }
 for (let k = 0; k <= POOL; k++)
   for (const [i, comp] of [[0, mainId], [1, otherId]]) {
     const agent = actorOf(i, k).agent
@@ -768,15 +868,15 @@ for (let k = 0; k <= POOL; k++)
       const r = await fetch(`${api}/v1/components/${comp}/workers/${encodeURIComponent(agent)}/oplog?count=200&from=${from}`, { headers: auth, signal: AbortSignal.timeout(10_000) }).catch(() => undefined)
       if (r === undefined || r.status !== 200) break
       const j = await r.json()
-      entries.push(...j.entries.map((e) => ({ i: e.oplogIndex, t: entryOf(e).timestamp, type: entryOf(e).type, method: entryOf(e).methodName ?? entryOf(e).functionName, input: strings(entryOf(e).invocation).join(" ").slice(0, 400) })))
+      entries.push(...items(j.entries).map((e) => ({ i: e.oplogIndex, t: entryOf(e).timestamp, type: entryOf(e).type, method: methodOf(entryOf(e)) ?? entryOf(e).functionName, input: strings(entryOf(e).invocation).join(" ").slice(0, 400) })))
       if (!j.next || j.entries.length === 0) break
       from = j.next.nextOplogIndex
     }
     actorsOplog[agent] = entries
   }
 await Promise.all(following)
-writeFileSync(`golem-temp/deploy-check-${probe}-oplogs.json`, JSON.stringify({ actors: actorsOplog, trails, proofs: Object.fromEntries(oplogs) }))
-const moverGone = async (mover) => (await fetch(`${api}/v1/components/${mover.startsWith("ShemOther") ? otherId : mainId}/workers/${encodeURIComponent(mover)}`, { headers: auth, signal: AbortSignal.timeout(10_000) })).status === 404
+writeFileSync(join(reports, `deploy-check-${probe}-oplogs.json`), JSON.stringify({ actors: actorsOplog, trails, proofs: Object.fromEntries(oplogs) }))
+const loaderGone = async (mover) => (await fetch(`${api}/v1/components/${mover.startsWith("ShemOther") ? otherId : mainId}/workers/${encodeURIComponent(mover)}`, { headers: auth, signal: AbortSignal.timeout(10_000) })).status === 404
 /** Golem's REST API behind a proxy, which answers a request whose method and path match `refuse` (tested on
  *  `"<METHOD> <path>"`) as `how` says: "500", or "never" (no answer at all; `onHeld(path)` is told). */
 const proxy = async (refuse, how, onHeld = () => {}) => {
@@ -825,9 +925,9 @@ const delaying = async (match, before) => {
 let killDeploy = () => {}
 /** A deploy with its own probe value through scripts/deploy.mjs (`env` added to its environment; `onLine(line, child)`
  *  for each line it prints), given `limit` ms: its exit code, output, time, and when it was signalled, if it was. */
-/** Golem's own calls on a deploy's movers (`names`) logged in its server log from byte `from`: each `create_worker` or
+/** Golem's own calls on a deploy's loaders (`names`) logged in its server log from byte `from`: each `create_worker` or
  *  `delete_worker` whose span names one of them, as `{ from, to }` (its logged end less its duration, and its end). */
-const moverCalls = (from, names) => {
+const loaderCalls = (from, names) => {
   if (serverLog.path === undefined || names.length === 0) return []
   const fd = openSync(serverLog.path, "r")
   try {
@@ -870,14 +970,16 @@ const deployOnce = async (env, onLine = () => {}, limit = 300_000) => {
       }
     })
     const killer = setTimeout(() => child.kill("SIGKILL"), limit)
+    const stop = sayEvery("deploy-check", "a forward deploy", () => text.split("\n").map((l) => l.trim()).filter(Boolean).at(-1))
     const code = await new Promise((resolve) => child.on("exit", (c, s) => resolve(c ?? s)))
+    stop()
     const ended = Date.now()
     clearTimeout(killer)
     // (`afterSignal`: from the signal, or from the answer to a mover's creation that came after it, to the exit, but
-    // for the time Golem's server log shows it creating or deleting one of the deploy's movers then, `golemAfterSignal`:
+    // for the time Golem's server log shows it creating or deleting one of the deploy's loaders then, `golemAfterSignal`:
     // a mover being made is deleted, and Golem took 9,914 ms to delete one whose creation it held, 2026-12-13)
     const since = signalled === undefined ? undefined : Math.max(signalled, made ?? 0)
-    const golemAfterSignal = since === undefined ? 0 : Math.round(covered(moverCalls(logAt, [...text.matchAll(/loading revision \d+ with (.+)$/gm)].map((m) => m[1])), since, ended))
+    const golemAfterSignal = since === undefined ? 0 : Math.round(covered(loaderCalls(logAt, [...text.matchAll(/loading revision \d+ with (.+)$/gm)].map((m) => m[1])), since, ended))
     return { code, text, ms: ended - t, afterSignal: since === undefined ? undefined : ended - since - golemAfterSignal, golemAfterSignal, signalled, ended,
       after: Number((/after deployment (\d+) became current/.exec(text) ?? /deployment (\d+) is current, its new revisions loaded/.exec(text))?.[1]) }
   } finally { writeYaml(yaml) }
@@ -894,10 +996,10 @@ const switchedForward = async (r, codes) => {
   if (now !== r.after) throw new Error(`deployment ${now} is current, not the new ${r.after}: ${said2(r)}`)
 }
 // STOPPED: how soon after a signal the script must have exited: it stops the `golem` command it runs, switches forward
-// and deletes its movers (one REST call each, each taking milliseconds: the switch 3 ms to 12 ms measured), after any
+// and deletes its loaders (one REST call each, each taking milliseconds: the switch 3 ms to 12 ms measured), after any
 // REST call already sent is answered. Measured (2026-12-12, one test run on the main server, five runs of this check
 // on the second): 11 ms to 34 ms after SIGTERM in the 24 signalled exits that waited on no call (main: 15, 17, 21 and
-// 34 ms); 19 ms (main) and 32 ms to 39 ms (second) after the answer to a mover's creation (deploy-signal-mover-made);
+// 34 ms); 19 ms (main) and 32 ms to 39 ms (second) after the answer to a loader's creation (deploy-signal-loader-made);
 // and 1,554 ms after SIGTERM with the deployment call held 1.5 s by the proxy (deploy-signal-held-call-sent, main);
 // 3 s is the slowest but the held one many times over, and well under the REST bound (30 s) a hung call would take.
 const STOPPED = 3_000
@@ -926,7 +1028,7 @@ await checkForward("deploy-signal-while-loading", async () => {
   if (!(r.afterSignal <= STOPPED)) throw new Error(`it exited ${r.afterSignal} ms after SIGTERM, over ${STOPPED} ms: ${said2(r)}`)
   const now = await currentDeployment()
   if (now !== before) throw new Error(`deployment ${now} is current, not the earlier ${before}: ${said2(r)}`)
-  if (!(await moverGone(mover))) throw new Error(`the throwaway mover ${mover} is left`)
+  if (!(await loaderGone(mover))) throw new Error(`the throwaway mover ${mover} is left`)
   return `exited ${r.afterSignal} ms after SIGTERM, deployment ${now} still current`
 })
 // (SIGTERM the moment it has switched back, while `golem deploy` may still run: acted on at once, not at its end; the
@@ -942,15 +1044,15 @@ await checkForward("deploy-signal-during-deploy", async () => {
   } finally { p.close() }
 })
 // (SIGTERM the moment its deployment is current, its revisions loaded before it: it exits at once, the new deployment
-// current, its movers deleted)
+// current, its loaders deleted)
 await checkForward("deploy-signal-when-current", async () => {
   const r = await deployOnce({}, (line, kill) => { if (/is current, its new revisions loaded before it/.test(line)) kill("SIGTERM") })
   await switchedForward(r, [130])
   if (!(r.afterSignal <= STOPPED)) throw new Error(`it exited ${r.afterSignal} ms after SIGTERM, over ${STOPPED} ms: ${said2(r)}`)
   if (/answered in/.test(r.text)) throw new Error(`it went on after SIGTERM: ${said2(r)}`)
   const left = [...r.text.matchAll(/loading revision \d+ with (.+)$/gm)].map((m) => m[1])
-  for (const mover of left) if (!(await moverGone(mover))) throw new Error(`the throwaway mover ${mover} is left`)
-  return `exited ${r.afterSignal} ms after SIGTERM, deployment ${r.after} current, ${left.length} movers deleted`
+  for (const mover of left) if (!(await loaderGone(mover))) throw new Error(`the throwaway mover ${mover} is left`)
+  return `exited ${r.afterSignal} ms after SIGTERM, deployment ${r.after} current, ${left.length} loaders deleted`
 })
 // (SIGTERM while `golem deploy` runs, before it has made anything current: it is stopped at once, the script exits
 // without loading, and the earlier deployment stays current)
@@ -985,7 +1087,7 @@ await checkForward("deploy-signal-held-call-sent", async () => {
 // (SIGTERM while a throwaway mover's creation is on its way to Golem: the test's proxy signals the script and sends the
 // creation on 3 s later. The script awaits that creation's answer and then deletes the mover; before, it stopped the
 // `golem agent new` making it, deleted a mover not yet made, and the creation made it after: left, the fifth audit)
-await checkForward("deploy-signal-mover-made", async () => {
+await checkForward("deploy-signal-loader-made", async () => {
   const p = await delaying(/^POST \S*\/workers \S*shem-golem-deploy-/, async () => { killDeploy("SIGTERM"); await new Promise((r) => setTimeout(r, 3000)) })
   let mover
   try {
@@ -994,13 +1096,13 @@ await checkForward("deploy-signal-mover-made", async () => {
     mover = /: loading revision \d+ with (.+)$/m.exec(r.text)?.[1]
     if (p.held.length === 0 || mover === undefined) throw new Error(`no mover's creation was asked for: ${said2(r)}`)
     if (r.code !== 130) throw new Error(`exited ${r.code}, not 130: ${said2(r)}`)
-    if (!(await moverGone(mover))) throw new Error(`the throwaway mover ${mover} is left, made after its deletion: ${said2(r)}`)
+    if (!(await loaderGone(mover))) throw new Error(`the throwaway mover ${mover} is left, made after its deletion: ${said2(r)}`)
     if (!(r.afterSignal <= STOPPED)) throw new Error(`it exited ${r.afterSignal} ms after its mover's creation was answered, over ${STOPPED} ms: ${said2(r)}`)
     return `the mover made 3 s after SIGTERM, then deleted; exited ${r.afterSignal} ms after its creation was answered`
   } finally {
     p.close()
     // (a mover left, deleted here)
-    if (mover !== undefined && !(await moverGone(mover))) await fetch(`${api}/v1/components/${mover.startsWith("ShemOther") ? otherId : mainId}/workers/${encodeURIComponent(mover)}`, { method: "DELETE", headers: auth, signal: AbortSignal.timeout(10_000) }).catch(() => {})
+    if (mover !== undefined && !(await loaderGone(mover))) await fetch(`${api}/v1/components/${mover.startsWith("ShemOther") ? otherId : mainId}/workers/${encodeURIComponent(mover)}`, { method: "DELETE", headers: auth, signal: AbortSignal.timeout(10_000) }).catch(() => {})
   }
 })
 // (a mover's deletion that never answers: the switch forward has been made when it is asked, and the script exits
@@ -1015,11 +1117,11 @@ await checkForward("deploy-forward-before-delete", async () => {
     if (deleted.length === 0) throw new Error(`no mover's deletion was asked for: ${said2(r)}`)
     const then = await currentAtDelete
     if (then !== r.after) throw new Error(`deployment ${then} was current when the mover's deletion was asked for, not the new ${r.after}`)
-    if (!/are left/.test(r.text)) throw new Error(`it did not say the movers are left: ${said2(r)}`)
+    if (!/are left/.test(r.text)) throw new Error(`it did not say the loaders are left: ${said2(r)}`)
     return `deployment ${then} current when its ${deleted.length} mover deletions were asked for; exited in ${r.ms} ms`
   } finally {
     p.close()
-    // (the movers it could not delete, deleted here)
+    // (the loaders it could not delete, deleted here)
     for (const path of deleted) {
       const gone = await fetch(`${api}${path}`, { method: "DELETE", headers: auth, signal: AbortSignal.timeout(10_000) })
       if (!gone.ok && gone.status !== 404) { failed = true; console.log(`not ok - deploy-forward-before-delete: its mover ${path} could not be deleted (${gone.status})`) }
@@ -1030,7 +1132,7 @@ await checkForward("deploy-forward-before-delete", async () => {
 // revision, 2026-12-13: the deploy still loads each new revision before its deployment is current. Bounded as a REST
 // call, 30 s, the creation was given up and the deploy failed)
 const HELD = 35_000
-await checkForward("deploy-mover-creation-held", async () => {
+await checkForward("deploy-loader-creation-held", async () => {
   const p = await delaying(/^POST \/v1\/components\/[^/ ]+\/workers .*shem-golem-deploy-/, () => new Promise((r) => setTimeout(r, HELD)))
   try {
     const r = await deployOnce({ SHEM_GOLEM_API_URL: p.url })

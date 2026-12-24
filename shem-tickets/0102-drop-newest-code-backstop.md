@@ -41,6 +41,19 @@ main.
 
 ## Log
 
+- 2026-12-17: done on ticket 32's branch (2f9d9790): `ShemMover`,
+  `ShemMoveLease` and `ShemDeployed` are removed entirely (decision 559,
+  provisional number), along with the request path's revision checks, the
+  actors' timer hold, `NotMoved` and `RevisionUnknown`, and their checks
+  and mutants (unmovable, move-guard, held-wake, register-check,
+  register-load, current-code-check, rest-proxy, DG13). The deploy needs
+  no register: it loads a revision with a throwaway `ShemLog`
+  (decision 561) and moves agents with update-agents. The agent-type
+  count asked for above is stronger here: agent-types.mjs and q-gate
+  rule 15 refuse any definition of those types, each with a mutant
+  that puts one back. old-agents.mjs checks that an agent behind serves
+  on its old code and that the deploy moves it. The ticket closes once
+  ticket 32's clean full run passes the old part.
 - 2026-12-19: built (decision 513). In src/shem-golem.ts:
   - The router no longer moves: `current` and `moved` became
     `inboxFor`, which only reads whether the agent's code answers a
@@ -77,7 +90,6 @@ main.
 
   Setup part and the single core test run; the Golem parts (old,
   deploys) wait for a slot.
-
 - 2026-12-20: Golem parts (old, deploys, guard) run on main-18's slot
   (Golem 1.6.4, a worktree at 5c389576): 9 ok, 5 not ok, no G34. Kept
   at `/private/tmp/shem-golem-failed/2026-12-20T02-21-16-232Z-18282`.
@@ -107,6 +119,20 @@ main.
     `old-agent-caller-gone-then-end`, `old-receipt-reattach-interrupted`,
     the settler-watch checks, `run-agents-deleted`.
 
+- 2026-12-19: merged into ticket 32's branch (the coordinator's ruling, for
+  John to confirm): the branch's version stands. `ShemMover` is gone
+  entirely, main's loader-only `Mover` type included; the deploy loads
+  a revision with a throwaway `ShemLog`, one helper type fewer. The
+  branch's old-agents.mjs and deploys.mjs checks replace main's
+  rewrite of them, which checked the same guarantee.
+- 2026-12-20: main's 2026-12-20 old-agents.mjs changes (expecting the
+  move to exit 1 naming run+7 and run+1, and deleting its wedged agents)
+  merged into ticket 32's branch, whose old-agents.mjs stands: it
+  checks an app revision falling behind (decision 566) and leaves no
+  wedged agent. The hang main found at an agent from before tickets 20
+  and 26 is what decision 516 rules on; the branch's typed refusal
+  (decisions 569 and 570) answers it, confirmed in the branch's full
+  window.
 - 2026-12-20: Golem parts on main-18's slot (Golem 1.6.5, a worktree at
   3cd55ed3, parts setup, old, deploy, guard and deploys: 131 ok, 2 not ok, no
   G34; kept at
@@ -153,7 +179,7 @@ main.
 - 2026-12-20: `t102-old` rebuilt on main-18's word on ticket 32's tree
   (origin/receipt-retention-merge-safety at 765aaf1a), now 3322bd0f. Ticket
   32 rewrote old-agents.mjs: the earlier build is the same Shem with other
-  user code (decision 564), so it makes no hung agents of before ticket 26
+  user code (decision 566), so it makes no hung agents of before ticket 26
   and no old router is called, and the G43 expectation of 76af7897 went with
   them (G43 stays reported). What remains is the busy case: a third agent of
   the earlier build runs `alarmrun.work` (120 s of its own computing,

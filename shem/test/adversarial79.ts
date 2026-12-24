@@ -4,6 +4,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
+import * as Ch from "effect/Channel"
 import { Actor, Fn, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
@@ -21,25 +22,33 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // `at = processNow + millis`, `processNow` from `transport.now()`, the stale `burstNow`) counts from the burst's start, so
 // a 200 ms sleep ends at once. On Cluster, Cloudflare and Golem (`Date.now()` per input processed) and on TestRuntime (its
 // clock moves only by `advance`) it lasts its 200 ms.
-const busy = (ms: number) => { const t = performance.now(); while (performance.now() - t < ms) { /* busy */ } }
+// (a handler reads no clock, the guide's purity (the engine may evaluate one more than once for a turn), so each run's
+// half millisecond is pure arithmetic, sized once when the module loads; and the sleep is timed by its caller, from
+// the element `go` emits as it starts the sleep to the call's end)
+const STEPS = (() => {
+  const t = performance.now()
+  let x = 0
+  for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003
+  return Math.max(1, Math.round(0.5 * 1_000_000 / Math.max(performance.now() - t, 0.001))) + (x < 0 ? 1 : 0)
+})()
+const busy = () => { let x = 0; for (let i = 0; i < STEPS; i++) x = (x * 31 + i) % 1_000_003; return x }
 const Worker79 = Actor.define("adv79worker", { methods: { work: { argument: Schema.Number, result: Schema.Number } } })
 // (a handler runs a few times per turn, decide and outputs: each run here takes 0.5 ms, a delivery about 2.5 ms)
-const worker79 = Actor.implement(Worker79)({ methods: { work: ({ argument, succeed }) => { busy(0.5); return [succeed(argument)] } } })
+const worker79 = Actor.implement(Worker79)({ methods: { work: ({ argument, succeed }) => [succeed(busy() < 0 ? -1 : argument)] } })
 const N = 150
-const Chain = Actor.define("adv79chain", { methods: { go: { result: Schema.Number } } })
+const Chain = Actor.define("adv79chain", { methods: { go: { emits: Schema.Number, result: Schema.Number } } })
 const chain = Actor.implement(Chain)({
   methods: {
     go: Method.implement(Chain.methods.go)({
-      state: Schema.Struct({ n: Schema.Number, at: Schema.Number }), calls: { w: Call.one(Worker79.methods.work), t: Call.one(Timer.Sleep) },
+      state: Schema.Number, calls: { w: Call.one(Worker79.methods.work), t: Call.one(Timer.Sleep) },
       on: {
-        // one call after another, all in one delivery burst; after the last, a 200 ms sleep
-        start: ({ request }) => ({ state: { n: 0, at: 0 }, do: [request.w(0, Actor.idFor(Worker79)())] }),
+        // one call after another, all in one delivery burst; after the last, a 200 ms sleep, said by an element
+        start: ({ request }) => ({ state: 0, do: [request.w(0, Actor.idFor(Worker79)())] }),
         response: {
-          w: ({ state, request }) => state.n + 1 === N
-            ? { state: { n: N, at: Date.now() }, do: [request.t({ millis: 200 })] }
-            : { state: { ...state, n: state.n + 1 }, do: [request.w(state.n + 1, Actor.idFor(Worker79)())] },
-          // how long the sleep lasted
-          t: ({ state, succeed }) => [succeed(Date.now() - state.at)]
+          w: ({ state, request, emit }) => state + 1 === N
+            ? { state: N, do: [emit(N), request.t({ millis: 200 })] }
+            : { state: state + 1, do: [request.w(state + 1, Actor.idFor(Worker79)())] },
+          t: ({ succeed }) => [succeed(N)]
         }
       }
     })
@@ -48,8 +57,12 @@ const chain = Actor.implement(Chain)({
 const adv1 = check("ADV79-1 memory: a sleep started after a long burst of short deliveries lasts its length", Effect.gen(function* () {
   const c = Actor.client(Chain)()
   const t0 = Date.now()
-  const slept = yield* c.go()
-  const burst = Date.now() - t0 - slept
+  // (the sleep's start, its element heard; its end, the call's: both by the caller's clock)
+  let began = 0
+  yield* Ch.runForEach(c.go(), () => Effect.sync(() => { began = Date.now() }))
+  const slept = Date.now() - began
+  const burst = began - t0
+  assert.ok(began > 0, "go emitted no element before its sleep")
   assert.ok(slept >= 190, `the 200 ms sleep lasted ${slept} ms, after a ${burst} ms burst: it counted from the burst's start`)
 }).pipe(Effect.provide(Layer.mergeAll(ShemProvider.host(chain), ShemProvider.host(worker79)).pipe(Layer.provideMerge(ShemProvider.memory)))) as never)
 

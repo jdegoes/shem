@@ -2,7 +2,7 @@
 // bundled): holes an adversarial read found (decision 192). Each line
 // marked "rejects a correct program" once failed to compile.
 import { Harness, Model, Workspace } from "shem"
-import { host } from "./shem-golem.js"
+import { host, cleanupFromEnv } from "./shem-golem.js"
 
 // GO-10a. (Over-tight, decision 191.) `TwiceHosted<As>` sits in `host`'s
 //        rest parameter (`HostedTogether<…>`), deferred while an implementation's
@@ -13,4 +13,4 @@ import { host } from "./shem-golem.js"
 const model = Model.scripted(() => ({ text: "done" }))
 export const hostNamedWithWorkspace = <const N extends `reviewer.${string}`>(name: N) =>
   // rejects a correct program: a named harness and the workspace, side by side
-  host({ actors: [Harness.loop({ as: Harness.named(name) }), Workspace.files], functions: model })
+  host({ cleanup: cleanupFromEnv, actors: [Harness.loop({ as: Harness.named(name) }), Workspace.files], functions: model })

@@ -54,6 +54,15 @@ for p in shem shem-cluster shem-cloudflare shem-golem; do
 done
 ```
 
+Records an earlier Shem version ended are not migrated: they get no
+deadline. Shem had no release before this change. (Decided by: John.)
+So wipe any store or server a development or test run used before
+receipt retention (ticket 32) rather than carry it over: a SQLite file
+(delete it), a Miniflare or Wrangler state directory, a Cluster
+database, or a Golem server's data (`golem server clean`, on a
+throwaway server only). Every package's own tests start from a fresh
+store each run.
+
 `node test-all.mjs` (in this folder) runs everything a release needs,
 all at once: the core's, Cluster's and Cloudflare's `npm test` and
 `npm run properties`, Cluster's `npm run e2e`, Golem's
@@ -209,6 +218,36 @@ side through one runner, `shem/test/run-file.mjs`:
   throws with `// gen-try: <reason>` on its line or the one above (the
   guide's "Cleanup in Effect generators"). `shem/test/gen-try.ts` pins
   the behaviour and checks the gate against a mutant.
+- **The conflict gate** (`shem/test/conflict-gate.mjs`). The core's
+  `npm test` first fails on a merge's conflict marker (a line starting
+  `<<<<<<<`, `|||||||` or `>>>>>>>` and a space, or `=======` alone) in
+  any file
+  git tracks under `code/` and `research/`, or in `DECISIONS.md` and
+  `README.md` (not `node_modules/` or `dist/`). Its `--mutants` plants
+  each kind in a copy of a tracked file and requires it flagged, and a
+  lookalike (`========`) not.
+- **The ok-names gate** (`shem/test/ok-names-gate.mjs`). `test-all.mjs`
+  fails a combined run whose ok names differ from a package's names
+  file (`test/ok-names.txt`); the comparison lives in
+  `shem/test/ok-names.mjs`, and the core's `npm test` checks it on its
+  own: a line dropped from the names file, a name the run never says,
+  and a file matching its run; and that no name in core's, Cluster's
+  or Cloudflare's names file holds ": ", which no run can say. Its
+  `--mutants` drops, in a copy, the
+  half that reports a name the file lacks, and requires the dropped
+  line's case to catch it; a self-test drops the other half, which
+  that case must not notice; and a name holding ": " planted in a
+  copy of Cluster's names must be caught.
+- **The priority gate** (`shem/test/priority-gate.mjs`). `test-all.mjs`
+  first lowers its priority to 19 (`shem/test/priority.mjs`), and only
+  when it is above 19: from 20 (`nice -n 19` in a shell itself niced)
+  raising it back is refused (EACCES), which ended two runs. The core's
+  `npm test` runs the step under `nice -n 19` and `nice -n 20` and
+  requires it to go on, the priority unchanged, and from below 19
+  requires 19. Its `--mutants` must start below 19 (under `test-all.mjs`
+  the lowering case is not checked): a copy calling `setPriority(19)`
+  unconditionally must fail the `nice -n 20` case with EACCES, and one
+  never lowering must fail the lowering case.
 - **A lock per package** (`shem/test/lock.mjs`). While a package's
   suite, build or reinstall is going, another fails at once, saying
   which process holds it. Cluster's, Cloudflare's and Golem's reinstall
@@ -238,7 +277,10 @@ loaded machine.
 Golem's tests and properties need the `golem` CLI: each run starts a
 fresh Golem server of its own on free ports, under `/private/tmp`, and
 deletes it at the end (`shem-golem/scripts/golem-server.mjs`), leaving
-any server on the default ports alone. `npm run test:parallel` there
+any server on the default ports alone. A failed run keeps that server's
+log, gzipped, in `/private/tmp/shem-golem-failed/`, the newest within
+5 GB (`SHEM_GOLEM_FAILED_BUDGET_GB`).
+`npm run test:parallel` there
 runs its `npm test` and its three property suites at once, on about ten
 such servers (`shem-golem/scripts/parallel.mjs`). They also need the Cloudflare
 package's dependencies (for `esbuild`). The website's `npm test` builds the site

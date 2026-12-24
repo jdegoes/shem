@@ -96,7 +96,8 @@ const cloudflare = Command.make("cloudflare", {
 // ---------------------------------------------------------------- rollback golem
 
 /** The Golem deployment `to` names (its revision), else the latest before the current; a usage mistake when there is
- *  none, or it is the current one. */
+ *  none. The current one named is passed on: shem-golem finishes its move if a rollback to it died after its switch,
+ *  and refuses it as a usage mistake otherwise (decision 674). */
 const golemTargetOf = (history: GolemHistory, to: Option.Option<string>) => Effect.gen(function* () {
   const current = history.deployments.find((d) => d.revision === history.current)
   if (current === undefined) return yield* mistake("the environment has no current deployment to roll back from: shem deploy golem deploys it")
@@ -107,7 +108,6 @@ const golemTargetOf = (history: GolemHistory, to: Option.Option<string>) => Effe
   }
   const named = /^\d+$/.test(to.value) ? history.deployments.find((d) => d.revision === Number(to.value)) : undefined
   if (named === undefined) return yield* mistake(`${JSON.stringify(to.value)} names no deployment of the environment: it has ${history.deployments.map((d) => d.revision).join(", ")} (shem deployments golem lists them)`)
-  if (named.revision === current.revision) return yield* mistake(`deployment ${named.revision} is the current one already: nothing to roll back`)
   return named
 })
 
@@ -115,10 +115,12 @@ const golem = Command.make("golem", {
   to: toArgument,
   ...golemEnvironmentFlags,
   skipAgentUpdates: Flag.Boolean("skip-agent-updates").pipe(Flag.withDescription("leave Shem's agents on their revisions, each serving its code until something moves it"), Flag.withoutNegation, Flag.withDefault(false)),
+  drainBound: Flag.Int("drain-bound").pipe(Flag.withMetavar("s"), Flag.withDescription("across a change of Shem's protocol, how long the work in flight may take to end before the switch, its callers answered 503 Deploying meanwhile (default 120)"), Flag.optional),
   dryRun: dryRunFlag,
   yes: yesFlag
 }, (o) => Effect.gen(function* () {
   yield* refuseShared("rollback golem", "golem")
+  if (Option.isSome(o.drainBound) && !(o.drainBound.value > 0)) return yield* mistake(`--drain-bound takes a number of seconds, more than 0 (${o.drainBound.value} given)`)
   const stdio = yield* Stdio.Stdio
   const terminal = yield* stdio.stdinIsTerminal
   if (!o.dryRun && !o.yes && !terminal) return yield* mistake("rollback golem changes what serves traffic: give --yes to roll back (off a terminal there is no prompt)")
@@ -138,7 +140,12 @@ const golem = Command.make("golem", {
     return yield* new Done({ code: 1 })
   }
   const target = yield* golemTargetOf(read.history, o.to)
+  const finishing = target.revision === read.history.current
   if (o.dryRun) {
+    if (finishing) {
+      yield* say("step", `deployment ${target.revision} is current: a rollback would finish its move if a rollback to it died after its switch, and refuse it otherwise; nothing changed`)
+      return yield* printJson({ ...golemListed(target, read.history.current), dryRun: true })
+    }
     yield* say("step", `would make deployment ${target.revision} current in Golem's ${env.name} environment${o.skipAgentUpdates ? "" : ", then move Shem's agents to it"}; nothing changed`)
     yield* say("note", STATE_NOTE)
     return yield* printJson({ ...golemListed(target, read.history.current), dryRun: true })
@@ -147,7 +154,7 @@ const golem = Command.make("golem", {
   yield* say("step", `making deployment ${target.revision} current (Golem's rollback: it loads nothing), then moving Shem's agents to it${o.skipAgentUpdates ? " (not: --skip-agent-updates)" : ""}`)
   const services = yield* Effect.context<never>()
   const line = (l: string) => Effect.runSyncWith(services)(Console.error(l))
-  const report = yield* Effect.promise(() => rolling({ args: where, cwd, env: process.env, to: target.revision, skipAgentUpdates: o.skipAgentUpdates, out: line, err: line }))
+  const report = yield* Effect.promise(() => rolling({ args: where, cwd, env: process.env, to: target.revision, skipAgentUpdates: o.skipAgentUpdates, ...(Option.isSome(o.drainBound) ? { drainBound: o.drainBound.value * 1000 } : {}), out: line, err: line }))
   yield* say("note", STATE_NOTE)
   if (report.deployment === null) {
     const why = report.failure?.message ?? "Golem did not switch the deployment"
@@ -170,7 +177,8 @@ const golem = Command.make("golem", {
   Command.withExamples([
     { command: "shem rollback golem -L --yes", description: "back to the deployment before the current, Shem's agents moved to it" },
     { command: "shem rollback golem 3 -L --yes", description: "back to deployment 3, as shem deployments golem printed it" },
-    { command: "shem rollback golem -L --dry-run", description: "the deployment it would make current, with \"dryRun\":true; nothing changed" }
+    { command: "shem rollback golem -L --dry-run", description: "the deployment it would make current, with \"dryRun\":true; nothing changed" },
+    { command: "shem rollback golem 3 -L --yes --drain-bound 300", description: "across a change of Shem's protocol, the work in flight given 300 s to end before the switch" }
   ]))
 
 // ---------------------------------------------------------------- rollback

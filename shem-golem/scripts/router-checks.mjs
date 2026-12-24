@@ -2,12 +2,18 @@
 // the actor, a caller that goes away interrupts its invocation, a stream's elements arrive as they are emitted, and a
 // method that receives is sent elements while it runs. Run by test.sh: node scripts/router-checks.mjs <run>
 // Prints `ok - <name>` or `not ok - <name>: ...` for each; exits non-zero on any failure.
+import { bound } from "./src-bounds.mjs"
+import { answerOf, envelope } from "./envelope.mjs"
 import { need } from "./env.mjs"
-import { closeSync, openSync, readSync, statSync } from "node:fs"
+import { notFailed } from "./agent-state.mjs"
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs"
 import { spawnSync } from "node:child_process"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, Http, Idempotency, ShemProvider } from "shem"
+import { deleting, skipUnlessDeleting } from "./deletion.mjs"
+import { runsOf, workerSlot } from "./pool-slots.mjs"
+import { lateRunEnded } from "./call-judges.mjs"
 
 const run = Number(process.argv[2])
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -117,6 +123,10 @@ await check("router-cancel", async () => {
 // its caller still waits, twice as long as the traced router took to end (router-cancel)
 await check("router-cancel-untraced", async () => {
   if (cancelTook === undefined) throw new Error("router-cancel did not measure how long its router took")
+  // (the other component's creation times are on and its trace off, golem.yaml: so this check also shows that the
+  // times do not turn the trace on, src/cards.ts's testTimesVariable; mutant test-times-traces)
+  const yaml = readFileSync(new URL("../golem.yaml", import.meta.url), "utf8"), otherEnv = yaml.slice(yaml.indexOf("  shemgolem:effect-other:"), yaml.indexOf("\nagents:"))
+  if (!/\n {6}SHEM_GOLEM_TEST_TIMES_OTHER: "1"\n/.test(otherEnv) || /SHEM_GOLEM_TRACE_OTHER/.test(otherEnv)) throw new Error("golem.yaml's other component must set SHEM_GOLEM_TEST_TIMES_OTHER and not SHEM_GOLEM_TRACE_OTHER")
   const other = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem-other`
   const key = encodeURIComponent(`arg:{"run":${run}}`)
   const ac = new AbortController()
@@ -180,7 +190,7 @@ await check("router-stream-late-element", async () => {
 })
 // the hook is read only by a producer whose own component's trace is on (`traced()`, its `traceVariable`). The other
 // component hosts otick, reached through this traced router, which marks the call the same way. Its card grants the
-// read of its own component's trace, SHEM_GOLEM_TRACE_Other, which that component does not set: it reads that as
+// read of its own component's trace, SHEM_GOLEM_TRACE_OTHER, which that component does not set: it reads that as
 // unset, sends its elements and its end in order, the inbox holds nothing, and the caller hears the same. Before,
 // every component's trace was SHEM_GOLEM_TRACE, and otick's agent, made by the router's own call, got the router's
 // variables (Golem gives an agent a call makes what its caller may read: README, Permission cards): with its card
@@ -212,13 +222,22 @@ const FnRegion = Fn.define("fnregion", { argument: { run: Schema.String }, resul
 const FnRegions = Fn.define("fnregions", { argument: { run: Schema.String }, emits: Schema.String, result: Schema.String })
 const Counter = Actor.define("counter", { make: { start: Schema.Number }, methods: { next: { result: Schema.Number } } })
 const regionsAt = (url, effect) => Effect.runPromise(effect.pipe(Effect.timeout("60 seconds"), Effect.provide(ShemProvider.remote({ actors: [Region, RegionAsk, Counter], functions: [FnRegion, FnRegions] }).pipe(Layer.provideMerge(Http.provider(url))))))
-/** `golem agent invoke -L --format json` in this app (the server's, GOLEM_BUILTIN_LOCAL_URL): its exit status, all it
- *  printed, and the method's result (a string's value). */
-const invokeCli = (agent, method, ...args) => {
-  const r = spawnSync("golem", ["agent", "invoke", "-L", "--format", "json", agent, method, ...args], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8", env: process.env })
+/** Each CLI call's own bound: test.sh's INVOKE_SECONDS (3 × 34 s, three times the longest silence measured for the
+ *  shared part's checks); past it the call is stopped and fails, never left to the no-progress backstop (gap 5's
+ *  router-first-call-stall read as a hang). */
+const CLI_BOUND = 3 * 34_000
+/** `golem agent invoke -L --format json` in this app (the server's, GOLEM_BUILTIN_LOCAL_URL): its exit status (null if
+ *  stopped at CLI_BOUND), all it printed, and the method's result (a string's value). */
+const invokeCli = (agent, method, ...args) => invokeCliAs([], agent, method, ...args)
+/** The same, with `flags` before the agent (`--trigger`: enqueued, not awaited, its status alone). */
+const invokeCliAs = (flags, agent, method, ...args) => {
+  const r = spawnSync("golem", ["agent", "invoke", "-L", "--format", "json", ...flags, agent, method, ...args], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8", env: process.env, timeout: CLI_BOUND, killSignal: "SIGKILL" })
+  if (r.error !== undefined) return { status: null, output: `golem agent invoke ${agent} ${method}: ${String(r.error.message ?? r.error)} (bound ${CLI_BOUND} ms)`, value: undefined }
   const output = `${r.stdout ?? ""}${r.stderr ?? ""}`
   const line = (r.stdout ?? "").split("\n").find((l) => l.includes('"$type":"agent.invoke"'))
-  const value = line === undefined ? undefined : JSON.parse(line).resultJson?.value?.value
+  // (an enveloped method's answer a result, decision 566: its ok's value, or its refusal's message)
+  let value
+  try { value = line === undefined ? undefined : answerOf(JSON.parse(line).resultJson?.value) } catch (e) { value = e.message }
   return { status: r.status, output, value }
 }
 await check("router-own-environment", async () => {
@@ -229,8 +248,9 @@ await check("router-own-environment", async () => {
   got["an actor (regionask)"] = await regionsAt(base, Actor.client(RegionAsk)({ run: `ra-${run}` }).ask({ run: `actor-${run}` }))
   got["a function's worker (fnregion)"] = await regionsAt(base, Fn.client(FnRegion)({ run: `fn-${run}` }))
   // (the region its own router made above, so only the worker's inbox is new: what it reads, its own element, is
-  // "other" either way; an inbox the region's push made fails the read, `ownMade`. `x-shem-test-push-first` has the
-  // worker's first take wait until another agent has made the inbox, so the region's first push always comes first)
+  // "other" either way; an inbox the region's push made fails the read, `ownMade`. The worker, the inbox's reader,
+  // opens it before it sends the call (Invariant Q), so no push makes it: `x-shem-test-push-first`, main's hook for a
+  // first push before the reader's take, has no path in the worker and changes nothing here)
   const streamed = await fetch(`${base}/fn/fnregions`, { method: "POST", body: JSON.stringify({ run: `other-${run}` }), headers: { "x-shem-test-push-first": "1" }, signal: AbortSignal.timeout(60000) })
   const lines = (await streamed.text()).split("\n").filter((l) => l !== "")
   got["a function's worker's inbox (fnregions)"] = streamed.status === 200 && lines.length === 2 && lines[0] === '{"element":"other"}' && lines[1] === '{"result":"done"}' ? "other" : `${streamed.status} ${lines.join("|").slice(0, 400)}`
@@ -243,15 +263,16 @@ await check("creator-again", async () => {
   // (a counter of its own: test.sh's counter checks use `{ start: run }`, and advanced it first)
   const start = run + 100_000
   const first = await regionsAt(base, Actor.client(Counter)({ start }).next())
-  const asked = invokeCli("ShemCreator()", "create", "counter", `arg:${JSON.stringify({ start })}`)
+  const asked = invokeCli("ShemCreator()", "create", ...envelope({ actor: "counter", key: `arg:${JSON.stringify({ start })}` }))
   const second = await regionsAt(base, Actor.client(Counter)({ start }).next())
   if (asked.status !== 0) throw new Error(`the creator's create failed (exit ${asked.status}): ${asked.output.slice(-400)}`)
   if (first !== start + 1 || second !== start + 2) throw new Error(`the counter read ${first}, then ${second} after the creator was asked again for its agent (should be ${start + 1}, ${start + 2})`)
 })
 // A first invocation that Golem does not answer ends, heard by its caller, and says whether the call ran
-// (src/shem-golem.ts, `started`, `FIRST_START`; a router's own wait by its deadline, `REQUEST_BUDGET` from its start, and
+// (src/shem-golem.ts, `startedWithin`, `startedDurable`, `FIRST_START`; a router's own wait by its deadline, `REQUEST_BUDGET` from its start, and
 // a function's run's begin by `FENCE_RESERVE` before it, `runFenced`). `x-shem-test-stall-first` (traced only):
-// - "1": each call's inbox is held (twice `FIRST_START`) by a trigger sent before its first read, so the read waits.
+// - "1": each call's claim of its inbox slot waits twice `FIRST_START` first (in the router, not by holding the pool
+//   inbox, which other calls share: its hold once stalled the late run's refusing fence, c3), so it is not answered.
 //   The router's own call to another component's actor (a new region, its call's own inbox) is answered 503,
 //   `ran: false` (nothing was sent), at its deadline; a function's worker (`fnregions`) ends its call to the region
 //   interrupted at `FIRST_START`, so the function's run ends, and its caller hears it.
@@ -265,23 +286,34 @@ await check("creator-again", async () => {
 //   the call goes on, and is answered 200 with its result (`stamp`'s `n`).
 // Each ends within 15 s of its bound. Before `started`, the held reads waited out the hold; a stall Golem never ends,
 // forever
-const REQUEST_BUDGET = 40_000, FIRST_START = 60_000, FENCE_RESERVE = 5_000
+// (read from src/shem-golem.ts, decision 705)
+const REQUEST_BUDGET = bound("REQUEST_BUDGET"), FIRST_START = bound("FIRST_START"), FENCE_RESERVE = 5_000
 /** What `stamp`'s runs reported to `TriggerLog(<tag>)`. */
 const stamped = (tag) => {
   const out = invokeCli(`TriggerLog("${tag}")`, "list")
   if (out.value === undefined) throw new Error(`no TriggerLog result: ${out.output.slice(-300)}`)
   return JSON.parse(out.value)
 }
-/** Whether this agent exists (`golem agent get`). */
-const exists = (agent) => {
-  const r = spawnSync("golem", ["agent", "get", "-L", "--format", "json", agent], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8", env: process.env })
-  return /"componentRevision"/.test(r.stdout ?? "")
+/** Until a call's slot of its pool inbox is freed (decision 591: the pool inbox's `held` for the call is null), at most
+ *  `ms`: whether it is (a read that fails is not freed). */
+const freedWithin = async (pool, handle, ms) => {
+  const freed = () => {
+    const r = invokeCli(pool, "held", JSON.stringify(handle))
+    const line = r.output.split("\n").find((l) => l.includes('"$type":"agent.invoke"'))
+    try { return line !== undefined && JSON.parse(JSON.parse(line).resultJson.value.value) === null } catch { return false }
+  }
+  for (const until = Date.now() + ms; Date.now() < until; await sleep(500)) if (freed()) return true
+  return freed()
 }
-/** Until this agent is gone, at most `ms`: whether it is. */
-const goneWithin = async (agent, ms) => {
-  for (const until = Date.now() + ms; Date.now() < until; await sleep(500)) if (!exists(agent)) return true
-  return !exists(agent)
+/** Throws (agent-state.mjs's notFailed) if this agent is Failed; a metadata read that fails throws, naming it. */
+const notFailedNow = (agent) => {
+  const r = spawnSync("golem", ["agent", "get", "-L", "--format", "json", agent], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8", env: process.env, timeout: CLI_BOUND, killSignal: "SIGKILL" })
+  if (r.status !== 0) throw new Error(`golem agent get ${agent}: exit ${r.status} ${String(r.stderr ?? r.error ?? "").slice(-200)}`)
+  if (/"status"\s*:\s*"Failed"/.test(r.stdout ?? "")) notFailed(agent, { status: "Failed" })
 }
+// (with deletion off, decision 503, a refused run's worker and its inbox stay: the worker's run ending, Idle, stands
+// in for its going, and the inbox's going is skipped, router-first-call-stall-gone)
+if (!deleting) skipUnlessDeleting("router-first-call-stall-gone")
 await check("router-first-call-stall", async () => {
   const timed = async (what, path, body, stall, bound) => {
     const t = Date.now()
@@ -300,19 +332,44 @@ await check("router-first-call-stall", async () => {
     if (g.ms < g.bound || g.ms > g.bound + 15_000) wrong.push(`${g.what}: ended in ${g.ms} ms (its bound ${g.bound} ms)`)
     if (g.what === "a function's worker's call") { if (g.text.includes('"result"') || !g.text.includes("interrupted")) wrong.push(`${g.what}: ${g.status} ${g.text.slice(0, 300)}`) }
     else if (g.what === "a function's run, begun unseen") { if (g.status !== 200 || json(g) !== 2) wrong.push(`${g.what}: ${g.status} ${g.text.slice(0, 300)} (should be 200, its result 2)`) }
-    else if (g.status !== 503 || json(g)?.ran !== false || !g.text.includes("Unavailable")) wrong.push(`${g.what}: ${g.status} ${g.text.slice(0, 300)} (should be 503 Unavailable, ran false)`)
+    else if (g.status !== 503 || json(g)?.unavailable?.ran !== false || !g.text.includes("Unavailable")) wrong.push(`${g.what}: ${g.status} ${g.text.slice(0, 300)} (should be 503 Unavailable, ran false)`)
   }
   // the late starts: each runs nothing (awaited, so its run has returned before the log is read), and the inbox goes
   const late = got[2].late === null ? undefined : JSON.parse(decodeURIComponent(got[2].late))
   if (late === undefined) wrong.push("the late run's 503 carried no x-shem-test-late")
   else {
-    const inbox = `ShemInbox("${late.handle}")`
-    for (const [i, when] of [[1, "its inbox there, refused"], [2, "its inbox gone"]]) {
-      const started = invokeCli(`ShemFunction("${late.handle}")`, "run", JSON.stringify(late.wire))
+    // (its inbox, a slot of a pool inbox named in the wire's reply-to, decision 591: freed once the router ended, and
+    // never deleted)
+    const pooled = new RegExp(`(pool-3-\\d+)~[^~]+~\\d+~\\d+~${late.handle}`).exec(JSON.stringify(late.wire))?.[1]
+    if (pooled === undefined) wrong.push(`the late run's wire names no slot of a pool inbox for ${late.handle}: ${JSON.stringify(late.wire).slice(0, 300)}`)
+    const inbox = `ShemInbox(${JSON.stringify(pooled ?? "")})`
+    for (const [i, when] of [[1, "its slot held or freed, refused"], [2, "its slot freed, its run refused before"]]) {
+      // (each step bounded by its own: CLI_BOUND a CLI call, 30 s the inbox's going; said as it goes)
+      console.log(`# router-first-call-stall: late start ${i} (${when})`)
+      // (triggered, as every sender of a run triggers it: a worker whose run is refused deletes itself in that run once
+      // its holder, the router, has ended, so an awaited start is answered "Worker is being deleted", its own run cut
+      // off by its deletion (ticket 32's slot run on 88c2b070); the worker's going is the end of its run)
+      // (its worker, the pool's that its slot names, decision 598)
+      // (a late header without its worker or handle is said at once, naming what it held: no lookup of "undefined")
+      if (typeof late.worker !== "string" || late.worker === "" || typeof late.handle !== "string" || late.handle === "") throw new Error(`x-shem-test-late names no worker or handle: ${JSON.stringify(late).slice(0, 300)}`)
+      const worker = `ShemFunction("${late.worker}")`
+      // (its run's end: a run naming the call's handle, past those before the trigger, ended in the worker's oplog;
+      // the worker is reused, decision 598, so its being Idle says nothing of this run: call-judges.mjs's lateRunEnded)
+      const before = (await runsOf(worker, late.handle, ["-L"], { beforeTrigger: true })).length
+      const started = invokeCliAs(["--trigger"], worker, "run", ...envelope({ wire: late.wire }))
       if (started.status !== 0) wrong.push(`late start ${i} (${when}) failed (exit ${started.status}): ${started.output.slice(-300)}`)
+      // (a pooled worker is never deleted, decision 598: its run's end is its being idle and its claim slot no longer
+      // holding the call, with deletion on or off)
+      else {
+        let seen = { ended: false, count: before }
+        for (const by = Date.now() + 30_000; !(seen = lateRunEnded(await runsOf(worker, late.handle), before)).ended && Date.now() < by;) await sleep(500)
+        notFailedNow(worker)
+        if (!seen.ended) wrong.push(`after late start ${i} (${when}), its run on ${worker} (naming ${late.handle}) had not ended 30 s on: ${seen.count} runs name it, ${before} before the trigger`)
+        else if ((await workerSlot(worker))?.call?.handle === late.handle) wrong.push(`after late start ${i} (${when}), its run ended, yet ${worker}'s claim slot still holds ${late.handle}: ${JSON.stringify(await workerSlot(worker))}`)
+      }
       const ran = stamped(`late-${run}`)
       if (ran.length !== 0) wrong.push(`late start ${i} (${when}) ran the refused call: ${JSON.stringify(ran)}`)
-      if (!(await goneWithin(inbox, 30_000))) wrong.push(`after late start ${i} (${when}), ${inbox} was still there 30 s on`)
+      if (pooled !== undefined && !(await freedWithin(inbox, late.handle, 30_000))) wrong.push(`after late start ${i} (${when}), ${late.handle}'s slot of ${inbox} was still held 30 s on`)
     }
   }
   if (stamped(`sent-${run}`).length !== 1) wrong.push("the run begun unseen did not run once (the check's control)")
@@ -326,7 +383,7 @@ await check("router-first-call-stall", async () => {
 // sender not answer, so `price` ends interrupted at `FIRST_START` ("no price"), or the timer, sent after it, wins
 // ("timed out"). Then the desk answers a quote as usual: it was not held for good
 await check("actor-fn-dispatch-stall", async () => {
-  const FIRST_START = 60_000
+  const FIRST_START = bound("FIRST_START")
   const t = Date.now()
   const r = await fetch(`${base}/desk/arg%3A/quote`, { method: "POST", body: JSON.stringify({ item: `x-shem-test-stall-dispatch-${run}`, waitMillis: 5000 }), signal: AbortSignal.timeout(FIRST_START + 45_000) })
   const text = await r.text(), ms = Date.now() - t
@@ -419,6 +476,16 @@ await check("other-component-no-helper-agents", async () => {
   for (let i = 0; i < 6; i++) {
     const url = `${base}/otick/${encodeURIComponent(`arg:{"run":"h${run}-${i}"}`)}/count`
     first.push(await made(url))
+    // (the first request's own work settled before the next is counted: its agent's making, by the creator, and what
+    // follows it may still invoke ephemeral agents after its answer; counted as settled once the server's count holds
+    // still for 1 s, within 10 s, a bound past the slowest seen)
+    for (let last = await fresh(), by = Date.now() + 10_000; ; ) {
+      await sleep(1000)
+      const now = await fresh()
+      if (now === last) break
+      if (Date.now() > by) throw new Error(`the first request's ephemeral invocations still growing 10 s after it (${now})`)
+      last = now
+    }
     other.push(await made(url))
     here.push(await made(`${base}/ticker/${encodeURIComponent("arg:")}/count`))
   }
@@ -434,5 +501,26 @@ await check("router-defect", async () => {
   const r = await fetch(`${base}/keyer/${encodeURIComponent(`arg:{"run":${run}}`)}/go`, { method: "POST", headers: { "x-shem-test-die": "1" }, signal: AbortSignal.timeout(60000) })
   const text = await r.text()
   if (r.status !== 500 || !text.includes('"defect"')) throw new Error(`answered ${r.status}: ${text.slice(0, 200)}`)
+})
+// (and its cause is kept, in the component's log, ShemLog("router"), which outlives the router, an ephemeral agent
+// deleted with its own log when its request ends; the body says only what failed. The log keeps the latest 64, and
+// counts those dropped: 70 failures leave 64, the latest of them last. Before, the cause was logged only in the router's
+// own oplog, deleted 2 s after its request, and could be seen only by putting it into the body, ticket 32)
+await check("router-failure-logged", async () => {
+  const die = (i) => fetch(`${base}/keyer/${encodeURIComponent(`arg:{"run":${run}}`)}/go`, { method: "POST", headers: { "x-shem-test-die": `${run}-${i}` }, signal: AbortSignal.timeout(60000) }).then(async (r) => ({ status: r.status, text: await r.text() }))
+  const read = async () => { const r = await fetch(`${base}/~log`, { method: "POST", signal: AbortSignal.timeout(60000) }); const text = await r.text(); if (r.status !== 200) throw new Error(`/~log answered ${r.status}: ${text.slice(0, 200)}`); return JSON.parse(text) }
+  const before = await read()
+  for (let i = 0; i < 70; i++) {
+    const r = await die(i)
+    if (r.status !== 500 || r.text.includes("x-shem-test-die")) throw new Error(`failure ${i} answered ${r.status}: ${r.text.slice(0, 200)}`)
+  }
+  // (each failure's record is triggered as its router answers: until the last is in, a ceiling only so a lost one fails)
+  let log = await read()
+  for (const by = Date.now() + 60_000; !log.entries.some((e) => e.text.includes(`${run}-69`)) && Date.now() < by; log = await read()) await sleep(500)
+  if (!log.entries.at(-1)?.text.includes("x-shem-test-die")) throw new Error(`the log's latest is not a router's cause: ${JSON.stringify(log.entries.at(-1)).slice(0, 300)}`)
+  if (log.entries.length !== 64) throw new Error(`the log keeps ${log.entries.length}, not 64`)
+  const mine = log.entries.filter((e) => new RegExp(`x-shem-test-die ${run}-\\d+\\b`).test(e.text)).length
+  // (the latest 64 of this run's 70: 6 to 69, the latest last; and every one dropped counted, those kept before too)
+  if (mine !== 64 || !log.entries.at(-1).text.includes(`${run}-69`) || log.dropped - before.dropped !== before.entries.length + 70 - 64) throw new Error(`dropped ${log.dropped - before.dropped} (before ${before.entries.length} kept), ${mine} of this run's kept`)
 })
 process.exit(failed ? 1 : 0)

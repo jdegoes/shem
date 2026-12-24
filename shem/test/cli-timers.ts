@@ -124,9 +124,15 @@ const main = async (spawn: Spawn) => {
 
   // ---------------------------------------------------------------- TIMERS11 listed by shem calls, shown by inspect
   {
+    // (the function's timers in a listing of all; an actor's with its actor in scope, decision 391)
+    type Timed = { calls: Array<{ timer?: { timer: string }; at?: string; idempotencyKey?: string }>; actorTimers?: string }
     const listed = await shem(["calls", "--kind", "timed", "--json", ...url])
     expect(listed, { code: 0 }, "calls --kind timed")
-    const calls = (JSON.parse(listed.out[0]!) as { calls: Array<{ timer?: { timer: string }; at?: string; idempotencyKey?: string }> }).calls
+    const wide = JSON.parse(listed.out[0]!) as Timed
+    assert.ok(!wide.calls.some((c) => c.timer?.timer === ref1.timer || c.timer?.timer === body.timer) && typeof wide.actorTimers === "string", "a listing of all leaves an actor's timers out, and says so")
+    const one = await shem(["calls", "counter", '{"start":0}', "--kind", "timed", "--json", ...url])
+    expect(one, { code: 0 }, "calls counter <key> --kind timed")
+    const calls = [...wide.calls, ...(JSON.parse(one.out[0]!) as Timed).calls]
     for (const id of [ref1.timer, fnRef1.timer, body.timer]) assert.ok(calls.some((c) => c.timer?.timer === id && c.at !== undefined && c.idempotencyKey !== undefined), `${id} listed with its reference, due time and key`)
     const text = await shem(["calls", "fn/remind", ...url])
     assert.ok(text.out.some((l) => l.endsWith(`timer ${fnRef1.timer}`)), `the text line ends with the timer's id: ${text.out.join(" | ")}`)
@@ -136,7 +142,7 @@ const main = async (spawn: Spawn) => {
     // (a timer whose reference was lost: found by calls, piped to cancel)
     const found = calls.find((c) => c.timer?.timer === body.timer)!.timer!
     expect(await shem(["timers", "cancel", "@-", "--yes", ...url], {}, JSON.stringify(found)), { code: 0, out: [TRUE], err: [] }, "cancel @- from calls")
-    const after = JSON.parse((await shem(["calls", "--kind", "timed", "--json", ...url])).out[0]!) as { calls: Array<{ timer?: { timer: string } }> }
+    const after = JSON.parse((await shem(["calls", "counter", '{"start":0}', "--kind", "timed", "--json", ...url])).out[0]!) as { calls: Array<{ timer?: { timer: string } }> }
     assert.ok(!after.calls.some((c) => c.timer?.timer === body.timer), "a cancelled timer leaves the listing")
   }
   ok("TIMERS11 shem calls lists each pending timer with its reference, due time and idempotency key (--json; the text line ends with timer <id>), inspect shows its id, and a reference read from calls --json cancels through @-; a cancelled one leaves the listing")

@@ -4,15 +4,15 @@
 // function, with `{ readonly functions: unknown }`, which `undefined` satisfies (and the optional `functions?:
 // Layer` takes it too, without exactOptionalPropertyTypes), so `functions: undefined`, or `c ? price : undefined`,
 // hosts actors whose functions nothing implements: `host` reads `options.functions ?? Layer.empty`.)
-import { host } from "./shem-golem.js"
+import { host, cleanupFromEnv } from "./shem-golem.js"
 import { desk, price } from "./app.js"
 
 export const undefinedFunctions86 = (prod: boolean) => {
   // @ts-expect-error desk requests price, which an undefined functions does not implement
-  const a = host({ actors: [desk], functions: undefined })
+  const a = host({ cleanup: cleanupFromEnv, actors: [desk], functions: undefined })
   // @ts-expect-error desk requests price, which the functions may not implement (undefined when not prod)
-  const b = host({ actors: [desk], functions: prod ? price : undefined })
+  const b = host({ cleanup: cleanupFromEnv, actors: [desk], functions: prod ? price : undefined })
   // (control: price given)
-  const c = host({ actors: [desk], functions: price })
+  const c = host({ cleanup: cleanupFromEnv, actors: [desk], functions: price })
   return [a, b, c]
 }

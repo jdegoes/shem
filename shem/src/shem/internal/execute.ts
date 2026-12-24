@@ -21,7 +21,8 @@ import type { FunctionService } from "./launch.js"
 const encode = toJson
 const decode = fromJson
 import { fromJson, toJson } from "./json.js"
-import { Unavailable, unavailableExit, unavailableIn } from "./unavailable.js"
+import { defectReport } from "./defect-report.js"
+import { passedOnExit, Unavailable, unavailableExit, unavailableIn, unavailableOf } from "./unavailable.js"
 
 /** How a call ended, on the wire (a defect ends it as interrupted). */
 export const wireExitOf = (exit: Exit.Exit<unknown, unknown>, defect: (message: string) => void): WireExit => {
@@ -29,11 +30,34 @@ export const wireExitOf = (exit: Exit.Exit<unknown, unknown>, defect: (message: 
   const error = Exit.findErrorOption(exit)
   if (Option.isSome(error)) return { _tag: "Failure", error: error.value }
   // (a call it made that the code now running could not serve, ticket 13: passed on as it came, to this call's caller;
-  // this call ran, whether that one did or not)
+  // this call ran, whether that one did or not: passed on, `via: "callee"`, decision 596)
   const gone = unavailableIn(exit)
-  if (gone !== undefined) return unavailableExit(gone.kind, gone.name, gone.reason, true)
+  if (gone !== undefined) return passedOnExit(gone)
   if (!Exit.hasInterrupts(exit)) defect(Cause.pretty(exit.cause))
   return { _tag: "Interrupt" }
+}
+
+/**
+ * A function's implementation called in its caller's process (memory's, Cluster's, any provider's own), ended as a
+ * call over the wire ends (`wireExitOf`, decision 636, applying decision 391 and spec §7): a result, an error or an
+ * `Unavailable` (passed on) as they came; a defect (the implementation crashed) reported to the host (`report`: its
+ * provider's `defect`, or a log with the host's logging; none, the caller's log), and the call
+ * interrupted, never delivered to its caller. `executeCall` runs the implementation itself (`FunctionService.run`) and
+ * reports a defect to its provider instead.
+ */
+export const asOverTheWire = (name: string, raw: Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, report?: (message: string) => Effect.Effect<void>) => {
+  const ended = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<unknown, unknown> => {
+    let crashed: string | undefined
+    const w = wireExitOf(exit, (m) => { crashed = m })
+    const end: Effect.Effect<unknown, unknown> = w._tag === "Success" ? Effect.succeed(w.value) : w._tag === "Failure" ? Effect.fail(w.error)
+      : w._tag === "Unavailable" ? Effect.die(unavailableOf(w)) : Effect.interrupt
+    if (crashed === undefined) return end
+    const said = defectReport(name, crashed)
+    return Effect.andThen(report !== undefined ? report(said) : Effect.logError(said), end)
+  }
+  return Effect.isEffect(raw)
+    ? Effect.flatMap(Effect.exit(raw), ended)
+    : Ch.catchCause(raw, (cause: Cause.Cause<unknown>) => Ch.fromEffect(ended(Exit.failCause(cause)) as Effect.Effect<never, unknown>))
 }
 
 /** What a running call is sent by its caller (its `receives`): made with
@@ -83,7 +107,7 @@ export const executeCall = (
       defect(`${wire.name}: an argument that does not decode: ${String(e)}`)
       return yield* end(unavailableExit("function", wire.name, { _tag: "ArgumentUndecodable", detail: String(e) }, false))
     }
-    const raw = f.call(argument)
+    const raw = (f.run ?? f.call)(argument)
     if (Effect.isEffect(raw)) {
       const exit = yield* Effect.exit(Effect.provideService(raw, IdempotencyKey, wire.key))
       return yield* end(mapExit(wireExitOf(exit, defect), sc, encode))

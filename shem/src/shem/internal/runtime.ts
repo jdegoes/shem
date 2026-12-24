@@ -24,6 +24,7 @@ import { isImplementation } from "./implement.js"
 import type { ActorIn, Engine, NodeState, Op, Path, Request } from "./engine.js"
 import { childOf, engine, freshNode, get, nodePaths } from "./engine.js"
 import { fromJson, toJson } from "./json.js"
+import { defectReport, turnMethodOf } from "./defect-report.js"
 import type { InOrder } from "./heard.js"
 import { arrive, heardAll } from "./heard.js"
 import { derive, fresh } from "../Idempotency.js"
@@ -508,7 +509,7 @@ export class Runtime {
   /** A turn that crashed, as a provider's host answers it (`ActorHost.crashed`). */
   private crashed(key: string, r: Running, input: ActorIn, e: unknown): void {
     const me: Party = { kind: "actor", id: key }
-    this.defects.push(`${key}: a handler crashed: ${String(e)}`)
+    this.defects.push(defectReport(`${key} ${turnMethodOf(input)}`, String(e)))
     if (input._tag === "Invoked") return this.endFrom(me, input.handle, { _tag: "Interrupt" })
     // a forced removal that crashed: the node goes all the same, with no turn, and what it held is ended (as a
     // provider's host does, adversarial pass 78)

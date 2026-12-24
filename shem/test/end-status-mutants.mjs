@@ -1,0 +1,89 @@
+// The mutants of an end's HTTP status (src/shem/internal/end-status.ts, decision 635, and decision 636's defect): each
+// is applied to the built code (dist/src/shem/internal/end-status.js, or the file named), test/end-parity.ts (or the
+// test named) run against it, and the check named must fail (its `ok - ` line missing, the file exiting
+// non-zero); the file is put back whatever happens.
+// - passed-on-exhausted-503: an `Exhausted` answered 503 whether or not its call ran, as before decision 635 (a call
+//   that passed one on had run): caught by EP1 (`Exhausted via callee`).
+// - notstarted-500: a `NotStarted` answered 500, as memory, Cloudflare and Cluster did before decision 635: caught by
+//   EP2 (`NotStarted direct ran:false`).
+// - defect-500: a function's implementation called in its caller's process ends as it came, not as over the wire
+//   (`Fn.implement`'s `call` without `asOverTheWire`, dist/src/shem/internal/launch.js): a defect answered 500, as
+//   memory and Cluster did before decision 636: caught by EP1 (`defect, its call interrupted`).
+// - defect-as-it-came-policy: defect-500's edit, judged by properties/policy's pass of a callee that dies (every class:
+//   site, provider, fault, policy and key): a call on memory, SQLite or Http whose implementation dies, no fault, ends
+//   a defect, not interrupted: caught there ("the outcome is defect, not interrupted").
+// - defect-unlogged: a defect so ended is not reported to the host (`asOverTheWire` without its report): caught by
+//   EP4.
+// - try-ignores-interrupt: shem try takes an interruption it did not ask for as no finding (dist/src/shem/cli/try.js),
+//   so a crash, which ends its call interrupted, goes unreported: caught by test/cli-try.ts's TRY2.
+// - mcp-logs-stdout: the logger shem gives its commands writes to stdout (dist/src/shem/cli/errors.js), as Effect's
+//   default does: under shem mcp a crash's log is a line on the protocol's stdout: caught by test/cli-mcp.ts's MCP14.
+// - actor-own-crash-text: an actor's handler's crash keeps a text of its own (`<id>: a handler crashed: ...`,
+//   dist/src/shem/internal/host.js), not the one report a function's crash makes: shem check would compare it, and
+//   try's stderr would not carry the report: caught by test/cli-try.ts's TRY6.
+// - refused-result-interrupted: a result its Schema refuses ends its call interrupted (dist/src/shem/Http.js's
+//   `finished`), not as the server's own defect, 500: try's `defect` finding, the one a crash no longer makes, is never
+//   reached: caught by test/cli-try.ts's TRY13.
+// - unavailable-as-finding: try counts an Unavailable as a finding (dist/src/shem/cli/try.js: exit 1): caught by
+//   test/cli-try.ts's TRY14 (an Unavailable passed on, on memory).
+// - classify-by-status: try reads an end by its status alone, every 500 a defect and a 503 no Shem answer, never by
+//   its body's `unavailable`: caught by TRY15 (over the wire, run alone: SHEM_TRY_ONLY).
+// - check-seed-unshared: shem check runs a try given no --seed as given (dist/src/shem/cli/check.js), so each provider
+//   picks its own seed and the reports never agree: caught by test/cli-check.ts's CHECK13 (run alone: SHEM_CHECK_ONLY).
+// - ran-always-false: try's list of unavailable calls says `ran: false` for every call, so the report stays valid
+//   against its Schema: caught by TRY15, whose passed-on 500 ran. (A missing `ran` is already refused by output-schema
+//   conformance, which every check of the file asserts first: `ran` is required.)
+// - normalize-drops-all: shem check compares no stderr line at all (dist/src/shem/cli/check.js), not only a crash's log:
+//   caught by test/cli-check.ts's CHECK12.
+// CHECK12, CHECK13 and MCP14 run alone (SHEM_CHECK_ONLY, SHEM_MCP_ONLY): their mutants break earlier checks of their files
+// too, and the check named for a defect, not whichever comes first, judges it.
+// Each runs on a private copy of the package (test/mutant-run.mjs): a control first, every target unmutated, and a
+// mutant caught only when its check fails in its own words (`expect`); a crash, a timeout or no verdict is a harness
+// error. Self-test: notstarted-500's edit, judged by EP1 (whose Unavailable rows are passed on, ran true), must leave
+// EP1 passing and be reported not caught.
+// Run after `npm run build` (npm test does): node test/end-status-mutants.mjs [log dir]. Prints `ok - ...` or
+// `not ok - ...`; exits 1 when one is not caught or does not apply, 2 when the control fails.
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { runBatch } from "./mutant-run.mjs"
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..")
+const logDir = process.argv[2] ?? join(tmpdir(), `end-status-mutants-${process.pid}`)
+const mapping = "dist/src/shem/internal/end-status.js"
+const RAN_FALSE = "end.unavailable !== undefined && end.unavailable.ran === false"
+const targets = {
+  EP1: { test: "dist/test/end-parity.js", check: "EP1", style: "tap" },
+  EP2: { test: "dist/test/end-parity.js", check: "EP2", style: "tap" },
+  EP4: { test: "dist/test/end-parity.js", check: "EP4", style: "tap" },
+  TRY2: { test: "dist/test/cli-try.js", check: "TRY2", style: "seq" },
+  TRY6: { test: "dist/test/cli-try.js", check: "TRY6", style: "seq" },
+  TRY13: { test: "dist/test/cli-try.js", check: "TRY13", style: "seq" },
+  TRY14: { test: "dist/test/cli-try.js", check: "TRY14", style: "seq" },
+  TRY15: { test: "dist/test/cli-try.js", check: "TRY15", style: "seq", env: { SHEM_TRY_ONLY: "TRY15" } },
+  CHECK12: { test: "dist/test/cli-check.js", check: "CHECK12", style: "seq", env: { SHEM_CHECK_ONLY: "CHECK12" } },
+  POLICY_DIES: { test: "dist/test/properties/policy.js", check: "policies, a callee that dies:", style: "tap" },
+  CHECK13: { test: "dist/test/cli-check.js", check: "CHECK13", style: "seq", env: { SHEM_CHECK_ONLY: "CHECK13" } },
+  MCP14: { test: "dist/test/cli-mcp.js", check: "MCP14", style: "seq", env: { SHEM_MCP_ONLY: "MCP14" } }
+}
+const CHECK_FROM = ".filter((l) => !isCrashLog(l))"
+const mutants = [
+  { name: "passed-on-exhausted-503", target: "EP1", file: mapping, edits: [[RAN_FALSE, "end.unavailable !== undefined && (end.unavailable.ran === false || retryAfterOf(end.unavailable) !== undefined)"]], expect: "Exhausted via callee: status 503, not 500" },
+  { name: "notstarted-500", target: "EP2", file: mapping, edits: [[RAN_FALSE, `${RAN_FALSE} && end.unavailable.reason._tag !== "NotStarted"`]], expect: "NotStarted direct ran:false: status 500, not 503" },
+  { name: "defect-unlogged", target: "EP4", file: "dist/src/shem/internal/execute.js", edits: [["if (crashed === undefined)\n            return end;", "if (true)\n            return end;"]], expect: "the host logged" },
+  { name: "defect-500", target: "EP1", file: "dist/src/shem/internal/launch.js", edits: [["return asOverTheWire(String(f.name), raw, ", "return raw; asOverTheWire(String(f.name), raw, "]], expect: "defect, its call interrupted: status 500, not 409" },
+  { name: "defect-as-it-came-policy", target: "POLICY_DIES", file: "dist/src/shem/internal/launch.js", edits: [["return asOverTheWire(String(f.name), raw, ", "return raw; asOverTheWire(String(f.name), raw, "]], expect: "the outcome is defect, not interrupted" },
+  { name: "try-ignores-interrupt", target: "TRY2", file: "dist/src/shem/cli/try.js", edits: [[' && end._tag !== "Interrupted")', ")"]], expect: "a crash is a finding: exit 0" },
+  { name: "actor-own-crash-text", target: "TRY6", file: "dist/src/shem/internal/host.js", edits: [["this.transport.defect(defectReport(`${showId(this.id)} ${turnMethodOf(input)}`, ", "this.transport.defect(((n, d) => `${showId(this.id)}: a handler crashed: ${d}`)(`${showId(this.id)} ${turnMethodOf(input)}`, "]], expect: "the actor's crashes, the host's log on stderr" },
+  { name: "refused-result-interrupted", target: "TRY13", file: "dist/src/shem/Http.js", edits: [["console.error(`${method}: an outcome that does not encode: ${String(e)}`);\n                return { defect: \"the implementation failed unexpectedly\" };", "console.error(`${method}: an outcome that does not encode: ${String(e)}`);\n                return { interrupted: true };"]], expect: "a result its Schema refuses is not a defect finding" },
+  { name: "unavailable-as-finding", target: "TRY14", file: "dist/src/shem/cli/try.js", edits: [["report.findings > 0 ? 1 :", "report.findings + report.unavailable > 0 ? 1 :"]], expect: "an Unavailable is no finding: exit 1, not 0" },
+  { name: "classify-by-status", target: "TRY15", file: "dist/src/shem/cli/try.js", edits: [["const gone = r.status === 500 || r.status === 503 ? unavailableOf(body) : undefined;", "const gone = undefined;"], ["unavailableOf(o) !== undefined ? { _tag: \"Unavailable\"", "false ? { _tag: \"Unavailable\""]], expect: "a 503 carrying unavailable: listed, the run going on" },
+  { name: "ran-always-false", target: "TRY15", file: "dist/src/shem/cli/try.js", edits: [["...end.unavailable })", "...end.unavailable, ran: false })"]], expect: "each unavailable call keeps its reason, ran and via" },
+  { name: "check-seed-unshared", target: "CHECK13", file: "dist/src/shem/cli/check.js", edits: [["command[0] !== \"try\" ||", "true ||"]], expect: "check -- try without --seed: one seed for every provider" },
+  { name: "normalize-drops-all", target: "CHECK12", file: "dist/src/shem/cli/check.js", edits: [[CHECK_FROM, ".filter((l) => false)"]], expect: "any other stderr line is compared" },
+  { name: "mcp-logs-stdout", target: "MCP14", file: "dist/src/shem/cli/errors.js", edits: [['console.error(lineOf(json, "note", `${logLevel', 'console.log(lineOf(json, "note", `${logLevel']], expect: "stdout: a JSON-RPC message" },
+  // (self-test: notstarted-500's edit, in end-status.js, which EP1's run loads, judged by EP1: EP1's rows of an
+  // Unavailable are the passed-on ones, ran true, which the edit leaves alone, so EP1 must pass)
+  { name: "self-test-wrong-target", target: "EP1", file: mapping, edits: [[RAN_FALSE, `${RAN_FALSE} && end.unavailable.reason._tag !== "NotStarted"`]], expect: "Exhausted via callee", selfTest: true }
+]
+process.exit(runBatch({ title: "end-status", root, logDir, folders: ["dist", "bin", "test"], targets, mutants, timeout: 300_000 }))

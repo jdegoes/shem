@@ -42,6 +42,8 @@ const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => Effect.s
  *  creation record, once kept too, are collected: ticket 10.) */
 const kept = (store: StoreSvc, key: string) => key.startsWith("~callee/")
   || (key.startsWith("~call/") && store.load(`~callee/${key.slice("~call/".length).split("/")[0]}`) !== undefined)
+  // (an attached caller's lease on a record kept, deleted with it, ticket 32)
+  || (key.startsWith("~rlease/") && store.load(`~callee/${key.slice("~rlease/".length)}`) !== undefined)
 
 interface Row { readonly where: string; readonly form: string; readonly kind: string; readonly end: string }
 const onCluster = (row: Row): Effect.Effect<string | undefined> => quiet(Effect.gen(function* (): Generator<any, string | undefined, any> {

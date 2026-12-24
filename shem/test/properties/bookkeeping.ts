@@ -11,11 +11,12 @@
  * actor, a function call, a triggered request, a sleep), how it ends (answered, the caller interrupts it, the callee
  * fails, the callee crashes, the caller's invocation ends with it still open), and the store (one that lists its
  * ids, and one that does not). The check, once everything is quiet: every map of the system that is about requests is
- * empty, no timer is armed, and the store keeps no `~timer/` or `~triggered/` entry and no snapshot with `emitted`.
+ * empty, no timer is armed, and the store keeps no `~timer/` or `~triggered/` entry and no snapshot with `emitted`;
+ * a submitted record and its entry go once its receipt retention (here 100 ms) has passed (ticket 32).
  *
  * Environment: `SHEM_PROPERTY_SEED`.
  */
-import { Context, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
+import { Context, Duration, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
 import { mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -105,12 +106,13 @@ const probe = (sys: LocalSystem | undefined, ids: () => ReadonlyArray<string>, l
       const size = x === undefined ? 0 : Array.isArray(x) ? x.length : x.size
       if (size > 0) open.push(`${name} holds ${size}`)
     }
-    // (client records: a call's goes once it has ended; a submitted one's stays, its receipt's, and ends with an outcome)
+    // (client records: a call's goes once it has ended; a submitted one's once its retention after its end has passed,
+    // ticket 32: the providers here keep `RETENTION`)
     const clients = maps["clients"] as Map<string, { durable: boolean; outcome?: unknown }> | undefined
     const kept = [...(clients?.values() ?? [])]
     if (kept.some((c) => !c.durable)) open.push(`clients holds ${kept.filter((c) => !c.durable).length} record(s) of calls`)
     if (kept.some((c) => c.durable && c.outcome === undefined)) open.push(`clients holds ${kept.filter((c) => c.durable && c.outcome === undefined).length} submitted record(s) without an outcome`)
-    if (kept.length > submits) open.push(`clients holds ${kept.length} records, ${submits} submitted`)
+    if (kept.length > 0) open.push(`clients holds ${kept.length} records of the ${submits} submitted past their retention`)
   }
   const keys = ids()
   let bytes = 0
@@ -120,12 +122,17 @@ const probe = (sys: LocalSystem | undefined, ids: () => ReadonlyArray<string>, l
     if ((k.startsWith("~timer/") || k.startsWith("~triggered/")) && v !== "") open.push(`the store keeps ${k}`)
     if ((k === "~timers" || k === "~triggered") && v !== "[]" && v !== "") open.push(`the store keeps ${k} ${v.slice(0, 120)}`)
     if (!k.startsWith("~") && v.includes("\"emitted\"")) open.push(`${k}'s snapshot keeps emitted elements`)
+    // (a receipt's record, and the slot naming it, go once its retention has passed, ticket 32)
+    if (k.startsWith("~receipt") && v !== "") open.push(`the store keeps ${k}`)
   }
   bytes += (clientsJson() ?? "").length
-  return { keys: [...keys].sort(), bytes, open }
+  // (a free receipt slot, saved empty, is not a record: a store kept by slot has as many as it held records at once, ticket 32)
+  return { keys: [...keys].filter((k) => !(k.startsWith("~receipt-slot/") && load(k) === "")).sort(), bytes, open }
 }
 interface PCase { readonly prov: Prov; readonly form: string; readonly kind: string; readonly end: string }
 const N1 = 2, N2 = 5
+/** The receipt retention the providers here keep (ms): short, so the probe sees records go once quiet. */
+const RETENTION = 100
 /** One case on a real provider: `N2` rounds of the request, probed once quiet after `N1` and after `N2`. */
 const onReal = (cs: PCase): Effect.Effect<Failure | undefined> => quietly(Effect.gen(function* (): Generator<any, Failure | undefined, any> {
   const prov = cs.prov
@@ -143,7 +150,7 @@ const onReal = (cs: PCase): Effect.Effect<Failure | undefined> => quietly(Effect
   const store: StoreService | undefined = inner && { ...inner, save: (k: string, v: string) => Effect.suspend(() => { if (refusal.armed && k.startsWith("bkk/")) { refusal.armed = false; throw Object.assign(new Error("the store is full"), { code: "SQLITE_FULL" }) } return inner.save(k, v) }) } as StoreService
   const ids = () => inner?.ids?.() ?? [...m.keys()]
   const server = () => Layer.mergeAll((ShemProvider.host as any)(c).pipe(Layer.provide(fnImpl)), (ShemProvider.host as any)(k).pipe(Layer.provide(fnImpl)))
-    .pipe(Layer.provideMerge(store ? ShemProvider.persistent.pipe(Layer.provide(Layer.succeed(ShemProvider.Store, store))) : ShemProvider.memory)) as unknown as Layer.Layer<never>
+    .pipe(Layer.provideMerge(store ? ShemProvider.persistent.pipe(Layer.provide(Layer.succeed(ShemProvider.Store, store))) : ShemProvider.memory), Layer.provide(Layer.succeed(ShemProvider.ReceiptRetention, Duration.millis(RETENTION)))) as unknown as Layer.Layer<never>
   let scope = yield* Scope.make()
   let sctx: Context.Context<never> = Context.empty() as never
   const build = (): Effect.Effect<Context.Context<never>> => Effect.gen(function* () {
@@ -191,8 +198,9 @@ const onReal = (cs: PCase): Effect.Effect<Failure | undefined> => quietly(Effect
     if (p2.open.length > 0) why.push(`after ${N2}: ${p2.open.join("; ")}`)
     const added = p2.keys.filter((x) => !p1.keys.includes(x))
     if (added.length > 0) why.push(`the store grew by ${added.length} key(s) in ${N2 - N1} more rounds: ${added.slice(0, 4).join(", ")}`)
-    // (a receipt's record per submit, a few hundred bytes; otherwise a snapshot's counters and ids may change length)
-    const slack = 600 + (cs.form === "submit and attach" ? (N2 - N1) * 1500 : 0)
+    // (a snapshot's counters and ids may change length; a receipt's record is gone once its retention has passed,
+    // ticket 32, so submissions get no allowance)
+    const slack = 600
     if (p2.bytes - p1.bytes > slack) why.push(`the store grew by ${p2.bytes - p1.bytes} bytes in ${N2 - N1} more rounds (from ${p1.bytes})`)
     return why.length === 0 ? undefined : fail(why.join("; "))
   })

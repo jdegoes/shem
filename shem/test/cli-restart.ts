@@ -142,14 +142,33 @@ const main = async (spawn: Spawn) => {
   // ---------------------------------------------------------------- RESTART5 a new application that does not start
   writeFileSync(`${db}.break`, "")
   expect(await shem(["restart", "--url", a.url]), { code: 3, out: [], err: /^shem: the application did not start again: the application did not start: the database is not there$/ }, "a restart whose application fails")
-  const raw = await fetch(`${a.url}/nap/x/run`, { method: "POST", body: "{}" })
-  assert.equal(raw.status, 503)
-  assert.match(raw.headers.get("content-type") ?? "", /^text\/plain/)
-  assert.match(await raw.text(), /did not start again/)
+  // ---------------------------------------------------------------- RESTART12 no version serving: typed 503s
+  // (decision 635: a 503 is only ever core's mapping's. With no version serving, the switcher answers each request an
+  // Unavailable NotStarted, ran: false, naming what its path addresses as Http.handler reads a path: an actor, a
+  // function, else Shem's own version switcher; and the restart route's own failure is one too)
+  type Gone = { defect?: string; unavailable?: { kind?: string; name?: string; reason?: { _tag?: string; detail?: string }; ran?: boolean; via?: string } }
+  const answered = async (path: string, init: RequestInit = { method: "POST", body: "{}" }) => {
+    const r = await fetch(`${a.url}${path}`, init)
+    const text = await r.text()
+    let body: Gone = {}
+    try { body = JSON.parse(text) as Gone } catch { /* below */ }
+    return { status: r.status, retry: r.headers.get("retry-after"), type: r.headers.get("content-type") ?? "", text, u: body.unavailable }
+  }
+  for (const [path, kind, name] of [["/nap/x/run", "actor", "nap"], ["/fn/mark", "function", "mark"], ["/?calls", "shem", "version switcher (shem serve)"]] as const) {
+    const got = await answered(path, path === "/?calls" ? { method: "GET" } : undefined)
+    assert.equal(got.status, 503, `${path}: ${got.status} ${got.text.slice(0, 200)}`)
+    assert.match(got.type, /^application\/json/, `${path}: JSON, not plain text`)
+    assert.deepEqual([got.u?.kind, got.u?.name, got.u?.reason?._tag, got.u?.ran, got.u?.via], [kind, name, "NotStarted", false, undefined], `${path}: an Unavailable NotStarted, ran: false, naming what it addresses: ${got.text.slice(0, 300)}`)
+    assert.match(got.u?.reason?.detail ?? "", /did not start again/, `${path}: its detail says why`)
+    assert.equal(got.retry, null, `${path}: no Retry-After (endStatus gives it only Exhausted)`)
+  }
+  const again = await answered("/.shem/restart", { method: "POST", body: "{}", headers: { "content-type": "application/json" } })
+  assert.deepEqual([again.status, again.u?.kind, again.u?.name, again.u?.reason?._tag, again.u?.ran], [503, "shem", "version switcher (shem serve)", "NotStarted", false], `the restart route's own failure: ${again.text.slice(0, 300)}`)
+  ok("RESTART12 with no version serving, the switcher answers 503, an Unavailable NotStarted that did not run (ran false) naming the actor or function the path addresses, else Shem's version switcher; the restart route's failure the same")
   rmSync(`${db}.break`)
   restarted(await shem(["restart", "--url", a.url]), false, "restarted again")
   expect(await shem(["call", "nap", '{"id":"d"}', "run", "id=d", "millis:=0", "--url", a.url]), { code: 0, out: ['"marked d"'] }, "served again")
-  ok("RESTART5 a new application that fails to start: restart exits 3, the server answers 503 in plain text until restarted again")
+  ok("RESTART5 a new application that fails to start: restart exits 3, the server answers 503 until restarted again")
 
   // ---------------------------------------------------------------- RESTART6 one actor on sqlite; memory; bad words
   expect(await shem(["restart", "nap", '{"id":"a"}', "--url", a.url]), { code: 2, out: [], err: /^shem: one provider holds every actor here \(SQLite\): restart the whole application/ }, "one actor on sqlite")
@@ -217,7 +236,8 @@ const main = async (spawn: Spawn) => {
 
   // ---------------------------------------------------------------- RESTART11 one actor behind serve on golem-local
   // (a stand-in shem-golem beside the module: its launcher's restartActor records each agent asked, cuts a turn of
-  // "busy" alone, and fails for "broken"; the real one, on a Golem server, is shem-golem's CLI-GLS3)
+  // "busy" alone, answers null for a simulated crash (Golem records none, decision 708), and fails for "broken"; the
+  // real one, on a Golem server, is shem-golem's CLI-GLS3)
   const beside = join(dir, "golem-local")
   mkdirSync(join(beside, "node_modules", "shem-golem"), { recursive: true })
   writeFileSync(join(beside, "app.mjs"), `export { default } from ${JSON.stringify(join(root, "dist", "test", "cli-app-without-provider.js"))}\n`)
@@ -229,7 +249,7 @@ export const launcher = { start: async () => ({ store: null, stop: async () => {
   restartActor: async ({ agent, crash }) => {
     appendFileSync(${JSON.stringify(asked)}, JSON.stringify({ agent, crash }) + "\\n")
     if (agent.includes("broken")) throw new Error("golem agent interrupt " + agent + " failed: refused")
-    return agent.includes("busy") ? { cut: true, status: "Running" } : { cut: false, status: "Idle" }
+    return crash ? { cut: null } : agent.includes("busy") ? { cut: true } : { cut: false }
   } }) }
 `)
   const golemPorts = join(dir, "golem-ports.json")
@@ -237,16 +257,20 @@ export const launcher = { start: async () => ({ store: null, stop: async () => {
   const idle = await shem(["restart", "counter", '"idle"', "--url", g.url])
   expect(idle, { code: 0 }, "one actor, idle")
   assert.deepEqual({ ...JSON.parse(idle.out[0]!), ms: 0 }, { restarted: true, crash: false, actor: "counter", key: 'arg:"idle"', cut: false, ms: 0 })
-  const busy = await shem(["restart", "counter", '"busy"', "--crash", "--url", g.url])
-  expect(busy, { code: 0 }, "one actor, mid-turn, --crash")
-  assert.deepEqual({ ...JSON.parse(busy.out[0]!), ms: 0 }, { restarted: true, crash: true, actor: "counter", key: 'arg:"busy"', cut: true, ms: 0 })
-  assert.deepEqual(lines(readFileSync(asked, "utf8")).map((l) => JSON.parse(l)), [{ agent: golemAgentId("counter", 'arg:"idle"'), crash: false }, { agent: golemAgentId("counter", 'arg:"busy"'), crash: true }], "each actor's agent, as shem-golem names it")
-  await waitFor("serve's lines", () => /restarted ShemCounter\(.*busy.*\) \(a simulated crash\) in [0-9.]+ s\n/.test(g.err()))
-  assert.match(g.err(), /restarted ShemCounter\(.*idle.*\) in [0-9.]+ s: it was idle, so Golem cut nothing\n/)
+  const busy = await shem(["restart", "counter", '"busy"', "--url", g.url])
+  expect(busy, { code: 0 }, "one actor, mid-turn")
+  assert.deepEqual({ ...JSON.parse(busy.out[0]!), ms: 0 }, { restarted: true, crash: false, actor: "counter", key: 'arg:"busy"', cut: true, ms: 0 })
+  const crashed = await shem(["restart", "counter", '"busy"', "--crash", "--url", g.url])
+  expect(crashed, { code: 0 }, "one actor, --crash")
+  assert.deepEqual({ ...JSON.parse(crashed.out[0]!), ms: 0 }, { restarted: true, crash: true, actor: "counter", key: 'arg:"busy"', cut: null, ms: 0 })
+  assert.deepEqual(lines(readFileSync(asked, "utf8")).map((l) => JSON.parse(l)), [{ agent: golemAgentId("counter", 'arg:"idle"'), crash: false }, { agent: golemAgentId("counter", 'arg:"busy"'), crash: false }, { agent: golemAgentId("counter", 'arg:"busy"'), crash: true }], "each actor's agent, as shem-golem names it")
+  await waitFor("serve's lines", () => /restarted ShemCounter\(.*busy.*\) \(a simulated crash\) in [0-9.]+ s: Golem keeps no record of a simulated crash, so whether it cut an invocation cannot be told\n/.test(g.err()))
+  assert.match(g.err(), /restarted ShemCounter\(.*idle.*\) in [0-9.]+ s: Golem's oplog records no interruption, so it cut nothing\n/)
+  assert.match(g.err(), /restarted ShemCounter\(.*busy.*\) in [0-9.]+ s\n/)
   expect(await shem(["restart", "counter", '"broken"', "--url", g.url]), { code: 3, out: [], err: /^shem: the application did not restart ShemCounter\(.*broken.*\) \(golem agent interrupt ShemCounter\(.*broken.*\) failed: refused\)$/ }, "Golem refusing")
   g.kill("SIGTERM")
   await g.ended
-  ok("RESTART11 one actor behind serve on golem-local: its agent (shem-golem's id) restarted by the launcher, interrupted or (--crash) a simulated crash, \"cut\" whether a turn was cut, serve saying each; a Golem refusal exits 3 naming it")
+  ok("RESTART11 one actor behind serve on golem-local: its agent (shem-golem's id) restarted by the launcher, interrupted or (--crash) a simulated crash, \"cut\" whether a turn was cut (null with --crash), serve saying each; a Golem refusal exits 3 naming it")
 
   // ---------------------------------------------------------------- RESTART10 help
   const help = await run(["restart", "--help"])

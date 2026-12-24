@@ -1,27 +1,29 @@
 // A router's send to an actor goes through its component's sender for the actor's agent (`ShemSender`, `sendWire`),
 // awaited and bounded. Slow (about 3.5 minutes in all): run in test.sh's deploy part.
 // - router-deliver-stall: a send the sender never answers (`x-shem-test-stall-deliver` in the wire, traced only) holds
-//   the router at most its request's budget (`REQUEST_BUDGET`), and its caller hears 503 Unavailable, `ran: true` (the
+//   the router at most its request's budget (`REQUEST_BUDGET`), and its caller hears 500 Unavailable, `ran: true` (the
 //   send may yet be made); then the desk answers a quote as usual. A trigger sent from the router would hold it for
 //   good: Golem's host awaits a trigger's dispatch inline and does not race it against the sender's interrupt, as it
 //   does an awaited call's (README, Behaviour worth knowing).
 // - router-deliver-late-invoke: an invocation the sender holds past the router's budget (`x-shem-test-late-deliver:
-//   <ms>` in the wire, traced only: the sender sleeps that long first), then sends: the caller hears 503, `ran: true`;
+//   <ms>` in the wire, traced only: the sender sleeps that long first), then sends: the caller hears 500, `ran: true`;
 //   the invocation arrives late, and its interrupt, sent after it through the same sender, reaches the gate after it
 //   (the gate's agent's oplog, as Golem keeps it) and ends it (`gate.hold` no longer parked): a send given up on ends
 //   its call, and nothing of the call overtakes it.
-// - router-deliver-late-element: an element of a call that receives, held past its bound (`FIRST_START`), ends the
+// - router-deliver-late-element: an element of a call that receives, held past its bound (`ROUTER_WAIT`, a router's one wait, decision 706), ends the
 //   call: its caller hears the elements before it, then interruption, and no later element is sent (none answered).
 //   The held element reaches the actor after all, once its call's inbox is gone or going: its answer is lost, and the
 //   actor goes on (a push refused by an inbox being deleted left the echoer's agent Failed for good, which no later
 //   call or deploy could get past): once the element is in the echoer's oplog, a new call is answered.
 // Run by test.sh: node scripts/deliver-stall.mjs <run> [<name>: that check alone]. Prints `ok - <name>` or `not ok - <name>: ...` for each.
 import { need } from "./env.mjs"
+import { bound } from "./src-bounds.mjs"
 import { execFileSync } from "node:child_process"
 
 const run = Number(process.argv[2])
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
-const REQUEST_BUDGET = 40_000, FIRST_START = 60_000
+// (read from src/shem-golem.ts, decision 705)
+const REQUEST_BUDGET = bound("REQUEST_BUDGET"), ROUTER_WAIT = bound("ROUTER_WAIT")
 let failed = false
 const only = process.argv[3]
 const check = async (name, f) => {
@@ -47,7 +49,7 @@ await check("router-deliver-stall", async () => {
   const text = await r.text(), ms = Date.now() - t
   const after = await (await fetch(`${base}/desk/arg%3A/quote`, { method: "POST", body: JSON.stringify({ item: "tea", waitMillis: 10000 }), signal: AbortSignal.timeout(60_000) })).text()
   const wrong = []
-  if (r.status !== 503 || json(text)?.ran !== true || !text.includes("Unavailable")) wrong.push(`the stalled quote: ${r.status} ${text.slice(0, 300)} (should be 503 Unavailable, ran true)`)
+  if (r.status !== 500 || json(text)?.unavailable?.ran !== true || !text.includes("Unavailable")) wrong.push(`the stalled quote: ${r.status} ${text.slice(0, 300)} (should be 500 Unavailable, ran true)`)
   if (ms < REQUEST_BUDGET - 1_000 || ms > REQUEST_BUDGET + 15_000) wrong.push(`the stalled quote ended in ${ms} ms, not within 15 s after ${REQUEST_BUDGET} ms`)
   if (!after.includes("tea: 300")) wrong.push(`the next quote: ${after.slice(0, 300)}`)
   if (wrong.length > 0) throw new Error(wrong.join("; "))
@@ -68,7 +70,7 @@ await check("router-deliver-late-invoke", async () => {
   const t = Date.now()
   const r = await fetch(`${gate}/hold`, { method: "POST", body: JSON.stringify({ tag: `x-shem-test-late-deliver: ${LATE}` }), signal: AbortSignal.timeout(LATE + 30_000) })
   const text = await r.text(), ms = Date.now() - t
-  if (r.status !== 503 || json(text)?.ran !== true) throw new Error(`the held invocation: ${r.status} ${text.slice(0, 300)} in ${ms} ms (should be 503, ran true)`)
+  if (r.status !== 500 || json(text)?.unavailable?.ran !== true) throw new Error(`the held invocation: ${r.status} ${text.slice(0, 300)} in ${ms} ms (should be 500, ran true)`)
   // (its handle, from the router's trace)
   const handle = /invoke: sent \((http-[^ ,)"]+)/.exec(r.headers.get("x-shem-trace") ?? "")?.[1]
   if (handle === undefined) throw new Error(`no handle in the router's trace: ${r.headers.get("x-shem-trace")}`)
@@ -99,7 +101,7 @@ await check("router-deliver-late-invoke", async () => {
 
 
 await check("router-deliver-late-element", async () => {
-  const LATE = FIRST_START + 5_000
+  const LATE = ROUTER_WAIT + 5_000
   const body = [{ argument: { prefix: ">" } }, { element: "w0" }, { element: `x-shem-test-late-deliver: ${LATE}` }, { element: "w2" }, { element: "." }].map((o) => JSON.stringify(o)).join("\n") + "\n"
   const t = Date.now()
   const r = await fetch(`${base}/echoer/${encodeURIComponent(`arg:{"run":${run}}`)}/talk`, { method: "POST", body, headers: { "content-type": "application/x-ndjson" }, signal: AbortSignal.timeout(LATE + 60_000) })
@@ -108,7 +110,7 @@ await check("router-deliver-late-element", async () => {
   if (lines[0] !== '{"element":">W0"}') wrong.push(`the element before the held one was not heard first: ${lines.join("|").slice(0, 300)}`)
   if (lines.some((l) => l.includes("W2") || l.includes('"result"'))) wrong.push(`an element after the held one was answered: ${lines.join("|").slice(0, 300)}`)
   if (!/nterrupt/.test(lines.at(-1) ?? "")) wrong.push(`the call did not end interrupted: ${lines.join("|").slice(0, 300)}`)
-  if (ms < FIRST_START - 1_000 || ms > LATE + 30_000) wrong.push(`it ended in ${ms} ms, not at the element's bound, ${FIRST_START} ms`)
+  if (ms < ROUTER_WAIT - 1_000 || ms > LATE + 30_000) wrong.push(`it ended in ${ms} ms, not at the element's bound, ${ROUTER_WAIT} ms`)
   if (wrong.length > 0) throw new Error(wrong.join("; "))
   console.log(`# the call: ${r.status} ${lines.join("|").slice(0, 200)} in ${ms} ms`)
   // (the held element, sent late by its sender: in the echoer's agent's oplog, as Golem keeps it, then a new call)

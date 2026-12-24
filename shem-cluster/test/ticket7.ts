@@ -1,6 +1,7 @@
 /**
  * Ticket 7: a receipt whose handle was never submitted, attached with `Invocation.attach`, ends as it does on memory and
- * SQLite: interrupted, at once (one that awaits an end, and one that streams). On Cluster it polled a `ShemCall` entity
+ * SQLite: at once, failing with `ReceiptNotFound` (ticket 32; interrupted before it), one that awaits an end and one
+ * that streams. On Cluster it polled a `ShemCall` entity
  * nothing would ever complete, and waited for ever. Prints `ok - <name>` or `not ok - <name>`; any failure exits
  * non-zero.
  */
@@ -22,7 +23,8 @@ const outcomes = (ctx: Context.Context<never>) => Effect.gen(function* () {
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.provide(e, ctx) as Effect.Effect<X, unknown>
   const actor = { actor: "ticket7r", key: "arg:" }
   const shown = (exit: Exit.Exit<unknown, unknown>) => Exit.isSuccess(exit) ? `succeeded with ${JSON.stringify(exit.value)}`
-    : Cause.hasInterruptsOnly(exit.cause) ? "interrupted" : `failed: ${String(Cause.squash(exit.cause)).split("\n")[0]}`
+    : Cause.hasInterruptsOnly(exit.cause) ? "interrupted"
+    : Cause.squash(exit.cause) instanceof Invocation.ReceiptNotFound ? "ReceiptNotFound" : `failed: ${String(Cause.squash(exit.cause)).split("\n")[0]}`
   const count = yield* Effect.exit(inCtx(Effect.timeout(Effect.flatMap(Invocation.attach(R)(Schema.decodeUnknownSync(Invocation.receiptSchema(R.methods.count))(
     { actor, method: "count", handle: "c-never-submitted" })), (call) => call), "5 seconds")))
   const nums = yield* Effect.exit(inCtx(Effect.timeout(Effect.flatMap(Invocation.attach(R)(Schema.decodeUnknownSync(Invocation.receiptSchema(R.methods.nums))(
@@ -47,9 +49,9 @@ const run = Effect.gen(function* () {
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(config))
   const cluster = yield* built((ShemProvider.host(r) as Layer.Layer<never, never, any>).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),
     Layer.provide(Layer.mergeAll(ShemProvider.memoryStore, MessageStorage.layerMemory, RunnerStorage.layerMemory).pipe(Layer.provide(config))), Layer.provide(Logger.layer([]))) as never, outcomes)
-  const want = "count: interrupted; nums: interrupted"
+  const want = "count: ReceiptNotFound; nums: ReceiptNotFound"
   const ok = memory === want && sqlite === want && cluster === want
-  console.log(`${ok ? "ok" : "not ok"} - ticket 7: a receipt never submitted ends interrupted, at once, on memory, SQLite and Cluster alike${ok ? "" : `\n  memory: ${memory}\n  SQLite: ${sqlite}\n  Cluster: ${cluster}`}`)
+  console.log(`${ok ? "ok" : "not ok"} - ticket 7: a receipt never submitted fails with ReceiptNotFound, at once, on memory, SQLite and Cluster alike${ok ? "" : `\n  memory: ${memory}\n  SQLite: ${sqlite}\n  Cluster: ${cluster}`}`)
   return ok
 })
 const ok = await Effect.runPromise(run)

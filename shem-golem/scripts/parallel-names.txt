@@ -1,11 +1,17 @@
 # The ok names of a sequential run (npm test, npm run properties, properties:delivery, properties:restarts), each with
 # how many times it is said; scripts/parallel.mjs checks a parallel run against them. Made with
 # node scripts/parallel.mjs --names-from <their logs>.
+1	CLI-GL1 golem-local without the golem CLI exits 3 saying so
+1	CLI-GL2 golem-local with --golem-server not answering exits 3 saying so
+1	CLI-GL3 golem-local without --golem-server says nothing is kept past the command
+1	CLI-GL4 shem check with golem-local
+1	CLI-INIT-GL1 init --provider golem writes an application naming golem-local that installs (this package, the Golem Effect SDK), builds, passes its tests and answers on memory
+1	CLI-INIT-GL1-MUTANT init naming another copy of shem-golem is caught
 1	DG1 a field removed without a transform
 1	DG10 an agent updated to a new revision gets that revision's permission card
 1	DG11 every actor agent is moved by the deploy, and the deploy says how many and in how long
 1	DG12 an actor refuses a helper's wake-up of another Shem protocol, and says so; one of its own protocol it takes
-1	DG13 an agent behind serves on its old code until the deploy moves it
+1	DG13 a router that cannot read the current deployment does not serve an agent behind it
 1	DG2 the field removed with a transform
 1	DG3 newest code wins
 1	DG4 a method removed
@@ -14,6 +20,18 @@
 1	DG7 a function call running at a deploy is left on the code it began with, and the deploy says so
 1	DG8 a deploy with --skip-agent-updates says so and leaves every agent on its revision
 1	DG9 a function call kept for later by triggerAt runs on the code current at its time
+1	DR-1 a call completed to an agent deleted since is not made again when its caller is replayed
+1	DR-10 a worker stopped with a read of its call's inbox under way, the call fenced and its time up meanwhile, hears interruption
+1	DR-11 a worker whose call's inbox is deleted by hand under it hears interruption, and the inbox its read makes again is deleted after its close
+1	DR-12 a caller's inbox is deleted only once both its reader and its writer have released it, and is not made again
+1	DR-2 an agent's metadata, read by another agent, makes no agent, and an init's trigger has made its agent once it returns
+1	DR-3 no agent is made for an id never created, nor for a key spelled otherwise than its definition spells it
+1	DR-4 a wire to an agent not there goes through no relay
+1	DR-5 a send its agent's presence cache answered is replayed from a snapshot as it ran
+1	DR-6 a function call's worker and input agent delete themselves after their holders' last word
+1	DR-7 a starter's release waits for its calls to the input agent still under way, from any fiber
+1	DR-8 a call its owner interrupts deletes its agents only once its run has ended, and its owner waits for that end
+1	DR-9 a caller's inbox whose reader has gone is not released until its writer has finished writing to it
 1	Golem
 1	Golem callee to caller across a crash or an interrupt (callee or caller agent)
 1	Golem delivery
@@ -34,6 +52,19 @@
 1	LS-5 a caller in a worker stalled 5 s (busy in its own code) keeps its call
 1	LS-6 a caller in a worker stalled past its lease while a call that does not stream is in flight hears interruption once it resumes
 1	LS-7 a caller in a worker stalled past its lease while a call that streams is in flight hears interruption once it resumes
+1	UMV1 a deploy that cannot move an agent warns first, leaves it on its revision, says so, and succeeds
+1	UMV10 asks sent while moves are under way all end NotMoved with Golem's reason, and no mover is deleted
+1	UMV11 no agent a move interrupted is left interrupted: each is resumed by its move's deadline
+1	UMV2 a call through the router to an agent left behind ends Unavailable, NotMoved, not run
+1	UMV3 a call in an actor's turn to an agent left behind ends Unavailable, NotMoved, not run
+1	UMV4 a trigger in an actor's turn to an agent left behind leaves its sender's turn to go on
+1	UMV5 a function's call to an agent left behind ends Unavailable, NotMoved, not run
+1	UMV5 a function's trigger to an agent left behind ends Unavailable, NotMoved, not run
+1	UMV5 a function's triggerAt to an agent left behind ends Unavailable, NotMoved, not run
+1	UMV6 an agent left behind runs none of its code: not what was sent it, nor its own timer, nor a wire due later
+1	UMV7 an update Golem refused is answered with Golem's reason, from its component's refusals record, at the first look
+1	UMV8 a caller stopped while it waits for a move, its mover ending the move meanwhile, ends NotMoved once resumed
+1	UMV9 the refusals record keeps at most one entry per agent Golem refused
 1	actor-fn-cut-once-interrupt-actor
 1	actor-fn-cut-once-interrupt-worker
 1	actor-fn-dispatch-stall
@@ -55,26 +86,19 @@
 1	creator-again
 1	creator-bound-below-p50
 1	creator-deletes-nothing
-1	creator-gate
-1	creator-gate-mutant-awaited-create
-1	creator-gate-mutant-awaited-inbox
-1	creator-gate-mutant-reap
 1	cross-component
+1	deploy-call-inboxes-deleted
 1	deploy-disconnect-interrupted
 1	deploy-disconnect-prompt
-1	deploy-disconnect-slot-unheld
 1	deploy-existing-unheld
 1	deploy-fails-forward
 1	deploy-forward-before-delete
+1	deploy-init-creates
 1	deploy-loaded-before-current
 1	deploy-loads
 1	deploy-mover-creation-held
 1	deploy-nothing-held-after
-1	deploy-pool-calls-nothing
-1	deploy-pool-current
-1	deploy-pool-history-bounded
 1	deploy-rest-bounded
-1	deploy-router-pooled
 1	deploy-router-shem-strict
 1	deploy-router-within-golem-hold
 1	deploy-senders-current
@@ -127,24 +151,36 @@
 1	handover-prompt
 1	harness
 1	helpers-deleted
+2	host-cleanup-env-set
+4	host-cleanup-env-unset
+1	host-cleanup-read-at-start
+1	host-cleanup-required
+3	host-retention-refused
 1	http-big-result
 1	http-client
 1	http-key-slash
 1	http-statuses
 1	http-statuses-other-component
-1	intercept-before-after
-1	intercept-refused
 1	inspection-gate
-1	inspection-gate-mutant-listing
-1	inspection-gate-mutant-inspect
 1	inspection-gate-mutant-calls
-1	inspection-gate-mutant-queued
 1	inspection-gate-mutant-events
 1	inspection-gate-mutant-history
-1	inspection-gate-mutant-routed-calls
-1	inspection-gate-mutant-refusal-dropped
+1	inspection-gate-mutant-inspect
+1	inspection-gate-mutant-listing
 1	inspection-gate-mutant-open-verifier
+1	inspection-gate-mutant-queued
+1	inspection-gate-mutant-refusal-dropped
+1	inspection-gate-mutant-routed-calls
+1	inspection-gate-self-test-wrong-target
+1	intercept-before-after
+1	intercept-refused
 1	interrupt-prompt
+1	last-word mutant entry-fetch-fails caught
+1	last-word mutant omitted-entry-thrown caught
+1	last-word mutant omitted-start-ignored caught
+1	last-word mutant page-unbodied caught
+1	last-word mutant raw-page-read caught
+1	last-word-omitted
 1	live-stream
 1	lock-ordering-copy-during-build
 1	lock-reinstall-during-build
@@ -157,6 +193,9 @@
 1	maker-alive
 1	maker-go
 1	mcp-url
+1	move-guard-new-router
+1	move-guard-old-router-reads-new
+1	movers-pooled
 1	names-distinct
 12	names-helper
 2	names-kebab
@@ -164,12 +203,24 @@
 1	never-created
 1	never-created-http
 1	never-created-leaves-nothing
-1	no-movers
 1	old-agent-caller-gone-then-end
-1	old-agent-served-on-old-code
-1	old-agents-moved-by-the-deploy
-1	old-receipt-reattach-interrupted
-1	old-router-call-ends
+1	old-agent-concurrent-move
+1	old-agent-hung-recovers
+1	old-agent-move-after-failed-move
+1	old-agent-other-component
+1	old-agent-other-component-unmovable-503
+1	old-agent-queued-invocation-kept
+1	old-agent-resume-retried
+1	old-agent-router-gone-mid-move
+1	old-agent-unmovable-503
+1	old-agent-unmovable-mover-kept
+1	old-router-end-after-move
+1	oplog-page-answer
+1	oplog-page-fetched
+1	oplog-page-helpers-gone
+1	oplog-page-precondition
+1	oplog-page-route
+1	oplog-pages-bodied
 1	oplog-read-agents
 1	oplog-read-fresh
 1	oplog-read-garbage
@@ -183,13 +234,20 @@
 1	pairtwo-2
 1	pairtwo-3
 1	park
-1	pool-calls-dropped
 1	racer-1
 1	racer-2
+1	receipt-retention-bounded
+1	receipt-retention-not-found
+1	receipt-retention-one-look
+1	receipt-retention-per-submit
+1	receipt-retention-reader-lease
 1	receives
+1	requests-not-fatal
+1	requests-not-fatal mutant curl-fatal caught
 1	rerun-turn-control
 1	rerun-turn-cut-once
 1	respelled-key
+1	rest-call-bounded
 1	restart-actor-idle
 1	restart-actor-mid-turn
 1	restart-dropped-as-idle
@@ -230,14 +288,40 @@
 1	scribe
 1	selfcall
 1	sender-invocations-per-call
-1	settler-watch-busy-kept
-1	settler-watch-hung-deleted
-1	settler-watch-unread-router-kept
+1	settler-hung-left
 1	shem-part-proof
 1	spin-kick
 1	spin-stop
 1	spin-stop-lands
 1	stream
+1	stream-paths-bridge-invoke-long
+1	stream-paths-bridge-invoke-short
+1	stream-paths-bridge-stream-long
+1	stream-paths-bridge-stream-short
+1	stream-paths-golem-cli-invoke-long
+1	stream-paths-golem-cli-invoke-short
+1	stream-paths-rest-invoke-long
+1	stream-paths-rest-invoke-short
+1	stream-paths-rest-stream-long
+1	stream-paths-rest-stream-short
+1	stream-paths-router-http-long
+1	stream-paths-router-http-short
+2	stream-paths-self-test-liveness
+1	stream-paths-self-test-mutant-router-buffered
+2	stream-paths-self-test-parse-cli-invoke
+2	stream-paths-self-test-parse-rest-invoke
+2	stream-paths-self-test-parse-stream-lines
+2	stream-paths-self-test-parse-wrong
+2	stream-paths-self-test-router-http
+1	stream-paths-self-test-router-http-live
+2	stream-paths-self-test-shem-call
+2	stream-paths-self-test-shem-call-live
+2	stream-paths-self-test-shem-call-url
+2	stream-paths-self-test-shem-call-url-live
+1	stream-paths-shem-call-long
+1	stream-paths-shem-call-short
+1	stream-paths-shem-call-url-long
+1	stream-paths-shem-call-url-short
 1	throughput
 1	timer
 1	timer-frac
@@ -248,17 +332,15 @@
 1	trio-1
 1	trio-2
 1	typecheck
+1	undefined-names
+1	undefined-names mutant pool-count-kept caught
 1	unknown-actor-type
 1	unknown-actor-type-case
 1	unstartable-callee
 1	void-member-no-body
 1	void-member-other-waiter
-1	watch-held-slot
+1	watch-held-inbox
+1	watch-moved
+1	watch-new-call
 1	workspace
 1	xorder
-1	CLI-GL1 golem-local without the golem CLI exits 3 saying so
-1	CLI-GL2 golem-local with --golem-server not answering exits 3 saying so
-1	CLI-GL3 golem-local without --golem-server says nothing is kept past the command
-1	CLI-INIT-GL1-MUTANT init naming another copy of shem-golem is caught
-1	CLI-INIT-GL1 init --provider golem writes an application naming golem-local that installs (this package, the Golem Effect SDK), builds, passes its tests and answers on memory
-1	CLI-GL4 shem check with golem-local

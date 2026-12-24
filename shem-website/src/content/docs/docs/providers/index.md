@@ -55,8 +55,10 @@ Cloudflare also `shem/internal/options`).
 Every provider runs actors through the same host and function calls
 through the same executor, Effects and streaming Channels alike. So
 harnesses, whose model steps are streaming function calls, run on all of
-them. A crashed implementation is reported as a defect, and its call ends
-as interrupted.
+them. A crashed implementation, a function's or an actor handler's, is
+reported as a defect, and its call ends as interrupted: one report on
+every provider, `<function>: a defect; its call ends interrupted:
+<defect>`, or `<actor>/<key> <method>: ...` for an actor.
 
 A timer, or a call triggered at a time, never ends before its time on any
 provider. Fractional times are rounded up to the whole millisecond that
@@ -72,6 +74,51 @@ yield* sleepUntil(at)
 ```
 
 It keeps one law: after `sleepUntil(at)` ends, `Date.now() >= at`.
+
+### An attach's bound, where the attach is served
+
+Over HTTP an attach request waits at most `ATTACH_BOUND` (50 s), then
+answers "still running" while its invocation runs on (see
+[Long calls](/docs/guides/http/#long-calls-still-running)). By default
+`Http.handler` keeps that bound by its own clock and the provider lets
+the invocation go in process. A provider that serves the attach in
+another process applies the bound there instead, so that leaving is one
+answer from that process. If it were a second message sent beside the
+request's end, the runtime could reorder the two, and the invocation
+would be interrupted. It gets the bound as `AtBound` (from
+`shem/provider`), given to its port's `start`:
+
+```ts
+import type { AtBound } from "shem/provider"
+
+// In a port's start({ element, end, atBound }):
+atBound?.take()   // the provider keeps the bound; Http.handler will not
+const leaveAt = atBound === undefined ? undefined : Date.now() + atBound.bound
+// Send what is left of the bound with the attach, and with every
+// reconnect: Math.max(0, leaveAt - Date.now()).
+// The serving side then answers once, either with the end or with
+// "left", which the port passes on:
+//   end(exit)        the invocation ended
+//   atBound.left()   left at the bound, the invocation running on
+```
+
+A port that takes the bound keeps these laws:
+
+- It ends the attach exactly once, by `end` or by `left()`, never both,
+  and reports nothing after either.
+- It calls `left()` only once the serving side has let the attach go
+  with its invocation running on, so the abort that follows interrupts
+  nothing.
+- It counts the bound from the attach's start, and gives a reconnect
+  only what is left of it.
+
+The attach is then answered "still running" with the elements it gave,
+its invocation runs on, and the next attach hears the end. A provider
+whose attach is not built on a port does the same through the `Leave`
+it reads from the call's context (`AttachLeave`). It sets `taken` as
+the attach starts, and at the bound sets `leaving` and ends the call
+interrupted. Cloudflare's actor object applies the bound itself; memory
+and Effect Cluster decide leaving in process.
 
 Shem's guarantees are the same everywhere: an actor runs one turn at a
 time over its own state; each message is applied at least once (once
@@ -169,6 +216,10 @@ what you get.
   same 10 seconds and the same fence.
 - Golem compares agent names in kebab-case, hashes keys that would make
   an agent id over 512 bytes, and pins `effect` to its SDK's version.
+- Golem can refuse to move an agent to new code, and cannot stop one
+  short of deleting it. A deploy leaves such an agent where it is, says
+  so, and `shem deploy golem` exits 1; the agent serves on its old code,
+  its calls and its timers included, until a later deploy moves it.
 - Cloudflare stores large snapshots and wires in chunks of at most 60,000
   characters (a write still refused drops the wire, and its caller hears
   interruption; a trigger, kept first, is retried, as on memory and
@@ -208,15 +259,15 @@ what you get.
   Worker ([Deploys](/docs/guides/deploys/#when-the-callee-never-starts)).
   Past it the caller hears interruption if it has had elements of the
   call (as a caller whose run was lost after an element does
-  everywhere), or `Unavailable` (`NotStarted`, `ran: true`) if it has
+  everywhere), or `Unavailable` (`Unconfirmed`, `ran: true`) if it has
   had none; the call itself is not stopped: it goes on to its end. The
   case cannot arise on memory, SQLite or Golem. A caller whose callee
-  never starts hears `Unavailable`
-  (`NotStarted`) at its provider's first-call bound on every provider
-  ([Deploys](/docs/guides/deploys/#when-the-callee-never-starts)): not
-  run on Cluster, where the call is fenced, and run (perhaps) on
-  Cloudflare, where the Worker cannot tell whether its object opened
-  it. A streaming
+  never starts hears `Unavailable` at its provider's first-call bound
+  on every provider
+  ([Deploys](/docs/guides/deploys/#when-the-callee-never-starts)):
+  `NotStarted`, not run, on Cluster, where the call is fenced, and
+  `Unconfirmed`, run perhaps, on Cloudflare, where the Worker cannot
+  tell whether its object opened it. A streaming
   caller whose run was lost after it had an element hears interruption
   as on every provider (above); on Cloudflare that interrupts the call,
   so its later run stops at once. A caller cut off is given, as it
@@ -267,11 +318,11 @@ what you get.
   Deployed Cloudflare has no eviction that can be commanded from
   outside the Worker, so it is not offered. An Effect Cluster runner
   is restarted by its host (killing one is the test, and its shards
-  move). Golem ignores an interruption
-  or a simulated crash of an idle agent, and Shem's actor agents are
-  idle between turns, so restarting one actor between turns cuts
-  nothing (`restart` answers `"cut": false`); a cut lands only on an
-  agent mid-turn.
+  move). Golem drops an interruption of an idle agent, and Shem's actor
+  agents are idle between turns, so restarting one actor between turns
+  cuts nothing (`restart` reads its oplog after the command and answers
+  `"cut": false`); a cut lands only on an agent mid-turn. A simulated
+  crash leaves no record, so `--crash` answers `"cut": null`.
 
 **Known bugs:** what happens to work in flight when new code is deployed
 is designed (decision 409) but not yet built on any provider
@@ -361,8 +412,13 @@ Listing runs, applies and removes nothing:
   storage.
 - **Cloudflare**: one actor from its object, with no API; anything
   wider needs `api`, else 501.
-- **Golem**: 501 for now (its receipts are Golem agents, which it would
-  list).
+- **Golem**: receipts and functions' timed calls, which are agents,
+  through Golem's REST API (`cleanup`, else 501); one actor's timed
+  calls from its agent.
+
+On every provider an actor's timed calls are listed one actor at a time
+(its actor and key in scope): a wider listing leaves them out and says
+so (`actorTimers`).
 
 ## Following events
 
@@ -450,11 +506,11 @@ runs or never existed.
   object (or the function's), deleted in one storage write under the
   lock the alarm holds; the object's alarm is not reset (woken early,
   it finds nothing due).
-- **Golem**: through the router, a timed call is kept by a `ShemTimer`
-  agent of its own, named by its id, whose `cancel` and scheduled `fire`
-  Golem runs one at a time, listed by `shem calls`. Not yet: a
-  `triggerAt` made inside an actor or a function's worker answers a
-  reference that cancels nothing, and is not listed.
+- **Golem**: an actor method's timed call among the actor's own timers,
+  by its id, dropped by the actor; a function's by a timed worker of its
+  own, whose `cancelTimed` and scheduled `run` Golem runs one at a time,
+  the cancel a record `run` reads first. Made through the router or by
+  `triggerAt` inside an agent alike, and listed by `shem calls`.
 
 A provider without it answers 501 (exit 5).
 

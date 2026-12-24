@@ -402,6 +402,15 @@ EXAMPLES
   its mutant, and ShemTimer goes. This ticket's actor-own timers close
   when ticket 32 lands and its checks show them listed; nothing more is
   built for them here.
+- 2026-12-17: with ticket 32's A.3 (decision 504), Golem keeps an actor
+  method's timed call among the actor's own timers, by id, and
+  `GET /?calls` scoped to that actor and key lists them (its new
+  read-only `timed`), as `shem inspect` shows them; a function's timed
+  call is its timed worker's, listed by its `timedLook`. Decision 562
+  makes the one-actor-at-a-time listing the rule on every provider.
+  Checks: scripts/timers.mjs `golem-timers-listed`, scripts/calls.mjs;
+  run on Golem 2026-12-17 (175abc8f and
+  after, alone, load under 10): all pass.
 - 2026-12-19: the Golem timers that `ShemTimer` holds were checked for
   ticket 32 (an agent, on the coordinator's word; main-18: go). They
   are only the router's `Trigger-At` timed triggers, and `shem calls`
@@ -418,6 +427,28 @@ EXAMPLES
   Golem scheduled invocation). Ticket 32 lists them when it moves them
   into the actor's snapshot, and this ticket's criterion 11 closes on
   that ticket's checks, as the entry above says.
+- 2026-12-20: branch t67-on-32 (an agent, on main-18's go: cut from
+  receipt-retention, never pushed to it; parked until ticket 32 lands,
+  then merged, its Golem checks run in the first slot after). Both
+  listings were in place on this branch: an actor's timed calls from its
+  own timers (`timed`, one actor at a time, decision 562) and a
+  function's from the timer agents (`timedLook`, decision 599), a
+  `triggerAt` made inside an agent kept the same way as a router's
+  `Trigger-At`. Added:
+  - the router's two mappings moved into the core as
+    `actorTimedCalls` and `keeperTimedCalls` (internal/inspection.ts),
+    tested in test/cli-calls.ts CALLS15 with two compiled-module
+    mutants (an actor's timer id dropped; a keeper entry of any handle
+    listed), both failing it;
+  - scripts/calls.mjs `golem-calls-in-agent` (`intimer` makes a
+    `triggerAt` an hour ahead to `marker.mark` and to `stamp`: each
+    listed in its scope with its reference, gone once cancelled) and
+    `golem-calls-in-agent-fired` (due in 6 s: listed, then gone once
+    fired), written, not yet run;
+  - the Shem guide and the CLI guide's `shem calls` section say a
+    `triggerAt` made inside an agent is listed.
+  Supersedes for this design the work on branch t67-listing (main's
+  code), which stays parked.
 - 2026-12-20: this ticket's last piece rides in ticket 32 (main-18's
   ruling). Branch `t67-on-32` at 17405373, on ticket 32's tree
   (origin/receipt-retention-merge-safety at 765aaf1a), lists a `triggerAt`

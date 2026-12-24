@@ -1,4 +1,4 @@
-# The ok names of shem-cloudflare's suites run on their own (npm test, then npm run properties), each with how many times it is said;
+# The ok names of shem-cloudflare's suites run on their own (npm test, then npm run properties, SHEM_TEST_WIDTH=8), each with how many times it is said;
 # code/test-all.mjs checks a combined run against them. Made with node test-all.mjs --names shem-cloudflare (in code/).
 1	AB-CF1 an actor's attached caller whose acknowledgements lag (refused for 3 s) is given backpressure, not let go
 1	AB-CF2 a turn waiting for room for fewer elements than the caller acknowledges at a time
@@ -90,17 +90,18 @@
 1	ASB-CF5 letting go of 1,500 kept elements deletes them in batches, each its own write
 1	ASB-CF6 a caller reconnecting (/reattach) while an element is answered between reading what is kept and attaching
 1	ASB-CF7 a turn waiting for room for a caller cut off waits while the caller may come back, and goes on once its lease has lapsed 10 s and its call is fenced
-1	CD1 given a provider-less app and no wrangler.jsonc, deploy cloudflare --dry-run writes the entry, bundle and config to the outdir, runs wrangler deploy --dry-run --outdir, prints the outdir, writes nothing else in the project, and exits 0 (criterion 1)
-1	CD2 the generated config has the name, main, compatibility date and flags, the binding SHEM to ShemActor and the class declared in exports, SQLite-backed; the bundle runs on Miniflare with that config and answers shem call --url for every target as memory does (criterion 2)
+1	CD1 given a provider-less app and no wrangler.jsonc, deploy cloudflare --dry-run writes the entry, bundle and config to the outdir, runs wrangler deploy --dry-run --outdir, prints the outdir, writes nothing else in the project, and exits 0
+1	CD2 the generated config has the name, main, compatibility date and flags, the binding SHEM to ShemActor and the class declared in exports, SQLite-backed; the bundle runs on Miniflare with that config and answers shem call --url for every target as memory does
 1	CD3 an existing wrangler.jsonc with the binding is left byte for byte unchanged by a deploy (its main the generated bundle
-1	CD4 a first deploy writes wrangler.jsonc; adding an actor type to the app and deploying again changes neither its exports nor any byte of the config (criterion 4)
+1	CD4 a first deploy writes wrangler.jsonc; adding an actor type to the app and deploying again changes neither its exports nor any byte of the config
 1	CD5 refusals, each exit 2 with one shem
-1	CD6 a functions Layer that fails as the Worker starts exits 3 with the Layer's error, before any upload (Miniflare); Cloudflare refusing the Worker's startup at upload exits 3 too (criterion 9)
-1	CD7 Wrangler not signed in exits 4 before building, its credentials refused at upload exit 4; Cloudflare not reached exits 3; any other refusal exits 1, Wrangler's reason on stderr (criterion 10)
-1	CD8 a deploy prints only the URL on stdout; --json one object (provider, name, url, version, temporary; claimUrl and expires with --temporary); --name is passed to Wrangler; --target records the URL (criterion 11)
+1	CD6 a functions Layer that fails as the Worker starts exits 3 with the Layer's error, before any upload (Miniflare); Cloudflare refusing the Worker's startup at upload exits 3 too
+1	CD7 Wrangler not signed in exits 4 before building, its credentials refused at upload exit 4; Cloudflare not reached exits 3; any other refusal exits 1, Wrangler's reason on stderr
+1	CD8 a deploy prints only the URL on stdout; --json one object (provider, name, url, version, temporary; claimUrl and expires with --temporary); --name is passed to Wrangler; --target records the URL
 1	CD9 --entry deploys an entry the user wrote (the module not read), bundled and started as a generated one; with an entry of the user's there is no open-routes warning
 1	CF-DOC1 shem doctor --url against the Worker
 1	CF-DOC2 shem doctor --url against the Worker names each definition it does not serve
+1	CF-EP1 each of 17 ends a user's code can end with is answered its table status by the Worker
 1	CF-HB1 an actor's turn waits while its caller holds 10,000 elements unread, and is applied once the caller reads
 1	CF-HB2 a whole turn, and a single element, is admitted where nothing is held
 1	CF-HB3 the 8,000,000-character bound
@@ -123,7 +124,8 @@
 1	CF7 the worker answers as Http does
 1	CF8 a harness with a workspace (Workspace.files
 1	CF9 Effect code elsewhere calls Cloudflare-hosted actors with the client API
-1	CLI-CF1 on cloudflare-local, call, create, submit and trigger print and exit as on memory (keys and handles aside)
+1	CLI-CF1 on cloudflare-local, call, create, submit and trigger print and exit as on memory
+1	CLI-CF10 a stopping turn's defects that are no crash of a call (its handler throws, it calls while stopping, what it ends with does not encode) are said alike on memory and cloudflare-local
 1	CLI-CF2 cloudflare-local keeps keys and receipts across commands, in .shem/cloudflare/ of the package.json naming the app
 1	CLI-CF3 on cloudflare-local, an implementation importing a Node-only module exits 3 naming the import; a missing Miniflare exits 3; a module with its provider exits 2
 1	CLI-CF4 shem serve --provider cloudflare-local answers --url commands as serve on sqlite does
@@ -131,17 +133,22 @@
 1	CLI-CF6 shem check runs a command on memory, sqlite and cloudflare-local, each fresh, and they agree
 1	CLI-CF7 cloudflare-local's Durable Objects are SQLite-backed, as a deploy's config declares them
 1	CLI-CF8 the runtime's own stderr lines (workerd's warnings) reach the command's stderr as Shem's note lines, with and without --json, which shem output-schema accepts, where workerd's line as it is fails
+1	CLI-CF9 shem try on cloudflare-local
 1	CLI-INIT-CF1 init --provider cloudflare writes an application that installs (this package, esbuild, Miniflare, Wrangler), builds and passes its tests
 1	CLI-INIT-CF2 with no flags it runs on cloudflare-local
 1	CLI-INIT-CF3 its shem serve (cloudflare-local) answers call over --url, the created key's state kept
 1	CR1 deployments cloudflare --json runs wrangler deployments list --json (the Worker named
-1	CR2 rollback cloudflare <id> --yes runs wrangler rollback <id> with a message (--message, else shem rollback) and --yes, passes Wrangler's output to stderr with the state note, and prints the deployment now current as deployments --json lists it; left out, <to> is the one before the current (criterion 6)
-1	CR3 rollback cloudflare --dry-run asks Wrangler only for the deployments and prints the one it would make current with dryRun; <to> naming no deployment, or the current one, exits 2 before Wrangler rolls back (criteria 4 and 5)
-1	CR4 Wrangler signed out or its credentials refused exits 4, Cloudflare not reached exits 3, a rollback Cloudflare refuses (a Durable Object class change) exits 1 with its reason, no Wrangler exits 2 naming how to install it (criteria 5 and 7)
+1	CR2 rollback cloudflare <id> --yes runs wrangler rollback <id> with a message (--message, else shem rollback) and --yes, passes Wrangler's output to stderr with the state note, and prints the deployment now current as deployments --json lists it; left out, <to> is the one before the current
+1	CR3 rollback cloudflare --dry-run asks Wrangler only for the deployments and prints the one it would make current with dryRun; <to> naming no deployment, or the current one, exits 2 before Wrangler rolls back
+1	CR4 Wrangler signed out or its credentials refused exits 4, Cloudflare not reached exits 3, a rollback Cloudflare refuses (a Durable Object class change) exits 1 with its reason, no Wrangler exits 2 naming how to install it
 4	Cloudflare
 1	Cloudflare under the storage limits shim, the k-th write of each kind refused
 1	Cloudflare, an object aborted at a generated storage write
-1	DROP306-CF an element that arrives after its stream's end is dropped on Cloudflare
+1	DROP306-CF a stream's element that arrives after its end is heard before the end on Cloudflare
+1	EC-CF1 an actor's object evicted with a turn under way
+1	EC-CF2 an actor's object evicted idle
+1	EC-CF3 an actor's object evicted while a call on it waits on a function
+1	EC-CF4 the Worker keeps nothing of an eviction once read
 1	ECR-CF1 the control
 1	ECR-CF2 the turn answering the second element (before another call) refused once by the storage, then applied again
 1	EMC-CF1 an actor's object evicted mid-call
@@ -159,7 +166,7 @@
 1	LS-1 a caller cut off whose lease lapses is fenced 10 s on, not 15 minutes
 1	LS-2 a caller cut off 12 s while its lease is renewed keeps its call, and hears every element once
 1	MCB-CF1 a caller that has had elements, its object then lost and never reached again, hears interruption at the mid-call bound, not before
-1	MCB-CF2 a caller that has had no element, its object then lost and never reached again, hears Unavailable, NotStarted, ran, at the mid-call bound, not before
+1	MCB-CF2 a caller that has had no element, its object then lost and never reached again, hears Unavailable, Unconfirmed, ran, at the mid-call bound, not before
 1	MCB-CF3 a midCallBound that is not a duration greater than zero and at most 15 minutes is refused by host, naming it
 1	PCF1 Cloudflare
 1	PCF2 Cloudflare
@@ -170,7 +177,7 @@
 1	RA-CF5 test/properties-refusals.mjs's counterexample
 1	RB-CF1 a caller reconnecting more than a minute after its call ended hears the call's real end, kept in storage
 1	RB-CF2 an object evicted again between the call's end and the caller's reconnect
-1	RB-CF3 a caller that cannot reach its object for its mid-call bound, set on host to 100 s, hears Unavailable, NotStarted, ran, and waits no longer; its lease then lapses, and the call is fenced
+1	RB-CF3 a caller that cannot reach its object for its mid-call bound, set on host to 100 s, hears Unavailable, Unconfirmed, ran, and waits no longer; its lease then lapses, and the call is fenced
 1	RD-CF a turn whose commit puts and deletes, only its delete refused at once, is applied once
 1	RD-CF a turn whose commit puts and deletes, only its delete refused late, is applied once
 1	RO-CF a later call to an actor whose turn the storage refuses lands after the refused one, never first
@@ -193,7 +200,7 @@
 1	SB-CF4 a caller cut off for good while the call, run again, streams more than the run may hold
 1	SB-CF5 an element longer than 8,000,000 characters, to a caller cut off
 1	SB-CF6 a run waiting for room for a long element after two short ones, fewer than its connected caller acknowledges at a time
-1	SB-CF7 a caller that has had elements of the call, then cannot reach its object again past its mid-call bound, hears interruption, as a caller whose run was lost after it had an element does on every provider, not Unavailable NotStarted
+1	SB-CF7 a caller that has had elements of the call, then cannot reach its object again past its mid-call bound, hears interruption, as a caller whose run was lost after it had an element does on every provider, not Unavailable Unconfirmed
 2	SQLite-backed limits
 1	SR-CF1 a run full of elements its attached caller has had, every acknowledgement refused for 3 s
 1	SR-CF2 a run full of elements its caller has had, its acknowledgements refused, and the caller's answer cut off
@@ -227,7 +234,7 @@
 1	T22-CF2 the control
 1	T22-CF3 a functions Layer that fails, or dies, stops the Worker starting, with memory's error
 1	T22-CF4 a Layer that cannot be built at startup (asynchronous) is built on the first /fn/ request, answered its error; actor routes and /call are served meanwhile
-1	T22-CF5 a functions Layer that never finishes building leaves actor routes and /call served; a /fn/ call waits on it 30 s, then is answered 503 with Retry-After; through Http.provider, a function's triggerAt dies naming the 503 rather than waiting for ever
+1	T22-CF5 a functions Layer that never finishes building leaves actor routes and /call served; a /fn/ call waits on it 30 s, then is answered 503, Unavailable NotStarted (ran
 1	T22-CF6 a Layer that dies with its own error mentioning the global scope stops the Worker starting (only workerd's refusal defers the build); the control, a build workerd refuses at startup, is built on the first /fn/ request
 1	T23-CF1 the Worker serves /fn/<name> as Http.handler does
 1	T23-CF2 through Http.provider
@@ -240,6 +247,19 @@
 1	T25-CF2 the caller gone at once and the actor's object evicted before the time
 1	T25-CF3 the runtime restarted before the time
 1	T25-CF4 through Http.provider, the caller gone once Actor.client(A).m.triggerAt returns
+1	T32-CF1 storage returns to its size over N submits once their retention has passed; attach before the deadline works, after the deletion fails with ReceiptNotFound
+1	T32-CF10 retries timed around the record's deletion
+1	T32-CF11 an attach issued during its actor's long turn answers within ATTACH_PAST_TURN of the turn's end
+1	T32-CF12 over HTTP
+1	T32-CF13 over HTTP an attach past ATTACH_BOUND answers still running, its invocation running on, and Http.provider attaches again to the end
+1	T32-CF2 an invocation running past the retention attaches, and its record goes the retention after its end
+1	T32-CF3 a receipt never submitted, or holding another method's handle, fails with ReceiptNotFound
+1	T32-CF4 over HTTP, 404 tagged ReceiptNotFound (a stream's too); a stream's record and elements deleted after its retention
+1	T32-CF5 an attach at or past the stamped deadline fails with ReceiptNotFound while the record is still stored
+1	T32-CF6 a submission's own retention (Invocation.withRetention, the Receipt-Retention header) keeps its record that long; the host's otherwise; a header that is no whole number of ms is refused, 400
+1	T32-CF7 the alarm reads only the records due, never every record kept
+1	T32-CF8 a retry (an attach) while the call runs
+1	T32-CF9 a retry after the call ended, within its retention
 1	T61-CF1 the Worker answers each operation of Http.openApi's document, from its examples, as Http.handler does
 1	T62-CF1 shem mcp --url to the Worker, with no module, offers the write tools; a method's call, a stream and a failure answer as against Http.handler
 1	T65-CF1 with an inspection verifier and the account API, GET /counter lists the counters only (no desk, ticker, function, call or lease object), in key order, with created no later than active and the turn; every POST route answers without the token
@@ -249,15 +269,15 @@
 1	T65-CF5 with a verifier and no account API, GET /counter is 501 with Cache-Control
 1	T66-CF1 GET /counter/<key> shows the counter's state as the calls left it (start 1, next twice
 1	T66-CF2 a key never created (an arg
-1	T66-CF3 without a verifier, GET /counter/<key> is 403 (inspection is not enabled)
+1	T66-CF3 without a verifier, GET /counter/<key> is 403
 1	T67-CF1 with a verifier and no account API, GET /?calls for one actor lists, from its object alone, a submitted call ended with its receipt and key and a call at a time pending with its due time and key; listing twice is the same and the counter's state is as it was
-1	T67-CF2 without the account API, the whole application, an actor type and a function are 501 with Cache-Control: no-store, naming the API; a refused or missing token 401; a query it cannot read 400
-1	T67-CF3 with the account API, GET /?calls lists the whole application's kept calls from every object it lists (a function call at a time too), by actor type and function, paged by one each once, timed calls first by due time
-1	T67-CF4 without a verifier, GET /?calls is 403 (inspection is not enabled)
+1	T67-CF2 without the account API, the whole application, an actor type and a function are 501 with Cache-Control
+1	T67-CF3 with the account API, GET /?calls lists the whole application's kept calls from every object it lists (a function call at a time too), an actor's timed calls left out and said to be listed one actor at a time (decision 391), by actor type and function, paged by one each once, timed calls first by due time
+1	T67-CF4 without a verifier, GET /?calls is 403
 1	T68-CF1 the Worker's GET /?events is 501 (Cache-Control
 1	T68-CF2 each object logs each event as Shem's event log line
 1	T68-CF3 shem events --wrangler <worker> (a stand-in wrangler printing those log lines as wrangler tail --format json prints invocations) prints the same lines, scoped
-1	T68-CF4 without a verifier, the Worker's GET /?events is 403 (inspection is not enabled)
+1	T68-CF4 without a verifier, the Worker's GET /?events is 403
 1	T69-CF1 the Worker's GET /<actor>/<key>/history is 501 (no-store; unsupported history; instead shem inspect; an object keeps its latest snapshot only) behind its verifier (401 without the token), after 404 and 400; reading changes nothing; shem history --url exits 5 with the reason
 1	T69-CF2 without a verifier, the Worker's GET /<actor>/<key>/history is 403 (inspection is not enabled), and shem history --url exits 4
 1	T70-CF1 a call parked on a request (an alarm's hour-long timer) is cancelled
@@ -266,7 +286,7 @@
 1	T71-CF2 a timer that fired answers cancelled false and its effect stands; an id never made, or another method's, answers false; 404 no actor, 404 NoSuchMethod, 400 a key that does not decode or a path not URI-encoded
 1	T71-CF3 a function triggered at a time through /fn/<name> answers its reference and Shem-Timer; cancelled true, again false; never runs past its time, after a restart; the one left alone runs; fired answers false; an id never made false
 1	T71-CF4 a function triggered at a time by Effect code in a function object answers its reference; cancelled there by Invocation.cancelTimer (true, then false), or through the Worker's route (true, again false), it never runs, after a restart too; the one left alone runs
-1	T71-CF5 racing a cancel against the firing (actor and function timers, cancels sent around the due time)
+1	T71-CF5 racing a cancel against the firing
 1	TAF-CF1 a /fn/ request with a bad Trigger-At while the functions Layer is still building
 1	TAF-CF2 a /fn/ request with a bad Trigger-At whose functions Layer failed to build
 1	TAF-CF3 POST /call with a bad Trigger-At
@@ -280,6 +300,12 @@
 1	TS-CF2 a caller torn whose stop the object takes but cannot store (the storage refuses to forget the call for 4 s), its object then evicted
 1	TS-CF3 a function calling an actor's stream interrupts it (its caller's timeout) while the actor's object refuses the interruption for 4 s, without the request-signal flag
 1	TS-CF4 an actor's interruption whose turn the storage refuses
+1	attach-bound (Cloudflare) control
+1	attach-bound (Cloudflare) mutant leave-beside-the-end caught by T32-CF13
+1	attach-bound (Cloudflare) mutant leave-interrupts caught by T32-CF13
+1	attach-bound (Cloudflare) mutant object-never-leaves caught by T32-CF13
+1	check-seed control
+1	check-seed mutant check-seed-unshared caught by CLI-CF10
 2	cloudflare consistency
 1	cloudflare deploys
 1	cloudflare faults
@@ -290,4 +316,8 @@
 1	delivery on Cloudflare, the callee to its caller
 4	equal constructor arguments, however their key is spelled, reach one Durable Object through the Worker
 4	every accepted actor and method name reaches its actor through the Worker as through Http.handler
+1	evict-cut-mutant count-after-abort
+1	evict-cut-mutant never-counted
+1	evict-cut-mutant requests-counted
+1	evict-cut-mutants
 4	the Worker's routes give each request the status Http.handler gives

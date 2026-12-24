@@ -15,11 +15,14 @@ import { Effect, Layer, Schema, Scope } from "effect"
 import { Actor, Http, ShemProvider } from "../src/shem/index.js"
 import { eventLog } from "../src/shem/internal/inspection.js"
 import { turnText } from "../src/shem/cli/history.js"
-import { historyOfOplog, jsonDocuments, oplogDocumentOfHost, oplogDocumentOfRest, oplogDocuments, queuedOfOplog } from "../src/shem/internal/history.js"
-import { keptCall } from "../src/shem/internal/inspection.js"
+import { oplogEvents } from "../src/shem/cli/events.js"
+import { historyOfOplog, jsonDocuments, oplogDocumentOfHost, oplogDocumentOfRest, oplogDocuments, queuedCallsOfOplog, queuedOfOplog } from "../src/shem/internal/history.js"
+import { callPageFrom, keptCall } from "../src/shem/internal/inspection.js"
+import { callLine } from "../src/shem/cli/calls.js"
 import { runWithChildren, type Spawn } from "./children.js"
 import { capturedPromise as run, checked, type Captured } from "./cli-capture.js"
 import { anonRequest } from "./anon.js"
+import { deliverInput, enveloped, rpcRequest } from "./golem-oplog.js"
 import { tempDir } from "./temp.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
@@ -45,8 +48,7 @@ const k0 = 'arg:{"start":0}'
 let index = 0
 const doc = (entry: Record<string, unknown>) => ({ $type: "agent.oplog", index: ++index, attribution: { type: "Agent" }, entry })
 const time = (s: number) => `2026-12-17T10:00:${String(s).padStart(2, "0")}.000Z`
-/** A typed value holding one string field, as Golem shows a method's input `{ wire: string }`. */
-const input = (wire: unknown) => ({ graph: { root: 0, defs: [] }, value: { kind: "record", value: { fields: [{ kind: "string", value: JSON.stringify(wire) }] } } })
+const input = deliverInput
 const log = (s: number, line: Record<string, unknown>) => doc({ type: "Log", timestamp: time(s), level: "Stdout", context: "", message: `${eventLog(line as never)}\n`, traceContext: null })
 /** An actor agent's snapshot (shem-golem's `State`, its `host` the actor's `HostSnapshot` as JSON). */
 const snapshotOf = (state: unknown, turn: number) => ({ type: "Json", data: { key: k0, host: JSON.stringify({ node: { state, children: {} }, outgoing: {}, incoming: {}, turn }), timers: [] } })
@@ -71,8 +73,8 @@ const counterOplog = () => {
     doc({ type: "Create", timestamp: time(0), agentId: { componentId: "x", agentId: `ShemCounter("${k0}")` }, ownerKind: "component-agent", agentMode: "durable", componentRevision: 0, env: {}, createdBy: "a", environmentId: "e", componentSize: 1, initialTotalLinearMemorySize: 1, initialActivePlugins: [], localAgentConfig: [], instanceId: "i" }),
     deliver(1, { t: "init", argument: { start: 0 } }, "k-0"), ev(1, "init", {}), finished(1), ...saved(1, { n: 0 }, 0),
     deliver(2, add, "k-1"), ev(2, "invoke", { method: "add", handle: "c-1" }), ev(2, "end", { handle: "c-1", end: "result" }),
-    doc({ type: "Start", timestamp: time(2), parentStartIndex: null, functionName: "golem:agent/host::invoke", invocationId: null, observationalOwner: null,
-      request: { graph: {}, value: { kind: "record", value: { fields: [{ kind: "string", value: "ShemInbox(\"i-1\")" }, { kind: "string", value: "finishCall" }, { kind: "string", value: JSON.stringify({ t: "end", handle: "c-1", exit: { _tag: "Success", value: 2 }, toCaller: true }) }] } } },
+    doc({ type: "Start", timestamp: time(2), parentStartIndex: null, functionName: "golem::rpc::wasm-rpc::invoke", invocationId: null, observationalOwner: null,
+      request: rpcRequest("ShemInbox(\"i-1\")", "finish", { value: JSON.stringify({ t: "end", handle: "c-1", exit: { _tag: "Success", value: 2 }, toCaller: true }), holder: JSON.stringify({ name: "ShemCounter(\"x\")" }) }),
       durableFunctionType: { type: "WriteRemote" }, spanStarted: null, denial: null }),
     finished(2), ...saved(2, { n: 2 }, 1),
     deliver(3, next, "k-2"), ev(3, "invoke", { method: "next", handle: "c-2" }), ev(3, "end", { handle: "c-2", end: "result" }), finished(3), ...saved(3, { n: 3 }, 2),
@@ -344,30 +346,141 @@ cat ${JSON.stringify(join(dir, "oplog.txt"))}
     const b = { t: "invoke", handle: "h-b", method: "next", argument: null, key: "kb", replyTo }
     const long = "arg:" + JSON.stringify({ start: "x".repeat(300) })
     const d = trigger("wt-d", "kd")
+    let omittedQueued: { index: number } = undefined as never
     const docs = [
       doc({ type: "Create", timestamp: time(0) }),
       queued(1, a, "ga"), queued(2, b, "gb"), queued(3, c, "gc"), queued(4, { t: "~keyed", key: long, wire: JSON.stringify(d) }, "gd"), queued(5, e),
       doc({ type: "PendingAgentInvocation", timestamp: time(6), invocation: { type: "ManualUpdate", targetRevision: 2 } }),
-      doc({ type: "Omitted", entryType: "PendingAgentInvocation", timestamp: time(7), size: 3_000_000 }),
+      omittedQueued = doc({ type: "Omitted", entryType: "PendingAgentInvocation", timestamp: time(7), size: 3_000_000 }),
       started(8, a, "ga"), finished(8),
       doc({ type: "CancelPendingInvocation", timestamp: time(9), idempotencyKey: "gc" }),
       started(10, e), finished(10),
       queued(11, f, "gf")
     ]
-    const want = [{ wire: b, at: time(2) }, { wire: d, at: time(4), key: long }, { wire: f, at: time(11) }]
-    assert.deepEqual(queuedOfOplog(docs as never), want, "queued: not started (by Golem's key, or the wire where none), not cancelled; an update and an omitted entry not listed")
+    const want = [{ wire: b, at: time(2) }, { wire: d, at: time(4), key: long }, { omitted: 3_000_000, at: time(7), index: omittedQueued.index }, { wire: f, at: time(11) }]
+    assert.deepEqual(queuedOfOplog(docs as never), want, "queued: not started (by Golem's key, or the wire where none), not cancelled; an update not listed, an omitted entry listed by its oplog index (HI15)")
     // (as Golem's REST API pages it, which Golem's router reads)
     const viaRest = docs.map((x) => oplogDocumentOfRest({ type: "Included", oplogIndex: x.index, attribution: x.attribution, entry: x.entry })!)
     assert.deepEqual(queuedOfOplog(viaRest), want, "the same through the REST API's items")
     // (as the router lists them: a trigger is a kept call, a request a caller waits on is not)
-    const listed = queuedOfOplog(docs as never).flatMap((q) => { const k = keptCall({ kind: "actor", actor: "counter", key: q.key ?? k0 }, q.wire as never, undefined, Date.parse(q.at)); return k === undefined ? [] : [k] })
+    const listed = queuedOfOplog(docs as never).flatMap((q) => { if (!("wire" in q)) return []; const k = keptCall({ kind: "actor", actor: "counter", key: q.key ?? k0 }, q.wire as never, undefined, Date.parse(q.at)); return k === undefined ? [] : [k] })
     assert.deepEqual(listed, [
       { kind: "triggered", target: { actor: "counter", key: long, method: "add" }, handle: "wt-d", status: "pending", idempotencyKey: "kd", submitted: time(4) },
       { kind: "triggered", target: { actor: "counter", key: k0, method: "add" }, handle: "wt-f", status: "pending", idempotencyKey: "kf", submitted: time(11) }
     ])
-    assert.deepEqual(queuedOfOplog([...docs, started(12, f, "gf"), started(13, b, "gb"), started(14, d, "gd")] as never), [], "each started: none queued")
+    const allStarted = [...docs, started(12, f, "gf"), started(13, b, "gb"), started(14, d, "gd")]
+    assert.deepEqual(queuedOfOplog(allStarted as never), [want[2]], "each started: none queued by key; the omitted entry, which no start can be matched to (G59), stays")
+    assert.deepEqual(queuedCallsOfOplog(allStarted as never, "counter", `ShemCounter("${k0}")`, k0, 0), [], "Golem counting none pending: none listed (HI15)")
   }
   ok("HI12 an actor agent's queued calls from its oplog (Golem's router, GET /?calls): each deliver queued and not yet started (by Golem's idempotency key, else by its wire) nor cancelled, with when it was queued and a ~keyed wire's actor key; listed as triggered calls with their idempotency keys, a request a caller waits on left out; the same through the REST API's items")
+  // ---------------------------------------------------------------- HI13 a body of a protocol the reader does not know
+  {
+    index = 0
+    const add = { t: "invoke", handle: "c-1", method: "add", argument: { by: 2 }, key: k0, replyTo }
+    const next = { t: "invoke", handle: "c-2", method: "next", argument: null, key: k0, replyTo }
+    const end = JSON.stringify({ t: "end", handle: "c-2", exit: { _tag: "Success", value: 3 }, toCaller: true })
+    const p4 = (s: number, wire: unknown, idem: string) => doc({ type: "AgentInvocationStarted", timestamp: time(s),
+      invocation: { type: "AgentMethodInvocation", idempotencyKey: idem, methodName: "deliver", functionInput: input(wire, 4), traceId: "t", traceStates: [], invocationContext: [] }, walletPin: {} })
+    const docs = [
+      doc({ type: "Create", timestamp: time(0) }),
+      deliver(1, { t: "init", argument: { start: 0 } }, "k-0"), finished(1),
+      p4(2, add, "k-1"), finished(2),
+      deliver(3, next, "k-2"),
+      doc({ type: "Start", timestamp: time(3), functionName: "golem::rpc::wasm-rpc::invoke", request: rpcRequest("ShemInbox(\"i-1\")", "finish", { value: end, holder: "{}" }, 4) }),
+      finished(3)
+    ]
+    const h = historyOfOplog(docs as never)
+    assert.deepEqual(h.turns.map((t) => [t.input, t.sent]), [
+      [{ wire: "init", argument: { start: 0 } }, []],
+      [{ unread: "protocol 4, unread" }, []],
+      [{ wire: "invoke", method: "next", handle: "c-2", argument: null }, [{ to: "ShemInbox(\"i-1\")", unread: "protocol 4, unread" }]]
+    ], "a protocol-4 deliver and a protocol-4 finish: each named unread, neither skipped nor read as protocol 5")
+    assert.deepEqual(h.turns.flatMap(turnText).filter((l) => l.includes("unread")).map((l) => l.replace(/^turn \d+ +\S+ +/, "")), ["(protocol 4, unread)", "  -> ShemInbox(\"i-1\") (protocol 4, unread)"])
+    assert.deepEqual(oplogEvents(docs as never, "counter", k0).map((e) => [e.wire, e.method ?? e.unread ?? null]),
+      [["init", null], ["unread", "protocol 4, unread"], ["invoke", "next"], ["unread", "protocol 4, unread"]], "shem events --golem: the same, named")
+  }
+  ok("HI13 a deliver, or a host call's finish, whose envelope names a protocol the reader does not know (4) is a named entry in the history and in shem events --golem (protocol 4, unread), never skipped and never read as the known protocol (5)")
+  // ---------------------------------------------------------------- HI14 a queued call of a protocol the reader does not know
+  {
+    index = 0
+    const trigger = { t: "invoke", handle: "wt-a", method: "add", argument: { by: 1 }, key: "ka", replyTo: { kind: "void" } }
+    const queued = (s: number, wire: unknown, idem: string, p: number) => doc({ type: "PendingAgentInvocation", timestamp: time(s),
+      invocation: { type: "AgentMethodInvocation", idempotencyKey: idem, methodName: "deliver", functionInput: input(wire, p), traceId: "t", traceStates: [], invocationContext: [] } })
+    const agent = `ShemCounter("${k0}")`
+    const docs = [doc({ type: "Create", timestamp: time(0) }), queued(1, trigger, "g-5", 5), queued(2, trigger, "g-4", 4)]
+    const listed = queuedCallsOfOplog(docs as never, "counter", agent, k0)
+    assert.deepEqual(listed, [
+      { kind: "triggered", target: { actor: "counter", key: k0, method: "add" }, handle: "wt-a", status: "pending", idempotencyKey: "ka", submitted: time(1) },
+      { kind: "unread", target: { agent, actor: "counter", key: k0 }, handle: "g-4", status: "pending", unread: "protocol 4, unread", submitted: time(2) }
+    ], "GET /?calls: the protocol-4 call listed by its agent and Golem's key, unread, not skipped")
+    // (in a listing scoped to the actor, and of its kind; once it starts, by Golem's key, no longer listed)
+    const page = callPageFrom(listed, { scope: { actor: "counter", key: k0 }, state: "pending", kinds: ["unread"], limit: 10 })
+    assert.deepEqual(page.calls.map((c) => c.handle), ["g-4"])
+    const started = doc({ type: "AgentInvocationStarted", timestamp: time(3), invocation: { type: "AgentMethodInvocation", idempotencyKey: "g-4", methodName: "deliver", functionInput: input(trigger, 4), traceId: "t", traceStates: [], invocationContext: [] }, walletPin: {} })
+    assert.deepEqual(queuedCallsOfOplog([...docs, started] as never, "counter", agent, k0).map((c) => c.kind), ["triggered"])
+    // (shem calls prints it as such)
+    assert.equal(callLine(listed[1]!), `unread     pending   ${agent}  g-4  (protocol 4, unread)`)
+  }
+  ok("HI14 a queued call whose envelope names a protocol the reader does not know is listed (GET /?calls, shem calls) by its agent and Golem's idempotency key, unread with its reason, never skipped; scoped to its actor, and gone once it starts")
+  // ---------------------------------------------------------------- HI15 a queued entry whose body Golem left out
+  {
+    index = 0
+    const trigger = { t: "invoke", handle: "wt-a", method: "add", argument: { by: 1 }, key: "ka", replyTo: { kind: "void" } }
+    const agent = `ShemCounter("${k0}")`
+    const queued = (s: number) => doc({ type: "PendingAgentInvocation", timestamp: time(s),
+      invocation: { type: "AgentMethodInvocation", idempotencyKey: "g-5", methodName: "deliver", functionInput: input(trigger), traceId: "t", traceStates: [], invocationContext: [] } })
+    const omitted = (s: number) => doc({ type: "Omitted", entryType: "PendingAgentInvocation", timestamp: time(s), size: 3_000_000 })
+    const docs = [doc({ type: "Create", timestamp: time(0) }), omitted(1), queued(2), omitted(3)]
+    const unread = (i: number, s: number) => ({ kind: "unread", target: { agent, actor: "counter", key: k0 }, handle: String(i), status: "pending", unread: "body not recorded by Golem (3000000 bytes) (G59: its start can't be matched)", submitted: time(s) })
+    const triggered = { kind: "triggered", target: { actor: "counter", key: k0, method: "add" }, handle: "wt-a", status: "pending", idempotencyKey: "ka", submitted: time(2) }
+    // (Golem's count of pending invocations unknown: each listed; three pending: both; two: the newer only; one: none)
+    assert.deepEqual(queuedCallsOfOplog(docs as never, "counter", agent, k0), [unread(2, 1), triggered, unread(4, 3)], "each listed, by its oplog index, unread")
+    assert.deepEqual(queuedCallsOfOplog(docs as never, "counter", agent, k0, 3), [unread(2, 1), triggered, unread(4, 3)])
+    assert.deepEqual(queuedCallsOfOplog(docs as never, "counter", agent, k0, 2), [triggered, unread(4, 3)], "the newest, as many as Golem's count leaves room for")
+    assert.deepEqual(queuedCallsOfOplog(docs as never, "counter", agent, k0, 1), [triggered])
+    assert.equal(callLine(queuedCallsOfOplog(docs as never, "counter", agent, k0)[0]!), `unread     pending   ${agent}  2  (body not recorded by Golem (3000000 bytes) (G59: its start can't be matched))`)
+  }
+  ok("HI15 a queued call whose body Golem left out (G59: no key, its start not matched) is listed unread by its oplog index, never skipped: while Golem's count of the agent's pending invocations leaves room for it beyond those the oplog shows by key, the newest first")
+  // ---------------------------------------------------------------- HI16 Shem's own control wires (GOLEM_CONTROL_WIRES)
+  {
+    index = 0
+    const agent = `ShemCounter("${k0}")`
+    const next = { t: "invoke", handle: "c-2", method: "next", argument: null, key: k0, replyTo }
+    const later = { t: "invoke", handle: "c-9", method: "add", argument: { by: 4 }, key: "k9", replyTo: { kind: "void" } }
+    const tick = { t: "~tick", at: 1_797_645_693_326, p: 5 }
+    const start = (s: number, functionName: string, request: unknown) => doc({ type: "Start", timestamp: time(s), functionName, request })
+    const pendingTick = (s: number, idem: string) => doc({ type: "PendingAgentInvocation", timestamp: time(s),
+      invocation: { type: "AgentMethodInvocation", idempotencyKey: idem, methodName: "deliver", functionInput: input(tick), traceId: "t", traceStates: [], invocationContext: [] } })
+    const docs = [
+      doc({ type: "Create", timestamp: time(0) }),
+      deliver(1, { t: "init", argument: { start: 0 } }, "k-0"), ev(1, "init", {}), finished(1),
+      // (a call that ends, and its end kept: a wake-up scheduled to let it go, `~receipts`, and a waker's `~tick`; a
+      // wire sent to be applied later, `~later`, shown as the wire it carries)
+      deliver(2, next, "k-2"), ev(2, "invoke", { method: "next", handle: "c-2" }), ev(2, "end", { handle: "c-2", end: "result" }),
+      start(2, "golem::rpc::wasm-rpc::schedule_invocation", rpcRequest(agent, "deliver", { wire: JSON.stringify({ t: "~receipts", p: 5 }) })),
+      start(2, "golem::rpc::wasm-rpc::invoke", rpcRequest("ShemWaker(\"w\")", "deliver", { wire: JSON.stringify(tick) })),
+      start(2, "golem::rpc::wasm-rpc::invoke", rpcRequest("ShemCounter(\"k9\")", "deliver", { wire: JSON.stringify({ t: "~later", at: 9, wire: JSON.stringify(later), p: 5 }) })),
+      finished(2),
+      // (the wake-ups: no turn; the timer a tick fires, a turn of its own, from its event line)
+      deliver(3, { t: "~receipts", p: 5 }, "k-3"), finished(3),
+      deliver(4, tick, "k-4"), ev(4, "invoke", { method: "add", handle: "tm-1" }), finished(4),
+      deliver(5, { t: "~keyed", key: k0, wire: JSON.stringify(tick) }, "k-5"), finished(5),
+      pendingTick(6, "g-6"), pendingTick(7, "g-7"), doc({ type: "AgentInvocationStarted", timestamp: time(8), invocation: { type: "AgentMethodInvocation", idempotencyKey: "g-6", methodName: "deliver", functionInput: input(tick), traceId: "t", traceStates: [], invocationContext: [] }, walletPin: {} }), finished(8)
+    ]
+    const h = historyOfOplog(docs as never)
+    assert.deepEqual(h.turns.map((t) => [t.input.wire, t.input.method ?? null, t.input.handle ?? null, t.sent.map((x) => [x.to, x.wire ?? x.unread, x.handle ?? null])]), [
+      ["init", null, null, []],
+      ["invoke", "next", "c-2", [["external", "end", "c-2"], ["ShemCounter(\"k9\")", "invoke", "c-9"]]],
+      ["invoke", "add", "tm-1", []]
+    ], "a history: no turn and no wire sent for a control wire; a ~later's wire sent as the wire it carries; the timer a tick fires a turn of its own")
+    assert.ok(!h.turns.flatMap(turnText).some((l) => l.includes("unread")), "nothing read as unread")
+    assert.deepEqual(oplogEvents(docs as never, "counter", k0).map((e) => [e.wire, e.method ?? null]), [["init", null], ["invoke", "next"], ["end", null], ["invoke", "add"]],
+      "shem events --golem: no line for a control wire, as on Cluster and Cloudflare")
+    // (queued: a wake-up is no call, listed by none, but one of the agent's pending invocations Golem counts)
+    assert.deepEqual(queuedOfOplog(docs as never), [{ control: "~tick", at: time(7), golemKey: "g-7" }])
+    assert.deepEqual(queuedCallsOfOplog(docs as never, "counter", agent, k0, 1), [], "GET /?calls lists no wake-up")
+  }
+  ok("HI16 Shem's own control wires (GOLEM_CONTROL_WIRES: a ~tick, ~receipts, a ~keyed ~tick) are no turn, no wire sent, no event and no listed call, as on Cluster and Cloudflare; never unread; a ~later's wire is shown sent as the wire it carries, and the timer a tick fires is a turn of its own")
   ok("HI8 an agent Golem does not have exits 2 (no actor with that key), golem failing or missing exits 3 with its stderr and a shem: line; documents are read whatever surrounds them; an oplog that starts after creation says where; an omitted input shows its size")
   // ---------------------------------------------------------------- HI9 help
   {

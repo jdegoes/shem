@@ -32,19 +32,34 @@
  *   how a provider waits for a timer's or a triggered call's time.
  * - `SnapshotUndecodable`, `ActorHost.refuse`, `unavailableExit` (ticket 13): an actor whose snapshot the code now
  *   running cannot read is not hosted; `refuse` answers what comes for it, as every provider must.
+ * - `notStartedFields`, `unconfirmedFields`, `notStartedExit`, `unconfirmedExit` (decision 596): an `Unavailable`
+ *   whose reason fixes `ran`, made without one (`NotStarted`: the call did not begin; `Unconfirmed`: the provider cannot
+ *   confirm its outcome); `passedOn`, one a call the caller's call made met (`via: "callee"`, `ran: true`); `lawful`,
+ *   whether fields keep the laws.
  */
 export { ActorHost, SnapshotUndecodable, mapExit, methodOf } from "./internal/host.js"
-export { Unavailable, UnavailableFields, UnavailableReason, isUnavailableExit, reasonText, unavailableExit, unavailableFields, unavailableIn, unavailableOf } from "./internal/unavailable.js"
-export type { UnavailableExit } from "./internal/unavailable.js"
+export { EXHAUSTED_RETRY_AFTER, retryAfterOf, Unavailable, UnavailableFields, UnavailableReason, isExhausted, isUnavailableExit, lawful, notStartedExit, notStartedFields, passedOn, passedOnExit, reasonText, unavailableExit, unavailableFields, unavailableIn, unavailableOf, unconfirmedExit, unconfirmedFields } from "./internal/unavailable.js"
+export type { FreeReason, LawfulFields, UnavailableExit } from "./internal/unavailable.js"
 export { mayBeLeftOut, takesNothingOf } from "./internal/tools.js"
 export type { Address, HostSnapshot, Transport, Wire } from "./internal/host.js"
 export { fnKey, otherFunctions, permissions } from "./internal/launch.js"
 export { callInput, callJson, executeCall, wireExitOf } from "./internal/execute.js"
-export { fingerprint, sleepUntil } from "./internal/launch.js"
+export { fingerprint, sleepUntil, ReceiptNotFound, ReceiptRetention, receiptNotFound, receiptRetentionMillis, receiptRetentionOption, maxReceiptRetentionOption, retentionFor, checkRetentions, MaxReceiptRetention } from "./internal/launch.js"
 export { makeRegistry } from "./internal/registry.js"
 export type { ActorDefinitionBase, ActorId } from "./internal/actor.js"
 export type { Definition, Exit, Exit as WireExit, Signature } from "./internal/function.js"
 export type { AnyMessage } from "./internal/forms.js"
+/** Told once a receipt's call has found its record, before any element or end (a provider whose attach is not built on
+ *  `InvocationPort` reads it from the call's context and calls it): `Http.handler` answers a re-attach that streams once it
+ *  is, so a receipt with no record is a 404 (ticket 32). */
+export { AttachFound } from "./internal/forms.js"
+/** An attach over HTTP that leaves at its bound, its invocation running on (decision 517): `Http.handler` provides it to a
+ *  re-attach's call, sets `leaving` before it interrupts the call, and reads `received`, the elements its caller sent
+ *  that reached the invocation. A provider whose attach is not built on `InvocationPort` reads it, as `AttachFound`.
+ *  A provider that serves the attach in another process applies the bound there (`AtBound`, given to its port's
+ *  `start`), so that leaving is the attach's own answer, never a message beside the request's end. */
+export { AttachBound, AttachLeave } from "./internal/forms.js"
+export type { AtBound, Leave } from "./internal/forms.js"
 export type { CallInput } from "./internal/execute.js"
 /** Values as JSON through their Schemas, as on the wire and in stores. */
 export { fromJson, issuesOf, keyIssuesOf, toJson } from "./internal/json.js"
@@ -57,7 +72,8 @@ export type { ActorImpl, AnyActorImpl } from "./internal/implement.js"
 export { isImplementation } from "./internal/implement.js"
 /** The bound on what a caller holds unread, the same on every provider: its constants, how an element is measured,
  *  whether there is room, and a function run's Channel run ahead of its caller within it. */
-export { CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, runAhead, sizeOf } from "./internal/bounds.js"
+export { RECEIPT_RETENTION } from "./internal/local.js"
+export { ATTACH_BOUND, CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, runAhead, sizeOf } from "./internal/bounds.js"
 export { refusedTurnWaitOf } from "./internal/launch.js"
 // the inspection routes' shared parts (decision 496, tickets 65 to 71): their paths, the gate's refusal, the 501, the
 // listing's page; and a SQLite store's time columns (ticket 65)
@@ -66,11 +82,11 @@ export type { ActorPage, GateRefusal, InspectionPath, InspectionVerifier, Listed
 // an actor's history (ticket 69): the route's page, the document, and Golem's oplog mapped to it (its host API's entries)
 export { HISTORY_DEFAULT, HISTORY_MAX, historyPageFrom, historyQueryOf } from "./internal/inspection.js"
 export type { History, HistoryPage, HistoryTurn, HistoryWire } from "./internal/inspection.js"
-export { historyOfOplog, oplogDocumentOfHost, oplogDocumentOfRest, queuedOfOplog } from "./internal/history.js"
+export { GOLEM_CONTROL_WIRES, GOLEM_ENVELOPE, GOLEM_WIRE_FIELDS, historyOfOplog, oplogDocumentOfHost, oplogDocumentOfRest, queuedCallsOfOplog, queuedOfOplog } from "./internal/history.js"
 export type { OplogDocument } from "./internal/history.js"
 // the calls a provider keeps, as `shem calls` lists them (ticket 67): the document a provider's `calls` answers, made
 // from what it keeps, and the router's page of it
-export { CALL_KINDS, CALL_STATES, callCursor, callPageFrom, callsOf, endOf, inScope, isCallCursor, isoOf, keptCall, openCalls, submittedCall } from "./internal/inspection.js"
+export { CALL_KINDS, CALL_STATES, callCursor, callPageFrom, callsOf, endOf, inScope, isCallCursor, isoOf, keptCall, actorTimedCalls, keeperTimedCalls, openCalls, submittedCall, unreadCall } from "./internal/inspection.js"
 export type { CallEnd, CallKind, CallPage, CallReceipt, CallScope, CallsRequest, CallState, CallTarget, ListedCall } from "./internal/inspection.js"
 // the events a provider reports, as `shem events` prints them (ticket 68): a line from an event, and the log line a
 // provider without a process-wide stream writes for each (`EVENT_MARK`), which `shem events --wrangler` and `--golem` read

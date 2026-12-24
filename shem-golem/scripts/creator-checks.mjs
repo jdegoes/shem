@@ -2,13 +2,18 @@
 // no environment), asked by the component's sender for the agent (`Sender`'s `create` and `makeInbox`): the sender
 // triggers the creator, never awaits it, and looks for the agent in Golem's metadata until `CREATE_VISIBLE`; its
 // caller awaits the sender (never deleted), bounded by `FIRST_START` or its request's deadline. The creator deletes
-// nothing (scripts/creator-gate.mjs refuses any awaited call to it, or a deletion in it, statically). Run by test.sh's
-// shared part, last, so that its senders' oplogs hold the creations of the checks before it, under the suite's load.
+// nothing (scripts/q-gate.mjs's rule 12 refuses any awaited call to it, or a deletion in it, statically). Run by
+// test.sh's shared part, last, so that its senders' oplogs hold the creations of the checks before it, under the suite's load.
 // - creation-under-load: 24 new counters through the router and 24 new relays through the other component's router,
 //   each relay's bump making a new counter of its own (an actor's creation, through the other component's sender),
 //   all at once: each answered its value. Then every trigger-to-visible time the senders of both components logged
-//   (traced only, `x-shem-test-create-visible-ms`: this run's creations so far, the checks before this one's and this
-//   one's) is said, as its median, p99, p99.9 and longest, and the longest must be within `CREATE_VISIBLE`.
+//   (`x-shem-test-create-visible-ms: <ms> <agent>`, with the component's creation times on, SHEM_GOLEM_TEST_TIMES and
+//   SHEM_GOLEM_TEST_TIMES_OTHER in golem.yaml, src/cards.ts's testTimesVariable, never read from the wire: this run's
+//   creations so far, the checks before this one's and this one's) is said, as its median, p99, p99.9 and longest, and
+//   the longest must be within `CREATE_VISIBLE`. Its own 72 creations (24 counters, 24 relays, and each relay's
+//   counter) must each be there by its agent's name: window8 found 48 of them, the other component's senders, untraced,
+//   logging none (the time was gated on the trace, which the other component keeps off), and a count let it pass as
+//   "48 at least". Mutant `create-time-unlogged` (the log line dropped) fails it, naming the creations missing.
 // - creator-bound-below-p50: the mutant of that bound: 12 new counters, the sender's bound on their creation set
 //   (traced only, `x-shem-test-create-bound`) to half the measured median: each is answered its value or 503
 //   Unavailable, `NotStarted`, `ran: false` (the creation not seen in time, its call not sent), never anything else,
@@ -25,6 +30,7 @@ import { forEachRecord, agentOf } from "./golem-log.mjs"
 import { createHash } from "node:crypto"
 import { execFileSync } from "node:child_process"
 import { statSync } from "node:fs"
+import { items } from "./oplog-items.mjs"
 
 const run = Number(process.argv[2])
 const only = process.argv[3]
@@ -50,18 +56,24 @@ const componentId = (name) => {
 const components = { main: componentId("shemgolem:effect-main"), other: componentId("shemgolem:effect-other") }
 const senders = [...Array.from({ length: POOL_SIZE }, (_, n) => ({ c: components.main, name: `ShemSender("pool-2-${n}")` })),
   ...Array.from({ length: POOL_SIZE }, (_, n) => ({ c: components.other, name: `ShemOtherSender("pool-2-${n}")` }))]
-/** A sender's oplog entries from `from` on. */
+/** A sender's oplog entries from `from` on, every page read by its cursor (a page is cut by size as well as count, so
+ *  one shorter than its count is not the last); none for a sender not yet made; any other answer throws, naming it. */
 const oplog = async ({ c, name }, from = 1) => {
   const entries = []
-  for (let at = from; ; at += 100) {
+  for (let at = from; ;) {
     const r = await fetch(`${api}/v1/components/${c}/workers/${encodeURIComponent(name)}/oplog?from=${at}&count=100`, { headers: auth, signal: AbortSignal.timeout(30_000) })
     if (r.status === 404) break
-    const got = (await r.json())?.entries ?? []
+    if (r.status !== 200) throw new Error(`${name}'s oplog from ${at}: ${r.status} ${(await r.text()).slice(0, 200)}`)
+    const j = await r.json()
+    const got = items(j?.entries)
     entries.push(...got)
-    if (got.length < 100) break
+    if (!j.next || got.length === 0) break
+    at = j.next.nextOplogIndex
   }
   return entries
 }
+/** The index after a sender's last oplog entry (1 if none): where what is sent from now on begins. */
+const endOf = async (s) => (await oplog(s)).reduce((m, e) => Math.max(m, Number(e.oplogIndex) + 1), 1)
 /** Each sender's next oplog index, as of now. */
 const ends = async () => new Map(await Promise.all(senders.map(async (s) => {
   const es = await oplog(s)
@@ -96,22 +108,31 @@ try { logFrom = serverLog === undefined ? undefined : statSync(serverLog).size }
 const S = run * 10 + 3_000_000
 let median
 await check("creation-under-load", async () => {
+  // (the times are the run's so far, by design, the checks before this one's too; the guard that this check's own
+  // creations were seen counts only what follows these indexes, the senders being shared by every creation)
+  const starts = new Map()
+  for (const s of senders) starts.set(s, await endOf(s))
   const counters = Array.from({ length: 24 }, (_, i) => S + i * 1000)
   const relays = Array.from({ length: 24 }, (_, i) => ({ relay: S + i, start: S + 100_000 + i * 1000 }))
   const got = await Promise.all([...counters.map(async (start) => ({ what: `counter ${start}`, ok: answered(await next(start), start + 1), r: undefined })),
     ...relays.map(async ({ relay, start }) => { const r = await bump(relay, start); return { what: `relay ${relay}`, ok: answered(r, start + 1), r } })])
   const wrong = got.filter((g) => !g.ok)
   if (wrong.length > 0) throw new Error(`${wrong.length} of ${got.length} not answered their value: ${wrong.slice(0, 3).map((g) => `${g.what}: ${g.r?.status ?? ""} ${g.r?.text?.slice(0, 200) ?? ""}`).join("; ")}`)
-  const ms = [], missed = []
+  const ms = [], missed = [], seen = new Set()
+  // (this check's own creations, each by its agent type and the number in its name: S-based, unique to it)
+  const want = [...counters.map((n) => `ShemCounter ${n}`), ...relays.map(({ relay }) => `ShemRelay ${relay}`), ...relays.map(({ start }) => `ShemCounter ${start}`)]
   for (const s of senders) for (const e of await oplog(s)) {
     const t = JSON.stringify(e.entry ?? {})
+    const named = /x-shem-test-create-(?:not-)?visible-ms: \d+ (Shem\w+)\(.*?(\d{7,})/.exec(t)
+    if (Number(e.oplogIndex) >= starts.get(s) && named) seen.add(`${named[1]} ${named[2]}`)
     const m = /x-shem-test-create-visible-ms: (\d+)/.exec(t)
     if (m) ms.push(Number(m[1]))
     const n = /x-shem-test-create-not-visible-ms: (\d+)/.exec(t)
     if (n) missed.push(Number(n[1]))
   }
   ms.sort((a, b) => a - b)
-  if (ms.length < 48) throw new Error(`only ${ms.length} creations' times in the senders' oplogs (at least this check's 48)`)
+  const absent = want.filter((w) => !seen.has(w))
+  if (absent.length > 0) throw new Error(`${absent.length} of this check's ${want.length} creations have no time in the senders' oplogs since it began, by name: ${absent.slice(0, 6).join(", ")}${absent.length > 6 ? ", ..." : ""} (${ms.length + missed.length} times this run)`)
   median = quantile(ms, 0.5)
   console.log(`# trigger-to-visible over ${ms.length} creations (this run's, the senders of both components): median ${median} ms, p99 ${quantile(ms, 0.99)} ms, p99.9 ${quantile(ms, 0.999)} ms, longest ${ms.at(-1)} ms; bound ${CREATE_VISIBLE} ms; ${missed.length} not seen in time${missed.length > 0 ? ` (${missed.join(", ")} ms)` : ""}`)
   if (ms.at(-1) > CREATE_VISIBLE || missed.length > 0) throw new Error(`a creation took longer than CREATE_VISIBLE (${CREATE_VISIBLE} ms): the longest ${ms.at(-1)} ms, ${missed.length} not seen in time`)
@@ -121,7 +142,7 @@ await check("creator-bound-below-p50", async () => {
   const bound = Math.max(1, Math.floor((median ?? 40) / 2))
   const starts = Array.from({ length: 12 }, (_, i) => S + 500_000 + i * 1000)
   const got = await Promise.all(starts.map(async (start) => ({ start, r: await next(start, { "x-shem-test-create-bound": String(bound) }) })))
-  const refused = got.filter(({ r }) => r.status === 503 && json(r.text)?.ran === false && json(r.text)?.unavailable?.reason?._tag === "NotStarted")
+  const refused = got.filter(({ r }) => r.status === 503 && json(r.text)?.unavailable?.ran === false && json(r.text)?.unavailable?.reason?._tag === "NotStarted")
   const other = got.filter((g) => !answered(g.r, g.start + 1) && !refused.includes(g))
   if (other.length > 0) throw new Error(`answered neither its value nor 503 NotStarted, ran false: ${other.slice(0, 3).map(({ start, r }) => `${start}: ${r.status} ${r.text.slice(0, 300)}`).join("; ")}`)
   if (refused.length === 0) throw new Error(`a bound of ${bound} ms (half the median ${median} ms) refused no creation: the bound is not what ends the wait`)

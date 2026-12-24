@@ -340,7 +340,7 @@ const world = () => {
   rt.interrupt(r); rt.run()
   const f = rt.invoke(j, Job.methods.neglect, null); rt.run()
   assert.deepEqual(rt.inbox, [`${c.id} = 1`, `${f.id} interrupted`])
-  assert.deepEqual(rt.defects, [`job/arg:null: Call while stopping at /run/${r.id}`, "job/arg:null: method neglect did not end its invocation"])
+  assert.deepEqual(rt.defects, ["job/arg:null: Call while stopping at /run/<invocation>", "job/arg:null: method neglect did not end its invocation"])
   assert.deepEqual(rt.paths(j), [])
   replays(rt, [j])
   ok("A7 foundation, stopping, and one-turn methods that must end")

@@ -15,17 +15,22 @@
 // (scripts/build-markers.mjs) so that its deploy builds nothing, and runs through that clone's scripts/golem-server.mjs:
 //
 //   S2   test.sh's deploy part: deploy-check, then shem deploy golem's (cli-deploy, cli-deploy-generated)
-//   S11  test.sh's guard part: handover-prompt (two deployments of its own, not deploy-check's)
+//   S11  test.sh's guard part: watch-moved (a deployment of its own, not deploy-check's)
 //   S12  test.sh's deploys part: ticket 13's actors, four versions built and deployed in turn in its own clone
 //   S1   test.sh's old part: the earlier revision's agents, deployed from its build, then old-agents-check
-//   S3   held-bound           S4   watch-held (it holds every pool inbox)
+//   S3   held-bound           S4   watch-held (it holds its calls' inboxes)
 //   S7   test.sh's shared part: the checks that can share a server, then those that read the agents they made
 //   S8   properties (timers)  S9   properties:delivery   S10  properties:restarts (each swept: scripts/swept.sh)
 //   S6   throughput
 //   S5   test.sh's latency part: leases, timer-prompt, interrupt-prompt
+//   S13  test.sh's pool part: the inbox pool, the worker pool and the timer agents (--restartable: worker-pool.mjs restarts it)
+//   S14  test.sh's pool-deleted part: a pool inbox deleted by hand under its calls
+//   S15  test.sh's soak part: 2000 calls, apart from the pool part's 1000 runs on one worker
+//   S16  test.sh's poll-bounded part: a router's polls bounded and typed (a pool inbox held)
+//   S17  test.sh's long-turn part: an attach during a 5-minute turn, over the request budget
 //
-// S2 is the long pole (7m11s in a combined run, 2026-12-15, the last 4.5 min alone): it starts first, and its checks
-// that need no deployment of deploy-check's (handover-prompt) run beside it on S11. S6's and S5's time
+// S2 is the long pole (7m11s in a combined run, 2026-12-15, the last 4.5 min alone): it starts first, and the check
+// that needs no deployment of deploy-check's (watch-moved) runs beside it on S11. S6's and S5's time
 // bounds are for a server running nothing else, and failed with other servers starting and deploying beside them (the
 // machine's load 25 to 29 of its 32 cores: throughput 26,148 characters a second of 30,000, 2026-12-14): they start
 // once every other server has started and is past its deploys (S1's old phase included), the others' checks going on.
@@ -140,9 +145,10 @@ const secs = (ms) => `${Math.floor(ms / 60_000)}m${String(Math.round((ms % 60_00
 const okNames = (text) => {
   const counts = new Map()
   for (const l of text.split("\n")) {
-    const m = /^ok - (.*)$/.exec(l)
+    // (a skip, `skip - <check>: waits on …`, scripts/deletion.mjs, is a name of its own, `skip <check>`)
+    const m = /^(ok|skip) - (.*)$/.exec(l)
     if (!m) continue
-    const name = m[1].split(": ")[0].trim()
+    const name = `${m[1] === "skip" ? "skip " : ""}${m[2].split(": ")[0].trim()}`
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
   return counts
@@ -281,7 +287,8 @@ const leftByRunners = []
 const ended = (id, what, log, code, ms) => {
   const text = read(log)
   // (a piece the run's stop ended: said as stopped, and only what it left counted; its checks, cut off, failed for
-  // that, as a deploy cut short left a sweep with pool agents never made, 2026-12-14: no failure of theirs)
+  // that, as a deploy cut short left a sweep with agents never made (an earlier provider's pool inboxes), 2026-12-14:
+  // no failure of theirs)
   if (stopping !== undefined) {
     const left = text.split("\n").filter((l) => LEFT.test(l))
     for (const l of left) leftByRunners.push(`${id}: ${l}`)
@@ -372,8 +379,10 @@ try {
   ended("setup", "test.sh's setup part (Shem copy, cards, typecheck, names)", setupLog, c, Date.now() - s0)
   if (c !== 0) throw new Error("setup failed")
   const B = await clone(A, join(run, "old"), { temp: false })
-  copyFileSync(join(A, "golem.yaml"), join(run, "current-golem.yaml"))
-  execFileSync("bash", ["scripts/old-revision/apply.sh", join(run, "current-golem.yaml")], { cwd: B, stdio: "inherit" })
+  execFileSync("bash", ["scripts/old-revision/apply.sh"], { cwd: B, stdio: "inherit" })
+  // (the skew build: this Shem at the previous protocol, test only, decision 566)
+  const K = await clone(A, join(run, "skew"), { temp: false })
+  execFileSync("bash", ["scripts/old-revision/apply-skew.sh"], { cwd: K, stdio: "inherit" })
   const C = join(run, "ordering-build", "ordering")
   mkdirSync(dirname(C), { recursive: true })
   // (Golem's built-in artifacts, which each new server downloads as it starts, fetched once by a server that runs
@@ -382,8 +391,9 @@ try {
   const F = haveArtifacts() ? undefined : await clone(D, join(run, "fetch"), { temp: false })
   s0 = Date.now()
   const builds = [
-    ["build-current", "golem build of this app", "golem", ["build", "--force-build", "-Y"], A],
-    ["build-old", "golem build of the earlier revision", "golem", ["build", "--force-build", "-Y"], B],
+    ["build-current", "golem build of this app", "golem", ["build", "--force-build", "--skip-check", "-Y"], A],
+    ["build-old", "golem build of the earlier revision", "golem", ["build", "--force-build", "--skip-check", "-Y"], B],
+    ["build-skew", "golem build of the skew build (the previous protocol)", "golem", ["build", "--force-build", "--skip-check", "-Y"], K],
     ["build-ordering", "the ordering copy, built", "node", [join(A, "scripts", "ordering-copy.mjs"), C, "--build"], A],
     ...(F === undefined ? [] : [["artifacts", "Golem's built-in artifacts, fetched", "node", [join(F, "scripts", "golem-server.mjs"), "--", "true"], F]])]
   const codes = await Promise.all(builds.map(([id, , cmd, argv, cwd]) => step(cmd, argv, cwd, join(run, `${id}.log`), { SHEM_GOLEM_ARTIFACTS: ARTIFACTS })))
@@ -400,10 +410,10 @@ try {
   // with 2 for each, the checks running beside S2 and S5 kept the machine's load at 25 to 30)
   const servers = [
     { id: "S2", what: "deploy-check", flags: ["--prebuilt"], ...test("deploy"), weight: HEAVY },
-    { id: "S11", what: "handover-prompt", flags: ["--prebuilt"], ...test("guard"), weight: HEAVY },
+    { id: "S11", what: "watch-moved", flags: ["--prebuilt"], ...test("guard"), weight: HEAVY },
     // (ticket 13's deploys: it builds and deploys in its own clone throughout)
     { id: "S12", what: "deploys (ticket 13)", flags: ["--prebuilt"], ...test("deploys"), weight: HEAVY },
-    { id: "S1", what: "the earlier revision's agents (old part)", flags: [], ...test("old", { SHEM_GOLEM_OLD_APP: B }), weight: HEAVY },
+    { id: "S1", what: "the earlier revision's agents (old part)", flags: [], ...test("old", { SHEM_GOLEM_OLD_APP: B, SHEM_GOLEM_SKEW_APP: K }), weight: HEAVY },
     { id: "S3", what: "held-bound", flags: ["--prebuilt"], ...test("held-bound"), weight: 3 },
     { id: "S7", what: "the shared checks", flags: ["--prebuilt"], ...test("shared"), weight: 3 },
     { id: "S9", what: "properties:delivery", flags: [`--ordering-from=${C}`], ...swept("properties-delivery.mjs"), weight: 4 },
@@ -411,7 +421,17 @@ try {
     { id: "S8", what: "properties (timers)", flags: ["--prebuilt"], ...swept("properties-timers.mjs"), weight: 3 },
     { id: "S4", what: "watch-held", flags: ["--prebuilt"], ...test("watch-held"), weight: 3 },
     { id: "S6", what: "throughput", flags: ["--prebuilt"], ...test("throughput"), weight: 3, quiet: true },
-    { id: "S5", what: "leases, timer-prompt, interrupt-prompt (latency part)", flags: ["--prebuilt"], ...test("latency"), weight: 2, quiet: true }]
+    { id: "S5", what: "leases, timer-prompt, interrupt-prompt (latency part)", flags: ["--prebuilt"], ...test("latency"), weight: 2, quiet: true },
+    // (the worker pool and the timer agents: every worker held, one deleted by hand, a restart of its own server)
+    { id: "S13", what: "the inbox pool, the worker pool and the timer agents (pool part)", flags: ["--prebuilt", "--restartable"], ...test("pool"), weight: 3 },
+    // (a pool inbox deleted by hand: it cuts every call in it)
+    { id: "S14", what: "a pool inbox deleted by hand (pool-deleted part)", flags: ["--prebuilt"], ...test("pool-deleted"), weight: 2 },
+    // (the soak: 2000 calls, its memory apart from the pool part's)
+    { id: "S15", what: "a soak of 2000 calls (soak part)", flags: ["--prebuilt"], ...test("soak"), weight: 3 },
+    // (a pool inbox held past POLL_BOUND: every call in it stalls, so nothing else beside it)
+    { id: "S16", what: "a router's polls bounded and typed (poll-bounded part)", flags: ["--prebuilt"], ...test("poll-bounded"), weight: 1 },
+    // (a turn computing for 5 minutes keeps a core busy: nothing else beside it)
+    { id: "S17", what: "an attach during a turn over the request budget (long-turn part)", flags: ["--prebuilt"], ...test("long-turn"), weight: 1 }]
   // (only some, SHEM_GOLEM_SERVERS)
   const onlyThese = (process.env.SHEM_GOLEM_SERVERS ?? "").split(",").filter(Boolean)
   for (const id of onlyThese) if (!servers.some((s) => s.id === id)) { console.log(`not ok - SHEM_GOLEM_SERVERS: no server ${id}`); process.exit(2) }
@@ -494,4 +514,8 @@ const left = readdirSync(ROOT).filter((n) => n.startsWith(SERVER_PREFIX) && read
 if (left.length > 0) failures.push(`server directories left: ${left.join(", ")}`)
 if (failures.length > 0) { say(`${failures.length} failure(s):`); for (const f of failures) console.log(`not ok - ${f}`); code = 1 }
 else say("every check passed")
+{
+  const skipped = [...names].filter(([n]) => n.startsWith("skip ")), total = skipped.reduce((a, [, c]) => a + c, 0)
+  say(`summary: ${[...names].filter(([n]) => !n.startsWith("skip ")).reduce((a, [, c]) => a + c, 0)} ok, ${failures.length} failure(s), ${total} skipped${total ? ` (${skipped.map(([n, c]) => `${n.slice(5)}${c > 1 ? ` ×${c}` : ""}`).join(", ")}: waiting on Golem fixes)` : ""}`)
+}
 process.exit(code)

@@ -23,7 +23,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // Here the invocation opens [c, b]: c's opening turn (its request node's start) throws, and b, a call to an actor for an
 // argument that is not running (TestRuntime starts it only at b's opening), gets an `Ended` delivered to an actor that
 // does not exist: `process` reads `this.running.get(key)!` as undefined and reports two spurious crashes
-// ("p57b/arg:: a handler crashed: TypeError ..."). Memory reports only the real crash.
+// ("p57b/arg: <method>: a defect; its call ends interrupted: TypeError ..."). Memory reports only the real crash.
 const W = Actor.define("p57w", { methods: { wait: {} } })
 const w = Actor.implement(W)({ methods: { wait: Method.implement(W.methods.wait)({} as never) } } as never)
 const B = Actor.define("p57b", { methods: { ping: {} } })
@@ -52,7 +52,7 @@ const adv1 = check("ADV57-1 TestRuntime: a crash interrupts no request still wai
     yield* Effect.sleep("100 millis")
   }).pipe(Effect.provide(ShemProvider.host(a as never, b as never, w as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<void>)
     .pipe(Effect.ensuring(Effect.sync(() => { Object.assign(console, orig) })))
-  const crashes = (ds: ReadonlyArray<string>) => ds.filter((d) => d.includes("a handler crashed")).map((d) => d.slice(d.indexOf("p57")).split("/")[0])
+  const crashes = (ds: ReadonlyArray<string>) => ds.filter((d) => d.includes("a defect; its call ends interrupted")).map((d) => d.slice(d.indexOf("p57")).split("/")[0])
   assert.deepEqual({ testRuntime: crashes(rt.defects) }, { testRuntime: crashes(logged) })
 }) as never)
 

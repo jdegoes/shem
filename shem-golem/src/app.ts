@@ -1,10 +1,13 @@
 /** A sample Shem application, hosted on Golem: a counter, a desk that
  *  prices an item while racing a timer, and a front actor that calls the
  *  counter (actor to actor). */
+import { APP_BUILD } from "./app-build.js"
 import { Cause, Context, Duration, Effect, Fiber, Layer, Queue, Schema, Scope, Exit, Option } from "effect"
+import * as Scheduler from "effect/Scheduler"
 import * as Ch from "effect/Channel"
 import * as Pull from "effect/Pull"
-import { defineAgent, method, Retry } from "@golemcloud/effect-golem"
+import { Agents, defineAgent, method, Retry } from "@golemcloud/effect-golem"
+import * as GolemHost from "golem:api/host@1.5.0"
 import { Actor, Budget, Fn, Idempotency, Invocation, ShemProvider, Timer, Call, Method } from "shem"
 import type {} from "./shem-golem.js" // its `meta.golem` declarations
 import { Region } from "../other/src/region.js"
@@ -155,6 +158,13 @@ export const upper = Fn.implement(Upper)(() => Ch.fromTransform((input: Pull.Pul
   let heard = 0
   return Effect.flatMap(Effect.orDie(input), (word) => word === "." ? Cause.done(heard) : Effect.sync(() => { heard++; return word.toUpperCase() }))
 })) as never)
+/** input-read-failed's: as `upper`, each word answered with its worker's agent id after it (`<WORD> <agent id>`), so
+ *  that a check finds the call's input agent. */
+export const UpperWho = Fn.define("upperwho", { receives: Schema.String, emits: Schema.String, result: Schema.Number })
+export const upperWho = Fn.implement(UpperWho)(() => Ch.fromTransform((input: Pull.Pull<string, unknown, unknown>) => Effect.sync(() => {
+  let heard = 0
+  return Effect.flatMap(Effect.orDie(input), (word) => word === "." ? Cause.done(heard) : Effect.sync(() => { heard++; return `${word.toUpperCase()} ${String(process.env.GOLEM_AGENT_ID)}` }))
+})) as never)
 /** A shouter: its request to `upper` sends the words once open (reading
  *  them from what the shouter provides) and passes each answer up. */
 export const Shouter = Actor.define("shouter", { methods: { shout: { argument: { words: Schema.Array(Schema.String) }, result: Schema.String } } })
@@ -235,8 +245,13 @@ export const pcrash = Actor.implement(PCrash)({
   on: { start: () => ({ state: 0 }) }
 })
 
-/** An alarm keyed per run (decision 243): a fractional sleep ends, and the agent goes on. */
-export const AlarmRun = Actor.define("alarmrun", { make: { run: Schema.Number }, methods: { ring: { argument: { millis: Schema.Number }, result: Schema.String } } })
+/** An alarm keyed per run (decision 243): a fractional sleep ends, and the agent goes on. `work` keeps the agent busy in
+ *  its own code: `rounds` rounds of a million steps of arithmetic, pure (no clock, no randomness, no host call: the
+ *  engine evaluates a Method's `on.start` more than once for a turn, decide, evolve and outputs, so a handler that read
+ *  the clock ran its loop once per evaluation; in window7c, 2026-12-21, a 120 s clock-bounded `work` ran about three
+ *  times 120 s). No timer, so Golem never sees the agent idle or suspended meanwhile: an update asked of it waits for
+ *  the call's end (scripts/old-agents.mjs times it from outside). It answers the rounds and the arithmetic's result. */
+export const AlarmRun = Actor.define("alarmrun", { description: `An alarm that rings (this app's ${APP_BUILD} build)`, make: { run: Schema.Number }, methods: { ring: { argument: { millis: Schema.Number }, result: Schema.String }, work: { argument: { rounds: Schema.Number }, result: Schema.String } } })
 export const alarmrun = Actor.implement(AlarmRun)({
   methods: {
     ring: Method.implement(AlarmRun.methods.ring)({
@@ -245,6 +260,15 @@ export const alarmrun = Actor.implement(AlarmRun)({
       on: {
         start: ({ argument, request }) => ({ state: argument.millis, do: [request.timer({ millis: argument.millis })] }),
         response: { timer: ({ succeed }) => [succeed("rang")] }
+      }
+    }),
+    work: Method.implement(AlarmRun.methods.work)({
+      on: {
+        start: ({ argument, succeed }) => {
+          let x = 0
+          for (let n = 0; n < argument.rounds; n++) for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003
+          return [succeed(`${argument.rounds} rounds, ${x}`)]
+        }
       }
     })
   }
@@ -322,7 +346,9 @@ export const caller83 = Actor.implement(Caller83)({
 /** A one-turn method's `park()` (decision 348), and server-side interception
  *  built on it (decision 349): `go` calls its own `wait`, which parks, and
  *  `open`, which ends it; `quote` runs between `before` and `after`
- *  functions hosted as worker agents. */
+ *  functions hosted as worker agents. `latched` emits 1 and 2, parks on its own
+ *  `wait` until `open`, then emits 3 and ends; `parked` names the `wait`s and
+ *  `hold`s parked, by handle (ticket 32's reader-lease check, scripts/receipt-retention.mjs; leases.mjs). */
 export const Gate = Actor.define("gate", {
   make: { run: Schema.Number },
   methods: {
@@ -332,6 +358,7 @@ export const Gate = Actor.define("gate", {
     go: { result: Schema.String },
     // (`wait` with a tag, which its wire carries: router-deliver-late, scripts/deliver-stall.mjs)
     hold: { argument: { tag: Schema.String }, result: Schema.String },
+    latched: { emits: Schema.Number, result: Schema.String },
     // (the `wait`s and `hold`s parked, by their invocations' handles: leases.mjs, LS-6; deliver-stall.mjs)
     parked: { result: Schema.Array(Schema.String) }
   }
@@ -352,6 +379,13 @@ const gateInner = Actor.implement(Gate)({
       on: {
         start: ({ request, self }) => [request.w(undefined, self), request.o(undefined, self)],
         response: { w: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")], o: () => [] }
+      }
+    }),
+    latched: Method.implement(Gate.methods.latched)({
+      calls: { w: Call.one(Gate.methods.wait) },
+      on: {
+        start: ({ emit, request, self }) => [emit(1), emit(2), request.w(undefined, self)],
+        response: { w: ({ emit, succeed }) => [emit(3), succeed("done")] }
       }
     })
   }
@@ -383,15 +417,57 @@ export const hangs = Actor.implement(Hangs)({
   }
 })
 /** A stream with a pause: an element, three seconds, another, then the end. */
-export const Slow = Actor.define("slow", { make: { run: Schema.Number }, methods: { go: { emits: Schema.Number, result: Schema.String } } })
+export const Slow = Actor.define("slow", { make: { run: Schema.Number }, methods: { go: { emits: Schema.Number, result: Schema.String }, pair: { argument: { millis: Schema.Number }, emits: Schema.Number, result: Schema.String } } })
 export const slow = Actor.implement(Slow)({
   methods: {
     go: Method.implement(Slow.methods.go)({
       calls: { t: Call.one(Timer.Sleep) },
       on: { start: ({ emit, request }) => [emit(1), request.t({ millis: 3000 })], response: { t: ({ emit, succeed }) => [emit(2), succeed("done")] } }
+    }),
+    // (two elements at once, then the third and the end `millis` later)
+    pair: Method.implement(Slow.methods.pair)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ argument, emit, request }) => [emit(1), emit(2), request.t({ millis: argument.millis })], response: { t: ({ emit, succeed }) => [emit(3), succeed("done")] } }
     })
   }
 })
+/** A note: what it is set to (defined here, before its first user, `slowreader`). */
+export const HbNote = Actor.define("hbnote", { make: { name: Schema.String }, methods: { set: { argument: { text: Schema.String } }, get: { result: Schema.String } } })
+/** Ticket 32's slow reader in an agent (scripts/receipt-retention.mjs, receipt-retention-reader-lease): attaches to
+ *  a submitted `gate.latched` (its receipt's key and handle), and in its handling of the first element parks on
+ *  another gate's `wait` (`latch`), so that it holds the second unread, and its port only touches the record, until
+ *  the check opens that gate, past the record's deadline. An attach that started before the deadline hears every
+ *  element and the end. Answers what it heard, or why it heard less. `note`: an `hbnote` it sets to its own agent's
+ *  id first, so the check can stall it (receipt-retention-reader-lapsed), "" for none; with one, it parks instead on
+ *  a Golem promise of its own, its id in `<note>-promise` (`releasepromise` completes it), so that no call of its is
+ *  in flight while the check stalls it: a call's own lease would lapse with the stall too. */
+export const SlowReader = Fn.define("slowreader", { argument: { key: Schema.String, handle: Schema.String, latch: Schema.Number, note: Schema.String }, result: Schema.String })
+export const slowReader = Fn.implement(SlowReader)(({ key, handle, latch, note }) => Effect.gen(function* () {
+  if (note !== "") yield* (Actor.client(HbNote)({ name: note }).set({ text: String(process.env.GOLEM_AGENT_ID) }) as Effect.Effect<void>)
+  const r = Schema.decodeUnknownSync(Invocation.receiptSchema(Gate.methods.latched))({ actor: { actor: "gate", key }, method: "latched", handle })
+  const heard: Array<number> = []
+  // (with a note, what it has come to, in `<note>-stage`, for the check to say where a reader that never answered is)
+  const stage = (text: string) => note === "" ? Effect.void : Effect.ignore(Actor.client(HbNote)({ name: `${note}-stage` }).set({ text }))
+  const latched: Effect.Effect<void, never, any> = note === "" ? Effect.asVoid(Actor.client(Gate)({ run: latch }).wait()) : Effect.gen(function* () {
+    const id = yield* Agents.Promises.create
+    const text = JSON.stringify({ hi: String(id.agentId.componentId.uuid.highBits), lo: String(id.agentId.componentId.uuid.lowBits), agent: id.agentId.agentId, at: String(id.oplogIdx) })
+    yield* Actor.client(HbNote)({ name: `${note}-promise` }).set({ text })
+    // (awaited to its completion, never interrupted: an interrupted promise await can hang a later replay, decision 692)
+    yield* Effect.uninterruptible(Agents.Promises.await(id))
+    yield* stage("released")
+  }).pipe(Effect.orDie)
+  const exit = yield* Effect.exit(Effect.flatMap(Invocation.attach(Gate)(r), (call) => Ch.runForEach(call, (n: number) => Effect.suspend(() => { heard.push(n); return heard.length === 1 ? Effect.asVoid(latched) : Effect.void }))))
+  yield* stage(`ended ${heard.join(",")} ${Exit.isSuccess(exit) ? "ok" : "failed"}`)
+  return Exit.isSuccess(exit) ? `${heard.join(",")} ${exit.value}` : `${heard.join(",")} failed: ${Cause.pretty(exit.cause).split("\n")[0]}`
+  // (a ceiling only, so a reader that cannot finish answers rather than holding the check: the check's own waits come first)
+}).pipe(Effect.timeoutOrElse({ duration: Duration.minutes(4), orElse: () => Effect.succeed("timed out") }), Effect.orDie)).pipe(Layer.provide(ShemProvider.remote({ actors: [Gate, HbNote] })))
+/** A Golem promise completed, given as `slowreader` notes it (receipt-retention-reader-lapsed): whether it was. */
+export const ReleasePromise = Fn.define("releasepromise", { argument: { id: Schema.String }, result: Schema.Boolean })
+export const releasePromise = Fn.implement(ReleasePromise)(({ id }) => Effect.suspend(() => {
+  const o = JSON.parse(id) as { readonly hi: string; readonly lo: string; readonly agent: string; readonly at: string }
+  const promise = { agentId: { componentId: { uuid: { highBits: BigInt(o.hi), lowBits: BigInt(o.lo) } }, agentId: o.agent }, oplogIdx: BigInt(o.at) }
+  return Agents.Promises.complete(promise as never, new Uint8Array())
+}).pipe(Effect.orDie))
 /** A method that receives: each word it is sent comes back upper-cased after its argument's prefix, until "."; it
  *  answers how many it heard. */
 export const Echoer = Actor.define("echoer", { make: { run: Schema.Number }, methods: { talk: { argument: { prefix: Schema.String }, receives: Schema.String, emits: Schema.String, result: Schema.Number } } })
@@ -406,30 +482,35 @@ export const echoer = Actor.implement(Echoer)({
     })
   }
 })
-/** Which helper agents a call had: a function answering the Golem agent it runs in, and a receiving one doing the
- *  same once sent a word; a streaming method emitting its own invocation's handle (its caller's inbox's key). */
+/** A function answering the Golem agent it runs in, and a receiving one doing the same once sent a word (`clientapi`'s
+ *  `function` and `heard`: a function's call runs in a pooled worker, not its caller's agent). */
 export const WhoAmI = Fn.define("whoami", { result: Schema.String })
 export const whoAmI = Fn.implement(WhoAmI)(() => Effect.sync(() => String(process.env.GOLEM_AGENT_ID)))
+/** A turn of many Effect operations between two host calls of its own, beside a second fiber that is ready to make a
+ *  host call of its own throughout (scripts/deletion-replay.mjs, DR-13, ticket 32, decisions 685, 690). Where the other
+ *  fiber's call lands is DR-13's observation only: under the default scheduler it was not seen between the marks
+ *  (decision 690). DR-13's verdict is this handler's own report that it ran `steadily`, as the provider runs every
+ *  handler. The other fiber is forked after the first mark and yields once (`Effect.yieldNow`, always a dispatch) before its
+ *  call, `generate-idempotency-key`, which nothing else in the run makes. Answers, as JSON, the Golem agent it ran in,
+ *  whose oplog the check reads, and its own fiber's scheduler (`mode`, `prevent`), the check's verdict that it ran
+ *  steadily: a pooled worker, reused (decision 598), so its run is found there by `tag`, unique to the check's
+ *  run, in its invocation's input. */
+export const SteadyOps = Fn.define("steadyops", { argument: { n: Schema.Number, tag: Schema.String }, result: Schema.String })
+export const steadyOps = Fn.implement(SteadyOps)(({ n }) => Effect.gen(function* () {
+  yield* Agents.getSelfMetadata
+  const other = yield* Effect.forkChild(Effect.andThen(Effect.yieldNow, Effect.sync(() => { GolemHost.generateIdempotencyKey() })))
+  yield* Effect.forEach(Array.from({ length: n }, (_, i) => i), () => Effect.void, { discard: true })
+  yield* Agents.getSelfMetadata
+  yield* Fiber.join(other)
+  // (its own fiber's scheduler, as the check's premise: the handler runs steadily, a "sync" scheduler with yields
+  // prevented; under the `default-scheduler` mutant, it says what the mutant reached)
+  const ran = yield* Effect.withFiber((f) => Effect.succeed({ mode: String((f.getRef(Scheduler.Scheduler) as { executionMode?: unknown }).executionMode), prevent: f.getRef(Scheduler.PreventSchedulerYield) === true }))
+  return JSON.stringify({ agent: String(process.env.GOLEM_AGENT_ID), ...ran })
+}).pipe(Effect.orDie))
 export const WhoHears = Fn.define("whohears", { receives: Schema.String, result: Schema.String })
 export const whoHears = Fn.implement(WhoHears)(() => Ch.fromTransform((input: Pull.Pull<string, unknown, unknown>) => Effect.sync(() =>
   Effect.flatMap(Effect.orDie(input), (word) => Cause.done(`${word} ${String(process.env.GOLEM_AGENT_ID)}`))
 )) as never)
-export const Whom = Actor.define("whom", { make: { run: Schema.Number }, methods: { fn: { result: Schema.String }, hears: { result: Schema.String }, me: { emits: Schema.String, result: Schema.String }, wait: { emits: Schema.String } } })
-export const whom = Actor.implement(Whom)({
-  methods: {
-    fn: Method.implement(Whom.methods.fn)({
-      calls: { f: Call.one(WhoAmI) },
-      on: { start: ({ request }) => [request.f()], response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] } }
-    }),
-    hears: Method.implement(Whom.methods.hears)({
-      calls: { f: Call.one(Call.handled(WhoHears, { on: { start: ({ callee, send }) => [send(callee, "hi")] } })) },
-      on: { start: ({ request }) => [request.f()], response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] } }
-    }),
-    me: ({ caller, emit, succeed }) => [emit(JSON.stringify(caller)), succeed("done")],
-    // (the same, then never ending: its caller goes away)
-    wait: Method.implement(Whom.methods.wait)({ on: { start: ({ caller, emit }) => [emit(JSON.stringify(caller))] } })
-  }
-})
 
 /** router-own-environment's: an actor of this component that asks the other component's `region` for its
  *  `APP_REGION` (an actor's call across components, so the region's agent may be made by it). */
@@ -540,7 +621,8 @@ export const hrTotal = Fn.implement(HrTotal)(({ start }) => Ch.fromTransform((in
 /** Ticket 17: a function's implementation, running in a worker agent, uses the whole client API, as on every other
  *  provider: it calls an actor by its argument, creates one and calls it (a stream, and a method that receives),
  *  submits and re-attaches, triggers, calls another function (in a worker agent of its own) and one that receives,
- *  and is told no for an id never created and a receipt never submitted. It answers what it saw. */
+ *  and is told no for an id never created and a receipt never submitted (ReceiptNotFound, ticket 32). It answers what
+ *  it saw. */
 export const ClientApi = Fn.define("clientapi", { argument: { start: Schema.Number }, result: Schema.String })
 export const clientApi = Fn.implement(ClientApi)(({ start }) => Effect.gen(function* () {
   const called = yield* Actor.client(HrCounter)({ start }).next()
@@ -550,7 +632,7 @@ export const clientApi = Fn.implement(ClientApi)(({ start }) => Effect.gen(funct
   const fed: Array<number> = []
   const sum = yield* Ch.runForEach(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), made.feed({ scale: 10 })), (x: number) => Effect.sync(() => { fed.push(x) }))
   const receipt = yield* made.next.submit()
-  const attached = yield* Effect.flatMap(Invocation.attach(HrCounter)(receipt), (call) => call)
+  const attached = yield* Effect.orDie(Effect.flatMap(Invocation.attach(HrCounter)(receipt), (call) => call))
   yield* made.next.trigger()
   const after = yield* made.next()
   const worker = yield* Fn.client(WhoAmI)()
@@ -560,8 +642,28 @@ export const clientApi = Fn.implement(ClientApi)(({ start }) => Effect.gen(funct
   const never = yield* Effect.exit(Actor.fromId(HrCounter)({ actor: "hrcounter", key: `create:never-${start}` }).next())
   return [`called=${called}`, `created=${created}`, `streamed=${streamed.join(",")}`, `fed=${fed.join(",")}:${sum}`, `attached=${attached}`, `triggered=${after}`,
     `function=${worker.startsWith("ShemFunction(") && worker !== me}`, `heard=${heard.startsWith("hey ShemFunction(") && !heard.endsWith(me)}`,
-    `ghost=${Exit.isFailure(ghost) && Exit.hasInterrupts(ghost)}`, `never=${Exit.isFailure(never)}`].join(" ")
+    `ghost=${Exit.isFailure(ghost) && Cause.squash(ghost.cause) instanceof Invocation.ReceiptNotFound}`, `never=${Exit.isFailure(never)}`].join(" ")
 })).pipe(Layer.provide(ShemProvider.remote({ actors: [HrCounter], functions: [WhoAmI, WhoHears] })))
+/** scripts/oplog-page.mjs: `count` elements of `size` characters each, then the count. */
+export const BigEmit = Fn.define("bigemit", { argument: { size: Schema.Number, count: Schema.Number }, emits: Schema.String, result: Schema.Number })
+export const bigEmit = Fn.implement(BigEmit)(({ size, count }) => Ch.fromTransform(() => Effect.sync(() => {
+  let n = 0
+  return Effect.suspend(() => n < count ? Effect.sync(() => `${n++}:`.padEnd(size, "x")) : Cause.done(count))
+})) as never)
+/** scripts/oplog-page.mjs: from its own worker (a durable holder of its call's inbox, input agent and worker), notes its
+ *  agent id in the `hbnote` `name`, reads all of `bigemit`'s big elements (each poll's answer a big oplog entry, whose
+ *  body Golem's oplog page omits), notes "done", then holds its run `holdMillis` so its oplog can be read while those
+ *  helpers delete themselves. Answers its id, the count and the characters read. */
+export const BigCaller = Fn.define("bigcaller", { argument: { name: Schema.String, size: Schema.Number, count: Schema.Number, holdMillis: Schema.Number }, result: Schema.String })
+export const bigCaller = Fn.implement(BigCaller)(({ name, size, count, holdMillis }) => Effect.gen(function* () {
+  const me = String(process.env.GOLEM_AGENT_ID)
+  const note = Actor.client(HbNote)({ name })
+  yield* note.set({ text: me })
+  const got = Array.from(yield* Ch.runCollect(Fn.client(BigEmit)({ size, count }))) as ReadonlyArray<string>
+  yield* note.set({ text: `${me} done` })
+  yield* Effect.sleep(Duration.millis(holdMillis))
+  return `${me} ${got.length} ${got.reduce((n, e) => n + e.length, 0)}`
+})).pipe(Layer.provide(ShemProvider.remote({ actors: [HbNote], functions: [BigEmit] })))
 /** An actor whose method calls `clientapi` (a function runs in a worker agent when an actor calls it). */
 export const ApiUser = Actor.define("apiuser", { make: { run: Schema.Number }, methods: { go: { argument: { start: Schema.Number }, result: Schema.String } } })
 export const apiUser = Actor.implement(ApiUser)({
@@ -576,15 +678,205 @@ export const apiUser = Actor.implement(ApiUser)({
   }
 })
 
+/** A Golem promise of this agent's, its id noted in the `hbnote` `name` (`releasepromise` completes it), awaited to its
+ *  completion, never interrupted (an interrupted promise await can hang a later replay, decision 692): a run stopped
+ *  meanwhile stops once the check releases it. */
+const latchedOn = (name: string): Effect.Effect<void> => Effect.gen(function* () {
+  const id = yield* Agents.Promises.create
+  const text = JSON.stringify({ hi: String(id.agentId.componentId.uuid.highBits), lo: String(id.agentId.componentId.uuid.lowBits), agent: id.agentId.agentId, at: String(id.oplogIdx) })
+  yield* (Actor.client(HbNote)({ name }).set({ text }) as Effect.Effect<void>)
+  yield* Effect.uninterruptible(Agents.Promises.await(id))
+}).pipe(Effect.orDie) as Effect.Effect<void>
+/** A function call held on a latch (scripts/deletion-replay.mjs, DR-6 and DR-7: who deletes a function call's agents,
+ *  Invariant R): it notes its worker's id in `<note>-callee`, then waits on a Golem promise of its own, its id in
+ *  `<note>-latch`; answers "done". `fnlatchin` is the same, receiving (what it is sent goes to its input agent). */
+export const FnLatch = Fn.define("fnlatch", { argument: { note: Schema.String }, result: Schema.String })
+export const fnLatch = Fn.implement(FnLatch)(({ note }) => Effect.gen(function* () {
+  yield* (Actor.client(HbNote)({ name: `${note}-callee` }).set({ text: String(process.env.GOLEM_AGENT_ID) }) as Effect.Effect<void>)
+  // (uninterruptibly: an interruption is heard only once the latch is released, DR-9)
+  yield* Effect.uninterruptible(latchedOn(`${note}-latch`))
+  return "done"
+}).pipe(Effect.orDie)).pipe(Layer.provide(ShemProvider.remote({ actors: [HbNote] })))
+/** Early input (decision 593): `insink` reads strings until ".", each the next of `<i>:`, and answers "ok <n>", or "out
+ *  of order at <i>: <its start>". `infeed.pour` (below) floods it before its worker says its input slot. */
+export const InSink = Fn.define("insink", { argument: { tag: Schema.String }, receives: Schema.String, result: Schema.String })
+export const inSink = Fn.implement(InSink)(() => Ch.fromTransform((input: Pull.Pull<string, unknown, unknown>) => Effect.sync(() => Effect.gen(function* () {
+  for (let n = 0; ; n++) {
+    const e = yield* Effect.orDie(input)
+    if (e === ".") return yield* Cause.done(`ok ${n}`)
+    if (!e.startsWith(`${n}:`)) return yield* Cause.done(`out of order at ${n}: ${e.slice(0, 12)}`)
+  }
+}))) as never)
+/** `infeed.pour` starts a call of `insink` (its tag in its argument: one holding "x-shem-test-late-cancelby" has the
+ *  call's worker, traced, say its input slot late) and, for each count `k` it receives, sends the call `k` elements of
+ *  `size` characters, the `i`th starting `<i>:`; 0 sends ".", ending it. It answers the call's result. What it sends
+ *  before the worker says the slot is kept by its agent within the bound a caller is held to (early-input.mjs). */
+export const InFeed = Actor.define("infeed", { make: { run: Schema.Number }, methods: {
+  pour: { argument: { tag: Schema.String, size: Schema.Number }, receives: Schema.Number, result: Schema.String } } })
+export const infeed = Actor.implement(InFeed)({
+  methods: {
+    pour: Method.implement(InFeed.methods.pour)({
+      state: Schema.Struct({ next: Schema.Number }),
+      calls: { sink: Call.one(Call.handled(InSink, { on: { start: () => [] } })) },
+      on: {
+        start: ({ argument, request }) => ({ state: { next: 0 }, do: [request.sink({ tag: argument.tag })] }),
+        received: ({ argument, state, element, calls, send }) => calls.sink === undefined ? { state }
+          : element === 0 ? [send(calls.sink, ".")]
+          : { state: { next: state.next + element }, do: Array.from({ length: element }, (_, i) => send(calls.sink!, `${state.next + i}:`.padEnd(argument.size, "x"))) },
+        response: { sink: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] }
+      }
+    })
+  }
+})
+export const FnLatchIn = Fn.define("fnlatchin", { argument: { note: Schema.String }, receives: Schema.String, result: Schema.String })
+export const fnLatchIn = Fn.implement(FnLatchIn)(({ note }) => Ch.fromTransform(() => Effect.succeed(Effect.flatMap(Effect.gen(function* () {
+  yield* (Actor.client(HbNote)({ name: `${note}-callee` }).set({ text: String(process.env.GOLEM_AGENT_ID) }) as Effect.Effect<void>)
+  // (uninterruptibly: an interruption is heard only once the latch is released, DR-8)
+  yield* Effect.uninterruptible(latchedOn(`${note}-latch`))
+}).pipe(Effect.orDie), () => Cause.done("done")))) as never).pipe(Layer.provide(ShemProvider.remote({ actors: [HbNote] })))
+/** Which helper agents a call had (test.sh's helpers checks, scripts/whom-held.mjs): `fn` calls `fnlatch`, a function,
+ *  and `hears` calls `fnlatchin`, a receiving one, sending it "hi"; each callee notes its pooled worker in
+ *  `<note>-callee` and holds on its latch, so that the check reads the call's handle from the worker's claim slot while
+ *  the call is held open, by construction, never in a race with its end (decision 598: a worker is reused, so its id
+ *  names no call). Each answers the callee's result ("done") once the check releases the latch. */
+export const Whom = Actor.define("whom", { make: { run: Schema.Number }, methods: { fn: { argument: { note: Schema.String }, result: Schema.String }, hears: { argument: { note: Schema.String }, result: Schema.String }, me: { emits: Schema.String, result: Schema.String }, wait: { emits: Schema.String } } })
+export const whom = Actor.implement(Whom)({
+  methods: {
+    fn: Method.implement(Whom.methods.fn)({
+      calls: { f: Call.one(FnLatch) },
+      on: { start: ({ argument, request }) => [request.f({ note: argument.note })], response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] } }
+    }),
+    hears: Method.implement(Whom.methods.hears)({
+      calls: { f: Call.one(Call.handled(FnLatchIn, { on: { start: ({ callee, send }) => [send(callee, "hi")] } })) },
+      on: { start: ({ argument, request }) => [request.f({ note: argument.note })], response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] } }
+    }),
+    me: ({ caller, emit, succeed }) => [emit(JSON.stringify(caller)), succeed("done")],
+    // (the same, then never ending: its caller goes away)
+    wait: Method.implement(Whom.methods.wait)({ on: { start: ({ caller, emit }) => [emit(JSON.stringify(caller))] } })
+  }
+})
+/** A function's worker that owns a call it makes (DR-7, DR-8): it notes its own id in `note`, calls `fnlatchin` (note
+ *  `<note>-in`), and, once its latch `<note>-go` is released, sends that call one element marked
+ *  `x-shem-test-await-owned` (sent awaited, traced, so that a held input agent keeps it under way), answering the call's
+ *  result, or why it has none; or, `interrupt`, interrupts that call instead, answering "interrupted". */
+export const FnOwner = Fn.define("fnowner", { argument: { note: Schema.String, interrupt: Schema.Boolean }, result: Schema.String })
+export const fnOwner = Fn.implement(FnOwner)(({ note, interrupt }) => Effect.gen(function* () {
+  yield* (Actor.client(HbNote)({ name: note }).set({ text: String(process.env.GOLEM_AGENT_ID) }) as Effect.Effect<void>)
+  if (interrupt) {
+    const call = yield* Effect.forkChild(Ch.runDrain(Ch.pipeTo(Ch.never as never, Fn.client(FnLatchIn)({ note: `${note}-in` }) as never)) as Effect.Effect<unknown, unknown>)
+    yield* latchedOn(`${note}-go`)
+    yield* Fiber.interrupt(call)
+    return "interrupted"
+  }
+  const sent = Ch.concat(Ch.fromEffect(Effect.as(latchedOn(`${note}-go`), "x-shem-test-await-owned")), Ch.never)
+  const exit = yield* Effect.exit(Ch.runDrain(Ch.pipeTo(sent as never, Fn.client(FnLatchIn)({ note: `${note}-in` }) as never)) as Effect.Effect<string, unknown>)
+  return Exit.isSuccess(exit) ? exit.value : `failed: ${Cause.pretty(exit.cause).split("\n")[0]}`
+}).pipe(Effect.orDie)).pipe(Layer.provide(ShemProvider.remote({ actors: [HbNote], functions: [FnLatchIn] })))
+/** A function's worker that waits on an actor call that never ends of itself (DR-10): it notes its own id in `note`,
+ *  calls `hangs.hang` on `run`'s hangs actor, and answers how that call ended: "ok <n>", "interrupted" or "failed". */
+export const FnWaiter = Fn.define("fnwaiter", { argument: { note: Schema.String, run: Schema.Number }, result: Schema.String })
+export const fnWaiter = Fn.implement(FnWaiter)(({ note, run }) => Effect.gen(function* () {
+  yield* (Actor.client(HbNote)({ name: note }).set({ text: String(process.env.GOLEM_AGENT_ID) }) as Effect.Effect<void>)
+  const exit = yield* Effect.exit(Actor.client(Hangs)({ run }).hang() as unknown as Effect.Effect<number, unknown>)
+  return Exit.isSuccess(exit) ? `ok ${exit.value}` : Cause.hasInterruptsOnly(exit.cause) ? "interrupted" : "failed"
+})).pipe(Layer.provide(ShemProvider.remote({ actors: [HbNote, Hangs] })))
+/** An actor that calls `hrcounter.next` on the id it is given by its key, spelled as given (scripts/deletion-replay.mjs,
+ *  DR-3: no agent is made for an id never created, nor for a key spelled otherwise than its definition spells it).
+ *  Answers "ok <n>", "interrupted" or "failed". `pair` calls `key`'s and `other`'s in one turn, in that order, and
+ *  answers both, space-separated (DR-5: a send its agent's presence cache answered, replayed from a snapshot). */
+export const IdCaller = Actor.define("idcaller", { make: { run: Schema.Number }, methods: {
+  call: { argument: { key: Schema.String }, result: Schema.String },
+  fn: { argument: { note: Schema.String }, result: Schema.String },
+  pair: { argument: { key: Schema.String, other: Schema.String }, result: Schema.String } } })
+// (`fn`: calls `fnlatchin` with that note, sending it nothing, and answers "ok <its result>", "interrupted" or "failed": DR-6, an actor owns
+// the function calls it starts, Invariant R)
+const told = (response: Exit.Exit<number, unknown>) => Exit.isSuccess(response) ? `ok ${response.value}` : Cause.hasInterruptsOnly(response.cause) ? "interrupted" : "failed"
+export const idCaller = Actor.implement(IdCaller)({
+  methods: {
+    call: Method.implement(IdCaller.methods.call)({
+      calls: { next: Call.one(HrCounter.methods.next) },
+      on: {
+        start: ({ argument, request }) => [request.next(undefined, { actor: "hrcounter", key: argument.key } as never)],
+        response: { next: ({ response, succeed }) => [succeed(told(response as never))] }
+      }
+    }),
+    fn: Method.implement(IdCaller.methods.fn)({
+      // (`fnlatchin`, a function that receives, though nothing is sent it: only such a call has an input agent (ticket
+      // 32's A.4), whose closing gate, with this actor's `release`, DR-6 checks)
+      calls: { latch: Call.one(Call.handled(FnLatchIn, { on: { start: () => [] } })) },
+      on: {
+        start: ({ argument, request }) => [request.latch({ note: argument.note })],
+        response: { latch: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? `ok ${response.value}` : Cause.hasInterruptsOnly(response.cause) ? "interrupted" : "failed")] }
+      }
+    }),
+    pair: Method.implement(IdCaller.methods.pair)({
+      state: Schema.Struct({ a: Schema.String, b: Schema.String }),
+      calls: { a: Call.one(HrCounter.methods.next), b: Call.one(HrCounter.methods.next) },
+      on: {
+        start: ({ argument, request }) => ({ state: { a: "", b: "" }, do: [request.a(undefined, { actor: "hrcounter", key: argument.key } as never), request.b(undefined, { actor: "hrcounter", key: argument.other } as never)] }),
+        response: {
+          a: ({ response, state, succeed }) => state.b !== "" ? [succeed(`${told(response as never)} ${state.b}`)] : { state: { ...state, a: told(response as never) } },
+          b: ({ response, state, succeed }) => state.a !== "" ? [succeed(`${state.a} ${told(response as never)}`)] : { state: { ...state, b: told(response as never) } }
+        }
+      }
+    })
+  }
+})
+/** A call its worker completed to an agent deleted since (scripts/deletion-replay.mjs, DR-1): `hrcounter.next` on the
+ *  id `key` (its call inbox deleted once the call has ended), then parked on a Golem promise of its own, its id in
+ *  `<note>-promise` (`releasepromise` completes it), its worker's id in `note`, so that the check can stall and resume
+ *  it with no call under way once that inbox is gone. Answers how the call ended. */
+export const ReplayCheck = Fn.define("replaycheck", { argument: { key: Schema.String, note: Schema.String }, result: Schema.String })
+export const replayCheck = Fn.implement(ReplayCheck)(({ key, note }) => Effect.gen(function* () {
+  yield* (Actor.client(HbNote)({ name: note }).set({ text: String(process.env.GOLEM_AGENT_ID) }) as Effect.Effect<void>)
+  const exit = yield* Effect.exit(Actor.fromId(HrCounter)({ actor: "hrcounter", key }).next() as never as Effect.Effect<number, unknown>)
+  const id = yield* Agents.Promises.create
+  const text = JSON.stringify({ hi: String(id.agentId.componentId.uuid.highBits), lo: String(id.agentId.componentId.uuid.lowBits), agent: id.agentId.agentId, at: String(id.oplogIdx) })
+  yield* (Actor.client(HbNote)({ name: `${note}-promise` }).set({ text }) as Effect.Effect<void>)
+  // (awaited to its completion, never interrupted: an interrupted promise await can hang a later replay, decision 692)
+  yield* Effect.uninterruptible(Agents.Promises.await(id))
+  return Exit.isSuccess(exit) ? `ok ${exit.value}` : Cause.hasInterruptsOnly(exit.cause) ? "interrupted" : `failed: ${Cause.pretty(exit.cause).split("\n")[0]}`
+}).pipe(Effect.orDie)).pipe(Layer.provide(ShemProvider.remote({ actors: [HrCounter, HbNote] })))
 /** Ticket 18: a function call through the router that its caller leaves is interrupted, as `Http.handler` interrupts an
  *  aborted request's: `fnhang` never ends, and reports to a `TriggerLog` agent that it started, and that it was
  *  interrupted. */
 export const FnHang = Fn.define("fnhang", { argument: { run: Schema.String }, result: Schema.Number })
 export const fnHang = Fn.implement(FnHang)(({ run }) => Effect.gen(function* () {
   const log = yield* TriggerLog.client.get({ run })
-  yield* log.add({ entry: JSON.stringify({ started: true }) })
+  yield* log.add({ entry: JSON.stringify({ started: true, agent: String(process.env.GOLEM_AGENT_ID) }) })
   return yield* Effect.never.pipe(Effect.onInterrupt(() => Effect.orDie(log.add({ entry: JSON.stringify({ interrupted: true }) }))))
 }).pipe(Effect.scoped, Effect.orDie))
+
+/** G52 in Shem (scripts/await-watch.mjs): `fnhang`, but its run blocked in a Golem promise of its own that nothing
+ *  completes (`Promises.await`), as a run waiting on its caller's room is. It reports to `TriggerLog(run)` that it
+ *  started, with its worker's agent id, and that it was interrupted. Its await is interruptible on purpose, the one
+ *  example of the hazard the guide warns of: a handler's own promise await that Shem interrupts stays open (G52) and
+ *  can hang a later replay of its worker (G69, decision 692); a handler should complete its promise instead. */
+export const FnAwaitHang = Fn.define("fnawaithang", { argument: { run: Schema.String }, result: Schema.Number })
+export const fnAwaitHang = Fn.implement(FnAwaitHang)(({ run }) => Effect.gen(function* () {
+  const log = yield* TriggerLog.client.get({ run })
+  yield* log.add({ entry: JSON.stringify({ started: true, agent: String(process.env.GOLEM_AGENT_ID) }) })
+  const id = yield* Agents.Promises.create
+  return yield* Agents.Promises.await(id).pipe(Effect.as(0), Effect.onInterrupt(() => Effect.orDie(log.add({ entry: JSON.stringify({ interrupted: true }) }))))
+}).pipe(Effect.scoped, Effect.orDie))
+
+/** G52 in Shem, a run waiting for room (scripts/await-watch.mjs's room case): `fnflood` reports to `TriggerLog(run)` that
+ *  it started, with its worker's agent id (its first element, "started"), then emits elements of 1,000 characters
+ *  for good, so a caller that stops reading has it wait for room, in a Golem promise its caller's poll completes.
+ *  `fnfloodread` (reporting to `TriggerLog(run)` as `fnawaithang` does) reads one element of `fnflood` on
+ *  `<run>-inner`, then none more, for good. */
+export const FnFlood = Fn.define("fnflood", { argument: { run: Schema.String }, emits: Schema.String, result: Schema.Number })
+export const fnFlood = Fn.implement(FnFlood)(({ run }) => Ch.concat(
+  Ch.fromEffect(Effect.as(Effect.orDie(Effect.scoped(Effect.flatMap(TriggerLog.client.get({ run }), (log: any) => log.add({ entry: JSON.stringify({ started: true, agent: String(process.env.GOLEM_AGENT_ID) }) }) as Effect.Effect<void, unknown>))), "started")),
+  Ch.fromTransform(() => Effect.sync(() => { let n = 0; return Effect.sync(() => `${n++}:`.padEnd(1_000, "x")) }))) as never)
+export const FnFloodRead = Fn.define("fnfloodread", { argument: { run: Schema.String }, result: Schema.Number })
+export const fnFloodRead = Fn.implement(FnFloodRead)(({ run }) => Effect.gen(function* () {
+  const log = yield* TriggerLog.client.get({ run })
+  yield* log.add({ entry: JSON.stringify({ started: true, agent: String(process.env.GOLEM_AGENT_ID) }) })
+  const pull = yield* Ch.toTransform(Fn.client(FnFlood)({ run: `${run}-inner` }) as never as import("effect").Channel.Channel<string, unknown, number>)(Effect.never as never, yield* Effect.scope) as Effect.Effect<Pull.Pull<string, unknown, unknown>>
+  yield* pull
+  return yield* Effect.never.pipe(Effect.as(0), Effect.onInterrupt(() => Effect.orDie(log.add({ entry: JSON.stringify({ interrupted: true }) }))))
+}).pipe(Effect.scoped, Effect.orDie)).pipe(Layer.provide(ShemProvider.remote({ functions: [FnFlood] })))
 
 /** Tickets 21 and 25: a call through the router triggered at a time (`Prefer: respond-async` and `Trigger-At`) is kept by
  *  Golem until it runs. `stamp` (served at `/fn/stamp`) reports each run to a `TriggerLog` agent: what it was given, its
@@ -654,6 +946,16 @@ export const pacer = Actor.implement(Pacer)({
   }
 })
 
+/** Decision 635's parity fixture (scripts/end-parity.mjs, the table code/shem/test/end-parity.json): ends as its
+ *  argument asks, a result, an error, interrupted, a defect, or an `Unavailable` of the reason given, which, met in a
+ *  user's code, is passed on (`via: "callee"`, `ran: true`), as core's, Cloudflare's and Cluster's fixtures do. */
+export const EndParity = Fn.define("endparity", { argument: { end: Schema.String, reason: Schema.optional(Schema.Unknown), ran: Schema.optional(Schema.Boolean) }, result: Schema.String, error: Schema.String })
+export const endParity = Fn.implement(EndParity)(({ end, reason, ran }) =>
+  end === "result" ? Effect.succeed("ok")
+    : end === "error" ? Effect.fail("bad")
+    : end === "interrupted" ? Effect.interrupt
+    : end === "unavailable" ? Effect.die(new ShemProvider.Unavailable({ kind: "function", name: "endparity-inner", reason, ran: ran === true } as never))
+    : Effect.die(new Error("boom")))
 export const Stamp = Fn.define("stamp", { argument: { run: Schema.String, n: Schema.Number }, result: Schema.Number })
 export const stamp = Fn.implement(Stamp)(({ run, n }) => Effect.gen(function* () {
   const key = Option.getOrUndefined(yield* Effect.serviceOption(Idempotency.IdempotencyKey))
@@ -661,6 +963,12 @@ export const stamp = Fn.implement(Stamp)(({ run, n }) => Effect.gen(function* ()
   yield* log.add({ entry: JSON.stringify({ n, key, agent: String(process.env.GOLEM_AGENT_ID), at: Date.now() }) })
   return n
 }).pipe(Effect.scoped, Effect.orDie))
+/** The old part's nested refusal (scripts/old-agents.mjs's old-agent-skew-nested-refused): a function that cancels an
+ *  actor's timer, ordinary user code, run against the skew build's alarmrun, whose agent speaks the previous protocol:
+ *  its answer, the cancel's, or the refusal it meets. */
+export const CancelTimer = Fn.define("canceltimer", { argument: { actor: Schema.String, key: Schema.String, method: Schema.String, timer: Schema.String }, result: Schema.String })
+export const cancelTimerFn = Fn.implement(CancelTimer)(({ actor, key, method, timer }) =>
+  Effect.map(Invocation.cancelTimer({ actor: { actor, key }, method, timer }), (c) => JSON.stringify(c)))
 export const Marker = Actor.define("marker", { methods: { mark: { argument: { run: Schema.String, n: Schema.Number }, result: Schema.Number } } })
 export const marker = Actor.implement(Marker)({
   methods: {
@@ -674,6 +982,44 @@ export const marker = Actor.implement(Marker)({
   }
 })
 
+/** Ticket 32's A.4 (scripts/fn-cancel.mjs): a function that does not receive, cancelled through the promise its worker
+ *  awaits. `fnsleep` reports to `TriggerLog(run)` that it started (its worker's agent id), then sleeps `millis`, in
+ *  steps of `step` ms (0: one sleep, long enough that Golem suspends its worker), and reports when it was interrupted
+ *  (its worker's agent id too, for an interrupt that lands before its start's report does), or that it ended; `sleeper.nap` calls it, so its cancel comes from an actor (its own invocation cancelled). */
+export const FnSleep = Fn.define("fnsleep", { argument: { run: Schema.String, millis: Schema.Number, step: Schema.Number }, result: Schema.Number })
+export const fnSleep = Fn.implement(FnSleep)(({ run, millis, step }) => Effect.gen(function* () {
+  const log = yield* TriggerLog.client.get({ run })
+  const nap = step > 0 ? Effect.repeat(Effect.sleep(Duration.millis(step)), { times: Math.max(0, Math.ceil(millis / step) - 1) }) : Effect.sleep(Duration.millis(millis))
+  // (its start's report inside the interrupt's too: a cancel that lands while it reports its start, as an early one
+  // does on a pooled worker, which begins at once, is reported interrupted, not lost, fn-cancel-early)
+  yield* Effect.onInterrupt(Effect.andThen(log.add({ entry: JSON.stringify({ started: true, agent: String(process.env.GOLEM_AGENT_ID), at: Date.now() }) }), nap),
+    () => Effect.orDie(Effect.flatMap(Effect.sync(() => Date.now()), (at) => log.add({ entry: JSON.stringify({ interrupted: true, agent: String(process.env.GOLEM_AGENT_ID), at }) }))))
+  yield* log.add({ entry: JSON.stringify({ done: true, at: Date.now() }) })
+  return millis
+}).pipe(Effect.scoped, Effect.orDie))
+export const Sleeper = Actor.define("sleeper", { make: { run: Schema.String }, methods: { nap: { argument: { run: Schema.String, millis: Schema.Number, step: Schema.Number }, result: Schema.Number } } })
+export const sleeper = Actor.implement(Sleeper)({
+  methods: {
+    nap: Method.implement(Sleeper.methods.nap)({
+      calls: { s: Call.one(FnSleep) },
+      on: {
+        start: ({ argument, request }) => [request.s(argument)],
+        response: { s: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] }
+      }
+    })
+  }
+})
+
+/** Ticket 71's `triggerAt` made inside an agent (scripts/timers.mjs): `intimer`, run in a worker, makes a timed call
+ *  of `marker.mark` (kept among the marker's own timers, decision 504) or of `stamp` (kept by its own worker), and
+ *  answers its timer's reference, JSON, which the router's cancel route takes. */
+export const InTimer = Fn.define("intimer", { argument: { run: Schema.String, n: Schema.Number, delay: Schema.Number, to: Schema.Literals(["actor", "fn"]) }, result: Schema.String })
+export const inTimer = Fn.implement(InTimer)(({ run, n, delay, to }) => {
+  const at = new Date(Date.now() + delay)
+  const made = to === "actor" ? Actor.client(Marker)().mark.triggerAt(at, { run, n }) : Fn.client(Stamp).triggerAt(at, { run, n })
+  return Effect.map(made as Effect.Effect<unknown>, (ref) => JSON.stringify(ref))
+}).pipe(Layer.provide(stamp), Layer.provide(ShemProvider.remote({ actors: [Marker] })))
+
 /** The stream bound's checks (scripts/held-bound.mjs, as code/shem-cluster/test/held-bound.ts on Cluster): a tally of
  *  how many elements the pours have answered, by name. */
 export const HbTally = Actor.define("hbtally", { make: { name: Schema.String }, methods: { add: { argument: { by: Schema.Number } }, total: { result: Schema.Number } } })
@@ -681,6 +1027,41 @@ export const hbtally = Actor.implement(HbTally)({
   state: Schema.Number,
   on: { start: () => ({ state: 0 }) },
   methods: { add: ({ state, argument }) => ({ state: state + argument.by }), total: ({ state, succeed }) => [succeed(state)] }
+})
+/** Exactly once for outside retries (scripts/outside-retry.mjs): `go` counts each run in the tally `once-<name>`
+ *  (`HbTally`), emits 1, sleeps `millis`, then emits 2 and ends "done"; a retry with the same idempotency key must not
+ *  add to the tally. */
+export const Once = Actor.define("once", { make: { run: Schema.Number }, methods: { go: { argument: { name: Schema.String, millis: Schema.Number, pad: Schema.optional(Schema.String) }, emits: Schema.Number, result: Schema.String } } })
+export const once = Actor.implement(Once)({
+  methods: {
+    go: Method.implement(Once.methods.go)({
+      calls: { add: Call.one(HbTally.methods.add), t: Call.one(Timer.Sleep) },
+      on: {
+        start: ({ argument, emit, request, trigger }) => [trigger.add({ by: 1 }, Actor.idFor(HbTally)({ name: `once-${argument.name}` })), emit(1), request.t({ millis: argument.millis })],
+        response: { t: ({ emit, succeed }) => [emit(2), succeed("done")] }
+      }
+    })
+  }
+})
+/** Decision 391's parity for an attach during a long turn (scripts/attach-long-turn.mjs, as shem/test/receipt-retention.ts's
+ *  RR16): `next` counts, `spin` computes `rounds` rounds of a million steps of arithmetic, pure (no clock, no
+ *  randomness, no host call: its agent busy the whole turn). A handler is pure, and the engine may evaluate it more
+ *  than once for a turn (a one-turn method's twice, evolve and outputs), so a handler that read the clock ran its
+ *  loop once per evaluation, a 300 s spin 600 s (ticket 32's clock repro, 2026-12-21); the checks time it from
+ *  outside, and scripts/handler-purity.mjs keeps every test app's handlers from reading a clock. */
+export const LongTurn = Actor.define("longturn", { make: { run: Schema.Number }, methods: { next: { result: Schema.Number }, spin: { argument: { rounds: Schema.Number }, result: Schema.Number } } })
+export const longTurn = Actor.implement(LongTurn)({
+  state: Schema.Number,
+  on: { start: () => ({ state: 0 }) },
+  methods: {
+    next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
+    spin: ({ argument, succeed }) => {
+      let x = 0
+      for (let n = 0; n < argument.rounds; n++) for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003
+      // (x used, or the bundler drops the loop)
+      return [succeed(x < 0 ? -1 : argument.rounds)]
+    }
+  }
 })
 /** `pour`: `first` elements of `size` characters at its start, then, for each `{ count, size }` it receives, `count`
  *  more; each turn adds what it answered to the tally named `name`. `ping`: answers at once. */
@@ -707,7 +1088,6 @@ export const hbtap = Actor.implement(HbTap)({
   }
 })
 /** A note, by name: the text last set (HB-C1 and HB-C2: the worker a run of `hbgen` runs in). */
-export const HbNote = Actor.define("hbnote", { make: { name: Schema.String }, methods: { set: { argument: { text: Schema.String } }, get: { result: Schema.String } } })
 export const hbnote = Actor.implement(HbNote)({
   state: Schema.String,
   on: { start: () => ({ state: "" }) },

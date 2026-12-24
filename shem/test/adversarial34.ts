@@ -48,25 +48,26 @@ const adv341 = check("ADV34-1 a done handler for a slot that may be linked, or m
 
 // ---------------------------------------------------------------- ADV34-2
 // A function served at `POST /fn/<name>` whose implementation throws when called (`Fn.implement(F)((a) =>
-// { throw ... })`, a defect, as a handler that throws is). Every executor runs `f.call(...)` inside its Effect
+// { throw ... })`, a crash, as a handler that throws is). Every executor runs `f.call(...)` inside its Effect
 // (execute.ts `executeCall`: `const raw = f.call(...)` in `Effect.gen`, caught by `catchCause`: the defect is
-// reported and the call ends interrupted), and the guide says a defect is a 500. `Http.handler` calls it
-// as `open = async (argument) => svc.call(argument)` and then `await open(argument)`, outside any Effect, so
-// the throw rejects the handler's promise: no Response at all (decision 215's `finished` only covers the
-// outcome's encoding).
+// reported and the call ends interrupted). `Http.handler` called it as `open = async (argument) =>
+// svc.call(argument)` and then `await open(argument)`, outside any Effect, so the throw rejected the handler's
+// promise: no Response at all (decision 215's `finished` only covers the outcome's encoding). Now the throw is a
+// crash like any other (decision 636): logged on the host, its call interrupted, 409, and for a stream its last
+// line `{"interrupted":true}` after a 200 sent before it ran; never a rejected handler.
 const Throw2 = Fn.define("throw342", { argument: { n: Schema.Number }, result: Schema.Number })
 const throw2 = Fn.implement(Throw2)((() => { throw new Error("boom") }) as never)
 const ThrowS2 = Fn.define("throws342", { emits: Schema.String, result: Schema.Number })
 const throwS2 = Fn.implement(ThrowS2)((() => { throw new Error("boom") }) as never)
-const adv342 = check("ADV34-2 Http.handler POST /fn/<name>: an implementation that throws when called is a defect (500), not a rejected handler", Effect.gen(function* () {
+const adv342 = check("ADV34-2 Http.handler POST /fn/<name>: an implementation that throws when called is a crash, its call interrupted (409; a stream's last line), not a rejected handler (decision 636)", Effect.gen(function* () {
   const handle = yield* (Http.handler(Throw2, ThrowS2) as unknown as Effect.Effect<Http.Handler>)
   const answer = (path: string, body?: unknown) => Effect.promise(() =>
     handle(new Request(`http://shem/fn/${path}`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) }))
       .then(async (r) => ({ status: r.status, last: (await r.text()).trim().split("\n").pop() ?? "" }), (e) => `the handler rejected: ${String(e).slice(0, 60)}`))
-  const defect = JSON.stringify({ defect: "the implementation failed unexpectedly" })
+  const interrupted = JSON.stringify({ interrupted: true })
   assert.deepEqual({ call: yield* answer("throw342", { n: 1 }), stream: yield* answer("throws342") },
-    // (a stream's status is sent before it runs: its defect is its last line, as `Http.handler` streams it)
-    { call: { status: 500, last: defect }, stream: { status: 200, last: defect } })
+    // (a stream's status is sent before it runs: its end is its last line, as `Http.handler` streams it)
+    { call: { status: 409, last: interrupted }, stream: { status: 200, last: interrupted } })
 }).pipe(Effect.provide(Layer.mergeAll(throw2, throwS2).pipe(Layer.provideMerge(ShemProvider.memory)))) as never)
 
 // ---------------------------------------------------------------- ADV34-3

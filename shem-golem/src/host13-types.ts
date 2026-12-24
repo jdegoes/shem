@@ -3,7 +3,7 @@
 // "rejects a correct program" once failed to compile.
 import { Schema, Exit } from "effect"
 import { Actor, Call, Method } from "shem"
-import { host } from "./shem-golem.js"
+import { host, cleanupFromEnv } from "./shem-golem.js"
 
 // G-13a. `HostOptions` tests `[FunctionsRequired<As>] extends [never]`, and
 //        `FunctionsRequired` filters all of `RequirementsOf` for function evidence
@@ -31,10 +31,10 @@ const makerOf = <const N extends string>(name: N) => {
 export const hostMakerOfHelperActor = <const N extends `svc.${string}`>(name: N) => {
   const { maker } = makerOf(name)
   // rejects a correct program: an actor creating the helper's actor type, no function called
-  return host({ actors: [maker] })
+  return host({ cleanup: cleanupFromEnv, actors: [maker] })
 }
 export const hostMakerAndHelperActor = <const N extends `svc.${string}`>(name: N) => {
   const { svc, maker } = makerOf(name)
   // rejects a correct program: the same, beside the created type
-  return host({ actors: [maker, svc] })
+  return host({ cleanup: cleanupFromEnv, actors: [maker, svc] })
 }

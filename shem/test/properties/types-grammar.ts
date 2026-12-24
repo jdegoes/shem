@@ -592,7 +592,7 @@ const positions: ReadonlyArray<Position> = [
     body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Effect.context<Fn.AvailableOf<Fn.SignatureOf<typeof D1>>>(), ShemProvider.remote({ functions: [${x.D}] }).pipe(Layer.provideMerge(Http.provider("http://a1.invalid"))))))` },
   { name: "Cloudflare's host", kind: "actor", rule: "all", body: (x) => `return CF.host({ actors: [${x.I}] })` },
   { name: "Cluster's host", kind: "actor", rule: "all", body: (x) => `return CL.host({ actors: [${x.I}], sqlite: "a1.db", runner: { port: 1 } })` },
-  { name: "Golem's host", kind: "actor", rule: "all", body: (x) => `return GO.host({ actors: [${x.I}] })` }
+  { name: "Golem's host", kind: "actor", rule: "all", body: (x) => `return GO.host({ actors: [${x.I}], cleanup: () => undefined })` }
 ]
 
 /** `sameName`: the two definitions share a name (else the second's is its own). */

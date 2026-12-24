@@ -5,7 +5,7 @@
 // JSON-RPC only, over the whole session, and closing stdin exits 0. The command is the core's bin/shem.mjs, run in a
 // folder of its own outside any package (so no module is found); its child is killed on every exit path.
 // Run by test.sh: node scripts/mcp-url.mjs <run>. Prints `ok - <name>` or `not ok - <name>: ...`; exits non-zero on a failure.
-import { need } from "./env.mjs"
+import { need, NO_SERVER } from "./env.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -34,7 +34,7 @@ const next = async () => (await (await fetch(`${base}/counter/${encodeURICompone
 await check("mcp-url", async () => {
   const before = await next()
   assert.equal(typeof before, "number", `the counter's next: ${JSON.stringify(before)}`)
-  const child = spawn(process.execPath, [join(shem, "bin/shem.mjs"), "mcp", "--url", base, "--allow-writes"], { cwd: dir, env: { PATH: process.env.PATH ?? "" } })
+  const child = spawn(process.execPath, [join(shem, "bin/shem.mjs"), "mcp", "--url", base, "--allow-writes"], { cwd: dir, env: { PATH: process.env.PATH ?? "", GOLEM_BUILTIN_LOCAL_URL: NO_SERVER } })
   children.add(child)
   const ended = new Promise((done) => child.on("close", (code) => { children.delete(child); done(code) }))
   const answers = new Map()

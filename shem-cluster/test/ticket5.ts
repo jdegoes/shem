@@ -9,7 +9,7 @@ import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Deferred, Effect, Exit, Layer, Schema, Scope } from "effect"
+import { Cause, Deferred, Effect, Exit, Layer, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Http, Invocation, ShemProvider, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
@@ -74,9 +74,9 @@ const body = Effect.gen(function* () {
     const rf = yield* c.feed.submit({ scale: 2 })
     const refed: Array<number> = []
     const resum = yield* Effect.flatMap(Invocation.attach(Counter)(rf), (call) => Ch.runForEach(Ch.pipeTo(Ch.fromIterable([4, 5, 0]), call), (x: number) => Effect.sync(() => { refed.push(x) })))
-    // (a receipt never submitted: interrupted, at once, ticket 7)
+    // (a receipt never submitted: ReceiptNotFound, at once, tickets 7 and 32)
     const ghost = yield* Effect.exit(Effect.timeout(Effect.flatMap(Invocation.attach(Counter)({ actor: Actor.idOf(c), method: "next", handle: "c-never" } as never), (call) => call as Effect.Effect<number>), "5 seconds"))
-    return { first, attached, counted, back, sum, refed, resum, ghost: Exit.isFailure(ghost) && Exit.hasInterrupts(ghost) && !String(ghost.cause).includes("Timeout") }
+    return { first, attached, counted, back, sum, refed, resum, ghost: Exit.isFailure(ghost) && Cause.squash(ghost.cause as Cause.Cause<unknown>) instanceof Invocation.ReceiptNotFound }
   }).pipe(Effect.provide(client))
   yield* Scope.close(scope, Exit.void)
   assert.deepEqual(seen, { first: 11, attached: 12, counted: [1, 2, 3], back: [100, 200], sum: 3, refed: [8, 10], resum: 9, ghost: true })

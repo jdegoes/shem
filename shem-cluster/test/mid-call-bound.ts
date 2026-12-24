@@ -1,7 +1,7 @@
 /**
  * The mid-call bound on Effect Cluster (`midCallBoundOf`, `RunnerOptions.midCallBound`): a call from Effect code that
  * has started, and then cannot reach its runner (killed, no runner holding its shard), ends at its bound: its caller
- * hears interruption if it had elements of the call, or `Unavailable` (`NotStarted`, `ran: true`) if it had none, as on
+ * hears interruption if it had elements of the call, or `Unavailable` (`Unconfirmed`, `ran: true`, decision 596) if it had none, as on
  * Cloudflare (`code/shem-cloudflare/test/stream-bounds.mjs` SB-CF7, `reconnect-bounds.mjs`). Before, it waited for ever.
  *
  * - MCB1: on a file of its own, a child runner (`ticket27-runner.ts`) holds every shard and this process's runner
@@ -12,7 +12,7 @@
  * - MCB2: the same with a call that never answers (`sbrun.hang`, on `start-bound-runner.ts`) and a bound set on the
  *   caller's runner (`midCallBound: "6 seconds"`): once its record is opened (the call started) and a call of `go`
  *   made after it has had its answer through the same runners (so the caller has heard the start, which a poll
- *   waiting on the call answers at once), the child is killed, and the call ends `Unavailable` (`NotStarted`,
+ *   waiting on the call answers at once), the child is killed, and the call ends `Unavailable` (`Unconfirmed`,
  *   `ran: true`), its detail naming the bound set, after the kill and before the first-call bound would have
  *   ended it (`startBoundOf(undefined)`, 37 s): the mid-call bound ended it.
  * - MCB3: a `midCallBound` that is not a duration greater than zero and at most 15 minutes is refused, naming it.
@@ -95,7 +95,7 @@ const body = Effect.gen(function* () {
     return `${heard()} element(s), the child killed ${Math.round((killedAt - lastAt) / 1000)} s after the last; interrupted ${endedAt - lastAt} ms after it, ${endedAt - lastAt - mid} ms past the bound of ${mid} ms`
   }), mid + 90_000)
 
-  yield* check("MCB2 a started call with no element, its runner then gone with no runner holding its shard, hears Unavailable NotStarted ran at the mid-call bound its runner set", Effect.gen(function* () {
+  yield* check("MCB2 a started call with no element, its runner then gone with no runner holding its shard, hears Unavailable Unconfirmed ran at the mid-call bound its runner set", Effect.gen(function* () {
     const file = join(dir, "mcb2.db")
     const scope = yield* Scope.make()
     const caller = yield* Layer.buildWithScope(ShemCluster.host({ actors: [run], sqlite: file, runner: { port: base + 2 }, sharding: { assignedShardGroups: [] }, midCallBound: "6 seconds" }) as never, scope)
@@ -118,13 +118,13 @@ const body = Effect.gen(function* () {
     yield* Scope.close(scope, Exit.void)
     const u = unavailableIn(x)
     assert.ok(u !== undefined, `the call ended ${Exit.isSuccess(x) ? `with ${String(x.value)}` : Cause.pretty(x.cause).split("\n")[0]}, not Unavailable`)
-    assert.equal(u.reason._tag, "NotStarted", `its reason: ${JSON.stringify(u.reason)}`)
+    assert.equal(u.reason._tag, "Unconfirmed", `its reason: ${JSON.stringify(u.reason)}`)
     assert.equal(u.ran, true, "ran: the call had started")
     assert.ok(String((u.reason as { detail?: string }).detail).includes("mid-call bound (6 s)"), `its detail: ${JSON.stringify(u.reason)}`)
     assert.ok(endedAt >= killedAt, "it ended before its runner was killed")
     const first = ShemCluster.startBoundOf(undefined)
     assert.ok(endedAt - killedAt < first, `it ended ${endedAt - killedAt} ms after the kill, not before the first-call bound of ${first} ms`)
-    return `Unavailable NotStarted, ran, ${endedAt - killedAt} ms after the kill, the probe's lag ${lag} ms`
+    return `Unavailable Unconfirmed, ran, ${endedAt - killedAt} ms after the kill, the probe's lag ${lag} ms`
   }), 90_000)
 
   yield* check("MCB3 a midCallBound that is not a duration greater than zero and at most 15 minutes is refused, naming it", Effect.sync(() => {

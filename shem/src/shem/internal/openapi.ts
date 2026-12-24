@@ -111,7 +111,12 @@ const sharedResponses = (): J => ({
     content: json(object({ error: { type: "string" } }, ["error"]))
   },
   Interrupted: { description: "the call was interrupted", content: json(object({ interrupted: { const: true } }, ["interrupted"])) },
-  Defect: { description: "the call failed unexpectedly (a defect), or could not be kept", content: json(object({ defect: { type: "string" } }, ["defect"])) }
+  Defect: { description: "the call failed unexpectedly (a defect), or could not be kept", content: json(object({ defect: { type: "string" } }, ["defect"])) },
+  Exhausted: {
+    description: "the call was not sent: a bounded resource the provider holds for calls in flight is all in use (Unavailable, reason Exhausted); try again after Retry-After",
+    headers: { "Retry-After": { description: "seconds to wait before trying again", schema: { type: "integer" } } },
+    content: json(object({ defect: { type: "string" }, unavailable: { type: "object" } }, ["defect", "unavailable"]))
+  }
 })
 const sharedParameters = (): J => ({
   IdempotencyKey: {
@@ -221,7 +226,7 @@ export const openApi = (definitions: ReadonlyArray<ActorDefinitionBase<any, any,
       ...(error !== undefined ? { "422": { description: "the call failed with its error", content: json(object({ error }, ["error"])) } } : {})
     }
   }
-  const failures = (): J => ({ "400": ref("responses", "Refused"), "404": ref("responses", "NotFound"), "500": ref("responses", "Defect") })
+  const failures = (): J => ({ "400": ref("responses", "Refused"), "404": ref("responses", "NotFound"), "500": ref("responses", "Defect"), "503": ref("responses", "Exhausted") })
   const ordered = (r: J): J => Object.fromEntries(Object.entries(r).sort(([a], [b]) => byName(a, b)))
   /** A JSON body of the argument (none for one taking nothing). */
   const jsonBody = (m: Definition<Signature>): J => {

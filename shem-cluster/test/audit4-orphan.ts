@@ -14,12 +14,14 @@ import { ClusterSchema, DeliverAt, Entity } from "effect/cluster"
 import { Rpc } from "effect/rpc"
 import { log } from "./audit4-app.js"
 import { until, world } from "./audit4-world.js"
+import { PROTOCOL } from "../src/shem-cluster.js"
 
-/** The provider's own messages to a `ShemFn` entity, as the cluster saves them (a `Run` due later). */
-class Envelope extends Schema.Class<Envelope>("shem/cluster/Envelope")({ id: Schema.String, wire: Schema.String }) {
+/** The provider's own messages to a `ShemFn` entity, as the cluster saves them (a `Run` due later), sent at this
+ *  protocol (`p`: one of another is dropped, decision 570). */
+class Envelope extends Schema.Class<Envelope>("shem/cluster/Envelope")({ id: Schema.String, wire: Schema.String, p: Schema.Number }) {
   [PrimaryKey.symbol]() { return this.id }
 }
-class LaterRun extends Schema.Class<LaterRun>("audit4/LaterRun")({ id: Schema.String, wire: Schema.String, at: Schema.DateTimeUtc }) {
+class LaterRun extends Schema.Class<LaterRun>("audit4/LaterRun")({ id: Schema.String, wire: Schema.String, at: Schema.DateTimeUtc, p: Schema.Number }) {
   [DeliverAt.symbol]() { return this.at }
   [PrimaryKey.symbol]() { return this.id }
 }
@@ -41,9 +43,9 @@ const body = Effect.gen(function* () {
   const client = (yield* w.sharding().makeClient(Fn as never)) as unknown as (id: string) => Record<string, (p: unknown, o?: unknown) => Effect.Effect<void, unknown>>
   const entity = "-|a4orphan"
   const call = { t: "call", handle: "a4orphan", name: "a4recv", argument: null, key: "k", replyTo: { kind: "void" }, by: "a4sender" }
-  yield* client(entity)["Run"]!(new LaterRun({ id: `call:${entity}`, wire: JSON.stringify(call), at: DateTime.makeUnsafe(Date.now() + DUE) }), { discard: true })
+  yield* client(entity)["Run"]!(new LaterRun({ p: PROTOCOL, id: `call:${entity}`, wire: JSON.stringify(call), at: DateTime.makeUnsafe(Date.now() + DUE) }), { discard: true })
   for (const [i, word] of ["w1", "."].entries())
-    yield* client(entity)["Input"]!(new Envelope({ id: `a4orphan-${i}`, wire: JSON.stringify({ t: "element", handle: "a4orphan", value: word, toCaller: false }) }), { discard: true })
+    yield* client(entity)["Input"]!(new Envelope({ p: PROTOCOL, id: `a4orphan-${i}`, wire: JSON.stringify({ t: "element", handle: "a4orphan", value: word, toCaller: false }) }), { discard: true })
   yield* Effect.sleep(DUE - 7_000)
   console.log(`# entity ${entity}: store ${JSON.stringify(w.keys("~in/", "~fnend/", "~fnrun/"))}`)
   if (log.recv.size > 0) wrong.push("the control: the call ran before its time")

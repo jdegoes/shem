@@ -77,7 +77,9 @@ export const withChildren = <A>(body: (spawn: Spawn) => Promise<A>): Effect.Effe
     return yield* Effect.tryPromise({ try: () => body(spawnIn), catch: (e) => e })
   })).pipe(Effect.tap(() => noneLeft))
 
-/** `withChildren(body)` as the file's program: exit 0 once it passed and left no child, else print why and exit 1. */
+/** `withChildren(body)` as the file's program: exit 0 once it passed and left no child, else print why and exit 1. Why
+ *  is the cause in full (`Cause.pretty`: the error's message and stack); printed as it is, Node showed the cause's
+ *  object, the error inside it as `[Error]`, and a failure said nothing (test/children-failure.ts checks it). */
 export const runWithChildren = (body: (spawn: Spawn) => Promise<unknown>): void => {
   void Effect.runPromiseExit(withChildren(body)).then((exit) => {
     if (Exit.isSuccess(exit)) process.exit(0)

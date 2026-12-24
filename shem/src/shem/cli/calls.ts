@@ -19,8 +19,8 @@ const shellWord = (w: string): string => /^[A-Za-z0-9_@%+=:,./-]+$/.test(w) ? w 
  *  timed one's timer id (ticket 71: `--json` gives its whole reference, for `shem timers cancel`). */
 export const callLine = (c: ListedCall): string => {
   const status = c.kind === "timed" && c.at !== undefined ? c.at : c.status === "ended" ? c.end ?? "ended" : c.status
-  const target = "fn" in c.target ? `fn/${c.target.fn}` : `${c.target.actor} ${c.target.key} ${c.target.method}`
-  return `${c.kind.padEnd(10)} ${status.padEnd(9)} ${target}  ${c.handle}${c.timer === undefined ? "" : `  timer ${c.timer.timer}`}`
+  const target = "fn" in c.target ? `fn/${c.target.fn}` : "agent" in c.target ? c.target.agent : `${c.target.actor} ${c.target.key} ${c.target.method}`
+  return `${c.kind.padEnd(10)} ${status.padEnd(9)} ${target}  ${c.handle}${c.timer === undefined ? "" : `  timer ${c.timer.timer}`}${c.unread === undefined ? "" : `  (${c.unread})`}`
 }
 
 /** The answer to `GET /?calls`, written out: a line per call (or `--json`'s document) on stdout, everything else on
@@ -49,6 +49,8 @@ const callsOut = (where: Where, response: Response, json: boolean, hint: () => s
     if (json) return yield* printJson(doc)
     for (const c of doc.calls as ReadonlyArray<ListedCall>) yield* Console.log(callLine(c))
     if (typeof doc.next === "string") yield* say("note", `more: --after ${shellWord(doc.next)}`)
+    // (a listing wider than one actor: its actors' timed calls are not in it, and it says why, decision 391)
+    if (typeof (doc as { actorTimers?: unknown }).actorTimers === "string") yield* say("note", `note: ${(doc as { actorTimers: string }).actorTimers}`)
     return
   }
   // (a router from before the inspection routes answers a GET 405, with its JSON: not supported there, exit 5)

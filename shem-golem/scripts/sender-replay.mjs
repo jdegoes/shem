@@ -24,8 +24,11 @@
 //   silent, its own timeouts never firing (Golem 1.6.4, G30); so a sender never awaits a relay, it triggers it and
 //   awaits a Golem promise the relay completes.
 // Run: node scripts/sender-replay.mjs <run> [<name>: that check alone]. Prints `ok - <name>` or `not ok - <name>: ...`.
+import { bound } from "./src-bounds.mjs"
+import { envelope } from "./envelope.mjs"
 import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"
+import { items } from "./oplog-items.mjs"
 
 const run = Number(process.argv[2])
 const only = process.argv[3]
@@ -37,7 +40,7 @@ const worker = (name) => `${api}/v1/components/${main}/workers/${encodeURICompon
 const oplog = async (name) => {
   const entries = []
   for (let from = 1; ; from += 100) {
-    const got = (await (await fetch(`${worker(name)}/oplog?from=${from}&count=100`, { headers: auth, signal: AbortSignal.timeout(10_000) })).json())?.entries ?? []
+    const got = items((await (await fetch(`${worker(name)}/oplog?from=${from}&count=100`, { headers: auth, signal: AbortSignal.timeout(10_000) })).json())?.entries)
     entries.push(...got)
     if (got.length < 100) break
   }
@@ -58,7 +61,7 @@ await check("sender-replay-absent-target", async () => {
   const key = `arg:{"never":${run}}`
   const before = (await oplog(sender)).length
   let answer
-  try { answer = golem("agent", "invoke", "-L", "--no-stream", sender, "deliver", JSON.stringify("echoer"), JSON.stringify(key), JSON.stringify(JSON.stringify({ t: "~tick", at: 0, p: 1 }))).trim() }
+  try { answer = golem("agent", "invoke", "-L", "--no-stream", sender, "deliver", ...envelope({ actor: "echoer", key, wire: JSON.stringify({ t: "~tick", at: 0, p: 1 }) })).trim() }
   catch (e) { throw new Error(`the sender did not answer: ${said(e)}`) }
   // (the entries of this invocation that name the echoer's agent: its activation, if the sender made one)
   const named = (await oplog(sender)).slice(before).map((e) => JSON.stringify(e)).filter((j) => j.includes(`never\\\\\\":${run}`) || j.includes(`never\\":${run}`) || j.includes(`never":${run}`))
@@ -68,21 +71,21 @@ await check("sender-replay-absent-target", async () => {
   if (activated.length > 0) throw new Error(`the sender activated the absent echoer's agent: ${activated[0].slice(0, 600)}`)
 })
 await check("sender-relay-never", async () => {
-  const FIRST_START = 60_000
+  const FIRST_START = bound("FIRST_START")
   const sender = `ShemSender("pool-2-${(run + 1) % 16}")`
   const key = `arg:{"never":${run + 1}}`
   const wire = JSON.stringify({ t: "~tick", at: 0, p: 1, test: "x-shem-test-relay-never" })
   const t = Date.now()
   let answer
   try {
-    answer = execFileSync("golem", ["agent", "invoke", "-L", "--no-stream", "--format", "json", sender, "deliver", JSON.stringify("echoer"), JSON.stringify(key), JSON.stringify(wire)],
+    answer = execFileSync("golem", ["agent", "invoke", "-L", "--no-stream", "--format", "json", sender, "deliver", ...envelope({ actor: "echoer", key, wire })],
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: FIRST_START + 30_000 })
   } catch (e) { throw new Error(`the sender did not answer within ${Date.now() - t} ms: ${said(e)}`) }
   const ms = Date.now() - t
   const text = answer.split("\n").filter((l) => l.trim() !== "").join(" ")
   if (!/may have sent/i.test(text)) throw new Error(`the sender answered ${text.slice(0, 300)} in ${ms} ms, not that it may have sent the wire`)
   if (ms > FIRST_START + 15_000) throw new Error(`the sender answered after ${ms} ms, past ${FIRST_START} ms and 15 s`)
-  try { golem("agent", "invoke", "-L", "--no-stream", sender, "ready") } catch (e) { throw new Error(`the sender did not answer ready after: ${said(e)}`) }
+  try { golem("agent", "invoke", "-L", "--no-stream", sender, "ready", ...envelope({})) } catch (e) { throw new Error(`the sender did not answer ready after: ${said(e)}`) }
   console.log(`# ${sender}: ${text.slice(0, 160)} in ${ms} ms, then ready answered`)
 })
 await check("relay-late-sends-nothing", async () => {
@@ -110,7 +113,7 @@ await check("relay-late-sends-nothing", async () => {
   console.log(`# forward past its deadline: ${a1.slice(0, 80)}, nothing reached the echoer; ahead: ${a2.slice(0, 80)}, seen`)
 })
 await check("sender-relay-done-while-stopped", async () => {
-  const FIRST_START = 60_000, HOLD = 15_000
+  const FIRST_START = bound("FIRST_START"), HOLD = 15_000
   const sender = `ShemSender("pool-2-${(run + 2) % 16}")`
   const key = `arg:{"stopped":${run}}`
   const wire = JSON.stringify({ t: "~tick", at: 0, p: 1, test: `x-shem-test-relay-hold: ${HOLD}` })
@@ -118,7 +121,7 @@ await check("sender-relay-done-while-stopped", async () => {
   // the REST oplog does not carry the method's name for these entries)
   const forwards = () => (golem("agent", "oplog", "-L", sender).match(/"forward"/g) ?? []).length
   const before = forwards()
-  golem("agent", "invoke", "-L", "--no-stream", "--trigger", sender, "deliver", JSON.stringify("echoer"), JSON.stringify(key), JSON.stringify(wire))
+  golem("agent", "invoke", "-L", "--no-stream", "--trigger", sender, "deliver", ...envelope({ actor: "echoer", key, wire }))
   for (const until = Date.now() + 30_000; ;) {
     if (forwards() > before) break
     if (Date.now() > until) throw new Error(`the sender ${sender} never called its relay within 30 s`)
@@ -130,7 +133,7 @@ await check("sender-relay-done-while-stopped", async () => {
   golem("agent", "resume", "-L", sender)
   const t = Date.now()
   try {
-    execFileSync("golem", ["agent", "invoke", "-L", "--no-stream", sender, "ready"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: FIRST_START + 30_000 })
+    execFileSync("golem", ["agent", "invoke", "-L", "--no-stream", sender, "ready", ...envelope({})], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: FIRST_START + 30_000 })
   } catch (e) { throw new Error(`the sender did not answer within ${Date.now() - t} ms of its resume (hung on the relay it awaited?): ${said(e)}`) }
   const s = await status(sender)
   if (s === "Failed") throw new Error(`the sender is Failed after its resume`)

@@ -1,0 +1,5 @@
+{
+  "golem": "golem 1.6.4",
+  "status": 400,
+  "body": "{\"code\":\"VALIDATION_ERROR\",\"errors\":[\"Invalid request: agent <agent> does not exist\"]}"
+}

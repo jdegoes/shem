@@ -29,7 +29,9 @@
  * hour ahead, the calls the provider keeps (memory, SQLite, and `GET
  * /?calls` through `Http.handler`) are, pending, exactly those timed calls
  * (each to its counter's bump, due when asked, with its idempotency key),
- * and, ended, one receipt per submit, its end a result; paged by a random
+ * each in its counter's listing and none in the whole application's,
+ * which says they are listed one actor at a time (decision 562), and,
+ * ended, one receipt per submit, its end a result; paged by a random
  * `limit`, following `next` lists each once, in order; and listing changes
  * nothing (the next listing is the same; SQLite: the store's rows, byte
  * for byte).
@@ -215,7 +217,8 @@ const modelRun = (ops: ReadonlyArray<Op>): { readonly outcomes: ReadonlyArray<Ou
           const ended = { cancelled: false, end: { result: st[o.k].value } }
           return { first: ended, second: ended, attach: { result: st[o.k].value } }
         }
-        if (o.at === "unknown") return { first: none, second: none, attach: "interrupted" }
+        // (a handle never submitted: nothing to cancel, and no record to attach to, ticket 32)
+        if (o.at === "unknown") return { first: none, second: none, attach: "ReceiptNotFound" }
         const elements = Array.from({ length: o.n }, (_, i) => i + 1)
         if (o.at === "stream") return { waiting: { elements, end: "interrupted" }, first: cancelled, second: none, attach: { elements, end: "interrupted" }, open: 0 }
         return { ...(o.at === "before" ? {} : { waiting: "interrupted" }), first: cancelled, second: none, attach: "interrupted", open: 0 }
@@ -252,7 +255,9 @@ interface Driver {
   /** One actor as the provider's `inspect` (or the route) shows it (ticket 66): its document, or "missing" (404). */
   readonly inspect?: (actor: string, key: string) => Effect.Effect<unknown>
   /** A page of the calls it keeps (ticket 67), as the provider's `calls` and the router's page (or the route) give it. */
-  readonly calls?: (state: "pending" | "ended" | "all", limit: number, after: string | undefined) => Effect.Effect<unknown>
+  // (`k`: one counter's calls, its timed calls among them; else the whole application's, which lists no actor's timed
+  // calls, decision 562)
+  readonly calls?: (state: "pending" | "ended" | "all", limit: number, after: string | undefined, k?: K) => Effect.Effect<unknown>
   /** A counter's bump triggered at a time, with an idempotency key, through the driver's client. */
   readonly triggerAt?: (k: K, by: number, at: Date, key: string) => Effect.Effect<void>
   /** What a follower subscribed from the start has seen (ticket 68), where the driver follows. */
@@ -283,7 +288,9 @@ interface Receipt { readonly actor: { readonly actor: string; readonly key: stri
 /** A receipt's call attached and run to its end: an Effect's result (`{result}`) or "interrupted"; a stream's elements
  *  (also pushed to `got` as they come) and its end; anything else, why. */
 const attachedOutcome = (call: unknown, got: Array<number> = []): Effect.Effect<unknown> => {
-  const endOf = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? { result: e.value } : Exit.hasInterrupts(e) ? "interrupted" : failure(e.cause)
+  // (a receipt with no record kept fails with ReceiptNotFound, ticket 32: said by its tag)
+  const endOf = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? { result: e.value } : Exit.hasInterrupts(e) ? "interrupted"
+    : e.cause.reasons.some((r) => r._tag === "Fail" && (r as { error?: { _tag?: unknown } }).error?._tag === "ReceiptNotFound") ? "ReceiptNotFound" : failure(e.cause)
   if (Effect.isEffect(call)) return Effect.map(Effect.exit(call as Effect.Effect<unknown, unknown>), endOf)
   return Effect.map(Effect.exit(Ch.runForEach(call as Ch.Channel<number, unknown, unknown>, (x: number) => Effect.sync(() => { got.push(x) }))), (e) => ({ elements: [...got], end: Exit.isSuccess(e) ? { result: e.value } : Exit.hasInterrupts(e) ? "interrupted" : failure(e.cause) }))
 }
@@ -431,9 +438,11 @@ const layered = (name: string, platform: () => Layer.Layer<ShemProvider.ShemProv
     inCtx(Effect.flatMap(Effect.service(ShemProvider.ShemProvider), (p): Effect.Effect<unknown> => p.list === undefined ? Effect.succeed("no list") : p.list(actor, after === undefined ? { limit } : { limit, after })))
   const inspect = (actor: string, key: string) =>
     inCtx(Effect.flatMap(Effect.service(ShemProvider.ShemProvider), (p): Effect.Effect<unknown> => p.inspect === undefined ? Effect.succeed("no inspect") : Effect.map(p.inspect(actor, key), (d) => d ?? "missing")))
-  const calls = (state: "pending" | "ended" | "all", limit: number, after: string | undefined) =>
-    inCtx(Effect.flatMap(Effect.service(ShemProvider.ShemProvider), (p): Effect.Effect<unknown> => p.calls === undefined ? Effect.succeed("no calls")
-      : Effect.map(p.calls({}), (all) => isUnsupported(all) ? all : callPageFrom(all, { scope: {}, state, kinds: [], limit, ...(after === undefined ? {} : { after }) }))))
+  const calls = (state: "pending" | "ended" | "all", limit: number, after: string | undefined, k?: K) => {
+    const scope = k === undefined ? {} : { actor: "pcounter", key: `arg:${JSON.stringify({ k })}` }
+    return inCtx(Effect.flatMap(Effect.service(ShemProvider.ShemProvider), (p): Effect.Effect<unknown> => p.calls === undefined ? Effect.succeed("no calls")
+      : Effect.map(p.calls(scope), (all) => isUnsupported(all) ? all : callPageFrom(all, { scope, state, kinds: [], limit, ...(after === undefined ? {} : { after }) }))))
+  }
   const triggerAt = (k: K, by: number, at: Date, key: string) => inCtx(Actor.client(Counter)({ k }).bump.triggerAt(at, { by }).pipe(Idempotency.withIdempotencyKey(key)))
   return { name, run, offers: run.offers, close: Effect.suspend(() => Scope.close(scope, Exit.void)), list, inspect, calls, triggerAt, timers, ...(dump === undefined ? {} : { dump }),
     ...(follow ? { followed: () => seen } : {}) }
@@ -485,8 +494,9 @@ const httpOf = (follow: boolean): Effect.Effect<Driver> => Effect.gen(function* 
     const r = await handle(new Request(`http://shem.test/${actor}/${encodeURIComponent(key)}`))
     return r.status === 200 ? await r.json() : r.status === 404 ? "missing" : `${r.status} ${await r.text()}`
   })
-  const calls = (state: "pending" | "ended" | "all", limit: number, after: string | undefined) => Effect.promise(async () => {
-    const r = await handle(new Request(`http://shem.test/?calls&state=${state}&limit=${limit}${after === undefined ? "" : `&after=${encodeURIComponent(after)}`}`))
+  const calls = (state: "pending" | "ended" | "all", limit: number, after: string | undefined, k?: K) => Effect.promise(async () => {
+    const scope = k === undefined ? "" : `&actor=pcounter&key=${encodeURIComponent(`arg:${JSON.stringify({ k })}`)}`
+    const r = await handle(new Request(`http://shem.test/?calls${scope}&state=${state}&limit=${limit}${after === undefined ? "" : `&after=${encodeURIComponent(after)}`}`))
     return r.status === 200 ? await r.json() : `${r.status} ${await r.text()}`
   })
   const triggerAt = (k: K, by: number, at: Date, key: string) => inClient(Actor.client(Counter)({ k }).bump.triggerAt(at, { by }).pipe(Idempotency.withIdempotencyKey(key)))
@@ -694,11 +704,11 @@ const checkInspect = (make: Effect.Effect<Driver>) => (all: ReadonlyArray<Op>) =
 })
 interface KeptCall { readonly kind: string; readonly target: Record<string, unknown>; readonly handle: string; readonly status: string; readonly end?: string; readonly at?: string; readonly idempotencyKey?: string }
 /** Every page of the calls kept in a state, `limit` a page, following `next`; or why it could not be read. */
-const callsAll = (d: Driver, state: "pending" | "ended" | "all", limit: number) => Effect.gen(function* () {
+const callsAll = (d: Driver, state: "pending" | "ended" | "all", limit: number, k?: K) => Effect.gen(function* () {
   const all: Array<KeptCall> = []
   let after: string | undefined
   for (let i = 0; i < 100; i++) {
-    const page = (yield* d.calls!(state, limit, after)) as { calls: Array<KeptCall>; next: string | null } | string
+    const page = (yield* d.calls!(state, limit, after, k)) as { calls: Array<KeptCall>; next: string | null } | string
     if (typeof page !== "object" || page === null || !Array.isArray(page.calls)) return `page ${i + 1} of ${state}: ${show(page)}`
     if (page.calls.length > limit) return `page ${i + 1} of ${state} has ${page.calls.length} calls, more than ${limit}`
     all.push(...page.calls)
@@ -715,7 +725,11 @@ const checkCalls = (make: Effect.Effect<Driver>) => ([all, limit, later]: readon
   const due = new Date(Date.now() + 3_600_000 + Math.floor(Math.random() * 1000))
   for (let i = 0; i < later.length; i++) yield* d.triggerAt!(later[i]!, i + 1, new Date(due.getTime() + i), `later-${i}`)
   const before = d.dump?.()
+  // (the whole application's pending calls: none of the actors' timed calls, said so; each counter's: its own)
+  const firstPage = (yield* d.calls!("pending", 1000, undefined)) as { actorTimers?: unknown } | string
   const pending = yield* callsAll(d, "pending", 1000)
+  const perKey: Array<KeptCall> = []
+  for (const k of [...new Set(later)]) { const l = yield* callsAll(d, "pending", 1000, k); if (typeof l === "string") return fail(l); perKey.push(...l.filter((c) => c.kind === "timed")) }
   const ended = yield* callsAll(d, "ended", 1000)
   const once = yield* callsAll(d, "all", 1000)
   const paged = yield* callsAll(d, "all", limit)
@@ -725,8 +739,11 @@ const checkCalls = (make: Effect.Effect<Driver>) => ([all, limit, later]: readon
   for (const l of [pending, ended, once, paged, again]) if (typeof l === "string") return fail(l)
   const [p, e, o, pg, ag] = [pending, ended, once, paged, again] as Array<Array<KeptCall>>
   const wantPending = later.map((k, i) => ({ kind: "timed", target: { actor: "pcounter", key: `arg:${JSON.stringify({ k })}`, method: "bump" }, status: "pending", at: new Date(due.getTime() + i).toISOString(), idempotencyKey: `later-${i}` }))
-  const gotPending = p!.map((c) => ({ kind: c.kind, target: c.target, status: c.status, at: c.at, idempotencyKey: c.idempotencyKey }))
-  if (!same(gotPending, wantPending)) return fail(`pending lists ${show(gotPending)}, want ${show(wantPending)}`)
+  if (p!.length > 0) return fail(`the whole application's pending lists ${show(p)}, want none: an actor's timed calls are listed one actor at a time`)
+  if (typeof firstPage !== "object" || firstPage.actorTimers !== "an actor's timed calls are listed one actor at a time: give actor and key") return fail(`the whole application's page says ${show(firstPage)}, not that actors' timed calls are listed one actor at a time`)
+  const order = (c: { readonly at?: string }, d: { readonly at?: string }) => (c.at ?? "") < (d.at ?? "") ? -1 : 1
+  const gotPending = perKey.map((c) => ({ kind: c.kind, target: c.target, status: c.status, at: c.at, idempotencyKey: c.idempotencyKey })).sort(order)
+  if (!same(gotPending, wantPending)) return fail(`each counter's pending lists ${show(gotPending)}, want ${show(wantPending)}`)
   const submits = ops.filter((x) => x.op === "submit").length
   if (e!.length !== submits || e!.some((c) => c.kind !== "submitted" || c.status !== "ended" || c.end !== "result" || (c.target as { method?: string }).method !== "add"))
     return fail(`ended lists ${show(e)}, want ${submits} receipts of add, each ended with a result`)

@@ -228,22 +228,24 @@ const main = async (spawn: Spawn) => {
   await called(p.url, ["counter", '{"start":0}', "next"], ["16"], "a module that is not Cli.app: the previous code answers")
   ok("DEV4 with no build, an edit to the loaded module reloads it; a module that does not load, or is not Cli.app, leaves the previous code answering, with {\"reloaded\":false,\"stage\":\"load\",...}")
 
-  // ---------------------------------------------------------------- DEV5 a Layer that fails: 503 in plain text, exit 3, until a good change
+  // ---------------------------------------------------------------- DEV5 a Layer that fails: 503 Unavailable NotStarted, until a good change
   writeFileSync(appFile, moduleOf(a.db, { add: 5, broken: true }))
   const broke = await nextReload(p, 3)
   assert.deepEqual(broke, { reloaded: false, stage: "start", error: "the application did not start: the database is not there" })
   assert.match(p.err(), /\nshem: reload failed: the application did not start: the database is not there; no application is serving until the next good change\n$/)
   const raw = await fetch(`${p.url}/counter/arg%3A%7B%22start%22%3A0%7D/next`, { method: "POST", body: "null", headers: { "content-type": "application/json" } })
   assert.equal(raw.status, 503)
-  assert.match(raw.headers.get("content-type") ?? "", /^text\/plain/)
-  assert.match(await raw.text(), /^shem dev: the new code did not start \(the application did not start: the database is not there\)/)
+  // (decision 635: a 503 is only core's mapping's, an Unavailable NotStarted naming what the path addresses)
+  const rawBody = JSON.parse(await raw.text()) as { unavailable?: { kind?: string; name?: string; reason?: { _tag?: string; detail?: string }; ran?: boolean } }
+  assert.deepEqual([rawBody.unavailable?.kind, rawBody.unavailable?.name, rawBody.unavailable?.reason?._tag, rawBody.unavailable?.ran], ["actor", "counter", "NotStarted", false])
+  assert.match(rawBody.unavailable?.reason?.detail ?? "", /^shem dev: the new code did not start \(the application did not start: the database is not there\)/)
   const refused = await shemRun(["call", "counter", '{"start":0}', "next", "--url", p.url])
-  assert.equal(refused.code, 3, `a shem client: exit 3 (${refused.err.join("\n")})`)
-  assert.match(refused.err.join("\n"), /answered 503 with a body that is not JSON/)
+  assert.equal(refused.code, 1, `a shem client: exit 1, the call Unavailable (${refused.err.join("\n")})`)
+  assert.match(refused.err.join("\n"), /"NotStarted"/)
   writeFileSync(appFile, moduleOf(a.db, { add: 5, extra: "fixed" }))
   assert.equal((await nextReload(p, 4)).reloaded, true)
   await called(p.url, ["counter", '{"start":0}', "next"], ["21"], "the next good change serves again, on the same URL, over the kept state")
-  ok("DEV5 a Layer that fails after the swap: requests get 503 with a plain-text body and a shem client exits 3; the next good change serves again on the same URL")
+  ok("DEV5 a Layer that fails after the swap: requests get 503, an Unavailable NotStarted (ran: false) naming the actor, and a shem client exits 1; the next good change serves again on the same URL")
 
   // ---------------------------------------------------------------- DEV6 a call in flight is cut; a submitted call attaches after the reload
   const working = () => existsSync(`${a.db}.work`) ? lines(readFileSync(`${a.db}.work`, "utf8")) : []

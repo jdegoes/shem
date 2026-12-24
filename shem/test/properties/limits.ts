@@ -122,7 +122,9 @@ const runChild = (job: string) => {
     const call = Fn.client(f as never) as unknown as (x: unknown) => Effect.Effect<unknown, unknown>
     const r0 = yield* Effect.exit(call(a))
     process.stdout.write(JSON.stringify({ ok: Exit.isSuccess(r0) }))
-  }), Layer.merge(layer, quietLogs)) as Effect.Effect<void>).then(() => process.exit(0), (e) => { console.error(e); process.exit(2) })
+  // (stdout is this child's answer: quiet where the call runs and where its implementation was built, which logs a
+  // crash, decision 636)
+  }), Layer.merge(layer.pipe(Layer.provide(quietLogs)), quietLogs)) as Effect.Effect<void>).then(() => process.exit(0), (e) => { console.error(e); process.exit(2) })
 }
 const diskTree = (dir: string): Record<string, string> => {
   const out: Record<string, string> = {}
@@ -254,7 +256,7 @@ const checkStore = (c: StoreCase): Effect.Effect<Failure | undefined> => Effect.
     case "a creation's record": refusing.test = (k) => k.startsWith("shem-init:limmade/"); break
     case "a triggered request's entry": refusing.test = (k) => k.startsWith("~triggered"); break
     case "a timer's entry": case "a handler's timer entry": refusing.test = (k) => k.startsWith("~timer"); break
-    case "a submitted invocation's client record": refusing.test = (k) => k === "~clients"; break
+    case "a submitted invocation's client record": refusing.test = (k) => k.startsWith("~receipt"); break
   }
   const op: Effect.Effect<unknown, unknown> =
     c.refused === "a creation's record" ? Effect.map(inCtx(Actor.create(Made)({ tag: c.text }) as never), (id) => { createdId = id; return id })

@@ -70,10 +70,10 @@ const project = projectOf("app", { "package.json": JSON.stringify({ name: "shema
 
 /** The deploy, standing in for shem-golem's library: what it is called with goes to `runs`; FAKE_DEPLOY picks what it
  *  says and what it resolves to. */
-const deployRuns: Array<{ args: Array<string>; cwd: string; skip?: true }> = []
+const deployRuns: Array<{ args: Array<string>; cwd: string; skip?: true; drainBound?: number }> = []
 const deployer: GolemDeployer = {
   deploy: async (o) => {
-    deployRuns.push({ args: [...o.args], cwd: o.cwd, ...(o.skipAgentUpdates ? { skip: true as const } : {}) })
+    deployRuns.push({ args: [...o.args], cwd: o.cwd, ...(o.skipAgentUpdates ? { skip: true as const } : {}), ...(o.drainBound === undefined ? {} : { drainBound: o.drainBound }) })
     const say = (s: string) => o.out(`shem-golem deploy: ${s}`)
     const skip = o.skipAgentUpdates
     const components = [{ name: "shemapp:main", revision: 7 }]
@@ -87,7 +87,7 @@ const deployer: GolemDeployer = {
     switch (process.env.FAKE_DEPLOY) {
       case "held":
         o.golemOutput("Deploying shemapp (Golem's own output)")
-        say("shemapp:main: loading revision 7 with ShemMover(\"shem-golem-deploy-1\")")
+        say("shemapp:main: loading revision 7 with ShemLog(\"shem-golem-deploy-1\")")
         say("deployment 12 is current, its new revisions loaded before it")
         end(); say("deployed and loaded in 1000 ms")
         return base
@@ -115,13 +115,21 @@ const deployer: GolemDeployer = {
         o.err("shem-golem deploy: failed: shemapp:main: revision 7 not loaded in 600000 ms")
         return { ...base, code: 1, failure: { kind: "failed", message: "failed: shemapp:main: revision 7 not loaded in 600000 ms" }, deployment: 11, components: [], held: false, forward: "golem deploy --revision 12 -Y -L" }
       case "didnotstart":
-        say("shemapp:main: ShemMover(\"shem-golem-deploy-1\") not made (POST components/c1/workers: 500 shem: the application did not start: the Layer failed: boom) in 40 ms")
+        say("shemapp:main: ShemLog(\"shem-golem-deploy-1\") not made (POST components/c1/workers: 500 shem: the application did not start: the Layer failed: boom) in 40 ms")
         o.err("shem-golem deploy: deployment 11 is still current: switch to the new one with golem deploy --revision 12 -Y -L")
         o.err("shem-golem deploy: the application did not start: shemapp:main: the Layer failed: boom")
         return { ...base, code: 3, failure: { kind: "did-not-start", message: "the application did not start: shemapp:main: the Layer failed: boom" }, deployment: 11, components: [], held: false, forward: "golem deploy --revision 12 -Y -L" }
       case "sdk":
         o.err("shem-golem deploy: the build left @golemcloud/effect-golem 9.9.9 installed, and this Shem supports 2.0.5: set it and run npm install; nothing deployed")
         return { ...base, code: 2, failure: { kind: "unsupported-sdk", message: "the build left @golemcloud/effect-golem 9.9.9 installed, and this Shem supports 2.0.5: set it and run npm install; nothing deployed" }, deployment: null, components: [], held: false }
+      // (decision 670: the environment has no default for the deploy gate's secret; and a drain unfinished at its bound)
+      case "gate-default":
+        o.err("shem-golem deploy: golem.yaml gives environment local no default for Shem's deploy gate, the secret shemDeploy; nothing deployed")
+        return { ...base, code: 2, failure: { kind: "gate-default-missing", message: "golem.yaml gives environment local no default for Shem's deploy gate, the secret shemDeploy; nothing deployed" }, deployment: null, components: [], held: false }
+      case "drain":
+        o.err("shem-golem deploy: still in flight: shemapp:main: ShemCounter(\"a\") (Running), for at least 120 s")
+        o.err("shem-golem deploy: the work in flight did not end within the drain bound (120 s): 1 agent still in flight (above). Nothing deployed; the gate lifted. Run the deploy again with a longer --drain-bound, or let that work finish first")
+        return { ...base, code: 1, failure: { kind: "drain-unfinished", message: "the work in flight did not end within the drain bound (120 s)" }, deployment: 11, components: [], held: false }
       case "unreachable":
         o.golemOutput("error: error sending request for url (http://localhost:9881/v1/envs): tcp connect error: Connection refused (os error 61)")
         o.err("shem-golem deploy: failed: golem deploy exited with 1")
@@ -157,7 +165,9 @@ const deployer: GolemDeployer = {
   },
   // (rollback golem: FAKE_ROLLBACK picks how it ends; what it is asked goes to `rollbacks`)
   rollback: async (o) => {
-    rollbacks.push({ args: [...o.args], cwd: o.cwd, to: o.to, skipAgentUpdates: o.skipAgentUpdates })
+    rollbacks.push({ args: [...o.args], cwd: o.cwd, to: o.to, skipAgentUpdates: o.skipAgentUpdates, ...(o.drainBound === undefined ? {} : { drainBound: o.drainBound }) })
+    // (the current one named, its move finished: shem-golem's usage mistake, decision 674)
+    if (o.to === 12) return { code: 2, failure: { kind: "mistake", message: "deployment 12 is the current one, and its move has finished" }, deployment: null, previous: null, agents: { moved: 0, skipped: false, failed: [] } }
     const target = { revision: o.to ?? 11, version: null, hash: "h11", created: "2026-12-18T10:00:00Z", components: [{ name: "shemapp:main", revision: 6 }] }
     const previous = { revision: 12, version: "0.0.2", hash: "h12", created: null, components: [{ name: "shemapp:main", revision: 7 }] }
     o.out(`shem-golem rollback: switching environment E from deployment 12 to ${target.revision}`)
@@ -183,7 +193,7 @@ const deployer: GolemDeployer = {
     throw new Error(`no rollback ${process.env.FAKE_ROLLBACK}`)
   }
 }
-const rollbacks: Array<{ args: ReadonlyArray<string>; cwd: string; to: number | undefined; skipAgentUpdates: boolean }> = []
+const rollbacks: Array<{ args: ReadonlyArray<string>; cwd: string; to: number | undefined; skipAgentUpdates: boolean; drainBound?: number }> = []
 const stoppedBy: Array<string> = []
 /** The fake golem: its version (FAKE_GOLEM_VERSION), and a plan (JSON with --format json). */
 const bin = join(work, "bin")
@@ -482,6 +492,18 @@ assert.deepEqual(sdk.out, [], "nothing on stdout")
 assert.ok(sdk.err.some((l) => /^shem: the build left @golemcloud\/effect-golem 9\.9\.9 installed, and this Shem supports 2\.0\.5/.test(l) || l.includes('"the build left @golemcloud/effect-golem 9.9.9 installed')), `named on stderr: ${JSON.stringify(sdk.err)}`)
 ok("GD13 deploy golem whose build left a Golem Effect SDK this Shem does not support exits 2, naming the version and the supported one, and prints nothing on stdout")
 
+// ---------------------------------------------------------------- GD14 decision 670's gate: its default, its drain
+const noDefault = await deploy(["-L", "--yes"], { scenario: "gate-default" })
+expect(noDefault, 2, "an environment with no default for the gate's secret")
+assert.ok(noDefault.err.some((l) => l.includes("no default for Shem's deploy gate")), `named on stderr: ${JSON.stringify(noDefault.err)}`)
+const drained = await deploy(["-L", "--yes", "--drain-bound", "300"], { scenario: "drain" })
+expect(drained, 1, "a drain unfinished at its bound")
+assert.equal(drained.runs.at(-1)?.drainBound, 300_000, "--drain-bound passed on, in ms")
+assert.ok(drained.err.some((l) => /still in flight: shemapp:main: ShemCounter\("a"\) \(Running\), for at least 120 s/.test(l)) && drained.err.some((l) => l.includes("longer --drain-bound")), `the agent in flight and what to do named: ${JSON.stringify(drained.err)}`)
+expect(await deploy(["-L", "--plan", "--drain-bound", "30"]), 2, "--plan with --drain-bound")
+expect(await deploy(["-L", "--yes", "--drain-bound", "0"]), 2, "--drain-bound 0")
+ok("GD14 deploy golem's gate (decision 670): an environment whose golem.yaml has no default for the gate's secret exits 2, named; --drain-bound goes to the deploy in ms (--plan with it, or 0, a usage mistake); a drain unfinished at its bound exits 1, the agent still in flight and the longer --drain-bound said")
+
 // ---------------------------------------------------------------- GD12 rollback golem (ticket 77, criteria 2, 4, 5, 7)
 const rollingBack = (args: ReadonlyArray<string>, options: Parameters<typeof deploy>[1] = {}) => deploy(args, { ...options, command: ["rollback", "golem"] })
 const back = await rollingBack(["-L", "--yes"])
@@ -516,13 +538,19 @@ const mistaken = async (args: ReadonlyArray<string>, err: RegExp, what: string, 
   assert.ok(got.err.some((l) => err.test(l)), `${what}: ${JSON.stringify(got.err)}`)
 }
 await mistaken(["9", "-L", "--yes"], /^shem: "9" names no deployment of the environment: it has 12, 11/, "<to> names no deployment")
-await mistaken(["12", "-L", "--yes"], /^shem: deployment 12 is the current one already: nothing to roll back$/, "<to> the current one")
+// (the current one named: passed on, shem-golem finishing a move a dead rollback left, else its usage mistake)
+const currentNamed = await rollingBack(["12", "-L", "--yes"])
+assert.deepEqual([currentNamed.code, currentNamed.out, currentNamed.rollbacks.map((r) => r.to)], [2, [], [12]], "<to> the current one: passed on")
+assert.ok(currentNamed.err.includes("shem: deployment 12 is the current one, and its move has finished"), JSON.stringify(currentNamed.err))
+const bounded = await rollingBack(["-L", "--yes", "--drain-bound", "300"])
+assert.equal(bounded.rollbacks.at(-1)?.drainBound, 300_000, "--drain-bound passed on, in ms")
+await mistaken(["-L", "--yes", "--drain-bound", "0"], /^shem: --drain-bound takes a number of seconds, more than 0 \(0 given\)$/, "--drain-bound 0")
 await mistaken(["-L"], /^shem: rollback golem changes what serves traffic: give --yes to roll back/, "off a terminal without --yes")
 await mistaken(["-L", "--yes", "--url", "https://x.example"], /^shem: rollback golem calls no application, so it takes no --url/, "--url")
 await mistaken(["-L", "--yes"], /^shem: nothing is deployed in Golem's local environment, so there is nothing to roll back/, "nothing deployed", { env: { FAKE_HISTORY: "none" } })
 await mistaken(["-L", "--yes"], /^shem: the project's shem-golem is older than this shem and cannot roll back/, "an older shem-golem", { library: "old" })
 const downBack = await rollingBack(["-L", "--yes"], { env: { GOLEM_BUILTIN_LOCAL_URL: closedUrl } })
 assert.deepEqual([downBack.code, downBack.rollbacks], [3, []], "no local server: exit 3 before anything is asked")
-ok("GD12 rollback golem makes the deployment before the current (or <to>) current through shem-golem's rollback, prints it with Shem's agents moved (--skip-agent-updates passed on), --dry-run changes nothing and prints it with dryRun, an agent left exits 1 naming it, an actor whose state the rolled-back code cannot read exits 1 naming it on stderr and in agents.undecodable (criterion 3), Golem refusing exits 1 and unreached 3, and its usage mistakes exit 2")
+ok("GD12 rollback golem makes the deployment before the current (or <to>) current through shem-golem's rollback, prints it with Shem's agents moved (--skip-agent-updates passed on), --dry-run changes nothing and prints it with dryRun, an agent left exits 1 naming it, an actor whose state the rolled-back code cannot read exits 1 naming it on stderr and in agents.undecodable (criterion 3), Golem refusing exits 1 and unreached 3, --drain-bound is passed on in ms (decision 674), the current one named is passed on (shem-golem finishes a move a dead rollback left, else refuses it), and its usage mistakes exit 2")
 
 health.close()

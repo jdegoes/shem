@@ -24,8 +24,17 @@ export const REQUEST_MS = 90_000
 export const sleep = (ms) => new Promise((go) => setTimeout(go, ms))
 
 const bounded = (init = {}) => ({ ...init, signal: AbortSignal.timeout(REQUEST_MS) })
+/** A request's time said (`# <path> answered <status> in <ms> ms`) once it is over SAID_MS: a listing is one
+ *  `workers/find` listing of every agent of its types (decision 502), about 21 s in a full suite's server, so a check
+ *  that walks a few of them says each, never silent past test.sh's progress bound (solo8 on 364ed8c4:
+ *  golem-actors-paged and golem-calls-scope were stopped as hung, each listing taking 21 s, none said). */
+export const SAID_MS = 5_000
+const timed = (path, answer) => {
+  const t = Date.now()
+  return answer.then((r) => { const ms = Date.now() - t; if (ms > SAID_MS) console.log(`# ${path.slice(0, 120)} answered ${r.status} in ${ms} ms`); return r })
+}
 /** `GET <base><path>` with the inspection token. */
-export const get = (path) => fetch(`${base}${path}`, bounded({ headers: { authorization: `Bearer ${token}` } }))
+export const get = (path) => timed(path, fetch(`${base}${path}`, bounded({ headers: { authorization: `Bearer ${token}` } })))
 /** `GET <base><path>` with no credentials at all: the request is built with no headers, and checked to carry no
  *  Authorization header before it is sent. */
 export const getAnon = (path) => {
@@ -36,7 +45,7 @@ export const getAnon = (path) => {
 /** `GET <base><path>` with `Authorization: Bearer <given>`. */
 export const withToken = (path, given) => fetch(`${base}${path}`, bounded({ headers: { authorization: `Bearer ${given}` } }))
 /** A request to the router, bounded (`fetch`'s arguments, its path under `base`). */
-export const request = (path, init = {}) => fetch(`${base}${path}`, bounded(init))
+export const request = (path, init = {}) => timed(path, fetch(`${base}${path}`, bounded(init)))
 
 let failed = 0
 /** One check: `ok - <name>`, or `not ok - <name>: <why>` (its first lines). */

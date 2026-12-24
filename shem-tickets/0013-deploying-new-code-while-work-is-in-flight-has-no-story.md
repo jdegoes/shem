@@ -6,7 +6,7 @@ kind: feature
 area: [core, docs, website, tests, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: main-18
 created: 2026-12-10
-updated: 2026-12-15
+updated: 2026-12-17
 decisions: [409]
 resolution: null
 closed_by: null
@@ -109,3 +109,9 @@ The guide and website document it, with tests on each provider.
   Golem's rollback, which `move-guard.mjs` checks).
   `deploy-disconnect-prompt` now derives its bound from the lag measured
   in the same run.
+- 2026-12-17: ticket 32's A.3 removed `ShemWaker("fn:<handle>")`, DG9's
+  anchor: a function call kept for later is now its timed worker,
+  `ShemFunction("ft-<timer id>")`, made when it is kept (decision 504).
+  DG9 finds that worker instead (the timer id is in the reference
+  `triggerAt` answers); ticket 32's deploys.mjs DG9 checks it is on the
+  new revision after the deploy.

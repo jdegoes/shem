@@ -26,14 +26,15 @@
  * and a method client (research/shem-actor-forms.md).
  */
 import { unavailableOf } from "./unavailable.js"
-import { Cause, Effect, Queue, Scope } from "effect"
+import { ATTACH_BOUND } from "./bounds.js"
+import { Cause, Context, Effect, Queue, Scope } from "effect"
 import { IdempotencyKey } from "../Idempotency.js"
 import type { Channel, Pull, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Schema as S } from "effect"
 import type { ActorDefinitionBase, ArgsAll, MarkNever } from "./actor.js"
 import type { Definition, Signature, SignatureOf } from "./function.js"
-import type { Client as ClientOf } from "./launch.js"
+import type { Client as ClientOf, ReceiptNotFound } from "./launch.js"
 
 declare const SIG: unique symbol
 /** One message of an actor: the method's tag and input, indexed by its signature. */
@@ -92,6 +93,11 @@ export type InputOf<Sg extends Signature> = [Sg["receives"]] extends [never] ? u
 export type Call<Sg extends Signature, R = never> = Sg extends Signature ? (Streams<Sg> extends true   // per signature: a union of messages is a union of calls
   ? Channel.Channel<Sg["emits"], Sg["error"], Sg["result"], InputOf<Sg>, unknown, unknown, R>
   : Effect.Effect<Sg["result"], Sg["error"], R>) : never
+/** A call attached by a receipt (`Invocation.attach`): the call, which may also fail with `ReceiptNotFound` (no record
+ *  is kept for the receipt: never submitted, or deleted after its retention), before any element. */
+export type AttachedCall<Sg extends Signature, R = never> = Sg extends Signature ? (Streams<Sg> extends true
+  ? Channel.Channel<Sg["emits"], Sg["error"] | ReceiptNotFound, Sg["result"], InputOf<Sg>, unknown, unknown, R>
+  : Effect.Effect<Sg["result"], Sg["error"] | ReceiptNotFound, R>) : never
 
 /** A client in message form: one function over all messages, each answered at its own type. */
 // (answered per the definition's message of that tag: a literal message carries no signature itself)
@@ -131,11 +137,20 @@ export interface InvocationPort {
   /** Start the invocation; report its elements and its one end, in order: each element of its stream once, in the order
    *  emitted, and the end after the last (decision 462). The provider puts them in order where its wires arrive (a
    *  client record, an inbox, a waiter); nothing is reported after the end. */
-  readonly start: (events: { readonly element: (v: unknown) => void; readonly end: (exit: import("./function.js").Exit) => void }, idempotencyKey?: string) => void
+  // (`found`: a receipt's call, its record found, before any element or end; what `Http.handler` waits for before it
+  // answers a re-attach that streams, so a record not found is a 404, ticket 32)
+  // (`atBound`: an attach over HTTP with a bound, decision 517, for a provider that serves the attach elsewhere (in
+  // another process) to apply the bound where it is served: it calls `take` as it starts, so `Http.handler` does not
+  // leave by its own clock, and `left` once the attach was ended there at the bound, the invocation running on, so
+  // that leaving is one answer, never a message beside it whose order to the request's end could break)
+  readonly start: (events: { readonly element: (v: unknown) => void; readonly end: (exit: import("./function.js").Exit) => void; readonly found?: () => void; readonly atBound?: AtBound }, idempotencyKey?: string) => void
   /** Send an element to the invocation (what it receives). */
   readonly send: (v: unknown) => void
   /** Interrupt the invocation. */
   readonly interrupt: () => void
+  /** (an attach) Stop hearing the invocation, which runs on: an attach over HTTP at its bound (decision 517). What the
+   *  call holds for its caller is let go; nothing is sent to the invocation. Without it, leaving sends nothing. */
+  readonly leave?: () => void
   /** (a streaming call) Its caller read an element, the oldest it held: the provider's count of what its caller holds
    *  unread, which bounds the producer (`bounds.ts`), goes down by one. */
   readonly read?: () => void
@@ -144,10 +159,12 @@ export interface InvocationPort {
 /** A non-streaming call: the invocation's Exit is the Effect's. Interrupting
  *  the Effect interrupts the invocation. */
 export const effectCall = (port: InvocationPort): Effect.Effect<unknown, unknown> =>
-  Effect.flatMap(Effect.service(IdempotencyKey), (key) => Effect.callback<unknown, unknown>((resume, signal) => {
+  Effect.flatMap(Effect.all([Effect.service(IdempotencyKey), Effect.service(AttachFound), Effect.service(AttachLeave)]), ([key, found, leave]) => Effect.callback<unknown, unknown>((resume, signal) => {
     let ended = false
-    signal.addEventListener("abort", () => { if (!ended) port.interrupt() })
+    signal.addEventListener("abort", () => { if (!ended) goneAway(port, leave) })
     port.start({
+      ...(found !== undefined ? { found } : {}),
+      ...atBoundOf(leave, () => { if (ended) return; ended = true; resume(Effect.interrupt) }),
       element: () => {},
       end: (exit) => {
         ended = true
@@ -160,8 +177,30 @@ export const effectCall = (port: InvocationPort): Effect.Effect<unknown, unknown
  *  and its done value is its result; input elements are sent to it. Closing
  *  the Channel's scope early interrupts the invocation. */
 export const channelCall = (port: InvocationPort): Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> =>
-  Ch.unwrap(Effect.map(Effect.service(IdempotencyKey), (key) => channelOf(port, key))) as never
-const channelOf = (port: InvocationPort, key: string | undefined): Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> =>
+  Ch.unwrap(Effect.map(Effect.all([Effect.service(IdempotencyKey), Effect.service(AttachFound), Effect.service(AttachLeave)]), ([key, found, leave]) => channelOf(port, key, found, leave))) as never
+/** Told once a receipt's call has found its record (`InvocationPort.start`'s `found`): `Http.handler` provides it to a
+ *  re-attach's call (internal, not API). */
+export const AttachFound = Context.Reference<(() => void) | undefined>("shem/internal/AttachFound", { defaultValue: () => undefined })
+/** An attach that may leave its invocation running (decision 517): set `leaving` before the call is interrupted, and the
+ *  call lets the invocation go (`InvocationPort.leave`) instead of interrupting it; `received` counts the elements its
+ *  caller sent that were passed to the invocation, so a caller attaching again sends the rest; `bound` is the attach's
+ *  bound, and `taken` says a provider applies it where the attach is served (`AtBound`). */
+export interface Leave { leaving: boolean; received: number; readonly bound: number; taken: boolean }
+/** An attach's bound, for a provider to apply where the attach is served (`InvocationPort.start`'s `atBound`): its
+ *  length (ms, from the attach's start), `take` (the provider applies it: `Http.handler` does not leave by its own
+ *  clock), and `left` (the attach was ended at the bound, the invocation running on: the call ends as one that left). */
+export interface AtBound { readonly bound: number; readonly take: () => void; readonly left: () => void }
+/** The `atBound` of an attach that may leave, given how its call ends as one that left. */
+const atBoundOf = (leave: Leave | undefined, ends: () => void): { readonly atBound?: AtBound } =>
+  leave === undefined ? {} : { atBound: { bound: leave.bound, take: () => { leave.taken = true }, left: () => { leave.leaving = true; ends() } } }
+/** Given by `Http.handler` to a re-attach's call (internal, not API). */
+export const AttachLeave = Context.Reference<Leave | undefined>("shem/internal/AttachLeave", { defaultValue: () => undefined })
+/** How long `Http.handler`'s attach waits for its end before it answers "still running" (decision 517): `ATTACH_BOUND`,
+ *  shorter only where a test provides it. */
+export const AttachBound = Context.Reference<number>("shem/internal/AttachBound", { defaultValue: () => ATTACH_BOUND })
+/** The caller went away: the invocation is interrupted, or, for an attach leaving at its bound, let go. */
+const goneAway = (port: InvocationPort, leave: Leave | undefined): void => { if (leave?.leaving === true) port.leave?.(); else port.interrupt() }
+const channelOf = (port: InvocationPort, key: string | undefined, found: (() => void) | undefined, leave?: Leave): Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> =>
   Ch.fromTransform((upstream: Pull.Pull<unknown, unknown, unknown>, scope: Scope.Scope) => Effect.gen(function* () {
     const out = yield* Queue.unbounded<unknown, unknown>()
     let ended = false
@@ -170,14 +209,17 @@ const channelOf = (port: InvocationPort, key: string | undefined): Channel.Chann
       Queue.failCauseUnsafe(out, exit._tag === "Success" ? Cause.fail(Cause.Done(exit.value)) : exit._tag === "Failure" ? Cause.fail(exit.error) : exit._tag === "Unavailable" ? Cause.die(unavailableOf(exit)) : Cause.interrupt())
     }
     port.start({
+      ...(found !== undefined ? { found } : {}),
+      ...atBoundOf(leave, () => { if (!ended) close({ _tag: "Interrupt" }) }),
       // (in order, from the provider, decision 462; nothing after the end)
       element: (v) => { if (!ended) Queue.offerUnsafe(out, v) },
       end: (exit) => { if (!ended) close(exit) }
     }, key)
-    yield* Scope.addFinalizer(scope, Effect.sync(() => { if (!ended) port.interrupt() }))
+    yield* Scope.addFinalizer(scope, Effect.sync(() => { if (!ended) goneAway(port, leave) }))
     // Feed what the caller sends; stop quietly when its input ends.
+    // (each counted as it is passed on, for an attach that leaves: `Leave.received`)
     yield* Effect.forkIn(
-      Effect.forever(Effect.flatMap(upstream, (v) => Effect.sync(() => port.send(v)))).pipe(Effect.catchCause(() => Effect.void)),
+      Effect.forever(Effect.flatMap(upstream, (v) => Effect.sync(() => { port.send(v); if (leave !== undefined) leave.received++ }))).pipe(Effect.catchCause(() => Effect.void)),
       scope
     )
     // (each element taken is one its caller has read: the provider's producer may go on, `InvocationPort.read`)

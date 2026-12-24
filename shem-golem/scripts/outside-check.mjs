@@ -1,0 +1,55 @@
+// Exactly once for outside retries, read from the source (src/shem-golem.ts's `waiterCall`): the waiter's invocation
+// key is derived from the outside caller's idempotency key (`outsideKey`, `OUTSIDE_KEY_BASE`), and its inbox, a
+// deletable agent, is named fresh, never from that key (Invariant Q: a retry timed to the first inbox's deletion would
+// call into it, G32). scripts/outside-retry.mjs checks both on a server.
+//
+//   node scripts/outside-check.mjs [--mutants]
+// With --mutants, each named mutant (`key-not-derived`, `inbox-from-key`) is applied to the source in memory and must
+// be refused.
+import { readFileSync } from "node:fs"
+
+const source = readFileSync(new URL("../src/shem-golem.ts", import.meta.url), "utf8")
+/** The rule's refusals of a source (none: it keeps the rule). */
+const refusals = (src) => {
+  const start = src.indexOf("  const waiterCall = ")
+  if (start < 0) return ["no waiterCall"]
+  const body = src.slice(start, src.indexOf("\n  }) as Effect.Effect<WaiterCall", start))
+  const out = []
+  const handle = /const handle = `ext-\$\{([^}]*)\}`/.exec(body)?.[1]
+  if (handle === undefined) out.push("the waiter's inbox is not named `ext-${...}`")
+  else if (handle.trim() !== "freshKey()") out.push(`the waiter's inbox is named from ${handle.trim()}, not fresh`)
+  if (!/golemKey\s*=\s*yield\*\s*outsideKey/.test(body)) out.push("the outside key is not read (`outsideKey`)")
+  if (!/Idempotency\.derive\(OUTSIDE_KEY_BASE,\s*golemKey/.test(body)) out.push("the invocation key is not derived from the outside key")
+  if (!/key:\s*invocationKey/.test(body)) out.push("the invoke does not carry the derived key")
+  // (the key's fallback counted: every way `outsideKey` gives no key says so first, `unread`, which logs it and, traced,
+  // records it in the log "outside-key-unread"; none silent)
+  const k0 = src.indexOf("  const outsideKey: "), k1 = src.indexOf("\n  })\n", k0)
+  const keyBody = k0 < 0 ? "" : src.slice(k0, k1)
+  if (keyBody === "") out.push("no outsideKey")
+  else {
+    if (!/name: "outside-key-unread"/.test(src.slice(src.lastIndexOf("const unread", k1), k1))) out.push("the unread key is not counted in the log outside-key-unread")
+    const lines = keyBody.split("\n")
+    lines.forEach((l, i) => {
+      if (/return undefined\b/.test(l) && !/yield\* unread\(/.test(l) && !/yield\* unread\(/.test(lines[i - 1] ?? "")) out.push(`outsideKey gives no key without saying so: ${l.trim()}`)
+    })
+  }
+  return out
+}
+const mutants = {
+  "unread-silent": (s) => s.replace('if (api === undefined || me === undefined) { yield* unread("no REST API given"); return undefined }', "if (api === undefined || me === undefined) return undefined"),
+  "unread-uncounted": (s) => s.replace('ShemLog.client.get({ name: "outside-key-unread" })', 'ShemLog.client.get({ name: "closing-failed" })'),
+  "key-not-derived": (s) => s.replace("key: invocationKey, replyTo", "key: freshKey(), replyTo"),
+  "inbox-from-key": (s) => s.replace("const handle = `ext-${freshKey()}`", "const handle = `ext-${Idempotency.derive(OUTSIDE_KEY_BASE, process.env.GOLEM_AGENT_ID ?? \"\")}`")
+}
+let failed = false
+const got = refusals(source)
+if (got.length === 0) console.log("ok - outside-keys")
+else { failed = true; console.log(`not ok - outside-keys: ${got.join("; ")}`) }
+if (process.argv.includes("--mutants")) for (const [name, f] of Object.entries(mutants)) {
+  const m = f(source)
+  if (m === source) { failed = true; console.log(`not ok - outside-keys mutant ${name}: it no longer applies`); continue }
+  const r = refusals(m)
+  if (r.length > 0) console.log(`ok - outside-keys mutant ${name}: ${r[0]}`)
+  else { failed = true; console.log(`not ok - outside-keys mutant ${name}: not caught`) }
+}
+process.exit(failed ? 1 : 0)

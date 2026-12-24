@@ -171,12 +171,14 @@ export interface LocalRun {
   readonly stop: () => Promise<void>
   /** What it keeps, as `serve`'s ports file has it (a folder, a server's URL), or null. */
   readonly store?: string | null
-  /** One actor's object evicted (`shem restart <actor> <key>` on cloudflare-local), named `<actor>/<key>`. */
-  readonly evict?: (name: string) => Promise<void>
+  /** One actor's object evicted (`shem restart <actor> <key>` on cloudflare-local), named `<actor>/<key>`. `cut`
+   *  (decision 708, the same on every provider): whether a turn was under way and the restart cut it, decided from what
+   *  happened, never from a read before it. */
+  readonly evict?: (name: string) => Promise<{ readonly cut: boolean }>
   /** One actor's agent restarted (`shem restart <actor> <key>` on golem-local): `agent` its Golem agent id, interrupted
-   *  and resumed (or, with `crash`, a simulated crash); `cut` whether it was running, so that something was cut, and
-   *  its status as Golem said it. */
-  readonly restartActor?: (o: { readonly agent: string; readonly crash: boolean }) => Promise<{ readonly cut: boolean; readonly status?: string | undefined }>
+   *  and resumed (or, with `crash`, a simulated crash). `cut` as for `evict`: Golem's oplog records an interruption
+   *  after the command; `null` with `crash`, which Golem does not record (G70). */
+  readonly restartActor?: (o: { readonly agent: string; readonly crash: boolean }) => Promise<{ readonly cut: boolean | null; readonly status?: string | undefined }>
 }
 /** A provider package's launcher: its module's default export, or its `launcher`. A start that fails throws an Error
  *  whose message says why (exit 3). `check` (for `shem doctor`) finds what `start` needs without starting anything:

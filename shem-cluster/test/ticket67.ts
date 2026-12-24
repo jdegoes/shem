@@ -85,12 +85,19 @@ const body = Effect.gen(function* () {
   assert.equal((yield* reqAnon(httpB, "/?calls")).status, 401)
   assert.equal((yield* req(httpB, "/?calls", { headers: { authorization: "Bearer nope" } })).status, 401)
 
-  const page = (query: string) => Effect.map(req(httpB, `/?calls&${query}`, auth), (r) => { assert.equal(r.status, 200, r.text); assert.equal(r.cache, "no-store"); return JSON.parse(r.text) as { calls: Array<Kept>; next: string | null } })
-  const pending = yield* page("state=pending")
-  assert.deepEqual(pending.calls.map((c) => [c.kind, c.target, c.status, c.at, c.idempotencyKey]), [
-    ["timed", { actor: "t67counter", key, method: "add" }, "pending", at.toISOString(), "t67-later"],
-    ["timed", { fn: "t67remind" }, "pending", atFn.toISOString(), "t67-fn"]
-  ], "pending: the two calls an hour ahead, by due time")
+  const page = (query: string) => Effect.map(req(httpB, `/?calls&${query}`, auth), (r) => { assert.equal(r.status, 200, r.text); assert.equal(r.cache, "no-store"); return JSON.parse(r.text) as { calls: Array<Kept>; next: string | null; actorTimers?: string } })
+  // (the actor's call at a time is listed with its actor and key in scope; a wider listing leaves it out and says so,
+  // decision 391)
+  const one = `actor=t67counter&key=${encodeURIComponent(key)}`
+  const wide = yield* page("state=pending")
+  assert.deepEqual([wide.calls.map((c) => [c.kind, c.target, c.status, c.at, c.idempotencyKey]), wide.actorTimers], [
+    [["timed", { fn: "t67remind" }, "pending", atFn.toISOString(), "t67-fn"]], "an actor's timed calls are listed one actor at a time: give actor and key"
+  ], "pending, wider than one actor: the function's call an hour ahead, and the note")
+  const mine = yield* page(`${one}&state=pending`)
+  assert.deepEqual(mine.calls.filter((c) => c.kind === "timed").map((c) => [c.kind, c.target, c.status, c.at, c.idempotencyKey]), [
+    ["timed", { actor: "t67counter", key, method: "add" }, "pending", at.toISOString(), "t67-later"]
+  ], "pending, one actor: its call an hour ahead")
+  const pending = { calls: [...mine.calls.filter((c) => c.kind === "timed"), ...wide.calls] }
   for (const c of pending.calls) assert.ok(c.submitted !== undefined && Date.parse(c.submitted) >= t0 - 1000 && Date.parse(c.submitted) <= Date.now(), `${c.handle}: submitted ${c.submitted}, from its snowflake id`)
   const ended = yield* page("state=ended")
   assert.deepEqual(ended.calls.map((c) => [c.kind, c.handle, c.status, c.end, c.idempotencyKey]), [["submitted", receipt.handle, "ended", "result", "t67-submit"]], "ended: the receipt")
@@ -98,7 +105,7 @@ const body = Effect.gen(function* () {
   // (scopes: one actor, one actor type, one function; paging by one lists each once)
   assert.deepEqual((yield* page(`actor=t67counter&key=${encodeURIComponent(key)}&state=all`)).calls.map((c) => c.kind).sort(), ["submitted", "timed"])
   assert.deepEqual((yield* page("fn=t67remind")).calls.map((c) => c.at), [atFn.toISOString()])
-  assert.deepEqual((yield* page("idempotency-key=t67-later")).calls.map((c) => c.at), [at.toISOString()])
+  assert.deepEqual((yield* page(`${one}&idempotency-key=t67-later`)).calls.map((c) => c.at), [at.toISOString()])
   const all = yield* page("state=all")
   const paged: Array<Kept> = []
   let after: string | null = null
@@ -109,7 +116,7 @@ const body = Effect.gen(function* () {
     if (after === null) break
   }
   assert.deepEqual(paged, all.calls, "paged by one, each once, in order")
-  assert.equal(all.calls.length, 3)
+  assert.equal(all.calls.length, 2, "the function's call at a time and the receipt")
   // (listing again: the same; refusals; no row changed)
   assert.deepEqual(yield* page("state=all"), all, "listing again: the same")
   assert.equal((yield* req(httpB, "/?calls&state=ended&kind=timed", auth)).status, 400)

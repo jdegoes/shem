@@ -8,56 +8,223 @@
 # SHEM_GOLEM_PARTS, a comma-separated list, runs only those parts of it, each check in the order below (unset: all, as
 # npm test runs it); npm run test:parallel (scripts/parallel.mjs) runs each server's share so. The parts: setup (the
 # Shem copy refreshed, cards, typecheck, names: no server needed), old (the earlier revision's agents, made and checked),
-# shared (the checks that can share a server), held-bound, throughput, latency (leases, timer-prompt and
-# interrupt-prompt, whose bounds are for a server running nothing else), watch-held, deploy (deploy-check, then
+# shared (the checks that can share a server), held-bound, throughput, latency (leases, timer-prompt, interrupt-prompt,
+# watch-new-call and await-watch, whose bounds are for a server running nothing else), watch-held, deploy (deploy-check, then
 # `shem deploy golem`'s), guard
-# (handover-prompt: it needs only two deployments of its own, loaded, not deploy-check's, so the two parts run on two
-# servers in npm run test:parallel), deploys (ticket 13: deploys of other versions of its actors,
-# built and deployed in turn, then v1 again). Without the old part, the current app is deployed already (scripts/golem-server.mjs --prebuilt); with
+# (watch-moved: it needs only a deployment of its own, not deploy-check's, so the two parts run on two servers in npm
+# run test:parallel), deploys (ticket 13: deploys of other versions of its actors,
+# built and deployed in turn, then v1 again), pool (the inbox pool, the worker pool and the timer agents, on a server
+# started with --restartable), pool-deleted (a pool inbox deleted by hand under its calls), soak (2000 calls, the
+# pools' agents and the server's RSS), poll-bounded (a router's polls bounded and typed), long-turn (an attach
+# during a turn over the request budget). Without the old part, the current app is deployed already
+# (scripts/golem-server.mjs --prebuilt); with
 # SHEM_GOLEM_OLD_APP, the old part deploys the earlier revision from that directory, built there already, and this
-# directory holds the current build.
+# directory holds the current build; with SHEM_GOLEM_SKEW_APP too, the skew build (scripts/old-revision/apply-skew.sh)
+# from that one.
 set -euo pipefail
-ALL=setup,old,shared,held-bound,throughput,latency,watch-held,deploy,guard,deploys
+ALL=setup,old,shared,held-bound,throughput,latency,watch-held,deploy,guard,deploys,pool,pool-deleted,soak,poll-bounded,long-turn
 parts=",${SHEM_GOLEM_PARTS:-$ALL},"
 for p in ${parts//,/ }; do [[ ",$ALL," == *",$p,"* ]] || { echo "not ok - SHEM_GOLEM_PARTS: no part $p (the parts: $ALL)"; exit 2; }; done
 part() { [[ $parts == *",$1,"* ]]; }
 cd "$(dirname "$0")"
 D=$(pwd -P)
+# Only ever a throwaway server (the coordinator's ruling, 2026-12-17): a part past setup runs only under
+# scripts/golem-server.mjs (SHEM_GOLEM_HARNESS=1, every server variable set), never on the main local server's ports
+# (9881, 9006, 9007), where a check would make or delete the developer's agents; setup alone needs no server, and its
+# Golem CLI calls get no server to fall back to (scripts/env.mjs's NO_SERVER). scripts/own-server-check.mjs checks it.
+server_parts=${parts//,setup,/,}
+if [[ $server_parts != "," ]]; then
+  [[ ${SHEM_GOLEM_HARNESS:-} == 1 ]] || { echo "not ok - test.sh: no throwaway server: run it through scripts/golem-server.mjs (npm test), which starts one and sets its variables"; exit 2; }
+  for v in GOLEM_BUILTIN_LOCAL_URL SHEM_GOLEM_API_URL SHEM_GOLEM_AGENT_API_URL SHEM_GOLEM_HTTP; do
+    [[ -n ${!v:-} ]] || { echo "not ok - test.sh: $v is not set: run it through scripts/golem-server.mjs (npm test)"; exit 2; }
+    [[ ${!v} =~ :(9881|9006|9007)(/|$) ]] && { echo "not ok - test.sh: $v (${!v}) names the main local server's port: a check never talks to it"; exit 2; }
+  done
+  # (nothing deployed and no old part, which deploys: said at once, not as every check's failure)
+  if ! part old && ! golem component get -L shemgolem:effect-main --format json >/dev/null 2>&1; then
+    echo "not ok - test.sh: nothing deployed: run it through scripts/golem-server.mjs --prebuilt (or --deploy), or with the old part, which deploys"; exit 2
+  fi
+else
+  [[ ${GOLEM_BUILTIN_LOCAL_URL:-} =~ :(9881|9006|9007)(/|$) ]] && { echo "not ok - test.sh: GOLEM_BUILTIN_LOCAL_URL ($GOLEM_BUILTIN_LOCAL_URL) names the main local server's port"; exit 2; }
+  export GOLEM_BUILTIN_LOCAL_URL=${GOLEM_BUILTIN_LOCAL_URL:-http://127.0.0.1:1}
+fi
 # Each check runs under a progress deadline (scripts/progress.mjs): one that prints no ok, not ok or # line for that
 # many minutes, about three times its longest silence in passing runs and two at least (said at the end, "longest
 # silences"; measured 2026-12-14: held-bound 96 s, deploy-check 74 s, watch-held 48 s, throughput and old-agents
 # check 41 s, the rest 34 s or less), is stopped and fails as hung, with its last lines and the server's;
 # scripts/golem-server.mjs keeps one for the whole run.
 checked() { local name=$1 minutes=$2; shift 2; node scripts/progress.mjs "$name" "$minutes" -- "$@"; }
+# The old phase's builds and deploys, bounded too (scripts/bounded.mjs): a build at ten times one `golem build
+# --force-build` measured alone (20.8 s, scripts/parallel.mjs), for a server shared with other builds; a deploy's
+# rollback or roll forward at scripts/deploy.mjs's LOAD_BOUND (10 min, over four times the slowest load measured, 138 s)
+BUILD_SECONDS=$((10 * 21)) DEPLOY_SECONDS=600
+# (a Shem-to-Shem method's two parameters, its envelope, decision 566, into ENV: scripts/envelope.mjs)
+envelope_args() { ENV=(); local l; while IFS= read -r l; do ENV+=("$l"); done < <(node "$D/scripts/envelope.mjs" "$1"); }
+bounded_for() { local seconds=$1; shift; node "$D/scripts/bounded.mjs" "$seconds" - -- "$@"; }
 # The Golem the repository declares (scripts/env.mjs's GOLEM_VERSION), first on PATH as `golem` for every check, setup's
 # included (decision 515): a binary that says another version is refused, naming both
 pin=$(node scripts/golem-version.mjs --path) || { echo "$pin"; exit 1; }
 export PATH="$pin:$PATH"
 echo "ok - golem-version: $(golem --version) ($(readlink "$pin/golem"))"
+# Permission cards are generated from the implementations: golem.yaml must carry the current ones, whatever parts run.
+# (first, before anything is built or deployed: a check that rewrote golem.yaml in place and was killed before it put it
+# back left a stripped card there, and every run after it deployed that card; no check writes the tree's golem.yaml now,
+# each strips cards in a copy of its own, and this says so loudly if one ever does again)
+if ! diff <(npm run cards --silent) <(sed -n '/^agents:/,$p' golem.yaml) >/dev/null; then echo "not ok - cards: golem.yaml's cards are not what npm run cards generates: run it and update golem.yaml (a check that stripped cards in place?)"; exit 1; fi
+echo "ok - cards current"
+# Invariant Q for movers, static, with its mutants (scripts/q-gate.mjs): one move per ask from its holder, nothing
+# scheduled into a mover, its deletion only from its closing work, and every self-deletion behind `deleteHelpers`
+# (decision 503); and, over the whole provider, no awaited call to an ephemeral agent (rule 9, which took
+# relay-gate.mjs's place when the relays went, Invariant Q's step 2f: a call under way when its durable caller stopped
+# is made again on replay, and an ephemeral callee keeps no result, G30); and no closing method (one that can delete
+# its own agent) awaited (rule 10, G38)
+node scripts/q-gate.mjs --mutants || exit 1
+# rules 4 to 9 over the whole provider, with the router exemption (only `reap([router])`) and their mutants
+node scripts/q-gate.mjs --provider --mutants || exit 1
 if part setup; then
   # Shem is copied at install time (install-links): refresh the copy first, under code/shem's lock (npm run reinstall,
   # code/shem/test/lock.mjs), which fails loudly while code/shem is being built or has no dist/
   if ! npm run --silent reinstall >/dev/null; then echo "not ok - reinstall: Shem not copied (said above)"; exit 1; fi
+  # (the dependencies HEAD pins, and no others: package.json and package-lock.json as committed, node_modules at the
+  # lockfile's versions; full run 4 deployed an uncommitted SDK bump. The `lock-edited` mutant and others)
+  node scripts/deps-gate.mjs --mutants || exit 1
+  node scripts/rss-curve.mjs --mutants || exit 1
+  # (and its version gate's mutants: golem-server.mjs given a binary of another version, or none, refuses to start)
+  node scripts/golem-version.mjs --mutants || exit 1
+  # (a failed run keeps what its checks wrote to SHEM_GOLEM_EVIDENCE, scripts/evidence.mjs; mutant `evidence-not-kept`)
+  node scripts/evidence-check.mjs || exit 1
+  # (the judges that select a call's own run on a pooled worker, decision 598, with their mutants: an earlier call of
+  # another handle taken by the old judgement and refused by the fixed, a duplicate caught, an empty lookup named)
+  node scripts/tree-copy-check.mjs --mutants || exit 1
+  node scripts/call-slice.mjs --mutants || exit 1
+  node scripts/call-judges.mjs --mutants || exit 1
+  # (handlers are pure: no test app's handler reads a clock, draws a random number or calls the host, which the engine's
+  # evaluating a handler more than once for a turn would repeat; ticket 32's clock repro; the lint's own mutants first)
+  node scripts/handler-purity.mjs --mutants || exit 1
+  node scripts/handler-purity.mjs || exit 1
   # (that lock, checked: a reinstall or an ordering copy's build during a build of Shem, or of a Shem without dist/, fails
   # loudly and copies nothing)
-  # (the version gate's mutants: golem-server.mjs given a binary of another version, or none, refuses to start)
-  node scripts/golem-version.mjs --mutants || exit 1
   node scripts/lock-check.mjs
-  # Permission cards are generated from the implementations: golem.yaml must carry the current ones.
-  if ! diff <(npm run cards --silent) <(sed -n '/^agents:/,$p' golem.yaml) >/dev/null; then echo "not ok - cards: run npm run cards and update golem.yaml"; exit 1; fi
-  echo "ok - cards current"
+  # (no try/finally or try/catch around a yield* in an Effect generator: an Effect failure skips it, decision 494)
+  node ../shem/test/gen-try-gate.mjs src || exit 1
   # golem build bundles without type checking: check both components first
-  node_modules/.bin/tsc -p . --noEmit && node_modules/.bin/tsc -p other --noEmit
+  # (a type error fails the part: it had printed its errors and gone on, `ok - typecheck` after them)
+  { node_modules/.bin/tsc -p . --noEmit && node_modules/.bin/tsc -p other --noEmit; } || { echo "not ok - typecheck"; exit 1; }
   echo "ok - typecheck"
   # host's Golem names, checked outside Golem (the SDK stubbed): names Golem takes for one (kebab-case) or for a helper
   # agent's are refused when host runs, and a long key maps to a hash (adversarial pass 83)
-  ../shem-cloudflare/node_modules/.bin/esbuild scripts/names-check.ts --bundle --platform=node --format=esm --alias:@golemcloud/effect-golem=./scripts/sdk-stub.mjs --outfile=golem-temp/names-check.mjs --log-level=warning
+  ../shem-cloudflare/node_modules/.bin/esbuild scripts/names-check.ts --bundle --platform=node --format=esm --alias:@golemcloud/effect-golem=./scripts/sdk-stub.mjs --alias:golem:api/context@1.5.0=./scripts/sdk-stub.mjs --alias:golem:api/host@1.5.0=./scripts/sdk-stub.mjs --outfile=golem-temp/names-check.mjs --log-level=warning
   node golem-temp/names-check.mjs
+  # every snapshotting agent keeps its state across a snapshot, as the real SDK takes it (scripts/snapshot-check.ts,
+  # ticket 32: a function's worker gave no strategy, its snapshots held `{}`), with its mutants and control
+  node scripts/snapshot-check-build.mjs --mutants || exit 1
   # the sweep's reader of oplog databases (scripts/oplog-read.mjs), on databases made as Golem leaves them: one just
   # made, with no table yet, holds no agent
   node scripts/oplog-read-check.mjs
-  # nothing awaits the creator, and it deletes nothing (G30, G32, G38): read from the source, with its mutants
-  node scripts/creator-gate.mjs
+  # the actors' cards grant no environment but their id and the test flag: never Golem's REST API (the
+  # `card-grants-api` mutant)
+  node scripts/cards-check.mjs --mutants || exit 1
+  # every method of another agent type a carded holder (an actor's agent, the sender, the creator) can reach a call to
+  # is granted in its card: one Golem's card refuses is never dispatched, and a trigger's refusal is swallowed (the
+  # `card-drops-release`, `call-added` and other mutants)
+  node scripts/cards-calls-check.mjs --mutants || exit 1
+  # decision 672: each actor's `deliver` carries its name as its tag, which the deploy's move parses back to derive its
+  # wakers' keys (the `tag-unparsed` and `description-literal` mutants)
+  node scripts/actor-tag-check.mjs --mutants || exit 1
+  # an outside retry's invocation key derived from its idempotency key, its inbox fresh (the `key-not-derived` and
+  # `inbox-from-key` mutants)
+  node scripts/outside-check.mjs --mutants || exit 1
+  # the test scripts name nothing undefined, and no failed request of test.sh's ends its run early (ticket 32's first
+  # server run: the `pool-count-kept` and `curl-fatal` mutants)
+  node scripts/scripts-check.mjs --mutants || exit 1
+  # Golem's oplog pages, read as the helpers read them: an entry whose body a page omits for its size keeps its type
+  # and never throws (P4; ticket 32's first server run, `client-api`: the `omitted-entry-thrown` mutant and others),
+  # an agent not there reads as gone (G44), and no inbox is let go bare
+  node scripts/oplog-page-check.mjs --mutants || exit 1
+  # a pool claim's Exhausted only once every claim agent was heard holding every slot, no round started that cannot
+  # fit before the bound (src/claim-step.ts, decision 666), over every class, with its mutants
+  node scripts/claim-step-check.mjs --mutants || exit 1
+  # every gone read is src/oplog-page.ts's agentGone, which reads Golem's captured 400 for a deleted agent's oplog
+  # (scripts/agent-gone-400.json, G44) as gone; its server half below checks the capture is still what Golem answers
+  node scripts/agent-gone.mjs --mutants || exit 1
+  node scripts/agent-types.mjs --mutants || exit 1
+  # the deploy's move against a fake REST API: a paged listing seen whole, a failed page ending it, every Shem agent
+  # (helpers found by the component's reaper) asked a manual update, one mid-invocation named (decision 669;
+  # scripts/update-agents-check.mjs)
+  node scripts/update-agents-check.mjs --mutants || exit 1
+  # (every Shem-to-Shem method's body as scripts/wire-shapes.json records for the protocol, decision 566: a body changed
+  # without a bump of PROTOCOL fails here; and no tree with the test-only skew)
+  node scripts/wire-shapes.mjs --mutants || exit 1
+  # (no script or test.sh calls an enveloped method without the envelope, envelope.mjs: in seconds, not tens of
+  # minutes into a run, as receipt-retention.mjs's raw attach was found)
+  node scripts/envelope-gate.mjs --mutants || exit 1
+  # only ever a throwaway server: every script that runs the Golem CLI imports env.mjs (no fallback to 9881), deploy.mjs
+  # takes all its server variables or none (the developer's own localhost:9881), and this file refuses at once without
+  # the harness or with nothing deployed (scripts/own-server-check.mjs, decision 557)
+  node scripts/own-server-check.mjs --mutants || exit 1
+  # every closing gate's ordering, by a model of an owner's fibers and its helper's queue: a release is queued after
+  # every owned call of its owner's (src/owned-gate.ts; the `release-in-flight` mutant)
+  node scripts/owned-gate-check.mjs --mutants || exit 1
+  # a pool inbox's slot rules, by a model of every interleaving of two calls of one handle through one slot: every
+  # word reaches only its own call, a slot is freed only by both holders, every refusal is named (src/pool-slot.ts,
+  # decision 591; mutants gen-unchecked, release-no-bump, free-on-first-word, stale-silent)
+  node scripts/slot-model.mjs --mutants || exit 1
+  # the writer's watch backs off: a call watched N minutes gets O(log N + N / cap) looks (src/watch-pace.ts; `no-backoff`),
+# and a look armed, due or overdue, is armed (decision 701; `watch-armed-overdue`)
+  node scripts/watch-pace-check.mjs --mutants || exit 1
+  # an own await of a promise whose release has begun never starts, a failed completion included (decision 707)
+  node scripts/own-release-check.mjs --mutants || exit 1
+  # two agent listings compared by name: each agent added, removed or listed twice named (inbox-per-call's diff;
+  # mutants diff-by-set, added-only)
+  node scripts/listing-diff.mjs --mutants || exit 1
+  # why a server stopped under a run, from its log: G32's panic named as G32's, another panic by its place, an exit
+  # with no panic as such (golem-server.mjs; decision 702)
+  node scripts/server-abort.mjs --check || exit 1
+  node scripts/refuse-to-check.mjs --mutants || exit 1
+  # every function of this file called where set -e does not stop it answers an explicit status (`implicit-return`)
+  node scripts/errexit-gate.mjs --mutants || exit 1
+  # every awaited call of one Shem agent's of another says how a refusal it meets is handled (decision 585)
+  node scripts/nested-refusal-gate.mjs --mutants || exit 1
+  # every one-way input of another protocol refused is recovered by whoever holds its state (decision 669, R2): the
+  # hooks, statically, with their mutants (`record-no-rearm` among them: a deletion-on DG13 waits on G32 and G38)
+  node scripts/refusal-hooks-gate.mjs --mutants || exit 1
+  # decision 670's deploy gate, offline: its read of the secret (a lease never renewed stops gating) and every source of
+  # new work reading it, with mutants (live, DG13's drain in the deploys part)
+  node scripts/deploy-gate-check.mjs --mutants || exit 1
+  # every script loads: its imports resolved as Node resolves them, through this package's own files, so that one that
+  # cannot load fails here by name (17690db8's deploys.mjs imported src/app.ts; mutant app-ts-imported)
+  node scripts/script-imports-gate.mjs --mutants || exit 1
+  # a failed read of Golem's agent metadata is never absence (decision 586; fake reads: no server path fails it)
+  node scripts/metadata-read-check.mjs --mutants || exit 1
+  # (a router's poll of its inbox, src/poll-within.ts, each branch with fake polls and reads, decision 709: refused
+  # twice, one metadata read names the deletion when the inbox is absent; its mutants)
+  node scripts/poll-within-check.mjs --mutants || exit 1
+  # interrupt-prompt says each call's own bound, the one compared against (its read-back and mutant allowance-said)
+  node scripts/interrupt-prompt.mjs --said-check || exit 1
+  # every server mutant of scripts/receipt-retention-mutants.mjs still applies (its line found once in its file): one
+  # that no longer does is found here, not when a suite's mutant phase reaches it
+  node scripts/receipt-retention-mutants.mjs --check || exit 1
+  # every local module the provider imports is in the other component's tsconfig (its build transpiles only those)
+  node scripts/other-includes-check.mjs --mutants || exit 1
+  # a scope's variables are names a Golem manifest accepts, one suffix per scope (src/scope-suffix.ts, ticket 32)
+  node scripts/scope-suffix-check.mjs --mutants || exit 1
+  # what a function call's input slot keeps, bounded by what its worker has not acknowledged, every element read once
+  # (src/input-trim.ts; mutants `trim-unread`, `keep-everything`)
+  node scripts/input-trim-check.mjs --mutants || exit 1
+  # what one ring's invocations may be, offline (timer-ring.mjs's model: each wake-up at most its pair, never a wire
+  # delivered again; mutants tick-tripled, tick-loop, invoke-twice)
+  node scripts/timer-ring.mjs --mutants || exit 1
+  node scripts/router-unconfirmed.mjs --mutants || exit 1
+  # decision 635's parity judge, offline: a passed-on Exhausted answered 503, an Unavailable without its via, refused
+  node scripts/end-parity.mjs --mutants || exit 1
+  # an invocation's host calls do not depend on what an earlier one left in memory (ticket 32, fix 1): every cache an
+  # instance keeps is turn-scoped, kept in the agent's state, or allowed with its reason, and every handler is a turn
+  # (src/turn-scoped.ts; mutants `begin-keeps`, `made-unscoped`, `refused-open-in-memory`, `ended-in-memory`,
+  # `fresh-counter`, `turn-not-begun`, `router-not-turned`)
+  node scripts/turn-cache-check.mjs --mutants || exit 1
+  # stream-paths' parsers, its liveness rule and its shem call and HTTP paths, against Shem's own Http.handler (no
+  # Golem); the `router-buffered` mutant must be refused
+  node scripts/stream-paths.mjs --self-test || exit 1
+  node scripts/stream-paths.mjs --self-test --mutant router-buffered || exit 1
   # the router answers no inspection route before its gate (decision 496, tickets 65 to 69): read from the source, with
   # a mutant per route class (the gate itself, inspectionGate, is the core's: its test/inspection-gate.ts)
   node scripts/inspection-gate.mjs
@@ -66,7 +233,11 @@ if part setup; then
   node scripts/cli-local.mjs
   # shem-golem's deploy library (`shem-golem/deploy`, deploy.mjs; ticket 76) with a stand-in golem and REST API: its
   # typed result, exit 3 for an application that did not start or a server not reached, and the wrappers over it
-  node scripts/deploy-lib.mjs
+  node scripts/deploy-lib.mjs --mutants || exit 1
+  # shem-golem as a user installs it: `npm pack`'s tarball in a project's node_modules imports the deploy library, which
+  # reads the protocol from the built dist/wire-bodies.js, never src/*.ts (Node strips no types under node_modules), and
+  # that build is the source's as it is now (scripts/pack-check.mjs, with its mutants)
+  node scripts/pack-check.mjs --mutants || exit 1
   # `shem init --provider golem` (ticket 59): the template installed, built and tested, answering on memory
   node scripts/cli-init.mjs
 fi
@@ -74,26 +245,21 @@ fi
 # (on the throwaway server npm test starts, scripts/golem-server.mjs: its HTTP API's base)
 H="${SHEM_GOLEM_HTTP:?run through npm test, which starts a Golem server of its own (scripts/golem-server.mjs)}"
 run=$(date +%s)
-# agents of an earlier revision (the provider before tickets 20 and 26, scripts/old-revision): deploy it, make agents
-# on it (some hung, as they hung then), then build the current code, deploy it leaving them behind, and start a long
-# call through the old router; scripts/old-agents.mjs checks them at the end (served on their old code, then moved by
-# the deploy's move: decisions 509 and 512, ticket 102)
-# (with its permission cards, 5f4810b's: the current ones without what tickets 20, 24 and 26 added, self-view, an
-# inbox's `finish`, the reaper's `reap`, the settler's `settle` and the waker's `wake`, and the pool inboxes' `finishCall`
-# and `pushCall`, and the inboxes' `pushAll`, `pushCallAll` and `waitRoom`, the stream bound's: scripts/old-revision/apply.sh)
-cp src/shem-golem.ts golem-temp/current-provider.ts && cp src/main.ts golem-temp/current-main.ts && cp golem.yaml golem-temp/current-golem.yaml
+# agents of an earlier build of this app (the same Shem, only the user code different, scripts/old-revision/apply.sh,
+# decision 566): deploy it, make agents on it, then build and deploy the current code; scripts/old-agents.mjs checks
+# them at the end
 # the agents this run makes are deleted at its end (scripts/run-agents.mjs; on an early exit too): Golem keeps each,
 # and an idle one in memory for hours, so runs that left theirs filled the server's memory
 node scripts/run-agents.mjs snapshot "$D/golem-temp/agents-before.json"
 swept=0
 # (on an early exit the sweep's outcome is shown, and a failed sweep fails the run too)
 # (not after a signal: golem-server.mjs stops this, then its server, whose data it deletes, so a sweep deletes nothing
-# that would stay, and one after a deploy cut short failed for pool agents that deploy never made, 2026-12-14)
+# that would stay, and one after a deploy cut short failed for agents that deploy never made, an earlier provider's
+# pool inboxes, 2026-12-14)
 signalled=""
 for sig in TERM INT HUP; do trap "signalled=$sig; exit 130" $sig; done
 early_sweep() {
   local s=$? out
-  cp "$D/golem-temp/current-provider.ts" "$D/src/shem-golem.ts"; cp "$D/golem-temp/current-main.ts" "$D/src/main.ts"; cp "$D/golem-temp/current-golem.yaml" "$D/golem.yaml"
   [[ $swept == 1 ]] && exit $s
   if [[ -n $signalled ]]; then echo "# test.sh: stopped (SIG$signalled): no sweep, the server and its data go with the stop"; exit $s; fi
   if out=$(node "$D/scripts/run-agents.mjs" sweep "$D/golem-temp/agents-before.json"); then echo "ok - run-agents-deleted (after an early exit): ${out#\# }"
@@ -101,44 +267,75 @@ early_sweep() {
   exit $s
 }
 trap early_sweep EXIT
-old_phase() { # run, create mode: sets oldmade
-  # (deployed with its code loaded, so that making the old agents does not wait for the load: see README, Deploy)
-  if [[ -n ${SHEM_GOLEM_OLD_APP:-} ]]; then
-    # (built already there, by scripts/parallel.mjs: deployed from there, to this server, its ports copied)
-    cp golem-server-ports.yaml "$SHEM_GOLEM_OLD_APP/" && (cd "$SHEM_GOLEM_OLD_APP" && node scripts/deploy.mjs -L >/dev/null)
+# (a build of this app, rewritten by `apply` in a copy of its own, or taken from `prebuilt`, built there already by
+# scripts/parallel.mjs, deployed with its code loaded; `skip`: the agents there left on their revision)
+earlier_deploy() { # prebuilt dir or "", apply script, the deploy's output file, deploy flags...
+  # (its status the build's and the deploy's, said explicitly: called in a `||` list, where `set -e` does not stop it)
+  local prebuilt=$1 apply=$2 out=$3 rc=0; shift 3
+  if [[ -n $prebuilt ]]; then
+    cp golem-server-ports.yaml "$prebuilt/" && (cd "$prebuilt" && node scripts/deploy.mjs -L "$@" >"$out" 2>&1) || rc=$?
   else
-    bash scripts/old-revision/apply.sh golem-temp/current-golem.yaml
-    golem build --force-build -Y >/dev/null && node scripts/deploy.mjs -L >/dev/null
-    cp golem-temp/current-provider.ts src/shem-golem.ts && cp golem-temp/current-main.ts src/main.ts && cp golem-temp/current-golem.yaml golem.yaml
+    # (rewritten, built and deployed in a copy of its own, deleted after: this directory's sources are never rewritten,
+    # so no stop of this run can leave an earlier build's in them)
+    local copy entry
+    copy=$(mktemp -d "${TMPDIR:-/tmp}/shem-old-app-XXXXXX")
+    mkdir "$copy/shem-golem" && ln -s "$D/../shem" "$copy/shem" && ln -s "$D/../shem-cloudflare" "$copy/shem-cloudflare"
+    for entry in "$D"/* "$D"/.[!.]*; do case ${entry##*/} in golem-temp|evidence) ;; *) cp -cRp "$entry" "$copy/shem-golem/" ;; esac; done
+    (cd "$copy/shem-golem" && bash "scripts/old-revision/$apply" && bounded_for "$BUILD_SECONDS" golem build --force-build --skip-check -Y >"$out" 2>&1 && node scripts/deploy.mjs -L "$@" >>"$out" 2>&1) || rc=$?
+    rm -rf "${copy:?}/shem-golem" "${copy:?}/shem" "${copy:?}/shem-cloudflare" && rmdir "$copy"
   fi
+  return $rc
+}
+old_phase() { # run, create mode: sets oldmade
+  # (the earlier build of this app, its agents made; then the skew build, this Shem at the previous protocol, test
+  # only, decision 566, its agent made, the earlier build's left on their revision; then the current code)
+  local out
+  out=$(mktemp "${TMPDIR:-/tmp}/shem-old-deploy-XXXXXX")
+  earlier_deploy "${SHEM_GOLEM_OLD_APP:-}" apply.sh "$out" || { sed 's/^/# earlier deploy: /' "$out"; rm -f "$out"; return 1; }
   oldmade=$(node scripts/old-agents.mjs "$2" "$1" 2>&1) || true
-  old=$(node scripts/deployment.mjs)
+  # (the skew deploy, its output kept in this part's log: it makes its pool, each of its senders ready at the skew
+  # protocol, or says why not, its own error line, old-skew-deploy-pool; mutant pool-refusal-fatal)
+  local skew=0
+  earlier_deploy "${SHEM_GOLEM_SKEW_APP:-}" apply-skew.sh "$out" --skip-agent-updates || skew=$?
+  sed 's/^/# skew deploy: /' "$out"
+  if [[ $skew -eq 0 ]]; then echo "ok - old-skew-deploy-pool: the skew deploy made its pool and deployed"
+  else echo "not ok - old-skew-deploy-pool: the skew deploy exited $skew: $(grep -a -E 'pool of agents was not made|[Ee]rror' "$out" | head -1 | cut -c1-400)"; rm -f "$out"; return 1; fi
+  rm -f "$out"
+  oldmade="$oldmade
+$(node scripts/old-agents.mjs create-skew "$1" 2>&1)" || true
+  # (each step's failure said and answered: this function is called in a `||` list, where `set -e` does not stop it,
+  # scripts/errexit-gate.mjs)
+  old=$(node scripts/deployment.mjs) || { echo "not ok - old-current-deploy: the earlier deployment could not be read"; return 1; }
   # the Shem copy changes without the components' sources changing (with SHEM_GOLEM_OLD_APP, this directory's build is
   # the current code's: never rewritten)
-  [[ -n ${SHEM_GOLEM_OLD_APP:-} ]] || golem build --force-build -Y >/dev/null
-  # the current code deployed and loaded first (its first load can take minutes, longer than a router's call: see
-  # README, Deploy), then traffic rolled back to the old deployment, whose code is loaded too, for the old router's
-  # call, and forward again once that call is in its actor's agent, sent by the old router (old-agents.mjs long-seen
-  # watches the agent's oplog for it, at most 60 s; old-router-call-ends fails if it was not seen): rolling back or
-  # forward re-activates those revisions, loads nothing, and takes well under a second, so the switch comes within the
-  # call (the old agents left on their revision, --skip-agent-updates: what is checked is that they are served there,
-  # and then the deploy's move of them)
-  node scripts/deploy.mjs -L --skip-agent-updates >/dev/null
-  new=$(node scripts/deployment.mjs)
-  golem deploy --revision "$old" -Y -L >/dev/null
-  node scripts/old-agents.mjs long "$1" >/dev/null 2>&1 &
-  node scripts/old-agents.mjs long-seen "$1" >/dev/null 2>&1 || true
-  golem deploy --revision "$new" -Y -L >/dev/null
+  if [[ -z ${SHEM_GOLEM_OLD_APP:-} ]]; then
+    bounded_for "$BUILD_SECONDS" golem build --force-build --skip-check -Y >/dev/null || { echo "not ok - old-current-deploy: the current code did not build"; return 1; }
+  fi
+  # the current code deployed and loaded (its first load can take minutes, longer than a router's call: see README,
+  # Deploy), the old agents left on their revision (--skip-agent-updates: what is checked is that they serve there,
+  # or are refused, and then the deploy's move of them)
+  node scripts/deploy.mjs -L --skip-agent-updates >/dev/null || { echo "not ok - old-current-deploy: the current code's deploy failed"; return 1; }
+  return 0
 }
-part old && { old_phase "$run" create; echo "# the earlier revision's phase done (its deploys over)"; }
+part old && { old_phase "$run" create || exit 1; echo "# the earlier revision's phase done (its deploys over)"; }
 fail=0
 # (the components' ids, for the checks that read agents through Golem's REST API)
-comp=$(golem component get shemgolem:effect-main --format json 2>/dev/null | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>console.log(JSON.parse(s).componentId))') || true
-other=$(golem component get shemgolem:effect-other --format json 2>/dev/null | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>console.log(JSON.parse(s).componentId))') || true
+comp=$(golem component get -L shemgolem:effect-main --format json 2>/dev/null | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>console.log(JSON.parse(s).componentId))') || true
+other=$(golem component get -L shemgolem:effect-other --format json 2>/dev/null | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>console.log(JSON.parse(s).componentId))') || true
+# Each call below is bounded (scripts/bounded.mjs): INVOKE_SECONDS, three times the longest silence measured for the
+# shared part's checks (34 s, above), each of which makes one such call or a few. One that does not end by then is
+# stopped and reported with the agent's metadata (`golem agent get`) and the server log's tail: before, `check` waited
+# for ever, and an actor whose timers had stopped hung the run at `timer` (07771193).
+INVOKE_SECONDS=$((3 * 34))
+# (an actor's agent id, as Golem's CLI names it: `Shem<Actor>("<key>")`; `-`, none to read, for a hashed key)
+agent_of() { node -e 'const [a, k] = process.argv.slice(1); const id = "Shem" + a.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join("") + "(" + JSON.stringify(k) + ")"; console.log(Buffer.byteLength(id) > 512 ? "-" : id)' "$1" "$2"; }
+bounded() { local agent=$1; shift; node scripts/bounded.mjs "$INVOKE_SECONDS" "$agent" -- "$@"; }
 check() { # name, expected, actor, key, method, argument[, waiter type]
   local name=$1 expected=$2 waiter=${7:-ShemCall}
-  local out
-  out=$(golem agent invoke -L "$waiter(\"$run-$name\")" invoke "$3" "$4" "$5" "$6" 2>&1 | tail -1) || true   # a failed invoke is reported, not fatal
+  local all out
+  all=$(bounded "$(agent_of "$3" "$4")" golem agent invoke -L "$waiter(\"$run-$name\")" invoke "$3" "$4" "$5" "$6" 2>&1) || true   # a failed invoke is reported, not fatal
+  if [[ "$all" == *"bounded: no answer"* ]]; then echo "not ok - $name: $all"; fail=1; return; fi
+  out=$(tail -1 <<<"$all")
   if [[ "$out" == *"$expected"* ]]; then echo "ok - $name"; else echo "not ok - $name: $out"; fail=1; fi
 }
 if part shared; then
@@ -146,12 +343,26 @@ key="arg:{\"start\":$run}"
 check counter-1 "\\\"value\\\":$((run + 1))" counter "$key" next ''
 check counter-2 "\\\"value\\\":$((run + 2))" counter "$key" next ''         # state persists in the agent
 # a wire the actor cannot handle is a defect, not the end of the actor: it keeps its state and callers
-golem agent invoke -L "ShemCounter(\"${key//\"/\\\"}\")" deliver '"not json"' >/dev/null 2>&1 || true
+envelope_args '{"wire":"not json"}'
+bounded - golem agent invoke -L "ShemCounter(\"${key//\"/\\\"}\")" deliver "${ENV[@]}" >/dev/null 2>&1 || true
 check bad-wire "\\\"value\\\":$((run + 3))" counter "$key" next ''
 check function "tea: 300" desk 'arg:' quote '{"item":"tea","waitMillis":10000}' # a function worker agent
 check function-timeout "timed out" desk 'arg:' quote '{"item":"tea","waitMillis":1}' # its timeout, when it ends first
 check actor-to-actor "_tag\\\":\\\"Success" front 'arg:' bump ''        # triggers between agents
 check timer "rang" alarm 'arg:' ring '{"millis":500}'                     # a scheduled delivery
+# an actor's own timer fires on its agent, with no more deliver invocations than one ring's wires (the `tick-loop`
+# mutant)
+tr=$(checked timer-ring 2 node scripts/timer-ring.mjs "$run" "${comp:-none}" 2>&1) || fail=1
+echo "$tr"
+# an outside retry (the CLI, the same idempotency key) runs its call once: while it runs, after it ends, and timed to
+# its first inbox's deletion, with no server abort (scripts/outside-retry.mjs; its mutants `key-not-derived` and
+# `inbox-from-key`)
+orr=$(checked outside-retry 2 node scripts/outside-retry.mjs "$run" 2>&1) || fail=1
+echo "$orr"
+# an attach issued during its actor's long turn answers within ATTACH_PAST_TURN of the turn's end, as on every provider
+# (decision 391; scripts/attach-long-turn.mjs, its mutant `look-behind-queue`)
+alt=$(checked attach-long-turn 1 node scripts/attach-long-turn.mjs "$run" 2>&1) || fail=1
+echo "$alt"
 # a timeout lost (its sleep interrupted, no call to cancel) leaves the actor working (decision 235)
 check racer-1 "won" racer "arg:{\"run\":$run}" race ''
 check racer-2 "won" racer "arg:{\"run\":$run}" race ''
@@ -173,69 +384,75 @@ check xorder "x and 300 ties ended" xorder "arg:{\"run\":$run}" order '{"n":300,
 # a call to the actor's own method, and a forged timer wire, leave the agent working (decision 245)
 check selfcall "\\\"value\\\":7" selfy "arg:{\"run\":$run}" go ''
 k2="arg:{\"start\":$((run + 50))}"
-golem agent invoke -L "ShemCounter(\"${k2//\"/\\\"}\")" deliver '"{\"t\":\"~later\",\"at\":1e300,\"wire\":\"x\"}"' >/dev/null 2>&1 || true
+envelope_args '{"wire":"{\"t\":\"~later\",\"at\":1e300,\"wire\":\"x\"}"}'
+bounded - golem agent invoke -L "ShemCounter(\"${k2//\"/\\\"}\")" deliver "${ENV[@]}" >/dev/null 2>&1 || true
 check forged-later "\\\"value\\\":$((run + 51))" counter "$k2" next ''
 # an actor driving itself leaves room for other callers: a stop sent meanwhile lands before its cap (decision 246)
 sk="arg:{\"cap\":150000,\"run\":$run}"
 check spin-kick "Success" spin "$sk" kick ''
 check spin-stop "Success" spin "$sk" stop ''
-c=$(golem agent invoke -L "ShemCall(\"$run-spin-count\")" invoke spin "$sk" count '' 2>&1 | tail -1)
+c=$(bounded - golem agent invoke -L "ShemCall(\"$run-spin-count\")" invoke spin "$sk" count '' 2>&1 | tail -1)
 if [[ "$c" =~ value\\\":([0-9]+) ]] && (( ${BASH_REMATCH[1]} < 150000 )); then echo "ok - spin-stop-lands"; else echo "not ok - spin-stop-lands: $c"; fail=1; fi
 check over-budget "over budget" meter 'arg:' charge '{"amount":1000}'      # a Golem quota rejects
 check budget "charged 1" meter 'arg:' charge '{"amount":1}'                # within the quota
+# (its relay calls `counter` by an argument key, a type its component does not know: sent directly, spelled as its JSON
+# sorted; the `creates-known-only` mutant, `deliverTo` sending only known types' argument keys as after step 2f, fails it)
 check cross-component "\\\"value\\\":$((run + 8))" relay "arg:{\"run\":$run}" bump "{\"start\":$((run + 7))}" ShemOtherCall # actors across components
 check receives "HI THERE" shouter 'arg:' shout '{"words":["hi","there"]}'   # a function receives while it runs
 check stream "elements\\\":[1,2,3]" ticker 'arg:' count '{"to":3}'          # elements to an external caller
-# live: the waiter's `stream` method emits each element as it arrives, then the exit
-live=$(golem agent invoke -L "ShemCall(\"$run-live\")" stream ticker 'arg:' count '{"to":3}' 2>&1) || true
-if [[ "$live" == *'{\"element\":1}'*'{\"element\":3}'*'\"value\":\"done\"'* ]]; then echo "ok - live-stream"; else echo "not ok - live-stream: $live"; fail=1; fi
+# live: a streaming method from outside, each element as it arrives, then the end, through Shem's own command line
+# aimed at the router (`shem call --url`): Golem's CLI no longer streams through the ephemeral waiter (G39), and
+# scripts/stream-paths.mjs checks every path that does, live
+live=$(bounded - node ../shem/bin/shem.mjs call ticker null count to:=3 --url "$H/shem" 2>&1) || true
+if [[ "$live" == *'{"element":1}'*'{"element":3}'*'{"result":"done"}'* ]]; then echo "ok - live-stream"; else echo "not ok - live-stream: $live"; fail=1; fi
 # a harness on Golem: its model steps are streaming function calls in worker agents
-h=$(golem agent invoke -L "ShemCall(\"$run-harness\")" stream harness "arg:{\"instructions\":\"Echo $run.\",\"workspace\":null}" prompt '{"text":"hi"}' 2>&1) || true
-if [[ "$h" == *'heard: 1'*'\"_tag\":\"Success\"'* ]]; then echo "ok - harness"; else echo "not ok - harness: $h"; fail=1; fi
+# (through the waiter's `invoke`, the whole answer at once: its `stream` is G39's)
+h=$(bounded - golem agent invoke -L "ShemCall(\"$run-harness\")" invoke harness "arg:{\"instructions\":\"Echo $run.\",\"workspace\":null}" prompt '{"text":"hi"}' 2>&1) || true
+if [[ "$h" == *'heard: 1'* && "$h" == *'\"_tag\":\"Success\"'* ]]; then echo "ok - harness"; else echo "not ok - harness: $h"; fail=1; fi
 # a harness with a workspace: Workspace.files keeps the files in the workspace agent's state
 ws="arg:{\"name\":\"w$run\"}"
 sk="arg:{\"instructions\":\"Scribe.\",\"workspace\":{\"actor\":\"workspace\",\"key\":\"arg:{\\\"name\\\":\\\"w$run\\\"}\"}}"
-n=$(golem agent invoke -L "ShemCall(\"$run-scribe\")" stream scribe "$sk" prompt '{"text":"Note it."}' 2>&1) || true
+n=$(bounded - golem agent invoke -L "ShemCall(\"$run-scribe\")" invoke scribe "$sk" prompt '{"text":"Note it."}' 2>&1) || true
 if [[ "$n" == *'noted'* ]]; then echo "ok - scribe"; else echo "not ok - scribe: $n"; fail=1; fi
 check workspace "from the scribe" workspace "$ws" read '{"path":"note.md"}'
 # Effect code outside Golem, with Shem's client API over the ShemHttp router (Http.provider)
 hc=$(checked http-client 2 node scripts/http-client.mjs $((run + 20)) 2>&1) || true
 if [[ "$hc" == *"\"next\":$((run + 21))"*'"ticks":[1,2]'* ]]; then echo "ok - http-client"; else echo "not ok - http-client: $hc"; fail=1; fi
 # the router answers as Http.handler does: 405, 404 for Object's names, 400 for an argument where none is taken
-st() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
-codes="$(st -X GET "$H/shem/counter/arg%3A%7B%22start%22%3A1%7D/next") $(st -X POST "$H/shem/counter/arg%3A%7B%22start%22%3A1%7D/constructor") $(st -X POST -d 5 "$H/shem/counter/arg%3A%7B%22start%22%3A1%7D/next")"
+st() { curl -s -m "$INVOKE_SECONDS" -o /dev/null -w '%{http_code}' "$@"; }
+codes="$(st -X GET "$H/shem/counter/arg%3A%7B%22start%22%3A1%7D/next") $(st -X POST "$H/shem/counter/arg%3A%7B%22start%22%3A1%7D/constructor") $(st -X POST -d 5 "$H/shem/counter/arg%3A%7B%22start%22%3A1%7D/next")" || true
 if [[ "$codes" == "405 404 400" ]]; then echo "ok - http-statuses"; else echo "not ok - http-statuses: $codes"; fail=1; fi
 # a created id never created does not come into existence: its caller hears interruption (decision 184)
 check never-created "Interrupt" workspace "create:never-made-$run" read '{"path":"x.md"}'
 # through the router, as Http.handler answers an id it cannot start: 404, for a call, a submission and a re-attachment
 # (ticket 19: it answered 409, a submission 202)
-nc="$(st -X POST -d '{"path":"a","content":"b"}' "$H/shem/workspace/create%3Anever-http-$run/write") $(st -X POST -d '{"path":"a"}' "$H/shem/workspace/create%3Anever-http-$run/read") $(st -X POST -d '{"path":"a"}' "$H/shem/workspace/create%3Anever-http-$run/read/receipts") $(st -X POST "$H/shem/workspace/create%3Anever-http-$run/read/receipts/never-$run")"
+nc="$(st -X POST -d '{"path":"a","content":"b"}' "$H/shem/workspace/create%3Anever-http-$run/write") $(st -X POST -d '{"path":"a"}' "$H/shem/workspace/create%3Anever-http-$run/read") $(st -X POST -d '{"path":"a"}' "$H/shem/workspace/create%3Anever-http-$run/read/receipts") $(st -X POST "$H/shem/workspace/create%3Anever-http-$run/read/receipts/never-$run")" || true
 if [[ "$nc" == "404 404 404 404" ]]; then echo "ok - never-created-http"; else echo "not ok - never-created-http: $nc"; fail=1; fi
 # another component's actor type (listed in host's remote) answered as Http.handler answers: a method it does not
 # declare 404, an argument its Schema refuses 400, a key that is not its constructor's 400, a creation's argument that
 # is not 400, an id never created 404 (ticket 19: each answered 409, but the creation 200 and the submission 202)
 ok="$H/shem/otick"; okey="arg%3A%7B%22run%22%3A%22s$run%22%7D"
-oc="$(st -X POST -d '{"to":3}' "$ok/$okey/nope") $(st -X POST -d '{"to":"x"}' "$ok/$okey/count") $(st -X POST -d '{"to":3}' "$ok/arg%3A%7B%22run%22%3A5%7D/count") $(st -X POST -d '{"run":5}' "$ok") $(st -X POST -d '{"to":3}' "$ok/create%3Anever-$run/count") $(st -X POST -d '{"to":3}' "$ok/create%3Anever-$run/count/receipts")"
+oc="$(st -X POST -d '{"to":3}' "$ok/$okey/nope") $(st -X POST -d '{"to":"x"}' "$ok/$okey/count") $(st -X POST -d '{"to":3}' "$ok/arg%3A%7B%22run%22%3A5%7D/count") $(st -X POST -d '{"run":5}' "$ok") $(st -X POST -d '{"to":3}' "$ok/create%3Anever-$run/count") $(st -X POST -d '{"to":3}' "$ok/create%3Anever-$run/count/receipts")" || true
 if [[ "$oc" == "404 400 400 400 404 404" ]]; then echo "ok - http-statuses-other-component"; else echo "not ok - http-statuses-other-component: $oc"; fail=1; fi
 # an id created through the router is there: called, it answers (its creation came before the call)
-ock=$(curl -s -m 30 -X POST -d "{\"run\":\"c$run\"}" "$ok" | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{try{console.log(encodeURIComponent(JSON.parse(s).key))}catch{console.log("none")}})')
-occ=$(curl -s -m 60 -X POST -d '{"to":2}' "$ok/$ock/count")
+ock=$(curl -s -m 30 -X POST -d "{\"run\":\"c$run\"}" "$ok" | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{try{console.log(encodeURIComponent(JSON.parse(s).key))}catch{console.log("none")}})') || true
+occ=$(curl -s -m 60 -X POST -d '{"to":2}' "$ok/$ock/count") || true
 if [[ "$occ" == *'{"element":2}'*'"result":"done"'* ]]; then echo "ok - created-other-component"; else echo "not ok - created-other-component: $ock $occ"; fail=1; fi
 # a function's implementation uses the whole client API in its worker agent (ticket 17: only triggerAt was offered, so
 # it failed): called by an actor, and through the router's /fn/ route (ticket 18)
 api="called=$((run + 1)) created=101 streamed=1,2,3 fed=10,20:3 attached=102 triggered=104 function=true heard=true ghost=true never=true"
 check client-api "$api" apiuser "arg:{\"run\":$run}" go "{\"start\":$run}"
-fa=$(curl -s -m 120 -X POST -d "{\"start\":$((run + 500))}" "$H/shem/fn/clientapi")
+fa=$(curl -s -m 120 -X POST -d "{\"start\":$((run + 500))}" "$H/shem/fn/clientapi") || true
 if [[ "$fa" == "\"called=$((run + 501)) ${api#* }\"" ]]; then echo "ok - client-api-http"; else echo "not ok - client-api-http: $fa"; fail=1; fi
 # a request to an actor that cannot start (its argument key does not decode as its constructor argument) ends,
 # failed (decision 185); the key is new each run (an agent keeps the revision it was created with)
 bad="arg:{\"instructions\":\"Scribe.\",\"workspace\":{\"actor\":\"workspace\",\"key\":\"arg:{\\\"nope\\\":$run}\"}}"
-g=$(perl -e 'alarm 60; exec @ARGV' golem agent invoke -L "ShemCall(\"$run-scribe-bad\")" stream scribe "$bad" prompt '{"text":"Note it."}' 2>&1) || true
+g=$(perl -e 'alarm 60; exec @ARGV' golem agent invoke -L "ShemCall(\"$run-scribe-bad\")" invoke scribe "$bad" prompt '{"text":"Note it."}' 2>&1) || true
 if [[ "$g" == *'"type\":\"result\"'*'\"failed\":true'* ]]; then echo "ok - unstartable-callee"; else echo "not ok - unstartable-callee: $(echo "$g" | tail -2)"; fail=1; fi
 # a workspace id spelled otherwise than its Schema spells it (a field it does not declare) reaches the
 # actor an outside call reaches with that key: keys are respelled through the definition (decision 191)
 sk9="arg:{\"instructions\":\"Scribe.\",\"workspace\":{\"actor\":\"workspace\",\"key\":\"arg:{\\\"name\\\":\\\"x$run\\\",\\\"extra\\\":1}\"}}"
-golem agent invoke -L "ShemCall(\"$run-scribe9\")" stream scribe "$sk9" prompt '{"text":"Note it."}' >/dev/null 2>&1 || true
+bounded - golem agent invoke -L "ShemCall(\"$run-scribe9\")" invoke scribe "$sk9" prompt '{"text":"Note it."}' >/dev/null 2>&1 || true
 check respelled-key "from the scribe" workspace "arg:{\"name\":\"x$run\",\"extra\":1}" read '{"path":"note.md"}'
 # an id passed in an argument from another component (which has not the workspace's definition, so it
 # sorts the key's JSON only) reaches the workspace an outside call reaches with that key (decision 192)
@@ -243,22 +460,22 @@ check other-component-key "written" poker 'arg:' poke "{\"target\":{\"actor\":\"
 check other-component-read "poked" workspace "arg:{\"name\":\"p$run\",\"extra\":1}" read '{"path":"note.md"}'
 # the router streams another component's streaming method as NDJSON, elements and all (decision 201),
 # and answers 404 for an actor type no component hosts, as Http.handler does
-os=$(curl -s -m 60 -X POST -d '{"to":3}' "$H/shem/otick/arg%3A%7B%22run%22%3A%22r$run%22%7D/count")
+os=$(curl -s -m 60 -X POST -d '{"to":3}' "$H/shem/otick/arg%3A%7B%22run%22%3A%22r$run%22%7D/count") || true
 if [[ "$os" == *'{"element":1}'*'{"element":3}'*'"result":"done"'* ]]; then echo "ok - other-component-stream"; else echo "not ok - other-component-stream: $os"; fail=1; fi
 # an argument whose values include null and void, sent as no body, arrives as undefined, not null (decision 257)
-nv=$(curl -s -m 60 -X POST "$H/shem/voidarg/arg%3A%7B%22run%22%3A$run%7D/nv")
+nv=$(curl -s -m 60 -X POST "$H/shem/voidarg/arg%3A%7B%22run%22%3A$run%7D/nv") || true
 if [[ "$nv" == '"undefined"' ]]; then echo "ok - void-member-no-body"; else echo "not ok - void-member-no-body: $nv"; fail=1; fi
 # the same through the other component's waiter, which has not the definition (decision 258)
 nvo=$(perl -e 'alarm 60; exec @ARGV' golem agent invoke -L "ShemOtherCall(\"$run-nv-other\")" invoke voidarg "arg:{\"run\":$((run + 60))}" nv '' 2>&1 | tail -1) || true
 if [[ "$nvo" == *'\"value\":\"undefined\"'* ]]; then echo "ok - void-member-other-waiter"; else echo "not ok - void-member-other-waiter: $nvo"; fail=1; fi
-ns=$(st -X POST "$H/shem/nosuch$run/arg%3A/next")
+ns=$(st -X POST "$H/shem/nosuch$run/arg%3A/next") || true
 if [[ "$ns" == "404" ]]; then echo "ok - unknown-actor-type"; else echo "not ok - unknown-actor-type: $ns"; fail=1; fi
 # a 3 MB result through the router answers 200, in full: one 3 MB response element trapped the router, its host
 # fuel for copying to the host exhausted, after the invocation had run (adversarial pass 95)
 bigk="arg%3A%7B%22name%22%3A%22big$run%22%7D"
 python3 -c "import json; print(json.dumps({'path':'big.txt','content':'a'*(3*1024*1024)}))" > golem-temp/big-$run.json
-bw=$(curl -s -o /dev/null -w '%{http_code}' -m 300 -X POST --data-binary @golem-temp/big-$run.json "$H/shem/workspace/$bigk/write")
-br=$(curl -s -o golem-temp/big-$run.out -w '%{http_code}' -m 300 -X POST -d '{"path":"big.txt"}' "$H/shem/workspace/$bigk/read")
+bw=$(curl -s -o /dev/null -w '%{http_code}' -m 300 -X POST --data-binary @golem-temp/big-$run.json "$H/shem/workspace/$bigk/write") || true
+br=$(curl -s -o golem-temp/big-$run.out -w '%{http_code}' -m 300 -X POST -d '{"path":"big.txt"}' "$H/shem/workspace/$bigk/read") || true
 bl=$(wc -c < golem-temp/big-$run.out | tr -d ' '); rm -f "$D/golem-temp/big-$run.json" "$D/golem-temp/big-$run.out"
 if [[ "$bw $br $bl" == "200 200 $((3 * 1024 * 1024 + 2))" ]]; then echo "ok - http-big-result"; else echo "not ok - http-big-result: write $bw, read $br, $bl bytes"; fail=1; fi
 # a value holding an object key "$bigint" (a file so named) is the user's, not a bigint tag of the wire codec
@@ -281,8 +498,8 @@ check intercept-refused "unknown item" gate "arg:{\"run\":$run}" quote '{"item":
 check long-key "pong" caller83 "arg:{\"run\":$run}" go '{"len":600}'
 check long-key-alive "alive" caller83 "arg:{\"run\":$run}" alive ''
 lk=$(node -e 'console.log(encodeURIComponent("arg:"+JSON.stringify({name:"L"+process.argv[1]+"x".repeat(600)})))' "$run")
-lw=$(curl -s -m 60 -o /dev/null -w '%{http_code}' -X POST -d '{"path":"a.md","content":"long"}' "$H/shem/workspace/$lk/write")
-lr=$(curl -s -m 60 -X POST -d '{"path":"a.md"}' "$H/shem/workspace/$lk/read")
+lw=$(curl -s -m 60 -o /dev/null -w '%{http_code}' -X POST -d '{"path":"a.md","content":"long"}' "$H/shem/workspace/$lk/write") || true
+lr=$(curl -s -m 60 -X POST -d '{"path":"a.md"}' "$H/shem/workspace/$lk/read") || true
 if [[ "$lw $lr" == '200 "long"' ]]; then echo "ok - long-key-http"; else echo "not ok - long-key-http: $lw $lr"; fail=1; fi
 # through the router as through Http.handler (tickets 2, 3): the caller's idempotency key reaches the actor, a caller
 # that goes away interrupts its invocation, a stream's elements arrive as they are emitted, a method that receives is
@@ -328,10 +545,42 @@ echo "$ls"
 fi
 # the rest of the client API through the router, as through Http.handler (ticket 15): creation, submission and
 # re-attachment (a stream's, a receiving method's, a receipt never submitted), methods that receive, by hand and through
-# Http.provider; a re-attached caller that goes away interrupts the invocation
+# Http.provider; a re-attached caller that goes away interrupts the invocation, its router watched by the actor, which
+# admitted it to the record (Invariant Q, step 2d; the `no-record-router-watch` mutant, `look` watching no router,
+# leaves it running: router-receipt-interrupt)
 if part shared; then
 hr=$(checked http-receipts 2 node scripts/http-receipts.mjs "$run" 2>&1) || fail=1
 echo "$hr"
+# a handle runs at most once (ticket 32): a submitted invocation's invoke delivered again once ended is not run, by name
+# in the actor's log, and its receipt still answers its end (scripts/resend-ended.mjs; the `resend-runs-again` mutant, the host's forgetting
+# an ended handle, counts a second add)
+re=$(checked resend-ended 2 node scripts/resend-ended.mjs "$run" "${comp:-none}" 2>&1) || fail=1
+echo "$re"
+# a submitted invocation's record is kept its retention after its end, then deleted, and an attach after fails with
+# ReceiptNotFound, 404 over HTTP (ticket 32): through the other component's router, whose retention is 5 s. Invariant
+# Q, step 2d: a reader's first look goes through the actor, so an attach after the deadline makes no agent (the
+# `direct-first-look` mutant); a waker brings the deadline and deletes itself after (`record-no-expire`,
+# `record-waker-kept`); the record waits for its readers to leave (`record-closes-on-expire`, `record-reader-unheld`),
+# and a parked reader's looks renew its lease (`lapse-without-lease`); a reader told its record is gone leaves it itself
+# (`lapsed-no-leave`), a router so told ends its stream as Http.handler does (`router-lost-interrupted`,
+# `router-lost-no-close`), and an empty record a look made is reclaimed after its lookers leave (`empty-record-kept`,
+# `empty-delete-on-first-leave`); an agent seen Failed fails its check at once
+rr=$(checked receipt-retention 5 node scripts/receipt-retention.mjs "$run" "${other:-none}" 2>&1) || fail=1
+echo "$rr"
+# what a deletion does to a durable agent Golem replays: a call it completed to an agent deleted since is not made
+# again (DR-1); an agent's metadata, read by another agent, makes no agent, of either component's actor types, and an
+# init's trigger has made its agent once it returns (DR-2; deploy-check's deploy-init-creates, during a deploy); no
+# agent is made for an id never created or a key misspelled, and a wire to an agent not there fails at once, sent to no
+# one, through no relay (DR-3, DR-4); a send the presence cache answered replays from a snapshot as it ran (DR-5); a
+# function call's worker deletes itself and its input slot is freed after their holders' last word (DR-6, Invariant
+# Q); a starter's release of the input slot waits for its calls to it still under way, from any fiber (DR-7, its pool
+# inbox held 8 s), and an owner that interrupts a call waits for its end, the call's agents deleted only after its run has
+# ended (DR-8); a caller's slot whose reader has gone waits for its writer to let it go (DR-9); a worker stopped with
+# a read of its inbox under way, its call fenced and its time up meanwhile, hears interruption, the slot kept for it
+# until its close (DR-10, its pool inbox held 8 s); a call's slot is freed only after both its reader's close and its
+# writer's letGo, direct releases, and is not held again (DR-12; DR-11 is gone, decision 592)
+dr=$(checked deletion-replay 14 node scripts/deletion-replay.mjs "$run" "${other:-none}" 2>&1) || fail=1
+echo "$dr"
 # the router answers Http.openApi's document as Http.handler does (ticket 61): each operation's request built from
 # its examples, a status it lists, a body its schema accepts, the same answer as in process
 oa=$(checked openapi 2 node scripts/openapi.mjs "$run" 2>&1) || fail=1
@@ -343,7 +592,7 @@ ac=$(checked actors 2 node scripts/actors.mjs "$run" 2>&1) || fail=1
 echo "$ac"
 # the router shows one actor, read-only, behind its inspection gate (ticket 66): GET /counter/<key>, 404 for a key never
 # created (no agent made), 401 without the token, and shem inspect --url
-ins=$(checked inspect 2 node scripts/inspect.mjs "$run" 2>&1) || fail=1
+ins=$(checked inspect 2 node scripts/inspect.mjs "$run" "${comp:-none}" 2>&1) || fail=1
 echo "$ins"
 # the router's GET /?calls (ticket 67) lists kept calls and the calls queued in an agent's Golem queue (read from its
 # oplog, decision 502), behind its inspection gate; 401 without the token; shem calls --url
@@ -361,30 +610,49 @@ echo "$hi"
 # interruption (a running one, a stream mid-way), answers an ended one's end and a handle never submitted; shem cancel --url
 cn=$(checked cancel 2 node scripts/cancel.mjs "$run" 2>&1) || fail=1
 echo "$cn"
-# each call's helper agents are deleted once it ends (ticket 10): a waiter, a function's worker and input agents (a
-# receiving function's too), an inbox read by a waiter, by the router, and one whose router's caller went away
+# a deleted agent's metadata and oplog are read as gone (agentGone), and Golem's 400 for its oplog is still the one
+# captured in scripts/agent-gone-400.json (G44): a wording change fails here, not in a deletion run
+ag=$(checked agent-gone 2 node scripts/agent-gone.mjs --server "$run" 2>&1) || fail=1
+echo "$ag"
+# each call's helpers are let go once it ends (ticket 10): a function's pooled worker, kept and freed of its call
+# (decision 598: a worker is reused and never deleted, so "deleted or kept" is: not Failed, and its claim slot no longer
+# holds the call); and each call's inbox, a slot of a pool inbox (decision 591), is freed, with deletion on or off: one
+# read by a waiter, by the router, one whose router's caller went away (freed once its reader has closed it, or is
+# gone, and its writer has let it go: the `writer-never-lets-go` mutant, `letGoInbox` a no-op, leaves the router's two
+# held; scripts/slots-freed.mjs), and a receiving function's input slot (A.4). A function call's handle is read from its
+# worker's claim slot while the call is held open on a latch (scripts/whom-held.mjs, by construction, not by timing);
+# a lookup that comes back empty fails at once, naming what it looked for (its pure mutants, `--mutants`)
 uuid='[0-9a-f]\{8\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{12\}'
 wk="arg:{\"run\":$run}"; wkp="arg%3A%7B%22run%22%3A$run%7D"
-fh=$(golem agent invoke -L "ShemCall(\"$run-whom-fn\")" invoke whom "$wk" fn '' 2>&1 | tail -1 | grep -o "$uuid" | head -1) || true
-hh=$(golem agent invoke -L "ShemCall(\"$run-whom-hears\")" invoke whom "$wk" hears '' 2>&1 | tail -1 | grep -o "$uuid" | head -1) || true
-mh=$(golem agent invoke -L "ShemCall(\"$run-whom-me\")" stream whom "$wk" me '' 2>&1 | grep -o "ext-$uuid" | head -1) || true
-rh=$(curl -s -m 30 -X POST "$H/shem/whom/$wkp/me" | grep -o "[a-z]*-$uuid" | head -1) || true
-gh=$(curl -s -m 3 -X POST "$H/shem/whom/$wkp/wait" | grep -o "[a-z]*-$uuid" | head -1) || true
+node scripts/whom-held.mjs --mutants || fail=1
+wh=$(node scripts/whom-held.mjs "$run" 2>&1) && whs=0 || whs=1
+fw=$(echo "$wh" | awk '$1 == "fn" { print $2 }'); fh=$(echo "$wh" | awk '$1 == "fn" { print $3 }')
+hw=$(echo "$wh" | awk '$1 == "hears" { print $2 }'); hh=$(echo "$wh" | awk '$1 == "hears" { print $3 }')
+mh=$(bounded - golem agent invoke -L "ShemCall(\"$run-whom-me\")" invoke whom "$wk" me '' 2>&1 | grep -a -o "ext-$uuid" | head -1) || true
+rh=$(curl -s -m 30 -X POST "$H/shem/whom/$wkp/me" | grep -a -o "[a-z]*-$uuid" | head -1) || true
+gh=$(curl -s -m 3 -X POST "$H/shem/whom/$wkp/wait" | grep -a -o "[a-z]*-$uuid" | head -1) || true
 # (each agent found is checked; a handle not found is a failure too)
-helpers=("ShemCall(\"$run-whom-fn\")" "ShemCall(\"$run-whom-hears\")" "ShemCall(\"$run-whom-me\")")
-for h in "$fh" "$hh"; do if [[ -n "$h" ]]; then helpers+=("ShemFunction(\"$h\")" "ShemFunctionInput(\"$h\")"); fi; done
-for h in "$mh" "$rh" "$gh"; do if [[ -n "$h" ]]; then helpers+=("ShemInbox(\"$h\")"); fi; done
-missing=""; for v in comp fh hh mh rh gh; do if [[ -z "${!v}" ]]; then missing+=" $v"; fi; done
-gone=$(node scripts/helpers-gone.mjs "${comp:-none}" 40 "${helpers[@]}" 2>&1) || true
-if [[ -z "$missing" && "$gone" != *left* && "$gone" == *gone* ]]; then echo "ok - helpers-deleted"
-else echo "not ok - helpers-deleted:${missing:+ no handle for$missing;} $(echo "$gone" | grep -v '^gone' | tr '\n' ' ')"; fail=1; fi
-# a router call to an actor that exists is collected in a pool inbox (made once, kept): its state there is dropped once
-# it is over, the one read by the router and the one whose router's caller went away alike (README, Deploy)
-if pc=$(node scripts/pool-calls.mjs 40 "$rh" "$gh" 2>&1) && [[ -n "$rh" && -n "$gh" ]]; then echo "ok - pool-calls-dropped"
-else echo "not ok - pool-calls-dropped: $(echo "$pc" | tr '\n' ' ')"; fail=1; fi
+# (the waiters are not among them: ephemeral, Golem ends them, Invariant Q step 2e)
+# (a function call's worker and handle; its input slot, `in:<handle>`, only for `fnlatchin`, a function that receives
+# (ticket 32's A.4), freed with the calls' inbox slots (decision 591, F2))
+if [[ "$whs" != 0 ]]; then echo "$wh" | grep -a '^not ok' || echo "not ok - whom-held: exited $whs: $(echo "$wh" | tail -3 | tr '\n' ' ')"; fi
+calls=(); for h in "$mh" "$rh" "$gh"; do if [[ -n "$h" ]]; then calls+=("$h"); fi; done
+if [[ -n "$hh" ]]; then calls+=("in:$hh"); fi
+missing=""; for v in comp fw fh hw hh mh rh gh; do if [[ -z "${!v}" ]]; then missing+=" $v"; fi; done
+# (an empty list is a failure named above, never run on: under `set -u` an empty array expands to nothing here)
+if [[ ${#calls[@]} -gt 0 ]]; then freed=$(node scripts/slots-freed.mjs 40 "${calls[@]}" 2>&1) && sf=0 || sf=1; else freed="no slots to look for"; sf=1; fi
+if [[ -z "$missing" && "$sf" == 0 && "$freed" == *freed* ]]; then echo "ok - call-slots-freed: ${#calls[@]} slots freed (a waiter's, a router's, a router's whose caller went, and a receiving call's input)"
+else echo "not ok - call-slots-freed:${missing:+ no handle for$missing;} $(echo "$freed" | grep -a -v '^freed' | tr '\n' ' ')"; fail=1; fi
+# (each worker kept, not Failed, and freed of its call, with deletion on or off: decision 598, a pooled worker is never
+# deleted, so a function call's helpers deleted and kept are one check)
+if [[ -n "$fw" && -n "$fh" && -n "$hw" && -n "$hh" ]]; then kept=$(node scripts/whom-held.mjs --freed 40 "$fw" "$fh" "$hw" "$hh" 2>&1) && ks=0 || ks=1; else kept="no worker to look at"; ks=1; fi
+# (named helpers-deleted with deletion on, helpers-kept with it off: one meaning under decision 598 either way)
+hk=helpers-kept; if [[ "${SHEM_GOLEM_DELETE_HELPERS:-}" == 1 ]]; then hk=helpers-deleted; else echo "skip - helpers-deleted: waits on Golem G32 and G38 (ticket 91, decision 503)"; fi
+if [[ -z "$missing" && "$ks" == 0 ]]; then echo "ok - $hk: each function call's pooled worker kept, not Failed, and freed of its call"
+else echo "not ok - $hk:${missing:+ no handle for$missing;} $(echo "$kept" | grep -a -v '^freed' | tr '\n' ' ')"; fail=1; fi
 fi
-# a caller still there is not taken for gone while Golem holds its pool inbox, its poll queued behind the watch's
-# sweep (README, Deploy)
+# a caller still there is not taken for gone while Golem holds its call's inbox, its poll queued behind its writer's
+# look at the lease (scripts/watch-held.mjs, the `lease-by-poll-gap` mutant)
 if part watch-held; then
 wh=$(checked watch-held 3 node scripts/watch-held.mjs "$run" 2>&1) || fail=1
 echo "$wh"
@@ -395,8 +663,27 @@ part latency && { checked timer-prompt 2 node scripts/timer-prompt.mjs "$run" ||
 # deploy-check's proof of Golem's pauses on a request's path, on Golem's records kept in evidence/: proven with them,
 # not without, and not for a gap Golem's records do not attribute
 part shared && { checked golem-pauses-check 2 node scripts/golem-pauses-check.mjs || fail=1; }
-# a caller that goes away has its invocation interrupted as soon as Golem ends its router (README, Disconnects)
+# a caller that goes away has its invocation interrupted as soon as Golem ends its router, by its writer's look at the
+# router (README, Disconnects; the `slow-watch` mutant; `no-writer-watch` gone with decision 509, ticket 101's)
 part latency && { checked interrupt-prompt 2 node scripts/interrupt-prompt.mjs "$run" || fail=1; }
+# a new call an actor watches starts its watch's gaps again: a look armed for a long call's backed-off gap is pulled
+# forward, so a router Golem interrupts early in the new call is found within the new call's own gap (decision 681;
+# the `watch-not-pulled` mutant)
+part latency && { checked watch-new-call 2 node scripts/watch-new-call.mjs "$run" || fail=1; }
+# a router's agent deleted while its call's writer watches it is gone, an answer: the call ends by the writer's look
+# (decision 586; the `deleted-router-kept` mutant)
+part latency && { checked router-deleted 2 node scripts/router-deleted.mjs "$run" || fail=1; }
+# a function call whose run's refusing fence goes unanswered is answered Unavailable Unconfirmed, ran, never NotStarted
+# (decision 596); alone on its server, as its hold stalls every call of its pool inbox
+part latency && { checked router-unconfirmed 2 node scripts/router-unconfirmed.mjs "$run" || fail=1; }
+# a worker whose run is interrupted while it waits in a Golem promise still finishes its invocation: it completes its
+# own promises at its end (`awaitOwn`, G52; the `own-promises-kept` mutant); a function's own await, which Shem cannot
+# see, leaves its worker Suspended (G52, the guide); each interrupted within the watch's bound
+part latency && { checked await-watch 2 node scripts/await-watch.mjs "$run" || fail=1; }
+# the writer's watch, event first: a reader's close tells its writer, which lets the inbox go at once; a call that never
+# ends is looked at a backed-off number of times, one look armed at a time (src/watch-pace.ts; mutants `no-event`,
+# `no-backoff` and `closed-clears-watch`, decision 701)
+part latency && { checked watch-events 4 node scripts/watch-events.mjs "$run" || fail=1; }
 # a function's triggerAt, from a function in a worker agent, is a Golem scheduled invocation (ticket 14): it runs at its
 # time after its caller's agent is deleted, once, with its key; a run that crashes is carried on to its end
 if part shared; then
@@ -406,38 +693,84 @@ echo "$ta"
 # a function's and an actor method's, its caller gone at once; respond-async alone sends it now; the refusals
 tr=$(checked http-trigger-at 2 node scripts/http-trigger-at.mjs "$run" 2>&1) || fail=1
 echo "$tr"
-# a timed trigger through the router is kept by a timer agent of its own (ticket 71): its 202 carries the reference and
+# a worker whose history holds a run's cancel await, completed by the run's own end, interrupted inside a later run and
+# resumed with no snapshot: its run ends (the replay hang, the bug package's G69), and every such await returned right
+# after its completion, no host call between (decision 692's order; scripts/await-dropped.mjs)
+ad=$(checked await-dropped 8 node scripts/await-dropped.mjs 8 2>&1) || fail=1
+echo "$ad"
+# an outside caller's streaming call, short and past an ephemeral agent's 60 s wait (G27), answers as on every provider
+# through every path a user has: `shem call` (in process and --url), the router's HTTP stream, Golem's REST API and a
+# generated bridge (the waiter's stream and invoke), and Golem's CLI with the waiter's invoke; live where it streams.
+# Golem's CLI refuses the ephemeral waiter's stream (G39), the one path lost: probed and said. (scripts/stream-paths.mjs,
+# which took long-call's place; the `waiter-awaits-promise` and `router-buffered` mutants)
+sp=$(checked stream-paths 5 node scripts/stream-paths.mjs "$run" 2>&1) || fail=1
+echo "$sp"
+# a helper reads its durable holder's oplog whole, entries Golem's page omits for their size included: each fetched
+# by type alone (Golem's per-entry route answers 404, G40), and no helper Failed on one (scripts/oplog-page.mjs, P4;
+# scripts/oplog-page-check.mjs's mutants)
+op=$(checked oplog-page 3 node scripts/oplog-page.mjs "$run" 2>&1) || fail=1
+echo "$op"
+# no closing trigger failed in the shared part's checks so far: each failed release, close, leave, letGo, unsent or end
+# toward a helper is logged and counted in its component's log "closing-failed" (`closingFailed`; never
+# swallowed, oplog-page-check's rule 5 and its `closing-swallowed` mutant)
+# (each component's log read from the CLI, shem-other's router serving none, untraced on purpose; a probe's own closing
+# failure read first, so the check is shown to catch one; with the old phase run, calls to agents on its revision,
+# built from the earlier Shem, excluded by revision and counted: scripts/closing-log.mjs)
+cf=""; for lt in ShemLog ShemOtherLog; do
+  n=$(node scripts/closing-log.mjs "$lt" "$run" "${old:-}" 2>&1) || cf+=" $lt: $(echo "$n" | grep -a -v '^#' | tr '\n' ' ')"
+  echo "$n" | grep -a '^#' || true
+done
+if [[ -z "$cf" ]]; then echo "ok - closing-none-failed"; else echo "not ok - closing-none-failed:$cf"; fail=1; fi
+# a timed trigger is kept where it runs (ticket 71, decision 504: an actor's timers, a function's timed worker): its 202 carries the reference and
 # Shem-Timer; POST .../timers/<id>/cancel drops a pending one (it never runs), answers false for one fired, cancelled
 # before, never made or another target's, races its firing with exactly one outcome; shem trigger --at / timers cancel --url
 tm=$(checked timers 2 node scripts/timers.mjs "$run" "${comp:-none}" 2>&1) || fail=1
 echo "$tm"
+# a router-made timer is kept in its actor's snapshot with its id (decision 504): recovered from the snapshot, the
+# actor cancels one by its id and fires the other once
+tss=$(checked timers-snapshot 2 node scripts/timers-snapshot.mjs "$run" 2>&1) || fail=1
+echo "$tss"
+# a call of a function that does not receive holds no input slot, and its cancel, through the promise its worker awaits,
+# interrupts it promptly, its worker suspended or not (ticket 32's A.4)
+fc=$(checked fn-cancel 3 node scripts/fn-cancel.mjs "$run" "${comp:-none}" 2>&1) || fail=1
+echo "$fc"
+# what an actor sends a function call before its worker says its input slot is kept within the bound a caller is
+# held to, a turn past it waiting, and every element then sent, in order (decision 593)
+ei=$(checked early-input 2 node scripts/early-input.mjs "$run" "${comp:-none}" 2>&1) || fail=1
+echo "$ei"
+# calls of another Shem protocol no one waits for, each kind refused by name and dropped, the agent serving (decision 570)
+pr=$(checked protocol-refusals 3 node scripts/protocol-refusals.mjs "$run" "${comp:-none}" 2>&1) || fail=1
+echo "$pr"
 # a created id never created, looked up or called above (through a waiter, the router, a function's worker, another
 # component's actor type), leaves no agent behind (ticket 24): Golem made one to address it, and it stayed
 ng=$(node scripts/helpers-gone.mjs "${comp:-none}" 40 "ShemWorkspace(\"create:never-made-$run\")" "ShemWorkspace(\"create:never-http-$run\")" \
   "ShemHrcounter(\"create:never-$run\")" "ShemHrcounter(\"create:never-$((run + 500))\")" "ShemHrcounter(\"create:never-t25-$run\")" 2>&1) || true
 ngo=$(node scripts/helpers-gone.mjs "${other:-none}" 40 "ShemOtick(\"create:never-$run\")" 2>&1) || true
 if [[ -n "$comp" && -n "$other" && "$ng $ngo" != *left* && "$ng $ngo" == *gone* ]]; then echo "ok - never-created-leaves-nothing"
-else echo "not ok - never-created-leaves-nothing: $(echo "$ng $ngo" | grep -v '^gone' | tr '\n' ' ')"; fail=1; fi
+else echo "not ok - never-created-leaves-nothing: $(echo "$ng $ngo" | grep -a -v '^gone' | tr '\n' ' ')"; fail=1; fi
 fi
-# agents made on the earlier revision, served there by the current router, which moves none and makes no ShemMover (an
-# old router's call, traffic switched forward mid-call, ends too), then moved by the deploy's move but for one hung in
-# its old code's call, which is named as left behind; moved, a call left by its caller no longer hangs another, and a
-# receipt submitted there, re-attached after an interrupted attach, ends interrupted (tickets 20 and 26); a settler left
-# in complete_promise is deleted (decisions 509 and 512, ticket 102)
+# agents made on the earlier revision, left there by a deploy that skips the agents' updates: each answers on its own
+# code, its revision left as it was (no request moves it, decision 509); then the deploy's move of them moves both
 if ! part old; then :
-elif echo "$oldmade" | grep -qx "made old agents for $run"; then
-  oa=$(checked old-agents-check 3 node scripts/old-agents.mjs check "$run" "${comp:-none}" "${other:-none}" 2>&1) || oafail=1
+elif echo "$oldmade" | grep -a -qx "made old agents for $run" && echo "$oldmade" | grep -a -qx "made the skew build's agent for $run"; then
+  oa=$(checked old-agents-check 6 node scripts/old-agents.mjs check "$run" "${comp:-none}" "${other:-none}" 2>&1) || oafail=1
   [[ "${oafail:-0}" == 1 ]] && fail=1
   echo "$oa"
-else echo "not ok - old-agents: $oldmade"; fail=1; fi
+else echo "not ok - old-agents: $(echo "$oldmade" | tr '\n' ' ')"; fail=1; fi
 # one run heard: a streaming function call (and one that receives, and one an actor forwards) cut off mid-stream, its
 # worker or the actor interrupted while it computes and resumed (each cut proven by its oplog), is heard as one run:
 # each element once, then its end (Golem recovers an agent by replaying its oplog, so the call goes on and never runs
 # again; a simulated crash is not used: it leaves no evidence that it ended anything)
 part shared && { checked rerun-once 2 node scripts/rerun-once.mjs "$run" || fail=1; }
+# a fresh key a turn draws is drawn again the same when the turn is replayed from its oplog (`freshKey`, from
+# crypto.randomUUID, which Golem must record; ticket 32's fix 1; mutant `fresh-unrecorded`)
+part shared && { checked fresh-key-replay 2 node scripts/fresh-key-replay.mjs "$run" || fail=1; }
+# every end a user's code can end with is answered by the router with the status of decision 635's shared table
+# (code/shem/test/end-parity.json): 200, 422, 409, 500, and 500 for each Unavailable passed on (scripts/end-parity.mjs)
+part shared && { checked end-parity 1 node scripts/end-parity.mjs "$run" || fail=1; }
 # a router's send to an actor goes through its component's sender, awaited and bounded: one never answered holds the
-# router at most its request's budget (503 Unavailable, ran true), and one given up on ends its call, its interrupt
-# reaching the actor after it, its later elements never sent (README, Behaviour worth knowing; about 3.5 minutes, so in
+# router at most its request's budget (500 Unavailable, ran true, decision 635), and one given up on ends its call,
+# its interrupt reaching the actor after it, its later elements never sent (README, Behaviour worth knowing; about 3.5 minutes, so in
 # the deploy part, before deploy-check, which deploys new revisions)
 part deploy && { checked deliver-stall 2 node scripts/deliver-stall.mjs "$run" || fail=1; }
 # a turn cut short runs again and its caller hears the run kept, its state applied once (decision 481): an actor's
@@ -448,8 +781,12 @@ part shared && { checked rerun-turn 2 node scripts/rerun-turn.mjs "$run" || fail
 # (deploy-router-within-golem-hold), and answered within Shem's own bound from there (deploy-router-shem-strict); every
 # changed revision loaded before its deployment became current (deploy-loaded-before-current); none held after it returns (deploy-nothing-held-after);
 # invocations of existing agents never held (deploy-existing-unheld); the first requests after it, to each component,
-# answered within 60 s (deploy-loads); and a deploy that fails, is signalled, or cannot delete its mover switches
+# answered within 60 s (deploy-loads); and a deploy that fails, is signalled, or cannot delete its loader switches
 # forward first, within its bounds (last, as it deploys new revisions; see README, Deploy)
+# (each deploy check builds and patches in a copy of the package, scripts/tree-copy.mjs, ticket 32's R10: every server
+# part, not only this one, is judged by code/ as it was before it, scripts/per-part.mjs; its mutants in the setup. The
+# deploy parts are snapped here too, for a parallel run's share, which per-part.mjs does not start)
+part deploy && node scripts/tree-copy-check.mjs --snap "${TMPDIR:-/tmp}/tree-snap-deploy-$run.json"
 part deploy && { checked deploy-check 4 node scripts/deploy-check.mjs || fail=1; }
 # `shem deploy golem` (ticket 76): this app deployed with the command (scripts/cli-deploy.mjs: the report, a second
 # deploy moving agents with traffic held, --skip-agent-updates, --plan, an agent left behind exiting 1, no server
@@ -462,16 +799,57 @@ part deploy && { checked cli-deploy-generated 8 node scripts/cli-deploy-generate
 # call, create, submit and trigger as on memory, keys and receipts kept across commands, and serve answering --url
 # commands (its standalone case, a throwaway server of its own, runs only when the script is run alone)
 part deploy && { checked cli-local-golem 4 node scripts/cli-local-golem.mjs || fail=1; }
-# a router Golem interrupts in the last moments of its watcher's turn, during a deploy, has its call ended as promptly
-# as one interrupted mid-turn: a turn ends only once the slot's other watcher has taken over (its own deploy: the
-# guard part, on a server of its own in a parallel run, after the deploy part in npm test)
-part guard && { checked handover-prompt 3 node scripts/handover-prompt.mjs "$run" || fail=1; }
+part deploy && { node scripts/tree-copy-check.mjs --same "${TMPDIR:-/tmp}/tree-snap-deploy-$run.json" "the deploy part" || fail=1; }
+# a call's writer keeps watching its reader across its own move: hang calls under way while a deploy moves their
+# actors, their callers gone after, are each interrupted by a look of the moved actor's at their router (its own
+# deploy: the guard part, on a server of its own in a parallel run, after the deploy part in npm test; the
+# `readers-not-kept` mutant)
+part guard && { checked watch-moved 3 node scripts/watch-moved.mjs "$run" || fail=1; }
 # ticket 13: deploys with work in flight (scripts/deploys.mjs builds and deploys four versions of its actors in turn,
 # each `golem build` and deploy silent for up to a few minutes, then v1 again)
+part deploys && node scripts/tree-copy-check.mjs --snap "${TMPDIR:-/tmp}/tree-snap-deploys-$run.json"
 part deploys && { checked deploys 10 node scripts/deploys.mjs "$run" || fail=1; }
+part deploys && { node scripts/tree-copy-check.mjs --same "${TMPDIR:-/tmp}/tree-snap-deploys-$run.json" "the deploys part" || fail=1; }
+# the worker pool and the timer agents (decisions 598 and 599), on a server of their own started with --restartable
+# (npm test's per-part.mjs, parallel.mjs's S13): every pooled worker held, one deleted by hand mid-run, exhaustion, a
+# server restart (scripts/worker-pool.mjs); then 10,000 pending timed calls, one fired and one cancelled among them
+# (scripts/timers-pending.mjs)
+# (first, the inbox pool, decision 591: calls make no agent once warm, receipt handles never kept make none, a stale
+# slot word refused and named, every slot held then a call Exhausted, every slot freed, and a pool inbox's incarnation
+# and generations kept through a server restart: scripts/inbox-pool.mjs)
+part pool && { checked inbox-pool 10 node scripts/inbox-pool.mjs "$run" || fail=1; }
+part pool && { checked worker-pool 5 node scripts/worker-pool.mjs "$run" || fail=1; }
+part pool && { checked timers-pending 5 node scripts/timers-pending.mjs "$run" || fail=1; }
+# an actor's snapshots hold its state, and its state survives a server restart (scripts/snapshot-restart.mjs, ticket
+# 32): on the pool part's restartable server
+part pool && { checked snapshot-restart 5 node scripts/snapshot-restart.mjs "$run" || fail=1; }
+# a restart is answered only once the restarted server is ready, by its own nonce: two restarts, the second held
+# past its ports by SIGSTOP, each with a first call bounded (scripts/restart-check.mjs, ticket 32, window8)
+part pool && { checked restart-check 5 node scripts/restart-check.mjs "$run" || fail=1; }
+# a pool inbox deleted by hand under three calls (decision 592), on a server of its own: it cuts every call in that
+# pool inbox (scripts/pool-inbox-deleted.mjs)
+part pool-deleted && { checked pool-inbox-deleted 5 node scripts/pool-inbox-deleted.mjs "$run" || fail=1; }
+# a soak of 2000 HTTP calls once the pools are warm: no agent per call, the server's RSS said (scripts/soak.mjs), on a
+# server of its own, apart from the pool part's 1000 runs on one worker, so that neither's memory masks the other's
+# a router's polls bounded and typed: one that fails, and one its inbox does not answer within POLL_BOUND, each end
+# their call Unconfirmed (scripts/router-poll-bounded.mjs), on a server of its own, as it holds a pool inbox
+part poll-bounded && { checked router-poll-bounded 5 node scripts/router-poll-bounded.mjs "$run" || fail=1; }
+# an attach whose actor is in a turn of 5 minutes answers still running at ATTACH_BOUND, and attached again its end;
+# a stream past two bounds, its actor free, the same, its invocation running on (scripts/attach-past-budget.mjs,
+# decision 517), on a server of its own: the turn keeps a core busy throughout. Its progress bound is a silence bound
+# (scripts/progress.mjs: no ok, not ok or # line for that long), not the part's run time, so added work adds nothing
+# to it unless it adds silence. Before decision 517 its longest silence was the one attach through the turn: 302,006
+# ms measured (t20, 12-19, its 504 at Golem's 300 s cut), under the 10 min kept. Now each attach says its answer, so the
+# longest silence is one attach (at most ATTACH_BOUND + ANSWER_SLACK, 60 s, cut at REQUEST_CUT, 100 s) or a setup step
+# (a POST bounded at 120 s): 10 min, unchanged, until golem-server.mjs measures the new longest silence to set it from
+part long-turn && { checked attach-past-budget 10 node scripts/attach-past-budget.mjs "$run" || fail=1; }
+part soak && { checked soak 5 node scripts/soak.mjs "$run" || fail=1; }
 # (it must find agents the run is known to have made and left: a counter here, a relay in the other component, made by
 # the shared part)
 named=(); part shared && named=("shemgolem:effect-main/ShemCounter(\"arg:{\\\"start\\\":$run}\")" "shemgolem:effect-other/ShemRelay(\"arg:{\\\"run\\\":$run}\")")
+# no agent the run made is of a helper type decision 509 removed (scripts/agent-types.mjs), read from the data
+# directory before the sweep deletes them
+node scripts/run-agents.mjs types "$D/golem-temp/agents-before.json" || fail=1
 if sw=$(node scripts/run-agents.mjs sweep "$D/golem-temp/agents-before.json" ${named[@]+"${named[@]}"}); then echo "ok - run-agents-deleted: ${sw#\# }"
 else echo "not ok - run-agents-deleted: ${sw#\# }"; fail=1; fi
 swept=1

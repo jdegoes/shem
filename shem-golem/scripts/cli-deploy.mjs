@@ -28,9 +28,12 @@ import { createServer } from "node:http"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { need } from "./env.mjs"
+import { treeCopy } from "./tree-copy.mjs"
 
-const dir = join(dirname(fileURLToPath(import.meta.url)), "..")
-const bin = join(dir, "..", "shem", "bin", "shem.mjs")
+// (every revision built and deployed from a copy of the package made now, scripts/tree-copy.mjs, and only the copy
+// written: a write to the tree under test voids the run, ticket 32's R10; Shem's CLI is the tree's, read only)
+const dir = treeCopy()
+const bin = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "shem", "bin", "shem.mjs")
 const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const http = need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
@@ -55,7 +58,7 @@ const prepare = (v) => {
   const cards = spawnSync("npm", ["run", "cards", "--silent"], { cwd: dir, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
   if (cards.status !== 0 || !cards.stdout.startsWith("agents:")) throw new Error(`${v}: npm run cards exited ${cards.status}: ${(cards.stderr || cards.stdout).slice(-600)}`)
   writeYaml(yaml.slice(0, yaml.indexOf("\nagents:\n") + 1) + cards.stdout)
-  const built = spawnSync("golem", ["build", "-Y"], { cwd: dir, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+  const built = spawnSync("golem", ["build", "--skip-check", "-Y"], { cwd: dir, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
   if (built.status !== 0) throw new Error(`${v}: golem build exited ${built.status}: ${(built.stderr || built.stdout).slice(-600)}`)
   return readFileSync(yamlFile, "utf8")
 }
@@ -68,6 +71,21 @@ const currentDeployment = async () => {
   const out = spawnSync("golem", ["component", "list", "-L", "--format", "json"], { cwd: dir, encoding: "utf8" }).stdout
   const env = JSON.parse(out.slice(out.indexOf("{"))).components?.[0]?.environmentId
   return (await rest(`envs/${env}`)).currentDeployment.deploymentRevision
+}
+/** The main component's ShemDpl agents, by Golem's paged `workers/find` listing (tests only). */
+const dplAgents = async () => {
+  const out = spawnSync("golem", ["component", "get", "-L", "shemgolem:effect-main", "--format", "json"], { cwd: dir, encoding: "utf8" }).stdout
+  const component = JSON.parse(out.slice(out.indexOf("{"))).componentId
+  const found = []
+  for (let cursor, n = 0; n < 1000; n++) {
+    const r = await fetch(`${api}/v1/components/${component}/workers/find`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ count: 500, precise: true, ...(cursor ? { cursor } : {}) }), signal: AbortSignal.timeout(30_000) })
+    if (!r.ok) throw new Error(`workers/find: ${r.status} ${(await r.text()).slice(0, 200)}`)
+    const page = await r.json()
+    for (const w of page.workers ?? []) if (String(w.agentId?.agentId).startsWith("ShemDpl(")) found.push(w.agentId.agentId)
+    if (!page.cursor) return found
+    cursor = page.cursor
+  }
+  throw new Error("workers/find did not end within 1000 pages")
 }
 const deployJson = async (flags = [], env = {}) => {
   const r = await shem(["deploy", "golem", "-L", "--yes", "--json", ...flags], env)
@@ -137,6 +155,11 @@ try {
       server.listen(0, "127.0.0.1", () => resolve(server))
     })
     try {
+      // (its precondition, said by name: a ShemDpl agent there for the proxy to refuse the update of, made by CLI-D1 and
+      // CLI-D2's revisions. With none (window8: those checks failed at their build), the deploy rightly exits 0, which
+      // read as a wrong exit code)
+      const dpl = await dplAgents()
+      if (dpl.length === 0) throw new Error("no dpl agent to refuse: CLI-D1 and CLI-D2 made none (ShemDpl, by Golem's workers/find listing)")
       const r = await deployJson([], { SHEM_GOLEM_API_URL: `http://127.0.0.1:${proxy.address().port}` })
       assert.equal(r.code, 1, `exit ${r.code}: ${r.err.slice(-8).join("\n")}`)
       const named = r.doc.agents.failed.find((f) => f.agent.startsWith("ShemDpl("))

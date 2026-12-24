@@ -13,6 +13,10 @@ import * as ShemCluster from "../src/shem-cluster.js"
 import { ledger, sharding } from "./fencing-app.js"
 
 const [sqlite, port] = process.argv.slice(2)
+// (each line this process writes stamped with its time, `[<ms>] `, here, outside every handler: the lease test reads
+// when a stamp was applied from its line, lease-lapse.ts)
+const write = console.log.bind(console)
+console.log = (...args: Array<unknown>) => write(`[${Date.now()}]`, ...args)
 // (the lease test's: once the file `FENCE_BLOCK_FILE` exists, every lock refresh and acquire this process begins never ends,
 // through the provider's test hook, not API)
 const block = process.env.FENCE_BLOCK_FILE

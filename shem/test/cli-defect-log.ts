@@ -29,7 +29,7 @@ const main = async () => {
   const crashed = await shem(["call", "bomb", "null", "explode"])
   assert.equal(crashed.code, 1, "the call failed")
   assert.deepEqual(crashed.out, [], `stdout holds nothing: the provider's defect log is not on it (${crashed.out.join("\n")})`)
-  assert.ok(crashed.err.some((l) => /^shem: error: .*a handler crashed: Error: explode on purpose$/.test(l)), `the defect is said on stderr, one line: ${crashed.err.join("\n")}`)
+  assert.ok(crashed.err.some((l) => /^shem: error: bomb\/arg: explode: a defect; its call ends interrupted: Error: explode on purpose$/.test(l)), `the defect is said on stderr, one line: ${crashed.err.join("\n")}`)
   assert.ok(crashed.err.includes("{\"interrupted\":true}"), "and the call's end")
   ok("DL1 a defecting handler called by shem call: stdout empty, the provider's defect log one shem: line on stderr")
 
@@ -38,7 +38,7 @@ const main = async () => {
   assert.equal(json.code, 1)
   assert.deepEqual(json.out, [], "stdout holds nothing")
   const messages = json.err.map((l) => JSON.parse(l) as Record<string, unknown>).filter((o) => "shem" in o)
-  assert.ok(messages.some((m) => m.kind === "note" && /^error: .*a handler crashed/.test(String(m.shem))), `the defect is a Message of kind note: ${json.err.join("\n")}`)
+  assert.ok(messages.some((m) => m.kind === "note" && /^error: bomb\/arg: explode: a defect; its call ends interrupted/.test(String(m.shem))), `the defect is a Message of kind note: ${json.err.join("\n")}`)
   ok("DL2 with --json the defect log is a Message (kind note) on stderr, every stderr line JSON its entry describes; stdout empty")
 
   // ---------------------------------------------------------------- DL3 the application's own log

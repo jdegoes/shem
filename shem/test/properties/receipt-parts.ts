@@ -13,12 +13,12 @@
  *
  * The oracle, by the types alone: the attached call ends (within 3 seconds), and every element it emits and the
  * result it ends with is a value of the receipt's method's Schemas. A receipt whose method is the handle's must end
- * with that invocation's own outcome; one whose method is another's is not that invocation, and ends interrupted (as a
- * handle never submitted does on these providers).
+ * with that invocation's own outcome; one whose method is another's is not that invocation, and fails with
+ * `ReceiptNotFound` (as a handle never submitted does on every provider, ticket 32).
  *
  * Environment: `SHEM_PROPERTY_SEED`, `SHEM_PROPERTY_SCRATCH`.
  */
-import { Cause, Effect, Exit, Layer, Logger, Schema } from "effect"
+import { Effect, Exit, Layer, Logger, Option, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -96,9 +96,9 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
       if (JSON.stringify(exit.value.elements) !== JSON.stringify(want.elements) || exit.value.value !== want.value) return fail(`the receipt heard ${JSON.stringify(exit.value)}, not ${JSON.stringify(want)}`)
       return undefined
     }
-    // another method's handle: not that invocation (interrupted), never another method's outcome
-    if (Exit.isSuccess(exit)) return fail(`the ${cs.receipt} receipt holding a ${cs.handle} handle ended with ${JSON.stringify(exit.value)}, not interrupted`)
-    if (!Cause.hasInterruptsOnly(exit.cause)) return fail(`the ${cs.receipt} receipt holding a ${cs.handle} handle ended ${String(exit.cause).split("\n")[0]}, not interrupted`)
+    // another method's handle: not that invocation (ReceiptNotFound, ticket 32), never another method's outcome
+    if (Exit.isSuccess(exit)) return fail(`the ${cs.receipt} receipt holding a ${cs.handle} handle ended with ${JSON.stringify(exit.value)}, not ReceiptNotFound`)
+    if (!(Option.getOrUndefined(Exit.findErrorOption(exit)) instanceof Invocation.ReceiptNotFound)) return fail(`the ${cs.receipt} receipt holding a ${cs.handle} handle ended ${String(exit.cause).split("\n")[0]}, not ReceiptNotFound`)
     return undefined
   })).pipe(Effect.catchCause((cause) => Effect.succeed(fail(`the case failed: ${String(cause).split("\n")[0]}`))), Effect.ensuring(Effect.sync(() => { if (dir) rmSync(dir, { recursive: true, force: true }) })))
 })

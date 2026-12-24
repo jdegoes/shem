@@ -124,6 +124,16 @@ interrupts the invocation, and every later attach then ends interrupted
 at once. See
 [Durability](/docs/guides/durability/).
 
+A receipt's record is kept for a retention after the invocation ends
+(24 hours unless set; one submission can ask its own with
+`Invocation.withRetention`, up to `ShemProvider.MaxReceiptRetention`).
+An attach that starts at or after that deadline fails with
+`ReceiptNotFound`; one that started before hears everything. Over
+HTTP one attach request waits at most 50 s, then answers "still
+running", and the client attaches again (see
+[HTTP](/docs/guides/http/#long-calls-still-running)).
+See [Durability](/docs/guides/durability/#retention).
+
 ## See also
 
 - [Streaming](/docs/guides/streaming/) works through streaming calls.

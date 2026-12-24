@@ -12,7 +12,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
 import { Miniflare } from "./miniflare-temp.mjs"
-import { Deferred, Effect, Exit, Layer, Schema } from "effect"
+import { Cause, Deferred, Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Http, Invocation, ShemProvider } from "shem"
 import { tempDir } from "./temp.mjs"
@@ -131,9 +131,12 @@ try {
     assert.deepEqual(await post(`/hrcounter/${k}/next/receipts/${encodeURIComponent(receipt.handle)}`), { status: 200, text: "9" })
     // (attached twice: the same end)
     assert.deepEqual(await post(`/hrcounter/${k}/next/receipts/${encodeURIComponent(receipt.handle)}`), { status: 200, text: "9" })
-    // (a handle never submitted ends interrupted, as on memory; another method's receipt too; a receipt's call takes no argument)
-    assert.equal((await post(`/hrcounter/${k}/next/receipts/never`)).status, 409)
-    assert.equal((await post(`/hrcounter/${k}/slow/receipts/${encodeURIComponent(receipt.handle)}`)).status, 409)
+    // (a handle never submitted is not found, 404 tagged ReceiptNotFound, as on memory, ticket 32; another method's
+    // receipt too; a receipt's call takes no argument)
+    const never = await post(`/hrcounter/${k}/next/receipts/never`)
+    assert.deepEqual([never.status, JSON.parse(never.text)], [404, { error: { _tag: "ReceiptNotFound", actor: { actor: "hrcounter", key }, method: "next", handle: "never" } }])
+    assert.equal((await post(`/hrcounter/${k}/slow/receipts/${encodeURIComponent(receipt.handle)}`)).status, 404)
+    assert.equal((await post(`/hrcounter/${k}/count/receipts/never`)).status, 404)
     assert.equal((await post(`/hrcounter/${k}/next/receipts/${encodeURIComponent(receipt.handle)}`, "{}")).status, 400)
     assert.equal((await post(`/hrcounter/${k}/next/other`)).status, 404)
     const streamed = JSON.parse((await post(`/hrcounter/${k}/count/receipts`, JSON.stringify({ to: 2 }))).text)
@@ -163,7 +166,7 @@ try {
     const resum = yield* Effect.flatMap(Invocation.attach(Counter)(rf), (call) => Ch.runForEach(Ch.pipeTo(Ch.fromIterable([4, 5, 0]), call), (x) => Effect.sync(() => { refed.push(x) })))
     assert.deepEqual([refed, resum], [[8, 10], 9])
     const ghost = yield* Effect.exit(Effect.flatMap(Invocation.attach(Counter)({ actor: Actor.idOf(c), method: "next", handle: "c-never" }), (call) => call))
-    assert.ok(Exit.isFailure(ghost) && Exit.hasInterrupts(ghost), "a receipt never submitted is interrupted")
+    assert.ok(Exit.isFailure(ghost) && Cause.squash(ghost.cause) instanceof Invocation.ReceiptNotFound, `a receipt never submitted fails with ReceiptNotFound: ${String(ghost)}`)
   }).pipe(Effect.provide(client))))
 
   await check("T15-CF3 a call that receives streams both ways at once through the Worker (each element sent once the one before has come back)", () => Effect.runPromise(Effect.gen(function* () {

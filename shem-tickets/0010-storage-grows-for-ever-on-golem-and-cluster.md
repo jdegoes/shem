@@ -64,3 +64,18 @@ bullets are removed.
   `retention` (default an hour). `test/ticket10.ts` (both checks) and the
   tightened `properties-bookkeeping.ts` failed before. The Golem part is
   another session's.
+- 2026-12-19: `test/ticket10.ts`'s message check counted the messages
+  20 calls left under 500 ms retention, a race with the collector's
+  125 ms sweep on a loaded machine. Now time is a parameter: the
+  collector's body is `collectOnce(db, now, retention)` (decision 639),
+  and the check runs one collection at a time it chooses, cut by
+  snowflake time between the 20 calls and one more. Past retention the
+  messages and their replies go, within it they stay, and a call
+  triggered an hour on stays unprocessed. A separate check shows the
+  runner's schedule runs collections. Four mutants: retention ignored,
+  a delete of nothing, a delete of unprocessed messages, and the
+  schedule never started (ticket 32). A fourth check holds the
+  runner's own SQL client in a transaction: a collection then answers
+  "transaction" and deletes nothing, and is made once it commits
+  (mutant: the guard removed, which rolls back the runner's
+  transaction).

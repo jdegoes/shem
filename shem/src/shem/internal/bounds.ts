@@ -51,8 +51,9 @@
  * it only as the client takes it, so a slow HTTP client holds its producer
  * back as a slow caller in Effect code does.
  *
- * Receipts are not bounded: a submitted invocation's record keeps every
- * element for whoever attaches.
+ * Receipts are not held to these bounds: a submitted invocation's record
+ * keeps every element for whoever attaches, for its retention after the
+ * end (`ReceiptRetention`, ticket 32; one record's size is ticket 34).
  */
 import { Effect, Exit } from "effect"
 import type { Cause, Channel, Pull } from "effect"
@@ -68,6 +69,14 @@ export const CALLER_RENEW = 1_000
 export const CALLER_LEASE = 10_000
 /** How long a fenced call that had ended keeps its end, for a caller that was only stalled and resumes. */
 export const END_KEPT = 15 * 60_000
+/** How long one attach request over HTTP waits for its invocation's end before it answers "still running" (decision 517,
+ *  its bound provisional): the same on every provider, and below the smallest request limit between a client and a
+ *  Shem router. Golem cuts a raw HTTP handler at 300 s; nginx (`proxy_read_timeout`) and AWS's Application Load
+ *  Balancer (its idle timeout) default to 60 s; Cloudflare documents none for a Worker while its client stays
+ *  connected (its 125 s for an origin is unverified for a Worker's answer); Node's `server.timeout` is 0 and its
+ *  `requestTimeout` covers receiving the request only. So 50 s: below 60 s by a margin for a proxy's own clock.
+ *  `Http.provider`, the CLI and the MCP server attach again until the end. */
+export const ATTACH_BOUND = 50_000
 /** The lease Shem's providers default to: Effect Cluster's shard lease as Shem sets it (shem-cluster's
  *  `shardingDefaults` reads it here), the slowest storage accepted (decision 430). Memory and SQLite have no lease and
  *  take the same where a bound is a lease (`RefusedTurnWait`), so one law has one default on every provider. */

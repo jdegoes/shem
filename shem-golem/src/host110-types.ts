@@ -8,7 +8,7 @@
 // what its other children request.)
 import { Effect, Layer, Schema } from "effect"
 import { Actor, Fn, Call } from "shem"
-import { host } from "./shem-golem.js"
+import { host, cleanupFromEnv } from "./shem-golem.js"
 
 const F110 = Fn.define("f110golem", { argument: Schema.Number, result: Schema.Number })
 const G110 = Fn.define("g110golem", { argument: Schema.Number, result: Schema.Number })
@@ -24,5 +24,5 @@ const fL110 = Fn.implement(F110)((n) => Effect.succeed(n))
 const gL110 = Fn.implement(G110)((n) => Effect.succeed(n))
 
 export const literalBesidePattern110 = () =>
-  host({ actors: [a110], functions: gL110 })
-export const literalBesidePatternServed110 = () => host({ actors: [a110], functions: Layer.mergeAll(fL110, gL110) })
+  host({ cleanup: cleanupFromEnv, actors: [a110], functions: gL110 })
+export const literalBesidePatternServed110 = () => host({ cleanup: cleanupFromEnv, actors: [a110], functions: Layer.mergeAll(fL110, gL110) })

@@ -183,10 +183,11 @@ export const storeActors = (store: Pick<SystemStore, "load" | "stamps">, ids: It
 
 // ---------------------------------------------------------------- the calls a provider keeps (ticket 67)
 
-/** What kind of kept call: a receipt's (`submit`), a trigger not yet applied, a call at a time not yet run, and (one
- *  actor only) an invocation it serves now. */
-export type CallKind = "submitted" | "triggered" | "timed" | "open"
-export const CALL_KINDS: ReadonlyArray<CallKind> = ["submitted", "triggered", "timed", "open"]
+/** What kind of kept call: a receipt's (`submit`), a trigger not yet applied, a call at a time not yet run, (one
+ *  actor only) an invocation it serves now, and a call a provider keeps but does not read (`unread`: of a protocol its
+ *  reader does not know, decision 573; listed, never skipped). */
+export type CallKind = "submitted" | "triggered" | "timed" | "open" | "unread"
+export const CALL_KINDS: ReadonlyArray<CallKind> = ["submitted", "triggered", "timed", "open", "unread"]
 /** Which calls: not yet ended (the default), ended (receipts only), or both. */
 export type CallState = "pending" | "ended" | "all"
 export const CALL_STATES: ReadonlyArray<CallState> = ["pending", "ended", "all"]
@@ -196,8 +197,10 @@ export type CallEnd = "result" | "error" | "interrupted" | "defect"
  *  defect). */
 export const endOf = (exit: { readonly _tag: string } | undefined): CallEnd =>
   exit === undefined ? "interrupted" : exit._tag === "Success" ? "result" : exit._tag === "Failure" ? "error" : exit._tag === "Interrupt" ? "interrupted" : "defect"
-/** What a call is to: an actor's method (its key as Shem prints it), or a function. */
+/** What a call is to: an actor's method (its key as Shem prints it), a function, or (an `unread` call, whose method is
+ *  not read) the platform's agent it is queued at (and its actor, and key where the agent's name holds it). */
 export type CallTarget = { readonly actor: string; readonly key: string; readonly method: string } | { readonly fn: string }
+  | { readonly agent: string; readonly actor: string; readonly key?: string }
 /** A receipt as `submit` prints it (`shem attach` takes it). */
 export interface CallReceipt { readonly actor: { readonly actor: string; readonly key: string }; readonly method: string; readonly handle: string }
 /**
@@ -219,6 +222,9 @@ export interface ListedCall {
   readonly ended?: string
   /** a timed call's timer reference (ticket 71), for `shem timers cancel`, while it can be cancelled */
   readonly timer?: TimerRef
+  /** an `unread` call's reason (`protocol 4, unread`); its handle is the platform's id of the invocation (Golem's
+   *  idempotency key), as no wire is read */
+  readonly unread?: string
 }
 /** Which calls a provider is asked for: all it keeps, those to an actor type, to one actor (`key` as a call's route
  *  spells it, `canonicalId`), or of one function. */
@@ -227,8 +233,15 @@ export interface CallScope { readonly actor?: string; readonly key?: string; rea
 export interface CallsRequest { readonly scope: CallScope; readonly state: CallState; readonly kinds: ReadonlyArray<CallKind>; readonly limit: number; readonly after?: string
   /** only the calls made with this idempotency key */
   readonly idempotencyKey?: string }
-/** A page of calls, and the cursor of the next (`null` on the last). */
-export interface CallPage { readonly calls: ReadonlyArray<ListedCall>; readonly next: string | null }
+/** A page of calls, and the cursor of the next (`null` on the last). `actorTimers`: on a listing wider than one actor
+ *  that could hold timed calls, why none to an actor is in it (`ACTOR_TIMERS_PER_ACTOR`). */
+export interface CallPage { readonly calls: ReadonlyArray<ListedCall>; readonly next: string | null; readonly actorTimers?: string }
+/** What a page wider than one actor says of actors' timed calls: they are listed one actor at a time, on every
+ *  provider (decision 391), since an actor's timers are kept with it and a wider listing would have to wake every
+ *  actor to read them. */
+export const ACTOR_TIMERS_PER_ACTOR = "an actor's timed calls are listed one actor at a time: give actor and key"
+/** Whether a listing asked for shows actors' timed calls: one actor's (actor and key in scope). */
+const actorTimersListed = (request: CallsRequest): boolean => request.scope.key !== undefined
 
 /** Whether a text is a cursor as a page of calls gives it (`callCursor`). */
 export const isCallCursor = (text: string): boolean => /^[01]:./.test(text)
@@ -278,7 +291,9 @@ export const inScope = (c: ListedCall, scope: CallScope): boolean => {
 }
 /** A page of the calls asked for: in scope, of the kinds and state asked, in order, after the cursor. */
 export const callPageFrom = (all: Iterable<ListedCall>, request: CallsRequest): CallPage => {
+  const perActor = actorTimersListed(request)
   const wanted = [...all].filter((c) => inScope(c, request.scope)
+    && (perActor || !(c.kind === "timed" && "actor" in c.target))
     && (request.kinds.length === 0 || request.kinds.includes(c.kind))
     && (request.idempotencyKey === undefined || c.idempotencyKey === request.idempotencyKey)
     && (request.state === "all" || (request.state === "ended") === (c.status === "ended"))
@@ -286,7 +301,9 @@ export const callPageFrom = (all: Iterable<ListedCall>, request: CallsRequest): 
   const seen = new Set<string>()
   const sorted = wanted.sort(byCursor).filter((c) => { const k = callCursor(c); if (seen.has(k)) return false; seen.add(k); return true })
   const calls = sorted.slice(0, request.limit)
-  return { calls, next: sorted.length > request.limit ? callCursor(calls[calls.length - 1]!) : null }
+  // (said where the listing could have held one: not of a function, not of ended calls, timed calls among its kinds)
+  const said = !perActor && request.scope.fn === undefined && request.state !== "ended" && (request.kinds.length === 0 || request.kinds.includes("timed"))
+  return { calls, next: sorted.length > request.limit ? callCursor(calls[calls.length - 1]!) : null, ...(said ? { actorTimers: ACTOR_TIMERS_PER_ACTOR } : {}) }
 }
 /** An instant (milliseconds) as a listing writes it, or nothing. */
 export const isoOf = (ms: number | undefined): string | undefined => iso(ms)
@@ -307,6 +324,34 @@ export const keptCall = (to: { readonly kind: string; readonly actor?: string; r
     ...(wire.key === undefined ? {} : { idempotencyKey: wire.key }), ...(when === undefined ? {} : { submitted: when }),
     ...(timer === undefined || at === undefined ? {} : { timer: timerRefOf(target, timer) }) }
 }
+/** A call a provider keeps and does not read (decision 573): its agent, the platform's id of the invocation as its
+ *  handle, why it is not read, and when it was queued. */
+export const unreadCall = (target: { readonly agent: string; readonly actor: string; readonly key?: string }, id: string, unread: string, made?: number): ListedCall => {
+  const when = iso(made)
+  return { kind: "unread", target, handle: id, status: "pending", unread, ...(when === undefined ? {} : { submitted: when }) }
+}
+/**
+ * One actor's timed calls (ticket 67, decision 504): the timers it keeps among its own (Golem: its agent's `timed`),
+ * each with its due time (ms), its wire (read) and its timer id, as `keptCall` lists them, each carrying its timer
+ * reference so `shem timers cancel` reaches it. A timer leaves its actor's timers as it fires or is cancelled.
+ */
+export const actorTimedCalls = (actor: string, key: string, timers: ReadonlyArray<{ readonly at: number; readonly wire: unknown; readonly id: string }>): Array<ListedCall> =>
+  timers.flatMap((t) => {
+    const c = typeof t.wire === "object" && t.wire !== null ? keptCall({ kind: "actor", actor, key }, t.wire as never, t.at, undefined, t.id) : undefined
+    return c === undefined ? [] : [c]
+  })
+/**
+ * Functions' timed calls kept by a keeper (ticket 67, decision 599: Golem's timer agents, `timedLook`): its pending
+ * calls by handle (`ft-<timer id>`), each with its due time, its wire (read) and when it was kept, as `keptCall` lists
+ * them, with their timer references. An entry leaves its keeper as its call runs or is cancelled.
+ */
+export const keeperTimedCalls = (pending: Readonly<Record<string, { readonly at: number; readonly wire: unknown; readonly kept: number }>>): Array<ListedCall> =>
+  Object.entries(pending).flatMap(([handle, e]) => {
+    const call = e.wire as { readonly name?: string } | null
+    if (typeof call !== "object" || call === null || !handle.startsWith("ft-")) return []
+    const c = keptCall({ kind: "function", name: call.name }, call as never, e.at, e.kept, handle.slice("ft-".length))
+    return c === undefined ? [] : [c]
+  })
 /** A submitted call (a receipt's), from what a provider keeps of it: running, or ended with its exit. */
 export const submittedCall = (actor: string, key: string, method: string, handle: string, exit: { readonly _tag: string } | undefined | null, times: { readonly key?: string; readonly submitted?: number; readonly ended?: number }): ListedCall => {
   const submitted = iso(times.submitted), ended = exit == null ? undefined : iso(times.ended)
@@ -334,10 +379,13 @@ export interface EventLine {
   readonly at: string
   readonly actor: string
   readonly key: string
-  readonly wire: EventWire
+  /** `unread`: a wire the provider's log holds but does not read (a body of a protocol its reader does not know),
+   *  named in `unread` (`protocol 4, unread`), never skipped. */
+  readonly wire: EventWire | "unread"
   readonly method?: string
   readonly handle?: string
   readonly end?: CallEnd
+  readonly unread?: string
 }
 /** Which events: every actor's, an actor type's, or one actor's (`key` as a call's route spells it, `canonicalId`). */
 export interface EventScope { readonly actor?: string; readonly key?: string }
@@ -373,7 +421,7 @@ export const eventLog = (l: EventLine): string => `${EVENT_MARK} ${JSON.stringif
 export const isEventLine = (x: unknown): x is EventLine => {
   if (typeof x !== "object" || x === null) return false
   const l = x as Record<string, unknown>
-  return typeof l.at === "string" && typeof l.actor === "string" && typeof l.key === "string" && (EVENT_WIRES as ReadonlyArray<unknown>).includes(l.wire)
+  return typeof l.at === "string" && typeof l.actor === "string" && typeof l.key === "string" && ((EVENT_WIRES as ReadonlyArray<unknown>).includes(l.wire) || (l.wire === "unread" && typeof l.unread === "string"))
     && (l.method === undefined || typeof l.method === "string") && (l.handle === undefined || typeof l.handle === "string")
     && (l.end === undefined || ["result", "error", "interrupted", "defect"].includes(l.end as string))
 }
@@ -412,6 +460,9 @@ export interface HistoryWire {
   readonly value?: unknown
   readonly end?: unknown
   readonly omitted?: number
+  /** A wire a provider's log holds but does not read, named so (`protocol 4, unread`: a body of a protocol its reader
+   *  does not know), never skipped and never read as another's. */
+  readonly unread?: string
 }
 /** One turn: its number in the history shown (from 1, where the log starts), the log's time, the wire it applied, the
  *  wires it sent where the log shows them (`to`: `external` for a caller that is no actor, else the agent or actor it

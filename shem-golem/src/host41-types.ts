@@ -3,7 +3,7 @@
 // wrong program that compiles.
 import { Schema } from "effect"
 import { Actor, Fn, Call } from "shem"
-import { host } from "./shem-golem.js"
+import { host, cleanupFromEnv } from "./shem-golem.js"
 
 const Price41 = Fn.define("price41golem", { argument: Schema.Number, result: Schema.String })
 const Front41 = Actor.define("front41golem", { methods: { wait: { argument: Schema.Number, result: Schema.String } } })
@@ -18,10 +18,10 @@ const callsPrice41 = Actor.implement(Front41)({
 export const anyFunctions = () => {
   const front: Actor.AnyImplementation<typeof Front41> = callsPrice41
   // @ts-expect-error front41golem calls price41golem, so `functions` is required
-  return host({ actors: [front] })
+  return host({ cleanup: cleanupFromEnv, actors: [front] })
 }
 // (already refused, for contrast: unannotated)
 export const unannotated = () => {
   // @ts-expect-error (already refused) `functions` is required
-  return host({ actors: [callsPrice41] })
+  return host({ cleanup: cleanupFromEnv, actors: [callsPrice41] })
 }

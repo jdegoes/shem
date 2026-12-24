@@ -190,12 +190,15 @@ const sites: ReadonlyArray<Site> = [
       { key: "host", kind: "string", under: "runner", runs: (v) => v === "valid" || v === "undefined" || v === "null" },
       // (Cluster's `http` is `{ port, host? }`: its port is what varies, required once `http` is given)
       { key: "http", kind: "port", required: true, runs: (v) => v === "valid" }] },
-  { name: "Golem host", base: "actors: [impl]", call: (o) => `GO.host(${o})`, provider: "golem", typesOnly: true,
+  // (its `cleanup`, required since ticket 32, in the base: Golem's REST API, read when an agent starts)
+  { name: "Golem host", base: "actors: [impl], cleanup: () => undefined", call: (o) => `GO.host(${o})`, provider: "golem", typesOnly: true,
     keys: [
       { key: "actors", kind: "impls", required: true, runs: (v) => v === "valid" || v === "empty" },
       { key: "functions", kind: "layer", runs: usual("layer", true) },
       { key: "scope", kind: "string", runs: (v) => v === "valid" || v === "undefined" },
-      { key: "http", kind: "mount", runs: (v) => v === "valid" || v === "undefined" }] }
+      { key: "http", kind: "mount", runs: (v) => v === "valid" || v === "undefined" },
+      { key: "receiptRetention", kind: "duration", runs: (v) => v === "valid" || v === "undefined" },
+      { key: "maxReceiptRetention", kind: "duration", runs: (v) => v === "valid" || v === "undefined" }] }
 ]
 // (Cluster's `http` is an object of a port: its port is what varies, written `http: { port: <value> }`)
 const httpPort = (s: Site, k: Key) => s.provider === "cluster" && k.key === "http"

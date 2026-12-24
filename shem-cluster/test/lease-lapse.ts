@@ -13,8 +13,9 @@
  * a lease old the other runners take the runner as gone and share its shards among themselves.
  *
  * Two runners on one SQLite file, on the default leases: p in this process, c a child (`fencing-runner.ts`, with
- * `FENCE_BLOCK_FILE`). A ledger whose shard c holds is sent a stamp every 250 ms (`<tag>@<runner>@<ms>`: which runner
- * applied it, and when). Then every lock operation c makes (refresh, heartbeat, acquire, release) is held back while
+ * `FENCE_BLOCK_FILE`). A ledger whose shard c holds is sent a stamp every 250 ms (`<tag>@<runner>`: which runner
+ * applied it; when, c's log line saying so, stamped with its time by its runner, not by the handler, which reads no
+ * clock). Then every lock operation c makes (refresh, heartbeat, acquire, release) is held back while
  * the file exists (the provider's test hook). Checked, in each case: c keeps its shards for 9 s at least and says its
  * lease lapsed 10 to 14 s after the block; every stamp sent is in the ledger once; and none applied by c after its
  * lapse (while blocked) is. Then:
@@ -83,7 +84,7 @@ const scenario = (recover: boolean) => Effect.gen(function* () {
       const s = yield* Effect.promise(() => shardOf(`arg:{"k":"l${next}"}`))
       if (lockOf(s) !== C) continue
       yield* Effect.promise(() => inCtx(Actor.client(Ledger)({ k: `l${next}` }).stamp({ tag: `first-l${next}` })))
-      if (cLog().includes(`stamped first-l${next}@c@`)) { k = `l${next}`; shard = s }
+      if (cLog().includes(`stamped first-l${next}@c\n`)) { k = `l${next}`; shard = s }
     }
     assert.ok(k !== "", "the control: c applied no ledger's stamp")
     const book = Actor.client(Ledger)({ k })
@@ -135,10 +136,16 @@ const scenario = (recover: boolean) => Effect.gen(function* () {
     const missing = sent.filter((t) => !tags.includes(t))
     assert.deepEqual(missing, [], `stamps sent but not in the ledger: ${missing.join(", ")} (${failed.length} call(s) failed)`)
     // none by c after its lapse while its storage stayed blocked
-    const late = entries.filter((e) => { const [, who, at] = e.split("@"); return who === "c" && Number(at) > lapse && Number(at) < unblocked })
+    // (when c applied each: its runner's line `[<ms>] stamped <tag>@c`, the first of a turn evaluated more than once)
+    const appliedAt = new Map<string, number>()
+    for (const m of cLog().matchAll(/^\[(\d+)\] stamped (\S+)$/gm)) if (!appliedAt.has(m[2]!)) appliedAt.set(m[2]!, Number(m[1]))
+    const timed = (e: string) => { const [, who] = e.split("@"); return { who, at: appliedAt.get(e) ?? NaN } }
+    const late = entries.filter((e) => { const { who, at } = timed(e); return who === "c" && at > lapse && at < unblocked })
     assert.deepEqual(late, [], `c's writes after its lease lapsed landed: ${late.join(", ")}`)
     // (the control: c applied stamps after the block, before its lapse)
-    const byCBlocked = entries.filter((e) => { const [, who, at] = e.split("@"); return who === "c" && Number(at) > blocked && Number(at) < lapse }).length
+    const unstamped = entries.filter((e) => e.endsWith("@c") && !appliedAt.has(e))
+    assert.deepEqual(unstamped, [], `c's entries with no line of c's saying when: ${unstamped.join(", ")}`)
+    const byCBlocked = entries.filter((e) => { const { who, at } = timed(e); return who === "c" && at > blocked && at < lapse }).length
     assert.ok(byCBlocked > 0, "the control: c applied no stamp while its lock operations were blocked")
     return `c's lease lapsed ${lapse - blocked} ms after the block; the ledger's shard ${heldAgain}; ${sent.length} stamps each once, ${byCBlocked} by c while blocked, none by c after its lapse while blocked`
   }).pipe(Effect.ensuring(Effect.gen(function* () {

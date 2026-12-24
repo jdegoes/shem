@@ -579,7 +579,7 @@ const onLayer = (c: Case, sqlite: boolean): Effect.Effect<Trace> => quiet((lines
     poke: (k) => inCtx(ca.poke(k)), peekA: () => inCtx(ca.peek()), peekB: () => inCtx(cb.peek()), logA: () => inCtx(ca.log()), logB: () => inCtx(cb.log()),
     sleep: (ms) => Effect.sleep(ms),
     ...(sqlite ? { hosts: () => ({ a: hostViewOf(saved.get(keyOf(`${A.name}/`) ?? "")), b: hostViewOf(saved.get(keyOf(`${B.name}/`) ?? "")) }) } : {}),
-    crashes: () => lines.filter((l) => l.includes("a handler crashed")).length
+    crashes: () => lines.filter((l) => l.includes("a defect; its call ends interrupted")).length
   }
   const trace = yield* Effect.ensuring(script(c, d), Effect.andThen(Scope.close(scope, Exit.void), Effect.sync(() => { if (dir) rmSync(dir, { recursive: true, force: true }) })))
   return trace
@@ -609,7 +609,7 @@ const onTestRuntime = (c: Case): Effect.Effect<Trace> => quiet(() => Effect.gen(
     poke: (k) => ca.poke(k), peekA: () => ca.peek(), peekB: () => cb.peek(), logA: () => ca.log(), logB: () => cb.log(),
     sleep: (ms) => Effect.sync(() => rt.advance(ms)),
     hosts: () => ({ a: viewOf(aid), b: viewOf(bid), timers: rt.timers.size }),
-    crashes: () => rt.defects.filter((l) => l.includes("a handler crashed")).length
+    crashes: () => rt.defects.filter((l) => l.includes("a defect; its call ends interrupted")).length
   }
   return yield* script(c, d)
 }))

@@ -44,7 +44,7 @@
  * prints each run on stderr; `SHEM_WORKSPACE_CASE=<case JSON>` runs one case;
  * `SHEM_WORKSPACE_ONLY=rollback` runs (c) alone, `=commands` (d) alone.
  */
-import { Arbitrary, Effect, Exit, Layer } from "effect"
+import { Arbitrary, Effect, Exit, Layer, Logger } from "effect"
 import { spawnSync } from "node:child_process"
 import { chmodSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -793,7 +793,9 @@ const runOp = (fns: Fns, workspace: string, o: Opn): Effect.Effect<boolean> => E
 const rollbackChild = process.env.SHEM_WS_FAULT_CHILD
 const runRollbackChild = (job: string) => {
   const { adapter, at, workspace, o } = JSON.parse(job) as { adapter: "local" | "remote"; at: string; workspace: string; o: Opn }
-  Effect.runPromise(Effect.provide(Effect.gen(function* () { process.stdout.write(JSON.stringify({ ok: yield* runOp(yield* fnsOf, workspace, o) })) }), rbLayer(adapter, at)) as Effect.Effect<void>)
+  // (stdout is this child's answer: the defect the write past the limit is (logged, its call interrupted, decision
+  // 636) is logged nowhere, its Layer built without loggers)
+  Effect.runPromise(Effect.provide(Effect.gen(function* () { process.stdout.write(JSON.stringify({ ok: yield* runOp(yield* fnsOf, workspace, o) })) }), rbLayer(adapter, at).pipe(Layer.provide(Logger.layer([])))) as Effect.Effect<void>)
     .then(() => process.exit(0), (e) => { console.error(e); process.exit(2) })
 }
 const inChild = (adapter: "local" | "remote", at: string, workspace: string, o: Opn): boolean | string => {

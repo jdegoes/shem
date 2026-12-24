@@ -82,7 +82,8 @@ The package is not published to npm. Build it from `shem` as the
   `interceptAll`, `before`, `after`, `beforeAll`, `afterAll`; `tool` and
   `tools`; `messages`, `messageSchema`, `messageClient`, `methodClient`;
   `permissions`.
-- `Invocation`: `attach` and `receiptSchema`, for receipts.
+- `Invocation`: `attach` and `receiptSchema`, for receipts, and
+  `ReceiptNotFound`, an attach's error once no record is kept.
 
 ## Internal modules
 

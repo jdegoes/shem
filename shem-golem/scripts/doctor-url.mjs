@@ -5,7 +5,7 @@
 // never built), in a folder of its own outside any package. Then (ticket 79, output-url) shem's commands with --url
 // against the router, every line valid against shem output-schema. Run by test.sh: node scripts/doctor-url.mjs <run>
 // Prints `ok - <name>` or `not ok - <name>: ...` for each; exits non-zero on any failure.
-import { need } from "./env.mjs"
+import { need, NO_SERVER } from "./env.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -32,7 +32,7 @@ const moduleOf = (name, extra) => {
 }
 /** `shem doctor --json` in a process of its own: its exit code and document. */
 const doctor = (args) => new Promise((done) => {
-  const child = spawn(process.execPath, [join(shem, "bin/shem.mjs"), "doctor", "--json", ...args], { cwd: dir, env: { PATH: process.env.PATH ?? "" } })
+  const child = spawn(process.execPath, [join(shem, "bin/shem.mjs"), "doctor", "--json", ...args], { cwd: dir, env: { PATH: process.env.PATH ?? "", GOLEM_BUILTIN_LOCAL_URL: NO_SERVER } })
   let out = "", err = ""
   child.stdout.on("data", (b) => { out += b })
   child.stderr.on("data", (b) => { err += b })
@@ -70,7 +70,7 @@ await check("doctor-url-lacking", async () => {
 const outputs = (await import(pathToFileURL(join(shem, "dist/src/shem/Cli.js")).href)).outputSchema()
 const { assertOutput } = await import(pathToFileURL(join(shem, "dist/test/properties/output-check.js")).href)
 const shemRun = (args, input = "") => new Promise((done) => {
-  const child = spawn(process.execPath, [join(shem, "bin/shem.mjs"), ...args], { cwd: dir, env: { PATH: process.env.PATH ?? "" } })
+  const child = spawn(process.execPath, [join(shem, "bin/shem.mjs"), ...args], { cwd: dir, env: { PATH: process.env.PATH ?? "", GOLEM_BUILTIN_LOCAL_URL: NO_SERVER } })
   let out = "", err = ""
   child.stdout.on("data", (b) => { out += b })
   child.stderr.on("data", (b) => { err += b })

@@ -8,11 +8,11 @@
 import { Layer } from "effect"
 import { Harness } from "shem"
 import type { AnyActorImpl } from "shem/provider"
-import { host } from "./shem-golem.js"
+import { host, cleanupFromEnv } from "./shem-golem.js"
 import { desk, Price } from "./app.js"
 
-const hostAll87 = <const As extends ReadonlyArray<AnyActorImpl>>(actors: As) => host({ actors, scope: "all87" })
-const hostWith87 = <const As extends ReadonlyArray<AnyActorImpl>>(actors: As, functions: Layer.Layer<never>) => host({ actors, functions })
+const hostAll87 = <const As extends ReadonlyArray<AnyActorImpl>>(actors: As) => host({ cleanup: cleanupFromEnv, actors, scope: "all87" })
+const hostWith87 = <const As extends ReadonlyArray<AnyActorImpl>>(actors: As, functions: Layer.Layer<never>) => host({ cleanup: cleanupFromEnv, actors, functions })
 
 export const wholeListHelper87 = () => {
   // (the limit) desk requests price, which the helper's host is given nothing to implement

@@ -62,7 +62,7 @@ export type Outcome<R, E> =
   | { readonly ok: false; readonly interrupted: true; readonly error?: never
       /** (ticket 13) the invocation could not be served by the code now running (a method it no longer has, a state or
        *  a value that does not decode under its Schemas): it ended so, not by an interruption */
-      readonly unavailable?: { readonly kind: "actor" | "function"; readonly name: string; readonly reason: string } }
+      readonly unavailable?: { readonly kind: "actor" | "function" | "shem"; readonly name: string; readonly reason: string } }
 /** The same, untyped, on the wire. */
 export type Exit =
   | { readonly _tag: "Success"; readonly value: unknown }

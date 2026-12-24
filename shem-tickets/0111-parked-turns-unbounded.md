@@ -24,7 +24,7 @@ while one turn waits.
 
 Found by ticket 32's agent on 2026-12-19 while it bounded the input an
 actor keeps for a call before its worker names the input slot (decision
-589). It is the same on every provider, so it is not a difference between
+591). It is the same on every provider, so it is not a difference between
 providers (decision 391), but it is growth without a bound.
 
 ## Fix

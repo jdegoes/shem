@@ -151,7 +151,14 @@ const Counter = Actor.define("counter", {     // an actor definition
 ## R–W
 
 - **Receipt**: Data returned by `submit` that re-attaches to a durable
-  invocation from any process sharing the provider, through `Invocation.attach`.
+  invocation from any process sharing the provider, through `Invocation.attach`,
+  until its record's retention after the end has passed.
+- **Receipt retention**: How long a receipt's record is kept after its
+  invocation ends (`ShemProvider.ReceiptRetention`, 24 hours by default,
+  or a submission's own, `Invocation.withRetention` or the
+  `Receipt-Retention` header, capped at
+  `ShemProvider.MaxReceiptRetention`, 7 days by default); an attach that
+  starts at or after the deadline fails with `ReceiptNotFound`.
 - **Register**: Offer a local function in the registry, with
   `ShemProvider.register` (`Mcp.register` for an MCP server's tools).
 - **Registry**: What the provider offers, untyped and dynamic: entries with

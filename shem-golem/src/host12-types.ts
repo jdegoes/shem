@@ -3,7 +3,7 @@
 // error names a wrong program that once compiled.
 import { Effect, Schema, Exit } from "effect"
 import { Actor, Fn, Harness, Model, Call, Method } from "shem"
-import { host } from "./shem-golem.js"
+import { host, cleanupFromEnv } from "./shem-golem.js"
 
 const model = Model.scripted(() => ({ text: "done" }))
 const Price = Fn.define("price12", { argument: { item: Schema.String }, result: Schema.Number })
@@ -14,7 +14,7 @@ const priceTools: ReadonlyArray<typeof Price> = [Price]
 //        an array), so `functions` need not implement them.
 export const hostHarnessWithArrayTools = () =>
   // @ts-expect-error the harness calls price12, which `functions` does not implement
-  host({ actors: [Harness.loop({ tools: priceTools, workspaceTools: false })], functions: model })
+  host({ cleanup: cleanupFromEnv, actors: [Harness.loop({ tools: priceTools, workspaceTools: false })], functions: model })
 
 // G-12b. `FunctionsRequired` keeps only function evidence (`OnlyFnEvidence`),
 //        so a loop harness's declared requirements that no Layer provides (a bound
@@ -25,7 +25,7 @@ const Clock = Actor.define("clock12", { methods: { wait: { result: Schema.String
 const Clock2 = Actor.define("clock12", { methods: { wait: { argument: { n: Schema.Number }, result: Schema.Number } } })
 export const hostToolOfAnotherDefinition = (clock: Actor.Id<"clock12", typeof Clock2>) =>
   // @ts-expect-error the id names Clock2, whose wait is not the tool's (Clock's)
-  host({ actors: [Harness.loop({ tools: [Actor.tool(Clock.methods.wait, { to: clock })], workspaceTools: false })], functions: model })
+  host({ cleanup: cleanupFromEnv, actors: [Harness.loop({ tools: [Actor.tool(Clock.methods.wait, { to: clock })], workspaceTools: false })], functions: model })
 
 // G-12c. `FunctionRequirements` tells a function from Shem's own requests by the overlap
 //        of its name with `create:${string} | shem.${string}`, which is
@@ -51,5 +51,5 @@ const shopOf = <const N extends string>(name: N) => {
 export const hostCalledFunctionOfStringName = <const N extends string>(name: N) => {
   const { Price, shop } = shopOf(name)
   // rejects a correct program: the function the actor calls, implemented
-  return host({ actors: [shop], functions: Fn.implement(Price)(() => Effect.succeed(1)) })
+  return host({ cleanup: cleanupFromEnv, actors: [shop], functions: Fn.implement(Price)(() => Effect.succeed(1)) })
 }

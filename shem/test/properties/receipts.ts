@@ -1,6 +1,6 @@
 /**
  * Property suite: receipts across a refused client-record save (pass 112). A submitted invocation's elements and
- * outcome reach its client record, saved for receipts (`Store.saveClients`). The store refuses one such save; then the
+ * outcome reach its client record, saved for receipts (its own entry, `~receipt/<handle>`). The store refuses one such save; then the
  * process dies at once (every later write lost) or lives on; then a new provider is built over the same store, and the
  * receipt is attached there. The receipt must end, with success, and hear each element once (pass 112 found both lost:
  * the refused save was only logged, and nothing but memory held what it carried).
@@ -71,13 +71,15 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
     const st = { armed: true, refused: 0, dead: false }
     const holdsNew = (j: string) => cs.save === "the one holding the outcome" ? j.includes("\"outcome\"") : j.includes("\"outcome\"") || /"elements":\[[^\]]/.test(j)
     const alive = <X extends Array<unknown>>(f: (...a: X) => Effect.Effect<void, unknown>) => (...a: X) => Effect.suspend(() => st.dead ? Effect.void : f(...a))
+    // (a record is its own entry, `~receipt/<handle>`, ticket 32: the store refuses one of its saves)
     const store: StoreService = {
-      save: alive((k: string, v: string) => inner.save(k, v)), load: (k) => inner.load(k),
-      ...(cs.store === "lists its ids" ? { ids: () => inner.ids?.() ?? [], remove: alive((k: string) => inner.remove?.(k) ?? Effect.void) } : {}),
-      saveClients: alive((j: string) => {
-        if (st.armed && holdsNew(j)) { st.armed = false; st.refused++; if (cs.after === "the process dies at once") st.dead = true; throw new Error("the store is busy") }
-        return inner.saveClients?.(j) ?? Effect.void
+      save: alive((k: string, v: string) => {
+        if (k.startsWith("~receipt") && st.armed && holdsNew(v)) { st.armed = false; st.refused++; if (cs.after === "the process dies at once") st.dead = true; throw new Error("the store is busy") }
+        return inner.save(k, v)
       }),
+      load: (k) => inner.load(k),
+      ...(cs.store === "lists its ids" ? { ids: () => inner.ids?.() ?? [], remove: alive((k: string) => inner.remove?.(k) ?? Effect.void) } : {}),
+      saveClients: alive((j: string) => inner.saveClients?.(j) ?? Effect.void),
       loadClients: () => inner.loadClients?.()
     }
     const env = () => ShemProvider.host(r).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(Logger.layer([])))

@@ -17,6 +17,7 @@ Miniflare (workerd, locally).
 | a function call from outside | `/fn/<name>`, in its own function object |
 | a streaming method, from outside | NDJSON: each element, then the exit |
 | a receipt's record | the actor's object, with its snapshot |
+| a receipt's retention | an expiry mark (`rexp:`), read by the alarm |
 | `triggerAt` in a function | the function object's storage and alarm |
 | sends not yet gone | stored with the snapshot; an alarm sends them |
 | recovery | a function object re-runs the calls it lost |
@@ -155,9 +156,11 @@ it: actor routes and `/call` need no function (an actor's function calls
 run in function objects, which build the Layer themselves), so they are
 served at once, even while a Layer never finishes building. A `/fn/`
 request waits for it at most 30 seconds (`FUNCTIONS_WAIT`), then is
-answered 503 with `Retry-After: 5`, so no caller waits for ever
-(`Http.provider`'s trigger waits for its 202, and reports the 503 as a
-defect); the build goes on (`test/ticket22-startup.mjs`).
+answered 503, an `Unavailable` `NotStarted` (`ran: false`, kind
+`function`) through core's mapping, as every 503 is, so no caller waits
+for ever (`Http.provider`'s trigger waits for its 202, and dies with
+that `Unavailable`); no `Retry-After`, which core gives only
+`Exhausted`; the build goes on (`test/ticket22-startup.mjs`).
 
 `POST /call` takes `{ actor, key, method, argument }`: the key is the
 actor id's key (`arg:<argument as JSON>`, respelled canonically), the
@@ -188,10 +191,33 @@ caller sends (`/feed`) and its interruption (`/interrupt`), and keeps a
 submission in the actor's object (`/submit`), its record (elements and
 end) written with the snapshot that applies it and with each that
 answers it, so a receipt outlives an eviction; `/attach` reads what is
-kept, then hears the rest. A re-attached caller that goes away
+kept, then hears the rest. The record's end stamps its deadline, the
+`receiptRetention` given to `host` on (24 hours when left out, as
+`ShemProvider.ReceiptRetention` is elsewhere), or the retention its
+submission asked (`Invocation.withRetention`, up to `host`'s
+`maxReceiptRetention`, 7 days when left out), with an expiry mark keyed
+by it, and the object's alarm, listing only the marks due, deletes the
+record and its elements then (ticket 32). Records an earlier Shem
+version ended are not migrated: they get no deadline. Shem had no
+release before this change. (Decided by: John.)
+A re-attach with no record (never submitted, another method's, or past
+its deadline, deleted yet or not) is answered `{"notFound":true}`,
+which the Worker ends with `ReceiptNotFound`, 404 over HTTP
+(`test/ticket32-retention.mjs`). A re-attached caller that goes away
 interrupts the invocation, and the record keeps that end (written with
 the snapshot that applies the interruption), so every later attach ends
 interrupted at once (ticket 20, `test/ticket15-http.mjs`'s CF5).
+An attach over HTTP past `ATTACH_BOUND` answers "still running" with
+its invocation running on (decision 517), and the object applies that
+bound itself (decision 662). The Worker sends what is left of the bound
+with `/attach`. The object, still waiting when the bound passes,
+answers `{"left":true}` and ends the attach there, so the request's
+abort that follows finds it left. Leaving is that one answer: an
+earlier `/detach` sent before the abort was reordered by the runtime
+as a stream's answer ended, and interrupted the invocation
+(`test/ticket32-retention.mjs`'s CF13, with the real bound; its mutants
+`object-never-leaves`, `leave-interrupts` and `leave-beside-the-end` in
+`test/attach-bound-mutants.mjs`, which `npm test` runs).
 A call triggered at a time is cancelled before it fires at `POST
 /<actor>/<key>/<method>/timers/<id>/cancel` or `POST
 /fn/<name>/timers/<id>/cancel` (ticket 71), which Http.handler answers
@@ -419,8 +445,9 @@ element; an answered reconnect that then fails counts its time too.
 at most 15 minutes, so no reconnect outlives the end it reads, even
 across further evictions. Each reconnect waits at most what is left of
 the bound. A caller that cannot reach its object in that time hears
-`Unavailable` (`NotStarted`, `ran: true`; 500 with its body over HTTP),
-as a caller whose callee never starts does on every provider, or, if it
+`Unavailable` (`Unconfirmed`, `ran: true`, decision 596; 500 with its
+body over HTTP), as a provider that cannot confirm a call's outcome
+answers on every provider, or, if it
 has had elements of the call, interruption, as a caller whose run was
 lost after it had an element does on every provider, the same as on
 Effect Cluster past its own mid-call bound (`test/mid-call-bound.mjs`,
@@ -435,7 +462,7 @@ first-call bound, `START_BOUND` (60 s), for its object's answer: twice
 the 30 s an object may hold off its requests while it starts (Cloudflare
 resets one whose `blockConcurrencyWhile` holds longer). Past it the
 request is aborted, which the object takes for the call's interruption
-if it ever reads it, and the caller hears `Unavailable` (`NotStarted`,
+if it ever reads it, and the caller hears `Unavailable` (`Unconfirmed`,
 `ran: true`, since the Worker cannot tell whether the object opened the
 call); the Worker's own `POST /call` route answers 500 with that body.
 workerd ends no such request itself: `test/start-bound.mjs` (FCB-CF1)
@@ -492,8 +519,24 @@ with exit 2, saying to move it aside);
 Under `shem serve --provider cloudflare-local`, `shem restart <actor>
 <key>` evicts that actor's object (`state.abort`, reached through
 Miniflare's namespace, never a Worker route), and `shem restart`
-restarts Miniflare over the storage. `test/cli-local.mjs` checks that
-each command prints and exits as on memory, and both restarts.
+restarts Miniflare over the storage. One actor's answer says whether
+the eviction cut a turn (`"cut"`, decision 708): the object reads
+whether one of its serial steps is under way in the same synchronous
+step as its abort, and keeps it, keyed by the eviction's id, for the
+Worker to read once (`/.shem/evicted`, which `handle` refuses). This
+relies on the Worker and the object sharing an isolate, as they do in
+Miniflare. `test/evict-cut.mjs` holds a turn's write on a gate (its own
+object class wraps `state.storage`; product code has no hook) and
+checks a held turn (true), an idle object and a call waiting on a
+function (false), and that nothing is kept once read;
+`test/evict-cut-mutants.mjs` requires it to catch the count read after
+the abort, a step never counted, and requests in flight counted
+instead. A turn cut before its first write loses its invoke, a known
+defect against the restart law (ticket 125). `test/cli-local.mjs` checks that
+each command prints and exits as on memory, and both restarts; its
+CLI-CF10 runs `shem check -- try` without `--seed`, as users do, and
+`test/check-seed-mutants.mjs` requires it to catch a check that does
+not give every provider the one seed it picks.
 
 `shem deploy cloudflare` (`src/deploy.mjs`, exported as
 `shem-cloudflare/deploy`) deploys such a module: the same entry and

@@ -167,11 +167,32 @@ state.
 ## What is kept
 
 Actors' records stay, as on every provider, and so does a submitted
-call's record, which backs its receipt: attach to it any time later. A
-receipt whose handle was never submitted ends interrupted at once, as on
-memory and SQLite. An attached caller that goes away interrupts the
-invocation, and the actor writes that end to the record, after anything
-it sent it before, so every later attach ends interrupted at once.
+call's record, which backs its receipt, for its retention after the end
+(`ShemProvider.ReceiptRetention`, or what its submission asked with
+`Invocation.withRetention`, up to `ShemProvider.MaxReceiptRetention`):
+the end stamps the deadline and marks it in an index of deadlines by
+shard (a table of the SQLite store, indexed by shard and deadline).
+Every half second each runner sweeps the records due in the shards it
+holds, reading only those, and deletes each through the shard's fence:
+a runner that has lost the shard has the deletion refused, and the
+record stays for the shard's new holder. An attach at or past the
+deadline, deleted yet or not, and one whose handle was never submitted,
+fails with `ReceiptNotFound` at once, as on memory and SQLite.
+A caller attached before the deadline reads on while it lives: as long
+as it is attached, its runtime sends the record's `ShemCall` a
+`Renew` every second, whatever it reads, and the owner keeps the
+lease (ten seconds) under its shard's fence. The sweep holds a record
+whose lease is live. A caller whose renewals stop for ten seconds is
+gone: its record follows the deadline, and if the caller returns, it
+hears `ReceiptNotFound`. The lease is in the store, so a record
+survives a shard move while its caller's renewals reach the new owner
+within four seconds.
+Records an earlier Shem version ended are not migrated: they get no
+deadline. Shem had no release before this change. (Decided by: John.)
+An attached caller
+that goes away interrupts the invocation, and the actor writes that end
+to the record, after anything it sent it before, so every later attach
+ends interrupted at once.
 [`shem cancel`](/docs/guides/cli/#cancelling-a-submitted-call-shem-cancel)
 (`POST .../receipts/<handle>/cancel`, through any runner's `http` port)
 interrupts the call the same way without attaching to it, and answers
@@ -308,6 +329,21 @@ store's atomic compare and set, `swap`. So:
   `ShemCluster.sqliteStore`, `ShemProvider.sqliteStore` and
   `ShemProvider.memoryStore` have `swap`; a store of your own needs it
   to run under Cluster.
+
+A new Shem Cluster protocol is a boundary
+([Upgrading Shem itself](/docs/guides/deploys/#upgrading-shem-itself)):
+
+- Every persisted message carries the protocol it was sent at. A runner
+  drops one of another protocol unread, with a warning naming the
+  entity, the message and both protocols, and a caller waiting for the
+  call it carried hears `Unavailable` (`ProtocolRefused`).
+- The first runner of a new protocol drops the working records the
+  earlier one left (calls in flight, timers' records, read marks), each
+  named, then a line of their counts by kind. A runner that dies halfway
+  leaves the rest to the next.
+- An actor's snapshot keeps its state across the boundary. One of
+  another format is not read: the actor refuses each call
+  (`ProtocolRefused`, naming both formats) and the snapshot is left.
 
 ## Composing by hand
 
@@ -451,7 +487,7 @@ says which.
   first-call bound plus the 10 s a poll waits for news, counted from
   that poll's send. Past it, with no runner holding the call's shard,
   its caller hears interruption if it had elements, or `Unavailable`
-  (`NotStarted`, `ran: true`) if it had none; the call goes on where it
+  (`Unconfirmed`, `ran: true`) if it had none; the call goes on where it
   runs. Set another per runner, at most 15 minutes
   (`test/mid-call-bound.ts`):
 

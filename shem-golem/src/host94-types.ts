@@ -2,7 +2,7 @@
 // bundled): holes an adversarial read found. Each expected error names a
 // wrong program that compiles while its hole is open; each plain line marked
 // "rejected" is a correct program the types refuse while its hole is open.
-import { host } from "./shem-golem.js"
+import { host, cleanupFromEnv } from "./shem-golem.js"
 import { desk, price } from "./app.js"
 
 // G-94a. `host`'s `http` check (`Http.ValidMountPath<H>`, decision 276) is not
@@ -12,9 +12,9 @@ import { desk, price } from "./app.js"
 declare const mounts: "/shem" | "shem"
 export const typeOnly94a = () => {
   // fine: every path of the union is one Golem accepts
-  host({ actors: [desk], functions: price, http: Math.random() > 0.5 ? "/shem" : "/api" })
+  host({ cleanup: cleanupFromEnv, actors: [desk], functions: price, http: Math.random() > 0.5 ? "/shem" : "/api" })
   // @ts-expect-error G-94a one path of the union, "shem", does not start with "/" (Golem's Http.mount refuses it)
-  host({ actors: [desk], functions: price, http: mounts })
+  host({ cleanup: cleanupFromEnv, actors: [desk], functions: price, http: mounts })
 }
 
 // G-94b. `Http.ValidMountPath` is the check for an agent's mount, where
@@ -25,9 +25,9 @@ export const typeOnly94a = () => {
 //        when it loads.
 export const typeOnly94b = () => {
   // @ts-expect-error G-94b a router's mount takes no "{tenant}" variable segment (HttpRouter.define throws "router-mount")
-  host({ actors: [desk], functions: price, http: "/shem/{tenant}" })
+  host({ cleanup: cleanupFromEnv, actors: [desk], functions: price, http: "/shem/{tenant}" })
   // @ts-expect-error G-94b ... nor a system variable such as "{agent-type}"
-  host({ actors: [desk], functions: price, http: "/{agent-type}" })
+  host({ cleanup: cleanupFromEnv, actors: [desk], functions: price, http: "/{agent-type}" })
 }
 
 // G-94c. A helper generic over the path is a documented limit (decision
@@ -36,6 +36,6 @@ export const typeOnly94b = () => {
 //        component loads.
 export const typeOnly94c = () => {
   // fine: a helper serving at a caller's path, typed `string`
-  const at = (path: string) => host({ actors: [desk], functions: price, http: path })
+  const at = (path: string) => host({ cleanup: cleanupFromEnv, actors: [desk], functions: price, http: path })
   return at
 }

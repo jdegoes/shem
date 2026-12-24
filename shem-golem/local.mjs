@@ -14,8 +14,9 @@
 //   5. requests: each sent to the router (`ShemHttp`, at /shem) on the server's HTTP API, at the app's domain.
 //
 // `restartActor` (`shem restart <actor> <key>` behind `serve`, ticket 72) restarts one actor's agent on that server:
-// `golem agent interrupt` then `resume`, or `simulate-crash`, after reading whether it runs (Golem cuts nothing on an
-// idle agent, so it says whether a turn was cut).
+// `golem agent interrupt` then `resume`, or `simulate-crash`; `cut` is whether the agent's oplog records an
+// interruption after the command (decision 708: Golem drops an interrupt of an idle agent and records nothing), null for
+// a simulated crash, which Golem records nowhere on the agent (G70).
 // `stop` stops a throwaway server and removes its folder. `check` (for `shem doctor` and `shem check --providers all`)
 // does step 1 only.
 import { spawn, spawnSync } from "node:child_process"
@@ -24,6 +25,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { deploy as golemDeploy } from "./deploy.mjs"
 import { appNameOf, componentOf, golemYaml, LOCAL, generate } from "./generate.mjs"
+import { interruptedAfter, lastOplogIndex, oplogDocuments } from "shem/internal/history"
 
 /** How long a throwaway server has to write its ports (Golem's start, its first time on a machine included). */
 const SERVER_BOUND = 180_000
@@ -80,19 +82,6 @@ export const deployLocal = async ({ cwd, manifest, api }) => {
   } catch (e) { return { code: -1, out: `${out}${String(e?.message ?? e)}` } }
 }
 
-/** An agent's status, from `golem agent get --format json`: the first `status` field found (as `shem restart -L` reads
- *  it). */
-const statusOf = (text) => {
-  let v
-  try { v = JSON.parse(String(text).slice(String(text).indexOf("{"))) } catch { return undefined }
-  const visit = (x) => {
-    if (x === null || typeof x !== "object") return undefined
-    if (typeof x.status === "string") return x.status
-    for (const y of Object.values(x)) { const s = visit(y); if (s !== undefined) return s }
-    return undefined
-  }
-  return visit(v)
-}
 /** A `golem` command run to its end, not blocking the process (the version serves requests meanwhile). */
 const golemAsync = (args, options) => new Promise((done) => {
   const child = spawn("golem", args, { ...options, stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 })
@@ -158,14 +147,17 @@ export const make = (io = {}) => {
         const headers = [...r.headers].filter(([k]) => k !== "content-encoding" && k !== "content-length")
         return new Response(r.body, { status: r.status, statusText: r.statusText, headers })
       },
-      // (one actor's agent restarted on this server: Golem ignores an interrupt or a simulated crash of an idle agent,
-      // so its status is read first and the answer says whether a turn was cut)
+      // (one actor's agent restarted on this server: `cut` from what its oplog records after the command, from the
+      // index read before it, never a status read before it; null for a simulated crash, decision 708)
       restartActor: async ({ agent, crash }) => {
         const options = { cwd: made.dir, env: { ...process.env, GOLEM_BUILTIN_LOCAL_URL: running.api } }
         const where = ["-A", made.manifest, "-L"]
-        const got = await golemRun(["agent", "get", ...where, agent, "--format", "json"], options)
-        if (got.status !== 0) throw new Error(`golem agent get ${agent} failed: ${tail(`${got.stdout}${got.stderr}`, 1)}`)
-        const status = statusOf(got.stdout)
+        const oplog = async (when) => {
+          const r = await golemRun(["agent", "oplog", ...where, agent, "--format", "json"], options)
+          if (r.status !== 0) throw new Error(`golem agent oplog ${agent} (${when}) failed: ${tail(`${r.stdout}${r.stderr}`, 1)}`)
+          return oplogDocuments(r.stdout)
+        }
+        const before = crash ? 0 : lastOplogIndex(await oplog("before the restart"))
         const commands = crash ? [["agent", "simulate-crash", ...where, agent]] : [["agent", "interrupt", ...where, agent], ["agent", "resume", ...where, agent]]
         for (const c of commands) {
           const r = await golemRun(c, options)
@@ -174,7 +166,7 @@ export const make = (io = {}) => {
           if (r.status !== 0 && !(c[1] === "resume" && /is not suspended, interrupted, idle, or retrying/.test(text)))
             throw new Error(`golem ${c.slice(0, 2).join(" ")} ${agent} failed: ${tail(text, 1)}`)
         }
-        return { cut: status === "Running", ...(status === undefined ? {} : { status }) }
+        return { cut: crash ? null : interruptedAfter(await oplog("after the restart"), before) }
       },
       stop: () => running.stop()
     }

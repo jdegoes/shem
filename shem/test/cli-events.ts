@@ -18,6 +18,7 @@ import { runWithChildren, type Spawn } from "./children.js"
 import { capturedPromise as run, checked, type Captured } from "./cli-capture.js"
 import { anonRequest } from "./anon.js"
 import { tempDir } from "./temp.js"
+import { deliverInput, finishRequest } from "./golem-oplog.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const root = resolve(".")
@@ -269,12 +270,12 @@ const main = async (spawn: Spawn) => {
     let index = 0
     const doc = (entry: Record<string, unknown>) => ({ $type: "agent.oplog", index: ++index, attribution: { type: "Agent" }, entry })
     const time = (ms: number) => new Date(Date.parse("2026-12-17T10:00:00.000Z") + ms).toISOString()
-    const input = (wire: unknown) => ({ graph: { root: 0, defs: [] }, value: { kind: "record", value: { fields: [{ kind: "string", value: JSON.stringify(wire) }] } } })
+    const input = (wire: unknown) => deliverInput(wire)
     const deliver = (ms: number, wire: unknown) => doc({ type: "AgentInvocationStarted", timestamp: time(ms),
       invocation: { type: "AgentMethodInvocation", idempotencyKey: `k-${index}`, methodName: "deliver", functionInput: input(wire), traceId: "t", traceStates: [], invocationContext: [] }, walletPin: {} })
     const finished = (ms: number) => doc({ type: "AgentInvocationFinished", timestamp: time(ms), methodName: "deliver", result: { type: "AgentMethod", output: { graph: {}, value: { kind: "tuple", value: { elements: [] } } } }, consumedFuel: 1, componentRevision: 0 })
-    const handed = (ms: number, inbox: string, wire: unknown) => doc({ type: "Start", timestamp: time(ms), parentStartIndex: null, functionName: "golem:agent/host::invoke", invocationId: null, observationalOwner: null,
-      request: { graph: {}, value: { kind: "record", value: { fields: [{ kind: "string", value: inbox }, { kind: "string", value: "finishCall" }, { kind: "string", value: JSON.stringify(wire) }] } } },
+    const handed = (ms: number, inbox: string, wire: unknown) => doc({ type: "Start", timestamp: time(ms), parentStartIndex: null, functionName: "golem::rpc::wasm-rpc::invoke", invocationId: null, observationalOwner: null,
+      request: finishRequest(inbox, wire),
       durableFunctionType: { type: "WriteRemote" }, spanStarted: null, denial: null })
     const replyTo = { kind: "client", id: '{"inbox":"pool-2-3"}' }
     const before = [

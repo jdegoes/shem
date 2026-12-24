@@ -1,6 +1,6 @@
 # Evidence for the Golem provider's measured claims
 
-The figures that `README.md` (Deploy, Pool inboxes) and the comments in
+The figures that `README.md` (Deploy, Call inboxes) and the comments in
 `scripts/deploy-check.mjs` give for deploys on the main local Golem
 server (1.6.1, macOS, 2026-12-12) come from the data here, and each
 can be recomputed with the script named next to it. Tokens are
@@ -113,8 +113,9 @@ replaced by `<token>` and local paths by `<app>/`, `<scratch>/` or
   `watcher-remade-1797185648574.txt`: a slot's watcher deleted and
   made again for a new revision, its `watch` run 7.9 s after the
   router triggered it (Golem's creation hold), the gone caller's
-  invocation ended 6,429 ms after it went; watchers are now updated by
-  snapshot, never deleted. `interrupt-prompt.txt`:
+  invocation ended 6,429 ms after it went; watchers were then updated
+  by snapshot, never deleted (the pool and its watchers are gone now:
+  README, Call inboxes). `interrupt-prompt.txt`:
   `scripts/interrupt-prompt.mjs` with the watch's look at the routers
   disabled (end wires 3,311 ms to 3,403 ms after Golem's interrupt of
   the router, failed) and with this code (37 ms to 64 ms); then with a
@@ -232,8 +233,9 @@ replaced by `<token>` and local paths by `<app>/`, `<scratch>/` or
   23:08:19, `ready` never ran, and the check was stopped as hung after
   4 minutes without progress. `server-log-watcher-and-pool.log.gz`
   holds the records naming that watcher or that reaper from 23:04:00 to
-  23:04:30 and from 23:08:10 on. Since then one `watch` lasts at most
-  `WATCH_SLICE` (README, Pool inboxes).
+  23:04:30 and from 23:08:10 on. After it, one `watch` lasted at most
+  `WATCH_SLICE`, until the pool and its watchers went (README, Call
+  inboxes).
 - `state-actor-panic/`: a throwaway Golem 1.6.4 server aborting
   (SIGABRT) during a parallel run (`npm run test:parallel`, the
   machine's load about 28 of 32 cores), 2026-12-14. `old-agents-check`

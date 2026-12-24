@@ -5,6 +5,7 @@ import type { ActorDefinitionBase } from "../internal/actor.js"
 import { ShemProvider, SYSTEM } from "../internal/launch.js"
 import * as Http from "../Http.js"
 import { fresh } from "../Idempotency.js"
+import { reattaching } from "../internal/reattach.js"
 import { type App, appKey } from "./app.js"
 import { type Located, locatedApplicationOf, nearestPackage, NO_MODULE } from "./module.js"
 import { Done, firstLine, mistake, say, prettyCause } from "./errors.js"
@@ -155,8 +156,8 @@ export interface Started {
   readonly includesProvider: boolean
   readonly provider: string
   readonly store: string | null
-  /** One actor's object evicted, where the provider can (cloudflare-local). */
-  readonly evict?: (name: string) => Promise<void>
+  /** One actor's object evicted, where the provider can (cloudflare-local): LocalRun's `evict`, with whether it cut a turn. */
+  readonly evict?: LocalRun["evict"]
   /** One actor's agent restarted, where the provider can (golem-local): LocalRun's `restartActor`. */
   readonly restartActor?: LocalRun["restartActor"]
   /** On a store (SQLite), how much pending work it held that starting took up (`LocalSystem.resumedWork`, ticket 66). */
@@ -246,6 +247,17 @@ export const connect = (where: Where): Effect.Effect<Connection, Done, Scope.Sco
     Effect.andThen(say("unreachable", `the connection to ${platform} was lost: ${firstLine(e)}`), Effect.fail(new Done({ code: 3, cutOff: true })))))
   return { memory, includesProvider, send, ...(resumed === undefined ? {} : { resumed }) }
 })
+/** An attach (`shem attach`, the MCP server's `attach`): `exchange`, attaching again for as long as the application
+ *  answers "still running" (decision 517, `reattaching`), so `use` reads one answer: the end, or one stream of every
+ *  element once, then the end. */
+export const exchangeAttach = <A>(where: Where, path: string, init: { readonly body?: string; readonly headers: Record<string, string> },
+  use: (response: Response) => Effect.Effect<A, Done, Scope.Scope | Stdio.Stdio>) => Effect.scoped(Effect.gen(function* () {
+  const connection = yield* connect(where)
+  const failed: { done?: Done } = {}
+  const once = () => Effect.runPromise(Effect.catch(connection.send(path, init), (d) => Effect.sync(() => { failed.done = d; throw d })))
+  const response = yield* Effect.tryPromise({ try: () => reattaching(once), catch: (e) => e }).pipe(Effect.catch((e) => failed.done !== undefined ? Effect.fail(failed.done) : Effect.die(e)))
+  return yield* use(response)
+}))
 /** A request to the application, and its answer (`connect`, then one `send`). `use` reads the answer while the
  *  application runs. */
 export const exchange = <A>(where: Where, path: string, init: { readonly body?: string; readonly headers: Record<string, string>; readonly keeps?: string },

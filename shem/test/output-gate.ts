@@ -305,7 +305,7 @@ const og5 = (op: "triggerAt" | "create" | "submit", how: "made" | "die") => sile
   const env = yield* provider(store)
   const one = Actor.client(Relay)({ r: "one" })
   assert.equal(yield* env.run(one.bump({ n: 0 })), 0)
-  st.hold = op === "triggerAt" ? (k) => k.startsWith("~timer/") : op === "create" ? (k) => k.startsWith("shem-init:") : (k) => k === "~clients"
+  st.hold = op === "triggerAt" ? (k) => k.startsWith("~timer/") : op === "create" ? (k) => k.startsWith("shem-init:") : (k) => k.startsWith("~receipt")
   const at = new Date(Date.now() + 150)
   const started = yield* Effect.forkDetach(env.run(op === "triggerAt" ? one.bump.triggerAt(at, { n: 10 })
     : op === "create" ? Effect.asVoid(Actor.create(Sink)({ s: "made" })) : Effect.asVoid(one.bump.submit({ n: 10 }))))

@@ -431,7 +431,7 @@ const dying = (inner: StoreSvc, point: RestartPoint | undefined, sender: string,
     if (stopped) return "land"
     if (death.dead) return "drop"
     // (armed once the case's submission is recorded: a death before it is a submission never made)
-    if (!death.armed) { if (key === "~clients" && !recovery) death.armed = true; return "land" }
+    if (!death.armed) { if (key.startsWith("~receipt") && !recovery) death.armed = true; return "land" }
     if (point === undefined) return "land"
     writes++
     if (recovery) return writes >= 3 ? "drop" : "land"

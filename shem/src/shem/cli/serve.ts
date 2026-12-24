@@ -255,8 +255,8 @@ export const serve = Command.make("serve", {
           } catch (e) { return new Response(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }), { status: 502, headers: { "content-type": "application/json" } }) }
         }
         if (application.evict === undefined || typeof b.name !== "string") return new Response(null, { status: 409 })
-        await application.evict(b.name)
-        return new Response(null, { status: 204 })
+        const r = await application.evict(b.name)
+        return new Response(JSON.stringify({ cut: r.cut }), { status: 200, headers: { "content-type": "application/json" } })
       }, () => new Response(null, { status: 400 }))
     const appHandle = inspection.gate(application.handle)
     const handle = isVersion ? (request: Request) => request.method === "POST" && new URL(request.url).pathname === EVICT_PATH ? evicting(request) : appHandle(request)

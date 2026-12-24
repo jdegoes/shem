@@ -15,6 +15,18 @@ export const DeployProbe: any = defineAgent({
   mode: "ephemeral",
   id: {},
   http: Http.mount("/deploy-probe"),
-  methods: { ping: method({ input: {}, success: Schema.String, http: [Http.post("/ping")] }) }
+  methods: {
+    ping: method({ input: {}, success: Schema.String, http: [Http.post("/ping")] }),
+    // (whether this module's `host` reads Golem's REST API from `cleanup` as an agent starts, in Golem's environment:
+    // scripts/receipt-retention.mjs's host-cleanup-read-at-start, ticket 32)
+    startup: method({ input: {}, success: Schema.String, http: [Http.post("/startup")] })
+  }
 } as never)
-DeployProbe.implement({ init: () => Effect.void, methods: () => ({ ping: () => Effect.succeed("pong") }) } as never)
+DeployProbe.implement({ init: () => Effect.void, methods: () => ({ ping: () => Effect.succeed("pong"), startup: () => Effect.sync(() => {
+  // (as a Shem agent starts: its module's `host` reads `cleanup` (where the provider has the read), here in an agent, at
+  // run time, with Golem's environment; not at the module's load, which Golem pre-initializes when it builds)
+  const g = globalThis as Record<symbol, unknown>
+  const read = g[Symbol.for("shem-golem/read-cleanup")]
+  if (typeof read === "function") read()
+  return g[Symbol.for("shem-golem/cleanup-read-at-start")] === true ? "read" : "not read"
+}) }) } as never)

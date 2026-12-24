@@ -9,7 +9,7 @@ import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { Readable } from "node:stream"
-import { Cause, Deferred, Effect, Exit, Layer, Schema } from "effect"
+import { Cause, Deferred, Effect, Exit, Layer, Option, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import type * as Pull from "effect/Pull"
 import { Actor, Fn, Http, Invocation, ShemProvider, Method } from "../src/shem/index.js"
@@ -74,8 +74,10 @@ const program = Effect.gen(function* () {
   assert.deepEqual(yield* post(`/hrcounter/${k}/next/receipts/${encodeURIComponent(receipt.handle)}`), { status: 200, text: "9" })
   // (attached twice: the same end)
   assert.deepEqual(yield* post(`/hrcounter/${k}/next/receipts/${encodeURIComponent(receipt.handle)}`), { status: 200, text: "9" })
-  // (a handle never submitted ends interrupted, as on memory; a receipt's call takes no argument)
-  assert.equal((yield* post(`/hrcounter/${k}/next/receipts/never`)).status, 409)
+  // (a handle never submitted has no record: 404, tagged ReceiptNotFound, ticket 32; a receipt's call takes no argument)
+  const never = yield* post(`/hrcounter/${k}/next/receipts/never`)
+  assert.equal(never.status, 404)
+  assert.equal((JSON.parse(never.text) as { error: { _tag: string } }).error._tag, "ReceiptNotFound")
   assert.equal((yield* post(`/hrcounter/${k}/next/receipts/${encodeURIComponent(receipt.handle)}`, "{}")).status, 400)
   assert.equal((yield* post(`/hrcounter/${k}/next/other`)).status, 404)
   const streamed = JSON.parse((yield* post(`/hrcounter/${k}/count/receipts`, JSON.stringify({ to: 2 }))).text) as { handle: string }
@@ -108,9 +110,9 @@ const program = Effect.gen(function* () {
     const running: Array<number> = []
     const t = yield* Ch.runForEach(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), Fn.client(Total)({ start: 5 })), (x: number) => Effect.sync(() => { running.push(x) }))
     assert.deepEqual([running, t], [[6, 8], 8])
-    // (a receipt never submitted ends interrupted)
-    const ghost = yield* Effect.exit(Effect.flatMap(Invocation.attach(Counter)({ actor: Actor.idOf(c), method: "next", handle: "c-never" } as never), (call) => call as Effect.Effect<number>))
-    assert.ok(Exit.isFailure(ghost) && Exit.hasInterrupts(ghost), "a receipt never submitted is interrupted")
+    // (a receipt never submitted fails with ReceiptNotFound, ticket 32)
+    const ghost = yield* Effect.exit(Effect.flatMap(Invocation.attach(Counter)({ actor: Actor.idOf(c), method: "next", handle: "c-never" } as never), (call) => call as Effect.Effect<number, unknown>))
+    assert.ok(Exit.isFailure(ghost) && Option.getOrUndefined(Exit.findErrorOption(ghost)) instanceof Invocation.ReceiptNotFound, "a receipt never submitted fails with ReceiptNotFound")
   }).pipe(Effect.provide(client))
   ok("HR2 Http.provider: create, submit and attach (streams too), calls that receive, a receipt that receives, a function that receives")
 

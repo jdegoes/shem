@@ -382,9 +382,12 @@ const main = async () => {
   assert.deepEqual(madeHere.err, [MEMORY("the actor created")], "create on memory notes it")
   assert.deepEqual((await call(["submit", "counter", '{"start":0}', "next"])).err, [MEMORY("the call submitted")], "submit on memory notes it")
   assert.deepEqual((await run(["create", "counter", "start:=1", "--url", plain.base])).err, [], "no note over --url (the deployment's provider is its own)")
-  // (8) attach of a handle never submitted ends interrupted, as over HTTP (409): the router cannot tell it from one cut off
-  expect(await run(["attach", '{"actor":{"actor":"counter","key":"arg:{\\"start\\":0}"},"method":"next","handle":"c-never"}', "--url", plain.base]),
-    { code: 1, out: [], err: ['{"interrupted":true}'] }, "attach of a handle never submitted")
+  // (8) attach of a handle never submitted fails with ReceiptNotFound, as over HTTP (404, ticket 32): no record is kept
+  // for it, so it is a mistake (exit 2), not a call cut off
+  usage(await run(["attach", '{"actor":{"actor":"counter","key":"arg:{\\"start\\":0}"},"method":"next","handle":"c-never"}', "--url", plain.base]),
+    /^\{"error":\{"_tag":"ReceiptNotFound","actor":\{"actor":"counter","key":"arg:\{\\"start\\":0\}"\},"method":"next","handle":"c-never"\}\}$/, "attach of a handle never submitted")
+  usage(await call(["attach", '{"actor":{"actor":"counter","key":"arg:{\\"start\\":0}"},"method":"next","handle":"c-never"}']),
+    /^\{"error":\{"_tag":"ReceiptNotFound","actor":\{"actor":"counter","key":"arg:\{\\"start\\":0\}"\},"method":"next","handle":"c-never"\}\}$/, "attach of a handle never submitted, in process")
   // (9) a function has no receipts
   usage(await call(["submit", "fn/greet", "name=Ada"]), /^shem: fn\/greet: functions cannot be submitted \(receipts are for actors' methods\): call it, or trigger it$/, "submit fn/<name>")
   // (10) list fn/<name>: its signature

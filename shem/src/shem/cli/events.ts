@@ -154,6 +154,7 @@ export const oplogEvents = (docs: ReadonlyArray<OplogDocument>, actor: string, k
   docs.forEach((d, i) => { if (d.entry.type === "AgentInvocationFinished" || (d.entry.type === "Omitted" && d.entry.entryType === "AgentInvocationFinished")) cut = i })
   const out: Array<EventLine> = []
   const line = (at: string, w: HistoryWire): EventLine | undefined => {
+    if (w.unread !== undefined) return { at, actor, key, wire: "unread", unread: w.unread }
     if (w.wire === undefined || !(EVENT_WIRES as ReadonlyArray<string>).includes(w.wire)) return undefined
     const end = w.wire === "end" ? endTag(w.end) : undefined
     return { at, actor, key, wire: w.wire as EventLine["wire"], ...(w.wire === "invoke" && w.method !== undefined ? { method: w.method } : {}),
@@ -163,7 +164,8 @@ export const oplogEvents = (docs: ReadonlyArray<OplogDocument>, actor: string, k
     const input = line(t.at, t.input)
     if (input !== undefined) out.push(input)
     for (const sent of t.sent) {
-      if (sent.to !== "external" || (sent.wire !== "element" && sent.wire !== "end")) continue
+      // (each element and end to an outside caller; and each wire sent that is not read, whoever it went to)
+      if (sent.unread === undefined && (sent.to !== "external" || (sent.wire !== "element" && sent.wire !== "end"))) continue
       const l = line(t.at, sent)
       if (l !== undefined) out.push(l)
     }

@@ -178,8 +178,9 @@ const adv4 = silently(Effect.gen(function* () {
   const m = new Map<string, string>()
   const st: { refuseClients: boolean; clients: string | undefined } = { refuseClients: false, clients: undefined }
   const store: ShemProvider.Store["Service"] = {
-    save: (k: string, v: string) => Effect.sync(() => { m.set(k, v) }), load: (k: string) => m.get(k), ids: () => [...m.keys()], remove: (k: string) => Effect.sync(() => { m.delete(k) }),
-    saveClients: (j: string) => Effect.sync(() => { if (st.refuseClients) { st.refuseClients = false; throw new Error("the store is busy") } st.clients = j }),
+    // (the submission's record is its own entry, `~receipt/<handle>`, ticket 32: the store refuses that write)
+    save: (k: string, v: string) => Effect.sync(() => { if (st.refuseClients && k.startsWith("~receipt")) { st.refuseClients = false; throw new Error("the store is busy") } m.set(k, v) }), load: (k: string) => m.get(k), ids: () => [...m.keys()], remove: (k: string) => Effect.sync(() => { m.delete(k) }),
+    saveClients: (j: string) => Effect.sync(() => { st.clients = j }),
     loadClients: () => st.clients
   }
   const env = () => ShemProvider.host(t4).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))

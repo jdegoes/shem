@@ -11,6 +11,7 @@
 // Each case uses fresh agent keys. Prints `ok - <name>` or `not ok - <name>` with the first failing case.
 // Environment: SHEM_PROPERTY_RUNS (cases, default 6), SHEM_PROPERTY_SEED.
 import { execFileSync } from "node:child_process"
+import "./env.mjs"
 
 const runs = (() => { const n = Number(process.env.SHEM_PROPERTY_RUNS); return Number.isFinite(n) && n > 0 ? Math.floor(n) : 6 })()
 const seedText = process.env.SHEM_PROPERTY_SEED ?? "shem"

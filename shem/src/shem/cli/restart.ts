@@ -12,6 +12,7 @@ import { execFile } from "node:child_process"
 import { keyWord } from "./args.js"
 import { Done, firstLine, mistake, say } from "./errors.js"
 import { golemAgentId } from "./golem-agent.js"
+import { interruptedAfter, lastOplogIndex, oplogDocuments } from "../internal/history.js"
 import { printJson } from "./output.js"
 import { root } from "./shared.js"
 import { expand, selectedTarget } from "./targets.js"
@@ -33,27 +34,18 @@ export { golemAgentId, golemAgentName } from "./golem-agent.js"
 const quoted = (w: string) => /^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`
 /** A Golem command run, its output: done or not, and its text (stdout, then stderr). */
 const golem = (args: ReadonlyArray<string>) => Effect.callback<{ readonly ok: boolean; readonly out: string; readonly text: string }>((resume) => {
-  const child = execFile("golem", args, { encoding: "utf8", timeout: 120_000 }, (e, out, err) => {
+  const child = execFile("golem", args, { encoding: "utf8", timeout: 120_000, maxBuffer: 1 << 30 }, (e, out, err) => {
     const missing = (e as NodeJS.ErrnoException | null)?.code === "ENOENT"
     resume(Effect.succeed({ ok: e === null, out, text: missing ? "the golem command is not on PATH" : `${out}${err}`.trim() }))
   })
   return Effect.sync(() => { child.kill("SIGTERM") })
 })
-/** An agent's status, from `golem agent get --format json` (unverified shape: the first `status` field found). */
-const statusOf = (json: string): string | undefined => {
-  let v: unknown
-  try { v = JSON.parse(json.slice(json.indexOf("{"))) } catch { return undefined }
-  const visit = (x: unknown): string | undefined => {
-    if (x === null || typeof x !== "object") return undefined
-    if (typeof (x as { status?: unknown }).status === "string") return (x as { status: string }).status
-    for (const y of Object.values(x)) { const s = visit(y); if (s !== undefined) return s }
-    return undefined
-  }
-  return visit(v)
-}
-
-/** One actor restarted on a Golem environment: `golem agent interrupt` then `resume` (or `simulate-crash`), after
- *  reading whether the agent is running (Golem ignores both for an idle agent: then `"cut": false`, and a note). */
+/** One actor restarted on a Golem environment: `golem agent interrupt` then `resume` (or `simulate-crash`). `cut`
+ *  (decision 708) is what happened, read after the command: whether the agent's oplog records an interruption after
+ *  the index read before it (Golem drops an interrupt of an idle agent, and records nothing: then `false`, and a
+ *  note). With `--crash` it is `null`: Golem keeps no record of a simulated crash on the agent (G70), so whether it
+ *  cut an invocation cannot be told. Never a status read before the command: an agent idle then may start a turn the
+ *  command cuts, and one running then may be idle by the time the command lands. */
 const onGolem = (actor: string, key: string, crash: boolean, where: ReadonlyArray<string>, local: boolean, yes: boolean, dryRun: boolean) => Effect.gen(function* () {
   const id = golemAgentId(actor, key)
   const commands = crash ? [["agent", "simulate-crash", ...where, id]] : [["agent", "interrupt", ...where, id], ["agent", "resume", ...where, id]]
@@ -61,10 +53,9 @@ const onGolem = (actor: string, key: string, crash: boolean, where: ReadonlyArra
   if (dryRun) return yield* printJson({ restarted: false, actor, key, crash, run: shown })
   if (!local && !yes)
     return yield* mistake(`this restarts ${actor} ${key} (agent ${id}) in Golem environment ${where.join(" ")}, not a local one: add --yes (or --dry-run to see the commands: ${shown.join("; ")})`)
-  const got = yield* golem(["agent", "get", ...where, id, "--format", "json"])
-  if (!got.ok) { yield* say("failed", `golem agent get ${id} failed: ${firstLine(got.text)}`); return yield* new Done({ code: 1 }) }
-  const status = statusOf(got.out)
-  const running = status === "Running"
+  const oplog = (when: string) => Effect.flatMap(golem(["agent", "oplog", ...where, id, "--format", "json"]), (r) => r.ok ? Effect.succeed(oplogDocuments(r.out))
+    : Effect.andThen(say("failed", `golem agent oplog ${id} (${when}) failed: ${firstLine(r.text)}`), Effect.fail(new Done({ code: 1 }))))
+  const before = crash ? 0 : lastOplogIndex(yield* oplog("before the restart"))
   for (const c of commands) {
     const r = yield* golem(c)
     // (a resume of an agent Golem already resumed, or never interrupted, as an idle one: nothing to resume)
@@ -73,8 +64,13 @@ const onGolem = (actor: string, key: string, crash: boolean, where: ReadonlyArra
       return yield* new Done({ code: 1 })
     }
   }
-  if (!running) yield* say("note", `note: the agent was ${status === undefined ? "not seen running" : (status.toLowerCase())}; Golem cut nothing (a cut lands only on an agent mid-turn)`)
-  return yield* printJson({ restarted: true, actor, key, crash, cut: running })
+  if (crash) {
+    yield* say("note", "note: Golem keeps no record of a simulated crash, so whether it cut an invocation cannot be told (\"cut\": null); restart without --crash for a cut Golem records")
+    return yield* printJson({ restarted: true, actor, key, crash, cut: null })
+  }
+  const cut = interruptedAfter(yield* oplog("after the restart"), before)
+  if (!cut) yield* say("note", "note: Golem's oplog records no interruption: the agent was idle, and Golem cut nothing (a cut lands only on an agent mid-turn)")
+  return yield* printJson({ restarted: true, actor, key, crash, cut })
 })
 
 export const restart = Command.make("restart", {
@@ -107,16 +103,20 @@ export const restart = Command.make("restart", {
     Effect.catch((u) => Effect.andThen(say("unreachable", u.unsent ? `cannot reach ${u.base}: ${u.message}` : `the connection to ${u.base} was lost: ${u.message}`), Effect.fail(new Done({ code: 3 })))))
   const text = yield* Effect.promise(() => response.text().catch(() => ""))
   if (response.headers.get(RESTART_HEADER) !== "1") return yield* mistake(`${base} is not a shem serve or dev (deployments have no restart route)`)
-  let body: { error?: unknown } = {}
+  let body: { error?: unknown; unavailable?: { reason?: { detail?: unknown } } } = {}
   try { body = JSON.parse(text) as typeof body } catch { /* said below */ }
   if (response.status === 200) return yield* printJson(body)
-  const said = typeof body.error === "string" ? body.error : text.slice(0, 200)
-  const code = response.status === 400 || response.status === 409 ? 2 : response.status === 503 ? 3 : 1
+  // (a refusal's `error`; a 503's `Unavailable` NotStarted, its reason's detail: no application serves, decision 635)
+  const detail = body.unavailable?.reason?.detail
+  const said = typeof body.error === "string" ? body.error : typeof detail === "string" ? detail : text.slice(0, 200)
+  // (502: the application behind refused or failed a one-actor restart, its `error` naming why)
+  const code = response.status === 400 || response.status === 409 ? 2 : response.status === 503 || response.status === 502 ? 3 : 1
   yield* say(code === 2 ? "mistake" : code === 3 ? "not-started" : "failed", said)
   return yield* new Done({ code })
 })).pipe(Command.withDescription("stop and start the application behind shem serve or dev (or one actor, where its provider can) over what it kept"),
   Command.withExamples([
     { command: "shem restart --crash --url http://127.0.0.1:8787", description: "kill the application behind serve and start it again: {\"restarted\":true,\"crash\":true,\"ms\":640}" },
-    { command: "shem restart counter null --crash -L", description: "Golem: golem agent simulate-crash on the counter's agent (\"cut\": false when it was idle)" },
+    { command: "shem restart counter null -L", description: "Golem: golem agent interrupt, then resume, on the counter's agent (\"cut\": true only if its oplog records the interruption of a turn)" },
+    { command: "shem restart counter null --crash -L", description: "Golem: golem agent simulate-crash on the counter's agent (\"cut\": null: Golem keeps no record of a simulated crash)" },
     { command: "shem restart counter null -E prod --dry-run", description: "the Golem commands it would run, run nothing" }
   ]))

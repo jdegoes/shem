@@ -29,7 +29,7 @@ import { connect, whereOf, type Where } from "./transport.js"
 const compact = (v: unknown) => JSON.stringify(v) ?? "null"
 /** A turn as text: `turn 1  <at>  invoke add {"by":2}`, then `  -> end {"result":2}` lines and `  state {...}`. */
 export const turnText = (t: HistoryTurn): ReadonlyArray<string> => {
-  const wireText = (w: HistoryWire) => w.omitted !== undefined && w.wire === undefined ? `(omitted, ${w.omitted} bytes)`
+  const wireText = (w: HistoryWire) => w.unread !== undefined ? `(${w.unread})` : w.omitted !== undefined && w.wire === undefined ? `(omitted, ${w.omitted} bytes)`
     : [w.wire, w.method ?? w.name, w.argument !== undefined ? compact(w.argument) : w.value !== undefined ? compact(w.value) : w.end !== undefined ? (typeof w.end === "string" ? w.end : compact(w.end)) : undefined]
       .filter((x) => x !== undefined).join(" ")
   return [

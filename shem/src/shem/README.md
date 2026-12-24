@@ -270,15 +270,23 @@ const program = Effect.gen(function* () {
   one that had ended keeps its end 15 minutes for a caller that resumes. A
   caller that reconnects within its lease keeps its calls. On memory and SQLite
   the caller is in the provider's process and needs no lease. On Golem the
-  same rule holds with the same numbers: a caller over HTTP is let go at once
-  when Golem ends its router, and otherwise each poll of its call's inbox (a
-  router's, or a caller's in a function's worker, at least every 250 ms)
-  renews the lease. A function
+  same rule holds with the same numbers: a caller over HTTP is let go once its
+  actor sees that Golem has ended its router, within the actor's watch gap
+  then (500 ms after the call starts, doubling up to 8 s; a new call starts it
+  again) plus one status read and a timer's lateness, and otherwise each poll
+  of its call's inbox (a router's, or a caller's in a function's worker, at
+  least every 250 ms) renews the lease. A caller in an agent that was stopped
+  past its lease (interrupted, evicted) hears its fenced call interrupted at
+  its first read once it runs again, within a second, as the call's inbox is
+  kept until its reader is done with it. A function
   called through the provider (`ShemProvider.remote`) runs ahead of its caller
   within the bound. Over HTTP, `Http.handler` takes an element only as the
   response's body is read, so a slow HTTP client holds the producer back too.
-  Receipts are not bounded: a submitted invocation's record keeps every
-  element. The constants live in `internal/bounds.ts`. Every provider keeps
+  A receipt is not held to the bound: a submitted invocation's record
+  keeps every element it has emitted, for an attach to hear from the
+  start, and is kept for its retention after the end (see Receipts below;
+  how much one long stream's record holds is ticket 34). The constants
+  live in `internal/bounds.ts`. Every provider keeps
   the bound: memory, SQLite, Cloudflare, Effect Cluster and Golem (see
   Providers). On Golem, the platform takes a router's whole response whether
   or not the client reads and keeps it for the client (no flow control there,
@@ -707,7 +715,14 @@ and hosting a type resumes those actors' pending work as with any store.
 
 A `Store` reads synchronously and writes as an Effect: `save(id,
 snapshot)`, `remove(id)` and `saveClients(json)` each return
-`Effect<void, unknown>`, run at once. A write that completes at once
+`Effect<void, unknown>`, run at once. Each submitted invocation's record
+is an entry of its own (`~receipt/<handle>`, deleted with `remove` when
+its retention has passed; on SQLite a row of `shem_receipts`, indexed by
+its deadline), so a write costs one record however many are kept; a
+store without `ids` or `remove` keeps records in numbered slots
+(`~receipt-slot/<n>`), a freed slot saved empty and used again. The
+single clients entry (`saveClients`, `loadClients`) is read only to move
+a store from before into entries of their own. A write that completes at once
 (the memory and SQLite stores', on a free file) is used at once; one that
 suspends (a file another process holds the write lock of) closes an
 output gate until it ends. While it is closed, nothing that depends on
@@ -807,6 +822,109 @@ const call = yield* Invocation.attach(Counter)(receipt)   // any process
 const ended = yield* Invocation.cancel(Counter)(receipt)  // {cancelled, end}
 ```
 
+### Receipts and their retention
+
+A receipt's record is kept while its invocation runs and for the
+retention after its end, then deleted. The retention is
+`ShemProvider.ReceiptRetention`, a `Context.Reference` read when a
+provider is built (24 hours when not given); Cloudflare's and Golem's
+`host` take it as `receiptRetention`, as no Layer builds them. A
+submission may ask for its own with `Invocation.withRetention`, up to
+the provider's maximum, `ShemProvider.MaxReceiptRetention` (7 days when
+not given; `maxReceiptRetention` on Cloudflare's and Golem's `host`).
+Over HTTP the submission's `Receipt-Retention` header carries it, in
+whole milliseconds; a value that is not is refused, 400. The
+laws, the same on every provider:
+
+- An attach that starts before the deadline (the end's time plus the
+  retention) is the invocation's call: it hears every element and the
+  end, however long it is read after the deadline.
+- Over HTTP, one attach request waits at most `ATTACH_BOUND` (50 s) for
+  the end, the same on every provider (decision 517). Past it, the
+  router lets the invocation run on and answers "still running" (below,
+  Events and HTTP). `Http.provider`, `shem attach` and the MCP server's
+  `attach` then attach again until the end, so the caller still hears
+  every element once and the end, and never a provider's own timeout.
+  50 s is below the smallest request limit between a client and a Shem
+  router: Golem cuts a raw HTTP handler at 300 s; nginx's
+  `proxy_read_timeout` and AWS's Application Load Balancer's idle
+  timeout default to 60 s; Cloudflare documents no limit for a Worker
+  while its client stays connected (its 125 s applies to an origin, and
+  is unverified for a Worker's answer); Node's `server.timeout` is 0.
+  The bound is provisional. A long call costs one request per bound.
+- An attach that starts at or after the deadline fails with
+  `Invocation.ReceiptNotFound` (`{ actor, method, handle }`, in the
+  attached call's error type), before any element, whether or not the
+  record has been deleted yet: the deadline decides, not the storage.
+  So does a receipt whose handle was never submitted, and one holding
+  another method's or actor type's handle.
+- A caller attached before the deadline reads on while it lives. Its
+  runtime renews its lease regardless of how fast it reads. A caller
+  whose renewals stop for `CALLER_LEASE` (10 s) is gone: its record
+  follows the deadline, and if the caller returns, it hears
+  `ReceiptNotFound`. So no reader holds a record for ever. On memory
+  and SQLite the caller shares the provider's process and holds what it
+  was given, renewed by being alive; on Cloudflare its request holds
+  what it was given, and an aborted one holds nothing; on Effect
+  Cluster it sends the record's owner (its `ShemCall` entity) a
+  volatile `Renew` every `CALLER_RENEW` (1 s), which the owner writes
+  as `~rlease/<handle>` under its shard's fence once less than half a
+  lease is left, and the sweep holds the record while that lease is
+  live, so a record survives a shard move while its caller's renewals
+  reach the new owner within `CALLER_LEASE / 2 - CALLER_RENEW` (4 s);
+  on Golem its router or agent renews the lease as it polls, touching
+  while it holds what it has not read.
+- A record is never deleted before its deadline, and is deleted after
+  it within the provider's scheduler lateness (as a timer fires, never
+  early, late by what its provider's scheduler allows): memory and
+  SQLite sweep at the deadline; Effect Cluster within 1 s of it, or
+  within 2 s of a shard's taking when the shard changes hands (its
+  README); Cloudflare at the object's next alarm; and Golem at the
+  record's one look, set for the deadline, which its scheduler runs
+  within about 2 s. That lateness is each provider's, not a promise
+  Shem adds.
+- The deadline is stamped into the record when the end is recorded. A
+  restart keeps it, and a provider started past it deletes the record
+  at once, whatever its own retention.
+- `withRetention(effect, d)` keeps each record `effect` submits for `d`
+  after its end; one asking more than the maximum is kept for the
+  maximum; a provider whose default retention exceeds its maximum is
+  refused when it is built. Left out, the provider's retention applies.
+- Finding the records due costs what is due, not what is kept: memory
+  holds the deadlines in a heap, SQLite in an indexed table, Effect
+  Cluster in an indexed table of deadlines by shard, Cloudflare in
+  marks keyed by deadline, and Golem in each record's own timer. An
+  ended record leaves memory once it is saved (SQLite), and a startup
+  reads only the records still running.
+
+Records an earlier Shem version ended are not migrated: they get no
+deadline. Shem had no release before this change. (Decided by: John.)
+A store or Golem server used for development or tests before then is
+wiped rather than carried over; the format of the single clients entry
+from before is still read.
+
+```ts
+// a week, for receipts read by a nightly job
+const layer = ShemProvider.host(counter).pipe(
+  Layer.provideMerge(ShemProvider.persistent),
+  Layer.provide(Layer.succeed(ShemProvider.ReceiptRetention, Duration.days(7))))
+// one submission kept an hour, whatever the provider's retention
+const receipt = yield* Invocation.withRetention(c.add.submit({ by: 5 }), "1 hour")
+const call = yield* Invocation.attach(Counter)(receipt)
+yield* call.pipe(Effect.catchTag("ReceiptNotFound", (e) => Effect.log(`gone: ${e.handle}`)))
+```
+
+Effect Cluster's runners each sweep only the records of the shards they
+hold, and each deletion is fenced as any of the runner's writes is: a
+runner that has just lost a shard to another has its sweep's deletions
+refused, and the record stays for the shard's new holder.
+
+Golem deletes a record's agent through its REST API, so its `host`
+requires `cleanup`, and an agent whose `cleanup` gives no URL and token
+refuses to start, naming what is unset (`SHEM_GOLEM_API_URL`,
+`SHEM_GOLEM_API_TOKEN`). Releasing a receipt before its retention is
+ticket 35.
+
 A submitted invocation's actor keeps the elements and the end it sends
 the invocation until the client record holding them is saved, and sends
 them again when restored, so a store that refuses that save, and a
@@ -818,13 +936,18 @@ ends interrupted, and its record keeps that end, so every later attach of
 the receipt, and every other attachment still waiting, ends interrupted
 at once (on memory, SQLite, Effect Cluster, Cloudflare and Golem, and
 through `Http.provider`). An end the invocation
-reached before the interruption is its end.
+reached before the interruption is its end. An attach that answers
+"still running" at its bound has not gone away: it interrupts nothing.
+Where the attach is served in another process (Cloudflare's actor
+object), the bound is applied there: the attach ends there as left, in
+one answer, so leaving never rests on a second message arriving before
+the request's end (decision 662).
 A receipt of any of the definition's methods attaches (a union of them
 as a union of their calls). A receipt rebuilt from its parts attaches
 only to an invocation of its own method and actor type: one holding the
-handle of another method's invocation ends interrupted, as one whose
-handle was never submitted does (on every provider that has receipts,
-and through `Http.provider`). One limit:
+handle of another method's invocation fails with `ReceiptNotFound`, as
+one whose handle was never submitted does (on every provider that has
+receipts, and through `Http.provider`). One limit:
 a helper generic over a method key (`<K extends keyof D["methods"]>`)
 cannot pass its receipt to `attach`; write it generic over the signature
 instead.
@@ -842,9 +965,10 @@ interrupted and the actor serves the invocation no more; an attachment
 waiting keeps the elements it had. A call that had already ended
 answers its end with `cancelled: false` and is not changed, so a
 second cancel answers `cancelled: false` and the end the first left.
-A handle never submitted, or a receipt rebuilt with another method or
-actor type, answers `{ cancelled: false, end: { interrupted: true } }`
-and interrupts nothing, as `attach` treats it. On memory, SQLite,
+A handle never submitted, a receipt rebuilt with another method or
+actor type, or one whose record is past its retention, answers
+`{ cancelled: false, end: { interrupted: true } }` and interrupts
+nothing; its `attach` fails with `ReceiptNotFound`. On memory, SQLite,
 Effect Cluster, Cloudflare and Golem (Shem's own interruption, as a
 caller that goes away, not Golem's `cancel-invocation`), and through
 `Http.provider`, which sends the route (Events and HTTP, below); a
@@ -874,7 +998,11 @@ that provider, after any restart, at-least-once delivery included; after
 `{ cancelled: false }` the call ran, runs, or never existed (it fired, was
 cancelled before, or the id was never made; a provider that keeps a
 fired timer's record may add `fired`, its time). A cancel never stops a
-call that has begun: that is `Invocation.cancel` for a receipt. Exactly
+call that has begun. Nor does anything else: a triggered call (`trigger`
+or `triggerAt`) has no receipt, since only a method call's `.submit`
+makes one, so a function's triggered or timed call that has begun runs
+to its end on every provider (memory, SQLite, Effect Cluster,
+Cloudflare, Golem); `Invocation.cancel` stops a submitted call. Exactly
 one of a cancel and the timer's firing has the timer, so a cancel raced
 against the firing answers `true` exactly when the call never runs. On
 memory and SQLite the timer leaves memory and then the store, and the
@@ -885,8 +1013,10 @@ gives no id keeps a timer no cancel reaches (its reference answers
 and its router answers 501. A composite's or an intercepted client's
 `triggerAt` runs in the caller's process (Composition), and its
 reference is cancelled there, by that process only. Pending timers are
-listed by `shem calls --kind timed`, each with its reference, and an
-actor's by `shem inspect` (The command line). Timers inside an actor
+listed by `shem calls --kind timed`, each with its reference: a
+function's in any listing, an actor's with that actor and key in scope
+(`shem calls <actor> <key>`), and by `shem inspect` (The command line). Timers
+inside an actor
 (`Timer.Sleep`, a durable schedule) are its own state, changed by its
 methods, and not cancelled from outside.
 
@@ -897,11 +1027,10 @@ message to the entity that keeps it, handled in turn with the timer's
 copies (Cluster's message storage is not read; its protocol is 2, so
 stop every runner of protocol 1 before starting it); Cloudflare deletes
 the timer from its object's storage in one write under the lock its
-alarm holds; Golem's router keeps a timed call in a `ShemTimer` agent
-of its own, whose `cancel` and scheduled `fire` Golem runs one at a
-time, while a `triggerAt` made inside a Golem actor or function worker
-answers a reference that cancels nothing, and Golem lists no timers
-yet.
+alarm holds; Golem keeps an actor method's timed call among the actor's
+own timers, by its id, and a function's in a timed worker of its own,
+whose `cancelTimed` and scheduled `run` Golem runs one at a time, the
+cancel a record `run` reads first.
 
 ### Deploys
 
@@ -915,6 +1044,38 @@ actor at once, and the tests check only the promise. A function call in
 flight ends with one run, of the old code or the new, or is interrupted
 (the rule above). An actor type or function the new code no longer has waits for
 a host or an implementation, as any request to one not hosted yet does.
+
+Upgrading Shem itself across a deploy is no exception, and no
+compatibility with earlier Shem versions is kept: a provider's own
+agents speak their Shem's protocol to each other, so on Golem a call
+between Shem's agents of two Shem versions is refused by name
+(`ShemProtocolRefused`, the agent and method named), never read in
+another shape, and no agent fails for it. An agent the deploy has not
+moved yet has its calls refused until the deploy's move reaches it.
+
+A Shem upgrade that changes a provider's protocol is a boundary. On
+Effect Cluster and Cloudflare, work in flight across it may be lost: a
+tell, a timer's call, an open call, a provider's own message; on Golem,
+`shem deploy golem` drains it first (below), so nothing accepted is
+lost. On every provider none of it is ever read in another shape; each
+thing dropped is named in the log (the agent or entity, what it was,
+both protocols); and a caller waiting for
+a dropped call fails by name, `Unavailable` with the reason
+`ProtocolRefused`, rather than waiting on; so does an operation of
+yours that meets such an agent, such as cancelling a timer it keeps,
+attaching to a receipt it holds or calling it (`ran: false`: nothing
+was done; a refusal is never read as "no such actor"; the
+`Unavailable` names your actor or function, and its `detail` the
+call, the refusing agent and both protocols). On Golem a refusing
+agent tells the call's origin, which ends the call; what meets such an
+agent there is a kept timer or record, which its holder recovers. On
+Effect Cluster every
+persisted message carries its protocol and one of another is dropped,
+its caller told; the first runner of a new protocol drops the working
+records the earlier one left (calls, timers, read marks), named one by
+one and counted by kind, while actors' snapshots keep their state. To
+lose nothing there, let work drain before upgrading Shem: no open calls,
+no timers due during the upgrade.
 
 Each snapshot carries a fingerprint of the Schemas that wrote it. One
 written by other code (or by a Shem from before fingerprints) is read
@@ -963,9 +1124,12 @@ tagged union, `UnavailableReason`:
 | `ArgumentUndecodable` | its argument does not decode (`method?`, `detail`) |
 | `ElementUndecodable` | an element does not decode (`from`: caller or callee) |
 | `EndUndecodable` | the call's end does not decode (`method?`, `detail`) |
-| `NotMoved` | an older Golem router could not move the agent (`detail`) |
-| `NotStarted` | it did not start in the first-call bound (no element, no end) |
+| `NotStarted` | it did not start in the first-call bound, and did not run |
+| `Unconfirmed` | the provider cannot confirm the call's outcome (`detail`) |
 | `StoreRefused` | the store kept refusing the call's turn (`detail`) |
+| `ProtocolRefused` | its callee speaks another Shem protocol (`detail`) |
+| `Exhausted` | the provider's pool is all in use (`resource`, `limit`) |
+| `Deploying` | a deploy across Shem's protocol (`retryAfter`, seconds) |
 
 Its `ran` says whether the call had begun. It is `false` only where the
 code proves the callee did nothing of the call, because it was refused
@@ -975,53 +1139,94 @@ the call may have run: an invocation open since before the deploy, or an
 element or end of a call under way. The two are separate because one
 reason comes either way: a removed method ends a new call of it
 (`ran: false`) and an invocation of it opened under the earlier code
-(`ran: true`). A function or method that dies of a call's `Unavailable`
-passes it on to its own caller with the same reason and `ran: true`,
-since it ran. `why` gives the reason in words, and the message has both.
+(`ran: true`). Two reasons fix `ran` (decision 596): `NotStarted` is
+always `ran: false` (the provider knows the call never began), and
+`Unconfirmed` always `ran: true` (the provider cannot confirm the
+call's outcome: it may have run, in part). Neither is made with a `ran`
+to give (`ShemProvider.notStartedFields`, `unconfirmedFields`), so a
+`NotStarted` that ran does not type-check, and one on the wire does not
+decode. `why` gives the reason in words, and the message has both.
+
+`ran` is always about your own call. When a function you called dies of
+an `Unavailable` one of its own calls met, you hear it passed on:
+`kind`, `name` and `reason` still say what was unavailable (through a
+chain, the innermost), `via: "callee"` says it was a call your call
+made, and `ran` is `true`, since your call ran. Its message says so:
+
+```text
+Unavailable: a call it made, of the function stamp (Golem did not start
+an agent the call needs in time; it may have run, in part)
+```
+
+So `via` set means `ran: true`, and `NotStarted` or `Unconfirmed`
+without it keep their own `ran`. A passed-on `Unavailable` always keeps
+`via: "callee"`, whatever its reason: an `Exhausted` or a `NotHosted`
+your function's own call met reaches you marked as passed on, never as
+if your call had met it (the unhappy property's via law, over every
+reason). An actor's call that meets one hears
+the end as interruption, as it hears any defect of its callee.
+
+What it names is its `kind` and `name`: your actor or function
+(`actor`, `function`, the definition's name: "the actor desk"), or,
+where no call of yours owns what failed, a piece of Shem's own work
+(`shem`, named as what it is, "Shem's record ShemInbox(...)"), as an
+inspection listing meets one on Golem.
 
 The retry law: a call that ended `Unavailable` with `ran: false` did
 nothing, so making it again is as safe as making it the first time, for
 any method (it is `Unavailable` again until code that serves it runs).
 One with `ran: true` may have had its effects, so make it again only if
-the method is idempotent, or with the same idempotency key. On the wire
-and over HTTP the end carries both (`{ _tag: "Unavailable", kind, name,
-reason, ran }`). Every provider gives the same pair for the same case, as
+the method is idempotent, or with the same idempotency key
+(`Idempotency.withIdempotencyKey`): an `Unconfirmed` call, or one passed
+on, is retried so, never blindly. On the wire and over HTTP the end
+carries them all (`{ _tag: "Unavailable", kind, name, reason, ran,
+via? }`). Every provider gives the same pair for the same case, as
 its deploy tests check (`unavailable (ran): ...` and
 `unavailable (not run): ...` in `deploys-app.ts`'s `describe`).
 
 A caller is never left waiting for a callee that never starts. Each
-provider bounds the wait for what a call needs to start (its
-first-call bound), derived from how long a start lawfully takes there,
-and a call past it ends `Unavailable` with `NotStarted`. Memory and
-SQLite refuse a call to an actor or function that is not there before
-making it (`NotHosted` or `NotRegistered`, `ran: false`), so they never
-wait. Effect Cluster bounds a call from Effect code by the time a
-shard's runner can take to be noticed gone and the shard taken on:
-twice the lock's lapse, the runner check, the assignment read and the
-message poll, 37 s under `shardingDefaults` (`ShemCluster.startBoundOf`
-gives it for other settings). A call no runner has opened by then, its
-shard held by none, is fenced in the store (`Store.swap`), so it never
-opens later: `ran: false`. Cloudflare bounds a call's wait for its
-Durable Object's answer, when it opens the call and whenever it
-reconnects after the object was lost, at 60 s: twice the 30 s an object
-may hold off its requests while it starts. The Worker cannot tell
-whether the object opened the call, so there it is `ran: true`.
-`NotStarted` means literally that: the caller had no element and no end
-of the call. A call that has started is bounded too, by its provider's
-mid-call bound: how long its caller waits to reach the call's host
-again once it is lost (a Cluster runner gone with no runner holding its
-shard, a Cloudflare Durable Object evicted and not reached again),
-derived as the first-call bound is from how long the host lawfully
-takes to come back. Past it, a caller that has had elements hears
-interruption, as a caller whose run was lost after an element does on
-every provider, and one that has had none hears `Unavailable`
-(`NotStarted`, `ran: true`: the call had started). The call itself
+provider bounds the wait for what a call needs to start (its first-call
+bound), derived from how long a start lawfully takes there, and a call
+past it ends `Unavailable`: `NotStarted` where the provider knows the
+call never began, `Unconfirmed` where it cannot tell. Memory and SQLite refuse a
+call to an actor or function that is not there before making it
+(`NotHosted` or `NotRegistered`, `ran: false`), so they never wait.
+Effect Cluster bounds a call from Effect code by the time a shard's
+runner can take to be noticed gone and the shard taken on: twice the
+lock's lapse, the runner check, the assignment read and the message
+poll, 37 s under `shardingDefaults` (`ShemCluster.startBoundOf` gives it
+for other settings). A call no runner has opened by then, its shard held
+by none, is fenced in the store (`Store.swap`), so it never opens later:
+`ran: false`. Cloudflare bounds a call's wait for its Durable Object's
+answer, when it opens the call and whenever it reconnects after the
+object was lost, at 60 s: twice the 30 s an object may hold off its
+requests while it starts. The Worker cannot tell whether the object
+opened the call, so there it is `Unconfirmed` (`ran: true`). Golem
+fences a function's run in its pool inbox before its deadline; a run
+whose refusing fence the inbox does not answer in time may yet begin, so
+it too is `Unconfirmed`, as is a call whose worker or call inbox is
+deleted by hand mid-call, and one whose router's poll of its inbox
+fails or goes unanswered for 50 s (provisional). (On Golem, the detail
+names a pool inbox's deletion only on a best-effort basis: Golem shows
+no deleting state, so a poll that meets the inbox mid-deletion names its
+own failure instead; the end is the same.) `NotStarted` means
+literally that: the caller
+had no element and no end of the call, and the provider knows it never
+began. A call that has started is bounded too, by its provider's
+mid-call bound: how long its caller waits to reach the call's host again
+once it is lost (a Cluster runner gone with no runner holding its shard,
+a Cloudflare Durable Object evicted and not reached again), derived as
+the first-call bound is from how long the host lawfully takes to come
+back. Past it, a caller that has had elements hears interruption, as a
+caller whose run was lost after an element does on every provider, and
+one that has had none hears `Unavailable` (`Unconfirmed`, `ran: true`:
+the call had started, and how far it went is not known). The call itself
 goes on where it runs, as one whose caller went away. Effect Cluster's
 is 47 s under `shardingDefaults` (`ShemCluster.midCallBoundOf`: the
 first-call bound plus the 10 s a poll waits for news); Cloudflare's is
-60 s (`MID_CALL_BOUND`), counting only the time the object is away.
-Each runner or Worker can set its own, at most 15 minutes, the time an
-end is kept for a caller away:
+60 s (`MID_CALL_BOUND`), counting only the time the object is away. Each
+runner or Worker can set its own, at most 15 minutes, the time an end is
+kept for a caller away:
 
 ```ts
 // Effect Cluster (code/shem-cluster): this runner's callers
@@ -1047,15 +1252,109 @@ protocol each speaks in the store, with its atomic compare and set
 cannot both start (the Cluster provider's README). Cloudflare: each Durable
 Object adopts the new Worker when it next starts. Golem keeps each agent
 on the revision it was made with until it is updated, so Shem's deploy
-(`npm run deploy` in `shem-golem`) moves every actor's agent to the new
-revision (a manual update from Shem's snapshot, applied when the agent
-next wakes) and idle function workers with it, and says loudly which it
-could not move; a function call already running finishes on the code it
-began with there. `npm run deploy -- --skip-agent-updates` skips that
-step, leaving each agent on its revision until a later deploy moves it.
-An agent the deploy has not moved yet serves on its old code: the
-router sends a request to it where it is and moves nothing. An actor
-refuses a wire from a Shem helper of another protocol,
+(`npm run deploy` in `shem-golem`) moves every Shem agent to the new
+revision by a snapshot update (Golem's manual update: the agent's
+snapshot saved on its old code and loaded on the new, never a replay of
+its history, which an agent of another protocol would refuse): actors,
+function workers and Shem's own helpers (inboxes, senders, logs,
+wakers). An owner and its wakers (an actor's, for its timers; a record's,
+for its deadline) move as one: each waker after its owner, and none whose
+owner stays behind, as a waker refuses a wake-up from an owner of the
+other protocol and nothing would arm it again. It says loudly which it
+could not move, a waker no owner accounts for among them: so a move
+onto code built before decision 672's actor tag, which names an actor's
+wakers, fails by name rather than splitting them from their actor. An
+agent
+mid-invocation (a function call running, a waker asleep) finishes on
+the code it began with, and is moved when it ends. A call sent during
+the move succeeds or fails by name (`Unavailable`, `ProtocolRefused`,
+where it meets an agent of the other protocol); none waits on.
+`npm run deploy -- --skip-agent-updates` skips that step, leaving each
+agent on its revision until a later deploy moves it.
+
+A Golem deploy across Shem's protocol drains first (decision 670).
+It shuts a gate: every new request is answered 503, `Unavailable` with
+the reason `Deploying` and a `Retry-After` (30 s), before anything of it
+is read or sent, and Shem's own new work waits (a timer coming due, a
+kept function call, a record's expiry). It then waits until nothing is
+in flight: two looks, 3 s apart, find no Shem agent running, suspended
+in a call or with invocations queued (but those the gate holds, an
+actor's waker asleep until its timer's time), and no worker slot held, within
+`--drain-bound` (120 s by default). Only then does it deploy, move every
+agent, and lift the gate. So callers get 503 `Deploying` for up to the
+drain bound and the move, and a timer due meanwhile fires once the gate
+lifts. If the work in flight does not end within the bound, the deploy
+deploys nothing, lifts the gate, names each agent still in flight with
+how long it has been, and exits 1: run it again with a longer
+`--drain-bound`, or let that work finish first. A deploy that does not
+cross a protocol shuts no gate.
+
+Such a deploy must go through `shem deploy golem` (or `npm run deploy`
+in shem-golem): a bare `golem deploy` shuts no gate and moves no agent,
+and its new code then answers every request 503 `Deploying` ("its move
+not done") until a `shem deploy golem` has moved the agents and
+recorded it. The gate is an environment secret, `shemDeploy`, that every
+Shem agent declares, so `golem.yaml` gives each environment a default
+for it (the `golem.yaml` that `shem deploy golem` writes has one for
+`local` and `cloud`, and it refuses to deploy to an environment whose
+manifest gives none, naming the lines to add):
+
+```yaml
+secretDefaults:
+  local:
+    shemDeploy: "{}"
+```
+
+Golem applies a default only to a secret with no value, never over one
+the deploy wrote. Each request reads the gate once, a host call served
+by Golem's executor, not an agent's RPC: about 4 ms a request idle and
+17 ms under load, measured on Golem 1.6.5. Two limits. A deploy from a
+revision whose Shem has no gate drains, but that code takes new work
+all the while, so the first such deploy can still lose work in flight;
+a rollback onto such a revision is the same (below). And how soon the
+gate reaches every agent is measured, not guaranteed: Golem bounds
+neither how soon a changed secret reaches an agent nor its scheduler's
+2 s round, so the drain's two looks are 3 s apart, past both and past
+the slowest reach measured, 400 ms under load.
+
+`shem rollback golem` across a protocol goes through the same gate, by
+the same code (decision 674): it shuts the gate and drains before its
+switch (`--drain-bound` as for a deploy; a drain that does not end
+switches nothing and exits 1), then switches, moves the agents and
+lifts the gate. It knows the target's protocol from a record the deploy
+keeps in the gate's secret, each deployment's protocol as its own
+reapers answer; a target with no record counts as a crossing, said with
+a warning.
+
+What the gate's `moved` guarantees: a reader of protocol p is admitted
+only while p ≤ `moved`. Every crossing, deploy or rollback, shuts the
+gate with `moved` one below the target's protocol, and lifts it to the
+target's protocol only once its move has finished and reported. So a
+deploy or rollback whose process dies keeps the gate shut: the lease
+lapses, but the target's code still answers 503 `Deploying`. Running it
+again finishes the move: the deploy again, or `shem rollback golem
+<deployment>` naming the deployment now current, which finishes the move
+without a switch (naming the current deployment is otherwise a usage
+mistake). A finished move opens the gate even when it left agents
+behind: each is named, the command exits 1, and each keeps its own code
+with its helpers (decision 672), wires across protocols to it refused by
+the protocol guard (decision 509). The lift also records `kept`: the
+component and revision of every agent the move left off its target,
+whether queued mid-invocation, failed or held (decision 677). A reader
+whose own component and revision `kept` lists is admitted past `moved`
+once no lease is live. So an agent a rollback leaves above the target,
+such as a waker held in its wake through the move, finishes that
+invocation on its own code and then takes its queued update; without
+`kept` it would wait behind the gate for good. A shut carries no `kept`.
+A rollback onto code built before the
+gate is said with a warning: that code reads no gate once it is current,
+so nothing holds new work off while its agents move. One onto code built
+before the actor tag is said too: the move cannot tell its wakers'
+owners, so each waker fails the move by name.
+An agent the deploy did not move serves on its old code, its calls and
+its own timers included, until it is moved: the router does not check a
+target's revision, and `shem deploy golem` exits 1 when the deploy
+leaves an agent behind. An actor refuses a wire from a Shem helper of another protocol,
 and says so, as Cluster refuses a runner of another protocol.
 `test/deploys.ts` and the deploy property (`test/properties/deploys.ts`)
 check this on memory and SQLite, and each provider runs the same cases.
@@ -1065,8 +1364,11 @@ check this on memory and SQLite, and each provider runs the same cases.
 The same actors and functions run on every provider. Each runs actors
 through the same host and function calls through the same executor
 (`executeCall` in `shem/provider`): Effects and streaming Channels alike,
-so harnesses run everywhere; a crashed implementation is reported as a
-defect and its call ends as interrupted. What a streaming call's caller
+so harnesses run everywhere; a crashed implementation, a function's or
+an actor handler's, is reported as a defect and its call ends as
+interrupted, in one report on every provider: `<function>: a defect;
+its call ends interrupted: <defect>`, or `<actor>/<key> <method>: ...`
+for an actor (decision 636). What a streaming call's caller
 holds unread is bounded the same way on memory, SQLite, Cloudflare,
 Effect Cluster and Golem (`internal/bounds.ts`, see Clients). A timer or a
 triggered call never ends before its time on any provider: a fractional
@@ -1074,6 +1376,35 @@ time is rounded up to the whole millisecond a store keeps, and a
 provider waiting in Node uses `sleepUntil(at)` from `shem/provider`,
 which waits again when Node's timer fires a millisecond early by
 `Date.now()`.
+
+An attach over HTTP leaves at `ATTACH_BOUND`, its invocation running on
+(decision 517). By default `Http.handler` keeps the bound by its own
+clock. At the bound it sets the call's `Leave.leaving` (`AttachLeave`
+in `shem/provider`) and interrupts the call, and the provider lets the
+invocation go where it would have interrupted it. A provider that
+serves the attach in another process applies the bound there instead,
+so that leaving is that process's one answer, never a message sent
+beside the request's end, whose order the runtime may break (decision
+662). It does so through `AtBound`, given to its port's `start`
+(`atBound`), or, for an attach not built on a port, through the
+`Leave` read from the call's context. Such a provider:
+
+- takes the bound as the attach starts (`take()`, or `leave.taken =
+  true`), and `Http.handler` then does not leave by its own clock;
+- counts the bound (`bound`, ms) from the attach's start, and gives a
+  reconnect only what is left of it;
+- ends the attach exactly once: by its end (`end`) or by leaving
+  (`left()`, or `leave.leaving = true` and the call ended interrupted),
+  never both, and nothing is reported after either;
+- calls `left()` only once the place serving the attach has let it go
+  with its invocation running on, so that the request's abort, which
+  follows, interrupts nothing.
+
+The laws: an attach that left at its bound is answered "still running"
+with the elements it gave; its invocation runs on, and an attach after
+it hears its end. Cloudflare's actor object applies the bound itself
+(`{"left":true}`); memory and Effect Cluster decide leaving in process
+and keep `Http.handler`'s clock.
 
 | Provider | Program side | Callers outside |
 | --- | --- | --- |
@@ -1107,37 +1438,79 @@ const env = ShemProvider.remote({ actors: [Counter] }).pipe(
   Layer.provideMerge(Http.provider("https://shem.example.com")))
 ```
 
-Golem and Cloudflare host actors for their platforms' callers, with the exit and,
-for streaming methods, the elements in order. Golem's router also takes a
-receiving method's argument and elements as an NDJSON body read as it
-arrives (`{"argument": ...}`, then `{"element": ...}` lines), answering
-NDJSON, and serves creation and receipts: a submitted invocation's record
-is its inbox agent, kept (never deleted), which holds its elements and
-its end, so a receipt re-attaches any number of times, and a re-attached
-caller that goes away interrupts the invocation. It serves its
-component's functions at `/fn/<name>` too, and answers `Http.handler`'s
-statuses for every actor type its component hosts or lists in `host`'s
-`remote` (the definitions of actor types other components host): 404
-for an id never created, 400 for an argument or key a definition
-refuses. It answers `Prefer: respond-async` (202 once sent) and, with a
-`Trigger-At` header, keeps the call in Golem until it runs: a function's
-as a scheduled invocation of a new worker agent, an actor method's as a
-scheduled delivery to its agent, each with the `Idempotency-Key`. A
-lookup or call of an id never created leaves no agent behind (the one
-Golem makes to address it has itself deleted, given `cleanup`). On
-Golem a function's implementation uses the whole client API in its
-worker agent (calls and creations, other functions, receipts,
+Golem and Cloudflare host actors for their platforms' callers, with the
+exit and, for streaming methods, the elements in order. Golem's router
+also takes a receiving method's argument and elements as an NDJSON body
+read as it arrives (`{"argument": ...}`, then `{"element": ...}` lines),
+answering NDJSON, and serves creation and receipts: a submitted
+invocation's record is its inbox agent, kept while the invocation runs
+and for the retention after its end (then deleted through Golem's REST
+API), which holds its elements and its end, so a receipt re-attaches any
+number of times until then, and a re-attached caller that goes away
+interrupts the invocation. It serves its component's functions at
+`/fn/<name>` too, and answers `Http.handler`'s statuses for every actor
+type its component hosts or lists in `host`'s `remote` (the definitions
+of actor types other components host): 404 for an id never created, 400
+for an argument or key a definition refuses. It answers `Prefer:
+respond-async` (202 once sent) and, with a `Trigger-At` header, keeps
+the call in Golem until it runs: a function's as a scheduled invocation
+of a new worker agent, an actor method's as a scheduled delivery to its
+agent, each with the `Idempotency-Key`. A lookup or call of an id never
+created leaves no agent behind (the one Golem makes to address it has
+itself deleted, given `cleanup`). On Golem a function call runs on one
+of its component's pooled worker agents (64 by default, never deleted,
+each claimed for one call at a time), and its implementation uses the
+whole client API there (calls and creations, other functions, receipts,
 triggers), its definitions resolved against what its component hosts,
-lists in `remote` or serves; its
-`triggerAt` (`Fn.client(F).triggerAt`, made in a function's worker
-agent) is a Golem scheduled invocation of a new worker agent, which runs
-the call at its time through the implementation its caller saw, with its
-key; Golem keeps it until the call has ended. Golem
-keeps every agent it makes, so its `host` deletes each call's helper
-agents (waiter, inbox, function worker and input, the router request's
-own) through Golem's REST API once the call ends, given `cleanup` (its
-URL and a token; `cleanupFromEnv` reads them from the environment).
-Effect Cluster keeps every
+lists in `remote` or serves; its `triggerAt` (`Fn.client(F).triggerAt`,
+made in a function's worker agent) is kept in one of 16 timer agents, a
+Golem scheduled invocation of which runs the call at its time on a
+pooled worker, through the implementation its caller saw, with its key.
+Pooled workers and timer agents snapshot at the end of every
+invocation, so a recovery replays at most the run under way, never an
+earlier one: a resume that replayed a worker's whole history took 3.6 s
+for 4232 entries, and could stop for good in an earlier run's record
+(G69). Golem has no call by which an agent snapshots itself when it
+chooses (G71), so the bound is the policy's, every invocation. On Golem
+1.6.4 a count of more than one could be reset before it was reached
+(G61); 1.6.5 counts per agent. A call's
+inbox and its input are slots of the component's pool inboxes, never
+deleted. The pools' sizes are one `host` option, `pool: { inboxes,
+slots, workers }`: 16 inbox agents of 64 slots each and 64 workers by
+default. They are capacity, not semantics. A call that finds every
+slot, or every worker, held for its first-call bound ends `Unavailable`
+with the reason `Exhausted` (`ran: false`; 503 with `Retry-After` over
+HTTP, as any call that did not run is answered 503), and never runs on
+an agent of its own. `Exhausted` means the provider heard every claim
+agent of the pool answer that every slot was held: a claim the bound cuts
+before then ends the call `NotStarted`, and no round of claims starts
+that cannot finish before the bound. Golem keeps
+every agent it makes, so its `host` can have a call's other helper
+agents (its record, its waker) delete themselves through Golem's REST API
+once the call ends, given `cleanup` (its URL and a token;
+`cleanupFromEnv` reads them from the environment) and `deleteHelpers:
+true`. That switch is off by default until Golem fixes two of its bugs
+around deletion (G32, G38): helpers are kept, and a receipt still lapses
+at its deadline. A function that awaits a Golem promise itself
+(`Agents.Promises.await` in its own code) must complete it before it
+returns, on any exit: Golem does not finish an invocation while an await
+it started is pending (G52), so a run interrupted in one leaves its
+worker suspended for good. Nor should the await be interrupted at all.
+Shem interrupts a run that is cancelled, fenced or left by its caller.
+An interrupted promise await stays open, and a later replay of its
+worker can stop for good where Golem delivered its completion (G69). So
+await a promise uninterruptibly, to its completion, and to stop it
+early, complete the promise rather than interrupt its await. Shem
+awaits and completes its own promises so, and starts no await of a
+promise once its release has begun, so a completion that fails leaves
+no await open on it. The same holds for a
+function's own durable sleeps and calls: a cancel, a fence or a caller
+gone interrupts the user's run, and a sleep or RPC cut that way is
+recorded as cancelled, an ordering a later replay can fail to reproduce
+(G69's fourth sighting). Shem's own loops inside a run (its input poll
+and its caller watch) are never cut: they sleep in steps of 250 ms and
+end at the next step once the run has ended. The Golem provider's page
+has an example. Effect Cluster keeps every
 wire as a persisted cluster message, so actors, function calls and
 timers move to another runner when theirs ends; every runner hosts the
 same actor types and functions, and each collects what finished (a
@@ -1149,44 +1522,41 @@ per file per process: `node:sqlite` waits for a lock synchronously, so a
 second connection writing during a transaction stopped the thread and
 failed "database is locked". The store's writes wait for another
 process's lock without blocking the event loop: each is tried with no
-busy timeout and tried again after a pause (2 ms, doubling to 50 ms),
-in order, so a busy file holds the runner's output back but never
-answers a caller with "database is locked". A write of an actor or call
-waits no longer than its runner's lease of the shard: once that lapses
-the write is refused (`Fenced`) and the entity stops there. An actor or
-call has one owner at a time there too, as on Cloudflare and Golem: a
-runner that stalls past its lease (15 s, so a runner gone is noticed in
-about that) while another takes its shards over writes nothing more of
-what it held. Each shard
-has a generation, moved on when a runner other than the last takes it
-(or the last takes it back after its lease lapsed);
-an activation takes it under a check that the shard's lock is this
+busy timeout and tried again after a pause (2 ms, doubling to 50 ms), in
+order, so a busy file holds the runner's output back but never answers a
+caller with "database is locked". A write of an actor or call waits no
+longer than its runner's lease of the shard: once that lapses the write
+is refused (`Fenced`) and the entity stops there. An actor or call has
+one owner at a time there too, as on Cloudflare and Golem: a runner that
+stalls past its lease (15 s, so a runner gone is noticed in about that)
+while another takes its shards over writes nothing more of what it held.
+Each shard has a generation, moved on when a runner other than the last
+takes it (or the last takes it back after its lease lapsed); an
+activation takes it under a check that the shard's lock is this
 runner's, and every write to Shem's store is a compare-and-set on it, so
 the stale runner's writes are refused and the entity is stopped there
-(`Fenced`). There, what a
-caller sends a function call is answered as it comes, so an entity's
-mailbox never fills, and kept in Shem's store until the call is over,
-so a run again gets all of it, however its runner died; a later run
-heard as interruption is stopped; each call numbers its own runs, so the
-store needs no atomic increment; and a process stopped or killed before
-it tells its calls' records it went away is noticed by its lease, ten
-seconds after it stopped renewing it, and its calls still running are
-then treated as if their callers had gone away: each invocation
-interrupted, so a process only stalled that long hears interruption of
-invocations that were interrupted, never of ones that run on; a call
-that had ended keeps its record, end and all, for 15 minutes (as
-Cloudflare keeps an end for a caller away), so a stalled process that
-resumes hears its end, as on memory and SQLite
-(`ShemCluster.provider` needs the
-cluster's `MessageStorage` for this, as well as `Sharding`). A function's
-`triggerAt` is a persisted message too, kept until the call has ended,
-so it runs after a restart (at least once, with its idempotency key),
-through the function's implementation there, waiting until there is
-one, as on SQLite. A stream element that arrives after its call's
-record was collected is dropped however late it comes: the caller opens
-the record before it sends the invocation.
-On Cloudflare, a function's implementation that triggers a function at
-a time (`Fn.client(F).triggerAt`) has the call kept in its function
+(`Fenced`). There, what a caller sends a function call is answered as it
+comes, so an entity's mailbox never fills, and kept in Shem's store
+until the call is over, so a run again gets all of it, however its
+runner died; a later run heard as interruption is stopped; each call
+numbers its own runs, so the store needs no atomic increment; and a
+process stopped or killed before it tells its calls' records it went
+away is noticed by its lease, ten seconds after it stopped renewing it,
+and its calls still running are then treated as if their callers had
+gone away: each invocation interrupted, so a process only stalled that
+long hears interruption of invocations that were interrupted, never of
+ones that run on; a call that had ended keeps its record, end and all,
+for 15 minutes (as Cloudflare keeps an end for a caller away), so a
+stalled process that resumes hears its end, as on memory and SQLite
+(`ShemCluster.provider` needs the cluster's `MessageStorage` for this,
+as well as `Sharding`). A function's `triggerAt` is a persisted message
+too, kept until the call has ended, so it runs after a restart (at least
+once, with its idempotency key), through the function's implementation
+there, waiting until there is one, as on SQLite. A stream element that
+arrives after its call's record was collected is dropped however late it
+comes: the caller opens the record before it sends the invocation. On
+Cloudflare, a function's implementation that triggers a function at a
+time (`Fn.client(F).triggerAt`) has the call kept in its function
 object's storage, its alarm set for its time, until the call has ended
 (at least once, with its idempotency key, as on SQLite); and a submitted
 invocation's record is kept in its actor's object, written with its
@@ -1195,9 +1565,9 @@ as on memory: it calls and creates actors (the one awaiting it too),
 calls another function (`ShemProvider.remote`, the implementation the
 `functions` Layer builds or registers), streams, sends elements, submits
 and attaches receipts, and triggers calls (one at a time is kept by its
-actor's object). Its calls carry its key and are interrupted when it is; one
-whose object is evicted mid-call runs the function call again, with its
-key (at least once, as an eviction of the function object does).
+actor's object). Its calls carry its key and are interrupted when it is;
+one whose object is evicted mid-call runs the function call again, with
+its key (at least once, as an eviction of the function object does).
 
 ## Policies, timers and budgets
 
@@ -1401,16 +1771,57 @@ has no UTF-8 to percent-encode; `define` refuses them.) A key
 holding `/`, `\` or a control character (which some gateways refuse in a
 path, Golem's among them) may instead travel as `~` and its UTF-8 in
 base64url; `Http.provider` sends it so, and every router reads both
-forms. Statuses: 200 (result), 422 (error), 409 (interrupted), 500
-(defect), 400 (a body that is not JSON or does not decode, a key that
-does not decode, a body for a method that takes none). The rest of the
+forms. Statuses: 200 (result), 422 (error), 409 (interrupted, and a
+call whose implementation crashed: its defect is logged on the host and
+the call ends interrupted, on every provider, decision 636), 500 (a
+defect of the server's own), 400 (a body that is not JSON or does not
+decode, a key that does not decode, a body for a method that takes
+none). An `Unavailable`
+end, `{"defect": ..., "unavailable": {...}}`, is answered by whether the
+call ran, not by its reason, so a status alone says whether sending the
+call again is safe: 503 if it did not run (`ran: false`, such as
+`NotStarted`, or `Exhausted`: the provider's pool for calls in flight is
+all in use, its `resource` `inbox` or `worker` and its `limit` the
+pool's size, which adds `Retry-After`; or `Deploying`: the provider is
+deploying a change of Shem's protocol, its `retryAfter` the seconds to
+wait, given as `Retry-After` too), 500 if it may have (`ran:
+true`: `Unconfirmed`, or anything a call it made met, `via: "callee"`).
+Every provider answers so (decision 635). The rest of the
 client API has routes of its own. `POST /<actor>` creates an actor, its
 body the constructor's argument, and answers `{ "key": ... }`.
 `POST /<actor>/<key>/<method>/receipts` submits, its body the argument
-(and the `Idempotency-Key` the invocation's), answering 202 with the
+(and the `Idempotency-Key` the invocation's, and `Receipt-Retention`,
+whole milliseconds, its record's retention, capped at the provider's
+maximum: any other value is 400, as `Http.provider` sends what
+`Invocation.withRetention` asks), answering 202 with the
 receipt (`{ actor, method, handle }`) once the invocation is kept;
 `POST /<actor>/<key>/<method>/receipts/<handle>` re-attaches, answered
-as the call is (409 for a handle never submitted).
+as the call is, or 404 with `{"error":{"_tag":"ReceiptNotFound",
+"actor":{...},"method":...,"handle":...}}` when no record is kept (never
+submitted, another method's, or past its deadline; a stream's
+re-attach too, answered once its record is found), which
+`Http.provider` fails the call with as `ReceiptNotFound`. A stream's
+re-attach whose record goes under it after it answered 200 (its reader
+stopped reading for longer than its lease past the deadline, or its
+provider lost the reader's place and found the record past its deadline
+on reconnecting) cannot change its status, so it ends with that same
+body as its last line, after the elements it had (`{"element":1}`, then
+`{"error":{"_tag":"ReceiptNotFound",...}}`); the invocation is not
+interrupted, only that reader's view of it ends, and attaching again
+answers 404. `Http.provider` fails the call with `ReceiptNotFound`
+after handing on those elements, on every provider (memory, SQLite,
+Effect Cluster, Cloudflare and Golem, decision 391).
+A re-attach with no end within `ATTACH_BOUND` (50 s, decision 517)
+answers "still running", its invocation going on, nothing interrupted:
+202 `{"running":{"elements":0,"received":0}}` for a call that neither
+streams nor receives, or, for one that does, that object as the last
+line of its stream, after the elements it wrote
+(`{"running":{"elements":n,"received":m}}`: `n` the elements written,
+`m` the elements of the caller's that reached the invocation). The
+caller attaches again: that answer gives every element again from the
+first, so it skips the `n` it heard, and it sends again what it sent
+after the first `m`. `Http.provider`, `shem attach` and the MCP server's
+`attach` do this themselves, so their callers see one call.
 `POST /<actor>/<key>/<method>/receipts/<handle>/cancel` interrupts the
 submitted call, waits for its end and answers 200
 `{"cancelled": <bool>, "end": <end>}` (`Invocation.cancel`, Durability,
@@ -1562,7 +1973,9 @@ answers; Cloudflare the account REST API's List Objects, each object
 then asked for the name, times and turn it stores with each turn
 (waking it), needing an account id and API token (`host`'s `api`, else
 501); Golem the component's `Shem<D>` agents, from one paged
-`workers/find` listing through its REST API, each one's `created` its
+`workers/find` listing through its REST API (at most 10,000 of the
+component's agents: beyond that, 501 unsupported, `instead` `golem
+agent list`), each one's `created` its
 `createdAt` (no `active`: Golem keeps no last-active time), without an
 actor whose key is hashed into its agent id, needing `cleanup` (else
 501), whose reaping keeps never-created ids out. Listing agents is an
@@ -1605,8 +2018,8 @@ calls`, below), behind the same gate: submitted calls (receipts, running
 or ended), triggered calls not yet applied, and calls at a time not yet
 run, `{"calls": [...], "next"}` with `Cache-Control: no-store`. Each
 call is `{"kind", "target", "handle", "status"}`: `kind` `submitted`,
-`triggered`, `timed` or `open`; `target` `{"actor", "key", "method"}`
-or `{"fn"}`; `status` `running`, `pending`, or `ended` with `end`, its
+`triggered`, `timed`, `open` or `unread`; `target` `{"actor", "key",
+"method"}` or `{"fn"}`; `status` `running`, `pending`, or `ended` with `end`, its
 tag (`result`, `error`, `interrupted`, `defect`; not its value); `at`, a
 timed call's due time; `receipt`, a submitted call's, as `submit` gave
 it; `idempotencyKey`, `submitted` and `ended` (ISO 8601). The root
@@ -1615,8 +2028,24 @@ to actors of that type), `actor` and `key` (to that actor, adding the
 invocations it serves now as `open`), or `fn` (that function's);
 `state` (`pending`, the default: not yet ended; `ended`, receipts only;
 `all`); `kind` (repeatable); `idempotency-key`; and `limit` and `after`
-as for actors. Timed calls come first by due time, then the rest by
-handle, so paging repeats and skips nothing kept throughout. A query it
+as for actors. On Golem, a queued call whose envelope names a protocol
+this Shem does not read is listed as `unread`: `target` `{"agent",
+"actor", "key"}`, its handle Golem's idempotency key, and `unread` its
+reason (`protocol 4, unread`), never left out. So is one whose body
+Golem left out for its size: `unread` `body not recorded by Golem
+(<bytes> bytes) (G59: its start can't be matched)`, its handle the oplog
+index it was queued at, listed while Golem's count of the agent's
+pending invocations leaves room for it. A queued wake-up of Shem's own
+(a control wire) is no call and is not listed. An actor's timed calls
+are listed one actor at a time (`actor` and `key`), on every provider:
+an actor's timers are kept with it, so a wider listing would wake
+every actor to read them, and an
+inspection does not. A wider listing leaves them out and says so in
+`actorTimers` (`"an actor's timed calls are listed one actor at a time:
+give actor and key"`), present where it could have held one (not for a
+function, nor `state=ended`, nor kinds without `timed`). Timed calls come
+first by due time, then the rest by handle, so paging repeats and skips nothing
+kept throughout. A query it
 cannot read is 400 (`state=ended` with a kind that is never ended, `fn`
 with `key`, `kind=open` without a key, a key that does not decode), an
 unknown actor or function 404. A triggered or timed call leaves the
@@ -1630,8 +2059,10 @@ stored with them) and, natively, the unprocessed requests of Effect
 Cluster's message storage (`cluster_messages`, their submission time
 their snowflake id's), so any runner answers; Cloudflare one actor's
 object with no API, anything wider every object the account REST API
-lists (else 501); Golem answers 501 for now (its receipts are Golem
-agents, which it would list).
+lists (else 501); Golem its receipts and its functions' timed calls,
+which are agents, through Golem's REST API (`workers/find`, with
+`cleanup`; else 501; past 10,000 agents 501 unsupported, `instead`
+`golem agent list`), and one actor's timed calls from its agent.
 
 `GET /?events` follows the calls as they are delivered (`shem events`,
 below), behind the same gate: an NDJSON body, `Cache-Control:
@@ -1791,8 +2222,9 @@ shem skill --path                              # the skill for coding agents' fo
   prints the usage on stderr, and a mistake one line and where the
   usage is (exit 2). A streaming target cannot be triggered (refused
   with the module; over `--url` without it, stopped), and only an
-  actor's method can be submitted. A receipt never submitted ends
-  interrupted (exit 1), as over HTTP.
+  actor's method can be submitted. A receipt with no record (never
+  submitted, or deleted after its retention) fails with
+  `ReceiptNotFound` (exit 2), as over HTTP (404).
 - **Targets.** `<actor> <key> <method>`, or `fn/<name>` for a function
   (no actor name holds a `/`).
 - **Keys.** JSON is the constructor's argument (`'{"start":0}'`,
@@ -1899,13 +2331,28 @@ shem skill --path                              # the skill for coding agents' fo
   line per class (a case counts under every class its argument has) with
   its calls and counts by outcome (result, typed error grouped by value,
   interruption, defect, refused, timed out, a stream stopped at
-  `--max-elements`, default 100), then each finding: a defect, a 400 to
-  a generated argument (refused) or a call past `--timeout` (default
-  `10s`), with its case, seed, shape, argument (and key) and the `shem
-  call` line that repeats it (a fresh actor's as the actor its key makes,
-  `arg:`); `--json` gives one object (`target`, `seed`, `count`,
-  `classes`, `findings`). Exit 1 if any finding, else 0. On memory in
-  process it asks nothing; with `--url`, `--target` or a persistent
+  `--max-elements`, default 100), then each finding: a defect, an
+  interruption try did not ask for, a 400 to a generated argument
+  (refused) or a call past `--timeout` (default `10s`), with its case,
+  seed, shape, argument (and key) and the `shem call` line that repeats
+  it (a fresh actor's as the actor its key makes, `arg:`); `--json`
+  gives one object (`target`, `seed`, `count`, `classes`, `findings`).
+  try interrupts none of its calls, so an
+  interruption is a crash (a crashed implementation ends its call
+  interrupted, on every provider) or a provider stop: its finding reads
+  `interrupted, not by try (a crash or a provider stop; see the host's
+  log)`, the same on every provider. A defect finding is the server's
+  own 500 without `unavailable`: a result its Schema refuses, or the
+  server's own failure; in process (memory, SQLite) the host's log is
+  try's stderr, where the crash is a `shem:` line. An `Unavailable` (a
+  503, or a 500 or a stream's last line carrying `unavailable`) is the
+  provider's state, never a finding, whether its call ran or not: each
+  is listed apart (`N calls unavailable (not exercised)`, then
+  `unavailable: case 3 (seed 1), true: fn/slow Exhausted (ran: false)`;
+  in `--json`, `unavailable`, each with its case, shape, input, `kind`,
+  `name`, `reason`, `ran` and `via`). Exit 1 if any finding, else 0;
+  6 when every call was unavailable (nothing exercised). On
+  memory in process it asks nothing; with `--url`, `--target` or a persistent
   store it asks on a terminal (`[y/N]`) and needs `--yes` off one, and
   says on stderr how many fresh actors it left. It needs the module
   (the Schemas), and refuses a receiving target and a Schema with
@@ -1930,7 +2377,10 @@ shem skill --path                              # the skill for coding agents' fo
   that prints one key twice differs from one that prints two. Nothing
   else is: an error's words and JSON, the order of stream elements and
   the exit code must agree. `shem: note:` lines are shown on stderr
-  (named by provider) and not compared. stdout is the verdict:
+  (named by provider) and not compared, nor is a crash's log line, a
+  function's or an actor handler's (`shem: error: <what crashed>: a
+  defect; its call ends interrupted: ...`), which only a host in process
+  prints (decision 636); every other stderr line is. stdout is the verdict:
   `agree: memory, sqlite (exit 0)` and the common output, or `differ:`
   and the parts that differ, the providers grouped by identical output
   with each group's exit code, and a line diff of each differing part
@@ -1949,8 +2399,12 @@ shem skill --path                              # the skill for coding agents' fo
   for golem-local), named on stderr, the others still reported on
   stdout. `--keep` leaves each store and prints where (memory keeps
   nothing); without it nothing is left behind. `check -- try <target>
-  --seed s --json` compares the findings of the same generated calls
-  (`try` asks nothing there: the store is check's own). A difference
+  --json` compares the findings of the same generated calls (`try`
+  asks nothing there: the store is check's own): given no `--seed`,
+  check picks one and gives it to every provider, says it in a note
+  (`note: try's seed <n>, the same on every provider`), and its
+  `--json` verdict's `command` carries `--seed <n>`; a `--seed` given
+  is used as it is. A difference
   that is a documented limit (Durability) is reported all the same.
   Limits: one command per instance, so `create` then `call` the key, or
   `submit` then `attach`, cannot be compared yet (the receipt names an
@@ -2115,12 +2569,16 @@ shem skill --path                              # the skill for coding agents' fo
   submitted  error     counter create:7d7e... fail  c-91be...
   ```
 
+  A listing wider than one actor leaves the actors' timed calls out and
+  ends with `shem: note: an actor's timed calls are listed one actor at a
+  time: give actor and key` on stderr (`actorTimers` with `--json`).
+
   No argument: the whole application; `<actor>`: calls to that type;
   `<actor> <key>`: to that actor, with the invocations it serves now
   (`open`); `fn/<name>`: that function's. `--state` is `pending` (the
   default: not yet ended), `ended` (receipts whose calls ended, each
   with its end's tag) or `all`; `--kind` (`submitted`, `triggered`,
-  `timed`, `open`; repeatable) and `--idempotency-key` filter; `--limit`
+  `timed`, `open`, `unread`; repeatable) and `--idempotency-key` filter; `--limit`
   and `--after` page as `actors` does (a `more:` line on stderr when
   more remain). `--json` prints the route's document, each submitted
   call's `receipt` ready for `attach` (`jq -c '.calls[0].receipt' | shem
@@ -2134,10 +2592,13 @@ shem skill --path                              # the skill for coding agents' fo
   not decode; 3 no application answered; 4 401 or 403; 5 a 501 (a
   provider that cannot list that scope: Golem without `cleanup`,
   Cloudflare beyond one actor without its API token) or a Shem 405. On
-  Golem it lists receipts and calls at a time made through the router
-  (its helper agents, by one `workers/find` listing), and triggers
-  waiting in an actor's invocation queue (read from its agent's oplog),
-  not an actor's own timers or a `triggerAt` made inside an agent. In
+  Golem it lists receipts (its helper agents, by one `workers/find`
+  listing), calls at a time, whether made through the router or by
+  `triggerAt` inside an agent (a function's from the component's timer
+  agents; an actor's from its own timers, one actor at a time), each
+  with its timer reference until it fires or is cancelled, and
+  triggers waiting in an actor's invocation queue (read from its
+  agent's oplog). In
   process on memory it lists nothing, with a note pointing at `serve`;
   on SQLite, a timer already due may run as the application starts, and
   leave the list before it is read (a note says how much work starting took up).
@@ -2180,7 +2641,14 @@ shem skill --path                              # the skill for coding agents' fo
   the actor's agent (the words after `--` passed on) and maps each wire
   it applied (its `shem-event` line, the value from the `deliver` that
   carried it) and the snapshot after each invocation (the state after
-  its last turn; `{"omitted": <bytes>}` where Golem left the body out);
+  its last turn; `{"omitted": <bytes>}` where Golem left the body out;
+  a call whose envelope names a protocol this Shem does not read,
+  `{"unread": "protocol 4, unread"}`, a turn or wire sent of its own,
+  and an event `"wire": "unread"` in `shem events --golem`; Shem's own
+  wake-ups, the control wires core's `GOLEM_CONTROL_WIRES` names, such
+  as a `~tick` or a kept end's `~receipts`, no turn, no wire sent and
+  no event, as on Cluster and Cloudflare, a timer one fires a turn of
+  its own and a `~later` shown sent as the wire it carries);
   `--raw` prints Golem's entries unmapped. Memory, SQLite and
   Cloudflare keep the latest snapshot only, Cluster its inputs for an
   hour and no states: in process it exits 5 with the reason (at once,
@@ -2218,7 +2686,8 @@ shem skill --path                              # the skill for coding agents' fo
   fired, was cancelled before, or never existed), with `shem: the timer
   was not pending (...); nothing was cancelled` on stderr; exit 0 either
   way, so read `cancelled` (`| jq -e .cancelled`). A timer whose
-  reference was lost is found by `shem calls --kind timed --json`. Off a
+  reference was lost is found by `shem calls --kind timed --json` (an
+  actor's by `shem calls <actor> <key> --kind timed --json`). Off a
   terminal it needs `--yes`; on one it asks `cancel the timer <id> of
   <target>? [y/N]` on stderr. `--dry-run` prints
   `{"dryRun":true,"route":"POST ..."}` and sends nothing (`--yes` with it
@@ -2255,8 +2724,10 @@ shem skill --path                              # the skill for coding agents' fo
   during the swap wait. A build or load that fails keeps the previous
   code serving (`shem: reload failed: <first line>; still serving the
   previous code`); a Layer that fails leaves none, every request
-  answered 503 in plain text (a `shem` client exits 3) until the next
-  good change. A call in flight is cut (its client exits 3 with its
+  answered 503, an `Unavailable` `NotStarted` (`ran: false`) naming the
+  actor or function its path addresses, else Shem's `version switcher
+  (shem dev)` (a `shem` client exits 1; `shem try` lists it unavailable),
+  until the next good change. A call in flight is cut (its client exits 3 with its
   key) and its work resumes under the new code. stderr: serve's start
   line, then `shem: reloaded in 1.4 s (build 1.1 s)` per reload; with
   `--json`, stdout gets `{"reloaded":true,"ms":1400}` or
@@ -2281,23 +2752,57 @@ shem skill --path                              # the skill for coding agents' fo
   work resumes in the new application. One actor: on SQLite not
   offered (exit 2, naming the whole-application form); on Golem, with
   `-L`, `-C` or `-E <env>` instead of `--url`, `golem agent interrupt`
-  then `resume` (`simulate-crash` with `--crash`) on the actor's agent,
-  `"cut": false` and a note when the agent was not running (Golem cuts
-  nothing then); a non-local environment needs `--yes`, and
+  then `resume` (`simulate-crash` with `--crash`) on the actor's agent.
+  One actor's answer carries `"cut"`, the same on every provider
+  (decision 708): whether a turn was under way and the restart cut it,
+  decided from what happened, never from a read before the restart. A
+  call waiting on a function is not a turn, and gives `"cut": false`.
+  When nothing was cut, a note says so. An actor's answer does not mean
+  its invocation has ended: it answers before its invocation's tail, so
+  a restart right after an answer may cut that tail and report
+  `"cut": true`. A non-local environment needs `--yes`, and
   `--dry-run` prints the commands and runs nothing. Exit 2 no `--url`,
   a server without the route (`shem: <url> is not a shem serve or dev
   (deployments have no restart route)`), memory, or a bad key; 3 the
-  server cannot be reached or the new application did not start (then
-  503 in plain text until restarted again); 1 a Golem command that
-  failed. On cloudflare-local (`serve --provider cloudflare-local`)
-  the whole application is Miniflare stopped and started over its kept
+  server cannot be reached, the new application did not start (then
+  503, an `Unavailable` `NotStarted`, until restarted again), or the
+  application behind `serve` on golem-local refused one actor's restart
+  (502, naming why); 1 a Golem command that failed. On
+  cloudflare-local (`serve --provider cloudflare-local`) the whole
+  application is Miniflare stopped and started over its kept
   storage, and one actor is its object evicted (graceful and `--crash`
   alike: what it had not committed is lost; a call in flight on it
-  reconnects and hears its real end), answered `{"restarted":true,
-  "actor", "key", ...}`. On golem-local (`serve --provider
-  golem-local`) one actor is its agent on that server interrupted and
-  resumed, or (`--crash`) a simulated crash, answered with `"cut"` as
-  the Golem form is; a Golem command that fails exits 3. On a store,
+  that was stored reconnects and hears its real end), answered
+  `{"restarted":true, "actor", "key", "cut", ...}`. On golem-local
+  (`serve --provider golem-local`) one actor is its agent on that
+  server interrupted and resumed, or (`--crash`) a simulated crash,
+  answered with `"cut"` as the Golem form is; a Golem command that
+  fails exits 3. Who can restart one actor, and how each provider
+  decides `"cut"`:
+
+  | Provider | One actor restarted | `"cut"` from |
+  | --- | --- | --- |
+  | Golem, golem-local | interrupt, then resume | its oplog |
+  | Golem, `--crash` | `simulate-crash` | `null` |
+  | cloudflare-local | object evicted | its turn count |
+  | the others | not offered | |
+
+  On Golem, `"cut"` is whether the agent's oplog records an
+  interruption after the index read before the command (Golem drops an
+  interrupt of an idle agent and records nothing). With `--crash` it is
+  `null`: Golem keeps no record of a simulated crash, so whether it cut
+  an invocation cannot be told. On cloudflare-local it is whether a turn
+  of the object's was under way, read in the same synchronous step as
+  its abort; this relies on the Worker and the object sharing an
+  isolate, as they do in Miniflare. Memory, SQLite, deployed Cloudflare
+  and Effect Cluster offer no one-actor restart.
+
+  The law for a cut turn is that its work resumes, with its effect once,
+  as Golem keeps it: the turn is replayed and finished, and its caller
+  hears its answer. **Known defect (ticket 125):** on cloudflare-local,
+  a turn cut before its first write loses its invoke. Its caller hears
+  Interrupted, the effect happens zero times, and only a retry with the
+  call's idempotency key applies it. On a store,
   the whole application's answer counts what the new application
   found kept and took up, `"kept": {"requests", "triggers", "timers",
   "functionCalls"}`: requests re-sent
@@ -2406,8 +2911,10 @@ shem skill --path                              # the skill for coding agents' fo
   and pick the environment the URL is read from (its `domain`, or its
   `subdomain` on the local server or cloud, path `/shem`);
   `--skip-agent-updates` leaves the agents on their revisions (said on
-  stderr); `--plan` runs `golem deploy --plan` only and prints Golem's
-  plan; `--json` prints `{"provider":"golem","environment","url",
+  stderr); `--drain-bound <s>` bounds the drain of a deploy across
+  Shem's protocol (120 s by default; its callers get 503 `Deploying`
+  meanwhile, decision 670); `--plan` runs `golem deploy --plan` only
+  and prints Golem's plan; `--json` prints `{"provider":"golem","environment","url",
   "deployment","components","agents":{"moved","skipped","failed"},
   "held"}` (`window` when the fallback ran; `{"provider","plan"}` with
   `--plan`); `--target <name>` records the URL. It asks on a terminal;
@@ -2419,15 +2926,20 @@ shem skill --path                              # the skill for coding agents' fo
   or not 1.6, shem-golem missing, off a terminal without `--yes`, or a
   build that left a Golem Effect SDK other than the one Shem supports,
   2.0.5, as Golem 1.6.5's check may: both versions named, nothing
-  deployed); 3 no
+  deployed; or a `golem.yaml` that gives the environment no default
+  for the deploy gate's secret, `shemDeploy`: the lines to add said,
+  nothing deployed); 3 no
   Golem server answered (`golem server run`), or the application did not
   start on Golem (its Layer failed as the component initialized: said
   with why, at once; a deployment switched back from stays so, with the
   `golem deploy --revision` that switches forward); 4 credentials
   refused; 1
   the deploy failed (the earlier deployment current, with the `golem
-  deploy --revision` that switches forward), or an agent was left on its
-  old code (each named, in `agents.failed`; the URL still printed).
+  deploy --revision` that switches forward, then `shem deploy golem`
+  again to move the agents), or an agent was left on its old code (each
+  named, in `agents.failed`; the URL still printed), or the work in
+  flight did not end within `--drain-bound` (each agent still in flight
+  named with how long; nothing deployed).
 - **`deployments golem [-L | -C | -E env]`** lists the deployments
   Golem keeps of a `golem.yaml` environment (Golem's REST API, through
   shem-golem's deploy library), newest first, one line each: the
@@ -2443,7 +2955,12 @@ shem skill --path                              # the skill for coding agents' fo
   default the latest before the current), then moves Shem's agents to
   it with the deploy's own move: each agent not on the component's
   revision in that deployment, newer or older, is updated to it
-  (`--skip-agent-updates` leaves them). It prints the deployment now
+  (`--skip-agent-updates` leaves them). Across Shem's protocol it shuts
+  the deploy's gate and drains before the switch (`--drain-bound <s>`,
+  120 by default; a drain that does not end switches nothing, exit 1),
+  and lifts the gate once the move has finished; `to` naming the
+  current deployment finishes a move a rollback left when its process
+  died after its switch (decision 674). It prints the deployment now
   current with `agents` (`moved`, `skipped`, `failed`, `undecodable`);
   `--dry-run`
   prints the one it would make current with `"dryRun": true`. It asks
@@ -2513,12 +3030,14 @@ shem skill --path                              # the skill for coding agents' fo
   choice, for a module without its own) the Layer is built once
   and lives as long as the server (what `create` leaves lasts the
   session); over `--url` each tool is a request, and without a module
-  `list` and `describe` are not offered. stdout carries only JSON-RPC.
-  Exit 2 a usage mistake at start (no module and no `--url`,
-  `--max-elements` under 1, `--json`, `--idempotency-key`, `--at`), 3 the
-  Layer failed (one line, before serving), 130 a signal. The inspection
-  tools, read-only and offered with or without a module, are `actors`
-  (`actor`, `limit`, `after`), `inspect` (`actor`, and `key` or
+  `list` and `describe` are not offered. stdout carries only JSON-RPC;
+  the application's logs (a crash logged on the host, decision 636, its
+  own `Effect.log`) are `shem:` lines on stderr. Exit 2 a usage mistake
+  at start (no module and no `--url`, `--max-elements` under 1,
+  `--json`, `--idempotency-key`, `--at`), 3 the Layer failed (one
+  line, before serving), 130 a signal. The inspection tools, read-only
+  and offered with or without a module, are `actors` (`actor`, `limit`,
+  `after`), `inspect` (`actor`, and `key` or
   `id`) and `calls` (`actor` with `key` or `id`, or `function`;
   `state`, `kinds`, `idempotencyKey`, `limit`, `after`), each its
   command's `--json` answer with its `status`; a router without an
@@ -2548,7 +3067,8 @@ shem skill --path                              # the skill for coding agents' fo
   (it did not start, its Layer lacking an implementation too, `--url`
   cannot be reached or was lost, or the answer is not JSON); 4 not
   authorized (401, 403); 5 not supported here (501, or a Shem 405 to an
-  inspection route); 130 a signal (0 for `serve`, whose normal end
+  inspection route); 6 (`try` only) every call was unavailable, nothing
+  exercised; 130 a signal (0 for `serve`, whose normal end
   a signal is). A defect is said on stderr, never
   stdout.
 - **`doctor [--json]`** checks the setup the next command would use,
@@ -3169,11 +3689,11 @@ A failure to handle is `Effect.catch` or `Effect.matchCause`, not a
 `ensuring`, `onExit` and `acquireRelease` run.
 
 The gen-try gate, `test/gen-try-gate.mjs`, run first by the `npm test`
-of the core, Cluster and Cloudflare, fails on a `try` in a generator
-that has a `catch` or `finally` and a `yield*` in its `try` block (or a
-`finally` after a `catch` that yields). A `try` whose `catch` or
-`finally` is only for synchronous throws between the yields may stay
-when its line, or the line above, says why:
+of the core, Cluster, Cloudflare and Golem (on its `src`), fails on a
+`try` in a generator that has a `catch` or `finally` and a `yield*` in
+its `try` block (or a `finally` after a `catch` that yields). A `try`
+whose `catch` or `finally` is only for synchronous throws between the
+yields may stay when its line, or the line above, says why:
 
 ```ts
 // gen-try: the catch is for decode's synchronous throw; Effect.exit never fails

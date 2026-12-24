@@ -7,3 +7,5 @@ golem-temp/
 node_modules/
 .claude
 /golem-server-ports*.yaml
+# scripts/own-server-check.mjs's probe script, removed after its run
+.own-server-check-*.sh

@@ -26,8 +26,8 @@ import type { ActorDefinitionBase, ActorId, ArgsAll, ArgsOf, ArgumentsOfSigs, Co
 import { createDefinition, idForArgument, canonicalId, respelled } from "./actor.js"
 import type { Definition, Exit as WireExit, Fn, IsMethod, ReservedName, Schemas, Signature, SignatureOf } from "./function.js"
 import { refuseUnknownKeys } from "./function.js"
-import { refuseNonObject, refuseValue } from "./options.js"
-import type { Call, InputOf, MessageClient, MessageOf, NotUnion, SignatureOfMessage, Streams, UnionDefinition } from "./forms.js"
+import { refuseNonObject, refuseValue, shown } from "./options.js"
+import type { AttachedCall, Call, InputOf, MessageClient, MessageOf, NotUnion, SignatureOfMessage, Streams, UnionDefinition } from "./forms.js"
 import type { ActorImpl, AnyActorImpl } from "./implement.js"
 import { isImplementation } from "./implement.js"
 import type { AllRequests, CreationRequirements, FunctionRequirements } from "./requirements.js"
@@ -35,11 +35,11 @@ import type { AllRequests, CreationRequirements, FunctionRequirements } from "./
 export interface FunctionEvents { readonly element: (v: unknown) => void; readonly end: (exit: WireExit) => void }
 /** A running function: elements sent to it, and interruption. */
 export interface FunctionPort { readonly send: (v: unknown) => void; readonly interrupt: () => void }
-import { LocalSystem } from "./local.js"
+import { LocalSystem, MAX_RECEIPT_RETENTION, RECEIPT_RETENTION } from "./local.js"
 import type { SystemStore } from "./local.js"
 import { mapExit } from "./host.js"
 import type { Wire } from "./host.js"
-import { callInput, callJson, executeCall, viaJson } from "./execute.js"
+import { asOverTheWire, callInput, callJson, executeCall, viaJson } from "./execute.js"
 import { runAhead } from "./bounds.js"
 import type { InvocationPort } from "./forms.js"
 import { channelCall, effectCall } from "./forms.js"
@@ -64,6 +64,9 @@ declare const FN_SIG: unique symbol
 export interface FunctionService {
   readonly definition: Definition<Signature>
   readonly call: (argument: unknown) => Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>
+  /** (an implementation's, `Fn.implement`'s) the implementation itself, a defect not yet ended: `executeCall` runs it
+   *  and reports a defect to its provider; `call` is it ended as a call over the wire ends (`asOverTheWire`) */
+  readonly run?: (argument: unknown) => Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>
 }
 export const fnKey = (name: string) => Context.Service<FnAvailable<string>, FunctionService>(`shem/fn/${name}`)
 // (an `any` signature stands for one known only at runtime: `Signature`; `unknown extends` decides on a
@@ -123,19 +126,45 @@ export function implement<Sg extends Signature>(f: Fn<Sg>): unknown {
     // around it by its caller; one present when the Layer was built, `Effect.provide(price)` inside a keyed region,
     // overrode every call's, so an implementation read that key instead of its invocation's, and `Policy.retry`'s
     // attempts all read it, adversarial pass 128)
-    return Layer.effect(fnKey(f.name), Effect.map(Effect.map(Effect.context<Env>(), Context.omit(IdempotencyKey)), (ctx) => offered(ctx, {
-      definition: f as Definition<Signature>,
-      call: (argument: unknown) => {
+    return Layer.effect(fnKey(f.name), Effect.map(Effect.map(Effect.context<Env>(), Context.omit(IdempotencyKey)), (ctx) => {
+      const implementation = (argument: unknown): Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> => {
         const c = (run as (a: unknown) => unknown)(argument)
-        if (!Effect.isEffect(c)) return Ch.provideContext(c as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown, Env>, ctx) as never
+        if (!Effect.isEffect(c)) return Ch.catchCause(Ch.provideContext(c as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown, Env>, ctx), (cause: Cause.Cause<unknown>) => Ch.failCause(passedOnIn(cause))) as never
         // a span named after the function, as `Effect.fn` names its spans
         const e = Effect.withSpan(Effect.provideContext(c as Effect.Effect<unknown, unknown, Env>, ctx), String(f.name))
-        return (policy ? Policy.apply(e, policy) : e) as never
+        return Effect.catchCause(policy ? Policy.apply(e, policy) : e, (cause) => Effect.failCause(passedOnIn(cause))) as never
       }
-    }))) as never
+      return offered(ctx, {
+        definition: f as Definition<Signature>,
+        // (called in its caller's process, it ends as a call over the wire ends: a defect logged here and the call
+        // interrupted, decision 636; `executeCall` runs `run` and reports a defect to its provider itself)
+        // (one that throws when called is a crash too, as `executeCall` takes it)
+        call: (argument: unknown) => {
+          let raw: Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>
+          // (a throw is a crash in the call's own shape: a channel's for one that streams or receives, which its caller
+          // runs as one, so it too ends interrupted, not as an Effect where a channel was expected)
+          const sc = (f as Definition<Signature>).schemas
+          const channelled = sc.emits.ast._tag !== "Never" || sc.receives.ast._tag !== "Never"
+          try { raw = implementation(argument) } catch (e) { raw = channelled ? Ch.fromEffect(Effect.die(e)) : Effect.die(e) }
+          // (reported where the host reports its defects: its provider's sink, else logged with the logging the
+          // implementation was built with (under `shem`, stderr), never the caller's, which may be Effect's default
+          // on stdout: an `Http.handler` request runs with none, and `shem mcp`'s stdout is the protocol's)
+          const p = Context.getOption(ctx as Context.Context<never>, ShemProvider)
+          const sink = Option.isSome(p) ? p.value.defect : undefined
+          return asOverTheWire(String(f.name), raw, (said) => sink !== undefined ? Effect.sync(() => sink(said)) : Effect.provideContext(Effect.logError(said), ctx as Context.Context<never>)) as never
+        },
+        run: implementation
+      })
+    })) as never
   }) as never
 }
 
+/** An implementation's end, an `Unavailable` it died with passed on (decision 596): what was unavailable is a call it
+ *  made, and it ran, so its caller hears `via: "callee"`, `ran: true`, kind, name and reason the innermost's. */
+const passedOnIn = (cause: Cause.Cause<unknown>): Cause.Cause<unknown> => {
+  if (!cause.reasons.some((r) => Cause.isDieReason(r) && r.defect instanceof Unavailable && (r.defect.via === undefined || r.defect.ran !== true))) return cause
+  return Cause.fromReasons(cause.reasons.map((r) => Cause.isDieReason(r) && r.defect instanceof Unavailable ? Cause.makeDieReason(new Unavailable(passedOn(r.defect))) : r))
+}
 /** A function implementation built where a provider is: told to the provider (`implemented`), so a call of it kept
  *  in the provider's store (`triggerFunction`) runs after a restart once the implementation is built again (ticket 1). */
 const offered = (ctx: Context.Context<never>, svc: FunctionService): FunctionService => {
@@ -274,7 +303,9 @@ export interface Provider {
   /** Find the implementation backing a definition implemented elsewhere, or fail. */
   readonly resolve: (d: { readonly kind: "actor"; readonly definition: ActorDefinitionBase<any, any, any> } | { readonly kind: "function"; readonly definition: Definition<Signature> }) => Effect.Effect<void, Unavailable>
   /** Start an invocation whose outcome is kept; its receipt's handle. */
-  readonly submit: (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, message: { readonly _tag: string; readonly argument: unknown }, key?: string) => Effect.Effect<string>
+  // (`retention`: what the submission asks its record be kept after its end, in ms (`Invocation.withRetention`); the
+  // provider keeps its default when none is asked, and at most its maximum, `retentionFor`)
+  readonly submit: (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, message: { readonly _tag: string; readonly argument: unknown }, key?: string, retention?: number) => Effect.Effect<string>
   /** Re-attach to a submitted invocation, as a call (an Effect, or a Channel if it streams). */
   // (`id`: the receipt's actor, for a provider that reaches the invocation through it, as `Http.provider` does)
   readonly attach: (d: ActorDefinitionBase<any, any, any>, method: string, handle: string, id?: ActorId<string>) => unknown
@@ -297,6 +328,9 @@ export interface Provider {
   /** A function implemented in this process (an implementation Layer built over the provider): what a function call kept
    *  by `triggerFunction` runs after a restart, if nothing registered or hosted implements its name. */
   readonly implemented?: (f: FunctionService) => void
+  /** Where this host reports a defect (decision 636: a function implementation's crash called in this process, as
+   *  `executeCall` reports one); none, the caller's `Effect.logError`. */
+  readonly defect?: (message: string) => void
   /** The live actors of a type, a page at a time, in key order (ticket 65, `GET /<actor>`): read where the platform
    *  keeps them, and from what the provider stores for the rest (decision 496); nothing is woken or written. A provider
    *  that cannot list in its present configuration answers `Unsupported` (the route's 501); one without it lists
@@ -335,7 +369,7 @@ export interface ProviderEvent {
 /** No implementation backs a definition, the one found does not match it, or what a call needs cannot be read by the
  *  code now running (`unavailable.ts`). */
 export { Unavailable } from "./unavailable.js"
-import { Unavailable } from "./unavailable.js"
+import { passedOn, Unavailable } from "./unavailable.js"
 import { pageFrom, type ActorPage, type CallEnd, type CallScope, type ListedCall, type PageRequest, type Stamps, type Unsupported } from "./inspection.js"
 import type { Inspected } from "./inspect.js"
 import type { Cancelled } from "./cancel.js"
@@ -351,6 +385,69 @@ export const fingerprint = (d: { readonly kind: string } & Record<string, any>):
     : sig(d as never)
 }
 export class ShemProvider extends Context.Service<ShemProvider, Provider>()("shem/ShemProvider") {}
+/** How long a submitted invocation's record is kept after its end, so its receipt attaches (ticket 32): 24 hours unless
+ *  set. Read when a provider is built; each record's deadline is its end's time plus the retention then, so a record's
+ *  rule does not change with later configuration, nor with which process reads it. */
+export const ReceiptRetention = Context.Reference<Duration.Duration>("shem/ReceiptRetention", { defaultValue: () => Duration.millis(RECEIPT_RETENTION) })
+/** The longest retention a submission may ask for (`Invocation.withRetention`): 7 days unless set; one asking more
+ *  is kept this long. Read when a provider is built, as `ReceiptRetention` is; a provider whose `ReceiptRetention` is
+ *  longer is refused when built. */
+export const MaxReceiptRetention = Context.Reference<Duration.Duration>("shem/MaxReceiptRetention", { defaultValue: () => Duration.millis(MAX_RECEIPT_RETENTION) })
+/** The retention a submission asks for (`Invocation.withRetention`), if any: read by `submit`, in the caller's context. */
+export const SubmitRetention = Context.Reference<Duration.Duration | undefined>("shem/SubmitRetention", { defaultValue: () => undefined })
+/** The retention a provider keeps, in milliseconds (at least 0, whole). */
+export const receiptRetentionMillis = (d: Duration.Duration): number => Math.max(0, Math.ceil(Duration.toMillis(d)))
+/** The retention a record keeps (ms): the one its submission asked for, at most the provider's maximum; else the
+ *  provider's default. */
+export const retentionFor = (asked: number | undefined, defaultRetention: number, maxRetention: number): number =>
+  asked === undefined ? defaultRetention : Math.min(Math.max(0, Math.ceil(asked)), maxRetention)
+/** A provider's retentions checked when it is built: refused, naming both, if its default is past its maximum. */
+export const checkRetentions = (where: string, defaultRetention: number, maxRetention: number): void => {
+  if (defaultRetention > maxRetention) throw new Error(`${where}: the receipt retention (${defaultRetention} ms) is longer than the maximum a submission may ask for (${maxRetention} ms): set MaxReceiptRetention (maxReceiptRetention) at least as long`)
+}
+/** A duration a submission asks for, in ms: refused, naming it, if it is no finite duration of zero or more. */
+const askedRetention = (where: string, value: unknown): Duration.Duration => {
+  const d = Duration.isDuration(value) ? Option.some(value) : Duration.fromInput(value as Duration.Input)
+  if (Option.isNone(d) || !Duration.isFinite(d.value) || Duration.isNegative(d.value)) throw new Error(`${where}: ${shown(value)} is not a finite duration of zero or more`)
+  return d.value
+}
+type Submission = Effect.Effect<any, any, any>
+/** Run `self` (a `submit`, or an Effect that submits) asking that each record it submits be kept this long after
+ *  its invocation's end (at most the provider's `MaxReceiptRetention`), rather than the provider's `ReceiptRetention`.
+ *  A duration that is not finite, or is negative, is refused when given. */
+export const withRetention: {
+  (retention: Duration.Input): <E extends Submission>(self: E) => E
+  <E extends Submission>(self: E, retention: Duration.Input): E
+} = function (...args: ReadonlyArray<unknown>): any {
+  if (args.length >= 2) return Effect.provideService(args[0] as Submission, SubmitRetention, askedRetention("Invocation.withRetention", args[1]))
+  const d = askedRetention("Invocation.withRetention", args[0])
+  return (self: Submission) => Effect.provideService(self, SubmitRetention, d)
+} as never
+/** A host's `receiptRetention` option (a Duration input; Cloudflare's and Golem's hosts, which no Layer builds), in
+ *  milliseconds: `RECEIPT_RETENTION` (24 hours) when left out; refused, naming the option, if it is no finite duration
+ *  of zero or more. */
+export const receiptRetentionOption = (where: string, value: unknown): number => {
+  if (value === undefined) return RECEIPT_RETENTION
+  const d = Duration.isDuration(value) ? Option.some(value) : Duration.fromInput(value as Duration.Input)
+  if (Option.isNone(d) || !Duration.isFinite(d.value) || Duration.isNegative(d.value)) throw new Error(`${where}: receiptRetention ${shown(value)} is not a finite duration of zero or more`)
+  return receiptRetentionMillis(d.value)
+}
+/** A host's `maxReceiptRetention` option, as `receiptRetentionOption` reads `receiptRetention`: `MAX_RECEIPT_RETENTION`
+ *  (7 days) when left out. */
+export const maxReceiptRetentionOption = (where: string, value: unknown): number => {
+  if (value === undefined) return MAX_RECEIPT_RETENTION
+  const d = Duration.isDuration(value) ? Option.some(value) : Duration.fromInput(value as Duration.Input)
+  if (Option.isNone(d) || !Duration.isFinite(d.value) || Duration.isNegative(d.value)) throw new Error(`${where}: maxReceiptRetention ${shown(value)} is not a finite duration of zero or more`)
+  return receiptRetentionMillis(d.value)
+}
+/** No record is kept for this receipt: never submitted (for its method and actor type), or deleted once its retention
+ *  after the invocation's end had passed (`ReceiptRetention`). An attached call fails with it before any element. */
+export class ReceiptNotFound extends Data.TaggedError("ReceiptNotFound")<{ readonly actor: ActorId<string>; readonly method: string; readonly handle: string }> {
+  override get message(): string { return `ReceiptNotFound: no record is kept for ${this.actor.actor}.${this.method} receipt ${this.handle} (never submitted, or deleted after its retention)` }
+}
+/** A provider's end for an attach that finds no record (`ReceiptNotFound`, a failure no method's Schema decodes). */
+export const receiptNotFound = (actor: ActorId<string> | undefined, method: string, handle: string): WireExit =>
+  ({ _tag: "Failure", error: new ReceiptNotFound({ actor: actor ?? { actor: "", key: "" } as ActorId<string>, method, handle }) })
 /**
  * How long a caller waits on a turn the store keeps refusing (decision 481) before it hears `Unavailable`
  * (`StoreRefused`, `ran: true`), and the most the pause grows to between its tries (from 200 ms, doubling). The turn's
@@ -421,6 +518,16 @@ export const sqliteStore = (path: string): Layer.Layer<Store> => Layer.sync(Stor
   const del = db.prepare("delete from shem_actors where id = ?")
   const times = db.prepare("select created, active from shem_actors where id = ?")
   const putClients = db.prepare("insert into shem_runtime (k, v) values ('clients', ?) on conflict(k) do update set v = excluded.v")
+  // submitted invocations' records apart, their deadlines indexed (`ReceiptStore`, ticket 32)
+  db.exec("create table if not exists shem_receipts (handle text primary key, until integer, record text not null)")
+  db.exec("create index if not exists shem_receipts_until on shem_receipts (until)")
+  const putReceipt = db.prepare("insert into shem_receipts (handle, until, record) values (?, ?, ?) on conflict(handle) do update set until = excluded.until, record = excluded.record")
+  const getReceipt = db.prepare("select record from shem_receipts where handle = ?")
+  const delReceipt = db.prepare("delete from shem_receipts where handle = ?")
+  const runningReceipts = db.prepare("select handle, record from shem_receipts where until is null")
+  const dueReceipts = db.prepare("delete from shem_receipts where handle in (select handle from shem_receipts where until <= ? order by until limit ?)")
+  const nextReceipt = db.prepare("select min(until) as m from shem_receipts")
+  const endedReceipts = db.prepare("select handle, record from shem_receipts where until > ?")
   const getClients = db.prepare("select v from shem_runtime where k = 'clients'")
   // (each one statement: the comparison and the change are one, against any connection to the file)
   const insertIfAbsent = db.prepare("insert into shem_actors (id, snapshot, created, active) values (?, ?, ?, ?) on conflict(id) do nothing")
@@ -439,7 +546,16 @@ export const sqliteStore = (path: string): Layer.Layer<Store> => Layer.sync(Stor
     load: (id) => (get.get(id) as { snapshot?: string } | undefined)?.snapshot,
     ids: () => (all.all() as Array<{ id: string }>).map((r) => r.id),
     saveClients: (json) => Effect.sync(() => { putClients.run(json) }),
-    loadClients: () => (getClients.get() as { v?: string } | undefined)?.v
+    loadClients: () => (getClients.get() as { v?: string } | undefined)?.v,
+    receipts: {
+      save: (handle, record, until) => Effect.sync(() => { putReceipt.run(handle, until ?? null, record) }),
+      load: (handle) => (getReceipt.get(handle) as { record?: string } | undefined)?.record,
+      remove: (handle) => Effect.sync(() => { delReceipt.run(handle) }),
+      running: () => (runningReceipts.all() as Array<{ handle: string; record: string }>).map((r) => [r.handle, r.record] as const),
+      removeDue: (now, limit) => Number(dueReceipts.run(now, limit).changes),
+      next: () => { const m = (nextReceipt.get() as { m: number | null } | undefined)?.m; return m === null || m === undefined ? undefined : m },
+      ended: (now) => (endedReceipts.all(now) as Array<{ handle: string; record: string }>).map((r) => [r.handle, r.record] as const)
+    }
   }
 })
 
@@ -464,9 +580,10 @@ const logging = Effect.map(Effect.all([Effect.service(Logger.CurrentLoggers), Ef
   ([loggers, toStderr, least]) => <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(
     Effect.provideService(Logger.CurrentLoggers, loggers), Effect.provideService(Logger.LogToStderr, toStderr), Effect.provideService(References.MinimumLogLevel, least)))
 type Logging = Effect.Success<typeof logging>
-const makeProvider = (store?: StoreService, refusedTurnWait = refusedTurnWaitOf(undefined), logged?: Logging): Provider => {
+const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTION, maxRetention: number = MAX_RECEIPT_RETENTION, refusedTurnWait = refusedTurnWaitOf(undefined), logged?: Logging): Provider => {
+  checkRetentions("ShemProvider", retention, maxRetention)
   const core = coreFunctions()
-  const sys = new LocalSystem(store)
+  const sys = new LocalSystem(store, retention)
   if (logged !== undefined) sys.fork = (effect) => Effect.runFork(logged(effect))
   sys.refusedTurnWait = refusedTurnWait
   const pubsub = Effect.runSync(PubSub.unbounded<ProviderEvent>())
@@ -500,12 +617,16 @@ const makeProvider = (store?: StoreService, refusedTurnWait = refusedTurnWaitOf(
     const fiber = sys.fork(executeCall(f, wire, (w) => Effect.suspend(() => { const applied = told(w); return applied === undefined ? Effect.void : Effect.promise(() => applied) }), (m) => { sys.defect(m) }, input))
     return { send: (v) => input.offer(v), interrupt: () => { Effect.runFork(Fiber.interrupt(fiber)) } }
   }
-  const portFor = (d: ActorDefinitionBase<any, any, any>, method: string, handle: string): unknown => {
+  const portFor = (d: ActorDefinitionBase<any, any, any>, method: string, handle: string, id?: ActorId<string>): unknown => {
     const m = (d.methods as Record<string, Definition<Signature>>)[method]!
+    let started: Parameters<InvocationPort["start"]>[0] | undefined
     const port: InvocationPort = {
-      start: (events) => { if (!sys.attach(d, method, handle, events)) events.end({ _tag: "Interrupt" }) },
+      // (no record: never submitted, another method's, or deleted after its retention, ticket 32)
+      start: (events) => { started = events; if (sys.attach(d, method, handle, events)) events.found?.(); else events.end(receiptNotFound(id, method, handle)) },
       send: (v) => sys.send(d, handle, v),
-      interrupt: () => sys.interrupt(handle)
+      interrupt: () => sys.interrupt(handle),
+      // (an attach over HTTP at its bound: it hears nothing more, its invocation running on, decision 517)
+      leave: () => { if (started !== undefined) sys.detach(started) }
     }
     return streams(m) ? channelCall(port) : effectCall(port)
   }
@@ -537,6 +658,7 @@ const makeProvider = (store?: StoreService, refusedTurnWait = refusedTurnWaitOf(
     }),
     register: (f) => Effect.sync(() => { registered.set(f.definition.name, f); sys.functionsChanged() }),
     implemented: (f) => { implementations.set(f.definition.name, f); sys.functionsChanged() },
+    defect: (message) => { sys.defect(message) },
     // kept in the store as a timer whose wire is the call, until the call has ended (with a store, it survives a restart)
     triggerFunction: (f, argument, at, key) => awaiting<string>((ok, fail) => {
       const handle = `ft-${fresh()}`
@@ -569,10 +691,10 @@ const makeProvider = (store?: StoreService, refusedTurnWait = refusedTurnWaitOf(
       if (fingerprint(found as never) !== fingerprint(r.definition as never)) return Effect.fail(new Unavailable({ kind: r.kind, name: r.definition.name, reason: { _tag: "DefinitionDiffers" }, ran: false }))
       return Effect.void
     },
-    submit: (d, id, message, key) => awaiting<string>((ok, fail) => {
-      sys.open(d, id, message._tag, message.argument, key ?? fresh(), true, undefined, (handle, e) => handle !== undefined ? ok(handle) : fail(e))
+    submit: (d, id, message, key, asked) => awaiting<string>((ok, fail) => {
+      sys.open(d, id, message._tag, message.argument, key ?? fresh(), true, undefined, (handle, e) => handle !== undefined ? ok(handle) : fail(e), retentionFor(asked, retention, maxRetention))
     }),
-    attach: (d, method, handle) => portFor(d, method, handle),
+    attach: (d, method, handle, id) => portFor(d, method, handle, id),
     events: Stream.fromPubSub(pubsub),
     trigger: (d, id, message, at, key) => awaiting<string | void>((ok, fail) => {
       // with a time: a durable timer (with a store, it survives a restart), a time already passed too, so a call
@@ -592,16 +714,16 @@ const makeProvider = (store?: StoreService, refusedTurnWait = refusedTurnWaitOf(
 /** The key under which a memory or SQLite provider keeps its in-process system (tests only, not API). */
 export const SYSTEM: unique symbol = Symbol.for("shem/internal/system") as never
 /** The in-memory provider: one process, actor hosts over a queue. */
-export const memory: Layer.Layer<ShemProvider> = Layer.effect(ShemProvider,
+export const memory: Layer.Layer<ShemProvider> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(ReceiptRetention), Effect.service(MaxReceiptRetention)]), ([retention, max]) =>
   // when the provider goes, so do its timers
-  Effect.acquireRelease(Effect.map(Effect.all([Effect.service(RefusedTurnWait), logging]), ([wait, logged]) => makeProvider(undefined, refusedTurnWaitOf(wait), logged)), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.())))
+  Effect.acquireRelease(Effect.map(Effect.all([Effect.service(RefusedTurnWait), logging]), ([wait, logged]) => makeProvider(undefined, receiptRetentionMillis(retention), receiptRetentionMillis(max), refusedTurnWaitOf(wait), logged)), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.()))))
 /** The in-memory runtime with actor state in a `Store` (memory or SQLite):
  *  actors survive a restart of the provider, and their pending work resumes. */
-export const persistent: Layer.Layer<ShemProvider, never, Store> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(Store), Effect.service(RefusedTurnWait), logging]), ([store, wait, logged]) =>
+export const persistent: Layer.Layer<ShemProvider, never, Store> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(Store), Effect.service(ReceiptRetention), Effect.service(MaxReceiptRetention), Effect.service(RefusedTurnWait), logging]), ([store, retention, max, wait, logged]) =>
   // when the provider goes (a restart), its timers stop here; the store keeps them for the next one
   // (once what it writes as it starts is made: refused, at once or later, the Layer fails, the provider stopped)
   Effect.acquireRelease(Effect.suspend(() => {
-    const p = makeProvider(store, refusedTurnWaitOf(wait), logged)
+    const p = makeProvider(store, receiptRetentionMillis(retention), receiptRetentionMillis(max), refusedTurnWaitOf(wait), logged)
     const stop = Effect.sync(() => (p as { readonly stop?: () => void }).stop?.())
     return Effect.as(Effect.onError((p as unknown as { readonly [SYSTEM]: LocalSystem })[SYSTEM].opened, () => stop), p)
   }), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.()))))
@@ -867,8 +989,8 @@ const clientOf = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, id
     const call = (argument?: unknown) => streams(m)
       ? Ch.unwrap(Effect.map(sender, (s) => s.send({ _tag: tag, argument }) as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>))
       : Effect.flatMap(sender, (s) => s.send({ _tag: tag, argument }) as Effect.Effect<unknown, unknown>)
-    const submit = (argument?: unknown) => Effect.flatMap(sender, (s) => Effect.flatMap(Effect.service(IdempotencyKey), (key) =>
-      Effect.map(s.provider.submit(d, s.id, { _tag: tag, argument }, key), (handle) => ({ actor: s.id, method: tag, handle }))))
+    const submit = (argument?: unknown) => Effect.flatMap(sender, (s) => Effect.flatMap(Effect.all([Effect.service(IdempotencyKey), Effect.service(SubmitRetention)]), ([key, asked]) =>
+      Effect.map(s.provider.submit(d, s.id, { _tag: tag, argument }, key, asked === undefined ? undefined : receiptRetentionMillis(asked)), (handle) => ({ actor: s.id, method: tag, handle }))))
     client[tag] = streams(m) ? Object.assign(call, { submit }) : Object.assign(call, {
       submit,
       // fire and forget, with the caller's idempotency key (or a fresh one)
@@ -947,14 +1069,14 @@ export const attachInvocation = <D extends ActorDefinitionBase<any, any, any>>(d
       // (a submitted invocation: it may have run under the code that had the method)
       if (!Object.hasOwn(d.methods, receipt.method)) return Effect.die(new Unavailable({ kind: "actor", name: d.name, reason: { _tag: "NoSuchMethod", method: receipt.method }, ran: true })) as never
       yield* provider.start(d.name, { id: receipt.actor as ActorId<string> })
-      return provider.attach(d, receipt.method, receipt.handle, receipt.actor as ActorId<string>) as Call<Sg>
+      return provider.attach(d, receipt.method, receipt.handle, receipt.actor as ActorId<string>) as AttachedCall<Sg>
     })) as never
 // (the receipt read member by member: one of several methods' receipts attaches as a union of their calls, as a
 // union of messages gives one, decision 270)
 type AttachReceipt<D extends ActorDefinitionBase<any, any, any>> = <R extends Receipt<SignatureOf<D["methods"][keyof D["methods"]]>>>(receipt: R) =>
   // (by the receipt's own `method`, as the runtime attaches it: a receipt rebuilt from its parts carries no signature,
   // decision 271)
-  Effect.Effect<R extends unknown ? Call<SignatureOf<D["methods"][R["method"]]>> : never, never, ShemProvider | ActorAvailableOf<D> | UnionDefinition<D>>
+  Effect.Effect<R extends unknown ? AttachedCall<SignatureOf<D["methods"][R["method"]]>> : never, never, ShemProvider | ActorAvailableOf<D> | UnionDefinition<D>>
 /**
  * Cancel a submitted invocation by its receipt (ticket 70): it is interrupted, as its caller going away would interrupt
  * it, so every attachment still waiting ends interrupted, and every later attach answers interrupted at once; answered

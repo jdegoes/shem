@@ -32,8 +32,9 @@ import type { AnyMessage } from "./forms.js"
 import type { AnyDef } from "./node.js"
 import type { ActorDefinitionBase } from "./actor.js"
 import { derive } from "../Idempotency.js"
+import { defectReport, turnMethodOf } from "./defect-report.js"
 import { Schema } from "effect"
-import { reasonText, unavailableExit, type UnavailableReason } from "./unavailable.js"
+import { reasonText, unavailableExit, type FreeReason } from "./unavailable.js"
 import type { Definition, Signature } from "./function.js"
 import type { InOrder } from "./heard.js"
 import { arrive, heardAll } from "./heard.js"
@@ -131,7 +132,7 @@ export class SnapshotUndecodable extends Error {
     super(`${showId(id)}: its state does not decode under the current Schemas (written by Schemas ${wrote ?? "of an earlier Shem, unrecorded"}, read with ${reads ?? "Schemas that do not hold its nodes"}): ${detail}`)
   }
   /** The reason its callers hear (`Unavailable`'s). */
-  get reason(): UnavailableReason { return { _tag: "StateUndecodable", detail: this.detail } }
+  get reason(): FreeReason { return { _tag: "StateUndecodable", detail: this.detail } }
 }
 
 const INTERRUPT: Exit = { _tag: "Interrupt" }
@@ -234,7 +235,7 @@ export class ActorHost {
   private bad = ""
   /** An answer of request `handle` this code cannot read (ticket 13): the request ends `Unavailable`, once, and its
    *  callee is let go, as a request this actor no longer waits on. */
-  private unreadable(handle: string, o: Outgoing, reason: UnavailableReason): void {
+  private unreadable(handle: string, o: Outgoing, reason: FreeReason): void {
     delete this.outgoing[handle]
     this.release(handle, o)
     return this.process({ _tag: "Closed", path: o.path, exit: unavailableExit(calleeKind(o), calleeName(o), reason, true) })
@@ -250,7 +251,7 @@ export class ActorHost {
    * and the caller of an `invoke` (not run) hear `Unavailable`; anything else (an element, an end of a request it made, a trigger, a
    * timer) is dropped. Each is reported as a defect. The snapshot is left as it is.
    */
-  static refuse(id: ActorId<string>, transport: Transport, snapshot: HostSnapshot | undefined, wire: Wire | undefined, reason: UnavailableReason): void {
+  static refuse(id: ActorId<string>, transport: Transport, snapshot: HostSnapshot | undefined, wire: Wire | undefined, reason: FreeReason): void {
     const exit = unavailableExit("actor", id.actor, reason, true)
     transport.defect(`${showId(id)}: not hosted: ${reasonText(reason)}`)
     const open = snapshot?.incoming ?? {}
@@ -336,7 +337,7 @@ export class ActorHost {
         // (ticket 13: a method the definition no longer has, or an argument its Schema does not read, one sent by other
         // code or kept across a deploy, ends the invocation `Unavailable`)
         // (refused before any of its handler runs: it did not run; its end counts no elements, decision 462)
-        const refused = (reason: UnavailableReason) => {
+        const refused = (reason: FreeReason) => {
           this.transport.defect(`${showId(this.id)}: an invocation of ${wire.method} ends Unavailable: ${reasonText(reason)}`)
           if (wire.replyTo.kind !== "void") this.transport.send(wire.replyTo, { t: "end", handle: wire.handle, exit: unavailableExit("actor", this.id.actor, reason, false), toCaller: true, count: 0 })
         }
@@ -579,7 +580,7 @@ export class ActorHost {
    * interrupted, including requests made but not yet opened.
    */
   private crashed(input: ActorIn, e: unknown, opened: Array<Opening>): void {
-    this.transport.defect(`${showId(this.id)}: a handler crashed: ${e instanceof Error ? e.stack ?? e.message : String(e)}`)
+    this.transport.defect(defectReport(`${showId(this.id)} ${turnMethodOf(input)}`, e instanceof Error ? e.stack ?? e.message : String(e)))
     if (input._tag === "Invoked") {
       const i = this.incoming[input.handle.id]
       if (i) { delete this.incoming[input.handle.id]; this.transport.send(i.caller, { t: "end", handle: input.handle.id, exit: INTERRUPT, toCaller: true, count: i.emitted ?? 0 }) }

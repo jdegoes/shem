@@ -1,0 +1,467 @@
+{
+ "comment": "Decision 633: every provider answers a call's end with the same status (decision 391). An Unavailable's status follows ran, not its reason: 503 if it did not run (Retry-After 1 for Exhausted, its own retryAfter for Deploying), 500 if it may have. A defect (the implementation crashed) is logged on the host and its call ends interrupted, 409, on every provider (decision 634). Each row: the end the fixture ends with, the status and the Retry-After every provider's router must answer. Read by code/shem/test/end-parity.ts (memory), code/shem-cloudflare/test/end-parity.mjs, code/shem-cluster/test/end-parity.ts and code/shem-golem/scripts/end-parity.mjs.",
+ "rows": [
+  {
+   "row": "result",
+   "end": "result",
+   "status": 200
+  },
+  {
+   "row": "error",
+   "end": "error",
+   "status": 422
+  },
+  {
+   "row": "interrupted",
+   "end": "interrupted",
+   "status": 409
+  },
+  {
+   "row": "defect, its call interrupted",
+   "end": "defect",
+   "status": 409
+  },
+  {
+   "row": "NotHosted direct ran:false",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "NotHosted",
+    "detail": "parity"
+   },
+   "ran": false,
+   "via": false,
+   "status": 503
+  },
+  {
+   "row": "NotHosted direct ran:true",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "NotHosted",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": false,
+   "status": 500
+  },
+  {
+   "row": "NotHosted via callee",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "NotHosted",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": true,
+   "status": 500
+  },
+  {
+   "row": "NotRegistered direct ran:false",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "NotRegistered"
+   },
+   "ran": false,
+   "via": false,
+   "status": 503
+  },
+  {
+   "row": "NotRegistered direct ran:true",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "NotRegistered"
+   },
+   "ran": true,
+   "via": false,
+   "status": 500
+  },
+  {
+   "row": "NotRegistered via callee",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "NotRegistered"
+   },
+   "ran": true,
+   "via": true,
+   "status": 500
+  },
+  {
+   "row": "DefinitionDiffers direct ran:false",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "DefinitionDiffers"
+   },
+   "ran": false,
+   "via": false,
+   "status": 503
+  },
+  {
+   "row": "DefinitionDiffers direct ran:true",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "DefinitionDiffers"
+   },
+   "ran": true,
+   "via": false,
+   "status": 500
+  },
+  {
+   "row": "DefinitionDiffers via callee",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "DefinitionDiffers"
+   },
+   "ran": true,
+   "via": true,
+   "status": 500
+  },
+  {
+   "row": "NoSuchMethod direct ran:false",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "NoSuchMethod",
+    "method": "m"
+   },
+   "ran": false,
+   "via": false,
+   "status": 503
+  },
+  {
+   "row": "NoSuchMethod direct ran:true",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "NoSuchMethod",
+    "method": "m"
+   },
+   "ran": true,
+   "via": false,
+   "status": 500
+  },
+  {
+   "row": "NoSuchMethod via callee",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "NoSuchMethod",
+    "method": "m"
+   },
+   "ran": true,
+   "via": true,
+   "status": 500
+  },
+  {
+   "row": "StateUndecodable direct ran:false",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "StateUndecodable",
+    "detail": "parity"
+   },
+   "ran": false,
+   "via": false,
+   "status": 503
+  },
+  {
+   "row": "StateUndecodable direct ran:true",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "StateUndecodable",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": false,
+   "status": 500
+  },
+  {
+   "row": "StateUndecodable via callee",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "StateUndecodable",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": true,
+   "status": 500
+  },
+  {
+   "row": "ArgumentUndecodable direct ran:false",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "ArgumentUndecodable",
+    "detail": "parity"
+   },
+   "ran": false,
+   "via": false,
+   "status": 503
+  },
+  {
+   "row": "ArgumentUndecodable direct ran:true",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "ArgumentUndecodable",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": false,
+   "status": 500
+  },
+  {
+   "row": "ArgumentUndecodable via callee",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "ArgumentUndecodable",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": true,
+   "status": 500
+  },
+  {
+   "row": "ElementUndecodable direct ran:false",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "ElementUndecodable",
+    "from": "callee",
+    "detail": "parity"
+   },
+   "ran": false,
+   "via": false,
+   "status": 503
+  },
+  {
+   "row": "ElementUndecodable direct ran:true",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "ElementUndecodable",
+    "from": "callee",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": false,
+   "status": 500
+  },
+  {
+   "row": "ElementUndecodable via callee",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "ElementUndecodable",
+    "from": "callee",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": true,
+   "status": 500
+  },
+  {
+   "row": "EndUndecodable direct ran:false",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "EndUndecodable",
+    "detail": "parity"
+   },
+   "ran": false,
+   "via": false,
+   "status": 503
+  },
+  {
+   "row": "EndUndecodable direct ran:true",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "EndUndecodable",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": false,
+   "status": 500
+  },
+  {
+   "row": "EndUndecodable via callee",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "EndUndecodable",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": true,
+   "status": 500
+  },
+  {
+   "row": "NotStarted direct ran:false",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "NotStarted",
+    "detail": "parity"
+   },
+   "ran": false,
+   "via": false,
+   "status": 503
+  },
+  {
+   "row": "NotStarted via callee",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "NotStarted",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": true,
+   "status": 500
+  },
+  {
+   "row": "Unconfirmed direct ran:true",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "Unconfirmed",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": false,
+   "status": 500
+  },
+  {
+   "row": "Unconfirmed via callee",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "Unconfirmed",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": true,
+   "status": 500
+  },
+  {
+   "row": "StoreRefused direct ran:false",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "StoreRefused",
+    "detail": "parity"
+   },
+   "ran": false,
+   "via": false,
+   "status": 503
+  },
+  {
+   "row": "StoreRefused direct ran:true",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "StoreRefused",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": false,
+   "status": 500
+  },
+  {
+   "row": "StoreRefused via callee",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "StoreRefused",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": true,
+   "status": 500
+  },
+  {
+   "row": "ProtocolRefused direct ran:false",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "ProtocolRefused",
+    "detail": "parity"
+   },
+   "ran": false,
+   "via": false,
+   "status": 503
+  },
+  {
+   "row": "ProtocolRefused direct ran:true",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "ProtocolRefused",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": false,
+   "status": 500
+  },
+  {
+   "row": "ProtocolRefused via callee",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "ProtocolRefused",
+    "detail": "parity"
+   },
+   "ran": true,
+   "via": true,
+   "status": 500
+  },
+  {
+   "row": "Exhausted direct ran:false",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "Exhausted",
+    "resource": "inbox",
+    "limit": 1
+   },
+   "ran": false,
+   "via": false,
+   "status": 503,
+   "retryAfter": "1"
+  },
+  {
+   "row": "Exhausted direct ran:true",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "Exhausted",
+    "resource": "inbox",
+    "limit": 1
+   },
+   "ran": true,
+   "via": false,
+   "status": 500
+  },
+  {
+   "row": "Exhausted via callee",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "Exhausted",
+    "resource": "inbox",
+    "limit": 1
+   },
+   "ran": true,
+   "via": true,
+   "status": 500
+  },
+  {
+   "row": "Deploying direct ran:false",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "Deploying",
+    "retryAfter": 30
+   },
+   "ran": false,
+   "via": false,
+   "status": 503,
+   "retryAfter": "30"
+  },
+  {
+   "row": "Deploying direct ran:true",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "Deploying",
+    "retryAfter": 30
+   },
+   "ran": true,
+   "via": false,
+   "status": 500
+  },
+  {
+   "row": "Deploying via callee",
+   "end": "unavailable",
+   "reason": {
+    "_tag": "Deploying",
+    "retryAfter": 30
+   },
+   "ran": true,
+   "via": true,
+   "status": 500
+  }
+ ]
+}

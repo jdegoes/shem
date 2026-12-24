@@ -1,7 +1,8 @@
 /**
  * Adversarial checks, pass 115, on Effect Cluster: a receipt rebuilt from its parts (decision 271), with another
  * method's name and the handle of a submitted invocation, attached with `Invocation.attach`. Pass 114 made memory and
- * SQLite end such a call interrupted, as a handle never submitted does there (decision 303). Prints `ok - <name>` or
+ * SQLite end such a call interrupted, as a handle never submitted does there (decision 303); ticket 32 made every
+ * provider fail it with `ReceiptNotFound` instead. Prints `ok - <name>` or
  * `not ok - <name>` per check; any failure exits non-zero.
  */
 import { Cause, Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
@@ -54,10 +55,11 @@ const run = Effect.gen(function* () {
         : receiptOf === "nums" ? Effect.flatMap(attach(Schema.decodeUnknownSync(Invocation.receiptSchema(R.methods.nums))(parts)), (call) => Ch.runCollect(call))
         : Effect.flatMap(attach(Schema.decodeUnknownSync(Invocation.receiptSchema(R.methods.words))(parts)), (call) => Ch.runCollect(call))
       const exit = yield* Effect.exit(inCtx(Effect.timeout(heard, "5 seconds")))
-      const shown = Exit.isSuccess(exit) ? `succeeded with ${JSON.stringify(exit.value)}` : Cause.hasInterruptsOnly(exit.cause) ? "interrupted" : `failed: ${String(exit.cause).split("\n")[0]}`
-      if (shown !== "interrupted") wrong.push(`${receiptOf} receipt / ${handleOf} handle: ${shown}`)
+      const shown = Exit.isSuccess(exit) ? `succeeded with ${JSON.stringify(exit.value)}` : Cause.hasInterruptsOnly(exit.cause) ? "interrupted"
+        : Cause.squash(exit.cause) instanceof Invocation.ReceiptNotFound ? "ReceiptNotFound" : `failed: ${String(exit.cause).split("\n")[0]}`
+      if (shown !== "ReceiptNotFound") wrong.push(`${receiptOf} receipt / ${handleOf} handle: ${shown}`)
     }
-    if (wrong.length > 0) return yield* Effect.fail(`${wrong.length} of 12 not interrupted:\n${wrong.join("\n")}`)
+    if (wrong.length > 0) return yield* Effect.fail(`${wrong.length} of 12 not ReceiptNotFound:\n${wrong.join("\n")}`)
   })
   yield* Effect.ensuring(body, Scope.close(scope, Exit.void))
 })
@@ -68,6 +70,6 @@ const quiet = <X, Er>(body: Effect.Effect<X, Er>): Effect.Effect<X, Er> => Effec
   return Effect.ensuring(body, Effect.sync(() => { Object.assign(console, saved) }))
 })
 await Effect.runPromise(Effect.gen(function* () {
-  yield* check("ADV115-C1 a receipt rebuilt with another method's name ends interrupted, as on memory and SQLite (noted under decision 297: not documented for Cluster)", quiet(run) as Effect.Effect<void, unknown, never>, "120 seconds")
+  yield* check("ADV115-C1 a receipt rebuilt with another method's name fails with ReceiptNotFound, as on memory and SQLite (noted under decision 297: not documented for Cluster)", quiet(run) as Effect.Effect<void, unknown, never>, "120 seconds")
 }))
 process.exit(failed ? 1 : 0)

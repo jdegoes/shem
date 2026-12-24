@@ -42,3 +42,11 @@ Golem's scheduler round, and doubles every wake-up's invocations
 - Every provider's suite and properties pass.
 
 ## Log
+
+- 2026-12-17: ticket 32's A.3 removed the function waker,
+  `ShemWaker("fn:<handle>")` and its `runAt`: a function's timed call is
+  kept by a timed worker of its own, `ShemFunction("ft-<timer id>")`,
+  its `run` scheduled by Golem (decision 504, coordinator's Q1). DG9's
+  anchor in ticket 13's `dg9.mjs` becomes that worker, named by the
+  timer id in the call's reference; ticket 32's own deploys.mjs DG9
+  already finds it so.

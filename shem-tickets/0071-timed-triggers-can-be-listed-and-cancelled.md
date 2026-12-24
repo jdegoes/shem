@@ -340,3 +340,14 @@ EXAMPLES
   509): it is done when ticket 32 lands and its checks show such a timer
   listed and cancelled. Ticket 100 (timer precision) builds on that
   snapshot after it.
+- 2026-12-17: ticket 32's A.3 (decision 504): `ShemTimer` is gone. An
+  actor method's timed call, through the router or by `triggerAt` inside
+  an agent, is one of the actor's own timers, by id, dropped by its
+  `cancelTimer`; a function's is a timed worker of its own
+  (`ShemFunction("ft-<id>")`), its `run` scheduled by Golem and its
+  `cancelTimed` a record `run` reads first (G55: Golem cannot cancel a
+  scheduled invocation later). So a reference made inside a Golem agent
+  now cancels and is listed. Checks: scripts/timers.mjs
+  (`golem-timers-in-agent-*`, `golem-timers-listed`),
+  scripts/timers-snapshot.mjs; run on Golem 2026-12-17, alone: all
+  pass; mutants `timer-id-unkept` and `timed-run-unchecked` caught.

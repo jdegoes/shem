@@ -6,6 +6,7 @@
 import { Cause, Effect, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Call, Fn, Method, ShemProvider } from "shem"
+import * as Core from "shem/core"
 import * as Cli from "shem/cli"
 
 export const Counter = Actor.define("counter", {
@@ -13,7 +14,9 @@ export const Counter = Actor.define("counter", {
   methods: {
     next: { result: Schema.Number },
     add: { argument: { by: Schema.Number }, result: Schema.Number },
-    fail: { error: Schema.Literal("nope") }
+    fail: { error: Schema.Literal("nope") },
+    // (a handler that throws: the call ends interrupted, its crash the one report, decision 636, CLI-CF9)
+    crash: { result: Schema.Number }
   }
 })
 const counter = Actor.implement(Counter)({
@@ -21,7 +24,8 @@ const counter = Actor.implement(Counter)({
   methods: {
     next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
     add: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] }),
-    fail: ({ fail }) => [fail("nope")]
+    fail: ({ fail }) => [fail("nope")],
+    crash: () => { throw new Error("handler crash on purpose") }
   },
   on: { start: ({ argument: { start } }) => ({ state: start }) }
 })
@@ -54,11 +58,35 @@ const job = Actor.implement(Job)({
   }
 })
 
-export const implementations = Layer.mergeAll(ShemProvider.host(counter), ShemProvider.host(ticker), ShemProvider.host(job).pipe(Layer.provideMerge(slow)), greet, boom, countdown)
-export default Cli.app([Counter, Ticker, Job, Greet, Boom, Countdown, Slow], implementations)
+// (a function whose implementation crashes: its call ends interrupted over the wire, decision 636, which shem try
+// reports as a finding, CLI-CF9)
+export const Crash = Fn.define("crash", { argument: { n: Schema.Number }, result: Schema.String })
+const crash = Fn.implement(Crash)(() => Effect.die(new Error("crash on purpose")))
+
+// (an actor whose invocations stay open until their caller stops them, each stopping turn a defect that is not a
+// crash of a call: its stopping handler throws, it calls while stopping, or what it ends with does not encode. Each
+// is said alike on every provider, decision 391; CLI-CF10)
+export const Stopper = Actor.define("stopper", {
+  methods: { throws: { result: Schema.Number }, calls: { result: Schema.Number }, misencodes: { result: Schema.Number } }
+})
+const stopper = Actor.implement(Stopper)({
+  methods: {
+    throws: Method.implement(Stopper.methods.throws)({ on: { start: () => [], stop: () => { throw new Error("stopping on purpose") } } }),
+    calls: Core.callee(Stopper.methods.calls, {
+      children: { x: Call.one(Greet) },
+      decision: Schema.Literal("again"),
+      decide: ({ input }) => (input._tag === "Stopping" ? "again" : undefined),
+      outputs: ({ call }) => [call("x", { name: "late" })]
+    }),
+    misencodes: Method.implement(Stopper.methods.misencodes)({ on: { start: () => [], stop: ({ succeed }) => [succeed("not a number" as never)] } })
+  }
+})
+
+export const implementations = Layer.mergeAll(ShemProvider.host(counter), ShemProvider.host(ticker), ShemProvider.host(job).pipe(Layer.provideMerge(slow)), greet, boom, countdown, crash, ShemProvider.host(stopper).pipe(Layer.provide(greet)))
+export default Cli.app([Counter, Ticker, Job, Greet, Boom, Countdown, Slow, Crash, Stopper], implementations)
 
 // (shem deploy cloudflare, test/cli-deploy.mjs: the same application with one more actor type; a redeploy adds it, and
 // the config's exports do not change)
 export const Tally = Actor.define("tally", { methods: { bump: { result: Schema.Number } } })
 const tally = Actor.implement(Tally)({ state: Schema.Number, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) }, on: { start: () => ({ state: 0 }) } })
-export const more = Cli.app([Counter, Ticker, Job, Greet, Boom, Countdown, Slow, Tally], Layer.merge(implementations, ShemProvider.host(tally)))
+export const more = Cli.app([Counter, Ticker, Job, Greet, Boom, Countdown, Slow, Crash, Stopper, Tally], Layer.merge(implementations, ShemProvider.host(tally)))

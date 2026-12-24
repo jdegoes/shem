@@ -120,13 +120,14 @@ try {
   })
   await mf.dispose()
   mf = new Miniflare(options({ SHEM_INSPECT_TOKEN: "inspect-token", CLOUDFLARE_ACCOUNT_ID: "acc", SHEM_CLOUDFLARE_API_TOKEN: "api-token" }))
-  await check("T67-CF3 with the account API, GET /?calls lists the whole application's kept calls from every object it lists (a function call at a time too), by actor type and function, paged by one each once, timed calls first by due time", async () => {
+  await check("T67-CF3 with the account API, GET /?calls lists the whole application's kept calls from every object it lists (a function call at a time too), an actor's timed calls left out and said to be listed one actor at a time (decision 391), by actor type and function, paged by one each once, timed calls first by due time", async () => {
     assert.equal((await post("/fn/price", { item: "tea" }, { ...later, "trigger-at": atFn, "idempotency-key": "t67-fn" })).status, 202)
     const all = await page("state=all")
-    assert.deepEqual(all.calls.map(shown), [["timed", "pending", undefined, at, "t67-later"], ["timed", "pending", undefined, atFn, "t67-fn"], ["submitted", "ended", "result", undefined, "t67-submit"]])
-    assert.deepEqual(all.calls[1].target, { fn: "price" })
+    assert.deepEqual(all.calls.map(shown), [["timed", "pending", undefined, atFn, "t67-fn"], ["submitted", "ended", "result", undefined, "t67-submit"]])
+    assert.equal(all.actorTimers, "an actor's timed calls are listed one actor at a time: give actor and key")
+    assert.deepEqual(all.calls[0].target, { fn: "price" })
     assert.deepEqual((await page("fn=price")).calls.map((c) => c.at), [atFn])
-    assert.deepEqual((await page("actor=counter&state=all")).calls.map((c) => c.kind), ["timed", "submitted"])
+    assert.deepEqual((await page("actor=counter&state=all")).calls.map((c) => c.kind), ["submitted"])
     assert.deepEqual((await page("actor=desk&state=all")).calls, [])
     const paged = []
     let after = null

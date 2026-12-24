@@ -161,6 +161,11 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
     }
     return d
   }
+  /** A node's path as a defect says it, the same on every provider and every run: an invocation's key is its handle,
+   *  which its caller's host made (each provider its own, fresh per call), so it shows as `<invocation>` (decision 391's
+   *  parity of what is said; a request's or a mode's key is the implementation's, shown as it is). */
+  const shownPath = (path: Path): string =>
+    `/${path.map((s, i) => i % 2 === 1 && defAt(path.slice(0, i + 1)).role === "invocation" ? "<invocation>" : s).join("/")}`
   const slotOf = (path: Path): Slot => defAt(path.slice(0, -2)).children[path[path.length - 2]!] as Slot
   const views = (n: NodeState, d: AnyDef, served: boolean): Record<string, unknown> => {
     const out: Record<string, unknown> = {}
@@ -296,7 +301,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
           if (turn && path.length === 0) {
             if (turn.ended || turn.parked) apply({ k: "defect", message: `method ${turn.method} ${turn.ended ? "parked an invocation it ended" : "parked its invocation twice"}` })
             else turn.parked = true
-          } else apply({ k: "defect", message: `park outside a one-turn method's turn, at /${path.join("/")}` })
+          } else apply({ k: "defect", message: `park outside a one-turn method's turn, at ${shownPath(path)}` })
           return
         case "Emit":
           if (path.length > 0 && defAt(path).role !== "invocation") react(parentOf(path), { _tag: "Yielded", child: slotName(path), key: keyOf(path), value: o.value } as never)
@@ -397,7 +402,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
           for (const o of outs) wireCheck(p, o)
           apply({ k: "ev", path: p, d, stop: true })
         } catch (e) {
-          apply({ k: "defect", message: `a stopping handler crashed at /${p.join("/")}: ${e instanceof Error ? e.message : String(e)}` })
+          apply({ k: "defect", message: `a stopping handler crashed at ${shownPath(p)}: ${e instanceof Error ? e.message : String(e)}` })
           continue
         }
         // a stopping turn may end invocations (the model's lifetimes): its own, or one it serves, before its removal
@@ -535,7 +540,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
             else if (o._tag === "Emit" && defAt(op.path).role === "invocation") { const h = get(cur, op.path)?.handle; if (h) res.push({ _tag: "Send", to: h, value: o.value, toCaller: true }) }
             // (only an invocation's stopping turn emits, to its caller: a request's or a mode's parent hears its end, not
             // its elements, decision 259; one that emits anyway, a Core node's `outputs`, is a defect, adversarial pass 77)
-            else if (op.stop && o._tag !== "End") res.push({ _tag: "Defect", message: `${o._tag} while stopping at /${op.path.join("/")}` })
+            else if (op.stop && o._tag !== "End") res.push({ _tag: "Defect", message: `${o._tag} while stopping at ${shownPath(op.path)}` })
             else if (op.stop) continue
             else if (o._tag === "Call") {
               const sl = defAt(op.path).children[o.child] as Slot & { def: AnyDef }

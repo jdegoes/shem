@@ -2,7 +2,7 @@
 // bundled): holes an adversarial read found (decision 191). The plain line
 // below once errored, a correct program the types rejected.
 import { Harness, Model } from "shem"
-import { host } from "./shem-golem.js"
+import { host, cleanupFromEnv } from "./shem-golem.js"
 
 // GO-9a. (Over-tight, from decision 190.) `host`'s `actors` go through
 //        `OneEach`, whose `NotOneImpl` check is deferred while an
@@ -11,4 +11,4 @@ import { host } from "./shem-golem.js"
 const model = Model.scripted(() => ({ text: "done" }))
 export const hostHarnessOf = <D extends Harness.HarnessDefinition<any>>(d: D) =>
   // rejects a correct program: hosting a loop harness implementing D
-  host({ actors: [Harness.loop({ as: d })], functions: model })
+  host({ cleanup: cleanupFromEnv, actors: [Harness.loop({ as: d })], functions: model })

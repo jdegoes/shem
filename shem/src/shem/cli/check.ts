@@ -9,7 +9,7 @@
  * and stderr captured and stdout not a terminal (compact JSON), over the instance started (`Preopened`); then the
  * instance is stopped and, without `--keep`, its folder removed. Providers run concurrently.
  */
-import { Cause, Console, Context, Effect, Exit, Option, Sink, Stdio, Stream } from "effect"
+import { Cause, Console, Context, Effect, Exit, Option, Random, Sink, Stdio, Stream } from "effect"
 import { Argument, Command, Completions, Flag } from "effect/cli"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -18,6 +18,7 @@ import type { App } from "./app.js"
 import { appKey } from "./app.js"
 import { Tree } from "./completion.js"
 import { closest, Done, JsonMessages, mistake, say, shemTextOf } from "./errors.js"
+import { DEFECT_REPORT } from "../internal/defect-report.js"
 import { locatedApplicationOf, NO_MODULE } from "./module.js"
 import { onTerminal } from "./output.js"
 import { type Choice, formOf, Launchers, open, type Opened, Preopened, type ProviderName, type Run, shownPath } from "./provider.js"
@@ -70,6 +71,14 @@ export const normalize = (stdout: string, stderr: string): { readonly stdout: st
 /** A `shem: note:` line (or its JSON form, with --json): shown, not compared. */
 const isNote = (l: string) => (shemTextOf(l) ?? "").startsWith("note:")
 const withoutNotes = (stderr: string) => stderr.split("\n").filter((l) => !isNote(l)).join("\n")
+/** A crash's report as `shem` logs it (`shem: error: <what crashed>: a defect; its call ends interrupted: ...`, or its
+ *  JSON form; a function's or an actor's, one report, `internal/defect-report.ts`), decision 636: only a host in process
+ *  prints it (memory, SQLite; Cloudflare's and Golem's logs are the runtime's, notes), so it is shown, not compared.
+ *  Nothing else is dropped. */
+const CRASH_LOG = new RegExp(`^error: .*?: ${DEFECT_REPORT}: `)
+const isCrashLog = (l: string) => CRASH_LOG.test(shemTextOf(l) ?? "")
+/** What of a run's stderr is compared: without its notes and its crash logs. */
+export const comparedStderr = (stderr: string) => withoutNotes(stderr).split("\n").filter((l) => !isCrashLog(l)).join("\n")
 
 // ---------------------------------------------------------------- a run
 
@@ -139,7 +148,7 @@ const runOn = (provider: ProviderName, command: ReadonlyArray<string>, app: App,
     return { _tag: "Failed", run: { provider, error, notes, kept } satisfies Failed } as const
   }
   const n = normalize(joined(out), joined(err))
-  return { _tag: "Ran", run: { provider, exit: exit.value.value.code, stdout: n.stdout, stderr: n.stderr, compared: withoutNotes(n.stderr), ms: exit.value.value.ms, kept } satisfies Ran } as const
+  return { _tag: "Ran", run: { provider, exit: exit.value.value.code, stdout: n.stdout, stderr: n.stderr, compared: comparedStderr(n.stderr), ms: exit.value.value.ms, kept } satisfies Ran } as const
 })
 const shownMs = (ms: number) => ms % 60_000 === 0 ? `${ms / 60_000}m` : ms % 1000 === 0 ? `${ms / 1000}s` : `${ms}ms`
 
@@ -220,6 +229,13 @@ const commandOf = (words: ReadonlyArray<string>, args: ReadonlyArray<string>, tr
   return after
 })
 
+/** A `try` given no `--seed` picks a fresh one on each run, so its report (which says its seed, and whose calls come
+ *  from it) could never agree across providers: check picks one and gives it to every provider, the command it runs
+ *  (and its --json verdict's `command`) then carrying `--seed <n>`, and says it in a note. Any other command, or a try
+ *  given its seed, is run as given. (`seed` is what `try` would pick: an integer from 0 to 999999.) */
+export const withSharedSeed = (command: ReadonlyArray<string>, seed: number): { readonly command: ReadonlyArray<string>; readonly seed?: number } =>
+  command[0] !== "try" || command.some((w) => w === "--seed" || w.startsWith("--seed=")) ? { command } : { command: [command[0], "--seed", String(seed), ...command.slice(1)], seed }
+
 /** `--providers`: the names, in order, each once; `all` is memory, sqlite and each launcher installed beside the
  *  module whose check passes (the others left out with a note). */
 const providersOf = (text: string, module: Option.Option<string>) => Effect.gen(function* () {
@@ -264,7 +280,7 @@ export const check = Command.make("check", {
   const shared = yield* root
   const nested = yield* Nested
   const tree = yield* Effect.service(Tree)
-  const command = yield* commandOf(o.command, nested.args, tree)
+  const given = yield* commandOf(o.command, nested.args, tree)
   if (Option.isSome(shared.url) || shared.header.length > 0) return yield* mistake(`${Option.isSome(shared.url) ? "--url" : "--header"}: check runs the application in process on each provider, a fresh instance each, not a deployment`)
   if (Option.isSome(shared.provider)) return yield* mistake("--provider: check runs on the providers --providers names (default memory,sqlite)")
   if (Option.isSome(shared.target)) return yield* mistake("--target (or $SHEM_TARGET): check runs the application in process on each provider, a fresh instance each; give the module with --app")
@@ -281,6 +297,10 @@ export const check = Command.make("check", {
   // (the module must leave its provider out: check chooses it)
   const form = yield* Effect.scoped(formOf(app[appKey].layer as never))
   if (form.includesProvider === true) return yield* mistake("this module's Layer includes its provider; leave it out, Cli.app(definitions, implementations), so check can run it on each provider")
+  // (a try without --seed: one seed for every provider, said)
+  const seeded = withSharedSeed(given, yield* Random.nextIntBetween(0, 1_000_000))
+  const command = seeded.command
+  if (seeded.seed !== undefined) yield* say("note", `note: try's seed ${seeded.seed}, the same on every provider (give --seed to choose it)`)
   // (stdin, read once for a command that reads it, @-: each run is given the same)
   const stdin = command.some((w) => w === "@-" || w.endsWith("=@-")) ? yield* Effect.flatMap(Effect.service(Stdio.Stdio), (s) =>
     Stream.runFold(s.stdin, () => new Uint8Array(0), (acc, b) => { const c = new Uint8Array(acc.length + b.length); c.set(acc); c.set(b, acc.length); return c })).pipe(

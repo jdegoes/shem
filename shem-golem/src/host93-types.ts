@@ -1,7 +1,7 @@
 // Adversarial compile-time checks, pass 93 (type-only; never run, and not
 // bundled): holes an adversarial read found. Each expected error names a
 // wrong program that compiles while its hole is open.
-import { host } from "./shem-golem.js"
+import { host, cleanupFromEnv } from "./shem-golem.js"
 import { desk, price } from "./app.js"
 
 // G-93a. `host`'s `http` option is typed `string`, so a mount path Golem's own
@@ -11,9 +11,9 @@ import { desk, price } from "./app.js"
 //        parser, `runParse(parseMountPath(path))`).
 export const typeOnly93 = () => {
   // fine: a mount Golem accepts
-  host({ actors: [desk], functions: price, http: "/shem" })
+  host({ cleanup: cleanupFromEnv, actors: [desk], functions: price, http: "/shem" })
   // @ts-expect-error G-93a the mount path "shem" does not start with "/" (Golem's Http.mount refuses it)
-  host({ actors: [desk], functions: price, http: "shem" })
+  host({ cleanup: cleanupFromEnv, actors: [desk], functions: price, http: "shem" })
   // @ts-expect-error G-93a the mount path "/shem/" ends with "/" (Golem's Http.mount refuses it)
-  host({ actors: [desk], functions: price, http: "/shem/" })
+  host({ cleanup: cleanupFromEnv, actors: [desk], functions: price, http: "/shem/" })
 }

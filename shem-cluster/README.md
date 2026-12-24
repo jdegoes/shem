@@ -22,6 +22,7 @@ imports `shem`, `shem/provider` and, for its options checks,
 | a call from Effect code | a `ShemCall` entity, polled for news |
 | a streaming method, from Effect | elements as the `ShemCall` gets them |
 | a receipt | the `ShemCall`'s record in the store |
+| a receipt's retention | a deadline by shard, swept by its holder |
 | a call from outside | a runner's HTTP port, as `Http.handler` answers |
 | failover | the cluster's: shards move, messages are redelivered |
 
@@ -310,7 +311,13 @@ delivers it to the runner that holds the actor's shard.
   The message storage keeps a message once processed (its id is how one
   sent again is dropped); each runner deletes those processed more than
   `retention` ago (default `"1 hour"`, any `Duration.Input`), with their
-  replies, and never one not yet processed.
+  replies, and never one not yet processed. A message's age is its id's
+  snowflake time; each collection takes the time it collects at as a
+  parameter, so `test/ticket10.ts` runs one at a time it chooses, with no
+  clock in its assertions (decision 639). A collection while the
+  runner's SQL client has a transaction open on the connection is not
+  made and deletes nothing: started inside it, it would roll back the
+  runner's own transaction.
 - Lock refreshes on a busy file. Effect Cluster gives a refresh of the
   runner's shard locks, and the check that a shard is still held before
   a reply is saved, the refresh interval (1 s) to finish, and one that
@@ -481,12 +488,42 @@ fresh read if another runner changed it first.
   its Layer dies saying so (C8). A renewal refused later is reported and
   tried again at the next.
 
+A new Shem Cluster protocol is a boundary (decision 570; protocol 3 is
+the first to carry it), and work in flight across it may be lost, by
+name:
+
+- Every persisted message carries the protocol it was sent at (`p`).
+  Its receiver drops one of another protocol, or one with none (sent
+  before protocol 3), unread, with a warning naming the entity, the
+  message and both protocols. If the message carries a call someone
+  waits for, that caller ends `Unavailable` with the reason
+  `ProtocolRefused` (PB5). The outer shapes of the persisted messages
+  are frozen, so Effect Cluster, which drops a message whose outer shape
+  does not decode without a word, never meets one of Shem's own (PB1).
+- The first runner of a new protocol, once the guard has joined beside
+  no live runner of another, drops the working records the earlier
+  protocol left (a call's head, elements and read marks, a timer's
+  record, a function call's input and run count, leases), each named,
+  then a line of their counts by kind, and records the protocol that
+  wrote the store (`~protocol-records`). A runner that dies halfway
+  leaves that record unmoved, and the next one finishes (PB2, PB3).
+- An actor's snapshot and its creation mark are its state, not work in
+  flight, and are kept: a snapshot of the current format loads after
+  the boundary (PB2). One of another format (`v`) is not read: the actor
+  refuses each call, `Unavailable` `ProtocolRefused`, naming both
+  formats, and the snapshot is left as it is (PB4).
+
+To lose nothing, let work drain before upgrading Shem.
+`test/protocol-boundary.ts` checks each (PB1 to PB5).
+
 `test/deploys.ts` checks
 deploys of each kind with work in flight, and the protocol guard;
 `test/deploys-rolling.ts` runs a runner of the old code
 (`test/deploys-runner.ts`) beside one of the new, kills the old one,
 and checks every actor's state, open invocations and streams (one streamed
-to Effect code, opened by its caller) after its shards move; and
+to Effect code, opened by its caller) after its shards move (on a
+failure it prints when the old runner was killed, when the new one held
+every shard, and when each stream ended); and
 `test/properties-deploys.ts` runs the deploy property's every case.
 
 Shem is a dependency (`"shem": "file:../shem"`, copied by `.npmrc`'s
@@ -529,6 +566,11 @@ the suite fails, and the file is killed with every process it started.
 Each file that listens takes its ports from the block the runner gave
 it (`test/ports.ts`, `SHEM_TEST_PORTS`); a busy port fails the file.
 Each deletes the temporary folders it makes (`test/temp.ts`).
+Before the suite, `npm test` checks that each copy of Shem's test code
+that has to stay in step is still Shem's byte for byte
+(`test/copies-in-step.mjs`, with a control and its mutants): today the
+unhappy-path table, `test/unhappy-table.ts`, which is Shem's
+`test/properties/unhappy-table.ts`.
 
 `npm test` runs the Effect Cluster checks that ran in Shem's core suite
 before the provider moved here, under the same names (`test/providers.ts`,
@@ -539,7 +581,8 @@ outlives the provider that took it, and a receiving function gets its
 elements through its own entity. `test/ticket<N>.ts` holds the checks of
 tickets fixed here (`code/shem-tickets`): the whole client API through a
 runner's HTTP port (5), sends a store without ids would have left (6), a
-receipt never submitted (7), finished work collected (10), a receipt
+receipt never submitted (7), finished work collected (10), a receipt's
+record deleted after its retention and `ReceiptNotFound` after (32), a receipt
 whose attach was interrupted ending interrupted at once (20), and a
 function's `triggerAt` through a runner's HTTP port kept by the cluster
 (21), an actor's `triggerAt` through it kept the same way (25), one run
@@ -1058,7 +1101,36 @@ once.
   process that finds its lease taken writes it no more; its other calls
   are fenced the same way once their records see it gone, and its new
   calls take a new lease. Actors' records stay, and so do a submitted call's records,
-  which back its receipt (as on memory and SQLite), and the old run
+  which back its receipt (as on memory and SQLite), until its retention after the
+  end (`ShemProvider.ReceiptRetention`, or what the submission asked with
+  `Invocation.withRetention`, up to `ShemProvider.MaxReceiptRetention`): the
+  end stamps the deadline and marks it by shard (the SQLite store's `shem_due`
+  table, indexed by shard and deadline; a store without it, an in-process heap),
+  and each runner sweeps the records due in the shards it holds when the
+  earliest deadline marked there comes (one timer, armed again by an earlier
+  deadline's end, by shards taken anew, and after each sweep; nothing while
+  none is due, decision 638), 200 at a time, reading only those (the marks
+  read in one statement for each 500 shards held), each deletion
+  fenced as the shard's
+  writes are, so a runner that has lost the shard has it refused (ticket 32,
+  `test/ticket32.ts`); an attach at or past the deadline fails with
+  `ReceiptNotFound`, deleted yet or not. Shem's guarantee is the guide's:
+  never deleted before its deadline, and after it within the provider's
+  scheduler lateness (decision 509's first point). Cluster's scheduler
+  lateness for it, stated as Golem's 2 s is, and checked by
+  `test/ticket32.ts` (T32-19, T32-20, T32-21) as a guard against a sweep
+  that stalls or is never armed again: a record past its deadline is
+  deleted within 1 s of it by the runner that holds its shard; when the
+  shard changes hands, within 2 s of the later of its deadline and the
+  new runner's taking the shard, which comes at the next refresh of
+  assignments (`refreshAssignmentsInterval`, 1 s by default) once the
+  previous runner releases it, or, if that runner dies without releasing
+  it, within its lease (`shardLockExpiration`, Shem's `DEFAULT_LEASE`,
+  15 s by default), the health check that finds it gone
+  (`runnerHealthCheckInterval`, 2 s in `shardingDefaults`) and the
+  refresh of assignments (1 s) after its death. Records an earlier Shem
+  version ended are not migrated: they get no deadline. Shem had no
+  release before this change. (Decided by: John.) And the old run
   sequence's one key (`~fnruns`), if an earlier version made it.
 - A killed runner's actors resume once its shard locks expire (fifteen
   seconds with `shardingDefaults`).
@@ -1096,8 +1168,9 @@ once.
   (`midCallBoundOf(settings)`), counted from that poll's send. Past it,
   no runner answering, the caller hears interruption if it has had
   elements, as a caller whose run was lost after an element does on
-  every provider, or `Unavailable` (`NotStarted`, `ran: true`) if it
-  has had none; the call goes on where it runs. `host`'s or `runner`'s
+  every provider, or `Unavailable` (`Unconfirmed`, `ran: true`,
+  decision 596: it started, and no runner can say how far it went) if
+  it has had none; the call goes on where it runs. `host`'s or `runner`'s
   `midCallBound` sets another for that runner's callers, a duration
   greater than zero and at most 15 minutes, the same as Cloudflare's.
   `test/mid-call-bound.ts` checks both ends (MCB1 with elements at the
@@ -1109,7 +1182,7 @@ once.
   the previous release ignore the flag, and their polls carry none, so
   the protocol version is unchanged. With the bound removed MCB1 and MCB2
   wait for ever, and with the elements rule removed MCB1 hears
-  `NotStarted`.
+  `Unconfirmed`.
 - A method that receives, over HTTP, streams its request's body while
   the answer streams back: a client needs a `fetch` that sends a body as
   it is made (Node's does; a browser's does not over HTTP/1.1).

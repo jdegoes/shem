@@ -31,8 +31,9 @@ const nap = Actor.implement(Nap)({
       calls: { f: Call.one(Slow), t: Call.one(Timer.Sleep) },
       on: {
         start: ({ argument: state, request }) => [request.f(state)],
-        // the slow call answered: now wait 200 ms, and answer when the sleep ended
-        response: { f: ({ request }) => [request.t({ millis: 200 })], t: ({ succeed }) => [succeed(Date.now())] }
+        // the slow call answered: now wait 200 ms, and answer when the sleep ended (timed by the caller: a handler
+        // reads no clock, the engine may evaluate one more than once for a turn)
+        response: { f: ({ request }) => [request.t({ millis: 200 })], t: ({ succeed }) => [succeed(200)] }
       }
     })
   }
@@ -40,8 +41,8 @@ const nap = Actor.implement(Nap)({
 const adv1 = check("ADV78-1 memory: a sleep started after a slow call in the same delivery burst lasts its length", Effect.gen(function* () {
   const c = Actor.client(Nap)()
   const t0 = Date.now()
-  const ended = yield* c.go(400)
-  const total = ended - t0
+  yield* c.go(400)
+  const total = Date.now() - t0
   // 400 ms of call, then 200 ms of sleep (a few ms of slack for the timer)
   assert.ok(total >= 590, `the call and the sleep took ${total} ms, not at least 600: the sleep counted from before the call`)
 }).pipe(Effect.provide(ShemProvider.host(nap).pipe(Layer.provideMerge(slow), Layer.provideMerge(ShemProvider.memory)))) as never)

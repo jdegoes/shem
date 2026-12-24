@@ -6,7 +6,7 @@
 // (A) while the object names B, and only `isImplementation` refuses it when the module loads.)
 import { Schema } from "effect"
 import { Actor } from "shem"
-import { host } from "./shem-golem.js"
+import { host, cleanupFromEnv } from "./shem-golem.js"
 
 const A103 = Actor.define("a103golem", { methods: { o: { argument: Schema.Number, result: Schema.Number } } })
 const B103 = Actor.define("b103golem", { methods: { o: { argument: Schema.Number, result: Schema.String } } })
@@ -14,4 +14,4 @@ const a103 = Actor.implement(A103)({ methods: { o: (cx) => [cx.succeed(cx.argume
 
 export const relabelled103 = () =>
   // @ts-expect-error a relabelled implementation implements neither definition
-  host({ actors: [Object.assign({}, a103, { definition: B103 })] })
+  host({ cleanup: cleanupFromEnv, actors: [Object.assign({}, a103, { definition: B103 })] })

@@ -66,7 +66,7 @@ That is an inference, not yet shown.
 ### 2026-12-19: four more failures, from ticket 32's runs
 
 Ticket 32's lead ran Cluster's `npm test` on the branch (c3f2c863 to
-6e97d805, decision 594). Four files failed there, and kept failing when
+6e97d805, decision 596). Four files failed there, and kept failing when
 run again at width 4.
 
 **What failed:**

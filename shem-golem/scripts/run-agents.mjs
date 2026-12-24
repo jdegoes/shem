@@ -1,6 +1,9 @@
 // The agents a test run makes, deleted at its end, so runs do not pile agents up on the server (Golem keeps each
 // agent, and an idle one in memory for 8 hours: thousands of them filled a server's memory).
 //   node scripts/run-agents.mjs snapshot <file>   notes this app's agents before the run
+//   node scripts/run-agents.mjs types <file>      the run's agents (those not noted) by type: `ok - agent-types` unless
+//                                                 one is of a type decision 509 removed (scripts/agent-types.mjs); run
+//                                                 before the sweep, which deletes them; says how long the look took
 //   node scripts/run-agents.mjs sweep <file> [<component>/<agent>...]
 //                                                 deletes each of this app's agents not noted, by name, through Golem's
 //                                                 REST API, until a look finds none left (at most five looks, 10 s apart:
@@ -23,23 +26,24 @@
 // `durable-worker-b<n>-oplog`; each with its `-present`). Once an agent has 1,024 committed entries not yet archived
 // (`entry_count_limit`), Golem copies them all to the compressed layer and deletes them from the primary in one
 // transaction that writes the presence marker (sqlite.rs `drop_prefix`): until its next entry the primary holds the
-// marker only. A look at the primary's entries alone missed such an agent: a pool inbox (every one of the 32 is moved
-// so in a full run), `ShemInbox("pool-2-0")` in one run, which Golem said was Idle. Golem offers no supported way to
-// find an agent but by its name or by listing agents, which these tests do not do.
-// The router component's pool of inbox agents (`Shem…Inbox("pool-2-<n>")`, at most 16 of each inbox type: INBOX_POOL and POOL in
-// src/shem-golem.ts) is kept: it is made once and reused by every call, so it is not swept, only counted, and a sweep
-// that finds more of them than the pool holds fails. An earlier pool's inbox (`pool-1-<n>`, which the reaper's `pool`
-// deletes once it holds no call) is not kept: one the run made is swept as any other agent. So are each component's
-// senders (`Shem…Sender("pool-2-<n>")`, 16 of each sender type: every wire to an actor goes through one).
+// marker only. A look at the primary's entries alone missed such an agent: an earlier provider's pool inbox (every one
+// of the 32 was moved so in a full run), `ShemInbox("pool-2-0")` in one run, which Golem said was Idle. Golem offers no
+// supported way to find an agent but by its name or by listing agents, which these tests do not do.
+// Every agent the run made is swept: a router call's inbox is its own (`Shem…Inbox("http-<uuid>")`), deleted once the
+// call is over, and no agent is kept for reuse (the pool inboxes and their watchers of an earlier provider are gone;
+// one an earlier revision makes in the run, the old part's, is swept as any other agent). Each component's senders
+// (`Shem…Sender("pool-2-<n>")`, 16 of each sender type: every wire to an actor goes through one) are kept: made
+// once and reused, they are not swept, only counted, and a sweep that finds more than 16 of a type fails.
 // SHEM_GOLEM_DATA and SHEM_GOLEM_API_URL: the server's data directory and REST API (set by scripts/golem-server.mjs; it fails without them, never reading the main server's).
 import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { readKeys } from "./oplog-read.mjs"
+import { removedAmong, typeCounts } from "./agent-types.mjs"
 
 const [mode, file, ...expected] = process.argv.slice(2)
-if (!["snapshot", "sweep"].includes(mode) || file === undefined) { console.error("usage: run-agents.mjs snapshot|sweep <file>"); process.exit(2) }
+if (!["snapshot", "sweep", "types"].includes(mode) || file === undefined) { console.error("usage: run-agents.mjs snapshot|sweep|types <file>"); process.exit(2) }
 const data = need("SHEM_GOLEM_DATA")
 const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
@@ -92,8 +96,18 @@ if (mode === "snapshot") {
   process.exit(0)
 }
 if (!existsSync(file)) fail(`${file} does not exist: no snapshot of the agents before the run`)
-// (a slot's second watcher's slot ends in "+": src/shem-golem.ts's TAKEOVER)
-const pooled = (id) => /:Shem[A-Za-z]*(Inbox|Sender)\("pool-2-\d+"\)$/.test(id) || /:Shem[A-Za-z]*Watcher\("pool-2-\d+\+?"\)$/.test(id)
+if (mode === "types") {
+  const t0 = Date.now()
+  const noted = new Set(JSON.parse(readFileSync(file, "utf8")))
+  const run = [...agents()].filter((id) => !noted.has(id))
+  const ms = Date.now() - t0
+  const bad = removedAmong(run)
+  const counts = typeCounts(run).slice(0, 12).map(([t, n]) => `${t} ${n}`).join(", ")
+  if (bad.length === 0) console.log(`ok - agent-types: none of a removed type among the run's ${run.length} agents (read in ${ms} ms from the data directory; ${counts})`)
+  else console.log(`not ok - agent-types: ${bad.length} of a type decision 509 removed: ${bad.slice(0, 5).map((b) => b.id.slice(b.id.indexOf(":") + 1)).join(", ")} (of ${run.length}; ${counts})`)
+  process.exit(bad.length === 0 ? 0 : 1)
+}
+const pooled = (id) => /:Shem[A-Za-z]*Sender\("pool-2-\d+"\)$/.test(id)
 const before = new Set([...JSON.parse(readFileSync(file, "utf8")), ...[...agents()].filter(pooled)])
 const del = async (id) => {
   const c = id.slice(0, id.indexOf(":")), name = id.slice(id.indexOf(":") + 1)
@@ -123,17 +137,16 @@ const left = [...agents()].filter((id) => !before.has(id))
 const pool = [...agents()].filter(pooled)
 const byType = new Map()
 for (const id of pool) { const t = id.replace(/\("pool.*$/, ""); byType.set(t, (byType.get(t) ?? 0) + 1) }
-// (16 of each inbox and sender type, and two watchers a slot)
-const over = [...byType].filter(([t, n]) => n > (t.endsWith("Watcher") ? 32 : 16))
-if (over.length > 0) { console.log(`# more pool inboxes than the pool holds: ${over.map(([t, n]) => `${t.slice(t.indexOf(":") + 1)} ${n}`).join(", ")}`); process.exit(1) }
-// (the pool is made whole at each deploy, `pool` in src/shem-golem.ts: 16 inboxes and 32 watchers of the router's
-// component, and 16 senders of each component. One this look does not find is either not there, or there and not seen, which would make every look of
-// this script doubtful: Golem is asked which, and either fails the sweep)
-const router = ids.get(names[0])
+// (16 of each sender type)
+const over = [...byType].filter(([, n]) => n > 16)
+if (over.length > 0) { console.log(`# more senders than the pool holds: ${over.map(([t, n]) => `${t.slice(t.indexOf(":") + 1)} ${n}`).join(", ")}`); process.exit(1) }
+// (the senders are made whole at each deploy, `pool` in src/shem-golem.ts: 16 of each component. One this look does
+// not find is either not there, or there and not seen, which would make every look of this script doubtful: Golem is
+// asked which, and either fails the sweep)
 // (and each component's senders, whatever its type's prefix, its scope's: one of each slot)
-const absent = [["ShemInbox", ""], ["ShemWatcher", ""], ["ShemWatcher", "+"]].flatMap(([t, mark]) => Array.from({ length: 16 }, (_, i) => `${router}:${t}("pool-2-${i}${mark}")`)).filter((id) => !pool.includes(id))
+const absent = []
 for (const id of components) for (let i = 0; i < 16; i++)
-  if (!pool.some((x) => x.startsWith(`${id}:Shem`) && x.endsWith(`Sender("pool-2-${i}")`))) absent.push(`${id}:${id === router ? "ShemSender" : "Shem…Sender"}("pool-2-${i}")`)
+  if (!pool.some((x) => x.startsWith(`${id}:Shem`) && x.endsWith(`Sender("pool-2-${i}")`))) absent.push(`${id}:${id === ids.get(names[0]) ? "ShemSender" : "Shem…Sender"}("pool-2-${i}")`)
 if (absent.length > 0) {
   const said = await Promise.all(absent.map(async (id) => {
     const name = id.slice(id.indexOf(":") + 1)

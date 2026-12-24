@@ -19,7 +19,9 @@
  *
  * The oracle (the guide, "Policies, timers and budgets" and "Idempotency
  * keys"; `Policy.ts`): the outcome is a model's of the schedule (a failure
- * retried while attempts remain, a defect never retried, a timeout ending
+ * retried while attempts remain, a defect never retried and its call ended
+ * interrupted on every site and provider (decision 636: a crashed
+ * implementation is reported on its host, its call interrupted), a timeout ending
  * the call, interrupted where the implementation's own, a `TimeoutError`
  * where the caller's); the attempts' keys are the call's key and then
  * `derive(key, "retry", n)`; a function deduplicating by key sees exactly as
@@ -28,6 +30,12 @@
  * the same key on every provider and across a restart; an interruption or
  * a timeout interrupts the attempt in flight, and no attempt starts after
  * it. Decision 293: nothing about the order of messages is checked.
+ *
+ * A callee that dies is not sampled with the rest: every one of its classes
+ * (site × provider × fault × policy × key, each site with its own faults) is
+ * run, in a pass of its own whose coverage fails for any class missing. The
+ * pairs once drew it with no fault only on SQLite, which hid a model that
+ * still said "defect" after decision 636.
  *
  * A second property, key spellings × provider × path: a key either travels
  * unchanged to the implementation (and derives the same keys) on every
@@ -43,7 +51,7 @@ import { join } from "node:path"
 import { Actor, Call, Fn, Http, Idempotency, Method, Policy, ShemProvider } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
 import { fail, finish, seed } from "./common.js"
-import { combinations, Coverage, dimension, rng, seedOf, shapePass } from "./shapes.js"
+import { combinations, Coverage, dimension, product, rng, seedOf, shapePass } from "./shapes.js"
 import type { Row } from "./shapes.js"
 import { tempDir } from "../temp.js"
 
@@ -55,6 +63,10 @@ const quiet = Logger.layer([])
 const site = dimension("site", ["call", "implementation", "actor request"] as const)
 const policy = dimension("policy", ["none", "retry", "retry with delay", "timeout", "retry and timeout"] as const)
 const callee = dimension("callee", ["answers", "fails once", "fails twice", "always fails", "dies", "slow"] as const)
+/** The callees the pairs sample: all but `dies`, whose every class runs in a pass of its own (`diesClasses`). */
+const sampled = dimension("callee", callee.shapes.filter((c) => c !== "dies"))
+/** A site's faults: a restart only where the call is durable, an actor's request. */
+const faultsOf = (s: string) => dimension("fault", s === "actor request" ? fault.shapes : ["none", "interrupt"])
 const keyed = dimension("key", ["given", "none"] as const)
 const provider = dimension("provider", ["memory", "sqlite", "http"] as const)
 const fault = dimension("fault", ["none", "interrupt", "restart"] as const)
@@ -81,13 +93,13 @@ const behaviour = (c: Callee, i: number): "answer" | "fail" | "die" | "slow" =>
   : c === "always fails" ? "fail" : c === "dies" ? "die" : "slow"
 /** The model's outcome and attempt count. Outcomes: `ok <attempt>`, `error`, `defect`, `interrupted`, `timed out`. */
 const model = (c: Case): { readonly outcome: string; readonly attempts: number } => {
-  const deadOrInterrupted = c.site === "actor request" ? "interrupted" : "defect"
   if (c.fault === "interrupt") return { outcome: "interrupted", attempts: 1 }
   const max = retries(c.policy) ? 3 : 1
   for (let i = 0; ; i++) {
     const b = behaviour(c.callee, i)
     if (b === "answer") return { outcome: `ok ${i}`, attempts: i + 1 }
-    if (b === "die") return { outcome: deadOrInterrupted, attempts: i + 1 }
+    // (a crash, never retried: its call ends interrupted, on every site and provider, decision 636)
+    if (b === "die") return { outcome: "interrupted", attempts: i + 1 }
     if (b === "slow") return timed(c.policy) ? { outcome: c.site === "call" ? "timed out" : "interrupted", attempts: i + 1 } : { outcome: `ok ${i}`, attempts: i + 1 }
     if (i + 1 >= max) return { outcome: "error", attempts: i + 1 }
   }
@@ -320,15 +332,14 @@ const keyCheck = (k: KeyCase): Effect.Effect<Failure | undefined> => Effect.scop
 
 // ---------------------------------------------------------------- the suite
 
+/** A dying callee's class, by its row: `<site>/<provider>/<fault>/<policy>/<key>`. */
+const diesClass = (row: Row) => [row["site"], row["provider"], row["fault"], row["policy"], row["key"]].join("/")
 const started = Date.now()
 finish(Effect.gen(function* () {
   // (each site's valid shapes: a restart only where the call is durable, an actor's request; every pair within)
-  const coverage = new Coverage("policy", [site, policy, callee, keyed, provider, fault, point])
+  const coverage = new Coverage("policy", [site, policy, sampled, keyed, provider, fault, point])
   const r = rng(seedOf(`${seed}/policy`))
-  const paired: Array<Row> = site.shapes.flatMap((s) => {
-    const faults = dimension("fault", s === "actor request" ? fault.shapes : ["none", "interrupt"])
-    return combinations([policy, callee, keyed, provider, faults], 60, r).map((row) => ({ ...row, site: s }))
-  })
+  const paired: Array<Row> = site.shapes.flatMap((s) => combinations([policy, sampled, keyed, provider, faultsOf(s)], 60, r).map((row) => ({ ...row, site: s })))
   // (a fault between attempts on every site and provider, each fault the site has: the pairs above need not hold one)
   const between: Array<Row> = site.shapes.flatMap((s) => provider.shapes.flatMap((pv) => (s === "actor request" ? ["interrupt", "restart"] : ["interrupt"]).map((f, i) =>
     ({ site: s, policy: "retry with delay", callee: i === 0 ? "always fails" : "fails twice", key: pv === "http" ? "given" : "none", provider: pv, fault: f }))))
@@ -336,11 +347,18 @@ finish(Effect.gen(function* () {
   yield* shapePass("policies: the outcome is the schedule's, each attempt's key derived, each key's effect applied once (a restart's re-sends included), a fault interrupts the attempt in flight", coverage, rows,
     (row) => row as unknown as Case, runCase, showCase)
   coverage.report()
+  // (a callee that dies: every class, each named, and a coverage that fails for any class not run)
+  const dies: Array<Row> = site.shapes.flatMap((s) => product([provider, faultsOf(s), policy, keyed]).map((row) => ({ ...row, site: s, callee: "dies" })))
+    .map((row) => ({ ...row, "dies class": diesClass(row) }))
+  const diesCoverage = new Coverage("policy dies", [dimension("dies class", dies.map((row) => row["dies class"]!))])
+  yield* shapePass("policies, a callee that dies: its call ends interrupted, attempted once, on every site, provider, fault, policy and key (decision 636; every class)", diesCoverage, dies,
+    (row) => row as unknown as Case, runCase, showCase)
+  diesCoverage.report()
   const t1 = Date.now()
   const keyCoverage = new Coverage("idempotency keys", [spelling, keyProvider, path])
   const kr = rng(seedOf(`${seed}/policy/keys`))
   yield* shapePass("idempotency keys: a key travels unchanged to the implementation on every provider, or withIdempotencyKey refuses it", keyCoverage,
     combinations([spelling, keyProvider, path]), (row) => keyCase(row, kr), keyCheck, showKey)
   keyCoverage.report()
-  console.log(`# policy ran in ${Date.now() - started} ms (${rows.length} policy cases in ${t1 - started} ms; key spellings in ${Date.now() - t1} ms)`)
+  console.log(`# policy ran in ${Date.now() - started} ms (${rows.length} policy cases and ${dies.length} of a callee that dies in ${t1 - started} ms; key spellings in ${Date.now() - t1} ms)`)
 }) as Effect.Effect<void>)

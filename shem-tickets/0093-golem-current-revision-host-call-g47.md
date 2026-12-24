@@ -21,3 +21,7 @@ from a register that `npm run deploy` writes.
 ## Done when
 
 - Golem offers the call, Shem uses it, and the register is removed.
+- With a host call for the current revision, the register goes, and with it
+  the rollback trap: a rollback through Golem's API alone leaves the register
+  ahead and holds every actor on the earlier revision (ticket 32's finding;
+  `code/shem-golem/README.md`, Deploy).

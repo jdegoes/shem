@@ -17,6 +17,17 @@ export const Parse = Fn.define("parse", {
 const parse = Fn.implement(Parse)((a) =>
   a === "" ? Effect.fail("empty" as const) : typeof a === "object" && "list" in a ? Effect.die(new Error("lists are not parsed")) : Effect.succeed("parsed"))
 
+/** `loose` returns a value its result Schema refuses for `false` (try's TRY13: the server's own defect, 500). */
+export const Loose = Fn.define("loose", { argument: Schema.Boolean, result: Schema.Boolean })
+const loose = Fn.implement(Loose)((a) => Effect.succeed(a ? true : ("no" as unknown as boolean)))
+
+/** `passon` passes on an `Unavailable` for `true` (what it called was not hosted: `via: "callee"`, `ran: true`, a 500
+ *  carrying `unavailable`), and answers for `false` (try's TRY14, on memory). */
+export const PassOn = Fn.define("passon", { argument: Schema.Boolean, result: Schema.Boolean })
+const passOn = Fn.implement(PassOn)((a) => a
+  ? Effect.die(new ShemProvider.Unavailable({ kind: "function", name: "passon-inner", reason: { _tag: "NotHosted" }, ran: false } as never))
+  : Effect.succeed(true))
+
 export const EchoArgument = Schema.Struct({
   note: Schema.optional(Schema.String),
   level: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 })),
@@ -78,8 +89,8 @@ const tallyServer = Actor.implement(TallyServer)({
   on: { start: ({ argument: { start } }) => ({ state: start }) }
 })
 
-export const env = Layer.mergeAll(parse, echo, slow, forever, stamp, picky, strict, ShemProvider.host(tally)).pipe(Layer.provideMerge(ShemProvider.memory))
-export default Cli.app([Parse, Echo, Slow, Forever, Stamp, Picky, Strict, Tally], env)
+export const env = Layer.mergeAll(parse, loose, passOn, echo, slow, forever, stamp, picky, strict, ShemProvider.host(tally)).pipe(Layer.provideMerge(ShemProvider.memory))
+export default Cli.app([Parse, Loose, PassOn, Echo, Slow, Forever, Stamp, Picky, Strict, Tally], env)
 /** `echo` on a persistent SQLite store at `db`: try asks before calling it. */
 export const persistentApp = (db: string) => Cli.app([Echo], echo.pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(ShemProvider.sqliteStore(db))))
 /** The server `--url` calls: `strict` takes integers only, and tally's `flag` only true. */

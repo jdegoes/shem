@@ -7,7 +7,7 @@ area: [provider-golem, cli]
 assignee: unassigned
 created: 2026-12-18
 updated: 2026-12-18
-decisions: [391, 503, 571]
+decisions: [391, 503, 573]
 resolution: null
 closed_by: null
 ---

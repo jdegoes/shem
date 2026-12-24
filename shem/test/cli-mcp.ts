@@ -18,6 +18,7 @@ const bin = join(root, "bin", "shem.mjs")
 const app = join(root, "dist", "test", "cli-app.js")
 const mcpApp = join(root, "dist", "test", "cli-app-mcp.js")
 const broken = join(root, "dist", "test", "cli-app-broken.js")
+const defects = join(root, "dist", "test", "cli-app-defect.js")
 const dir = tempDir(join(root, ".cli-mcp-test-"))
 const sleep = (ms: number) => new Promise((go) => setTimeout(go, ms))
 const waitFor = async (what: string, test: () => boolean, ms = 15_000) => {
@@ -25,6 +26,9 @@ const waitFor = async (what: string, test: () => boolean, ms = 15_000) => {
 }
 /** Every line any session wrote to stdout: each must be a JSON-RPC message (AC 15). */
 const everyLine: Array<string> = []
+/** A stdout line read as JSON, or undefined if it is none: a line that is not JSON-RPC is kept (`everyLine`) for the
+ *  checks that stdout carries only JSON-RPC to refuse in their own words (MCP9, MCP14), not thrown where it arrives. */
+const parsed = (l: string): Record<string, unknown> | undefined => { try { const v = JSON.parse(l) as unknown; return typeof v === "object" && v !== null ? v as Record<string, unknown> : undefined } catch { return undefined } }
 
 interface Result { readonly isError?: boolean; readonly structuredContent?: Record<string, unknown>; readonly content: ReadonlyArray<{ type: string; text: string }> }
 interface Tool { readonly name: string; readonly annotations?: { readonly readOnlyHint?: boolean } }
@@ -45,8 +49,8 @@ class Session {
       rest = lines.pop() ?? ""
       for (const l of lines) {
         everyLine.push(l)
-        const m = JSON.parse(l) as Record<string, unknown>
-        if (typeof m.id === "number") this.waiting.get(m.id)?.(m)
+        const m = parsed(l)
+        if (m !== undefined && typeof m.id === "number") this.waiting.get(m.id)?.(m)
       }
     })
     this.child.stderr!.on("data", (b) => { this.err += b })
@@ -101,7 +105,38 @@ const fails = (r: Result, status: number | undefined, pattern: Record<string, Re
 }
 const K = "any key"
 
+/** MCP14, which runs alone under SHEM_MCP_ONLY (its mutants' runs, test/end-status-mutants.mjs). */
+const mcp14 = async () => {
+  // ---------------------------------------------------------------- MCP14 a crash under shem mcp: its log is stderr's
+  // (decision 636: an actor's handler that throws and a function whose implementation dies each end their call
+  // interrupted and are logged on the host; under shem mcp stdout is the protocol's, so the log is a shem: line on
+  // stderr, and every stdout line, checked as it arrives, is a JSON-RPC message)
+  const crashing = await started(["--app", defects, "--allow-writes"])
+  const before = everyLine.length
+  fails(await crashing.call("call", { actor: "bomb", key: null, method: "explode" }), 409, { interrupted: true }, "an actor's handler that throws")
+  fails(await crashing.call("call", { function: "crash" }), 409, { interrupted: true }, "a function that dies")
+  answers(await crashing.call("call", { function: "chatty" }), { status: 200, result: "ok", idempotencyKey: K }, "a function that logs")
+  assert.equal(await crashing.close(), 0)
+  assert.ok(everyLine.length - before >= 3, "its answers came on stdout")
+  for (const l of everyLine.slice(before)) assert.equal(parsed(l)?.jsonrpc, "2.0", `stdout: a JSON-RPC message: ${l}`)
+  for (const said of [/^shem: error: .*explode on purpose/m, /^shem: error: crash: a defect; its call ends interrupted: .*crash on purpose/m, /^shem: info: chatty logs/m])
+    assert.match(crashing.err, said, "the log on stderr, a shem: line")
+  ok("MCP14 under shem mcp an actor's handler that throws and a function that dies each answer 409 interrupted, their defects logged as shem: lines on stderr, and an application's own log too; stdout carries only JSON-RPC messages (decision 636)")
+}
+/** `SHEM_MCP_ONLY=<check>[,<check>]`: only those checks, each of which runs alone with no other check's assertions; a
+ *  check that cannot is refused by name. */
+const only = process.env.SHEM_MCP_ONLY?.split(",")
+const alone: Record<string, () => Promise<void>> = { MCP14: mcp14 }
+
 const main = async () => {
+  if (only !== undefined) {
+    for (const id of only) {
+      const run = alone[id]
+      if (run === undefined) throw new Error(`SHEM_MCP_ONLY: ${id} does not run alone (only ${Object.keys(alone).join(", ")} do)`)
+      await run()
+    }
+    return
+  }
   // ---------------------------------------------------------------- MCP1 read-only by default; seven tools with --allow-writes
   const ro = await started(["--app", app])
   const roTools = await ro.tools()
@@ -167,8 +202,9 @@ const main = async () => {
   assert.equal(typeof failed.structuredContent?.idempotencyKey, "string", "a failure carries the key too")
   assert.equal(await rw.close(), 0)
   const more = await started(["--app", mcpApp, "--allow-writes"])
-  fails(await more.call("call", { function: "crash" }), 500, { defect: /./ }, "a defect")
-  ok("MCP4 key and id both or neither, a function with an actor, elements where none are received, an unknown field: 400 in Shem's words; no such actor, method or function: 404 with the hint; a failure 422 with its error; a defect 500")
+  // (a crashed implementation's call ends interrupted, its defect logged on the host, decision 636)
+  fails(await more.call("call", { function: "crash" }), 409, { interrupted: true }, "a crash")
+  ok("MCP4 key and id both or neither, a function with an actor, elements where none are received, an unknown field: 400 in Shem's words; no such actor, method or function: 404 with the hint; a failure 422 with its error; a crash 409 interrupted (decision 636)")
 
   // ---------------------------------------------------------------- MCP5 a stream bounded by --max-elements; a cancellation interrupts the call
   const bounded = await started(["--app", mcpApp, "--allow-writes", "--max-elements", "2"])
@@ -270,7 +306,7 @@ const main = async () => {
   const empty = await run(["mcp", "--app", app])
   assert.deepEqual([empty.code, empty.out], [0, ""], "stdin closed at once: exit 0, nothing on stdout")
   assert.ok(everyLine.length > 50, "the sessions wrote")
-  for (const l of everyLine) assert.equal((JSON.parse(l) as { jsonrpc?: string }).jsonrpc, "2.0", `stdout carries only JSON-RPC: ${l.slice(0, 200)}`)
+  for (const l of everyLine) assert.equal(parsed(l)?.jsonrpc, "2.0", `stdout carries only JSON-RPC: ${l.slice(0, 200)}`)
   // ---------------------------------------------------------------- MCP10 the actors tool (ticket 65)
   const lister = await started(["--app", app, "--allow-writes"])
   const createdKey = (await lister.call("create", { actor: "counter", argument: { start: 3 } })).structuredContent?.key as string
@@ -313,11 +349,14 @@ const main = async () => {
   const endedCalls = ended.structuredContent?.calls as Array<{ kind: string; handle: string; status: string; end?: string; receipt?: unknown }>
   assert.deepEqual(endedCalls.map((c) => [c.kind, c.handle, c.status, c.end]), [["submitted", kept.handle, "ended", "result"]], "calls ended: the receipt, its end a result")
   assert.deepEqual(endedCalls[0]!.receipt, kept, "with its receipt, as submit answered it")
-  const pendingCalls = await lister.call("calls", { actor: "counter", kinds: ["timed"] })
+  // (an actor's timed calls, with its actor and key: a wider listing leaves them out and says so, decision 391)
+  const wide = await lister.call("calls", { actor: "counter", kinds: ["timed"] })
+  assert.deepEqual([wide.structuredContent?.calls, wide.structuredContent?.actorTimers], [[], "an actor's timed calls are listed one actor at a time: give actor and key"], "calls counter timed, no key: none, and why")
+  const pendingCalls = await lister.call("calls", { actor: "counter", key: { start: 0 }, kinds: ["timed"] })
   assert.deepEqual((pendingCalls.structuredContent?.calls as Array<{ kind: string; at: string; target: unknown }>).map((c) => [c.kind, c.at, c.target]),
     [["timed", due, { actor: "counter", key: 'arg:{"start":0}', method: "reset" }]], "calls counter timed: the reset due in 2099")
   assert.equal(pendingCalls.structuredContent?.status, 200)
-  assert.deepEqual((await lister.call("calls", { actor: "counter", kinds: ["timed"] })).structuredContent, pendingCalls.structuredContent, "listing again: the same")
+  assert.deepEqual((await lister.call("calls", { actor: "counter", key: { start: 0 }, kinds: ["timed"] })).structuredContent, pendingCalls.structuredContent, "listing again: the same")
   fails(await lister.call("calls", { function: "double", key: null }), 400, { error: /not both/ }, "function and key")
   fails(await lister.call("calls", { state: "ended", kinds: ["timed"] }), 400, { error: /ended/ }, "ended timed calls")
   fails(await lister.call("calls", { kinds: ["open"] }), 400, { error: /open/ }, "open without a key")
@@ -370,6 +409,8 @@ const main = async () => {
   ok("MCP12 the calls tool (read-only) lists a submitted call ended with its receipt and a call at a time pending with its due time, the same twice; function with key, ended timed calls, open without a key and an unknown type refused; inspection off a tool error 403 saying so")
   ok("MCP11 the inspect tool (read-only) shows one actor by key or id (its state, mode, calls, serving, timers, outbox, turn), the same twice; a key never created 404 and made no actor; fn/, no key, key and id, an unknown type refused; inspection off a tool error 403 saying so")
   ok("MCP10 the actors tool (read-only) lists an actor type's live actors in key order with created, active and turn, paged by limit and after; fn/, a bad limit and an unknown type are refused; over --url a router with inspection off is a tool error 403 saying so, a refused credential 401, a provider that cannot list 501 with unsupported and instead")
+
+  await mcp14()
 
   ok("MCP9 a Layer that fails: one shem: line, exit 3, before any MCP message; no module and no --url, --max-elements 0, --idempotency-key or --at: exit 2 (--json: its lines as JSON); over every session stdout carried only JSON-RPC")
 }

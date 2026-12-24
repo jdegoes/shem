@@ -3,7 +3,7 @@
 // "rejects a correct program" once failed to compile.
 import { Schema } from "effect"
 import { Actor, Harness, Model } from "shem"
-import { host } from "./shem-golem.js"
+import { host, cleanupFromEnv } from "./shem-golem.js"
 
 const model = Model.scripted(() => ({ text: "done" }))
 
@@ -16,5 +16,5 @@ export const hostHarnessWithHelperActorTool = <const N extends `svc.${string}`>(
   const D = Actor.define(name, { methods: { go: { result: Schema.Number } } })
   const d = Actor.implement(D)({ methods: { go: ({ succeed }) => [succeed(1)] } })
   // rejects a correct program: a harness whose tool calls the helper's actor type, hosted with it
-  return host({ actors: [Harness.loop({ tools: [Actor.tool(D.methods.go, { to: Actor.idFor(D)() })], workspaceTools: false }), d], functions: model })
+  return host({ cleanup: cleanupFromEnv, actors: [Harness.loop({ tools: [Actor.tool(D.methods.go, { to: Actor.idFor(D)() })], workspaceTools: false }), d], functions: model })
 }

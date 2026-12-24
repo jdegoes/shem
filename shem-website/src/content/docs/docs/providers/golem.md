@@ -96,15 +96,15 @@ Golem runs one invocation per agent at a time and recovers agents itself:
 | one input to an actor | a `deliver(wire)` invocation that never blocks |
 | the actor's state and routes | the agent's snapshot (every invocation) |
 | a request to another actor | a trigger of its `deliver` |
-| a function call | a `ShemFunction` worker agent, answering by trigger |
-| a timer (`Timer.Sleep`) | a waker's sleep; a scheduled `deliver` backs it |
-| a call from outside | a `ShemCall` waiter agent awaiting a Golem promise |
+| a function call | a pooled `ShemFunction` worker, claimed, by trigger |
+| a timer (`Timer.Sleep`) | a waker's sleep; its scheduled `wake` backs it |
+| a call from outside | an ephemeral `ShemCall` waiter, polling its inbox |
 | a streaming method, from outside | `ShemCall.stream`, live |
-| a call through the HTTP router | a pool `ShemInbox`, keyed by call, polled |
+| a call through the HTTP router | a slot of a pool `ShemInbox`, polled |
 | a submitted call (its receipt) | a kept `ShemInbox`: its elements and end |
-| a function's `triggerAt` | a scheduled invocation of a new `ShemFunction` |
-| a timed call through the router | a `ShemTimer` agent; its `fire` scheduled |
-| a helper agent whose call ended | deleted through Golem's REST API |
+| a function's timed call | an entry in a timer agent; its `run` scheduled |
+| an actor method's timed call | the actor's own timers, by id |
+| a helper agent whose call ended | kept, or deleted (`deleteHelpers`) |
 | `Budget` | quota tokens |
 | an actor in another component | the same agent shape, reached by name |
 | recovery, retries | Golem's own |
@@ -120,6 +120,8 @@ Golem runs one invocation per agent at a time and recovers agents itself:
 | `scope` | this component's name among several hosting Shem |
 | `http` | a mount path (say `/shem`) for an HTTP router |
 | `cleanup` | Golem's REST API (URL and token), to delete helper agents |
+| `deleteHelpers` | let helpers delete themselves (off by default) |
+| `pool` | the pools' sizes: `{ inboxes, slots, workers }` (16, 64, 64) |
 | `remote` | definitions of actor types other components host |
 | `inspection` | the inspection routes' verifier, or a function giving it |
 
@@ -131,19 +133,21 @@ Golem's agent metadata says the agent exists, so a key never created
 makes no agent; each inspect is an invocation, an entry in the agent's
 oplog. The listing reads Golem's REST API (`cleanup`): one
 `workers/find` listing per request, paged, each actor with its
-`created` time (Golem's `createdAt`; Golem keeps no last-active time).
+`created` time (Golem's `createdAt`; Golem keeps no last-active time),
+reading at most 10,000 agents: past that, the listing (and `shem calls`)
+answers 501 unsupported, use `golem agent list` instead.
 [`shem calls`](/docs/guides/cli/#what-is-kept-shem-calls)
 (`GET /?calls`) lists the calls the router's component keeps as
 agents, found the same way: receipts (each one's inbox, running or
-ended), and calls at a time made through the router (each one's
-`ShemTimer`, until it fires or is cancelled); triggers waiting in an
-actor's invocation queue (`triggered`, with their idempotency keys),
-read from the oplog of each actor agent Golem's metadata says has
-invocations queued; and, for one actor, the invocations it serves. Not
-listed: an actor's own timers (`shem inspect` shows them) and a
-`triggerAt` made inside an agent. Listing agents is an administration
-API: Shem uses it only behind the inspection gate, never when it
-delivers a call.
+ended), function calls at a time (each pending in a timer agent, until
+it fires or is cancelled); triggers waiting in an actor's invocation queue
+(`triggered`, with their idempotency keys), read from the oplog of each
+actor agent Golem's metadata says has invocations queued; and, for one
+actor, the invocations it serves and its timed calls (`shem inspect`
+shows them too). As on every provider, a listing wider than one actor
+leaves actors' timed calls out and says so (`actorTimers`). Listing
+agents is an administration API: Shem uses it only behind the
+inspection gate, never when it delivers a call.
 [`shem events`](/docs/guides/cli/#as-it-happens-shem-events)
 (`GET /?events`) answers 501: the router has no stream of its agents'
 events. Each actor's agent's oplog records each wire delivered to it
@@ -171,41 +175,51 @@ not yet started): the router reads the call's `ShemInbox`, interrupts
 the invocation in its actor, and answers once the inbox holds its end.
 It finds no agent: the inbox is named by the receipt's handle.
 
-A timed call through the router (`Trigger-At` on an actor's method or
-`/fn/<name>`) is kept by a `ShemTimer` agent of its own, named by the
-timer's id (`t-` and a UUID): the router arms it with the call and has
-Golem schedule its `fire` at the time, and answers 202 with the timer's
-reference as the body and the id in `Shem-Timer`. At its time `fire`
-forwards the call (to the actor's agent, or a new `ShemFunction`), up
-to two scheduler rounds, about 4 s, late. [`shem timers
+A timed call (`Trigger-At` on an actor's method or `/fn/<name>`
+through the router, or `triggerAt` inside an agent) is kept where it
+runs, by an id (`t-` and a fresh key): an actor method's among the
+actor's own timers, in its snapshot; a function's in one of the
+component's 16 timer agents (`ShemFunction("timers-<i>")`), armed with
+the call, the agent's `run` scheduled by Golem at the time, which runs
+the call on a pooled worker. The router answers 202 with the timer's
+reference as the body and the id in `Shem-Timer`. [`shem timers
 cancel`](/docs/guides/cli/#cancelling-a-timed-trigger-shem-timers-cancel)
-(`POST
-/<actor>/<key>/<method>/timers/<id>/cancel`, `POST
-/fn/<name>/timers/<id>/cancel`) asks that agent to `cancel`. Golem runs
-one agent's invocations one at a time, so a cancel and the firing never
-overlap: `{"cancelled":true}` marks the timer cancelled in the agent's
-durable state, and its `fire` then forwards nothing, after any restart;
+(`POST /<actor>/<key>/<method>/timers/<id>/cancel`, `POST
+/fn/<name>/timers/<id>/cancel`) asks the actor to drop the timer of
+that id, or the timer agent to remove the call's pending entry, which its `run`
+removes first when it fires. Golem runs one agent's invocations
+one at a time, so a cancel and the firing never overlap:
+`{"cancelled":true}` and the call never runs, after any restart;
 `{"cancelled":false}` when it fired, was cancelled before, never
 existed, or belongs to another target. The law holds: after `true` the
 call never runs; after `false` it ran, runs or never existed. It finds
-no agent: the reference names it. Not yet on Golem: a reference made
-by `triggerAt` inside an actor or a function's worker cancels nothing
-(`{"cancelled":false}`; those timers stay the actor's scheduled
-`deliver` or the worker's scheduled `run`), and is not listed by
-`shem calls`.
+no agent: the reference names it. A timer agent is never deleted, so
+the `run` Golem's scheduler brings it, at least once, meets no deletion
+(G32, G38, and G55: a scheduled invocation cannot be cancelled once the
+call that scheduled it has ended).
 
 `host`'s types check that `functions` implements every function the
 actors call and needs at most Golem's host services and Shem's provider.
 Actors they create may live in another component.
 
-Each function call runs in its own `ShemFunction` worker agent, so the
-`functions` Layer is built per call: keep state in actors or Golem
+Each function call runs on one of its component's pooled `ShemFunction`
+workers: 64 by default (`pool.workers`), never deleted, each claimed
+for one call at a time through a slot of a claim agent before the call
+is sent. A worker refuses a run addressed to an earlier claim of its
+slot, and frees the slot at the run's end. A worker deleted by hand
+mid-run ends its call `Unavailable` `Unconfirmed`. With every worker
+held for the request's budget, a call ends `Unavailable`
+`Exhausted{resource: "worker"}` (503 with `Retry-After` over HTTP) and
+does not run. `Exhausted` means every claim agent was heard holding
+every slot. A claim the bound cuts before then ends the call
+`NotStarted`, and no round of claims starts that cannot finish before
+the bound. The `functions` Layer is built per call: keep state in actors or Golem
 services, not in a function's Layer. A call whose Layer fails to build
 runs nothing: it ends interrupted, and the failure is logged.
 
 A function's implementation uses the whole client API in its worker
 agent, as on every other provider: it calls and creates actors, calls
-other functions (each in a worker of its own), submits and re-attaches,
+other functions (each on a pooled worker), submits and re-attaches,
 and triggers. Give it the definitions it reaches with
 `ShemProvider.remote`; they resolve against what the component hosts,
 lists in `remote`, or serves in `functions`.
@@ -219,35 +233,82 @@ const report = Fn.implement(Report)(({ start }) => Effect.gen(function* () {
 ```
 
 A function's `triggerAt`, made in an implementation running in a worker
-agent, is kept as on memory and SQLite: it becomes a Golem scheduled
-invocation of a new worker agent, which runs the call at its time
+agent, is kept as on memory and SQLite: an entry in one of the
+component's 16 timer agents, whose `run` Golem schedules at the call's
+time. The run removes the entry, then runs the call on a pooled worker
 through the implementation the caller saw (built in the same Layer,
 intercepted or not), with the caller's idempotency key. Golem keeps the
-schedule and the worker until the call has ended, so the caller's agent
-being deleted, or the worker interrupted mid-run, loses nothing.
+schedule and the worker's run until the call has ended, so the caller's
+agent being deleted, or the worker interrupted mid-run, loses nothing.
+Timer agents, like pooled workers, are never deleted.
 
 ```ts
 const plan = Fn.implement(Plan)(({ at, n }) =>
   Effect.as(Fn.client(Note).triggerAt(at, { n }), "planned")
 ).pipe(Layer.provide(note))
-// Note runs at `at` in its own ShemFunction agent, once, with plan's key
+// Note runs at `at` on a pooled ShemFunction worker, once, with plan's key
 ```
 
 ## Callers outside
 
-Golem's CLI invokes actors through a `ShemCall` agent. It is a surface
-for debugging, not a client: it cannot pass an idempotency key, interrupt
-a call, or send elements. Shem's clients are Effect code, inside the
-component or through the router.
+Golem's CLI invokes actors through a `ShemCall` agent, as Golem's REST
+API and a generated bridge can. It is a surface for debugging, not a
+client: it cannot interrupt a call or send elements. Shem's clients are
+Effect code, inside the component or through the router.
+
+The waiter is ephemeral: nothing deletes it, Golem ends it. It sends
+the call and polls the call's own inbox for the elements and the end,
+sleeping at most 250 ms (`WAITER_POLL`) between polls, so no wait comes
+near the 60 s Golem allows an ephemeral agent. A call longer than that
+answers as on any provider (`scripts/stream-paths.mjs` checks a 70 s
+call on every supported path).
+
+A retry with the same idempotency key (the CLI's `--idempotency-key`,
+or the REST API's) runs the call once. The waiter derives the
+invocation's key from the outside key. The actor recognises it and
+attaches the retry to the call: a retry while the call runs gets the
+same end, and a retry after it ended gets the kept end within the
+receipt retention. Each retry still has its own fresh waiter and
+inbox, so no retry calls into an inbox that may be deleting itself.
+
+One limit: Golem gives the waiter no host call for its key, so the
+waiter reads it from its own oplog, and Golem leaves out an entry over
+1 MiB. A retried call whose argument is that big may therefore run
+again; the waiter logs it, and counts it when traced.
+
+An attach to a receipt issued while its actor is in a long turn
+answers within a second of that turn's end, as on every other provider.
+A re-attach during a deploy answers within Golem's creation hold plus
+Shem's own part.
 
 ```sh
 golem agent invoke -L 'ShemCall("c1")' \
   invoke counter 'arg:{"start":5}' next ''
 # "{\"_tag\":\"Success\",\"value\":6}"
-golem agent invoke -L 'ShemCall("c2")' \
-  stream ticker 'arg:' count '{"to":3}'
-# one line per element as it arrives, then the exit
 ```
+
+Streaming from outside: Golem's CLI refuses the waiter's `stream`
+(`golem agent invoke … ShemCall(…) stream`): its CLI picks the phantom
+id of an ephemeral agent's streaming invocation itself, then refuses
+that request. That one path is lost. A stream from outside goes through
+any of these, live:
+
+- Shem's own command line: `shem call ticker null count to:=3 --url
+  <router>/shem`, or in process with an application module whose
+  provider is `Http.provider` over the router;
+- the router's HTTP stream, `POST /shem/ticker/arg%3A/count` (NDJSON);
+- a bridge Golem generates, with the waiter's `stream` (or its
+  `invoke`);
+- Golem's REST API (`agents/invoke-agent`) with the waiter's `invoke`,
+  which answers the elements with the end: REST refuses every streaming
+  method, on any agent ("Streaming agent methods require an attached
+  invocation session");
+- Golem's CLI with the waiter's `invoke`, which answers the elements
+  with the end, all at once.
+
+`scripts/stream-paths.mjs` checks each path with a short call and a
+70 s one: the same elements and end as every provider gives, live where
+the path streams.
 
 With `host({ ..., http: "/shem" })`, the `ShemHttp` router serves Shem's
 HTTP routes (`POST /shem/<actor>/<key>/<method>`). Deploy it in
@@ -259,41 +320,71 @@ The router answers as `Http.handler` does:
 - An `Idempotency-Key` header becomes the invocation's key.
 - A streaming method's elements arrive as NDJSON, each as it is emitted.
   A durable agent's stream does not pass to a router, so the router polls
-  an inbox agent for them: one of a fixed pool of 16 per component,
-  made by `npm run deploy` and moved to each new revision by it, each
-  snapshotting its state after every invocation so its history stays
-  short, chosen by a hash of the call's handle, which keeps each call's
-  elements, end and polls by that handle, so calls that share it never
-  mix. An inbox's methods only change its state; they call no other
-  agent, so one call never waits behind another's work with Golem. No
-  agent is made for the call itself, so
-  Golem's hold on agent creation during a deploy (below) does not hold
-  a request to an existing actor twice. An actor on code from before
-  the pool, and a submitted call, get an inbox of their own.
-- A caller that goes away interrupts the invocation. A dropped stream
-  interrupts it at once. For a request awaiting a non-streamed answer,
-  Golem tells the router nothing until its HTTP session's cleanup
-  timeout, 2 s by default and a server setting. At that point Golem
-  interrupts the router agent. Each pool inbox's watcher reads, every
-  100 ms, the status of every router it watches, taking them in turn
-  from where the last read stopped. It does not wait for a router to
-  miss a poll first. It watches a call from before its invocation is sent,
-  and interrupts the invocation once Golem ends the router. During a
-  deploy, Golem itself can take over a second to answer one status
-  read. The provider's test takes that time off, as Golem's oplogs
-  record it, and holds the rest to 1 s. In the provider's passing
-  tests, that rest was 13 ms to 960 ms during a deploy, and the
-  invocation ended at most 2.8 s after the caller went. Without that
-  look it was about 3.3 s after Golem's interrupt. One case is open. A
-  router that Golem reported as idle when it interrupted it left its
-  invocation running for 60 s, and the test failed on it.
-- A watcher's watch runs in turns of about 5 s, so a deploy's update of
-  the watcher runs between two turns. A watch that ran as long as calls
-  kept coming held a deploy for minutes. Each slot has two watchers,
-  made with the pool. A turn asks the other watcher to take over, and
-  ends only once it has, so a router that ends at any moment is seen
-  by a live watch. When a new agent carried the watch on instead, the
-  time Golem took to make it delayed a call's end by up to 2 s.
+  an inbox for them, as a caller in a function's worker does. The inbox
+  is a slot of one of the component's pool inboxes, `ShemInbox("pool-3-<n>")`:
+  16 agents of 64 slots each by default (`pool`), never deleted. The
+  router claims a free slot before it sends the call, so no agent is made
+  per call. The actor answering the call writes to the slot. Every write
+  and read carries the slot's incarnation and generation. One addressed
+  to an earlier call of the slot, or to a pool inbox deleted by hand and
+  made again, is refused, never delivered, and named in ShemLog
+  `inbox-stale`. A call whose pool inbox is deleted by hand under it ends
+  `Unavailable` `Unconfirmed`, `ran: true`, its detail naming the inbox
+  and its deleted incarnation, as one whose worker is deleted mid-run
+  does. So does a call whose router's poll of its inbox fails, the
+  failure in the detail, or goes unanswered for 50 s (provisional): the
+  router stops waiting, and never answers its own 500 mid-call. A poll
+  that fails is asked once more; when both are refused, the router reads
+  the inbox's metadata once, and an inbox no longer there is named as
+  deleted. Naming the deletion is best effort: Golem shows no deleting
+  state (an agent reads as there until its deletion has finished), so a
+  call whose polls both meet the inbox mid-deletion names the poll's
+  failure instead. Its end is `Unconfirmed`, `ran: true`, either way. With
+  every slot held for the first-call bound, the
+  request ends 503 with `Retry-After`, its `Unavailable` reason
+  `Exhausted`, and nothing is sent. `Exhausted` means every pool inbox
+  was heard holding every slot. A claim the bound cuts before then ends
+  the call `NotStarted`.
+- A slot has two holders: its reader (the router, or a caller in a
+  function's worker) and its writer (the actor or worker answering the
+  call). The reader closes it once it has the end; the writer lets it
+  go once the reader has closed it or is gone. Both tell the pool inbox
+  directly, and the later of the two frees the slot and raises its
+  generation, in the same invocation.
+- A caller that goes away interrupts the invocation. Golem tells the router
+  nothing until its HTTP session's cleanup timeout, 2 s by default and a server
+  setting, whether the call streams or not. At that point Golem interrupts the
+  router agent without running its cleanup (Golem issue G53), so the router
+  cannot say its caller left. A router that
+  ends normally closes the call's inbox. With `deleteHelpers` on, if the call
+  lasted 3.5 s or more, it also tells the actor at once, so the actor lets the
+  inbox go within a few seconds of the stream's end. A shorter call is not
+  told: the actor's own quick looks find it as soon, and a tell would cost an
+  extra invocation. With `deleteHelpers` off, no call tells: the actor stops
+  watching once the call's end is written, and nothing is deleted. For a router
+  Golem interrupts, which says nothing, the actor watches its reader from a
+  timer of its own: it reads the router's status 500 ms after the call starts,
+  then at gaps that double up to 8 s. The timer is one for all the actor's
+  calls, and a new call starts its gaps again, pulling a later look forward.
+  Once Golem has ended the router, the
+  actor interrupts the call itself and lets the inbox go. So a caller's leaving
+  is acted on within Golem's 2 s, plus the gap in force then (at most 8 s), plus
+  one status read and a timer's lateness. Golem gives no event when an agent
+  ends (G51) and runs no cleanup when it interrupts one (G53); ticket 95 removes
+  the polling once it offers either, so a call that never ends with such a
+  caller still costs 7.5 looks a minute. It also reads the reader's
+  lease from the inbox, every third look while the gaps are short and on every
+  look after, which fences a call whose caller has not polled for 10 s. A
+  function's worker watches its caller the same way, with the same backed-off
+  gaps. Two points are not yet run on a server: whether Golem lets an actor read
+  a router's status through its permission card (if not, a gone router is found
+  only by its lease, after 10 s), and the checks that replace the shared
+  inboxes' own. A router that Golem stops without its cleanup leaves its own
+  agent record behind. Before, each shared inbox's watcher did this for its
+  slot. In the provider's passing tests then, the invocation ended 13 ms to 960
+  ms after Golem's interrupt during a deploy, Golem's own time taken off. One
+  case is open. A router that Golem reported as idle when it interrupted it left
+  its invocation running for 60 s.
 - A defect of the router itself, such as a failed call to one of its
   own agents, is answered 500 with `{"defect":"the router failed"}`, as
   `Http.handler` answers a defect. Left to effect-golem, the router's
@@ -311,13 +402,40 @@ The router answers as `Http.handler` does:
   and answers `{"key": ...}`, a key starting `create:`.
 - `POST /shem/<actor>/<key>/<method>/receipts` submits a call and
   answers 202 with its receipt once it is kept. Its record is the call's
-  `ShemInbox` agent, which keeps the elements and the end (a `ShemCall`
-  agent awaits the end and hands it over). The record is never deleted,
-  as memory keeps a receipt's record.
+  `ShemInbox` agent, which keeps the elements and the end (the actor
+  hands them over, as to any call's inbox). The record is kept while the
+  call runs and for `host`'s `receiptRetention` after its end (24 hours by default),
+  or for what its submission asked (`Invocation.withRetention`, the
+  `Receipt-Retention` header, up to `host`'s `maxReceiptRetention`, 7
+  days by default), then deleted through Golem's REST API: a waker of
+  the record's own sleeps until its deadline and tells it so; `host`
+  requires `cleanup` for that, and an agent whose `cleanup` gives no URL
+  and token refuses to start, naming what is unset. A caller's first
+  look goes through the actor, which lets the caller read the record
+  (the actor's agent is never deleted, so a look past the deadline makes
+  nothing); its later looks call the record directly, and it lets the
+  record go once it is done. An attach at or past the deadline fails
+  with `ReceiptNotFound`, answered by the actor, while the record stays
+  for a caller attached before it until that caller lets it go. A
+  caller past the deadline whose last poll is more than 10 s old (its
+  lease) hears `ReceiptNotFound` when it polls again, as on other
+  providers, and the record waits for it all the same: Golem replays a
+  call that was under way when an agent stopped, and fails the agent for
+  good if the agent it called was deleted since. Deleting a record's
+  agent by hand while a caller is stopped in the middle of a look makes
+  Golem fail that caller when it resumes. A receipt submitted before
+  this version re-attaches after the upgrade with `ReceiptNotFound`,
+  even while its invocation still runs.
+  Records an earlier Shem version ended are not migrated:
+  they get no deadline. Shem had no release before this change.
+  (Decided by: John.)
 - `POST .../receipts/<handle>` re-attaches, answered as the call is,
   as often as asked; a method that receives takes element lines. A
-  handle never submitted ends interrupted. A re-attached caller that goes
-  away interrupts the invocation, as on memory.
+  handle never submitted, another method's, or one whose record was
+  deleted is 404 tagged `ReceiptNotFound`. A re-attached caller that goes
+  away interrupts the invocation, as on memory: the actor watches it
+  while the invocation runs. An attach while its actor is in a long
+  turn waits for that turn's end, however long, as on every provider.
 - `POST /shem/fn/<name>` calls a function the component serves in
   `functions`, in a worker agent, answered as a method's call is: JSON, or
   NDJSON for one that streams or receives. Its caller's key is the call's,
@@ -328,8 +446,9 @@ The router answers as `Http.handler` does:
   seconds, an optional fraction, `Z`, `z` or `±hh:mm`, and a real date)
   too, the 202 carries `Trigger-At`, the time kept as `toISOString`
   prints it, and Golem keeps the call until it runs, so the caller may go at
-  once: a function's as its `triggerAt` is kept (a scheduled invocation
-  of a new `ShemFunction`), an actor method's as a scheduled `deliver` of
+  once: a function's as its `triggerAt` is kept (a `ShemWaker` that
+  sleeps, then runs a new `ShemFunction`), an actor method's as a
+  scheduled `deliver` of
   its agent. Either runs with the `Idempotency-Key`. A time that is
   none (`1`, `Dec 24 2026`, `2026-02-30T00:00:00Z`) is 400 on any POST,
   before the path is decoded or anything is looked up, as `Http.handler`
@@ -338,61 +457,57 @@ The router answers as `Http.handler` does:
   400 too.
 - An attached caller that goes away interrupts the invocation, and its
   record keeps the interrupted end, so a later attach ends at once.
-- Golem keeps an agent on the code it was created with. Before it
-  addresses an actor's agent made by an earlier revision, the router has
-  a durable helper move it to the current one (one move at a time per
-  agent) and waits: by snapshot for an idle agent, and, for one stuck in
-  a host call that never returns (an earlier revision's answer to a
-  caller that had gone), by reverting that call and updating it
-  automatically, so its invocation finishes on the new code; an
-  invocation queued to it meanwhile still runs. A request has at most
-  40 s from its start for the move, and for reading another component's
-  revision first (bounded calls to Golem's REST API, which make no
-  agent), and one that asked while a move was under way hears that
-  move's outcome, so every request is answered within Golem's 60 s
-  however many arrive at once (the provider's tests send fifty at once
-  and over 35 s). An agent a move interrupted is resumed before the move
-  ends, and again later by its mover if Golem refuses that. An agent it
-  cannot move, of this component or another, is answered 503, never
-  sent the request.
+- Golem keeps an agent on the code it was created with until it is
+  updated. `npm run deploy` moves every actor's agent to the new revision
+  (below); the router does not check a target's revision, so an agent the
+  deploy did not move serves on its old code, its calls and its own timers
+  included, until a later deploy moves it.
 - A first invocation of an agent a call needs (its inbox's first read,
-  the making of another component's actor, a function's new worker)
-  that Golem does not answer is given up on, and its caller is told
-  whether the call ran. Golem once held such a call and never answered
-  it, and nothing of its own ends that wait. The bound is 60 s, the
+  the making of another component's actor, a function's new worker) that
+  Golem does not answer is given up on, and its caller is told whether
+  the call ran. Golem once held such a call and never answered it, and
+  nothing of its own ends that wait. The bound is 60 s in all, the
   longest agent start measured (46.4 s, waiting for a just-deployed
-  revision to load) plus a quarter; a router's wait ends at its
-  request's 40 s if that comes first. The router answers 503
-  `Unavailable` with `ran: false` where nothing of the call was sent.
-  A function's run, which Golem might still start, is fenced in the
-  call's inbox, which its worker asks before it runs anything. A run
-  that began first goes on and is answered as usual. One refused first
-  never runs (`ran: false`), and nothing is kept for it: a worker that
-  starts later finds the refusal, or an inbox no caller opened, which
-  refuses it too. A fence that does not answer may have run (`ran:
-  true`). In a worker, such a call ends interrupted. A trigger (a
-  fire-and-forget send) cannot be bounded this way: Golem holds the
-  agent sending it until it is dispatched. So an actor's call to a
-  function is sent through a helper agent that the actor waits for, at
-  most 60 s: a dispatch Golem never finishes holds the helper, and the
-  call ends interrupted instead of holding the actor for good. Golem's
-  interrupt does not end such a wait either, so every wire sent to an
-  actor from outside it (a router's call, its elements and ends) goes
-  through one of 16 durable sender agents, chosen by the target, which
-  sends each in the order it came. Its sender waits for it at most the
-  request's 40 s budget: one that passes it answers 503 Unavailable
-  with `ran: true`, as the sender agent may still send the call. A send
-  given up on ends its call: its caller hears it at once, nothing more
-  of the call is sent but its interrupt, and that goes through the same
-  sender agent after it, so the actor never hears the interrupt before
-  the call, or an element after a missing one. The sender agents are
-  never reclaimed yet: Golem keeps a live agent's whole history, about
-  1 KiB an invocation, so each grows with every wire it sends, as the
-  pool inboxes do: a new actor costs its sender one invocation, but each
-  call costs some too (its wire, a function call's run), so the senders
-  grow with the requests served. A rotating sender per sending agent,
-  replaced after 256 sends and deleted, is the follow-up that removes
-  this.
+  revision to load) plus a quarter. A durable agent (an actor, a
+  function's worker) waits it in one wait. An ephemeral agent (a router,
+  a waiter, a helper) never waits more than 50 s at once, 10 s under the
+  60 s Golem allows its one wait, so Golem's own timeout and the agent's
+  never race. Where its call may be asked again, it asks again within
+  the 60 s. A router's wait ends at its request's 40 s if that comes
+  first, which is under the longest start measured: a routed call can
+  end `NotStarted` on a slow first start that an actor would wait out.
+  The router answers 503 `Unavailable` `NotStarted`,
+  `ran: false`, where nothing of the call was sent. A function's run,
+  which Golem might still start, is fenced in the call's inbox, which
+  its worker asks before it runs anything. A run that began first goes
+  on and is answered as usual. One refused first never runs (`ran:
+  false`), and nothing is kept for it: a worker that starts later finds
+  the refusal, or an inbox no caller opened, which refuses it too. A
+  fence that does not answer may have run: the call is answered
+  `Unconfirmed`, `ran: true` (decision 596), so make it again only with
+  its idempotency key. In a worker, such a call ends interrupted. A
+  trigger (a fire-and-forget send) cannot be bounded this way: Golem
+  holds the agent sending it until it is dispatched. So an actor's call
+  to a function is sent through a helper agent that the actor waits for,
+  at most 60 s: a dispatch Golem never finishes holds the helper, and
+  the call ends interrupted instead of holding the actor for good.
+  Golem's interrupt does not end such a wait either, so every wire sent
+  to an actor from outside it (a router's call, its elements and ends)
+  goes through one of 16 durable sender agents, chosen by the target,
+  which sends each in the order it came. Its sender waits for it at most
+  the request's 40 s budget: one that passes it answers 500 Unavailable
+  `Unconfirmed`, `ran: true`, as the sender agent may still send the
+  call. A send given up on ends its call: its caller hears it at once,
+  nothing more of the call is sent but its interrupt, and that goes
+  through the same sender agent after it, so the actor never hears the
+  interrupt before the call, or an element after a missing one. The
+  sender agents are never reclaimed yet: Golem keeps a live agent's
+  whole history, about 1 KiB an invocation, so each grows with every
+  wire it sends, as the pool inboxes do: a new actor costs its sender
+  one invocation, but each call costs some too (its wire, a function
+  call's run), so the senders grow with the requests served. A rotating
+  sender per sending agent, replaced after 256 sends and deleted, is the
+  follow-up that removes this.
 - An
   earlier revision's calls are answered as the current code answers
   them, and a router of the earlier revision still hears its call's end.
@@ -415,15 +530,14 @@ EOF
 
 ## Deleting helper agents
 
-Each call leaves Golem agents behind: its `ShemCall` waiter, its
-`ShemInbox` (a router call through a pool inbox leaves only an entry
-there, dropped when the call ends; the 16 pool agents stay), a function
-call's `ShemFunction` worker and
-`ShemFunctionInput` agent, and each router request's own agent (Golem
-keeps a record of an ephemeral agent too). A submitted call's
-`ShemInbox` is its receipt's record, and stays. Golem has no host call that
-deletes an agent, so `host` deletes them through Golem's REST API,
-given `cleanup`:
+Each call leaves Golem agents behind: its `ShemInbox` and each router
+request's own agent (Golem keeps a record of an ephemeral agent too). A
+function call's worker is a pooled one and its input a slot of a shared
+inbox, so a function call adds no agent of its own; pooled workers and
+timer agents are never deleted. A submitted call's `ShemInbox` is its
+receipt's record, and stays until its deadline and its readers are done.
+Golem has no host call that deletes an agent, so `host` deletes them
+through Golem's REST API, given `cleanup`:
 
 ```ts
 import { cleanupFromEnv, host } from "./shem-golem.js"
@@ -432,44 +546,117 @@ host({ actors: [counter, desk], functions: price, cleanup: cleanupFromEnv })
 ```
 
 `cleanup` is a function giving the API's URL and a token. It runs when
-a helper is deleted, not at module load. `cleanupFromEnv` reads
+a helper is deleted, not at module load, and never in an actor's agent,
+whose permission card grants no access to these variables. `cleanupFromEnv` reads
 `SHEM_GOLEM_API_URL` and `SHEM_GOLEM_API_TOKEN`, which `golem.yaml`
 sets per component: the token from a secret, or, on a local server, its
 well-known local admin token, which is public.
 
-A `ShemReaper` agent deletes each call's helpers about two seconds after
-the call ends, once their last invocation has returned, and then deletes
-itself. A `ShemMover` is only the deploy's loader, a throwaway agent the
-deploy makes and deletes. A
-`ShemSettler` (one per call of an earlier revision's router that the
-new code ends) is looked at every 10 s and deleted once it is done, or
-once that router has ended, even if it is left waiting on it; never
-while it is busy and the router still waits. An actor's `ShemWaker`
-agents (as many as it has had timers at once) are its own and kept,
-so none is made on a later request's path. So are the 16 pool inboxes
-and their 16 `ShemWatcher` agents, which `npm run deploy` updates to
-each new revision. Without
-`cleanup`, helper
-agents stay, a settler left waiting on a router that ended included
-(nothing waits for it), and a request to another component's actor
-leaves one more: the reaper the router asks that component's revision
-of.
+For now, helpers are kept: each deletes itself only where
+`deleteHelpers` is `true`, and it is off by default. On Golem 1.6.4 a
+call that reaches an agent while Golem deletes it aborts the whole
+server, and a retried call makes a deleted agent again; Shem waits for
+Golem's fixes rather than work around them, and will switch deletion on
+then. The same goes for each HTTP request's router agent, which Shem
+deleted once the request had its answer: with deletion off, one is
+kept per request. Every helper still reaches the point where it would
+delete itself, and the rest of this section describes deletion as it runs
+when switched on:
+
+```ts
+host({
+  actors: [counter, desk], functions: price,
+  cleanup: cleanupFromEnv, deleteHelpers: true
+})
+```
+
+With deletion off, a receipt's record still lapses at its deadline: an
+attach past it hears `ReceiptNotFound`, the record's agent kept.
+
+Each of a call's helpers deletes itself once those that may call it
+can send it nothing more (below). A `ShemReaper` agent still deletes a
+router's own agent once its request ends, and nothing else. An outside
+caller's `ShemCall` waiter is ephemeral and is never deleted: Golem ends
+it, as it ends a reaper asked for its component's revision.
+
+No helper is deleted while a durable agent may still be calling it.
+Golem replays a call that was under way when an agent stopped, and if
+the agent it called was deleted since, Golem fails the caller for good.
+So a function call's input slot (only a function that receives has one)
+is held by the agent that started the call: an actor, a function, the
+router, or the timer agent of a call kept for later. The worker, at the
+end of its run, tells the slot it is done and frees its claim. The slot
+is freed once the worker has said it is done and, for an actor or
+function starter, that starter has released it, once the call has
+ended. A starter that interrupts its call waits for the call to end
+first, for up to a minute. A router's call is interrupted by the router
+when its caller goes, or by the worker itself, which looks at the router
+every second and stops the run once the router has ended.
+
+The same holds for a call's inbox, where a caller reads what the call
+sends back. Its reader (the router, an outside caller's waiter, or an
+actor or function that calls something) reads it directly, and closes
+it once its reads have ended. Its writer (the actor or
+function answering the call) watches the reader, and lets the inbox go
+once the reader has closed it, or is gone, or the call's kept time is
+up. Each tells the inbox directly, and the later one has the inbox
+delete itself, once both are done with it. Nothing else calls the inbox
+or schedules anything into it. A call whose caller stopped past its
+lease is interrupted; the caller hears so at its first read once it
+runs again, within a second. If a reader or writer is stopped for good,
+the inbox waits for someone who may never come: a small, bounded leak,
+one inbox per such call. Deleting a call's inbox by hand ends
+its call, interrupted for the caller; if the caller was stopped in the
+middle of a read, Golem fails it for good when it resumes.
+
+A receipt's record is held the same way: by the actor that runs the
+call, which lets readers in until the deadline, then lets the record
+go; by each reader, until it is done; and by a waker of its own, which
+sleeps until the deadline and tells the record. The record deletes
+itself once all of them are done with it, and the waker then deletes
+itself. Nothing schedules anything into the record. A reader stopped
+for good leaves its record behind, one per such reader.
+
+An actor's
+`ShemWaker` agents (as many as it has had timers
+at once) are its own and kept, so none is made on a later request's
+path. Without `cleanup`, helper agents stay.
 
 Golem makes an agent to address any id, so looking up or calling an id
-never created makes an empty actor agent. That agent has itself deleted
-the same way, so a lookup leaves nothing behind, as on every other
-provider. A created id's creation is the first wire sent to its fresh
-key, so no creation can come after the deletion.
+never created would make an empty actor agent, and deleting it
+afterwards would not be safe. So none is made. A sender reads the target
+agent's metadata first, which makes no agent, and sends a message
+straight to an agent that is there, or to one the message creates; a
+message for any other agent is sent to no one, and a call of it ends
+interrupted. No relay carries a message, and nothing is scheduled into
+a helper that may be deleted. A lookup leaves nothing behind, as on
+every other provider.
+
+A caveat for operators: on Golem 1.6.4, an invocation through Golem's
+REST API or CLI (`golem agent invoke`) that reaches an agent while
+Golem is deleting it can abort the whole Golem server. It does so even
+when the invocation repeats an idempotency key the agent already has,
+because Golem reads the agent's status before it looks the key up.
+Don't invoke Shem's helper agents (`ShemInbox`, `ShemFunction`,
+`ShemFunctionInput`, `ShemCall` and the others) by hand while a call
+may be ending; read them with `golem agent get` instead, which is
+safe. The bug is reported to Golem (G32).
 
 ## Permission cards
 
 Each actor agent type runs under a least-privilege card derived from the
 whole application: it may read its own id and metadata (loading its
-snapshot needs both), invoke `deliver` only on the actor types it
+snapshot needs both) and the test flag `SHEM_GOLEM_TRACE` (for a
+component with a `scope`, `SHEM_GOLEM_TRACE_<SCOPE>`: the scope in
+capitals, other characters made `_`, as a Golem manifest accepts only
+such names; two scopes of one suffix are refused), invoke
+`deliver` only on the actor types it
 requests, creates or is requested by, invoke the function worker only if
-it calls functions, push to inboxes only if it streams, invoke the
-reaper, which deletes an agent that holds no actor, and invoke the
-settler, which completes an earlier revision's router's promise. A sender, which
+it calls functions, push to inboxes only if it streams, read the
+status of routers and function workers (to watch a call's reader) and
+the lease of an inbox it writes to, let a receipt's reader into its
+record and watch a re-attached router there, ask the reaper of its
+own and its peers' components for their revision. A sender, which
 sends its component's wires to actors in order, may read only its own id and
 metadata (a deploy updates it from its snapshot), invoke `deliver` on every
 actor type, send its component's function calls their runs, ask its
@@ -571,12 +758,24 @@ Some of these are platform limits, which stay; the rest are bugs being
 fixed. [What differs between providers](/docs/providers/#what-differs-between-providers)
 says which.
 
+- A deploy leaves an agent Golem will not move on its old revision and
+  says so, with Golem's reason, and `shem deploy golem` exits 1. That
+  agent serves on its old code, its calls and its timers included, until
+  a later deploy moves it: Golem cannot stop an agent short of deleting
+  it, and Shem does not check a target's revision on the request path.
 - Golem compares agent names in kebab-case, so `counter` and `Counter` are
   one name; `host` refuses two such actor types in one component.
 - An actor whose key would make an agent id over 512 bytes is hosted by an
   agent keyed by the key's SHA-256.
 - A receiving function polls its input agent every 50 ms while elements
-  arrive, backing off to once a second.
+  arrive, backing off to once a second. A function that does not
+  receive has no input agent.
+- A function call is cancelled through a Golem promise its worker makes
+  and awaits beside the run, and tells the caller with its first answer.
+  The caller's cancel completes the promise, which wakes the worker even
+  when Golem has suspended it, and the run is interrupted at once.
+  Golem has no API of its own to end a running invocation with a
+  result.
 - What a streaming call's caller holds unread is bounded as on every
   provider ([What a caller holds](/docs/guides/streaming/#what-a-caller-holds)).
   The router and a function's worker poll the call's inbox for more
@@ -607,6 +806,55 @@ says which.
   so a router awaits none: a client may pause a stream for minutes and
   still get every element (the tests pause one 90 s). Golem ends any
   HTTP exchange after 300 s.
+- A function that awaits a Golem promise itself (`Agents.Promises.await`
+  in its own code) must complete it before returning. Golem does not
+  finish an invocation while an await it started is pending, even once
+  its code has returned (G52), so a run interrupted in such an await, or
+  one that leaves the await behind in another fiber, leaves its worker
+  suspended for good. Shem completes the promises it awaits itself at
+  each run's end; it cannot see the function's own.
+- Don't interrupt a promise await: complete the promise instead. Shem
+  interrupts a run that is cancelled, fenced or left by its caller, and
+  a timeout or race interrupts the side that loses. An await interrupted
+  that way stays open, and Golem delivers its completion later anyway.
+  A later replay of the worker, from its creation, can then stop for
+  good where that delivery is recorded (G69). So await uninterruptibly,
+  to the promise's completion, and stop early by completing the promise
+  from whatever would have interrupted the await. Shem's own awaits work
+  this way. Mark a promise released before you try its completion, and
+  start no await of it after that: if the completion fails, a late
+  uninterruptible await waits forever. Shem's own awaits check that mark
+  as they begin.
+- Don't interrupt a durable sleep or call either. One cut that way is
+  recorded as cancelled, and the order of that record against the run's
+  other completions is the scheduler's, which a later replay can fail to
+  reproduce (G69's fourth sighting). Shem's own loops inside a run (its
+  input poll and its caller watch) sleep in steps of 250 ms and end at
+  the next step once the run has ended, and are never interrupted. A
+  cancel, a fence or a caller gone still interrupts the function's own
+  run, as the law says, so its sleeps and calls can be cut. For example,
+  a wait of at most 30 seconds whose deadline is neither interrupted nor
+  interrupts:
+
+  ```ts
+  const id = yield* Agents.Promises.create
+  let done = false
+  // (the deadline completes the promise; it never interrupts the await, and
+  // it ends at its next 250 ms step once the await has returned)
+  const deadline = yield* Effect.forkChild(Effect.gen(function* () {
+    for (let left = 30_000; left > 0 && !done; left -= 250)
+      yield* Effect.sleep(Math.min(left, 250))
+    const why = new TextEncoder().encode("timed out")
+    if (!done) yield* Effect.ignore(Agents.Promises.complete(id, why))
+  }))
+  const got = yield* Effect.uninterruptible(Agents.Promises.await(id))
+  done = true
+  yield* Fiber.await(deadline)
+  ```
+
+  While such an await is open, a cancel of the call takes effect only
+  once the promise is completed.
+
 - Helper agents are deleted only through Golem's REST API, so `host`
   needs `cleanup`: a URL and a token.
 - A caller is let go by the rule every provider keeps
@@ -671,13 +919,7 @@ says which.
   deploy` included), switches forward before anything else. No request
   waits for the load. Before the proxy, a request in the few
   milliseconds before the switch back got a router on the new code,
-  which waited for its load (20 s, once, in a test run). A router never
-  moves an actor ahead of its component's current deployment, and only a
-  router of that deployment moves one: before, on an aged server,
-  routers that read the deployment in that window, or that Golem made on
-  the new revision in the seconds after it, moved actors to the new
-  code, and requests to them waited 10 s to 22 s (in four of seven
-  checked deploys).
+  which waited for its load (20 s, once, in a test run).
 - `shem deployments golem -L` lists the environment's deployments,
   newest first, each with its components' revisions and the current
   one marked ([command line](/docs/guides/cli/#on-golem-shem-deployments-golem));
@@ -689,28 +931,99 @@ says which.
   revision, so the new code runs them ([Deploys](/docs/guides/deploys/)):
   Golem keeps an agent on the revision it was made with until it is
   updated, one agent at a time. It lists the agents through Golem's REST
-  API and asks for a manual update (from Shem's snapshot) of each actor's
-  agent below the new revision, applied when the agent next wakes, and an
-  automatic one of each idle function worker. It names every agent whose
-  update Golem refused or failed, with the reason, and fails if there is
-  one. An agent already at the new revision when its update is asked
-  (moved meanwhile) counts as moved. A function call already running
-  finishes on the code it began with. To skip the step, deploy with
+  API and asks for a manual update (from the agent's snapshot) of every
+  Shem agent below the new revision (actors, function workers, and
+  Shem's inboxes, senders, logs and wakers), applied when the agent is
+  next idle; never an automatic one, whose replay of the agent's history
+  Shem refuses across a change of its protocol. It lists them a page at a
+  time, each page given 120 s, as Golem scans all of an environment's
+  agents for every page (its TODO is G54), and says each page's
+  progress; a page that fails or runs past that ends the move, naming
+  where it stopped.
+  An owner and its wakers move as one unit: an actor's own wakers
+  (keyed by its actor name, read from its tag, a structured field of its
+  `deliver` method's description, its key and an index) and a
+  record's expiry waker (keyed by its handle) are each asked their
+  update only once the owner is on the new revision.
+  A waker whose owner stays behind stays with it (a waker refuses a
+  wake-up of the other protocol, and has nothing to arm again from); one
+  whose owner's update is still queued is held, named, for a later move;
+  and one no owner accounts for is not moved, and named, as on a move
+  onto code built before the tag, which so fails loudly, agents-left,
+  rather than splitting a unit. Across a
+  protocol the move runs inside the deploy's gate, so no owner sends its
+  wakers anything between its move and theirs.
+  It names every agent whose
+  update Golem refused or failed, with the reason; `shem deploy golem`
+  then exits 1. An agent already at the new revision when its update is asked
+  (moved meanwhile) counts as moved. An agent mid-invocation (a
+  function call running or suspended in its run, a waker asleep until
+  its time) finishes on the code it began with, and the deploy names it
+  (`mid-invocation, each finishing on its code and moved when it
+  ends`) without failing; it is moved when the invocation ends: a
+  suspended one may never finish if what it awaits never comes, which
+  is a Golem bug (G52). A call sent during the move succeeds or fails
+  by name (`Unavailable`, `ProtocolRefused`, or `Deploying` while a
+  deploy's gate is shut, below); none waits on. To skip the step,
+  deploy with
   `npm run deploy -- -L --skip-agent-updates` (or
   `SHEM_GOLEM_SKIP_AGENT_UPDATES=1`): the agents stay where they are,
   and the deploy says so: each serves on its old code until a later
   deploy moves it.
-- An agent the deploy has not moved yet serves on its old code: the
-  router sends a request to it where it is and moves nothing (decisions
-  509 and 512). Before ticket 102, the router moved such an agent first,
-  through a `ShemMover` of its own, and read the environment's current
-  deployment on the request's path to do it.
+- A deploy across a change of Shem's protocol drains before it deploys
+  ([Deploys](/docs/guides/deploys/#on-golem-the-deploy-drains-first),
+  decision 670). It shuts a gate, the environment secret `shemDeploy`
+  that every Shem agent declares: the router answers every new request
+  503 `Deploying` with a `Retry-After` (30 s), a waker holds its
+  wake-up and a timer agent its kept call. It waits until nothing is in
+  flight (two looks 3 s apart, at most `--drain-bound`, 120 s by
+  default), deploys, moves every agent and lifts the gate, recording the
+  protocol moved to; if the work does not end within the bound it
+  deploys nothing, names each agent still in flight and how long, lifts
+  the gate and exits 1. The gate holds while its lease is live: the
+  deploy renews it every 20 s, so a deploy that dies stops gating within
+  60 s, and a later deploy clears it. Code of a protocol past the one
+  recorded (a bare `golem deploy` across it) answers 503 `Deploying`
+  until a `shem deploy golem` has moved the agents. `golem.yaml` gives
+  each environment the secret's default, `secretDefaults: <env>:
+  shemDeploy: "{}"`, which Golem applies only when the secret has no
+  value; the deploy refuses an environment without one. Each request
+  reads the gate once, a host call of the executor (about 4 ms idle,
+  17 ms under load, on Golem 1.6.5); how soon a changed secret reaches
+  an agent is measured (at most 400 ms under load), not bounded by
+  Golem, which keeps an environment's secrets in a cache refreshed on
+  each read and dropped by the registry's change event.
 - Shem's helpers (an actor's wakers, a caller's word that room has come)
   carry the version of Shem's Golem protocol. An actor refuses a
   helper's wire of another protocol, as Cluster refuses a runner of
   another protocol: it acts on nothing of it and logs why, naming both
   versions. Its own timers are armed again from its state, so no work is
   lost.
+- Every call between Shem's own agents carries that version too, with
+  its parameters inside. A call of another version is refused by name:
+  the caller's call fails with `ShemProtocolRefused`, and no agent
+  fails. So when a deploy upgrades Shem itself, an agent still on the
+  old code has its calls refused until the deploy's move reaches it;
+  there is no compatibility with earlier Shem versions. Your own
+  operation that meets such an agent, such as cancelling a timer it
+  keeps, attaching to a receipt it holds, or calling it, fails
+  `Unavailable` with the reason `ProtocolRefused` and `ran: false`
+  (over HTTP, 503): nothing was done, so trying again once the move
+  is done is safe. A refusal is never read as "no such actor". The
+  `Unavailable` names your actor or function, not Shem's agent type;
+  its reason's `detail` begins with the call (`alarmrun/a-1.cancelTimer:
+  ...`) and names the agent that refused and both protocols. A calls
+  listing that meets a record or a function worker of the other
+  protocol names it as Shem's (kind `shem`, "Shem's function worker
+  ShemFunction(...)"), never as an actor: its owner is in the state it
+  will not show. Nor is a
+  failed read of Golem's agent metadata read as "not there": a
+  transient one is read again under its bound and a permanent one fails
+  the call by name, so Shem never asks for an agent to be made that may
+  already exist. A call's writer watching its caller reads a caller
+  Golem says is gone (deleted, say) as ended, and ends the call; any
+  other failed read is looked at again, a lasting one named once in the
+  log `fork-failed`.
 - Golem itself holds the creation of agents while its server compiles
   an uploaded revision or loads one, once its executor's component cache
   is full (32 entries by default; each deploy of a two-component app
@@ -732,10 +1045,13 @@ says which.
   at its DEBUG log level, started and deleted by each run.
   Each call used to make its own inbox agent, held the same way: a call
   whose actor had answered at 4.7 s into a deploy waited until 20.6 s
-  for it. The pool inboxes removed that wait; from its receipt to its
-  answer, a request to an existing actor took at most 3.28 s during a
-  deploy in 18 of 19 kept test runs, and the provider's test holds each
-  to 5 s. In the nineteenth, Golem paused one actor's invocation for
+  for it. A pool of shared inboxes removed that wait for a time; with
+  it, from its receipt to its answer, a request to an existing actor
+  took at most 3.28 s during a deploy in 18 of 19 kept test runs, and
+  the provider's test holds each to 5 s. Calls share pool inboxes
+  again (above), never deleted, so a request no longer waits for an
+  inbox of its own during a deploy. In the nineteenth, Golem paused one
+  actor's invocation for
   14.2 s during a load, between two host calls of one call to another
   agent, and seven requests took up to 15.3 s; the test fails on that
   (the data is in the provider's `evidence/` folder): that server's log,
@@ -774,6 +1090,44 @@ says which.
   stopped. A submitted call's record is an agent that stays, so a
   receipt can re-attach; the provider's tests delete the agents each run
   makes.
+- A pooled function worker and a timer agent snapshot at the end of
+  every invocation, so a resume replays only the run under way. Replaying
+  a worker's whole history took 3.6 s for 4232 entries, and a replay can
+  stop for good in an earlier run's record (G69). Golem has no call by
+  which an agent snapshots itself at a time it chooses (G71), so the
+  bound comes from the policy: every invocation. On Golem 1.6.4 a count
+  of more than one could be reset before it was reached (G61). Golem
+  1.6.5 counts per agent.
+- Golem 1.6.4 can stop creating agents altogether. Under load, one
+  call's creation of a new agent never finished. For 300 s no other
+  agent was created either, while calls into agents already running
+  went on. The hold ended only when the request behind that call was
+  dropped. Shem's bound on a started call cannot help here, because
+  the callers that would have to answer are agents that cannot be
+  created. A client's own timeout is what ends its wait, and a restart
+  of Golem's server is the remedy.
+  - A probe with no Shem code did not reproduce it: 7,680 agents
+    created two at a time in one invocation, with and without
+    cancelled requests.
+  - So no Shem-side avoidance is known, and none of Shem's patterns is
+    shown to cause it.
+- A request whose client goes away during the first resolution of an
+  agent type makes every later Golem REST invocation of that type
+  (`invoke-agent`, `create-agent`, `golem agent invoke`) hang until the
+  server restarts. This is reproduced on demand.
+  - Shem's routers go through Golem's HTTP API, whose caches are safe
+    against this.
+  - Shem's own REST calls (metadata, interrupt, resume, oplog, update)
+    resolve no agent type.
+  - Only scripts that invoke Shem's agents through the CLI or REST can
+    meet it.
+- On a Golem plan with a finite per-executor agent limit, Shem's chains
+  of awaited calls can deadlock under load. This is a known bug, being
+  fixed. A Golem agent that awaits another keeps its slot, so once the
+  slots are full, the agents it awaits wait for one for ever. A router
+  awaiting an actor, or a function's worker awaiting its input agent,
+  is such a chain. The local server's plan is unlimited, so it does not
+  occur there.
 
 ## Testing
 

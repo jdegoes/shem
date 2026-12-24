@@ -137,7 +137,7 @@ try {
       assert.deepEqual(await post(mf, "/call", JSON.stringify({ actor: "echo22cf", key: "arg:", method: "echo", argument: "hi" })), { status: 200, text: '{"_tag":"Success","value":"hi"}\n' })
     } finally { await mf.dispose() }
   })
-  await check("T22-CF5 a functions Layer that never finishes building leaves actor routes and /call served; a /fn/ call waits on it 30 s, then is answered 503 with Retry-After; through Http.provider, a function's triggerAt dies naming the 503 rather than waiting for ever", async () => {
+  await check("T22-CF5 a functions Layer that never finishes building leaves actor routes and /call served; a /fn/ call waits on it 30 s, then is answered 503, Unavailable NotStarted (ran: false) through core's mapping; through Http.provider, a function's triggerAt dies with that Unavailable rather than waiting for ever", async () => {
     const mf = await worker("never")
     try {
       const t0 = Date.now()
@@ -150,11 +150,14 @@ try {
       assert.deepEqual(await post(mf, "/call", JSON.stringify({ actor: "echo22cf", key: "arg:", method: "echo", argument: "hi" }), 3000), { status: 200, text: '{"_tag":"Success","value":"hi"}\n' })
       const w = await waiting
       assert.equal(w.status, 503, JSON.stringify({ ...w, text: w.text.slice(0, 80) }))
-      assert.equal(w.retry, "5")
-      assert.match(w.text, /has not finished building after 30 s/)
+      // (a call not started, decision 635: core's mapping gives Retry-After only for Exhausted)
+      assert.equal(w.retry, null, "no Retry-After")
+      const u = JSON.parse(w.text).unavailable
+      assert.deepEqual([u?.kind, u?.name, u?.reason?._tag, u?.ran], ["function", "use22cf", "NotStarted", false], `the 503 is an Unavailable NotStarted, ran: false: ${w.text.slice(0, 300)}`)
+      assert.match(u.reason.detail, /its functions Layer did not finish building within 30 s/)
       assert.ok(w.took >= 29000 && w.took < 45000, `answered after ${w.took} ms`)
       const t = await triggered
-      assert.ok(Exit.isFailure(t.exit) && /answered 503/.test(Cause.pretty(t.exit.cause)), `the triggerAt did not die naming the 503: ${String(t.exit._tag)}`)
+      assert.ok(Exit.isFailure(t.exit) && /its functions Layer did not finish building within 30 s/.test(Cause.pretty(t.exit.cause)), `the triggerAt did not die with the Unavailable: ${Exit.isFailure(t.exit) ? Cause.pretty(t.exit.cause).slice(0, 300) : "it succeeded"}`)
       assert.ok(t.took < 45000, `the triggerAt took ${t.took} ms`)
     } finally { await mf.dispose() }
   })

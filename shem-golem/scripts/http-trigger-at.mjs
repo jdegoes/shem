@@ -1,8 +1,9 @@
 // Tickets 21 and 25: through the ShemHttp router, a call with `Prefer: respond-async` and a `Trigger-At` header (RFC
 // 3339) is kept by Golem until it runs, as Http.handler keeps it through its provider: a function's
-// (`POST /fn/<name>`, as Golem's `triggerFunction` keeps it, a scheduled invocation of a new worker agent) and an actor
-// method's (`POST /<actor>/<key>/<method>`, its `triggerAt`; since ticket 71 each kept by a timer agent of its own,
-// whose Golem scheduled `fire` forwards the call at its time, answered with the timer's reference), with
+// (`POST /fn/<name>`, as Golem's `triggerFunction` keeps it, in a timer agent, `ShemFunction("timers-<i>")`, armed
+// with the call and its `run` scheduled by Golem, an agent never deleted, the call run on a pooled worker at its time,
+// decisions 598 and 599) and an actor method's (`POST /<actor>/<key>/<method>`, its `triggerAt`, kept among the actor's
+// own timers, decision 504), each answered with the timer's reference, with
 // `Idempotency-Key` as the key, answered 202 once kept; 400 for a time that is none, an argument that does not decode,
 // or a function or method that streams or receives. With `Prefer: respond-async` alone, the call is sent now (202). The
 // caller goes at once: a function's triggerAt and an actor method's are each sent through Http.provider from a child
@@ -13,10 +14,13 @@ import { need } from "./env.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
+import { deleting, skipUnlessDeleting } from "./deletion.mjs"
 import { Effect, Layer, Schema } from "effect"
 import { Actor, Fn, Http, Idempotency, ShemProvider } from "shem"
 
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
+const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
+const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const Stamp = Fn.define("stamp", { argument: { run: Schema.String, n: Schema.Number }, result: Schema.Number })
 const Marker = Actor.define("marker", { methods: { mark: { argument: { run: Schema.String, n: Schema.Number }, result: Schema.Number } } })
 
@@ -71,6 +75,21 @@ const keptUntil = async (tag, due, key, worker) => {
   if (es[0].at < due - 50) throw new Error(`ran ${due - es[0].at} ms before its time`)
   if (!es[0].agent.startsWith(worker)) throw new Error(`ran in ${es[0].agent}`)
 }
+/** A triggered function call's helpers, once it has run in `worker` (its agent id): a call kept for later, or run now,
+ *  runs on one of its component's pooled workers (`ShemFunction("w-3-<j>-<i>")`, decisions 598 and 599: a kept call
+ *  waits in a timer agent, `timers-<i>`, and claims a worker at its time), never deleted, with deletion on or off. */
+const reclaimed = async (worker, timed, name) => {
+  const handle = JSON.parse(worker.slice("ShemFunction(".length, -1))
+  if (!/^w-3-\d+-\d+$/.test(handle)) throw new Error(`${timed ? "a call kept for later" : "a call run now"} ran in ${worker}, not a pooled worker`)
+  if (!deleting) return skipUnlessDeleting(`${name}-helpers-gone`)
+  const component = (() => { const o = execFileSync("golem", ["component", "get", "-L", "shemgolem:effect-main", "--format", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); return JSON.parse(o.slice(o.indexOf("{"))).componentId })()
+  const status = async (agent) => {
+    const r = await fetch(`${api}/v1/components/${component}/workers/${encodeURIComponent(agent)}`, { headers: { authorization: `Bearer ${token}` } })
+    await r.text()
+    return r.status
+  }
+  if ((await status(worker)) !== 200) throw new Error(`the pooled worker ${worker} is gone: it is never deleted`)
+}
 const respondAsync = { prefer: "respond-async" }
 const marker = `/marker/${encodeURIComponent("arg:")}/mark`
 
@@ -80,6 +99,7 @@ await check("router-fn-trigger-at", async () => {
   const tag = `${run}-fn-at`, due = Date.now() + 12000, key = `t21-${run}`
   execFileSync("node", [fileURLToPath(import.meta.url), "--trigger", tag, String(due), key], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
   await keptUntil(tag, due, key, "ShemFunction(")
+  await reclaimed(log(tag)[0].agent, true, "router-fn-trigger-at")
 })
 
 // ticket 21, the route by hand: what is refused, and `Prefer: respond-async` alone (sent now, 202)
@@ -98,6 +118,8 @@ await check("router-fn-trigger-at-routes", async () => {
   const es = log(tag)
   assert.equal(es.length, 1, JSON.stringify(es))
   assert.equal(es[0].key, `t21n-${run}`)
+  // (run now, its holder the router, which ended: no waker, and its worker not cancelled by that end, `triggered`)
+  await reclaimed(es[0].agent, false, "router-fn-trigger-at-routes")
   // (the refused ones ran nothing)
   assert.deepEqual(log(`${run}-fn-no`), [])
 })

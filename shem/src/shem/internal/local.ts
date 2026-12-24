@@ -17,7 +17,7 @@ import { channelCall, effectCall } from "./forms.js"
 import type { AnyDef } from "./node.js"
 import type { Address, HostSnapshot, InOrder, Transport, Wire } from "./host.js"
 import { ActorHost, arrive, heardAll, mapExit, methodOf, SnapshotUndecodable } from "./host.js"
-import { unavailableExit, type UnavailableReason } from "./unavailable.js"
+import { unavailableExit, type FreeReason } from "./unavailable.js"
 import { endOf, keptCall, listed, storeActors, submittedCall, type CallEnd, type ListedActor, type ListedCall, type Stamps } from "./inspection.js"
 import { inspectedOf, type Inspected } from "./inspect.js"
 import { cancelledOf, endJsonOf, NOT_SUBMITTED, type Cancelled } from "./cancel.js"
@@ -38,11 +38,15 @@ export interface SystemStore {
   /** The ids stored (for recovery). Optional: without it the system names each actor it stores in entries of its own
    *  (`~actor/0`, `~actor/1`, ...), so recovery finds them all the same. */
   readonly ids?: () => ReadonlyArray<string>
-  /** Client records of submitted invocations (for receipts). */
+  /** Client records of submitted invocations, all in one entry: read (and emptied) only to move a store from before
+   *  ticket 32 to one entry per record (`~receipt/<handle>`, each written alone, `save`). */
   readonly saveClients?: (json: string) => Effect.Effect<void, unknown>
   readonly loadClients?: () => string | undefined
   /** Remove an entry (a fired timer, an applied triggered request); a store without it has the entry saved empty. */
   readonly remove?: (id: string) => Effect.Effect<void, unknown>
+  /** Submitted invocations' records kept apart, with their deadlines indexed (`ReceiptStore`). Optional: without it
+   *  the records are entries (`~receipt/<handle>`, or slots), all held in memory too. */
+  readonly receipts?: ReceiptStore
   /**
    * Compare and set, atomically: if the entry is `expected` (`undefined`: absent), make it `next` (`undefined`: remove
    * it) and answer true; otherwise change nothing and answer false. Atomic against every writer of the store, in any
@@ -61,6 +65,66 @@ export interface SystemStore {
    *  active times. A store without it lists none. */
   readonly stamps?: (id: string) => Stamps | undefined
 }
+/** Where a store keeps submitted invocations' records apart, by handle, with their deadlines indexed (ticket 32): an
+ *  ended record is then held only here (read when attached, not in memory), a restart reads only the records without
+ *  a deadline (their invocations still running), and records past their deadline are deleted in batches through the
+ *  index, never reading the others: the work is the records due, not the records kept. */
+export interface ReceiptStore {
+  /** Write a record (its JSON) with its deadline (none while its invocation runs). */
+  readonly save: (handle: string, record: string, until: number | undefined) => Effect.Effect<void, unknown>
+  readonly load: (handle: string) => string | undefined
+  readonly remove: (handle: string) => Effect.Effect<void, unknown>
+  /** The records without a deadline, `[handle, record]`: those whose invocations had not ended. */
+  readonly running: () => ReadonlyArray<readonly [string, string]>
+  /** Delete at most `limit` of the records whose deadline is at or before `now`, earliest first; how many it deleted. */
+  readonly removeDue: (now: number, limit: number) => number
+  /** The earliest deadline kept, if any. */
+  readonly next: () => number | undefined
+  /** The ended records whose deadline is after `now`, `[handle, record]`: what `shem calls` lists of them (ticket 67;
+   *  an inspection read, never on a call's path). */
+  readonly ended: (now: number) => ReadonlyArray<readonly [string, string]>
+}
+/** Deadlines by when they fall, earliest first (a binary heap): the sweep takes only those due, O(log n) each. */
+class Deadlines {
+  private readonly at: Array<number> = []
+  private readonly of: Array<string> = []
+  get size(): number { return this.at.length }
+  first(): number | undefined { return this.at[0] }
+  push(at: number, handle: string): void {
+    let i = this.at.length
+    this.at.push(at); this.of.push(handle)
+    while (i > 0) {
+      const up = (i - 1) >> 1
+      if (this.at[up]! <= at) break
+      this.at[i] = this.at[up]!; this.of[i] = this.of[up]!
+      i = up
+    }
+    this.at[i] = at; this.of[i] = handle
+  }
+  /** Take the earliest: `[at, handle]`. */
+  pop(): readonly [number, string] | undefined {
+    const n = this.at.length
+    if (n === 0) return undefined
+    const top = [this.at[0]!, this.of[0]!] as const
+    const lastAt = this.at.pop()!, lastOf = this.of.pop()!
+    if (n > 1) {
+      let i = 0
+      for (;;) {
+        const l = 2 * i + 1, r = l + 1
+        let m = i, mAt = lastAt
+        if (l < n - 1 && this.at[l]! < mAt) { m = l; mAt = this.at[l]! }
+        if (r < n - 1 && this.at[r]! < mAt) { m = r; mAt = this.at[r]! }
+        if (m === i) break
+        this.at[i] = this.at[m]!; this.of[i] = this.of[m]!
+        i = m
+      }
+      this.at[i] = lastAt; this.of[i] = lastOf
+    }
+    return top
+  }
+}
+/** How many records one batch of the sweep deletes from a `ReceiptStore` before it lets other work run. */
+const SWEEP_BATCH = 500
 interface ClientRecord {
   readonly actor: string
   readonly method: string
@@ -74,6 +138,13 @@ interface ClientRecord {
   held?: { readonly exit: Exit; readonly count: number }
   /** A submitted invocation's invoke, kept with its record until its actor has it, so a restart re-sends it. */
   invoke?: { readonly to: Address; readonly wire: Wire }
+  /** A submitted invocation's retention (ms), given at its submission (`Invocation.withRetention`, else the system's
+   *  `ReceiptRetention`, at most its `MaxReceiptRetention`); a record from before has none, and keeps the system's. */
+  retention?: number
+  /** A submitted invocation's deadline (ms since the epoch): its end's time plus its retention, stamped when the end is
+   *  recorded. An attach at or after it finds no record, whether or not the record has been deleted yet; the record
+   *  is deleted once it has passed (ticket 32). */
+  until?: number
   /** A submitted one's idempotency key, when it was submitted and when it ended (ms), kept in the record's own write
    *  (`shem calls`, ticket 67, decision 496: the key is in its invoke only until delivered). */
   key?: string
@@ -110,6 +181,18 @@ const TRIGGERED_PREFIX = "~triggered/"
  *  record, so a restart finds every stored actor and resumes its pending work when its type is hosted (ticket 6:
  *  without them such a store's actors resumed only when each was next used). */
 const ACTOR_INDEX = "~actor/"
+/** The prefix of the entry holding one submitted invocation's record, by handle (ticket 32: all of them were one entry,
+ *  rewritten whole at every change, and kept for ever). */
+const RECEIPT = "~receipt/"
+/** The prefix of the entries holding the records of a store that cannot list its ids or remove an entry, one record
+ *  each (`[handle, record]`), numbered from 0 with no gaps: a record deleted frees its slot (saved empty) for the next
+ *  one, so there are never more slots than records held at once (by handle, such a store kept an empty entry of every
+ *  record ever made). */
+const RECEIPT_SLOT = "~receipt-slot/"
+/** How long a submitted invocation's record is kept after its end by default: 24 hours (`ShemProvider.ReceiptRetention`). */
+export const RECEIPT_RETENTION = 24 * 60 * 60_000
+/** The longest retention a submission may ask for by default: 7 days (`ShemProvider.MaxReceiptRetention`). */
+export const MAX_RECEIPT_RETENTION = 7 * 24 * 60 * 60_000
 interface Timer { readonly id: string; readonly at: number; readonly to: Address; readonly wire: Wire
   /** when it was set (ms), for `shem calls` (ticket 67); none in a store from before */
   readonly made?: number }
@@ -169,7 +252,7 @@ export class LocalSystem {
    *  follower of an invocation called from outside sees of it. */
   observer?: (event: { readonly actor: string; readonly wire: Wire["t"]; readonly handle?: string; readonly method?: string; readonly end?: CallEnd; readonly toCaller?: true }) => void
 
-  constructor(readonly store?: SystemStore) {
+  constructor(readonly store?: SystemStore, readonly receiptRetention: number = RECEIPT_RETENTION) {
     // (a store that cannot list its ids: the actors it holds, from their index entries; each entry is written once and
     // never removed, so the first missing number ends the list)
     if (store && store.ids === undefined) {
@@ -179,15 +262,42 @@ export class LocalSystem {
         this.indexed.add(k)
       }
     }
-    const saved = store?.loadClients?.()
-    if (saved) for (const [h, r] of JSON.parse(saved) as Array<[string, ClientRecord]>) {
-      this.clients.set(h, r)
-      // a submitted invocation whose invoke had not reached its actor: sent again (delivered once its type is hosted)
-      if (r.invoke && !r.outcome) { this.queue.push([r.invoke.to, r.invoke.wire]); this.resumedWork++; this.kept.requests++ }
+    // submitted invocations' records: one entry each, by handle (`~receipt/<handle>`, listed by the store's ids) or, for
+    // a store that cannot list or remove them, by slot (`~receipt-slot/<n>`); a store from before keeps them all in one
+    // entry, moved to one each here
+    const ids = store?.ids?.() ?? []
+    if (store) {
+      // (kept apart: only the running ones, the ended ones are read when attached)
+      if (store.receipts) { for (const [h, json] of store.receipts.running()) this.clients.set(h, JSON.parse(json) as ClientRecord) }
+      else if (this.byHandle) { for (const k of ids) if (k.startsWith(RECEIPT)) { const json = store.load(k); if (json) this.clients.set(k.slice(RECEIPT.length), JSON.parse(json) as ClientRecord) } }
+      else for (let i = 0; ; i++) {
+        const json = store.load(RECEIPT_SLOT + i)
+        if (json === undefined) { this.nextSlot = i; break }
+        if (json === "") { this.freeSlots.push(i); continue }
+        const [h, r] = JSON.parse(json) as [string, ClientRecord]
+        this.slots.set(h, i)
+        this.clients.set(h, r)
+      }
+      const legacy = store.loadClients?.()
+      if (legacy && legacy !== "[]") {
+        for (const [h, r] of JSON.parse(legacy) as Array<[string, ClientRecord]>) {
+          if (!r.durable || this.clients.has(h)) continue
+          this.clients.set(h, r)
+          this.migrating(() => this.saveRecord(h), "moving a receipt's record to an entry of its own")
+        }
+        this.migrating(() => store.saveClients!("[]"), "emptying the receipts' one entry")
+      }
+      for (const [h, r] of this.clients) {
+        // (an ended one: by its deadline, in the store's index or here; one an earlier Shem version ended has none, and
+        // is not migrated: Shem had no release before ticket 32)
+        if (r.outcome !== undefined && r.until !== undefined) { if (store.receipts) this.clients.delete(h); else this.deadlines.push(r.until, h) }
+        // a submitted invocation whose invoke had not reached its actor: sent again (delivered once its type is hosted)
+        if (r.invoke && !r.outcome) { this.queue.push([r.invoke.to, r.invoke.wire]); this.resumedWork++; this.kept.requests++ }
+      }
+      this.sweepReceipts()
     }
     // timers a previous process left (with a store, timers are durable): the one entry of a store from before (or one
     // that cannot list its ids), then each entry of its own
-    const ids = store?.ids?.() ?? []
     const legacyTimers = store?.load(TIMERS)
     // (a store from before: its timers each moved to an entry of their own, then the one entry emptied)
     const migrate = this.perKey && legacyTimers !== undefined && legacyTimers !== "[]"
@@ -405,6 +515,7 @@ export class LocalSystem {
     for (const h of this.handles.values()) clearTimeout(h); this.handles.clear(); this.timers.clear(); this.firing.clear(); this.triggered.clear()
     if (this.dropRetry !== undefined) { clearTimeout(this.dropRetry); this.dropRetry = undefined }
     if (this.clientsRetry !== undefined) { clearTimeout(this.clientsRetry); this.clientsRetry = undefined }
+    if (this.sweep !== undefined) { clearTimeout(this.sweep.timer); this.sweep = undefined }
     this.blocked.clear()
     this.blockedPause.clear()
     for (const t of this.refusedCalls.values()) if (t !== "told") clearTimeout(t)
@@ -725,7 +836,7 @@ export class LocalSystem {
   /** Whether the last start was refused by the store (its delivery is refused, not taken for a missing actor). */
   private refused = false
   /** Why the last actor asked for could not be hosted, when its snapshot does not decode (ticket 13). */
-  private unhosted: UnavailableReason | undefined
+  private unhosted: FreeReason | undefined
   private hold(k: string) {
     const held = { writes: [] as Array<() => Effect.Effect<void, unknown>>, sends: [] as Array<() => void>, undo: [] as Array<string>, undoFns: [] as Array<() => void>, timers: [] as Array<Timer> }
     this.holding = held
@@ -891,37 +1002,153 @@ export class LocalSystem {
   /** How long a caller waits on a turn the store keeps refusing before it hears `Unavailable` (ms; the provider's
    *  `RefusedTurnWait`, decision 481). */
   refusedTurnWait = Duration.toMillis(Duration.fromInputUnsafe(DEFAULT_LEASE))
-  private saveClients(): Effect.Effect<void, unknown> {
-    return Effect.suspend(() => !this.stopped && this.store?.saveClients ? this.store.saveClients(JSON.stringify([...this.clients].filter(([, r]) => r.durable))) : Effect.void)
+  /** Records are kept by handle (`~receipt/<handle>`) where the store lists its ids and removes entries, else by slot. */
+  private get byHandle(): boolean { return this.store?.ids !== undefined && this.store.remove !== undefined }
+  /** Write one submitted invocation's record as memory holds it (one entry, whatever else is kept), or remove it once
+   *  it is gone (by slot: its slot saved empty, and free for the next). */
+  private saveRecord(handle: string): Effect.Effect<void, unknown> {
+    return Effect.suspend(() => {
+      const store = this.store
+      if (this.stopped || !store) return Effect.void
+      const r = this.clients.get(handle)
+      const gone = r === undefined || !r.durable
+      // (kept apart: a record no longer in memory is in the store, or deleted by the sweep there; nothing to write)
+      if (store.receipts) return gone ? Effect.void : store.receipts.save(handle, JSON.stringify(r), r.until)
+      if (this.byHandle) return gone ? store.remove!(RECEIPT + handle) : store.save(RECEIPT + handle, JSON.stringify(r))
+      const held = this.slots.get(handle)
+      if (gone) {
+        if (held === undefined) return Effect.void
+        return Effect.tap(store.save(RECEIPT_SLOT + held, ""), () => Effect.sync(() => {
+          if (this.slots.get(handle) === held) { this.slots.delete(handle); this.freeSlots.push(held) }
+        }))
+      }
+      // (a free slot first, so a slot never written, its write refused, is the next one used: no gap a restart's scan,
+      // which stops at the first missing slot, would end at)
+      const slot = held ?? (this.freeSlots.length > 0 ? this.freeSlots.pop()! : this.nextSlot++)
+      this.slots.set(handle, slot)
+      return Effect.tapError(store.save(RECEIPT_SLOT + slot, JSON.stringify([handle, r])), () => Effect.sync(() => {
+        // (a new slot refused: free again)
+        if (held === undefined && this.slots.get(handle) === slot) { this.slots.delete(handle); this.freeSlots.push(slot) }
+      }))
+    })
   }
-  /** Save the client records from a delivery: a save the store refuses is retried later (only logged, an element or an
-   *  outcome it held was lost if the process ended before the next save, adversarial pass 112; until then, the
-   *  invocation's invoke, kept with the stored record, is re-sent by a restart, and its callee keeps its elements). */
-  private saveClientsLater(): void {
-    this.write(() => this.saveClients(), (ok, e) => {
-      if (ok) return this.trimClientElements()
+  /** A store kept by slot: the slot holding each record, the free ones, and the next never used. */
+  private readonly slots = new Map<string, number>()
+  private readonly freeSlots: Array<number> = []
+  private nextSlot = 0
+  /** Save one record from a delivery: a save the store refuses is retried later (only logged, an element or an outcome
+   *  it held was lost if the process ended before the next save, adversarial pass 112; until then, the invocation's
+   *  invoke, kept with the stored record, is re-sent by a restart, and its callee keeps its elements). */
+  private saveRecordLater(handle: string): void {
+    this.recordSaves.set(handle, (this.recordSaves.get(handle) ?? 0) + 1)
+    this.write(() => this.saveRecord(handle), (ok, e) => {
+      const left = this.recordSaves.get(handle)! - 1
+      if (left === 0) this.recordSaves.delete(handle); else this.recordSaves.set(handle, left)
+      if (ok) { if (!this.recordsLater.has(handle)) { this.trimClientElements(handle); if (left === 0) this.leaveMemory(handle) } return }
+      if (this.recordsLater.size === 0) this.defect(`saving a receipt's record (retried later): ${e instanceof Error ? e.message : String(e)}`)
+      this.recordsLater.add(handle)
       if (this.clientsRetry !== undefined) return
-      this.defect(`saving the client records (retried later): ${e instanceof Error ? e.message : String(e)}`)
-      this.clientsRetry = setTimeout(() => { this.clientsRetry = undefined; if (!this.stopped) this.saveClientsLater() }, 100)
+      this.clientsRetry = setTimeout(() => {
+        this.clientsRetry = undefined
+        if (this.stopped) return
+        const again = [...this.recordsLater]
+        this.recordsLater.clear()
+        for (const h of again) this.saveRecordLater(h)
+      }, 100)
       ;(this.clientsRetry as { unref?: () => void }).unref?.()
     })
+  }
+  /** Records whose save the store refused, saved again later. */
+  private readonly recordsLater = new Set<string>()
+  /** By record, the saves of it not yet made. */
+  private readonly recordSaves = new Map<string, number>()
+  /** An ended record kept apart (`ReceiptStore`), its last save made: held only in the store from now on (read when
+   *  attached), and the sweep armed for its deadline there. */
+  private leaveMemory(handle: string): void {
+    const r = this.clients.get(handle)
+    if (!this.store?.receipts || r === undefined || !r.durable || r.outcome === undefined || r.until === undefined) return
+    this.clients.delete(handle)
+    this.armSweep(r.until)
   }
   private clientsRetry: ReturnType<typeof setTimeout> | undefined
   /** A wire for a submitted call whose outcome its record holds (replayed by a restored sender, or arriving after the
    *  end): what the sender kept for the record goes, once the record is saved (left, a restored sender's replay was
    *  dropped and its entry kept in memory and in its snapshot for good, re-sent at every restart; decision 307). */
-  private settled(handle: string): void { if (this.clientsRetry === undefined) this.toClients.delete(handle) }
-  /** What the saved client records hold leaves its senders: an ended record's all, otherwise the elements it has. */
-  private trimClientElements(): void {
-    for (const [hd, e] of this.toClients) {
-      const r = this.clients.get(hd)
-      if (!r || r.outcome !== undefined) { this.toClients.delete(hd); continue }
-      // (what it holds without a gap: one numbered above a gap, decision 462, stays with its sender)
-      const n = r.heard?.next ?? r.elements.length
-      if (n > e.base) { e.wires = e.wires.filter((w) => w.t !== "element" || ((w as { n?: number }).n ?? 0) >= n); e.base = n }
-    }
+  private settled(handle: string): void { if (!this.recordsLater.has(handle)) this.toClients.delete(handle) }
+  /** What a saved record holds leaves its sender: an ended record's all, otherwise the elements it has. */
+  private trimClientElements(handle: string): void {
+    const e = this.toClients.get(handle)
+    if (e === undefined) return
+    const r = this.clients.get(handle)
+    if (!r || r.outcome !== undefined) { this.toClients.delete(handle); return }
+    // (what it holds without a gap: one numbered above a gap, decision 462, stays with its sender)
+    const n = r.heard?.next ?? r.elements.length
+    if (n > e.base) { e.wires = e.wires.filter((w) => w.t !== "element" || ((w as { n?: number }).n ?? 0) >= n); e.base = n }
   }
-
+  /** A submitted invocation's end recorded: its deadline stamped (ticket 32), its record saved, the sweep armed. */
+  private receiptEnded(handle: string, r: ClientRecord): void {
+    r.until = Date.now() + (r.retention ?? this.receiptRetention)
+    if (!this.store?.receipts) this.deadlines.push(r.until, handle)
+    this.saveRecordLater(handle)
+    this.armSweep(r.until)
+  }
+  /** The sweep of records past their deadline, armed for the earliest. */
+  private sweep: { readonly at: number; readonly timer: ReturnType<typeof setTimeout> } | undefined
+  /** The deadlines of the records held in memory (without a `ReceiptStore`), earliest first. */
+  private readonly deadlines = new Deadlines()
+  /** What the sweeps have read (tests: the work is the records due, not the records kept): the deadlines taken, and
+   *  the records deleted. */
+  readonly sweeps = { taken: 0, deleted: 0 }
+  /** Arm the sweep for a deadline, unless it is armed for one no later. */
+  private armSweep(at: number): void {
+    if (this.stopped || (this.sweep !== undefined && this.sweep.at <= at)) return
+    if (this.sweep !== undefined) clearTimeout(this.sweep.timer)
+    const timer = setTimeout(() => { this.sweep = undefined; this.sweepReceipts() }, Math.min(Math.max(0, at - Date.now()), MAX_WAIT))
+    ;(timer as { unref?: () => void }).unref?.()
+    this.sweep = { at, timer }
+  }
+  /** Delete the records whose deadline has passed, taking only those (by the deadlines' order: here, or the store's
+   *  index), and arm the sweep for the next deadline. A record past its deadline and not yet deleted is already
+   *  found by no attach (`attach`): when it goes changes only what is stored. */
+  private sweepReceipts(): void {
+    if (this.stopped) return
+    const now = Date.now()
+    const kept = this.store?.receipts
+    if (kept) {
+      // (in batches, each a write of its own, other work let run between them: a restart after an outage deletes what
+      // came due meanwhile without holding up calls)
+      // (nothing due, by the index: no write at all, so a store opened read-only, as `shem doctor` opens one, is only read)
+      const first = kept.next()
+      if (first === undefined) return
+      if (first > now) { this.armSweep(first); return }
+      let n: number
+      // (a deletion the store refuses: a defect, tried again later; an attach is decided by the deadline meanwhile)
+      try { n = kept.removeDue(now, SWEEP_BATCH) } catch (e) {
+        this.defect(`deleting the receipts past their deadline (tried again later): ${e instanceof Error ? e.message : String(e)}`)
+        this.armSweep(now + 1_000)
+        return
+      }
+      this.sweeps.taken += n
+      this.sweeps.deleted += n
+      if (n === SWEEP_BATCH) { this.armSweep(now); return }
+      const next = kept.next()
+      if (next !== undefined) this.armSweep(Math.max(next, now + 1))
+      return
+    }
+    for (let first = this.deadlines.first(); first !== undefined && first <= now; first = this.deadlines.first()) {
+      const [at, h] = this.deadlines.pop()!
+      this.sweeps.taken++
+      const r = this.clients.get(h)
+      if (r === undefined || r.until !== at) continue
+      this.clients.delete(h)
+      this.toClients.delete(h)
+      this.recordsLater.delete(h)
+      this.sweeps.deleted++
+      if (this.store) this.saveRecordLater(h)
+    }
+    const next = this.deadlines.first()
+    if (next !== undefined) this.armSweep(next)
+  }
   /** Deliver queued wires until none are left. */
   run(): void {
     // (nothing while the gate is closed: delivered once it opens, `reopen`)
@@ -1131,7 +1358,7 @@ export class LocalSystem {
           // a submitted invocation's invoke has reached its actor (now in the actor's snapshot): no more to re-send
           if (wire.t === "invoke" && wire.replyTo.kind === "client") {
             const r = this.clients.get(wire.replyTo.id)
-            if (r?.invoke) { delete r.invoke; this.saveClientsLater() }
+            if (r?.invoke) { delete r.invoke; this.saveRecordLater(wire.replyTo.id) }
           }
           then(false)
         })
@@ -1186,7 +1413,8 @@ export class LocalSystem {
       }
       case "client": {
         const r = this.clients.get(to.id)
-        if (!r) return false
+        // (a record gone, its deadline passed: what its restored sender still kept for it goes too)
+        if (!r) { this.toClients.delete(to.id); return false }
         if (wire.t === "element") {
           // (one that arrives after its call's end, a re-send: nothing is heard after the end, decision 307; kept, a
           // submitted record stored it after its outcome, and every re-attach replayed it)
@@ -1198,8 +1426,8 @@ export class LocalSystem {
           if (got === undefined) return false
           r.heard = got.state
           const ready = got.ready
-          if (r.durable && ready.length === 0) this.saveClientsLater()
-          if (r.durable && ready.length > 0) { r.elements.push(...ready); this.saveClientsLater() }
+          if (r.durable && ready.length === 0) this.saveRecordLater(to.id)
+          if (r.durable && ready.length > 0) { r.elements.push(...ready); this.saveRecordLater(to.id) }
           // (each element the caller now has, in order, once: what a follower sees of the invocation, ticket 68)
           if (this.observer !== undefined) for (let n = 0; n < ready.length; n++) this.observer({ actor: r.actor, wire: "element", handle: to.id, toCaller: true })
           const l = this.listeners.get(to.id)
@@ -1213,7 +1441,7 @@ export class LocalSystem {
           if (r.outcome !== undefined) { this.settled(to.id); return false }
           if (r.held !== undefined) return false
           // (an end before elements it counts is held until they are in, decision 462)
-          if (wire.count !== undefined && !heardAll(r.heard, wire.count)) { r.held = { exit: outcome, count: wire.count }; if (r.durable) this.saveClientsLater(); return false }
+          if (wire.count !== undefined && !heardAll(r.heard, wire.count)) { r.held = { exit: outcome, count: wire.count }; if (r.durable) this.saveRecordLater(to.id); return false }
           this.ended(to.id, r, outcome)
         }
         return false
@@ -1231,7 +1459,7 @@ export class LocalSystem {
     if (r.durable) r.endedAt = Date.now()
     delete r.held
     delete r.invoke
-    if (r.durable) this.saveClientsLater(); else this.clients.delete(handle)
+    if (r.durable) this.receiptEnded(handle, r); else this.clients.delete(handle)
     const l = this.listeners.get(handle)
     this.listeners.delete(handle)
     if (l) this.notices.push(() => l.end(outcome))
@@ -1343,7 +1571,8 @@ export class LocalSystem {
   }
   /** A call from Effect code: open an invocation whose answers reach `events`. */
   // (`done`, a submission's: once its record is saved and its invoke queued, or the store refused the record)
-  open(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, key: string, durable: boolean, events?: Events, done: (handle: string | undefined, error?: unknown) => void = (h, e) => { if (h === undefined) throw e }): string {
+  // (`retention`, a submission's: how long its record is kept after its end, in ms; else the system's)
+  open(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, key: string, durable: boolean, events?: Events, done: (handle: string | undefined, error?: unknown) => void = (h, e) => { if (h === undefined) throw e }, retention?: number): string {
     const handle = `c-${fresh()}`
     const m = methodOf(d, method)
     if (this.stopped) {
@@ -1357,7 +1586,7 @@ export class LocalSystem {
     const wire: Wire = { t: "invoke", handle, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "client", id: handle } }
     const record = () => {
       // (a submitted one keeps its invoke with its record, durably, until its actor has it: a restart re-sends it)
-      this.clients.set(handle, { actor: keyOf(id), method, durable, elements: [], ...(durable ? { invoke: { to, wire }, key, at: Date.now() } : {}) })
+      this.clients.set(handle, { actor: keyOf(id), method, durable, elements: [], ...(durable ? { invoke: { to, wire }, retention: retention ?? this.receiptRetention, key, at: Date.now() } : {}) })
       if (events) this.listeners.set(handle, this.decoding(m, events))
       // (a call that streams, not a receipt's: what its caller holds unread bounds the actor's turns, `bounds.ts`)
       if (events && !durable && m.schemas.emits.ast._tag !== "Never") this.unread.set(handle, { sizes: [], chars: 0 })
@@ -1367,7 +1596,7 @@ export class LocalSystem {
     // it, and a restart applied the invocation its caller had heard fail, adversarial pass 111)
     this.whenOpen(() => {
       record()
-      this.attempt(() => this.saveClients(), (ok, e) => {
+      this.attempt(() => this.saveRecord(handle), (ok, e) => {
         if (!ok) { this.clients.delete(handle); this.listeners.delete(handle); return done(undefined, e) }
         this.queue.push([to, wire])
         this.run()
@@ -1396,18 +1625,33 @@ export class LocalSystem {
   attach(d: ActorDefinitionBase<any, any, any>, method: string, handle: string, events: Events): boolean {
     // (after stop, as `open`: a defect, and the re-attached call interrupted, not left waiting)
     if (this.stopped) { this.defect(`a re-attach to ${handle} after its provider stopped (its Layer's scope closed)`); events.end({ _tag: "Interrupt" }); return true }
-    const r = this.clients.get(handle)
+    let r = this.clients.get(handle)
+    if (r === undefined && this.store?.receipts) { const json = this.store.receipts.load(handle); if (json) r = JSON.parse(json) as ClientRecord }
     if (!r?.durable || r.method !== method || r.actor.slice(0, r.actor.indexOf("/")) !== d.name) return false
+    // (past its deadline: no record, deleted yet or not, on every provider alike, ticket 32)
+    if (r.until !== undefined && r.until <= Date.now()) return false
     const e = this.decoding(methodOf(d, r.method), events)
     for (const v of r.elements) e.element(v)
     if (r.outcome) e.end(r.outcome)
     else {
       // several attachments of one receipt each hear the rest and the end
+      // (one that leaves, `detach`, hears nothing more: an attach over HTTP at its bound, decision 517)
+      const live = { on: true }
+      this.attachments.set(events, live)
+      const mine = { element: (v: unknown) => { if (live.on) e.element(v) }, end: (x: import("./function.js").Exit) => { if (live.on) e.end(x) } }
       const before = this.listeners.get(handle)
-      this.listeners.set(handle, before ? { element: (v) => { before.element(v); e.element(v) }, end: (x) => { before.end(x); e.end(x) } } : e)
+      this.listeners.set(handle, before ? { element: (v) => { before.element(v); mine.element(v) }, end: (x) => { before.end(x); mine.end(x) } } : mine)
     }
     return true
   }
+  /** An attachment (`attach`, by its events) let go, its invocation running on: it hears nothing more (decision 517).
+   *  (It stays in its handle's chain of listeners, silent, until the invocation ends: one per attach.) */
+  detach(events: Events): void {
+    const live = this.attachments.get(events)
+    if (live !== undefined) { live.on = false; this.attachments.delete(events) }
+  }
+  /** The attachments made (`attach`), by their events, each live until it leaves (`detach`). */
+  private readonly attachments = new WeakMap<Events, { on: boolean }>()
   /** Send an element to an invocation a client opened (its `receives`). */
   send(d: ActorDefinitionBase<any, any, any>, handle: string, value: unknown): void {
     const r = this.clients.get(handle)
@@ -1444,8 +1688,12 @@ export class LocalSystem {
   cancel(d: ActorDefinitionBase<any, any, any>, method: string, handle: string, done: (c: Cancelled) => void): void {
     if (this.stopped) { done(NOT_SUBMITTED); return }
     this.whenOpen(() => {
-      const r = this.clients.get(handle)
+      // (an ended record kept apart is read from its store, as `attach` reads it; past its deadline there is no record,
+      // deleted yet or not, ticket 32)
+      let r = this.clients.get(handle)
+      if (r === undefined && this.store?.receipts) { const json = this.store.receipts.load(handle); if (json) r = JSON.parse(json) as ClientRecord }
       if (!r?.durable || r.method !== method || r.actor.slice(0, r.actor.indexOf("/")) !== d.name) return done(NOT_SUBMITTED)
+      if (r.until !== undefined && r.until <= Date.now()) return done(NOT_SUBMITTED)
       if (r.outcome) return done(cancelledOf(true, endJsonOf(r.outcome)))
       const mine: Events = { element: () => {}, end: (x) => done(cancelledOf(false, endJsonOf(x))) }
       const before = this.listeners.get(handle)
@@ -1458,7 +1706,7 @@ export class LocalSystem {
     r.outcome = outcome
     if (r.durable) r.endedAt = Date.now()
     delete r.invoke
-    if (r.durable) this.saveClientsLater(); else this.clients.delete(handle)
+    if (r.durable) this.receiptEnded(handle, r); else this.clients.delete(handle)
     const l = this.listeners.get(handle)
     this.listeners.delete(handle)
     if (l) this.notices.push(() => l.end(outcome))
@@ -1501,11 +1749,16 @@ export class LocalSystem {
    */
   calls(): Array<ListedCall> {
     const out: Array<ListedCall> = []
-    for (const [handle, r] of this.clients) {
-      if (!r.durable) continue
+    // (a record past its deadline is found by no attach, so it is not listed either, swept or not; an ended one kept
+    // apart, `ReceiptStore`, is read from there)
+    const now = Date.now()
+    const submitted = (handle: string, r: ClientRecord) => {
+      if (!r.durable || (r.until !== undefined && r.until <= now)) return
       const slash = r.actor.indexOf("/")
       out.push(submittedCall(r.actor.slice(0, slash), r.actor.slice(slash + 1), r.method, handle, r.outcome, { ...(r.key === undefined ? {} : { key: r.key }), ...(r.at === undefined ? {} : { submitted: r.at }), ...(r.endedAt === undefined ? {} : { ended: r.endedAt }) }))
     }
+    for (const [handle, r] of this.clients) submitted(handle, r)
+    for (const [handle, json] of this.store?.receipts?.ended(now) ?? []) if (!this.clients.has(handle)) submitted(handle, JSON.parse(json) as ClientRecord)
     const stamp = (entry: string) => this.perKey ? this.store?.stamps?.(entry)?.created : undefined
     for (const [id, [to, wire]] of this.triggered) {
       const c = keptCall(to, wire, undefined, this.triggeredAt.get(id) ?? stamp(TRIGGERED_PREFIX + id))

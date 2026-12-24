@@ -233,9 +233,10 @@ const adv7 = Effect.gen(function* () {
   // (dies once the receiver's first snapshot is written: every write after it is dropped, the process gone)
   let dead = false, armed = false
   const store = {
-    save: (id: string, v: string) => Effect.sync(() => { if (dead) return; m.set(id, v); if (armed && id.startsWith("adv107r7/")) dead = true }),
+    // (armed once the submission's record is written: its own entry, `~receipt/<handle>`, ticket 32)
+    save: (id: string, v: string) => Effect.sync(() => { if (dead) return; m.set(id, v); if (id.startsWith("~receipt")) armed = true; else if (armed && id.startsWith("adv107r7/")) dead = true }),
     load: (id: string) => m.get(id), remove: (id: string) => Effect.sync(() => { if (!dead) m.delete(id) }), ids: () => [...m.keys()],
-    saveClients: (j: string) => Effect.sync(() => { if (dead) return; clients = j; armed = true }), loadClients: () => clients
+    saveClients: (j: string) => Effect.sync(() => { if (dead) return; clients = j }), loadClients: () => clients
   }
   const env = () => ShemProvider.host(r7, s7).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   yield* Effect.scoped(Effect.provide(Effect.gen(function* () {

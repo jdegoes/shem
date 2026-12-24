@@ -54,7 +54,7 @@ const adv322 = check("ADV32-2 TestRuntime.messageClient: an argument its Schema 
   }).pipe(Effect.provide(ShemProvider.host(put2).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(put2)
   const onRt = outcome(yield* Effect.exit(Effect.timeout(rt.messageClient(Put2, Actor.idFor(Put2)())({ _tag: "put", argument: 0.5 }) as Effect.Effect<unknown, unknown>, "1 second")))
-  assert.deepEqual({ memory: onMemory, rt: onRt, crashed: rt.defects.filter((d) => d.includes("a handler crashed")) }, { memory: "died", rt: "died", crashed: [] })
+  assert.deepEqual({ memory: onMemory, rt: onRt, crashed: rt.defects.filter((d) => d.includes("a defect; its call ends interrupted")) }, { memory: "died", rt: "died", crashed: [] })
 }) as never)
 
 Effect.runPromise(Effect.gen(function* () {

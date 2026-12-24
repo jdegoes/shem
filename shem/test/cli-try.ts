@@ -23,10 +23,12 @@ const root = resolve(".")
 const bin = join(root, "bin", "shem.mjs")
 const appPath = join(root, "dist", "test", "cli-app-try.js")
 const tried = (args: ReadonlyArray<string>, options: CaptureOptions = {}) => run(["try", ...args], { app: application, ...options })
+const NOT_BY_TRY = "interrupted, not by try (a crash or a provider stop; see the host's log)"
 const report = (r: Captured) => JSON.parse(r.out.join("\n")) as {
   target: string; seed: number; count: number
-  classes: Array<{ shape: string; calls: number; results: number; errors: Record<string, number>; interrupted: number; defects: number; refused: number; timedOut: number; stopped: number }>
+  classes: Array<{ shape: string; calls: number; results: number; errors: Record<string, number>; interrupted: number; defects: number; refused: number; timedOut: number; stopped: number; unavailable: number }>
   findings: Array<{ case: number; shape: string; key?: unknown; argument?: unknown; end: Record<string, unknown>; repeat: string }>
+  unavailable: Array<{ case: number; shape: string; argument?: unknown; kind: string; name: string; reason: { _tag: string }; ran: boolean; via?: string }>
 }
 const lines = (text: string) => text === "" ? [] : text.replace(/\n$/, "").split("\n")
 const proc = (file: string, args: ReadonlyArray<string>, cwd = root, env: Record<string, string> = {}) => new Promise<Captured>((done) => {
@@ -61,7 +63,46 @@ const serve = async (handle: Http.Handler, cut: () => boolean = () => false): Pr
   return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server }
 }
 
+/** An Unavailable's end body: ran: true, passed on (a 500's), or ran: false, Exhausted (a 503's). */
+const gone = (ran: boolean) => ({ defect: "unavailable", unavailable: ran ? { kind: "function", name: "deep", reason: { _tag: "NotHosted" }, ran: true, via: "callee" } : { kind: "function", name: "slow", reason: { _tag: "Exhausted", resource: "worker", limit: 4 }, ran: false } })
+const answering = (answer: (argument: unknown) => Response) => serve(async (request) => answer(JSON.parse(await request.text() || "null")))
+/** TRY15, which runs alone under SHEM_TRY_ONLY (its mutants' runs, test/end-status-mutants.mjs: they break TRY14 too). */
+const try15 = async () => {
+  // ---------------------------------------------------------------- TRY15 Unavailables over the wire, by their body
+  // (a 503, ran: false, a 500 carrying unavailable, ran: true, and a stream's end line carrying it, each read by its
+  // body, not its status; a run whose every call was unavailable exercised nothing: exit 6)
+  const wire = await answering((a) => a === true
+    ? new Response(JSON.stringify(gone(false)), { status: 503, headers: { "content-type": "application/json", "retry-after": "1" } })
+    : new Response(JSON.stringify(gone(true)), { status: 500, headers: { "content-type": "application/json" } }))
+  const allGone = await tried(["fn/slow", "--url", wire.base, "--yes", "--count", "6", "--seed", "1", "--json"])
+  assert.equal(allGone.code, 6, `a 503 carrying unavailable: listed, the run going on; every call unavailable: exit ${allGone.code}, not 6 (stderr ${JSON.stringify(allGone.err)})`)
+  const allGoneReport = report(allGone)
+  assert.deepEqual(allGoneReport.findings, [], "no finding")
+  assert.equal(allGoneReport.unavailable.length, allGoneReport.count, "every call listed")
+  for (const u of allGoneReport.unavailable)
+    assert.deepEqual([u.reason._tag, u.ran, u.via], u.argument === true ? ["Exhausted", false, undefined] : ["NotHosted", true, "callee"], `each unavailable call keeps its reason, ran and via: ${JSON.stringify(u)}`)
+  assert.ok(allGoneReport.unavailable.some((u) => u.ran === false) && allGoneReport.unavailable.some((u) => u.ran === true), "ran: false and ran: true both listed")
+  const streamGone = await answering(() => new Response(`${JSON.stringify({ element: 1 })}\n${JSON.stringify(gone(true))}\n`, { status: 200, headers: { "content-type": "application/x-ndjson" } }))
+  const streamReport = await tried(["fn/forever", "--url", streamGone.base, "--yes", "--count", "3", "--seed", "1", "--json"])
+  assert.equal(streamReport.code, 6, `a stream's end line carrying unavailable: listed; exit ${streamReport.code}, not 6`)
+  assert.ok(report(streamReport).unavailable.length === 3 && report(streamReport).unavailable.every((u) => u.ran === true && u.reason._tag === "NotHosted"), `a stream's end line carrying unavailable: each listed with its reason and ran: ${JSON.stringify(report(streamReport))}`)
+  wire.server.close(); streamGone.server.close()
+  ok("TRY15 over the wire an Unavailable is read by its body: a 503 (ran: false), a 500 (ran: true, via callee) and a stream's end line each listed with its reason, ran and via, no finding, the run going on; every call unavailable: exit 6, nothing exercised")
+}
+/** `SHEM_TRY_ONLY=<check>[,<check>]`: only those checks, each of which runs alone with no other check's assertions; a
+ *  check that cannot is refused by name. */
+const only = process.env.SHEM_TRY_ONLY?.split(",")
+const alone: Record<string, () => Promise<void>> = { TRY15: try15 }
+
 const main = async () => {
+  if (only !== undefined) {
+    for (const id of only) {
+      const run = alone[id]
+      if (run === undefined) throw new Error(`SHEM_TRY_ONLY: ${id} does not run alone (only ${Object.keys(alone).join(", ")} do)`)
+      await run()
+    }
+    return
+  }
   // (the deployment --url calls, its paths recorded)
   const scope = Effect.runSync(Scope.make())
   const context = await Effect.runPromise(Layer.buildWithScope(serverEnv, scope)) as Context.Context<never>
@@ -97,24 +138,29 @@ const main = async () => {
 
   // ---------------------------------------------------------------- TRY2 a defect on one union member (criteria 2, 6)
   const parsed = await tried(["fn/parse", "--count", "20", "--seed", "5", "--json"])
-  expect(parsed, 1, "a defect is a finding")
+  expect(parsed, 1, "a crash is a finding")
   const parsedReport = report(parsed)
   assert.ok(parsedReport.findings.length > 0, "findings")
   for (const f of parsedReport.findings) {
-    assert.deepEqual(f.end, { defect: "the implementation failed unexpectedly" })
+    // (a crash ends its call interrupted on every provider, decision 636: an interruption try did not ask for is the
+    // finding, the same on every provider; the crash itself is the host's log, on memory a shem: line on stderr)
+    assert.deepEqual(f.end, { interrupted: NOT_BY_TRY })
     assert.match(f.shape, /union member \{ list: number\[\] \}/, "its shape class")
     assert.ok(typeof f.argument === "object" && f.argument !== null && "list" in f.argument, "its argument")
     assert.equal(f.repeat, `shem call fn/parse '${JSON.stringify(f.argument)}'`, "its repeat line")
     assert.ok(Number.isInteger(f.case) && f.case >= 1 && f.case <= 20, "its case")
   }
   const empty = parsedReport.classes.find((c) => c.shape === "empty string")!
-  assert.ok(empty.calls > 0 && empty.errors["\"empty\""] === empty.calls && empty.defects === 0, "a typed error, grouped by its value, is no finding")
+  assert.ok(empty.calls > 0 && empty.errors["\"empty\""] === empty.calls && empty.interrupted === 0, "a typed error, grouped by its value, is no finding")
   const list = parsedReport.classes.find((c) => c.shape.startsWith("union member { list"))!
-  assert.equal(list.defects, list.calls, "the list member defects every time")
-  assert.equal(parsedReport.classes.find((c) => c.shape.startsWith("union member { num"))!.defects, 0, "the other members do not")
+  assert.equal(list.interrupted, list.calls, "the list member crashes every time")
+  assert.equal(parsedReport.classes.find((c) => c.shape.startsWith("union member { num"))!.interrupted, 0, "the other members do not")
+  const crashLines = parsed.err.filter((l) => l.includes("parse: a defect; its call ends interrupted: Error: lists are not parsed"))
+  assert.equal(crashLines.length, parsedReport.findings.length, `each crash logged by the host on stderr: ${JSON.stringify(parsed.err)}`)
   const parsedText = await tried(["fn/parse", "--count", "20", "--seed", "5"])
+  assert.ok(parsedText.err.some((l) => /^shem: error: parse: a defect; its call ends interrupted: Error: lists are not parsed$/.test(l)), `the crash a shem: line: ${JSON.stringify(parsedText.err)}`)
   const finding = parsedText.out.findIndex((l) => l.startsWith("finding: "))
-  assert.match(parsedText.out[finding]!, /^finding: case \d+ \(seed 5\), union member \{ list: number\[\] \}.*: defect "the implementation failed unexpectedly"$/, "a finding's line: case, seed, shape, end")
+  assert.match(parsedText.out[finding]!, /^finding: case \d+ \(seed 5\), union member \{ list: number\[\] \}.*: interrupted, not by try \(a crash or a provider stop; see the host's log\)$/, "a finding's line: case, seed, shape, end")
   assert.match(parsedText.out[finding + 1]!, /^ {2}shem call fn\/parse '\{"list":.*\}'$/, "then its repeat line")
   // (the repeat line, run by a shell, repeats the defect: --app as try was given it)
   const spawned = await shem(["try", "fn/parse", "--count", "20", "--seed", "5", "--json", "--app", appPath])
@@ -123,8 +169,8 @@ const main = async () => {
   assert.ok(repeat.endsWith(` --app ${appPath}`), `the repeat line names the module: ${repeat}`)
   const repeated = await proc("sh", ["-c", repeat.replace(/^shem /, `node ${JSON.stringify(bin)} `)])
   expect(repeated, 1, "the repeat line")
-  assert.ok(repeated.err.some((l) => l.includes("the implementation failed unexpectedly")), `it repeats the defect: ${JSON.stringify(repeated.err)}`)
-  ok("TRY2 a function that defects on one union member: each finding with its case, seed, shape, argument and repeat line (exit 1), and the repeat line repeats it; a typed error is grouped under its value and is no finding")
+  assert.ok(repeated.err.some((l) => l.includes("lists are not parsed")), `it repeats the crash: ${JSON.stringify(repeated.err)}`)
+  ok("TRY2 a function that crashes on one union member (its call interrupted, decision 636: the finding the same on every provider, the crash a shem: line on stderr, the host's log): each finding with its case, seed, shape, argument and repeat line (exit 1), and the repeat line repeats it; a typed error is grouped under its value and is no finding")
 
   // ---------------------------------------------------------------- TRY3 the same seed, the same arguments (criterion 3)
   seen.echo.length = 0
@@ -199,19 +245,23 @@ const main = async () => {
   assert.ok(refusedReport.findings.length > 0 && refusedReport.findings.every((f) => typeof f.end.refused === "string" && !Number.isSafeInteger(f.argument)), `refused: the non-integers: ${JSON.stringify(refusedReport.findings)}`)
   assert.equal(refusedReport.findings[0]!.repeat, `shem call fn/strict ${JSON.stringify(refusedReport.findings[0]!.argument)} --url ${server.base}`, "the repeat line names --url")
   assert.equal(refusedReport.classes[0]!.refused, refusedReport.findings.length)
-  // (an interruption: counted, no finding; the actor's crash is logged by Shem)
+  // (an interruption try did not ask for: counted, and a finding (decision 636's ruling on try); the actor's crash is
+  // Shem's log on stderr)
   const crashed = await tried(["tally", "crash", "--count", "4", "--seed", "1", "--json"])
-  expect(crashed, 0, "an interruption is no finding")
+  expect(crashed, 1, "an interruption is a finding")
   const crashedReport = report(crashed)
   assert.deepEqual(crashedReport.classes.map((c) => [c.shape, c.calls === c.interrupted]), [["argument: true", false], ["argument: false", true]])
-  assert.deepEqual(crashedReport.findings, [])
+  const interruptedCalls = crashedReport.classes.find((c) => c.shape === "argument: false")!.interrupted
+  assert.equal(crashedReport.findings.length, interruptedCalls, "each interruption a finding")
+  for (const f of crashedReport.findings) assert.deepEqual([f.argument, f.end], [false, { interrupted: NOT_BY_TRY }])
+  assert.equal(crashed.err.filter((l) => /error: tally\/.* crash: a defect; its call ends interrupted: Error: false/.test(l)).length, interruptedCalls, `the actor's crashes, the host's log on stderr: ${JSON.stringify(crashed.err)}`)
   assert.match((await tried(["tally", "crash", "--count", "2", "--seed", "1"])).out[0 + 1]!, /interrupted 0/, "the interrupted column, in text")
-  ok("TRY6 a call past --timeout is stopped and is a finding; a 400 to a generated argument is refused and is a finding; an interruption is counted, not a finding")
+  ok("TRY6 a call past --timeout is stopped and is a finding; a 400 to a generated argument is refused and is a finding; an interruption try did not ask for (an actor's crash) is counted and is a finding, the crash on stderr")
 
   // ---------------------------------------------------------------- TRY7 streams (criterion 7)
   const streamed = await tried(["fn/forever", "--count", "4", "--max-elements", "5", "--timeout", "5s", "--json"])
   expect(streamed, 0, "a stream stopped is no finding")
-  assert.deepEqual(report(streamed).classes, [{ shape: "any value", calls: 4, results: 0, errors: {}, interrupted: 0, defects: 0, refused: 0, timedOut: 0, stopped: 4 }])
+  assert.deepEqual(report(streamed).classes, [{ shape: "any value", calls: 4, results: 0, errors: {}, interrupted: 0, defects: 0, refused: 0, timedOut: 0, stopped: 4, unavailable: 0 }])
   const ended = await run(["try", "fn/countdown", "--count", "4", "--max-elements", "1000", "--seed", "1", "--json"], { app: cliApp })
   expect(ended, 0, "a stream read to its end")
   const endedRow = report(ended).classes[0]!
@@ -220,8 +270,8 @@ const main = async () => {
   ok("TRY7 a streaming target is read to its end or to --max-elements, then stopped, and that is no finding")
 
   // ---------------------------------------------------------------- TRY8 --json (criterion 8)
-  assert.deepEqual(Object.keys(parsedReport), ["target", "seed", "count", "classes", "findings"])
-  assert.deepEqual(Object.keys(parsedReport.classes[0]!), ["shape", "calls", "results", "errors", "interrupted", "defects", "refused", "timedOut", "stopped"])
+  assert.deepEqual(Object.keys(parsedReport), ["target", "seed", "count", "classes", "findings", "unavailable"])
+  assert.deepEqual(Object.keys(parsedReport.classes[0]!), ["shape", "calls", "results", "errors", "interrupted", "defects", "refused", "timedOut", "stopped", "unavailable"])
   assert.deepEqual(Object.keys(parsedReport.findings[0]!), ["case", "shape", "argument", "end", "repeat"])
   assert.deepEqual([parsedReport.target, parsedReport.seed, parsedReport.count], ["fn/parse", 5, 20])
   assert.equal(parsed.out.length, 1, "one line in a pipe")
@@ -302,6 +352,56 @@ const main = async () => {
   assert.ok((await run(["--help"])).out.some((l) => l.trim().startsWith("try ")), "shem --help lists try")
   ok("TRY12 shem try --help matches the sketch: its forms, flags and description; shem --help lists it")
 
+  // ---------------------------------------------------------------- TRY13 a result its Schema refuses (decision 636)
+  // (not a crash: the implementation returned, and its result does not encode, so the server answers its own defect,
+  // 500, `Http.handler`'s `finished`; try reports that as a `defect` finding, the end a crash no longer has)
+  const loose = await tried(["fn/loose", "--count", "6", "--seed", "1", "--json"])
+  expect(loose, 1, "a result its Schema refuses is a finding")
+  const looseReport = report(loose)
+  const refusedRow = looseReport.classes.find((c) => c.shape === "false")
+  assert.ok(refusedRow !== undefined && refusedRow.calls > 0 && refusedRow.defects === refusedRow.calls && refusedRow.interrupted === 0,
+    `a result its Schema refuses is not a defect finding: ${JSON.stringify(looseReport.classes)}`)
+  assert.equal(looseReport.classes.find((c) => c.shape === "true")?.defects, 0, "a result that encodes is no finding")
+  assert.equal(looseReport.findings.length, refusedRow.calls, "one finding per refused result")
+  for (const f of looseReport.findings) {
+    assert.deepEqual(f.end, { defect: "the implementation failed unexpectedly" }, "a refused result's finding: the server's defect")
+    assert.equal(f.repeat, "shem call fn/loose false", "its repeat line")
+  }
+  const looseText = await tried(["fn/loose", "--count", "6", "--seed", "1"])
+  assert.ok(looseText.out.some((l) => /^finding: case \d+ \(seed 1\), false: defect "the implementation failed unexpectedly"$/.test(l)), `the finding's line: ${JSON.stringify(looseText.out)}`)
+  ok("TRY13 a function whose result its Schema refuses is a defect finding (the server's own 500, decision 636), each with its repeat line; a result that encodes is none")
+
+  // ---------------------------------------------------------------- TRY14 an Unavailable on memory: listed, no finding
+  // (an Unavailable is the provider's state, not the user's code: never a finding, ran or not; listed apart with what
+  // was unavailable, its reason, ran and via. Here `passon` passes one on, a 500 carrying `unavailable`, on memory)
+  const passed = await tried(["fn/passon", "--count", "6", "--seed", "1", "--json"])
+  const passedReport = report(passed)
+  assert.equal(passed.code, 0, `an Unavailable is no finding: exit ${passed.code}, not 0 (${JSON.stringify(passedReport.findings)})`)
+  assert.deepEqual(passedReport.findings, [], "an Unavailable is no finding: no findings")
+  const passedTrue = passedReport.classes.find((c) => c.shape === "true")!
+  assert.ok(passedTrue.calls > 0 && passedTrue.unavailable === passedTrue.calls && passedTrue.defects === 0, `counted unavailable, not defect: ${JSON.stringify(passedTrue)}`)
+  assert.equal(passedReport.unavailable.length, passedTrue.calls, "each listed")
+  for (const u of passedReport.unavailable)
+    assert.deepEqual([u.argument, u.kind, u.name, u.reason._tag, u.ran, u.via], [true, "function", "passon-inner", "NotHosted", true, "callee"], `listed with what was unavailable, its reason, ran and via: ${JSON.stringify(u)}`)
+  const passedText = await tried(["fn/passon", "--count", "6", "--seed", "1"])
+  assert.ok(passedText.out.includes(`${passedTrue.calls} call${passedTrue.calls === 1 ? "" : "s"} unavailable (not exercised)`), `the summary line: ${JSON.stringify(passedText.out)}`)
+  assert.ok(passedText.out.some((l) => /^unavailable: case \d+ \(seed 1\), true: fn\/passon-inner NotHosted \(ran: true, via callee\)$/.test(l)), `each listed in text: ${JSON.stringify(passedText.out)}`)
+  ok("TRY14 an Unavailable a function passes on (on memory, a 500 carrying unavailable, ran: true) is listed apart with its reason, ran and via, counted, and no finding: exit 0")
+
+  await try15()
+
+  // ---------------------------------------------------------------- TRY16 crashes and Unavailables together
+  const mixed = await answering((a) => a === true
+    ? new Response(JSON.stringify({ interrupted: true }), { status: 409, headers: { "content-type": "application/json" } })
+    : new Response(JSON.stringify(gone(false)), { status: 503, headers: { "content-type": "application/json", "retry-after": "1" } }))
+  const mixedRun = await tried(["fn/slow", "--url", mixed.base, "--yes", "--count", "6", "--seed", "1"])
+  assert.equal(mixedRun.code, 1, `crashes beside Unavailables: exit ${mixedRun.code}, not 1`)
+  const mixedJson = report(await tried(["fn/slow", "--url", mixed.base, "--yes", "--count", "6", "--seed", "1", "--json"]))
+  assert.ok(mixedJson.findings.length > 0 && mixedJson.findings.every((f) => "interrupted" in f.end), "the crashes the findings")
+  assert.ok(mixedRun.out.includes(`${mixedJson.unavailable.length} call${mixedJson.unavailable.length === 1 ? "" : "s"} unavailable (not exercised)`) && mixedJson.unavailable.length > 0, `the Unavailables counted on the summary line: ${JSON.stringify(mixedRun.out)}`)
+  ok("TRY16 crashes beside Unavailables: the crashes are the findings (exit 1), the Unavailables counted on their summary line")
+
+  mixed.server.close()
   server.server.close(); halfway.server.close(); tokened.server.close()
   await Effect.runPromise(Scope.close(scope, Exit.void))
 }

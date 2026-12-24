@@ -17,6 +17,14 @@ import { portBlock } from "./ports.js"
 import { tempDir } from "./temp.js"
 
 let failed = false
+/** `fetch`, its failure naming the request (method, port, path) and its cause's code: a reset connection says which. */
+const namedFetch = (input: string | Request, init: RequestInit = {}) => {
+  const url = new URL(typeof input === "string" ? input : input.url)
+  const method = init.method ?? (typeof input === "string" ? "GET" : input.method)
+  return fetch(input, init).catch((e: Error & { cause?: { code?: string; message?: string } }) => {
+    throw new Error(`${method} :${url.port}${url.pathname}${url.search}: ${e.message} (${e.cause?.code ?? "no code"}: ${e.cause?.message ?? ""})`, { cause: e })
+  })
+}
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "90 seconds") => Effect.gen(function* () {
   const exit = yield* Effect.exit(Effect.timeout(body, limit as never))
   if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
@@ -41,12 +49,12 @@ const body = Effect.gen(function* () {
   const [httpA, httpB] = [base + 1, base + 2]
   yield* Layer.buildWithScope(ShemCluster.host({ ...hosting, runner: { port: base }, http: { port: httpA } }) as never, scope)
   yield* Layer.buildWithScope(ShemCluster.host({ ...hosting, runner: { port: base + 10 }, http: { port: httpB, inspection: Http.bearer({ token: "t65" }) } }) as never, scope)
-  const req = (port: number, path: string, init: RequestInit = {}) => Effect.promise(() => fetch(`http://127.0.0.1:${port}${path}`, init).then(async (r) => ({ status: r.status, text: await r.text(), cache: r.headers.get("cache-control") })))
+  const req = (port: number, path: string, init: RequestInit = {}) => Effect.promise(() => namedFetch(`http://127.0.0.1:${port}${path}`, init).then(async (r) => ({ status: r.status, text: await r.text(), cache: r.headers.get("cache-control") })))
   // (a request with no credentials, by construction: built with no headers, checked to carry no Authorization)
   const reqAnon = (port: number, path: string) => {
     const request = new Request(`http://127.0.0.1:${port}${path}`)
     assert.equal(request.headers.has("authorization"), false, `reqAnon(${path}) carries an Authorization header`)
-    return Effect.promise(() => fetch(request).then(async (r) => ({ status: r.status, text: await r.text(), cache: r.headers.get("cache-control") })))
+    return Effect.promise(() => namedFetch(request).then(async (r) => ({ status: r.status, text: await r.text(), cache: r.headers.get("cache-control") })))
   }
   const arg = (o: unknown) => `arg:${JSON.stringify(o)}`
   const keys: Array<string> = []

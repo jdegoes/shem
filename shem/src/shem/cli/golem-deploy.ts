@@ -223,7 +223,7 @@ export interface LeftBehind { readonly component: string; readonly agent: string
 /** What shem-golem's `deploy` resolves to (its deploy.mjs says each field). */
 export interface GolemDeployResult {
   readonly code: number
-  readonly failure?: { readonly kind: "stopped" | "did-not-start" | "unreachable" | "unauthorized" | "agents-left" | "unsupported-sdk" | "failed"; readonly message: string } | undefined
+  readonly failure?: { readonly kind: "stopped" | "did-not-start" | "unreachable" | "unauthorized" | "agents-left" | "unsupported-sdk" | "gate-default-missing" | "drain-unfinished" | "failed"; readonly message: string } | undefined
   readonly deployment: number | null
   readonly components: ReadonlyArray<{ readonly name: string; readonly revision: number }>
   readonly held: boolean
@@ -236,6 +236,9 @@ export interface GolemDeployer {
   readonly deploy: (options: {
     readonly args: ReadonlyArray<string>
     readonly skipAgentUpdates: boolean
+    /** Decision 670: how long, ms, the work in flight may take to end once a deploy across Shem's protocol shuts its
+     *  gate (shem-golem's default when absent; an older shem-golem takes none). */
+    readonly drainBound?: number | undefined
     readonly cwd: string
     readonly env: Readonly<Record<string, string | undefined>>
     readonly out: (line: string) => void
@@ -258,6 +261,9 @@ export interface GolemDeployer {
     readonly env: Readonly<Record<string, string | undefined>>
     readonly to: number | undefined
     readonly skipAgentUpdates: boolean
+    /** Decision 674: how long, ms, the work in flight may take to end once a rollback across Shem's protocol shuts its
+     *  gate, before its switch (shem-golem's default when absent; an older shem-golem takes none). */
+    readonly drainBound?: number | undefined
     readonly out: (line: string) => void
     readonly err: (line: string) => void
   }) => Promise<GolemRollbackResult>

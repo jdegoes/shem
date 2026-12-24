@@ -13,6 +13,7 @@
  * (ticket 65), `inspect` (ticket 66), `calls` (ticket 67) and `events` (ticket 68: what arrived within a bounded wait). A router without an inspection
  * verifier answers 403, a tool error saying inspection is off; a provider that cannot serve one, 501.
  */
+import { reattaching } from "../internal/reattach.js"
 import { isTimerRef } from "../internal/timers.js"
 import { Cause, Context, Effect, Fiber, Layer, Logger, Option, Schema } from "effect"
 import * as McpProtocol from "effect/ai/McpProtocol"
@@ -210,6 +211,13 @@ const RECEIVES = (t: Target) => `${shownTarget(t)} receives elements while it ru
 
 /** A request sent under an abort signal, aborted once its outcome is read or the tool call is cancelled: going away,
  *  which interrupts a call still running (a stream cut short, a cancellation). */
+/** `send`, attaching again for as long as the answer is "still running" (decision 517): one answer, the end or one
+ *  stream of every element once. A request that got no answer is that outcome, as for `send`. */
+const attachingAgain = (send: Send): Send => (path, init) => Effect.suspend(() => {
+  const failed: { outcome?: Outcome } = {}
+  const once = () => Effect.runPromise(Effect.catch(send(path, init), (o) => Effect.sync(() => { failed.outcome = o; throw o })))
+  return Effect.tryPromise({ try: () => reattaching(once), catch: (e) => e }).pipe(Effect.catch((e) => failed.outcome !== undefined ? Effect.fail(failed.outcome) : Effect.die(e)))
+})
 const request = (s: Serving, path: string, init: { readonly body?: string; readonly headers: Record<string, string>; readonly method?: "GET" | "POST" }, reading: Reading) =>
   Effect.acquireUseRelease(Effect.sync(() => new AbortController()),
     (c) => s.send(path, { ...init, signal: c.signal }).pipe(
@@ -318,7 +326,8 @@ const tools: { readonly [N in Name]: (s: Serving, i: Input<N>) => Effect.Effect<
     if (r === null || typeof r !== "object" || typeof r.actor?.actor !== "string" || typeof r.actor.key !== "string" || typeof r.method !== "string" || typeof r.handle !== "string")
       return Effect.succeed(refused(`not a receipt ({"actor":{"actor":...,"key":...},"method":...,"handle":...}): ${JSON.stringify(i.receipt)?.slice(0, 200)}`))
     const t: Target = { _tag: "Method", actor: r.actor.actor, key: r.actor.key, method: r.method }
-    return request(s, `${pathOf(t)}/receipts/${encodeURIComponent(r.handle)}`, { headers: { "content-type": "application/json" } }, calling(s, t, {}))
+    // (attached again while the application answers "still running", decision 517: one answer read, `reattaching`)
+    return request({ ...s, send: attachingAgain(s.send) }, `${pathOf(t)}/receipts/${encodeURIComponent(r.handle)}`, { headers: { "content-type": "application/json" } }, calling(s, t, {}))
   }),
   actors: (s, i) => Effect.suspend(() => {
     if (i.actor.startsWith("fn/")) return Effect.succeed(refused(`${i.actor} is a function, and functions have no instances: actors lists an actor type's actors`))

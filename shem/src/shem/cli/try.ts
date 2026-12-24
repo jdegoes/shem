@@ -1,16 +1,21 @@
 /**
  * `shem try`: one target called many times with arguments generated from its Schemas (`shapes.ts`: every shape class
  * first, then random values from the seed), one call at a time, and what came back reported by shape class and kind
- * of outcome. A defect, a refusal (400 to a generated argument) and a timeout are findings (exit 1), each with the
- * `shem call` line that repeats it. An actor's target is `<actor> <method>` (a fresh actor per case, its constructor's
- * argument generated too) or `<actor> <key> <method>` (the one actor, every case in order).
+ * of outcome. A defect, an interruption try did not ask for (a crash, decision 636), a refusal (400 to a generated
+ * argument) and a timeout are findings (exit 1), each with the
+ * `shem call` line that repeats it. An `Unavailable` (the provider's state, not the user's code: a 503, or a 500 or a
+ * stream's end line carrying `unavailable`) is no finding, whether its call ran or not: each is listed apart, its
+ * reason, ran and via, and a run whose every call was unavailable exercised nothing (exit 6). An actor's target is
+ * `<actor> <method>` (a fresh actor per case, its constructor's argument generated too) or `<actor> <key> <method>`
+ * (the one actor, every case in order).
  */
-import { Console, Effect, Option, Random, Stdio, Stream } from "effect"
+import { Console, Effect, Option, Random, Schema, Stdio, Stream } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import type { ActorDefinitionBase } from "../internal/actor.js"
 import type { Definition, Signature } from "../internal/function.js"
 import { methodOf } from "../internal/host.js"
 import { fromJson } from "../internal/json.js"
+import { UnavailableFields } from "../internal/unavailable.js"
 import { keySegment } from "../internal/path.js"
 import { takesNothingOf } from "../internal/tools.js"
 import { fresh } from "../Idempotency.js"
@@ -80,7 +85,8 @@ export const tryCommand = Command.make("try", {
     else yield* Console.log(report.text.join("\n"))
     if (created > 0 && (Option.isSome(where.url) || !connection.memory))
       yield* say("note", `note: ${created} fresh ${t.actorName} actor${created === 1 ? " was" : "s were"} left on ${place}`)
-    const code = stop ?? (report.findings > 0 ? 1 : 0)
+    // (an Unavailable is no finding; a run whose every call was unavailable exercised nothing: exit NOTHING_EXERCISED)
+    const code = stop ?? (report.findings > 0 ? 1 : results.length > 0 && report.unavailable === results.length ? NOTHING_EXERCISED : 0)
     if (code !== 0) return yield* new Done({ code })
   }))
 })).pipe(Command.withDescription("call a target with arguments generated from its Schema, covering each shape; report outcomes by shape, and every defect"))
@@ -142,6 +148,16 @@ type End =
   | { readonly _tag: "Result" } | { readonly _tag: "Error"; readonly error: unknown } | { readonly _tag: "Interrupted" }
   | { readonly _tag: "Defect"; readonly defect: string } | { readonly _tag: "Refused"; readonly error: unknown } | { readonly _tag: "TimedOut" }
   | { readonly _tag: "Stopped"; readonly elements: number } | { readonly _tag: "Stop"; readonly code: number }
+  | { readonly _tag: "Unavailable"; readonly unavailable: UnavailableFields }
+
+/** try's exit when every call it made was unavailable: nothing was exercised (not 0, a pass, and not 3, no answer). */
+export const NOTHING_EXERCISED = 6
+/** An end's `unavailable` (a 503's body, or a 500's or a stream end line's beside `defect`), as `UnavailableFields`
+ *  reads it; undefined when there is none, or it is not one (then the end is what its status says). */
+const unavailableOf = (o: unknown): UnavailableFields | undefined => {
+  if (o === null || typeof o !== "object" || !("unavailable" in o)) return undefined
+  return Option.getOrUndefined(Schema.decodeUnknownOption(UnavailableFields)((o as { unavailable: unknown }).unavailable))
+}
 
 /** The run stopped with `code`: each line said (a string a wire body, written as it is; a pair one of Shem's own). */
 const stopWith = (code: number, ...lines: ReadonlyArray<string | readonly [Kind, string]>) =>
@@ -173,6 +189,9 @@ const endOf = (r: Response, max: number, from: string, hint: () => string | unde
   if (!isJson(text.value)) return yield* stopWith(3, ["not-shem", `${from} answered ${r.status} with a body that is not JSON (is it a Shem application?): ${text.value.slice(0, 200)}`])
   const body = JSON.parse(text.value) as Record<string, unknown> | null
   const field = (k: string) => body !== null && typeof body === "object" ? body[k] : undefined
+  // (an Unavailable, by its body, whatever its status: 503 if its call did not run, 500 if it may have, decision 635)
+  const gone = r.status === 500 || r.status === 503 ? unavailableOf(body) : undefined
+  if (gone !== undefined) return { _tag: "Unavailable", unavailable: gone } as End
   switch (r.status) {
     case 200: case 202: return { _tag: "Result" } as End
     case 400: return { _tag: "Refused", error: field("error") ?? body } as End
@@ -185,7 +204,8 @@ const endOf = (r: Response, max: number, from: string, hint: () => string | unde
   }
 })
 const lineEnd = (o: Record<string, unknown>): End =>
-  "result" in o ? { _tag: "Result" } : "error" in o ? { _tag: "Error", error: o.error } : "interrupted" in o ? { _tag: "Interrupted" }
+  unavailableOf(o) !== undefined ? { _tag: "Unavailable", unavailable: unavailableOf(o)! }
+    : "result" in o ? { _tag: "Result" } : "error" in o ? { _tag: "Error", error: o.error } : "interrupted" in o ? { _tag: "Interrupted" }
     : { _tag: "Defect", defect: String(o.defect ?? JSON.stringify(o)) }
 
 /** One case: a fresh actor created (its key generated), then the call; its end, and whether an actor was made. */
@@ -239,13 +259,19 @@ export const durationOf = (text: string): { readonly ms: number } | undefined =>
 /** A word for a POSIX shell: as it is when it has nothing a shell reads, else single-quoted. */
 const quoted = (w: string) => /^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`
 const OTHER = "other shapes"
-interface Counts { shape: string; calls: number; results: number; errors: Record<string, number>; interrupted: number; defects: number; refused: number; timedOut: number; stopped: number }
+/** An interruption's finding (decision 636's ruling on try): try interrupts none of its calls, so one it hears is a
+ *  crash (a crashed implementation ends its call interrupted on every provider) or a provider stop. The same on every
+ *  provider; in process (memory, SQLite) the crash is the host's log line on stderr, as `shem` logs it. */
+const NOT_BY_TRY = "interrupted, not by try (a crash or a provider stop; see the host's log)"
+interface Counts { shape: string; calls: number; results: number; errors: Record<string, number>; interrupted: number; defects: number; refused: number; timedOut: number; stopped: number; unavailable: number }
+/** An unavailable call, listed apart from the findings: its case, shape and input, and what was unavailable. */
+type Gone = { case: number; shape: string; key?: unknown; argument?: unknown } & UnavailableFields
 
 const reportOf = (t: Target, seed: number, results: ReadonlyArray<{ readonly c: Case; readonly end: End }>, classes: ReadonlyArray<string>, shared: Shared, timeout: string) => {
   const rows = new Map<string, Counts>()
   const row = (shape: string) => {
     let r = rows.get(shape)
-    if (r === undefined) { r = { shape, calls: 0, results: 0, errors: {}, interrupted: 0, defects: 0, refused: 0, timedOut: 0, stopped: 0 }; rows.set(shape, r) }
+    if (r === undefined) { r = { shape, calls: 0, results: 0, errors: {}, interrupted: 0, defects: 0, refused: 0, timedOut: 0, stopped: 0, unavailable: 0 }; rows.set(shape, r) }
     return r
   }
   for (const c of classes) row(c)
@@ -256,6 +282,7 @@ const reportOf = (t: Target, seed: number, results: ReadonlyArray<{ readonly c: 
     ...Option.match(shared.target, { onNone: () => [], onSome: (v) => [`--target ${quoted(v)}`] })
   ].map((f) => ` ${f}`).join("")
   const findings: Array<{ case: number; shape: string; key?: unknown; argument?: unknown; end: Record<string, unknown>; repeat: string }> = []
+  const unavailable: Array<Gone> = []
   const text: Array<string> = []
   results.forEach(({ c, end }, i) => {
     const shapes = c.classes.length > 0 ? c.classes : [OTHER]
@@ -270,14 +297,24 @@ const reportOf = (t: Target, seed: number, results: ReadonlyArray<{ readonly c: 
         case "Refused": r.refused++; break
         case "TimedOut": r.timedOut++; break
         case "Stopped": r.stopped++; break
+        case "Unavailable": r.unavailable++; break
       }
     }
-    if (end._tag !== "Defect" && end._tag !== "Refused" && end._tag !== "TimedOut") return
+    // (an Unavailable is the provider's state, not the user's code: listed apart, never a finding, ran or not)
+    if (end._tag === "Unavailable") {
+      const key = c.values.key, argument = c.values.argument
+      unavailable.push({ case: i + 1, shape: shapes.join(", "), ...(key === undefined ? {} : { key: key.json }), ...(argument === undefined ? {} : { argument: argument.json }), ...end.unavailable })
+      return
+    }
+    // (an interruption is a finding too: try interrupts no call it makes (a call past --timeout is timed out, a stream
+    // past --max-elements stopped), so one it hears is a crash or a provider stop, decision 636's ruling on try)
+    if (end._tag !== "Defect" && end._tag !== "Refused" && end._tag !== "TimedOut" && end._tag !== "Interrupted") return
     const key = c.values.key, argument = c.values.argument
     const keyWord = t._tag === "Keyed" ? quoted(t.keyWord) : t._tag === "Fresh" ? quoted(key === undefined ? "null" : JSON.stringify(key.json)) : ""
     const words = t._tag === "Function" ? `fn/${t.name}` : `${quoted(t.actorName)} ${keyWord} ${quoted(t.method.name)}`
     const repeat = `shem call ${words}${argument === undefined ? "" : ` ${quoted(JSON.stringify(argument.json))}`}${flags}`
-    const ended = end._tag === "Defect" ? { defect: end.defect } : end._tag === "Refused" ? { refused: end.error } : { timedOut: timeout }
+    const ended = end._tag === "Defect" ? { defect: end.defect } : end._tag === "Refused" ? { refused: end.error }
+      : end._tag === "Interrupted" ? { interrupted: NOT_BY_TRY } : { timedOut: timeout }
     findings.push({ case: i + 1, shape: shapes.join(", "), ...(key === undefined ? {} : { key: key.json }), ...(argument === undefined ? {} : { argument: argument.json }), end: ended, repeat })
   })
   const counted = [...rows.values()].filter((r) => r.shape !== OTHER || r.calls > 0)
@@ -289,7 +326,8 @@ const reportOf = (t: Target, seed: number, results: ReadonlyArray<{ readonly c: 
     ["defect", (r) => r.defects],
     ...(any((r) => r.refused) ? [["refused", (r: Counts) => r.refused] as [string, (r: Counts) => number]] : []),
     ...(any((r) => r.timedOut) ? [["timed out", (r: Counts) => r.timedOut] as [string, (r: Counts) => number]] : []),
-    ...(any((r) => r.stopped) ? [["stopped", (r: Counts) => r.stopped] as [string, (r: Counts) => number]] : [])
+    ...(any((r) => r.stopped) ? [["stopped", (r: Counts) => r.stopped] as [string, (r: Counts) => number]] : []),
+    ...(any((r) => r.unavailable) ? [["unavailable", (r: Counts) => r.unavailable] as [string, (r: Counts) => number]] : [])
   ]
   const width = Math.min(48, Math.max(...counted.map((r) => r.shape.length)))
   const callsWidth = Math.max(...counted.map((r) => String(r.calls).length))
@@ -298,11 +336,15 @@ const reportOf = (t: Target, seed: number, results: ReadonlyArray<{ readonly c: 
     text.push(`${r.shape.padEnd(width)}  ${String(r.calls).padStart(callsWidth)}  ${cols.map(([n, f], i) => `${n} ${String(f(r)).padEnd(widths[i]!)}`).join("  ")}`.trimEnd())
   for (const f of findings) {
     const e = f.end
-    const what = "defect" in e ? `defect ${JSON.stringify(e.defect)}` : "refused" in e ? `refused ${JSON.stringify(e.refused)}` : `timed out after ${timeout}`
+    const what = "defect" in e ? `defect ${JSON.stringify(e.defect)}` : "refused" in e ? `refused ${JSON.stringify(e.refused)}`
+      : "interrupted" in e ? NOT_BY_TRY : `timed out after ${timeout}`
     text.push(`finding: case ${f.case} (seed ${seed}), ${f.shape}: ${what}`, `  ${f.repeat}`)
   }
+  if (unavailable.length > 0) text.push(`${unavailable.length} call${unavailable.length === 1 ? "" : "s"} unavailable (not exercised)`)
+  for (const u of unavailable)
+    text.push(`unavailable: case ${u.case} (seed ${seed}), ${u.shape}: ${u.kind === "function" ? "fn/" : ""}${u.name} ${u.reason._tag} (ran: ${u.ran}${u.via === undefined ? "" : `, via ${u.via}`})`)
   return {
-    text, findings: findings.length,
-    json: { target: t.shown, seed, count: results.length, classes: counted, findings }
+    text, findings: findings.length, unavailable: unavailable.length,
+    json: { target: t.shown, seed, count: results.length, classes: counted, findings, unavailable }
   }
 }

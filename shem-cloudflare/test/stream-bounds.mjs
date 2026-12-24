@@ -267,7 +267,7 @@ try {
     }
   }))
   // (alone, after the rest: it moves the clock)
-  const release = "SB-CF4 a caller cut off for good while the call, run again, streams more than the run may hold: the run waits for room while the caller lives (its lease renewed, past the lease's 10 s); once the caller gives up (past its mid-call bound, the clock moved on) it hears Unavailable (NotStarted, ran), its lease lapses, and the call is fenced: the run interrupted, what it held let go, the call forgotten"
+  const release = "SB-CF4 a caller cut off for good while the call, run again, streams more than the run may hold: the run waits for room while the caller lives (its lease renewed, past the lease's 10 s); once the caller gives up (past its mid-call bound, the clock moved on) it hears Unavailable (Unconfirmed, ran), its lease lapses, and the call is fenced: the run interrupted, what it held let go, the call forgotten"
   try {
     const answer = post("/fn/manysb", JSON.stringify({ id: "gone", count: 120, size: 100000, every: 1, first: true }), 120000)
     await begun("gone")
@@ -281,11 +281,11 @@ try {
     assert.ok((await held("gone")).chars <= 8_000_000)
     assert.equal((await post("/skew/960000")).text, "skewed")
     // (it heard nothing of the call, whose first run yielded nothing: past its mid-call bound it hears Unavailable
-    // (NotStarted, ran: true), as a caller whose object never answers does, test/start-bound.mjs and
+    // (Unconfirmed, ran: true), as a caller whose object never answers does, test/start-bound.mjs and
     // reconnect-bounds.mjs RB-CF3; it heard interruption before the first-call bound)
     const got = await answer
     const last = JSON.parse(got.text.trim().split("\n").at(-1))
-    assert.deepEqual([last.unavailable?.kind, last.unavailable?.name, last.unavailable?.reason?._tag, last.unavailable?.ran], ["function", "manysb", "NotStarted", true], `${got.status}: ${got.text.slice(-400)}`)
+    assert.deepEqual([last.unavailable?.kind, last.unavailable?.name, last.unavailable?.reason?._tag, last.unavailable?.ran], ["function", "manysb", "Unconfirmed", true], `${got.status}: ${got.text.slice(-400)}`)
     // (its lease, no longer renewed, lapses 10 s on: the call fenced, its run interrupted and the call forgotten)
     const deadline = Date.now() + 40_000
     for (const heard = newPoll(); ;) {
@@ -299,7 +299,7 @@ try {
     report(release)
   } catch (e) { report(release, e) }
   // (alone, after SB-CF4: it moves the clock further on)
-  const hadSome = "SB-CF7 a caller that has had elements of the call, then cannot reach its object again past its mid-call bound, hears interruption, as a caller whose run was lost after it had an element does on every provider, not Unavailable NotStarted: the call had started"
+  const hadSome = "SB-CF7 a caller that has had elements of the call, then cannot reach its object again past its mid-call bound, hears interruption, as a caller whose run was lost after it had an element does on every provider, not Unavailable Unconfirmed: the call had started"
   try {
     const answer = post("/fn/manysb", JSON.stringify({ id: "some", count: 1_000_000, size: 10, every: 1 }), 120000)
     // (its elements under way to the caller: the run has yielded more than the Worker passes on before its first)

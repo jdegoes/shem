@@ -3,7 +3,7 @@
 // watchdog alarm while every reconnect is refused), is kept in the object's storage with the end itself, so a caller
 // reconnecting more than a minute later, or after a second eviction between the end and the reconnect, hears the real
 // end. A caller that cannot reach its object for its mid-call bound (set here on `host` to 100 s, past RB-CF1's 75 s of
-// refusals; 60 s by default, mid-call-bound.mjs) hears Unavailable (NotStarted, ran:
+// refusals; 60 s by default, mid-call-bound.mjs) hears Unavailable (Unconfirmed, ran:
 // 500 with its body), as a caller whose callee never starts does on every provider, and does not wait for ever (it
 // heard interruption, 409, before the first-call bound, test/start-bound.mjs); the caller then has no call open, its
 // lease is no longer renewed, and 10 s on the call is fenced, as on Effect Cluster once a caller's lease lapses
@@ -120,12 +120,12 @@ try {
       assert.ok(took >= 20000, `it reconnected after ${took} ms, before the second eviction`)
       assert.equal((await runs("twice")).length, 2, "the call ran a third time")
     }],
-    ["RB-CF3 a caller that cannot reach its object for its mid-call bound, set on host to 100 s, hears Unavailable, NotStarted, ran, and waits no longer; its lease then lapses, and the call is fenced: it never reaches its end, nor runs again", async () => {
+    ["RB-CF3 a caller that cannot reach its object for its mid-call bound, set on host to 100 s, hears Unavailable, Unconfirmed, ran, and waits no longer; its lease then lapses, and the call is fenced: it never reaches its end, nor runs again", async () => {
       // (the call takes four minutes: run again by the alarm ten seconds in, it is still running when its caller gives up)
       const { got, took } = await cutOff("never", 3_600_000, async () => {}, 240_000)
       assert.equal(got.status, 500, got.text)
       const u = JSON.parse(got.text).unavailable
-      assert.deepEqual([u?.kind, u?.name, u?.reason?._tag, u?.ran], ["function", "slowrb", "NotStarted", true], got.text)
+      assert.deepEqual([u?.kind, u?.name, u?.reason?._tag, u?.ran], ["function", "slowrb", "Unconfirmed", true], got.text)
       // (no sooner than the bound set, counted from the eviction 300 ms in, and before the call's own end)
       assert.ok(took >= 100_300 && took < 240000, `it gave up after ${took} ms`)
       assert.deepEqual((await runs("never")).map((r) => r.done), [false, false], "the call run again is not still under way when its caller gives up")

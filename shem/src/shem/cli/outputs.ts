@@ -67,15 +67,16 @@ const TimerRef = Schema.Union([
 const TimerCancelled = Schema.Struct({ cancelled: Schema.Boolean, fired: Schema.optionalKey(Schema.String) })
   .annotate({ identifier: "TimerCancelled", description: "timers cancel (and POST .../timers/<id>/cancel): true when the timer was pending and is dropped (its call never runs); false when it is not pending: it fired, was cancelled before, or never existed (fired, its time, where the provider keeps it). Exit 0 either way" })
 const ListedCall = Schema.Struct({
-  kind: Schema.Literals(["submitted", "triggered", "timed", "open"]),
-  target: Schema.Union([Schema.Struct({ actor: Schema.String, key: Schema.String, method: Schema.String }), Schema.Struct({ fn: Schema.String })]),
+  kind: Schema.Literals(["submitted", "triggered", "timed", "open", "unread"]),
+  target: Schema.Union([Schema.Struct({ actor: Schema.String, key: Schema.String, method: Schema.String }), Schema.Struct({ fn: Schema.String }), Schema.Struct({ agent: Schema.String, actor: Schema.String, key: Schema.optionalKey(Schema.String) })]),
   handle: Schema.String, status: Schema.Literals(["running", "pending", "ended"]),
   end: Schema.optionalKey(Schema.Literals(["result", "error", "interrupted", "defect"])), at: Schema.optionalKey(Schema.String),
   receipt: Schema.optionalKey(Receipt), idempotencyKey: Schema.optionalKey(Schema.String),
-  submitted: Schema.optionalKey(Schema.String), ended: Schema.optionalKey(Schema.String), timer: Schema.optionalKey(TimerRef)
-}).annotate({ identifier: "KeptCall", description: "one call a provider keeps: its kind (submitted: a receipt's; triggered: not yet applied; timed: not yet run; open: an invocation one actor serves now), its target (an actor's method, its key as Shem prints it, or a function), its handle, its status (running, pending, or ended with end, its tag: result, error, interrupted, defect; not its value, which attach reads), a timed call's due time at, a submitted call's receipt (for attach @-), a timed call's timer reference while it can be cancelled (for timers cancel @-), and idempotencyKey, submitted and ended (ISO 8601) where the provider keeps or stores them" })
-const Calls = Schema.Struct({ calls: Schema.Array(ListedCall), next: Schema.NullOr(Schema.String) })
-  .annotate({ identifier: "Calls", description: "calls --json (and GET /?calls): a page of the calls the provider keeps, timed calls first by due time, then the rest by handle, and the cursor of the next page (--after), null on the last" })
+  submitted: Schema.optionalKey(Schema.String), ended: Schema.optionalKey(Schema.String), timer: Schema.optionalKey(TimerRef),
+  unread: Schema.optionalKey(Schema.String)
+}).annotate({ identifier: "KeptCall", description: "one call a provider keeps: its kind (submitted: a receipt's; triggered: not yet applied; timed: not yet run; open: an invocation one actor serves now; unread: one the provider keeps and does not read, of a protocol its reader does not know, its target the platform's agent, its handle the platform's id of the invocation, its reason in unread), its target (an actor's method, its key as Shem prints it, or a function), its handle, its status (running, pending, or ended with end, its tag: result, error, interrupted, defect; not its value, which attach reads), a timed call's due time at, a submitted call's receipt (for attach @-), a timed call's timer reference while it can be cancelled (for timers cancel @-), and idempotencyKey, submitted and ended (ISO 8601) where the provider keeps or stores them" })
+const Calls = Schema.Struct({ calls: Schema.Array(ListedCall), next: Schema.NullOr(Schema.String), actorTimers: Schema.optionalKey(Schema.String) })
+  .annotate({ identifier: "Calls", description: "calls --json (and GET /?calls): a page of the calls the provider keeps, timed calls first by due time, then the rest by handle, and the cursor of the next page (--after), null on the last; actorTimers, on a listing wider than one actor, says that actors' timed calls are listed one actor at a time (actor and key), on every provider" })
 const ResultEnd = Schema.Struct({ result: AnyJson }).annotate({ identifier: "ResultEnd", description: "a call's end with its result (as an attach's last line spells it)" })
 const Cancelled = Schema.Struct({ cancelled: Schema.Boolean, end: Schema.Union([ResultEnd, End]) })
   .annotate({ identifier: "Cancelled", description: "cancel (and POST /<actor>/<key>/<method>/receipts/<handle>/cancel): whether this cancel ended the call (false: it had already ended, or the handle names no call of the receipt), and its end: {result}, {error}, {interrupted: true} or {defect}. Exit 0 either way" })
@@ -107,10 +108,10 @@ const Serving = Schema.Struct({
 }).annotate({ identifier: "Serving", description: "serve's and dev's start line, once listening: where, on which provider and store, the module and the process" })
 const Restarted = Schema.Struct({
   restarted: Schema.Boolean, crash: Schema.Boolean, ms: Schema.optionalKey(Schema.Number), url: Schema.optionalKey(Schema.String),
-  actor: Schema.optionalKey(Schema.String), key: Schema.optionalKey(Schema.String), cut: Schema.optionalKey(Schema.Boolean),
+  actor: Schema.optionalKey(Schema.String), key: Schema.optionalKey(Schema.String), cut: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   run: Schema.optionalKey(Schema.Array(Schema.String)),
   kept: Schema.optionalKey(Schema.Struct({ requests: Schema.Number, triggers: Schema.Number, timers: Schema.Number, functionCalls: Schema.Number }))
-}).annotate({ identifier: "Restarted", description: "restart's answer: restarted (false with --dry-run, which gives the url or the Golem commands, run), crash, ms; the whole application on a store, kept: the work the new application found kept and took up (requests re-sent, triggers to apply, timers armed, function calls kept); one actor's actor and key, and on Golem cut (whether a turn was cut)" })
+}).annotate({ identifier: "Restarted", description: "restart's answer: restarted (false with --dry-run, which gives the url or the Golem commands, run), crash, ms; the whole application on a store, kept: the work the new application found kept and took up (requests re-sent, triggers to apply, timers armed, function calls kept); one actor's actor and key, and cut: whether a turn was under way and the restart cut it, decided from what happened (null with --crash on Golem, which keeps no record of a simulated crash)" })
 const Exits = Schema.Literals(["exit", "stdout", "stderr"])
 const Verdict = Schema.Struct({
   command: Schema.Array(Schema.String), agree: Schema.Boolean, differ: Schema.Array(Exits),
@@ -121,10 +122,12 @@ const Verdict = Schema.Struct({
 const Report = Schema.Struct({
   target: Schema.String, seed: Schema.Number, count: Schema.Number,
   classes: Schema.Array(Schema.Struct({ shape: Schema.String, calls: Schema.Number, results: Schema.Number, errors: Schema.Record(Schema.String, Schema.Number),
-    interrupted: Schema.Number, defects: Schema.Number, refused: Schema.Number, timedOut: Schema.Number, stopped: Schema.Number })),
+    interrupted: Schema.Number, defects: Schema.Number, refused: Schema.Number, timedOut: Schema.Number, stopped: Schema.Number, unavailable: Schema.Number })),
   findings: Schema.Array(Schema.Struct({ case: Schema.Number, shape: Schema.String, key: Schema.optionalKey(AnyJson), argument: Schema.optionalKey(AnyJson),
-    end: Schema.Union([Schema.Struct({ defect: AnyJson }), Schema.Struct({ refused: AnyJson }), Schema.Struct({ timedOut: Schema.String })]), repeat: Schema.String }))
-}).annotate({ identifier: "Report", description: "try --json: the target, the seed, the calls made, each shape class's ends, and the findings (a defect, a refusal or a timeout), each with the line that repeats it" })
+    end: Schema.Union([Schema.Struct({ defect: AnyJson }), Schema.Struct({ interrupted: Schema.String }), Schema.Struct({ refused: AnyJson }), Schema.Struct({ timedOut: Schema.String })]), repeat: Schema.String })),
+  unavailable: Schema.Array(Schema.Struct({ case: Schema.Number, shape: Schema.String, key: Schema.optionalKey(AnyJson), argument: Schema.optionalKey(AnyJson),
+    kind: Schema.String, name: Schema.String, reason: AnyJson, ran: Schema.Boolean, via: Schema.optionalKey(Schema.Literal("callee")) }))
+}).annotate({ identifier: "Report", description: "try --json: the target, the seed, the calls made, each shape class's ends, the findings (a defect, an interruption try did not ask for, a refusal or a timeout), each with the line that repeats it, and the calls that were unavailable (no finding: what was unavailable, its reason, whether it ran, via)" })
 const Doctor = Schema.Struct({
   ok: Schema.Boolean,
   checks: Schema.Array(Schema.Struct({ id: Schema.String, status: Schema.Literals(["ok", "warn", "fail", "skip"]), message: Schema.String, fix: Schema.optionalKey(Schema.String) }))
@@ -178,13 +181,15 @@ const OpenApi = Schema.Struct({ openapi: Schema.String }).annotate({ identifier:
 const Version = Schema.Struct({ version: Schema.String }).annotate({ identifier: "Version", description: "--version --json: Shem's version" })
 
 const Event = Schema.Struct({
-  at: Schema.String, actor: Schema.String, key: Schema.String, wire: Schema.Literals(["init", "invoke", "call", "element", "end"]),
-  method: Schema.optionalKey(Schema.String), handle: Schema.optionalKey(Schema.String), end: Schema.optionalKey(Schema.Literals(["result", "error", "interrupted", "defect"]))
-}).annotate({ identifier: "Event", description: "events (and each line of GET /?events): one wire delivered to an actor, or an element or end an actor's invocation answered a caller that is no actor: when it was seen (ISO 8601), the actor type and key, the wire's kind, an invoke's method, the handle where the wire has one, an end's tag (never its value)" })
+  at: Schema.String, actor: Schema.String, key: Schema.String, wire: Schema.Literals(["init", "invoke", "call", "element", "end", "unread"]),
+  method: Schema.optionalKey(Schema.String), handle: Schema.optionalKey(Schema.String), end: Schema.optionalKey(Schema.Literals(["result", "error", "interrupted", "defect"])),
+  unread: Schema.optionalKey(Schema.String)
+}).annotate({ identifier: "Event", description: "events (and each line of GET /?events): one wire delivered to an actor, or an element or end an actor's invocation answered a caller that is no actor: when it was seen (ISO 8601), the actor type and key, the wire's kind, an invoke's method, the handle where the wire has one, an end's tag (never its value); wire unread, named in unread (\"protocol 4, unread\"), for one the provider's log holds and does not read" })
 const HistoryWireSchema = Schema.Struct({
   wire: Schema.optionalKey(Schema.String), method: Schema.optionalKey(Schema.String), name: Schema.optionalKey(Schema.String), handle: Schema.optionalKey(Schema.String),
-  argument: Schema.optionalKey(AnyJson), value: Schema.optionalKey(AnyJson), end: Schema.optionalKey(AnyJson), omitted: Schema.optionalKey(Schema.Number)
-}).annotate({ identifier: "HistoryWire", description: "a wire in a history: its kind and what the log shows of it (an invoke's method, handle and argument; a call's function name; an element's value; an end's outcome, {result}, {error}, {interrupted} or {defect}, or only its tag where only that is logged); omitted (bytes) where the platform left the body out" })
+  argument: Schema.optionalKey(AnyJson), value: Schema.optionalKey(AnyJson), end: Schema.optionalKey(AnyJson), omitted: Schema.optionalKey(Schema.Number),
+  unread: Schema.optionalKey(Schema.String)
+}).annotate({ identifier: "HistoryWire", description: "a wire in a history: its kind and what the log shows of it (an invoke's method, handle and argument; a call's function name; an element's value; an end's outcome, {result}, {error}, {interrupted} or {defect}, or only its tag where only that is logged); omitted (bytes) where the platform left the body out; unread, named (\"protocol 4, unread\"), where the provider's log holds a wire it does not read" })
 const HistoryTurnSchema = Schema.Struct({
   turn: Schema.Number, at: Schema.String, input: HistoryWireSchema,
   sent: Schema.Array(Schema.Struct({ ...HistoryWireSchema.fields, to: Schema.String })), state: Schema.optionalKey(AnyJson)

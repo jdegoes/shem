@@ -42,7 +42,7 @@ the behaviour is intended in Golem's code but not documented.
 
 No Shem workaround in ticket 32, and no redesign of the HTTP router to be
 durable just to dodge this. The suite runs with a memory budget its
-measured peak fits (decision 572 and ticket 32's run 5), so it doesn't
+measured peak fits (decision 574 and ticket 32's run 5), so it doesn't
 meet the limit. Whether Shem's router should be durable on its own merits
 is a separate question for John.
 

@@ -45,8 +45,9 @@
 import { Cause, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Http, Idempotency, ShemProvider } from "shem"
-import { CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, refusedTurnWaitOf, HELD_CHARS, HELD_ELEMENTS, hasRoom, sizeOf, ActorHost, SnapshotUndecodable, Unavailable, unavailableExit, unavailableFields, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, issuesOf, keyIssuesOf, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
+import { CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, refusedTurnWaitOf, HELD_CHARS, HELD_ELEMENTS, hasRoom, sizeOf, ActorHost, SnapshotUndecodable, Unavailable, unavailableExit, unconfirmedExit, unconfirmedFields, notStartedFields, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, issuesOf, keyIssuesOf, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson, receiptNotFound, receiptRetentionOption, maxReceiptRetentionOption, retentionFor, checkRetentions } from "shem/provider"
 import { channelCall, effectCall } from "shem/internal/forms"
+import { endStatus, unavailableEnd, type EndJson } from "shem/internal/end-status"
 import { arrive, heardAll } from "shem/internal/heard"
 import type { InOrder } from "shem/internal/heard"
 import type { InvocationPort } from "shem/internal/forms"
@@ -174,23 +175,29 @@ const timerHomeName = (timer: string): Promise<string> => fnObjectName(`timer:${
 /** In a timer's home: the id (`idFromString` text) of the function object that keeps it, when another does. */
 const timerHomeKey = (timer: string): string => `tptr:${timer}`
 /** In an actor's object: a submitted invocation's record (ticket 15), by its handle (`rcpt-...`, the client address its
- *  answers go to): its method, how many elements it has emitted, and its end once it has one. Its elements are kept
- *  under keys of their own, numbered from 1 (zero-padded, so keys sort in the order emitted). */
+ *  answers go to): its method, how many elements it has emitted, and its end once it has one, with when the record is
+ *  deleted (`until`: its retention after the end, ticket 32: its submission's, `Invocation.withRetention`, kept as
+ *  `retention`, else the host's `receiptRetention`). Its elements are kept under keys of their own, numbered from 1
+ *  (zero-padded, so keys sort in the order emitted). */
 // (`ahead`: elements that arrived ahead of a gap, by their index in the stream, waiting for it; `held`: an end that
 // arrived before every element it counts, until they have: decision 462. Neither is given to one attaching)
-type ReceiptRecord = { readonly method: string; readonly n: number; readonly end?: WireExit
+type ReceiptRecord = { readonly method: string; readonly n: number; readonly end?: WireExit; readonly until?: number; readonly retention?: number
   /** its idempotency key, when it was submitted and when it ended (ms), kept in the record's own writes (`shem calls`,
    *  ticket 67, decision 496) */
   readonly key?: string; readonly at?: number; readonly endedAt?: number
   readonly ahead?: ReadonlyArray<readonly [number, unknown]>; readonly held?: { readonly exit: WireExit; readonly count: number } }
 const receiptKey = (handle: string): string => `rcpt:${handle}`
 /** A submission being applied: its handle and method, and its idempotency key and time, kept in its record. */
-type Submission = { readonly handle: string; readonly method: string; readonly key?: string; readonly at?: number }
+type Submission = { readonly handle: string; readonly method: string; readonly key?: string; readonly at?: number; readonly retention?: number }
 /** A submission's record as it is first written: its method, no elements, its key and time (and its end, if any). */
 const firstRecord = (r: Submission, end?: WireExit): ReceiptRecord =>
-  ({ method: r.method, n: 0, ...(r.key === undefined ? {} : { key: r.key }), ...(r.at === undefined ? {} : { at: r.at }), ...(end === undefined ? {} : { end, endedAt: Date.now() }) })
+  ({ method: r.method, n: 0, ...(r.key === undefined ? {} : { key: r.key }), ...(r.at === undefined ? {} : { at: r.at }), ...(r.retention === undefined ? {} : { retention: r.retention }), ...(end === undefined ? {} : { end, endedAt: Date.now() }) })
 const receiptElPrefix = (handle: string): string => `rel:${handle}:`
 const receiptElKey = (handle: string, n: number): string => `${receiptElPrefix(handle)}${String(n).padStart(15, "0")}`
+/** The mark of a submitted invocation's record's deletion (ticket 32), keyed by when it is due (zero-padded, so keys
+ *  sort by it), written with the record's end: what the alarm lists to delete records past their retention, reading
+ *  only the marks due. */
+const receiptDueKey = (due: number, handle: string): string => `rexp:${String(due).padStart(15, "0")}:${handle}`
 /** In an actor's or a function object: the end of a call or invocation a caller waits on over a request (its handle
  *  `ext-...` or `hf-...`), with when it was kept, so a caller whose request was cut off (the object evicted, reset)
  *  and that reconnects hears it, whenever it reconnects within `END_HOLD`. Written with the end itself (an actor's
@@ -349,7 +356,7 @@ const storedSize = (v: unknown): number => {
 const reconnects = (id: string): boolean => id.startsWith("ext-") || id.startsWith("hf-")
 /**
  * The first-call bound: how long each request a caller makes to the object its call runs in, to open the call or to
- * reconnect to it, waits for the object's answer before the call ends `Unavailable` (`NotStarted`, `ran: true`: the
+ * reconnect to it, waits for the object's answer before the call ends `Unavailable` (`Unconfirmed`, `ran: true`: the
  * object may have opened it, and the Worker cannot tell). Nothing else ends that wait: workerd does not end a request
  * to an object that awaits without end (start-bound.mjs FCB-CF1's control). An object holds off its requests while it
  * starts for at most 30 s (Cloudflare resets one whose `blockConcurrencyWhile` holds longer), so one that has not
@@ -363,7 +370,7 @@ export const START_BOUND = START_LAG_FACTOR * 30_000
  * The mid-call bound: how long a caller whose object was lost mid-call keeps reconnecting (backing off from 50 ms to
  * 5 s), counted from the loss, until a reconnect is answered. Then it hears interruption if it had elements of the
  * call (as a caller whose run was lost after it had an element does on every provider), or `Unavailable`
- * (`NotStarted`, `ran: true`) if it had none; the call goes on where it runs, as one whose caller went away. A lost
+ * (`Unconfirmed`, `ran: true`, decision 596) if it had none; the call goes on where it runs, as one whose caller went away. A lost
  * object starts again at the next request, holding it off for at most 30 s, so it answers within the first-call bound
  * (`START_BOUND`) unless it was lost for good: 60 s, as on Cluster (`midCallBoundOf` there, 47 s under its defaults).
  * Set `host`'s `midCallBound` for another. (A caller kept trying for 40 tries or 10 minutes, about 3 min at least.)
@@ -567,14 +574,18 @@ export interface InspectionOptions {
 }
 export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   // `functions`: every function the actors call (`Fn.implement` Layers, needing nothing more)
-  options: HostOptions<As, never, unknown> & { readonly midCallBound?: Duration.Input } & InspectionOptions,
+  // `receiptRetention`: how long a submitted invocation's record is kept after its end (24 hours when left out), as
+  // `ShemProvider.ReceiptRetention` sets it where a Layer builds the provider (ticket 32); `maxReceiptRetention`: the
+  // longest a submission may ask for (`Invocation.withRetention`; 7 days when left out), as
+  // `ShemProvider.MaxReceiptRetention` sets it
+  options: HostOptions<As, never, unknown> & { readonly receiptRetention?: Duration.Input; readonly maxReceiptRetention?: Duration.Input; readonly midCallBound?: Duration.Input } & InspectionOptions,
   // every actor type lives in this Worker's one namespace: the actor types they create or call must be hosted here
   ..._check: HostedTogether<ActorsRequired<As> | ActorTypesCalled<As> | DeclaredRequirements<As> | Relabelled<As>>) => {   // (and a loop harness's tool checks)
   // (a key it does not read is refused: a misspelled `functions` left every function unimplemented, adversarial pass 102)
   // (and each value of the right type, refused naming its option: a functions value that is no Layer was taken, and
   // actors that are no list or options that are no object died with a TypeError naming none, pass 109)
   if (options === null || typeof options !== "object" || Array.isArray(options)) throw new Error(`host: the options ${shown(options)} are not an object ({ actors, functions? })`)
-  refuseUnknownKeys("host", options, ["actors", "functions", "midCallBound", "inspection", "api"])
+  refuseUnknownKeys("host", options, ["actors", "functions", "receiptRetention", "maxReceiptRetention", "midCallBound", "inspection", "api"])
   if (options.inspection != null && typeof options.inspection !== "function") throw new Error(`host: inspection ${shown(options.inspection)} is not a verifier, or a function of env giving one`)
   if (options.api != null && typeof options.api !== "function") throw new Error(`host: api ${shown(options.api)} is not a function of env giving { account, token } (apiFromEnv)`)
   /** The inspection routes' verifier for this request's `env` (decision 496): the option itself, or what a function of
@@ -673,6 +684,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   // an actor type is hosted once (a second implementation would never run)
   if (impls.size !== options.actors.length) throw new Error(`host: an actor type is listed twice (${options.actors.map((a) => a.definition.name).join(", ")})`)
   const functions = (options.functions ?? Layer.empty) as Layer.Layer<never>
+  /** How long a submitted invocation's record is kept after its end (ms). */
+  const retention = receiptRetentionOption("host", options.receiptRetention)
+  /** The longest a submission may ask its record be kept (ms, `Invocation.withRetention`; 7 days when left out). */
+  const maxRetention = maxReceiptRetentionOption("host", options.maxReceiptRetention)
+  checkRetentions("host", retention, maxRetention)
   // function names implemented from another definition than the actors request (known once the Layer is built)
   let refusedNames: ReadonlySet<string> = new Set()
   /** Whether a definition a `ShemProvider.remote` names is implemented here, as memory's `resolve` decides: an actor
@@ -779,7 +795,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       this.lookAtLeases()
       // (once per load: ends an earlier deploy kept unmarked are collected from the alarm, `scanEnds`)
       if (!this.scanChecked) { this.scanChecked = true; void this.checkScan().catch((e) => { this.scanChecked = false; console.error(e) }) }
-      const body = await request.json() as { name: string; wire?: Wire; method?: string; argument?: unknown; key?: string; from?: string; seq?: number; async?: boolean; handle?: string; value?: unknown; at?: number; numbered?: boolean; lease?: string }
+      const body = await request.json() as { name: string; wire?: Wire; method?: string; argument?: unknown; key?: string; from?: string; seq?: number; async?: boolean; handle?: string; value?: unknown; at?: number; numbered?: boolean; lease?: string; retention?: number }
       // (a turn without room for a caller's elements waits for it where its sender may wait, a function call's answer,
       // `hold`; else it is refused, `NoRoom`, and its sender, an outbox, holds it and sends it again)
       if (url.pathname === "/deliver") { await this.deliver(body.name, body.wire!, typeof body.from === "string" && typeof body.seq === "number" ? { from: body.from, seq: body.seq } : undefined, undefined, undefined, (body as { hold?: unknown }).hold === true); return new Response("ok") }
@@ -800,8 +816,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (url.pathname === "/exists") return new Response(JSON.stringify(await this.exists(body.name)))
       if (url.pathname === "/feed") { await this.deliver(body.name, { t: "element", handle: body.handle!, value: body.value, toCaller: false }); return new Response("ok") }
       if (url.pathname === "/interrupt") { await this.interrupt(body.name, body.handle!); return new Response("ok") }
-      if (url.pathname === "/submit") return this.submit(body.name, body.method!, body.argument, body.key)
-      if (url.pathname === "/attach") return this.attach(body.name, body.method!, body.handle!, request.signal)
+      if (url.pathname === "/submit") return this.submit(body.name, body.method!, body.argument, body.key, body.retention)
+      if (url.pathname === "/attach") return this.attach(body.name, body.method!, body.handle!, request.signal, (body as { bound?: number }).bound)
       if (url.pathname === "/cancel") return this.cancel(body.name, body.method!, body.handle!)
       // (answered with the timer's id, ticket 71)
       if (url.pathname === "/triggerAt") { const timer = await this.triggerAt(body.name, body.method!, body.argument, body.key, body.at!); return timer !== undefined ? new Response(JSON.stringify({ timer }), { headers: { "content-type": "application/json" } }) : new Response("no such actor", { status: 404 }) }
@@ -1067,9 +1083,18 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (!first.done) await this.state.storage.setAlarm(Math.max(Math.min(Math.ceil(first.value.at), this.retryAt ?? Infinity), Date.now() + 1))
     }
 
+    /** How many of this object's serial steps are under way: a turn (a wire, a wake, an alarm's timers) begun and not
+     *  settled. Only one runs at a time; while it awaits storage, the object may take other requests. */
+    private stepsUnderWay = 0
+    /** Whether a turn is under way (decision 708): what `shem restart <actor> <key>` on cloudflare-local reads, in the
+     *  same synchronous step as it evicts the object, to say whether the eviction cut a turn. A request held open
+     *  (a call waiting on a function, an attach) is no turn. */
+    get turnUnderWay(): boolean { return this.stepsUnderWay > 0 }
+
     /** One wire at a time per actor, as hosts expect. */
     private serial<A>(f: () => Promise<A>): Promise<A> {
-      const next = this.chain.then(f, f)
+      const step = async (): Promise<A> => { this.stepsUnderWay++; try { return await f() } finally { this.stepsUnderWay-- } }
+      const next = this.chain.then(step, step)
       this.chain = next.then(() => undefined, () => undefined)
       return next
     }
@@ -1202,6 +1227,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         const actor = name.slice(0, slash), key = name.slice(slash + 1)
         for (const [k, stored] of await this.state.storage.list<StoredWire<{ readonly wire: Wire }>>({ prefix: "rcpt:" })) {
           const r = (await this.withWire<{ readonly wire: Wire }>(k, stored)).wire as unknown as ReceiptRecord
+          // (past its deadline it is found by no attach, so not listed, deleted yet or not: ticket 32)
+          if (r.until !== undefined && r.until <= Date.now()) continue
           out.push(submittedCall(actor, key, r.method, k.slice("rcpt:".length), r.end, { ...(r.key === undefined ? {} : { key: r.key }), ...(r.at === undefined ? {} : { submitted: r.at }), ...(r.endedAt === undefined ? {} : { ended: r.endedAt }) }))
         }
       }
@@ -1441,7 +1468,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           // (a submission to an actor that cannot start: kept, its end the interruption its call would hear)
           if (receipt) {
             const entries: Record<string, unknown> = {}
-            storeRecord(entries, receiptKey(receipt.handle), firstRecord(receipt, INTERRUPT))
+            storeRecord(entries, receiptKey(receipt.handle), this.receiptEnd(entries, receipt.handle, firstRecord(receipt), INTERRUPT))
             await this.commit(entries)
             return []
           }
@@ -2189,13 +2216,14 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       const scanning = !(await this.scanEnds())
       const now = Date.now()
       await this.collectEnds(now)
+      await this.collectReceipts(now)
       await this.checkReleases(now)
       const more = await this.purge()
       const first = async (prefix: string) => {
         const k = (await this.state.storage.list({ prefix, limit: 1 })).keys().next()
         return k.done ? Infinity : Number(k.value.slice(prefix.length, prefix.length + 15))
       }
-      const next = Math.min(await first("cexp:"), await first("crel:"), scanning || more ? Date.now() + 1 : Infinity)
+      const next = Math.min(await first("cexp:"), await first("crel:"), await first("rexp:"), scanning || more ? Date.now() + 1 : Infinity)
       return next === Infinity ? undefined : next
     }
     /** Kept ends past `END_HOLD` no caller took deleted, by their expiry marks (only those due are listed, a batch at a
@@ -2210,6 +2238,22 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           const stored = await this.state.storage.get<object>(endKey(h))
           keys.push(k, ...(stored === undefined ? [] : [endKey(h), ...partKeysOf(endKey(h), stored)]))
           if (await this.anyUnder(replayPrefix(h))) puts[purgeKey(replayPrefix(h))] = 1
+        }
+        await this.commit(puts, keys)
+      }
+    }
+    /** Submitted invocations' records past their retention deleted, by their marks (only those due are listed, a batch
+     *  at a time), their elements after (`purge`): an attach then fails with `ReceiptNotFound` (ticket 32). */
+    private async collectReceipts(now: number): Promise<void> {
+      for (;;) {
+        const due = await this.state.storage.list<number>({ prefix: "rexp:", end: `rexp:${String(now + 1).padStart(15, "0")}`, limit: 64 })
+        if (due.size === 0) return
+        const keys: Array<string> = [], puts: Record<string, unknown> = {}
+        for (const k of due.keys()) {
+          const h = k.slice("rexp:".length + 16)
+          const stored = await this.state.storage.get<object>(receiptKey(h))
+          keys.push(k, ...(stored === undefined ? [] : [receiptKey(h), ...partKeysOf(receiptKey(h), stored)]))
+          if (await this.anyUnder(receiptElPrefix(h))) puts[purgeKey(receiptElPrefix(h))] = 1
         }
         await this.commit(puts, keys)
       }
@@ -2290,7 +2334,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  the object, evicted, no longer knows of (a kept trigger or stop, or an outbox's send: `roomWaits` is in memory),
      *  so its alarm tries each again once, and one still without room waits for it again. */
     private async checkScan(): Promise<void> {
-      if ((await this.anyUnder("purge:")) || ((await this.state.storage.get(ENDS_SCANNED)) !== true && (await this.anyUnder("cend:")))
+      if ((await this.anyUnder("purge:")) || ((await this.state.storage.get(ENDS_SCANNED)) !== true && (await this.anyUnder("cend:"))) || (await this.anyUnder("rexp:"))
         || (await this.anyUnder("cstop:")) || (await this.anyUnder("ktrig:")) || (await this.anyUnder("out:"))) this.collectEndsAt(Date.now() + 1)
     }
     /** A function object's alarm: each call triggered at a time that is due becomes a call it keeps, and each call it
@@ -2742,7 +2786,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           // (the element its held end waited for: the end follows it)
           if (next.held !== undefined && next.n >= next.held.count) {
             const { held, ahead: _a, ...done } = next
-            next = { ...done, end: held.exit, endedAt: Date.now() }
+            next = this.receiptEnd(entries, h, done, held.exit)
             heard.push({ handle: h, end: held.exit, n: next.n })
           }
           records.set(h, next)
@@ -2753,13 +2797,21 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           if (o.wire.count !== undefined && r.n < o.wire.count) { records.set(h, { ...r, held: { exit, count: o.wire.count } }); changed.add(h); continue }
           // (one with no count, an interruption the receiving side makes, is heard at once: what waited goes with it)
           const { ahead: _ahead, held: _held, ...rest } = r
-          records.set(h, { ...rest, end: exit, endedAt: Date.now() })
+          records.set(h, this.receiptEnd(entries, h, rest, exit))
           heard.push({ handle: h, end: exit, n: r.n })
         } else continue
         changed.add(h)
       }
       for (const h of changed) storeRecord(entries, receiptKey(h), records.get(h))
       return heard
+    }
+    /** A submitted invocation's record given its end, and the deadline of its deletion, the retention on (ticket 32):
+     *  its mark added to the write, and the alarm set for it (before the write, as for a kept end). */
+    private receiptEnd(entries: Record<string, unknown>, handle: string, r: ReceiptRecord, exit: WireExit): ReceiptRecord {
+      const until = Date.now() + (r.retention ?? retention)
+      entries[receiptDueKey(until, handle)] = 1
+      this.collectEndsAt(until)
+      return { ...r, end: exit, until, endedAt: Date.now() }
     }
     /** Those attached to submitted invocations, by handle: told each element and the end as they are stored. */
     private readonly attached = new Map<string, Set<{ readonly element: (v: unknown, i: number) => void; readonly end: (exit: WireExit, n: number) => void }>>()
@@ -2773,38 +2825,55 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     }
     /** A submission: the invocation, and its record, kept with the snapshot that applies it; answered its handle (and
      *  refused, 500, if the storage refuses them: then nothing of it is kept). */
-    private async submit(name: string, method: string, argument: unknown, idempotencyKey?: string): Promise<Response> {
+    private async submit(name: string, method: string, argument: unknown, idempotencyKey?: string, asked?: number): Promise<Response> {
       const [actor] = name.split("/")
       const m = methodOf(impls.get(actor!)!.definition, method)
       const handle = `rcpt-${Idempotency.fresh()}`
       const key = idempotencyKey ?? Idempotency.fresh()
       await this.deliver(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key, replyTo: { kind: "client", id: handle } },
-        undefined, { handle, method, key, at: Date.now() })
+        undefined, { handle, method, key, at: Date.now(), retention: retentionFor(asked, retention, maxRetention) })
       return new Response(JSON.stringify({ handle }), { headers: { "content-type": "application/json" } })
     }
-    /** A re-attachment: the elements kept so far, then the rest and the end as they come (NDJSON, encoded, as `call`
-     *  answers). A handle this object keeps no record of, or one of another method, ends interrupted, as on memory. The
-     *  re-attached caller interrupting it (aborting its request, as `call`'s caller does) interrupts the invocation. */
-    private attach(name: string, method: string, handle: string, signal: AbortSignal): Response {
+    /** A re-attachment: `{"found":true}`, the elements kept so far, then the rest and the end as they come (NDJSON,
+     *  encoded, as `call` answers). A handle this object keeps no record of (never submitted, or past its deadline,
+     *  deleted yet or not: decided by the deadline, as on every provider), or one of another method, is answered
+     *  `{"notFound":true}`, which the Worker ends with
+     *  `ReceiptNotFound`, as on every provider (ticket 32). The re-attached caller interrupting it (aborting its
+     *  request, as `call`'s caller does) interrupts the invocation. With a `bound` (ms: an attach over HTTP, decision
+     *  517, `AtBound`), one still waiting when it passes is answered `{"left":true}` and ended here, its invocation
+     *  running on: leaving is this answer, and the request's abort that follows finds it left, so no second message
+     *  (a `/detach` before the abort, whose order the runtime broke as a stream's answer ended) decides it. */
+    private attach(name: string, method: string, handle: string, signal: AbortSignal, bound?: number): Response {
       const line = (v: unknown) => new TextEncoder().encode(JSON.stringify(v) + "\n")
       let listener: { readonly element: (v: unknown, i: number) => void; readonly end: (exit: WireExit, n: number) => void } | undefined
       const forget = () => { if (listener) this.attached.get(handle)?.delete(listener) }
-      signal.addEventListener("abort", () => { forget(); this.stopPersistently(() => this.interrupt(name, handle)) })
+      // (one that left at its bound: its abort is no interruption; `over`, its answer has ended, by its end or leaving)
+      let leftQuietly = false, over = false
+      let leaving: ReturnType<typeof setTimeout> | undefined
+      const since = Date.now()
+      signal.addEventListener("abort", () => { if (leaving !== undefined) clearTimeout(leaving); forget(); if (!leftQuietly) this.stopPersistently(() => this.interrupt(name, handle)) })
       return new Response(new ReadableStream<Uint8Array>({
         start: (c) => this.serial(async () => {
           const r = await this.readReceipt(handle)
-          if (r === undefined || r.method !== method) { c.enqueue(line(INTERRUPT)); c.close(); return }
+          if (r === undefined || r.method !== method || (r.until !== undefined && r.until <= Date.now())) { c.enqueue(line({ notFound: true })); c.close(); return }
+          c.enqueue(line({ found: true }))
           // (each line numbered by its element's index, `n`, as `call`'s and `fncall`'s are, and the end with the count, so
           // the Worker's port passes each on once, in order, reading the record again from its start as it reconnects)
           for (const [k, v] of await this.state.storage.list<StoredWire<{ readonly wire: Wire }>>({ prefix: receiptElPrefix(handle) }))
             c.enqueue(line({ element: (await this.withWire<{ readonly wire: Wire }>(k, v)).wire, n: Number(k.slice(receiptElPrefix(handle).length)) - 1 }))
           if (r.end !== undefined) { c.enqueue(line({ ...r.end, n: r.n })); c.close(); return }
           // (registered under the lock: no element is stored between what was read and what it is told)
-          const l = { element: (v: unknown, i: number) => { try { c.enqueue(line({ element: v, n: i })) } catch { forget() } }, end: (exit: WireExit, n: number) => { try { c.enqueue(line({ ...exit, n })); c.close() } catch { /* gone */ } } }
+          const l = { element: (v: unknown, i: number) => { try { c.enqueue(line({ element: v, n: i })) } catch { forget() } }, end: (exit: WireExit, n: number) => { if (over) return; over = true; if (leaving !== undefined) clearTimeout(leaving); try { c.enqueue(line({ ...exit, n })); c.close() } catch { /* gone */ } } }
           listener = l
           const set = this.attached.get(handle) ?? new Set()
           set.add(l)
           this.attached.set(handle, set)
+          // (its bound, from when this object took the request: left, the invocation running on)
+          if (bound !== undefined && !signal.aborted) leaving = setTimeout(() => {
+            if (over) return
+            over = true; leftQuietly = true; forget()
+            try { c.enqueue(line({ left: true })); c.close() } catch { /* gone */ }
+          }, Math.max(0, bound - (Date.now() - since)))
         }),
         cancel: forget
       }), { headers: { "content-type": "application/x-ndjson" } })
@@ -3150,8 +3219,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  `lost`: what to do when the object is lost before the end (no answer, or one cut off); without it, the call
      *  ends interrupted. */
     // (`reopen`: how to reconnect once the actor's object is lost before the end)
-    const port = (d: ActorDefinitionBase<any, any, any>, method: string, name: string, handle: string, open: (signal: AbortSignal, key: string | undefined) => Promise<Response>, lost: (() => void) | undefined,
-      reopen: { readonly reopen: (signal: AbortSignal) => Promise<Response>; readonly ack?: (a: Omit<Ack, "handle">) => Promise<boolean> }): InvocationPort =>
+    const port = (d: ActorDefinitionBase<any, any, any>, method: string, name: string, handle: string, open: (signal: AbortSignal, key: string | undefined, bound?: number) => Promise<Response>, lost: (() => void) | undefined,
+      reopen: { readonly reopen: (signal: AbortSignal, bound?: number) => Promise<Response>; readonly ack?: (a: Omit<Ack, "handle">) => Promise<boolean>; readonly missing?: () => WireExit; readonly appliesBound?: true }): InvocationPort =>
       portOf(methodOf(d, method).schemas, method, name, open, lost, {
         feed: (value) => post(name, "/feed", { name, handle, value }),
         stop: () => post(name, "/interrupt", { name, handle }),
@@ -3160,17 +3229,23 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     /** `port`, for any call: its Schemas, what it is (`method`, for what is logged), the object it runs in (`name`),
      *  and how what the caller sends it (`feed`, encoded) and its interruption (`stop`) reach that object. */
     const portOf = (schemas: { readonly result: Schema.Top; readonly error: Schema.Top; readonly emits: Schema.Top; readonly receives: Schema.Top }, method: string, name: string,
-      open: (signal: AbortSignal, key: string | undefined) => Promise<Response>, lost: (() => void) | undefined,
+      open: (signal: AbortSignal, key: string | undefined, bound?: number) => Promise<Response>, lost: (() => void) | undefined,
       ops: { readonly feed: (value: unknown) => Promise<unknown>; readonly stop: () => Promise<unknown>
+        /** (an attach) The object applies an attach's bound (decision 517, `AtBound`): `open` and `reopen` are given
+         *  what is left of it, and the object's `{"left":true}` ends the call as one that left, the invocation running
+         *  on. Leaving is that one answer: no message beside the request's end decides it. */
+        readonly appliesBound?: true
         /** Reconnect to the invocation once its object was lost before its end (evicted, reset): its answers from now on.
          *  Elements, each numbered by its index (`n`), are passed on exactly once each, from one run (`{"run": id}`),
          *  a receipt's record read again from its start among them. Without it, a call lost ends interrupted
          *  (or runs `lost`). */
-        readonly reopen?: (signal: AbortSignal) => Promise<Response>
+        readonly reopen?: (signal: AbortSignal, bound?: number) => Promise<Response>
         /** Tell the object (batched with others to it, `acker`) what its caller has had: elements (`n`, every
          *  `ACK_EVERY`), so it no longer holds them for a reconnect; or its end (`end`), so it no longer keeps it.
          *  Whether the object took it. */
-        readonly ack?: (a: Omit<Ack, "handle">) => Promise<boolean> }): InvocationPort => {
+        readonly ack?: (a: Omit<Ack, "handle">) => Promise<boolean>
+        /** A re-attachment's: the end its caller hears when the object keeps no record of it (`{"notFound":true}`). */
+        readonly missing?: () => WireExit }): InvocationPort => {
       const m = { schemas }
       const controller = new AbortController()
       let opened: Promise<unknown> = Promise.resolve()
@@ -3223,6 +3298,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
            *  as on every provider (`shem/internal/bounds.ts`). */
           let taken = 0, asked = false
           const lengths: Array<number> = []
+          // (an attach over HTTP with a bound, which its object applies, `appliesBound`: what is left of it, from now)
+          const atBound = ops.appliesBound === true ? events.atBound : undefined
+          atBound?.take()
+          const leaveAt = atBound === undefined ? undefined : Date.now() + atBound.bound
+          const boundLeft = (): number | undefined => leaveAt === undefined ? undefined : Math.max(0, leaveAt - Date.now())
           onRead = () => {
             if (taken >= delivered) return
             taken++
@@ -3278,7 +3358,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           const notStarted = (detail: string): void => {
             console.error(`${name}, for ${method}: ${detail}; its caller hears Unavailable`)
             controller.abort()
-            end(unavailableExit(fn ? "function" : "actor", fn ? method : name.slice(0, name.indexOf("/")), { _tag: "NotStarted", detail }, true))
+            end(unconfirmedExit(fn ? "function" : "actor", fn ? method : name.slice(0, name.indexOf("/")), detail))
           }
           /** Its object lost mid-call and not reached again within the mid-call bound (`MID_CALL_BOUND`): its caller hears
            *  `Unavailable`, and the call goes on where it runs, as one whose caller went away without interrupting it.
@@ -3304,7 +3384,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
             await new Promise((r) => setTimeout(r, Math.min(5000, 50 * 2 ** Math.min(tries++, 7), Math.max(0, midCallBound - away()))))
             if (controller.signal.aborted || ended) return end(INTERRUPT)
             if (away() >= midCallBound) return unreached()
-            const again = ops.reopen(controller.signal)
+            const again = ops.reopen(controller.signal, boundLeft())
             opened = again.catch(() => undefined)
             return read(again)
           }
@@ -3340,6 +3420,21 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
                   if (taken > wanted) { unacked = 0; wanted = taken; acknowledge() } else { asked = true; acknowledge() }
                   continue
                 }
+                // (a re-attachment's: the object keeps its record, or none, ticket 32)
+                const kept = o as { readonly found?: unknown; readonly notFound?: unknown }
+                if (kept.found === true && header._tag === undefined) { events.found?.(); continue }
+                // (left at its bound, where the object serves it, decision 517: the invocation runs on, nothing more heard)
+                if ((o as { readonly left?: unknown }).left === true && header._tag === undefined) {
+                  if (ended) return
+                  if (atBound === undefined) return end(INTERRUPT)
+                  ended = true; finished = true; release()
+                  return atBound.left()
+                }
+                if (kept.notFound === true && header._tag === undefined) {
+                  if (ended) return
+                  ended = true; finished = true; release()
+                  return events.end(ops.missing?.() ?? INTERRUPT)
+                }
                 if (typeof header.run === "string" && header._tag === undefined) {
                   // (another run than the one whose elements the caller has: only if it has none yet)
                   if (run !== undefined && header.run !== run && delivered > 0) return torn(`its run was lost after ${delivered} element(s), and it ran again`)
@@ -3373,7 +3468,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
               if (done) return cut()   // (an answer cut off before its end)
             }
           }
-          const answer = open(controller.signal, key)
+          const answer = open(controller.signal, key, boundLeft())
           opened = answer.catch(() => undefined)
           void read(answer).catch(() => end(INTERRUPT))
         },
@@ -3389,7 +3484,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           if (finished) return
           controller.abort()
           void sent.then(() => opened).then(stopped, stopped)
-        }
+        },
       }
     }
     const unsupported = (what: string) => Effect.die(new Error(`the Cloudflare Worker cannot ${what}`))
@@ -3491,9 +3586,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       call: (name) => unsupported(`call the function ${name} by name (its /fn/<name> routes call functions in function objects)`) as never,
       registry: unsupported("list what it serves"),
       resolve: () => Effect.void,
-      submit: (d, id, message, key) => request(async () => {
+      submit: (d, id, message, key, asked) => request(async () => {
         const name = nameOf(id)
-        const r = await reach(name, "/submit", { name, method: message._tag, argument: encoded(methodOf(d, message._tag).schemas.argument, message.argument), key })
+        const r = await reach(name, "/submit", { name, method: message._tag, argument: encoded(methodOf(d, message._tag).schemas.argument, message.argument), key, ...(asked !== undefined ? { retention: asked } : {}) })
         if (!r.ok) throw new Error(`${name} refused a submission: ${r.status}`)
         return ((await r.json()) as { handle: string }).handle
       }),
@@ -3502,9 +3597,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         if (id === undefined) return flows(m) ? Ch.fromEffect(unsupported(`attach to ${handle} without its receipt's actor`)) : unsupported(`attach to ${handle} without its receipt's actor`)
         const name = nameOf(id)
         return withRun(flows(m), (lost) => {
-          const open = (signal: AbortSignal) => post(name, "/attach", { name, method, handle }, signal)
+          // (with what is left of its bound, an attach over HTTP's, which the object applies: decision 517, `AtBound`)
+          const open = (signal: AbortSignal, bound?: number) => post(name, "/attach", { name, method, handle, ...(bound !== undefined ? { bound } : {}) }, signal)
           // (its object lost mid-answer: attached again, the record read from its start)
-          const p = port(d, method, name, handle, open, lost, { reopen: open })
+          const p = port(d, method, name, handle, (signal, _key, bound) => open(signal, bound), lost, { reopen: open, missing: () => receiptNotFound(id, method, handle), appliesBound: true })
           return flows(m) ? channelCall(p) : effectCall(p)
         })
       },
@@ -3539,8 +3635,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   class GoneAway extends Error {}
   /** A `/fn/` request that waited `FUNCTIONS_WAIT` for a functions Layer still building. */
   class StillBuilding extends Error {}
+  /** The function a `/fn/<name>` path names, as its route reads it (left as written where it does not decode). */
+  const fnNameOf = (path: string) => { const raw = path.slice(4).split("/")[0] ?? ""; try { return decodeURIComponent(raw) } catch { return raw } }
   /** How long a `/fn/` request waits for a functions Layer whose build was deferred to a request (ticket 22); then it is
-   *  answered 503 with `Retry-After` (the build goes on, and a later request is served once it has finished). */
+   *  answered `Unavailable` `NotStarted`, `ran: false` (503; the build goes on, and a later request is served once it has
+   *  finished). */
   const FUNCTIONS_WAIT = 30_000
   /** Http.handler over the Worker's provider: the actors' routes, and the functions' (`/fn/<name>`) once they are known. */
   // (`inspection`: the inspection routes' verifier for the request's `env`, `inspectionOf`)
@@ -3624,6 +3723,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   /** The 202 answering a triggered call, as `Http.handler` answers it (`Preference-Applied: respond-async`, and the
    *  time kept echoed in `Trigger-At`). */
   // (with a `Trigger-At`, its timer's reference as the body and its id in `Shem-Timer`, ticket 71)
+  /** A call's end on the Worker's own routes, answered with the status and headers core's one mapping gives it (decision
+   *  635: `endStatus`, as `Http.handler`, which serves every other route, answers it), the body `Http.handler`'s. */
+  const answerEnd = (end: EndJson) => {
+    const { status, headers } = endStatus(end)
+    return new Response(JSON.stringify("result" in end ? end.result ?? null : end), { status, headers: { "content-type": "application/json", ...headers } })
+  }
   const accepted = (at: Date | undefined, timer?: TimerRef) => new Response(timer === undefined ? "null" : JSON.stringify(timer), {
     status: 202, headers: { "content-type": "application/json", "preference-applied": "respond-async", ...(at !== undefined ? { "trigger-at": at.toISOString() } : {}), ...(timer !== undefined ? { [SHEM_TIMER]: timer.timer } : {}) }
   })
@@ -3642,7 +3747,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       const atGiven = atHeader === null ? undefined : Http.parseRfc3339(atHeader)
       if (atHeader !== null && atGiven === undefined) return new Response(JSON.stringify({ error: "Trigger-At is not an RFC 3339 date-time (2026-12-24T09:00:00Z)" }), { status: 400, headers: { "content-type": "application/json" } })
       // (a function's route waits for the functions Layer to build, ticket 22, for at most FUNCTIONS_WAIT, then is answered
-      // 503 with Retry-After, so no caller (Http.provider's trigger waits for its 202) waits for ever on a Layer that
+      // 503, Unavailable NotStarted, so no caller (Http.provider's trigger waits for its 202) waits for ever on a Layer that
       // never finishes; until it builds, a build that fails is answered its error. Every other route is served at once:
       // none needs a function)
       if (path.startsWith("/fn/") && request.method === "POST") {
@@ -3657,8 +3762,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           }).finally(() => clearTimeout(timer))
           handle = leasedHandler(env, lease, catalog ?? new Map())
         } catch (e) {
-          if (e instanceof GoneAway) return new Response(JSON.stringify({ interrupted: true }), { status: 409, headers: { "content-type": "application/json" } })
-          if (e instanceof StillBuilding) return new Response(JSON.stringify({ defect: `the functions Layer has not finished building after ${FUNCTIONS_WAIT / 1000} s` }), { status: 503, headers: { "content-type": "application/json", "retry-after": "5" } })
+          if (e instanceof GoneAway) return answerEnd({ interrupted: true })
+          // (the function's call did not start: its functions Layer did not build within FUNCTIONS_WAIT, so it is an
+          // Unavailable NotStarted, ran: false, answered by core's mapping, 503, as every 503 is; no Retry-After, which
+          // endStatus gives only Exhausted)
+          if (e instanceof StillBuilding) return answerEnd(unavailableEnd(new Unavailable(notStartedFields("function", fnNameOf(path), `its functions Layer did not finish building within ${FUNCTIONS_WAIT / 1000} s`))))
           console.error("the functions Layer failed to build:", e)
           return new Response(JSON.stringify({ defect: e instanceof Error ? e.message : String(e) }), { status: 500, headers: { "content-type": "application/json" } })
         }
@@ -3717,9 +3825,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (answered !== undefined) return answered
       giveUp.abort()
       void sent.then((r) => r.body?.cancel(), () => undefined)
-      const gone = new Unavailable({ kind: "actor", name: actor, reason: { _tag: "NotStarted", detail: `its Durable Object did not answer within ${START_BOUND / 1000} s, its first-call bound` }, ran: true })
+      const gone = new Unavailable(unconfirmedFields("actor", actor, `its Durable Object did not answer within ${START_BOUND / 1000} s, its first-call bound`))
       console.error(`${name} did not answer ${method} within ${START_BOUND / 1000} s, its first-call bound: its caller hears Unavailable`)
-      return new Response(JSON.stringify({ defect: gone.message, unavailable: unavailableFields(gone) }), { status: 500, headers: { "content-type": "application/json" } })
+      return answerEnd(unavailableEnd(gone))
   }
   // an actor type listed twice (only one would run): the result is not the Worker (checked in the result,
   // not the arguments, so a generic helper's names, not known there, still serve; it throws, too)

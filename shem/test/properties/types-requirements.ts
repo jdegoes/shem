@@ -180,7 +180,7 @@ const ask = (c: Case): string => {
   const functions = fns.length > 0 ? `, functions: Layer.mergeAll(${fns.join(", ")})` : ""
   const list = `[self${actors.map((a) => `, ${a}`).join("")}]`
   if (c.asker === "cloudflare") return `CF.host({ actors: ${list}${functions} })`
-  if (c.asker === "golem") return `GO.host({ actors: ${list}${functions} })`
+  if (c.asker === "golem") return `GO.host({ actors: ${list}${functions}, cleanup: () => undefined })`
   return `CL.host({ actors: ${list}${functions}, sqlite: "req.db", runner: { port: 1 } })`
 }
 interface Program { readonly key: string; readonly text: string; readonly show: string }

@@ -18,6 +18,8 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { canonicalKey } from "../internal/actor.js"
+import { endStatus, unavailableEnd } from "../internal/end-status.js"
+import { notStartedFields, Unavailable, type UnavailableKind } from "../internal/unavailable.js"
 import { firstLine, lineOf, shemTextOf } from "./errors.js"
 import { golemAgentId } from "./golem-agent.js"
 import { Cut } from "./serve.js"
@@ -107,6 +109,18 @@ export const crash = async (v: Pick<Version, "child" | "exited"> & { stopped?: b
   await v.exited
 }
 
+/** What a request to `path` addresses, as `Http.handler` reads a path (its segments decoded): `/fn/<name>...` the
+ *  function, `/<actor>...` the actor; else (no segment, or Shem's own `/.shem/...` routes, or a path that does not
+ *  decode) Shem's own part answering it, the version switcher of `shem <command>` (decision 590: Shem's work named as
+ *  what it is, never as an actor). */
+export const addressedBy = (path: string, command: "serve" | "dev"): { readonly kind: UnavailableKind; readonly name: string } => {
+  let parts: Array<string>
+  try { parts = path.split("/").filter(Boolean).map(decodeURIComponent) } catch { parts = [] }
+  if (parts[0] === "fn" && parts.length >= 2) return { kind: "function", name: parts[1]! }
+  if (parts.length >= 1 && parts[0] !== "fn" && !parts[0]!.startsWith(".")) return { kind: "actor", name: parts[0]! }
+  return { kind: "shem", name: `version switcher (shem ${command})` }
+}
+
 /** What answers a request now: a version, or none (why, for the 503). Pending while a version starts. */
 type Answering = { readonly _tag: "Serving"; readonly version: Version } | { readonly _tag: "None"; readonly why: string }
 
@@ -140,8 +154,8 @@ export interface FrontOptions {
 }
 
 /**
- * The front: which version answers, the requests forwarded to it (waiting while one starts; 503 in plain text if none
- * is), the restart route, and `swap`, under which every change of version runs one at a time (a `dev` reload, a
+ * The front: which version answers, the requests forwarded to it (waiting while one starts; if none is, 503, an
+ * `Unavailable` `NotStarted` naming what the request addresses), the restart route, and `swap`, under which every change of version runs one at a time (a `dev` reload, a
  * restart). `serving` makes a version the one answering, `none` leaves none (the 503's reason).
  */
 export const front = (options: FrontOptions) => Effect.gen(function* () {
@@ -175,6 +189,14 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
   // ---------------------------------------------------------------- the restart route
   const answer = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", [RESTART_HEADER]: "1" } })
+  /** A request no version serves: an `Unavailable` `NotStarted`, `ran: false` (nothing of it reached an application),
+   *  naming what its path addresses, answered by core's mapping (decision 635: a 503 is only ever `endStatus`'s). */
+  const notServing = (path: string, detail: string, extra: Record<string, string> = {}) => {
+    const { kind, name } = addressedBy(path, options.command)
+    const end = unavailableEnd(new Unavailable(notStartedFields(kind, name, detail)))
+    const { status, headers } = endStatus(end)
+    return new Response(JSON.stringify(end), { status, headers: { "content-type": "application/json", ...headers, ...extra } })
+  }
   const provider = () => current?.info.provider as string | undefined
   /** A restart of the whole application: the version stopped (or killed) and a new one started; its answer. */
   const restart = (isCrash: boolean) => swap(Effect.gen(function* () {
@@ -184,7 +206,7 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
     if (next._tag === "Failure") {
       process.stderr.write(`${lineOf(options.json, "not-started", `restart failed: ${next.failure}; no application is serving until ${options.until}`)}\n`)
       none(`shem ${options.command}: the application did not start again (${next.failure}); it serves again at ${options.until}`)
-      return answer(503, { error: `the application did not start again: ${next.failure}` })
+      return notServing(RESTART_PATH, `the application did not start again: ${next.failure}`, { [RESTART_HEADER]: "1" })
     }
     serving(next.success)
     const ms = Date.now() - began
@@ -208,24 +230,26 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
       const began = Date.now()
       let name: string
       try { name = `${body.actor}/${canonicalKey(body.key as string)}` } catch { return answer(400, { error: `the key ${JSON.stringify(body.key)} is not a key (arg:<json>, create:...)` }) }
-      const evicted = await fetch(`${now.version.url}${EVICT_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) }).then((r) => r.status, () => 0)
-      if (evicted !== 204) return answer(503, { error: `the application did not evict ${name} (${evicted === 0 ? "not reached" : `answered ${evicted}`})` })
+      const e = await fetch(`${now.version.url}${EVICT_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) })
+        .then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) as { cut?: unknown } }), () => ({ status: 0, body: {} as { cut?: unknown } }))
+      if (e.status !== 200 || typeof e.body.cut !== "boolean") return notServing(RESTART_PATH, `the application did not evict ${name} (${e.status === 0 ? "not reached" : `answered ${e.status}`})`, { [RESTART_HEADER]: "1" })
       const ms = Date.now() - began
-      process.stderr.write(`${lineOf(options.json, "step", `evicted ${name} in ${seconds(ms)}`)}\n`)
-      return answer(200, { restarted: true, crash: body.crash === true, actor: body.actor, key: body.key, ms })
+      process.stderr.write(`${lineOf(options.json, "step", `evicted ${name} in ${seconds(ms)}${e.body.cut ? "" : ": no turn was under way, so the eviction cut nothing"}`)}\n`)
+      return answer(200, { restarted: true, crash: body.crash === true, actor: body.actor, key: body.key, cut: e.body.cut, ms })
     }
     if (body.actor !== undefined && p === "golem-local" && now._tag === "Serving") {
-      // (one actor's agent restarted on the version's Golem server: interrupted and resumed, or a simulated crash; Golem
-      // cuts nothing on an idle agent, so the answer says whether a turn was cut)
+      // (one actor's agent restarted on the version's Golem server: interrupted and resumed, or a simulated crash; the
+      // answer's cut is what Golem's oplog records after it, null for a simulated crash, decision 708)
       const began = Date.now()
       let agent: string
       try { agent = golemAgentId(body.actor as string, canonicalKey(body.key as string)) } catch { return answer(400, { error: `the key ${JSON.stringify(body.key)} is not a key (arg:<json>, create:...)` }) }
       const r = await fetch(`${now.version.url}${EVICT_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agent, crash: body.crash === true }) })
         .then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) as { cut?: unknown; status?: unknown; error?: unknown } }), () => ({ status: 0, body: {} as { cut?: unknown; status?: unknown; error?: unknown } }))
-      if (r.status !== 200 || typeof r.body.cut !== "boolean")
-        return answer(503, { error: `the application did not restart ${agent} (${r.status === 0 ? "not reached" : typeof r.body.error === "string" ? r.body.error : `answered ${r.status}`})` })
+      if (r.status !== 200 || (typeof r.body.cut !== "boolean" && r.body.cut !== null))
+        // (502: the server behind refused or failed the restart; never a 503, which is only core's mapping's, decision 635)
+        return answer(502, { error: `the application did not restart ${agent} (${r.status === 0 ? "not reached" : typeof r.body.error === "string" ? r.body.error : `answered ${r.status}`})` })
       const ms = Date.now() - began
-      process.stderr.write(`${lineOf(options.json, "step", `restarted ${agent}${body.crash === true ? " (a simulated crash)" : ""} in ${seconds(ms)}${r.body.cut ? "" : ": it was idle, so Golem cut nothing"}`)}\n`)
+      process.stderr.write(`${lineOf(options.json, "step", `restarted ${agent}${body.crash === true ? " (a simulated crash)" : ""} in ${seconds(ms)}${r.body.cut === true ? "" : r.body.cut === null ? ": Golem keeps no record of a simulated crash, so whether it cut an invocation cannot be told" : ": Golem's oplog records no interruption, so it cut nothing"}`)}\n`)
       return answer(200, { restarted: true, crash: body.crash === true, actor: body.actor, key: body.key, cut: r.body.cut, ms })
     }
     if (body.actor !== undefined) {
@@ -237,7 +261,7 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
   }
 
   /** A request: the restart route answered here; any other forwarded to the version running (waiting while one
-   *  starts); 503 in plain text if none is. */
+   *  starts); if none is, 503, an `Unavailable` `NotStarted` (`notServing`). */
   const forwarded = async (request: Request): Promise<Response> => {
     const at = new URL(request.url)
     if (request.method === "POST" && at.pathname === RESTART_PATH) return restartRoute(request)
@@ -248,7 +272,7 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
     let body = request.body
     for (let attempt = 0; ; attempt++) {
       const now = await answering
-      if (now._tag === "None") return new Response(`${now.why}\n`, { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } })
+      if (now._tag === "None") return notServing(at.pathname, now.why)
       const v = now.version
       if (forwardAfterExit && attempt === 0) await v.exited
       // (the body teed until the version answers, so a request it refused can go to the next one whole)

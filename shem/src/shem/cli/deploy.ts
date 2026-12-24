@@ -231,7 +231,7 @@ export const GolemDeployers = Context.Reference<(from: string) => Promise<GolemD
 /** shem-golem's deploy, called in process: each line it says (Golem's own included) given to `line` as it comes.
  *  Interrupted, it is stopped as a SIGINT stops `npm run deploy` (it switches forward, deletes its throwaway agents and
  *  says which deployment is current), and the interruption waits for that. */
-const deployWith = (deployer: GolemDeployer, options: { args: ReadonlyArray<string>; skipAgentUpdates: boolean; cwd: string }, line: (line: string) => void) =>
+const deployWith = (deployer: GolemDeployer, options: { args: ReadonlyArray<string>; skipAgentUpdates: boolean; drainBound?: number | undefined; cwd: string }, line: (line: string) => void) =>
   Effect.callback<GolemDeployResult>((resume) => {
     const stop = new AbortController()
     // (golem.yaml gives the agents SHEM_GOLEM_AGENT_API_URL as their REST API's URL, the local server's by default)
@@ -356,6 +356,7 @@ const golem = Command.make("golem", {
   environment: Flag.String("environment").pipe(Flag.withAlias("E"), Flag.withMetavar("env"), Flag.withDescription("a named environment of golem.yaml"), Flag.optional),
   plan: Flag.Boolean("plan").pipe(Flag.withDescription("say what would change (golem deploy --plan); change nothing"), Flag.withoutNegation, Flag.withDefault(false)),
   skipAgentUpdates: Flag.Boolean("skip-agent-updates").pipe(Flag.withDescription("leave Shem's agents on their revisions"), Flag.withoutNegation, Flag.withDefault(false)),
+  drainBound: Flag.Int("drain-bound").pipe(Flag.withMetavar("s"), Flag.withDescription("across a change of Shem's protocol, how long the work in flight may take to end, its callers answered 503 Deploying meanwhile (default 120)"), Flag.optional),
   entry: Flag.String("entry").pipe(Flag.withMetavar("file"),
     Flag.withDescription("an agent entry you wrote, deployed instead of one generated from the module"), Flag.optional),
   yes: yesFlag
@@ -365,6 +366,8 @@ const golem = Command.make("golem", {
   const picked = [o.local ? "-L" : undefined, o.cloud ? "-C" : undefined, Option.isSome(o.environment) ? "-E" : undefined].filter((f) => f !== undefined)
   if (picked.length > 1) return yield* mistake(`-L, -C and -E each pick Golem's environment: give one (${picked.join(", ")} given)`)
   if (o.plan && o.skipAgentUpdates) return yield* mistake("--plan moves no agents, so --skip-agent-updates has nothing to skip: give one of them")
+  if (o.plan && Option.isSome(o.drainBound)) return yield* mistake("--plan drains nothing, so --drain-bound has nothing to bound: give one of them")
+  if (Option.isSome(o.drainBound) && !(o.drainBound.value > 0)) return yield* mistake(`--drain-bound takes a number of seconds, more than 0 (${o.drainBound.value} given)`)
   if (Option.isSome(o.entry) && Option.isSome(shared.app)) return yield* mistake("--entry and --app are two sources of the component: give one (--entry deploys your entry; --app generates one from the module)")
   const stdio = yield* Stdio.Stdio
   const terminal = yield* stdio.stdinIsTerminal
@@ -450,7 +453,7 @@ const golem = Command.make("golem", {
     yield* say("note", `note: SHEM_GOLEM_API_URL and SHEM_GOLEM_API_TOKEN are not both set: the deploy holds traffic and moves agents through Golem's REST API, the local server's by default; set them to the ${env.name} environment's server and a token of yours (the components' helper-agent cleanup needs the same, in golem.yaml's env)`)
   yield* say("step", `deploying to the ${env.name} environment with shem-golem's deploy (golem deploy${where.length > 0 ? ` ${where.join(" ")}` : ""}): it holds traffic until each changed component's new revision has loaded, then moves Shem's agents to it${o.skipAgentUpdates ? " (not: --skip-agent-updates)" : ""}`)
   yield* say("note", "note: loading a new revision can take minutes on Golem 1.6 (on macOS): the deploy waits for it, its steps below")
-  const report = yield* deployWith(deployer, { args: where, skipAgentUpdates: o.skipAgentUpdates, cwd }, sayNow)
+  const report = yield* deployWith(deployer, { args: where, skipAgentUpdates: o.skipAgentUpdates, ...(Option.isSome(o.drainBound) ? { drainBound: o.drainBound.value * 1000 } : {}), cwd }, sayNow)
   const { code, failure } = report
   if (code === 130 || failure?.kind === "stopped") {
     yield* say("failed", "stopped: the deploy said above which deployment is current")
@@ -458,6 +461,8 @@ const golem = Command.make("golem", {
   }
   // (ticket 108: the build left a Golem Effect SDK this Shem does not support; nothing deployed)
   if (failure?.kind === "unsupported-sdk") return yield* mistake(failure.message)
+  // (decision 670: golem.yaml gives the environment no default for the deploy gate's secret; nothing deployed)
+  if (failure?.kind === "gate-default-missing") return yield* mistake(failure.message)
   // (deployed: the deploy ended well, or its only failure was agents it could not move, the deployment current)
   const deployed = code === 0 || failure?.kind === "agents-left" || (report.agents.failed.length > 0 && report.components.length > 0)
   if (!deployed) return yield* golemFailed({ unreachable: failure?.kind === "unreachable", unauthorized: failure?.kind === "unauthorized",

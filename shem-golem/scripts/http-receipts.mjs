@@ -6,7 +6,7 @@
 // Prints `ok - <name>` or `not ok - <name>: ...` for each; exits non-zero on any failure.
 import { need } from "./env.mjs"
 import assert from "node:assert/strict"
-import { Effect, Exit, Layer, Schema } from "effect"
+import { Cause, Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { execFileSync } from "node:child_process"
 import { Actor, Fn, Http, Idempotency, Invocation, ShemProvider } from "shem"
@@ -54,10 +54,13 @@ await check("router-hr1-routes", async () => {
   assert.deepEqual(await post(`/hrcounter/${k}/next/receipts/${h}`), { status: 200, text: "9" })
   // (attached twice: the same end)
   assert.deepEqual(await post(`/hrcounter/${k}/next/receipts/${h}`), { status: 200, text: "9" })
-  // (a handle never submitted ends interrupted; a receipt's call takes no argument; a receipt of another method is none)
-  assert.equal((await post(`/hrcounter/${k}/next/receipts/never-${run}`)).status, 409)
+  // (a handle never submitted is not found, 404 tagged ReceiptNotFound, as Http.handler answers, ticket 32; a receipt's
+  // call takes no argument; a receipt of another method is none)
+  const never = await post(`/hrcounter/${k}/next/receipts/never-${run}`)
+  assert.deepEqual([never.status, JSON.parse(never.text)], [404, { error: { _tag: "ReceiptNotFound", actor: { actor: "hrcounter", key }, method: "next", handle: `never-${run}` } }])
+  assert.equal((await post(`/hrcounter/${k}/count/receipts/never-${run}`)).status, 404)
   assert.equal((await post(`/hrcounter/${k}/next/receipts/${h}`, "{}")).status, 400)
-  assert.equal((await post(`/hrcounter/${k}/open/receipts/${h}`)).status, 409)
+  assert.equal((await post(`/hrcounter/${k}/open/receipts/${h}`)).status, 404)
   assert.equal((await post(`/hrcounter/${k}/next/other`)).status, 404)
   const streamed = JSON.parse((await post(`/hrcounter/${k}/count/receipts`, JSON.stringify({ to: 2 }))).text)
   assert.equal((await post(`/hrcounter/${k}/count/receipts/${encodeURIComponent(streamed.handle)}`)).text, '{"element":1}\n{"element":2}\n{"result":"done"}\n')
@@ -87,12 +90,16 @@ await check("router-hr2-provider", () => go(Effect.gen(function* () {
   const refed = []
   const resum = yield* Effect.flatMap(Invocation.attach(Counter)(rf), (call) => Ch.runForEach(Ch.pipeTo(Ch.fromIterable([4, 5, 0]), call), (x) => Effect.sync(() => { refed.push(x) })))
   assert.deepEqual([refed, resum], [[8, 10], 9])
-  // (a receipt never submitted ends interrupted)
+  // (a receipt never submitted fails with ReceiptNotFound, ticket 32)
   const ghost = yield* Effect.exit(Effect.flatMap(Invocation.attach(Counter)({ actor: Actor.idOf(c), method: "next", handle: `c-never-${run}` }), (call) => call))
-  assert.ok(Exit.isFailure(ghost) && Exit.hasInterrupts(ghost), "a receipt never submitted is interrupted")
+  assert.ok(Exit.isFailure(ghost) && Cause.squash(ghost.cause) instanceof Invocation.ReceiptNotFound, `a receipt never submitted fails with ReceiptNotFound: ${String(ghost)}`)
 })))
 
-// a submitted invocation runs on with no caller; a re-attached caller that goes away interrupts it (as on memory)
+// a submitted invocation runs on with no caller; a re-attached caller that goes away interrupts it (as on memory): its
+// router, admitted to the record by the actor (Invariant Q, step 2d), is watched by the actor every `ROUTER_SWEEP`
+// (500 ms) from its own timers, its lease read every `LEASE_EVERY` looks, so within 15 s, the bound below, its lease
+// (`CALLER_LEASE`, 10 s) and a look's pace past it. The `no-record-router-watch` mutant (the actor's `look` watches no
+// router) leaves it open)
 await check("router-receipt-interrupt", () => go(Effect.gen(function* () {
   const c = yield* Actor.create(Counter)({ start: 0 })
   const r = yield* c.hang.submit()

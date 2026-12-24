@@ -37,7 +37,10 @@ const same = (ls) => ls.map((l) => l.replace(/create:[0-9a-f-]{36}/g, "create:K"
 const MEMORY_NOTE = /^shem: note: this application is on ShemProvider\.memory/
 
 let failed = false
+// (`SHEM_CLI_LOCAL_ONLY=<check>`: only that check, which then runs alone: its mutant's run, test/check-seed-mutants.mjs)
+const only = process.env.SHEM_CLI_LOCAL_ONLY
 const check = async (name, f) => {
+  if (only !== undefined && name.split(" ")[0] !== only) return
   try { await f(); console.log(`ok - ${name}`) }
   catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.stack ?? e?.message ?? e).split("\n").slice(0, 12).join("\n  ")}`) }
 }
@@ -133,9 +136,9 @@ await check("CLI-CF5 shem restart behind serve --provider cloudflare-local: the 
     const one = await shem(["restart", "--url", url, "job", '{"n":"a"}'])
     assert.equal(one.code, 0, one.err.join("\n"))
     const answered = JSON.parse(one.out[0])
-    assert.deepEqual([answered.restarted, answered.actor, answered.key], [true, "job", 'arg:{"n":"a"}'], "the eviction answered")
+    assert.deepEqual([answered.restarted, answered.actor, answered.key, answered.cut], [true, "job", 'arg:{"n":"a"}', false], "the eviction answered: a call waiting on a function is no turn, so nothing cut (decision 708)")
     assert.deepEqual(await inFlight, { code: 0, out: ['"worked"'], err: [] }, "the call in flight hears its real end")
-    assert.match(s.err(), /\nshem: evicted job\/arg:\{"n":"a"\} in /, "said on serve's stderr")
+    assert.match(s.err(), /\nshem: evicted job\/arg:\{"n":"a"\} in [0-9.]+ s: no turn was under way, so the eviction cut nothing\n/, "said on serve's stderr")
     // (the version's eviction path is not reachable through serve)
     const outside = await fetch(`${url}/.shem/evict`, { method: "POST", body: JSON.stringify({ name: `counter/${key}` }) })
     assert.equal(outside.status, 404, "the eviction path is no route from outside")
@@ -180,6 +183,48 @@ await check("CLI-CF7 cloudflare-local's Durable Objects are SQLite-backed, as a 
   // (moved aside: a fresh store)
   renameSync(join(old, ".shem", "cloudflare"), join(old, ".shem", "cloudflare.kv"))
   assert.deepEqual(await shem(["call", "counter", '{"start":0}', "next", "--provider", "cloudflare-local"], { cwd: old }), { code: 0, out: ["1"], err: [] })
+})
+
+await check("CLI-CF9 shem try on cloudflare-local: a function whose implementation crashes ends each call interrupted over the wire (decision 636), each a finding (exit 1), the report the same as memory's; memory's crash is its log line on stderr; shem check -- try agrees, and shem check -- call on an actor whose handler crashes", async () => {
+  const NOT_BY_TRY = "interrupted, not by try (a crash or a provider stop; see the host's log)"
+  const args = ["try", "fn/crash", "--count", "2", "--seed", "1", "--json", "--yes"]
+  const onMemory = await shem([...args, "--provider", "memory"])
+  const onCloudflare = await shem([...args, "--provider", "cloudflare-local"])
+  assert.equal(onMemory.code, 1, `memory: findings exit 1 (${onMemory.err.join(" | ")})`)
+  assert.deepEqual([onCloudflare.code, onCloudflare.out], [onMemory.code, onMemory.out], "the same exit and report on both")
+  const report = JSON.parse(onMemory.out.join("\n"))
+  assert.equal(report.findings.length, 2, "every call a finding")
+  for (const f of report.findings) assert.deepEqual(f.end, { interrupted: NOT_BY_TRY })
+  assert.equal(onMemory.err.filter((l) => l.includes("crash: a defect; its call ends interrupted: Error: crash on purpose")).length, 2, `memory's crashes, its log on stderr: ${onMemory.err.join(" | ")}`)
+  // (shem check compares stdout exactly and stderr without notes and crash logs: memory's crash lines are no difference)
+  const checked = await shem(["check", "--providers", "memory,cloudflare-local", "--", "try", "fn/crash", "--count", "2", "--seed", "1", "--json"])
+  assert.equal(checked.code, 0, `check agrees: ${checked.out.join(" | ")}`)
+  assert.match(checked.out[0], /^agree: memory, cloudflare-local \(exit 1\)$/)
+  // (an actor's handler that throws: the same report, its actor and method first, so check agrees on it too)
+  const actorArgs = ["call", "counter", '{"start":0}', "crash"]
+  const actorOnMemory = await shem([...actorArgs, "--provider", "memory"])
+  assert.ok(actorOnMemory.err.some((l) => /^shem: error: counter\/.* crash: a defect; its call ends interrupted: .*handler crash on purpose/.test(l)), `memory's actor crash, the one report: ${actorOnMemory.err.join(" | ")}`)
+  const actorChecked = await shem(["check", "--providers", "memory,cloudflare-local", "--", ...actorArgs])
+  assert.equal(actorChecked.code, 0, `check agrees on an actor's crash: ${actorChecked.out.join(" | ")}`)
+  assert.match(actorChecked.out[0], /^agree: memory, cloudflare-local \(exit 1\)$/)
+})
+
+await check("CLI-CF10 a stopping turn's defects that are no crash of a call (its handler throws, it calls while stopping, what it ends with does not encode) are said alike on memory and cloudflare-local: shem check agrees, nothing filtered (decision 391)", async () => {
+  // (try --timeout stops each call, so the invocation's stopping turn runs; the defect's path names the invocation as
+  // <invocation>, not by the handle its caller's host made)
+  const rows = [
+    ["throws", /stopper\/arg:: a stopping handler crashed at \/throws\/<invocation>: stopping on purpose/],
+    ["calls", /stopper\/arg:: Call while stopping at \/calls\/<invocation>/],
+    ["misencodes", /stopper\/arg:: a stopping handler crashed at \/misencodes\/<invocation>: /]
+  ]
+  for (const [method, said] of rows) {
+    const command = ["try", "stopper", "null", method, "--count", "1", "--timeout", "500ms", "--json"]
+    const onMemory = await shem([...command, "--provider", "memory"])
+    assert.ok(onMemory.err.some((l) => said.test(l)), `${method}: the defect said on memory's stderr: ${onMemory.err.join(" | ")}`)
+    const checked = await shem(["check", "--providers", "memory,cloudflare-local", "--", ...command])
+    assert.equal(checked.code, 0, `${method}: check agrees: ${[...checked.out, ...checked.err].join(" | ")}`)
+    assert.match(checked.out[0], /^agree: memory, cloudflare-local \(exit 1\)$/, method)
+  }
 })
 
 await check("CLI-CF8 the runtime's own stderr lines (workerd's warnings) reach the command's stderr as Shem's note lines, with and without --json, which shem output-schema accepts, where workerd's line as it is fails", async () => {

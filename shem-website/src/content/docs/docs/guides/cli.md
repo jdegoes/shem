@@ -403,6 +403,7 @@ shem call counter '{"start":0}' add by=x
 | 3 | no application answered |
 | 4 | not authorized (401 or 403) |
 | 5 | not supported here (501) |
+| 6 | `try` only: every call was unavailable, so nothing was exercised |
 
 A usage mistake is in the command line, or names no actor, method or
 function, or gives a key or argument that does not decode. No
@@ -511,7 +512,8 @@ one. Where each provider lists from:
   token.
 - **Golem**: the component's `Shem<D>` agents, from one paged
   `workers/find` listing through Golem's REST API (at most 10,000 of
-  the component's agents: 503 beyond), each one's `created` its
+  the component's agents: beyond that, 501 unsupported, use `golem
+  agent list` instead; `shem calls` the same), each one's `created` its
   `createdAt` and no `active` (Golem keeps no last-active time); 501
   without `cleanup`. An actor whose key is longer than an agent id
   allows (kept as a hash) is not listed.
@@ -616,12 +618,12 @@ shem calls counter --kind submitted --json --url http://localhost:8787 \
 
 | Argument or flag | Meaning |
 | --- | --- |
-| (none) | every call the application keeps |
-| `<actor>` | calls to actors of that type |
-| `<actor> <key>` | calls to that actor, and what it serves now (`open`) |
+| (none) | every call the application keeps, but actors' timed calls |
+| `<actor>` | calls to actors of that type, but their timed calls |
+| `<actor> <key>` | calls to that actor (its timed calls too), and its `open` |
 | `fn/<name>` | that function's kept calls (a function has no key) |
 | `--state s` | `pending` (default), `ended` (receipts ended) or `all` |
-| `--kind k` | `submitted`, `triggered`, `timed` or `open` (repeatable) |
+| `--kind k` | `submitted`, `triggered`, `timed`, `open`, `unread`; repeats |
 | `--idempotency-key key` | only the calls made with that key |
 | `--limit n`, `--after cursor` | a page at a time, as `shem actors` |
 | `--json` | the route's document: each call with its receipt, key and times |
@@ -632,10 +634,25 @@ due time), its target and its handle. `--json` gives each call's
 `kind`, `target` (`{"actor","key","method"}` or `{"fn"}`), `handle`,
 `status`, `end` (its tag, not its value: `shem attach` reads that),
 `at`, `receipt` (as `submit` printed it, ready for `attach`),
-`idempotencyKey`, and `submitted` and `ended` times. A triggered or
+`idempotencyKey`, and `submitted` and `ended` times. On Golem, a queued
+call whose envelope names a protocol this Shem does not read (an agent
+of another Shem version) is listed as `unread`, never left out: its
+target is the agent (`{"agent","actor","key"}`), its handle Golem's
+idempotency key, and the line ends with its reason, `(protocol 4,
+unread)`. A queued call whose body Golem left out for its size is listed
+the same way, its handle the oplog index it was queued at and its
+reason `body not recorded by Golem (<bytes> bytes)`: Golem records no
+key for it, so its start cannot be matched, and it is listed while
+Golem still counts that many pending invocations for the agent. A
+queued wake-up of Shem's own is no call and is not listed. A triggered or
 timed call leaves the listing once it has run; a submitted one stays,
 ended, for as long as it can be attached. Listing changes nothing: no
-call runs, is applied or is removed because it was listed.
+call runs, is applied or is removed because it was listed. An actor's
+timed calls are listed one actor at a time, on every provider (they are
+kept with the actor, and listing them all would wake every actor): a
+wider listing leaves them out and says so on stderr, `shem: note: an
+actor's timed calls are listed one actor at a time: give actor and key`
+(`actorTimers` with `--json`).
 
 `--state ended` with `--kind timed` or `triggered` is refused (they are
 never ended: they leave once applied), as are `fn/<name>` with a key,
@@ -663,14 +680,15 @@ exit 5. Where each provider reads it:
   account REST API lists (the API token `shem actors` uses), else 501.
 - **Golem**: from the router's component's helper agents, listed by
   one paged `workers/find` listing through Golem's REST API: receipts
-  (each one's inbox, `submitted` its creation) and calls at a time made
-  through the router (each one's `ShemTimer`, with its reference);
+  (each one's inbox, `submitted` its creation), function calls at a
+  time (from the component's timer agents, each with its reference)
+  and, for one actor, its timed calls (from its own timers), whether
+  made through the router or by `triggerAt` inside an agent, each
+  until it fires or is cancelled;
   triggers waiting in an actor's invocation queue (`triggered`, with
   their idempotency keys and when they were queued as `submitted`),
   from the oplog of each actor agent with invocations queued; for one
-  actor, the invocations it serves. 501 without `cleanup`. Not listed:
-  an actor's own timers (`shem inspect` shows them) and a `triggerAt`
-  made inside an agent.
+  actor, the invocations it serves. 501 without `cleanup`.
 
 ## As it happens: `shem events`
 
@@ -813,6 +831,16 @@ Where each provider stands:
   logged shows its tag. A wire the agent sent itself, or a timer's,
   shows its kind and handle. A body Golem left out (an entry over its
   size limit, with `-- --omit-payloads`) shows as `{"omitted": <bytes>}`.
+  A call whose envelope names a protocol this Shem does not read (an
+  agent of another Shem version) is a turn of its own, or a wire sent,
+  named `{"unread": "protocol 4, unread"}`: never skipped, and never
+  read as this Shem's protocol. `shem events --golem` prints it as an
+  event of its own, `"wire": "unread"`. Shem's own wake-ups (a waker's
+  `~tick`, a kept end let go, `~receipts`, and the provider's other
+  control wires) are no turn, no wire sent and no event, as Shem's
+  wake-ups are on Cluster and Cloudflare: a timer a wake-up fires is a
+  turn of its own, and a wire sent to arrive later (`~later`) shows as
+  the wire it carries.
   The history starts where the oplog starts, at the agent's creation;
   one that starts later says so on stderr. With `--golem`, `--raw` prints
   the oplog's entries as Golem gives them (`--after` an entry's index,
@@ -972,20 +1000,23 @@ shem try counter '{"start":0}' add     # one actor, every case in order
 
 Take a function whose argument is a string, `{ num: number }` or
 `{ list: number[] }`, which fails with `"empty"` on an empty string and,
-by a bug, defects on every list:
+by a bug, crashes on every list:
 
 ```sh
 shem try fn/parse --count 12 --seed 815
+# shem: error: parse: a defect; its call ends interrupted: Error: lists
+#   are not parsed          (stderr: the host's log, once per crash)
 # fn/parse, seed 815, 12 calls
-# union member string              4  result 3  error 1  defect 0
-# union member { num: number }     4  result 4  error 0  defect 0
-# union member { list: number[] }  4  result 0  error 0  defect 4
-# empty string                     1  result 0  error 1  defect 0
-# non-empty string                 3  result 3  error 0  defect 0
-# .list: empty array               1  result 0  error 0  defect 1
-# .list: one element               1  result 0  error 0  defect 1
+# union member string              4  result 3  error 1  interrupted 0  defect 0
+# union member { num: number }     4  result 4  error 0  interrupted 0  defect 0
+# union member { list: number[] }  4  result 0  error 0  interrupted 4  defect 0
+# empty string                     1  result 0  error 1  interrupted 0  defect 0
+# non-empty string                 3  result 3  error 0  interrupted 0  defect 0
+# .list: empty array               1  result 0  error 0  interrupted 1  defect 0
+# .list: one element               1  result 0  error 0  interrupted 1  defect 0
 # finding: case 3 (seed 815), union member { list: number[] },
-#   .list: empty array: defect "the implementation failed unexpectedly"
+#   .list: empty array: interrupted, not by try (a crash or a provider
+#   stop; see the host's log)
 #   shem call fn/parse '{"list":[]}'
 # ...                      (exit 1)
 ```
@@ -1010,12 +1041,29 @@ shem try fn/parse --count 12 --seed 815
   disagree, or the generator is wrong); timed out (a call past
   `--timeout`, stopped). A stream is read to its end, or stopped after
   `--max-elements` (default 100) and counted as stopped.
-- **Findings.** Defects, refusals and timeouts, each with its case, the
+- **Findings.** Defects, interruptions `try` did not ask for, refusals
+  and timeouts, each with its case, the
   seed, its shape classes, its argument (and a fresh actor's key) and
   the `shem call` line that repeats it (with the `--app`, `--url` or
   `--target` that `try` was given; a fresh actor's as the actor its
-  constructor's argument names). Exit 1 if there is one, else 0: errors
-  and interruptions are no finding.
+  constructor's argument names). Exit 1 if there is one, else 0: a
+  typed error is no finding. `try` interrupts none of its calls, so an
+  interruption is a crash (an implementation that crashes ends its call
+  interrupted, on every provider, its defect logged on the host) or a
+  provider stop: the finding says so, the same on every provider. A
+  defect finding is the server's own 500 without `unavailable`: a
+  result its Schema refuses, or a failure of the server itself. In
+  process (memory, SQLite) the crash is the host's log line on `try`'s
+  stderr.
+- **Unavailable calls.** An `Unavailable` is the provider's state, not
+  your code's, so it is never a finding, whether its call ran or not.
+  `try` reads it from the answer's body (a 503, or a 500 or a stream's
+  last line carrying `unavailable`). Each is listed apart: a line
+  `N calls unavailable (not exercised)`, then one per call, such as
+  `unavailable: case 3 (seed 1), true: fn/slow Exhausted (ran: false)`;
+  `--json` lists them as `unavailable`, each with its case, shape, input,
+  `kind`, `name`, `reason`, `ran` and `via`. They do not make the exit
+  1. When every call was unavailable, nothing was exercised: exit 6.
 - **Actors.** `try <actor> <method>` creates a fresh actor per case
   (`POST /<actor>`), its constructor's argument generated too, its
   classes named `key: ...` and `argument: ...`; `try <actor> <key>
@@ -1036,7 +1084,8 @@ and `repeat`):
 ```sh
 shem try fn/parse --count 12 --seed 815 --json | jq -c '.findings[0]'
 # {"case":3,"shape":"union member { list: number[] }, .list: empty array",
-#  "argument":{"list":[]},"end":{"defect":"the implementation failed unexpectedly"},
+#  "argument":{"list":[]},"end":{"interrupted":"interrupted, not by try (a crash
+#  or a provider stop; see the host's log)"},
 #  "repeat":"shem call fn/parse '{\"list\":[]}'"}
 ```
 
@@ -1110,16 +1159,28 @@ cloudflare-local  exit 0
   prints the same key twice differs from one that prints two keys.
   Nothing else is normalized: an error's words and JSON, the order of
   stream elements and the exit code must agree. `shem: note:` lines are
-  shown on stderr, named by provider, and not compared.
+  shown on stderr, named by provider, and not compared, nor is a crash's
+  log line, a function's or an actor handler's (`shem: error: <what
+  crashed>: a defect; its call ends interrupted: ...`), which only a
+  provider in process (memory, SQLite) prints. Every other stderr line
+  is compared, and all of stdout.
 - **Not starting.** A provider that cannot start (its tool or package
   missing, Miniflare failing, `--timeout` passed: default `60s`, `5m`
   for golem-local) is named on stderr (`shem: cloudflare-local could
   not start: ...`) and check exits 3, the other providers' verdict still
   on stdout. `all` leaves out a provider whose check fails (its tool or
   package missing), with a note.
-- **With `try`.** `shem check -- try fn/parse --seed 7 --json` compares
-  the findings of the same generated calls on each provider; `try` asks
-  for no confirmation there, the store being check's own.
+- **With `try`.** `shem check -- try fn/parse --json` compares the
+  findings of the same generated calls on each provider; `try` asks for
+  no confirmation there, the store being check's own. Given no
+  `--seed`, `try` would pick a fresh seed on each provider, and its
+  reports could never agree, so check picks one seed, gives it to every
+  provider and says it on stderr (`shem: note: try's seed 381204, the
+  same on every provider (give --seed to choose it)`); with `--json`,
+  the verdict's `command` carries `--seed 381204`. A `--seed` you give
+  is used as it is, so `--seed 7` repeats a run. The law: on providers
+  that behave alike, `check -- try` agrees whether or not a seed is
+  given.
 
 With `--json` (check's own; the command's goes after `--`), one object:
 `command`, `agree` (the providers that ran agree), `differ` (`exit`,
@@ -1179,9 +1240,13 @@ caller): with the module `trigger` refuses it, and without it, over
 exit 2. `submit` prints a receipt, and `attach` takes one (a JSON word,
 `@file` or `@-`) and waits for the outcome as `call` does. A 202 exits
 0. Only an actor's method has receipts: `shem submit fn/<name>` is a
-mistake. A receipt whose handle was never submitted ends interrupted
-(`{"interrupted":true}`, exit 1), as over HTTP (409): the server cannot
-tell it from a call cut off.
+mistake. A receipt with no record (its handle never submitted, or its
+record deleted after its retention) fails with `ReceiptNotFound`
+(`{"error":{"_tag":"ReceiptNotFound",...}}`, exit 2), as over HTTP
+(404). Over `--url`, a call that runs past one request's 50 s bound is
+answered "still running", and `attach` (and `shem mcp`'s `attach`)
+attaches again until the end, so a long call prints its outcome once
+(see [HTTP](/docs/guides/http/#long-calls-still-running)).
 
 Each of these leaves something behind in the application's provider: an
 actor, a kept call, a timer. In process, the application lives only as
@@ -1293,14 +1358,18 @@ a fired timer's record may add `"fired"`, its time.
 It keeps one law, on every provider: after `{"cancelled":true}` the call
 never runs, on that provider, after any restart, at-least-once delivery
 included; after `{"cancelled":false}` it ran, runs, or never existed. A
-cancel never stops a call that has begun (that is
-[`shem cancel`](#cancelling-a-submitted-call-shem-cancel), for a
+cancel never stops a call that has begun, and nothing else does: a
+triggered call has no receipt, so a function's call that has begun runs
+to its end on every provider (a submitted call is stopped by
+[`shem cancel`](#cancelling-a-submitted-call-shem-cancel), by its
 receipt), and a cancel raced against the firing answers `true` exactly
 when the call never runs.
 
 - **Finding timers.** [`shem calls --kind timed`](#what-is-kept-shem-calls)
   lists each pending timer with its reference (`--json`), due time and
-  idempotency key; `shem inspect` shows an actor's timers with their ids.
+  idempotency key, an actor's with its actor and key given (`shem calls
+  counter '{"start":0}' --kind timed`); `shem inspect` shows an actor's
+  timers with their ids.
 - **Confirmation.** Off a terminal it needs `--yes`; on one (stdin and
   stderr) it asks `cancel the timer <id> of <target>? [y/N]` on stderr,
   and any answer but `y` cancels nothing (exit 2).
@@ -1507,9 +1576,12 @@ shem: reload failed: src/counter.ts(12,3): error TS2322 ...;
 ```
 
 A new version whose Layer fails to start leaves none running: until the
-next good change, every request is answered 503 with a plain-text body
-(so a `shem` client exits 3, "what answered is not Shem"), and `dev`
-keeps watching.
+next good change, every request is answered 503, an `Unavailable`
+`NotStarted` (`ran: false`: nothing reached an application) naming the
+actor or function the request's path addresses, else Shem's own
+`version switcher (shem dev)`. A `shem` client exits 1 with it, `shem
+try` lists such calls as unavailable (exit 6 if none was exercised),
+and `dev` keeps watching.
 
 **For agents.** With `--json`, stdout gets `serve`'s start object, then
 one line per reload, so an agent can wait for the reload it caused:
@@ -1591,22 +1663,32 @@ its provider can:
 - **cloudflare-local** (`shem serve --provider cloudflare-local`): the
   actor's Durable Object evicted, as Cloudflare evicts one: what it had
   not committed is lost, and it is restored from its storage when next
-  reached; a call in flight on it reconnects and hears its real end.
-  Graceful and `--crash` are the same there. The whole application is
+  reached; a call in flight on it that was stored reconnects and hears
+  its real end. Graceful and `--crash` are the same there. `"cut"` is
+  whether a turn of the object's was under way, read in the same
+  synchronous step as the eviction (the Worker and the object share an
+  isolate in Miniflare, which this relies on). The whole application is
   Miniflare stopped and started over its kept storage.
 - **golem-local** (`shem serve --provider golem-local`): the actor's
   agent on the server `serve` deployed to, interrupted and resumed, or
   with `--crash` a simulated crash, as the Golem form below does, and
   with the same `"cut"`; `serve` says each on its stderr
-  (`shem: restarted ShemCounter("arg:\"a\"") in 0.3 s: it was idle,
-  so Golem cut nothing`). A Golem command that fails exits 3, naming it.
+  (`shem: restarted ShemCounter("arg:\"a\"") in 0.3 s: Golem's oplog
+  records no interruption, so it cut nothing`). A Golem command that
+  fails exits 3, naming it.
 - **Golem**: with `-L`, `-C` or `-E <env>` (no `--url`), a pass-through
   to the Golem CLI on the actor's agent (`Shem<Actor>("<key>")`):
   `golem agent interrupt` then `resume`, or `golem agent simulate-crash`
-  with `--crash`. Golem ignores both for an idle agent, and Shem's actor
-  agents are idle between turns, so `restart` reads the agent's status
-  first and, when it was not running, answers `"cut": false` with a note
-  that Golem cut nothing. A non-local environment needs `--yes`, and
+  with `--crash`. `"cut"` is read from the agent's oplog after the
+  command: `true` when it records an interruption after the index read
+  before it. Golem drops an interrupt of an idle agent and records
+  nothing, and Shem's actor agents are idle between turns, so a restart
+  between turns answers `"cut": false` with a note. With `--crash` it is
+  `null`, with a note: Golem keeps no record of a simulated crash, so
+  whether it cut an invocation cannot be told. An actor answers before
+  its invocation's tail ends, so a restart right after an answer may
+  cut that tail, and answer `"cut": true`. A non-local environment needs
+  `--yes`, and
   `--dry-run` prints the Golem commands without running them:
 
 ```sh
@@ -1630,12 +1712,22 @@ shem restart --url http://localhost:8787
 #  "kept":{"requests":0,"triggers":0,"timers":1,"functionCalls":1}}
 ```
 
-**Exit codes.** 0 restarted (also `"cut": false`); 2 a usage mistake
+`"cut"` means the same on every provider: a turn was under way and the
+restart cut it. A call waiting on a function is not a turn, and gives
+`"cut": false`. A cut turn's work resumes, with its effect once, as
+Golem replays and finishes it. **Known defect (ticket 125):** on
+cloudflare-local a turn cut before its first write loses its invoke:
+its caller hears Interrupted, the effect happens zero times, and only a
+retry with the call's idempotency key applies it.
+
+**Exit codes.** 0 restarted (also `"cut": false` or `null`); 2 a usage mistake
 (no `--url`; a server without the restart route; the one-actor form
 where it is not offered; an application on memory; a key that is not a
 key; a non-local Golem environment without `--yes`); 3 the server
-cannot be reached, or the new application did not start (the server
-then answers 503 in plain text until restarted again or stopped); 1 a
+cannot be reached, the new application did not start (the server
+then answers 503, an `Unavailable` `NotStarted`, until restarted again
+or stopped), or the application behind `serve` on golem-local refused
+one actor's restart (502, naming why); 1 a
 Golem command that failed, or anything unforeseen.
 
 ## Deploying to Cloudflare: `shem deploy cloudflare`
@@ -1837,7 +1929,7 @@ code and make the first requests wait for the load. Shem's deploy
 new deployment until each changed component's new revision has loaded,
 falls back to switching back and forward when it cannot hold it, checks
 that each component answers with the new revision, and then moves
-Shem's actor agents (and idle function workers) to it, as the
+every Shem agent to it by snapshot, as the
 [Golem provider](/docs/providers/golem/) describes.
 
 | Flag | Meaning |
@@ -1847,6 +1939,7 @@ Shem's actor agents (and idle function workers) to it, as the
 | `-E <env>` | a named environment of `golem.yaml` |
 | `--plan` | say what would change (`golem deploy --plan`); change nothing |
 | `--skip-agent-updates` | leave Shem's agents on their revisions |
+| `--drain-bound <s>` | the drain's bound across Shem's protocol (120) |
 | `--entry <file>` | your own agent entry, in place of the generated one |
 | `--yes` | do not ask before deploying |
 | `--json` | print the deployment as JSON |
@@ -1891,6 +1984,24 @@ milliseconds the new deployment was current before the switch back,
 when the fallback ran. `--target <name>` records the URL and the
 platform in that [named target](#named-targets---target).
 
+**Across a change of Shem's protocol** the deploy drains first
+([Deploys](/docs/guides/deploys/#on-golem-the-deploy-drains-first)): it
+shuts a gate, so every new request is answered 503 `Deploying` with a
+`Retry-After`, waits until nothing is in flight (at most
+`--drain-bound`, 120 s by default), then deploys, moves every agent and
+lifts the gate. Callers get 503 `Deploying` for up to the drain bound
+and the move. Such a deploy must go through `shem deploy golem`: after a
+bare `golem deploy`, the new code answers 503 `Deploying` until `shem
+deploy golem` has moved the agents. Every environment it deploys to
+needs a default for the gate's secret in `golem.yaml` (the one `deploy`
+writes has it for `local` and `cloud`):
+
+```yaml
+secretDefaults:
+  local:
+    shemDeploy: "{}"
+```
+
 With `--skip-agent-updates` the agents stay on their revisions, and the
 deploy says `agent updates skipped` on stderr. The router still moves an
 actor's agent it addresses; an actor reached only by other actors,
@@ -1912,10 +2023,14 @@ set.
 Shem agent moved (or `--skip-agent-updates`); or the plan printed. 1
 the deploy failed: `golem deploy` failed (a component's build included),
 the earlier deployment is still current (stderr names the `golem deploy
---revision <n>` that switches forward), or the deployment is current but
-some agent was not moved (each named on stderr and in `agents.failed`;
-the URL is still printed). 2 a usage mistake: the command line (`-L`,
-`-C` and `-E` together, `--plan` with `--skip-agent-updates`, `--url`,
+--revision <n>` that switches forward; run `shem deploy golem` again
+after it, to move the agents), the deployment is current but some agent
+was not moved (each named on stderr and in `agents.failed`; the URL is
+still printed), or the work in flight did not end within
+`--drain-bound` (each agent still in flight named with how long;
+nothing deployed). 2 a usage mistake: the command line (`-L`, `-C` and
+`-E` together, `--plan` with `--skip-agent-updates` or `--drain-bound`,
+`--drain-bound` not more than 0, `--url`,
 `-H`, `--provider`, `--entry` with `--app`), a module with its
 provider, no module (and no `golem.yaml`, or one whose component is
 generated), a module the generated component cannot bundle, `--entry`
@@ -1925,8 +2040,10 @@ environment, not on a terminal without `--yes`, `golem` missing or not
 Golem 1.6, shem-golem not installed, or a build that left a Golem Effect
 SDK (`@golemcloud/effect-golem`) other than the one Shem supports, 2.0.5
 (Golem 1.6.5's build checks a project's dependencies and may move it;
-the deploy builds first, and refuses before anything is uploaded), each
-with how to fix it. 3
+the deploy builds first, and refuses before anything is uploaded), or a
+`golem.yaml` that gives the environment no default for the deploy
+gate's secret, `shemDeploy` (the lines to add said, before anything is
+built), each with how to fix it. 3
 no Golem server answered, or the application did not start on Golem:
 its Layer failed as the component initialized (`shem: the application
 did not start on Golem: <why>`). The deploy does not wait for a load
@@ -2058,11 +2175,19 @@ to it. `<to>` is a deployment revision as `deployments golem` prints
 it; left out, it is the latest deployment before the current one.
 Golem's rollback switches the environment and loads nothing. Then the
 deploy's own move runs (the same step `shem deploy golem` ends with):
-every Shem actor's agent not on the rolled-back revision of its
-component, newer or older, gets a manual update to it, from Shem's
-snapshot, applied when the agent next wakes, and each idle function
-worker gets an automatic one. Until the move reaches an agent, it
+every Shem agent (actor, function worker or Shem helper) not on the
+rolled-back revision of its component, newer or older, gets a manual
+update to it, from its snapshot, applied when the agent is next
+idle. Until the move reaches an agent, it
 serves its code where it is, as after a deploy.
+
+Across a change of Shem's protocol it goes through the deploy's gate
+([Deploys](/docs/guides/deploys/#rolling-back-across-a-protocol)): it
+shuts the gate and drains before the switch, at most `--drain-bound <s>`
+(120 by default; a drain that does not end switches nothing, exit 1),
+and lifts the gate once the move has finished. `<to>` naming the
+current deployment finishes the move of a rollback whose process died
+after its switch; otherwise it is a usage mistake.
 
 ```sh
 shem rollback golem -L --yes
@@ -2191,7 +2316,8 @@ trigger {"function":"double","argument":2,"at":"2026-12-24T09:00:00Z"}
 
 Anything not done is a tool error (`isError`), never the server's end:
 the wire's body with its status (`{"status":422,"error":"nope"}`, a
-400's `issues`, `{"interrupted":true}`, a defect's 500), with `hint` on
+400's `issues`, `{"interrupted":true}`, also for a crashed
+implementation, a defect's 500), with `hint` on
 a 404 (`did you mean counter?`), as `shem` says it on stderr. A mistake
 in the input (both `key` and `id`, neither, `elements` for a method
 that does not receive, a field the tool does not have) is a 400 in
@@ -2224,7 +2350,9 @@ not offered, since a deployment has no route that lists its API, and
 the start line says so.
 
 **Output and exit codes.** stdout carries MCP's JSON-RPC only; the
-start line and any `shem:` message go to stderr, nothing per call. 0
+start line and any `shem:` message go to stderr, as do the
+application's logs (a crash logged on the host, its own `Effect.log`),
+each a `shem:` line; nothing else per call. 0
 when the client closes stdin (the Layer's scope closed); 2 a usage
 mistake at start (no module and no `--url`, a bad `--url`,
 `--max-elements` under 1, `--json`, `--idempotency-key` or `--at`, which

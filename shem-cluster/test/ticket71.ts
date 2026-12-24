@@ -21,6 +21,14 @@ import { portBlock } from "./ports.js"
 import { tempDir } from "./temp.js"
 
 let failed = false
+/** `fetch`, its failure naming the request (method, port, path) and its cause's code: a reset connection says which. */
+const namedFetch = (input: string | Request, init: RequestInit = {}) => {
+  const url = new URL(typeof input === "string" ? input : input.url)
+  const method = init.method ?? (typeof input === "string" ? "GET" : input.method)
+  return fetch(input, init).catch((e: Error & { cause?: { code?: string; message?: string } }) => {
+    throw new Error(`${method} :${url.port}${url.pathname}${url.search}: ${e.message} (${e.cause?.code ?? "no code"}: ${e.cause?.message ?? ""})`, { cause: e })
+  })
+}
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "150 seconds") => Effect.gen(function* () {
   const exit = yield* Effect.exit(Effect.timeout(body, limit as never))
   if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
@@ -64,7 +72,7 @@ const body = Effect.gen(function* () {
   yield* Layer.buildWithScope(ShemCluster.host({ ...hosting, runner: { port: base + 10 }, http: { port: httpA } }) as never, first)
   yield* Layer.buildWithScope(ShemCluster.host({ ...hosting, runner: { port: base + 15 }, http: { port: httpB, inspection } }) as never, first)
   const req = (port: number, path: string, init: RequestInit = { method: "POST" }) =>
-    Effect.promise(() => fetch(`http://127.0.0.1:${port}${path}`, init).then(async (r) => ({ status: r.status, text: await r.text(), timer: r.headers.get("shem-timer") })))
+    Effect.promise(() => namedFetch(`http://127.0.0.1:${port}${path}`, init).then(async (r) => ({ status: r.status, text: await r.text(), timer: r.headers.get("shem-timer") })))
   const key = (start: number) => `arg:${JSON.stringify({ start })}`
   const path = (start: number) => `/t71counter/${encodeURIComponent(key(start))}`
   const get = (port: number, start: number) => Effect.map(req(port, `${path(start)}/get`), (r) => { assert.equal(r.status, 200, r.text); return JSON.parse(r.text) as number })
@@ -89,7 +97,8 @@ const body = Effect.gen(function* () {
   const cancelPath = (ref: Ref) => ref.function !== undefined ? `/fn/${encodeURIComponent(ref.function)}/timers/${encodeURIComponent(ref.timer)}/cancel`
     : `/${ref.actor!.actor}/${encodeURIComponent(ref.actor!.key)}/${ref.method}/timers/${encodeURIComponent(ref.timer)}/cancel`
   const cancel = (port: number, ref: Ref) => Effect.map(req(port, cancelPath(ref)), (r) => { assert.equal(r.status, 200, r.text); return JSON.parse(r.text) as unknown })
-  const calls = () => Effect.map(req(httpB, "/?calls&state=pending", { headers: auth }), (r) => {
+  // (an actor's timed calls with that actor in scope, `start`; a wider listing lists the functions', decision 391)
+  const calls = (start?: number) => Effect.map(req(httpB, `/?calls&state=pending${start === undefined ? "" : `&actor=t71counter&key=${encodeURIComponent(key(start))}`}`, { headers: auth }), (r) => {
     assert.equal(r.status, 200, r.text)
     return (JSON.parse(r.text) as { calls: Array<{ kind: string; target: unknown; at?: string; timer?: Ref }> }).calls
   })
@@ -113,7 +122,7 @@ const body = Effect.gen(function* () {
   const pendingAdd = yield* addAt(httpA, 0, 5, due)
   const pendingFn = yield* remindAt(httpA, "pending", due)
   const control = yield* addAt(httpA, 1000, 7, due)   // (never cancelled: it runs after the restart)
-  const listed = yield* calls()
+  const listed = [...(yield* calls()), ...(yield* calls(0))]
   const timed = (ref: Ref) => listed.find((c) => c.timer?.timer === ref.timer)
   assert.deepEqual(timed(pendingAdd)?.timer, pendingAdd, "the listing carries the actor's timer reference")
   assert.deepEqual(timed(pendingFn)?.timer, pendingFn, "and the function's")
@@ -127,7 +136,7 @@ const body = Effect.gen(function* () {
   assert.deepEqual(yield* cancel(httpB, pendingFn), { cancelled: true })
   assert.deepEqual(yield* cancel(httpA, pendingAdd), { cancelled: false }, "a second cancel")
   assert.deepEqual(yield* cancel(httpA, pendingFn), { cancelled: false }, "a second cancel of the function's")
-  const after = yield* calls()
+  const after = [...(yield* calls()), ...(yield* calls(0)), ...(yield* calls(1000))]
   assert.ok(!after.some((c) => c.timer?.timer === pendingAdd.timer || c.timer?.timer === pendingFn.timer), "a cancelled timer is not listed")
   assert.ok(after.some((c) => c.timer?.timer === control.timer), "the control still is")
   assert.deepEqual(yield* inspect(0), [], "nor inspected")

@@ -40,9 +40,9 @@ const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
   const m = new Map<string, string>()
   const st: { refuseOutcome: boolean; refused: number; clients: string | undefined } = { refuseOutcome: false, refused: 0, clients: undefined }
   const base = {
-    save: (k: string, v: string) => Effect.sync(() => { m.set(k, v) }), load: (k: string) => m.get(k),
-    // (the store refuses the first record save that holds an outcome)
-    saveClients: (j: string) => Effect.sync(() => { if (st.refuseOutcome && j.includes("\"outcome\"")) { st.refuseOutcome = false; st.refused++; throw new Error("the store is busy") } st.clients = j }),
+    // (the store refuses the first record save that holds an outcome: one entry per record, ticket 32)
+    save: (k: string, v: string) => Effect.sync(() => { if (k.startsWith("~receipt") && st.refuseOutcome && v.includes("\"outcome\"")) { st.refuseOutcome = false; st.refused++; throw new Error("the store is busy") } m.set(k, v) }), load: (k: string) => m.get(k),
+    saveClients: (j: string) => Effect.sync(() => { st.clients = j }),
     loadClients: () => st.clients
   }
   const store: ShemProvider.Store["Service"] = listed ? { ...base, ids: () => [...m.keys()], remove: (k: string) => Effect.sync(() => { m.delete(k) }) } : base
@@ -88,9 +88,9 @@ const adv2 = (listed: boolean) => silently(Effect.gen(function* () {
   const m = new Map<string, string>()
   const st: { refuseFirst: boolean; refused: number; clients: string | undefined } = { refuseFirst: false, refused: 0, clients: undefined }
   const base = {
-    save: (k: string, v: string) => Effect.sync(() => { m.set(k, v) }), load: (k: string) => m.get(k),
-    // (the store refuses the first record save that holds the first element)
-    saveClients: (j: string) => Effect.sync(() => { if (st.refuseFirst && j.includes("\"elements\":[1]")) { st.refuseFirst = false; st.refused++; throw new Error("the store is busy") } st.clients = j }),
+    // (the store refuses the first record save that holds the first element: one entry per record, ticket 32)
+    save: (k: string, v: string) => Effect.sync(() => { if (k.startsWith("~receipt") && st.refuseFirst && v.includes("\"elements\":[1]")) { st.refuseFirst = false; st.refused++; throw new Error("the store is busy") } m.set(k, v) }), load: (k: string) => m.get(k),
+    saveClients: (j: string) => Effect.sync(() => { st.clients = j }),
     loadClients: () => st.clients
   }
   const store: ShemProvider.Store["Service"] = listed ? { ...base, ids: () => [...m.keys()], remove: (k: string) => Effect.sync(() => { m.delete(k) }) } : base

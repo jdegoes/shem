@@ -1,13 +1,13 @@
 // The mid-call bound on Cloudflare (`MID_CALL_BOUND`, `host`'s `midCallBound`), on Miniflare: a caller over HTTP whose
 // function object is evicted mid-call, every reconnect then refused (answered with a body that fails at once, as a
 // request cut off is), ends at its bound, counted from the loss: it hears interruption if it had elements of the call,
-// or Unavailable (NotStarted, ran: 500 with its body) if it had none, as on Effect Cluster
+// or Unavailable (Unconfirmed, ran: 500 with its body) if it had none, as on Effect Cluster
 // (code/shem-cluster/test/mid-call-bound.ts). (It kept trying for 40 tries or 10 minutes before decision 485.) The bound is the
 // default here (60 s); reconnect-bounds.mjs RB-CF3 checks one set on `host`.
 //
 //   MCB-CF1  elements, then the object lost and never reached again: interruption, no sooner than the bound after the
 //            eviction; how long past it, said.
-//   MCB-CF2  no element (a call that streams nothing), the same: Unavailable NotStarted, ran, no sooner than the bound.
+//   MCB-CF2  no element (a call that streams nothing), the same: Unavailable Unconfirmed, ran, no sooner than the bound.
 //   MCB-CF3  a `midCallBound` that is not a duration greater than zero and at most 15 minutes (`END_KEPT`, how long an
 //            end is kept for a caller away) is refused by `host`, naming it.
 //
@@ -120,12 +120,12 @@ try {
       assert.ok(took >= BOUND, `it gave up ${took} ms after the eviction, before its bound of ${BOUND} ms`)
       return `${elements} element(s); interrupted ${took} ms after the eviction, ${took - BOUND} ms past the bound`
     }],
-    ["MCB-CF2 a caller that has had no element, its object then lost and never reached again, hears Unavailable, NotStarted, ran, at the mid-call bound, not before", async () => {
+    ["MCB-CF2 a caller that has had no element, its object then lost and never reached again, hears Unavailable, Unconfirmed, ran, at the mid-call bound, not before", async () => {
       const { got, took } = await lostForGood("none", true, async () => (await runs("none")).length > 0)
       const u = JSON.parse(got.text.trim().split("\n").at(-1)).unavailable
-      assert.deepEqual([u?.kind, u?.name, u?.reason?._tag, u?.ran], ["function", "manymcb", "NotStarted", true], got.text.slice(0, 400))
+      assert.deepEqual([u?.kind, u?.name, u?.reason?._tag, u?.ran], ["function", "manymcb", "Unconfirmed", true], got.text.slice(0, 400))
       assert.ok(took >= BOUND, `it gave up ${took} ms after the eviction, before its bound of ${BOUND} ms`)
-      return `Unavailable NotStarted, ran, ${took} ms after the eviction, ${took - BOUND} ms past the bound`
+      return `Unavailable Unconfirmed, ran, ${took} ms after the eviction, ${took - BOUND} ms past the bound`
     }]
   ]
   await Promise.all(checks.map(async ([name, f]) => { try { const said = await f(); console.error = saved; report(`${name} (${said})`); console.error = () => {} } catch (e) { report(name, e) } }))

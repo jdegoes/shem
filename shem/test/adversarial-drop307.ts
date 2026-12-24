@@ -163,10 +163,11 @@ const leftovers = (sys: LocalSystem, store: StoreSvc | undefined): Array<string>
   return out
 }
 /** A submitted call's stored record: the elements it holds. */
-const storedRecords = (store: StoreSvc): Array<{ elements: Array<unknown>; outcome?: unknown }> => {
-  const j = store.loadClients?.()
-  return j ? (JSON.parse(j) as Array<[string, { elements: Array<unknown>; outcome?: unknown }]>).map(([, r]) => r) : []
-}
+// (one entry per record, ticket 32: in the store's receipts, SQLite's own table, by handle; else `~receipt/<handle>`)
+const storedRecords = (store: StoreSvc, handle: string | undefined): Array<{ elements: Array<unknown>; outcome?: unknown }> =>
+  store.receipts !== undefined
+    ? (() => { const v = handle === undefined ? undefined : store.receipts.load(handle); return v ? [JSON.parse(v) as { elements: Array<unknown>; outcome?: unknown }] : [] })()
+    : (store.ids?.() ?? []).filter((k) => k.startsWith("~receipt/")).flatMap((k) => { const v = store.load(k); return v ? [JSON.parse(v) as { elements: Array<unknown>; outcome?: unknown }] : [] })
 
 // ---------------------------------------------------------------- one case on memory, memory-durable or SQLite
 
@@ -189,6 +190,7 @@ const onLocal = (d: Direction, p: Prov, r: Restart): Effect.Effect<Array<string>
   const hold = reorder(sysOf(), d, restart)
   let heard: ReadonlyArray<unknown> = []
   let attachLater: Effect.Effect<ReadonlyArray<unknown>, unknown, any> | undefined
+  let submitted: string | undefined
   const body = Effect.gen(function* () {
     if (d === "yield to a parent") yield* inCtx(Actor.client(Par)().go())
     if (d === "send to a request") yield* inCtx(Actor.client(Snd)().go())
@@ -199,6 +201,7 @@ const onLocal = (d: Direction, p: Prov, r: Restart): Effect.Effect<Array<string>
     if (d === "yield to a call" && !restart) heard = yield* inCtx(Ch.runCollect(Actor.client(Src)().feed(2)))
     if (d === "yield to a receipt") {
       const receipt = yield* inCtx(Actor.client(Src)().feed.submit(2))
+      submitted = receipt.handle
       attachLater = Effect.flatMap(Invocation.attach(Src)(receipt), (call) => Ch.runCollect(call))
     }
     yield* Effect.sleep(50)
@@ -232,7 +235,7 @@ const onLocal = (d: Direction, p: Prov, r: Restart): Effect.Effect<Array<string>
     const want = d === "yield to a call" && restart ? "[1]" : "[1,2]"
     if ((d === "yield to a call" || d === "yield to a receipt") && JSON.stringify(heard) !== want) wrong.push(`the caller heard ${JSON.stringify(heard)}, not ${want}`)
     if (d === "yield to a receipt" && store) {
-      const recs = storedRecords(store)
+      const recs = storedRecords(store, submitted)
       if (recs.length !== 1 || JSON.stringify(recs[0]!.elements) !== "[1,2]" || recs[0]!.outcome === undefined) wrong.push(`the stored record: ${JSON.stringify(recs)}`)
     }
     wrong.push(...leftovers(sysOf(), store))

@@ -56,6 +56,9 @@
               "type": "null"
             }
           ]
+        },
+        "actorTimers": {
+          "type": "string"
         }
       },
       "required": [
@@ -63,7 +66,7 @@
         "next"
       ],
       "additionalProperties": true,
-      "description": "calls --json (and GET /?calls): a page of the calls the provider keeps, timed calls first by due time, then the rest by handle, and the cursor of the next page (--after), null on the last"
+      "description": "calls --json (and GET /?calls): a page of the calls the provider keeps, timed calls first by due time, then the rest by handle, and the cursor of the next page (--after), null on the last; actorTimers, on a listing wider than one actor, says that actors' timed calls are listed one actor at a time (actor and key), on every provider"
     },
     "Cancelled": {
       "type": "object",
@@ -670,7 +673,8 @@
             "invoke",
             "call",
             "element",
-            "end"
+            "end",
+            "unread"
           ]
         },
         "method": {
@@ -687,6 +691,9 @@
             "interrupted",
             "defect"
           ]
+        },
+        "unread": {
+          "type": "string"
         }
       },
       "required": [
@@ -696,7 +703,7 @@
         "wire"
       ],
       "additionalProperties": true,
-      "description": "events (and each line of GET /?events): one wire delivered to an actor, or an element or end an actor's invocation answered a caller that is no actor: when it was seen (ISO 8601), the actor type and key, the wire's kind, an invoke's method, the handle where the wire has one, an end's tag (never its value)"
+      "description": "events (and each line of GET /?events): one wire delivered to an actor, or an element or end an actor's invocation answered a caller that is no actor: when it was seen (ISO 8601), the actor type and key, the wire's kind, an invoke's method, the handle where the wire has one, an end's tag (never its value); wire unread, named in unread (\"protocol 4, unread\"), for one the provider's log holds and does not read"
     },
     "History": {
       "type": "object",
@@ -803,6 +810,9 @@
                   }
                 ]
               },
+              "unread": {
+                "type": "string"
+              },
               "to": {
                 "type": "string"
               }
@@ -856,10 +866,13 @@
               ]
             }
           ]
+        },
+        "unread": {
+          "type": "string"
         }
       },
       "additionalProperties": true,
-      "description": "a wire in a history: its kind and what the log shows of it (an invoke's method, handle and argument; a call's function name; an element's value; an end's outcome, {result}, {error}, {interrupted} or {defect}, or only its tag where only that is logged); omitted (bytes) where the platform left the body out"
+      "description": "a wire in a history: its kind and what the log shows of it (an invoke's method, handle and argument; a call's function name; an element's value; an end's outcome, {result}, {error}, {interrupted} or {defect}, or only its tag where only that is logged); omitted (bytes) where the platform left the body out; unread, named (\"protocol 4, unread\"), where the provider's log holds a wire it does not read"
     },
     "Initialized": {
       "type": "object",
@@ -1160,7 +1173,8 @@
             "submitted",
             "triggered",
             "timed",
-            "open"
+            "open",
+            "unread"
           ]
         },
         "target": {
@@ -1194,6 +1208,25 @@
               },
               "required": [
                 "fn"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "agent": {
+                  "type": "string"
+                },
+                "actor": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "agent",
+                "actor"
               ],
               "additionalProperties": true
             }
@@ -1236,6 +1269,9 @@
         },
         "timer": {
           "$ref": "#/$defs/TimerRef"
+        },
+        "unread": {
+          "type": "string"
         }
       },
       "required": [
@@ -1245,7 +1281,7 @@
         "status"
       ],
       "additionalProperties": true,
-      "description": "one call a provider keeps: its kind (submitted: a receipt's; triggered: not yet applied; timed: not yet run; open: an invocation one actor serves now), its target (an actor's method, its key as Shem prints it, or a function), its handle, its status (running, pending, or ended with end, its tag: result, error, interrupted, defect; not its value, which attach reads), a timed call's due time at, a submitted call's receipt (for attach @-), a timed call's timer reference while it can be cancelled (for timers cancel @-), and idempotencyKey, submitted and ended (ISO 8601) where the provider keeps or stores them"
+      "description": "one call a provider keeps: its kind (submitted: a receipt's; triggered: not yet applied; timed: not yet run; open: an invocation one actor serves now; unread: one the provider keeps and does not read, of a protocol its reader does not know, its target the platform's agent, its handle the platform's id of the invocation, its reason in unread), its target (an actor's method, its key as Shem prints it, or a function), its handle, its status (running, pending, or ended with end, its tag: result, error, interrupted, defect; not its value, which attach reads), a timed call's due time at, a submitted call's receipt (for attach @-), a timed call's timer reference while it can be cancelled (for timers cancel @-), and idempotencyKey, submitted and ended (ISO 8601) where the provider keeps or stores them"
     },
     "LeftBehind": {
       "type": "object",
@@ -1683,6 +1719,21 @@
                     ]
                   }
                 ]
+              },
+              "unavailable": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
               }
             },
             "required": [
@@ -1694,7 +1745,8 @@
               "defects",
               "refused",
               "timedOut",
-              "stopped"
+              "stopped",
+              "unavailable"
             ],
             "additionalProperties": true
           }
@@ -1739,6 +1791,18 @@
                   {
                     "type": "object",
                     "properties": {
+                      "interrupted": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "interrupted"
+                    ],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
                       "refused": {}
                     },
                     "required": [
@@ -1772,6 +1836,59 @@
             ],
             "additionalProperties": true
           }
+        },
+        "unavailable": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "case": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "shape": {
+                "type": "string"
+              },
+              "key": {},
+              "argument": {},
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "reason": {},
+              "ran": {
+                "type": "boolean"
+              },
+              "via": {
+                "type": "string",
+                "enum": [
+                  "callee"
+                ]
+              }
+            },
+            "required": [
+              "case",
+              "shape",
+              "kind",
+              "name",
+              "reason",
+              "ran"
+            ],
+            "additionalProperties": true
+          }
         }
       },
       "required": [
@@ -1779,10 +1896,11 @@
         "seed",
         "count",
         "classes",
-        "findings"
+        "findings",
+        "unavailable"
       ],
       "additionalProperties": true,
-      "description": "try --json: the target, the seed, the calls made, each shape class's ends, and the findings (a defect, a refusal or a timeout), each with the line that repeats it"
+      "description": "try --json: the target, the seed, the calls made, each shape class's ends, the findings (a defect, an interruption try did not ask for, a refusal or a timeout), each with the line that repeats it, and the calls that were unavailable (no finding: what was unavailable, its reason, whether it ran, via)"
     },
     "Restarted": {
       "type": "object",
@@ -1818,7 +1936,14 @@
           "type": "string"
         },
         "cut": {
-          "type": "boolean"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "run": {
           "type": "array",
@@ -1904,7 +2029,7 @@
         "crash"
       ],
       "additionalProperties": true,
-      "description": "restart's answer: restarted (false with --dry-run, which gives the url or the Golem commands, run), crash, ms; the whole application on a store, kept: the work the new application found kept and took up (requests re-sent, triggers to apply, timers armed, function calls kept); one actor's actor and key, and on Golem cut (whether a turn was cut)"
+      "description": "restart's answer: restarted (false with --dry-run, which gives the url or the Golem commands, run), crash, ms; the whole application on a store, kept: the work the new application found kept and took up (requests re-sent, triggers to apply, timers armed, function calls kept); one actor's actor and key, and cut: whether a turn was under way and the restart cut it, decided from what happened (null with --crash on Golem, which keeps no record of a simulated crash)"
     },
     "ResultEnd": {
       "type": "object",
@@ -2258,7 +2383,8 @@
           "type": "string",
           "enum": [
             "actor",
-            "function"
+            "function",
+            "shem"
           ]
         },
         "name": {
@@ -2435,7 +2561,7 @@
                 "_tag": {
                   "type": "string",
                   "enum": [
-                    "NotMoved"
+                    "NotStarted"
                   ]
                 },
                 "detail": {
@@ -2454,7 +2580,7 @@
                 "_tag": {
                   "type": "string",
                   "enum": [
-                    "NotStarted"
+                    "Unconfirmed"
                   ]
                 },
                 "detail": {
@@ -2485,11 +2611,106 @@
                 "detail"
               ],
               "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "ProtocolRefused"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "detail"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "Exhausted"
+                  ]
+                },
+                "resource": {
+                  "type": "string",
+                  "enum": [
+                    "inbox",
+                    "worker"
+                  ]
+                },
+                "limit": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "_tag",
+                "resource",
+                "limit"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "Deploying"
+                  ]
+                },
+                "retryAfter": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "_tag",
+                "retryAfter"
+              ],
+              "additionalProperties": true
             }
           ]
         },
         "ran": {
           "type": "boolean"
+        },
+        "via": {
+          "type": "string",
+          "enum": [
+            "callee"
+          ]
         }
       },
       "required": [
@@ -2498,8 +2719,7 @@
         "reason",
         "ran"
       ],
-      "additionalProperties": true,
-      "description": "what was unavailable: an actor or function, its name, the reason (tagged) and whether the call ran"
+      "additionalProperties": true
     },
     "Undecodable": {
       "type": "object",

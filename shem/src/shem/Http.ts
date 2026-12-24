@@ -8,7 +8,9 @@
  * The key is URL-encoded (an argument key holds the constructor argument).
  * The response is the encoded result (200), the encoded error (422),
  * interruption (409), or a defect (500; one that is `Unavailable`, ticket 13, carries it as
- * `{"defect": ..., "unavailable": {"kind", "name", "reason"}}`); a body that is not JSON or does
+ * `{"defect": ..., "unavailable": {"kind", "name", "reason", "ran"}}`, and is 503 instead where the call did not run,
+ * `ran: false`, with `Retry-After` where its reason is `Exhausted`, decision 635: internal/end-status.ts, every
+ * provider's mapping); a body that is not JSON or does
  * not decode is 400. A streaming method answers NDJSON, one line per
  * element (`{"element": ...}`) and a last line with the end. An
  * `Idempotency-Key` header becomes the invocation's idempotency key. A
@@ -24,7 +26,9 @@
  *
  *     POST /<actor>                            create: the constructor's argument; 200 { "key": ... }
  *     POST /<actor>/<key>/<method>/receipts    submit: the argument; 202 with the receipt, once kept
- *     POST /<actor>/<key>/<method>/receipts/<handle>   attach: answered as the call is
+ *     POST /<actor>/<key>/<method>/receipts/<handle>   attach: answered as the call is; 404 with
+ *       {"error":{"_tag":"ReceiptNotFound",...}} for a receipt with no record (a stream's whose record goes
+ *       under it after it began: that line, its end line)
  *     POST /<actor>/<key>/<method>/receipts/<handle>/cancel   cancel: interrupted; 200 {"cancelled", "end"} once ended
  *     POST /<actor>/<key>/<method>/timers/<id>/cancel   a timed trigger dropped before it fires; 200 {"cancelled"}
  *     POST /fn/<name>/timers/<id>/cancel                the same, for a function's
@@ -75,8 +79,11 @@ const hmacOptions = (where: string, options: unknown): { readonly header: string
   return o as never
 }
 import type { ActorAvailableOf, FnAvailableOf, FunctionService, Provider } from "./internal/launch.js"
-import { fnKey, sameFunction, ShemProvider, sleepUntil, Unavailable } from "./internal/launch.js"
-import { unavailableFields, unavailableIn, unavailableOf, UnavailableFields } from "./internal/unavailable.js"
+import { fnKey, sameFunction, ShemProvider, sleepUntil, Unavailable, ReceiptNotFound } from "./internal/launch.js"
+import { AttachBound, AttachFound, AttachLeave, type Leave } from "./internal/forms.js"
+import { reattaching, type Running } from "./internal/reattach.js"
+import { unavailableIn, unavailableOf, UnavailableFields } from "./internal/unavailable.js"
+import { endStatus, unavailableEnd } from "./internal/end-status.js"
 /** An `Unavailable` end as HTTP carries it (ticket 13): its fields, the reason a tagged case. */
 type UnavailableJson = UnavailableFields
 const isUnavailableFields = SchemaValue.is(UnavailableFields)
@@ -172,6 +179,8 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
     if (options.inspection !== undefined && options.inspection !== null) refuseValue("Http.handler", "inspection", options.inspection, isFunction, "a verifier (Http.bearer, Http.hmacSha256 or a function of the request)")
     const inspection = options.inspection ?? undefined
     const provider: Provider = yield* Effect.service(ShemProvider)
+    // (how long one attach waits for its end before it answers "still running", decision 517: `ATTACH_BOUND`)
+    const attachBound = yield* Effect.service(AttachBound)
     const actorDefs = definitions.filter((d): d is ActorDefinitionBase<any, any, any> => (d as { kind: string }).kind === "actor")
     const byName = new Map(actorDefs.map((d) => [d.name as string, d]))
     // functions, served at POST /fn/<name>
@@ -394,6 +403,9 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       let fire: ((argument: unknown, key: string) => Promise<Response>) | undefined
       /** An actor method's call submitted: 202 with its receipt, once it is kept. */
       let submit: ((argument: unknown, key: string) => Promise<Response>) | undefined
+      // (`Receipt-Retention`, on a submission: how long its record is kept after its end, in whole milliseconds,
+      // `Invocation.withRetention`; one that is none is refused, 400)
+      const retentionHeader = request.headers.get("receipt-retention")
       /** A submitted invocation re-attached by its receipt's handle: its call. */
       let attach: (() => Promise<unknown | Response>) | undefined
       let name: string
@@ -404,7 +416,8 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
         if (!svc) return json(404, { error: `no function ${JSON.stringify(parts[1])}` })
         m = svc.definition
         name = parts[1]!
-        // (suspended: an implementation that throws when called is a defect of the call, a 500, not a rejected handler)
+        // (suspended: an implementation that throws when called is a crash of the call, which ends interrupted, 409,
+        // decision 636, not a rejected handler)
         open = async (argument) => (streams(svc.definition) || receives(svc.definition) ? Ch.suspend(() => svc.call(argument) as never) : Effect.suspend(() => svc.call(argument) as never))
         // a call triggered (`Prefer: respond-async`), at the time a `Trigger-At` header gives (else now): kept by this
         // server's provider (`triggerFunction`) until it has ended, as `Fn.client(F).triggerAt` keeps it there; 202 once
@@ -462,9 +475,10 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
         } else if (parts.length === 4) {
           open = async () => json(500, { defect: "unreachable" })
           submit = async (argument, k) => {
+            if (retentionHeader !== null && !/^[0-9]{1,15}$/.test(retentionHeader)) return json(400, { error: "Receipt-Retention is not a whole number of milliseconds" })
             const id = await idOf()
             if (id instanceof Response) return id
-            const kept = await Effect.runPromiseExit(provider.submit(d, id, { _tag: method, argument }, k))
+            const kept = await Effect.runPromiseExit(provider.submit(d, id, { _tag: method, argument }, k, retentionHeader === null ? undefined : Number(retentionHeader)))
             return Exit.isSuccess(kept) ? json(202, { actor: { actor: id.actor, key: id.key }, method, handle: kept.value }) : json(500, { defect: "the call could not be submitted" })
           }
         } else {
@@ -485,7 +499,7 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
         if (Option.isSome(error)) return { error: encode(m.schemas.error, error.value) }
         // (a call the code now running could not serve, ticket 13: said so, so the client dies with the same error)
         const gone = unavailableIn(exit)
-        if (gone !== undefined) return { defect: gone.message, unavailable: unavailableFields(gone) }
+        if (gone !== undefined) return unavailableEnd(gone)
         return Exit.hasInterrupts(exit) ? { interrupted: true } : { defect: "the implementation failed unexpectedly" }
       }
       /** The end, encoded: an outcome its Schema refuses is a defect (500, or a defect line), as every executor has it. */
@@ -534,12 +548,28 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       const keyed = <A>(e: A): A => (Effect.isEffect(e) ? Effect.provideService(e, IdempotencyKey, idempotencyKey) : Ch.provideService(e as never, IdempotencyKey, idempotencyKey)) as A
       const opened = attach !== undefined ? await attach() : await open(argument)
       if (opened instanceof Response) return opened
+      /** A re-attach whose receipt has no record (ticket 32): 404, its error tagged, for every route that serves receipts. */
+      const notFoundOf = (exit: Exit.Exit<unknown, unknown>): Response | undefined => {
+        const e = attach !== undefined ? receiptNotFoundIn(exit) : undefined
+        return e !== undefined ? receiptNotFoundResponse(e) : undefined
+      }
+      /** A streaming re-attach answers once its record is found (or its call has ended), so one not found is a 404. */
+      let settle: ((missing: Response | undefined) => void) | undefined
+      const ready = attach !== undefined ? new Promise<Response | undefined>((resolve) => { settle = resolve }) : undefined
+      const found = (): void => { const s = settle; settle = undefined; s?.(undefined) }
+      // (an attach leaves at its bound, its invocation running on, and answers "still running" with what it gave and
+      // took, decision 517: the caller attaches again, `Http.provider`, the CLI and the MCP server alike)
+      const leave: Leave | undefined = attach !== undefined ? { leaving: false, received: 0, bound: attachBound, taken: false } : undefined
+      const withLeave = <A>(e: A): A => (Effect.isEffect(e) ? Effect.provideService(e, AttachLeave, leave) : Ch.provideService(e as never, AttachLeave, leave)) as A
+      const attached = <A>(e: A): A => attach === undefined ? e : withLeave((Effect.isEffect(e) ? Effect.provideService(e, AttachFound, found) : Ch.provideService(e as never, AttachFound, found)) as A)
+      /** Whether the call ended because its attach left at its bound (its exit interruption only, its caller there). */
+      const left = (exit: Exit.Exit<unknown, unknown>): boolean => leave?.leaving === true && !request.signal.aborted && Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
       // what the caller sends, line by line, as the call's input; a body that ends sends nothing more (no end of input
       // is sent, spec §4.3), and a request gone away is the abort's to interrupt
       /** A line sent that is no element: the call is interrupted, and its end is a defect saying why. */
       let bad: string | undefined
       let stop = () => {}
-      const call = lines === undefined ? keyed(opened) : keyed(Ch.fromTransform((_upstream: unknown, scope: Scope.Scope) => {
+      const call = lines === undefined ? attached(keyed(opened)) : attached(keyed(Ch.fromTransform((_upstream: unknown, scope: Scope.Scope) => {
         let n = 0
         const refuse = (why: string) => Effect.suspend(() => { bad ??= why; stop(); return Effect.never })
         const element: Effect.Effect<unknown> = Effect.flatMap(Effect.promise(() => lines(true).catch(() => undefined)), (line) => {
@@ -551,7 +581,7 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
           try { return Effect.succeed(fromJson(m.schemas.receives, (o as { element: unknown }).element)) } catch { return refuse(`element ${n} sent does not match the method's Schema`) }
         })
         return Ch.toTransform(opened as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>)(element as never, scope)
-      }))
+      })))
       if (streams(m) || receives(m)) {
         // a client that goes away (cancels the body, or aborts the request) interrupts the invocation
         let fiber: Fiber.Fiber<unknown, unknown> | undefined
@@ -561,6 +591,9 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
         // and what its caller holds unread is bounded as for any caller, `internal/bounds.ts`; taken eagerly, a client
         // that did not read let the producer run on without bound)
         let wanted: (() => void) | undefined
+        /** The elements this attach has written. */
+        let given = 0
+        let bound: ReturnType<typeof setTimeout> | undefined
         const body = new ReadableStream<Uint8Array>({
           start: (controller) => {
             const line = (v: unknown) => controller.enqueue(new TextEncoder().encode(JSON.stringify(v) + "\n"))
@@ -568,30 +601,51 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
               if ((controller.desiredSize ?? 1) > 0) return resume(Effect.void)
               wanted = () => { wanted = undefined; resume(Effect.void) }
             })
-            fiber = Effect.runFork(Ch.runForEach(call as never, (e: unknown) => Effect.andThen(room, Effect.sync(() => line({ element: encode(m.schemas.emits, e) })))) as Effect.Effect<unknown, unknown>)
+            fiber = Effect.runFork(Ch.runForEach(call as never, (e: unknown) => Effect.andThen(Effect.andThen(Effect.sync(found), room), Effect.sync(() => { line({ element: encode(m.schemas.emits, e) }); given++ }))) as Effect.Effect<unknown, unknown>)
             stop = () => { if (fiber) Effect.runFork(Fiber.interrupt(fiber)) }
+            // (unless the provider applies the bound where the attach is served, `AtBound`: then it ends the call as left)
+            if (leave !== undefined) bound = setTimeout(() => { if (leave.taken) return; leave.leaving = true; stop() }, attachBound)
             if (bad !== undefined) stop()
             request.signal.addEventListener("abort", () => { if (fiber) Effect.runFork(Fiber.interrupt(fiber)) })
             if (request.signal.aborted) Effect.runFork(Fiber.interrupt(fiber))   // gone before it started
             // (not awaited here: the body asks for more, `pull`, only once `start` has returned)
             void Effect.runPromise(Fiber.await(fiber)).then((exit) => {
+              if (bound !== undefined) clearTimeout(bound)
+              // (a re-attach whose record was not found answers 404, not this body)
+              if (settle !== undefined) { const missing = notFoundOf(exit); if (missing !== undefined) { settle(missing); settle = undefined; return } found() }
               if (request.signal.aborted || cancelled) return
-              line(bad !== undefined ? { defect: bad } : finished(exit))
+              // (a re-attach whose record went under it mid-stream (its reader's lease lapsed past the deadline): its end
+              // line is the 404's body, the error tagged `ReceiptNotFound`, which `Http.provider` fails the call with;
+              // no method's Schema encodes it, so `finished` would make it a defect)
+              const lost = attach !== undefined && bad === undefined ? receiptNotFoundIn(exit) : undefined
+              // (left at its bound: its last line says so, with the elements it wrote and those of its caller's that
+              // reached the invocation, decision 517)
+              const running = bad === undefined && lost === undefined && left(exit) ? { running: { elements: given, received: leave!.received } } : undefined
+              line(bad !== undefined ? { defect: bad } : lost !== undefined ? receiptNotFoundJson(lost) : running ?? finished(exit))
               controller.close()
             })
           },
           pull: () => { wanted?.() },
           cancel: async () => { cancelled = true; if (fiber) await Effect.runPromise(Fiber.interrupt(fiber)) }
         }, { highWaterMark: 1 })
+        const missing = ready === undefined ? undefined : await ready
+        if (missing !== undefined) return missing
         return new Response(body, { status: 200, headers: { "content-type": "application/x-ndjson" } })
       }
       const fiber = Effect.runFork(call as Effect.Effect<unknown, unknown>)
       request.signal.addEventListener("abort", () => { Effect.runFork(Fiber.interrupt(fiber)) })
       if (request.signal.aborted) Effect.runFork(Fiber.interrupt(fiber))   // gone before it started (the listener came too late)
+      const bound = leave === undefined ? undefined : setTimeout(() => { if (leave.taken) return; leave.leaving = true; Effect.runFork(Fiber.interrupt(fiber)) }, attachBound)
       const exit = await Effect.runPromise(Fiber.await(fiber))
+      if (bound !== undefined) clearTimeout(bound)
+      // (left at its bound, decision 517: 202, still running; its caller attaches again)
+      if (left(exit)) return json(202, { running: { elements: 0, received: 0 } })
+      const missing = notFoundOf(exit)
+      if (missing !== undefined) return missing
       const end = finished(exit)
-      if ("result" in end) return json(200, end.result ?? null)
-      return json("error" in end ? 422 : "interrupted" in end ? 409 : 500, end)
+      // (its status, and `Retry-After` for `Exhausted`, decision 591, as every provider's router answers it, decision 635)
+      const { status, headers } = endStatus(end)
+      return new Response(JSON.stringify("result" in end ? end.result ?? null : end), { status, headers: { "content-type": "application/json", ...headers } })
     }
   }) as never as never
 
@@ -773,14 +827,15 @@ export const provider = (url: string, options: {
   // (`stream`: a body sent as it is made, NDJSON, for a call that receives; its headers are computed from what is known
   // when it starts, its first line)
   // (`at`: a call triggered at that time, its `Trigger-At` header)
-  const post = async (path: string, body: unknown, key: string | undefined, signal: AbortSignal, async = false, stream?: { readonly first: Uint8Array; readonly body: ReadableStream<Uint8Array> }, at?: Date) => {
+  // (`retention`: a submission's, its `Receipt-Retention` header)
+  const post = async (path: string, body: unknown, key: string | undefined, signal: AbortSignal, async = false, stream?: { readonly first: Uint8Array; readonly body: ReadableStream<Uint8Array> }, at?: Date, retention?: number) => {
     const bytes = stream !== undefined ? stream.first : new TextEncoder().encode(body === undefined ? "" : JSON.stringify(body))
     const extra = typeof options.headers === "function" ? await options.headers(bytes) : options.headers
     return send(`${base}${path}`, {
       method: "POST", signal,
       // (a header named idempotency-key is the call's own, never `headers`': a fixed one would make
       // every call one invocation, decision 277)
-      headers: { "content-type": stream !== undefined ? "application/x-ndjson" : "application/json", ...Object.fromEntries(Object.entries(extra ?? {}).filter(([h]) => h.toLowerCase() !== "idempotency-key")), ...(key ? { "idempotency-key": key } : {}), ...(async ? { prefer: "respond-async" } : {}), ...(at ? { "trigger-at": at.toISOString() } : {}) },
+      headers: { "content-type": stream !== undefined ? "application/x-ndjson" : "application/json", ...Object.fromEntries(Object.entries(extra ?? {}).filter(([h]) => h.toLowerCase() !== "idempotency-key")), ...(key ? { "idempotency-key": key } : {}), ...(async ? { prefer: "respond-async" } : {}), ...(at ? { "trigger-at": at.toISOString() } : {}), ...(retention !== undefined ? { "receipt-retention": String(retention) } : {}) },
       ...(stream !== undefined ? { body: stream.body, duplex: "half" } : body === undefined ? {} : { body: bytes })
     } as RequestInit)
   }
@@ -790,7 +845,8 @@ export const provider = (url: string, options: {
     catch { return Effect.die(new Error(`${base} answered ${r.status} with a body that is not JSON: ${text.slice(0, 200)}`)) }
   })
   /** How JSON from the endpoint becomes values: through a definition's Schemas, or left as JSON. */
-  interface Decode { readonly result: (j: unknown) => unknown; readonly error: (j: unknown) => unknown; readonly element: (j: unknown) => unknown }
+  /** (`receipt`: a re-attach's, whose stream may end with a line tagged `ReceiptNotFound`, its record gone under it) */
+  interface Decode { readonly result: (j: unknown) => unknown; readonly error: (j: unknown) => unknown; readonly element: (j: unknown) => unknown; readonly receipt?: boolean }
   const decoding = (m: Definition<Signature>): Decode => ({
     result: (j) => fromJson(m.schemas.result, j), error: (j) => fromJson(m.schemas.error, j), element: (j) => fromJson(m.schemas.emits, j)
   })
@@ -802,6 +858,8 @@ export const provider = (url: string, options: {
       : status === 202 ? Effect.void
       : status === 422 ? Effect.fail(decode.error((json as { error: unknown }).error))
       : status === 409 ? Effect.interrupt
+      // (a receipt with no record, ticket 32: the typed error, as every provider fails an attach)
+      : status === 404 && receiptNotFoundOf(json) !== undefined ? Effect.fail(receiptNotFoundOf(json)!)
       : (status === 500 || status === 404 || status === 503) && unavailableJson(json) ? Effect.die(unavailableOf((json as { unavailable: UnavailableJson }).unavailable))
       : Effect.die(new Error(`${base} answered ${status}: ${JSON.stringify(json)}`))
   /**
@@ -816,28 +874,53 @@ export const provider = (url: string, options: {
   // then each element the caller pipes in, as `{"element": ...}`, encoded by `element`, while the answer streams back)
   const invoke = (path: string, body: () => unknown, decode: Decode, streaming: boolean, async = false,
     feed?: { readonly argument: boolean; readonly element: (v: unknown) => unknown }): unknown => {
-    const respond = (signal?: AbortSignal, stream?: { readonly first: Uint8Array; readonly body: ReadableStream<Uint8Array> }) => Effect.flatMap(Effect.service(IdempotencyKey), (key) =>
-      Effect.tryPromise({ try: (own) => post(path, stream ? undefined : body(), key, signal ?? own, async, stream), catch: (e) => e }).pipe(Effect.orDie))
+    // (a receipt's call attaches again while its router answers "still running", decision 517: `reattaching`; what it
+    // sends, a method that receives, made again for each request from what the last one passed on, `streamOf`)
+    type Body = { readonly first: Uint8Array; readonly body: ReadableStream<Uint8Array> }
+    const respond = (signal?: AbortSignal, streamOf?: (running: Running | undefined) => Body) => Effect.flatMap(Effect.service(IdempotencyKey), (key) =>
+      Effect.tryPromise({ try: (own) => {
+        const once = (running: Running | undefined) => { const stream = streamOf?.(running); return post(path, stream ? undefined : body(), key, signal ?? own, async, stream) }
+        return decode.receipt === true ? reattaching(once) : once(undefined)
+      }, catch: (e) => e }).pipe(Effect.orDie))
     if (!streaming && feed === undefined) return Effect.flatMap(respond(), (r) => Effect.flatMap(jsonOf(r), (json) => ending(decode, r.status, json)))
     return Ch.fromTransform((upstream: Pull.Pull<unknown, unknown, unknown>, scope: Scope.Scope) => Effect.gen(function* () {
       const controller = new AbortController()
       yield* Scope.addFinalizer(scope, Effect.sync(() => controller.abort()))
-      let stream: { readonly first: Uint8Array; readonly body: ReadableStream<Uint8Array> } | undefined
+      let streamOf: ((running: Running | undefined) => Body) | undefined
       if (feed !== undefined) {
         const enc = new TextEncoder()
         let sink: ReadableStreamDefaultController<Uint8Array> | undefined
-        const out = new ReadableStream<Uint8Array>({ start: (c) => { sink = c } })
+        /** The element lines this request's body was given (a receipt's call: those its router may not have passed
+         *  on, sent again to the next, decision 517), and whether the caller's input has ended. */
+        let sent: Array<Uint8Array> = []
+        let inputDone = false
+        const close = () => { try { sink?.close() } catch { /* the request is gone */ } }
         // (`{"argument": ...}` first, left out for none)
         const argument = feed.argument ? body() : undefined
         const first = enc.encode(argument === undefined ? "" : `${JSON.stringify({ argument })}\n`)
-        if (first.length > 0) sink!.enqueue(first)
+        const opened = (lines: ReadonlyArray<Uint8Array>): Body => ({ first, body: new ReadableStream<Uint8Array>({ start: (c) => {
+          sink = c
+          if (first.length > 0) c.enqueue(first)
+          for (const l of lines) c.enqueue(l)
+          if (inputDone) c.close()
+        } }) })
+        // (the first request's body made now, so what the caller pipes in before it is sent is in it)
+        const firstBody = opened([])
+        streamOf = (running) => {
+          if (running === undefined) return firstBody
+          sent = sent.slice(running.received)
+          return opened(sent)
+        }
         // (what the caller pipes in goes as it comes; its end closes the body, which the endpoint reads as no more
         // elements, not as an end of input: none is sent, spec §4.3)
-        const forward = Effect.forever(Effect.flatMap(upstream, (v) => Effect.sync(() => sink!.enqueue(enc.encode(`${JSON.stringify({ element: feed.element(v) })}\n`)))))
-        yield* Effect.forkIn(Effect.ensuring(Effect.ignore(forward), Effect.sync(() => { try { sink!.close() } catch { /* the request is gone */ } })), scope)
-        stream = { first, body: out }
+        const forward = Effect.forever(Effect.flatMap(upstream, (v) => Effect.sync(() => {
+          const l = enc.encode(`${JSON.stringify({ element: feed.element(v) })}\n`)
+          if (decode.receipt === true) sent.push(l)
+          try { sink!.enqueue(l) } catch { /* between two requests: sent with the next, `sent` */ }
+        })))
+        yield* Effect.forkIn(Effect.ensuring(Effect.ignore(forward), Effect.sync(() => { inputDone = true; close() })), scope)
       }
-      const r = yield* respond(controller.signal, stream)
+      const r = yield* respond(controller.signal, streamOf)
       if (r.status !== 200 || !r.body) {
         const json = yield* jsonOf(r)
         return Effect.flatMap(ending(decode, r.status, json), (v) => Cause.done(v))   // the end, without elements
@@ -852,7 +935,7 @@ export const provider = (url: string, options: {
           catch { return Effect.die(new Error(`${base} answered 200 with a stream that is not NDJSON: ${line.slice(0, 200)}`)) }
           if ("element" in o) return Effect.succeed(decode.element(o.element))
           if ("result" in o) return Cause.done(decode.result(o.result))
-          if ("error" in o) return Effect.fail(decode.error(o.error))
+          if ("error" in o) return Effect.fail((decode.receipt === true ? receiptNotFoundOf(o) : undefined) ?? decode.error(o.error))
           return o.interrupted ? Effect.interrupt : unavailableJson(o) ? Effect.die(unavailableOf(o.unavailable!)) : Effect.die(new Error(o.defect ?? "the stream ended with a defect"))
         }
         return Effect.flatMap(Effect.promise(() => reader.read()), ({ done, value }) => {
@@ -893,7 +976,7 @@ export const provider = (url: string, options: {
       const got = r.status === status ? read(j) : undefined
       return got !== undefined ? Effect.succeed(got) : Effect.die(new Error(`${base} answered ${r.status} to ${what}: ${JSON.stringify(j)}`))
     })
-  const posted = (path: string, body: unknown, key?: string, at?: Date, async = at !== undefined) => Effect.orDie(Effect.tryPromise({ try: (signal) => post(path, body, key, signal, async, undefined, at), catch: (e) => e }))
+  const posted = (path: string, body: unknown, key?: string, at?: Date, async = at !== undefined, retention?: number) => Effect.orDie(Effect.tryPromise({ try: (signal) => post(path, body, key, signal, async, undefined, at, retention), catch: (e) => e }))
   /**
    * A triggered call's answer: 202 with `Preference-Applied: respond-async` (the server kept the call rather than running
    * it now and awaiting it), and, for one at a time, a `Trigger-At` echoing that time. Anything else is a defect naming
@@ -934,10 +1017,10 @@ export const provider = (url: string, options: {
     // an endpoint serves what it serves: a definition it does not have shows up as a 404 on use
     resolve: (r) => Effect.sync(() => { if (r.kind === "function") functions.set(r.definition.name, r.definition) }),
     // POST /<actor>/<key>/<method>/receipts: kept where the endpoint runs, answered its receipt once kept
-    submit: (d, id, message, key) => Effect.suspend(() => {
+    submit: (d, id, message, key, retention) => Effect.suspend(() => {
       const m = methodOf(d, message._tag)
       const none = takesNothingOf(m.schemas.argument) || (message.argument === undefined && mayBeLeftOut(m.schemas.argument))
-      return Effect.flatMap(posted(`${actorPath(id, message._tag)}/receipts`, none ? undefined : toJson(m.schemas.argument, message.argument), key ?? fresh()),
+      return Effect.flatMap(posted(`${actorPath(id, message._tag)}/receipts`, none ? undefined : toJson(m.schemas.argument, message.argument), key ?? fresh(), undefined, false, retention),
         (r) => expect(`the submission of ${id.actor}.${message._tag}`, 202, r, (j) => typeof (j as { handle?: unknown } | null)?.handle === "string" ? (j as { handle: string }).handle : undefined))
     }),
     // POST /<actor>/<key>/<method>/receipts/<handle>: the call, answered as a call is (what a method that receives is
@@ -945,7 +1028,7 @@ export const provider = (url: string, options: {
     attach: (d, method, handle, id) => {
       const m = methodOf(d, method)
       if (id === undefined) return streams(m) || receives(m) ? Ch.fromEffect(unsupported(`attach to ${handle} without its receipt's actor`)) : unsupported(`attach to ${handle} without its receipt's actor`)
-      return invoke(`${actorPath(id, method)}/receipts/${encodeURIComponent(handle)}`, () => undefined, decoding(m), streams(m), false,
+      return invoke(`${actorPath(id, method)}/receipts/${encodeURIComponent(handle)}`, () => undefined, { ...decoding(m), receipt: true }, streams(m), false,
         receives(m) ? { argument: false, element: (v) => toJson(m.schemas.receives, v) } : undefined)
     },
     // POST /<actor>/<key>/<method>/receipts/<handle>/cancel (ticket 70): the invocation interrupted where it runs, answered
@@ -1025,4 +1108,23 @@ export const mounted = (prefix: string) => (handle: Handler): Handler => {
     url.pathname = "/" + raw.slice(want.length).join("/")
     return handle(new Request(url, request))
   }
+}
+
+/** A call's `ReceiptNotFound`, if that is how it failed. */
+const receiptNotFoundIn = (exit: Exit.Exit<unknown, unknown>): ReceiptNotFound | undefined => {
+  const e = Exit.findErrorOption(exit)
+  return Option.isSome(e) && e.value instanceof ReceiptNotFound ? e.value : undefined
+}
+/** A receipt with no record (ticket 32), as JSON: a 404's body, and a re-attached stream's end line when its record
+ *  went under it (its reader's lease lapsed past the deadline). */
+const receiptNotFoundJson = (e: ReceiptNotFound) =>
+  ({ error: { _tag: "ReceiptNotFound", actor: { actor: e.actor.actor, key: e.actor.key }, method: e.method, handle: e.handle } })
+/** The answer to a re-attach whose receipt has no record (ticket 32): 404, the error tagged `ReceiptNotFound`. */
+export const receiptNotFoundResponse = (e: ReceiptNotFound): Response => json(404, receiptNotFoundJson(e))
+/** A 404's body (or a re-attached stream's end line) that says a receipt has no record, read back as the typed error
+ *  (else none). */
+const receiptNotFoundOf = (body: unknown): ReceiptNotFound | undefined => {
+  const e = (body as { error?: { _tag?: unknown; actor?: { actor?: unknown; key?: unknown }; method?: unknown; handle?: unknown } } | null)?.error
+  if (e?._tag !== "ReceiptNotFound" || typeof e.actor?.actor !== "string" || typeof e.actor.key !== "string" || typeof e.method !== "string" || typeof e.handle !== "string") return undefined
+  return new ReceiptNotFound({ actor: { actor: e.actor.actor, key: e.actor.key } as ActorId<string>, method: e.method, handle: e.handle })
 }

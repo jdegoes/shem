@@ -77,7 +77,17 @@ receipt, the same data `Invocation.receiptSchema` decodes:
 `POST /<actor>/<key>/<method>/receipts/<handle>` re-attaches to it, as
 `Invocation.attach` does, from any process: no body, answered as the
 call would have been (JSON, or NDJSON if it streams). Attach as often as
-you like; a handle never submitted answers 409. When a server restart
+you like, until the record's retention after the end has passed (a
+submission's `Receipt-Retention` header, whole milliseconds, asks for
+its own, up to the provider's maximum; one that is no whole number is
+400); then, and for a handle never submitted or another method's, it
+answers 404
+with `{"error":{"_tag":"ReceiptNotFound","actor":...,"method":...,"handle":...}}`
+(a stream's too), which `Http.provider` turns back into
+`ReceiptNotFound`. A stream whose record goes under it after it began
+(its caller's lease lapsed past the deadline) ends with that same body
+as its last line, and `Http.provider` fails the call with
+`ReceiptNotFound` after the elements it had. When a server restart
 cuts off a function call the invocation made, the call runs again, and
 the invocation hears one run only, on memory and SQLite as on Effect
 Cluster and Cloudflare (on Golem the call is not run again: Golem
@@ -87,8 +97,35 @@ element lines, then that run's end or, when a later run began after it
 had an element, an interrupted end, never elements of two runs (see
 [Durability](/docs/guides/durability/)).
 
+### Long calls: "still running"
+
+One attach request waits at most 50 s for its end (`ATTACH_BOUND`, the
+same on every provider). Past that it lets go, the invocation running
+on, and answers "still running": 202 for a call that neither streams
+nor receives, or as the stream's last line after the elements it wrote.
+
+```text
+POST /desk/arg:/count/receipts/c-8a2e...
+202 {"running":{"elements":0,"received":0}}
+
+POST /desk/arg:/count/receipts/c-8a2e...      (a stream)
+{"element":1}
+{"element":2}
+{"running":{"elements":2,"received":0}}
+```
+
+Attach again until the end. Each attach gives every element again from
+the first, so skip the `elements` you heard; for a method that
+receives, send again what you sent after the first `received`.
+`Http.provider`, `shem attach` and the MCP server's `attach` do this for
+you, so a caller sees one call and never a proxy's or a provider's own
+timeout. 50 s sits below the smallest common request limit (nginx's and
+AWS's load balancer's 60 s; Golem cuts a handler at 300 s). The bound is
+provisional.
+
 An attached request is the invocation's call: a client that goes away
-from it interrupts the invocation, as from any call. The invocation then
+from it interrupts the invocation, as from any call. Leaving at the
+bound is not going away: nothing is interrupted. The invocation then
 ends interrupted, and its record keeps that end, so every later attach
 answers 409 at once, never waiting.
 
@@ -112,9 +149,10 @@ turn, mid-turn, mid-stream, parked on a request, across a restart) ends
 interrupted: an attachment waiting gets 409 (a stream's, the elements it
 had, then `{"interrupted":true}`), and the actor serves it no more. A
 call that had ended answers its end, `cancelled: false`, and is not
-changed; so does a second cancel. A handle never submitted, or a
-receipt rebuilt with another method or actor type, answers
-`{"cancelled":false,"end":{"interrupted":true}}` and interrupts nothing.
+changed; so does a second cancel. A handle never submitted, a receipt
+rebuilt with another method or actor type, or one whose record is past
+its retention, answers `{"cancelled":false,"end":{"interrupted":true}}`
+and interrupts nothing (its attach answers 404, `ReceiptNotFound`).
 Statuses: 400 a key that does not decode, 404 an unknown actor or
 method, 405 any other HTTP method, 401 or 403 from a verifier, 501 where
 the provider cannot cancel. Every router has it (`Http.handler`, an
@@ -134,10 +172,21 @@ and `Http.provider` sends it. From a shell:
 | 401 | an inspection route's verifier refused the request |
 | 403 | an inspection route, and the router has no inspection verifier |
 | 405 | not a `POST`, nor a `GET` of an inspection route |
-| 409 | interrupted |
+| 409 | interrupted, or the implementation crashed (logged on the host) |
 | 422 | error (the body is `{ "error": ... }`) |
-| 500 | defect |
+| 500 | the server's own defect, or `Unavailable` and the call may have run |
 | 501 | the provider cannot serve the route: `error`, `unsupported`, `instead` |
+| 503 | `Unavailable` and the call did not run (`ran: false`) |
+
+An `Unavailable` end is answered by whether the call ran, not by its
+reason, on every provider, so the status alone says whether making the
+call again is safe: `NotStarted` and `Exhausted` are 503, `Unconfirmed`
+and anything a call it made met (`via: "callee"`) are 500. Its body is
+`{ "defect": ..., "unavailable": { "kind", "name", "reason", "ran" } }`,
+from which `Http.provider` rebuilds it. A 503 for `Exhausted` (the
+provider's pool for calls in flight is all in use) carries
+`Retry-After`, and so does one for `Deploying` (a Golem deploy across
+Shem's protocol has its gate shut, [Deploys](/docs/guides/deploys/#on-golem-the-deploy-drains-first)).
 
 A 404 names what is not there: `no actor "nosuch"`,
 `counter has no method "nosuch"`, `no function "nosuch"`, or, for a path
@@ -179,6 +228,29 @@ yielded, `{ "element": ... }`, then one line for the end, such as
 
 A client that goes away, by cancelling the stream or aborting the request,
 interrupts the invocation.
+
+### A stream on a lapsed receipt
+
+A re-attach (`POST .../receipts/<handle>`) to a stream answers 404 when
+no record is kept as it starts. Once it has answered 200, its record can
+still go under it: its reader stopped reading for longer than its lease
+past the record's deadline, or its provider lost the reader's place and
+found the record past its deadline on reconnecting. The status has gone
+out, so the stream ends with the 404's body as its last line, after the
+elements it had:
+
+```text
+{"element":1}
+{"element":2}
+{"error":{"_tag":"ReceiptNotFound","actor":{"actor":"desk","key":"arg:"},"method":"count","handle":"c-8a2e..."}}
+```
+
+The invocation is not interrupted by this: only this reader's view of it
+ended. `Http.provider` fails the attached call with `ReceiptNotFound`
+after handing on those elements, as `Invocation.attach` does on every
+provider (memory, SQLite, Effect Cluster, Cloudflare and Golem). Any
+other client reads the last line's `_tag`: `ReceiptNotFound` there
+means the record is gone, so attaching again answers 404.
 
 ## Sending elements
 
@@ -284,7 +356,8 @@ cancel. The route names the timer's target so a router can find the
 object or agent that keeps it; a timer id is never `receipts`.
 `Http.provider`'s `triggerAt` answers the reference `Shem-Timer` gives,
 and `Invocation.cancelTimer(ref)` sends the route. Pending timers are
-listed by [`GET /?calls`](#kept-calls), each with its reference. From a
+listed by [`GET /?calls`](#kept-calls), each with its reference (an
+actor's with that actor and key in scope). From a
 shell:
 [`shem timers cancel`](/docs/guides/cli/#cancelling-a-timed-trigger-shem-timers-cancel).
 
@@ -488,7 +561,9 @@ no-store`:
       "receipt": { "actor": { "actor": "counter", "key": "arg:{\"start\":0}" },
                    "method": "fail", "handle": "c-67b6..." },
       "idempotencyKey": "...", "submitted": "...", "ended": "..." }],
-  "next": null }
+  "next": null,
+  "actorTimers":
+   "an actor's timed calls are listed one actor at a time: give actor and key" }
 ```
 
 - `kind` is `submitted` (a receipt's call), `triggered` (sent with
@@ -503,6 +578,12 @@ no-store`:
   platform keeps them, stored by Shem where it does not).
 - `timer` is a timed call's reference while it can be cancelled
   ([timed triggers](#timed-triggers-cancelled)).
+- `actorTimers` is there on a listing wider than one actor: an actor's
+  timed calls are listed only with that actor and key in scope, on
+  every provider, so it says where they are. An actor's timers are kept
+  with it, and listing them all would wake every actor, which an
+  inspection does not do. It is absent where no timed call could be
+  listed (`fn`, `state=ended`, kinds without `timed`).
 
 The query: `actor` (calls to actors of that type), `actor` and `key`
 (to that actor, the key as Shem prints it, with the invocations it
@@ -515,11 +596,12 @@ throughout. A query it cannot read is 400 (an unknown state or kind,
 `state=ended` with a kind never ended, `fn` with `key`, `kind=open`
 without `key`, a key that does not decode), an unknown actor or
 function 404. A provider that cannot list that scope answers 501, as
-above: Golem for now, and Cloudflare beyond one actor without its
-account API token.
+above: Golem without `cleanup`, and Cloudflare beyond one actor without
+its account API token.
 
 The laws: a triggered or timed call is listed until it has run, then
-never again; a submitted one is listed, ended, for as long as it can be
+never again (an actor's in its actor's listing); a submitted one is listed,
+ended, for as long as it can be
 attached; listing runs, applies and removes nothing, so listing twice
 answers the same; and following `next` until `null` lists every call
 kept throughout exactly once.

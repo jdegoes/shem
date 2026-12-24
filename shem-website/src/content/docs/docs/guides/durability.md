@@ -114,7 +114,89 @@ end the invocation reached first is its end.
 
 A receipt of any of the definition's methods attaches. One rebuilt by hand
 attaches only to an invocation of its own method and actor type; another
-ends interrupted.
+fails with `ReceiptNotFound`.
+
+### Retention
+
+A receipt's record is kept while its invocation runs and for the
+**retention** after its end, then deleted, so a program that submits
+for ever keeps bounded storage. The retention is
+`ShemProvider.ReceiptRetention`, 24 hours unless you provide another:
+
+```ts
+const layer = ShemProvider.host(counter).pipe(
+  Layer.provideMerge(ShemProvider.persistent),
+  Layer.provide(Layer.succeed(ShemProvider.ReceiptRetention, Duration.days(7))))
+
+const call = yield* Invocation.attach(Counter)(receipt)
+yield* call.pipe(Effect.catchTag("ReceiptNotFound", (e) => Effect.log(`gone: ${e.handle}`)))
+```
+
+One submission can ask for its own retention with
+`Invocation.withRetention`, up to the provider's maximum,
+`ShemProvider.MaxReceiptRetention` (7 days unless you provide another):
+
+```ts
+// kept an hour after its end, whatever the provider's retention
+const receipt = yield* Invocation.withRetention(c.add.submit({ by: 5 }), "1 hour")
+```
+
+Cloudflare's and Golem's `host` take them as `receiptRetention` and
+`maxReceiptRetention`, since no Layer builds them; over HTTP a
+submission's `Receipt-Retention` header carries its own, in whole
+milliseconds (any other value is refused, 400). Every provider keeps
+these laws:
+
+- **Before the deadline** (the end's time plus the retention), an attach
+  is the invocation's call. It hears every element and the end, however
+  long it is read after the deadline.
+- **At or after the deadline**, an attach fails with
+  `Invocation.ReceiptNotFound` (`{ actor, method, handle }`) before any
+  element, whether or not the record has been deleted yet: the deadline
+  decides. A handle never submitted, and another method's, fail the
+  same way.
+- **Never early.** A record is never deleted before its deadline, and
+  after it within the provider's scheduler lateness, as any timer
+  fires: at once on memory and SQLite, within 1 s on Cluster (2 s after
+  a shard changes hands), at the object's next alarm on Cloudflare, at
+  the record's one look, set for its deadline, on Golem (its scheduler
+  looks every 2 s). The lateness is the provider's, not a Shem promise.
+- **Readers live, or leave.** A caller attached before the deadline
+  reads on while it lives. Its runtime renews its lease regardless of
+  how fast it reads. A caller whose renewals stop for `CALLER_LEASE`
+  (10 seconds) is gone: its record follows the deadline, and if the
+  caller returns, it hears `ReceiptNotFound`. On memory and SQLite the
+  caller shares the provider's process and holds what it was given, so
+  it is renewed by being alive; on Cloudflare its request holds what it
+  was given, and an aborted one holds nothing; on Effect Cluster it
+  sends the record's owner a `Renew` every second, which the owner
+  writes under its shard's fence, and the sweep holds the record while
+  the lease is live (a record survives a shard move while its caller's
+  renewals reach the new owner within 4 seconds); on Golem its router or
+  agent renews the lease as it polls, and touches while it holds what it
+  has not read.
+- **Stamped.** The deadline is written into the record when the end is.
+  A restart keeps it, and a provider started past it deletes the record
+  at once.
+- **Asked, capped.** `withRetention(effect, d)` keeps each record
+  `effect` submits for `d` after its end, or for the maximum if `d` is
+  longer. A provider whose retention exceeds its maximum is refused when
+  it is built.
+- **Cost by what is due.** Finding the records to delete costs what is
+  due, not what is kept: a heap on memory, an index on SQLite and
+  Cluster (by shard there), marks keyed by deadline on Cloudflare, one
+  timer per record on Golem. On Cluster each runner sweeps only the
+  shards it holds, and a runner that has lost a shard has its sweep's
+  deletions refused, as any of its writes would be.
+
+Records are one store entry each (on SQLite, rows of an indexed table),
+so a submission's write costs one record however many are kept, and an
+ended record leaves memory once it is stored.
+
+Records an earlier Shem version ended are not migrated: they get no
+deadline. Shem had no release before this change. (Decided by: John.)
+Wipe a store or Golem server you used for development or tests before
+then.
 
 `Invocation.cancel(D)(receipt)` interrupts a submitted call without
 attaching to it, waits for it to end, and answers how it ended:
@@ -131,10 +213,11 @@ receipt, and every attachment still waiting, ends as `end` says. A call
 still running (before its turn, mid-turn, mid-stream, parked on a
 request, across a restart) ends interrupted and its actor serves it no
 more; one that had ended keeps its end (`cancelled: false`), so a second
-cancel answers what the first left. A handle never submitted, or a
-receipt rebuilt with another method or actor type, answers
+cancel answers what the first left. A handle never submitted, a
+receipt rebuilt with another method or actor type, or one whose record
+is past its retention, answers
 `{ cancelled: false, end: { interrupted: true } }` and interrupts
-nothing. Over HTTP it is
+nothing; its attach fails with `ReceiptNotFound`. Over HTTP it is
 [`POST .../receipts/<handle>/cancel`](/docs/guides/http/#cancelling-a-submitted-call),
 from a shell
 [`shem cancel`](/docs/guides/cli/#cancelling-a-submitted-call-shem-cancel).
@@ -160,7 +243,10 @@ provider, after any restart, at-least-once delivery included; after
 was cancelled before, or the id was never made). Exactly one of a cancel
 and the timer's firing has the timer, so a cancel raced against the
 firing answers `true` exactly when the call never runs, and a cancel
-never stops a call that has begun. The id is not the idempotency key:
+never stops a call that has begun. Nothing else does either: a
+triggered call has no receipt (only a method call's `.submit` makes
+one), so a function's triggered or timed call that has begun runs to
+its end, on every provider. The id is not the idempotency key:
 the same key twice makes two timers. A composite's or an intercepted
 client's `triggerAt` runs in the caller's process, and its reference is
 cancelled there only. Timers inside an actor (`Timer.Sleep`, a durable

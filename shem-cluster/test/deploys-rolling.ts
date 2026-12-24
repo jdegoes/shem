@@ -45,6 +45,11 @@ const attached = (receipt: Receipt) => Effect.gen(function* () {
   return { elements, end: describe(exit) }
 })
 
+// (when the old runner went, when the new one held every shard, and when each stream ended, in ms after the kill:
+// printed when the check fails, so a lost element or an interrupted stream comes with its times)
+const timing: { kill?: number; moved?: number; streams: Array<string> } = { streams: [] }
+const sinceKill = () => timing.kill === undefined ? "before the kill" : `kill + ${Date.now() - timing.kill} ms`
+
 const body = Effect.gen(function* () {
   const scope = yield* Scope.make()
   const ctx = yield* Layer.buildWithScope(ShemCluster.host({ actors: [counter("compatible")] as never, sqlite, runner: { port: base } }) as never, scope)
@@ -62,7 +67,7 @@ const body = Effect.gen(function* () {
       const watch = (yield* c.watch.submit()) as Receipt
       // (the streamed call, from this process: its elements as they come)
       const heard: Array<unknown> = []
-      const stream = yield* Effect.forkDetach(Effect.map(Effect.exit(Ch.runForEach(c.watch() as never, (e: unknown) => Effect.sync(() => { heard.push(e) })) as Effect.Effect<unknown, unknown>), (x) => ({ elements: heard, end: describe(x) })))
+      const stream = yield* Effect.forkDetach(Effect.map(Effect.exit(Ch.runForEach(c.watch() as never, (e: unknown) => Effect.sync(() => { heard.push(e) })) as Effect.Effect<unknown, unknown>), (x) => { const end = describe(x); timing.streams.push(`${key} ended ${end} with ${JSON.stringify(heard)} at ${sinceKill()}`); return { elements: heard, end } }))
       // (both invocations of watch open before the push: it emits on each)
       yield* Effect.sleep(300)
       yield* c.push({ x: 1 })
@@ -74,8 +79,10 @@ const body = Effect.gen(function* () {
   assert.deepEqual([...codes].sort(), ["compatible", "v1"], `the control: both codes answered while both ran (${JSON.stringify(before.map((b) => b.was))})`)
   console.log(`# before the switch: ${before.map((b) => `${b.key} ${b.was}`).join(", ")}`)
   // the old runner goes; its shards move to the new code
+  timing.kill = Date.now()
   child.kill("SIGKILL")
   for (let i = 0; i < 1200 && (shardsHeld(sqlite).get(`localhost:${base}`) ?? 0) < 300; i++) yield* Effect.sleep(100)
+  timing.moved = Date.now() - timing.kill
   assert.equal(shardsHeld(sqlite).get(`localhost:${base}`), 300, `the control: the new runner holds every shard (${JSON.stringify([...shardsHeld(sqlite)])})`)
   const wrong: Array<string> = []
   for (const b of before) {
@@ -106,6 +113,7 @@ const name = "rolling deploy: runners of old and new code side by side share act
 if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
 else {
   console.log(`not ok - ${name}\n  ${Cause.pretty(exit.cause).split("\n").slice(0, 30).join("\n  ")}`)
+  console.log(`# times: the old runner killed at ${timing.kill === undefined ? "(not yet)" : new Date(timing.kill).toISOString()}; the new runner held every shard ${timing.moved === undefined ? "(not yet)" : `at kill + ${timing.moved} ms`}${timing.streams.map((l) => `\n#   ${l}`).join("")}`)
   try { console.log(`# r1's log:\n${readFileSync(log, "utf8").split("\n").slice(-15).map((l) => `#   ${l}`).join("\n")}`) } catch { /* none */ }
 }
 process.exit(Exit.isSuccess(exit) ? 0 : 1)

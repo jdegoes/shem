@@ -96,6 +96,9 @@ includes:
 environments:
   local:
     server: local
+secretDefaults:
+  local:
+    shemDeploy: "{}"
 resourceDefaults:
   local:
     credits:
@@ -129,7 +132,7 @@ try { release = copying(core, `the ordering copy's install and build (${C})`) } 
 rmSync(join(C, "node_modules", "shem"), { recursive: true, force: true })
 sh("npm", ["install", "--silent", "--no-audit", "--no-fund"])
 writeFileSync(join(C, "golem.yaml"), manifest(sh("npm", ["run", "cards", "--silent"], true).trim()))
-sh("golem", ["build", "--force-build", "-Y"], true)
+sh("golem", ["build", "--force-build", "--skip-check", "-Y"], true)
 release()
 if (buildOnly) { say(`built ${C}`); process.exit(0) }
 sh("node", ["scripts/deploy.mjs", "-L"])

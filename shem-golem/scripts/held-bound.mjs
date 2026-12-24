@@ -4,8 +4,9 @@
 //
 // - HB-C1, HB-C2: a function run called from a function's worker (`hbreader` calling `hbgen`) runs ahead of its
 //   caller until the caller holds 10,000, then waits for a read; one waiting whose caller goes away is interrupted.
-//   `hbgen` adds what it has made to a tally and notes its worker, whose handle names its caller's inbox for it, so
-//   the check reads that inbox's `held` (`waits`: the run waits for room); the interruption is the run's channel
+//   `hbgen` adds what it has made to a tally and notes its pooled worker, whose claim slot holds the run's handle while
+//   it waits, which names its caller's inbox slot for it (decisions 591, 598), so the check reads that inbox's `held`
+//   (`waits`: the run waits for room); the interruption is the run's channel
 //   closing before its end. Before (main at 77d05e2), neither check saw the run wait: each timed out at 3 minutes;
 // - HB-C3 to HB-C6: an actor's turn that would leave its caller in Effect code (`hbreader`, a function's worker, which
 //   reports what it reads) holding more is not applied: it waits, kept with the actor's state, until the caller reads
@@ -28,8 +29,9 @@
 //   node scripts/held-bound.mjs <run> [<check>,...]   (HB_TRACE=1: each step said)
 // Prints `ok - <name>` or `not ok - <name>: ...` for each; exits non-zero on any failure.
 import { need } from "./env.mjs"
+import { poolOrder, workerSlot } from "./pool-slots.mjs"
+import { slotCallOf } from "./call-judges.mjs"
 import { execFile } from "node:child_process"
-import { createHash } from "node:crypto"
 import { request as httpRequest } from "node:http"
 import { Effect, Exit, Layer, Queue, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
@@ -65,6 +67,22 @@ const invoke = (agent, ...args) => Effect.callback((resume) => {
     resume(e || line === undefined ? Effect.die(new Error(`${agent} ${args.join(" ")}: ${String(err || e || out).replace(/\s+/g, " ").slice(-400)}`)) : Effect.succeed(JSON.parse(JSON.parse(line).resultJson.value.value)))
   })
 })
+/** What a call's caller has read, from the pool inbox whose slot the call holds (decision 591): an Effect read again on
+ *  each yield, null once the slot is freed. The agent is found once, probing in the reader's order, and kept: a freed slot's
+ *  call is held by no other. The first look finding no pool inbox that holds the call fails at once, naming the handle
+ *  and the inboxes probed: the call is held open when it is asked (never a poll to the check's timeout, as HB-C1 and
+ *  HB-C2 did on a worker's name taken for the handle, window7c). */
+const heldOfCall = (handle) => {
+  let agent
+  return Effect.gen(function* () {
+    if (agent !== undefined) return yield* invoke(agent, "held", JSON.stringify(handle))
+    for (const a of poolOrder(handle)) {
+      const h = yield* invoke(a, "held", JSON.stringify(handle))
+      if (h !== null) { agent = a; return h }
+    }
+    return yield* Effect.die(new Error(`no pool inbox holds a slot for ${handle}, a call held open (probed ${poolOrder(handle).join(", ")})`))
+  })
+}
 const tap = `ShemHbtap(${JSON.stringify(`arg:${JSON.stringify({ run })}`)})`
 /** The wires the tap keeps waiting for room, and the calls whose callers they wait on. */
 const waiting = invoke(tap, "waiting")
@@ -101,13 +119,16 @@ const reader = (scope) => Effect.gen(function* () {
   }
 })
 const named = (what) => `${what}-${run}`
-/** The inbox of the run of `hbgen` that noted its worker under `name` (a function's worker and its caller's inbox for
- *  it share a handle): what its caller has read, and whether the run waits for room. */
+/** The inbox of the run of `hbgen` that noted its worker under `name`: what its caller has read, and whether the run
+ *  waits for room. The worker is pooled and reused (decision 598), so its id names no call: the run's handle is read
+ *  from the worker's claim slot while the run waits for room, held open (scripts/call-judges.mjs's slotCallOf); an
+ *  empty slot, or one holding another call, fails at once, naming it. */
 const genHeld = (name) => Effect.gen(function* () {
-  const worker = yield* Actor.client(HbNote)({ name }).get()
-  const handle = /\("(.*)"\)$/.exec(worker)?.[1]
-  yield* assert(handle !== undefined, `the run's worker: ${worker}`)
-  return invoke(`ShemInbox(${JSON.stringify(handle)})`, "held", '""')
+  const worker = String(yield* Actor.client(HbNote)({ name }).get()).replace(/^[^/]*\//, "")
+  const slot = yield* Effect.tryPromise({ try: () => workerSlot(worker), catch: (e) => e }).pipe(Effect.orDie)
+  const got = slotCallOf(worker, "hbgen", slot, `the run noted under ${name} waits for room`)
+  yield* assert(got.refusal === undefined, got.refusal)
+  return heldOfCall(got.handle)
 })
 /** The run made `n` and now waits for room (its caller's inbox says so), having made no more meanwhile. */
 const genWaits = (name, held, n) => Effect.gen(function* () {
@@ -229,19 +250,8 @@ await check("HB-CH1 a client over HTTP that does not read holds the actor's turn
   // applied once it has taken enough, and the check is that it never comes before)
   const handle = w.calls[0]
   yield* step(`waiting ${JSON.stringify(w)}`)
-  const slot = `pool-2-${parseInt(createHash("sha256").update(handle).digest("hex").slice(0, 8), 16) % 16}`
-  // (collected in a pool inbox, by its handle, or in an inbox of its own: which one, looked at until one has it, while
-  // the turn waits. Asked once, as before, neither had it yet in four runs side by side on a busy machine, 2026-12-14,
-  // and the check failed on the inbox it then read)
-  const inPool = invoke(`ShemInbox("${slot}")`, "held", JSON.stringify(handle))
-  const inOwn = invoke(`ShemInbox(${JSON.stringify(handle)})`, "held", '""')
-  let pooled
-  for (;;) {
-    if ((yield* inPool) !== null) { pooled = true; break }
-    if ((yield* inOwn) !== null) { pooled = false; break }
-    yield* assert((yield* total(name)) === FIRST, "neither the pool inbox nor an inbox of its own had the call before its turn was applied")
-  }
-  const held = pooled ? inPool : inOwn
+  // (the call's inbox is a slot of a pool inbox, which the router claimed before it sent the call, decision 591)
+  const held = heldOfCall(handle)
   const sent = FIRST * (SIZE + 2), more = 3   // (each element's JSON: its characters and two quotes)
   let waited = 0, touches = new Set()
   for (;;) {
@@ -249,7 +259,7 @@ await check("HB-CH1 a client over HTTP that does not read holds the actor's turn
     yield* step(`total ${t}, held ${JSON.stringify(h)}`)
     // (the call's inbox lets it go once the turn is applied and the call ends: between the tally read and this one)
     if (h === null && response.isPaused() === false && (yield* total(name)) === FIRST + 1) break
-    yield* assert(h !== null, `the call's inbox has it (${pooled ? slot : "its own"}, ${t} applied)`)
+    yield* assert(h !== null, `the call's inbox has it (${t} applied)`)
     const room = sent - h.readChars + more <= 8_000_000
     yield* assert(t === FIRST || room, `the turn was applied before the router had room for it (read ${h.read} of ${FIRST}, ${h.readChars} characters)`)
     if (t === FIRST + 1) break

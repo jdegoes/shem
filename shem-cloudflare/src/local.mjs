@@ -10,6 +10,7 @@
 // a Worker has with `nodejs_compat` stays an import, and any other (`node:sqlite`, `node:child_process`, ...) stops
 // the bundle, naming the import and the file that imports it. `shem/cli` in the module is bundled as `Cli.app` alone
 // (its `cli/app.js`): the rest of the command line is Node's.
+import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { builtinModules } from "node:module"
 import { Transform } from "node:stream"
@@ -54,10 +55,51 @@ export const asNotes = (json = (() => { const a = process.argv, end = a.indexOf(
   })
 }
 
+/** The entry's part that evicts one actor's object (`shem restart <actor> <key>`), its object class `ShemActor`
+ *  extending `base` and its Worker `worker` (each a JavaScript expression of the entry; test/evict-cut.mjs gives its own,
+ *  which hold a turn's storage on a gate). The object is evicted by `state.abort`, reached through Miniflare's namespace
+ *  only. Whether a turn was under way (the object's `turnUnderWay`) is read in the same synchronous step as the abort,
+ *  and kept, keyed by the eviction's id, until the Worker reads it once: the abort fails the eviction's own request, so
+ *  it cannot answer it. The Map holds only evictions not yet read. This relies on the Worker and the object sharing an
+ *  isolate, which holds in Miniflare (cloudflare-local, the only place `shem restart` of one actor exists), decision
+ *  708. */
+export const evictionEntry = ({ base, worker }) => [
+  "const evictions = new Map()",
+  `export class ShemActor extends ${base} {`,
+  "  constructor(state, env) { super(state, env); this.evictable = state }",
+  "  fetch(request) {",
+  "    const u = new URL(request.url)",
+  `    if (u.pathname !== ${JSON.stringify(EVICT)}) return super.fetch(request)`,
+  "    evictions.set(u.searchParams.get(\"id\"), this.turnUnderWay)",
+  "    this.evictable.abort(\"evicted by shem restart\")",
+  "  }",
+  "}",
+  `const inner = ${worker}`,
+  "export default { ...inner, fetch(request, env, ctx) {",
+  "  const u = new URL(request.url)",
+  `  if (u.pathname !== ${JSON.stringify(EVICTED)}) return inner.fetch(request, env, ctx)`,
+  "  const id = u.searchParams.get(\"id\"), cut = evictions.get(id)",
+  "  evictions.delete(id)",
+  "  return new Response(JSON.stringify(cut === undefined ? {} : { cut }), { headers: { \"content-type\": \"application/json\" } })",
+  "} }"].join("\n")
+/** One actor's object, `name` (`<actor>/<key>`), evicted on the Miniflare `mf` running an `evictionEntry` Worker:
+ *  `{ cut }`, whether a turn was under way as the object read it in the same synchronous step as its abort. */
+export const evictOne = async (mf, name) => {
+  const ns = await mf.getDurableObjectNamespace("SHEM")
+  const id = randomUUID()
+  await ns.get(ns.idFromName(name)).fetch(`https://shem${EVICT}?id=${id}`, { method: "POST", body: "{}" }).then((r) => r.body?.cancel(), () => undefined)
+  const found = await (await mf.dispatchFetch(`https://shem${EVICTED}?id=${id}`)).json()
+  if (typeof found.cut !== "boolean") throw new Error(`the eviction of ${name} was not seen by its object`)
+  return { cut: found.cut }
+}
+
 /** The compatibility date and flags of this package's Miniflare tests. */
 export const COMPATIBILITY_DATE = "2026-08-01"
 /** The path an actor's object takes its eviction on (inside the Worker only: no route of its reaches it). */
 const EVICT = "/.shem/evict"
+/** The Worker's path for what an eviction found (`{ cut }`, by the eviction's id), read once, by `evict` only: `handle`
+ *  refuses it (decision 708). */
+const EVICTED = "/.shem/evicted"
 export const COMPATIBILITY_FLAGS = ["nodejs_compat", "enable_request_signal"]
 /** Node's modules a Worker has with `nodejs_compat` (Cloudflare's list; the rest stop the bundle). */
 export const WORKER_NODE_MODULES = new Set(["assert", "assert/strict", "async_hooks", "buffer", "crypto", "diagnostics_channel", "dns", "dns/promises",
@@ -163,12 +205,7 @@ export const make = (imports = { esbuild: () => import("esbuild"), miniflare: ()
       `import application from ${JSON.stringify(module)}`,
       `import { hostApp } from ${JSON.stringify(APP_HOST)}`,
       "const hosted = hostApp(application)",
-      "// (shem restart <actor> <key>: the object evicted (state.abort), reached through Miniflare's namespace only)",
-      "export class ShemActor extends hosted.ShemActor {",
-      "  constructor(state, env) { super(state, env); this.evictable = state }",
-      `  fetch(request) { return new URL(request.url).pathname === ${JSON.stringify(EVICT)} ? (this.evictable.abort("evicted by shem restart"), new Response("evicted")) : super.fetch(request) }`,
-      "}",
-      "export default hosted.worker", ""].join("\n"))
+      evictionEntry({ base: "hosted.ShemActor", worker: "hosted.worker" }), ""].join("\n"))
     const out = join(work, "worker.mjs")
     try { await bundle(esbuild, entry, out, module) } catch (e) { done(); throw e }
     const store = checkStore(home, { mark: true })
@@ -202,16 +239,15 @@ export const make = (imports = { esbuild: () => import("esbuild"), miniflare: ()
     return {
       store,
       handle: async (request) => {
+        if (new URL(request.url).pathname === EVICTED) return new Response(JSON.stringify({ error: `no route ${EVICTED}` }), { status: 404, headers: { "content-type": "application/json" } })
         const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer()
         const r = await mf.dispatchFetch(request.url, { method: request.method, headers: [...request.headers], body, signal: request.signal })
         return new Response(r.body, { status: r.status, statusText: r.statusText, headers: [...r.headers] })
       },
       // (one actor's object evicted: what it had not committed is lost, and it is restored from its storage when next
-      // reached; its callers reconnect and hear their calls' real ends)
-      evict: async (name) => {
-        const ns = await mf.getDurableObjectNamespace("SHEM")
-        await ns.get(ns.idFromName(name)).fetch(`https://shem${EVICT}`, { method: "POST", body: "{}" }).then((r) => r.body?.cancel(), () => undefined)
-      },
+      // reached; its callers reconnect and hear their calls' real ends. `cut`: whether a turn was under way, as the
+      // object read it in the same synchronous step as its abort, decision 708)
+      evict: (name) => evictOne(mf, name),
       stop: async () => { await mf.dispose().catch(() => undefined); done() }
     }
   }

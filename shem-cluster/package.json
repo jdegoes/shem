@@ -8,7 +8,7 @@
     "reinstall": "node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf \"${npm_config_local_prefix:?}/node_modules/shem\" && npm install --silent'",
     "build": "node ../shem/test/lock.mjs hold build -- 'rm -rf \"${npm_config_local_prefix:?}/dist\" && tsc -p .'",
     "typecheck": "tsc -p . --noEmit",
-    "test": "node ../shem/test/lock.mjs hold test -- 'node ../shem/test/gen-try-gate.mjs && npm run reinstall && npm run build && node test/run.mjs'",
+    "test": "node ../shem/test/lock.mjs hold test -- 'node ../shem/test/gen-try-gate.mjs && npm run reinstall && npm run build && node test/copies-in-step.mjs && node test/run.mjs'",
     "properties": "node ../shem/test/lock.mjs hold test -- 'npm run build && node test/run.mjs properties'",
     "e2e": "node ../shem/test/lock.mjs hold test -- 'npm run build && node test/run.mjs e2e'"
   },

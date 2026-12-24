@@ -3,7 +3,7 @@
 // error names a wrong program that once compiled.
 import { Effect, Schema, Exit } from "effect"
 import { Actor, Fn, Harness, Call, Method } from "shem"
-import { host } from "./shem-golem.js"
+import { host, cleanupFromEnv } from "./shem-golem.js"
 
 // G-11a. `HostOptions<As>` is a conditional on `FunctionsRequired<As>`, which
 //        defers when an actor calls a function whose name is generic (a
@@ -29,12 +29,12 @@ export const hostWithoutCalledFunction = <const N extends `price.${string}`>(nam
     }
   })
   // @ts-expect-error the actor calls the helper's price function, which `functions` does not implement
-  return host({ actors: [shop], functions: unrelated })
+  return host({ cleanup: cleanupFromEnv, actors: [shop], functions: unrelated })
 }
 // The same for a loop harness with a tool the helper defines: neither the
 // tool nor the model (`model.step`) is implemented.
 export const hostHarnessWithoutModel = <const N extends `tool.${string}`>(name: N) => {
   const F = Fn.define(name, { argument: { x: Schema.Number }, result: Schema.Number })
   // @ts-expect-error the harness calls the model and its tool, neither of which `functions` implements
-  return host({ actors: [Harness.loop({ tools: [F], workspaceTools: false })], functions: unrelated })
+  return host({ cleanup: cleanupFromEnv, actors: [Harness.loop({ tools: [F], workspaceTools: false })], functions: unrelated })
 }

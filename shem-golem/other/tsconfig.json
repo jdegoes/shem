@@ -23,6 +23,20 @@
   "include": [
     "src/**/*.ts",
     "../src/shem-golem.ts",
+    "../src/oplog-page.ts",
+    "../src/claim-step.ts",
+    "../src/scope-suffix.ts",
+    "../src/deploy-gate.ts",
+    "../src/actor-tag.ts",
+    "../src/owned-gate.ts",
+    "../src/pool-slot.ts",
+    "../src/watch-pace.ts",
+    "../src/input-trim.ts",
+    "../src/refuse-to.ts", "../src/metadata-read.ts", "../src/poll-within.ts",
+    "../src/wire-bodies.ts",
+    "../src/app-build.ts",
+    "../src/turn-scoped.ts",
+    "../src/golem-context.d.ts",
     "../src/app.ts",
     "../src/cards.ts"
   ]

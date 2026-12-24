@@ -1,9 +1,16 @@
 // `shem restart <actor> <key> [--crash] -L` (ticket 72) against a local Golem server with this app deployed: the
 // one-actor form's pass-through to the Golem CLI on the actor's agent (`ShemTurnonce("<key>")`, shem-golem's README).
-// - restart-actor-idle: a `turnonce` whose turn has ended (its agent idle) restarted, with and without --crash: each
-//   exits 0 printing `"cut": false`, with the note that Golem cut nothing (Golem ignores an interruption or simulated
-//   crash of an idle agent, README, Golem 1.6.1). This also checks the agent id shem builds (golem accepts it) and
-//   that `golem agent get --format json`'s status is read (an idle agent is not taken as running).
+// - restart-actor-idle: a `turnonce` whose turn has ended (its agent idle) restarted, with and without --crash. Without
+//   it: exit 0 printing `"cut": false`, with the note that Golem's oplog records no interruption (`cut` is read from
+//   the agent's oplog after the command, decision 708: Golem drops an interrupt of an idle agent and records nothing).
+//   With it: `"cut": null` and the note that Golem keeps no record of a simulated crash (G70). This also checks the
+//   agent id shem builds (golem accepts it). Mutant `cut-pre-read` (the cut from a status read before the command) is
+//   caught by the --crash round's boolean. An actor's answer
+//   does not mean its invocation has ended: it sends its end mid-invocation, and the invocation's tail (its success
+//   stored, its snapshot) comes after, so a restart right after the answer may find it Running and cut that tail
+//   (`"cut": true`, the guide says so). The check's premise, that the agent is idle, is waited for, not assumed: before
+//   each restart its status is read through the REST API until Idle, within IDLE_BOUND (a status read in this check
+//   only, never in Shem's code), and the check fails by name if it never is.
 // - restart-actor-mid-turn: a `turnonce`'s first turn (a spin of about 3 s with no host call, src/app.ts) restarted
 //   while seen running, without --crash (`golem agent interrupt`, then `resume`): exit 0 with `"cut": true`; its caller
 //   over the router still hears 1 (one run), and its count is 1.
@@ -39,6 +46,18 @@ const seenRunning = async (agent, until) => {
   }
   return false
 }
+/** How long the idle check waits for its agent to be seen Idle before each restart (ms). */
+const IDLE_BOUND = 30_000
+/** `agent`'s status, read through the REST API every 50 ms until it is Idle or `until` passes: the last one read. */
+const seenIdle = async (agent, until) => {
+  let last
+  for (; Date.now() < until; await sleep(50)) {
+    const m = await fetch(`${api}/v1/components/${main}/workers/${encodeURIComponent(agent)}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) })
+    last = m.status === 200 ? (await m.json()).status : `HTTP ${m.status}`
+    if (last === "Idle") return { idle: true, last }
+  }
+  return { idle: false, last }
+}
 const keyOf = (which) => `arg:{"run":"${run}-${which}"}`
 const agentOf = (key) => `ShemTurnonce("${key.replace(/"/g, '\\"')}")`
 const call = async (key, method, bound) => {
@@ -52,11 +71,15 @@ await check("restart-actor-idle", async () => {
   const first = await call(key, "bump", 120_000)
   if (first.status !== 200 || first.value !== 1) throw new Error(`the first bump answered ${first.status} ${first.text.slice(0, 200)}`)
   for (const crash of [true, false]) {
+    // (the premise: its turn's invocation ended, not only answered)
+    const idle = await seenIdle(agentOf(key), Date.now() + IDLE_BOUND)
+    if (!idle.idle) throw new Error(`the premise: ${agentOf(key)} was never seen Idle within ${IDLE_BOUND} ms after its answer (last status ${idle.last})`)
     const r = await restart(["turnonce", key, ...(crash ? ["--crash"] : [])])
     const o = (() => { try { return JSON.parse(r.out) } catch { return undefined } })()
-    if (r.code !== 0 || o?.restarted !== true || o.cut !== false || o.crash !== crash || o.actor !== "turnonce" || o.key !== key)
+    if (r.code !== 0 || o?.restarted !== true || o.cut !== (crash ? null : false) || o.crash !== crash || o.actor !== "turnonce" || o.key !== key)
       throw new Error(`restart${crash ? " --crash" : ""} of an idle agent: exit ${r.code}, stdout ${r.out.slice(0, 300)}, stderr ${r.err.slice(0, 300)}`)
-    if (!/^shem: note: the agent was [a-z]+; Golem cut nothing/m.test(r.err)) throw new Error(`no note that Golem cut nothing: ${r.err.slice(0, 300)}`)
+    const note = crash ? /^shem: note: Golem keeps no record of a simulated crash/m : /^shem: note: Golem's oplog records no interruption/m
+    if (!note.test(r.err)) throw new Error(`no note ${crash ? "that Golem keeps no record of a simulated crash" : "that Golem's oplog records no interruption"}: ${r.err.slice(0, 300)}`)
   }
   const n = await call(key, "count", 120_000)
   if (n.status !== 200 || n.value !== 1) throw new Error(`its count after the restarts is ${n.status} ${n.text.slice(0, 200)}, not 1`)

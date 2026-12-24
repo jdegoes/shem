@@ -1,12 +1,21 @@
-// Ticket 71 on Golem: a timed trigger through the ShemHttp router (`Trigger-At` on `POST /<actor>/<key>/<method>` or
-// `POST /fn/<name>`) is kept by a timer agent of its own (`ShemTimer("<id>")`, the id `t-` and a UUID), whose Golem
-// scheduled `fire` forwards the call at its time unless its `cancel` came first (Golem runs one agent's invocations
-// one at a time: exactly one of them finds the timer pending). The 202 carries the timer's reference as its body and
-// its id in `Shem-Timer`; `POST .../timers/<id>/cancel` and `POST /fn/<name>/timers/<id>/cancel` drop it.
+// Ticket 71 on Golem: a timed trigger (`Trigger-At` on `POST /<actor>/<key>/<method>` or `POST /fn/<name>` through
+// the ShemHttp router, or `triggerAt` inside an agent) is kept where it runs (decision 504): an actor method's among
+// the actor's own timers, by an id (`t-` and a fresh key), cancelled by the actor's `cancelTimer`; a function's in a
+// timer agent (`ShemFunction("timers-<i>")`, by the id's hash, decision 599), armed with the call, its `run`
+// scheduled by Golem at the call's time, cancelled by its `cancelTimed`, which removes the entry unless `run` has, and
+// `run` removes it first, then claims a pooled worker for the call (Golem runs one agent's invocations one at a time:
+// exactly one of them wins; Golem cannot cancel a scheduled invocation later, G55). The 202 carries the timer's reference as its body and its id in `Shem-Timer`;
+// `POST .../timers/<id>/cancel` and `POST /fn/<name>/timers/<id>/cancel` drop it.
 // - golem-timers-actor, golem-timers-fn: a pending timer (an actor method's, a function's) cancelled answers
 //   `{"cancelled":true}`, a second cancel `{"cancelled":false}`, and the call never runs, well past its time.
 // - golem-timers-fired: a timer that fired answers `{"cancelled":false}`, and its call's effect stands (it ran once).
-// - golem-timers-refusals: an id never made answers `{"cancelled":false}` and leaves no agent behind; a timer's id
+// - golem-timers-in-agent-actor, golem-timers-in-agent-fn: the same for a timer made by `triggerAt` in a function's
+//   worker (`intimer`, src/app.ts), its reference cancelled through the router: `true`, then `false`, never run;
+//   golem-timers-in-agent-fired: one that fired answers `false`, and ran once.
+// - golem-timers-listed: a pending router-made timer is listed: an actor method's by `GET /?calls` scoped to its
+//   actor and key (a wider listing leaves it out and says so, `actorTimers`, decision 562) and by the actor's
+//   `GET /<actor>/<key>` (`timers`, with its id); a function's by the unscoped listing; neither once cancelled.
+// - golem-timers-refusals: an id never made answers `{"cancelled":false}` and arms nothing under it (the timed listing, with an armed-and-left control); a timer's id
 //   under another target cancels nothing (that timer is still cancelled by its own); 405, 404 (no such actor, method or
 //   function: a method's with `unavailable`, `ran: false`) and 400 (a key the constructor refuses, a path not
 //   URI-encoded), as Http.handler answers them.
@@ -21,8 +30,7 @@
 // non-zero on a failure. SHEM_GOLEM_HTTP and SHEM_GOLEM_API_URL (required: scripts/env.mjs). Every request and
 // process bounded (scripts/inspection-checks.mjs).
 import assert from "node:assert/strict"
-import { join } from "node:path"
-import { base, check, checks, command, request, runShem, sleep } from "./inspection-checks.mjs"
+import { base, check, checks, command, get, request, runShem, sleep } from "./inspection-checks.mjs"
 
 const run = Number(process.argv[2] ?? Date.now())
 const component = process.argv[3] ?? "none"
@@ -81,6 +89,53 @@ for (const route of ["actor", "fn"]) {
   }))
 }
 
+/** A timed call made by `triggerAt` inside a function's worker (`intimer`): its reference, as the agent answered it. */
+const inAgent = async (to, tag, delay) => {
+  const r = await post("/fn/intimer", JSON.stringify({ run: tag, n: 1, delay, to }))
+  assert.equal(r.status, 200, r.text)
+  const ref = JSON.parse(JSON.parse(r.text))
+  assert.ok(typeof ref.timer === "string" && /^t-./.test(ref.timer), `no timer id: ${r.text}`)
+  return ref
+}
+for (const to of ["actor", "fn"]) {
+  pending.push(check(`golem-timers-in-agent-${to}`, async () => {
+    const tag = `${run}-t71-in-${to}`, made = Date.now()
+    const ref = await inAgent(to, tag, 15_000)
+    assert.deepEqual(await cancel(ref), yes)
+    assert.deepEqual(await cancel(ref), no, "a second cancel")
+    await neverRan(tag, made + 15_000)
+  }))
+}
+pending.push(check("golem-timers-in-agent-fired", async () => {
+  const tag = `${run}-t71-in-fired`
+  const ref = await inAgent("fn", tag, 2000)
+  await until("it did not run", 30_000, async () => (await log(tag)).length > 0)
+  assert.deepEqual(await cancel(ref), no)
+  await sleep(3000)
+  assert.equal((await log(tag)).length, 1, "its call ran once, and stands")
+}))
+
+pending.push(check("golem-timers-listed", async () => {
+  const tag = `${run}-t71-listed`, due = Date.now() + 600_000
+  const a = await timed("actor", tag, due), f = await timed("fn", tag, due)
+  const page = async (query) => { const r = await get(`/?calls&kind=timed&limit=1000${query}`); assert.equal(r.status, 200, await r.clone().text()); return r.json() }
+  const one = await page(`&actor=marker&key=${encodeURIComponent(a.actor.key)}`)
+  assert.ok(one.calls.some((c) => c.timer?.timer === a.timer && c.status === "pending"), `the actor's timer listed in its scope: ${JSON.stringify(one).slice(0, 400)}`)
+  const wide = await page("")
+  assert.ok(!wide.calls.some((c) => c.timer?.timer === a.timer), "an actor's timer left out of a wider listing")
+  assert.equal(typeof wide.actorTimers, "string", "a wider listing says it leaves actors' timers out")
+  assert.ok(wide.calls.some((c) => c.timer?.timer === f.timer && c.status === "pending"), "the function's timer listed")
+  // (an agent that holds only timers holds no actor yet, and inspection answers 404 for it, as for any actor never
+  // started: the marker is started first, by a call of its own, logged under another tag)
+  assert.equal((await post(marker, argument(`${tag}-warm`))).status, 200, "the marker's warm-up call")
+  const inspected = await get(`/marker/${encodeURIComponent(a.actor.key)}`)
+  const doc = await inspected.json()
+  assert.ok(inspected.status === 200 && (doc.timers ?? []).some((t) => t.timer === a.timer && t.method === "mark"), `the actor's inspection shows its timer: ${inspected.status} ${JSON.stringify(doc).slice(0, 400)}`)
+  assert.deepEqual([await cancel(a), await cancel(f)], [yes, yes])
+  assert.ok(!(await page(`&actor=marker&key=${encodeURIComponent(a.actor.key)}`)).calls.some((c) => c.timer?.timer === a.timer), "not listed once cancelled")
+  assert.ok(!(await page("")).calls.some((c) => c.timer?.timer === f.timer), "not listed once cancelled")
+}))
+
 pending.push(check("golem-timers-fired", async () => {
   const tag = `${run}-t71-fired`, due = Date.now() + 3000
   const ref = await timed("actor", tag, due)
@@ -94,9 +149,15 @@ pending.push(check("golem-timers-refusals", async () => {
   const never = `t-never-${run}`
   assert.deepEqual(await cancel({ actor: { actor: "marker", key: "arg:" }, method: "mark", timer: never }), no, "an id never made, an actor method's")
   assert.deepEqual(await cancel({ function: "stamp", timer: `${never}-fn` }), no, "an id never made, a function's")
-  // (the agents Golem made to answer them are deleted)
-  const gone = await command(process.execPath, [join(import.meta.dirname, "helpers-gone.mjs"), component, "40", `ShemTimer("${never}")`, `ShemTimer("${never}-fn")`], { timeout: 120_000 })
-  assert.equal(gone.status, 0, `the agents an unknown id made are left: ${gone.stdout} ${gone.stderr}`)
+  // (nothing armed under an unknown id: a function's timers are kept in the timer agents, `timers-<i>`, never deleted,
+  // decision 599, so no agent of the id's own is made or left to look for; the timed listing, by id, is the proof.
+  // Its control: a timer armed and left must be seen by the same look, or the look proves nothing, and is said so)
+  const armed = async (id, query = "") => { const r = await get(`/?calls&kind=timed&limit=1000${query}`); assert.equal(r.status, 200, await r.clone().text()); return (await r.json()).calls.filter((c) => c.timer?.timer === id) }
+  const leftTag = `${run}-t71-left`, left = await timed("fn", leftTag, Date.now() + 600_000)
+  assert.ok((await armed(left.timer)).length === 1, `the control: a function timer armed and left (${left.timer}) not seen by the look for one armed`)
+  assert.deepEqual(await cancel(left), yes, "the control's timer cancelled")
+  assert.deepEqual(await armed(`${never}-fn`), [], `a function timer armed under the unknown id ${never}-fn`)
+  assert.deepEqual(await armed(never, `&actor=marker&key=${encodeURIComponent("arg:")}`), [], `an actor timer armed under the unknown id ${never}`)
   // (a timer's id under another target cancels nothing: the timer is still its own target's to cancel)
   const tag = `${run}-t71-other`, due = Date.now() + 15_000
   const ref = await timed("fn", tag, due)

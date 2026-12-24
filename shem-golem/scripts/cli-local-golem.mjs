@@ -9,7 +9,8 @@
 //               another: the server keeps them (criterion 3's submit | attach).
 //     CLI-GLS3  `shem serve --provider golem-local --golem-server` answers --url commands as serve on sqlite does
 //               (criterion 11), and `shem restart <actor> <key> --url` restarts that actor's agent on the server,
-//               interrupted and resumed or a simulated crash, `"cut": false` for an idle one (ticket 72, criterion 10).
+//               interrupted and resumed or a simulated crash: `"cut": false` for an idle one, its oplog recording no
+//               interruption, and `null` for a simulated crash, which Golem records nowhere (decision 708).
 //   alone (no server running): each command starts its own throwaway server.
 //     CLI-GLS4  `shem call --provider golem-local` without --golem-server says nothing is kept, and answers
 //               (criterion 10's note, on a server it started and stopped).
@@ -106,8 +107,8 @@ if (harness) {
         const r = await shem(["restart", "counter", key, ...(crash ? ["--crash"] : []), "--url", info.url])
         assert.equal(r.code, 0, `restart counter${crash ? " --crash" : ""}: ${r.err.join("\n")}`)
         const answer = JSON.parse(r.out[0])
-        assert.deepEqual({ ...answer, ms: 0 }, { restarted: true, crash, actor: "counter", key, cut: false, ms: 0 }, r.out[0])
-        assert.match(said, new RegExp(`restarted ShemCounter\\(.*\\)${crash ? " \\(a simulated crash\\)" : ""} in [0-9.]+ s: it was idle, so Golem cut nothing`), said)
+        assert.deepEqual({ ...answer, ms: 0 }, { restarted: true, crash, actor: "counter", key, cut: crash ? null : false, ms: 0 }, r.out[0])
+        assert.match(said, new RegExp(`restarted ShemCounter\\(.*\\)${crash ? " \\(a simulated crash\\) in [0-9.]+ s: Golem keeps no record of a simulated crash" : " in [0-9.]+ s: Golem's oplog records no interruption, so it cut nothing"}`), said)
       }
       assert.deepEqual(await shem(["call", "counter", key, "next", "--url", info.url]), { code: 0, out: ["7"], err: [] }, "its state kept over both")
     } finally { child.kill("SIGTERM") }

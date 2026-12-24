@@ -1,0 +1,106 @@
+// No script calls an enveloped method raw (decision 566; the coordinator's ruling after ticket 32's full runs). Every
+// Shem-to-Shem method of an enveloped role (src/wire-bodies.ts's BODIES) takes `{ p, body, refuseTo }`; a script or
+// test.sh that invokes one by name (`golem agent invoke`, Golem's REST `invoke-agent`, a helper of its own) with the
+// body's own fields is refused by Golem's type checker, or by the callee, only when the run reaches it. Twice a script
+// did so (deploy.mjs's `revision` through envelope.mjs's two arguments, old part run 3; receipt-retention.mjs's
+// `attach` and `leave`, full run 2), found tens of minutes into a run. Here, in seconds:
+// - envelope-gate: every call in scripts/*.mjs and test.sh that invokes something (a line that names `invoke`,
+//   `invoke-agent` or `methodName`, read with the rest of its call: on until its parentheses close, at most `WINDOW`
+//   lines, so a method name on a later line of its arguments is read too) and names an enveloped method in a string
+//   literal goes through the envelope within that call (`envelope(`, `enveloped(`, test.sh's `$ENV`), or is on
+//   `EXCEPTIONS`, each with its reason; comments, JSON keys (`"run":`) and a value's
+//   kind (`kind: "record"`) are not calls. An exception that matches no
+//   call is refused too, so none outlives its line. Its limit: a method name kept in a variable, or built, is not
+//   read; a name past `WINDOW` lines from its invoke is not either.
+// Mutants (`--mutants`): `raw-attach`, receipt-retention.mjs's `attach` called with the body's own fields again, as
+// before 67d6231f; `raw-attach-split`, the same with its method on a line below the invoke; and
+// `raw-inspect-beside-fake`, a raw `inspect` call added to deploy-lib.mjs, beside its fake golem's excepted answers;
+// the gate must name each.
+//   node scripts/envelope-gate.mjs [--mutants]
+import { readdirSync, readFileSync } from "node:fs"
+
+const ROOT = new URL("..", import.meta.url)
+const { BODIES } = await import(new URL("src/wire-bodies.ts", ROOT).href)
+const ENVELOPED = new Set(Object.values(BODIES).flatMap((ms) => Object.keys(ms)))
+
+/** Lines that name an enveloped method's name and invoke something, but call no enveloped method. */
+const EXCEPTIONS = [
+  { file: "scripts/cards-calls-check.mjs", name: "deliver", premise: "[...h.invoke].map((g) => g.split(\"/\"))", reason: "reads a card's invoke grants, calls nothing" },
+  { file: "scripts/deploy-lib.mjs", name: "inspect", premise: "fake === \"inspect-refused\"", reason: "the fake golem CLI's answer to an inspect it was sent (`type: \"agent.invoke\"` is its output's record type): prints, calls nothing" },
+  { file: "scripts/deploy-lib.mjs", name: "inspect", premise: "method === \"revision\" ? \"3\" : method === \"inspect\"", reason: "the fake golem CLI's answer to an inspect it was sent (its output's record type): prints, calls nothing" },
+  { file: "scripts/deploy-lib.mjs", name: "revision", premise: "method === \"revision\" ? \"3\"", reason: "the fake golem CLI's answer to a revision ask it was sent (its output's record type): prints, calls nothing" },
+  { file: "scripts/deletion-replay.mjs", name: "inClose", premise: "(await invoked(pool, \"inClose\", input))", reason: "reads the pool inbox's oplog for the invocations its input slot had, calls nothing" },
+  { file: "scripts/deletion-replay.mjs", name: "inRelease", premise: "(await invoked(pool, \"inRelease\", input))", reason: "reads the pool inbox's oplog for the invocations its input slot had, calls nothing" },
+  { file: "scripts/router-checks.mjs", name: "read", premise: "\"invoke\", \"region\"", reason: "ShemCall's invoke of the test app's region actor's own method `read` (a user method, not Shem's)" },
+  { file: "scripts/rpc-redo.mjs", name: "open", premise: "invoke(\"RedoGate\"", reason: "the test app's RedoGate agent, not a Shem agent" },
+  { file: "scripts/resend-ended.mjs", name: "deliver", premise: "methodOf(e) !== \"deliver\"", reason: "reads the actor's oplog for the deliver that brought the call's invoke, calls nothing" },
+  { file: "scripts/scripts-check.mjs", name: "letGo", premise: "'methodOf(e) === \"letGo\"'", reason: "a mutant's text for an oplog read, calls nothing" }
+]
+
+/** The lines of the call that starts on line `i`: on until its parentheses close (or, past `WINDOW` lines, there),
+ *  so a method name on a later line of the call's argument list is read with it. */
+const WINDOW = 15
+const callAt = (lines, i) => {
+  let depth = 0, opened = false
+  for (let j = i; j < Math.min(lines.length, i + WINDOW); j++) {
+    for (const c of lines[j].replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "")) { if (c === "(") { depth++; opened = true } else if (c === ")") depth-- }
+    if (opened && depth <= 0) return lines.slice(i, j + 1).map((l, k) => [i + k, l])
+    if (!opened && j > i) return lines.slice(i, j).map((l, k) => [i + k, l])
+  }
+  return lines.slice(i, i + WINDOW).map((l, k) => [i + k, l])
+}
+const comment = (l) => { const t = l.trim(); return t.startsWith("//") || t.startsWith("#") || t.startsWith("*") }
+/** The gate's findings over `sources` (file → text). */
+const findings = (sources) => {
+  const wrong = new Map(), used = new Set()
+  for (const [file, text] of sources) {
+    const lines = text.split("\n")
+    lines.forEach((line, i) => {
+      if (comment(line) || !/invoke|methodName/.test(line)) return
+      const call = callAt(lines, i).filter(([, l]) => !comment(l))
+      const whole = call.map(([, l]) => l).join("\n")
+      if (/envelope\(|enveloped\(|\$ENV\b/.test(whole)) return
+      // (a value's kind, `kind: "record"`, names a WAVE type, not a method)
+      for (const [n, l] of call) for (const x of l.matchAll(/(kind:\s*)?(["'`])([a-zA-Z]+)\2(\s*:)?/g)) {
+        const name = x[3]
+        if (!ENVELOPED.has(name) || x[1] !== undefined || x[4] !== undefined) continue
+        const e = EXCEPTIONS.findIndex((e) => e.file === file && e.name === name && whole.includes(e.premise))
+        if (e >= 0) { used.add(e); continue }
+        wrong.set(`${file}:${n + 1}:${name}`, `${file}:${n + 1}: \`${name}\`, an enveloped method, invoked without the envelope (envelope.mjs; the call from line ${i + 1}): ${l.trim().slice(0, 160)}`)
+      }
+    })
+  }
+  const out = [...wrong.values()]
+  EXCEPTIONS.forEach((e, i) => { if (!used.has(i)) out.push(`EXCEPTIONS: ${e.file}'s \`${e.name}\` (${e.reason}) matches no line: remove it`) })
+  return out
+}
+// (this file aside: it names the methods to describe them)
+const files = [...readdirSync(new URL("scripts/", ROOT)).filter((f) => f.endsWith(".mjs") && f !== "envelope-gate.mjs").sort().map((f) => `scripts/${f}`), "test.sh"]
+const sources = new Map(files.map((f) => [f, readFileSync(new URL(f, ROOT), "utf8")]))
+let failed = false
+const wrong = findings(sources)
+for (const w of wrong) console.log(`not ok - envelope-gate: ${w}`)
+if (wrong.length > 0) failed = true
+else console.log(`ok - envelope-gate (${files.length} files, ${ENVELOPED.size} enveloped methods, ${EXCEPTIONS.length} exceptions)`)
+if (process.argv.includes("--mutants")) {
+  const file = "scripts/receipt-retention.mjs"
+  const from = `invoke(handle, "attach", enveloped({ from: 0, holder: holderOf(l) }), "await")`
+  const to = `invoke(handle, "attach", [{ kind: "f64", value: 0 }, { kind: "string", value: holderOf(l) }], "await")`
+  const text = sources.get(file)
+  // (`raw-attach-split`: the same call with its method on a line of its own, below the invoke)
+  const split = `invoke(handle,\n      "attach",\n      [{ kind: "f64", value: 0 }, { kind: "string", value: holderOf(l) }], "await")`
+  for (const [name, into] of [["raw-attach", to], ["raw-attach-split", split]]) {
+    if (text.split(from).length !== 2) { failed = true; console.log(`not ok - envelope-gate mutant ${name}: its line is not found once (the source changed)`); continue }
+    const caught = findings(new Map([...sources, [file, text.replace(from, into)]])).find((w) => w.startsWith(`${file}:`) && w.includes("`attach`"))
+    if (caught !== undefined) console.log(`ok - envelope-gate mutant ${name} caught: ${caught.slice(0, 160)}`)
+    else { failed = true; console.log(`not ok - envelope-gate mutant ${name}: not caught`) }
+  }
+  // (`raw-inspect-beside-fake`: a raw inspect call added to deploy-lib.mjs, beside its fake golem's excepted answers:
+  // the exceptions there must not hide a real call)
+  const dl = "scripts/deploy-lib.mjs"
+  const raw = `\nconst raw = await cliRun(["agent", "invoke", "ShemCounter(\\"a\\")", "inspect"])\n`
+  const rawCaught = findings(new Map([...sources, [dl, sources.get(dl) + raw]])).find((w) => w.startsWith(`${dl}:`) && w.includes("`inspect`") && w.includes("const raw"))
+  if (rawCaught !== undefined) console.log(`ok - envelope-gate mutant raw-inspect-beside-fake caught: ${rawCaught.slice(0, 160)}`)
+  else { failed = true; console.log("not ok - envelope-gate mutant raw-inspect-beside-fake: not caught") }
+}
+process.exit(failed ? 1 : 0)

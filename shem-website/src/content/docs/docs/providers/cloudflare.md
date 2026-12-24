@@ -192,8 +192,10 @@ Worker builds it on its first `/fn/` request instead, and answers each
 `/fn/` request 500 with its error until it builds. Actor routes and
 `POST /call` need no function, so they are served at once, even while a
 Layer never finishes building. A `/fn/` request waits on it for at most
-30 seconds, then is answered 503 with `Retry-After: 5`; the build goes on,
-and a later request is served once it has finished.
+30 seconds, then is answered 503, an `Unavailable` `NotStarted` (`ran:
+false`: the call did not begin, so it is safe to send again), as every
+503 is; the build goes on, and a later request is served once it has
+finished.
 
 ```ts
 // throws as the Worker starts: "the functions Layer failed to build:
@@ -381,7 +383,7 @@ answered, so pass `ctx` on if you wrap it. Ends an earlier deploy kept
 without an expiry mark are collected once, by a scan from the object's
 alarm. A caller that cannot reach its object for its mid-call bound,
 60 s of time away (`MID_CALL_BOUND`), hears `Unavailable`
-(`NotStarted`, `ran: true`), or interruption if it has had elements of
+(`Unconfirmed`, `ran: true`), or interruption if it has had elements of
 the call; the call, which it cannot reach to stop, goes on to its end,
 as on Cluster past its own mid-call bound. Set another on `host`, at
 most 15 minutes, the time an end is kept for a caller away
@@ -399,7 +401,7 @@ the mid-call bound. workerd itself ends no request to an object that
 awaits without end, so without the bound such a caller would wait for
 ever. Past the first-call bound the request is aborted and the caller
 hears
-`Unavailable` (`NotStarted`, `ran: true`: the Worker cannot tell
+`Unavailable` (`Unconfirmed`, `ran: true`: the Worker cannot tell
 whether the object opened the call); the Worker's own `POST /call`
 answers it 500 with the same body as `Http.handler`.
 `Prefer: respond-async` with a `Trigger-At` header (alone, now)
@@ -419,7 +421,16 @@ yield* Fn.client(Price).triggerAt(new Date(at), { item: "tea" }) // kept
 A submitted invocation's record (its elements and its end) is kept in its
 actor's object, written with the snapshot that applies the invocation and
 with each one that answers it, so a receipt outlives an eviction; a
-re-attachment reads what is kept, then hears the rest.
+re-attachment reads what is kept, then hears the rest. The record is
+kept for `host`'s `receiptRetention` after its end (24 hours when left
+out: `host({ actors, receiptRetention: "1 hour" })`), or for what its
+submission asked (`Invocation.withRetention`, up to `host`'s
+`maxReceiptRetention`, 7 days when left out); the object's alarm, which
+reads only the marks of records due, deletes it then, with its
+elements. An attach at or past the deadline fails with
+`ReceiptNotFound`, 404 over HTTP, even before the alarm has run.
+Records an earlier Shem version ended are not migrated: they get no
+deadline. Shem had no release before this change. (Decided by: John.)
 
 A caller that cancels the body or aborts the request interrupts the
 invocation, on both forms, for methods that answer once and streaming ones,

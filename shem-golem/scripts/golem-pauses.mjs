@@ -1,6 +1,6 @@
 // Golem's own pauses on a router request's path, read from Golem's own records (the oplogs of the agents on the path),
 // for deploy-check.mjs's `deploy-router-shem-strict` and evidence/scripts/shem-part-proof.mjs, which applies it to kept
-// data. A pause is an interval in which an agent on the path (the request's actor, its pool inbox) had an invocation
+// data. A pause is an interval in which an agent on the path (the request's actor, its call's inbox) had an invocation
 // queued (a `PendingAgentInvocation` in its oplog), ran none (its last invocation had finished), and Golem had not
 // started the next: from the later of the two to the next `AgentInvocationStarted`. Between two invocations an agent
 // runs nothing of Shem's but its snapshot's save (its state written out, which Golem logged as done within a
@@ -40,8 +40,9 @@ export const queuedGaps = (entries) => {
 
 /** The times an agent waited inside Golem's host calls whose function matches `re` (`{ t, type, fn }` entries: each
  *  `Start` with its function to the next `End`): the executor's, which runs no code of the agent's meanwhile. For
- *  deploy-check.mjs's `deploy-disconnect-prompt`: a watcher's reads of a router's status, which Golem took 300 ms to
- *  1,620 ms each to answer during a deploy (deploy-check-1797189110404, -1797195895497). */
+ *  deploy-check.mjs's `deploy-disconnect-prompt`: a writer's reads of its reader's (a router's) status, which Golem
+ *  took 300 ms to 1,620 ms each to answer during a deploy, read then by the pool inboxes' watchers
+ *  (deploy-check-1797189110404, -1797195895497). */
 export const hostCalls = (entries, re) => {
   const out = []
   let open

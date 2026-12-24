@@ -1,0 +1,528 @@
+// The server mutants of scripts/receipt-retention.mjs's ticket 32 checks, each applied to src/shem-golem.ts in place
+// (by hand, before a build and deploy; `git checkout src/shem-golem.ts` puts the source back). Each must fail its check:
+// - `lapsed-no-leave`: a reader's port told its record is gone sends no `leave` (receipt-retention-reader-lapsed: no
+//   leave in the record's oplog, or with deletion on the record kept);
+// - `router-lost-interrupted`: a router told so mid-stream ends `{"interrupted":true}` (receipt-retention-router-lapsed:
+//   not Http.handler's line tagged ReceiptNotFound);
+// - `router-lost-no-close`: a router told so mid-stream sends no `close` (receipt-retention-router-lapsed: no leave in
+//   the record's oplog, or with deletion on kept);
+// - `empty-record-kept`: an empty record's `leave` never closes it (receipt-retention-empty-record: kept);
+// - `empty-delete-on-first-leave`: an empty record deletes itself on its first leave, over no holder
+//   (receipt-retention-empty-record: gone too soon). These two and `record-reader-unheld` with deletion on
+//   (SHEM_GOLEM_DELETE_HELPERS=1, `deleteHelpers: true`) only: off, nothing is deleted;
+// - `waker-without-switch`: a record's deadline waker made with deletion off (receipt-retention-deadline-waker: a
+//   waker known);
+// - `default-scheduler`: the provider's handlers run on Effect's default scheduler, `steadily` the identity
+//   (deletion-replay.mjs's DR-13: steadyops's own fiber not on the sync scheduler with its yields prevented,
+//   decision 690).
+// - `turn-not-begun`: no handler empties the turn-scoped caches (`inTurn`), as before ticket 32's fix 1
+//   (deletion-replay.mjs's DR-5: the replay from a snapshot diverges, said by Golem or by no snapshot loaded);
+// - `release-unsettled`: a starter's release of its input slot sent without waiting for its calls under way
+//   (deletion-replay.mjs's DR-7: no "waits" line).
+// - `watch-not-pulled`: a new call watched leaves the look already armed where it was, as before decision 681
+//   (watch-new-call.mjs's watch-new-call: the new call's first look at its router comes about 8 s after its wire);
+// - `router-in-hold` (applied to scripts/deletion-replay.mjs, the check itself): DR-7's go latch released through the
+//   router while its hold of the input slot's pool inbox is live, as before the landing's fix (DR-7: refused by name,
+//   "a router call while a hold of … is live");
+// - `no-event`: a reader's close does not tell its writer (`tellClosed` dropped): watch-events.mjs's
+//   watch-event-prompt (the writer's letGo waits for the watch's backed-off look);
+// - `always-tell`: a reader tells its writer at every close, however short its call (watch-events.mjs's
+//   watch-short-untold: a `~closed` at the actor for a call under `TELL_AFTER`; and sender-invocations-per-call);
+//   (`tell-kept`, a reader telling its writer with deletion off too, is gone: with decision 591 every reader tells, as
+//   a slot is freed by its writer's `letGo`, so it was the code itself);
+// (`no-writer-watch`, the actor's `~watch` never armed, is gone: its checks, watch-cancel-prompt and
+//   interrupt-prompt.mjs, require a call interrupted when its caller goes away, which decision 509 no longer promises;
+//   ticket 101 changes them, and removes the watch)
+// - `no-backoff`: the watch's gap kept at `ROUTER_SWEEP` (watch-events.mjs's watch-backoff: looks over the bound);
+// - `closed-clears-watch`: a look out of turn (`~closed`) clears `watchAt` with its look still armed, as before decision
+//   701 (watch-events.mjs's watch-armed-once: a snapshot with a `~watch` timer and no `watchAt`; the overdue path's
+//   mutant, `watch-armed-overdue`, is watch-pace-check.mjs's, offline);
+// - `closing-failed-traced-only`: closingFailed counts a failure only when traced, as before (test.sh's
+//   closing-none-failed: ShemOtherLog's probe not read, its component untraced);
+// - `fresh-unrecorded`: fresh keys from a count kept in instance memory (fresh-key-replay.mjs, if recovery starts
+//   from a snapshot).
+// - `deleted-router-kept`: `routerEnded` reads a router's absent metadata (its agent deleted) as not ended, decision
+//   586 (router-deleted.mjs: the call stays open);
+// - `actor-listing-reads-fn-timers`: one actor's calls listing reads every function's timed workers again, so a
+//   function worker's refusal answers for the actor (old-agent-skew-actor-calls-refused's timed name; decision 589);
+// - `helper-named-actor`: a record or function worker that refuses named "the actor <its type>" again
+//   (old-agent-skew-listing-refused; decision 586);
+// - `input-failure-swallowed`: the run's input poller's failure dropped, as before decision 584's ruling 3, and
+//   `input-stale-unread`: the worker reads a stale answer of its input slot (freed under its run, decision 591) as no
+//   elements yet (fn-cancel.mjs's input-read-failed, each: the run waits on, the response never ends);
+// - decision 584's, each failing its check in old-agents.mjs: `refusal-untyped` (the provider's operations let a
+//   refusal through raw: old-agent-skew-nested-refused, the user hears `{"interrupted":true}`); `route-refusal-500`
+//   (the router's timer cancel route answers a refusal 500: the same check); `router-refusal-500` (the router's guard
+//   answers one 500: old-agent-skew-exists-refused, -receipt-refused, -record-refused); `listing-refusal-500` (the
+//   calls listing answers one 500: old-agent-skew-listing-refused); `refusal-as-absent` (`exists` reads a refusal as
+//   no such actor: old-agent-skew-exists-refused, 404); `admit-refusal-trapped` (an actor's look lets its record's
+//   refusal of `admit` trap it: old-agent-skew-record-refused); `inspect-refusal-500` (an inspection of an actor of
+//   another protocol answered 500: old-agent-skew-inspect-refused); `actor-open-refusal-skipped` and
+//   `actor-timed-refusal-500` (one actor's calls listing reads its refusal as serving nothing, or answers 500:
+//   old-agent-skew-actor-calls-refused);
+// - `pool-refusal-fatal`: the pool fails on a sender of another protocol that refuses `ready` (decision 566; the old
+//   part's skew deploy: its pool not made, old-skew-deploy-pool, as ticket 32's first run of the old part with the
+//   skew build did, before b10bc79b);
+// - `refuseTo-not-derived` (applied to src/refuse-to.ts): no call's origin derived from its wire, so a callee that
+//   refuses tells no one (decision 581), and `refused-not-failing-call`: an inbox told of its call's refusal does not end
+//   it (decision 569; old-agents.mjs's old-agent-skew-refused: the router's call hears no refusal within its bound);
+// - decision 669's, each failing its check in deploys.mjs's DG13 (`SHEM_GOLEM_DEPLOYS_ONLY=DG13` runs it alone):
+//   `inbox-moved-empty` (an inbox's snapshot restores it without its record: a record kept across the move is not
+//   there after it) and `deliver-no-rearm` (an actor refusing an old waker's wake-up arms nothing again: the timer kept
+//   across the move never fires); and decision 670's: `drain-skipped` (applied to deploy.mjs, the library: the deploy
+//   across the protocol deploys without draining, so the call in flight when the gate shut is answered by code of the
+//   other protocol: refused, not answered) and `waker-ignores-gate` (a waker sends its wake-up while the gate is shut:
+//   the timer due then fires during it), and `gate-recheck-enqueues` (a held waker's queue growing with the gate's
+//   length, DG16's count comparison: the held waker nudges its actor at each recheck with a wake-up the actor refuses,
+//   and the actor arms that waker again from its state. Its direct forms have no live mutant: a waker scheduling itself
+//   again is refused before any part runs by q-gate's rule 4, "a schedule into a deletable agent (wake)", and one
+//   triggering itself by rule 13, "gets a client of its own type in its own implementation (an RPC to itself, which
+//   Golem refuses)", each with q-gate mutants of its own; through an alias, past rule 13, Golem failed the invocation at
+//   the self-trigger, 2026-12-21, and nothing more ran on the waker);
+// - `protocol-unchecked`: a callee takes a call of another protocol as its own (decision 566; old-agents.mjs's
+//   old-agent-skew-refused: the skew build's agent, of the previous protocol, serves the current router's call);
+// - `skip-ignored` (applied to deploy.mjs, the library; `git checkout deploy.mjs` puts it back): the deploy moves
+//   the agents with `--skip-agent-updates` too (old-agents.mjs's old-agent-behind-serves: found on the current
+//   revision);
+// - `actors-unmoved` (applied to update-agents.mjs, the library): no actor type found, nothing moved (old-agents.mjs's
+//   old-agents-moved-by-deploy: still on the earlier revision);
+// - `late-unnamed` (applied to update-agents.mjs, the library): an agent whose update is still queued past the move's
+//   bound is not named (old-agents.mjs's old-agents-moved-by-deploy: the agent busy in its own call not named as not
+//   yet moved, ticket 102);
+// - `waker-unowned` (applied to update-agents.mjs, the library): every waker moved as a plain helper, with its owner or
+//   not, as the move did before decision 672 (old-agents.mjs's old-agent-behind-serves: create-skew's move of the
+//   helpers takes the left-behind actor's wakers to the skew protocol, which refuse its wake-ups, and its ring is
+//   never answered);
+// - `actor-moves-alone` (applied to update-agents.mjs, the library): an actor moved, its wakers held back (deploys.mjs's
+//   DG13: the old waker's wake-up is refused by the moved actor, whose re-arm the old waker refuses in turn, so the
+//   timer kept across the move never fires);
+// - `mid-unasked` (applied to update-agents.mjs, the library): an agent mid-invocation is named but never asked its
+//   update (deploys.mjs's DG13: still behind once its invocation has ended);
+// - decision 674's, each applied to deploy.mjs, the library (`SHEM_GOLEM_DEPLOYS_ONLY=DG15` runs DG15 and DG17 alone):
+//   `rollback-skips-drain`, a rollback that crosses no gate (deploys.mjs's DG15: no 503 Deploying before its switch);
+//   `rollback-lease-only`, a rollback that keeps `moved` as it was when it shuts the gate (DG15: past the lease's end,
+//   its process stopped, the target's routers admit calls); `rollback-rerun-refused`, the rerun of a rollback that
+//   died after its switch refused as a usage mistake (DG17: the move never finished);
+// - decision 677's, each failing deploys.mjs's DG15K (`SHEM_GOLEM_DEPLOYS_ONLY=DG15` runs DG15, DG15K and DG17):
+//   `kept-ignored` (applied to src/deploy-gate.ts: a reader's `kept` not read) and `kept-excludes-queued` (applied
+//   to update-agents.mjs, the library: the move's queued agents left out of `kept`), each leaving the waker held above
+//   the target by the rollback behind the gate for good, its timer never firing;
+// - `timer-behind-sleeper`: an actor's wake-up always sent to its first waker, whatever that waker sleeps toward
+//   (deploys.mjs's DG13: Q13's timer, set after its first waker is asleep in its record's 24 h retention, queued
+//   behind that sleep, due before it ends);
+// - `waker-skips-sleep`: a waker's `wake` sends its wake-up at once, not at its due time (timer-prompt.mjs's
+//   timer-early: a wake-up in the actor's queue before its due time; the actor fires nothing early, so the timer
+//   itself still rings on time);
+// - `tick-loop`: a `~tick` that finds no timer left arms another wake-up all the same (timer-ring.mjs's timer-rings:
+//   more deliver invocations than one ring's wires);
+// - `own-promises-kept`: a worker completes none of its own promises still awaited at its end, `releaseOwn` a no-op
+//   (leases.mjs's LS-6: a fenced call's end await is left open and the worker's invocation never finishes, G52; the
+//   room and cancel awaits are released by `stopRun` and the run's end themselves since decision 692).
+// - `own-release-skipped`: a run stopped early (its exit interrupted) skips completing its cancel await before
+//   joining it (await-watch.mjs's control case: its caller gone, the run stopped, and its invocation never finishes:
+//   decision 692's guard, an uninterruptible await nothing completes).
+// - `stop-unreleased`: `stopRun` interrupts the run without completing its room await first (await-watch.mjs's room
+//   case: the interrupt waits on the uninterruptible await, and the invocation never finishes, decision 692).
+// - `restore-drops-winc`: a pooled worker's snapshot drops its incarnation (`winc`), so the run replayed from it draws
+//   a key where its oplog holds none (await-dropped.mjs's await-dropped-restore, decision 699: Golem abandons the
+//   snapshot, its replay diverged, and falls back to the whole oplog, which redraws the same incarnation, so the run
+//   ends and is addressed as before; offline, snapshot-check.ts's worker-snapshot-round-trip names the field);
+// - `await-dropped-old`: the code before decision 692, the run's cancel await interruptible and interrupted at the
+//   run's end, then completed by `releaseOwn` (await-dropped.mjs's await-dropped-order: a host call between an own
+//   await's completion and its return, as in each of run c's 7).
+// - `cut-pre-read`: `shem restart -L` (code/shem's cli/restart.ts, the CLI rebuilt with it) taking `cut` from a
+//   status read before the command again, as before decision 708 (restart-actor.mjs's restart-actor-idle: its
+//   --crash round answers a boolean, not null, whatever Golem did).
+// - `released-unchecked`: `awaitOwn` without decision 707's released mark, so the run's cancel await, forked and first
+//   run after a fast run's end released its promise, starts on it all the same (await-dropped.mjs's
+//   await-dropped-order: an own await that started after its promise's completion, named).
+// - `timer-id-unkept`: a pending timer's id left out of the actor's snapshot schema (`PendingTimer`, its type kept), so an actor
+//   loaded from its snapshot has its router-made timers with no id (timers-snapshot.mjs's timers-snapshot-kept: the
+//   cancel answers false, and the timer runs);
+// - `timed-run-unchecked`: a timer agent's `run` does not look for its entry, so a cancelled timed call runs all the
+//   same (timers.mjs's golem-timers-fn, golem-timers-in-agent-fn, golem-timers-race);
+// - `input-made`: every call's worker reads its input, a call of a function that does not receive too, so an actor's
+//   call of one claims an input slot (A.4; fn-cancel.mjs's fn-cancel-no-input: a slot held for it while it runs);
+// - `cancel-unawaited`: the cancel's promise never awaited (fn-cancel.mjs's fn-cancel-prompt: the call sleeps on);
+// - `cancel-wanted-dropped`: an actor drops a cancel asked before its call's worker told the promise (fn-cancel.mjs's
+//   fn-cancel-early: the call runs on);
+// - `unbounded-early-input`: what an actor keeps for a call's input before its worker says the slot has room always
+//   (early-input.mjs's early-input-bounded: no turn waits);
+// - `fence-unanswered-not-started`: a run whose refusing fence goes unanswered is answered `NotStarted` (router-
+//   unconfirmed.mjs's router-unconfirmed: the reason is not Unconfirmed, ran false);
+// - `inspect-control-timers`: inspect lists an actor's control-wire timers, Shem's own (inspect.mjs's
+//   golem-inspect-state: the second GET differs, a `~watch` timer gone);
+// - `fired-entry-kept`: a timer agent's run leaves its entry pending, so a second delivery of its schedule runs the
+//   call again (timers-pending.mjs's timers-pending-fired: the entry stays listed after its run);
+// - `cancel-missed`: a timer agent's cancel never finds its entry (timers-pending.mjs's timers-pending-cancelled: the
+//   cancel answers false, the entry stays listed, the call runs);
+// - `deleted-worker-call-hangs`: a claim agent's watch never ends a begun run whose worker Golem no longer has
+//   (worker-pool.mjs's pool-worker-deleted: its caller does not end within its bound);
+// - `worker-exhausted-at-once`: a worker claim that finds every slot held ends at once, not at its bound
+//   (worker-pool.mjs's pool-worker-exhausted: it ends before its bound);
+// - `exhausted-old-body`: an `Unavailable` end before or while its call was sent (`unavailableResponse`, the path a
+//   worker pool's `Exhausted` takes) answered in the router's body before ec203814, `{error, ran, unavailable}`, not
+//   Http's documented `{defect, unavailable}` (worker-pool.mjs's pool-worker-exhausted, decision 635);
+// - `resend-runs-again`: a submitted invocation's invoke delivered again once it has ended runs again, as
+//   before the fix (the host forgets an ended handle): resend-ended.mjs (a second add counted);
+// - `never-retire`: a pooled worker is never retired, its run count growing (worker-pool.mjs's
+//   pool-worker-retired-storage: its oplog past the bound after 2 WORKER_RETIRE runs). With deletion on only;
+// - `retire-same-name`: a retired worker's slot keeps its name, so its next claim reaches the agent deleting itself
+//   (worker-pool.mjs's pool-worker-retire-race: a run after the retirement on the deleting agent). With deletion on only;
+// - `worker-generation-unsnapshotted`: a worker's snapshot drops the last generation it accepted (worker-pool.mjs's
+//   pool-worker-restart-generation: restored from it after a restart, the worker accepts a stale run, which its slot
+//   refuses instead). Not runnable: G61 (ticket 112): on Golem 1.6.4 a pooled worker never snapshots, so the check is
+//   skipped there and has nothing to restore from;
+// - `claim-own-agent`: a call's inbox is an agent of its own, named by its handle, as before decision 591
+//   (inbox-pool.mjs's inbox-per-call: inbox agents made per call);
+// - `empty-record-back`: the router's first look at a receipt goes straight to the record's agent, not through the
+//   actor (inbox-pool.mjs's receipt-gets: an agent made per handle never kept);
+// - `slot-gen-unchecked`: a pool inbox takes a word's generation for its slot's (inbox-pool.mjs's slot-stale: a late
+//   push reaches the slot's later call);
+// - `stale-unlogged`: a refused slot word is not recorded in ShemLog `inbox-stale` (inbox-pool.mjs's slot-stale);
+// - `inbox-exhausted-at-once`: an inbox claim that finds every slot held ends at once, not at its bound
+//   (inbox-pool.mjs's slot-exhausted: it ends before its bound);
+// - `inbox-fallback`: a full inbox pool gives the call an agent of its own (inbox-pool.mjs's slot-exhausted: no 503);
+// - `slot-never-freed`: a slot's last word leaves it held (inbox-pool.mjs's slot-leak: slots still held);
+// - `incarnation-unsnapshotted`: a pool inbox's snapshot drops its incarnation (inbox-pool.mjs's pool-inbox-restart:
+//   restored from it after a restart, it draws another);
+// - `incarnation-unchecked`: a pool inbox does not compare a word's incarnation (pool-inbox-deleted.mjs: the deleted
+//   inbox's calls refused for their generation, not their incarnation);
+// - `deleted-pool-call-hangs`: a router's poll answered stale does not end its call (pool-inbox-deleted.mjs: the
+//   requests do not end);
+// - `firstlook-unconfirmed-on-wait`: a receipt's first look bounded at REQUEST_BUDGET, its expiry the attach's
+//   `Unconfirmed` (attach-past-budget.mjs: an attach during a long turn ends 500, not "still running" at its bound);
+// - `firstlook-unbounded`: a receipt's first look not bounded at ATTACH_BOUND (attach-past-budget.mjs: one request
+//   waits out the turn, never "still running", decision 517);
+// - `left-router-gone`: the actor's watch takes a router that left at its bound for a caller gone
+//   (attach-past-budget.mjs's attach-past-bound-running: the invocation interrupted, the end through re-attach not
+//   "done");
+// - `snapshot-saves-holder`: no agent gives the SDK a snapshot strategy, so the SDK encodes each agent's `Ref` itself
+//   (snapshot-restart.mjs: an actor's save fails, "Missing key"; how Golem then goes on is what its log says; the
+//   check fails on its snapshot or its state after the restart). Its run is the one that shows what Golem 1.6.5 does
+//   with a snapshot save that fails;
+// - `waker-per-wakeup`: an actor makes a waker for each wake-up, never reusing a free one (soak.mjs: a lane actor's
+//   waker at index 2 or more, over the bound of 2 per lane actor);
+// - `leave-after-end`: a router past its bound sends its leave from a fiber after its answer, so the leave is not at the
+//   record when the router ends (LEAVE-ORDER broken; attach-past-bound-running, as left-router-gone);
+// - `poll-failure-500`: a router's poll that fails is re-raised, so its call ends the router's 500
+//   (router-poll-bounded.mjs's router-poll-failed, decision 615);
+// - `poll-unbounded`: a router's poll unanswered within POLL_BOUND is asked again, for good, instead of ending its
+//   call, so a held inbox's call is answered after the hold (router-poll-bounded.mjs's router-poll-bounded, decision
+//   614): caught only by "ended after its hold released (at T ms, release at R ms), not Unconfirmed within the poll
+//   bound". A request cut off by its own limit is a harness error, no verdict. (Before decision 703 it was the bound
+//   ten times as long, 600 s: Golem traps an ephemeral router whose one wait asks for that, G27, so every routed call
+//   ended 502 within 0.4 s and the mutant could never show its own behaviour. Each wait now stays within POLL_BOUND,
+//   which scripts-check.mjs holds within Golem's ephemeral wait.);
+// - `deleted-inbox-interrupted`: a router's call whose pool inbox was deleted under it ends interrupted, not
+//   `Unconfirmed` with the inbox named (pool-inbox-deleted.mjs: each call's end, decision 613);
+// - `actor-release-dropped`: an actor never releases its function call's input slot at the call's end
+//   (deletion-replay.mjs's DR-6: the slot's release never comes);
+// - `fired-timer-kept`: an actor keeps a timer after it fires, so its next wake-up fires it again (deploys.mjs's DG6:
+//   the kept add runs twice);
+// - `timer-never-woken`: an actor's timer gets no wake-up (deploys.mjs's DG6: neither timer runs);
+// - `timed-arm-unscheduled`: a timed worker's `run` is never scheduled (deploys.mjs's DG9: neither kept call runs);
+//   node scripts/receipt-retention-mutants.mjs <mutant>
+import { readFileSync, writeFileSync } from "node:fs"
+
+const MUTANTS = {
+  "inbox-moved-empty": ["    snapshot: Snapshot.ref<InboxState>()", "    snapshot: Snapshot.strategy({ save: (r: any) => Ref.get(r), restore: (x: any) => Ref.make({ ...x, elements: [], end: undefined, kept: undefined, keptUntil: undefined } as InboxState) }) as never"],
+  // (decision 670's: the deploy across the protocol drains nothing; a waker sends its wake-up through the gate)
+  "drain-skipped": ["  for (const t0 = Date.now(); ;) {\n", "  for (const t0 = Date.now(); ;) {\n    return { end }\n", "../deploy.mjs"],
+  "waker-ignores-gate": ["        // (decision 670: held, asleep, while a deploy's gate is shut; then sent, on this waker's code)\n        yield* whileGated\n", "        // (mutant waker-ignores-gate: sent whatever the gate)\n"],
+  "gate-recheck-enqueues": ["        // (decision 670: held, asleep, while a deploy's gate is shut; then sent, on this waker's code)\n        yield* whileGated\n", "        // (mutant gate-recheck-enqueues: held by nudging its actor at each recheck with a wake-up it refuses, which arms\n        // this waker again from its state: a held waker's queue growing with the gate's length)\n        for (let g = yield* readGate; g.gated; g = yield* readGate) { yield* Effect.sleep(GATE_RECHECK); yield* Effect.scoped(Effect.flatMap(agentOf(actor)!.client.get({ key }), (c: any) => c.deliver.trigger({ wire: JSON.stringify({ t: \"~tick\", at, p: PROTOCOL - 1 }) }))) }\n"],
+  "deliver-no-rearm": ['        [ON_REFUSED]: (method: string) => method !== "deliver" ? Effect.void :', '        [ON_REFUSED]: (method: string) => method === method ? Effect.void :'],
+  "default-scheduler": ["  e.pipe(Effect.provideService(Scheduler.Scheduler, SYNC_SCHEDULER), Effect.provideService(Scheduler.PreventSchedulerYield, true))\n", "  e\n"],
+  "lapsed-no-leave": ["          gone: leave,\n", ""],
+  "router-lost-interrupted": ["          return Stream.concat(lines(got.elements), line(o.lost()))\n", "          return line({ interrupted: true })\n"],
+  "router-lost-no-close": ["          mark(\"router: its record gone for it\")\n          yield* close\n", "          mark(\"router: its record gone for it\")\n"],
+  "waker-without-switch": ["      const expireAt = (at: number, rearm = false) => !deleting ? Effect.void : ", "      const expireAt = (at: number, rearm = false) => false ? Effect.void : "],
+  "closing-failed-traced-only": ["      Effect.flatMap(revisionOf(agent), (revision) =>\n", "      Effect.flatMap(revisionOf(agent), (revision) => !traced() ? Effect.void :\n"],
+  "no-event": ["      : Effect.andThen(closed, Effect.suspend(() => Date.now() - writer.since < TELL_AFTER ? Effect.void : tellClosed(writer.actor, writer.key, slotOf(handle)?.handle ?? handle)))\n", "      : closed\n"],
+  "always-tell": ["Date.now() - writer.since < TELL_AFTER ? Effect.void : tellClosed", "false ? Effect.void : tellClosed"],
+  "pool-refusal-fatal": ["          Effect.catch((e) => e instanceof ShemProtocolRefused ? Effect.logWarning(`shem-golem: pool: ${slot}'s sender is there", "          Effect.catch((e) => (false as boolean) && e instanceof ShemProtocolRefused ? Effect.logWarning(`shem-golem: pool: ${slot}'s sender is there"],
+  "refusal-untyped": ["  Effect.catchCause(e, (cause) => { const u = refusalIn(cause, who); return u === undefined", "  (true as boolean) ? e : Effect.catchCause(e, (cause) => { const u = refusalIn(cause, who); return u === undefined"],
+  "route-refusal-500": ["      if (refused !== undefined) return unavailableResponse(refused)\n      if (asked._tag", "      if ((false as boolean) && refused !== undefined) return unavailableResponse(refused)\n      if (asked._tag"],
+  "router-refusal-500": ["      return refused !== undefined ? Effect.succeed(unavailableResponse(refused)) : failed500(", "      return (false as boolean) && refused !== undefined ? Effect.succeed(unavailableResponse(refused)) : failed500("],
+  "listing-refusal-500": ["        const refused = refusalIn(listed.cause, whoOfAgent)\n        if (refused !== undefined)", "        const refused = refusalIn(listed.cause, whoOfAgent)\n        if ((false as boolean) && refused !== undefined)"],
+  "refusal-as-absent": ["        if (refused !== undefined) return Effect.die(refused)", "        if ((false as boolean) && refused !== undefined) return Effect.die(refused)"],
+  "admit-refusal-trapped": ["        }).pipe(refusalAnswered(name, \"look\")),", "        }).pipe(Effect.orDie),"],
+  "inspect-refusal-500": ["        const refused = refusalIn(read.cause, { kind: \"actor\", name: d.name, key: id.key })\n        if (refused !== undefined) return unavailableResponse(refused)\n        yield* Effect.logError(`inspecting", "        const refused = refusalIn(read.cause, { kind: \"actor\", name: d.name, key: id.key })\n        if ((false as boolean) && refused !== undefined) return unavailableResponse(refused)\n        yield* Effect.logError(`inspecting"],
+  "actor-open-refusal-skipped": ["            if (refusedOpen !== undefined) return", "            if ((false as boolean) && refusedOpen !== undefined) return"],
+  "actor-timed-refusal-500": ["              if (refused !== undefined) return noStore(unavailableResponse(refused))\n              yield* Effect.logError(`listing", "              if ((false as boolean) && refused !== undefined) return noStore(unavailableResponse(refused))\n              yield* Effect.logError(`listing"],
+  "deleted-router-kept": ["const routerEnded = (meta: { readonly status: string } | undefined) => meta === undefined || [\"interrupted\", \"failed\", \"exited\", \"idle\"].includes(meta.status)", "const routerEnded = (meta: { readonly status: string } | undefined) => [\"interrupted\", \"failed\", \"exited\", \"idle\"].includes(meta!.status)"],
+  "actor-listing-reads-fn-timers": ["timers: scope.actor === undefined && asked.state !== \"ended\"", "timers: asked.state !== \"ended\""],
+  "helper-named-actor": ["const shemPart = (role: string, type: string, key: string, method?: string): Who => ({ kind: \"shem\", name: `${role} ${type}(${JSON.stringify(key)})`,", "const shemPart = (role: string, type: string, key: string, method?: string): Who => ({ kind: \"actor\", name: type || role || key,"],
+  "input-failure-swallowed": ["}).pipe(Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.gen(function* () {\n          readFailed = cause\n          yield* forkFailed(`${call.name}'s call ${call.handle}: its input", "}).pipe(Effect.catchCause((cause) => (true as boolean) ? Effect.void : Effect.gen(function* () {\n          readFailed = cause\n          yield* forkFailed(`${call.name}'s call ${call.handle}: its input"],
+  "input-stale-unread": ["              if (sent.stale === true) return yield* Effect.fail(", "              if ((false as boolean) && sent.stale === true) return yield* Effect.fail("],
+  "protocol-unchecked": ["    if (input?.p !== PROTOCOL) {\n      const refused = refuseTold(", "    if ((false as boolean)) {\n      const refused = refuseTold("],
+  "refuseTo-not-derived": ["  if ((w?.t !== \"invoke\" && w?.t !== \"call\") || typeof w.handle !== \"string\" || w.replyTo === undefined) return \"\"", "  if (true) return \"\"", "../src/refuse-to.ts"],
+  "refused-not-failing-call": ["          return (at === undefined ? refusedCall(callId, text) : viaSlot(\"refused\", at, () => refusedCall(callId, text))).pipe(Effect.orDie)", "          return Effect.logWarning(`ignored: ${callId} ${text}`)"],
+  "skip-ignored": ["    if (skipAgentUpdates) say(", "    if (false) say(", "../deploy.mjs"],
+  "timer-id-unkept": ["const PendingTimer = Schema.Struct({ at: Schema.Number, seq: Schema.Number, wire: Schema.String, id: Schema.optional(Schema.String) })", "const PendingTimerKept = Schema.Struct({ at: Schema.Number, seq: Schema.Number, wire: Schema.String, id: Schema.optional(Schema.String) })\nconst PendingTimer = Schema.Struct({ at: Schema.Number, seq: Schema.Number, wire: Schema.String }) as unknown as typeof PendingTimerKept"],
+  "timed-run-unchecked": ["          if (x.pending?.[call.handle] === undefined) return\n", ""],
+  "fired-timer-kept": ["            const rest = (s0.timers ?? []).filter((t) => !due.includes(t))\n", "            const rest = (s0.timers ?? [])\n"],
+  "timer-never-woken": ["      const wake = (at: number) => Effect.scoped(Effect.gen(function* () {", "      const wake = (at: number) => (true as boolean) ? Effect.void : Effect.scoped(Effect.gen(function* () {"],
+  "timed-arm-unscheduled": ["    yield* worker.run.schedule(when, { wire })\n", ""],
+  "unbounded-early-input": ["            return c === undefined || c.input !== undefined || hasRoom(", "            return (true as boolean) || c === undefined || c.input !== undefined || hasRoom("],
+  "fence-unanswered-not-started": ["fenced.ran ? \"its run's refusing fence was not answered by its deadline, so whether the run began is not known\" : undefined", "undefined"],
+  "inspect-control-timers": ["return w === undefined || (w as { readonly t?: unknown }).t?.toString().startsWith(\"~\") === true ? [] :", "return w === undefined ? [] :"],
+  "fired-entry-kept": ["          delete rest[call.handle]\n", ""],
+  "cancel-missed": ["        const e = x.pending?.[handle]\n        if (e === undefined", "        const e = x.pending?.[`missed-${handle}`]\n        if (e === undefined"],
+  "resend-runs-again": ["          if (pre?.t === \"invoke\" && s.host !== null && rec !== undefined && s.receipts?.[rec.inbox]?.until !== undefined) {\n", "          if (pre?.t === \"invoke\" && s.host !== null && rec !== undefined && (false as boolean)) {\n"],
+  "exhausted-old-body": ["    const unavailableResponse = (u: ShemProvider.Unavailable) => answerEnd(unavailableEnd(u))\n", "    const unavailableResponse = (u: ShemProvider.Unavailable) => answerEnd({ error: u.message, ran: u.ran, unavailable: unavailableEnd(u).unavailable } as never)\n"],
+  "worker-exhausted-at-once": ["    const until = by === DURABLE ? Date.now() + FIRST_START : by\n    const agents = Math.ceil(pool.workers / WORKER_SLOTS)\n", "    const until = Date.now()\n    const agents = Math.ceil(pool.workers / WORKER_SLOTS)\n"],
+  "restore-drops-winc": ["    winc: Schema.optional(Schema.String), last: Schema.optional(Schema.Struct({ inc: Schema.String, gen: Schema.Number })) })\n", "    last: Schema.optional(Schema.Struct({ inc: Schema.String, gen: Schema.Number })) })\n"],
+  "worker-generation-unsnapshotted": ["    winc: Schema.optional(Schema.String), last: Schema.optional(Schema.Struct({ inc: Schema.String, gen: Schema.Number })) })\n", "    winc: Schema.optional(Schema.String) })\n"],
+  "never-retire": ["        if (runs < WORKER_RETIRE) return kept(runs, r, winc)\n", "        if ((true as boolean)) return kept(runs, r, winc)\n"],
+  "retire-same-name": ["        return kept(0, r + 1, undefined)\n", "        return kept(0, r, undefined)\n"],
+  "claim-own-agent": ["        if (got.inc !== undefined && got.i !== undefined && got.gen !== undefined) return slotName(agent, got.inc, got.i, got.gen, handle)\n", "        if (got.inc !== undefined && got.i !== undefined && got.gen !== undefined) return handle\n"],
+  "empty-record-back": ["        const firstTimed = yield* Effect.timeoutOption(Effect.exit(firstLook(actor, id, h, m, 0)), ATTACH_BOUND)\n", "        const firstTimed = Option.some(yield* Effect.exit(Effect.orDie(Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, h), (c: any) => c.attach({ from: 0, holder: reader })))) as Effect.Effect<Look>))\n"],
+  "slot-gen-unchecked": ["        const w = slotWord(whole.incarnation!, held, at)\n", "        const w = slotWord(whole.incarnation!, held, { ...at, gen: held?.gen ?? at.gen })\n"],
+  "stale-unlogged": ["        yield* Effect.scoped(Effect.flatMap(ShemLog.client.get({ name: \"inbox-stale\" })", "        if ((false as boolean)) yield* Effect.scoped(Effect.flatMap(ShemLog.client.get({ name: \"inbox-stale\" })"],
+  // (the actor's inbox watch, its reader seen ended, interrupts nothing: deploy-disconnect-prompt's one-source order,
+  // the look not followed in its turn by the call's end, ticket 32's window8)
+  // (creation times: the sender's log line dropped, creation-under-load's guard by name; the creation-times switch
+  // turning the trace on too, router-cancel-untraced, its other component's times on and its trace off; ticket 32)
+  "create-time-unlogged": ["        if (testTimes()) yield* Effect.log(`x-shem-test-create-visible-ms: ${Date.now() - t0} ${name}`)\n", "\n"],
+  "test-times-traces": ["traced = () => process.env[trace] === \"1\"\n", "traced = () => process.env[trace] === \"1\" || process.env[testTimesVariable(options.scope)] === \"1\"\n"],
+  "look-no-interrupt": ["            yield* set({ ...rk, looks, gone: true })\n            const stop = yield* interruptFor(handle)\n", "            yield* set({ ...rk, looks, gone: true })\n            const stop = undefined as string | undefined\n"],
+  "inbox-exhausted-at-once": ["      if (claimStep({ now: Date.now(), gap, lastRound, until, heardAll, cut: false }) === \"exhausted\") return yield* Effect.die(exhausted(who, \"inbox\"", "      if (true as boolean) return yield* Effect.die(exhausted(who, \"inbox\""],
+  "inbox-fallback": ["      if (claimStep({ now: Date.now(), gap, lastRound, until, heardAll, cut: false }) === \"exhausted\") return yield* Effect.die(exhausted(who, \"inbox\", pool.inboxes * pool.slots))\n", "      if (claimStep({ now: Date.now(), gap, lastRound, until, heardAll, cut: false }) === \"exhausted\") return handle\n"],
+  "slot-never-freed": ["slotSettled(on, call, freed === true)", "slotSettled(on, call, (false as boolean) && freed === true)"],
+  "incarnation-unsnapshotted": ["  incarnation: Schema.optional(Schema.String),\n  workers: Schema.optional(", "  workers: Schema.optional("],
+  "incarnation-unchecked": ["        const w = slotWord(whole.incarnation!, held, at)\n", "        const w = slotWord(whole.incarnation!, held, { ...at, inc: whole.incarnation! })\n"],
+  "deleted-pool-call-hangs": ["        if (got.stale === true || got.unconfirmed !== undefined) return { elements: [] as ReadonlyArray<string>, end: staleEnd(", "        if ((false as boolean) && got.stale === true || got.unconfirmed !== undefined) return { elements: [] as ReadonlyArray<string>, end: staleEnd("],
+  "firstlook-unconfirmed-on-wait": ["        const firstTimed = yield* Effect.timeoutOption(Effect.exit(firstLook(actor, id, h, m, 0)), ATTACH_BOUND)\n", "        const firstTimed = Option.some(yield* Effect.exit(Effect.timeoutOrElse(firstLook(actor, id, h, m, 0), { duration: REQUEST_BUDGET, orElse: () => Effect.die(new Error(`its first look was not answered within ${REQUEST_BUDGET} ms`)) })))\n"],
+  "firstlook-unbounded": ["        const firstTimed = yield* Effect.timeoutOption(Effect.exit(firstLook(actor, id, h, m, 0)), ATTACH_BOUND)\n", "        const firstTimed = Option.some(yield* Effect.exit(firstLook(actor, id, h, m, 0)))\n"],
+  "left-router-gone": ["              if (a?.left !== true) gone = true\n", "              if ((true as boolean) || a?.left !== true) gone = true\n"],
+  "snapshot-saves-holder": ["    ...(spec.snapshotting !== undefined && impl.snapshot === undefined ? { snapshot: Snapshot.ref() } : {}),\n", "    snapshot: undefined,\n"],
+  "waker-per-wakeup": ["        const i = free >= 0 ? free : busy.length\n", "        const i = busy.length\n"],
+  "leave-after-end": ["          // (its leave accepted at the record before the last line, after which the router ends: LEAVE-ORDER)\n          yield* close\n", "          yield* Effect.forkDetach(Effect.andThen(Effect.sleep(60_000), close))\n"],
+  "poll-failure-500": ["  if (Cause.hasInterruptsOnly(first.cause)) return yield* Effect.failCause(first.cause as Cause.Cause<never>)\n", "  return yield* Effect.failCause(first.cause as Cause.Cause<never>)\n", "../src/poll-within.ts"],
+  "poll-unbounded": ["    if (first.value === UNANSWERED) return { unconfirmed: `its inbox, Shem's ${o.who}, did not answer a poll within ${o.bound} ms` }\n", "    if (first.value === UNANSWERED) return yield* pollWithin(o)\n", "../src/poll-within.ts"],
+  "deleted-inbox-interrupted": ["      : got.staleReason === \"incarnation\" && at !== undefined\n", "      : (false as boolean) && got.staleReason === \"incarnation\" && at !== undefined\n"],
+  "deleted-worker-call-hangs": ["              if (!there) yield* endWorkerCall(", "              if ((false as boolean) && !there) yield* endWorkerCall("],
+  "actor-release-dropped": ["          if (input !== undefined) yield* releaseInput(input)\n", ""],
+  "input-made": ["        const inbound = f !== undefined && f.definition.schemas.receives.ast._tag !== \"Never\"\n", "        const inbound = f !== undefined\n"],
+  "cancel-unawaited": ["        const canceller = cancelOf === undefined ? undefined : yield* Effect.forkChild(", "        const canceller = (true as boolean) ? undefined : yield* Effect.forkChild("],
+  "cancel-wanted-dropped": ["            if (was?.wanted === true) yield* completeCancel(c.promise)\n", ""],
+  "actors-unmoved": ["  if (names.has(\"deliver\") && names.has(\"exists\") && names.has(\"waiting\")) return \"actor\"\n", "", "../update-agents.mjs"],
+  "late-unnamed": ["    if (late.length > 0) err(", "    if (false && late.length > 0) err(", "../update-agents.mjs"],
+  // (decision 672's, the same text as scripts/update-agents-check.mjs's, which checks it against a fake)
+  "waker-unowned": ['    const owned = old.filter((a) => a.kind === "waker")\n    const watched = await ask(old.filter((a) => a.kind !== "waker" && !leave.has(a.name)))\n', '    const owned = []\n    const watched = await ask(old.filter((a) => !leave.has(a.name)))\n', "../update-agents.mjs"],
+  "actor-moves-alone": ["      else if (onRevision.has(owner) || applied.has(owner) || already.includes(owner)) follow.push(w)\n", "      else if (onRevision.has(owner) || applied.has(owner) || already.includes(owner)) held.push(`${w.name} (with ${owner})`)\n", "../update-agents.mjs"],
+  "mid-unasked": ["    const ask = async (list) => {\n      for (const a of list) {\n", "    const ask = async (list) => {\n      for (const a of list) {\n        if (a.status === \"Running\" || a.status === \"Suspended\") continue\n", "../update-agents.mjs"],
+  "rollback-skips-drain": ["    const crossing = !skipAgentUpdates && (crosses || resuming)\n", "    const crossing = false\n", "../deploy.mjs"],
+  "rollback-lease-only": ["        crossed = await crossGate({ gates, components, to: toProtocol,", "        crossed = await crossGate({ gates, components, to: prior === undefined ? undefined : prior + 1,", "../deploy.mjs"],
+  "rollback-rerun-refused": ["    const resuming = target.revision === current.revision\n", "    const resuming = target.revision === current.revision\n    if (resuming) return failed(2, \"mistake\", `deployment ${target.revision} is the current one`)\n", "../deploy.mjs"],
+  "kept-ignored": ["  if (moved !== undefined && protocol > moved) return keptFor(g.kept, reader) ?", "  if (moved !== undefined && protocol > moved) return false ?", "../src/deploy-gate.ts"],
+  "kept-excludes-queued": ["    for (const a of old.filter((a) => !applied.has(a.name) && !already.includes(a.name))) behind.push(", "    for (const a of old.filter((a) => left.some((l) => l.agent === a.name) || held.some((h) => h.startsWith(`${a.name} `)))) behind.push(", "../update-agents.mjs"],
+  "timer-behind-sleeper": ["        const busy = s0.wakers ?? [], free = busy.findIndex((until) => until <= due)\n", "        const busy = s0.wakers ?? [], free = busy.length > 0 ? 0 : -1\n"],
+  "waker-skips-sleep": ["        for (let left = at - Date.now(); left > 0; left = at - Date.now()) yield* Effect.sleep(left)\n        // (decision 670: held, asleep, while a deploy's gate is shut; then sent, on this waker's code)\n", "        // (decision 670: held, asleep, while a deploy's gate is shut; then sent, on this waker's code)\n"],
+  "tick-loop": ["            return yield* deliverAll(due.map((t) => t.wire))\n", "            if (due.length === 0 && rest.length === 0) yield* wake(now + 200)\n            return yield* deliverAll(due.map((t) => t.wire))\n"],
+  "own-promises-kept": ["    const left = [...own.pending.values()]\n", "    const left = [] as Array<OwnAwait>\n"],
+  "own-release-skipped": ["        if (canceller !== undefined && cancelOf !== undefined) yield* Effect.andThen(releaseOne(own, cancelOf), Fiber.await(canceller))\n", "        if (canceller !== undefined && cancelOf !== undefined) yield* (Exit.isFailure(exit) && Exit.hasInterrupts(exit) ? Fiber.await(canceller) : Effect.andThen(releaseOne(own, cancelOf), Fiber.await(canceller)))\n"],
+  "stop-unreleased": ["          return Effect.andThen(roomWait === undefined ? Effect.void : releaseOne(own, roomWait), Fiber.interrupt(running))\n", "          return Effect.andThen(Effect.void, Fiber.interrupt(running))\n"],
+  "cut-pre-read": ["  const before = crash ? 0 : lastOplogIndex(yield* oplog(\"before the restart\"))\n", "  const before = crash ? 0 : lastOplogIndex(yield* oplog(\"before the restart\"))\n  const seen = /\"status\"\\s*:\\s*\"Running\"/.test((yield* golem([\"agent\", \"get\", ...where, id, \"--format\", \"json\"])).out)\n", "../../shem/src/shem/cli/restart.ts",
+    [["  if (crash) {\n", "  if (false) {\n"], ["  const cut = interruptedAfter(yield* oplog(\"after the restart\"), before)\n", "  const cut = seen\n"]]],
+  "released-unchecked": ["    if (own.closed || own.releasedKeys.has(k)) return Effect.interrupt\n", "    if (own.closed) return Effect.interrupt\n"],
+  "await-dropped-old": ["        if (canceller !== undefined && cancelOf !== undefined) yield* Effect.andThen(releaseOne(own, cancelOf), Fiber.await(canceller))\n", "        if (canceller !== undefined) yield* Fiber.interrupt(canceller)\n", undefined,
+    [["    return Effect.uninterruptible(Agents.Promises.await(promise as never)).pipe(\n      Effect.ensuring(Effect.suspend(() => { if (own.pending.get(k)?.done === done) own.pending.delete(k); return Deferred.succeed(done, undefined) })),\n",
+      "    return (Agents.Promises.await(promise as never) as Effect.Effect<Uint8Array, unknown>).pipe(\n      Effect.onExit((e) => Exit.isFailure(e) && Exit.hasInterrupts(e) ? Effect.sync(() => { own.pending.set(k, { promise }) }) : Effect.suspend(() => { if (own.pending.get(k)?.done === done) own.pending.delete(k); return Deferred.succeed(done, undefined) })),\n"]]],
+  "no-backoff": ["        const at = Date.now() + (s0.watchGap ?? ROUTER_SWEEP)\n", "        const at = Date.now() + ROUTER_SWEEP\n"],
+  "closed-clears-watch": ["return watchArmed(s) ? { ...s, watchGap: nextGap(gap) } : { ...rest, watchGap: nextGap(gap) } })", "return { ...rest, watchGap: nextGap(gap) } })"],
+  "fresh-unrecorded": ["const freshKey = (): string => {\n  const { highBits, lowBits } = GolemHost.generateIdempotencyKey()\n  return Idempotency.derive(`fresh:${hex64(highBits)}${hex64(lowBits)}`)\n}", "let freshDraws = 0\nconst freshKey = (): string => Idempotency.derive(`fresh:${probeBumps}:${++freshDraws}:${hex64(0n)}`)"],
+  "turn-not-begun": ["  beginTurn(TURN)\n  return steadyResult(handler, f(...a))\n", "  return steadyResult(handler, f(...a))\n"],
+  "watch-not-pulled": ["        if (fresh) yield* pullWatch\n", "        if (fresh) yield* Effect.void\n"],
+  "router-in-hold": ["    await releaseDirect(`${note}-go`, goId)", "    await releaseLatch(`${note}-go`)", "./deletion-replay.mjs"],
+  "release-unsettled": ["    return Effect.andThen(settled(id), Effect.flatMap(selfHolder, (h) => owned(id, Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, input), (c: any) =>\n      c.inRelease", "    return Effect.andThen(Effect.void, Effect.flatMap(selfHolder, (h) => owned(id, Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, input), (c: any) =>\n      c.inRelease"],
+  "empty-record-kept": ["          yield* recordClosing\n          yield* emptyClosing\n", "          yield* recordClosing\n"],
+  "empty-delete-on-first-leave": ["        if (x.kept || (x.lookers ?? []).length === 0) return\n",
+    "        if (x.kept || (x.lookers ?? []).length === 0) return\n        { const api = options.cleanup?.(), me = process.env.GOLEM_AGENT_ID; if (api !== undefined && me !== undefined) return yield* selfDelete(api, me) }\n"]
+}
+/**
+ * Each mutant's own check, and the words its failure must say (ticket 32's runner audit): `check`, the check's name as
+ * printed after `not ok - ` (its first words, up to ": ", a space or the line's end); `expect`, its failure's own
+ * words for this defect (any of them, where the deletion switch picks one message or another). `harness`: words in the check's failure
+ * that make the run a harness error, neither caught nor not caught (a request cut off by its own limit, where that is
+ * not the defect: for mutants whose defect is a hang, such as `deleted-pool-call-hangs`, those words are the catch).
+ * `expect: undefined`:
+ * the check's failure for this defect has no fixed words of its own yet, so no verdict is given (a harness error,
+ * `--judge`), until the check says it in words. Read from each check's source and from earlier mutant logs.
+ */
+const JUDGED = {
+  "inbox-moved-empty": { check: "DG13 a record kept across the move is there after it, and past its retention it is gone", expect: ["the record after the move"] },
+  "drain-skipped": { check: "DG13 a call in flight when the gate shut answers (the drain waits for it), and calls while it is shut are refused 503 Deploying with a Retry-After, the router answering again once it lifts", expect: ["the call in flight when the gate shut"] },
+  "waker-ignores-gate": { check: "DG13 a timer due while the gate was shut fires once, after it lifts, not during it", expect: ["a wake-up while the gate was shut"] },
+  "gate-recheck-enqueues": { check: "DG16 a held waker's queue does not grow with the gate's length, and its timer fires once after the gate", expect: ["the held waker's queue grew with the gate's length"] },
+  "deliver-no-rearm": { check: "DG13 a timer kept across the move by an actor fires once after it, on the new code; its waker slept through the move", expect: ["the timer's add, after its time"] },
+  "default-scheduler": { check: "DR-13", expect: [": a handler not run steadily"] },
+  "lapsed-no-leave": { check: "receipt-retention-reader-lapsed", expect: ["the record left by its reader (a leave in its oplog): not within", "the record deleted, left by its reader: not within"] },
+  "router-lost-interrupted": { check: "receipt-retention-router-lapsed", expect: ["the router's stream after the lapse:"] },
+  "router-lost-no-close": { check: "receipt-retention-router-lapsed", expect: ["the record left by its router (a leave in its oplog): not within", "the record deleted, left by its router: not within"] },
+  "waker-without-switch": { check: "receipt-retention-deadline-waker", expect: ["a waker was made for the record, its deletion off"] },
+  "closing-failed-traced-only": { check: "closing-none-failed", expect: ["ShemOtherLog: the probe's closing failure not read within"] },
+  // (no `~closed` is sent: the check says so by its count, or the letGo comes only by the watch's backed-off look,
+  // past its bound; the audit of 2026-12-23 found both in its runs, neither in these words before)
+  "no-event": { check: "watch-event-prompt", expect: ["the reader's close did not tell it", "watch-event-prompt: 0 ~closed for", "watch-event-prompt: no letGo for"] },
+  "always-tell": { check: "watch-short-untold", expect: ["told its writer ~closed"] },
+  "pool-refusal-fatal": { check: "old-skew-deploy-pool", expect: ["the skew deploy exited"] },
+  "refusal-untyped": { check: "old-agent-skew-nested-refused", expect: ["the user did not hear ProtocolRefused"] },
+  "route-refusal-500": { check: "old-agent-skew-nested-refused", expect: ["the router's cancel route did not answer the refusal 503"] },
+  "router-refusal-500": { check: "old-agent-skew-exists-refused", expect: ["not answered 503"] },
+  "listing-refusal-500": { check: "old-agent-skew-listing-refused", expect: ["not answered 503"] },
+  "refusal-as-absent": { check: "old-agent-skew-exists-refused", expect: ["a refusal read as no such actor"] },
+  "admit-refusal-trapped": { check: "old-agent-skew-record-refused", expect: ["an attach to the skew build's record through the moved actor: not answered 503"] },
+  "inspect-refusal-500": { check: "old-agent-skew-inspect-refused", expect: ["an inspection of the skew build's actor: not answered 503"] },
+  "actor-open-refusal-skipped": { check: "old-agent-skew-actor-calls-refused", expect: ["the skew build's actor's open calls: not answered 503"] },
+  "actor-timed-refusal-500": { check: "old-agent-skew-actor-calls-refused", expect: ["the skew build's actor's timed calls: not answered 503"] },
+  "deleted-router-kept": { check: "router-deleted", expect: ["the call is still open"] },
+  "actor-listing-reads-fn-timers": { check: "old-agent-skew-actor-calls-refused", expect: ["timed calls: the refusal does not name the actor alarmrun"] },
+  "helper-named-actor": { check: "old-agent-skew-listing-refused", expect: ["the calls listing: the refusal's kind is not shem"] },
+  "input-failure-swallowed": { check: "input-read-failed", expect: ["of its input slot freed"] },
+  "input-stale-unread": { check: "input-read-failed", expect: ["of its input slot freed"] },
+  "protocol-unchecked": { check: "old-agent-skew-refused", expect: ["the current router's call was served by an agent of the previous protocol"] },
+  "refuseTo-not-derived": { check: "old-agent-skew-refused", expect: ["the refusal came after"] },
+  "refused-not-failing-call": { check: "old-agent-skew-refused", expect: ["the refusal came after"] },
+  "skip-ignored": { check: "old-agent-behind-serves", expect: ["not left on an earlier revision by the deploy"] },
+  "timer-id-unkept": { check: "timers-snapshot-kept", expect: ["its id was not kept"] },
+  "timed-run-unchecked": { check: "golem-timers-fn", expect: ["a cancelled timer's call ran"] },
+  "fired-timer-kept": { check: "DG6", expect: ["did not run exactly once"] },
+  "timer-never-woken": { check: "DG6", expect: ["did not run exactly once"] },
+  "timed-arm-unscheduled": { check: "DG9", expect: ["no pooled worker began its run within"] },
+  "unbounded-early-input": { check: "early-input-bounded", expect: ["waited for what it keeps: kept without bound"] },
+  "fence-unanswered-not-started": { check: "router-unconfirmed", expect: [", not Unconfirmed"] },
+  "inspect-control-timers": { check: "golem-inspect-state", expect: ["the same document again:"] },
+  "fired-entry-kept": { check: "timers-pending-fired", expect: ["its entry is still pending after its run"] },
+  "cancel-missed": { check: "timers-pending-cancelled", expect: [": its cancel"] },
+  "worker-exhausted-at-once": { check: "pool-worker-exhausted", expect: ["it did not wait its bound for a worker"] },
+  "resend-runs-again": { check: "resend-ended", expect: ["the resent invoke ran add again"] },
+  "exhausted-old-body": { check: "pool-worker-exhausted", expect: ["the 503's body is not {defect, unavailable}"] },
+  "restore-drops-winc": { check: "await-dropped-restore", expect: ["Golem abandoned its snapshot"] },
+  "worker-generation-unsnapshotted": { check: "pool-worker-restart-generation", expect: ["did not refuse it itself"] },
+  // (the slot never retires, so the check's wait for a retirement fails first, by name: worker-pool.mjs's
+  // untilRetired; the bound on entries is reached only if it does retire)
+  "never-retire": { check: "pool-worker-retired-storage", expect: ["entries, over the bound of", "X's slot not retired within"] },
+  // (the next claim names the retired worker, which may be deleting itself: the call after the retirement fails, or
+  // runs there)
+  "retire-same-name": { check: "pool-worker-retire-race", expect: ["a run after the retirement reached the retired worker", "the call after the retirement: "] },
+  "claim-own-agent": { check: "inbox-per-call", expect: ["agents of a call's own"] },
+  "empty-record-back": { check: "receipt-gets", expect: [" agents made"] },
+  "slot-gen-unchecked": { check: "slot-stale", expect: ["the slot's call was given"] },
+  "stale-unlogged": { check: "slot-stale", expect: ["no entry for the late push"] },
+  "create-time-unlogged": { check: "creation-under-load", expect: ["creations have no time in the senders' oplogs since it began, by name"] },
+  "test-times-traces": { check: "router-cancel-untraced", expect: ["the router not traced answered"] },
+  "look-no-interrupt": { check: "deploy-disconnect-prompt", expect: ["is not followed in its turn by the call's end"] },
+  "inbox-exhausted-at-once": { check: "slot-exhausted", expect: ["ms after its start, not within ["] },
+  "inbox-fallback": { check: "slot-exhausted", expect: ["with every slot held, the call was not refused 503"] },
+  "slot-never-freed": { check: "slot-leak", expect: ["slots still held"] },
+  "incarnation-unsnapshotted": { check: "pool-inbox-restart", expect: ["the pool inbox's incarnation changed through the restart"] },
+  "incarnation-unchecked": { check: "pool-inbox-deleted", expect: ["each call named in ShemLog inbox-stale for its incarnation: not within"] },
+  "deleted-pool-call-hangs": { check: "pool-inbox-deleted", expect: ["'s request did not end within"] },
+  "firstlook-unconfirmed-on-wait": { check: "attach-past-budget", expect: ["not still running at its bound"] },
+  "firstlook-unbounded": { check: "attach-past-budget", expect: ["not still running at its bound"] },
+  "left-router-gone": { check: "attach-past-bound-running", expect: ["the end through re-attach", ": 409 "] },
+  "snapshot-saves-holder": { check: "snapshot-restart-actor", expect: ["no snapshot of", "the latest snapshot does not hold the actor's state", "next after the restart", "failed after the restart"] },
+  "waker-per-wakeup": { check: "soak", expect: ["over the bound of 2 per lane actor"] },
+  "leave-after-end": { check: "attach-past-bound-running", expect: ["the end through re-attach", ": 409 "] },
+  "poll-failure-500": { check: "router-poll-failed", expect: ["the router's 500:"] },
+  "poll-unbounded": { check: "router-poll-bounded", expect: ["ended after its hold released ("], harness: ["the request did not end within"] },
+  "deleted-inbox-interrupted": { check: "pool-inbox-deleted", expect: ["ended interrupted, ", "did not end Unconfirmed, naming its inbox's deletion"] },
+  "deleted-worker-call-hangs": { check: "pool-worker-deleted", expect: ["W's caller did not end within"] },
+  "actor-release-dropped": { check: "DR-6", expect: ["'s close and release in"] },
+  "input-made": { check: "fn-cancel-no-input", expect: ["holds an input slot for"] },
+  "cancel-unawaited": { check: "fn-cancel-prompt", expect: ["the call was not interrupted within"] },
+  "cancel-wanted-dropped": { check: "fn-cancel-early", expect: ["a call cancelled at once still runs"] },
+  "actors-unmoved": { check: "old-agents-moved-by-deploy", expect: [" still on revision "] },
+  "late-unnamed": { check: "old-agents-moved-by-deploy", expect: ["the busy agent not named as not yet moved"] },
+  "waker-unowned": { check: "old-agent-behind-serves", expect: ["it answered no answer"] },
+  "actor-moves-alone": { check: "DG13 a timer kept across the move by an actor fires once after it, on the new code; its waker slept through the move", expect: ["the timer's add, after its time"] },
+  "mid-unasked": { check: "DG13 every agent the move named mid-invocation is on the new revision once its invocation has ended", expect: ["named mid-invocation by the move and still behind"] },
+  "rollback-skips-drain": { check: "DG15 a rollback across Shem's protocol shuts the gate and drains before its switch; from the switch until its move has finished new calls are refused 503 Deploying, past a lapsed lease too; once it has, the router answers again", expect: ["the rollback did not shut the gate before its switch"] },
+  "rollback-lease-only": { check: "DG15 a rollback across Shem's protocol shuts the gate and drains before its switch; from the switch until its move has finished new calls are refused 503 Deploying, past a lapsed lease too; once it has, the router answers again", expect: ["a call admitted between the switch and the end of the move"] },
+  "rollback-rerun-refused": { check: "DG17 a rollback killed after its switch leaves the target's routers refusing 503 Deploying past the gate's lease; run again, naming that deployment, it finishes the move and lifts the gate", expect: ["the rerun did not finish the rollback's move"] },
+  "kept-ignored": { check: "DG15K a waker left above the target mid-invocation by a rollback finishes its wake on its own code once the gate lifts, then takes its update to the target", expect: ["never let go past the gate (kept)"] },
+  "kept-excludes-queued": { check: "DG15K a waker left above the target mid-invocation by a rollback finishes its wake on its own code once the gate lifts, then takes its update to the target", expect: ["never let go past the gate (kept)"] },
+  "timer-behind-sleeper": { check: "DG13 a waker asleep past the move holds no wake-up due before its sleep's end", expect: ["a wake-up queued behind a waker's sleep, due before the sleep's end"] },
+  "waker-skips-sleep": { check: "timer-early", expect: ["before their due time"] },
+  "tick-loop": { check: "timer-rings", expect: ["(a ~tick loop?)"] },
+  "own-promises-kept": { check: "LS-6", expect: ["'s invocation not finished"] },
+  "own-release-skipped": { check: "await-watch", expect: ["control: its run interrupted", "control: not interrupted"] },
+  "stop-unreleased": { check: "await-watch", expect: ["room: its run interrupted", "room: not interrupted"] },
+  "cut-pre-read": { check: "restart-actor-idle", expect: ["of an idle agent: exit"] },
+  "released-unchecked": { check: "await-dropped-order", expect: ["started after their promise's completion"] },
+  "await-dropped-old": { check: "await-dropped-order", expect: ["with a host call between", "had another host call between their completion and their return"] },
+  "no-backoff": { check: "watch-backoff", expect: ["the watch did not back off"] },
+  "closed-clears-watch": { check: "watch-armed-once", expect: ["and watchAt gone: the armed look not its watchAt"] },
+  "fresh-unrecorded": { check: "fresh-key-replay", expect: ["made no generate_idempotency-key host call"] },
+  // (the replay diverges: Golem says it failed to load the snapshot, or, falling back to an earlier baseline, never
+  // says it loaded one)
+  "turn-not-begun": { check: "DR-5", expect: ["the replay from a snapshot diverged:", "not recovered from a snapshot:"] },
+  "watch-not-pulled": { check: "watch-new-call", expect: ["the look armed for the long call was not pulled forward"] },
+  "router-in-hold": { check: "DR-7", expect: ["a router call while a hold of"] },
+  "release-unsettled": { check: "DR-7", expect: ["the owner's release saying it waits for its send: not within"] },
+  "empty-record-kept": { check: "receipt-retention-empty-record", expect: ["record(s) still kept after"] },
+  "empty-delete-on-first-leave": { check: "receipt-retention-empty-record", expect: ["deleted on its first looker's leave"] }
+}
+/** A run's verdict on `check`, from its log's result lines: the `not ok` line and those after it up to the next result. */
+const verdictOf = (log, check) => {
+  const esc = check.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const lines = log.split("\n")
+  const at = (mark) => lines.findIndex((l) => new RegExp(`^${mark} - ${esc}(:| |$)`).test(l))
+  const bad = at("not ok"), good = at("ok"), skipped = at("skip")
+  if (bad >= 0) { const end = lines.findIndex((l, i) => i > bad && /^(ok|not ok|skip) - /.test(l)); return { status: "not-ok", text: lines.slice(bad, end === -1 ? undefined : end).join(" ") } }
+  if (good >= 0) return { status: "ok" }
+  return { status: "harness", text: skipped >= 0 ? lines[skipped] : `no result line for ${check}` }
+}
+const name = process.argv[2]
+// (`--check`: every mutant's line is found exactly once in its file, so none fails to apply mid-suite as
+// one did when the function it named gained an argument: run in test.sh's setup part, without a server)
+if (name === "--check") {
+  // (a mutant's edits, its first and any more it lists fourth, each found once in turn)
+  const applies = ([from, to, at, more]) => {
+    let src = readFileSync(new URL(at ?? "../src/shem-golem.ts", import.meta.url), "utf8")
+    for (const [f, t] of [[from, to], ...(more ?? [])]) { if (src.split(f).length !== 2) return false; src = src.replace(f, t) }
+    return true
+  }
+  const stale = Object.entries(MUTANTS).filter(([, m]) => !applies(m)).map(([n]) => n)
+  if (stale.length > 0) { console.log(`not ok - receipt-retention-mutants: not found once (the source changed): ${stale.join(", ")}`); process.exit(1) }
+  const unjudged = Object.keys(MUTANTS).filter((n) => JUDGED[n] === undefined)
+  if (unjudged.length > 0) { console.log(`not ok - receipt-retention-mutants: no check named to judge: ${unjudged.join(", ")}`); process.exit(1) }
+  console.log(`ok - receipt-retention-mutants: each of the ${Object.keys(MUTANTS).length} server mutants applies once`)
+  process.exit(0)
+}
+// (`--judge <mutant> <log>`: the mutant's run judged by its own check's words; `--judge-control <mutant> <log>`: the
+// unmutated run of the same part, whose check must pass, else no verdict of that part counts. Exits 0 caught (or the
+// control passed), 1 not caught, 2 a harness error: no result line, a skip, no expected words, or the check failing
+// unmutated)
+if (name === "--judge" || name === "--judge-control") {
+  const [mutant, logPath] = process.argv.slice(3)
+  const j = JUDGED[mutant]
+  if (j === undefined || logPath === undefined) { console.error(`usage: ${name} <mutant> <log>; mutants: ${Object.keys(JUDGED).join(", ")}`); process.exit(2) }
+  const v = verdictOf(readFileSync(logPath, "utf8"), j.check)
+  if (name === "--judge-control") {
+    if (v.status === "ok") { console.log(`ok - control for ${mutant}: ${j.check} passes unmutated`); process.exit(0) }
+    console.log(`not ok - control for ${mutant}: HARNESS ERROR, ${j.check} ${v.status === "not-ok" ? `failed unmutated: ${v.text.slice(0, 400)}` : v.text}`); process.exit(2)
+  }
+  if (j.expect === undefined) { console.log(`not ok - ${mutant}: HARNESS ERROR, ${j.check} has no words of its own for this defect yet; no verdict`); process.exit(2) }
+  if (v.status === "harness") { console.log(`not ok - ${mutant}: HARNESS ERROR, ${v.text}`); process.exit(2) }
+  const cut = v.status === "not-ok" ? (j.harness ?? []).find((h) => v.text.includes(h)) : undefined
+  if (cut !== undefined) { console.log(`not ok - ${mutant}: HARNESS ERROR, ${j.check} was cut off ("${cut}"), no verdict: ${v.text.slice(0, 300)}`); process.exit(2) }
+  if (v.status === "ok") { console.log(`not ok - ${mutant}: not caught, ${j.check} passed`); process.exit(1) }
+  const hit = j.expect.find((e) => v.text.includes(e))
+  if (hit !== undefined) { console.log(`ok - ${mutant} caught by ${j.check}: "${hit}"`); process.exit(0) }
+  console.log(`not ok - ${mutant}: not caught by its words, ${j.check} failed otherwise: ${v.text.slice(0, 400)}`); process.exit(1)
+}
+const m = MUTANTS[name]
+if (m === undefined) { console.error(`a mutant: ${Object.keys(MUTANTS).join(", ")}`); process.exit(2) }
+// (src/shem-golem.ts, or the file a mutant names, relative to this script)
+const file = new URL(m[2] ?? "../src/shem-golem.ts", import.meta.url)
+const source = readFileSync(file, "utf8")
+let mutated = source
+for (const [from, to] of [[m[0], m[1]], ...(m[3] ?? [])]) {
+  if (mutated.split(from).length !== 2) { console.error(`${name}: its line is not found once (the source changed)`); process.exit(1) }
+  mutated = mutated.replace(from, to)
+}
+writeFileSync(file, mutated)
+console.log(`applied ${name}`)

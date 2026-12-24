@@ -10,8 +10,9 @@
  * each outcome compared with that suite's table.
  *
  * Self-contained: the installed `shem` ships only its sources' build, so the
- * runner, the actors and the table are copied from Shem's suites (keep them
- * in step). `SHEM_PROPERTY_RUNS`, `SHEM_PROPERTY_SEED` and
+ * runner and the actors are copied from Shem's suites (keep them in step),
+ * and the table is ./unhappy-table.ts, Shem's test/properties/unhappy-table.ts
+ * byte for byte (test/copies-in-step.mjs checks it in `npm test`). `SHEM_PROPERTY_RUNS`, `SHEM_PROPERTY_SEED` and
  * `SHEM_PROPERTY_DEBUG` as there.
  */
 import { Arbitrary, Cause, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect"
@@ -20,6 +21,7 @@ import { inspect } from "node:util"
 import { Actor, Fn, ShemProvider, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { inContext } from "./in-context.js"
+import { expected, type How, type Op } from "./unhappy-table.js"
 
 // ---------------------------------------------------------------- the runner (as code/shem/test/properties/common.ts)
 
@@ -145,7 +147,7 @@ const same = (a: unknown, b: unknown, ignoring: { readonly nullish?: boolean; re
 
 // ---------------------------------------------------------------- the actors
 
-type How = "ok" | "fail" | "die" | "throw" | "bad"
+// (the operations Cluster offers: every one but `pool` and `exhausted`, which call a function its provider cannot run)
 const HOWS: ReadonlyArray<How> = ["ok", "fail", "die", "throw", "bad"]
 const How = Schema.Literals(HOWS)
 // (a result `Schema.Int` answered 1.5: a number its type takes and its Schema refuses, no cast needed)
@@ -216,18 +218,6 @@ const hosted = Layer.mergeAll(ShemProvider.host(box).pipe(Layer.provide(fails)),
 
 // ---------------------------------------------------------------- operations and the table
 
-type Op =
-  | { readonly op: "get" }
-  | { readonly op: "crash"; readonly m: "boom" | "badOut" | "badState" }
-  | { readonly op: "callFn"; readonly how: How }
-  | { readonly op: "fn"; readonly how: How }
-  | { readonly op: "spawn"; readonly bad: boolean }
-  | { readonly op: "orphan" }
-  | { readonly op: "arg"; readonly bad: boolean }
-  | { readonly op: "create"; readonly bad: boolean }
-  | { readonly op: "fromIdNever" }
-  | { readonly op: "interrupt" }
-  | { readonly op: "restart" }
 const opArb: Arbitrary.Arbitrary<Op> = oneOf<Op>(
   Arbitrary.Constant<Op>({ op: "get" }),
   Arbitrary.map(elementOf(["boom", "badOut", "badState"] as const), (m): Op => ({ op: "crash", m })),
@@ -242,24 +232,6 @@ const opArb: Arbitrary.Arbitrary<Op> = oneOf<Op>(
   Arbitrary.Constant<Op>({ op: "restart" }))
 const sequences = Arbitrary.array(opArb, { minLength: 1, maxLength: 10 })
 
-/** The table: what each operation answers, given how many gets came before. */
-const expected = (ops: ReadonlyArray<Op>): ReadonlyArray<string> => {
-  let gets = 0
-  return ops.map((o) => {
-    switch (o.op) {
-      case "get": return `ok ${gets++}`
-      case "crash": return "interrupted"
-      case "callFn": return `ok ${JSON.stringify(o.how === "ok" ? "ok 1" : o.how === "fail" ? 'error "nope"' : "interrupted")}`
-      case "fn": return o.how === "ok" ? "ok 1" : o.how === "fail" ? 'error "nope"' : "defect"
-      case "spawn": return `ok ${JSON.stringify(o.bad ? "hi: interrupted" : 'hi: ok "hi"')}`
-      case "orphan": return `ok ${JSON.stringify("hi: interrupted")}`
-      case "arg": case "create": return o.bad ? "interrupted" : 'ok "hi"'
-      case "fromIdNever": return "defect"
-      case "interrupt": return "open 0"
-      case "restart": return "restarted"
-    }
-  })
-}
 
 const SKIP = "(skipped)"
 interface Driver {
@@ -284,10 +256,12 @@ const clientRun = (inCtx: <A>(e: Effect.Effect<A, unknown, any>) => Effect.Effec
   switch (o.op) {
     case "get": return on((b) => b.get!())
     case "crash": return on((b) => b[o.m]!())
-    case "callFn": return on((b) => b.callFn!({ how: o.how }))
+    // (`pool` and `exhausted` are not among Cluster's operations, HOWS: never generated)
+    case "pool": return Effect.succeed(SKIP)
+    case "callFn": return o.how === "exhausted" ? Effect.succeed(SKIP) : on((b) => b.callFn!({ how: o.how }))
     case "spawn": return on((b) => b.spawn!({ bad: o.bad }))
     case "orphan": return on((b) => b.orphan!())
-    case "fn": return timed(inCtx(Fn.client(Fails)({ how: o.how })))
+    case "fn": return o.how === "exhausted" ? Effect.succeed(SKIP) : timed(inCtx(Fn.client(Fails)({ how: o.how })))
     case "arg": return timed(inCtx(Actor.client(Bad)({ bad: o.bad }).hi()))
     case "create": return offers.create ? timed(inCtx(Effect.flatMap(Actor.create(Bad)({ bad: o.bad }), (c) => c.hi()))) : Effect.succeed(SKIP)
     case "fromIdNever": return timed(inCtx(Actor.fromId(Bad)(NEVER_MADE as never).hi()))

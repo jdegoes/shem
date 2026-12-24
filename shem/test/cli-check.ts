@@ -12,7 +12,7 @@ import { existsSync, readdirSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { Effect } from "effect"
 import * as Cli from "../src/shem/Cli.js"
-import { diff, normalize } from "../src/shem/cli/check.js"
+import { comparedStderr, diff, normalize, withSharedSeed } from "../src/shem/cli/check.js"
 import { captured, type Captured, type CaptureOptions } from "./cli-capture.js"
 import { runWithChildren } from "./children.js"
 import { tempDir } from "./temp.js"
@@ -56,7 +56,64 @@ const verdict = (r: Captured) => JSON.parse(r.out.join("\n")) as {
   failed: Array<{ provider: string; error: string }>
 }
 
+/** CHECK12, which runs alone under SHEM_CHECK_ONLY (its mutants' runs, test/end-status-mutants.mjs). */
+const check12 = async () => {
+  // ---------------------------------------------------------------- CHECK12 a crash's log is shown, not compared
+  // (decision 636: a crashed implementation's report is a shem: line only where the host is in process, memory and
+  // SQLite; Cloudflare's and Golem's are the runtime's. Only those lines are dropped from what is compared; every other
+  // stderr line, and all of stdout, still is)
+  const crashLine = "shem: error: parse: a defect; its call ends interrupted: Error: lists are not parsed"
+  const crashJson = JSON.stringify({ shem: "error: parse: a defect; its call ends interrupted: Error: lists are not parsed", kind: "note" })
+  assert.equal(comparedStderr(`${crashLine}\n${crashLine}`), comparedStderr(""), "the crash logs dropped")
+  assert.equal(comparedStderr(crashJson), comparedStderr(""), "and their --json form")
+  assert.equal(comparedStderr(`shem: unreachable: x\n${crashLine}`), comparedStderr("shem: unreachable: x"), "beside other lines")
+  // (an actor's handler's crash is the same report, its actor and method first, decision 636: one pattern drops both)
+  const actorLine = "shem: error: bomb/arg: explode: a defect; its call ends interrupted: Error: explode on purpose"
+  assert.equal(comparedStderr(actorLine), comparedStderr(""), "an actor's crash log dropped")
+  assert.equal(comparedStderr(JSON.stringify({ shem: actorLine.slice(6), kind: "note" })), comparedStderr(""), "and its --json form")
+  for (const other of ["shem: error: bomb/arg:: a handler crashed: Error: x", "shem: error: bomb/arg: explode: a handler crashed: Error: x", "shem: error: bomb/arg: explode: a defect: Error: x",
+    "shem: warning: bomb/arg: explode: a defect; its call ends interrupted: Error: x", "shem: error: parse: a defect: Error: x", "shem: unreachable: x", "an application's own line", `x ${crashLine}`])
+    assert.notEqual(comparedStderr(other), comparedStderr(""), `any other stderr line is compared: ${other}`)
+  assert.equal(normalize(crashLine, "").stdout, crashLine, "on stdout such a line is compared (stdout differing still differs: CHECK2)")
+  ok("CHECK12 a crashed implementation's log line (decision 636's report, text or --json) or an actor handler's (the same report) is shown and not compared; any other stderr line, and stdout, still differ")
+}
+/** CHECK13, which runs alone under SHEM_CHECK_ONLY too (its mutant's run, test/end-status-mutants.mjs). */
+const check13 = async () => {
+  // ---------------------------------------------------------------- CHECK13 try without --seed: one seed, shared
+  // (try picks a fresh seed on each run, and its report says it: run as given on each provider, the reports could never
+  // agree, though users run check -- try just so; check picks one and gives it to every provider, and says it)
+  const tried = await at([], ["try", "fn/greet", "--count", "3", "--json"])
+  expect(tried, 0, "check -- try without --seed: one seed for every provider")
+  assert.equal(tried.out[0], "agree: memory, sqlite (exit 0)", `check -- try without --seed: one seed for every provider, so they agree: ${tried.out.join(" | ")}`)
+  const seed = JSON.parse(tried.out[1]!).seed as number
+  assert.deepEqual(tried.err, [`shem: note: try's seed ${seed}, the same on every provider (give --seed to choose it)`], "the seed said in a note, the one each report carries")
+  const asJson = verdict(await check(["--app", appPath, "--json", "--", "try", "fn/greet", "--count", "2", "--json"]))
+  assert.equal(asJson.agree, true, "--json: they agree")
+  assert.deepEqual(asJson.command.slice(0, 3), ["try", "--seed", String(JSON.parse(asJson.runs[0]!.stdout).seed)], "--json: the command run carries the seed")
+  for (const given of [["--seed", "7"], ["--seed=7"]]) {
+    const r = await at([], ["try", "fn/greet", ...given, "--count", "2", "--json"])
+    assert.equal(r.out[0], "agree: memory, sqlite (exit 0)")
+    assert.equal(JSON.parse(r.out[1]!).seed, 7, `${given.join(" ")}: its own seed`)
+    assert.deepEqual(r.err, [], `${given.join(" ")}: no note`)
+  }
+  assert.deepEqual(withSharedSeed(["call", "fn/greet", "--seed", "x"], 5), { command: ["call", "fn/greet", "--seed", "x"] }, "another command: as given")
+  assert.deepEqual(withSharedSeed(["try", "fn/greet"], 5), { command: ["try", "--seed", "5", "fn/greet"], seed: 5 })
+  ok("CHECK13 check -- try without --seed: check picks one seed, gives it to every provider (they agree) and says it in a note and in --json's command; a try given --seed, and any other command, run as given")
+}
+/** `SHEM_CHECK_ONLY=<check>[,<check>]`: only those checks, each of which runs alone with no other check's assertions; a
+ *  check that cannot is refused by name. */
+const only = process.env.SHEM_CHECK_ONLY?.split(",")
+const alone: Record<string, () => Promise<void>> = { CHECK12: check12, CHECK13: check13 }
+
 runWithChildren(async (spawn) => {
+  if (only !== undefined) {
+    for (const id of only) {
+      const run = alone[id]
+      if (run === undefined) throw new Error(`SHEM_CHECK_ONLY: ${id} does not run alone (only ${Object.keys(alone).join(", ")} do)`)
+      await run()
+    }
+    return
+  }
   // ---------------------------------------------------------------- CHECK1 agreement (criterion 1)
   const added = await at(["--providers", "memory,sqlite"], ["call", "counter", '{"start":0}', "add", "by:=2"])
   expect(added, 0, "a call every provider answers alike")
@@ -220,4 +277,6 @@ runWithChildren(async (spawn) => {
   await at(["--providers", "memory,cloudflare-local"], ["call", "fn/greet", "name=Ada"], { cloudflare: { start: async (o) => { cloudGiven.push(o); return { handle: async () => json("Hello, Ada!"), stop: async () => {}, store: null } } } })
   assert.deepEqual(cloudGiven.map((o) => o.actors), [[]], "none collected for cloudflare-local (the module's Layer is not built for it)")
   ok("CHECK11 golem-local's launcher is given the module's actor implementations (for its permission cards); cloudflare-local's none")
+  await check12()
+  await check13()
 })

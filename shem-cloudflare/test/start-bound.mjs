@@ -1,11 +1,11 @@
 // The first-call bound on Miniflare (`START_BOUND`): a caller whose actor's object never answers hears `Unavailable`
-// (`NotStarted`, `ran: true`: the object may have opened the call) at the bound, by every way a call reaches an object;
+// (`Unconfirmed`, `ran: true`: the object may have opened the call) at the bound, by every way a call reaches an object;
 // and the start lag of an object evicted and reached again is measured against the bound. (A caller whose object was
 // lost and cannot be reached again hears the same after its reconnects: reconnect-bounds.mjs RB-CF3.)
 //
 // - FCB-CF1: an object whose `/call` awaits without end (a 10-minute timer: an event pending, so workerd does not take
 //   the request for hung): a call over Shem's HTTP route and one over the Worker's `POST /call` each end Unavailable,
-//   NotStarted, ran, at the bound; the control: the same request sent to the object with no bound (`/raw`) has no answer
+//   Unconfirmed, ran, at the bound; the control: the same request sent to the object with no bound (`/raw`) has no answer
 //   at the bound and 15 s past it, so nothing but Shem's bound ends it.
 // - FCB-CF3: the start lag: an object evicted, then called, 8 times; each call answers, and the longest is reported
 //   against the bound.
@@ -99,17 +99,17 @@ try {
   console.error = () => {}
   const bound = Number((await post("/bound")).text)
   assert.ok(bound > 0, "the bound")
-  /** An answer that is Unavailable, NotStarted, ran, at the bound (from `from`, ms after the request began). */
+  /** An answer that is Unavailable, Unconfirmed, ran, at the bound (from `from`, ms after the request began). */
   const notStarted = (what, a, from = 0) => {
     assert.equal(a.status, 500, `${what}: ${a.status} ${a.text}`)
     const u = JSON.parse(a.text).unavailable
-    assert.equal(u?.reason?._tag, "NotStarted", `${what}: ${a.text}`)
+    assert.equal(u?.reason?._tag, "Unconfirmed", `${what}: ${a.text}`)
     assert.equal(u.ran, true, `${what}: ${a.text}`)
     assert.ok(a.took - from >= bound - 1000, `${what}: answered ${a.took - from} ms on, before the bound of ${bound} ms`)
     assert.ok(a.took - from <= bound + 15_000, `${what}: answered ${a.took - from} ms on, long past the bound of ${bound} ms`)
     return u
   }
-  await check("FCB-CF1 an object that never answers: a call over Shem's HTTP route and over the Worker's POST /call ends Unavailable at the first-call bound, NotStarted, ran; with no bound, workerd ends nothing", async () => {
+  await check("FCB-CF1 an object that never answers: a call over Shem's HTTP route and over the Worker's POST /call ends Unavailable at the first-call bound, Unconfirmed, ran; with no bound, workerd ends nothing", async () => {
     for (const n of ["s1", "s2", "s3"]) await post(`/stall/${encodeURIComponent(object(n))}`)
     const [overHttp, overCall, raw] = await Promise.all([
       post(route("s1", "run"), '{"millis":1}', bound + 30_000),

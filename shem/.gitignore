@@ -1,3 +1,7 @@
 dist/
-node_modules/
+node_modules
 .test-lock
+.mut/
+# tests' temporary folders inside the package (test/temp.ts's tempDir), removed after each run
+.cli-*/
+.inspection-gate-test-*/

@@ -17,6 +17,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { runWithChildren } from "../../shem/dist/test/children.js"
+import { NO_SERVER } from "./env.mjs"
 import { componentOf, generate, golemYaml, LOCAL } from "../generate.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
@@ -28,8 +29,8 @@ const its = join(app, "node_modules", "shem", "bin", "shem.mjs")
 const lines = (text) => text === "" ? [] : text.replace(/\n$/, "").split("\n")
 
 runWithChildren(async (spawn) => {
-  const run = (command, args, cwd = app, env = {}) => new Promise((done) => {
-    const child = spawn(command, args, { cwd, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...env } })
+  const run = (command, args, cwd = app, extra = {}) => new Promise((done) => {
+    const child = spawn(command, args, { cwd, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", GOLEM_BUILTIN_LOCAL_URL: NO_SERVER, ...extra } })
     let out = "", err = ""
     child.stdout.on("data", (b) => { out += b })
     child.stderr.on("data", (b) => { err += b })
@@ -100,7 +101,7 @@ runWithChildren(async (spawn) => {
   // ---- CLI-INIT-GL3 the generated component builds with Golem's own build (no server needed)
   if (spawnSync("golem", ["--version"]).status !== 0) console.log("# CLI-INIT-GL3 skipped: no golem CLI")
   else {
-    const built = spawnSync("nice", ["-n", "19", "golem", "--yes", "-A", join(gen, "golem.yaml"), "build"], { cwd: gen, encoding: "utf8", env: { ...process.env, SHEM_GOLEM_AGENT_API_URL: "http://localhost:9881" } })
+    const built = spawnSync("nice", ["-n", "19", "golem", "--yes", "-A", join(gen, "golem.yaml"), "build", "--skip-check"], { cwd: gen, encoding: "utf8", env: { ...process.env, SHEM_GOLEM_AGENT_API_URL: "http://localhost:9881" } })
     assert.equal(built.status, 0, `golem build: ${(built.stdout + built.stderr).split("\n").slice(-30).join("\n")}`)
     assert.ok(existsSync(join(gen, "golem-temp", "agents")), "the component's wasm built")
     assert.ok(!existsSync(join(app, "golem-temp")) && !existsSync(join(app, "AGENTS.md")), "nothing of Golem's written in the project")
