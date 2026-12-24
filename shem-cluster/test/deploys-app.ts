@@ -14,7 +14,9 @@
  *
  * Each version's handlers scale what they answer by its own number (`scale`), so a caller tells which code answered:
  * v1 by 1, every later one by 100 (`release` and `stop`, which end invocations opened earlier, and `push`, which
- * emits on one).
+ * emits on each `watch` invocation it serves then and answers how many). `watching` answers how many `watch` invocations
+ * the actor serves: a streamed call hears only what is emitted on its invocation after it opens (ticket 116), so a
+ * test waits on it before a `push` the stream must hear.
  *
  * And the pending requests: `dplcaller` asks `dpltarget.put` and the function `dplf` for `{ v: "abc" }` (a string);
  * the later versions of both take a number, so the request, kept across a deploy, does not decode there.
@@ -29,7 +31,8 @@ const methods = {
   hold: { result: Schema.Number },
   release: { argument: { x: Schema.Number } },
   watch: { emits: Schema.Number, result: Schema.Number },
-  push: { argument: { x: Schema.Number } },
+  push: { argument: { x: Schema.Number }, result: Schema.Number },
+  watching: { result: Schema.Number },
   stop: {}
 }
 export const Counter = Actor.define("dpl", { make: { id: Schema.String }, methods })
@@ -80,7 +83,8 @@ export const counter = (v: Version) => {
         version: ({ succeed }) => [succeed(v)],
         release: () => [],
         watch: Method.implement(CounterLess.methods.watch)({}),
-        push: ({ argument, serving, emitFor }) => Object.values(serving.watch).map((h) => emitFor(h, argument.x * scale)),
+        push: ({ argument, serving, emitFor, succeed }) => { const hs = Object.values(serving.watch); return [...hs.map((h) => emitFor(h, argument.x * scale)), succeed(hs.length)] },
+        watching: ({ serving, succeed }) => [succeed(Object.keys(serving.watch).length)],
         stop: ({ serving, succeedFor }) => Object.values(serving.watch).map((h) => succeedFor(h, scale))
       }
     })
@@ -96,7 +100,8 @@ export const counter = (v: Version) => {
       hold: Method.implement(Counter.methods.hold)({}),
       release: ({ state, argument, serving, succeedFor }) => Object.values(serving.hold).map((h) => succeedFor(h, (l.read(state) + argument.x) * scale)),
       watch: Method.implement(Counter.methods.watch)({}),
-      push: ({ argument, serving, emitFor }) => Object.values(serving.watch).map((h) => emitFor(h, argument.x * scale)),
+      push: ({ argument, serving, emitFor, succeed }) => { const hs = Object.values(serving.watch); return [...hs.map((h) => emitFor(h, argument.x * scale)), succeed(hs.length)] },
+      watching: ({ serving, succeed }) => [succeed(Object.keys(serving.watch).length)],
       stop: ({ serving, succeedFor }) => Object.values(serving.watch).map((h) => succeedFor(h, scale))
     }
   })

@@ -7,7 +7,12 @@
  * an element from the code that hosts it then. While both run, both codes answer (the control). Then the v1 runner is
  * killed (SIGKILL), its shards move to the new one, and every actor must be on the new code with its state, its open
  * invocations ended by the new code and its streams going on under it: each stream, receipt or call, hears its element
- * from before the switch and the one after, in order, and its end.
+ * from before the switch and the one after, in order, and its end. Before its first push the check waits until the actor
+ * serves both `watch` invocations (`watching`, within STREAM_OPEN_BOUND), and the push answers how many it emitted on:
+ * a streamed call hears only what is emitted after its invocation opens, and calls reach an actor in no set order, so
+ * a 300 ms sleep let the push come first under load (ticket 116); either control fails by name, "the stream was not
+ * open before the push", never as a lost element later. Mutant `SHEM_ROLLING_MUTANT=push-before-open` (the stream
+ * started 1500 ms late, the push after the old sleep) is caught by the push's count.
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -27,6 +32,13 @@ import { shardsHeld, shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
 
 const ACTORS = 12
+/** How long the check waits for an actor to serve both `watch` invocations before its push: a call's invocation reaches
+ *  the actor through its own call entity and two stored messages (src/shem-cluster.ts's `openCall` and `opening`),
+ *  each polled every 500 ms and its write waiting up to 5 s for another process's lock, so several seconds under load;
+ *  30 s is a bound, past which the check fails by name. */
+const STREAM_OPEN_BOUND = 30_000
+/** `SHEM_ROLLING_MUTANT=push-before-open`: ticket 116's reproduction, which the control must catch by name. */
+const MUTANT = process.env.SHEM_ROLLING_MUTANT
 const dir = tempDir(join(tmpdir(), "shem-cluster-rolling-"))
 const sqlite = join(dir, "rolling.db")
 const base = await portBlock(20)
@@ -67,10 +79,24 @@ const body = Effect.gen(function* () {
       const watch = (yield* c.watch.submit()) as Receipt
       // (the streamed call, from this process: its elements as they come)
       const heard: Array<unknown> = []
-      const stream = yield* Effect.forkDetach(Effect.map(Effect.exit(Ch.runForEach(c.watch() as never, (e: unknown) => Effect.sync(() => { heard.push(e) })) as Effect.Effect<unknown, unknown>), (x) => { const end = describe(x); timing.streams.push(`${key} ended ${end} with ${JSON.stringify(heard)} at ${sinceKill()}`); return { elements: heard, end } }))
-      // (both invocations of watch open before the push: it emits on each)
-      yield* Effect.sleep(300)
-      yield* c.push({ x: 1 })
+      const streamed = Effect.map(Effect.exit(Ch.runForEach(c.watch() as never, (e: unknown) => Effect.sync(() => { heard.push(e) })) as Effect.Effect<unknown, unknown>), (x) => { const end = describe(x); timing.streams.push(`${key} ended ${end} with ${JSON.stringify(heard)} at ${sinceKill()}`); return { elements: heard, end } })
+      // (the mutant `push-before-open`, ticket 116's reproduction: the stream started 1500 ms late and the push sent
+      // after the 300 ms sleep this check once had, so the push comes before the stream's invocation opens)
+      const stream = yield* Effect.forkDetach(MUTANT === "push-before-open" ? Effect.andThen(Effect.sleep(1500), streamed) : streamed)
+      // (both invocations of watch open before the push, so it emits on each: a streamed call hears only what is
+      // emitted on its invocation after it opens, and calls reach the actor in no set order, the guide's Order, so
+      // the actor is asked until it serves both, within STREAM_OPEN_BOUND, never a sleep)
+      if (MUTANT === "push-before-open") yield* Effect.sleep(300)
+      else {
+        const t0 = Date.now()
+        let n = yield* within(c.watching(), `${key}.watching`)
+        while (n < 2 && Date.now() - t0 < STREAM_OPEN_BOUND) { yield* Effect.sleep(100); n = yield* within(c.watching(), `${key}.watching`) }
+        if (n < 2) return yield* Effect.die(new Error(`${key}: the stream was not open before the push: the actor serves ${n} watch invocations after ${Date.now() - t0} ms`))
+      }
+      // (and the push says how many it emitted on: the control, so a push before the stream opened fails by name, not
+      // later as a lost element)
+      const reached = yield* within(c.push({ x: 1 }), `${key}.push`)
+      if (reached !== 2) return yield* Effect.die(new Error(`${key}: the stream was not open before the push: it emitted on ${reached} watch invocations, not 2`))
       return { key, n: i + 1, was, hold, watch, stream }
     }))
     before.push(b)

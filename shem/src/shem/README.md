@@ -3201,6 +3201,13 @@ before using it.
 | `interrupt(h)` | interrupt one I made (it goes: no `response`) or serve |
 | `park()` | (a one-turn method) keep my invocation open past the turn |
 
+A streamed call hears only what is emitted on its invocation after it
+opens: an element emitted before it opened, to the invocations served
+then, is not replayed to it. Calls reach an actor in no set order (see
+[Requests inside actors](#requests-inside-actors)), even from one caller,
+so a caller that must hear an element waits until the actor serves its
+invocation (an answer the actor gives from `serving`), not for a while.
+
 ## Calls and modes
 
 | Constructor | Meaning |

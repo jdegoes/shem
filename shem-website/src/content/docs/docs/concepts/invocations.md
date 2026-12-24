@@ -87,6 +87,14 @@ in a way the actor did not make (not by its own `succeedFor`, `failFor`
 or `interrupt`), because its method's machine ended it or its caller
 interrupted it, the actor hears `ended`, with the `outcome`, an `Exit`.
 
+A streamed call hears only what is emitted on its invocation after it
+opens: an element emitted before it opened, to the invocations served
+then, is not replayed to it. Calls reach an actor in no set order (see
+[No message ordering](/docs/concepts/turns/#no-message-ordering)),
+even from one caller, so a caller that must hear an element waits until
+the actor serves its invocation (an answer the actor gives from
+`serving`), not for a while.
+
 An invocation stays open past its first turn when a method's machine
 (`Method.implement`) handles it, or when a one-turn method parks it with
 `park()`; see
