@@ -623,18 +623,20 @@ completes the promise too (`releaseOwn`), so its invocation finishes
 a feature request): this promise is Shem's. `scripts/fn-cancel.mjs`
 checks it (`fn-cancel-no-input`, `fn-cancel-prompt`,
 `fn-cancel-suspended`, `fn-cancel-early`; mutants `input-made`,
-`cancel-unawaited`, `cancel-wanted-dropped`). When
-`fn-cancel-suspended` is late, it prints what the resume replayed
-(decision 683). That covers the worker's oplog length, its last
-snapshot before the cancel, the entries from there to the suspension,
-and Golem's replay lines naming the worker between the cancel and the
-interrupt. Workers are pooled, so each
-check follows its call, not its worker: the call's handle from its claim
-slot while it runs, and its end from the worker's oplog (that run's
-invocation completed) and its claim slot freed. On a pooled worker an
-early cancel lands while the run reports its start; the oplogs show the
-actor completing that run's own promise and the run interrupted 20 to
-40 ms later.
+`cancel-unawaited`, `cancel-wanted-dropped`). `fn-cancel-suspended`'s
+bound is the control's latency plus one run's replay (decision 711): a
+pooled worker snapshots after every run (decision 698), so it requires a
+`Snapshot` between the previous run's end and the cancelled run's start,
+reads the entries from it to the suspension (`span`), and allows four
+times a resume's own cost (90 ms) plus 0.85 ms an entry. It prints that
+reading every time, and when late, Golem's replay lines naming the
+worker between the cancel and the interrupt (decision 683). Workers
+are pooled, so each check follows its call, not its worker: the call's
+handle from its claim slot while it runs, and its end from the worker's
+oplog (that run's invocation completed) and its claim slot freed. On a
+pooled worker an early cancel lands while the run reports its start;
+the oplogs show the actor completing that run's own promise and the run
+interrupted 20 to 40 ms later.
 
 A function implementation running in a worker uses the whole client API,
 as on every other provider (ticket 17), through a provider of the
