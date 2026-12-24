@@ -300,7 +300,7 @@ const MUTANTS = {
   "snapshot-saves-holder": ["    ...(spec.snapshotting !== undefined && impl.snapshot === undefined ? { snapshot: Snapshot.ref() } : {}),\n", "    snapshot: undefined,\n"],
   "waker-per-wakeup": ["        const i = free >= 0 ? free : busy.length\n", "        const i = busy.length\n"],
   "leave-after-end": ["          // (its leave accepted at the record before the last line, after which the router ends: LEAVE-ORDER)\n          yield* close\n", "          yield* Effect.forkDetach(Effect.andThen(Effect.sleep(60_000), close))\n"],
-  "poll-failure-500": ["  if (Cause.hasInterruptsOnly(first.cause)) return yield* Effect.failCause(first.cause as Cause.Cause<never>)\n", "  return yield* Effect.failCause(first.cause as Cause.Cause<never>)\n", "../src/poll-within.ts"],
+  "poll-failure-500": ["  if (Cause.hasInterruptsOnly(first.cause)) return yield* Effect.failCause(first.cause as Cause.Cause<never>)\n", "  if ((true as boolean) || Cause.hasInterruptsOnly(first.cause)) return yield* Effect.failCause(first.cause as Cause.Cause<never>)\n", "../src/poll-within.ts"],
   "poll-unbounded": ["    if (first.value === UNANSWERED) return { unconfirmed: `its inbox, Shem's ${o.who}, did not answer a poll within ${o.bound} ms` }\n", "    if (first.value === UNANSWERED) return yield* pollWithin(o)\n", "../src/poll-within.ts"],
   "deleted-inbox-interrupted": ["      : got.staleReason === \"incarnation\" && at !== undefined\n", "      : (false as boolean) && got.staleReason === \"incarnation\" && at !== undefined\n"],
   "deleted-worker-call-hangs": ["              if (!there) yield* endWorkerCall(", "              if ((false as boolean) && !there) yield* endWorkerCall("],
