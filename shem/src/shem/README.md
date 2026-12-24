@@ -1502,8 +1502,11 @@ worker can stop for good where Golem delivered its completion (G69). So
 await a promise uninterruptibly, to its completion, and to stop it
 early, complete the promise rather than interrupt its await. Shem
 awaits and completes its own promises so, and starts no await of a
-promise once its release has begun, so a completion that fails leaves
-no await open on it. The same holds for a
+promise once its release has begun. An await that began before the
+release still asks Golem for its result only later, so it never blocks
+when the completion succeeds: the completion answers it at once. **Known
+hang (ticket 127):** if that completion fails (G52), such an await
+blocks on a promise nothing completes. The same holds for a
 function's own durable sleeps and calls: a cancel, a fence or a caller
 gone interrupts the user's run, and a sleep or RPC cut that way is
 recorded as cancelled, an ordering a later replay can fail to reproduce

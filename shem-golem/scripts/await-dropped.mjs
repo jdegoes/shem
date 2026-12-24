@@ -29,13 +29,17 @@
 // Fails if any counted round's run did not end, or if no round was counted (the case was not made). And the property
 // that rules the dropped await out (decision 692): in every own-answered await of each round's worker, no other host
 // call comes between the completion and the await's return (`between`, call-judges.mjs), as run c's 7 each had: the
-// run joins its cancel await right after completing it, so the delivery is not left to scheduling.
+// run joins its cancel await right after completing it, so the delivery is not left to scheduling. An await whose host
+// call started after its completion (`early`) is lawful and counted, not failed (decision 713: its import's future is
+// first polled by wasm-rquickjs's spawner, after the synchronous `complete_promise`, and the marker answers it at once).
+// The hazard is failed: an await with no End in a finished invocation, or in one whose own completion failed (G52, the
+// known hang of ticket 127), `blockedOwnAwaits`.
 // Run by test.sh's shared part (8 rounds), or alone: node scripts/golem-server.mjs --prebuilt -- node scripts/await-dropped.mjs [rounds]
 import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs"
 import { items } from "./oplog-items.mjs"
-import { ownAnsweredAwaits, runOfMark } from "./call-judges.mjs"
+import { blockedOwnAwaits, ownAnsweredAwaits, runOfMark } from "./call-judges.mjs"
 import { envelope } from "./envelope.mjs"
 import { slotOf } from "./pool-slots.mjs"
 import { logEntriesOf } from "./shem-log.mjs"
@@ -80,7 +84,7 @@ const statusOf = (agent) => fetch(workerPath(agent), { headers: auth, signal: Ab
 const until = async (ms, f) => { const deadline = Date.now() + ms; while (!(await f())) { if (Date.now() > deadline) return false; await sleep(250) } return true }
 
 let counted = 0, hung = 0, skipped = 0, judged = 0
-const stuck = [], crossed = [], unmatched = [], early = [], restoredBefore = [], incarnations = []
+const stuck = [], crossed = [], unmatched = [], early = [], blocked = [], restoredBefore = [], incarnations = []
 /** Golem's recoveries of `agent` from `since` on, as its server log (SHEM_GOLEM_SERVER_LOG, the last 64 MB) records them:
  *  each record (a timestamped line and the `at`/`in` lines under it) that names the agent, a "Replay state" giving
  *  its `last_replayed_index` (`replays`) and an "Abandoning periodic snapshot" its reason (`abandoned`). Undefined if
@@ -146,7 +150,8 @@ for (let round = 1; round <= ROUNDS; round++) {
   judged += all.length
   for (const a of all.filter((x) => x.unmatched === true)) unmatched.push(`${agent} await ${a.await} (End ${a.end}) answered the release of promise ${a.promise}, which no completion of its invocation completed`)
   for (const a of all.filter((x) => x.early === true)) early.push(`${agent} await ${a.await} of promise ${a.promise} started after its completion ${a.complete} (End ${a.end})`)
-  for (const a of all.filter((x) => x.early !== true && x.between.length > 0)) crossed.push(`${agent} await ${a.await} (completed ${a.complete}, End ${a.end}): ${a.between.length} host calls between, first ${a.between[0]}`)
+  for (const b of blockedOwnAwaits(before)) blocked.push(`${agent} await ${b.await} (invocation ${b.invocation}): ${b.why}`)
+  for (const a of all.filter((x) => x.between.length > 0)) crossed.push(`${agent} await ${a.await} (completed ${a.complete}, End ${a.end}): ${a.between.length} host calls between, first ${a.between[0]}`)
   const noteStart = Number(mine.inv?.start?.oplogIndex ?? Infinity)
   const prevEnd = before.filter((e) => e.entry?.type === "AgentInvocationFinished" && e.oplogIndex < noteStart).at(-1)
   const snap = prevEnd === undefined ? undefined : before.find((e) => e.entry?.type === "Snapshot" && e.oplogIndex > prevEnd.oplogIndex && e.oplogIndex < noteStart)
@@ -195,9 +200,9 @@ for (const c of crossed.slice(0, 10)) console.log(`# await-dropped:   ${c}`)
 let orderFailed = false
 if (judged === 0) { orderFailed = true; console.log("not ok - await-dropped-order: no own-answered await was judged: the case was not made") }
 else if (unmatched.length > 0) { orderFailed = true; console.log(`not ok - await-dropped-order: ${unmatched.length} of ${judged} own-answered awaits name a promise no completion of theirs completed (first: ${unmatched[0]}): the judge cannot pair them`) }
-else if (early.length > 0) { orderFailed = true; console.log(`not ok - await-dropped-order: ${early.length} of ${judged} own-answered awaits started after their promise's completion (first: ${early[0]}): an await of a released promise must not start (decision 707's released mark)`) }
+else if (blocked.length > 0) { orderFailed = true; console.log(`not ok - await-dropped-order: ${blocked.length} awaits block, or may (first: ${blocked[0]}): an own await must not be left open past its run's end, nor after its release's completion failed (decision 713)`) }
 else if (crossed.length > 0) { orderFailed = true; console.log(`not ok - await-dropped-order: ${crossed.length} of ${judged} own-answered awaits had another host call between their completion and their return (first: ${crossed[0]}): the delivery was left to scheduling`) }
-else console.log(`ok - await-dropped-order: ${judged} own-answered awaits, each returned right after its completion`)
+else console.log(`ok - await-dropped-order: ${judged} own-answered awaits, each returned right after its completion (${early.length} started after it, lawful: decision 713), none blocked`)
 if (counted === 0) { console.log("not ok - await-dropped: no round was counted: the case was not made"); process.exit(1) }
 let restoreFailed = false
 if (restoredBefore.length > 0) { restoreFailed = true; console.log(`not ok - await-dropped-restore: ${restoredBefore.length} of ${counted} resumed workers were not shown restored from their snapshot (replayed from before it, or their snapshot abandoned): ${restoredBefore.join("; ")}`) }

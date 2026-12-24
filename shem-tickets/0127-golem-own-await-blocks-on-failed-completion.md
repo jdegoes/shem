@@ -7,7 +7,7 @@ area: [provider-golem]
 assignee: unassigned
 created: 2026-12-24
 updated: 2026-12-24
-decisions: [707, 712]
+decisions: [707, 713]
 resolution: null
 closed_by: null
 ---
@@ -98,7 +98,7 @@ Either way the await ends, whether its host call had started or not.
 
 - `releaseOne` and `releaseOwn` then always wait on the await's `done`. It now
   ends in every case.
-- The judge (decision 712's `blockedOwnAwaits`) needs no change. Its known-hang
+- The judge (decision 713's `blockedOwnAwaits`) needs no change. Its known-hang
   case becomes a pass, and the offline known-hang assertion is turned into the
   fixed behaviour.
 
@@ -122,7 +122,7 @@ unsent) and bring the design back.
 
 ## Tests
 
-- **Offline.** `scripts/own-release-check.mjs`'s lazy-start host (decision 712:
+- **Offline.** `scripts/own-release-check.mjs`'s lazy-start host (decision 713:
   the fake's host call starts on a later poll, modelling the spawner) with a
   failed completion. Today the await is asserted to be the known hang. Under the
   design, it ends, and it asks the host nothing more.
@@ -130,8 +130,16 @@ unsent) and bring the design back.
   offline lazy-start, failed-completion case catches it as the hang. A live run
   has no case that can fail a completion on demand, so the mutant is offline
   only; its comment says why.
-- **Live.** `await-dropped-order` as decision 712 leaves it (the hazard judge),
-  plus `released-unchecked`.
-- **Docs.** The guide's known-hang note, decision 712's restated claim in
+- **Live.** `await-dropped-order` as decision 713 leaves it (the hazard judge).
+  `released-unchecked` is offline only since decision 713.
+- **Docs.** The guide's known-hang note, decision 713's restated claim in
   `code/shem-golem/README.md`, and the website's Golem page are updated to say
   the hang is closed.
+
+## Done when
+
+- The abort is built, with the two proofs above cited, and the offline
+  lazy-start, failed-completion case turned to the fixed behaviour.
+- Once the abort exists, a live check is found that can tell a late
+  registration (mutant `released-unchecked`) from a lawful early await, or
+  the reason none can is recorded.

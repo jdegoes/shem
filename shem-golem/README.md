@@ -1792,13 +1792,14 @@ The writer watches its reader:
     has returned.
 
   An uninterruptible await nothing completes would be a new hang, and
-  none is left so. Each await is registered in the run's set before its
-  host call starts, and `releaseOwn` is the run's `Effect.ensuring`, so
-  every exit passes through it (`awaitOwn`'s comment gives the
-  argument). No await of a promise starts once that promise's release
-  has begun (`releaseOne`) or every release has (`releaseOwn`), decision
-  707. `releaseOne` marks the promise released first, before it tries
-  the completion, and the mark is never cleared. `awaitOwn` reads the
+  none is left so on a successful release. Each await is registered in
+  the run's set before its host call is asked for, and `releaseOwn` is
+  the run's `Effect.ensuring`, so every exit passes through it
+  (`awaitOwn`'s comment gives the argument). No await of a promise
+  registers once that promise's release has begun (`releaseOne`) or
+  every release has (`releaseOwn`), decision 707. `releaseOne` marks
+  the promise released first, before it tries the completion, and the
+  mark is never cleared. `awaitOwn` reads the
   mark in the same synchronous step as it registers, and an await of a
   released promise ends at once, interrupted, with no host call. The
   case it closes: the run's cancel await is forked, and after a fast
@@ -1806,14 +1807,23 @@ The writer watches its reader:
   It used to start then and return at once, as the promise was
   completed. Had that completion failed (G52), it would have awaited an
   open promise uninterruptibly, and the run's end, joining it, would
-  have hung. `scripts/own-release-check.mjs` (setup part) runs that
-  code offline, its host stubbed: an await begun after a release whose
-  completion failed ends at once and asks the host nothing, with mutant
-  `released-unchecked`. `scripts-check.mjs`'s own-release rule checks
-  each of those points in the source, with eight mutants. The live
-  mutant `released-unchecked` drops the mark's check, and
-  await-dropped's order check catches the late await by name (an own
-  await that started after its promise's completion). Two live
+  have hung. The mark does not reach the host call itself (decision
+  713): an async import's future is queued and first polled later by
+  wasm-rquickjs's spawner, while `complete_promise` is synchronous, so an
+  await registered before the mark can start its `get_promise_result`
+  after the completion. A successful completion answers it at once, so
+  it never blocks; a failed one (G52) leaves it blocked on a promise
+  nothing completes, a known hang, ticket 127 (which cites the source).
+  `scripts/own-release-check.mjs` (setup part) runs that code offline,
+  its host stubbed: an await begun after a release whose completion
+  failed ends at once and asks the host nothing, with mutant
+  `released-unchecked`, offline only (live, a late registration looks
+  like a lawful early await). Its lazy host starts the host call on a
+  later macrotask: an await begun before a successful release answers
+  the marker after the completion, and one before a failed completion
+  blocks, asserted as ticket 127's hang. `scripts-check.mjs`'s
+  own-release rule checks each of those points in the source, with
+  eight mutants. Two live
   mutants break the guard: `own-release-skipped` (a stopped run skips
   completing its cancel await) and `stop-unreleased` (`stopRun` skips
   the room await). Each
@@ -1828,8 +1838,11 @@ The writer watches its reader:
   `isOwnReleased`, scripts-check.mjs's own-marker rule), and the judge
   pairs each await with the completion of that promise, never with
   another await's; a marker no completion matches fails by name
-  (decision 695), and so does an await that started after its
-  promise's completion (decision 707). In run c's oplog, all 7 such awaits
+  (decision 695). An await that started after its promise's completion
+  is lawful and counted, not failed (decision 713, replacing 707's
+  strict judge). The hazard fails by name (`blockedOwnAwaits`): an await
+  with no End in a finished invocation, or in one whose own completion
+  failed. In run c's oplog, all 7 such awaits
   had 6 to 10 host calls between, so the delivery was left to
   scheduling. A run's own loops, its input poll and its caller watch,
   are never interrupted either (decision 697): each sleeps in steps of

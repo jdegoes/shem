@@ -3602,13 +3602,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    *  So the host await is uninterruptible, and whoever would stop its awaiter completes its promise instead
    *  (`releaseOne`, `releaseOwn`). An uninterruptible await that nothing completes would be a hang of its own; none is
    *  left so, because:
-   *  1. each await is registered in `own` before its host call starts, in the same synchronous step (`awaitOwn`);
+   *  1. each await is registered in `own` before its host call is asked for (`awaitOwn`); the host call itself starts
+   *     later: an async import's future is queued and first polled by wasm-rquickjs's spawner (decision 713), so a
+   *     release may complete the promise before the await's `get_promise_result` starts, and the await then answers the
+   *     marker at once (lawful: scripts/await-dropped.mjs's judge allows it);
    *  2. once a promise's release has begun (`releaseOne`, its key in `releasedKeys`) or every release has (`releaseOwn`,
-   *     `closed`), no await of it starts: `awaitOwn` interrupts its fiber instead, the host never asked. The mark is set
-   *     before the completion is attempted and never cleared, and `awaitOwn` reads it in the same synchronous step as it
-   *     registers, so an await that would start after its promise's release (the run's cancel await, forked, first run
-   *     only after a fast run's end released its promise) makes no host call, and a completion that failed (G52) leaves
-   *     nothing to open on it (decision 707);
+   *     `closed`), no await of it registers: `awaitOwn` interrupts its fiber instead, the host never asked. The mark is
+   *     set before the completion is attempted and never cleared, and `awaitOwn` reads it in the same synchronous step
+   *     as it registers (decision 707). So an own await never blocks on a successful release. One registered before the
+   *     mark whose completion then fails (G52) can still block, its host call queued or started: a known hang,
+   *     ticket 127 (decision 713; scripts/own-release-check.mjs asserts it as it is);
    *  3. `releaseOwn` runs on every exit of the worker's `run`: it is the run's `Effect.ensuring`, so success, failure, a
    *     defect and interruption all pass through it, and the paths that stop the call's run early (a cancel, a fence, its
    *     reader gone, its starter gone, a failed read) do so by `stopRun`, which completes the run's room await, if any,

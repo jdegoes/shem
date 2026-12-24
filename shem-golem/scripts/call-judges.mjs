@@ -186,8 +186,11 @@ export const completedPromiseOf = (start) => {
  *  promise no completion of its invocation completed is `unmatched` (await-dropped.mjs fails by name). `between`: the
  *  host calls (`Start`s) after that completion's `End` and before the await's, other code run while the completion
  *  waited to be delivered: run c's had 6 to 10 each, and decision 692's fix, which joins the await right after
- *  completing it, has none. `early`: an await that started after its promise's completion, which decision 707's released mark forbids
- *  (await-dropped.mjs fails by name). */
+ *  completing it, has none (the await's own `Start` not counted). `early`: an await whose `Start` came after its
+ *  promise's completion. That is lawful, and reported, not failed (decision 713): the await registered before the
+ *  release's mark (decision 707), but its host call starts only once wasm-rquickjs's spawner first polls the import's
+ *  future, while `complete_promise` is a synchronous import; the marker's End right after answers it at once, so it
+ *  never blocks on a successful release. The hazard is `blockedOwnAwaits`'s. */
 export const ownAnsweredAwaits = (entries) => invocations(entries).flatMap((v) => {
   const fnOf = (e) => String(e.entry?.functionName ?? "")
   const at = (e) => Number(e.oplogIndex)
@@ -200,9 +203,27 @@ export const ownAnsweredAwaits = (entries) => invocations(entries).flatMap((v) =
     const c = completes.find((x) => completedPromiseOf(x) === promise)
     if (c === undefined) return [{ invocation: at(v.start), await: at(a), promise, end: at(end), unmatched: true, between: [] }]
     const cEnd = endOf(c)
-    const between = v.entries.filter((e) => e.entry?.type === "Start" && at(e) > (cEnd === undefined ? at(c) : at(cEnd)) && at(e) < at(end)).map((e) => `${at(e)} ${fnOf(e)}`)
+    const between = v.entries.filter((e) => e.entry?.type === "Start" && e !== a && at(e) > (cEnd === undefined ? at(c) : at(cEnd)) && at(e) < at(end)).map((e) => `${at(e)} ${fnOf(e)}`)
     return [{ invocation: at(v.start), await: at(a), promise, complete: at(c), end: at(end), between, ...(at(a) > at(c) ? { early: true } : {}) }]
   })
+})
+/** Whether a `complete_promise`'s End says the host completed it or found it completed (`completed`, a bool, either
+ *  way: `completeOwn` takes both as done); undefined, no End, or any other answer is a failed completion (G52). */
+const completionDone = (end) => end !== undefined && firstOf(end.entry?.response?.value, "bool") !== undefined
+/** await-dropped.mjs's hazard check (decision 713): the awaits (`get_promise_result`) that block, or may. An await is
+ *  `blocked` when its invocation has finished and it has no End (left open past its run's end: the hang 692 and 707
+ *  rule out), or when its invocation has a failed completion (`completionDone`) and it has no End: an await registered
+ *  before its release's mark whose completion failed (G52) blocks on a promise nothing completes, its host call queued
+ *  by the spawner, the known hang of ticket 127. Each `{ invocation, await, why }`. */
+export const blockedOwnAwaits = (entries) => invocations(entries).flatMap((v) => {
+  const fnOf = (e) => String(e.entry?.functionName ?? "")
+  const at = (e) => Number(e.oplogIndex)
+  const endOf = (start) => v.entries.find((e) => e.entry?.type === "End" && Number(e.entry.startIndex) === at(start))
+  const failed = v.entries.filter((e) => e.entry?.type === "Start" && fnOf(e) === "golem::api::complete_promise" && !completionDone(endOf(e)))
+  return v.entries.filter((e) => e.entry?.type === "Start" && fnOf(e) === "golem::api::get_promise_result" && endOf(e) === undefined).flatMap((a) =>
+    v.finish !== undefined ? [{ invocation: at(v.start), await: at(a), why: `no End, its invocation finished at ${at(v.finish)}` }]
+      : failed.length > 0 ? [{ invocation: at(v.start), await: at(a), why: `no End, and its invocation's completion at ${at(failed[0])} failed` }]
+      : [])
 })
 /** The old judge (before decision 695): an await paired with the first completion of its invocation within it, whatever
  *  promise that completed. Kept for the offline cases only, which show it mispairs overlapping awaits. */
@@ -328,6 +349,14 @@ export const MUTANTS = {
     // (an await started after its promise's completion: the canceller's late start, before decision 707)
     const inv7 = e("AgentInvocationStarted", 600), done7 = complete(610, 23), done7End = endOf(done7, 611), aw7 = plain("golem::api::get_promise_result", 612), end7 = endOf(aw7, 613, marker(23))
     const early = ownAnsweredAwaits([inv7, done7, done7End, aw7, end7])
+    // (decision 713: a completion's End as Golem records it, `completed: true`; one that failed (G52) has another answer
+    // or none. A failed completion, then the await registered before it with no End: the known hang)
+    const okEnd = (start, t) => e("End", t, { startIndex: start.oplogIndex, response: { value: { kind: "record", value: { fields: [{ kind: "bool", value: true }] } } } })
+    const inv8 = e("AgentInvocationStarted", 700), aw8 = plain("golem::api::get_promise_result", 710), done8 = complete(720, 25), done8End = e("End", 721, { startIndex: done8.oplogIndex, response: { value: { kind: "variant", value: { case: "error" } } } })
+    const hung = blockedOwnAwaits([inv8, aw8, done8, done8End])
+    const inv9 = e("AgentInvocationStarted", 800), done9 = complete(810, 27), done9End = okEnd(done9, 811), aw9 = plain("golem::api::get_promise_result", 812), end9 = endOf(aw9, 813, marker(27)), fin9 = e("AgentInvocationFinished", 820)
+    const lawful = [inv9, done9, done9End, aw9, end9, fin9]
+    const inv10 = e("AgentInvocationStarted", 900), done10 = complete(910, 29), done10End = okEnd(done10, 911), aw10 = plain("golem::api::get_promise_result", 912)
     return [
       ["run c's shape: one, paired with its own completion", found.length === 1 && found[0].await === aw.oplogIndex && found[0].complete === done.oplogIndex && found[0].promise === "7" && found[0].end === end.oplogIndex],
       ["delivered at once after its completion: nothing between", found.length === 1 && found[0].between.length === 0],
@@ -338,6 +367,11 @@ export const MUTANTS = {
       ["two overlapping awaits released in turn: the old judge mispairs the second", pairedOld.length === 2 && pairedOld[1].complete === ca5.oplogIndex && pairedOld[1].between.length > 0],
       ["a marker whose promise no completion completed: unmatched", stray.length === 1 && stray[0].unmatched === true && stray[0].promise === "21"],
       ["an await started after its promise's completion: early", early.length === 1 && early[0].early === true && early[0].promise === "23"],
+      ["an early await answered by its marker at once (decision 713, lawful): early, nothing between, not blocked", (() => { const a = ownAnsweredAwaits(lawful); return a.length === 1 && a[0].early === true && a[0].between.length === 0 && blockedOwnAwaits(lawful).length === 0 })()],
+      ["an await with no End whose invocation's completion failed (G52): blocked, the known hang", hung.length === 1 && hung[0].await === aw8.oplogIndex && /completion at \d+ failed/.test(hung[0].why)],
+      ["an await with no End in a finished invocation: blocked", (() => { const b = blockedOwnAwaits([inv3, aw3, done3, fin3]); return b.length === 1 && /invocation finished/.test(b[0].why) })()],
+      ["an await with no End yet, its completion done and its invocation running: not blocked", blockedOwnAwaits([inv10, done10, done10End, aw10]).length === 0],
+      ["run c's shape: not blocked", blockedOwnAwaits([inv1, aw, done, doneEnd, end, fin1]).length === 0],
       ["an await started before its completion: not early", found[0]?.early === undefined && paired.every((x) => x.early === undefined)],
       ["empty oplog: none", ownAnsweredAwaits([]).length === 0]
     ]

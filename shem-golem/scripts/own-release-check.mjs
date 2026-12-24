@@ -4,7 +4,15 @@
 // then the await begins: it ends at once, interrupted, and asks the host nothing. Without the mark it would await,
 // uninterruptibly, a promise nothing completes: a hang. Also: the same with the completion succeeding; and an await
 // begun before the release, which the release completes and joins. Mutant `released-unchecked` (awaitOwn's check of
-// the mark dropped, as receipt-retention-mutants.mjs makes it live) is caught by the first case.
+// the mark dropped) is caught by the first case; it is offline only (decision 713): live, a late registration and a
+// lawful early await look the same in the oplog, an early Start and the marker's End, unless a completion fails, which
+// no live case can make happen.
+// Decision 713, the lazy start: the real await's host call starts only when wasm-rquickjs's spawner first polls the
+// import's future (ticket 127 cites the source), after the synchronous code that called it has run on, so a release can
+// complete the promise first. The lazy host models that: its `await` asks the host on a later macrotask. An await begun
+// before its release whose completion succeeds starts after the completion and answers the marker at once (lawful);
+// one whose completion fails (G52) blocks: the known hang, ticket 127, asserted as it is so that it cannot change
+// unseen.
 //   node scripts/own-release-check.mjs [--mutants]
 import { readFileSync } from "node:fs"
 import ts from "typescript"
@@ -25,16 +33,20 @@ const load = (src) => {
 }
 /** A host whose promises complete as `completes` says; `awaits` counts the awaits asked of it. An await of a promise
  *  never completed never returns. */
-const hostOf = (completes) => {
-  const done = new Map(), waiting = new Map(), h = { awaits: 0 }
+const hostOf = (completes, lazy = false) => {
+  const done = new Map(), waiting = new Map(), h = { awaits: 0, completions: 0, afterCompletion: 0 }
+  const ask = (p, resume) => {
+    h.awaits++
+    if (h.completions > 0) h.afterCompletion++
+    const k = String(p.oplogIdx)
+    if (done.has(k)) resume(Effect.succeed(done.get(k)))
+    else waiting.set(k, (b) => resume(Effect.succeed(b)))
+  }
   h.Agents = { Promises: {
-    await: (p) => Effect.callback((resume) => {
-      h.awaits++
-      const k = String(p.oplogIdx)
-      if (done.has(k)) resume(Effect.succeed(done.get(k)))
-      else waiting.set(k, (b) => resume(Effect.succeed(b)))
-    }),
+    // (lazy: the host call starts on a later macrotask, as the spawner first polls an import's future)
+    await: (p) => Effect.callback((resume) => { if (lazy) setImmediate(() => ask(p, resume)); else ask(p, resume) }),
     complete: (p, b) => {
+      h.completions++
       if (!completes) return Effect.fail(new Error("complete_promise failed (stubbed, G52)"))
       const k = String(p.oplogIdx)
       done.set(k, b); waiting.get(k)?.(b)
@@ -46,7 +58,7 @@ const hostOf = (completes) => {
 const within = (ms, e) => Effect.timeoutOrElse(e, { duration: ms, orElse: () => Effect.succeed("timed out") })
 const P = { oplogIdx: 7n }
 const cases = (src) => {
-  const run = (completes, body) => { const h = hostOf(completes), m = load(src)(h.Agents); return Effect.runPromise(body(m, h)).then((r) => ({ ...r, awaits: h.awaits })) }
+  const run = (completes, body, lazy = false) => { const h = hostOf(completes, lazy), m = load(src)(h.Agents); return Effect.runPromise(body(m, h)).then((r) => ({ ...r, awaits: h.awaits, after: h.afterCompletion })) }
   // (held, released with a failed completion, then the await begins)
   const late = (completes) => run(completes, (m) => Effect.gen(function* () {
     const own = m.ownPromises()
@@ -57,7 +69,7 @@ const cases = (src) => {
     return { ended: ended === "timed out" ? "timed out" : Exit.hasInterrupts(ended) ? "interrupted" : "returned" }
   }))
   // (an await begun first, then released: completed and joined)
-  const first = () => run(true, (m) => Effect.gen(function* () {
+  const first = (completes = true, lazy = false) => run(completes, (m) => Effect.gen(function* () {
     const own = m.ownPromises()
     m.holdOwn(own, P)
     const canceller = yield* Effect.forkDetach(m.awaitOwn(own, P))
@@ -65,11 +77,13 @@ const cases = (src) => {
     yield* m.releaseOne(own, P)
     const ended = yield* within(1000, Fiber.await(canceller))
     return { ended: ended === "timed out" ? "timed out" : Exit.hasInterrupts(ended) ? "interrupted" : "returned" }
-  }))
-  return Promise.all([late(false), late(true), first()]).then(([failed, ok, begun]) => [
+  }), lazy)
+  return Promise.all([late(false), late(true), first(), first(true, true), first(false, true)]).then(([failed, ok, begun, lawful, hang]) => [
     [`an await begun after its release whose completion failed ends at once, the host not asked (${failed.ended}, ${failed.awaits} awaits)`, failed.ended === "interrupted" && failed.awaits === 0],
     [`an await begun after its release whose completion succeeded ends at once, the host not asked (${ok.ended}, ${ok.awaits} awaits)`, ok.ended === "interrupted" && ok.awaits === 0],
-    [`an await begun before its release is completed and joined (${begun.ended}, ${begun.awaits} awaits)`, begun.ended === "interrupted" && begun.awaits === 1]
+    [`an await begun before its release is completed and joined (${begun.ended}, ${begun.awaits} awaits)`, begun.ended === "interrupted" && begun.awaits === 1],
+    [`lazy start: an await begun before its release, its host call after the completion, answers the marker at once (${lawful.ended}, ${lawful.awaits} awaits, ${lawful.after} after the completion)`, lawful.ended === "interrupted" && lawful.awaits === 1 && lawful.after === 1],
+    [`lazy start, the completion failed (G52): the await blocks, the known hang of ticket 127 (${hang.ended}, ${hang.awaits} awaits)`, hang.ended === "timed out" && hang.awaits === 1]
   ])
 }
 let failed = false

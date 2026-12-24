@@ -824,7 +824,11 @@ says which.
   this way. Mark a promise released before you try its completion, and
   start no await of it after that: if the completion fails, a late
   uninterruptible await waits forever. Shem's own awaits check that mark
-  as they begin.
+  as they begin. An await that began before the mark asks Golem for its
+  result only when the JavaScript runtime next polls it, so it can start
+  after the completion; a successful completion answers it at once.
+  Known hang (ticket 127): if that completion fails, such an await
+  blocks.
 - Don't interrupt a durable sleep or call either. One cut that way is
   recorded as cancelled, and the order of that record against the run's
   other completions is the scheduler's, which a later replay can fail to

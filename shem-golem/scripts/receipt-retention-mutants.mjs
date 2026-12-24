@@ -133,9 +133,10 @@
 // - `cut-pre-read`: `shem restart -L` (code/shem's cli/restart.ts, the CLI rebuilt with it) taking `cut` from a
 //   status read before the command again, as before decision 708 (restart-actor.mjs's restart-actor-idle: its
 //   --crash round answers a boolean, not null, whatever Golem did).
-// - `released-unchecked`: `awaitOwn` without decision 707's released mark, so the run's cancel await, forked and first
-//   run after a fast run's end released its promise, starts on it all the same (await-dropped.mjs's
-//   await-dropped-order: an own await that started after its promise's completion, named).
+// - (`released-unchecked`, `awaitOwn` without decision 707's released mark, is offline only since decision 713:
+//   scripts/own-release-check.mjs --mutants. Live, the late registration it lets through and a lawful early await look
+//   the same in the oplog, an early Start and the marker's End, unless a completion fails, which no live case can make
+//   happen; await-dropped-order no longer fails an early await.)
 // - `timer-id-unkept`: a pending timer's id left out of the actor's snapshot schema (`PendingTimer`, its type kept), so an actor
 //   loaded from its snapshot has its router-made timers with no id (timers-snapshot.mjs's timers-snapshot-kept: the
 //   cancel answers false, and the timer runs);
@@ -326,7 +327,6 @@ const MUTANTS = {
   "stop-unreleased": ["          return Effect.andThen(roomWait === undefined ? Effect.void : releaseOne(own, roomWait), Fiber.interrupt(running))\n", "          return Effect.andThen(Effect.void, Fiber.interrupt(running))\n"],
   "cut-pre-read": ["  const before = crash ? 0 : lastOplogIndex(yield* oplog(\"before the restart\"))\n", "  const before = crash ? 0 : lastOplogIndex(yield* oplog(\"before the restart\"))\n  const seen = /\"status\"\\s*:\\s*\"Running\"/.test((yield* golem([\"agent\", \"get\", ...where, id, \"--format\", \"json\"])).out)\n", "../../shem/src/shem/cli/restart.ts",
     [["  if (crash) {\n", "  if (false) {\n"], ["  const cut = interruptedAfter(yield* oplog(\"after the restart\"), before)\n", "  const cut = seen\n"]]],
-  "released-unchecked": ["    if (own.closed || own.releasedKeys.has(k)) return Effect.interrupt\n", "    if (own.closed) return Effect.interrupt\n"],
   "await-dropped-old": ["        if (canceller !== undefined && cancelOf !== undefined) yield* Effect.andThen(releaseOne(own, cancelOf), Fiber.await(canceller))\n", "        if (canceller !== undefined) yield* Fiber.interrupt(canceller)\n", undefined,
     [["    return Effect.uninterruptible(Agents.Promises.await(promise as never)).pipe(\n      Effect.ensuring(Effect.suspend(() => { if (own.pending.get(k)?.done === done) own.pending.delete(k); return Deferred.succeed(done, undefined) })),\n",
       "    return (Agents.Promises.await(promise as never) as Effect.Effect<Uint8Array, unknown>).pipe(\n      Effect.onExit((e) => Exit.isFailure(e) && Exit.hasInterrupts(e) ? Effect.sync(() => { own.pending.set(k, { promise }) }) : Effect.suspend(() => { if (own.pending.get(k)?.done === done) own.pending.delete(k); return Deferred.succeed(done, undefined) })),\n"]]],
@@ -451,7 +451,6 @@ const JUDGED = {
   "own-release-skipped": { check: "await-watch", expect: ["control: its run interrupted", "control: not interrupted"] },
   "stop-unreleased": { check: "await-watch", expect: ["room: its run interrupted", "room: not interrupted"] },
   "cut-pre-read": { check: "restart-actor-idle", expect: ["of an idle agent: exit"] },
-  "released-unchecked": { check: "await-dropped-order", expect: ["started after their promise's completion"] },
   "await-dropped-old": { check: "await-dropped-order", expect: ["with a host call between", "had another host call between their completion and their return"] },
   "no-backoff": { check: "watch-backoff", expect: ["the watch did not back off"] },
   "closed-clears-watch": { check: "watch-armed-once", expect: ["and watchAt gone: the armed look not its watchAt"] },
