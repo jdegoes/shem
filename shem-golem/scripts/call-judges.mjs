@@ -112,6 +112,26 @@ export const releaseLineOf = (text, handle) => {
   return { line, looked, seen: lines }
 }
 const releaseLineOld = (text) => /the release of ShemInbox\([^)]*in:wf-[^)]*\) waits for 1 call/.test(text)
+/** deletion-replay.mjs's DR-7 setup (decision 712): a call whose reply inbox (its handle's slot) and input slot
+ *  (`in:<handle>`) are in two pool inboxes, so that a hold of the input slot's inbox holds nothing of the call's end.
+ *  Shared (each name hashed by `poolInboxOf` in src/shem-golem.ts, about 1 in 16), the callee's end queues behind the
+ *  hold and the owner's send, the owner hears it only once its send has ended, and its release, waiting for nothing,
+ *  never says it waits: the case is not made (the full run on main, 2026-12-23, `wf-14dfdeb9-…`, both in pool-3-5).
+ *  `start(k)` starts the `k`th call and gives `{ reply, input }`, the pool inboxes holding its two slots, as read;
+ *  `drop(call)` ends one that shares an inbox. Each is started in turn until one is apart, at most `bound`: `{ call,
+ *  skipped }`, or a throw naming every one skipped. This chooses the setup; no outcome is retried. */
+export const apartCall = async (start, drop, bound) => {
+  const shared = []
+  for (let k = 0; k < bound; k++) {
+    const call = await start(k)
+    if (call.reply !== call.input) return { call, skipped: shared.length }
+    shared.push(call.input)
+    await drop(call)
+  }
+  throw new Error(`no call of ${bound} had its reply inbox and input slot in two pool inboxes: each shared ${shared.join(", ")}`)
+}
+// (the setup before decision 712, kept for its offline case: the first call taken, whatever it shares)
+const apartCallOld = async (start) => ({ call: await start(0), skipped: 0 })
 
 /** trigger-at.mjs's run of a pooled worker named by `mark` (its argument's run tag): `{ inv }` with whether it has
  *  finished, and whether an `Interrupted` at or after `since` lies inside it; or `{ refusal }`. */
@@ -259,6 +279,23 @@ export const MUTANTS = {
       ["empty: nothing found, the failure names what it looked for and what it saw", (() => { const r = releaseLineOf(`${earlier}\n`, H1); return r.looked.includes(`in:${H1}`) && r.seen.length === 1 })()]
     ]
   },
+  "dr-7-apart": async () => {
+    // (calls whose two slots are in the pool inboxes `pairs` lists in turn; `dropped` each one ended as shared)
+    const of = (pairs) => {
+      const dropped = []
+      return { dropped, start: async (k) => ({ k, reply: `ShemInbox("pool-3-${pairs[k][0]}")`, input: `ShemInbox("pool-3-${pairs[k][1]}")` }), drop: async (c) => { dropped.push(c.k) } }
+    }
+    const apart = of([[4, 5]]), once = of([[5, 5], [2, 5]]), always = of([[5, 5], [7, 7], [1, 1]])
+    const first = await apartCall(apart.start, apart.drop, 3), second = await apartCall(once.start, once.drop, 3)
+    const none = await apartCall(always.start, always.drop, 3).then(() => undefined, (e) => String(e?.message ?? e))
+    const old = await apartCallOld(of([[5, 5]]).start)
+    return [
+      ["control: a call apart at once is taken, none skipped or ended", first.call.k === 0 && first.skipped === 0 && apart.dropped.length === 0],
+      ["the first call shares pool-3-5: it is ended, and the second, apart, taken", second.call.k === 1 && second.skipped === 1 && once.dropped.join() === "0"],
+      ["every call shares, to the bound: a throw naming each, every one ended", /no call of 3 .*pool-3-5.*pool-3-7.*pool-3-1/.test(none ?? "") && always.dropped.join() === "0,1,2"],
+      ["the setup before decision 712 (mutant selection-dropped): it takes the call that shares", old.call.reply === old.call.input]
+    ]
+  },
   "await-dropped": () => {
     const { e } = fixture()
     const fn = (name, t, extra = {}) => e("Start", t, { functionName: name, ...extra })
@@ -382,13 +419,13 @@ export const MUTANTS = {
   }
 }
 
-const main = () => {
+const main = async () => {
   const only = process.argv.slice(3)
   let bad = false
   for (const [check, cases] of Object.entries(MUTANTS)) {
     if (only.length > 0 && !only.includes(check)) continue
     let got
-    try { got = cases() } catch (err) { got = [[`threw ${String(err?.message ?? err)}`, false]] }
+    try { got = await cases() } catch (err) { got = [[`threw ${String(err?.message ?? err)}`, false]] }
     for (const [name, ok] of got) { console.log(`${ok ? "ok" : "not ok"} - call-judges ${check}: ${name}`); if (!ok) bad = true }
   }
   process.exit(bad ? 1 : 0)

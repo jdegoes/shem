@@ -39,7 +39,7 @@ import { notFailed } from "./agent-state.mjs"
 import { items } from "./oplog-items.mjs"
 import { deleting, WAITS_ON_DELETION } from "./deletion.mjs"
 import { heldAt, heldIn, workerSlot } from "./pool-slots.mjs"
-import { otherCallsOf, releaseLineOf, steadyRunOf } from "./call-judges.mjs"
+import { apartCall, otherCallsOf, releaseLineOf, steadyRunOf } from "./call-judges.mjs"
 import { writeEvidence } from "./evidence.mjs"
 import assert from "node:assert/strict"
 import { execFile, execFileSync } from "node:child_process"
@@ -404,18 +404,38 @@ await check("DR-7 a starter's release waits for its calls to the input slot stil
   // While the hold is live the check makes no router call (`routed` refuses one by name): its latches are released
   // through Golem's REST API (`releaseDirect`), their ids read before the hold. Mutant `router-in-hold`, the go latch
   // released through the router during the hold, as before the landing's fix, is refused so)
-  const note = `dr7-${run}`
-  const answered = routed(`${mainBase}/fn/fnowner`, { method: "POST", body: JSON.stringify({ note, interrupt: false }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(180_000) })
-    .then(async (r) => ({ status: r.status, text: await r.text() }), (e) => ({ status: 0, text: String(e) }))
-  await until("the owned call held on its latch", () => noteOf(`${note}-in-latch`))
-  await until("the owner waiting to send", () => noteOf(`${note}-go`))
-  const owner = await noteOf(note), callee = await noteOf(`${note}-in-callee`)
+  // (a call whose reply inbox and input slot are in two pool inboxes, decision 712: shared, the callee's end queues
+  // behind the hold and the owner's send, and the release waits for nothing, so the case is not made. Chosen before
+  // the hold, `DR7_STARTS` at most, by scripts/call-judges.mjs's apartCall, with its offline cases; one that shares is
+  // ended, both latches released through the router, no hold live, and its answer heard)
+  const DR7_STARTS = 4
+  const start = async (k) => {
+    const note = `dr7-${run}-${k}`
+    const answered = routed(`${mainBase}/fn/fnowner`, { method: "POST", body: JSON.stringify({ note, interrupt: false }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(180_000) })
+      .then(async (r) => ({ status: r.status, text: await r.text() }), (e) => ({ status: 0, text: String(e) }))
+    await until("the owned call held on its latch", () => noteOf(`${note}-in-latch`))
+    await until("the owner waiting to send", () => noteOf(`${note}-go`))
+    const owner = await noteOf(note), callee = await noteOf(`${note}-in-callee`)
+    const handle = await handleOf(callee)
+    // (each slot where it is held, probed in its order: a full pool inbox sends a claim on to the next)
+    const reply = await until(`the call's reply inbox ${handle} in a pool inbox (probed in its order)`, async () => await heldIn(handle))
+    const input = await until(`the call's input slot in:${handle} in a pool inbox (probed in its order)`, async () => await heldIn(`in:${handle}`))
+    return { note, answered, owner, callee, handle, reply, input }
+  }
+  const drop = async (c) => {
+    await releaseLatch(`${c.note}-go`)
+    await releaseLatch(`${c.note}-in-latch`)
+    const heard = await c.answered
+    assert.equal(heard.status, 200, `the call skipped as sharing ${c.input}: ${heard.text}`)
+    await closingGates(c.callee, c.handle, c.input)
+  }
+  const { call: { note, answered, owner, callee, handle, reply, input }, skipped } = await apartCall(start, drop, DR7_STARTS)
+  console.log(`# DR-7: ${skipped} call(s) skipped, each with its reply inbox and input slot in one pool inbox; ${handle}'s in ${reply} and ${input}`)
+  assert.notEqual(reply, input, `the case cannot be made: the call's reply inbox and input slot are both in ${input}`)
   // (both latches' ids read now, through the router: none of its calls may be made while the hold is live, `routed`)
   const goId = await noteOf(`${note}-go`), latchId = await noteOf(`${note}-in-latch`)
   // (its input slot's pool inbox, shared with other calls: held under their lease, `DR10_HOLD`, and the release must
   // say it waits within the hold; the pending counts may include other calls', so the release's line is the proof)
-  const handle = await handleOf(callee)
-  const input = await until(`the call's input slot in:${handle} in a pool inbox (probed in its order)`, async () => await heldIn(`in:${handle}`))
   const held = Date.now()
   breaches.length = 0
   holding = input

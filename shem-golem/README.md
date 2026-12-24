@@ -4476,7 +4476,17 @@ reply slot may land in the held inbox and wait out the hold: it refuses
 one by name ("a router call while a hold of … is live"), reads its
 latches' ids before the hold, and releases them through Golem's REST
 API (decision 679; the `router-in-hold` mutant, the go latch released
-through the router, is refused). DR-8: an owner that
+through the router, is refused). Before its hold DR-7 also chooses its
+call (decision 712): one whose reply inbox and input slot are in two
+pool inboxes, each read where it is held (`heldIn`). Its two names hash
+to one of 16 pool inboxes each, and when both landed in the held inbox,
+the callee's end queued behind the hold and the owner's send, so the
+release, coming after the send, waited for nothing and the case was not
+made. A call that shares an inbox is ended and another started, at most
+4 (`apartCall` in `scripts/call-judges.mjs`, with offline cases and the
+mutant `selection-dropped`, offline only: no live case can force a
+collision); the check says how many it skipped and asserts the two
+apart before the hold. DR-8: an owner that
 interrupts its call waits for the run's end: `fnowner` interrupts its call of
 `fnlatchin`, which holds its latch
 uninterruptibly, and must say, traced, that it "waits for the end of its
