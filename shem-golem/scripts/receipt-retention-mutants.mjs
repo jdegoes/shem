@@ -188,7 +188,9 @@
 // - `incarnation-unsnapshotted`: a pool inbox's snapshot drops its incarnation (inbox-pool.mjs's pool-inbox-restart:
 //   restored from it after a restart, it draws another);
 // - `incarnation-unchecked`: a pool inbox does not compare a word's incarnation (pool-inbox-deleted.mjs: the deleted
-//   inbox's calls refused for their generation, not their incarnation);
+//   inbox's calls end interrupted, "ended interrupted, "). It shares that signature with `deleted-inbox-interrupted`:
+//   both make a stale poll be heard as interrupted, one by not refusing it for its incarnation, the other by not
+//   naming the incarnation refusal Unconfirmed, and the check fails on the first end, before its ShemLog reads;
 // - `deleted-pool-call-hangs`: a router's poll answered stale does not end its call (pool-inbox-deleted.mjs: the
 //   requests do not end);
 // - `firstlook-unconfirmed-on-wait`: a receipt's first look bounded at REQUEST_BUDGET, its expiry the attach's
@@ -418,7 +420,7 @@ const JUDGED = {
   "inbox-fallback": { check: "slot-exhausted", expect: ["with every slot held, the call was not refused 503"] },
   "slot-never-freed": { check: "slot-leak", expect: ["slots still held"] },
   "incarnation-unsnapshotted": { check: "pool-inbox-restart", expect: ["the pool inbox's incarnation changed through the restart"] },
-  "incarnation-unchecked": { check: "pool-inbox-deleted", expect: ["each call named in ShemLog inbox-stale for its incarnation: not within"] },
+  "incarnation-unchecked": { check: "pool-inbox-deleted", expect: ["ended interrupted, "] },
   "deleted-pool-call-hangs": { check: "pool-inbox-deleted", expect: ["'s request did not end within"] },
   "firstlook-unconfirmed-on-wait": { check: "attach-past-budget", expect: ["not still running at its bound"] },
   "firstlook-unbounded": { check: "attach-past-budget", expect: ["not still running at its bound"] },
