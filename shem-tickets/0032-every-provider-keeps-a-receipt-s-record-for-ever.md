@@ -6,10 +6,10 @@ kind: feature
 area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: receipt-retention agent
 created: 2026-12-11
-updated: 2026-12-19
+updated: 2026-12-24
 decisions: [391]
 resolution: fixed
-closed_by: null
+closed_by: 6810ff9d, 9f9a97fb, 7ebf63e5, 16878e61, d67716d0
 ---
 
 ## Problem
@@ -206,3 +206,13 @@ is listed by `shem calls` on Golem:
   alone, and the live mutants it does not cover (cut-pre-read,
   released-unchecked, pool-deleted's control and three mutants,
   poll-failure-500 and poll-unbounded).
+- 2026-12-24: landed and passed on main. The full run full-main-1 (every
+  part alone, at eed07085) passed 13 parts; shared failed DR-7 (a hash
+  collision of the check's own call, decision 712) and await-dropped-order
+  (decision 713, 707's claim narrowed, ticket 127), and old aborted on G32
+  (no verdict, decision 702). Rerun alone on 7ebf63e5, shared passed (304
+  ok) and old passed (89 ok). The owed live mutants were each caught alone:
+  cut-pre-read, poll-unbounded, poll-failure-500 (its text made to compile,
+  16878e61), incarnation-unchecked (judged by the words it hits, d67716d0),
+  deleted-inbox-interrupted and deleted-pool-call-hangs, with pool-deleted's
+  control passing; released-unchecked is offline only (decision 713).

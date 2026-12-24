@@ -1,15 +1,15 @@
 ---
 id: 67
 title: "shem calls lists pending and kept calls"
-state: in-progress
+state: closed
 kind: feature
 area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem, docs]
 assignee: agent (ticket 67)
 created: 2026-12-16
-updated: 2026-12-20
+updated: 2026-12-24
 decisions: [495, 496, 501]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: 6810ff9d
 ---
 
 ## Problem
@@ -461,3 +461,7 @@ EXAMPLES
   Ticket 32's lead merges the branch into 32's; this ticket closes in the
   same push that lands 32 on main. Branch `t67-listing` (main's code before
   32) is superseded.
+- 2026-12-24: closed with ticket 32's landing on main (6810ff9d, decision
+  710), as planned. Its nine Golem checks (scripts/calls.mjs, `golem-calls-*`)
+  passed in full-main-1's shared part and in the shared part rerun alone on
+  7ebf63e5 (304 ok), and its core and CLI checks in each setup part since.

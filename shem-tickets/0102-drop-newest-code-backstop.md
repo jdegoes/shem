@@ -1,15 +1,15 @@
 ---
 id: 102
 title: "An agent behind serves its old code until the deploy moves it; no request-path mover"
-state: in-progress
+state: closed
 kind: task
 area: [semantics, provider-golem, deploy]
 assignee: agent (ticket 76's, on the coordinator's word; main-18 approved)
 created: 2026-12-17
-updated: 2026-12-20
+updated: 2026-12-24
 decisions: [509, 512, 513, 516]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: 6810ff9d
 ---
 
 ## Problem
@@ -201,3 +201,8 @@ main.
   pass at nice 19. Ticket 32's lead merges the branch into 32's, its Golem
   run happens in 32's window, and this ticket closes in the same push that
   lands 32 on main, with its old-part case (decision 516).
+- 2026-12-24: closed with ticket 32's landing on main (6810ff9d, decision
+  710), with its old-part case (decision 516): the old part, rerun alone
+  on 7ebf63e5 after full-main-1's G32 abort, passed (89 ok), its
+  old-agent-busy checks included, and the deploy and deploys parts passed
+  in full-main-1.
