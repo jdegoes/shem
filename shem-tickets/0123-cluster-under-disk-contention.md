@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 decisions: []
 resolution: null
 closed_by: null
@@ -266,3 +266,7 @@ the push", if they are not. Also print when the stream's invocation
 opened. This depends on no disk speed. Mutant: start the stream 1500
 ms late. The control must catch it as "not open". Once the wait is
 in, a `[200]` that remains would be a real loss and a product defect.
+
+- 2026-12-24: T65-CL1 and T71-CL1's ECONNRESET on a stale pooled
+  connection may share its cause with Http.provider dying on ECONNRESET;
+  see ticket 134. Not yet probed here.
