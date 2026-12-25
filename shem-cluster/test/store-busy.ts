@@ -6,9 +6,7 @@
  * caller heard as its answer (`Die`, ticket 27 under load). Each check holds the file's write lock from another
  * process for `HOLD` ms while it writes, and counts the event loop's longest gap meanwhile:
  * - SB-1: store writes wait behind the lock, in order, with the event loop ticking; the store reads its own writes
- *   meanwhile; each is made once the lock is let go; and with the lock let go, a write's commit is asked at once, and
- *   the write answered once it lands (decision 768, amending 434: before ticket 113 a write to a free file completed
- *   synchronously, its sync made on the event loop);
+ *   meanwhile; each is made once the lock is let go;
  * - SB-2: a fenced write that waited behind the lock is still refused (`Fenced`), its compare-and-set made when it
  *   lands, after the other process moved the shard's generation on;
  * - SB-4: a fenced write waits no longer than its runner's lease of the shard: with the lock held past it, the write
@@ -92,11 +90,6 @@ const storeOn = (file: string) => Effect.map(Layer.build(ShemCluster.sqliteStore
 
 const sb1 = check("SB-1 store writes behind another process's lock wait in order, the event loop ticking, and land once it is let go", Effect.scoped(Effect.gen(function* () {
   const file = join(dir, "sb1.db")
-  // (the file's connection, as the provider opens it: its `opened` hook)
-  const hooks = globalThis as { [k: symbol]: unknown }
-  let db: { readonly pending: boolean } | undefined
-  hooks[Symbol.for("shem/cluster/testing")] = { opened: (_: string, c: { readonly pending: boolean }) => { db = c } }
-  yield* Effect.addFinalizer(() => Effect.sync(() => { delete hooks[Symbol.for("shem/cluster/testing")] }))
   const store = yield* storeOn(file)
   yield* store.save("sb1/b", "gone")
   const released = yield* holder(file, HOLD)
@@ -117,13 +110,8 @@ const sb1 = check("SB-1 store writes behind another process's lock wait in order
   assert.ok(waited >= HOLD / 2, `the control: the writes waited only ${Math.round(waited)} ms for the lock`)
   assert.ok(gap < HOLD / 2, `the event loop stopped for ${Math.round(gap)} ms while the writes waited`)
   assert.deepEqual([seen(file, "sb1/a"), seen(file, "sb1/b"), seen(file, "sb1/c")], ["2", undefined, "3"])
-  // (and with the lock let go, a write's commit is asked at once, on the connection's thread, and the write answered
-  // once it lands)
-  const d = Effect.runFork(store.save("sb1/d", "4"))
-  assert.ok(db?.pending === true, "with the lock let go, a write's commit was not asked at once")
-  assert.equal(d.pollUnsafe(), undefined, "a write was answered before its commit landed")
-  assert.ok(Exit.isSuccess(yield* Fiber.await(d)))
-  assert.equal(seen(file, "sb1/d"), "4", "a write was answered, and is not on the file")
+  // (and with the lock let go, a write completes at once again)
+  assert.ok(Effect.runFork(store.save("sb1/d", "4")).pollUnsafe() !== undefined)
 })))
 
 const sb2 = check("SB-2 a fenced write that waited behind another process's lock is refused if the shard's generation moved on meanwhile", Effect.scoped(Effect.gen(function* () {
@@ -132,8 +120,8 @@ const sb2 = check("SB-2 a fenced write that waited behind another process's lock
   const fencing = (store as unknown as { readonly [k: symbol]: { readonly store: (entity: string, shard: string, token: number, runner: string) => ShemProvider.Store["Service"] } })[Symbol.for("shem/cluster/fence")]!
   { const db = new DatabaseSync(file); db.exec("insert into shem_fence (shard, taker, gen) values ('s1', 'r', 1)"); db.close() }
   const fenced = fencing.store("sb2/e", "s1", 1, "sb2:0")
-  // (the control: with the generation its own, the write lands, answered once its commit has, decision 768)
-  assert.ok(Exit.isSuccess(yield* Effect.exit(fenced.save("sb2/x", "1"))))
+  // (the control: with the generation its own, the write lands at once)
+  assert.ok(Exit.isSuccess(Effect.runSyncExit(fenced.save("sb2/x", "1"))))
   // (the other process moves the generation on before it lets the lock go: the write waiting behind it is refused)
   const released = yield* holder(file, HOLD, "update shem_fence set gen = 2 where shard = 's1'")
   const loop = ticking()
@@ -167,8 +155,8 @@ const sb4 = check("SB-4 a fenced write behind another process's lock held past t
   const gen = yield* fencing.take("default:1", R, false)
   assert.ok(typeof gen === "number" && gen > 0)
   const fenced = fencing.store("sb4/e", "default:1", gen, R)
-  // (the control: with the shard held, the write lands, answered once its commit has, decision 768)
-  assert.ok(Exit.isSuccess(yield* Effect.exit(fenced.save("sb4/x", "1"))))
+  // (the control: with the shard held, the write lands at once)
+  assert.ok(Exit.isSuccess(Effect.runSyncExit(fenced.save("sb4/x", "1"))))
   const released = yield* holder(file, LEASE + 3_000)
   const held = performance.now()
   const loop = ticking()

@@ -357,12 +357,7 @@ A new Shem Cluster protocol is a boundary
   runner's Sharding keeps its messages and shard locks with, and Shem's
   `Store`. Both use one connection to the file per process, which every
   runner of the process shares. The connection lives on a thread of its
-  own, and answers each statement as `node:sqlite` would. Its commits,
-  and their syncs to stable storage, run there with the event loop
-  free; a write is answered once its commit has landed, and the file's
-  lock is let go only then, so nothing is answered before it is
-  durable. A database in memory, which syncs nothing, stays on the
-  asker's thread. A second connection would stall:
+  own, and answers each statement as `node:sqlite` would. A second connection would stall:
   `node:sqlite` waits for a lock synchronously, and a SQL transaction
   holds the lock across fiber yields, so the thread stopped for 5 s, then
   the write failed "database is locked". A `Store` write made during a

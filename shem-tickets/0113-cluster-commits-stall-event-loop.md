@@ -7,7 +7,7 @@ area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-19
 updated: 2026-12-25
-decisions: [767, 768]
+decisions: [767, 768, 769]
 resolution: null
 closed_by: null
 ---
@@ -209,3 +209,46 @@ Full `npm test` of stage A with the start fix, against base: 21 files
 failed on each. audit5-stall (a socket error) and ticket70 (ECONNRESET)
 failed only here, mid-call-bound and start-bound only on base, and
 pre-read on both (here from the memory cost above).
+
+### Stage B fixed forward (2026-12-25)
+
+Stage B landed (14e67967) before a full `npm test`. That run had 16
+files failing against base's 21: nine passed that fail on base, and
+four failed only on stage B, plus pre-read. Each was traced to a cause:
+
+- ticket10: a bug in stage B. The collection checked for an open
+  transaction before a commit in flight, and until that commit lands
+  the connection still reports its transaction open, so the collection
+  was refused as "transaction". It now waits for this process's commit
+  to land first.
+- ticket32 T32-20 and T32-21: the sweep removes the record and then
+  unmarks it. With each answer coming once its commit lands, the unmark
+  is a commit later, not in the same turn, and the check looked at the
+  mark at the moment the record was seen gone. It now waits for the
+  mark within the README's 2 s of the take, the record's own bound.
+- lock-ops LO12: its control saw no refresh before the lapse. The
+  window is 1.2 s, and the holder's process was started inside it,
+  which under load took most of it. The holder now starts before the
+  window and takes the lock on a line on its pipe. The control now
+  reports the window's moments.
+- pre-read: hung after PR3 with an open MessagePort. That port is the
+  file's connection, still open while PR4 makes its tables: Effect
+  Cluster's migrations, 21 statements, each a synced commit. They take
+  53 ms alone; the 3 s deadline (stage A's) was derived from the
+  in-memory part only. PR4 now says when it makes the tables and how
+  long they took. ST7 checks that no thread outlives its connection
+  once the provider's scope closes, and the mutant
+  `thread-outlives-connection` is caught by it.
+- ST7 found a bug: a thread that could not open its file threw its
+  error at the process as an uncaught exception once the open had
+  already failed. The thread's error event is now heard; its reason was
+  already told to the opener.
+- deploys passed alone (13 of 13).
+
+### Stage B reverted (2026-12-25)
+
+Stage B is reverted on main (decision 769). It landed with a bug,
+ticket10's refused collection, and with pre-read hanging in the full
+run for a cause not yet found. The forward fixes above are on the
+branch `t113-B2`. Stage B lands again with them once a full
+`npm test` shows no file failing that passes on base.

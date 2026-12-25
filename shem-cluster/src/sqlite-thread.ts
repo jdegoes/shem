@@ -4,16 +4,9 @@
  * `run`, `all`, `get` and `columns`, `isTransaction`, `close`. Those wait for their answer, as `node:sqlite` did, the
  * asker's thread blocked meanwhile (`Atomics.wait` on a shared flag); they are short, because the statements that may
  * sync the file to stable storage, the commits, are asked with `later`, which answers a promise once the statement
- * has run, its sync made: the event loop runs meanwhile. While a `later` is unanswered (`pending`) the connection is
- * busy, in its thread: a plain read asked meanwhile (a `select`) is made on a second connection to the file, in this
- * thread, which reads what is committed (in WAL mode a read waits for no lock); anything else asked meanwhile throws
- * `Busy` (a defect of the asker's, which should have waited for `idle`), never a wait. A statement is prepared on the
- * thread at its first use, so preparing one waits for nothing.
- *
- * A database in memory syncs nothing, so a thread would buy it nothing and cost each statement its hop (8.6 µs a
- * statement against 3.3 µs here; under load the hops made pre-read's 1,985 states in memory say nothing for 4.4 s,
- * past its deadline): `inline` opens it on the asker's own thread, `node:sqlite` itself, its `later` made at once,
- * never pending.
+ * has run, its sync made: the event loop runs meanwhile. Nothing else may be asked while a `later` is unanswered
+ * (`pending`): the connection is then busy, in its thread, and a synchronous ask would block for the sync; it throws
+ * instead (a defect of the asker's, never a wait).
  */
 import type { SQLInputValue } from "node:sqlite"
 
@@ -44,8 +37,6 @@ export interface Statement {
 }
 
 export interface Connection {
-  /** Whether the connection is on a thread of its own (a file's), or the asker's (a database in memory, `inline`). */
-  readonly threaded: boolean
   exec(sql: string): void
   prepare(sql: string): Statement
   /** Whether a transaction is open on the connection, as its last answer left it. */
@@ -54,12 +45,10 @@ export interface Connection {
   readonly pending: boolean
   /** `sql` made on the connection's thread, answered once it has run (a commit: once its sync has returned). */
   later(sql: string): Promise<void>
-  /** Answered once nothing asked with `later` is unanswered (at once if nothing is), after the answers' own callbacks. */
-  idle(): Promise<void>
-  /** `f` called each time nothing asked with `later` is left unanswered, after the answers' callbacks. */
-  whenIdle(f: () => void): void
-  /** A test's hook: each commit (`commit` or `end`), however asked, waits `before` ms on its thread before it runs,
-   *  and `after` ms once it has, so a commit's sync is slow on purpose. Zeros: none. */
+  /** A statement's `run`, asked as `later` is: a write made outside a transaction commits, and syncs, as it runs. */
+  runLater(statement: Statement, ...args: Array<SQLInputValue>): Promise<{ readonly changes: number | bigint; readonly lastInsertRowid: number | bigint }>
+  /** A test's hook: each statement asked with `later` waits `before` ms on its thread before it runs, and `after` ms
+   *  once it has, so a commit's sync is slow on purpose. Zeros: none. */
   slowCommits(before: number, after: number): void
   /** A test's hook (`test/sqlite-thread.ts` ST1): the handshake's slow moments forced, each in ms: the thread's notify
    *  of an answer late (`lateNotify`), an answer late into its port (`lateReply`), a request late into its port after it
@@ -93,8 +82,8 @@ const threadArgv = (): Array<string> => {
 /** How long a thread may take to start, which bounds only a thread that will never start (`test/sqlite-thread.ts` ST5
  *  has the derivation). A start waits on the thread's creation, the load of `sqlite-worker.js` and the process's
  *  preloads, and the file's open, which reads its header and takes no lock and makes no sync: 14 ms median, 19 ms at
- *  most, at load 8 on 32 cores; 17 ms median at load 18, and 77 ms at most at load 14, beside the full suite. 10 s is
- *  about 130 times the worst measured, and under a lease (15 s). */
+ *  most, at load 8 on 32 cores; 17 ms and 29 ms at load 18 beside the full suite. 10 s is about 340 times the worst
+ *  measured, and under a lease (15 s). */
 const START = 10_000
 const started = (signal: Int32Array, ended: () => string, worker: { terminate(): unknown }): void => {
   const until = performance.now() + START
@@ -105,31 +94,8 @@ const started = (signal: Int32Array, ended: () => string, worker: { terminate():
   }
   if (Atomics.load(signal, 2) !== 1) throw new Error(`the SQLite connection's thread ended before it started: ${ended()}`)
 }
-/** A plain read: made on the reading connection while a commit is in flight. */
-const plainRead = (sql: string): boolean => /^\s*select\b/i.test(sql)
-/** `path`'s connection on the asker's own thread (a database in memory): `node:sqlite`'s, as it is. */
-const here = (path: string): Connection => {
-  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
-  const db = new DatabaseSync(path)
-  return {
-    threaded: false,
-    exec: (sql) => { db.exec(sql) },
-    prepare: (sql) => db.prepare(sql) as unknown as Statement,
-    get isTransaction() { return db.isTransaction },
-    pending: false,
-    later: (sql) => { try { db.exec(sql); return Promise.resolve() } catch (e) { return Promise.reject(e) } },
-    idle: () => Promise.resolve(),
-    whenIdle: () => {},
-    slowCommits: () => {},
-    quirks: () => {},
-    terminateForTesting: () => {},
-    close: () => { if (db.isOpen) db.close() }
-  }
-}
-/** `path`'s connection, opened on a thread of its own; `inline`: a database that syncs nothing (in memory), opened on
- *  the asker's thread instead (`here`). */
-export const open = (path: string, options: { readonly inline?: boolean } = {}): Connection => {
-  if (options.inline === true) return here(path)
+/** `path`'s connection, opened on a thread of its own. */
+export const open = (path: string): Connection => {
   // (`signal[0]`: the answer's flag, which the asker waits on; `signal[1]`: the count of requests, which the thread
   // waits on; `signal[2]`: the thread's start, 1 once it has opened the file and can answer, 2 if it ended first)
   const flag = new SharedArrayBuffer(12)
@@ -157,11 +123,7 @@ export const open = (path: string, options: { readonly inline?: boolean } = {}):
     inTx = r.inTx
     if (waiting.size === 0) later.port1.unref()
     if (r.ok) w?.resolve(r.value); else w?.reject(rebuilt(r.error!))
-    // (after the answer's own callbacks, which run first, queued first)
-    if (waiting.size === 0) { for (const i of idlers.splice(0)) i(); for (const l of listeners) queueMicrotask(l) }
   })
-  const idlers: Array<() => void> = []
-  const listeners: Array<() => void> = []
   later.port1.unref()
   // (the thread ended with commits unanswered: each fails, none left waiting)
   worker.on("exit", () => {
@@ -169,26 +131,11 @@ export const open = (path: string, options: { readonly inline?: boolean } = {}):
     for (const w of waiting.values()) w.reject(new Error(`the SQLite connection's thread ended: ${ended()}`))
     waiting.clear()
     later.port1.unref()
-    for (const i of idlers.splice(0)) i()
   })
-  // (the second connection, for plain reads while a commit is in flight: opened at the first such read; it never
-  // writes, `query_only`)
-  let reader: import("node:sqlite").DatabaseSync | undefined
-  const readerStatements = new Map<string, import("node:sqlite").StatementSync>()
-  const readerOf = (sql: string) => {
-    if (reader === undefined) {
-      const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
-      reader = new DatabaseSync(path)
-      reader.exec("pragma query_only = 1")
-    }
-    let s = readerStatements.get(sql)
-    if (s === undefined) { if (readerStatements.size >= 200) readerStatements.clear(); s = reader.prepare(sql); readerStatements.set(sql, s) }
-    return s
-  }
   // (statements the asker no longer holds, finalized on the thread with the next request: one prepared for each
   // statement made unprepared, and those a cache let go, held there for ever otherwise)
   const freed: Array<number> = []
-  const registry = new FinalizationRegistry<() => number | undefined>((idOf) => { const id = idOf(); if (id !== undefined) freed.push(id) })
+  const registry = new FinalizationRegistry<number>((id) => { freed.push(id) })
   const withFreed = (request: Record<string, unknown>) => freed.length === 0 ? request : { ...request, free: freed.splice(0) }
   let lateRequest = 0
   const quirkPause = (ms: number) => { Atomics.wait(pause, 0, 0, ms) }
@@ -226,43 +173,29 @@ export const open = (path: string, options: { readonly inline?: boolean } = {}):
       told()
     })
   }
-  const statement = (sql: string): Statement & { readonly id: () => number } => {
-    // (prepared on the thread at its first use there)
-    let id: number | undefined
-    const idOf = () => id ??= ask({ op: "prepare", sql }) as number
+  const statement = (sql: string): Statement & { readonly id: number } => {
+    const id = ask({ op: "prepare", sql }) as number
     let bigints = false, arrays = false
-    const read = plainRead(sql)
-    const each = (op: "run" | "all" | "get", args: Array<SQLInputValue>) => {
-      if (read && waiting.size > 0 && !closed) {
-        const r = readerOf(sql)
-        r.setReadBigInts(bigints)
-        r.setReturnArrays(arrays)
-        return op === "all" ? r.all(...args) : op === "get" ? r.get(...args) : r.run(...args)
-      }
-      return ask({ op, id: idOf(), args, bigints, arrays })
-    }
-    const made: Statement & { readonly id: () => number } = {
-      id: idOf,
+    const each = (op: "run" | "all" | "get", args: Array<SQLInputValue>) => ask({ op, id, args, bigints, arrays })
+    const made: Statement & { readonly id: number } = {
+      id,
       setReadBigInts: (on) => { bigints = on },
       setReturnArrays: (on) => { arrays = on },
-      columns: () => Array.from({ length: ask({ op: "columns", id: idOf() }) as number }),
+      columns: () => Array.from({ length: ask({ op: "columns", id }) as number }),
       run: (...args) => each("run", args) as never,
       all: (...args) => each("all", args) as never,
       get: (...args) => each("get", args)
     }
-    // (finalized on the thread once let go here, if it was prepared there)
-    registry.register(made, () => id)
+    registry.register(made, id)
     return made
   }
   return {
-    threaded: true,
     exec: (sql) => { ask({ op: "exec", sql }) },
     prepare: statement,
     get isTransaction() { return inTx },
     get pending() { return waiting.size > 0 },
     later: (sql) => askLater({ op: "exec", sql }),
-    whenIdle: (f) => { listeners.push(f) },
-    idle: () => waiting.size === 0 ? Promise.resolve() : new Promise<void>((resolve) => { idlers.push(resolve) }),
+    runLater: (s, ...args) => askLater({ op: "run", id: (s as Statement & { id: number }).id, args, bigints: false, arrays: false }),
     slowCommits: (before, after) => { ask({ op: "slow", before, after }) },
     // (`test/sqlite-thread.ts` ST4: the thread ended under its asker, as a fatal failure of its own would end it)
     terminateForTesting: () => { void worker.terminate() },
@@ -271,7 +204,6 @@ export const open = (path: string, options: { readonly inline?: boolean } = {}):
       if (closed) return
       ask({ op: "close" })
       closed = true
-      try { reader?.close() } catch { /* (closed) */ }
       for (const p of [requests.port1, sync.port1, later.port1]) p.close()
       void worker.terminate()
     }
