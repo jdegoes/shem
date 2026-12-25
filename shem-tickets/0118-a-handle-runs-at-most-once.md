@@ -1,13 +1,13 @@
 ---
 id: 118
-title: "A handle runs at most once for every call: a resend after the end is answered from memory, and after W a sender asks by handle"
+title: "Every call runs at most once per idempotency key: the callee's table, held by the provider"
 state: open
 kind: bug
 area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem, docs]
 assignee: unassigned
 created: 2026-12-21
-updated: 2026-12-21
-decisions: [518]
+updated: 2026-12-25
+decisions: [518, 780]
 resolution: null
 closed_by: null
 ---
@@ -32,7 +32,43 @@ method again.
 Found by ticket 32's lead while tracing a long turn on Golem
 (2026-12-21).
 
-## Design (decision 518, provisional)
+## Design (decision 780, superseding 518)
+
+Decision 780 replaces 518's handle memory and ask. In short:
+
+1. Every call carries an idempotency key, given by its caller (decision
+   714) or derived from the invocation's key and its request count. The
+   caller persists the key and the first send's time before sending.
+2. The callee runs a key at most once. A running key attaches; a key in
+   its table gets the kept end.
+3. The table is a sliding window bounded by entry count and by bytes. An
+   entry keeps the end only, not the stream. A too-large end is stored
+   as "ran" and answered `Unconfirmed`.
+4. A watermark (the first-send time of the oldest kept entry) makes
+   eviction detectable: an older request with an unknown key is
+   answered `Unconfirmed`, never run.
+5. An actor's entry is committed with the turn that ends the call. A
+   running call is tracked in memory only.
+6. A function's retry is its own metadata. A finished call's duplicate
+   gets the kept end. A call cut by a crash mid-run runs again by
+   default (ticket 27's numbered re-runs). A function declared unsafe
+   to repeat records that its key started, and a duplicate after a
+   crash mid-run is `Unconfirmed`. This follows Durable Pi's
+   `replay: "safe" | "unsafe"` tools (`pi/packages/durable/README.md`),
+   with Shem defaulting to safe.
+7. The table is a `ShemProvider` service. On Golem, Shem passes the key
+   through as Golem's invocation idempotency key and uses Golem's own
+   dedupe as the table, after verifying its retention and its answer to
+   a duplicate from source and live. The other providers keep it in
+   their stores, in the turn's commit.
+
+Ticket 126's same-key code is the starting point, and tickets 140, 141
+and 148 are absorbed here. The guide's delivery and idempotency
+sections, and the website's delivery page, state the law: a key runs at
+most once; within the window a duplicate gets the end; past the
+watermark it is `Unconfirmed`.
+
+The design of decision 518, for the record:
 
 1. **W = END_KEPT (15 min).** A sender may resend a call's invoke only
    within W of its first send. The first send's time is kept with the
@@ -92,12 +128,22 @@ Each check must fail on today's code. One per path and provider:
   after the end, then the ask.
 - Cloudflare: the same, through `resendCalls` after a turn is undone
   past the end, then the ask.
+- Under decision 780 the checks above become: per provider and path
+  (HTTP, actor-to-actor, actor-to-function, trigger, timer), a
+  duplicate delivered while the call runs (attaches), after its end
+  (kept end, one run counted), after eviction (`Unconfirmed`, no run),
+  and after a crash mid-turn or mid-run (the actor reruns; a function
+  reruns, or is `Unconfirmed` when declared unsafe to repeat). A
+  property enumerates interleavings of sends, duplicates, evictions and
+  crashes, and requires at most one run per key for every call except a
+  rerun allowed by its definition.
 - Mutants:
-  - remembered ends evicted at once, so each resend check fails;
-  - an ask always answered `unknown`, so the running and ended cases
-    fail;
-  - a sender that resends past W, so the W check sees an invoke after
-    W.
+  - remembered ends evicted at once, so each duplicate check fails;
+  - no watermark, so an evicted key runs again;
+  - the table written outside the turn's commit, so a crash between
+    them runs twice or loses the entry;
+  - on Golem, the key not passed as Golem's invocation key;
+  - an unsafe-to-repeat function rerun after a crash mid-run.
 - Bound checks:
   - a remembered end is pruned at `until` plus the scheduler's
     lateness, never before;
@@ -113,4 +159,5 @@ Each check must fail on today's code. One per path and provider:
 
 - Every check above passes on all five providers, and each fails on
   the code before the fix.
-- The guide and the website state the law, W and the ask.
+- The guide and the website state the law, the window, the watermark
+  and `Unconfirmed`.
