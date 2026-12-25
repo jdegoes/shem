@@ -134,7 +134,16 @@ connection lives, not when anything is answered or durable.
 - A thread is given the process's options, minus the ones that only
   name the process's entry (`--eval`, `--print`, `--input-type`). The
   opener waits for the thread to start, which takes 14 ms (median), and
-  is told if it cannot (ST5). Under `node --input-type=module -e`, as
+  is told if it cannot (ST5). The start bound is 10 s. A start waits on
+  the thread's creation, the load of `sqlite-worker.js` and the
+  process's preloads, and the file's open, which takes no lock and makes
+  no sync. It measured 14 ms median and 19 ms at most at load 8 on 32
+  cores, and 17 ms and 29 ms at load 18 beside the full suite. The
+  bound fails only a thread that will never start. A number near the
+  measured starts would fail a healthy start under heavier load. 10 s is
+  about 340 times the worst start measured, and under a lease (15 s), so
+  a thread that never starts is reported as that before anything the
+  process holds could lapse. Under `node --input-type=module -e`, as
   lock-turn's other process runs, the thread refused those options
   before its own code ran, and its first statement waited for ever.
   lock-turn caught this in the full run.

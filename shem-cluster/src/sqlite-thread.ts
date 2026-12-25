@@ -79,8 +79,11 @@ const threadArgv = (): Array<string> => {
   }
   return out
 }
-/** How long a thread may take to start: open its file and say so. Measured 14 ms (median of 40), 19 ms at most, at a
- *  load of 8 on 32 cores; ten seconds is 500 times that, and bounds only a thread that will never start. */
+/** How long a thread may take to start, which bounds only a thread that will never start (`test/sqlite-thread.ts` ST5
+ *  has the derivation). A start waits on the thread's creation, the load of `sqlite-worker.js` and the process's
+ *  preloads, and the file's open, which reads its header and takes no lock and makes no sync: 14 ms median, 19 ms at
+ *  most, at load 8 on 32 cores; 17 ms and 29 ms at load 18 beside the full suite. 10 s is about 340 times the worst
+ *  measured, and under a lease (15 s). */
 const START = 10_000
 const started = (signal: Int32Array, ended: () => string, worker: { terminate(): unknown }): void => {
   const until = performance.now() + START

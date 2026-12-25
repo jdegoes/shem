@@ -24,6 +24,15 @@
  * for a file's silence, three times that by 1.7 (3.1 s), stretched by the load per core as the runner stretches it.
  * ST5's process waits on its own start and its thread's (0.4 s alone at most, measured 0.2 s): the same rule, with
  * 1,000 ms for what it waits on alone.
+ *
+ * The thread-start bound ST5 meets (`START` in `sqlite-thread.ts`, 10 s) bounds only a thread that will never start,
+ * such as one given options it refuses. What a start waits on is the thread's creation, the load of
+ * `sqlite-worker.js` and the process's preloads, and the file's open, which reads its header and takes no lock and
+ * makes no sync. Measured: 14 ms median and 19 ms at most at load 8 on 32 cores; 17 ms and 29 ms at load 18, beside
+ * the full suite. A bound near those, one that merely passes here, would fail a healthy start slowed by heavier load
+ * (page faults, a disk queue for the module's read), which is not a defect. 10 s is about 340 times the worst start
+ * measured, and under a lease (15 s), so a thread that never starts is reported as that, by the open, before anything
+ * the process would hold could lapse.
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
