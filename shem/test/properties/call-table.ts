@@ -16,7 +16,8 @@
  * Its cases are rows of shapes (decision 289): the callee (an actor, a function safe to repeat, one unsafe to repeat),
  * the bounds (one entry, two, a byte bound tighter than the count, roomy), the end's size (small, exactly the largest
  * kept, one byte over it, over the whole byte bound) and the sequence (a duplicate after the end, after its eviction, a
- * crash then a duplicate, a new request older than the watermark, several keys interleaved with duplicates), every
+ * crash then a duplicate, a new request older than the watermark, several keys interleaved with duplicates, two
+ * callers whose clocks differ by an hour: skew may refuse a new key, never run a key twice), every
  * combination once, each sequence's details drawn from the row's own stream.
  *
  * Environment: `SHEM_PROPERTY_SEED` (./common.ts).
@@ -32,7 +33,7 @@ import { Coverage, combinations, dimension, pick, rng, seedOf, shapePass } from 
 const callees = dimension("callee", ["actor", "safe function", "unsafe function"] as const)
 const boundsShapes = dimension("bounds", ["one entry", "two entries", "bytes tighter than count", "roomy"] as const)
 const sizes = dimension("end", ["small", "largest kept", "one byte over", "over the byte bound"] as const)
-const sequences = dimension("sequence", ["duplicate after end", "duplicate after eviction", "crash then duplicate", "new request below watermark", "interleaved keys"] as const)
+const sequences = dimension("sequence", ["duplicate after end", "duplicate after eviction", "crash then duplicate", "new request below watermark", "interleaved keys", "two callers, one clock ahead"] as const)
 
 const BOUNDS: Record<string, TableBounds> = {
   "one entry": { count: 1, bytes: 400, endBytes: 40 },
@@ -43,7 +44,7 @@ const BOUNDS: Record<string, TableBounds> = {
 
 /** One request: its key, its caller's first send, whether its run (if it runs) crashes before its commit, and the
  *  size of the end it would end with. */
-interface Req { readonly key: string; readonly firstSent: number; readonly crash: boolean; readonly endSize: number }
+interface Req { readonly key: string; readonly firstSent: number; readonly crash: boolean; readonly endSize: number; readonly falseUnconfirmed?: boolean }
 interface Case { readonly callee: string; readonly bounds: TableBounds; readonly requests: ReadonlyArray<Req> }
 
 const endSizeOf = (shape: string, b: TableBounds): number =>
@@ -76,6 +77,20 @@ const toCase = (row: Row, index: number): Case => {
       // (and one first sent after everything: run)
       reqs.push(fresh(99)); break
     }
+    case "two callers, one clock ahead": {
+      // (caller A's clock runs an hour ahead of caller B's, so the watermark A's evicted entries raise is above
+      // everything B sends: B's duplicates are still never run, and a key B has never sent may be refused (a false
+      // Unconfirmed), which is all skew can do)
+      const AHEAD = 3_600_000
+      const ahead = (i: number): Req => ({ key: `a${i}`, firstSent: (t += 1 + Math.floor(r() * 5)) + AHEAD, crash: false, endSize: size })
+      const a0 = ahead(0), b0 = fresh(0)
+      reqs.push(a0, b0)
+      for (let i = 1; i <= b.count + 1 + Math.floor(r() * 3); i++) reqs.push(ahead(i))
+      reqs.push(again(b0), again(a0), again(b0))
+      reqs.push({ ...fresh(1), falseUnconfirmed: true })
+      reqs.push(ahead(99), again(reqs[reqs.length - 1]!))
+      break
+    }
     case "interleaved keys": {
       const keys = Array.from({ length: 3 + Math.floor(r() * 4) }, (_, i) => fresh(i, r() < 0.3))
       for (let i = 0; i < 12 + Math.floor(r() * 10); i++) reqs.push(r() < 0.4 || reqs.length === 0 ? keys[Math.floor(r() * keys.length)]! : again(pick(r, reqs), r() < 0.2))
@@ -104,6 +119,7 @@ const lawful = (c: Case): Failure | undefined => {
     if (got.tag === "new" && recorded.has(q.key)) return fail(`${at}: a key the table recorded answered new: it would run again`)
     if (got.tag === "unconfirmed" && got.why === "evicted" && !recorded.has(q.key) && (was === undefined || q.firstSent > was))
       return fail(`${at}: refused as evicted though first sent after the watermark ${was}`)
+    if (q.falseUnconfirmed === true && got.tag !== "unconfirmed") return fail(`${at}: a key first sent by the slow caller below the fast one's watermark ${was} answered ${got.tag}: the case does not exercise skew`)
     if (got.tag !== "new") continue
     if (!recorded.has(q.key) && was !== undefined && q.firstSent <= was) return fail(`${at}: a key first sent at or below the watermark ${was} answered new`)
     // (a new request runs: an unsafe function records its start first, in its own commit)

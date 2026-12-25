@@ -7,7 +7,7 @@ area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudf
 assignee: unassigned
 created: 2026-12-21
 updated: 2026-12-25
-decisions: [518, 780, 791]
+decisions: [518, 780, 791, 792]
 resolution: null
 closed_by: null
 ---
@@ -175,3 +175,7 @@ Each check must fail on today's code. One per path and provider:
   provider. On Golem, outside calls stay in Shem's table in the actor
   (the coordinator's ruling); G74 (unsent) asks Golem for a
   caller-given RPC key.
+- 2026-12-25, decision 792: the suite gains "two callers, one clock
+  ahead" (288 rows). Skewed clocks can cause only a false `Unconfirmed`,
+  never a second run, provided a resend carries the persisted first
+  send.
