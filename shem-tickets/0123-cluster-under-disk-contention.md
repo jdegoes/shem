@@ -297,3 +297,25 @@ in, a `[200]` that remains would be a real loss and a product defect.
   again: once in two runs alone, and once beside 15 other files. LL1
   and LL2 still read the runner-wide lapse line. LP2 and the product
   fix are not yet done.
+- 2026-12-25 (the ECONNRESET probe,
+  `/Users/john/.tmp/agent-a823-logs/econnreset-probe.mjs`): ticket 126's
+  agent caught a reset in a pooled keep-alive socket. The socket was
+  reused on a port whose runner had been restarted in the same process
+  21 ms earlier. ticket65, 67, 70 and 71 do not follow that pattern:
+  - ticket65, 67 and 70 build their runners once and close them at the
+    end;
+  - ticket71 restarts on fresh ports.
+  A scan of every Cluster test found no file that rebuilds a host on an
+  HTTP port it has already fetched in the same process. The probe ran
+  ticket70's two runners and its request pattern in two modes, 6
+  rounds each, on main at 2c9cb8d1, with socket history from both ends
+  (diagnostics channels):
+  - idle pauses of 4 to 5 s around the keep-alive timeouts (client 4 s,
+    server 5 s);
+  - the event loop blocked 4 to 6 s, then a request at once, which is
+    the coordinator's suspect: the server's keep-alive timer racing
+    the client's reuse after a stall.
+  Neither mode reset a request (0 of 0), so the suspect is not
+  reproduced. The resets in these files are still unexplained. The
+  probe prints each failed request's socket history, for use under
+  the suite's load next.
