@@ -7,7 +7,7 @@ area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudf
 assignee: unassigned
 created: 2026-12-21
 updated: 2026-12-25
-decisions: [518, 780]
+decisions: [518, 780, 791]
 resolution: null
 closed_by: null
 ---
@@ -161,3 +161,17 @@ Each check must fail on today's code. One per path and provider:
   the code before the fix.
 - The guide and the website state the law, the window, the watermark
   and `Unconfirmed`.
+
+## Log
+
+- 2026-12-25, stage 1 (decision 791): the table as a pure value,
+  `shem/src/shem/internal/call-table.ts` (`lookup`, `record`, `keptOf`,
+  default bounds 1024 entries, 1 MiB, 64 KiB an end), and its property
+  suite `test/properties/call-table.ts`: 240 rows (callee 3, bounds 4,
+  end size 4, sequence 5), every shape covered. Mutants caught: no
+  watermark; a watermark set below the evicted first sends; evicting at
+  once; no byte bound; a kept end replaced; an end over `endBytes` kept
+  whole; every end kept as `ran`. Not yet wired into a host or a
+  provider. On Golem, outside calls stay in Shem's table in the actor
+  (the coordinator's ruling); G74 (unsent) asks Golem for a
+  caller-given RPC key.
