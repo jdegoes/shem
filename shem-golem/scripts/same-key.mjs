@@ -13,6 +13,14 @@
 // - GSK4 past the retention the same key runs again: on the other component (/shem-other), whose `receiptRetention` is
 //   5 s (other/src/main.ts), its actor `osamekey`, through a plain `Idempotency-Key` header. (Within the retention is
 //   GSK1's, under the main component's 24 hours: asked here, it would race the 5 s.)
+// - GSK7 a trigger with the key is the same call (ticket 141): two triggers of `next` and a call with one key run it
+//   once; a trigger with a call's key after its end runs nothing. Through `Http.provider` and a plain header
+//   (`Prefer: respond-async`).
+// - GSK8 a timed call (`triggerAt`) with the key is the same call: two timers of `next` with one key, then one of
+//   `add` (100) with none due a second after them; once that has run the count is 101, one run of `next`. Through
+//   `Http.provider` and a plain header (`Trigger-At`).
+// Their mutants (`trigger-unmarked`, `timed-unmarked`, `router-trigger-unmarked`, `sink-delivered`) are caught
+// statically by scripts/outside-check.mjs --mutants.
 // Its mutant `router-unmarked` (the router's call sent without `outside`, so the actor runs a same-key call again) is
 // caught statically by scripts/outside-check.mjs --mutants, and by GSK1 golem header on a server.
 //   node scripts/same-key.mjs <run>
@@ -51,6 +59,11 @@ const viaProvider = {
   release: (id) => go(c(id).release()),
   get: (id) => go(c(id).get()),
   submitNext: (id, key) => go(Effect.flatMap(keyed(key)(c(id).next.submit()), (r) => Effect.flatMap(Invocation.attach(SameKey)(r), (x) => x))),
+  // a trigger (fire and forget) of `next`, or of `add` by `by`, with the key given (or none), at `at` if given
+  trigger: (id, key, by, at) => {
+    const t = by === undefined ? (at === undefined ? c(id).next.trigger() : c(id).next.triggerAt(at)) : (at === undefined ? c(id).add.trigger({ by }) : c(id).add.triggerAt(at, { by }))
+    return go(Effect.asVoid(key === undefined ? t : keyed(key)(t)))
+  },
   // a watch, started: its elements once its first is heard (or its end), and its end
   watch: (id, key) => Effect.runPromise(Effect.gen(function* () {
     const elements = []
@@ -67,7 +80,25 @@ const posted = async (path, key, body) => {
   if (r.status !== 200) throw new Error(`${path}: ${r.status} ${text}`)
   return JSON.parse(text)
 }
-const viaHeader = { ...viaProvider, next: (id, key) => posted(`/samekey/${segment(id)}/next`, key), add: (id, by, key) => posted(`/samekey/${segment(id)}/add`, key, { by }) }
+// (a trigger: `Prefer: respond-async`, at a `Trigger-At` if given, answered 202)
+const triggered = async (id, key, by, at) => {
+  const method = by === undefined ? "next" : "add"
+  const headers = { "content-type": "application/json", prefer: "respond-async", ...(key === undefined ? {} : { "idempotency-key": key }), ...(at === undefined ? {} : { "trigger-at": at.toISOString() }) }
+  const r = await fetch(`${base}/samekey/${segment(id)}/${method}`, { method: "POST", headers, ...(by === undefined ? {} : { body: JSON.stringify({ by }) }), signal: AbortSignal.timeout(60_000) })
+  const text = await r.text()
+  if (r.status !== 202) throw new Error(`a trigger of ${method}: ${r.status} ${text}`)
+}
+const viaHeader = { ...viaProvider, next: (id, key) => posted(`/samekey/${segment(id)}/next`, key), add: (id, by, key) => posted(`/samekey/${segment(id)}/add`, key, { by }), trigger: triggered }
+// (a trigger's run is not answered: its effect is seen in the count, read until it reaches `least`, within 60 s)
+const countReaches = async (x, id, least) => {
+  const until = Date.now() + 60_000
+  for (;;) {
+    const n = await x.get(id)
+    if (n >= least) return n
+    if (Date.now() > until) throw new Error(`the count of ${id} reaching ${least}: waited for ever (${n})`)
+    await new Promise((r) => setTimeout(r, 100))
+  }
+}
 const k = (key) => `${key}-${run}`
 /** The other component's retention (other/src/main.ts), ms. */
 const OTHER_RETENTION = 5000
@@ -89,6 +120,24 @@ for (const [via, x] of [["http", viaProvider], ["header", viaHeader]]) {
   await check(`GSK3 golem ${via}: the key is per method`, async () => {
     assert.equal(await x.next(`${via}m`, k("km")), 1)
     assert.equal(await x.add(`${via}m`, 10, k("km")), 11, "another method with the same key: another call")
+  })
+  await check(`GSK7 golem ${via}: a trigger with the key is the same call`, async () => {
+    // (each wire to one actor is applied in the order sent: the triggers before the call, the call before the read)
+    await x.trigger(`${via}t`, k("kt"))
+    await x.trigger(`${via}t`, k("kt"))
+    assert.equal(await x.next(`${via}t`, k("kt")), 1, "a call with the triggers' key: the one run's end, kept (or attached to)")
+    assert.equal(await x.get(`${via}t`), 1, "two triggers and a call with one key: it ran once")
+    assert.equal(await x.next(`${via}t2`, k("kc")), 1)
+    await x.trigger(`${via}t2`, k("kc"))
+    assert.equal(await x.next(`${via}t2`, k("other")), 2, "a trigger with a call's key after its end runs nothing")
+  })
+  await check(`GSK8 golem ${via}: a timed call with the key is the same call`, async () => {
+    // (timers due ahead, the unkeyed one a second after the keyed two, so once it has run both have fired)
+    const at = Date.now() + 2000
+    await x.trigger(`${via}ta`, k("ka"), undefined, new Date(at))
+    await x.trigger(`${via}ta`, k("ka"), undefined, new Date(at))
+    await x.trigger(`${via}ta`, undefined, 100, new Date(at + 1000))
+    assert.equal(await countReaches(x, `${via}ta`, 100), 101, "two timed calls with one key: one ran")
   })
 }
 await check("GSK2 golem http: the same key during the run attaches to it", async () => {

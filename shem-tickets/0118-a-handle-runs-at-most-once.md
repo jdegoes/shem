@@ -7,7 +7,7 @@ area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudf
 assignee: unassigned
 created: 2026-12-21
 updated: 2026-12-25
-decisions: [518, 780, 791, 792]
+decisions: [518, 780, 791, 792, 796]
 resolution: null
 closed_by: null
 ---
@@ -179,3 +179,61 @@ Each check must fail on today's code. One per path and provider:
   ahead" (288 rows). Skewed clocks can cause only a false `Unconfirmed`,
   never a second run, provided a resend carries the persisted first
   send.
+- 2026-12-25, stage 2 (decision 796): the table is in `ActorHost`'s
+  snapshot (`running`, `table`), replacing 126's time-based record, and
+  in `TestRuntime` (`rt.callTableBounds`), bounded by
+  `ShemProvider.CallTableBounds`. Streams are kept with their ends. The
+  key is scoped by the calling actor for derived keys. An actor's
+  requests carry `scope` and `sent` on memory and SQLite, and a resend
+  keeps `sent`. New checks `test/call-table-host.ts` (CT1 to CT9) and
+  their 13 mutants, all caught (`test/call-table-host-mutants.mjs`).
+  SK4 and SKR4 now check the window instead of the retention. The
+  same-key law reads "within the callee's window" in the guide, on the
+  website and in the CLI's help. `test/ok-names.txt` gains stage 1's
+  names, which stage 1 left out. Cluster, Cloudflare and Golem keep
+  their wires and 126's retention until their stages (the staging
+  shim).
+- 2026-12-25, stage 2's Cluster verdict: Cluster's `npm test` ran three
+  times (the stage's chain; then base 57dae6f8 and stage 2 one after the
+  other, under the suite lock). Base failed 43 lines, stage 2 39, mostly
+  the same timing checks. Two failed in both stage-2 runs and in neither
+  base run, and were diagnosed by the coordinator's ruling, one run
+  each tree under the lock:
+  - ADV66-2 (90 s timeout in both): with each round timed, both trees
+    passed, their 40 create-then-get rounds alike (base: creates 8.2 s,
+    gets 6.0 s in all; stage 2: 7.8 s and 7.8 s).
+  - ticket 27 streaming ("Fwd a0.relay, not on r2, ended interrupted",
+    its gauge "storage saturated: ρ 0.99, h 288.4 ms, C 3.5 commits/s,
+    Q 1535 ms, E 22299 ms a commit"): both trees passed, their probes
+    unsaturated (base ρ 0.15, E 9 ms a commit; stage 2 ρ 0.19, E 12 ms).
+  - What rules out the code: on Cluster neither check reaches anything
+    stage 2 changed. Cluster's transport has no `tableBounds`, so its
+    actors' wires carry no `scope` or `sent`, and neither check gives a
+    key, so the table and its shim are never reached. The 141 changes
+    to Cluster are keyed triggers only. Both failures came in runs whose
+    storage gauge was saturated, and the same checks pass on both trees
+    at the same cost once it is not.
+  - One-run control failures, also seen in base's saturated run (a
+    gauge there: "storage saturated: ρ 1.00, h 394.0 ms, C 2.5
+    commits/s, Q 5106 ms, E unbounded a commit"): audit 5 ("the control:
+    the caller, stalled past its lease, did not hear interruption") and
+    audit 6 ("the control: call b's end never reached its record"),
+    beside "Shard lock storage is still unhealthy", in stage 2's second
+    run; gates ("the gates failed 1023 ms after the freeze, before W
+    reached W_MAX") in its first.
+- 2026-12-25, stage 2's Golem verdict (`setup,shared`, merged with
+  origin/main 8237a9d4, under the suite lock): setup passed; shared had
+  314 ok and 3 not ok, and tree-unwritten failed.
+  - golem-calls-list, golem-calls-queued and tree-unwritten (the same
+    `.agents/skills` files) failed in base's run 7 as well.
+  - DR-5 ("the input did not match … ok 3 interrupted": `idcaller`
+    answered `Unconfirmed`, "no sign of life for 68 s, past the
+    mid-call bound") passed in base's run 7 and in stage 1's runs. Run
+    alone (`SHEM_DR_ONLY=DR-5`), one run on each tree under the lock,
+    it failed the same way on origin/main 8237a9d4 without stage 2,
+    and on stage 2. So the failure is main's, from after 57dae6f8
+    (ticket 144 (c) and decision 795 changed the mid-call bound and the
+    lease), not this stage's. Nor can stage 2 reach it: Golem's
+    transport has no `tableBounds`, DR-5's calls give no key, so
+    `idcaller`'s snapshot has no `running`, `table` or `expires`, and
+    its derived keys and salts are unchanged.

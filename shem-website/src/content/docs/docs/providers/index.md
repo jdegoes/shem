@@ -123,7 +123,11 @@ and Effect Cluster decide leaving in process.
 Shem's guarantees are the same everywhere: an actor runs one turn at a
 time over its own state; each message is applied at least once (once
 where a provider documents it), none is lost, and a retry is
-deduplicated. Shem keeps no order between messages. A function call cut
+deduplicated: a call of an actor's method runs at most once per
+idempotency key, its retry within the callee's window hearing the kept
+end, and one past it `Unconfirmed`
+([Idempotency](/docs/guides/idempotency/)). Shem keeps no order between
+messages. A function call cut
 off (a restart, a runner's end, an eviction) runs again from the start,
 and its caller hears one run only: each element once and that run's end,
 or, when a later run begins after it had an element, interruption, once,

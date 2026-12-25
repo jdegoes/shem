@@ -472,7 +472,8 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
           fire = async (argument, k) => {
             const id = await idOf()
             if (id instanceof Response) return id
-            const sent = await Effect.runPromiseExit(provider.trigger(d, id, { _tag: method, argument }, at, k))
+            // (an `Idempotency-Key` given: kept by it, one call per (actor, method, key), ticket 141)
+            const sent = await Effect.runPromiseExit(provider.trigger(d, id, { _tag: method, argument }, at, k, keyGiven))
             // (with a `Trigger-At`, its timer's reference, ticket 71)
             return Exit.isSuccess(sent) ? accepted(at, at === undefined ? undefined : timerRefOf({ actor: id.actor, key: id.key, method }, typeof sent.value === "string" ? sent.value : freshTimerId()))
               : json(500, { defect: at !== undefined ? "the call could not be kept" : "the call could not be sent" })
@@ -1107,16 +1108,19 @@ export const provider = (url: string, options: {
     // process; a `trigger` was sent from a detached fiber after it had returned: a caller gone at once lost either).
     // (A method that streams or receives has no `trigger` in the client's types and every endpoint runs such a call now
     // whatever it prefers, so one reached untyped is still sent from here, as before.)
-    trigger: (d, id, message, at, key) => Effect.suspend(() => {
+    // (a key the caller gave goes as `Idempotency-Key`, so the server keeps the trigger by it, ticket 141)
+    trigger: (d, id, message, at, key, keyed) => Effect.suspend(() => {
       const m = methodOf(d, message._tag)
       if (!streams(m) && !receives(m)) {
         const none = takesNothingOf(m.schemas.argument) || (message.argument === undefined && mayBeLeftOut(m.schemas.argument))
-        return Effect.flatMap(posted(actorPath(id, message._tag), none ? undefined : toJson(m.schemas.argument, message.argument), key ?? fresh(), at, true),
+        return Effect.flatMap(posted(actorPath(id, message._tag), none ? undefined : toJson(m.schemas.argument, message.argument), key ?? fresh(), at, true, undefined, keyed === true && key !== undefined),
           (r) => kept(`the triggered call of ${id.actor}.${message._tag}`, r, at))
       }
       return Effect.sync((): void => {
         // sent from this process (at its time, if it has one), and a failure is logged rather than dropped
-        const run = Effect.ignore(Effect.tapCause(Effect.provideService(call(d, id, message._tag, message.argument, true) as Effect.Effect<unknown, unknown>, IdempotencyKey, key),
+        // (with its key, and whether the caller gave it, ticket 141: given, the call is kept by it as the trigger would be)
+        const sent = call(d, id, message._tag, message.argument, true) as Effect.Effect<unknown, unknown>
+        const run = Effect.ignore(Effect.tapCause(key === undefined ? Effect.provideService(sent, IdempotencyKey, key) : routerKeyed(sent, key, keyed === true),
           (cause) => Effect.logWarning(`a triggered call of ${id.actor}.${message._tag} through ${base} failed`, cause)))
         Effect.runFork(at ? Effect.andThen(sleepUntil(at.getTime()), run) : run)
       })

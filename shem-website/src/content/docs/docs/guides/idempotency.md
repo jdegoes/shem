@@ -34,10 +34,12 @@ passes it on, for example as that service's own idempotency header.
 ## The same key is the same call
 
 A key you give makes a call of an actor's method one call, on every
-provider (memory, SQLite, Effect Cluster, Cloudflare, Golem). The first
-call with the key is kept by (actor, method, key) for the receipt
-retention (`ShemProvider.ReceiptRetention`, 24 hours unless set; a
-submission's `Invocation.withRetention`).
+provider (memory, SQLite, Effect Cluster, Cloudflare, Golem). The actor
+keeps the call by (method, key) in its table of calls by key, a window
+of the calls it ended most recently, written with the turn that ends
+each one. `ShemProvider.CallTableBounds` bounds it: 1024 calls and 1 MiB
+unless set, and a call whose elements and end pass 64 KiB is kept only
+as "ran".
 
 ```ts
 const c = Actor.client(Counter)({ start: 0 })
@@ -51,9 +53,13 @@ The laws:
 - **During the run:** a call with the same key attaches to the first. It
   hears what the call has emitted so far, then the rest, then its end.
   Nothing runs twice.
-- **After the end:** a call with the same key hears the kept elements and
-  the kept end, and nothing runs.
-- **Past the retention:** the same key is a new call, and runs.
+- **After the end:** within the window, a call with the same key hears
+  the kept elements and the kept end, and nothing runs. A call kept as
+  "ran" is answered `Unavailable` with reason `Unconfirmed`: it ran, and
+  its end is not known. Nothing runs.
+- **Past the window:** once evicted, the same key is a new call, and
+  runs. A key you give carries no first-send time to compare with the
+  window; an actor's own requests do (see [Derived keys](#derived-keys)).
 - **Per method:** the same key on another method or another actor is
   another call. A submission (`.submit`) and a call with one key are one
   call.
@@ -65,22 +71,50 @@ Only a key you give counts: `Idempotency.withIdempotencyKey`, an
 `Idempotency-Key` header that is not empty, or the CLI's
 `--idempotency-key`. The key an implementation runs under is passed on
 to what it calls, but makes no two of its calls one: an implementation
-that calls a method twice makes two calls. Triggers (fire and forget,
-`Trigger-At`) and function calls are not deduplicated by the key.
+that calls a method twice makes two calls.
+
+A trigger with a key you give is a call of that key too: fire and
+forget (`.trigger`, `Prefer: respond-async`) and a timed call
+(`.triggerAt`, `Trigger-At`) when it fires.
+
+```ts
+const k = Idempotency.withIdempotencyKey("order-9")
+yield* c.next.trigger().pipe(k)     // runs next once
+yield* c.next.trigger().pipe(k)     // runs nothing
+yield* c.next().pipe(k)             // the trigger's run: its end
+```
+
+- **Triggers:** two triggers with one key run the method once; a trigger
+  with the key of a call kept runs nothing; a call with a trigger's key
+  attaches to its run or hears its kept end.
+- **Timers:** two timed calls with one key are two timers (each has its
+  own id to cancel), and one call when they fire.
+
+Function calls are not deduplicated by the key.
 
 `TestRuntime` keeps the same laws. A key given to `invoke`, or by Effect
-code through its `messageClient`, is kept for `rt.receiptRetention`
-(milliseconds, 24 hours unless set) on the runtime's own clock, so a
-test can check both sides of the retention with `advance`:
+code through its `messageClient`, is kept while the actor's table holds
+it (`rt.callTableBounds`, the providers' defaults unless set), however
+far the runtime's clock moves:
 
 ```ts
 const rt = new TestRuntime().register(counter)
-rt.receiptRetention = 1000
-rt.invoke(id, Counter.methods.next, undefined, "k"); rt.run()   // 1
-rt.advance(999)
-rt.invoke(id, Counter.methods.next, undefined, "k"); rt.run()   // 1: the kept end
-rt.advance(1)
-rt.invoke(id, Counter.methods.next, undefined, "k"); rt.run()   // 2: a new call
+rt.callTableBounds = { ...rt.callTableBounds, count: 1 }
+const next = (k: string) => {
+  rt.invoke(id, Counter.methods.next, undefined, k); rt.run()
+}
+next("k")                    // 1
+rt.advance(48 * 3_600_000)
+next("k")                    // 1: the kept end, two days on
+next("k2")                   // 2: the window now holds k2 only
+next("k")                    // 3: evicted, a new call
+```
+
+To set the window on a provider:
+
+```ts
+Layer.provide(Layer.succeed(ShemProvider.CallTableBounds,
+  { count: 4096, bytes: 8 * 1024 * 1024, endBytes: 64 * 1024 }))
 ```
 
 ## Derived keys
@@ -91,6 +125,21 @@ from that invocation's key and how many requests it made before. So:
 - a replay of the actor's turns derives the same keys;
 - a call retried with the same key derives the same keys below it;
 - a request re-sent after a restart carries the key it had before.
+
+Each request an actor makes of another actor is one call per key at the
+callee, scoped by the actor that makes it. The caller keeps the time it
+first sent the request and sends it again with every resend. Under that:
+
+- **A resend after the end:** a restart's resend of a request whose call
+  has ended hears the kept end, and nothing runs again.
+- **Past the window:** a request first sent before the newest call the
+  callee has evicted may be one it evicted. It hears `Unavailable` with
+  reason `Unconfirmed`, and never runs.
+- **Clocks:** callers' clocks may differ. That can only make a call
+  `Unconfirmed` that need not be, never run one twice.
+- **Implementation keys:** a request derived from a key an
+  implementation runs under but was not given is not one per key: two
+  calls under it each run.
 
 The chain holds all the way down: a key given at the edge of your system
 reaches every function the resulting work calls, each with its own

@@ -6,10 +6,15 @@
 // `Idempotency-Key` is given (`routerKey.given`), so is a worker's actor call whose key its caller gave, and an actor
 // keeps such a call by its method and key (`outsideKeyOf`), not by its key alone. scripts/same-key.mjs checks them on
 // a server.
+// And ticket 141's triggers: a trigger whose key its caller gave (the router's fire and forget, its timed route, a
+// worker's or an actor's `trigger`) is sent with a sink reply-to (`sinkReplyTo`), which its actor keeps by its method
+// and key as an outside call, and to which nothing is sent (`flushPlaced`). scripts/same-key.mjs checks them on a
+// server (GSK7, GSK8).
 //
 //   node scripts/outside-check.mjs [--mutants]
 // With --mutants, each named mutant (`key-not-derived`, `inbox-from-key`, `router-unmarked`, `worker-unmarked`,
-// `kept-by-key`) is applied to the source in memory and must be refused.
+// `kept-by-key`, `trigger-unmarked`, `timed-unmarked`, `router-trigger-unmarked`, `sink-delivered`) is applied to the
+// source in memory and must be refused.
 import { readFileSync } from "node:fs"
 
 const source = readFileSync(new URL("../src/shem-golem.ts", import.meta.url), "utf8")
@@ -40,6 +45,11 @@ const refusals = (src) => {
   // (decision 714)
   if (!/replyTo: inboxReply\(inbox, me, late, undefined, undefined, undefined, routerKey\.given \? retention : undefined\)/.test(src)) out.push("the router's call is not marked outside when its key is given")
   if (!/\(n\) => \{ inbox = n \}, keyed === true \? retention : undefined\)/.test(src)) out.push("a worker's actor call is not marked outside when its key is given")
+  // (ticket 141)
+  if (!/key: key \?\? freshKey\(\), replyTo: keyed === true && key !== undefined \? sinkReplyTo\(retention\) : \{ kind: "void" \}/.test(src)) out.push("a worker's or an actor's trigger is not sent to a sink when its key is given")
+  if (!/key: idempotencyKey, replyTo: routerKey\.given \? sinkReplyTo\(retention\) : \{ kind: "void" \}/.test(src)) out.push("the router's timed trigger is not sent to a sink when its key is given")
+  if (!/key: invocation\.idempotencyKey, replyTo: routerKey\.given \? sinkReplyTo\(retention\) : \{ kind: "void" \}/.test(src)) out.push("the router's fire and forget is not sent to a sink when its key is given")
+  if (!/if \(o\.to\.kind === "client" && isSink\(o\.to\.id\)\) return Effect\.succeed\(\[\] as Outbox\)/.test(src)) out.push("what goes to a sink is sent on")
   const a0 = src.indexOf("      const attachRetry = ")
   if (a0 < 0 || !/const ok = outsideKeyOf\(w\)/.test(src.slice(a0, src.indexOf("\n      })\n", a0)))) out.push("an outside call is not kept by its method and key")
   return out
@@ -51,6 +61,10 @@ const mutants = {
   "router-unmarked": (s) => s.replace("routerKey.given ? retention : undefined)", "undefined)"),
   "worker-unmarked": (s) => s.replace("(n) => { inbox = n }, keyed === true ? retention : undefined)", "(n) => { inbox = n }, undefined)"),
   "kept-by-key": (s) => s.replace("const ok = outsideKeyOf(w)", "const ok = w.key"),
+  "trigger-unmarked": (s) => s.replace("replyTo: keyed === true && key !== undefined ? sinkReplyTo(retention) : { kind: \"void\" }", "replyTo: { kind: \"void\" }"),
+  "timed-unmarked": (s) => s.replace("key: idempotencyKey, replyTo: routerKey.given ? sinkReplyTo(retention) : { kind: \"void\" }", "key: idempotencyKey, replyTo: { kind: \"void\" }"),
+  "router-trigger-unmarked": (s) => s.replace("key: invocation.idempotencyKey, replyTo: routerKey.given ? sinkReplyTo(retention) : { kind: \"void\" }", "key: invocation.idempotencyKey, replyTo: { kind: \"void\" }"),
+  "sink-delivered": (s) => s.replace("if (o.to.kind === \"client\" && isSink(o.to.id)) return Effect.succeed([] as Outbox)", ""),
   "inbox-from-key": (s) => s.replace("const handle = `ext-${freshKey()}`", "const handle = `ext-${Idempotency.derive(OUTSIDE_KEY_BASE, process.env.GOLEM_AGENT_ID ?? \"\")}`")
 }
 let failed = false

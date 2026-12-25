@@ -2533,7 +2533,7 @@ Every call carries an idempotency key, a fresh one unless
 `--idempotency-key` gives it. Shem gives the key to the call's
 implementation (`Idempotency.IdempotencyKey`, and the requests it makes
 derive theirs from it). A key you give names the call: an actor's
-method called again with it within the receipt retention is the same
+method called again with it within the callee's window is the same
 call, which runs once, and the retry hears its end. Against a persistent
 application, `shem call counter '{"start":0}' next --idempotency-key k1`
 twice prints 1, then 1 again, and `--idempotency-key k2` then prints 2.

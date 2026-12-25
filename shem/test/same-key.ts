@@ -1,8 +1,9 @@
 /**
  * Ticket 126 (decision 714): the idempotency key a caller gives is a dedupe key, on memory and SQLite as on every
- * provider. A call of an actor's method made with it is one call per (actor, method, key) within the receipt
- * retention: made again after its end, it hears the kept end and nothing runs; made again while it runs, it attaches
- * to it (what it emitted so far, then the rest and its end) and nothing more runs; after the retention, it runs again.
+ * provider. A call of an actor's method made with it is one call per (actor, method, key) within the callee's window
+ * (decision 780: its table of calls by key, bounded by count and bytes): made again after its end, it hears the kept end
+ * and nothing runs; made again while it runs, it attaches to it (what it emitted so far, then the rest and its end) and
+ * nothing more runs; once the table has evicted it, a caller that gives no first send (as these do) runs it again.
  *
  * Each check runs on `memory` and on `sqlite`, and through each way a caller gives a key: Effect code
  * (`Idempotency.withIdempotencyKey`), `Http.provider` over `Http.handler`, and a plain `Idempotency-Key` header (as the
@@ -13,16 +14,21 @@
  *   once `release` ends the one open watch (1), the same end (1); a third with the key after the end hears 0 and the
  *   kept end at once, and opens nothing (`release` answers 0).
  * - SK3 the key is per method: `next` and then `add` with one key both run.
- * - SK4 past the retention (200 ms here) the same key runs again.
+ * - SK4 within the window (two calls here, `ShemProvider.CallTableBounds`) the kept end; once two later calls have
+ *   evicted it, the same key runs again (no first send given, so no watermark refuses it).
  * - SK5 an implementation's own key is passed on, not given: a function calling `next` twice under it gets 1 and 2.
  * - SK6 a submission with the key is the same call as a call with it: it attaches to the kept end.
+ * - SK7 a trigger with the key is the same call (ticket 141): two triggers of `next` and a call with one key run it
+ *   once (the call hears 1, the count 1); a trigger with a call's key after its end runs nothing.
+ * - SK8 a timed call (`triggerAt`) with the key is the same call: two due at once with one key, then one of `add`
+ *   (100) with none; once that has run (due timers fire in the order set) the count is 101, one run of `next`.
  *
- * And on `TestRuntime`, whose clock is its own (`advance`), so the retention is checked on both sides of it:
+ * And on `TestRuntime`, its window set as a provider's (`callTableBounds`):
  *
  * - SKR1 the same key after the end (`invoke` with a key): the kept end, the count 1; another key runs.
  * - SKR2 the same key during the run: attached (the first's 0, then its end), one watch open; after the end, at once.
  * - SKR3 the key is per method.
- * - SKR4 within the retention the kept end (1 ms before it), past it a second run (at it).
+ * - SKR4 within the window the kept end, however much time passes; once evicted, a second run.
  * - SKR5 Effect code through `messageClient` giving a key (`Idempotency.withIdempotencyKey`) runs once; without one,
  *   twice.
  * - SKR6 the first caller gone while a call is attached: it runs on for that one, which hears its end; both gone:
@@ -53,9 +59,9 @@ type Kind = "memory" | "sqlite"
 type Via = "effect" | "http" | "header"
 const providerOf = (kind: Kind): Layer.Layer<ShemProvider.ShemProvider, unknown> => kind === "memory" ? ShemProvider.memory
   : ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(tempDir(join(tmpdir(), "shem-same-key-")), "shem.db")))) as never
-/** The application on `kind`, its retention `retention` ms (else the default). */
-const appOf = (kind: Kind, retention?: number) => Layer.mergeAll(ShemProvider.host(sameKey), pair).pipe(Layer.provideMerge(providerOf(kind)),
-  Layer.provide(quiet), Layer.provide(retention === undefined ? Layer.empty : Layer.succeed(ShemProvider.ReceiptRetention, Duration.millis(retention))))
+/** The application on `kind`, its actors' tables holding `window` calls (else the default). */
+const appOf = (kind: Kind, window?: number) => Layer.mergeAll(ShemProvider.host(sameKey), pair).pipe(Layer.provideMerge(providerOf(kind)),
+  Layer.provide(quiet), Layer.provide(window === undefined ? Layer.empty : Layer.succeed(ShemProvider.CallTableBounds, { ...ShemProvider.CallTableBounds.defaultValue(), count: window })))
 
 /** How a caller of `via` calls: each call made with the key given (or none), its answer. */
 interface Caller {
@@ -65,6 +71,8 @@ interface Caller {
   readonly watch: (id: string, key: string) => Effect.Effect<{ readonly elements: ReadonlyArray<number>; readonly end: Effect.Effect<number, unknown> }, unknown>
   readonly release: (id: string) => Effect.Effect<number, unknown>
   readonly get: (id: string) => Effect.Effect<number, unknown>
+  /** A trigger (fire and forget) of `next`, or of `add` by `by`, with the key given (or none), at `at` if given. */
+  readonly trigger: (id: string, key: string | undefined, by?: number, at?: Date) => Effect.Effect<void, unknown>
 }
 /** The effect-code caller, in `ctx` (the application, or a client of it over HTTP). */
 const effectCaller = (ctx: Layer.Layer<any, any, never> | any, keyed: (key: string) => <A>(e: A) => A): Caller => {
@@ -82,7 +90,13 @@ const effectCaller = (ctx: Layer.Layer<any, any, never> | any, keyed: (key: stri
       return { elements: [...elements], end: Fiber.join(fiber) as Effect.Effect<number, unknown> }
     }),
     release: (id) => run(c(id).release()),
-    get: (id) => run(c(id).get())
+    get: (id) => run(c(id).get()),
+    trigger: (id, key, by, at) => {
+      const t: Effect.Effect<unknown, unknown, any> = by === undefined
+        ? (at === undefined ? c(id).next.trigger() : c(id).next.triggerAt(at))
+        : (at === undefined ? c(id).add.trigger({ by }) : c(id).add.triggerAt(at, { by }))
+      return Effect.asVoid(run(key === undefined ? t : keyed(key)(t)))
+    }
   }
 }
 const viaKey = (key: string) => <A>(e: A): A => Idempotency.withIdempotencyKey(e as never, key) as A
@@ -94,12 +108,20 @@ const headerCaller = (handle: (r: Request) => Promise<Response>, fallback: Calle
     if (r.status !== 200) throw new Error(`${method}: ${r.status} ${text}`)
     return JSON.parse(text) as number
   })
-  return { ...fallback, next: (id, key) => post(id, "next", key), add: (id, by, key) => post(id, "add", key, { by }) }
+  // (a trigger: `Prefer: respond-async`, at a `Trigger-At` if given, answered 202)
+  const trigger = (id: string, key: string | undefined, by?: number, at?: Date) => Effect.promise(async () => {
+    const method = by === undefined ? "next" : "add"
+    const headers: Record<string, string> = { "content-type": "application/json", prefer: "respond-async", ...(key === undefined ? {} : { "idempotency-key": key }), ...(at === undefined ? {} : { "trigger-at": at.toISOString() }) }
+    const r = await handle(new Request(`http://shem.test/samekey/${keySegment(`arg:${JSON.stringify({ id })}`)}/${method}`, { method: "POST", headers, ...(by === undefined ? {} : { body: JSON.stringify({ by }) }) }))
+    const text = await r.text()
+    if (r.status !== 202) throw new Error(`a trigger of ${method}: ${r.status} ${text}`)
+  })
+  return { ...fallback, next: (id, key) => post(id, "next", key), add: (id, by, key) => post(id, "add", key, { by }), trigger }
 }
 
 /** Run `body` with a caller of `via` against the application on `kind`. */
-const withCaller = (kind: Kind, via: Via, body: (c: Caller) => Effect.Effect<void, unknown>, retention?: number) => Effect.scoped(Effect.gen(function* () {
-  const ctx = yield* Layer.build(appOf(kind, retention))
+const withCaller = (kind: Kind, via: Via, body: (c: Caller) => Effect.Effect<void, unknown>, window?: number) => Effect.scoped(Effect.gen(function* () {
+  const ctx = yield* Layer.build(appOf(kind, window))
   const direct = effectCaller(ctx, viaKey)
   if (via === "effect") return yield* body(direct)
   const handle = yield* Effect.provide(Http.handler(SameKey, Pair), ctx as never)
@@ -133,11 +155,35 @@ const sk3 = (c: Caller) => Effect.gen(function* () {
 })
 const sk4 = (c: Caller) => Effect.gen(function* () {
   assert.equal(yield* c.next("r", "kr"), 1)
-  // (within the retention the kept end is the first check's, under the default retention: asked here,
-  // under a retention this short, it would race the clock)
-  // (the retention, 200 ms, let pass: the law's own precondition, not a wait for a race)
-  yield* Effect.sleep("400 millis")
-  assert.equal(yield* c.next("r", "kr"), 2, "past the retention: the same key runs again")
+  assert.equal(yield* c.next("r", "ka"), 2)
+  assert.equal(yield* c.next("r", "kr"), 1, "within the window: the kept end")
+  assert.equal(yield* c.next("r", "kb"), 3)
+  assert.equal(yield* c.next("r", "kc"), 4)
+  assert.equal(yield* c.next("r", "kb"), 3, "the window holds the latest two")
+  assert.equal(yield* c.next("r", "kr"), 5, "evicted, with no first send given: the same key runs again")
+})
+// (a trigger's run is not answered: its effect is seen in the count, read until it reaches `least`, within 30 s)
+const countReaches = (c: Caller, id: string, least: number) => within(Effect.gen(function* () {
+  for (;;) { const n = yield* c.get(id); if (n >= least) return n; yield* Effect.sleep("20 millis") }
+}), `the count of ${id} reaching ${least}`)
+const sk7 = (c: Caller) => Effect.gen(function* () {
+  // (each wire to one actor is applied in the order sent: the triggers before the call, the call before the read)
+  yield* c.trigger("t", "kt")
+  yield* c.trigger("t", "kt")
+  assert.equal(yield* c.next("t", "kt"), 1, "a call with the triggers' key: the one run's end, kept (or attached to)")
+  assert.equal(yield* c.get("t"), 1, "two triggers and a call with one key: it ran once")
+  assert.equal(yield* c.next("t2", "kc"), 1)
+  yield* c.trigger("t2", "kc")
+  assert.equal(yield* c.next("t2", "other"), 2, "a trigger with a call's key after its end runs nothing")
+})
+const sk8 = (c: Caller) => Effect.gen(function* () {
+  const past = new Date(Date.now() - 1000)
+  yield* c.trigger("ta", "ka", undefined, past)
+  yield* c.trigger("ta", "ka", undefined, past)
+  // (a timer due later in the order set, its key not given: due timers fire in the order set, so once it has run both
+  // before it have fired, adversarial pass 103)
+  yield* c.trigger("ta", undefined, 100, past)
+  assert.equal(yield* countReaches(c, "ta", 100), 101, "two timed calls with one key: one ran")
 })
 const sk5 = (kind: Kind) => Effect.scoped(Effect.gen(function* () {
   const ctx = yield* Layer.build(appOf(kind))
@@ -186,12 +232,13 @@ const skr3 = Effect.sync(() => {
 })
 const skr4 = Effect.sync(() => {
   const rt = runtime()
-  rt.receiptRetention = 1000
+  rt.callTableBounds = { ...rt.callTableBounds, count: 2 }
   assert.deepEqual(lines(rt, rtCall(rt, "r", "next", "kr")), ["= 1"])
-  rt.advance(999)
-  assert.deepEqual(lines(rt, rtCall(rt, "r", "next", "kr")), ["= 1"], "within the retention: the kept end")
-  rt.advance(1)
-  assert.deepEqual(lines(rt, rtCall(rt, "r", "next", "kr")), ["= 2"], "past the retention: the same key runs again")
+  rt.advance(48 * 3_600_000)
+  assert.deepEqual(lines(rt, rtCall(rt, "r", "next", "kr")), ["= 1"], "within the window, two days on: the kept end")
+  assert.deepEqual(lines(rt, rtCall(rt, "r", "next", "ka")), ["= 2"])
+  assert.deepEqual(lines(rt, rtCall(rt, "r", "next", "kb")), ["= 3"])
+  assert.deepEqual(lines(rt, rtCall(rt, "r", "next", "kr")), ["= 4"], "evicted: the same key runs again")
 })
 const skr5 = Effect.gen(function* () {
   const rt = runtime()
@@ -218,7 +265,7 @@ await Effect.runPromise(Effect.gen(function* () {
   yield* check("SKR1 TestRuntime: the same key after the end hears the kept end and runs nothing", skr1)
   yield* check("SKR2 TestRuntime: the same key during the run attaches to it", skr2)
   yield* check("SKR3 TestRuntime: the key is per method", skr3)
-  yield* check("SKR4 TestRuntime: within the retention the kept end, past it a second run", skr4)
+  yield* check("SKR4 TestRuntime: within the window the kept end, evicted a second run", skr4)
   yield* check("SKR5 TestRuntime: Effect code giving a key runs once, without one twice", skr5)
   yield* check("SKR6 TestRuntime: a call attached keeps it running; all gone, it is interrupted and kept so", skr6)
   for (const kind of ["memory", "sqlite"] as const) {
@@ -226,7 +273,9 @@ await Effect.runPromise(Effect.gen(function* () {
       yield* check(`SK1 ${kind} ${via}: the same key after the end hears the kept end and runs nothing`, withCaller(kind, via, sk1))
       if (via !== "header") yield* check(`SK2 ${kind} ${via}: the same key during the run attaches to it`, withCaller(kind, via, sk2))
       yield* check(`SK3 ${kind} ${via}: the key is per method`, withCaller(kind, via, sk3))
-      yield* check(`SK4 ${kind} ${via}: past the retention the same key runs again`, withCaller(kind, via, sk4, 200))
+      yield* check(`SK4 ${kind} ${via}: within the window the kept end, evicted a second run`, withCaller(kind, via, sk4, 2))
+      yield* check(`SK7 ${kind} ${via}: a trigger with the key is the same call`, withCaller(kind, via, sk7))
+      yield* check(`SK8 ${kind} ${via}: a timed call with the key is the same call`, withCaller(kind, via, sk8))
     }
     yield* check(`SK5 ${kind}: an implementation's own key is passed on, not given`, sk5(kind))
     yield* check(`SK6 ${kind}: a submission with the key is the same call`, sk6(kind))

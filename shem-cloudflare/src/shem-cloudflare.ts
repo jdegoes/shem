@@ -827,7 +827,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (url.pathname === "/attach") return this.attach(body.name, body.method!, body.handle!, request.signal, (body as { bound?: number }).bound)
       if (url.pathname === "/cancel") return this.cancel(body.name, body.method!, body.handle!)
       // (answered with the timer's id, ticket 71)
-      if (url.pathname === "/triggerAt") { const timer = await this.triggerAt(body.name, body.method!, body.argument, body.key, body.at!); return timer !== undefined ? new Response(JSON.stringify({ timer }), { headers: { "content-type": "application/json" } }) : new Response("no such actor", { status: 404 }) }
+      if (url.pathname === "/triggerAt") { const timer = await this.triggerAt(body.name, body.method!, body.argument, body.key, body.at!, body.keyed === true); return timer !== undefined ? new Response(JSON.stringify({ timer }), { headers: { "content-type": "application/json" } }) : new Response("no such actor", { status: 404 }) }
       return new Response("not found", { status: 404 })
     }
     // (each timer under its own key, ordered by its time: no one value grows with the timers pending, nor is
@@ -2662,7 +2662,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       // (its caller's lease, kept with the invoke's turn)
       if (numbered && handle.startsWith("ext-")) this.leasing.set(handle, lease ?? "")
       if (async && !streams) {
-        const wire: Wire = { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" } }
+        // (a trigger with the key its caller gave is one call with that key's calls, ticket 141)
+        const wire: Wire = { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...(keyed && idempotencyKey !== undefined ? { keyed: retention } : {}) }
         // kept first, as memory and SQLite keep a triggered request before queueing it (one this object's storage
         // refuses to keep is refused to its caller, as their store's refusal is); then its turn is tried: one the storage
         // refuses is held, kept, and tried again from the alarm, and its caller is answered 202 all the same
@@ -2951,12 +2952,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  object, whose alarm delivers it to the actor (after an eviction or a restart too), with its key, as an actor's
      *  own timers are (ticket 17). Refused, as an async `call` is, for a created id never created (undefined); else
      *  answered with its timer's id (ticket 71: `freshTimerId()`, kept with the timer, which `/timerCancel` names). */
-    private async triggerAt(name: string, method: string, argument: unknown, idempotencyKey: string | undefined, at: number): Promise<string | undefined> {
+    // (`keyed`: the key is the one its caller gave: the timer's invoke is marked so when it fires, ticket 141)
+    private async triggerAt(name: string, method: string, argument: unknown, idempotencyKey: string | undefined, at: number, keyed = false): Promise<string | undefined> {
       if (!(await this.exists(name))) return undefined
       const timer = freshTimerId()
       const [actor, ...rest] = name.split("/")
       const m = methodOf(impls.get(actor!)!.definition, method)
-      const wire: Wire = { t: "invoke", handle: `ext-${Idempotency.fresh()}`, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" } }
+      const wire: Wire = { t: "invoke", handle: `ext-${Idempotency.fresh()}`, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...(keyed && idempotencyKey !== undefined ? { keyed: retention } : {}) }
       this.named ??= name
       await this.serial(async () => {
         // (the object's name stored with it: an alarm waking the object evicted delivers it here, under that name)
@@ -3679,16 +3681,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       },
       // (fire and forget: answered once its actor has the invocation, as `Prefer: respond-async`; at a time, once its
       // actor's object keeps it as a timer, which its alarm delivers, after an eviction too)
-      trigger: (d, id, message, at, key) => request(async () => {
+      trigger: (d, id, message, at, key, keyed) => request(async () => {
         const name = nameOf(id)
         const argument = encoded(methodOf(d, message._tag).schemas.argument, message.argument)
         if (at !== undefined) {
-          const r = await reach(name, "/triggerAt", { name, method: message._tag, argument, key, at: at.getTime() })
+          const r = await reach(name, "/triggerAt", { name, method: message._tag, argument, key, ...(keyed === true ? { keyed: true } : {}), at: at.getTime() })
           if (!r.ok) throw new Error(`${name} refused a call triggered at a time: ${r.status}`)
           // (its timer's id, ticket 71)
           return ((await r.json()) as { readonly timer: string }).timer
         }
-        const r = await reach(name, "/call", { name, method: message._tag, argument, key, async: true })
+        const r = await reach(name, "/call", { name, method: message._tag, argument, key, ...(keyed === true ? { keyed: true } : {}), async: true })
         if (r.status !== 202) throw new Error(`${name} refused a triggered call: ${r.status}`)
       })
     }
@@ -3871,8 +3873,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (triggered && m.schemas.emits.ast._tag === "Never") {
         const object = env.SHEM.get(env.SHEM.idFromName(name))
         const r = atGiven !== undefined
-          ? await object.fetch("https://shem/triggerAt", { method: "POST", body: JSON.stringify({ name, method, argument: none ? undefined : argument, key: idempotencyKey, at: atGiven.getTime() }) })
-          : await object.fetch("https://shem/call", { method: "POST", body: JSON.stringify({ name, method, argument: none ? undefined : argument, key: idempotencyKey, async: true }) })
+          ? await object.fetch("https://shem/triggerAt", { method: "POST", body: JSON.stringify({ name, method, argument: none ? undefined : argument, key: idempotencyKey, keyed: keyGiven, at: atGiven.getTime() }) })
+          : await object.fetch("https://shem/call", { method: "POST", body: JSON.stringify({ name, method, argument: none ? undefined : argument, key: idempotencyKey, keyed: keyGiven, async: true }) })
         if (r.status === 404) return refuse(404, `no actor ${JSON.stringify(actor)} with key ${JSON.stringify(key)}`)
         if (!r.ok) return new Response(JSON.stringify({ defect: atGiven !== undefined ? "the call could not be kept" : "the call could not be sent" }), { status: 500, headers: { "content-type": "application/json" } })
         if (atGiven === undefined) return accepted(undefined)

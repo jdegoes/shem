@@ -374,7 +374,7 @@ const main = async () => {
   expect(await call(["call", "counter", '{"start":1000}', "next", "--idempotency-key", "same", "--url", plain.base]), { code: 0, out: ["1001"] }, "a key, once")
   expect(await call(["call", "counter", '{"start":1000}', "next", "--idempotency-key", "same", "--url", plain.base]), { code: 0, out: ["1001"] }, "the same key again: the same call, its kept end")
   expect(await call(["call", "counter", '{"start":1000}', "next", "--idempotency-key", "other", "--url", plain.base]), { code: 0, out: ["1002"] }, "another key: another call, run once more")
-  assert.ok((await run(["call", "--help"])).out.join(" ").replace(/\s+/g, " ").includes("called again with it within the receipt retention is the same call"), "--idempotency-key's help says so")
+  assert.ok((await run(["call", "--help"])).out.join(" ").replace(/\s+/g, " ").includes("called again with it within the callee's window is the same call"), "--idempotency-key's help says so")
   // (4) trigger of a streaming target: refused with the module; without it, the deployment's stream is stopped, exit 2
   usage(await call(["trigger", "fn/countdown", "from:=2"]), /^shem: fn\/countdown streams, so it cannot be triggered/, "trigger of a streaming function")
   usage(await run(["trigger", "ticker", "null", "count", "to:=2", "--url", plain.base]), /^shem: ticker count streams, so it cannot be triggered \(its elements need a caller\): call it instead; the call sent was stopped$/, "over --url without the module")

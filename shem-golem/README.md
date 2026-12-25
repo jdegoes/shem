@@ -3063,7 +3063,11 @@ The router sends each invocation itself, as `Http.handler` does
   the actor attaches a call with the key to the first; past the retention
   the key is a new call (GSK4, on the other component, whose retention
   is 5 s: its `osamekey`)
-  (`scripts/same-key.mjs`).
+  (`scripts/same-key.mjs`). A trigger with one (`Prefer:
+  respond-async`, `Trigger-At`) is the same call too (ticket 141): its
+  reply-to is a sink (`sinkReplyTo`), marked `outside`, which the actor
+  keeps as it keeps the call, and to which nothing is sent (GSK7,
+  GSK8).
 - Its elements and its end go to a `ShemInbox` agent the router polls
   (its own, `http-<uuid>`: see [Call inboxes](#call-inboxes);
   every 25 ms while they arrive, backing off to 250 ms), written as
@@ -4197,7 +4201,10 @@ the reply-to so that the actor watches it as it watches a router:
   the call's handle, its elements and end so far, the retries attached).
   The router's call and submission with an `Idempotency-Key`, and a
   worker's actor call with a key its caller gave, are marked `outside`
-  too (mutants `router-unmarked`, `worker-unmarked`).
+  too (mutants `router-unmarked`, `worker-unmarked`). So is a trigger
+  whose key its caller gave, through a sink reply-to that delivers
+  nothing (`sinkReplyTo`, ticket 141; mutants `trigger-unmarked`,
+  `timed-unmarked`, `router-trigger-unmarked`, `sink-delivered`).
   A retry of a call that is still running is attached to it rather than
   run again. Its inbox gets what the call has emitted so far, then the
   rest and the end as the first caller gets them. A retry of a call

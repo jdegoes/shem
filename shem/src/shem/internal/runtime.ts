@@ -15,6 +15,9 @@
  * providers run functions as Effects (`ShemProvider`). Durability lives in
  * providers, not here.
  */
+import type { CallTable, TableBounds } from "./call-table.js"
+import { DEFAULT_TABLE_BOUNDS, emptyTable, keptOf, lookup, record } from "./call-table.js"
+import { unconfirmedExit } from "./unavailable.js"
 import type { ActorDefinitionBase as ActorDefinition, ActorId } from "./actor.js"
 import { respelled, showId, idForArgument, argumentOf } from "./actor.js"
 import type { ConstructorArgs } from "./actor.js"
@@ -51,9 +54,9 @@ const handleId = () => `i-${fresh()}`
 /** As the host: timers past what every platform reaches (Cloudflare's alarms stop in 2189) never fire. */
 const LAST_TIMER = Date.UTC(2189, 0, 1)
 /** A client's call made with a key it gave (decision 714), kept by (actor, method, key): what it emitted, its end once
- *  ended (kept until `until`), the calls with the same key attached to it while it runs, and whether its first caller
- *  went away while they were (it runs on for them). */
-interface Kept { readonly first: string; readonly route: Route; readonly elements: unknown[]; end?: Exit; until?: number; readonly attached: string[]; firstLeft: boolean }
+ *  ended (kept while its actor's table holds it, decision 780), the calls with the same key attached to it while it
+ *  runs, and whether its first caller went away while they were (it runs on for them). */
+interface Kept { readonly first: string; readonly route: Route; readonly elements: unknown[]; end?: Exit; readonly attached: string[]; firstLeft: boolean }
 interface Running { readonly engine: Engine; initial: NodeState; state: NodeState; readonly log: string[]; startedByCrash?: boolean }
 
 export type SyncFunction<Sg extends Signature> = (input: Sg["argument"]) => { readonly ok: true; readonly result: Sg["result"] } | { readonly ok: false; readonly error: Sg["error"] }
@@ -82,9 +85,11 @@ export class Runtime {
   private readonly heardOn = new Map<string, { heard?: InOrder<ActorIn>; held?: { readonly to: string; readonly message: ActorIn } }>()
   private created = 0
   now = 0
-  /** How long a call made with a key its caller gave is kept after its end (decision 714), as a provider's receipt
-   *  retention (`ShemProvider.ReceiptRetention`, 24 hours by default); on the runtime's clock (`advance`). */
-  receiptRetention = RECEIPT_RETENTION
+  /** The bounds of each actor's table of calls made with a key their caller gave (decision 780), as a provider's
+   *  (`ShemProvider.CallTableBounds`): an ended call is kept while its actor's table holds it, by count and bytes. */
+  callTableBounds: TableBounds = DEFAULT_TABLE_BOUNDS
+  /** Each actor's table (`call-table.ts`), by actor; its entries' keys are those of `kept`. */
+  private readonly tables = new Map<string, CallTable>()
   /** The calls kept by their callers' keys, by (actor, method, key); the kept call of each first handle; of each
    *  attached one. */
   private readonly kept = new Map<string, Kept>()
@@ -313,25 +318,35 @@ export class Runtime {
     if (k !== undefined && k.end === undefined && this.routes.get(h.id)?.open === true) this.keptEnd(k, { _tag: "Interrupt" })
     this.endFrom({ kind: "client" }, h, { _tag: "Interrupt" })
   }
-  /** Kept calls past their retention, on the runtime's clock, forgotten. */
-  private prune(): void {
-    for (const [kk, k] of this.kept) if (k.until !== undefined && k.until <= this.now) { this.kept.delete(kk); this.keptOf.delete(k.first) }
-  }
   /** A call with a key its caller gave, if one with its (actor, method, key) is kept (decision 714): answered by it,
    *  running nothing, with its elements and end, or attached to it while it runs. False: none is kept: it runs. */
   private retried(kk: string, id: string): boolean {
-    this.prune()
     const k = this.kept.get(kk)
     if (k === undefined) return false
+    // (an end too large for the table: it ran, and is unconfirmed, decision 780)
+    const actor = (JSON.parse(kk) as Array<string>)[0]!
+    if (k.end !== undefined && lookup(this.tables.get(actor) ?? emptyTable, kk, Number.POSITIVE_INFINITY).tag === "unconfirmed") {
+      this.toClient(id, k.route, { end: unconfirmedExit("actor", actor.split("/")[0]!, "it ran, and its end was too large for its actor to keep") })
+      return true
+    }
     for (const value of k.elements) this.toClient(id, k.route, { element: value })
     if (k.end !== undefined) this.toClient(id, k.route, { end: k.end })
     else { k.attached.push(id); this.attachedTo.set(id, kk) }
     return true
   }
-  /** A kept call's end: kept for `receiptRetention`, and told to every call attached to it. */
+  /** A kept call's end: into its actor's table (decision 780), the calls it evicts forgotten; told to every call
+   *  attached to it. */
   private keptEnd(k: Kept, exit: Exit): void {
     k.end = exit
-    k.until = this.now + this.receiptRetention
+    const kk = this.keptOf.get(k.first)
+    if (kk !== undefined) {
+      const actor = (JSON.parse(kk) as Array<string>)[0]!
+      const b = this.callTableBounds
+      const t = record(this.tables.get(actor) ?? emptyTable, b, kk, this.now, keptOf(b, JSON.stringify({ elements: k.elements, exit })))
+      this.tables.set(actor, t)
+      const held = new Set(t.entries.map((e) => e.key))
+      for (const [other, o] of this.kept) if (o.end !== undefined && (JSON.parse(other) as Array<string>)[0] === actor && !held.has(other)) { this.kept.delete(other); this.keptOf.delete(o.first) }
+    }
     for (const a of k.attached.splice(0)) { this.attachedTo.delete(a); this.toClient(a, k.route, { end: exit }) }
   }
   /** An element or an end toward a client: to its listener, or as an inbox line. */

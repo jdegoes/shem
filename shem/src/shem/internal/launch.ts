@@ -17,6 +17,8 @@ import type { ClashesAny } from "./tools.js"
  * offers at runtime, discovered and called dynamically (`ShemProvider.registry`,
  * registry.ts).
  */
+import type { TableBounds } from "./call-table.js"
+import { DEFAULT_TABLE_BOUNDS } from "./call-table.js"
 import { Cause, Context, Data, Duration, Effect, Exit, Fiber, Layer, Logger, Option, PubSub, Queue, References, Schema, Stream } from "effect"
 import { DEFAULT_LEASE, sizeOf } from "./bounds.js"
 import type { Channel } from "effect"
@@ -317,7 +319,9 @@ export interface Provider {
   /** Fire and forget: deliver a message now or at a time, not awaiting its result. At a time, the timer's id (ticket 71:
    *  opaque, unguessable, `t-...`), which `cancelTimer` takes; a provider that gives none (void) keeps a timer no cancel
    *  reaches (its reference cancels nothing). */
-  readonly trigger: (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, message: { readonly _tag: string; readonly argument: unknown }, at?: Date, key?: string) => Effect.Effect<string | void>
+  // (`keyed`: the key is the one its caller gave, so the trigger is one call per (actor, method, key) within the receipt
+  // retention, as a call is: ticket 141, decision 714)
+  readonly trigger: (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, message: { readonly _tag: string; readonly argument: unknown }, at?: Date, key?: string, keyed?: boolean) => Effect.Effect<string | void>
   /** Fire and forget a function call at a time, kept with the provider's other durable work until it has run (`f`: the
    *  implementation the caller sees, run in this process; `argument`: its JSON). A provider without it leaves
    *  `Fn.client(F).triggerAt` to run the call in the caller's process. */
@@ -392,6 +396,15 @@ export class ShemProvider extends Context.Service<ShemProvider, Provider>()("she
  *  set. Read when a provider is built; each record's deadline is its end's time plus the retention then, so a record's
  *  rule does not change with later configuration, nor with which process reads it. */
 export const ReceiptRetention = Context.Reference<Duration.Duration>("shem/ReceiptRetention", { defaultValue: () => Duration.millis(RECEIPT_RETENTION) })
+/** The bounds of each actor's table of calls by idempotency key (decision 780, ticket 118): at most `count` calls and
+ *  `bytes` bytes of keys, elements and ends, an entry over `endBytes` kept as "ran" (its duplicate `Unconfirmed`).
+ *  1024 calls, 1 MiB and 64 KiB unless set; read when a provider is built, as `ReceiptRetention` is. */
+export const CallTableBounds = Context.Reference<TableBounds>("shem/CallTableBounds", { defaultValue: () => DEFAULT_TABLE_BOUNDS })
+/** Bounds that are whole numbers of at least one, else refused (`CallTableBounds`). */
+export const checkTableBounds = (b: TableBounds): TableBounds => {
+  for (const f of ["count", "bytes", "endBytes"] as const) if (!Number.isInteger(b[f]) || b[f] < 1) throw new Error(`CallTableBounds: ${f} ${String(b[f])} is not a whole number of at least 1`)
+  return b
+}
 /** The longest retention a submission may ask for (`Invocation.withRetention`): 7 days unless set; one asking more
  *  is kept this long. Read when a provider is built, as `ReceiptRetention` is; a provider whose `ReceiptRetention` is
  *  longer is refused when built. */
@@ -597,10 +610,11 @@ const logging = Effect.map(Effect.all([Effect.service(Logger.CurrentLoggers), Ef
   ([loggers, toStderr, least]) => <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(
     Effect.provideService(Logger.CurrentLoggers, loggers), Effect.provideService(Logger.LogToStderr, toStderr), Effect.provideService(References.MinimumLogLevel, least)))
 type Logging = Effect.Success<typeof logging>
-const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTION, maxRetention: number = MAX_RECEIPT_RETENTION, refusedTurnWait = refusedTurnWaitOf(undefined), logged?: Logging, idleTime = idleTimeOf("5 minutes")): Provider => {
+const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTION, maxRetention: number = MAX_RECEIPT_RETENTION, refusedTurnWait = refusedTurnWaitOf(undefined), logged?: Logging, idleTime = idleTimeOf("5 minutes"), tableBounds: TableBounds = DEFAULT_TABLE_BOUNDS): Provider => {
   checkRetentions("ShemProvider", retention, maxRetention)
   const core = coreFunctions()
   const sys = new LocalSystem(store, retention, idleTime)
+  sys.tableBounds = checkTableBounds(tableBounds)
   if (logged !== undefined) sys.fork = (effect) => Effect.runFork(logged(effect))
   sys.refusedTurnWait = refusedTurnWait
   const pubsub = Effect.runSync(PubSub.unbounded<ProviderEvent>())
@@ -715,13 +729,13 @@ const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTIO
     }),
     attach: (d, method, handle, id) => portFor(d, method, handle, id),
     events: Stream.fromPubSub(pubsub),
-    trigger: (d, id, message, at, key) => awaiting<string | void>((ok, fail) => {
+    trigger: (d, id, message, at, key, keyed) => awaiting<string | void>((ok, fail) => {
       // with a time: a durable timer (with a store, it survives a restart), a time already passed too, so a call
       // triggered for a time already passed does not overtake one triggered before it, due no later and still waiting on its
       // timer (its due time comes first, and ties go in the order set, adversarial pass 103); without one: at once
       // (at a time, answered with the timer's id once it is kept: ticket 71)
-      if (at) { const timer = freshTimerId(); sys.invokeAt(d, id, message._tag, message.argument, at.getTime(), key ?? fresh(), (made, e) => made ? ok(timer) : fail(e), timer) }
-      else sys.fire(d, id, message._tag, message.argument, key ?? fresh(), (made, e) => made ? ok() : fail(e))
+      if (at) { const timer = freshTimerId(); sys.invokeAt(d, id, message._tag, message.argument, at.getTime(), key ?? fresh(), (made, e) => made ? ok(timer) : fail(e), timer, keyed === true && key !== undefined) }
+      else sys.fire(d, id, message._tag, message.argument, key ?? fresh(), (made, e) => made ? ok() : fail(e), keyed === true && key !== undefined)
     }),
     // (a timer still armed dropped, from memory and then the store: ticket 71)
     cancelTimer: (target, timer) => awaiting<TimerCancelled>((ok, fail) => { sys.cancelTimer(target, timer, ok, fail) })
@@ -733,16 +747,16 @@ const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTIO
 /** The key under which a memory or SQLite provider keeps its in-process system (tests only, not API). */
 export const SYSTEM: unique symbol = Symbol.for("shem/internal/system") as never
 /** The in-memory provider: one process, actor hosts over a queue. */
-export const memory: Layer.Layer<ShemProvider> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(ReceiptRetention), Effect.service(MaxReceiptRetention)]), ([retention, max]) =>
+export const memory: Layer.Layer<ShemProvider> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(ReceiptRetention), Effect.service(MaxReceiptRetention), Effect.service(CallTableBounds)]), ([retention, max, bounds]) =>
   // when the provider goes, so do its timers
-  Effect.acquireRelease(Effect.flatMap(Effect.all([Effect.service(RefusedTurnWait), logging, Effect.service(IdleTime)]), ([wait, logged, idle]) => Effect.sync(() => makeProvider(undefined, receiptRetentionMillis(retention), receiptRetentionMillis(max), refusedTurnWaitOf(wait), logged, idleTimeOf(idle)))), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.()))))
+  Effect.acquireRelease(Effect.flatMap(Effect.all([Effect.service(RefusedTurnWait), logging, Effect.service(IdleTime)]), ([wait, logged, idle]) => Effect.sync(() => makeProvider(undefined, receiptRetentionMillis(retention), receiptRetentionMillis(max), refusedTurnWaitOf(wait), logged, idleTimeOf(idle), bounds))), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.()))))
 /** The in-memory runtime with actor state in a `Store` (memory or SQLite):
  *  actors survive a restart of the provider, and their pending work resumes. */
-export const persistent: Layer.Layer<ShemProvider, never, Store> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(Store), Effect.service(ReceiptRetention), Effect.service(MaxReceiptRetention), Effect.service(RefusedTurnWait), logging, Effect.service(IdleTime)]), ([store, retention, max, wait, logged, idle]) =>
+export const persistent: Layer.Layer<ShemProvider, never, Store> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(Store), Effect.service(ReceiptRetention), Effect.service(MaxReceiptRetention), Effect.service(RefusedTurnWait), logging, Effect.service(IdleTime), Effect.service(CallTableBounds)]), ([store, retention, max, wait, logged, idle, bounds]) =>
   // when the provider goes (a restart), its timers stop here; the store keeps them for the next one
   // (once what it writes as it starts is made: refused, at once or later, the Layer fails, the provider stopped)
   Effect.acquireRelease(Effect.suspend(() => {
-    const p = makeProvider(store, receiptRetentionMillis(retention), receiptRetentionMillis(max), refusedTurnWaitOf(wait), logged, idleTimeOf(idle))
+    const p = makeProvider(store, receiptRetentionMillis(retention), receiptRetentionMillis(max), refusedTurnWaitOf(wait), logged, idleTimeOf(idle), bounds)
     const stop = Effect.sync(() => (p as { readonly stop?: () => void }).stop?.())
     return Effect.as(Effect.onError((p as unknown as { readonly [SYSTEM]: LocalSystem })[SYSTEM].opened, () => stop), p)
   }), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.()))))
@@ -1012,12 +1026,13 @@ const clientOf = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, id
       Effect.map(s.provider.submit(d, s.id, { _tag: tag, argument }, key, asked === undefined ? undefined : receiptRetentionMillis(asked), keyed), (handle) => ({ actor: s.id, method: tag, handle }))))
     client[tag] = streams(m) ? Object.assign(call, { submit }) : Object.assign(call, {
       submit,
-      // fire and forget, with the caller's idempotency key (or a fresh one)
-      trigger: (argument?: unknown) => Effect.flatMap(sender, (s) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => s.provider.trigger(d, s.id, { _tag: tag, argument }, undefined, k))),
+      // fire and forget, with the caller's idempotency key (or a fresh one); a key the caller gave makes it one call per
+      // (actor, method, key) within the callee's window, as a call is (ticket 141, decisions 714 and 780)
+      trigger: (argument?: unknown) => Effect.flatMap(sender, (s) => Effect.flatMap(callKey, ({ key, keyed }) => s.provider.trigger(d, s.id, { _tag: tag, argument }, undefined, key, keyed))),
       // (answered with the timer's reference, ticket 71: the provider's id, or, from one that gives none, a reference
       // no cancel reaches)
-      triggerAt: (at: Date, argument?: unknown) => Effect.andThen(whenOf(`${d.name}.${tag}`, at), Effect.flatMap(sender, (s) => Effect.flatMap(Effect.service(IdempotencyKey), (k) =>
-        Effect.map(s.provider.trigger(d, s.id, { _tag: tag, argument }, at, k), (timer) => timerRefOf({ actor: s.id.actor, key: s.id.key, method: tag }, typeof timer === "string" ? timer : freshTimerId())))))
+      triggerAt: (at: Date, argument?: unknown) => Effect.andThen(whenOf(`${d.name}.${tag}`, at), Effect.flatMap(sender, (s) => Effect.flatMap(callKey, ({ key, keyed }) =>
+        Effect.map(s.provider.trigger(d, s.id, { _tag: tag, argument }, at, key, keyed), (timer) => timerRefOf({ actor: s.id.actor, key: s.id.key, method: tag }, typeof timer === "string" ? timer : freshTimerId())))))
     })
   }
   if (started !== undefined) senderOf(started.provider as Provider, started.id)

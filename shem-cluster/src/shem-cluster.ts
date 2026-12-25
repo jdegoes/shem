@@ -2521,9 +2521,11 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         r.end !== undefined ? Effect.succeed(cancelledOf(false, endJsonOf(exitOf(r.end)))) : awaited(from + r.elements.length))
       return awaited(0)
     }),
-    trigger: (d, id, message, at, key) => Effect.suspend(() => {
+    // (`keyed`: the key is the one its caller gave, so the trigger, or the timer when it fires, is one call per (actor,
+    // method, key) with the calls of that key, decision 714 and ticket 141)
+    trigger: (d, id, message, at, key, keyed) => Effect.suspend(() => {
       const m = methodOf(d, message._tag)
-      const wire: Wire = { t: "invoke", handle: `t-${Idempotency.fresh()}`, method: message._tag, argument: encode(m.schemas.argument, message.argument), key: key ?? Idempotency.fresh(), replyTo: { kind: "void" } }
+      const wire: Wire = { t: "invoke", handle: `t-${Idempotency.fresh()}`, method: message._tag, argument: encode(m.schemas.argument, message.argument), key: key ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...(keyed === true && key !== undefined ? { keyed: retention } : {}) }
       const delay = at ? Math.max(0, at.getTime() - Date.now()) : 0
       // (a call triggered at a time answers once its persisted send is saved in the message storage, as memory and SQLite keep
       // it in the store before answering: answered before, a runner stopping right after lost it, adversarial pass 123)

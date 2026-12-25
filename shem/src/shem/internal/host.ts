@@ -34,7 +34,9 @@ import type { ActorDefinitionBase } from "./actor.js"
 import { derive } from "../Idempotency.js"
 import { defectReport, turnMethodOf } from "./defect-report.js"
 import { Schema } from "effect"
-import { reasonText, unavailableExit, type FreeReason } from "./unavailable.js"
+import { reasonText, unavailableExit, unconfirmedExit, type FreeReason } from "./unavailable.js"
+import type { CallTable, TableBounds } from "./call-table.js"
+import { DEFAULT_TABLE_BOUNDS, emptyTable, entryBytes, keptOf, lookup, record } from "./call-table.js"
 import type { Definition, Signature } from "./function.js"
 import type { InOrder } from "./heard.js"
 import { arrive, heardAll } from "./heard.js"
@@ -51,7 +53,14 @@ export type Wire =
       /** the key is one its caller gave (`Idempotency.withIdempotencyKey`, an `Idempotency-Key` header), so the call is
        *  one per (actor, method, key): kept by the actor for this long (ms) after its end, a same-key call attaching to
        *  it meanwhile (decision 714); none: the key is the implementation's only, and the call runs */
-      readonly keyed?: number }
+      readonly keyed?: number
+      /** the call is one per key (decision 780, ticket 118): its callee's table holds it by (method, key) and, for a
+       *  key derived from the calling actor's invocation, that actor (`scope`, its id; "" for a key its caller gave, as
+       *  `keyed` marks it); none, and no `keyed`: the key is an implementation's own, passed on, and the call runs */
+      readonly scope?: string
+      /** when its caller first sent it (decision 780): persisted with the pending request and sent with every resend,
+       *  for its callee's watermark; none: now */
+      readonly sent?: number }
   | { readonly t: "call"; readonly handle: string; readonly name: string; readonly argument: unknown; readonly key: string; readonly replyTo: Address
       /** the calling actor's type (its implementations hold the function's), even when the outcome goes nowhere */
       readonly by?: string
@@ -84,6 +93,9 @@ export interface Transport {
    *  needed (a provider without it keeps the timer, and its end is ignored when it fires; adversarial pass 108: on
    *  memory and SQLite each interrupted sleep left its `~timer/` entry, and its armed timeout, until it fell due). */
   readonly cancel?: (to: Address, handle: string) => void
+  /** The bounds of each actor's table of calls by key (decision 780; `ShemProvider.CallTableBounds`); none: the
+   *  defaults, `DEFAULT_TABLE_BOUNDS`. */
+  readonly tableBounds?: () => TableBounds
 }
 
 interface Outgoing {
@@ -99,6 +111,10 @@ interface Outgoing {
    */
   readonly runs?: number
   readonly heard?: number
+  /** An invoke that is one per key at its callee (decision 780): its table's scope (`Wire`'s `scope`) and its first
+   *  send's time, sent again with every resend. */
+  readonly scope?: string
+  readonly sent?: number
   /** Its stream's elements by index (decision 462): every one below `next` heard, in order, and those arrived ahead of
    *  a gap, encoded, waiting for it. */
   readonly got?: InOrder
@@ -120,22 +136,26 @@ interface Incoming {
   readonly left?: true
 }
 /**
- * A call made with a key its caller gave (decision 714), kept by (method, key) for its retention after its end, so that
- * the same key is one call on every provider: a same-key call while it runs attaches to it (`attached`: it hears what
- * the call emitted so far, then the rest and its end, under its own handle); one after its end hears the kept elements
- * and end, and nothing runs; one after `until` runs again. Its elements and end are kept encoded, as they went.
+ * A running call that is one per key (decision 780, ticket 118; decision 714 for a key its caller gave): a same-key call
+ * while it runs attaches to it (`attached`: it hears what the call emitted so far, then the rest and its end, under its
+ * own handle). Its elements are kept encoded, as they went; at its end the call, elements and end, goes into the
+ * actor's table (`CallTable`), and a same-key call after it hears them there, and nothing runs. `sent`: its caller's
+ * first send, the entry's for the watermark.
  */
 export interface Kept {
   readonly handle: string
-  readonly retention: number
+  readonly sent: number
+  /** The retention its invoke carried (`Wire`'s `keyed`, ms) from a provider whose transport has no `tableBounds` yet
+   *  (ticket 118's stages: Cluster, Cloudflare and Golem until theirs): its entry also leaves the table that long after
+   *  its end, as decision 714 had it. */
+  readonly retention?: number
   readonly elements: Array<unknown>
-  end?: Exit
-  count?: number
-  until?: number
   attached: Array<{ readonly handle: string; readonly caller: Address }>
 }
-/** The key a kept call is found by: its method and its caller's key. */
-export const keptKey = (method: string, key: string): string => JSON.stringify([method, key])
+/** What the table keeps of a call's end (as JSON, `KeptEnd`'s `end`): the elements it emitted and its end. */
+interface Ended { readonly elements: ReadonlyArray<unknown>; readonly exit: Exit; readonly count: number }
+/** The key a call is found by in its callee's table: its method, its key, and its scope (none: a key its caller gave). */
+export const keptKey = (method: string, key: string, scope = ""): string => JSON.stringify(scope === "" ? [method, key] : [method, key, scope])
 /** A host's whole state: the engine tree (encoded) and the routes. */
 export interface HostSnapshot {
   readonly node: unknown
@@ -145,8 +165,12 @@ export interface HostSnapshot {
   /** A fingerprint of the Schemas the code that wrote it reads the tree with (`Engine.print`; none: written before
    *  Shem kept one). A restore by code with another reads it strictly (ticket 13). */
   readonly schemas?: string
-  /** The calls kept by their callers' keys (decision 714), by `keptKey`; none: no call is kept. */
-  readonly kept?: Readonly<Record<string, Kept>>
+  /** The running calls that are one per key (decision 780), by `keptKey`; none: none runs. */
+  readonly running?: Readonly<Record<string, Kept>>
+  /** The ended calls by key (decision 780, `call-table.ts`), committed with the turn that ended them; none: none. */
+  readonly table?: CallTable
+  /** When an entry of `table` with a retention (`Kept`'s `retention`) leaves it, by its key; none: none has one. */
+  readonly expires?: Readonly<Record<string, number>>
 }
 
 /**
@@ -186,6 +210,8 @@ export class ActorHost {
   private outgoing: Record<string, Outgoing>
   private incoming: Record<string, Incoming>
   private kept: Record<string, Kept>
+  private table: CallTable
+  private expires: Record<string, number>
   private turn: number
   readonly self: Address
 
@@ -218,7 +244,9 @@ export class ActorHost {
       this.outgoing = { ...snapshot.outgoing }
       this.incoming = { ...snapshot.incoming }
       // (copied: a record changes in place as its call answers, and the snapshot is its provider's)
-      this.kept = snapshot.kept === undefined ? {} : structuredClone(snapshot.kept) as Record<string, Kept>
+      this.kept = snapshot.running === undefined ? {} : structuredClone(snapshot.running) as Record<string, Kept>
+      this.table = snapshot.table ?? emptyTable
+      this.expires = { ...snapshot.expires }
       this.turn = snapshot.turn
       for (const [handle, i] of gone) {
         delete this.incoming[handle]
@@ -236,6 +264,8 @@ export class ActorHost {
       this.outgoing = {}
       this.incoming = {}
       this.kept = {}
+      this.table = emptyTable
+      this.expires = {}
       this.turn = 0
     }
   }
@@ -274,7 +304,7 @@ export class ActorHost {
   private method(i: Incoming): Definition<Signature> { return methodOf(this.impl.definition, i.path[0]!) }
 
   snapshot(): HostSnapshot {
-    return { node: this.engine.snapshot(this.state), outgoing: this.outgoing, incoming: this.incoming, turn: this.turn, schemas: this.engine.print(this.state), ...(Object.keys(this.kept).length > 0 ? { kept: this.kept } : {}) }
+    return { node: this.engine.snapshot(this.state), outgoing: this.outgoing, incoming: this.incoming, turn: this.turn, schemas: this.engine.print(this.state), ...(Object.keys(this.kept).length > 0 ? { running: this.kept } : {}), ...(this.table.entries.length > 0 || this.table.watermark !== undefined ? { table: this.table } : {}), ...(Object.keys(this.expires).length > 0 ? { expires: this.expires } : {}) }
   }
   /**
    * What comes for an actor that cannot be hosted (ticket 13: its snapshot does not decode, `SnapshotUndecodable`), as
@@ -288,7 +318,7 @@ export class ActorHost {
     const open = snapshot?.incoming ?? {}
     for (const [handle, i] of Object.entries(open)) if (i.caller.kind !== "void") transport.send(i.caller, { t: "end", handle, exit, toCaller: true })
     // (and each retry attached to one of them, decision 714)
-    for (const r of Object.values(snapshot?.kept ?? {})) if (r.end === undefined && Object.hasOwn(open, r.handle)) for (const a of r.attached) transport.send(a.caller, { t: "end", handle: a.handle, exit, toCaller: true })
+    for (const r of Object.values(snapshot?.running ?? {})) if (Object.hasOwn(open, r.handle)) for (const a of r.attached) transport.send(a.caller, { t: "end", handle: a.handle, exit, toCaller: true })
     if (wire === undefined) return
     if (wire.t === "invoke") {
       if (!Object.hasOwn(open, wire.handle) && wire.replyTo.kind !== "void") transport.send(wire.replyTo, { t: "end", handle: wire.handle, exit: { ...exit, ran: false }, toCaller: true })
@@ -312,7 +342,7 @@ export class ActorHost {
     if (numbered && o.callee.kind === "function") { run = Math.max(o.runs ?? 1, o.heard ?? 0) + 1; this.outgoing[handle] = { ...o, runs: run } }
     this.transport.send(o.callee, o.callee.kind === "function"
       ? { t: "call", handle, name: o.request.name, argument: o.request.argument, key: o.key, replyTo: this.self, by: this.id.actor, ...(run !== undefined ? { run } : {}) }
-      : { t: "invoke", handle, method: o.request.name, argument: o.request.argument, key: o.key, replyTo: this.self })
+      : { t: "invoke", handle, method: o.request.name, argument: o.request.argument, key: o.key, replyTo: this.self, ...(o.scope !== undefined ? { scope: o.scope, sent: o.sent ?? this.transport.now() } : {}) })
   }
   /** The end of request `handle`, as it arrived (`exit`, encoded): the request is closed. */
   private closeRequest(handle: string, o: Outgoing, exit: Exit | undefined): void {
@@ -383,12 +413,18 @@ export class ActorHost {
         if (!Object.hasOwn(this.impl.definition.methods, wire.method)) return refused({ _tag: "NoSuchMethod", method: wire.method })
         try { message = this.engine.messages.decode({ _tag: wire.method, argument }) as AnyMessage }
         catch (e) { return refused({ _tag: "ArgumentUndecodable", method: wire.method, detail: String(e) }) }
-        // (a call whose key its caller gave, decision 714: a retry of one kept is answered by it, and does not run)
-        if (wire.keyed !== undefined && this.retried(wire)) return
         if (this.incoming[wire.handle]) return   // a resent invocation this actor already serves
-        const rk = wire.keyed !== undefined ? keptKey(wire.method, wire.key) : undefined
+        // (a call that is one per key, decision 780 (714 for a key its caller gave): a duplicate is answered from the
+        // running call or the table, and does not run)
+        const scope = wire.scope ?? (wire.keyed !== undefined ? "" : undefined)
+        const rk = scope !== undefined ? keptKey(wire.method, wire.key, scope) : undefined
+        // (a call with no first send of its caller's, an outside caller's that keeps none, is not refused by the
+        // watermark: past the window it runs again, as a new call)
+        const sent = wire.sent ?? this.transport.now()
+        if (rk !== undefined && this.retried(wire, rk, wire.sent ?? Number.POSITIVE_INFINITY)) return
         this.incoming[wire.handle] = { path: [wire.method, wire.handle], caller: wire.replyTo, ...(rk !== undefined ? { kept: rk } : {}) }
-        if (rk !== undefined) Object.defineProperty(this.kept, rk, { value: { handle: wire.handle, retention: wire.keyed!, elements: [], attached: [] } satisfies Kept, enumerable: true, writable: true, configurable: true })
+        const retention = this.transport.tableBounds === undefined && typeof wire.keyed === "number" ? { retention: wire.keyed } : {}
+        if (rk !== undefined) Object.defineProperty(this.kept, rk, { value: { handle: wire.handle, sent, elements: [], attached: [], ...retention } satisfies Kept, enumerable: true, writable: true, configurable: true })
         return this.process({ _tag: "Invoked", message, handle: { id: wire.handle }, idempotencyKey: wire.key }, wire.key)
       }
       case "element": {
@@ -539,13 +575,17 @@ export class ActorHost {
     // the key, and what else names the handle: a request keyed by its turn carries the turn's
     // number too (a one-turn method retried with the same key makes the same keys, but its
     // requests must not take the handles of the first attempt's, still open)
-    const keyFor = (path: Path): readonly [string, ReadonlyArray<string>] => {
+    // (and whether the request is one per key at its callee, decision 780: its key derives from a key that is one per
+    // key itself (an invocation's that is, or the turn's of one), or from this actor's turn, which a turn's rerun after
+    // a crash numbers again; one derived from an implementation's own key, passed on, is not: two calls under it run)
+    const turnOnce = input._tag === "Invoked" && own(this.incoming, input.handle.id)?.kept !== undefined
+    const keyFor = (path: Path): readonly [string, ReadonlyArray<string>, boolean] => {
       const ikey = ikeyAt(state, path)
       const i = path.length >= 2 ? own(this.incoming, path[1]!) : undefined
-      if (ikey === undefined || !i || i.path[0] !== path[0]) return turnKey !== undefined ? [derive(turnKey, "turn", nth++), [`turn:${turn}`]] : [derive(`actor:${showId(this.id)}`, turn, nth++), []]
+      if (ikey === undefined || !i || i.path[0] !== path[0]) return turnKey !== undefined ? [derive(turnKey, "turn", nth++), [`turn:${turn}`], turnOnce] : [derive(`actor:${showId(this.id)}`, turn, nth++), [], true]
       const n = made[path[1]!] ?? i.made ?? 0
       made[path[1]!] = n + 1
-      return [derive(ikey, "request", n), []]
+      return [derive(ikey, "request", n), [], i.kept !== undefined]
     }
     const acts: Array<() => void> = []
     const opened: Array<Opening> = []
@@ -565,7 +605,7 @@ export class ActorHost {
         case "End": { const act = this.endOn(o.handle.id, o.exit, o.toCaller, emittedOn(o.handle.id)); if (act) acts.push(act); break }
         case "Defect": { const m = `${showId(this.id)}: ${o.message}`; acts.push(() => this.transport.defect(m)); break }
         case "Request": {
-          const [key, salt] = keyFor(o.path)
+          const [key, salt, once] = keyFor(o.path)
           // the handle names this request among the callee's invocations: unique to this
           // caller and to the node that makes it (two callers, or two invocations of one
           // caller, may share a key), and deterministic (replay derives it again)
@@ -586,8 +626,12 @@ export class ActorHost {
           }
           const { argumentSchema: _s, ...request } = o.request
           void _s
+          // (an invoke one per key: scoped by this actor, first sent now, decision 780)
+          // (on a provider whose transport keeps the table's bounds: the others' wires carry neither until their stage
+          // of ticket 118)
+          const keyedAs = callee.kind === "actor" && once && !core(o.request) && this.transport.tableBounds !== undefined ? { scope: showId(this.id), sent: this.processNow ?? this.transport.now() } : undefined
           const wire: Wire = callee.kind === "actor"
-            ? { t: "invoke", handle, method: o.request.name, argument, key, replyTo: this.self }
+            ? { t: "invoke", handle, method: o.request.name, argument, key, replyTo: this.self, ...keyedAs }
             : { t: "call", handle, name: o.request.name, argument, key, replyTo: this.self, by: this.id.actor }
           if (o.trigger) {
             // Shem's own requests are answered here, not sent: a triggered creation creates (its id dropped),
@@ -601,7 +645,7 @@ export class ActorHost {
             const w = { ...wire, replyTo: { kind: "void" } } as Wire; acts.push(() => this.transport.send(callee, w)); break
           }
           const keyIn = o.key ?? handle
-          acts.push(() => { this.outgoing[handle] = { path: [...o.path, o.slot, keyIn], callee, request: { ...request, argument }, key } })
+          acts.push(() => { this.outgoing[handle] = { path: [...o.path, o.slot, keyIn], callee, request: { ...request, argument }, key, ...keyedAs } })
           opened.push({
             input: { _tag: "Opened", path: o.path, slot: o.slot, key: keyIn, handle: { id: handle }, argument: o.request.argument },
             send: () => this.begin(handle, callee, wire, o.request),
@@ -685,36 +729,60 @@ export class ActorHost {
   private answer(handle: string, i: Incoming, w: Wire, direct = true): void {
     if (direct) this.transport.send(i.caller, w)
     const r = i.kept === undefined ? undefined : own(this.kept, i.kept)
-    if (r === undefined || r.handle !== handle || r.end !== undefined) return
+    if (r === undefined || r.handle !== handle) return
     if (w.t === "element") r.elements.push(w.value)
-    else if (w.t === "end") this.ended(r, w.exit ?? INTERRUPT, w.count ?? r.elements.length)
     for (const a of r.attached) this.transport.send(a.caller, { ...w, handle: a.handle } as Wire)
-    if (w.t === "end") r.attached = []
+    if (w.t === "end") this.ended(i.kept!, r, w.exit ?? INTERRUPT, w.count ?? r.elements.length)
   }
-  /** A kept call's end (decision 714): kept until its retention has passed. */
-  private ended(r: Kept, exit: Exit, count: number): void {
-    r.end = exit
-    r.count = count
-    r.until = this.transport.now() + r.retention
+  /** A running call's end (decision 780): it leaves the running calls for the table, elements and end (as `ran`, an
+   *  entry too large to keep), in the commit of the turn that ends it. */
+  private ended(rk: string, r: Kept, exit: Exit, count: number): void {
+    delete this.kept[rk]
+    const end = JSON.stringify({ elements: r.elements, exit, count } satisfies Ended)
+    const bounds = this.transport.tableBounds?.() ?? DEFAULT_TABLE_BOUNDS
+    this.table = record(this.table, bounds, rk, r.sent, keptOf(bounds, end))
+    for (const k of Object.keys(this.expires)) if (!this.table.entries.some((e) => e.key === k)) delete this.expires[k]
+    if (r.retention !== undefined && this.table.entries.some((e) => e.key === rk)) Object.defineProperty(this.expires, rk, { value: this.transport.now() + r.retention, enumerable: true, writable: true, configurable: true })
   }
-  /** The kept calls past their deadline let go: a same-key call from now on runs (decision 714). */
-  private prune(now: number): void {
-    for (const [k, r] of Object.entries(this.kept)) if (r.until !== undefined && r.until <= now) delete this.kept[k]
+  /** The table's entries past their retention (`expires`) let go: their keys run again, as decision 714 had it. */
+  private expire(now: number): void {
+    for (const [k, until] of Object.entries(this.expires)) {
+      if (until > now) continue
+      delete this.expires[k]
+      const e = this.table.entries.find((x) => x.key === k)
+      if (e !== undefined) this.table = { ...this.table, entries: this.table.entries.filter((x) => x !== e), bytes: this.table.bytes - entryBytes(e.key, e.kept) }
+    }
   }
   /**
-   * A call whose key its caller gave (decision 714): if a call of its method with its key is kept, and is not this one,
-   * this one is answered by it and runs nothing: once ended, with its kept elements and end; while it runs, attached to
-   * it, with what it emitted so far and then the rest. False: none is kept (or it is past its retention): it runs.
+   * A call that is one per key (decision 780; 714 for a key its caller gave), `rk` its key in the table, first sent at
+   * `sent`: while a call with its key runs, this one attaches to it, hearing what it emitted so far and then the rest;
+   * once one has ended, it hears the table's kept elements and end, or, when the table cannot confirm (an end too large
+   * to keep, or a key the table may have evicted: first sent at or below its watermark), an `Unconfirmed` end. Nothing
+   * runs. False: a key the table has never held, first sent after its watermark: it runs.
    */
-  private retried(wire: Extract<Wire, { t: "invoke" }>): boolean {
-    this.prune(this.transport.now())
-    const r = own(this.kept, keptKey(wire.method, wire.key))
-    if (r === undefined || r.handle === wire.handle) return false
-    if (r.attached.some((a) => a.handle === wire.handle)) return true   // a retry re-sent
-    const to = wire.replyTo
-    r.elements.forEach((value, i) => this.transport.send(to, { t: "element", handle: wire.handle, value, toCaller: true, i }))
-    if (r.end !== undefined) this.transport.send(to, { t: "end", handle: wire.handle, exit: r.end, toCaller: true, count: r.count ?? r.elements.length })
-    else r.attached.push({ handle: wire.handle, caller: to })
+  private retried(wire: Extract<Wire, { t: "invoke" }>, rk: string, sent: number): boolean {
+    const to = wire.replyTo, handle = wire.handle
+    const r = own(this.kept, rk)
+    if (r !== undefined) {
+      if (r.handle === handle) return false
+      if (r.attached.some((a) => a.handle === handle)) return true   // a retry re-sent
+      r.elements.forEach((value, i) => this.transport.send(to, { t: "element", handle, value, toCaller: true, i }))
+      r.attached.push({ handle, caller: to })
+      return true
+    }
+    this.expire(this.transport.now())
+    const found = lookup(this.table, rk, sent)
+    if (found.tag === "new") return false
+    if (to.kind === "void") return true
+    if (found.tag === "kept") {
+      const e = JSON.parse(found.end) as Ended
+      e.elements.forEach((value, i) => this.transport.send(to, { t: "element", handle, value, toCaller: true, i }))
+      this.transport.send(to, { t: "end", handle, exit: e.exit, toCaller: true, count: e.count })
+      return true
+    }
+    const why = found.why === "evicted" ? "its key may have run: it is older than the oldest call its actor still holds by key"
+      : "it ran, and its end was too large for its actor to keep"
+    this.transport.send(to, { t: "end", handle, exit: unconfirmedExit("actor", this.id.actor, why), toCaller: true, count: 0 })
     return true
   }
   /**
@@ -724,11 +792,11 @@ export class ActorHost {
    */
   private callerLeft(handle: string, i: Incoming): void {
     const r = i.kept === undefined ? undefined : own(this.kept, i.kept)
-    const mine = r !== undefined && r.handle === handle && r.end === undefined ? r : undefined
+    const mine = r !== undefined && r.handle === handle ? r : undefined
     if (mine !== undefined && mine.attached.length > 0) { this.incoming[handle] = { ...i, caller: { kind: "void" }, left: true }; return }
     delete this.incoming[handle]
     this.process({ _tag: "Closed", path: i.path })
-    if (mine !== undefined && mine.end === undefined) this.ended(mine, INTERRUPT, i.emitted ?? mine.elements.length)
+    if (mine !== undefined) this.ended(i.kept!, mine, INTERRUPT, i.emitted ?? mine.elements.length)
   }
   /** A retry attached to a kept call went away (decision 714): it hears nothing more; the call, if its first caller
    *  went too and no retry is left, is interrupted, as a call whose caller goes away is. */

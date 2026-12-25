@@ -44,7 +44,7 @@ export { mayBeLeftOut, takesNothingOf } from "./internal/tools.js"
 export type { Address, HostSnapshot, Transport, Wire } from "./internal/host.js"
 export { fnKey, otherFunctions, permissions } from "./internal/launch.js"
 export { callInput, callJson, executeCall, wireExitOf } from "./internal/execute.js"
-export { fingerprint, sleepUntil, ReceiptNotFound, ReceiptRetention, receiptNotFound, receiptRetentionMillis, receiptRetentionOption, maxReceiptRetentionOption, retentionFor, checkRetentions, MaxReceiptRetention } from "./internal/launch.js"
+export { fingerprint, sleepUntil, ReceiptNotFound, ReceiptRetention, CallTableBounds, checkTableBounds, receiptNotFound, receiptRetentionMillis, receiptRetentionOption, maxReceiptRetentionOption, retentionFor, checkRetentions, MaxReceiptRetention } from "./internal/launch.js"
 export { makeRegistry } from "./internal/registry.js"
 export type { ActorDefinitionBase, ActorId } from "./internal/actor.js"
 export type { Definition, Exit, Exit as WireExit, Signature } from "./internal/function.js"
@@ -77,6 +77,10 @@ export { isImplementation } from "./internal/implement.js"
 export { RECEIPT_RETENTION } from "./internal/local.js"
 export { ATTACH_BOUND, CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, HELD_CHARS, HELD_ELEMENTS, HELD_INPUT_CHARS, HELD_INPUT_ELEMENTS, hasInputRoom, hasRoom, runAhead, sizeOf } from "./internal/bounds.js"
 export { refusedTurnWaitOf } from "./internal/launch.js"
+/** The callee's table of calls by idempotency key (decision 780): its bounds' type and defaults, and the table itself, a
+ *  pure value a provider keeps with its actor's state. */
+export { DEFAULT_TABLE_BOUNDS, emptyTable, entryBytes, keptOf, lookup, record } from "./internal/call-table.js"
+export type { CallTable, KeptEnd, Lookup, TableBounds, TableEntry } from "./internal/call-table.js"
 // the inspection routes' shared parts (decision 496, tickets 65 to 71): their paths, the gate's refusal, the 501, the
 // listing's page; and a SQLite store's time columns (ticket 65)
 export { actorsBody, DEFAULT_LIMIT, inspectionGate, inspectionPath, inspectionVerifierOf, isKey, isUnsupported, listed, MAX_LIMIT, NOT_ENABLED, notEnabled, pageFrom, pageOf, storeActors, turnOf, unsupported } from "./internal/inspection.js"

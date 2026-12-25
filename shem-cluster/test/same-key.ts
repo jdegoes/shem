@@ -11,6 +11,10 @@
  * - CSK3 the key is per method: `next`, then `add` with the key, both run.
  * - CSK4 past the retention (300 ms here) the same key runs again.
  * - CSK5 a submission with the key is the same call as a call with it.
+ * - CSK6 a trigger with the key is the same call (ticket 141): two triggers of `next` and a call with one key run it
+ *   once; a trigger with a call's key after its end runs nothing.
+ * - CSK7 a timed call (`triggerAt`) with the key is the same call: two timers of `next` with one key, then one of
+ *   `add` (100) with none due a second after them; once that has run the count is 101, one run of `next`.
  *
  * Each check's runner serves its HTTP routes on a port of its own. Every request here (Http.provider's and the plain
  * header's) goes through this process's one fetch pool, which keeps a socket open between requests. Served on one
@@ -19,6 +23,8 @@
  * kept by Node's diagnostics channels: the server closed it 21 ms before the next check's request was sent on it,
  * ticket 123). A new port is a new origin, so no socket of an earlier runner is ever reused.
  *
+ * `SHEM_SAME_KEY_ONLY=<prefix>` runs only the checks whose names start with it (test/same-key-mutants.mjs's targets,
+ * each run alone).
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
@@ -33,16 +39,19 @@ import { SameKey, sameKey } from "./same-key-app.js"
 import { tempDir } from "./temp.js"
 
 let failed = false
+const only = process.env.SHEM_SAME_KEY_ONLY ?? ""
 const check = (name: string, body: Effect.Effect<void, unknown, any>) => Effect.gen(function* () {
+  if (!name.startsWith(only)) return
   const exit = yield* Effect.exit(Effect.timeout(Effect.suspend(() => body as Effect.Effect<void, unknown>), "120 seconds"))
   if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
   else { failed = true; console.log(`not ok - ${name}\n  ${Cause.pretty(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
 })
 const quiet = Logger.layer([])
 const within = <A, E, R>(e: Effect.Effect<A, E, R>, what: string) => Effect.timeoutOrElse(e, { duration: "30 seconds", orElse: () => Effect.die(new Error(`${what}: waited for ever`)) })
-// (the runner's own port, shared: its sockets are the runner's, closed with it; then one HTTP port per check, 14)
-const port = await portBlock(15)
-let nextHttp = port + 1
+// (the runner's own port, shared: its sockets are the runner's, closed with it; one HTTP port the effect checks share,
+// which send no HTTP; then one HTTP port per check over HTTP, 12)
+const port = await portBlock(14)
+let nextHttp = port + 2
 
 type Via = "effect" | "http" | "header"
 interface Caller {
@@ -52,6 +61,8 @@ interface Caller {
   readonly release: (id: string) => Effect.Effect<number, unknown>
   readonly get: (id: string) => Effect.Effect<number, unknown>
   readonly submitNext: (id: string, key: string) => Effect.Effect<number, unknown>
+  /** A trigger (fire and forget) of `next`, or of `add` by `by`, with the key given (or none), at `at` if given. */
+  readonly trigger: (id: string, key: string | undefined, by?: number, at?: Date) => Effect.Effect<void, unknown>
 }
 const keyed = (key: string) => <A>(e: A): A => Idempotency.withIdempotencyKey(e as never, key) as A
 const effectCaller = (ctx: unknown): Caller => {
@@ -70,7 +81,13 @@ const effectCaller = (ctx: unknown): Caller => {
     }),
     release: (id) => run(c(id).release()),
     get: (id) => run(c(id).get()),
-    submitNext: (id, key) => run(Effect.flatMap(keyed(key)(c(id).next.submit()), (r) => Effect.flatMap(Invocation.attach(SameKey)(r as never) as unknown as Effect.Effect<Effect.Effect<number>>, (x) => x)))
+    submitNext: (id, key) => run(Effect.flatMap(keyed(key)(c(id).next.submit()), (r) => Effect.flatMap(Invocation.attach(SameKey)(r as never) as unknown as Effect.Effect<Effect.Effect<number>>, (x) => x))),
+    trigger: (id, key, by, at) => {
+      const t: Effect.Effect<unknown, unknown, any> = by === undefined
+        ? (at === undefined ? c(id).next.trigger() : c(id).next.triggerAt(at))
+        : (at === undefined ? c(id).add.trigger({ by }) : c(id).add.triggerAt(at, { by }))
+      return Effect.asVoid(run(key === undefined ? t : keyed(key)(t)))
+    }
   }
 }
 const headerCaller = (base: string, fallback: Caller): Caller => {
@@ -80,13 +97,21 @@ const headerCaller = (base: string, fallback: Caller): Caller => {
     if (r.status !== 200) throw new Error(`${method}: ${r.status} ${text}`)
     return JSON.parse(text) as number
   })
-  return { ...fallback, next: (id, key) => post(id, "next", key), add: (id, by, key) => post(id, "add", key, { by }) }
+  // (a trigger: `Prefer: respond-async`, at a `Trigger-At` if given, answered 202)
+  const trigger = (id: string, key: string | undefined, by?: number, at?: Date) => Effect.promise(async () => {
+    const method = by === undefined ? "next" : "add"
+    const headers: Record<string, string> = { "content-type": "application/json", prefer: "respond-async", ...(key === undefined ? {} : { "idempotency-key": key }), ...(at === undefined ? {} : { "trigger-at": at.toISOString() }) }
+    const r = await fetch(`${base}/samekey/${encodeURIComponent(`arg:${JSON.stringify({ id })}`)}/${method}`, { method: "POST", headers, ...(by === undefined ? {} : { body: JSON.stringify({ by }) }) })
+    const text = await r.text()
+    if (r.status !== 202) throw new Error(`a trigger of ${method}: ${r.status} ${text}`)
+  })
+  return { ...fallback, next: (id, key) => post(id, "next", key), add: (id, by, key) => post(id, "add", key, { by }), trigger }
 }
 /** Run `body` with a caller of `via` against one runner over a fresh store, its retention `retention` ms if given. */
 const withCaller = (via: Via, body: (c: Caller) => Effect.Effect<void, unknown>, retention?: number) => Effect.scoped(Effect.gen(function* () {
   const sqlite = join(tempDir(join(tmpdir(), "shem-cluster-same-key-")), "shem.db")
-  // (this check's own HTTP port: see the header, a new origin so no earlier runner's socket is reused)
-  const http = nextHttp++
+  // (a check over HTTP gets an HTTP port of its own: see the header, a new origin so no earlier runner's socket is reused)
+  const http = via === "effect" ? port + 1 : nextHttp++
   const base = `http://127.0.0.1:${http}`
   const app = (ShemCluster.host({ actors: [sameKey] as never, sqlite, runner: { port }, http: { port: http } }) as unknown as Layer.Layer<any, unknown, never>).pipe(Layer.provide(quiet),
     Layer.provide(retention === undefined ? Layer.empty : Layer.succeed(ShemProvider.ReceiptRetention, Duration.millis(retention))))
@@ -133,6 +158,29 @@ const csk5 = (c: Caller) => Effect.gen(function* () {
   assert.equal(yield* c.submitNext("s", "ks"), 1, "a submission with the key hears the kept end")
   assert.equal(yield* c.get("s"), 1, "and runs nothing")
 })
+// (a trigger's run is not answered: its effect is seen in the count, read until it reaches `least`, within 30 s)
+const countReaches = (c: Caller, id: string, least: number) => within(Effect.gen(function* () {
+  for (;;) { const n = yield* c.get(id); if (n >= least) return n; yield* Effect.sleep("20 millis") }
+}), `the count of ${id} reaching ${least}`)
+const csk6 = (c: Caller) => Effect.gen(function* () {
+  // (each wire to one actor is applied in the order sent: the triggers before the call, the call before the read)
+  yield* c.trigger("t", "kt")
+  yield* c.trigger("t", "kt")
+  assert.equal(yield* c.next("t", "kt"), 1, "a call with the triggers' key: the one run's end, kept (or attached to)")
+  assert.equal(yield* c.get("t"), 1, "two triggers and a call with one key: it ran once")
+  assert.equal(yield* c.next("t2", "kc"), 1)
+  yield* c.trigger("t2", "kc")
+  assert.equal(yield* c.next("t2", "other"), 2, "a trigger with a call's key after its end runs nothing")
+})
+const csk7 = (c: Caller) => Effect.gen(function* () {
+  // (timers, not sends: a time in the past is sent at once here, so these are due ahead; the unkeyed one a second
+  // after the keyed two, so once it has run both have fired)
+  const at = Date.now() + 500
+  yield* c.trigger("ta", "ka", undefined, new Date(at))
+  yield* c.trigger("ta", "ka", undefined, new Date(at))
+  yield* c.trigger("ta", undefined, 100, new Date(at + 1000))
+  assert.equal(yield* countReaches(c, "ta", 100), 101, "two timed calls with one key: one ran")
+})
 
 await Effect.runPromise(Effect.gen(function* () {
   for (const via of ["effect", "http", "header"] as const) {
@@ -141,6 +189,8 @@ await Effect.runPromise(Effect.gen(function* () {
     yield* check(`CSK3 cluster ${via}: the key is per method`, withCaller(via, csk3))
     yield* check(`CSK4 cluster ${via}: past the retention the same key runs again`, withCaller(via, csk4, 300))
     if (via !== "header") yield* check(`CSK5 cluster ${via}: a submission with the key is the same call`, withCaller(via, csk5))
+    yield* check(`CSK6 cluster ${via}: a trigger with the key is the same call`, withCaller(via, csk6))
+    yield* check(`CSK7 cluster ${via}: a timed call with the key is the same call`, withCaller(via, csk7))
   }
 }))
 process.exit(failed ? 1 : 0)

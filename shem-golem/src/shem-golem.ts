@@ -1434,6 +1434,17 @@ const WATCH_WIRE = JSON.stringify({ t: "~watch", p: PROTOCOL })
  *  how many looks it has had). */
 const ReceiptHeld = Schema.Struct({ inboxType: Schema.String, retention: Schema.Number, until: Schema.optional(Schema.Number),
   routers: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ holder: Schema.String, looks: Schema.Number, unread: Schema.optional(Schema.Boolean) }))) })
+/**
+ * A trigger's reply-to when its caller gave the key (ticket 141): marked `outside`, with the retention, so its actor
+ * keeps it by (method, key) as it keeps an outside caller's call (`attachRetry`, `fanOut`), so that a call or trigger
+ * with its key attaches to it or hears its kept end and runs nothing; and `sink`: what is sent to it goes nowhere
+ * (`flushPlaced`), as a trigger answers no one. It has no inbox and no reader, so nothing watches or lets it go.
+ */
+const sinkReplyTo = (retention: number): Address => ({ kind: "client", id: toJson({ sink: true, outside: retention }) })
+/** Whether a client's id is a keyed trigger's reply-to (`sinkReplyTo`). */
+const isSink = (id: string): boolean => {
+  try { return (fromJson(id) as { readonly sink?: unknown }).sink === true } catch { return false }
+}
 /** The base of an outside call's invocation key, derived from the outside caller's idempotency key (`outsideKey`). */
 const OUTSIDE_KEY_BASE = "shem-golem/outside"
 /** The key an outside caller's call is kept by (`outside`): its method and invocation key, so that the same key on
@@ -1749,6 +1760,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   // index in its stream, and each end with its count, as the host numbered them: the inbox puts them in order and holds
   // the end until they are in, `Order`, decision 462)
   const flushPlaced = (outbox: Outbox, cache?: TargetMemo): Effect.Effect<Outbox> => Effect.map(Effect.forEach(batched(traced() ? lateForTest(outbox) : outbox), (o): Effect.Effect<Outbox, unknown, any> => {
+    // (a keyed trigger's elements and end: kept by its actor (`fanOut`), sent nowhere, `sinkReplyTo`)
+    if (o.to.kind === "client" && isSink(o.to.id)) return Effect.succeed([] as Outbox)
     if ("values" in o) return Effect.gen(function* () {
       const client = fromJson(o.to.id) as { readonly inbox: string; readonly inboxType: string; readonly call?: string; readonly made?: boolean }
       if (typeof client.call === "string") return yield* poolGone(client.call)
@@ -3984,12 +3997,14 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         return flows(m) ? channelCall(ip) : effectCall(ip)
       },
       // fire and forget: an invocation answered to no one, now or at its time (a Golem scheduled invocation)
-      trigger: (d, id, message, when, key) => at(Effect.suspend(() => {
+      // (`keyed`: the key is the one its caller gave: the trigger, or the timer when it fires, is one call with that
+      // key's calls, its reply-to a sink its actor keeps it by, `sinkReplyTo`, ticket 141)
+      trigger: (d, id, message, when, key, keyed) => at(Effect.suspend(() => {
         const m = methodOf(d, message._tag)
         // (at a time: kept by the target's agent with a timer id, answered as the reference's, so a cancel reaches it,
         // decision 504; drawn by `freshKey`, which a replay draws again the same)
         const timer = when === undefined ? undefined : timerIdOf()
-        return Effect.as(Effect.orDie(sendWire(id.actor, respelled(d, id.key), { t: "invoke", handle: `wt-${freshKey()}`, method: message._tag, argument: encoded(m.schemas.argument, message.argument), key: key ?? freshKey(), replyTo: { kind: "void" } }, DURABLE, when?.getTime(), undefined, timer)), timer)
+        return Effect.as(Effect.orDie(sendWire(id.actor, respelled(d, id.key), { t: "invoke", handle: `wt-${freshKey()}`, method: message._tag, argument: encoded(m.schemas.argument, message.argument), key: key ?? freshKey(), replyTo: keyed === true && key !== undefined ? sinkReplyTo(retention) : { kind: "void" } }, DURABLE, when?.getTime(), undefined, timer)), timer)
       }), { kind: "actor", name: id.actor, key: id.key, method: message._tag }),
       // (a timed call's cancel, from an agent, as the router's route asks it, decision 504: its actor's agent, or a
       // function's keeper; an actor this component does not know is no timer of its)
@@ -6600,7 +6615,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       if (!(at instanceof Date)) return undefined
       let parts: Array<string>
       try { parts = new URL(request.url, "http://shem").pathname.split("/").filter(Boolean).map(decodeURIComponent); if (parts.length === 3) parts[1] = keyOfSegment(parts[1]!) } catch { return undefined }
-      const idempotencyKey = routerKeyOf(request.headers).key
+      const routerKey = routerKeyOf(request.headers), idempotencyKey = routerKey.key
       // ---- a function's, as `functionRoute` checks it: its run, kept for a new worker, as that route's triggered call
       if (parts.length === 2 && parts[0] === "fn") {
         const name = parts[1]!
@@ -6646,7 +6661,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       }
       // (kept among the actor's own timers, decision 504: a `~later` with the timer's id, by this component's sender for
       // the agent, awaited, so a cancel this 202 lets the caller make is enqueued at the agent after it)
-      const wire: Wire = { t: "invoke", handle: `wt-${freshKey()}`, method: m, argument: prepared.argument, key: idempotencyKey, replyTo: { kind: "void" } }
+      // (its `Idempotency-Key` given: one call with that key's calls when it fires, `sinkReplyTo`, ticket 141)
+      const wire: Wire = { t: "invoke", handle: `wt-${freshKey()}`, method: m, argument: prepared.argument, key: idempotencyKey, replyTo: routerKey.given ? sinkReplyTo(retention) : { kind: "void" } }
       const timer = timerIdOf()
       const target: TimerTarget = { actor, key: prepared.key, method: m }
       const kept = yield* Effect.exit(sendWire(actor, prepared.key, wire, deadline, at.getTime(), undefined, timer))
@@ -6958,8 +6974,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // fire and forget (`Prefer: respond-async`): answered 202 once sent, not at the call's end, so a caller that goes
       // away does not interrupt it; with `Trigger-At`, a Golem scheduled invocation of the actor's agent at that time,
       // kept by Golem until it runs (so the caller may go at once), as an actor's `triggerAt` is kept here (ticket 25)
+      // (its `Idempotency-Key` given: one call with that key's calls, `sinkReplyTo`, ticket 141)
       if (!streams && !receives && (at !== undefined || triggeredBy(request))) {
-        const sent = yield* Effect.exit(sendWire(actor, prepared.key, { t: "invoke", handle: `wt-${freshKey()}`, method: m, argument: prepared.argument, key: invocation.idempotencyKey, replyTo: { kind: "void" } }, Date.now() + ROUTER_WAIT, at?.getTime()))
+        const sent = yield* Effect.exit(sendWire(actor, prepared.key, { t: "invoke", handle: `wt-${freshKey()}`, method: m, argument: prepared.argument, key: invocation.idempotencyKey, replyTo: routerKey.given ? sinkReplyTo(retention) : { kind: "void" } }, Date.now() + ROUTER_WAIT, at?.getTime()))
         if (sent._tag === "Failure") return yield* unsent(sent.cause)
         return accepted(at)
       }

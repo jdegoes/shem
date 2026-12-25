@@ -365,8 +365,9 @@ orr=$(checked outside-retry 2 node scripts/outside-retry.mjs "$run" 2>&1) || fai
 echo "$orr"
 # the same key is the same call (decision 714): through the router (Http.provider, a plain Idempotency-Key header)
 # and from Effect code in a worker, after its end, during its run, per method, a submission, and past the retention
-# (on the other component, whose retention is 5 s)
-# (scripts/same-key.mjs; its mutants `router-unmarked`, `worker-unmarked`, `kept-by-key`, scripts/outside-check.mjs)
+# (on the other component, whose retention is 5 s); and a trigger or timed call with the key is the same call (ticket 141)
+# (scripts/same-key.mjs; its mutants `router-unmarked`, `worker-unmarked`, `kept-by-key`, `trigger-unmarked`,
+# `timed-unmarked`, `router-trigger-unmarked`, `sink-delivered`, scripts/outside-check.mjs)
 sk=$(checked same-key 3 node scripts/same-key.mjs "$run" 2>&1) || fail=1
 echo "$sk"
 # an attach issued during its actor's long turn answers within ATTACH_PAST_TURN of the turn's end, as on every provider

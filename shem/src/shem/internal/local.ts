@@ -8,6 +8,8 @@
  * Recovery: hosting an actor type restores its stored actors and re-sends
  * their pending requests (at least once, same idempotency key).
  */
+import type { TableBounds } from "./call-table.js"
+import { DEFAULT_TABLE_BOUNDS } from "./call-table.js"
 import { Cause, Duration, Effect, Exit as EffectExit, Fiber } from "effect"
 import type { ActorDefinitionBase, ActorId } from "./actor.js"
 import { respelled, showId } from "./actor.js"
@@ -619,9 +621,11 @@ export class LocalSystem {
   // adversarial pass 107)
   // (its timer's id, `t-...` and unguessable, answered: the reference `triggerAt` returns, which `cancelTimer` takes,
   // ticket 71)
-  invokeAt(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, at: number, key: string = fresh(), done: (ok: boolean, error?: unknown) => void = (ok, e) => { if (!ok) throw e }, timer: string = freshTimerId()): string {
+  // (`keyed`: its key the one its caller gave, so the invocation it fires is kept by (method, key) as a call is, and one
+  // with the key whose record is kept runs nothing: ticket 141, decision 714)
+  invokeAt(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, at: number, key: string = fresh(), done: (ok: boolean, error?: unknown) => void = (ok, e) => { if (!ok) throw e }, timer: string = freshTimerId(), keyed = false): string {
     const m = methodOf(d, method)
-    this.schedule({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle: `t-${fresh()}`, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "void" } }, at, done, timer)
+    this.schedule({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle: `t-${fresh()}`, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "void" }, ...(keyed ? { scope: "" } : {}) }, at, done, timer)
     return timer
   }
   /**
@@ -813,8 +817,11 @@ export class LocalSystem {
     // anything in the burst that took real time, a function's answer, or once more than SLOW_DELIVERY has passed
     // since it was last read (many short deliveries add up), so a sleep started after it counts from then and
     // lasts its length, adversarial passes 78 and 79)
-    now: () => this.burstNow ?? Date.now()
+    now: () => this.burstNow ?? Date.now(),
+    tableBounds: () => this.tableBounds
   }
+  /** The bounds of each actor's table of calls by key (decision 780, `ShemProvider.CallTableBounds`). */
+  tableBounds: TableBounds = DEFAULT_TABLE_BOUNDS
   /** The time the delivery burst running now began. */
   private burstNow: number | undefined
   /** Whoever waits on the send made now from outside a turn (`fire`): told once it is written and queued, or refused. */
@@ -1708,10 +1715,11 @@ export class LocalSystem {
    *  caller waits on; opened as a call, a refused turn answered its handle "interrupted" and it was lost, adversarial
    *  pass 110). */
   // (`done` once it is kept and queued, or refused)
-  fire(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, key: string, done: (ok: boolean, error?: unknown) => void): void {
+  // (`keyed`: as `invokeAt`'s, ticket 141)
+  fire(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, key: string, done: (ok: boolean, error?: unknown) => void, keyed = false): void {
     if (this.stopped) { this.defect(`a trigger of ${keyOf(id)} after its provider stopped (its Layer's scope closed): keep the provider's Layer for as long as its clients are used`); return done(true) }
     const m = methodOf(d, method)
-    const wire: Wire = { t: "invoke", handle: `t-${fresh()}`, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "void" } }
+    const wire: Wire = { t: "invoke", handle: `t-${fresh()}`, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "void" }, ...(keyed ? { scope: "" } : {}) }
     this.whenOpen(() => {
       // (sent as a triggered request is: kept in the store until its actor has applied it, so a restart sends it again;
       // only queued, a trigger held behind a refused turn, or parked for a type not yet hosted, was acknowledged and then
@@ -1740,7 +1748,7 @@ export class LocalSystem {
       return handle
     }
     const to: Address = { kind: "actor", actor: id.actor, key: id.key }
-    const wire: Wire = { t: "invoke", handle, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "client", id: handle }, ...(keyed ? { keyed: retention ?? this.receiptRetention } : {}) }
+    const wire: Wire = { t: "invoke", handle, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "client", id: handle }, ...(keyed ? { scope: "" } : {}) }
     const record = () => {
       // (a submitted one keeps its invoke with its record, durably, until its actor has it: a restart re-sends it)
       this.clients.set(handle, { actor: keyOf(id), method, durable, elements: [], ...(durable ? { invoke: { to, wire }, retention: retention ?? this.receiptRetention, key, at: Date.now() } : {}) })

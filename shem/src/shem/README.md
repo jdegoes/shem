@@ -677,17 +677,24 @@ yield* Ch.runDrain(c.watch().pipe(                 // streams too
 const key = yield* Effect.service(Idempotency.IdempotencyKey)
 ```
 
-A key you give makes a call of an actor's method one call (decision
-714), on every provider: the first call with a key is kept by (actor,
-method, key) for the receipt retention (`ShemProvider.ReceiptRetention`,
-24 hours unless set; a submission's own `Invocation.withRetention`).
-The law:
+A key you give makes a call of an actor's method one call (decisions
+714, 780 and 796), on every provider. The actor keeps the call by
+(method, key) in its table of calls by key: a window of the calls it
+has ended most recently, written in the commit of the turn that ends
+each one. `ShemProvider.CallTableBounds` bounds it, a `Context.Reference`
+read when a provider is built: 1024 calls and 1 MiB of keys, elements
+and ends unless set, a call whose elements and end pass 64 KiB kept
+only as "ran". The law:
 
 - the same key while the first call runs attaches to it: it hears what
   the call has emitted, then the rest, and the call's end;
-- the same key after its end hears the kept elements and the kept end,
-  and nothing runs again;
-- the same key past the retention is a new call, and runs;
+- within the window, the same key after its end hears the kept
+  elements and the kept end, and nothing runs again; for a call kept
+  as "ran", it hears `Unavailable` with reason `Unconfirmed` (the call
+  ran, its end is not known), and nothing runs again;
+- once the window has evicted it, the same key is a new call, and runs:
+  a key you give carries no time of its first send that Shem could
+  compare with the window (an actor's own requests do, below);
 - the key is per method: the same key on another method, or another
   actor, is another call; a submission (`.submit`) and a call with one
   key are one call.
@@ -700,31 +707,48 @@ Only a key you give counts: `Idempotency.withIdempotencyKey`, an
 derived, is passed on to what it calls but makes no two of its calls
 one: an implementation that calls a method twice makes two calls.
 Shem's HTTP client sends a key it was not given as `Shem-Key`, which
-names the invocation and dedupes nothing. Function calls (ticket 140)
-and triggers (fire and forget, `Trigger-At`, timers; ticket 141) are
-not deduplicated by the key (decision 721).
+names the invocation and dedupes nothing.
+
+A trigger with a key you give is a call of that key too (ticket 141,
+absorbed into 118 by decision 780): fire and forget (`.trigger`, `Prefer:
+respond-async`) and a timed call (`.triggerAt`, `Trigger-At`), when it
+fires. Two triggers with one key run the method once; a trigger with
+the key of a call kept runs nothing; a call with a trigger's key
+attaches to its run, or hears its kept end. Function calls (ticket 140)
+are not deduplicated by the key (decision 721).
 
 `TestRuntime` keeps the law too: a key given to `invoke`, or by Effect
 code through `messageClient` (`Idempotency.withIdempotencyKey`), makes
-the call one per (actor, method, key), kept for the runtime's
-`receiptRetention` (24 hours unless set, in milliseconds) on its own
-clock, so a test reaches both sides of the retention with `advance`:
+the call one per (actor, method, key), kept while the actor's table
+holds it (`rt.callTableBounds`, a provider's defaults unless set),
+however far its clock moves:
 
 ```ts
 const rt = new TestRuntime().register(counter)
-rt.receiptRetention = 1000
-const m = Counter.methods.next
-const next = () => { rt.invoke(id, m, undefined, "k"); rt.run() }
-next()             // 1
-rt.advance(999)
-next()             // 1: the kept end
-rt.advance(1)
-next()             // 2: past the retention, a new call
+rt.callTableBounds = { ...rt.callTableBounds, count: 1 }
+const next = (k: string) => {
+  rt.invoke(id, Counter.methods.next, undefined, k); rt.run()
+}
+next("k")          // 1
+rt.advance(48 * 3_600_000)
+next("k")          // 1: the kept end, two days on
+next("k2")         // 2: the window now holds k2 only
+next("k")          // 3: evicted, a new call
 ```
 
 Requests an actor makes while handling an invocation get keys derived
 from its key and how many requests it made before, so replays, and calls
-retried with the same key, derive the same keys. A key travels as the
+retried with the same key, derive the same keys. Each such request to
+an actor is one call per key at its callee too (decision 780), scoped
+by the actor that makes it, which keeps the time it first sent it and
+sends that again with every resend. A resend after a restart, of a
+request whose call has ended, hears the kept end, and nothing runs
+again. One first sent before the newest call the callee's window has
+evicted may be one it evicted, so it hears `Unconfirmed` and never
+runs. Callers' clocks may differ: that can only make a call
+`Unconfirmed` that need not be, never run one twice. A request derived
+from a key an implementation runs under but was not given is not one
+per key, so two calls under it each run, as above. A key travels as the
 `Idempotency-Key` header, so `withIdempotencyKey` refuses one that
 cannot arrive unchanged: not a string, empty, with a space or tab at
 either end, or holding a control character or one past U+00FF.
@@ -1078,7 +1102,9 @@ A call's `triggerAt(at, argument)` (an actor method's, `Fn.client(F)`'s)
 answers once the provider keeps the timer, with its reference: where it
 is kept and an opaque id the provider made, `{ actor: { actor, key },
 method, timer }` or `{ function, timer }` (`Invocation.TimerRef`). The
-id is not the idempotency key (the same key twice makes two timers), and
+id is not the idempotency key (the same key twice makes two timers, of
+which, for an actor's method, one runs: a key you give makes them one
+call when they fire), and
 it is unguessable (`t-` and a random UUID on memory and SQLite): holding
 the reference is what lets one cancel. `Invocation.cancelTimer(ref)`
 drops the timer if it has not fired and answers `{ cancelled }`
@@ -1957,7 +1983,7 @@ streams, so `Http.verified`, which reads a whole body, cannot check it.
 its elements as the request's body, which needs a `fetch` that sends a
 body as it is made (Node's does). An
 `Idempotency-Key` header becomes the invocation's key, and one not empty
-makes the call one per (actor, method, key) within the receipt retention
+makes the call one per (actor, method, key) within the callee's window
 ([Idempotency keys](#idempotency-keys)); `Shem-Key`, which
 `Http.provider` sends for a key not given, only names it. A client that
 goes away (cancels the stream, aborts the request) interrupts the
@@ -2586,7 +2612,7 @@ shem skill --path                              # the skill for coding agents' fo
 - **Idempotency.** Each call carries a key, fresh unless
   `--idempotency-key` (or `-H 'Idempotency-Key: ...'`, not both) gives
   it. A key given is the call's: an actor's method called again with it
-  within the receipt retention is the same call, which runs once and
+  within the callee's window is the same call, which runs once and
   whose end the retry hears ([Idempotency keys](#idempotency-keys)); a
   fresh key is a new call. A call cut off (a signal, a connection lost
   after sending) prints its key on stderr, so a retry with it hears the
@@ -3496,7 +3522,10 @@ order between messages: requests in flight at once, triggers and
 `triggerAt` calls against calls, timers, triggered requests and replies
 may arrive in any order, even from one sender to one actor. Each message
 is applied at least once (once where a provider documents it), none is
-lost, and a retry is deduplicated. Where order matters, let the
+lost, and a retry is deduplicated: a call of an actor's method runs at
+most once per idempotency key, its retry within the callee's window
+hearing the kept end, and one past it `Unconfirmed`
+([Idempotency keys](#idempotency-keys)). Where order matters, let the
 receiver's state say what comes next, or await one call before making
 the next.
 

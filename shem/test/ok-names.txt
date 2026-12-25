@@ -577,13 +577,22 @@
 1	COMP7 targets complete from the module (--app, --target, $SHEM_APP, $SHEM_TARGET), actors and fn/ names, null for a singleton's key, then the actor's methods; in process, in bash and in zsh
 1	COMP8 a module whose Layer fails completes; one that does not load, or not in time, offers and prints nothing; nothing is sent with --url
 1	CT1 a function tool
+1	CT1 a resend after the end hears the kept end and runs nothing, by its handle or another's
 1	CT2 an actor's method with `to` goes to that actor
+1	CT2 the scope is part of the key
+1	CT3 an invoke with neither scope nor keyed (an implementation's own key) runs every time
 1	CT3 an unbound method tool goes to the instance's binding; not bound or bound to another type, refused as the loop refuses
+1	CT4 evicted
 1	CT4 invalid params and unknown tools answer failed, with the loop's events
 1	CT5 steering joins the running session while a tool call runs
+1	CT5 the table survives the snapshot
+1	CT6 a stream's elements are kept with its end and replayed; one over endBytes is Unconfirmed
 1	CT6 interrupted while a tool call is pending
+1	CT7 a duplicate while the call runs attaches to it
 1	CT7 the workspace's methods go to the harness's workspace
+1	CT8 an actor's request is one per key, scoped by its caller, its first send kept and sent again with every resend
 1	CT8 context files and skills join the system prompt; maxSteps is the SDK's maxTurns
+1	CT9 a request under an implementation's own key is not one per key
 1	CT9 without Shem tools a run is as before; the options are checked as the loop checks them
 1	ClaudeAgent.layer and Model.withBudget refuse options that are no object, saying so
 1	D1 compatible
@@ -991,6 +1000,18 @@
 1	SK5 sqlite
 1	SK6 memory
 1	SK6 sqlite
+1	SK7 memory effect
+1	SK7 memory header
+1	SK7 memory http
+1	SK7 sqlite effect
+1	SK7 sqlite header
+1	SK7 sqlite http
+1	SK8 memory effect
+1	SK8 memory header
+1	SK8 memory http
+1	SK8 sqlite effect
+1	SK8 sqlite header
+1	SK8 sqlite http
 1	SKILL1 skills/shem/SKILL.md is in the Agent Skills format
 1	SKILL2 every command in the tree (root.ts's commands, and their subcommands) is mentioned in the skill
 1	SKILL3 every command line of the skill's sh blocks runs in a shell against test/cli-app.ts (check's against its provider-less twin; shem serve in the background, on a free port), each with the exit code the skill states
@@ -1128,6 +1149,7 @@
 1	X8 memory
 1	X9 a method handled by an invocation child, and a before that is no function, are refused
 1	X9 a tool call with wrong params tells the model; params decode by the tool's Schema
+2	a callee's table runs each key at most once, answers a duplicate its kept end or Unconfirmed, never new once recorded, within its bounds, its watermark rising (every declared shape
 2	a client's method call arrives as memory's direct call
 1	a finally around a yield* does not run, nor a catch catch, when the yielded effect dies
 1	a finally around a yield* does not run, nor a catch catch, when the yielded effect fails
@@ -1141,12 +1163,26 @@
 2	bookkeeping
 2	bookkeeping on real providers
 1	build-context
+9	call-table-host control
+1	call-table-host mutant all-keyed caught by CT3
+1	call-table-host mutant attach-runs caught by CT7
+1	call-table-host mutant elements-dropped caught by CT6
+1	call-table-host mutant end-bytes-ignored caught by CT6
+1	call-table-host mutant implementation-key-scoped caught by CT9
+1	call-table-host mutant implementation-turn-key-scoped caught by CT9
+1	call-table-host mutant no-watermark caught by CT4
+1	call-table-host mutant requests-unscoped caught by CT8
+1	call-table-host mutant resend-resent-now caught by CT8
+1	call-table-host mutant snapshot-drops-table caught by CT5
+1	call-table-host mutant unrecorded caught by CT1
+1	call-table-host mutant unscoped caught by CT2
+1	call-table-host self-test self-test-retry-resend
 6	claude harness bookkeeping
 1	conflict-gate
 1	conflict-gate mutants
 2	consistency
 2	counts
-112	coverage
+114	coverage
 2	delivery
 2	delivery across a restart point
 2	delivery, the callee to its caller
@@ -1239,12 +1275,16 @@
 4	retention
 8	runtime-definitions
 2	s accepting no value implies emptyAst(s), where its type is never (decision 252
-4	same-key control
+11	same-key control
 1	same-key mutant attached-unanswered caught by SK2 sqlite effect:
+1	same-key mutant client-trigger-unmarked caught by SK7 memory http:
 1	same-key mutant retry-runs caught by SK2 memory effect:
+1	same-key mutant router-trigger-unmarked caught by SK7 sqlite header:
 1	same-key mutant runtime-attached-untold caught by SKR2 TestRuntime:
 1	same-key mutant runtime-first-left-interrupts caught by SKR6 TestRuntime:
 1	same-key mutant runtime-retry-runs caught by SKR1 TestRuntime:
+1	same-key mutant timer-unmarked caught by SK8 sqlite effect:
+1	same-key mutant trigger-unmarked caught by SK7 memory effect:
 1	same-key mutant unmarked-memory caught by SK1 memory effect:
 1	same-key mutant unmarked-sqlite caught by SK1 sqlite http:
 1	same-key self-test self-test-refuse-untold

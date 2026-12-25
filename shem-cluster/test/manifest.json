@@ -38,7 +38,7 @@
     "ticket28": {"oks": 2, "wall": 25.5, "cpu": 2.8, "kind": "timer", "deadline": 204},
     "protocol-boundary": {"oks": 5, "wall": 10, "cpu": 3, "kind": "timer", "deadline": 120},
     "deploys": {"oks": 14, "wall": 72, "cpu": 7, "kind": "timer", "deadline": 204},
-    "same-key": {"oks": 13, "wall": 12, "cpu": 4, "kind": "timer", "deadline": 204},
+    "same-key": {"oks": 19, "wall": 12, "cpu": 4, "kind": "timer", "deadline": 204},
     "deploys-rolling": {"oks": 1, "wall": 49.6, "cpu": 5.4, "kind": "timer", "deadline": 255},
     "fencing": {"oks": 1, "wall": 27.5, "cpu": 21.3, "kind": "cpu", "deadline": 204},
     "lease-lapse": {"oks": 2, "wall": 48.8, "cpu": 3.7, "kind": "timer", "deadline": 330},
