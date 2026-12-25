@@ -82,7 +82,7 @@ import type { ActorAvailableOf, FnAvailableOf, FunctionService, Provider } from 
 import { fnKey, sameFunction, ShemProvider, sleepUntil, Unavailable, ReceiptNotFound } from "./internal/launch.js"
 import { AttachBound, AttachFound, AttachLeave, type Leave } from "./internal/forms.js"
 import { reattaching, type Running } from "./internal/reattach.js"
-import { unavailableIn, unavailableOf, UnavailableFields } from "./internal/unavailable.js"
+import { unavailableIn, unavailableOf, unconfirmedFields, UnavailableFields } from "./internal/unavailable.js"
 import { endStatus, unavailableEnd } from "./internal/end-status.js"
 /** An `Unavailable` end as HTTP carries it (ticket 13): its fields, the reason a tagged case. */
 type UnavailableJson = UnavailableFields
@@ -828,16 +828,36 @@ export const provider = (url: string, options: {
   // when it starts, its first line)
   // (`at`: a call triggered at that time, its `Trigger-At` header)
   // (`retention`: a submission's, its `Receipt-Retention` header)
-  const post = async (path: string, body: unknown, key: string | undefined, signal: AbortSignal, async = false, stream?: { readonly first: Uint8Array; readonly body: ReadableStream<Uint8Array> }, at?: Date, retention?: number) => {
+  // (`resend`: a request it is lawful to make twice (an attach: ticket 134), sent once more when its connection is reset
+  // before any answer (a stale pooled connection the server had closed: `resetOf`); the reset connection is gone, so
+  // the second goes on another. A body sent as it is made cannot be sent again, so its request is not.)
+  const post = async (path: string, body: unknown, key: string | undefined, signal: AbortSignal, async = false, stream?: { readonly first: Uint8Array; readonly body: ReadableStream<Uint8Array> }, at?: Date, retention?: number, resend = false) => {
     const bytes = stream !== undefined ? stream.first : new TextEncoder().encode(body === undefined ? "" : JSON.stringify(body))
     const extra = typeof options.headers === "function" ? await options.headers(bytes) : options.headers
-    return send(`${base}${path}`, {
+    const once = () => send(`${base}${path}`, {
       method: "POST", signal,
       // (a header named idempotency-key is the call's own, never `headers`': a fixed one would make
       // every call one invocation, decision 277)
       headers: { "content-type": stream !== undefined ? "application/x-ndjson" : "application/json", ...Object.fromEntries(Object.entries(extra ?? {}).filter(([h]) => h.toLowerCase() !== "idempotency-key")), ...(key ? { "idempotency-key": key } : {}), ...(async ? { prefer: "respond-async" } : {}), ...(at ? { "trigger-at": at.toISOString() } : {}), ...(retention !== undefined ? { "receipt-retention": String(retention) } : {}) },
       ...(stream !== undefined ? { body: stream.body, duplex: "half" } : body === undefined ? {} : { body: bytes })
     } as RequestInit)
+    if (!resend || stream !== undefined) return once()
+    try { return await once() } catch (e) {
+      if (signal.aborted || resetOf(e) === undefined) throw e
+      return once()
+    }
+  }
+  /** A request's failure as its caller hears it: a connection reset before any answer (`resetOf`) is `Unavailable`
+   *  (`Unconfirmed`, `ran: true`: the server may have had the request), naming the actor or function of `path`; any
+   *  other failure as it is (ticket 134: a reset was a defect of its own, a `TypeError`). */
+  const lostOf = (path: string, e: unknown): unknown => {
+    const code = resetOf(e)
+    if (code === undefined) return e
+    const fn = path.startsWith("/fn/")
+    const segment = path.split("/")[fn ? 2 : 1] ?? ""
+    let name = segment
+    try { name = decodeURIComponent(segment) } catch { /* as sent */ }
+    return new Unavailable(unconfirmedFields(fn ? "function" : "actor", name, `its connection to ${base} was reset (${code}) before any answer, so whether the server had the request is not known`))
   }
   /** A response's JSON body; one that is not JSON (a proxy's error page) is a defect naming the status. */
   const jsonOf = (r: Response): Effect.Effect<unknown> => Effect.flatMap(Effect.promise(() => r.text()), (text) => {
@@ -877,11 +897,13 @@ export const provider = (url: string, options: {
     // (a receipt's call attaches again while its router answers "still running", decision 517: `reattaching`; what it
     // sends, a method that receives, made again for each request from what the last one passed on, `streamOf`)
     type Body = { readonly first: Uint8Array; readonly body: ReadableStream<Uint8Array> }
+    // (an attach's requests are resent once on a reset connection, ticket 134; a call's are not: a call made again may
+    // run again, ticket 126; either reset is `Unavailable`, `lostOf`)
     const respond = (signal?: AbortSignal, streamOf?: (running: Running | undefined) => Body) => Effect.flatMap(Effect.service(IdempotencyKey), (key) =>
       Effect.tryPromise({ try: (own) => {
-        const once = (running: Running | undefined) => { const stream = streamOf?.(running); return post(path, stream ? undefined : body(), key, signal ?? own, async, stream) }
+        const once = (running: Running | undefined) => { const stream = streamOf?.(running); return post(path, stream ? undefined : body(), key, signal ?? own, async, stream, undefined, undefined, decode.receipt === true) }
         return decode.receipt === true ? reattaching(once) : once(undefined)
-      }, catch: (e) => e }).pipe(Effect.orDie))
+      }, catch: (e) => lostOf(path, e) }).pipe(Effect.orDie))
     if (!streaming && feed === undefined) return Effect.flatMap(respond(), (r) => Effect.flatMap(jsonOf(r), (json) => ending(decode, r.status, json)))
     return Ch.fromTransform((upstream: Pull.Pull<unknown, unknown, unknown>, scope: Scope.Scope) => Effect.gen(function* () {
       const controller = new AbortController()
@@ -976,7 +998,9 @@ export const provider = (url: string, options: {
       const got = r.status === status ? read(j) : undefined
       return got !== undefined ? Effect.succeed(got) : Effect.die(new Error(`${base} answered ${r.status} to ${what}: ${JSON.stringify(j)}`))
     })
-  const posted = (path: string, body: unknown, key?: string, at?: Date, async = at !== undefined, retention?: number) => Effect.orDie(Effect.tryPromise({ try: (signal) => post(path, body, key, signal, async, undefined, at, retention), catch: (e) => e }))
+  // (none of these is resent on a reset connection: a creation, submission, trigger or cancel made twice may do twice
+  // or answer otherwise; a reset is `Unavailable`, `lostOf`)
+  const posted = (path: string, body: unknown, key?: string, at?: Date, async = at !== undefined, retention?: number) => Effect.orDie(Effect.tryPromise({ try: (signal) => post(path, body, key, signal, async, undefined, at, retention), catch: (e) => lostOf(path, e) }))
   /**
    * A triggered call's answer: 202 with `Preference-Applied: respond-async` (the server kept the call rather than running
    * it now and awaiting it), and, for one at a time, a `Trigger-At` echoing that time. Anything else is a defect naming
@@ -1082,6 +1106,17 @@ export const provider = (url: string, options: {
     })
   }
   return Layer.succeed(ShemProvider, p)
+}
+
+/** The codes of a connection reset before any answer, as Node's fetch (undici) reports them in a failure's `cause`. */
+const RESET_CODES = new Set(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"])
+/** The code of the connection reset that failed a fetch (`e`, or a cause under it), if that is how it failed. */
+const resetOf = (e: unknown): string | undefined => {
+  for (let at = e, depth = 0; at !== null && typeof at === "object" && depth < 4; at = (at as { cause?: unknown }).cause, depth++) {
+    const code = (at as { code?: unknown }).code
+    if (typeof code === "string" && RESET_CODES.has(code)) return code
+  }
+  return undefined
 }
 
 /**

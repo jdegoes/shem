@@ -407,6 +407,26 @@ yield* c.add.triggerAt(at, { by: 1 }).pipe(Effect.timeout("10 seconds"))
 Options: `fetch` (the transport) and `headers`, fixed or computed from
 each request's body (for a body that streams, from its first line).
 
+### A reset connection
+
+A connection that is reset before any answer (a server closing a pooled
+keep-alive connection as the next request goes out: `ECONNRESET`,
+`EPIPE`, or Node's "other side closed") ends the request `Unavailable`,
+`Unconfirmed`, `ran: true`, naming the actor or function, since the
+server may have had it. It is never a raw `TypeError`.
+
+- An attach is sent once more, on another connection: attaching again
+  is always lawful, so the caller hears the invocation's end.
+- A call, creation, submission, trigger or cancel is not sent again.
+  Make it again under the retry law: an idempotent method, or the same
+  idempotency key.
+
+```ts
+yield* c.next().pipe(Effect.catchDefect((d) =>
+  d instanceof ShemProvider.Unavailable && d.reason._tag === "Unconfirmed"
+    ? Effect.fail("unconfirmed" as const) : Effect.die(d)))
+```
+
 ## Webhooks
 
 `Http.verified(verify)` wraps any fetch handler so only verified requests

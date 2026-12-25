@@ -270,3 +270,17 @@ in, a `[200]` that remains would be a real loss and a product defect.
 - 2026-12-24: T65-CL1 and T71-CL1's ECONNRESET on a stale pooled
   connection may share its cause with Http.provider dying on ECONNRESET;
   see ticket 134. Not yet probed here.
+- 2026-12-24: ticket 134 is closed (decision 726): `Http.provider` now
+  ends a reset request `Unavailable` (`Unconfirmed`) and resends an
+  attach once. T65-CL1 and T71-CL1 reset in the tests' own raw `fetch`
+  (ticket65.ts:105, ticket71.ts:197), which that fix does not touch, so
+  their failures here are not explained by it. Why the runner's
+  connection is reset (a keep-alive closed under an event-loop stall is
+  suspected) is still unprobed.
+- 2026-12-24 (ticket 134's run): shem-cluster's `npm test` on branch
+  `t125-134-33` hung in most suites (protocol-boundary first, after
+  PB5; pre-read, park-intercept, sqlite-one-writer and more), its gates
+  measuring storage saturated (ρ 0.99 to 1.00, E up to 341645 ms a
+  commit) while other agents' Cluster mutants, a Golem server and rustc
+  builds loaded the machine (load average 13.7). Stopped; log at
+  `~/.tmp/agent-a823-logs/cluster-test.log`.

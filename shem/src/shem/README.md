@@ -1912,6 +1912,22 @@ in a function object with its alarm), or the Golem router (a Golem
 scheduled invocation: of the actor's agent for a method, of a new worker
 agent for a function).
 
+A connection that is reset before any answer (a server closing a
+pooled keep-alive connection as the next request goes out: `ECONNRESET`,
+`EPIPE`, or Node's "other side closed") ends the request `Unavailable`,
+`Unconfirmed`, `ran: true`, naming the actor or function: the server may
+have had it. An attach is the one request sent once more, on another
+connection, since attaching again is always lawful. A call, creation,
+submission, trigger or cancel is never sent again by `Http.provider`; make
+it again under the retry law (an idempotent method, or the same
+idempotency key):
+
+```ts
+yield* c.next().pipe(Effect.catchDefect((d) =>
+  d instanceof ShemProvider.Unavailable && d.reason._tag === "Unconfirmed"
+    ? Effect.fail("unconfirmed" as const) : Effect.die(d)))
+```
+
 `Http.provider` sets no deadline of its own, as no other provider does:
 a `trigger` waits as long as the server takes to answer. Bound the wait
 with `Effect.timeout`; interrupting the wait aborts its request, and a
