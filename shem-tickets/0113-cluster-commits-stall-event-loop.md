@@ -7,7 +7,7 @@ area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-19
 updated: 2026-12-25
-decisions: [767]
+decisions: [767, 768]
 resolution: null
 closed_by: null
 ---
@@ -138,10 +138,11 @@ connection lives, not when anything is answered or durable.
   the thread's creation, the load of `sqlite-worker.js` and the
   process's preloads, and the file's open, which takes no lock and makes
   no sync. It measured 14 ms median and 19 ms at most at load 8 on 32
-  cores, and 17 ms and 29 ms at load 18 beside the full suite. The
+  cores, and 17 ms median and 77 ms at most at loads 14 to 18 beside
+  the full suite. The
   bound fails only a thread that will never start. A number near the
   measured starts would fail a healthy start under heavier load. 10 s is
-  about 340 times the worst start measured, and under a lease (15 s), so
+  about 130 times the worst start measured, and under a lease (15 s), so
   a thread that never starts is reported as that before anything the
   process holds could lapse. Under `node --input-type=module -e`, as
   lock-turn's other process runs, the thread refused those options
@@ -160,7 +161,51 @@ connection lives, not when anything is answered or durable.
   - lease-lapse: failed on base, passed here.
   - The rest failed on both.
 
-Next (stage B): commits made with `later`, the event loop free while
-they sync, a write answered once its commit has landed, and the file's
-lock let go only then; checks CT1 to CT3 and an enumerated property
-test of interleavings.
+### Stage B: commits on the thread, the event loop free (2026-12-25)
+
+Decision 768 (provisional; amends 434). Each commit on a file is asked
+with `later`, and the event loop runs while it syncs. This covers the
+store's batches, the SQL client's transactions and group commits, and
+its writes made outside a transaction. A write is answered once its
+commit has landed, and the lock is let go only then.
+
+- CT1 makes each kind of commit 1 s slow on the thread (the test hook
+  pauses every commit, however it is asked). The event loop's worst gap
+  is 12 ms. Mutant `sync-on-main` makes commits on the loop again and is
+  caught: "the event loop stopped".
+- CT2: a process killed before its commit runs has not been answered
+  and the write is absent. One killed after the commit landed, before
+  its answer, has the write on disk. One answered has it on disk.
+  Mutants `answered-early` (the store) and `answered-early-sql` are
+  caught: "was answered and then lost".
+- CT3: during a commit, the store reads its own write, another process
+  does not see it yet, and a SQL statement waits for the commit.
+- store-busy SB-1, SB-2 and SB-4 now expect a write to a free file to be
+  answered once its commit lands, not synchronously. SB-1 checks that
+  the commit is asked at once.
+- `test/properties-commit-thread.ts` enumerates 106 shapes of ops (store
+  write, SQL transaction, SQL write, a transaction that makes its own
+  store write and rolls back, another process holding the lock), asked
+  while earlier commits are in flight. It also runs 9 crash shapes, each
+  killed early and again once an op is answered. Its fast variant (13
+  shapes, 3 crash shapes) is in `npm test`, the rest in
+  `npm run properties`.
+- lock-ops LO7 failed on stage B. A lease refresh, urgent work, began a
+  group commit, and the next 1 s transaction queued joined it. The
+  refresh's answer then waited for that transaction, and the next
+  refresh, single, was never made, so the shard lapsed at 4 s. Urgent
+  work committing a group now hands the connection to nobody, and
+  commits at once. LO7 passes, each refresh ending within 63 ms beside
+  the queued work. The test's precondition changed too: under decision
+  768, a heartbeat on a free file ends once its commit lands, so the
+  probe that starts one answers before it ends, and LO7 now waits for
+  it.
+- A database in memory is no longer put on a thread (ST6). A statement
+  costs 8.6 µs on a thread against 3.3 µs on the asker's. Under load,
+  pre-read's 1,985 states in memory said nothing for 4.4 s, past its
+  deadline, in the full run of stage A with the start fix.
+
+Full `npm test` of stage A with the start fix, against base: 21 files
+failed on each. audit5-stall (a socket error) and ticket70 (ECONNRESET)
+failed only here, mid-call-bound and start-bound only on base, and
+pre-read on both (here from the memory cost above).

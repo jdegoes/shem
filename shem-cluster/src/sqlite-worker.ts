@@ -38,7 +38,9 @@ const failure = (e: unknown) => {
   const x = e as { message?: unknown; name?: unknown; code?: unknown; errcode?: unknown; errstr?: unknown }
   return { message: String(x?.message ?? e), name: typeof x?.name === "string" ? x.name : "Error", code: x?.code, errcode: x?.errcode, errstr: x?.errstr }
 }
-/** A test's pause inside a commit (`slowCommit`): before the statement, or after it with the sync made. */
+/** A test's pause inside a commit (`slowCommits`), however it is asked (with `later`, or synchronously, which would
+ *  stop the asker's event loop for it: `test/commit-thread.ts`'s mutant `sync-on-main`): before the statement, or after
+ *  it with the sync made. */
 let slow: { readonly before: number; readonly after: number } | undefined
 /** A test's quirks of the handshake (`test/sqlite-thread.ts` ST1): each answer's notify made `lateNotify` ms after its
  *  flag is raised; each answer posted `lateReply` ms after it, as a slow delivery into the port would leave it. */
@@ -81,11 +83,12 @@ const handle = (r: Request): void => {
   if (free !== undefined) for (const id of free) statements.delete(id)
   // (`n`: asked asynchronously, answered on `later` under that number)
   const asked = "n" in r && r.n !== undefined ? r.n : undefined
-  if (asked !== undefined && slow !== undefined) pause(slow.before)
+  const commit = slow !== undefined && r.op === "exec" && /^\s*(commit|end)\b/i.test(r.sql)
+  if (commit) pause(slow!.before)
   let reply: { readonly n?: number; readonly ok: boolean; readonly value?: unknown; readonly error?: unknown; readonly inTx: boolean }
   try {
     const value = answer(r)
-    if (asked !== undefined && slow !== undefined) pause(slow.after)
+    if (commit) pause(slow!.after)
     reply = { n: asked, ok: true, value, inTx: r.op !== "close" && db.isOpen && db.isTransaction }
   } catch (e) {
     reply = { n: asked, ok: false, error: failure(e), inTx: r.op !== "close" && db.isOpen && db.isTransaction }

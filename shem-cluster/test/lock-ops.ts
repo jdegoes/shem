@@ -76,7 +76,7 @@ import { spawn } from "node:child_process"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Context, Effect, Exit, Fiber, Layer, Schedule, Scope } from "effect"
+import { Cause, Context, Effect, Exit, Fiber, Layer, Schedule, Scope } from "effect"
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
 import { RunnerStorage, ShardId, ShardingConfig, SqlMessageStorage, SqlRunnerStorage } from "effect/cluster"
 import * as SqlClient from "effect/sql/SqlClient"
@@ -274,12 +274,20 @@ await check("LO6 releases asked while an acquire is in flight join the batch mad
 
 await check("LO7 a refresh never waits behind the work queued for the file's connection: a shard stays held, and the probe answers, while 8 s of other transactions wait", Effect.gen(function* () {
   const file = join(dir, "lo7.db")
+  // (the file's connection, as the provider opens it: its `opened` hook)
+  const hooks = globalThis as { [k: symbol]: unknown }
+  let db: { readonly idle: () => Promise<void> } | undefined
+  hooks[Symbol.for("shem/cluster/testing")] = { opened: (_: string, c: { readonly idle: () => Promise<void> }) => { db = c } }
+  yield* Effect.addFinalizer(() => Effect.sync(() => { delete hooks[Symbol.for("shem/cluster/testing")] }))
   const { rs, sql } = yield* storage(file, R, yield* Effect.scope)
   const address = { host: "localhost", port: 1 } as never
   assert.deepEqual((yield* rs.acquire(address, [shard(8)])).map(String), ["default:8"], "the control: shard 8 not taken")
   // (a heartbeat on the free file first, as a runner's registration writes one: the probe is answered at once, from
-  // the heartbeats that have ended)
-  assert.ok(Exit.isSuccess(yield* Effect.exit(rs.refresh(address, []))), "the control: the probe failed on the free file")
+  // the heartbeats that have ended. The probe that starts it answers before it ends, as it ends once its commit lands,
+  // decision 768: the next probe, made once it has, answers from it)
+  yield* Effect.exit(rs.refresh(address, []))
+  yield* Effect.promise(() => db!.idle())
+  { const x = yield* Effect.exit(rs.refresh(address, [])); assert.ok(Exit.isSuccess(x), `the control: the probe failed on the free file: ${Exit.isFailure(x) ? Cause.pretty(x.cause).split("\n").slice(0, 8).join(" | ") : ""}`) }
   // (eight transactions of the runner's other work, each holding the connection 1 s, queued at once: 8 s of it, as
   // the message storage's statements queue on a busy file)
   const WORK = 8

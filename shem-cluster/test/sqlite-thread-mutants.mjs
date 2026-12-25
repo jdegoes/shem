@@ -9,7 +9,9 @@
 // - `thread-given-eval-options`: the thread is given the process's options as they are, `--input-type` among them,
 //   which it refuses before its own code runs (ST5: "a process run with --input-type");
 // - `start-not-awaited`: the opener does not wait for the thread's start, and a thread that cannot open its file is
-//   not told at the open (ST5: "a file that cannot be opened").
+//   not told at the open (ST5: "a file that cannot be opened");
+// - `memory-threaded`: a database in memory is opened on a thread of its own, each statement a hop for nothing (ST6:
+//   "a database in memory was opened on a thread of its own").
 // A control runs each check unmutated first; a crash, a timeout or no verdict is a harness error. Self-test: a commit in flight
 // no longer marks the connection busy, which ST3 alone checks: judged by ST1, it must be reported not caught.
 // `--check`: only that each edit applies once. Run after `npm run build`: node test/sqlite-thread-mutants.mjs [--check] [log dir].
@@ -23,13 +25,14 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const TEST = "dist/test/sqlite-thread.js"
 const THREAD = "dist/src/sqlite-thread.js"
 const WORKER = "dist/src/sqlite-worker.js"
-const targets = { ST1: { test: TEST, check: "ST1", style: "tap" }, ST5: { test: TEST, check: "ST5", style: "tap" } }
+const targets = { ST1: { test: TEST, check: "ST1", style: "tap" }, ST5: { test: TEST, check: "ST5", style: "tap" }, ST6: { test: TEST, check: "ST6", style: "tap" } }
 const mutants = [
   { name: "stale-notify", target: "ST1", file: THREAD, edits: [["while (Atomics.load(signal, 0) === 0)\n            Atomics.wait(signal, 0, 0);", "if (Atomics.load(signal, 0) === 0)\n            Atomics.wait(signal, 0, 0);"]], expect: "lateNotify:" },
   { name: "reply-not-awaited", target: "ST1", file: THREAD, edits: [["while (got === undefined && Atomics.load(signal, 0) === 1) {", "while (false) {"]], expect: "lateReply:" },
   { name: "request-not-awaited", target: "ST1", file: WORKER, edits: [["if (++n % 64 === 0)\n                pause(0.02);", "handled = Atomics.load(signal, 1);"]], expect: "lateRequest: no answer within its deadline" },
   { name: "thread-given-eval-options", target: "ST5", file: THREAD, edits: [["execArgv: threadArgv()", "execArgv: process.execArgv"]], expect: "a process run with --input-type" },
   { name: "start-not-awaited", target: "ST5", file: THREAD, edits: [["started(signal, ended, worker);", ""]], expect: "a file that cannot be opened" },
+  { name: "memory-threaded", target: "ST6", file: THREAD, edits: [["if (options.inline === true)\n        return here(path);", ""]], expect: "a database in memory was opened on a thread of its own" },
   { name: "self-test-not-busy", target: "ST1", file: THREAD, edits: [["get pending() { return waiting.size > 0; }", "get pending() { return false; }"]], expect: "lateNotify:", selfTest: true }
 ]
 const args = process.argv.slice(2)

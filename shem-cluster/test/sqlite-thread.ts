@@ -18,6 +18,9 @@
  * - ST5 the thread starts as its process runs: in a process run with `--input-type=module -e` (as lock-turn's other
  *   process is), whose options a thread refuses and failed with before its own code ran, its asker waiting for ever,
  *   a connection opens and answers; and a thread that cannot open its file says so, its opener never waiting.
+ * - ST6 a database in memory, which syncs nothing, is opened on the asker's own thread (`inline`), as the provider
+ *   opens one: no thread's hop for each statement (a statement 8.6 µs on a thread, 3.3 µs here), whose cost under
+ *   load made pre-read's states in memory say nothing for 4.4 s; a file's connection is on a thread of its own.
  *
  * Each case of ST1 runs in a process of its own (`--case`), so a hang is that process's, ended at its deadline:
  * 200 statements, each quirk 2 ms, take 0.6 s alone at most (measured 0.45 s); the deadline is the test runner's rule
@@ -28,9 +31,9 @@
  * The thread-start bound ST5 meets (`START` in `sqlite-thread.ts`, 10 s) bounds only a thread that will never start,
  * such as one given options it refuses. What a start waits on is the thread's creation, the load of
  * `sqlite-worker.js` and the process's preloads, and the file's open, which reads its header and takes no lock and
- * makes no sync. Measured: 14 ms median and 19 ms at most at load 8 on 32 cores; 17 ms and 29 ms at load 18, beside
- * the full suite. A bound near those, one that merely passes here, would fail a healthy start slowed by heavier load
- * (page faults, a disk queue for the module's read), which is not a defect. 10 s is about 340 times the worst start
+ * makes no sync. Measured: 14 ms median and 19 ms at most at load 8 on 32 cores; 17 ms median at load 18 and 77 ms at
+ * most at load 14, beside the full suite. A bound near those, one that merely passes here, would fail a healthy start
+ * slowed by heavier load (page faults, a disk queue for the module's read), which is not a defect. 10 s is about 130 times the worst start
  * measured, and under a lease (15 s), so a thread that never starts is reported as that, by the open, before anything
  * the process would hold could lapse.
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
@@ -40,6 +43,9 @@ import { spawnSync } from "node:child_process"
 import { availableParallelism, loadavg, tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { Context, Effect, Layer } from "effect"
+import * as SqlClient from "effect/sql/SqlClient"
+import * as ShemCluster from "../src/shem-cluster.js"
 import * as SqliteThread from "../src/sqlite-thread.js"
 import { tempDir } from "./temp.js"
 
@@ -201,6 +207,33 @@ await check("ST5 the thread starts as its process runs, and one that cannot star
   const took = Math.round(performance.now() - t)
   assert.ok(e instanceof Error && /ended before it started: the thread could not open/.test(e.message), `a file that cannot be opened: ${String(e)}`)
   return `--input-type: answered; a file that cannot be opened, in ${took} ms: ${e.message.split("\n")[0]}`
+})
+
+await check("ST6 a database in memory is opened on the asker's thread, a file on a thread of its own", async () => {
+  const m = SqliteThread.open(":memory:", { inline: true })
+  assert.equal(m.threaded, false, "a database in memory was opened on a thread of its own")
+  m.exec("create table t (k integer primary key)")
+  m.exec("begin immediate")
+  m.prepare("insert into t (k) values (?)").run(1)
+  await m.later("commit")
+  assert.equal((m.prepare("select count(*) as n from t").get() as { n: number }).n, 1)
+  m.close()
+  // (as the provider opens each: its `opened` hook hands over the connection)
+  const opened = new Map<string, SqliteThread.Connection>()
+  const hooks = globalThis as { [k: symbol]: unknown }
+  hooks[Symbol.for("shem/cluster/testing")] = { opened: (path: string, db: SqliteThread.Connection) => { opened.set(path, db) } }
+  const file = join(dir, "st6.db")
+  try {
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      for (const path of [":memory:", file]) {
+        const ctx = yield* Layer.build(ShemCluster.sqliteClient(path))
+        yield* Context.get(ctx, SqlClient.SqlClient).unsafe("select 1")
+      }
+    })))
+  } finally { delete hooks[Symbol.for("shem/cluster/testing")] }
+  assert.equal(opened.get(":memory:")?.threaded, false, "the provider opened a database in memory on a thread of its own")
+  assert.equal(opened.get(file)?.threaded, true, "the control: the provider opened a file on the asker's thread")
+  return "in memory: the asker's thread; a file: its own"
 })
 
 process.exit(failed ? 1 : 0)

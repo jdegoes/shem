@@ -178,6 +178,30 @@ delivers it to the runner that holds the actor's shard.
   answers against `node:sqlite`'s (ST1 to ST4), and
   `test/sqlite-thread-mutants.mjs`, in `npm test`, removes each wait and
   is caught by ST1.
+  Commits are made on that thread with the event loop free: a commit's
+  sync to stable storage (`synchronous = FULL`, `fullfsync`) took 200 to
+  600 ms on a loaded disk, and on the event loop it stopped every fiber
+  of the runner. This covers the store's writes, the SQL client's
+  transactions and group commits, and its writes made outside a
+  transaction, which now run in a transaction of their own. Durability
+  is as before: a write is answered only once its commit has landed, and
+  the file's write lock is let go only then (decision 768, amending
+  434). While a commit is in flight the store reads its own waiting
+  writes, a plain `select` of the SQL client reads what is committed on
+  a second, read-only connection, and any other statement waits for the
+  commit. A database in memory syncs nothing and stays on the asker's
+  thread. `test/commit-thread.ts` checks the event loop during a commit
+  made slow on purpose for each kind of commit (CT1). It kills a process
+  before a commit runs, and after it lands but before its answer, and
+  finds nothing answered lost (CT2). It checks reads while a commit is
+  in flight (CT3). `test/commit-thread-mutants.mjs`, in `npm test`, makes
+  commits on the event loop again and answers writes before their
+  commits, and each is caught. `test/properties-commit-thread.ts`
+  enumerates interleavings of commits in flight with a busy file, the
+  SQL client's writers, the store's writes and crashes (its fast variant
+  in `npm test`, all 106 shapes and 9 crash shapes, each killed early
+  and once an op is answered, in
+  `npm run properties`).
   A `Store` write waits for another process's write lock without
   blocking the event loop: each is tried with no busy timeout and again
   every 2 ms, the store's writes in order behind it, the store reading

@@ -2889,6 +2889,9 @@ interface OpenFile {
   readonly overlay: Map<string, { readonly write: StoreWrite; readonly value: string | undefined }>
   /** The next try of the first write, while the file is busy. */
   retry: ReturnType<typeof setTimeout> | undefined
+  /** How many writes at the queue's head are made one at a time, each in its own transaction: those of a batch that
+   *  failed (`batch`). */
+  alone: number
   /** The file's write lock taken in turn with other processes (`Turn`). */
   readonly turn: Turn
   /** The SQL client's transaction a fiber is in (Effect SQL's `TransactionConnection`, this file's): a `Store` write
@@ -2963,10 +2966,13 @@ interface Turn {
   readonly yields: () => boolean
   readonly close: () => void
 }
+/** Whether `path` names a file on disk: not a database in memory, or a temporary one (no other process's, and syncing
+ *  nothing). */
+const onDisk = (path: string): boolean => path !== "" && path !== ":memory:" && !path.startsWith("file::memory:")
 const turnOf = (path: string): Turn => {
   const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs")
   // (a database in memory, or a temporary one, is no other process's: no turn to take)
-  const shared = path !== "" && path !== ":memory:" && !path.startsWith("file::memory:")
+  const shared = onDisk(path)
   let fd: number | undefined
   try { if (shared) { fd = fs.openSync(`${path}${TURN_SUFFIX}`, "a+"); if (fs.fstatSync(fd).size === 0) fs.writeSync(fd, "0".padEnd(16), 0) } } catch { fd = undefined }
   // (positioned writes and reads of 16 bytes at the file's start: no open, no truncation, page cache only; the file
@@ -3019,7 +3025,7 @@ const openFile =(path: string): Effect.Effect<OpenFile, never, Scope.Scope> => E
   if (f === undefined) {
     // (on a thread of its own, ticket 113: its statements answered as `node:sqlite` answers them, a commit's sync made
     // there; `sqlite-thread.ts`)
-    const db = SqliteThread.open(path)
+    const db = SqliteThread.open(path, { inline: !onDisk(path) })
     db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`)
     toWal(db)
     // (a commit is on stable storage before it is answered: `synchronous = FULL`, SQLite's default, set here so that no
@@ -3029,13 +3035,20 @@ const openFile =(path: string): Effect.Effect<OpenFile, never, Scope.Scope> => E
     db.exec("pragma synchronous = full")
     db.exec("pragma fullfsync = 1")
     leaseTesting()?.opened?.(path, db)
-    f = { key, db, users: 0, client: undefined, joined: [], writes: [], overlay: new Map(), retry: undefined, turn: turnOf(path), transaction: SqlClient.TransactionConnection(--transactionIds) }
+    f = { key, db, users: 0, client: undefined, joined: [], writes: [], overlay: new Map(), retry: undefined, alone: 0, turn: turnOf(path), transaction: SqlClient.TransactionConnection(--transactionIds) }
     openFiles.set(key, f)
+    // (the store's writes waiting made once a commit in flight, the SQL client's, has landed)
+    const opened = f
+    db.whenIdle(() => { if (openFiles.get(key) === opened) pump(opened) })
   }
   f.users++
   return f
-}), (f) => Effect.sync(() => {
-  if (--f.users > 0) return
+}), (f) => Effect.suspend(() => --f.users > 0 ? Effect.void : closeFile(f)))
+/** A file no longer used closed, once no commit is in flight on it (which answers its own writes: refused here, one
+ *  could land after); not if it was opened again meanwhile. */
+const closeFile = (f: OpenFile): Effect.Effect<void> => Effect.suspend(() => {
+  if (f.users > 0) return Effect.void
+  if (f.db.pending) return Effect.andThen(Effect.promise(() => f.db.idle()), closeFile(f))
   openFiles.delete(f.key)
   // (writes not made by then are refused: the file is closed under them, as a process ending stops them)
   if (f.retry !== undefined) { clearTimeout(f.retry); f.retry = undefined }
@@ -3044,7 +3057,8 @@ const openFile =(path: string): Effect.Effect<OpenFile, never, Scope.Scope> => E
   for (const w of left) w.done?.(false, new Error(`the store's file closed before ${w.entry} was written`))
   f.turn.close()
   f.db.close()
-}))
+  return Effect.void
+})
 /**
  * A write of the `Store`, as an Effect: made in order after the writes before it. Made at once if none waits and the
  * file is free, so the Effect completes synchronously (as a write to the memory store does). While another process
@@ -3084,29 +3098,29 @@ const enqueue = (f: OpenFile, w: StoreWrite): void => {
   pump(f)
 }
 /**
- * Make the waiting writes, in order, until none is left or the file is busy (then tried again after a pause). A write's
- * `done` may resume code that writes again, in it: that write, the queue's head once the one done is off it, is made at
- * once (a nested pump), so a write to a free file still completes synchronously after the file was busy. Several
- * waiting, outside the SQL client's transaction, are made in one transaction (`batch`): one commit, the costly part.
+ * Make the waiting writes, in order, until none is left or the file is busy (then tried again after a pause). Inside
+ * the SQL client's transaction each is made in it at once (`joined`). Outside one, the writes waiting are made in one
+ * transaction of their own (`batch`), whose commit, the costly part, its sync, runs on the connection's thread
+ * (`later`, ticket 113): the event loop runs meanwhile, the writes wait in the queue, read as they will be
+ * (`overlay`), and each is answered once the commit has landed. A write made while a commit is in flight waits behind
+ * it, as behind a busy file; the commit's end makes the next. (A write to a free file completed synchronously, its
+ * commit's sync on the event loop: under load the loop stopped 229 to 463 ms a commit, ticket 113.)
  */
 const pump = (f: OpenFile): void => {
+  // (a commit in flight: the next writes made once it ends, `batch`)
+  if (f.db.pending) return
   // (the lock left to another process waiting for it, this process having just let it go: tried once it is taken)
   if (f.writes.length > 0 && f.retry === undefined && !f.db.isTransaction && f.turn.yields()) { f.retry = setTimeout(() => { f.retry = undefined; pump(f) }, BUSY_PAUSE); return }
-  if (f.writes.length > 1 && f.retry === undefined && !f.db.isTransaction && !batch(f)) return
-  // (and stopped if a nested pump found the file busy: the retry it set goes on)
-  while (f.writes.length > 0 && f.retry === undefined) {
+  if (f.writes.length > 0 && f.retry === undefined && !f.db.isTransaction) { batch(f); return }
+  // (and stopped if a nested pump found the file busy, or began a commit: the retry it set, or the commit, goes on)
+  while (f.writes.length > 0 && f.retry === undefined && f.db.isTransaction && !f.db.pending) {
     const w = f.writes[0]!
     let ok = true, error: unknown
     try {
-      if (f.db.isTransaction) {
-        w.make(); (f.joined[f.joined.length - 1] ?? (f.joined[0] = [])).push(w)
-        // (answered once the transaction commits, `joinedOf`)
-        if (!w.own) { f.writes.shift(); if (f.overlay.get(w.entry)?.write === w) f.overlay.delete(w.entry); continue }
-      }
-      else {
-        f.db.exec("pragma busy_timeout = 0")
-        try { w.make(); f.turn.took(); f.turn.released() } finally { f.db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) }
-      }
+      w.make(); (f.joined[f.joined.length - 1] ?? (f.joined[0] = [])).push(w)
+      // (answered once the transaction commits, `joinedOf`; read as it will be until then, `overlay`: a read made
+      // while its commit is in flight is made on the reading connection, which does not see it yet)
+      if (!w.own) { f.writes.shift(); continue }
     } catch (e) {
       if (isBusy(e)) {
         // (the retry set first: a write swept out may resume code that writes again, which then waits behind it)
@@ -3118,55 +3132,74 @@ const pump = (f: OpenFile): void => {
       ok = false; error = e
     }
     f.writes.shift()
-    if (f.overlay.get(w.entry)?.write === w) f.overlay.delete(w.entry)
+    if (!ok && f.overlay.get(w.entry)?.write === w) f.overlay.delete(w.entry)
     try { w.done?.(ok, error) } catch (e) { console.error(`after a store write: ${e instanceof Error ? e.message : String(e)}`) }
   }
 }
 /**
- * Make every write waiting, in order, in one transaction, its own `BEGIN IMMEDIATE` to `COMMIT`, then tell each its
- * outcome: one commit for them all. Each was its own commit, and on a loaded disk a commit's fsync held the file's write
- * lock 200 to 600 ms: in ticket 27 under load the file's lock was held 98% of the time, the store's writes a fifth of
- * it, two in three of them made one after another from one queue (`test/store-busy.ts` SB-6). A write refused
- * (`Fenced`), or a swap whose entry was not what it expected (`NotSwapped`), is refused alone, its statement having
- * changed nothing; on any other failure the transaction is rolled
- * back and the writes are made one at a time, as before. Answers false if the file was busy (a retry is set).
+ * Make the writes waiting, in order, in one transaction, its own `BEGIN IMMEDIATE` to `COMMIT`, then tell each its
+ * outcome once the commit has landed: one commit for them all. Each was its own commit, and on a loaded disk a commit's
+ * fsync held the file's write lock 200 to 600 ms: in ticket 27 under load the file's lock was held 98% of the time, the
+ * store's writes a fifth of it, two in three of them made one after another from one queue (`test/store-busy.ts`
+ * SB-6). A write refused (`Fenced`), or a swap whose entry was not what it expected (`NotSwapped`), is refused alone, its
+ * statement having changed nothing; on any other failure the transaction is rolled back and the writes are made one at
+ * a time (`alone`), each its own transaction, told its own failure. The commit runs on the connection's thread
+ * (`later`): the writes stay at the queue's head, read as they will be, until it ends; then they are answered, and the
+ * next are made. If the file is busy, a retry is set.
  */
-const batch = (f: OpenFile): boolean => {
+const batch = (f: OpenFile): void => {
   const db = f.db
-  // (a file closed meanwhile, or any failure but a busy file: the writes made one at a time, each told its failure)
-  try { db.exec("pragma busy_timeout = 0") } catch { return true }
-  try {
-    try { db.exec("begin immediate") } catch (e) {
-      if (!isBusy(e)) return true
-      f.turn.waiting()
-      f.retry = setTimeout(() => { f.retry = undefined; pump(f) }, BUSY_PAUSE)
-      sweep(f)
-      return false
-    }
-    f.turn.took()
-    const made = f.writes.slice()
-    const outcomes: Array<unknown> = []
-    try {
-      for (const w of made) {
-        try { w.make(); outcomes.push(undefined) } catch (e) {
-          if (!(e instanceof Fenced || e instanceof NotSwapped)) throw e
-          outcomes.push(e)
-        }
-      }
-      db.exec("commit")
-      f.turn.released()
-    } catch {
-      // (made one at a time instead, each with its own outcome)
-      try { if (db.isTransaction) db.exec("rollback") } catch { /* (closed: made one at a time, each failing) */ }
-      return true
-    }
+  const restore = () => { try { db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) } catch { /* (closed) */ } }
+  // (the first write alone: after a batch that failed, each of its writes in turn)
+  const single = f.alone > 0
+  const count = single ? 1 : f.writes.length
+  /** Each made one told `outcome`, off the queue and the overlay. */
+  const answer = (made: ReadonlyArray<StoreWrite>, outcomes: ReadonlyArray<unknown>, failure?: unknown) => {
+    if (single) f.alone--
     f.writes.splice(0, made.length)
     for (const w of made) if (f.overlay.get(w.entry)?.write === w) f.overlay.delete(w.entry)
     made.forEach((w, i) => {
-      try { w.done?.(outcomes[i] === undefined, outcomes[i]) } catch (e) { console.error(`after a store write: ${e instanceof Error ? e.message : String(e)}`) }
+      const e = failure ?? outcomes[i]
+      try { w.done?.(e === undefined, e) } catch (x) { console.error(`after a store write: ${x instanceof Error ? x.message : String(x)}`) }
     })
-    return true
-  } finally { try { db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) } catch { /* (closed) */ } }
+  }
+  const head = f.writes.slice(0, count)
+  // (a file closed meanwhile: each told its failure)
+  try { db.exec("pragma busy_timeout = 0") } catch (e) { answer(head, [], e); return }
+  try { db.exec("begin immediate") } catch (e) {
+    restore()
+    if (!isBusy(e)) { answer(head.slice(0, 1), [], e); return pump(f) }
+    f.turn.waiting()
+    f.retry = setTimeout(() => { f.retry = undefined; pump(f) }, BUSY_PAUSE)
+    sweep(f)
+    return
+  }
+  f.turn.took()
+  const made = head
+  const outcomes: Array<unknown> = []
+  /** The transaction failed: rolled back, its writes made one at a time; a write alone is told its failure. */
+  const failed = (e: unknown) => {
+    try { if (db.isTransaction) db.exec("rollback") } catch { /* (closed: each failing on its own) */ }
+    restore()
+    f.turn.released()
+    if (made.length > 1) f.alone = made.length
+    else answer(made, [], e)
+    pump(f)
+  }
+  try {
+    for (const w of made) {
+      try { w.make(); outcomes.push(undefined) } catch (e) {
+        if (!(e instanceof Fenced || e instanceof NotSwapped)) throw e
+        outcomes.push(e)
+      }
+    }
+  } catch (e) { return failed(e) }
+  restore()
+  db.later("commit").then(() => {
+    f.turn.released()
+    answer(made, outcomes)
+    pump(f)
+  }, failed)
 }
 /** Refuse every waiting write that can no longer be made (`lapsed`), keeping the overlay to the writes left. */
 const sweep = (f: OpenFile): void => {
@@ -3246,6 +3279,8 @@ const Ahead = Context.Reference<boolean>("shem/cluster/ahead", { defaultValue: (
 const Joinable = Context.Reference<boolean>("shem/cluster/joinable", { defaultValue: () => false })
 const plainRead = (sql: string): boolean => /^\s*select\b/i.test(sql)
 /** Whether a statement takes the write lock: a write, or a transaction's begin. */
+/** Whether a statement begins or ends a transaction or a savepoint (not a write of its own). */
+const control = (q: string): boolean => /^(BEGIN|SAVEPOINT|COMMIT|END|ROLLBACK|RELEASE)\b/i.test(q)
 const writesOf = (sql: string): boolean => /^\s*with\b/i.test(sql) ? /\b(insert|update|delete|replace)\b/i.test(sql) : !/^\s*(select|pragma)\b/i.test(sql)
 /**
  * The file's one connection, held by one statement or transaction at a time (the semaphore of the SQL client's
@@ -3268,7 +3303,7 @@ const writesOf = (sql: string): boolean => /^\s*with\b/i.test(sql) ? /\b(insert|
  * go (`test/lock-ops.ts` LO8, LO9, LO10). Work lent it gives it back between its own tries once the lender's pause is
  * over, so no statement waits past its own deadline for what it lends (`pause`, LO18).
  */
-const connectionLock = () => {
+const connectionLock = (busyUntil: () => Promise<void> | undefined = () => undefined) => {
   let held: "normal" | "urgent" | undefined
   // (the holder pausing between tries, outside a transaction: the connection lent meanwhile, by a normal holder to
   // urgent work and plain reads, by an urgent one to plain reads)
@@ -3318,6 +3353,10 @@ const connectionLock = () => {
     onRelease()
     const trace = leaseTesting()?.trace
     if (trace !== undefined && performance.now() - since > 200) trace(`conn ${held} held ${Math.round(performance.now() - since)}ms, ${count} statement(s) [${notes.join(" | ")}], waiting ${normal.length} normal ${urgent.length} urgent`)
+    // (a commit still in flight on the connection, the group's left open, `onRelease`: given to the next once it has
+    // landed, ticket 113)
+    const inFlight = busyUntil()
+    if (inFlight !== undefined) { void inFlight.then(() => { held = undefined; next() }); return }
     held = undefined
     next()
   })
@@ -3363,6 +3402,8 @@ const connectionLock = () => {
     onRelease: (f: () => void) => { onRelease = f },
     /** Whether the connection is lent now (to the work running). */
     lending: () => lent !== undefined,
+    /** Whether urgent work holds the connection now (`Urgent`). */
+    holdingUrgent: () => held === "urgent",
     /** The connection handed, by the holder committing a group's member, to the waiter `next` would give it to next,
      *  if that is a write (`Joinable`): the holder then lets nothing go, and the waiter joins the group. False if the
      *  next waiter is none, or no write (a plain read never runs inside an open transaction), or the connection is
@@ -3436,7 +3477,9 @@ const joinedOf = (f: OpenFile) => {
     // (a write not yet answered is answered once made again; one answered, its fiber's own, is only made)
     const remade: Array<StoreWrite> = ws.map((w) => ({ ...(!w.own ? { entry: w.entry, value: w.value, make: w.make, done: w.done, lapsed: w.lapsed } : { entry: w.entry, value: w.value, make: w.make, done: (ok: boolean, e?: unknown) => { if (!ok && !(e instanceof Fenced || e instanceof NotSwapped)) console.error(`the store's write of ${w.entry}, made again after a rollback, was refused: ${e instanceof Error ? e.message : String(e)}`) } }), ...(w.conditional ? { conditional: w.conditional } : {}) }))
     f.writes.unshift(...remade)
-    for (const w of remade) if (!w.conditional && !f.overlay.has(w.entry)) f.overlay.set(w.entry, { write: w, value: w.value })
+    // (each read as it will be once made again: unless a later write of its entry waits, which the overlay holds)
+    const before = new Set<StoreWrite>(ws)
+    for (const w of remade) { const o = f.overlay.get(w.entry); if (!w.conditional && (o === undefined || before.has(o.write))) f.overlay.set(w.entry, { write: w, value: w.value }) }
     pump(f)
   }
   return {
@@ -3446,6 +3489,8 @@ const joinedOf = (f: OpenFile) => {
     end: (committed: boolean) => {
       const all = f.joined.flat(); f.joined = []
       if (!committed) return again(all)
+      // (durable now: read from the file, the overlay left to writes still waiting)
+      for (const w of all) if (f.overlay.get(w.entry)?.write === w) f.overlay.delete(w.entry)
       for (const w of all) if (!w.own) { try { w.done?.(true) } catch (e) { console.error(`after a store write: ${e instanceof Error ? e.message : String(e)}`) } }
     }
   }
@@ -3537,22 +3582,31 @@ const connectionOf = (db: SqliteThread.Connection, lock: ConnectionLock, turn: T
     let outcome: { readonly error: unknown } | undefined
     let answer: ((error: unknown) => void) | undefined
     g.deferred.push((error) => { outcome = { error }; answer?.(error) })
-    if (g.size < GROUP_MAX && performance.now() - g.since < GROUP_SPAN && lock.handOff()) {
+    // (urgent work committing a group hands the connection on to nothing: its answer waits for the group's commit, and
+    // so for every member after it. A lease refresh that began a group, with 1 s transactions queued behind it, waited
+    // for the next to join and end, its answer a second late, and the next refresh, single, was not made: the shard
+    // lapsed, `test/lock-ops.ts` LO7, once the commit was made with the event loop free, ticket 113)
+    if (g.size < GROUP_MAX && performance.now() - g.since < GROUP_SPAN && !lock.holdingUrgent() && lock.handOff()) {
       g.size++
       if (outcome !== undefined) return answered(outcome.error)
       return Effect.callback<any, SqlError>((resume) => { answer = (error) => resume(answered(error)) })
     }
     g.deferred.pop()
     group = undefined
-    let error: unknown
-    try { db.exec("COMMIT"); joined.end(true) } catch (cause) {
-      error = cause
-      try { if (db.isTransaction) db.exec("ROLLBACK") } catch { /* (nothing left open) */ }
-      joined.end(false)
+    // (its commit, and sync, on the connection's thread: every member answered once it has landed, the event loop
+    // free meanwhile, the connection held by this holder until then)
+    return Effect.callback<any, SqlError>((resume) => { commitLater(g.deferred, (error) => resume(answered(error))) })
+  }
+  /** The group's commit made on the connection's thread; `then` told its failure, if any, once its members are. */
+  const commitLater = (deferred: ReadonlyArray<(error: unknown) => void>, then?: (error: unknown) => void) => {
+    const ended = (error: unknown) => {
+      if (error !== undefined) { try { if (db.isTransaction) db.exec("ROLLBACK") } catch { /* (nothing left open) */ } }
+      joined.end(error === undefined)
+      turn.released()
+      for (const d of deferred) d(error)
+      then?.(error)
     }
-    turn.released()
-    for (const d of g.deferred) d(error)
-    return answered(error)
+    db.later("COMMIT").then(() => ended(undefined), (cause) => ended(cause))
   }
   // (the connection let go with a group open: by work handed it that never joined, or a member that never ended)
   lock.onRelease(() => {
@@ -3560,14 +3614,8 @@ const connectionOf = (db: SqliteThread.Connection, lock: ConnectionLock, turn: T
     if (member) { try { db.exec("ROLLBACK TO shem_member"); joined.rollback(); db.exec("RELEASE shem_member"); joined.release() } catch { /* (lost below) */ } member = false }
     const g = group
     group = undefined
-    let error: unknown
-    try { db.exec("COMMIT"); joined.end(true) } catch (cause) {
-      error = cause
-      try { if (db.isTransaction) db.exec("ROLLBACK") } catch { /* (nothing left open) */ }
-      joined.end(false)
-    }
-    turn.released()
-    for (const d of g.deferred) d(error)
+    // (the connection given to no one until it has landed, `connectionLock`'s release)
+    commitLater(g.deferred)
   })
   /** A statement of the group failed, and SQLite rolled the whole transaction back (a full disk, an I/O error): every
    *  member committed in it fails with it, its `Store` writes are made again. */
@@ -3621,6 +3669,8 @@ const connectionOf = (db: SqliteThread.Connection, lock: ConnectionLock, turn: T
     // (for the test hook: how the statement's last try ran)
     let path = "single"
     const go = (first: boolean): Effect.Effect<any, SqlError> => Effect.suspend(() => {
+      // (a commit in flight on the connection, the store's: made once it has landed)
+      if (db.pending) return Effect.andThen(Effect.promise(() => db.idle()), go(first))
       // (checked at each try: a statement that waited between tries for another process's lock may be handed the
       // connection by a group's member as its next, and is then a member too. Checked once, as it was asked, such a
       // statement made its next try raw inside the open group: a write answered before the group committed, a begin
@@ -3628,6 +3678,13 @@ const connectionOf = (db: SqliteThread.Connection, lock: ConnectionLock, turn: T
       if (group !== undefined) { path = member ? "group-member" : writes ? "group-statement" : "group-read"; return grouped(sql, params, how, safe, writes, fiber) }
       if (db.isTransaction) {
         path = "transaction"
+        // (its commit, and sync, on the connection's thread, the event loop free meanwhile)
+        if (/^COMMIT$/i.test(q)) return Effect.callback<any, SqlError>((resume) => {
+          db.later(sql).then(() => { joined.end(true); turn.released(); resume(Effect.succeed([])) }, (cause) => {
+            if (!db.isTransaction) { joined.end(false); turn.released() }
+            resume(Effect.fail(failed(cause)))
+          })
+        })
         try {
           const a = once(sql, params, how, safe)
           if (/^SAVEPOINT\b/i.test(q)) joined.open()
@@ -3646,6 +3703,31 @@ const connectionOf = (db: SqliteThread.Connection, lock: ConnectionLock, turn: T
       // (the lock left to another process waiting for it, this one having just let it go)
       if (first && writes && turn.yields()) return Effect.andThen(lock.pause(realSleep(BUSY_PAUSE)), go(true))
       db.exec("pragma busy_timeout = 0")
+      // (a write made outside a transaction: in one of its own, committed, and synced, on the connection's thread, the
+      // event loop free meanwhile; made alone, it committed as it ran, its sync on the event loop, ticket 113)
+      if (writes && !control(q)) {
+        try { db.exec("BEGIN IMMEDIATE") } catch (cause) {
+          db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`)
+          if (isBusy(cause) && performance.now() < until) { turn.waiting(); return Effect.andThen(lock.pause(realSleep(BUSY_PAUSE)), go(false)) }
+          return Effect.fail(failed(cause))
+        }
+        turn.took()
+        let a: unknown
+        try { a = once(sql, params, how, safe) } catch (cause) {
+          try { if (db.isTransaction) db.exec("ROLLBACK") } catch { /* (rolled back by SQLite) */ }
+          db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`)
+          turn.released()
+          return Effect.fail(failed(cause))
+        }
+        db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`)
+        return Effect.callback<any, SqlError>((resume) => {
+          db.later("COMMIT").then(() => { turn.released(); resume(Effect.succeed(a)) }, (cause) => {
+            try { if (db.isTransaction) db.exec("ROLLBACK") } catch { /* (rolled back by SQLite) */ }
+            turn.released()
+            resume(Effect.fail(failed(cause)))
+          })
+        })
+      }
       try {
         const a = once(sql, params, how, safe)
         if (writes || db.isTransaction) turn.took()
@@ -3683,7 +3765,7 @@ const connectionOf = (db: SqliteThread.Connection, lock: ConnectionLock, turn: T
 /** The file's SQL client: made once per file in this process, on its one connection. */
 const clientOf = (f: OpenFile): SqlClient.SqlClient => {
   if (f.client !== undefined) return f.client
-  const lock = connectionLock()
+  const lock = connectionLock(() => f.db.pending ? f.db.idle() : undefined)
   const connection = connectionOf(f.db, lock, f.turn, joinedOf(f))
   const acquirers = SqlClient.makeSqliteAcquirers({ connection: Effect.succeed(connection), semaphore: lock as unknown as Semaphore.Semaphore, isTransaction: (c) => c.isTransaction() })
   // (a statement outside a transaction takes the connection knowing its SQL: a plain read, `PlainRead`, is lent it; a
@@ -4062,8 +4144,9 @@ const leased = (runner: string, lease: number, interval: number): Layer.Layer<Ru
         const asked = [...shardIds]
         // (the liveness probe Effect Cluster sends while lock storage is unhealthy: answered by storage itself)
         // (the liveness probe, and the heartbeat of a runner holding no shard: a lock operation like any other)
-        // (answered at once, without waiting for the heartbeat or refresh it starts, which on a free file ends as it
-        // starts, so its answer includes it: a refresh that waited was beaten by Effect Cluster's deadline whenever the
+        // (answered at once, without waiting for the heartbeat or refresh it starts, from those that have ended (the
+        // runner's registration among them): one on a free file ends once its commit lands, decision 768. A refresh that
+        // waited was beaten by Effect Cluster's deadline whenever the
         // event loop stalled past it, and an overrun there releases every shard the runner holds (`test/lock-ops.ts`
         // LO11); an answer made without yielding cannot be, as Effect's timeout forks the effect first and runs it at
         // once, starting its timer only if it has not ended)
@@ -4139,6 +4222,11 @@ export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => La
   f.db.exec("create table if not exists shem_actors (id text primary key, snapshot text not null, created integer, active integer)")
   f.db.exec("create table if not exists shem_runtime (k text primary key, v text not null)")
   f.db.exec("create table if not exists shem_fence (shard text primary key, taker text not null, gen integer not null)")
+  // (submitted calls' deadlines, by shard: `DueIndex`, ticket 32. Made here, in the schema's write, and not on the
+  // connection after it: there it was a write of its own made synchronously, outside the queue, which a commit in
+  // flight on the connection refuses (`Busy`), and its commit synced on the event loop, ticket 113)
+  f.db.exec("create table if not exists shem_due (handle text primary key, shard text not null, until integer not null)")
+  f.db.exec("create index if not exists shem_due_shard_until on shem_due (shard, until)")
   // (each entry's first and last write's times, ticket 65, set by the statement that writes it)
   stampColumns(f.db)
 })), () => {
@@ -4154,9 +4242,7 @@ export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => La
   const putFenced = db.prepare("insert into shem_actors (id, snapshot, created, active) select ?, ?, ?, ? where (select gen from shem_fence where shard = ?) = ? on conflict(id) do update set snapshot = excluded.snapshot, active = excluded.active")
   const delFenced = db.prepare("delete from shem_actors where id = ? and (select gen from shem_fence where shard = ?) = ?")
   const genOf = db.prepare("select gen from shem_fence where shard = ?")
-  // (submitted calls' deadlines, by shard: `DueIndex`, ticket 32)
-  db.exec("create table if not exists shem_due (handle text primary key, shard text not null, until integer not null)")
-  db.exec("create index if not exists shem_due_shard_until on shem_due (shard, until)")
+  // (submitted calls' deadlines, by shard: `DueIndex`, ticket 32; the table made with the schema)
   const putDue = db.prepare("insert into shem_due (handle, shard, until) values (?, ?, ?) on conflict(handle) do update set shard = excluded.shard, until = excluded.until")
   const delDue = db.prepare("delete from shem_due where handle = ?")
   // (the marks of many shards read in one statement a chunk of them, through the index by shard and deadline,
@@ -4337,29 +4423,34 @@ export const collectionsForTesting = { runs: 0 }
 /**
  * One collection, at `now` (ms since the epoch): the messages processed before `now - retention`, by their ids'
  * snowflake time, deleted with their replies. `"made"`; or why it was not: the SQL client's transaction open on this
- * same connection (`"transaction"`), or SQLite's error (the tables not made yet, another process writing), and the
- * runner's next collection is the next try (none is made again here). Time is its parameter, so a test runs one at a
- * time it chooses (`collectOnceForTesting`).
+ * same connection (`"transaction"`), a commit in flight on it (`"commit in flight"`), or SQLite's error (the tables
+ * not made yet, another process writing), and the runner's next collection is the next try (none is made again here).
+ * Its commit, and sync, runs on the connection's thread (ticket 113), answered once it has landed. Time is its
+ * parameter, so a test runs one at a time it chooses (`collectOnceForTesting`).
  */
-const collectOnce = (db: SqliteThread.Connection, now: number, retention: number): string => {
+const collectOnce = (db: SqliteThread.Connection, now: number, retention: number): Promise<string> => {
   collectionsForTesting.runs++
-  if (db.isTransaction) return "transaction"
+  if (db.isTransaction) return Promise.resolve("transaction")
+  if (db.pending) return Promise.resolve("commit in flight")
   const before = Snowflake.make({ timestamp: Math.max(Snowflake.constEpochMillis, now - retention), machineId: 0 as never, sequence: 0 })
+  const said = (e: unknown) => e instanceof Error ? e.message : String(e)
   db.exec("pragma busy_timeout = 0")
   try {
     db.exec("begin immediate")
     db.prepare("delete from cluster_replies where request_id in (select id from cluster_messages where processed = 1 and id < ?)").run(before)
     db.prepare("delete from cluster_messages where processed = 1 and id < ?").run(before)
-    db.exec("commit")
-    return "made"
   } catch (e) {
     try { db.exec("rollback") } catch { /* no transaction */ }
-    return e instanceof Error ? e.message : String(e)
+    return Promise.resolve(said(e))
   } finally { db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) }
+  return db.later("commit").then(() => "made", (e) => {
+    try { if (db.isTransaction) db.exec("rollback") } catch { /* no transaction */ }
+    return said(e)
+  })
 }
 /** A runner's collector: `collectOnce` at the wall clock's time, a few times per `retention` (at most once a minute). */
 const collector = (path: string, retention: number): Layer.Layer<never> => Layer.effectDiscard(Effect.flatMap(openFile(path), (f) => Effect.acquireRelease(Effect.sync(() => {
-  const timer = setInterval(() => collectOnce(f.db, Date.now(), retention), Math.max(100, Math.min(60_000, retention / 4)))
+  const timer = setInterval(() => { void collectOnce(f.db, Date.now(), retention) }, Math.max(100, Math.min(60_000, retention / 4)))
   timer.unref()
   return timer
 }), (timer) => Effect.sync(() => { clearInterval(timer) }))))
@@ -4367,7 +4458,7 @@ const collector = (path: string, retention: number): Layer.Layer<never> => Layer
 export const collectorForTesting = collector
 /** For tests only: one collection on the file at `path`, at `now`, as a runner's collector makes it (`collectOnce`). */
 export const collectOnceForTesting = (path: string, now: number, retention: number): Effect.Effect<string> =>
-  Effect.scoped(Effect.map(openFile(path), (f) => collectOnce(f.db, now, retention)))
+  Effect.scoped(Effect.flatMap(openFile(path), (f) => Effect.promise(() => collectOnce(f.db, now, retention))))
 
 /**
  * Whether any message on `shardIds` is unprocessed and due at `now`, as Effect Cluster's message read finds them: its
