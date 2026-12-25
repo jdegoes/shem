@@ -6,8 +6,8 @@ kind: bug
 area: [provider-golem]
 assignee: agent (ticket 127 session)
 created: 2026-12-24
-updated: 2026-12-24
-decisions: [719]
+updated: 2026-12-25
+decisions: [719, 776]
 resolution: null
 closed_by: null
 ---
@@ -40,6 +40,35 @@ After ticket 139:
 - Arm `writerSeen` wherever a run is known to begin for every caller.
 - Settle what a submission's loss means for its holder: its receipt's
   record, and whoever attaches to it.
+
+## Design (decision 776, approved 2026-12-25)
+
+The coordinator took actor calls into this ticket too: an unbounded
+actor call is the hang class decision 485 closed on the other
+providers. Each path lands on its own, with a live check that freezes
+its writer, a live control longer than the bound, and a live mutant.
+
+- (a) A worker's call: the worker reads the call's lease before it
+  forks the run, which arms the bound at its begin.
+- (b) An actor call: the actor's begin of the invocation, and its
+  watch's lease reads, are its writer's signs of life.
+- (c) A submission: the actor's watch touches its running records; an
+  attach or peek that finds the writer silent past the bound answers
+  that reader the loss without storing it, so a later reader still gets
+  the real end.
+
+## Log
+
+- 2026-12-25, (a) landed. `scripts/mid-call.mjs` MC-4 (a worker's call
+  whose callee is busy from its first instant) and MC-5 (a worker's
+  80 s call to a live callee). Runs mc-f2 and mc-f3 passed all five
+  checks, the call lost after 68 s of silence. The live mutant
+  `worker-call-unarmed` (run mc-wcu) was caught: the call answered only
+  after the 108 s freeze. Run mc-f1 failed MC-4 on the harness alone
+  (it looked for the word `Unconfirmed`, but the caller's text is the
+  cause's first line, which names the reason by its detail), and
+  mc-wcu's MC-1 read the inbox only after every call was in, once the
+  slot was gone; both were fixed in the harness.
 
 ## Done when
 

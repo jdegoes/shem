@@ -1008,6 +1008,16 @@ export const fnFreeze = Fn.implement(FnFreeze)(({ ms }) => Effect.sync(() => {
   while (now - t < ms) { for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003; now = Date.now() }
   return now - t + (x === -1 ? 1 : 0)
 }))
+/** A caller in a function's worker (`scripts/mid-call.mjs`'s MC-4 and MC-5, ticket 144): it calls `fnfreeze` (`fn`
+ *  "freeze", its worker busy from its first instant for `ms`) or `fnsleep` (`fn` "sleep", a live run of `ms`) and answers
+ *  how that call ended, "ok <its result>" or "failed: <its failure>", and after how long, "<text> after <ms> ms". */
+export const FnVia = Fn.define("fnvia", { argument: { fn: Schema.String, ms: Schema.Number, run: Schema.String }, result: Schema.String })
+export const fnVia = Fn.implement(FnVia)(({ fn, ms, run }) => Effect.gen(function* () {
+  const t = Date.now()
+  const exit = fn === "freeze" ? yield* Effect.exit(Fn.client(FnFreeze)({ ms })) : yield* Effect.exit(Fn.client(FnSleep)({ run, millis: ms, step: 0 }))
+  const text = Exit.isSuccess(exit) ? `ok ${exit.value}` : `failed: ${Cause.pretty(exit.cause).split("\n")[0]}`
+  return `${text} after ${Date.now() - t} ms`
+})).pipe(Layer.provide(ShemProvider.remote({ functions: [FnFreeze, FnSleep] })))
 export const Sleeper = Actor.define("sleeper", { make: { run: Schema.String }, methods: { nap: { argument: { run: Schema.String, millis: Schema.Number, step: Schema.Number }, result: Schema.Number } } })
 export const sleeper = Actor.implement(Sleeper)({
   methods: {

@@ -3808,7 +3808,9 @@ Decision 719 amends it: it can, and the call's inbox bounds it.
   set by the router's begin fence (`fence`, as `begin`), by each lease
   read of the worker's run watch (`lease`, from a holder named
   `ShemFunction(...)`), and by each element or end the worker writes
-  (`push`, `pushAll`).
+  (`push`, `pushAll`). A call whose caller is in a worker has no begin
+  fence, so its worker reads the call's lease before it starts the run
+  (decision 776), and the bound holds from the call's begin.
 - At each poll (`poll`) or take (`take`), an inbox whose writer has
   shown none for `MID_CALL_BOUND` takes it for lost (`writerLost`,
   noting `writerLostAt`). `MID_CALL_BOUND` is `FIRST_START` plus
@@ -3825,8 +3827,6 @@ Decision 719 amends it: it can, and the call's inbox bounds it.
 - It does not cover:
   - a kept call (a submission), whose end waits for its run however
     long that takes;
-  - a call from a worker before that call's watch first reads its lease
-    (about 3.5 s in), as only the router's begin fence arms it before;
   - a call whose agents Golem cannot create at all (G34), where the
     client's own timeout ends the wait.
 - A run that keeps its worker busy in its own code for 68 s or more,
@@ -3869,6 +3869,16 @@ inbox, which exists by then: in one run, Golem took 9 s to 17 s to make
 each of a fresh inbox, claim agent and worker. The live mutant
 `poll-slow-mid-call` writes each slow poll at once: "written while the
 router held its call".
+
+MC-4 (ticket 144, decision 776) is a call from a worker: the router
+calls `fnvia` (`src/app.ts`), whose run calls `fnfreeze`. That run is
+busy from its first instant, before its watch could first read its
+lease (about 3.5 s in), so only the read before the run arms its
+bound. `fnvia` hears `Unavailable`, whose detail says the worker gave
+no sign of life for 68 s to 70 s. MC-5, alongside, is `fnvia` calling
+`fnsleep` for 80 s, which answers `ok`. The live mutant
+`worker-call-unarmed` drops the read before the run: the inner call
+then answers only once the freeze is over, "not taken as lost".
 
 `scripts/spin-starve.mjs <run>` (a probe, outside the suite, no Shem
 code: `src/spin-probe.ts`) asks whether an agent busy in its own code

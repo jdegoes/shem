@@ -10,6 +10,13 @@
 // - MC-2: the control, at the same time: a router's call of `fnsleep` that sleeps BOUND + 12 s, its worker live (its
 //   watch looks at the lease every `IN_RUN_CAP` at most), answers 200 with its result: never cut.
 // - MC-3: a router keeps a slow poll only once its call's end is in (below; live mutant `poll-slow-mid-call`).
+// - MC-4 (ticket 144, decision 776): a caller in a function's worker (`fnvia`, src/app.ts) calls `fnfreeze`, whose run
+//   is busy in its own code from its first instant, before its watch's first lease read (about 3.5 s in): the call is
+//   taken for lost at the bound all the same, armed at its begin (its worker's lease read before the run), and the
+//   caller hears `Unavailable` `Unconfirmed` whose detail says how long the worker was silent, 68 s to 70 s (SLACK: a
+//   caller in a worker that is not streamed to touches its inbox every second). Live mutant `worker-call-unarmed` (no
+//   read before the run): the call is never armed, and answers once the freeze is over, "not taken as lost".
+// - MC-5: the control, at the same time: `fnvia` calls `fnsleep` for SLEEP ms, its worker live: "ok".
 // Live mutant `mid-call-unbounded` (scripts/receipt-retention-mutants.mjs: `writerLost` never fires): MC-1 answers
 // only once the freeze ends, 200, "the frozen call was not taken as lost". The offline rule's own cases and mutants
 // are scripts/mid-call-check.mjs's (setup part).
@@ -57,7 +64,11 @@ const held = (inbox, call) => new Promise((resolve) => execFile("golem", ["agent
 }))
 
 console.log(`# mid-call: both calls in pool inbox pool-3-${bucket(together[0])} and claim agent wpool-3-${bucket(together[0]) % 8} (handles http-${together.join(", http-")})`)
-const [frozen, slept] = await Promise.all([post("fnfreeze", { ms: FREEZE }, together[0]), post("fnsleep", { run: `mc-${run}`, millis: SLEEP, step: 0 }, together[1])])
+// (MC-1's inbox read as soon as its call answers, before its slot is let go: not once every call here is in, which
+// may be after the freeze is over and the call's slot gone, as in ticket 144's mutant run)
+const inboxAtAnswer = async (r) => { const at = traced(r.headers); return { ...r, at, inbox: at === undefined ? undefined : await held(at.inbox, at.call) } }
+const [frozen, slept, viaFrozen, viaSlept] = await Promise.all([post("fnfreeze", { ms: FREEZE }, together[0]).then(inboxAtAnswer), post("fnsleep", { run: `mc-${run}`, millis: SLEEP, step: 0 }, together[1]),
+  post("fnvia", { fn: "freeze", ms: FREEZE, run: `mc-${run}-via` }, `mc-${run}-via-0`), post("fnvia", { fn: "sleep", ms: SLEEP, run: `mc-${run}-via` }, `mc-${run}-via-1`)])
 {
   const wrong = [], b = json(frozen.text), u = b?.unavailable
   if (frozen.status === 200) wrong.push(`the frozen call was not taken as lost: answered 200 after ${frozen.ms} ms (${frozen.text.slice(0, 100)})`)
@@ -67,11 +78,11 @@ const [frozen, slept] = await Promise.all([post("fnfreeze", { ms: FREEZE }, toge
     if (!String(u?.reason?.detail).includes("mid-call bound")) wrong.push(`its detail does not name the mid-call bound: ${u?.reason?.detail}`)
   }
   if (frozen.ms >= FREEZE) wrong.push(`answered after ${frozen.ms} ms, once the freeze (${FREEZE} ms) was over`)
-  const at = traced(frozen.headers)
+  const at = frozen.at
   if (at === undefined) wrong.push("no call in the router's trace")
-  else if (wrong.length > 0) wrong.push(`answered after ${frozen.ms} ms; its inbox: ${JSON.stringify(await held(at.inbox, at.call))}; the trace: ${frozen.headers["x-shem-trace"]?.slice(-1500)}`)
+  else if (wrong.length > 0) wrong.push(`answered after ${frozen.ms} ms; its inbox: ${JSON.stringify(frozen.inbox)}; the trace: ${frozen.headers["x-shem-trace"]?.slice(-1500)}`)
   else {
-    const h = await held(at.inbox, at.call)
+    const h = frozen.inbox
     const gap = h?.writerLostAt - h?.writerSeen
     if (!(gap >= BOUND && gap <= BOUND + SLACK)) wrong.push(`the inbox took its writer for lost ${gap} ms after its last sign of life, not ${BOUND} to ${BOUND + SLACK} (${JSON.stringify(h)})`)
     else console.log(`# mid-call: lost ${gap} ms after the writer's last sign of life; the router answered after ${frozen.ms} ms`)
@@ -85,6 +96,22 @@ const [frozen, slept] = await Promise.all([post("fnfreeze", { ms: FREEZE }, toge
     wrong.push(`answered ${slept.status} after ${slept.ms} ms: ${slept.text.slice(0, 300)}; its inbox: ${at === undefined ? "not traced" : JSON.stringify(await held(at.inbox, at.call))}; the trace: ${slept.headers["x-shem-trace"]?.slice(-1500)}`)
   }
   say(`MC-2 a router's call that sleeps ${SLEEP / 1000} s, its worker live, is never cut`, wrong)
+}
+{
+  const wrong = [], said = String(json(viaFrozen.text) ?? viaFrozen.text)
+  const silent = Number(/no sign of life for (\d+) s/.exec(said)?.[1])
+  if (viaFrozen.status !== 200) wrong.push(`HARNESS: fnvia answered ${viaFrozen.status} after ${viaFrozen.ms} ms: ${viaFrozen.text.slice(0, 300)}`)
+  else if (said.startsWith("ok")) wrong.push(`the frozen call was not taken as lost: ${said}`)
+  // (the caller's text is the cause's first line: Unavailable, and its Unconfirmed reason's detail, which says so)
+  else if (!said.startsWith("failed: fnfreeze: Unavailable:") || !said.includes("mid-call bound") || !said.includes("cannot confirm the call's outcome")) wrong.push(`not Unavailable Unconfirmed at the mid-call bound: ${said.slice(0, 300)}`)
+  else if (!(silent >= BOUND / 1000 && silent <= (BOUND + SLACK) / 1000)) wrong.push(`taken for lost after ${silent} s of silence, not ${BOUND / 1000} to ${Math.floor((BOUND + SLACK) / 1000)}: ${said.slice(0, 300)}`)
+  else console.log(`# mid-call: the worker's call lost after ${silent} s of silence: ${said.slice(-60)}`)
+  say(`MC-4 a call from a worker whose callee freezes from its first instant is answered Unavailable Unconfirmed at the mid-call bound (${BOUND / 1000} s)`, wrong)
+}
+{
+  const wrong = [], said = String(json(viaSlept.text) ?? viaSlept.text)
+  if (viaSlept.status !== 200 || !said.startsWith(`ok ${SLEEP} `)) wrong.push(`answered ${viaSlept.status} after ${viaSlept.ms} ms: ${said.slice(0, 300)}`)
+  say(`MC-5 a call from a worker whose callee sleeps ${SLEEP / 1000} s, live, is never cut`, wrong)
 }
 // MC-3 (ticket 139, decision 774): a router writes nothing for a slow poll while it holds the call, only once the poll
 // that carries its end has answered. In run r2 each router, its poll slow, made the ShemLog it keeps slow polls in: a

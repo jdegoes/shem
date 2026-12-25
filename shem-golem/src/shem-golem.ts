@@ -4239,6 +4239,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           if ("kind" in tellTo) yield* deliverText(tellTo.actor, tellTo.key, wireTo(tellTo.actor, tellTo.key, JSON.stringify({ t: "~cancelBy", handle: call.handle, promise, receives: inbound, ...(inputAt !== undefined ? { input: inputAt } : {}), p: PROTOCOL })), DURABLE)
           else yield* owned(agentIdText(tellTo.inboxType, tellTo.inbox), Effect.scoped(Effect.flatMap(inboxAt(tellTo.inboxType, tellTo.inbox), (c: any) => c.cancelBy.trigger({ promise, holder: me }))))
         }
+        // (a call no begin fence armed, its caller in a worker: its mid-call bound armed here, before anything of the run,
+        // by a lease read, the writer's first sign of life (`lease`), as the router's begin fence arms a router's call.
+        // Before, its watch's first lease read armed it, about 3.5 s in, and a run frozen before then (busy in its own
+        // code, or in a host call that never returns: no fiber of it runs) left its call unbounded, decision 776)
+        const armAt = fenceAt === undefined && call.replyTo.kind === "client" && !triggered && recordOf(call.replyTo.id) === undefined ? singleInbox(call.replyTo.id) : undefined
+        if (armAt?.reader !== undefined) yield* leaseRead(armAt.inboxType, armAt.inbox)
         const run = executeCall(f, call, answer, (m) => { Effect.runSync(Effect.logError(m)) }, input)
         const policy = f?.definition.meta?.golem?.retry
         // under the definition's Golem retry policy, if any (the dispatcher provides Golem's RetryClient)

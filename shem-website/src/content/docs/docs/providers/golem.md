@@ -350,6 +350,9 @@ The router answers as `Http.handler` does:
   own code, runs no timer, so it cannot end its call itself. Its inbox
   notes the worker's last sign of life: the router's begin fence, each
   lease read of the worker's watch, and each element or end it writes.
+  A call from another function's worker has no begin fence, so the
+  worker reads its lease before it starts the run, and the bound holds
+  from the call's begin there too.
   When 68 s pass with none (`FIRST_START` plus the watch's longest gap,
   `IN_RUN_CAP`), the inbox takes the worker for lost. Its caller hears
   interruption if it has had elements, or `Unavailable`
@@ -358,8 +361,6 @@ The router answers as `Http.handler` does:
   watch reads the lease at least every 8 s. The bound is fixed and does
   not cover:
   - a kept call (a submission), whose end waits for its run;
-  - a worker's call before its watch's first lease read, about 3.5 s
-    in;
   - a run that blocks its own event loop for 68 s or more, which is
     taken as lost;
   - a call whose agents Golem cannot create at all (G34), where the

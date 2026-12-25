@@ -1272,10 +1272,11 @@ timer of its own then fires. So a started function call's inbox takes
 its worker for lost once the worker has shown no sign of life for 68 s
 (`FIRST_START` plus the longest gap of the worker's watch,
 `IN_RUN_CAP`), and its caller hears interruption or `Unavailable`
-(`Unconfirmed`, `ran: true`) as above. A sign of life is the worker's
-watch reading its lease, or an element or end it writes. The bound is
-fixed, not settable, and it does not cover a call that Golem cannot
-create the agents for (the Golem provider's README).
+(`Unconfirmed`, `ran: true`) as above. A sign of life is the call's
+begin, the worker's watch reading its lease, or an element or end it
+writes, so the bound holds from the call's begin, whoever its caller.
+The bound is fixed, not settable, and it does not cover a call that
+Golem cannot create the agents for (the Golem provider's README).
 
 Each provider moves to the new code its own way. Memory and SQLite: the
 process restarts. Effect Cluster: runners are replaced one at a time, and

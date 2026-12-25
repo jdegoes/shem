@@ -39,6 +39,8 @@
 //   mutant, `watch-armed-overdue`, is watch-pace-check.mjs's, offline);
 // - `closing-failed-traced-only`: closingFailed counts a failure only when traced, as before (test.sh's
 //   closing-none-failed: ShemOtherLog's probe not read, its component untraced);
+// - `worker-call-unarmed`: a call from a worker armed only by its watch's first lease read, as before ticket 144
+//   (mid-call.mjs's MC-4: "the frozen call was not taken as lost");
 // - `poll-slow-mid-call`: a router writes each slow poll into its log at once, while it holds the call, as before
 //   ticket 139 (mid-call.mjs's MC-3: a slow poll "written while the router held its call");
 // - `mid-call-unbounded`: a started function call's inbox never takes its writer for lost, as before ticket 81
@@ -346,6 +348,8 @@ const MUTANTS = {
   "empty-record-kept": ["          yield* recordClosing\n          yield* emptyClosing\n", "          yield* recordClosing\n"],
   "empty-delete-on-first-leave": ["        if (x.kept || (x.lookers ?? []).length === 0) return\n",
     "        if (x.kept || (x.lookers ?? []).length === 0) return\n        { const api = options.cleanup?.(), me = process.env.GOLEM_AGENT_ID; if (api !== undefined && me !== undefined) return yield* selfDelete(api, me) }\n"],
+  // (decision 776: a call from a worker armed only by its watch's first lease read, as before ticket 144: MC-4)
+  "worker-call-unarmed": ["        if (armAt?.reader !== undefined) yield* leaseRead(armAt.inboxType, armAt.inbox)", "        if ((false as boolean) && armAt?.reader !== undefined) yield* leaseRead(armAt.inboxType, armAt.inbox)"],
   // (decision 774: a router's slow poll written into its log at once, while it holds the call, as before ticket 139:
   // mid-call.mjs's MC-3)
   "poll-slow-mid-call": ["Effect.sync(() => { slowPolls.push({ who, ms }) })", "Effect.andThen(Effect.sync(() => { slowPolls.push({ who, ms }) }), keepSlowPolls)"],
@@ -476,6 +480,7 @@ const JUDGED = {
   "empty-delete-on-first-leave": { check: "receipt-retention-empty-record", expect: ["deleted on its first looker's leave"] },
   "mid-call-unbounded": { check: "MC-1", expect: ["the frozen call was not taken as lost"] },
   "poll-slow-mid-call": { check: "MC-3", expect: ["written while the router held its call"] },
+  "worker-call-unarmed": { check: "MC-4", expect: ["the frozen call was not taken as lost"] },
 }
 /** A run's verdict on `check`, from its log's result lines: the `not ok` line and those after it up to the next result. */
 const verdictOf = (log, check) => {
