@@ -1268,13 +1268,16 @@ host({ actors, midCallBound: "2 minutes" })
 The case cannot arise on memory or SQLite, where a call's host is the
 caller's own process. On Golem a function's worker can freeze, in a
 Golem host call that never returns or busy in its own code, and no
-timer of its own then fires. So a started function call's inbox takes
-its worker for lost once the worker has shown no sign of life for 68 s
+timer of its own then fires; so can an actor's agent, in a turn. So a
+started call's inbox takes its writer, the worker or the actor's
+agent, for lost once it has shown no sign of life for 68 s
 (`FIRST_START` plus the longest gap of the worker's watch,
 `IN_RUN_CAP`), and its caller hears interruption or `Unavailable`
 (`Unconfirmed`, `ran: true`) as above. A sign of life is the call's
-begin, the worker's watch reading its lease, or an element or end it
+begin, the writer's watch reading its lease, or an element or end it
 writes, so the bound holds from the call's begin, whoever its caller.
+An actor turn that blocks its own event loop for 68 s or more is taken
+as lost, as a frozen one is: keep long work in functions.
 The bound is fixed, not settable, and it does not cover a call that
 Golem cannot create the agents for (the Golem provider's README).
 

@@ -137,6 +137,25 @@ but nothing here measures it.
   a second or more at a time. Neither a busy guest (above) nor SQLite
   (no slow statement logged then) explains it. Unexplained.
 
+## A server-wide stall in ticket 144's run mc-g1 (2026-12-25)
+
+- `scripts/mid-call.mjs` run mc-g1 (log `/Users/john/.tmp/t127/mc-g1.log`,
+  server log kept at
+  `/private/tmp/shem-golem-failed/2026-12-25T12-55-17-724Z-74992`)
+  answered five live router calls 409 interrupted, 82 s to 92 s in:
+  each one's router went about 10 s without polling (the slowest poll
+  10.5 s, then 9.7 s, 9.6 s, 7.4 s, 6.3 s), so its caller's lease
+  (`CALLER_LEASE`, 10 s) lapsed and the inbox fenced the call.
+- Golem's server log shows the whole server slowing at once, not one
+  agent: about 1,000 lines a second until 12:53:03Z, then about 50 a
+  second for 11 s and more, every agent at once (routers, inboxes,
+  workers). The one minute load rose from 6.4 to 8 to 9 at 12:53:08Z;
+  RSS was flat at 7 GiB. No agent was being made, and the one actor turn
+  busy in its own code (`longturn.spin`) had ended at 12:52:24Z.
+- Inference, unverified: the same server-wide slow stretch as the
+  mutant run's above. Ticket 144's checks ran unchanged code paths for
+  these calls, which passed in runs mc-f2 and mc-f3 just before.
+
 ## Done when
 
 - Each failure above is traced to its cause: the server starved (by
@@ -151,3 +170,5 @@ but nothing here measures it.
 
 - 2026-12-25: filed by ticket 126's agent.
 - 2026-12-25: ticket 139's probe and the slow-poll stall added (decision 774).
+- 2026-12-25: ticket 144's run mc-g1 added, a server-wide stall that
+  fenced five live calls.

@@ -345,14 +345,17 @@ The router answers as `Http.handler` does:
   `Exhausted`, and nothing is sent. `Exhausted` means every pool inbox
   was heard holding every slot. A claim the bound cuts before then ends
   the call `NotStarted`.
-- A started function call has a mid-call bound (decision 719). A
+- A started call has a mid-call bound (decisions 719 and 776). A
   worker frozen in a Golem host call that never returns, or busy in its
   own code, runs no timer, so it cannot end its call itself. Its inbox
   notes the worker's last sign of life: the router's begin fence, each
   lease read of the worker's watch, and each element or end it writes.
   A call from another function's worker has no begin fence, so the
   worker reads its lease before it starts the run, and the bound holds
-  from the call's begin there too.
+  from the call's begin there too. An actor call's writer is its
+  actor's agent: its begin of the invocation, its watch's lease reads,
+  and any wire it runs are its signs of life, and its caller hears
+  `Unavailable` for the actor.
   When 68 s pass with none (`FIRST_START` plus the watch's longest gap,
   `IN_RUN_CAP`), the inbox takes the worker for lost. Its caller hears
   interruption if it has had elements, or `Unavailable`
@@ -361,8 +364,8 @@ The router answers as `Http.handler` does:
   watch reads the lease at least every 8 s. The bound is fixed and does
   not cover:
   - a kept call (a submission), whose end waits for its run;
-  - a run that blocks its own event loop for 68 s or more, which is
-    taken as lost;
+  - a run, or an actor turn, that blocks its own event loop for 68 s
+    or more, which is taken as lost;
   - a call whose agents Golem cannot create at all (G34), where the
     client's own timeout ends the wait.
 

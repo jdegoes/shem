@@ -3811,6 +3811,14 @@ Decision 719 amends it: it can, and the call's inbox bounds it.
   (`push`, `pushAll`). A call whose caller is in a worker has no begin
   fence, so its worker reads the call's lease before it starts the run
   (decision 776), and the bound holds from the call's begin.
+- An actor call's writer is its actor's agent (decision 776). Its begin
+  of the invocation, before the turn, reads the call's lease as the
+  writer's (`lease`'s `writer`), and so does each lease read of its
+  watch, at least every `IN_RUN_CAP` while the call runs. So does any
+  wire the agent runs, at most once each `BEAT` (4 s) for every call it
+  writes to (`heartbeat`, decision 781), so a live agent busy with wires, its
+  watch's timer queued behind them, is not taken for lost. Its caller
+  hears `Unavailable` (`Unconfirmed`, `ran: true`) for the actor.
 - At each poll (`poll`) or take (`take`), an inbox whose writer has
   shown none for `MID_CALL_BOUND` takes it for lost (`writerLost`,
   noting `writerLostAt`). `MID_CALL_BOUND` is `FIRST_START` plus
@@ -3831,7 +3839,8 @@ Decision 719 amends it: it can, and the call's inbox bounds it.
     client's own timeout ends the wait.
 - A run that keeps its worker busy in its own code for 68 s or more,
   with no host call letting its watch run, is taken as lost. It is
-  indistinguishable from a frozen one.
+  indistinguishable from a frozen one. In the same way, an actor turn
+  that blocks its own event loop for 68 s or more is taken as lost.
 
 `scripts/mid-call-check.mjs` (setup part, no Golem) runs `writerLost`
 from the source against every state it must leave alone (never armed,
@@ -3879,6 +3888,18 @@ no sign of life for 68 s to 70 s. MC-5, alongside, is `fnvia` calling
 `fnsleep` for 80 s, which answers `ok`. The live mutant
 `worker-call-unarmed` drops the read before the run: the inner call
 then answers only once the freeze is over, "not taken as lost".
+
+MC-6 is a router's actor call of `longturn.spin`, one turn of pure
+arithmetic sized to 108 s by a calibrating spin, as
+`attach-long-turn.mjs` sizes it. It is answered 500 `Unavailable`
+(`Unconfirmed`, `ran: true`) for the actor, whose detail says its
+agent gave no sign of life for 68 s to 70 s, before the turn ends.
+MC-7, alongside, is a router's call of `sleeper.nap`, whose actor
+waits 80 s for its own call of `fnsleep`, and it answers 200. The live
+mutant `actor-call-unarmed` (an actor's lease read no sign of life)
+makes MC-6 answer only once the turn is over, and
+`actor-watch-not-life` (only the begin and the heartbeat count) cuts
+MC-7 at the bound.
 
 `scripts/spin-starve.mjs <run>` (a probe, outside the suite, no Shem
 code: `src/spin-probe.ts`) asks whether an agent busy in its own code

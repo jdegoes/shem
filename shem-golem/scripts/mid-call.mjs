@@ -17,6 +17,15 @@
 //   caller in a worker that is not streamed to touches its inbox every second). Live mutant `worker-call-unarmed` (no
 //   read before the run): the call is never armed, and answers once the freeze is over, "not taken as lost".
 // - MC-5: the control, at the same time: `fnvia` calls `fnsleep` for SLEEP ms, its worker live: "ok".
+// - MC-6 (ticket 144, decision 776): a router's actor call, `longturn.spin`, whose one turn blocks its actor's event loop
+//   for FREEZE ms (pure arithmetic sized in rounds, timed first by a calibrating spin of CALIBRATION rounds, as
+//   attach-long-turn.mjs does: a handler reads no clock): armed at the invocation's begin, the actor's agent's lease
+//   read before its turn, it answers 500 `Unavailable` `Unconfirmed` for the actor, ran: true, its detail saying the
+//   actor's agent gave no sign of life for 68 s to 70 s, before the turn ends. Live mutant `actor-call-unarmed` (an
+//   actor's lease read no sign of life): answered only after the turn, "the frozen actor call was not taken as lost".
+// - MC-7: the control, at the same time: a router's call of `sleeper.nap`, whose actor waits SLEEP ms for its call of
+//   `fnsleep`, live (its watch reads the call's lease at least every `IN_RUN_CAP`): 200 with its result. Live mutant
+//   `actor-watch-not-life` (the watch's reads no sign of life, the begin's still one): cut at the bound.
 // Live mutant `mid-call-unbounded` (scripts/receipt-retention-mutants.mjs: `writerLost` never fires): MC-1 answers
 // only once the freeze ends, 200, "the frozen call was not taken as lost". The offline rule's own cases and mutants
 // are scripts/mid-call-check.mjs's (setup part).
@@ -67,8 +76,28 @@ console.log(`# mid-call: both calls in pool inbox pool-3-${bucket(together[0])} 
 // (MC-1's inbox read as soon as its call answers, before its slot is let go: not once every call here is in, which
 // may be after the freeze is over and the call's slot gone, as in ticket 144's mutant run)
 const inboxAtAnswer = async (r) => { const at = traced(r.headers); return { ...r, at, inbox: at === undefined ? undefined : await held(at.inbox, at.call) } }
-const [frozen, slept, viaFrozen, viaSlept] = await Promise.all([post("fnfreeze", { ms: FREEZE }, together[0]).then(inboxAtAnswer), post("fnsleep", { run: `mc-${run}`, millis: SLEEP, step: 0 }, together[1]),
-  post("fnvia", { fn: "freeze", ms: FREEZE, run: `mc-${run}-via` }, `mc-${run}-via-0`), post("fnvia", { fn: "sleep", ms: SLEEP, run: `mc-${run}-via` }, `mc-${run}-via-1`)])
+// (MC-6's spin sized: a round's time as a caller sees it, every evaluation of the turn's handler included)
+const CALIBRATION = 16
+const actorPost = async (actor, key, method, body) => {
+  const t = Date.now()
+  const r = await fetch(`${base}/${actor}/${encodeURIComponent(`arg:${JSON.stringify(key)}`)}/${method}`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }), signal: AbortSignal.timeout(FREEZE + 60_000) })
+  return { status: r.status, text: await r.text(), ms: Date.now() - t }
+}
+const spinKey = { run: Number(String(Date.now()).slice(-9)) }
+// (the agent made first, by a `next`, as attach-long-turn.mjs does: a calibration that also made the agent took its
+// making, 9 s and more under load, for spinning, and sized the turn eleven times too short, ticket 144's run mc-g1)
+const made = await actorPost("longturn", spinKey, "next")
+if (made.status !== 200) { console.log(`not ok - MC-6 making its actor: answered ${made.status}: ${made.text.slice(0, 300)}`); process.exit(1) }
+// (a call's own time, warm, taken off the calibrating spin's: with 4 rounds, 1 s of it made a round look 538 ms, not
+// the 308 ms the long turn took, ticket 144's run mc-g4)
+const warm = await actorPost("longturn", spinKey, "next")
+const calibrated = await actorPost("longturn", spinKey, "spin", { rounds: CALIBRATION })
+if (calibrated.status !== 200) { console.log(`not ok - MC-6 calibration: answered ${calibrated.status}: ${calibrated.text.slice(0, 300)}`); process.exit(1) }
+const perRound = Math.max((calibrated.ms - warm.ms) / CALIBRATION, 1), spinRounds = Math.ceil(FREEZE / perRound)
+console.log(`# mid-call: a spin's round ${perRound.toFixed(1)} ms as a caller sees it; MC-6's turn ${spinRounds} rounds`)
+const [frozen, slept, viaFrozen, viaSlept, actorFrozen, actorSlept] = await Promise.all([post("fnfreeze", { ms: FREEZE }, together[0]).then(inboxAtAnswer), post("fnsleep", { run: `mc-${run}`, millis: SLEEP, step: 0 }, together[1]),
+  post("fnvia", { fn: "freeze", ms: FREEZE, run: `mc-${run}-via` }, `mc-${run}-via-0`), post("fnvia", { fn: "sleep", ms: SLEEP, run: `mc-${run}-via` }, `mc-${run}-via-1`),
+  actorPost("longturn", spinKey, "spin", { rounds: spinRounds }), actorPost("sleeper", { run: `mc-${run}-nap` }, "nap", { run: `mc-${run}-nap`, millis: SLEEP, step: 0 })])
 {
   const wrong = [], b = json(frozen.text), u = b?.unavailable
   if (frozen.status === 200) wrong.push(`the frozen call was not taken as lost: answered 200 after ${frozen.ms} ms (${frozen.text.slice(0, 100)})`)
@@ -112,6 +141,21 @@ const [frozen, slept, viaFrozen, viaSlept] = await Promise.all([post("fnfreeze",
   const wrong = [], said = String(json(viaSlept.text) ?? viaSlept.text)
   if (viaSlept.status !== 200 || !said.startsWith(`ok ${SLEEP} `)) wrong.push(`answered ${viaSlept.status} after ${viaSlept.ms} ms: ${said.slice(0, 300)}`)
   say(`MC-5 a call from a worker whose callee sleeps ${SLEEP / 1000} s, live, is never cut`, wrong)
+}
+{
+  const wrong = [], u = json(actorFrozen.text)?.unavailable
+  const silent = Number(/its actor's agent gave no sign of life for (\d+) s/.exec(String(u?.reason?.detail))?.[1])
+  if (actorFrozen.status === 200) wrong.push(`the frozen actor call was not taken as lost: answered 200 after ${actorFrozen.ms} ms (${actorFrozen.text.slice(0, 100)})`)
+  else if (actorFrozen.status !== 500 || u?.kind !== "actor" || u?.name !== "longturn" || u?.reason?._tag !== "Unconfirmed" || u?.ran !== true || !String(u?.reason?.detail).includes("mid-call bound")) wrong.push(`not 500 Unavailable Unconfirmed for the actor longturn, ran true, at the mid-call bound: ${actorFrozen.status} ${actorFrozen.text.slice(0, 300)}`)
+  else if (!(silent >= BOUND / 1000 && silent <= (BOUND + SLACK) / 1000)) wrong.push(`taken for lost after ${silent} s of silence, not ${BOUND / 1000} to ${Math.floor((BOUND + SLACK) / 1000)}: ${u.reason.detail}`)
+  else if (actorFrozen.ms >= FREEZE) wrong.push(`answered after ${actorFrozen.ms} ms, once the turn (${FREEZE} ms) was over`)
+  else console.log(`# mid-call: the actor's call lost after ${silent} s of silence, answered after ${actorFrozen.ms} ms`)
+  say(`MC-6 a router's actor call whose turn blocks its actor's event loop for ${FREEZE / 1000} s is answered Unavailable Unconfirmed at the mid-call bound (${BOUND / 1000} s)`, wrong)
+}
+{
+  const wrong = []
+  if (actorSlept.status !== 200 || json(actorSlept.text) !== SLEEP) wrong.push(`answered ${actorSlept.status} after ${actorSlept.ms} ms: ${actorSlept.text.slice(0, 300)}`)
+  say(`MC-7 a router's actor call whose actor waits ${SLEEP / 1000} s for its own call, live, is never cut`, wrong)
 }
 // MC-3 (ticket 139, decision 774): a router writes nothing for a slow poll while it holds the call, only once the poll
 // that carries its end has answered. In run r2 each router, its poll slow, made the ShemLog it keeps slow polls in: a

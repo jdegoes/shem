@@ -909,9 +909,11 @@ const writerLost = (x: InboxState, now: number): InboxState => {
     || (x.end !== undefined && x.end !== null) || x.heldEnd !== undefined || now - x.writerSeen < MID_CALL_BOUND) return x
   const had = (x.base ?? 0) + x.elements.length + (x.ahead?.length ?? 0) > 0
   const { waiting: _, ahead: __, heldEnd: ___, ...rest } = x
-  const why = `its worker gave no sign of life for ${Math.round((now - x.writerSeen) / 1000)} s, past the mid-call bound (${MID_CALL_BOUND / 1000} s): frozen in a host call, or busy in its own code`
+  // (an actor call's writer is its actor's agent, decision 776: its watch names the actor; a function call's names none)
+  const actor = x.watch?.actor !== undefined && x.watch.actor !== ""
+  const why = `${actor ? "its actor's agent" : "its worker"} gave no sign of life for ${Math.round((now - x.writerSeen) / 1000)} s, past the mid-call bound (${MID_CALL_BOUND / 1000} s): frozen in a host call, or busy in its own code`
   return { ...rest, writerLostAt: now,
-    end: toJson({ t: "end", handle: x.handle, exit: had ? { _tag: "Interrupt" } : unconfirmedExit("function", x.watch?.key ?? "", why), toCaller: true }) } as InboxState
+    end: toJson({ t: "end", handle: x.handle, exit: had ? { _tag: "Interrupt" } : unconfirmedExit(actor ? "actor" : "function", actor ? x.watch!.actor : x.watch?.key ?? "", why), toCaller: true }) } as InboxState
 }
 /** An inbox's state: the elements, and the watch on a router's caller (its last poll, the actor to interrupt if it
  *  goes away); a pool inbox's, its calls. */
@@ -1309,6 +1311,9 @@ const FIRST_START_MEASURED = 46_400
  * or busy in its own code so long that nothing of it runs, which a caller cannot tell apart.
  */
 const MID_CALL_BOUND = FIRST_START + IN_RUN_CAP
+/** How often, at most, an actor's agent busy with wires gives each call it writes to a sign of life (`heartbeat`,
+ *  decision 776): half `IN_RUN_CAP`, so that one is never more than `IN_RUN_CAP` apart while the agent runs anything. */
+const BEAT = IN_RUN_CAP / 2
 /**
  * How long a sender looks for an agent it had its creator make (`Sender`'s `create` and `makeInbox`, which trigger the
  * creator and never await it) to be there, in Golem's metadata, before it answers that it is not: the caller's call
@@ -1443,7 +1448,7 @@ const State = Schema.Struct({ key: Schema.String, host: Schema.NullOr(Schema.Str
   // (Invariant Q, the writer's watch: the calls whose inbox this actor writes to, by invocation handle, each with its
   // reply-to (`id`, naming its reader), whether it has ended here, whether its reader is gone or its call fenced, and
   // how many looks it has had; `watchAt`, the watch's next look, one armed at a time)
-  readers: Schema.optional(Schema.Record(Schema.String, Watched)), watchAt: Schema.optional(Schema.Number), watchGap: Schema.optional(Schema.Number),
+  readers: Schema.optional(Schema.Record(Schema.String, Watched)), watchAt: Schema.optional(Schema.Number), watchGap: Schema.optional(Schema.Number), beatAt: Schema.optional(Schema.Number),
   // (Invariant Q, step 2d: the records of the invocations submitted to this actor, by handle, which it holds as their
   // writer and admits readers to until their deadline)
   receipts: Schema.optional(Schema.Record(Schema.String, ReceiptHeld)),
@@ -2011,6 +2016,21 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const { watchAt: _, ...rest } = s
         return { ...rest, timers: (s.timers ?? []).filter((t) => t.wire !== WATCH_WIRE) }
       })
+      /** The writer's signs of life for the mid-call bound (decision 776): an invocation's arriving, its call's inbox read
+       *  at once (`begin`); and, at most once each `BEAT`, each call this actor writes to and watches. Each a lease read
+       *  marked as the writer's, awaited; its answer is the watch's to act on, at its next look. */
+      const heartbeat = (begin: Extract<Wire, { t: "invoke" }> | undefined) => Effect.gen(function* () {
+        const single = begin?.replyTo.kind === "client" && recordOf(begin.replyTo.id) === undefined ? singleInbox(begin.replyTo.id) : undefined
+        if (single?.reader !== undefined) yield* leaseRead(single.inboxType, single.inbox, true)
+        const s = yield* Ref.get(state), now = Date.now()
+        if (now - (s.beatAt ?? 0) < BEAT) return
+        yield* Ref.update(state, (x) => ({ ...x, beatAt: now }))
+        for (const r of Object.values(s.readers ?? {})) {
+          if (r.ended === true || r.gone === true || r.fenced === true) continue
+          const w = singleInbox(r.id)
+          if (w?.reader !== undefined) yield* leaseRead(w.inboxType, w.inbox, true)
+        }
+      })
       /** A call this actor writes to whose reader is named (a router, or a caller in a function's worker), watched from
        *  now on (`handle`, its invocation's). */
       const watchReader = (handle: string, replyTo: Address) => Effect.gen(function* () {
@@ -2192,7 +2212,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           // (the lease read every `LEASE_EVERY` looks, and on every look once the gaps have grown past `WATCH_PACE / 2`
           // or its reader has said it closed, `~closed`)
           if (r.ended !== true && r.fenced !== true && r.told !== true && gap < WATCH_PACE / 2 && looks % LEASE_EVERY !== 0) { yield* set({ ...rk, looks }); continue }
-          const l = yield* leaseRead(single.inboxType, single.inbox)
+          const l = yield* leaseRead(single.inboxType, single.inbox, true)
           // (a slot freed under this call already (its reader ended with no word from this writer, decision 591): watched
           // no more, nothing to let go; its call interrupted, as a reader gone has it)
           if (l?.stale === true) {
@@ -2304,6 +2324,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
             const attached = yield* attachRetry(pre, local)
             if (attached !== undefined) return yield* attached
           }
+          // (the mid-call bound, decision 776: an invocation whose caller names its reader armed at its begin, before its
+          // first turn, by a lease read, the writer's sign of life (`lease`), as a function's call is by its begin fence
+          // or its worker's read; and every call this actor writes to given a sign of life by any wire this agent runs,
+          // once `BEAT` has passed since the last: so a live actor busy with other wires (its watch's timer queued behind
+          // them) is not taken for lost, and one whose turn blocks its own event loop gives none, as a frozen worker)
+          yield* heartbeat(pre?.t === "invoke" ? pre : undefined)
           // one wire that cannot be handled is a defect, never the end of the actor (spec §7):
           // the agent keeps its state and its other callers
           let snapshot = ""
@@ -3134,8 +3160,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   /** The writer's look at its reader's lease (`lease`, awaited, `owned`: the writer is a holder of the inbox, and lets
    *  it go only after); `undefined` if it could not be read. */
   type Lease = { readonly closed: boolean; readonly fenced: boolean; readonly ended: boolean; readonly keptUntil: number | null; readonly stale?: boolean }
-  const leaseRead = (inboxType: string, inbox: string): Effect.Effect<Lease | undefined> => Effect.flatMap(selfHolder, (h) =>
-    owned(agentIdText(inboxType, inbox), Effect.scoped(Effect.flatMap(inboxAt(inboxType, inbox), (c: any) => c.lease({ holder: JSON.stringify(h) }))))).pipe(
+  // (`writer`: read by the call's writer, an actor's agent, whose read is its sign of life (`lease`), decision 776; a
+  // worker's is known by its name; a claim agent's, after its worker is gone, is none)
+  const leaseRead = (inboxType: string, inbox: string, writer = false): Effect.Effect<Lease | undefined> => Effect.flatMap(selfHolder, (h) =>
+    owned(agentIdText(inboxType, inbox), Effect.scoped(Effect.flatMap(inboxAt(inboxType, inbox), (c: any) => c.lease({ holder: JSON.stringify(h), ...(writer ? { writer: true } : {}) }))))).pipe(
     Effect.catchCause((cause) => Effect.as(Effect.logWarning(`shem-golem: the lease of ${inbox} could not be read: ${Cause.pretty(cause).split("\n")[0]}`), undefined))) as Effect.Effect<Lease | undefined>
   /**
    * A writer's watch on a call's reader once it has written the call's end (Invariant Q, the coordinator's ruling,
@@ -4793,11 +4821,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         // fences the call (`lapsed`), and the writer interrupts it if it runs)
         // (from a function's worker, a run's watch, while the call runs: its sign of life, `writerSeen`, decision 719, which
         // arms the mid-call bound for a call no fence armed; its writer lost already, the call is fenced for it)
-        lease: ({ holder }: { holder: string }) => Effect.gen(function* () {
+        // (and from an actor's agent, its writer, `writer`: its begin, and its heartbeat while it runs, decision 776)
+        lease: ({ holder, writer }: { holder: string; writer?: boolean }) => Effect.gen(function* () {
           yield* register(holder)
           const now = Date.now()
           const was = yield* Ref.get(st), lapsedNow = lapsed(was, now)
-          const alive = isWorker(holder) && lapsedNow.run !== "refused" && lapsedNow.writerLostAt === undefined && (lapsedNow.end ?? null) === null && lapsedNow.heldEnd === undefined
+          const alive = (isWorker(holder) || writer === true) && lapsedNow.run !== "refused" && lapsedNow.writerLostAt === undefined && (lapsedNow.end ?? null) === null && lapsedNow.heldEnd === undefined
           const x = alive ? { ...lapsedNow, writerSeen: now } : lapsedNow
           if (x !== was) yield* Ref.set(st, x)
           return { closed: x.readerFreed === true, fenced: x.keptUntil !== undefined || x.writerLostAt !== undefined, ended: x.end !== undefined && x.end !== null, keptUntil: x.keptUntil ?? null }

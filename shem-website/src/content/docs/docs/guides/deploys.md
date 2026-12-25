@@ -220,9 +220,9 @@ whose caller went away. The case cannot arise on memory or SQLite.
 - **Cloudflare** counts the time the call's object is away: 60 s
   (`MID_CALL_BOUND`), the first-call bound, as a lost object starts
   again at the next request.
-- **Golem** counts from a function worker's last sign of life (the
-  call's begin, its watch reading its lease, or an element or end it
-  writes): 68 s,
+- **Golem** counts from the writer's last sign of life, a function's
+  worker or an actor's agent (the call's begin, its watch reading its
+  lease, or an element or end it writes): 68 s,
   `FIRST_START` plus the longest gap of the watch (`IN_RUN_CAP`). A
   worker frozen in a Golem host call that never returns, or busy in its
   own code, shows none. The bound is fixed; it cannot answer a call
