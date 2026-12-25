@@ -1,13 +1,13 @@
 ---
 id: 127
 title: "An own await whose release's completion fails can block forever: abort its host call"
-state: open
+state: blocked
 kind: bug
 area: [provider-golem]
-assignee: unassigned
+assignee: agent (ticket 127 session)
 created: 2026-12-24
 updated: 2026-12-24
-decisions: [707, 713]
+decisions: [707, 713, 715, 716]
 resolution: null
 closed_by: null
 ---
@@ -143,3 +143,98 @@ unsent) and bring the design back.
 - Once the abort exists, a live check is found that can tell a late
   registration (mutant `released-unchecked`) from a lawful early await, or
   the reason none can is recorded.
+
+## The proofs, read on 2026-12-24
+
+**Proof 1 fails.** No Golem release has import-abort. The design cannot
+be built on Golem 1.6.5 (G73, in the bug folder, unsent):
+
+- Golem `v1.6.5` pins wasm-rquickjs 0.4.16 (`Cargo.toml:338`,
+  `Cargo.lock:12019-12022`). The crate from crates.io has the same
+  SHA-256 as the lockfile's checksum. The installed `golem` 1.6.5 binary
+  names `wasm-rquickjs-0.4.16` and no `import-abort`. Shem's component
+  that it built (`golem-temp/agents/shemgolem_effect_main.wasm`) has no
+  `import-abort` or `withSignal` either.
+- wasm-rquickjs 0.4.16 has no `import_abort` module and no `withSignal`.
+  An async import's bridge is a plain `#[rquickjs::function] async fn`
+  (`src/imports.rs:132-140, 259-312`), and nothing JavaScript holds can
+  drop its future.
+- Import-abort first appears in wasm-rquickjs 0.5.6 (2026-11-27). 0.5.5
+  has none. 0.5.8 has `skeleton/src/internal/import_abort.rs:1-7,
+  52-56`, `skeleton/src/builtin/import_abort.js` and
+  `src/import_abort.d.ts`, and every generated async import goes through
+  `abortable_import` (`src/imports.rs:251, 284`). The ticket's citations
+  were to wasm-rquickjs `main`, which is newer than anything Golem has
+  released.
+- Golem `v1.6.6` (tagged 2026-12-23) still pins 0.4.16. Only Golem's
+  `main` (`f2abc3e200`, 2026-12-24) pins 0.5.8.
+
+**Proof 2 holds from the executor's source** (`v1.6.5`, and the same
+code on `main`). It is moot until a release ships proof 1:
+
+- `get` is a `Cancellable` `DurableCallSession`
+  (`golem-worker-executor/src/durable_host/golem/v1x/promises/mod.rs:148`;
+  `main`: line 379). A dropped `get` is recorded as `Cancelled`.
+- On replay, a `Cancelled { partial: None }` is
+  `UndeliveredTerminal::CancelledWithoutPartial`
+  (`durable_host/concurrent/call/mod.rs:750-768`). The accessor path
+  parks the replayed call "so the deterministic guest drops the future
+  at the same point it did live"
+  (`concurrent/call/completion_replay.rs:255-277`,
+  `park_undelivered_forever`; `main`: line 310). It does not trap with a
+  divergence, and it does not complete. The replayed await ends as the
+  live one did, by the guest's abort, because the abort follows the
+  recorded `complete_promise` End, which replays as recorded.
+- An abort before the import starts writes no `Start`, so there is
+  nothing to replay.
+- Caveat, an inference: the park depends on the replayed guest aborting
+  at the same point. If it did not, the replay would wait silently, as
+  in G69.
+
+**A finding for the design** (an inference from source, not run):
+`withSignal` covers only the imports that `fn` starts synchronously
+("Imports that `fn` starts after an `await` do not take the signal",
+`src/import_abort.d.ts`). `Agents.Promises.await` calls `handle.get()`
+in the `use` step of an `acquireUseRelease`, in a later Effect step than
+`getPromise` (`@golemcloud/effect-golem` 2.0.4
+`dist/component/Agents.js:431-440`). So `awaitOwn` would have to call
+`getPromise` and `get` itself, with `get` inside `withSignal`'s
+synchronous `fn`, and dispose of the handle as the SDK does. That
+changes what the own-awaits rule in `scripts-check.mjs` accepts.
+
+**Ticket 138, also from source:** on 1.6.5, `complete_promise` may never
+fail visibly to the guest for a worker's own promise. For a local
+promise it either returns `completed` (true, or false for one already
+completed, which `completeOwn` counts as done), or traps the invocation
+(`golem-worker-executor/src/durable_host/golem/v1x/mod.rs:241-252`,
+`handle.trap(err)`). A trap is retried from the oplog instead of being
+returned to JavaScript. If that holds, the hang this ticket names cannot
+happen on 1.6.5.
+
+## Revised design (a proposal, decision 716)
+
+1. Now: ticket 138 settles from the 1.6.5 source, with a live check
+   where one can be made, whether `completeOwn` can ever see a failure
+   for an own promise.
+   - If it cannot, this ticket's hang is unreachable on 1.6.5. The
+     guide, the Golem page, `awaitOwn`'s comment and
+     `code/shem-golem/README.md` say so in place of "known hang", and
+     the offline lazy-start, failed-completion case is kept as the
+     model of what would happen.
+   - If it can, the hang stays named and this ticket stays blocked.
+2. Later: once a Golem release embeds wasm-rquickjs 0.5.6 or later
+   (G73), build the abort as proposed above, with `awaitOwn` making the
+   `get` call itself inside `withSignal`. Re-read both proofs against
+   that release's lockfile and executor before building.
+
+Nothing is built around the missing abort meanwhile: no retried
+completion, no helper agent completing the promise, no bound on the
+join.
+
+## Log
+
+- 2026-12-24: proof 1 fails (Golem 1.6.5 and 1.6.6 embed wasm-rquickjs
+  0.4.16, no import-abort). Proof 2 holds from source. G73 written,
+  unsent. Blocked on a Golem release with wasm-rquickjs 0.5.6 or later,
+  and on ticket 138. The ticket's tests, mutant and doc changes are not
+  made, since there is no abort to test.
