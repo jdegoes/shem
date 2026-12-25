@@ -59,7 +59,26 @@ which no disk takes part in. So:
 - it prints how far it has got every 250 states, so a silence is a
   stall's;
 - PR3 checks that the client's database is in memory
-  (`pragma database_list`), failing "its tables are on disk".
+  (`pragma database_list`), failing "its tables are on disk";
+- PR4 keeps a small file-backed case (below).
+
+## The file path
+
+pre-read never tested the file store: its header named only the two
+queries, as Effect Cluster runs them. But on a file it did, in passing,
+check one thing the memory run cannot: both reads, through the
+provider's client on a WAL file, see rows that another connection
+committed, as another process's would be. Moving all of it to memory
+dropped that, so PR4 keeps it, small: 21 states (none, every twelfth
+class alone, four pairs sharing a request), each written in one
+transaction of a second connection to a file in the provider's own
+WAL mode (checked), then both reads compared. It found 4 and missed
+17, and takes about 0.1 s. Under the same contention as above that is
+some 60 syncs, about a second at the 57 syncs a second measured.
+
+What covers the file store itself, its WAL, synced commits, lock and
+turn, is `sqlite-one-writer`, `synchronous`, `lock-ops`, `lock-turn`,
+`store-busy` and `group-commit` (with its crash child), not pre-read.
 
 It now takes 0.8 s through the runner (longest silence 0.5 s) and 2 s
 beside the same four syncing processes at load 25 (`sync/after` run).
@@ -73,4 +92,7 @@ stretches by the load.
 `test/pre-read-mutants.mjs`, in `npm test`: `on-disk` puts the tables on
 a file again and is caught by PR3 in its own words ("its tables are on
 disk"); the self-test (the same edit judged by PR1, which passes on a
-file, slowly) is reported not caught, as it must be.
+file, slowly) is reported not caught, as it must be. `file-stale-state`
+asks the storage made with the plain read after the second connection
+has committed no rows, and is caught by PR4 in its own words ("ours [],
+Effect Cluster's").

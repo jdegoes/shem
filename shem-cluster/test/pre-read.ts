@@ -12,22 +12,31 @@
  * - PR1 the plain read finds a message exactly when Effect Cluster's read finds one, in every state;
  * - PR2 the storage made with it (`preReading`) answers exactly what Effect Cluster's read answers, in every state;
  * - coverage: every class, both answers, and every condition alone deciding an answer, each seen;
- * - PR3 no disk bounds it: the tables are in memory, written and read through the client's one connection.
+ * - PR3 no disk bounds it: the tables are in memory, written and read through the client's one connection;
+ * - PR4 on a file, as the provider runs it (WAL, synced commits), both reads see rows another connection committed, as
+ *   another process's would be, and agree: 21 states only, each written in one transaction (about three syncs a
+ *   state), so the disk's load cannot make it long.
  *
  * (Ticket 150: on a file, each state cost about five synced commits of the test's own writes, and the provider's file
  * syncs with `fullfsync`, decision 479; some 10,000 syncs, 15 s alone, ran past the runner's 204 s silence deadline
  * while the suite's other files loaded the disk, and the file printed nothing until its end. What it checks, the
- * answers of two queries over the same rows, depends on no disk: so no disk is used, and it says how far it has got
- * every 250 states, so its silence is a stall's, not its length.)
+ * answers of two queries over the same rows, depends on no disk: so the classes run in memory, and it says how far it
+ * has got every 250 states, so its silence is a stall's, not its length. What the file added, both reads on a WAL file
+ * seeing another connection's commits, PR4 keeps, on a few states. The file store itself, its WAL, syncs, lock and
+ * turn, is checked by sqlite-one-writer, synchronous, lock-ops, lock-turn, store-busy and group-commit.)
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
 import { Context, Effect, Exit, Layer } from "effect"
 import { SqlMessageStorage } from "effect/cluster"
 import * as SqlClient from "effect/sql/SqlClient"
 import * as ShemCluster from "../src/shem-cluster.js"
+import { tempDir } from "./temp.js"
 
 /** The tables' database: in memory (`PR3`). */
 const file = ":memory:"
@@ -113,6 +122,57 @@ const program = Effect.gen(function* () {
   return { states: states.length, both, neither, mismatched, differ, onDisk }
 })
 
+/**
+ * PR4's states: none, every twelfth class alone (found and not), and four pairs sharing a request: 21, each one
+ * transaction of a second connection to the file, then both reads through the provider's client.
+ */
+const fileStates: Array<State> = [states[0]!, ...classes.filter((_, i) => i % 12 === 0).map((c) => ({ messages: [c], shared: false })),
+  ...[0, 13, 26, 39].map((i) => ({ messages: [classes[i]!, classes[(i * 37 + 1) % 192]!], shared: true }))]
+const onFile = Effect.gen(function* () {
+  const path = join(tempDir(join(tmpdir(), "shem-cluster-pre-read-")), "pre-read.db")
+  const ctx = yield* Layer.buildWithScope(Layer.provideMerge(SqlMessageStorage.layerMigrations({}), ShemCluster.sqliteClient(path)), yield* Effect.scope)
+  const sql = Context.get(ctx, SqlClient.SqlClient)
+  const encoded = yield* Effect.provide(SqlMessageStorage.makeEncodedStorage(), Layer.merge(Layer.succeedContext(ctx), NodeCrypto.layerDigest))
+  const pre = ShemCluster.preReadForTesting.preReading(encoded, sql)
+  const mode = (yield* sql.unsafe<{ readonly journal_mode: string }>("pragma journal_mode"))[0]?.journal_mode
+  const db = new DatabaseSync(path)
+  db.exec("pragma busy_timeout = 5000")
+  const now = Date.now()
+  // (each state one transaction of the second connection: its rows committed together, as another process commits)
+  const put = (st: State) => {
+    db.exec("begin immediate")
+    db.exec("delete from cluster_messages; delete from cluster_replies")
+    st.messages.forEach((c, i) => {
+      const id = i + 1
+      const request = st.shared ? 1 : id
+      db.prepare("insert into cluster_messages (id, message_id, shard_id, entity_type, entity_id, kind, tag, payload, headers, processed, request_id, last_read, deliver_at) values (?, ?, ?, 'T', 'e', 0, 't', '{}', '{}', ?, ?, " +
+        (c.lastRead === "never" ? "NULL" : c.lastRead === "stale" ? "DATETIME('now', '-11 minute')" : "CURRENT_TIMESTAMP") + ", ?)")
+        .run(id, `m${id}`, c.shard === "in" ? SHARDS[i % 2]! : "default:3", c.processed, request, c.deliver === "never" ? null : c.deliver === "past" ? now - 1000 : c.deliver === "now" ? now : now + 60_000)
+      if (c.reply !== "none") db.prepare("insert or ignore into cluster_replies (id, kind, request_id, payload, sequence, acked) values (?, ?, ?, '{}', ?, ?)")
+        .run(1000 + id, c.reply === "exit" ? 0 : null, request, c.reply === "exit" ? null : id, c.reply === "acked" ? 1 : 0)
+    })
+    db.exec("commit")
+  }
+  const ids = (rows: ReadonlyArray<{ readonly envelope: unknown }>) => rows.map((r) => JSON.stringify(r)).join(",")
+  let found = 0, missed = 0
+  const wrong: Array<string> = []
+  for (const st of fileStates) {
+    const label = `${st.shared ? "shared " : ""}[${st.messages.map(name).join(" + ")}]`
+    put(st)
+    const any = yield* ShemCluster.preReadForTesting.anyUnprocessed(sql, SHARDS, now)
+    const theirs = yield* encoded.unprocessedMessages(SHARDS, now)
+    if (any !== (theirs.length > 0)) wrong.push(`${label}: the plain read ${any ? "found" : "missed"}, Effect Cluster's read ${theirs.length}`)
+    if (any) found++; else missed++
+    put(st)
+    const ours = yield* pre.unprocessedMessages(SHARDS, now)
+    if (ids(ours) !== ids(theirs)) wrong.push(`${label}: ours [${ids(ours)}], Effect Cluster's [${ids(theirs)}]`)
+  }
+  db.close()
+  // coverage
+  assert.ok(found > 0 && missed > 0, `the control: on the file, ${found} states found, ${missed} not`)
+  return { states: fileStates.length, found, missed, wrong, mode }
+})
+
 const exit = await Effect.runPromise(Effect.exit(Effect.scoped(program)))
 let failed = false
 if (Exit.isFailure(exit)) { console.log(`not ok - PR1 the plain read finds a message exactly when Effect Cluster's read does\n  ${String(exit.cause).split("\n").slice(0, 12).join("\n  ")}`); process.exit(1) }
@@ -123,4 +183,10 @@ if (r.differ.length === 0) console.log(`ok - PR2 the storage made with the plain
 else { failed = true; console.log(`not ok - PR2 the storage made with the plain read answers what Effect Cluster's read answers\n  ${r.differ.length} state(s): ${r.differ.slice(0, 5).join("\n  ")}`) }
 if (r.onDisk === undefined) console.log("ok - PR3 no disk bounds the comparison: its tables are in memory, behind the client's one connection")
 else { failed = true; console.log(`not ok - PR3 no disk bounds the comparison\n  its tables are on disk (${r.onDisk}): each state's writes wait on the disk's syncs`) }
+const fx = await Effect.runPromise(Effect.exit(Effect.scoped(onFile)))
+const pr4 = "PR4 on a file, both reads see another connection's commits and agree"
+if (Exit.isFailure(fx)) { failed = true; console.log(`not ok - ${pr4}\n  ${String(fx.cause).split("\n").slice(0, 12).join("\n  ")}`) }
+else if (fx.value.mode !== "wal") { failed = true; console.log(`not ok - ${pr4}\n  the file is not as the provider runs it: journal mode ${fx.value.mode}`) }
+else if (fx.value.wrong.length === 0) console.log(`ok - ${pr4} (${fx.value.states} states: ${fx.value.found} found, ${fx.value.missed} not)`)
+else { failed = true; console.log(`not ok - ${pr4}\n  ${fx.value.wrong.length} state(s): ${fx.value.wrong.slice(0, 5).join("\n  ")}`) }
 process.exit(failed ? 1 : 0)

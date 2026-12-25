@@ -25,7 +25,7 @@
     "start-bound": {"oks": 3, "wall": 112.1, "cpu": 3.3, "kind": "timer", "deadline": 217},
     "mid-call-bound": {"oks": 3, "wall": 59.4, "cpu": 1.3, "kind": "timer", "deadline": 263},
     "lock-ops": {"oks": 22, "wall": 105.2, "cpu": 8.1, "kind": "timer", "deadline": 204},
-    "pre-read": {"oks": 3, "wall": 0.8, "cpu": 0.9, "kind": "cpu", "deadline": 3},
+    "pre-read": {"oks": 4, "wall": 0.8, "cpu": 0.9, "kind": "cpu", "deadline": 3},
     "release-flood": {"oks": 1, "wall": 9, "cpu": 1.6, "kind": "timer", "deadline": 204},
     "gates-hang": {"oks": 1, "wall": 17.4, "cpu": 1.3, "kind": "timer", "deadline": 204},
     "gates-derive": {"oks": 7, "wall": 36.5, "cpu": 5.4, "kind": "timer", "deadline": 204},

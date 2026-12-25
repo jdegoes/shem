@@ -873,7 +873,14 @@ request): it finds a message exactly when Effect Cluster's read does
 are in memory, behind the client's one connection, so no disk's syncs
 bound it (PR3; ticket 150: on a file it ran past its deadline while the
 suite loaded the disk; `test/pre-read-mutants.mjs`, in `npm test`,
-puts them on a file and PR3 catches it). After an
+puts them on a file and PR3 catches it). On a file, as the provider
+runs it (WAL, synced commits), both reads see the rows another
+connection committed, as another process's would be, and agree, over
+21 states, each one transaction (PR4; the mutant `file-stale-state`
+asks the storage after no rows were committed and PR4 catches it). The
+file store itself, its WAL, syncs, lock and turn, is checked by
+`sqlite-one-writer`, `synchronous`, `lock-ops`, `lock-turn`,
+`store-busy` and `group-commit`. After an
 acquire, the first take of each shard it took answers with the file
 held, the generation moved on after another runner's and again after a
 release (LO20). A message read that finds a message claims it ahead of
