@@ -63,6 +63,34 @@ the two apart.
    begin time rather than the acquire. If the product is wrong, fix
    it, with a mutant that LO14 must catch.
 
+## Note: the begin time, measured on ticket 113's parked branch
+
+Ticket 113's branch `t113-B2` (decision 779) changed LO14 to print
+when the refresh that waited began. It heard each refresh's `BEGIN` and
+lock update through the `answered` hook. That version passed alone and
+with two copies at once:
+
+- began at 4,068 to 4,137 ms after the acquire;
+- asked again 300 ms later (4,372 to 4,440 ms);
+- the waiting refresh's window, its begin plus the lease less the
+  margin, ended at 7,068 to 7,137 ms.
+
+The waiting refresh begins once the 4 s holder lets go: about 4 s after
+the acquire, plus the first holder's start. Four of the seven failures
+above asked again at 9,944 ms or later. That is past any window a start
+of under 3 s allows, so in those the check asks too late: main's LO14
+spawns the second holder inside the window, and a process start takes
+seconds under load. The three at 6,049 to 6,673 ms cannot be told apart
+from their folders, since those hold no begin time (inference, not
+measured on main's code).
+
+The branch's change, not applied here: it starts the second holder
+before the window opens (`holderOnCue`). It then judges the ask
+against the measured begin, its controls failing if the ask falls
+outside that window.
+
 ## Log
 
 - 2026-12-25: filed from ticket 113's law list.
+- 2026-12-25: note from ticket 113's parked branch: four of the seven
+  re-asks at 9.9 s or later, the check asking too late. The fix waits.
