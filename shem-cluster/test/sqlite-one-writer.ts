@@ -11,8 +11,9 @@
  * is locked" at once (Cluster's e2e.mjs, under the parallel runner); SQ5 holds that lock from another process. And
  * the SQL client's statements wait for another process's lock asynchronously (SQ6): a lock refresh that waited
  * synchronously stopped the runner, timers and all, and on a busy file every refresh that overran dropped the runner's
- * shards; their order is kept, a transaction's statements together. Prints `ok - <name>` or `not ok - <name>`; any
- * failure exits non-zero.
+ * shards; their order is kept, a transaction's statements together. And the law itself (SQ7, decision 426): two
+ * runners' SQL clients and Stores and the collector on one file open one connection to it in the process. Prints
+ * `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
@@ -175,6 +176,26 @@ const sq6 = check("SQ6 the SQL client waits for another process's write lock wit
   console.log(`# SQ6 waited ${waited} ms; the event loop ran ${ticks} of ${Math.floor(waited / 20)} ticks meanwhile`)
 })))
 
+const sq7 = check("SQ7 two runners' SQL clients and Stores and the message storage's collector on one file open one connection to it in this process", Effect.scoped(Effect.gen(function* () {
+  const file = join(dir, "sq7.db")
+  const hooks = globalThis as { [k: symbol]: unknown }
+  const before = hooks[Symbol.for("shem/cluster/testing")]
+  const opened: Array<string> = []
+  hooks[Symbol.for("shem/cluster/testing")] = { opened: (path: string) => { opened.push(path) } }
+  yield* Effect.addFinalizer(() => Effect.sync(() => { hooks[Symbol.for("shem/cluster/testing")] = before }))
+  const scope = yield* Effect.scope
+  const a = yield* storage(file, scope)
+  const b = yield* storage(file, scope)
+  yield* (Layer.buildWithScope(ShemCluster.collectorForTesting(file, 60_000) as never, scope) as Effect.Effect<unknown>)
+  // (each used, so none opens late)
+  yield* a.sql`create table t (n integer)`
+  yield* b.sql`insert into t values (1)`
+  yield* a.store.save("sq7a", "a")
+  yield* b.store.save("sq7b", "b")
+  assert.equal(seen(file, "sq7b"), "b", "the control: the second Store's write was not made")
+  assert.equal(opened.length, 1, `${opened.length} connections opened on the file in one process: ${opened.join(", ")}`)
+})))
+
 Effect.runPromise(Effect.gen(function* () {
   yield* sq1
   yield* sq2
@@ -182,4 +203,5 @@ Effect.runPromise(Effect.gen(function* () {
   yield* sq4
   yield* sq5
   yield* sq6
+  yield* sq7
 }) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

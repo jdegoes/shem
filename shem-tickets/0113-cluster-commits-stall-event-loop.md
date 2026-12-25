@@ -7,7 +7,7 @@ area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-19
 updated: 2026-12-25
-decisions: [767, 768, 769, 772]
+decisions: [767, 768, 769, 772, 775]
 resolution: null
 closed_by: null
 ---
@@ -278,3 +278,121 @@ clean against base. Two more checks come before that:
 - A check of the new invariant: no blocking wait on the main thread for
   a commit, so a test's own timeout can always fire. A mutant that puts
   `Atomics.wait` back must be caught by it.
+
+### Scope after the split (2026-12-25)
+
+The coordinator's ruling (decision 775): no store statement may block the main
+thread, not just commits. Ticket 113 keeps stages A and B2 and makes
+every statement of Cluster's SQL client async on the connection's
+thread, transactions and savepoints included. The no-blocking-wait
+check makes every statement slow on the thread. It requires the event
+loop to keep ticking meanwhile, and a mutant that puts one synchronous
+ask (`Atomics.wait`) back must be caught. The one named exception is
+the sync reads of core's store contract (`SystemStore` and
+`ReceiptStore`). Until ticket 156 makes them Effects, they run on a
+read-only WAL connection on the main thread. The check fails if
+anything other than those named reads runs on main.
+
+### The laws the async statements keep
+
+These are re-read from decisions 426 to 448, 464, and tickets 27, 31
+and 32. Each law is listed with the check that states it.
+
+Three laws had no check that passes on main, so their checks were
+written first and seen to pass there. Each has a mutant that must be
+caught (`test/store-law-mutants.mjs`, run by Cluster's `npm test`):
+
+- one connection per file per process: SQ7;
+- at most one lock operation of a kind in flight: LO23;
+- a fenced write judged by its own shard's lapse: LO24. This is ticket
+  123's LP1. lease-lapse's LL1 states the same law, but it reads the
+  runner-wide lapse line as the shard's own lapse. It fails on main:
+  once in two runs alone, and in the run below.
+
+All named checks were run at once through the runner, on main at
+02c5f7b6 with the new checks added: 16 files. 14 passed, and two
+failed:
+
+- lease-lapse LL1 failed, the known misjudgement of ticket 123;
+- ticket31 failed its control ("r1 never died after saving a turn that
+  heard a later run"), which gives no verdict on the law. It passed
+  twice alone.
+
+LO24, not LL1, is the check this list counts for the law.
+
+lock-ops LO14 also fails on main now and then: seven failure folders,
+the last in a run of lock-ops alone with these checks added. Ticket
+157 owns it, and it must pass before the re-land.
+
+- One connection per file per process; a store write during a transaction is
+  part of it, made again if it rolls back (decision 426). Checked by SQ7 (new;
+  mutant `connection-per-open`), SQ1 to SQ4.
+- Statements are made in the order asked, a transaction's together, and never
+  block the event loop on another process's lock (decisions 426, 430). Checked
+  by SQ6, SB-1, SB-9.
+- Fencing: a taker gets a strictly greater generation; a store write for the
+  shard is a compare-and-set on it; a refused write stops the entity (decisions
+  428, 430). Checked by fencing, LO16, SB-2.
+- A fenced write waits no longer than its lease, then is refused `Fenced`; one
+  of no shard `Stalled` (decision 434). Checked by SB-4.
+- Lock operations run one of a kind at a time, in the background: at most one
+  refresh, heartbeat and acquire in flight (decisions 430, 436). Checked by LO23
+  (new; mutant `not-single`).
+- Lock operations are answered within half the interval; refreshes answer from
+  begin-time confirmations; releases are coalesced; a late acquire is answered
+  by the next (decisions 430, 439). Checked by LO1 to LO6, LO11 to LO14.
+- A stalled runner ages out and its shards move (decision 430). Checked by
+  lease-lapse LL2; shard-move; release-flood.
+- A lapsed shard's writes are refused, each judged by its own shard's lapse
+  (decisions 428, 430). Checked by LO24 (new; mutant `lease-unchecked`; LL1
+  states it, but misreads the lapse, ticket 123).
+- Writes are Effects behind an output gate: nothing leaves until the write ends;
+  a refused write refuses its turn; entry points answer once written (decision
+  434). Checked by output-gate CG-2, CG-3, CG-5, CU, CP; SB-3.
+- Reads see the writes still waiting (the overlay); a turn that read a waiting
+  value waits on it and is refused with it (decision 434). Checked by LO19,
+  CG-6, CG-8, SB-8.
+- The collector never waits for another process's lock (decision 434). Checked
+  by SB-5.
+- Urgent work takes the connection first, waiting only for its holder; it is
+  lent between tries only, never inside a transaction; at most one urgent holder
+  between two ordinary ones (decisions 436, 438, 447). Checked by LO7 to LO10,
+  LO22.
+- Lending is bounded by the lender's own deadline (decision 441). Checked by
+  LO18.
+- A shard's generation is taken once per generation, and the cache is dropped on
+  lapse or release; an acquire takes generations in its own transaction
+  (decisions 440, 444). Checked by LO15, LO17, LO20.
+- The message read's plain pre-read is non-empty exactly when Effect Cluster's
+  read is, and answers the same rows (decision 442). Checked by pre-read PR1,
+  PR2.
+- The read loop's reads take the connection ahead of other waiting work, after
+  urgent work (decision 447). Checked by LO21, LO22.
+- The writes waiting are made in one commit; a fenced one is refused alone
+  (decision 443). Checked by SB-6.
+- Processes take the write lock in turn (decision 446). Checked by LT1, LT2.
+- A store write in another fiber's transaction is answered once the outermost
+  commits, or once remade after a rollback, at most once (decision 448). Checked
+  by SB-7, SQ1.
+- Every connection is `synchronous = FULL` with `fullfsync` (decision 464).
+  Checked by SY1 to SY5.
+- A stream rerun is heard as one run or interruption, never spliced; run numbers
+  come from one sequence (`~fnruns`), taken in one statement and never reset
+  (ticket 27). Checked by ticket27, ticket27-end.
+- A receiver keeps the run it hears in its turn's own save, one write (ticket
+  31). Checked by ticket31, audit4.
+- A receipt's record is one row with its deadline indexed; the sweep costs what
+  is due, fenced per shard (ticket 32). Checked by ticket32 T32-8 to T32-10,
+  T32-19 to T32-25.
+
+The kill-test gates (decision 445) are measurements, not store laws.
+GD1 to GD4 keep them.
+
+The plan changes one law. With the read-only WAL connection for core's
+sync reads, a process opens two connections per file: the thread's
+writer and the main thread's reader. The re-land's decision restates
+426 as one writing connection per file per process. SQ7 is then
+changed to count writers, with the reader named, and its mutant must
+still be caught.
+Until 156 lands, that reader is the one exception to "no statement on
+main".

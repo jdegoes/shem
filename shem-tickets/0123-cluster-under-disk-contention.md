@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-22
-updated: 2026-12-24
+updated: 2026-12-25
 decisions: []
 resolution: null
 closed_by: null
@@ -289,3 +289,11 @@ in, a `[200]` that remains would be a real loss and a product defect.
   test's own raw `fetch` (ticket67.ts:49 and :54), the same pattern as
   T65-CL1 and T71-CL1, which ticket 134's fix to `Http.provider` does not
   touch. Log `~/.tmp/agent-a823-logs/cluster-test2.log`, line 262.
+- 2026-12-25 (ticket 113's law list): LP1 is written as `lock-ops`
+  LO24, with the mutant `lease-unchecked` (a fenced save that checks
+  only its generation), caught (`test/store-law-mutants.mjs`). It
+  passes on main 3 of 3. It uses no SQL stand-in: nothing refreshes in
+  `lock-ops` but what the check asks. On main at 02c5f7b6, LL1 failed
+  again: once in two runs alone, and once beside 15 other files. LL1
+  and LL2 still read the runner-wide lapse line. LP2 and the product
+  fix are not yet done.

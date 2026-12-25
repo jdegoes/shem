@@ -100,5 +100,13 @@ than no cache at all.
 
 ## The old folder
 
-`/Users/john/.tmp/node-compile-cache` is removed once this fix is on
-main and `lsof +D` shows no process has it open (see the note below).
+The fix landed on main at 3da62811 (Shem sync fd2b2f9). After that,
+`lsof +D /Users/john/.tmp/node-compile-cache` came back empty, and no
+running process had `NODE_COMPILE_CACHE` in its environment. The
+folder (10 GB) was then removed by its absolute path. During the
+removal, builds made 1,581 new entries (15 MB) in it. TypeScript's
+compiler turns the cache on for itself in the default temporary
+folder, which is this one. These entries were checked the same way
+and removed. The compiler will make the folder again on every build.
+This is its own cache, for its own process only, not one given to a
+test process, so the gate does not cover it.

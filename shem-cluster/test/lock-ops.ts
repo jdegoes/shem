@@ -68,6 +68,14 @@
  * - LO22 urgent work waiting for another process's lock lends the connection to plain reads between its tries, and
  *   to nothing else: an empty message read answers at once, and a write waits for the urgent work's end (the read
  *   waited for the whole lease transaction, and under load the read loop's plain read waited 1.1 s at the median).
+ * - LO23 a runner's lease keeping has at most one refresh, one heartbeat and one acquire in flight (`single`, decision
+ *   436): asked again and again while another process holds the file, a refresh and a heartbeat each make one
+ *   statement for them all, and at most one more as the file is let go, and no two acquires overlap (ticket 113's law
+ *   list: none checked it).
+ * - LO24 a fenced write is judged against its own shard's lapse: with two shards taken together and one of them
+ *   refreshed alone 1.5 s later, then no refresh, a write on the refreshed shard lands after the other has lapsed, and
+ *   is refused once its own confirmation is past the lease less the margin, as is one on the other (ticket 123's LP1;
+ *   lease-lapse's LL1 and LL2 read the runner-wide lapse line instead, and fail on main under load).
  *
  * The leases here: 6 s, at a 1 s interval. Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -133,7 +141,10 @@ const shard = (n: number) => ShardId.make("default", n)
 const ms = <A, E>(e: Effect.Effect<A, E>) => Effect.gen(function* () { const t = performance.now(); const a = yield* e; return [performance.now() - t, a] as const })
 
 let failed = false
+// (`SHEM_LOCK_OPS_ONLY=<id>`: only the check of that id, as a mutant's run of one check asks, store-law-mutants.mjs)
+const only = process.env.SHEM_LOCK_OPS_ONLY
 const check = async (name: string, body: Effect.Effect<string | void, unknown, Scope.Scope>) => {
+  if (only !== undefined && only !== "" && name.split(" ")[0] !== only) return
   const exit = await Effect.runPromise(Effect.exit(Effect.scoped(Effect.timeout(body, "90 seconds"))))
   if (Exit.isSuccess(exit)) console.log(`ok - ${name}${exit.value ? ` (${exit.value})` : ""}`)
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 20).join("\n  ")}`) }
@@ -757,6 +768,85 @@ await check("LO22 urgent work waiting for another process's lock lends the conne
   assert.deepEqual(read(file, (db) => db.prepare("select x from lo22 order by rowid").all().map((r) => String(r.x))), ["urgent", "normal"], "a write was lent the connection by the urgent work: it landed first")
   assert.ok(took < 300, `an empty message read waited ${Math.round(took)} ms behind urgent work waiting for another process's lock`)
   return `an empty message read in ${Math.round(took)} ms while urgent work waited for the lock; the write after it`
+}))
+
+await check("LO23 a runner's lease keeping has at most one refresh, one heartbeat and one acquire in flight: asked again and again while another process holds the file, a refresh and a heartbeat each make one statement for them all, and at most one more as the file is let go, and no two acquires overlap", Effect.gen(function* () {
+  const file = join(dir, "lo23.db")
+  const made: Array<string> = []
+  // (each acquire's beginning and end as the lease keeping traces them: how many are in flight at once)
+  const traces: Array<string> = []
+  let acquiring = 0, mostAcquiring = 0
+  const hooks = globalThis as { [k: symbol]: unknown }
+  const before = hooks[Symbol.for("shem/cluster/testing")]
+  hooks[Symbol.for("shem/cluster/testing")] = { trace: (line: string) => {
+    if (traces.length < 40) traces.push(line)
+    if (/ acquire began /.test(line)) { acquiring++; mostAcquiring = Math.max(mostAcquiring, acquiring) }
+    if (/ acquire (ended|failed) /.test(line)) acquiring--
+  } }
+  yield* Effect.addFinalizer(() => Effect.sync(() => { hooks[Symbol.for("shem/cluster/testing")] = before }))
+  const { rs } = yield* storage(file, R, yield* Effect.scope, (sql) => { made.push(sql) })
+  const address = { host: "localhost", port: 1 } as never
+  assert.deepEqual((yield* rs.acquire(address, [shard(3)])).map(String), ["default:3"], "the control: shard 3 not taken")
+  made.length = 0
+  // (another process holds the file 3 s; meanwhile a refresh and the probe each 50 ms, and acquires one after another)
+  const freed = yield* holder(file, 3000)
+  let free = false
+  let acquiresAsked = 0
+  const acquirer = yield* Effect.forkScoped(Effect.gen(function* () { while (!free) { acquiresAsked++; yield* rs.acquire(address, [shard(4)]) } }))
+  let asked = 0
+  const freeing = yield* Effect.forkScoped(Effect.andThen(freed, Effect.sync(() => { free = true })))
+  while (!free) {
+    yield* rs.refresh(address, [shard(3)])
+    yield* Effect.exit(rs.refresh(address, []))
+    asked++
+    yield* Effect.sleep("50 millis")
+  }
+  yield* Fiber.join(freeing)
+  yield* Fiber.join(acquirer)
+  // (what was asked during the hold has ended: each kind's one in flight, then nothing more asked)
+  yield* Effect.sleep("1 second")
+  const heartbeatText = "update cluster_runners set last_heartbeat"
+  const refreshes = made.filter((q) => q.startsWith("update cluster_locks set acquired_at")).length
+  const heartbeats = made.filter((q) => q.startsWith(heartbeatText)).length - refreshes
+  assert.ok(asked >= 20, `the control: only ${asked} refreshes were asked during the hold`)
+  assert.ok(refreshes >= 1 && heartbeats >= 1 && acquiresAsked >= 2, `the control: a kind made no statement (refreshes ${refreshes}, heartbeats ${heartbeats}), or ${acquiresAsked} acquires asked`)
+  assert.ok(refreshes <= 2, `${refreshes} refresh transactions for ${asked} refreshes asked during the hold: more than one was in flight`)
+  assert.ok(heartbeats <= 2, `${heartbeats} heartbeats for ${asked} probes asked during the hold: more than one was in flight`)
+  assert.ok(mostAcquiring <= 1, `${mostAcquiring} acquires in flight at once, of ${acquiresAsked} asked (${traces.slice(0, 12).join("; ")})`)
+  return `${asked} refreshes and probes asked during a 3 s hold: ${refreshes} refresh and ${heartbeats} heartbeat statements; ${acquiresAsked} acquires, at most ${mostAcquiring} in flight`
+}))
+
+await check("LO24 a fenced write is judged against its own shard's lapse: one refreshed alone later lands after the other lapsed, and is refused once its own confirmation is past the lease less the margin", Effect.gen(function* () {
+  const file = join(dir, "lo24.db")
+  const { rs, fence } = yield* storage(file, R, yield* Effect.scope)
+  // (no Sharding here: nothing refreshes but what the check asks)
+  const t0 = performance.now()
+  assert.deepEqual((yield* rs.acquire(R_ADDRESS, [shard(1), shard(2)])).map(String).sort(), ["default:1", "default:2"], "the control: shards 1 and 2 not taken")
+  const g1 = (yield* fence.take("default:1", R, false))!
+  const g2 = (yield* fence.take("default:2", R, false))!
+  const save = (s: number, g: number, id: string) => Effect.exit(fenced(fence).store(`t/lo24-${s}`, `default:${s}`, g, R).save(id, id))
+  yield* Effect.sleep("1500 millis")
+  // (shard 2 refreshed alone, as Effect Cluster's reply check refreshes one shard; on the free file it ends as it starts)
+  const tR = performance.now()
+  assert.deepEqual((yield* rs.refresh(R_ADDRESS, [shard(2)])).map(String), ["default:2"], "the control: the refresh of shard 2 did not keep it")
+  yield* Effect.sleep("100 millis")
+  const tR2 = performance.now()
+  // (shard 1's confirmation, from the acquire, is past the lease less the margin; shard 2's, from its refresh, is not)
+  yield* Effect.sleep(`${Math.max(0, t0 + 3300 - performance.now())} millis` as never)
+  const between = performance.now()
+  const late1 = yield* save(1, g1, "lo24-1-late")
+  const mid2 = yield* save(2, g2, "lo24-2-mid")
+  assert.ok(between - tR < 2700, `the control: the write between the lapses was made ${Math.round(between - tR)} ms after shard 2's refresh began, too near its own lapse to judge`)
+  assert.ok(Exit.isFailure(late1), `a write on shard 1 landed ${Math.round(between - t0)} ms after its acquire, past the lease less the margin, its lock renewed by no refresh`)
+  assert.ok(Exit.isSuccess(mid2), `a write on shard 2 was refused ${Math.round(between - tR)} ms after its own refresh began, within its lease less the margin: judged by shard 1's lapse`)
+  // (past shard 2's own lapse: from when its refresh ended, so past it whenever it began)
+  yield* Effect.sleep(`${Math.max(0, tR2 + 3300 - performance.now())} millis` as never)
+  const after = performance.now()
+  const late2 = yield* save(2, g2, "lo24-2-late")
+  assert.ok(Exit.isFailure(late2), `a write on shard 2 landed ${Math.round(after - tR)} ms after its last refresh began, past the lease less the margin`)
+  const landed = read(file, (db) => db.prepare("select id from shem_actors where id like 'lo24-%' order by id").all().map((r) => String(r.id)))
+  assert.deepEqual(landed, ["lo24-2-mid"], "the file holds other writes than the one made within its shard's lease")
+  return `shard 1 refused ${Math.round(between - t0)} ms after its acquire; shard 2 landed ${Math.round(between - tR)} ms and refused ${Math.round(after - tR)} ms after its refresh`
 }))
 
 process.exit(failed ? 1 : 0)
