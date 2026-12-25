@@ -165,6 +165,19 @@ delivers it to the runner that holds the actor's shard.
   the commit lost a write its caller had already acted on. A fiber's own
   write inside its transaction is answered at once, as the fiber goes on
   with the transaction that makes it durable.
+  The connection lives on a thread of its own (`src/sqlite-thread.ts`
+  and `src/sqlite-worker.ts`, ticket 113). Each statement is asked of
+  that thread and answered as `node:sqlite` answers it, with the same
+  rows and failures, so the pragmas, the lock and the order of
+  statements are the connection's as before. The asker waits on a shared
+  flag. It waits until the flag is raised and then takes the answer once
+  it is in its port, and the thread does the same for each request: a
+  notify arriving late, or a message a few microseconds behind its flag,
+  once lost an answer or left the thread asleep with a request asked.
+  `test/sqlite-thread.ts` forces each of those moments and checks the
+  answers against `node:sqlite`'s (ST1 to ST4), and
+  `test/sqlite-thread-mutants.mjs`, in `npm test`, removes each wait and
+  is caught by ST1.
   A `Store` write waits for another process's write lock without
   blocking the event loop: each is tried with no busy timeout and again
   every 2 ms, the store's writes in order behind it, the store reading

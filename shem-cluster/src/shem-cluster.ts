@@ -104,6 +104,7 @@ import { classifySqliteError, SqlError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
 import * as Stream from "effect/Stream"
 import { resolve as resolvePath } from "node:path"
+import * as SqliteThread from "./sqlite-thread.js"
 import { Http, Idempotency, ShemProvider, Timer } from "shem"
 import { pageFrom, stampColumns, stampsOf, storeActors } from "shem/provider"
 import { inspectedOf, type Inspected } from "shem/provider"
@@ -2873,7 +2874,7 @@ export const shardingDefaults: ShardingSettings = {
  */
 interface OpenFile {
   readonly key: string
-  readonly db: import("node:sqlite").DatabaseSync
+  readonly db: SqliteThread.Connection
   users: number
   client: SqlClient.SqlClient | undefined
   /** The `Store`'s writes made while the SQL client's transaction was open, in order, by level: the transaction's own,
@@ -3002,7 +3003,7 @@ const turnOf = (path: string): Turn => {
  */
 /** SQLite's SQLITE_BUSY (another process holds the write lock), as `node:sqlite` throws it. */
 const isBusy = (e: unknown): boolean => ((((e as { errcode?: number }).errcode ?? 0) & 0xff) === 5)
-const toWal = (db: import("node:sqlite").DatabaseSync): void => {
+const toWal = (db: SqliteThread.Connection): void => {
   const until = Date.now() + BUSY_TIMEOUT
   for (;;) {
     try { db.exec("pragma journal_mode = wal"); return } catch (e) {
@@ -3016,8 +3017,9 @@ const openFile =(path: string): Effect.Effect<OpenFile, never, Scope.Scope> => E
   const key = resolvePath(path)
   let f = openFiles.get(key)
   if (f === undefined) {
-    const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
-    const db = new DatabaseSync(path)
+    // (on a thread of its own, ticket 113: its statements answered as `node:sqlite` answers them, a commit's sync made
+    // there; `sqlite-thread.ts`)
+    const db = SqliteThread.open(path)
     db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`)
     toWal(db)
     // (a commit is on stable storage before it is answered: `synchronous = FULL`, SQLite's default, set here so that no
@@ -3455,8 +3457,8 @@ const GROUP_MAX = 32
  *  group's commit, so one holding its transaction long would hold back those before it (a lease refresh joined behind
  *  1 s transactions lost its shard, `test/lock-ops.ts` LO7). */
 const GROUP_SPAN = 100
-const connectionOf = (db: import("node:sqlite").DatabaseSync, lock: ConnectionLock, turn: Turn, joined: Joined) => {
-  const prepared = new Map<string, import("node:sqlite").StatementSync>()
+const connectionOf = (db: SqliteThread.Connection, lock: ConnectionLock, turn: Turn, joined: Joined) => {
+  const prepared = new Map<string, SqliteThread.Statement>()
   const prepare = (sql: string) => {
     let statement = prepared.get(sql)
     if (statement === undefined) {
@@ -3810,7 +3812,7 @@ const markDead = (runner: string, shard: string): void => { runnerLeases.get(run
  *  (what Sharding holds as it sees it: a refresh asks every shard it holds). */
 const leaseTesting = (): { blockLocks?: () => boolean; blockRenew?: () => boolean; callIdle?: () => Duration.Input | undefined; trace?: (line: string) => void; conn?: (queue: string, lent: boolean, asked: number, given: number) => void;
   /** Each connection the provider opens on a file, once its pragmas are set. */
-  opened?: (path: string, db: import("node:sqlite").DatabaseSync) => void
+  opened?: (path: string, db: SqliteThread.Connection) => void
   /** Each statement of the SQL client as it is answered: how it ran (`path`), its fiber's id, and whether it failed. */
   answered?: (path: string, sql: string, params: ReadonlyArray<unknown>, fiber: number, ok: boolean) => void
   /** Each `Store` write as it is answered: its entry, its value (none: removed), whether made in the client's own
@@ -4161,7 +4163,7 @@ export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => La
   // `shem_due_shard_until`: a statement a shard made a sweep's arm 600 reads on the default 300 shards, measured in
   // ticket 32's lockstall recount, for nothing due; handoff 10b. Each statement is prepared once for each chunk size
   // it is asked with, and kept: the held shards' count gives at most two sizes at a time, the full chunk and the rest.)
-  const prepared = new Map<string, import("node:sqlite").StatementSync>()
+  const prepared = new Map<string, SqliteThread.Statement>()
   const statement = (sql: string) => { let s = prepared.get(sql); if (s === undefined) { s = db.prepare(sql); prepared.set(sql, s) } return s }
   const dueOf = (shards: ReadonlyArray<string>) => statement(dueSql(shards.length))
   const firstOf = (shards: ReadonlyArray<string>) => statement(firstSql(shards.length))
@@ -4339,7 +4341,7 @@ export const collectionsForTesting = { runs: 0 }
  * runner's next collection is the next try (none is made again here). Time is its parameter, so a test runs one at a
  * time it chooses (`collectOnceForTesting`).
  */
-const collectOnce = (db: import("node:sqlite").DatabaseSync, now: number, retention: number): string => {
+const collectOnce = (db: SqliteThread.Connection, now: number, retention: number): string => {
   collectionsForTesting.runs++
   if (db.isTransaction) return "transaction"
   const before = Snowflake.make({ timestamp: Math.max(Snowflake.constEpochMillis, now - retention), machineId: 0 as never, sequence: 0 })
@@ -4410,7 +4412,7 @@ interface KeptMessage {
  * `@stability unstable`: this read, and `anyUnprocessed`, are the provider's only ones of it, and change with effect.
  * A plain read, outside any transaction; a file whose tables are not made yet keeps nothing.
  */
-const keptMessages = (db: import("node:sqlite").DatabaseSync): ReadonlyArray<KeptMessage> => {
+const keptMessages = (db: SqliteThread.Connection): ReadonlyArray<KeptMessage> => {
   let rows: Array<{ id: string; entity_type: string; entity_id: string; tag: string; payload: string | null; deliver_at: number | null }>
   try {
     rows = db.prepare(`SELECT CAST(m.id AS TEXT) AS id, m.entity_type, m.entity_id, m.tag, m.payload, m.deliver_at

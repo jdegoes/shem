@@ -15,7 +15,8 @@
  * - PR3 no disk bounds it: the tables are in memory, written and read through the client's one connection;
  * - PR4 on a file, as the provider runs it (WAL, synced commits), both reads see rows another connection committed, as
  *   another process's would be, and agree: 21 states only, each written in one transaction (about three syncs a
- *   state), so the disk's load cannot make it long.
+ *   state), and it says how far it has got at each, so its silence is one state's syncs, which the disk's load sets
+ *   (under the suite's load, its 21 states, some 60 syncs, said nothing for 15 s, past its runner's deadline).
  *
  * (Ticket 150: on a file, each state cost about five synced commits of the test's own writes, and the provider's file
  * syncs with `fullfsync`, decision 479; some 10,000 syncs, 15 s alone, ran past the runner's 204 s silence deadline
@@ -156,7 +157,9 @@ const onFile = Effect.gen(function* () {
   const ids = (rows: ReadonlyArray<{ readonly envelope: unknown }>) => rows.map((r) => JSON.stringify(r)).join(",")
   let found = 0, missed = 0
   const wrong: Array<string> = []
-  for (const st of fileStates) {
+  for (const [n, st] of fileStates.entries()) {
+    // (how far it has got, each state: its three or so syncs are a silence the disk's load sets, one state's long)
+    console.log(`# PR4 ${n + 1} of ${fileStates.length} states`)
     const label = `${st.shared ? "shared " : ""}[${st.messages.map(name).join(" + ")}]`
     put(st)
     const any = yield* ShemCluster.preReadForTesting.anyUnprocessed(sql, SHARDS, now)

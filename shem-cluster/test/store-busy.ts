@@ -32,6 +32,11 @@
  *   than the busy timeout, waits for it with the event loop ticking and is built once it is let go, its tables made:
  *   made at once with the busy timeout, it died "database is locked" as it was built (ticket27 under load, 2 copies
  *   of 8, before their first call).
+ * - SB-10 (decision 448's laws, before ticket 113 moved commits off the event loop): in the SQL client's
+ *   transactions, a fiber's own store write is answered while its transaction is still open (before another process
+ *   can read it), and lands with the commit; another fiber's fenced write, made in a transaction that rolls back and
+ *   made again outside it, where its generation no longer holds, is answered `Fenced`, landing nothing; and every
+ *   write is answered exactly once (the test hook's `stored`), the one made again included.
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
@@ -330,6 +335,44 @@ const sb9 = check("SB-9 a store built while another process holds the file's loc
   assert.equal(seen(file, "sb9/a"), "1")
 })))
 
+const sb10 = check("SB-10 in the SQL client's transactions, a fiber's own write is answered before its commit, a write made again after a rollback and refused there is answered Fenced, and each write is answered once", Effect.scoped(Effect.gen(function* () {
+  const file = join(dir, "sb10.db")
+  const answers = new Map<string, number>()
+  const hooks = globalThis as { [k: symbol]: unknown }
+  hooks[Symbol.for("shem/cluster/testing")] = { stored: (entry: string) => { answers.set(entry, (answers.get(entry) ?? 0) + 1) } }
+  yield* Effect.addFinalizer(() => Effect.sync(() => { delete hooks[Symbol.for("shem/cluster/testing")] }))
+  const ctx = yield* Layer.build(Layer.merge(ShemCluster.sqliteClient(file), ShemCluster.sqliteStore(file))) as Effect.Effect<Context.Context<SqlClient.SqlClient | ShemProvider.Store>>
+  const sql = Context.get(ctx, SqlClient.SqlClient), store = Context.get(ctx, ShemProvider.Store)
+  yield* sql.unsafe("create table t (k integer primary key)")
+  // (own: answered inside its transaction, which another process cannot read yet)
+  let unseen: string | undefined = "unread"
+  yield* sql.withTransaction(Effect.gen(function* () {
+    yield* sql.unsafe("insert into t (k) values (null)")
+    yield* store.save("sb10/own", "1")
+    unseen = seen(file, "sb10/own")
+    yield* Effect.sleep("100 millis")
+  }))
+  assert.equal(unseen, undefined, `the fiber's own write was answered only once another process could read it (${String(unseen)}), not inside its transaction`)
+  assert.equal(seen(file, "sb10/own"), "1", "the fiber's own write did not land with its commit")
+  // (fenced, made again: the generation 1 committed, moved to 2 only inside a transaction that rolls back; the fenced
+  // write holds 2, so it is made inside it and refused once made again outside it)
+  yield* sql.unsafe("insert into shem_fence (shard, taker, gen) values ('s1', 'r', 1)")
+  const fencing = (store as unknown as { readonly [k: symbol]: { readonly store: (entity: string, shard: string, token: number, runner: string) => ShemProvider.Store["Service"] } })[Symbol.for("shem/cluster/fence")]!
+  const fenced = fencing.store("sb10/e", "s1", 2, "sb10:0")
+  const t = yield* Effect.forkScoped(Effect.exit(sql.withTransaction(Effect.andThen(sql.unsafe("update shem_fence set gen = 2 where shard = 's1'"), Effect.andThen(Effect.sleep("300 millis"), Effect.fail("refused"))))))
+  yield* Effect.sleep("50 millis")
+  const plain = yield* Effect.forkScoped(Effect.exit(store.save("sb10/remade", "2")))
+  const exit = yield* Effect.exit(fenced.save("sb10/f", "x"))
+  const plainExit = yield* Fiber.join(plain)
+  yield* Fiber.join(t)
+  assert.ok(Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof ShemCluster.Fenced, `the write made again after the rollback ended ${String(exit)}, not refused as fenced`)
+  assert.equal(seen(file, "sb10/f"), undefined, "the fenced write landed")
+  assert.ok(Exit.isSuccess(plainExit), `the plain write made again ended ${String(plainExit)}`)
+  assert.equal(seen(file, "sb10/remade"), "2", "the plain write made again did not land")
+  // (once each)
+  for (const e of ["sb10/own", "sb10/f", "sb10/remade"]) assert.equal(answers.get(e), 1, `${e} was answered ${answers.get(e) ?? 0} time(s), not once`)
+})))
+
 await Effect.runPromise(Effect.gen(function* () {
   yield* sb1
   yield* sb2
@@ -340,5 +383,6 @@ await Effect.runPromise(Effect.gen(function* () {
   yield* sb7
   yield* sb8
   yield* sb9
+  yield* sb10
 }))
 if (failed) process.exit(1)

@@ -6,8 +6,8 @@ kind: bug
 area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-19
-updated: 2026-12-19
-decisions: []
+updated: 2026-12-25
+decisions: [767]
 resolution: null
 closed_by: null
 ---
@@ -113,3 +113,45 @@ ticket 32.
   measurement's event-loop gaps under the same load.
 - Each change keeps its durability guarantee, with a check (crash
   between steps) and a mutant.
+
+## Progress
+
+### Stage A: the connection on a thread of its own (2026-12-25)
+
+Decision 767 (provisional until John confirms). Each file's one
+connection now lives on a worker thread (`src/sqlite-thread.ts`,
+`src/sqlite-worker.ts`), asked synchronously through a shared flag and
+a port, answering each statement as `node:sqlite` would. Commits are
+still made synchronously in this stage: what changes is where the
+connection lives, not when anything is answered or durable.
+
+- The handshake's slow moments are each forced and checked
+  (`test/sqlite-thread.ts` ST1): a late notify, a reply late into its
+  port, a request late into its port. Each was a real failure under
+  load before it was fixed, about one process in 16 of 8 making 400,000
+  statements each. Mutants for each are in
+  `test/sqlite-thread-mutants.mjs`, run by `npm test`.
+- A thread is given the process's options, minus the ones that only
+  name the process's entry (`--eval`, `--print`, `--input-type`). The
+  opener waits for the thread to start, which takes 14 ms (median), and
+  is told if it cannot (ST5). Under `node --input-type=module -e`, as
+  lock-turn's other process runs, the thread refused those options
+  before its own code ran, and its first statement waited for ever.
+  lock-turn caught this in the full run.
+- Durability is unchanged. `synchronous` is checked to be FULL in every
+  thread under a preload that lowers it (`test/synchronous.ts` SY5).
+- Full `npm test` on this stage, before the start fix, against base
+  (1ca44637, with pre-read's fix): 22 files failed against base's 21.
+  - lock-turn: new, from the cause above, and fixed. It passes 2 of 2
+    alone.
+  - ticket70: ECONNRESET, which passes alone; this is the ECONNRESET
+    probe's class.
+  - pre-read: PR4 was silent for 15 s under the suite's load. It now
+    reports its progress at each state.
+  - lease-lapse: failed on base, passed here.
+  - The rest failed on both.
+
+Next (stage B): commits made with `later`, the event loop free while
+they sync, a write answered once its commit has landed, and the file's
+lock let go only then; checks CT1 to CT3 and an enumerated property
+test of interleavings.
