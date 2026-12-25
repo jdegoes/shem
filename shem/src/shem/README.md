@@ -1504,9 +1504,11 @@ early, complete the promise rather than interrupt its await. Shem
 awaits and completes its own promises so, and starts no await of a
 promise once its release has begun. An await that began before the
 release still asks Golem for its result only later, so it never blocks
-when the completion succeeds: the completion answers it at once. **Known
-hang (ticket 127):** if that completion fails (G52), such an await
-blocks on a promise nothing completes. The same holds for a
+when the completion succeeds: the completion answers it at once. Nor
+does it block on a failed completion: on Golem 1.6.5 a completion of
+an agent's own promise either answers or traps the invocation, which
+Golem then retries from its history. The failure never reaches the
+code that could go on to wait (ticket 138). The same holds for a
 function's own durable sleeps and calls: a cancel, a fence or a caller
 gone interrupts the user's run, and a sleep or RPC cut that way is
 recorded as cancelled, an ordering a later replay can fail to reproduce

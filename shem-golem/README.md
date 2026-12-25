@@ -1812,8 +1812,21 @@ The writer watches its reader:
   wasm-rquickjs's spawner, while `complete_promise` is synchronous, so an
   await registered before the mark can start its `get_promise_result`
   after the completion. A successful completion answers it at once, so
-  it never blocks; a failed one (G52) leaves it blocked on a promise
-  nothing completes, a known hang, ticket 127 (which cites the source).
+  it never blocks. A failed one would leave it blocked on a promise
+  nothing completes, but on Golem 1.6.5 no failure reaches the code
+  (decision 718, ticket 138). `complete_promise` on an agent's own
+  promise either returns whether it completed it, or traps the
+  invocation (`handle.trap`, `durable_host/golem/v1x/mod.rs:241-252`).
+  Golem then retries the invocation from its oplog, under its retry
+  policy, until it ends or the agent fails. Nothing is left waiting.
+  `scripts/complete-trap.mjs` (shared part) pins this live. Its probe,
+  `CompleteProbe` (`src/complete-probe.ts`, no Shem code), completes an
+  own promise id that was never created. The invocation fails with
+  Golem's "Promise not found", and its JavaScript never answers. Mutant
+  `complete-returns` completes the created id instead, a completion
+  that returns, and the same judge fails it. Ticket 127 keeps the
+  import abort (decision 716) for a Golem that would hand such a
+  failure to JavaScript.
   `scripts/own-release-check.mjs` (setup part) runs that code offline,
   its host stubbed: an await begun after a release whose completion
   failed ends at once and asks the host nothing, with mutant
@@ -1821,7 +1834,8 @@ The writer watches its reader:
   like a lawful early await). Its lazy host starts the host call on a
   later macrotask: an await begun before a successful release answers
   the marker after the completion, and one before a failed completion
-  blocks, asserted as ticket 127's hang. `scripts-check.mjs`'s
+  blocks, asserted as the model of what a failure handed to the code
+  would do (unreachable on Golem 1.6.5, decision 718). `scripts-check.mjs`'s
   own-release rule checks each of those points in the source, with
   eight mutants. Two live
   mutants break the guard: `own-release-skipped` (a stopped run skips

@@ -7,7 +7,7 @@ area: [provider-golem]
 assignee: agent (ticket 127 session)
 created: 2026-12-24
 updated: 2026-12-24
-decisions: [707, 713, 715, 716]
+decisions: [707, 713, 715, 716, 717, 718]
 resolution: null
 closed_by: null
 ---
@@ -238,3 +238,9 @@ join.
   unsent. Blocked on a Golem release with wasm-rquickjs 0.5.6 or later,
   and on ticket 138. The ticket's tests, mutant and doc changes are not
   made, since there is no abort to test.
+- 2026-12-24: decision 717, the coordinator accepted decision 716's
+  revised design, provisional until John confirms it. Decision 718,
+  ticket 138 closed: the hang cannot happen on Golem 1.6.5, since a
+  failed own completion traps the invocation instead of reaching the
+  code, and the four docs say so. This ticket stays blocked on G73 for
+  a Golem that would hand such a failure to the code.

@@ -827,8 +827,10 @@ says which.
   as they begin. An await that began before the mark asks Golem for its
   result only when the JavaScript runtime next polls it, so it can start
   after the completion; a successful completion answers it at once.
-  Known hang (ticket 127): if that completion fails, such an await
-  blocks.
+  A failed completion cannot leave it blocked on Golem 1.6.5: completing
+  an agent's own promise either answers or traps the invocation, which
+  Golem retries from its history, so your code never sees the failure
+  and goes on to wait.
 - Don't interrupt a durable sleep or call either. One cut that way is
   recorded as cancelled, and the order of that record against the run's
   other completions is the scheduler's, which a later replay can fail to

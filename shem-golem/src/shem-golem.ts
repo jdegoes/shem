@@ -3610,8 +3610,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    *     `closed`), no await of it registers: `awaitOwn` interrupts its fiber instead, the host never asked. The mark is
    *     set before the completion is attempted and never cleared, and `awaitOwn` reads it in the same synchronous step
    *     as it registers (decision 707). So an own await never blocks on a successful release. One registered before the
-   *     mark whose completion then fails (G52) can still block, its host call queued or started: a known hang,
-   *     ticket 127 (decision 713; scripts/own-release-check.mjs asserts it as it is);
+   *     mark, its host call queued or started, would block if its completion failed and the run went on; on Golem 1.6.5
+   *     that cannot happen: a completion of an own promise either answers (completed, or completed already) or traps
+   *     the invocation, which Golem retries from its oplog, never handing the failure to this code (decision 718,
+   *     ticket 138; scripts/complete-trap.mjs pins it live; scripts/own-release-check.mjs models the other case);
    *  3. `releaseOwn` runs on every exit of the worker's `run`: it is the run's `Effect.ensuring`, so success, failure, a
    *     defect and interruption all pass through it, and the paths that stop the call's run early (a cancel, a fence, its
    *     reader gone, its starter gone, a failed read) do so by `stopRun`, which completes the run's room await, if any,
@@ -3619,8 +3621,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    *     rule, mutants `own-release-skipped`, `stop-unreleased`);
    *  4. the run's cancel await is ended by completing its promise and joining its fiber, never by interrupting it;
    *  5. `releaseOwn` completes every await still registered, then waits until each has returned, so the invocation
-   *     never finishes with one open; an await whose completion failed (said) is not waited on (it stays open, G52, as
-   *     before, but it is not a new hang).
+   *     never finishes with one open; an await whose completion failed (said) is not waited on (that branch is
+   *     unreachable on Golem 1.6.5, point 2, and kept for a Golem that would answer such a failure).
    *  The order of an await's completion and its delivery is then fixed by the code: scripts/await-dropped.mjs checks
    *  that no other host call of the run comes between them (`ownAnsweredAwaits`'s `between`). */
   type OwnAwait = { readonly promise: unknown; readonly done?: Deferred.Deferred<void> }

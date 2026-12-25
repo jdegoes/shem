@@ -32,8 +32,8 @@
 // run joins its cancel await right after completing it, so the delivery is not left to scheduling. An await whose host
 // call started after its completion (`early`) is lawful and counted, not failed (decision 713: its import's future is
 // first polled by wasm-rquickjs's spawner, after the synchronous `complete_promise`, and the marker answers it at once).
-// The hazard is failed: an await with no End in a finished invocation, or in one whose own completion failed (G52, the
-// known hang of ticket 127), `blockedOwnAwaits`.
+// The hazard is failed: an await with no End in a finished invocation, or in one whose own completion failed (what a
+// failure handed to the code would leave; Golem 1.6.5 traps the invocation instead, decision 718), `blockedOwnAwaits`.
 // Run by test.sh's shared part (8 rounds), or alone: node scripts/golem-server.mjs --prebuilt -- node scripts/await-dropped.mjs [rounds]
 import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"

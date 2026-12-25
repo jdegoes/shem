@@ -698,6 +698,10 @@ echo "$tr"
 # after its completion, no host call between (decision 692's order; scripts/await-dropped.mjs)
 ad=$(checked await-dropped 8 node scripts/await-dropped.mjs 8 2>&1) || fail=1
 echo "$ad"
+# a failed completion of a worker's own promise traps its invocation and never reaches its JavaScript, so an own
+# await is never left blocked by one (ticket 138, decision 718; scripts/complete-trap.mjs, mutant `complete-returns`)
+ct=$(checked complete-trap 3 node scripts/complete-trap.mjs "$run" --mutants 2>&1) || fail=1
+echo "$ct"
 # an outside caller's streaming call, short and past an ephemeral agent's 60 s wait (G27), answers as on every provider
 # through every path a user has: `shem call` (in process and --url), the router's HTTP stream, Golem's REST API and a
 # generated bridge (the waiter's stream and invoke), and Golem's CLI with the waiter's invoke; live where it streams.

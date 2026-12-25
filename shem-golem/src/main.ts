@@ -11,6 +11,7 @@ import "./deploy-twin.js" // deploy-check's measure of the lag beside its reques
 import "./rpc-redo-probe.js" // the RPC redo probe of a deletion (scripts/rpc-redo.mjs)
 import "./stall-probe.js" // G34's probe, no Shem code (scripts/stall-repro.mjs)
 import "./stream-probe.js" // G39's probe, no Shem code (scripts/rest-stream-durable.mjs)
+import "./complete-probe.js" // ticket 138's probe, no Shem code (scripts/complete-trap.mjs)
 import { OTick } from "../other/src/otick.js"
 import { Poker } from "../other/src/poker.js"
 import { Relay } from "../other/src/relay.js"

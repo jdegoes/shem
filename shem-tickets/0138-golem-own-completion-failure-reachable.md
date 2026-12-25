@@ -1,15 +1,15 @@
 ---
 id: 138
 title: "Can a worker's completion of its own promise fail visibly to the guest on Golem 1.6.5?"
-state: open
+state: closed
 kind: bug
 area: [provider-golem]
-assignee: unassigned
+assignee: agent (ticket 127 session)
 created: 2026-12-24
 updated: 2026-12-24
-decisions: [713, 716]
-resolution: null
-closed_by: null
+decisions: [713, 716, 718]
+resolution: fixed
+closed_by: d93deb21
 ---
 
 ## Problem
@@ -64,3 +64,14 @@ The question is settled one way or the other, with its source cited:
 
 - The answer is recorded in a decision with source citations, and the
   four docs say it.
+
+## Log
+
+- 2026-12-24: settled, decision 718. On Golem 1.6.5 a failed completion
+  of an own promise traps the invocation (`v1x/mod.rs:241-252`) and
+  never reaches JavaScript. `scripts/complete-trap.mjs` (shared part)
+  pins it live. Its probe completes an own promise id that was never
+  created: "Promise not found", the agent `Failed`, no answer from its
+  JavaScript. Mutant `complete-returns` was caught. Two runs, logs in
+  `/Users/john/.tmp/t127/`. The four docs now say the hang cannot happen
+  on 1.6.5.

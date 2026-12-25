@@ -11,8 +11,8 @@
 // import's future (ticket 127 cites the source), after the synchronous code that called it has run on, so a release can
 // complete the promise first. The lazy host models that: its `await` asks the host on a later macrotask. An await begun
 // before its release whose completion succeeds starts after the completion and answers the marker at once (lawful);
-// one whose completion fails (G52) blocks: the known hang, ticket 127, asserted as it is so that it cannot change
-// unseen.
+// one whose completion fails blocks, asserted as it is so that it cannot change unseen: the model of a failure handed
+// to the code, which Golem 1.6.5 never does (it traps the invocation instead: decision 718, scripts/complete-trap.mjs).
 //   node scripts/own-release-check.mjs [--mutants]
 import { readFileSync } from "node:fs"
 import ts from "typescript"
@@ -83,7 +83,7 @@ const cases = (src) => {
     [`an await begun after its release whose completion succeeded ends at once, the host not asked (${ok.ended}, ${ok.awaits} awaits)`, ok.ended === "interrupted" && ok.awaits === 0],
     [`an await begun before its release is completed and joined (${begun.ended}, ${begun.awaits} awaits)`, begun.ended === "interrupted" && begun.awaits === 1],
     [`lazy start: an await begun before its release, its host call after the completion, answers the marker at once (${lawful.ended}, ${lawful.awaits} awaits, ${lawful.after} after the completion)`, lawful.ended === "interrupted" && lawful.awaits === 1 && lawful.after === 1],
-    [`lazy start, the completion failed (G52): the await blocks, the known hang of ticket 127 (${hang.ended}, ${hang.awaits} awaits)`, hang.ended === "timed out" && hang.awaits === 1]
+    [`lazy start, the completion failed (G52): the await blocks, as a failure handed to the code would (unreachable on Golem 1.6.5, decision 718) (${hang.ended}, ${hang.awaits} awaits)`, hang.ended === "timed out" && hang.awaits === 1]
   ])
 }
 let failed = false

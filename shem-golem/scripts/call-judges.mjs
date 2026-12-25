@@ -214,7 +214,7 @@ const completionDone = (end) => end !== undefined && firstOf(end.entry?.response
  *  `blocked` when its invocation has finished and it has no End (left open past its run's end: the hang 692 and 707
  *  rule out), or when its invocation has a failed completion (`completionDone`) and it has no End: an await registered
  *  before its release's mark whose completion failed (G52) blocks on a promise nothing completes, its host call queued
- *  by the spawner, the known hang of ticket 127. Each `{ invocation, await, why }`. */
+ *  by the spawner (unreachable on Golem 1.6.5, which traps such an invocation: decision 718). Each `{ invocation, await, why }`. */
 export const blockedOwnAwaits = (entries) => invocations(entries).flatMap((v) => {
   const fnOf = (e) => String(e.entry?.functionName ?? "")
   const at = (e) => Number(e.oplogIndex)
@@ -350,7 +350,7 @@ export const MUTANTS = {
     const inv7 = e("AgentInvocationStarted", 600), done7 = complete(610, 23), done7End = endOf(done7, 611), aw7 = plain("golem::api::get_promise_result", 612), end7 = endOf(aw7, 613, marker(23))
     const early = ownAnsweredAwaits([inv7, done7, done7End, aw7, end7])
     // (decision 713: a completion's End as Golem records it, `completed: true`; one that failed (G52) has another answer
-    // or none. A failed completion, then the await registered before it with no End: the known hang)
+    // or none. A failed completion, then the await registered before it with no End: what a failure handed to the code would leave, decision 718)
     const okEnd = (start, t) => e("End", t, { startIndex: start.oplogIndex, response: { value: { kind: "record", value: { fields: [{ kind: "bool", value: true }] } } } })
     const inv8 = e("AgentInvocationStarted", 700), aw8 = plain("golem::api::get_promise_result", 710), done8 = complete(720, 25), done8End = e("End", 721, { startIndex: done8.oplogIndex, response: { value: { kind: "variant", value: { case: "error" } } } })
     const hung = blockedOwnAwaits([inv8, aw8, done8, done8End])
@@ -368,7 +368,7 @@ export const MUTANTS = {
       ["a marker whose promise no completion completed: unmatched", stray.length === 1 && stray[0].unmatched === true && stray[0].promise === "21"],
       ["an await started after its promise's completion: early", early.length === 1 && early[0].early === true && early[0].promise === "23"],
       ["an early await answered by its marker at once (decision 713, lawful): early, nothing between, not blocked", (() => { const a = ownAnsweredAwaits(lawful); return a.length === 1 && a[0].early === true && a[0].between.length === 0 && blockedOwnAwaits(lawful).length === 0 })()],
-      ["an await with no End whose invocation's completion failed (G52): blocked, the known hang", hung.length === 1 && hung[0].await === aw8.oplogIndex && /completion at \d+ failed/.test(hung[0].why)],
+      ["an await with no End whose invocation's completion failed (G52): blocked, as a failure handed to the code would leave it", hung.length === 1 && hung[0].await === aw8.oplogIndex && /completion at \d+ failed/.test(hung[0].why)],
       ["an await with no End in a finished invocation: blocked", (() => { const b = blockedOwnAwaits([inv3, aw3, done3, fin3]); return b.length === 1 && /invocation finished/.test(b[0].why) })()],
       ["an await with no End yet, its completion done and its invocation running: not blocked", blockedOwnAwaits([inv10, done10, done10End, aw10]).length === 0],
       ["run c's shape: not blocked", blockedOwnAwaits([inv1, aw, done, doneEnd, end, fin1]).length === 0],
