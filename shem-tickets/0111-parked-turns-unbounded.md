@@ -7,7 +7,7 @@ area: [core, provider-memory, provider-sqlite, provider-cloudflare, provider-clu
 assignee: unassigned
 created: 2026-12-19
 updated: 2026-12-25
-decisions: [391, 794]
+decisions: [391, 794, 797, 798]
 resolution: null
 closed_by: null
 ---
@@ -84,3 +84,75 @@ the turn is stored, a ready acknowledgement; a function object's `/fn`
 answers once stored, not taken; actor streams through the outbox) and
 Golem (the callee's applied count relayed to the sender as `room` is
 today). The survey of each is in this session's record.
+
+## Cycles of waits (coordinator, for John, 2026-12-25)
+
+A stage-1 law said two parties that each wait on the other's full stream
+wait for ever, documented. John has said hangs are horrendous, and a
+documented hang is still a hang. Of the options sent (detect the wait-for
+cycle; bound any one wait; let one direction spill, which breaks the
+ruling), the coordinator chose detection, provisionally, pending John:
+on every provider, the wait that closes a cycle ends with a typed
+`BackpressureCycle` naming the chain; generation-checked probes with one
+re-check on the distributed providers, Golem's fire-and-forget; no bound
+on a single wait for now. Conditions: a probe delayed on a distributed
+provider has its delay derived from what it waits on, written down, not
+guessed; per-pair message order on Golem and Cloudflare is verified from
+source (file and line) before it is relied on.
+
+Sources read: Chandy, Misra and Haas, "Distributed Deadlock Detection",
+ACM TOCS 1(2), 1983, pp. 144 to 151 (FIFO between each pair, p. 144; a
+process that accepts its own probe is deadlocked, p. 149; only an idle
+process forwards probes, and one that runs again clears what it
+depended on, pp. 149 and 150); PostgreSQL 13.3.4 Deadlocks (one of the
+transactions is aborted, which one is not predictable) and
+`deadlock_timeout` (the check is costly, so it runs after a wait of 1 s
+by default).
+
+A function run is the one party whose wait Shem cannot see whole: its
+element to its actor may wait while another fiber of the run would still
+take input. Of the three ways sent ((1) a run is blocked whenever its
+element waits and its input holds elements it has not taken; (2) actor
+cycles only; (3) as (1), confirmed over a window), (3) was accepted,
+provisionally, pending John, who is asked whether he prefers (2), which
+never ends a live call but hangs through runs. Its conditions: the run's
+edge counts only if it took nothing across the whole window from the
+probe to the re-check, and any take starts it again; the guide states the
+law plainly; the self-test has a slow taker within the window, not ended,
+and one slower, ended, documented as the known cost. Decision 798.
+
+## Stage 2: Effect Cluster, and cycles on memory and SQLite (2026-12-25)
+
+- Effect Cluster keeps the input bound (decision 797, protocol 4): an
+  actor's entity saves what it applied of each call's input
+  (`~applied/<handle>`) with its turn, and a function run's entity what
+  its run took; a caller in Effect code with no room marks its wait
+  (`~inwait/<handle>`), looks again once the mark is written, and waits
+  on its call's entity (`AwaitApplied`), woken by a persisted `Applied`;
+  an actor's turn waits for room on its input to an actor or a run
+  (`sentIn`, keys under `IN`) as for output, woken by `Room`; and a
+  run's element to the actor calling it waits on the actor's saved read
+  mark (`~roomwait/<handle>` naming the run), woken by `FnRoom`. The new
+  messages are added to their entities (`ADDED` in
+  `test/protocol-boundary.ts`: the frozen shapes of protocol 3 stay).
+  Checks `test/input-bound.ts` (IBC1 to IBC4) and
+  `test/input-bound-mutants.mjs` (four mutants, a self-test).
+- Memory and SQLite end a cycle of waits (decision 798, provisional):
+  `internal/local.ts` follows the waits (`cycleFrom`: a parked turn waits
+  on each receiver of a stream it lacks room on; a run whose element to
+  its actor waits to be applied waits on that actor). A cycle of actors
+  ends at once; one through a run once every run on it took nothing over
+  a window of twice the longest pause between takes it has shown since
+  it began, the window derived from the run's own pace, not a guess, and
+  begun again at any take. The call whose stream the closing wait is on
+  ends `Unavailable` `BackpressureCycle` (its `chain` naming each party,
+  `ran: true`) for its caller, ahead of what waits behind it, and its
+  callee is let go. Checks `test/backpressure-cycle.ts` (BC1 to BC6:
+  actors on memory and SQLite, a sequential run, an acyclic chain, a
+  slow taker within its window, one past it) and
+  `test/backpressure-cycle-mutants.mjs` (a waiter that never finds
+  itself, a dead end taken for a cycle, a run's take ignored; a
+  self-test).
+
+Left: cycles on Effect Cluster, Cloudflare and Golem, and the input bound
+on Cloudflare and Golem.

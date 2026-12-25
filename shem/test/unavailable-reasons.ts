@@ -53,7 +53,8 @@ const samples: ReadonlyArray<UnavailableReason> = [
   { _tag: "StoreRefused", detail: "the store refused the turn" },
   { _tag: "ProtocolRefused", detail: "ShemCounter.deliver speaks Shem's Golem protocol 4, and was called at protocol 5" },
   { _tag: "Exhausted", resource: "inbox", limit: 1024 },
-  { _tag: "Deploying", retryAfter: 30 }
+  { _tag: "Deploying", retryAfter: 30 },
+  { _tag: "BackpressureCycle", chain: ["actor urpump/a (call h1)", "actor urecho/b (call h1)", "actor urpump/a (call h1)"] }
 ]
 /** A reason's lawful fields: `ran` as the reason fixes it, else `ran`. */
 const fieldsOf = (r: UnavailableReason, ran: boolean, kind: UnavailableKind = "actor", name = "urdesk"): LawfulFields =>

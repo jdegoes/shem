@@ -157,8 +157,9 @@ waits:
   is not applied, and waits, as for output.
 
 An actor that calls is bounded as a receiver too: its callee's turn
-that would leave it holding more than 10,000 elements of output it has
-not applied waits. So every stream is bounded in both directions.
+(or a function run's next element) that would leave it holding more
+than 10,000 elements of output it has not applied waits. So every
+stream is bounded in both directions.
 
 ```ts
 // the actor applies one element per turn, and its turns wait for this
@@ -169,11 +170,45 @@ yield* Ch.runForEach(Ch.pipeTo(numbers, echo.echo()), (n) => slowly(n))
 
 Laws: a sender holds back once its callee holds the bound of its input,
 and goes on once the callee applies some; one element is always
-admitted where the callee holds none; nothing is lost or reordered. Two
-parties that each wait to apply the other's stream until their own is
-taken, both full, wait for ever, as programs writing each other through
-bounded pipes do. Memory and SQLite keep this bound now; Effect
-Cluster, Cloudflare and Golem take it next (ticket 111).
+admitted where the callee holds none; nothing is lost or reordered.
+Memory, SQLite and Effect Cluster keep this bound now; Cloudflare and
+Golem take it next (ticket 111).
+
+## When two parties wait on each other
+
+Two parties that each wait for room on the other's stream, both full,
+would wait for ever. The provider follows the waits instead. When a
+wait closes a cycle (each party waiting on the next, and the last on
+the first), the call whose stream that wait is on ends. Its caller
+hears `Unavailable` with reason `BackpressureCycle`, whose `chain`
+names the parties in order, and its callee is let go:
+
+```ts
+// for each element the echo answers, `loop` sends it two more: its
+// stream to the echo fills, then the echo's back to it
+const why = yield* Ch.runDrain(Ch.pipeTo(seed, loop.go("b")))
+// the loop's request to the echo ended:
+// Unavailable, BackpressureCycle, chain (each party with its call):
+//   actor bcecho/<id> (call <h>) -> actor bcloop/<id> (call <h>)
+//   -> actor bcecho/<id> (call <h>)
+```
+
+Laws:
+
+- A cycle of actors ends at once: an actor's turn waiting for room is a
+  fact the provider sees.
+- A cycle through a function run ends only if the run took none of its
+  input across a window: twice the longest pause between takes the run
+  has shown since it began. Any take starts the check again.
+- So a run that takes at its own pace is never ended. A run that does
+  slow work between takes, longer than twice any pause it showed
+  before, while the actor feeding it waits on its output, can be ended
+  though it would have gone on. That is the cost of not hanging.
+- A chain of waits that ends at a party waiting on nobody is no cycle,
+  and nothing ends.
+
+Memory and SQLite keep this now; Effect Cluster, Cloudflare and Golem
+take it next (ticket 111). The decision is provisional (decision 798).
 
 A caller that goes away holds nothing from then on, so a producer
 waiting on it goes on at once; its call is interrupted as usual. One

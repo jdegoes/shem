@@ -113,7 +113,7 @@ import { keptCall, submittedCall, type ListedCall } from "shem/provider"
 import { cancelledOf, endJsonOf, NOT_SUBMITTED, type Cancelled } from "shem/provider"
 import { freshTimerId, TIMER_CANCELLED, TIMER_NOT_PENDING, type TimerCancelled } from "shem/provider"
 import type { Leave } from "shem/provider"
-import { ActorHost, SnapshotUndecodable, unavailableExit, unavailableOf, unconfirmedExit, notStartedExit, CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, callInput, callJson, executeCall, fingerprint, fromJson, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, refusedTurnWaitOf, runAhead, sizeOf, sleepUntil, toJson, AttachFound, AttachLeave, ReceiptNotFound, receiptRetentionMillis, retentionFor, checkRetentions } from "shem/provider"
+import { ActorHost, SnapshotUndecodable, unavailableExit, unavailableOf, unconfirmedExit, notStartedExit, CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, callInput, callJson, executeCall, fingerprint, fromJson, hasInputRoom, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, refusedTurnWaitOf, runAhead, sizeOf, sleepUntil, toJson, AttachFound, AttachLeave, ReceiptNotFound, receiptRetentionMillis, retentionFor, checkRetentions } from "shem/provider"
 import type {
   ActorDefinitionBase, ActorId, ActorImpl, ActorsRequired, ActorTypesCalled, Address, AnyActorImpl, AnyMessage, CallInput, DeclaredRequirements,
   Definition, Exit as WireExit, FunctionService, HostSnapshot, Relabelled, HostedTogether, TwiceHosted, HostOptions, Signature, Transport, Wire
@@ -188,7 +188,16 @@ const RunAt = Rpc.make("RunAt", { payload: Later }).annotate(ClusterSchema.Persi
 /** Sent at a triggered call's time by the runner that set it: the runner holding the call's entity reads its due
  *  messages now, rather than at its next poll, so the call starts on time (as a timer's on-time `Fire` does). */
 const Due = Rpc.make("Due", { payload: { at: Schema.Number } })
-const CallEntity = Entity.make("ShemCall", [Complete, Poll, Done, Open, Send, Settle, Renew])
+/** Its actor applied elements this call's caller from Effect code sent (ticket 111, `~applied/<handle>`), and the caller
+ *  marked that it waits for room for its next (`~inwait/<handle>`, `token`): sent by the actor once the turn is saved,
+ *  persisted under the wait's token, to wake the caller's `AwaitApplied`. */
+const Applied = Rpc.make("Applied", { payload: Envelope }).annotate(ClusterSchema.Persisted, true)
+/** A caller from Effect code waits for room for its next element (`token`: its `~inwait/` mark's): answered once the
+ *  actor's `Applied` for that wait came, or after a while (the caller then looks at `~applied/` again); "closed" once
+ *  the record is closed, where nothing more is taken. */
+// (interrupted when the runner stops, at once: the caller looks again and asks again)
+const AwaitApplied = Rpc.make("AwaitApplied", { payload: { token: Schema.String }, success: Schema.String }).annotate(ClusterSchema.InterruptOnTermination, true)
+const CallEntity = Entity.make("ShemCall", [Complete, Poll, Done, Open, Send, Settle, Renew, Applied, AwaitApplied])
 /**
  * A timed trigger dropped (ticket 71): sent to the entity that keeps the timer (the actor's `Shem/<actor>`, a function's
  * `ShemFn`), which handles it one message at a time with the timer's copies, so it is atomic against the firing: it
@@ -200,7 +209,10 @@ class TimerCancel extends Schema.Class<TimerCancel>("shem/cluster/TimerCancel")(
   [PrimaryKey.symbol]() { return this.id }
 }
 const CancelTimer = Rpc.make("CancelTimer", { payload: TimerCancel, success: Schema.Boolean }).annotate(ClusterSchema.Persisted, true)
-const FnEntity = Entity.make("ShemFn", [Run, Input, RunAt, Due, Settle, CancelTimer])
+/** The actor that called a function applied some of its run's output (`~read/<handle>`), and the run waits for room for
+ *  its next element (`~roomwait/<handle>`, its `fn`): persisted under the wait's token (ticket 111). */
+const FnRoom = Rpc.make("FnRoom", { payload: Envelope }).annotate(ClusterSchema.Persisted, true)
+const FnEntity = Entity.make("ShemFn", [Run, Input, RunAt, Due, Settle, CancelTimer, FnRoom])
 /** Restore a stored actor whose outbox holds sends, so it sends them again (hosting its type sends it, adversarial pass
  *  123); its id is its outbox's first send's, so runners hosting the type at once wake it once. */
 // (answered once what the woken actor sends again is handed over; a runner stopping first leaves it unanswered, so the
@@ -279,7 +291,12 @@ const SAVED_V = 2
 type Saved = {
   readonly v: typeof SAVED_V; readonly host: HostSnapshot; readonly seen: ReadonlyArray<string>; readonly out: ReadonlyArray<Out>; readonly fired?: ReadonlyArray<Fired>
   readonly parked?: ReadonlyArray<Parked>; readonly bound?: Readonly<Record<string, Held>>
+  readonly applied?: Readonly<Record<string, Held>>
+  readonly sentIn?: Readonly<Record<string, Held>>; readonly reads?: Readonly<Record<string, Held>>
 }
+/** A parked wire's need on the input of a request the actor made (`Parked.need`'s key: this, then the request's handle);
+ *  a key without it is the handle of an invocation whose caller the turn answers (ticket 111). */
+const IN = "\u0001"
 /** What an actor has answered a caller from Effect code (by the call's handle): elements, and characters of their JSON.
  *  What the caller holds is this less what it has read (`~read/<handle>`, which the caller saves as it reads). */
 type Held = { readonly n: number; readonly chars: number }
@@ -296,6 +313,12 @@ type Parked = {
 }
 /** What a caller from Effect code has read of a call's elements (`~read/<handle>`); `gone`: it never reads again. */
 type ReadMark = { readonly n: number; readonly chars: number; readonly gone?: true }
+/** What an actor has applied of the elements a caller from Effect code sent a call (`~applied/<handle>`, ticket 111):
+ *  a turn handling each was saved; `gone`: the invocation ended, and takes nothing more. */
+type AppliedMark = { readonly n: number; readonly chars: number; readonly gone?: true }
+/** A caller from Effect code waits for room for its next element (`~inwait/<handle>`): what it has sent, what it
+ *  would send, and a token of this wait, which the actor's `Applied` names. */
+type InWait = { readonly sent: Held; readonly need: { readonly count: number; readonly chars: number }; readonly token: string; readonly actor?: string; readonly key?: string }
 /**
  * A timer one of whose two copies has been applied (`by`: `F`, its on-time `Fire`; `L`, its persisted `DeliverLater`),
  * kept with the actor's snapshot until the other copy comes (pass 109: a mark per timer under `~fired/` was never
@@ -515,13 +538,15 @@ const streams = (m: Definition<Signature>) => m.schemas.emits.ast._tag !== "Neve
 // (2: a timed trigger's record, `~timer/`, and `CancelTimer`, ticket 71: a runner of 1 fires a cancelled timer)
 // (3: every persisted payload carries its protocol, `p`, and a runner drops one of another, and the working records
 // another protocol left, by name, decision 570)
-export const PROTOCOL = 3
+// (4: what a callee applied of a sender's input, `~applied/`, a sender's wait for room, `~inwait/`, and `Applied`,
+// `AwaitApplied` and `FnRoom`, ticket 111: a runner of 3 would never wake a sender of 4 that waits)
+export const PROTOCOL = 4
 /** The protocol that wrote the store's working records (`sweepBoundary`): written once they are all of this one. */
 const RECORDS_KEY = "~protocol-records"
 /** The store's working records: what a call, a function call, a timer or a caller in flight keeps. Across a protocol
  *  change they are another protocol's, and dropped by name (decision 570); an actor's snapshot and its creation mark
  *  (its state) are not among them. */
-const WORKING = ["~call/", "~callee/", "~read/", "~roomwait/", "~timer/", "~in/", "~rlease/", "~fnrun/", "~fnruns", "~fnend/", "~owner/", "~run/", "~fired/"] as const
+const WORKING = ["~call/", "~callee/", "~read/", "~roomwait/", "~applied/", "~inwait/", "~timer/", "~in/", "~rlease/", "~fnrun/", "~fnruns", "~fnend/", "~owner/", "~run/", "~fired/"] as const
 /** The kind of working record `id` is, or undefined for any other entry. */
 export const workingKindOf = (id: string): string | undefined => WORKING.find((k) => k.endsWith("/") ? id.startsWith(k) : id === k)
 /**
@@ -921,7 +946,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   // no longer woken by one)
   // (`sweeps`: what the sweeps of records past their deadline took, deleted, had refused, and held for a reader whose
   // lease is live, and the passes it made, `sweepDue`; `resident`: the `ShemCall` entities this runner holds now, by handle)
-  const testing: { hold: number; pollWait: number; startBound: number; midCallBound: number; polls?: Map<string, { waiting: number; answered: number; ended: number }>; parked: Map<string, number>; sweeps: { taken: number; deleted: number; refused: number; held: number; passes: number }; resident: Set<string>; looks: number } = { hold: END_HOLD, pollWait: POLL_WAIT, startBound: startBoundOf(undefined), midCallBound: midCallBoundOf(undefined), parked: new Map(), sweeps: { taken: 0, deleted: 0, refused: 0, held: 0, passes: 0 }, resident: new Set(), looks: 0 }
+  const testing: { hold: number; pollWait: number; startBound: number; midCallBound: number; polls?: Map<string, { waiting: number; answered: number; ended: number }>; parked: Map<string, number>; inwait: Map<string, number>; sweeps: { taken: number; deleted: number; refused: number; held: number; passes: number }; resident: Set<string>; looks: number } = { hold: END_HOLD, pollWait: POLL_WAIT, startBound: startBoundOf(undefined), midCallBound: midCallBoundOf(undefined), parked: new Map(), inwait: new Map(), sweeps: { taken: 0, deleted: 0, refused: 0, held: 0, passes: 0 }, resident: new Set(), looks: 0 }
   /**
    * The sweep's timer (ticket 32, decision 638): one per provider, armed for the earliest deadline marked in the shards
    * this runner holds (`nap`), so a runner sweeps when a record falls due and does nothing while none is. Armed again:
@@ -1270,6 +1295,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     let tomb = head.closed === true
     let changed = Deferred.makeUnsafe<void>()
     const wake = () => { const d = changed; changed = Deferred.makeUnsafe<void>(); Deferred.doneUnsafe(d, Effect.void) }
+    /** The waits for room of its caller's input its actor woke lately (`Applied`), and a change to them. */
+    const appliedWoken = new Set<string>()
+    let appliedChanged = Deferred.makeUnsafe<void>()
     /** Done once the record is collected or marked left (its `Open` is answered then). */
     const finished = Deferred.makeUnsafe<void>()
     if (state === "closed" || head.left) Deferred.doneUnsafe(finished, Effect.void)
@@ -1339,6 +1367,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       // (what its caller read, and its actor's mark of a wait on it: the actor holds nothing for it once the invocation
       // has ended or been interrupted, the interruption handed to it first)
       gate.issue(store.remove(`~read/${handle}`)); gate.issue(store.remove(`~roomwait/${handle}`))
+      gate.issue(store.remove(`~applied/${handle}`)); gate.issue(store.remove(`~inwait/${handle}`))
       if (!made) { gate.issue(store.remove(headKey)); return Effect.void }
       head = { count: 0, seen: [], closed: true }
       save()
@@ -1529,6 +1558,19 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       // (`lost`: the record was collected (its call fenced while it ran, its process taken as gone: the invocation
       // interrupted too; or an ended call's, `END_HOLD` after the fence), or marked left, while this caller still waits
       // on it: it hears interruption)
+      Applied: ({ payload }: { payload: Envelope }) => {
+        const { token } = JSON.parse(payload.wire) as { readonly token: string }
+        appliedWoken.add(token)
+        // (the latest few: a caller waits on one wait at a time)
+        if (appliedWoken.size > 64) appliedWoken.delete(appliedWoken.values().next().value!)
+        const d = appliedChanged; appliedChanged = Deferred.makeUnsafe<void>(); Deferred.doneUnsafe(d, Effect.void)
+        return Effect.void
+      },
+      AwaitApplied: ({ payload }: { payload: { token: string } }) => Rpc.fork(Effect.suspend(() => {
+        if (state === "closed" || head.left) return Effect.succeed("closed")
+        if (appliedWoken.has(payload.token)) return Effect.succeed("")
+        return Effect.as(Effect.raceFirst(Deferred.await(appliedChanged), realSleep(testing.pollWait)), "")
+      })),
       Poll: ({ payload }: { payload: { from: number; open?: boolean } }) => Rpc.fork(Effect.suspend(() => {
         const watched = testing.polls === undefined ? undefined
           : testing.polls.get(handle) ?? testing.polls.set(handle, { waiting: 0, answered: 0, ended: 0 }).get(handle)!
@@ -1632,6 +1674,21 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     const countKey = `~fnrun/${entity}`
     const slot = (n: number) => `~in/${entity}/${n}`
     const input: CallInput = callInput()
+    // What its run has taken of its input, as applied for its caller (`~applied/<handle>`, ticket 111): the most any
+    // run took, since a run started again takes the input kept from the start; its caller, an actor, is woken as the
+    // run takes (`wakeApplied`).
+    const callHandle = entity.slice(entity.lastIndexOf("|") + 1)
+    const appliedAt = `~applied/${callHandle}`
+    const floor = ((): Held => { const r = store.load(appliedAt); return r === undefined ? { n: 0, chars: 0 } : JSON.parse(r) as Held })()
+    let took: Held = { n: 0, chars: 0 }
+    /** Done when the actor calling it wakes the run, waiting for room for its next element (`FnRoom`). */
+    let runRoom = Deferred.makeUnsafe<void>()
+    const takenOne = (size: number) => () => {
+      took = { n: took.n + 1, chars: took.chars + size }
+      if (took.n <= floor.n || stopped || over) return
+      gate.issue(store.save(appliedAt, JSON.stringify(took satisfies AppliedMark)))
+      wakeApplied(callHandle, took)
+    }
     /** The call is over (its tombstone saved): what still comes for it is dropped, and its `Run` answered at once. */
     let over = store.load(endKey) !== undefined
     /** The ids of the `Input`s whose elements are kept, and how many there are. */
@@ -1642,7 +1699,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       if (raw === undefined) break
       const s = JSON.parse(raw) as { readonly id: string; readonly v?: unknown }
       inputIds.add(s.id)
-      if (!over) input.offer(s.v)
+      if (!over) input.offer(s.v, takenOne(sizeOf(s.v)))
       count++
     }
     let fiber: Fiber.Fiber<void> | undefined
@@ -1666,9 +1723,30 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       let n = 0
       // (each element carries its index in the run, and the end their count, from `executeCall`: decision 462)
       const answers = chain = { gaveUp: false }
-      const f0 = run(executeCall(f, wire, (w) => Effect.sync(() => {
-        told(w)
-        dispatch({ id: `${entity}#r${r}#${++n}`, to: wire.replyTo, wire: (numbered && (w.t === "element" || w.t === "end") ? { ...w, run: r } : w) as Wire }, entity, undefined, false, false, answers)
+      // (an element to an actor that called it waits for room: what the actor holds of the run's output unapplied,
+      // what the run sent less what the actor saved it applied, `~read/<handle>`, within the bound on what a caller holds,
+      // as an actor's turn does; ticket 111)
+      const toActor = wire.replyTo.kind === "actor"
+      let sentOut: Held = { n: 0, chars: 0 }
+      const readOfRun = (): ReadMark => { const x = store.load(`~read/${callHandle}`); return x === undefined ? { n: 0, chars: 0 } : JSON.parse(x) as ReadMark }
+      const roomNow = (size: number) => { const x = readOfRun(); return x.gone === true || hasRoom(sentOut.n - x.n, sentOut.chars - x.chars, 1, size) }
+      const roomOut = (size: number): Effect.Effect<void> => Effect.suspend(() => {
+        if (stopped || over || roomNow(size)) return Effect.void
+        const token = Idempotency.fresh()
+        const changed = runRoom
+        const mark = gate.issue(store.save(`~roomwait/${callHandle}`, JSON.stringify({ fn: entity, sent: sentOut, need: { count: 1, chars: size }, token })))
+        // (`testing.inwait`, under `fn:` and the entity: a run waiting, with what it has sent, for checks to wait on)
+        const waited = Effect.ensuring(Effect.andThen(Effect.sync(() => { testing.inwait.set(`fn:${entity}`, sentOut.n) }), Deferred.await(changed)),
+          Effect.sync(() => { testing.inwait.delete(`fn:${entity}`) }))
+        return Effect.andThen(Effect.ignore(mark ?? Effect.void), Effect.suspend(() => roomNow(size) ? Effect.void : Effect.andThen(waited, roomOut(size))))
+      })
+      const f0 = run(executeCall(f, wire, (w) => Effect.suspend(() => {
+        const size = toActor && w.t === "element" ? sizeOf(w.value) : 0
+        return Effect.andThen(toActor && w.t === "element" ? roomOut(size) : Effect.void, Effect.sync(() => {
+          told(w)
+          if (toActor && w.t === "element") sentOut = { n: sentOut.n + 1, chars: sentOut.chars + size }
+          dispatch({ id: `${entity}#r${r}#${++n}`, to: wire.replyTo, wire: (numbered && (w.t === "element" || w.t === "end") ? { ...w, run: r } : w) as Wire }, entity, undefined, false, false, answers)
+        }))
       }), defect, input))
       fiber = f0
       return f0
@@ -1678,9 +1756,10 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       gate.issue(store.save(slot(count), JSON.stringify({ id, v: value })))
       inputIds.add(id)
       count++
-      input.offer(value)
+      input.offer(value, takenOne(sizeOf(value)))
     }
     return behind(gate, address, {
+      FnRoom: () => Effect.sync(() => { const d = runRoom; runRoom = Deferred.makeUnsafe<void>(); Deferred.doneUnsafe(d, Effect.void) }),
       Run: ({ payload }: { payload: Envelope }) => {
         // (a provider stopping starts nothing more: the call is left for the runner that holds its entity next)
         if (stopped) return Rpc.fork(Effect.never)
@@ -1889,7 +1968,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       const lease = Number(store.load(`~rlease/${handle}`) ?? 0)
       if (lease > now) { testing.sweeps.held++; deferred.set(handle, { shard, at: lease }); return }
       const on = yield* storeOnShard(`ShemCall/${handle}`, shard)
-      const keys = [`~callee/${handle}`, ...Array.from({ length: head.count }, (_, i) => `~call/${handle}/${i}`), `~read/${handle}`, `~roomwait/${handle}`, `~call/${handle}`, `~rlease/${handle}`]
+      const keys = [`~callee/${handle}`, ...Array.from({ length: head.count }, (_, i) => `~call/${handle}/${i}`), `~read/${handle}`, `~roomwait/${handle}`, `~applied/${handle}`, `~inwait/${handle}`, `~call/${handle}`, `~rlease/${handle}`]
       const removed = yield* Effect.forEach(keys, (k) => on.remove ? on.remove(k) : Effect.void, { discard: true }).pipe(Effect.as(true), Effect.catchCause(() => Effect.succeed(false)))
       // (refused: the shard is another runner's now; looked at again only if this runner takes it anew)
       if (!removed) { testing.sweeps.refused++; deferred.set(handle, { shard, at: Infinity }); return }
@@ -2033,12 +2112,25 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
          *  code (kept with the snapshot: `Parked`, `Held`). */
         let parked: Array<Parked> = []
         let bound: Record<string, Held> = {}
+        /** What it has applied of what each caller from Effect code sent it (kept with the snapshot, `~applied/`). */
+        let applied: Record<string, Held> = {}
+        /** What it has sent on each request it made of another actor, and applied of each one's output (kept with the
+         *  snapshot; against the callee's `~applied/` and for it, `~read/`; ticket 111). */
+        let sentIn: Record<string, Held> = {}
+        let reads: Record<string, Held> = {}
         /** A waiting message being tried again: if it waits again, it keeps its place, first of its invocation's. */
         let retried: string | undefined
         const counted = () => { if (parked.length > 0) testing.parked.set(self, parked.length); else testing.parked.delete(self) }
         const readOf = (h: string): ReadMark => { const r = store.load(`~read/${h}`); return r === undefined ? { n: 0, chars: 0 } : JSON.parse(r) as ReadMark }
         /** Whether the caller of `h` has room for `count` more elements of `chars` characters (a caller gone has). */
+        const appliedMarkOf = (h: string): AppliedMark => { const r = store.load(`~applied/${h}`); return r === undefined ? { n: 0, chars: 0 } : JSON.parse(r) as AppliedMark }
         const roomFor = (h: string, count: number, chars: number): boolean => {
+          if (h.startsWith(IN)) {
+            const k = h.slice(1), b = sentIn[k]
+            if (b === undefined) return true
+            const a = appliedMarkOf(k)
+            return a.gone === true || hasInputRoom(b.n - a.n, b.chars - a.chars, count, chars)
+          }
           const b = bound[h]
           if (b === undefined) return true
           const r = readOf(h)
@@ -2056,14 +2148,17 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           const first = new Map<string, { readonly count: number; readonly chars: number }>()
           for (const p of parked) for (const [h, n] of Object.entries(p.need)) if (!first.has(h)) first.set(h, n)
           for (const [h, n] of first) {
-            const was = store.load(`~roomwait/${h}`)
-            const body = { actor: name, key: id.key, sent: bound[h] ?? { n: 0, chars: 0 }, need: n }
+            // (a wait on a request's input: `~inwait/`, woken by the callee as it applies, `wakeApplied`)
+            const at = h.startsWith(IN) ? `~inwait/${h.slice(1)}` : `~roomwait/${h}`
+            const was = store.load(at)
+            const body = { actor: name, key: id.key, sent: (h.startsWith(IN) ? sentIn[h.slice(1)] : bound[h]) ?? { n: 0, chars: 0 }, need: n }
             if (was !== undefined) { const { token: _t, ...rest } = JSON.parse(was) as { token: string }; if (JSON.stringify(rest) === JSON.stringify(body)) continue }
-            gate.issue(store.save(`~roomwait/${h}`, JSON.stringify({ ...body, token: Idempotency.fresh() })))
+            gate.issue(store.save(at, JSON.stringify({ ...body, token: Idempotency.fresh() })))
           }
         }
         /** A caller holds some of what this actor answered it: a turn may then wait for room. */
         const holdsAny = () => Object.keys(bound).some((h) => { const r = readOf(h); return r.gone !== true && bound[h]!.n > r.n })
+          || Object.keys(sentIn).some((h) => { const a = appliedMarkOf(h); return a.gone !== true && sentIn[h]!.n > a.n })
         const handed = new Set<string>()
         /** What the wire being applied sends: saved with its snapshot, then sent. */
         let collecting: Array<Out> | undefined
@@ -2174,6 +2269,11 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           if (wake && (host !== undefined || store.load(self) === undefined)) return
           const w = JSON.parse(json) as Wire
           collecting = []
+          /** The calls whose `~applied/` mark this turn changes; the requests to actors whose `~read/` it does, and those
+           *  it heard end (their marks go). */
+          const touched = new Set<string>()
+          const readsNow = new Set<string>()
+          const endedNow = new Set<string>()
           // (an actor that exists, live or saved, is created once: a creation arriving late, after a wire that started
           // it from its creator's mark, or again, is applied no more)
           let exists = host !== undefined
@@ -2222,12 +2322,15 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
                 // an actor whose constructor (or argument key) does not work does not exist
                 return absent(`it could not start: ${e instanceof Error ? e.message : String(e)}`)
               }
-              parked = []; bound = {}
+              parked = []; bound = {}; applied = {}; sentIn = {}; reads = {}
               if (saved !== undefined) {
                 seen = [...saved.seen]
                 fired = [...(saved.fired ?? [])]
                 parked = [...(saved.parked ?? [])]
                 bound = { ...(saved.bound ?? {}) }
+                applied = { ...(saved.applied ?? {}) }
+                sentIn = { ...(saved.sentIn ?? {}) }
+                reads = { ...(saved.reads ?? {}) }
                 counted()
                 // recovery: what the actor sent and the cluster may not have taken goes again, under its ids (the
                 // message storage drops what it already has); its function calls are sent again too (a call
@@ -2275,6 +2378,14 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
               // caller that ended it, so the record never got one, and every later attach of the receipt waited for ever
               // (ticket 20, as on memory and SQLite). One it no longer serves has ended already, and its record has that end.
               const caller = w.t === "end" && !w.toCaller ? host.callerOf(w.handle) : undefined
+              // (an element a caller from Effect code sent, to an invocation still served: counted as applied once this
+              // turn is saved, ticket 111)
+              const from = w.t === "element" && !w.toCaller ? host.callerOf(w.handle) : undefined
+              const input = w.t === "element" && !w.toCaller && (from?.kind === "actor" || (from?.kind === "client" && store.load(`~call/${w.handle}`) !== undefined)) ? w : undefined
+              // (an element, or the end, of a request it made of another actor: what it applies of the output is saved for
+              // the callee, `~read/`, and the request's marks go with its end)
+              const calledOf = (w.t === "element" || w.t === "end") && w.toCaller ? host.pendingCalls().find(([h]) => h === w.handle)?.[1].callee.kind : undefined
+              const ofActor = calledOf === "actor" || calledOf === "function" ? w : undefined
               // (an answer of a later run of a function call ends the request interrupted, the run heard lost, and the host
               // ends the later run at its callee, an end in this turn's outbox, saved with its snapshot, so a runner
               // ending after the save sends it again: the call's entity interrupts the run, fourth audit.)
@@ -2283,6 +2394,15 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
                 transport.send(caller, { t: "end", handle: (w as { handle: string }).handle, exit: { _tag: "Interrupt" }, toCaller: true })
               // what this turn answers each caller from Effect code (a receipt's record keeps every element: unbounded)
               const need: Record<string, { count: number; chars: number }> = {}
+              // (and what it sends between actors: its output to an actor calling it, by the request's handle, and its
+              // input to a request it made of another actor, `IN` and the handle; ticket 111)
+              for (const o of collecting.slice(mark)) {
+                if (o.at !== undefined || (o.to.kind !== "actor" && o.to.kind !== "function") || o.wire.t !== "element") continue
+                if (o.to.kind === "function" && o.wire.toCaller) continue
+                const k = o.wire.toCaller ? o.wire.handle : IN + o.wire.handle
+                const n = need[k] ?? (need[k] = { count: 0, chars: 0 })
+                n.count++; n.chars += sizeOf(o.wire.value)
+              }
               for (const o of collecting.slice(mark)) {
                 if (o.at !== undefined || o.to.kind !== "client" || o.wire.t !== "element" || !o.wire.toCaller) continue
                 const h = o.to.id
@@ -2296,14 +2416,34 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
                 collecting.length = mark
                 park(need)
               } else {
-                for (const [h, n] of Object.entries(need)) bound[h] = { n: (bound[h]?.n ?? 0) + n.count, chars: (bound[h]?.chars ?? 0) + n.chars }
+                for (const [h, n] of Object.entries(need)) {
+                  if (h.startsWith(IN)) { const k = h.slice(1); sentIn[k] = { n: (sentIn[k]?.n ?? 0) + n.count, chars: (sentIn[k]?.chars ?? 0) + n.chars }; continue }
+                  bound[h] = { n: (bound[h]?.n ?? 0) + n.count, chars: (bound[h]?.chars ?? 0) + n.chars }
+                }
+                for (const o of collecting.slice(mark)) if (o.to.kind === "actor" && o.wire.t === "end") { if (o.wire.toCaller) delete bound[o.wire.handle]; else delete sentIn[o.wire.handle] }
                 // (an invocation ended, or its caller interrupted it: nothing more is answered it, and it holds nothing)
                 for (const o of collecting.slice(mark)) if (o.to.kind === "client" && o.wire.t === "end") delete bound[o.to.id]
                 if (w.t === "end" && !w.toCaller) delete bound[w.handle]
+                if (input !== undefined) {
+                  const a = applied[input.handle]
+                  applied[input.handle] = { n: (a?.n ?? 0) + 1, chars: (a?.chars ?? 0) + sizeOf(input.value) }
+                  touched.add(input.handle)
+                }
+                for (const o of collecting.slice(mark)) if (o.to.kind === "client" && o.wire.t === "end" && applied[o.to.id] !== undefined) { delete applied[o.to.id]; touched.add(o.to.id) }
+                for (const o of collecting.slice(mark)) if (o.to.kind === "actor" && o.wire.t === "end" && o.wire.toCaller && applied[o.wire.handle] !== undefined) { delete applied[o.wire.handle]; touched.add(o.wire.handle) }
+                if (ofActor !== undefined && ofActor.t === "element") {
+                  const r = reads[ofActor.handle]
+                  reads[ofActor.handle] = { n: (r?.n ?? 0) + 1, chars: (r?.chars ?? 0) + sizeOf(ofActor.value) }
+                  readsNow.add(ofActor.handle)
+                }
+                if (ofActor !== undefined && ofActor.t === "end") { delete reads[ofActor.handle]; delete sentIn[ofActor.handle]; endedNow.add(ofActor.handle) }
                 seen.push(did)
                 if (seen.length > SEEN) seen = seen.slice(-SEEN)
               }
             }
+            // (a request this actor ended itself, interrupting it or let go, or one whose end it heard before: no callee's
+            // end marks it, so what it counted and marked for it goes once its host no longer waits on it, ticket 111)
+            if (host !== undefined) for (const h of new Set([...Object.keys(reads), ...Object.keys(sentIn)])) if (!host.waits(h)) { delete reads[h]; delete sentIn[h]; endedNow.add(h) }
             counted()
             const sent = collecting
             // the actors this wire creates are marked created, with their constructors, before anything is sent: a
@@ -2316,7 +2456,12 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
             out = [...out.filter((o) => !handed.has(o.id)), ...sent]
             handed.clear()
             const snapshot = JSON.stringify({ v: 2, host: host.snapshot(), seen, out, ...(fired.length > 0 ? { fired } : {}),
-              ...(parked.length > 0 ? { parked } : {}), ...(Object.keys(bound).length > 0 ? { bound } : {}) } satisfies Saved)
+              ...(parked.length > 0 ? { parked } : {}), ...(Object.keys(bound).length > 0 ? { bound } : {}),
+              ...(Object.keys(applied).length > 0 ? { applied } : {}), ...(Object.keys(sentIn).length > 0 ? { sentIn } : {}),
+              ...(Object.keys(reads).length > 0 ? { reads } : {}) } satisfies Saved)
+            const readNow = new Map([...readsNow].filter((h) => !endedNow.has(h)).map((h) => [h, reads[h]!] as const))
+            const ended = [...endedNow]
+            const appliedNow = new Map([...touched].map((h) => [h, applied[h]] as const))
             const live = host
             return {
               sent,
@@ -2326,12 +2471,18 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
                 // reading, wakes this actor (`Room`); the actor then looks again itself, `retryParked`, in case the caller
                 // read before it saw the mark)
                 markWaits()
+                for (const [h, a] of appliedNow) gate.issue(store.save(`~applied/${h}`, JSON.stringify((a ?? { n: 0, chars: 0, gone: true }) satisfies AppliedMark)))
+                for (const [h, r] of readNow) gate.issue(store.save(`~read/${h}`, JSON.stringify(r satisfies ReadMark)))
+                // (a request to an actor that ended: what was marked for it goes, ticket 111)
+                if (store.remove) for (const h of ended) for (const k of [`~read/${h}`, `~roomwait/${h}`, `~applied/${h}`, `~inwait/${h}`]) gate.issue(store.remove(k))
                 // (its creation mark, needed only until the actor is saved: kept, one per actor created, for ever, ticket 10;
                 // one whose start failed has no snapshot, and keeps its mark)
                 if (fresh && store.remove) gate.issue(store.remove(`~created/${self}`))
               },
               // (once the snapshot is written)
               after: () => {
+                for (const [h, a] of appliedNow) wakeApplied(h, a)
+                for (const [h, r] of readNow) wakeRead(h, r)
                 flush(sent)
                 // (a sleep's schedule sent again by recovery, for a sleep this actor no longer waits on, its `cancel` run by
                 // this very turn before the schedule was dispatched: its on-time send stops; kept, a rebuilt provider held it
@@ -2359,6 +2510,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
             if (ready === undefined) {
               // (a caller none waits on any more is unmarked)
               for (const h of Object.keys(bound)) if (!parked.some((p) => h in p.need) && store.load(`~roomwait/${h}`) !== undefined) gate.issue(store.remove?.(`~roomwait/${h}`))
+              for (const h of Object.keys(sentIn)) if (!parked.some((p) => IN + h in p.need) && store.load(`~inwait/${h}`) !== undefined) gate.issue(store.remove?.(`~inwait/${h}`))
               return Effect.void
             }
             tried.add(ready.did)
@@ -2684,6 +2836,44 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    * mark (`woke`: the last mark woken).
    * The actor looks again after marking, so a read saved before the mark is seen either way.
    */
+  /** The waits for room of a caller's input last woken, by call (`wakeApplied`). */
+  const appliedWoke = new Map<string, string>()
+  /**
+   * An actor applied elements of call `h` a caller from Effect code sent (`a`: all it has applied; none, the
+   * invocation ended), saved (`~applied/<h>`): if the caller waits for room for its next (`~inwait/<h>`) and now has
+   * it, it is woken (`Applied`), once per wait. Ticket 111: the caller, marking, looks again once its mark is written,
+   * and the actor looks only once its count is, so either sees the other.
+   */
+  const wakeApplied = (h: string, a: Held | undefined): void => {
+    if (stopped) return
+    const mark = store.load(`~inwait/${h}`)
+    if (mark === undefined) return
+    const w = JSON.parse(mark) as InWait
+    if (appliedWoke.get(h) === w.token) return
+    if (a !== undefined && !hasInputRoom(w.sent.n - a.n, w.sent.chars - a.chars, w.need.count, w.need.chars)) return
+    appliedWoke.set(h, w.token)
+    if (appliedWoke.size > 4096) appliedWoke.delete(appliedWoke.keys().next().value!)
+    // (an actor waiting, its turn kept: `Room`, as for its output; a caller from Effect code: `Applied`, to its call's entity)
+    if (w.actor !== undefined && w.key !== undefined) return wakeRoom(w.actor, w.key, w.token)
+    ordered(`i:${h}`, callClient(h).Applied(new Envelope({ p: PROTOCOL, id: `applied:${w.token}`, wire: JSON.stringify({ token: w.token }) }), { discard: true }) as Effect.Effect<void, unknown>)
+  }
+  /** The waits for room of an actor's output to an actor calling it last woken, by request (`wakeRead`). */
+  const readWoke = new Map<string, string>()
+  /** An actor applied elements of the output of request `h` it made of another actor (`read`: all it has applied),
+   *  saved (`~read/<h>`): if a wire of the callee waits for room for it (`~roomwait/<h>`) and now has it, the callee is
+   *  woken (`Room`), once per wait. As `readSome` for a caller from Effect code; ticket 111. */
+  const wakeRead = (h: string, read: Held): void => {
+    if (stopped) return
+    const mark = store.load(`~roomwait/${h}`)
+    if (mark === undefined) return
+    const w = JSON.parse(mark) as { readonly actor?: string; readonly key?: string; readonly fn?: string; readonly token: string; readonly sent: Held; readonly need: { readonly count: number; readonly chars: number } }
+    if (readWoke.get(h) === w.token || !hasRoom(w.sent.n - read.n, w.sent.chars - read.chars, w.need.count, w.need.chars)) return
+    readWoke.set(h, w.token)
+    if (readWoke.size > 4096) readWoke.delete(readWoke.keys().next().value!)
+    // (a function's run waiting: its `ShemFn` entity, `FnRoom`; an actor's turn: `Room`)
+    if (w.fn !== undefined) return ordered(`f:${w.fn}`, fnClient(w.fn).FnRoom(new Envelope({ p: PROTOCOL, id: `fnroom:${w.token}`, wire: "{}" }), { discard: true }) as Effect.Effect<void, unknown>)
+    if (w.actor !== undefined && w.key !== undefined) wakeRoom(w.actor, w.key, w.token)
+  }
   const readSome = (h: string, read: { readonly n: number; readonly chars: number }, woke: string | undefined): string | undefined => {
     if (stopped) return woke
     base.issue(store.save(`~read/${h}`, JSON.stringify(read satisfies ReadMark)))
@@ -2768,12 +2958,36 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    *  `ShemCall` entity (`Send`), which hands them to the actor after the invocation, in order. */
   const receiving = (m: Definition<Signature>, handle: string, actor: Address, own?: OwnCall, missing?: ReceiptNotFound, leave?: Leave) =>
     Ch.fromTransform((upstream: Pull.Pull<unknown, unknown, unknown>, scope) => Effect.gen(function* () {
-      const forward = Effect.forever(Effect.flatMap(upstream, (v) => Effect.sync(() => {
+      // (a call from Effect code takes its next element from its input only once its actor has room for it, ticket 111:
+      // what it has sent less what the actor has applied, `~applied/<handle>`, within `HELD_INPUT_ELEMENTS` and
+      // `HELD_INPUT_CHARS`; waiting, it marks so (`~inwait/<handle>`), looks again once the mark is written, and asks its
+      // call's entity to be woken (`AwaitApplied`) by the actor's `Applied`)
+      let sentHeld: Held = { n: 0, chars: 0 }
+      const appliedOf = (): AppliedMark => { const r = store.load(`~applied/${handle}`); return r === undefined ? { n: 0, chars: 0 } : JSON.parse(r) as AppliedMark }
+      const roomNow = (size: number): boolean => { const a = appliedOf(); return a.gone === true || hasInputRoom(sentHeld.n - a.n, sentHeld.chars - a.chars, 1, size) }
+      const room = (size: number): Effect.Effect<void> => Effect.suspend(() => {
+        if (stopped || roomNow(size)) return Effect.void
+        const token = Idempotency.fresh()
+        const mark = base.issue(store.save(`~inwait/${handle}`, JSON.stringify({ sent: sentHeld, need: { count: 1, chars: size }, token } satisfies InWait)))
+        // (`testing.inwait`: the calls whose caller waits, with what it has sent, for checks to wait on)
+        const asked = Effect.ensuring(Effect.andThen(Effect.sync(() => { testing.inwait.set(handle, sentHeld.n) }),
+          Effect.catchCause(callClient(handle).AwaitApplied({ token }) as Effect.Effect<string, unknown>, () => Effect.succeed(""))),
+          Effect.sync(() => { testing.inwait.delete(handle) }))
+        // (`issue` gives the write back only while it is in flight)
+        return Effect.andThen(Effect.ignore(mark ?? Effect.void), Effect.suspend(() => roomNow(size) ? Effect.void
+          : Effect.flatMap(asked, (r) => r === "closed" ? Effect.void : room(size))))
+      })
+      const forward = Effect.forever(Effect.flatMap(upstream, (v) => Effect.suspend(() => {
         const element: Wire = { t: "element", handle, value: encode(m.schemas.receives, v), toCaller: false }
-        if (own) ordered(`c:${handle}`, callClient(handle).Send(new Envelope({ p: PROTOCOL, id: Idempotency.fresh(), wire: JSON.stringify(element) }), { discard: true }))
-        else send(actor, element)
-        // (counted as sent, for an attach that leaves: its caller sends the rest to the next, decision 517)
-        if (leave !== undefined) leave.received++
+        const size = own ? sizeOf(element.value) : 0
+        return Effect.andThen(own ? room(size) : Effect.void, Effect.sync(() => {
+          if (own) {
+            ordered(`c:${handle}`, callClient(handle).Send(new Envelope({ p: PROTOCOL, id: Idempotency.fresh(), wire: JSON.stringify(element) }), { discard: true }))
+            sentHeld = { n: sentHeld.n + 1, chars: sentHeld.chars + size }
+          } else send(actor, element)
+          // (counted as sent, for an attach that leaves: its caller sends the rest to the next, decision 517)
+          if (leave !== undefined) leave.received++
+        }))
       })))
       yield* Effect.forkIn(Effect.ignore(forward), scope)
       return yield* Ch.toTransform(awaitEnd(m, handle, actor, own, missing, leave) as Channel.Channel<unknown, unknown, unknown>)(Effect.never, scope)

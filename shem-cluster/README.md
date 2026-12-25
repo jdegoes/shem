@@ -493,7 +493,8 @@ fresh read if another runner changed it first.
   tried again at the next.
 
 A new Shem Cluster protocol is a boundary (decision 570; protocol 3 is
-the first to carry it), and work in flight across it may be lost, by
+the first to carry it; protocol 4 adds the input bound's records and
+messages, decision 797), and work in flight across it may be lost, by
 name:
 
 - Every persisted message carries the protocol it was sent at (`p`).
@@ -1033,6 +1034,46 @@ of which timed out before). `test/held-bound-http.ts` (HB-CH1): a client
 of the HTTP port that does not read holds an actor's turn back, and
 lets it go on as it reads; it failed while the port wrote each chunk at
 once.
+
+## What a callee holds of its input
+
+What a callee holds of one sender's input on one invocation is bounded
+too, by `HELD_INPUT_ELEMENTS` (10,000) and `HELD_INPUT_CHARS`
+(8,000,000), as on memory and SQLite (ticket 111, decisions 794 and
+797). It mirrors the output bound:
+
+- an actor's entity saves how many elements of each call's input it has
+  applied, and their characters, under `~applied/<handle>`, with the turn
+  that applied them; a function run's entity saves how many its run has
+  taken, as it takes each;
+- a caller in Effect code takes its next element from its own input
+  only once its callee has room: with none, it marks its wait under
+  `~inwait/<handle>`, looks again once the mark is written, and waits on
+  its call's entity (`AwaitApplied`, a volatile message), which the
+  actor or run wakes with a persisted `Applied` message once it has
+  applied enough;
+- an actor's turn that would leave its callee (an actor or a function
+  run) holding more of its input is not applied and waits, as for
+  output, and the callee wakes it with `Room`;
+- a function run's element to the actor that called it waits while the
+  actor holds 10,000 elements (or 8,000,000 characters) of its output
+  unapplied: the run marks its wait under `~roomwait/<handle>`, and the
+  actor's turns that apply its elements wake it with a persisted
+  `FnRoom` message.
+
+The marks of a call go when it ends. `test/input-bound.ts` checks it:
+a caller in Effect code (IBC1), a relay between two actors, every stream
+bounded both ways (IBC2), an actor feeding a run that does not take
+(IBC3), and a run streaming to an actor that does not apply (IBC4).
+`test/input-bound-mutants.mjs` removes each part (the caller's wait,
+the actor's wait for its callee's input, a run's elements counted as
+taken when they arrive, the run's wait for its actor), each caught in
+its check's own words, with a self-test.
+
+A cycle of parties each waiting on the other's stream is ended
+`BackpressureCycle` on memory and SQLite (decision 798, provisional);
+this provider takes it in ticket 111's next stage, and until then such a
+cycle waits for ever.
 
 ## Limits
 

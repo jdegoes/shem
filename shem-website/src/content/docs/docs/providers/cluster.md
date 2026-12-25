@@ -458,6 +458,16 @@ says which.
   with its fenced call. A runner's HTTP port writes the answer only as
   the client takes it, so an HTTP client that does not read holds the
   actor back too.
+- A callee holds at most 10,000 elements or 8,000,000 characters of one
+  sender's input unapplied, as on memory and SQLite
+  ([What a callee holds of its input](/docs/guides/streaming/#what-a-callee-holds-of-its-input)):
+  the callee saves what it has applied in the shared store, and a
+  sender with no room marks its wait and is woken by a persisted
+  message. A function run streaming to an actor waits for it the same
+  way.
+- A cycle of parties each waiting for room on the other's stream still
+  waits for ever here; memory and SQLite end it `BackpressureCycle`,
+  and this provider takes that next (ticket 111).
 - An attachment waiting through one runner's HTTP port answers
   `409 {"interrupted": true}` when its call is cancelled through
   another's, and a runner's port answers a request sent on a pooled

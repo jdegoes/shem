@@ -5,7 +5,10 @@
  *
  * - PB1 the outer shapes frozen: each persisted payload (`Envelope`, `Later`, `TimerCancel`, each with its protocol,
  *   `p`) and each entity's messages, as `FROZEN` holds them. A change to one makes every message of the protocol
- *   before it one Effect Cluster finds malformed, and drops unseen; so they never change.
+ *   before it one Effect Cluster finds malformed, and drops unseen; so they never change. A later protocol may add a
+ *   message to an entity (`ADDED`, with the protocol that added it): Effect Cluster reads a persisted message by its
+ *   tag, so one of an earlier protocol is read as before, and runners of two protocols never run side by side
+ *   (decision 570's guard). An added message's payload is a frozen one too.
  * - PB2 the boundary: a store an earlier protocol wrote (no record of its protocol, `~protocol-records`) with working
  *   records (a call's head, a timer's record, a caller's read mark) and an actor's snapshot of the current format:
  *   each working record is dropped, named, with a line of the counts by kind; the snapshot loads (the actor's state
@@ -55,6 +58,11 @@ const FROZEN: Record<string, string> = {
   "ShemCall": "Complete Done Open Poll Renew Send Settle",
   "ShemFn": "CancelTimer Due Input Run RunAt Settle"
 }
+// (each message a later protocol added, by entity, with that protocol; its payload a frozen one)
+const ADDED: Record<string, Record<string, number>> = {
+  "ShemCall": { Applied: 4, AwaitApplied: 4 },
+  "ShemFn": { FnRoom: 4 }
+}
 const shapesNow = (): Record<string, string> => {
   const t = ShemCluster.persistedForTesting
   const out: Record<string, string> = {}
@@ -99,7 +107,12 @@ const working = (s: Store) => (s.ids?.() ?? []).filter((k) => ShemCluster.workin
 await Effect.runPromise(Effect.gen(function* () {
   yield* check("PB1-outer-shapes-frozen", Effect.sync(() => {
     const now = shapesNow()
-    for (const [k, v] of Object.entries(FROZEN)) assert.equal(now[k], v, `${k} is ${now[k]}, frozen as ${v}: a persisted message's outer shape never changes (decision 570)`)
+    for (const [k, v] of Object.entries(FROZEN)) {
+      const added = ADDED[k] ?? {}
+      for (const [tag, at] of Object.entries(added)) assert.ok(at > 3 && at <= ShemCluster.PROTOCOL, `${k} ${tag} added at protocol ${at}, after the frozen 3 and not after ${ShemCluster.PROTOCOL}`)
+      const kept = now[k]?.split(" ").filter((tag) => !(tag in added)).join(" ")
+      assert.equal(kept, v, `${k} is ${now[k]}, frozen as ${v} (and added ${Object.keys(added).join(", ") || "none"}): a persisted message's outer shape never changes (decision 570)`)
+    }
     for (const [k, v] of Object.entries(now)) if (k.startsWith("actor ") || k.startsWith("ShemCall ") || k.startsWith("ShemFn ")) {
       // (a persisted message's payload is one of the frozen payloads)
       if (v.includes("p?: Number")) assert.ok(Object.values(FROZEN).includes(v), `${k}'s payload ${v} is not a frozen one`)
@@ -111,7 +124,7 @@ await Effect.runPromise(Effect.gen(function* () {
     assert.equal(yield* hosted(store, logs, add(1)), 6, "the snapshot of the current format loads: the actor's state goes on")
     assert.deepEqual(working(store), [], "each working record of the earlier protocol is dropped")
     for (const k of ["~call/h1", "~timer/t1", "~read/h1"])
-      assert.ok(logs.some((l) => l.includes(`dropped ${k} (`) && l.includes("a protocol before 3") && l.includes("protocol 3")), `${k} dropped by name, both protocols: ${logs.join(" | ").slice(0, 600)}`)
+      assert.ok(logs.some((l) => l.includes(`dropped ${k} (`) && l.includes(`a protocol before ${ShemCluster.PROTOCOL}`) && l.includes(`protocol ${ShemCluster.PROTOCOL}`)), `${k} dropped by name, both protocols: ${logs.join(" | ").slice(0, 600)}`)
     // (the earlier runner's own call's head among them)
     assert.ok(logs.some((l) => /protocol boundary: dropped \d+ working records of .*by kind: ~call\/ \d+, ~read\/ 1, ~timer\/ 1/.test(l)), `the counts by kind: ${logs.filter((l) => l.includes("boundary")).join(" | ").slice(0, 600)}`)
     assert.equal(store.load("~protocol-records"), String(ShemCluster.PROTOCOL), "the store's protocol moved on")
@@ -164,8 +177,8 @@ await Effect.runPromise(Effect.gen(function* () {
       return yield* add(1)
     }))
     assert.equal(after, 11, "neither message applied: the state unchanged")
-    assert.ok(logs.some((l) => /its Deliver message was sent at a protocol before 3 \(it carries none\).*its caller told, ProtocolRefused/.test(l)), logs.join(" | ").slice(0, 600))
-    assert.ok(logs.some((l) => /runs Shem's Cluster protocol 3, and its Deliver message was sent at protocol 2/.test(l)), logs.join(" | ").slice(0, 600))
+    assert.ok(logs.some((l) => new RegExp(`its Deliver message was sent at a protocol before ${ShemCluster.PROTOCOL} \\(it carries none\\).*its caller told, ProtocolRefused`).test(l)), logs.join(" | ").slice(0, 600))
+    assert.ok(logs.some((l) => l.includes(`runs Shem's Cluster protocol ${ShemCluster.PROTOCOL}, and its Deliver message was sent at protocol 2`)), logs.join(" | ").slice(0, 600))
   }))
 }))
 process.exit(failed ? 1 : 0)

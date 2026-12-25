@@ -299,14 +299,37 @@ const program = Effect.gen(function* () {
   its callee holding more of its input is not applied, and waits, with the
   later messages of its invocation, as for output. An actor caller is bounded
   as a receiver as well: a callee's turn that would leave it holding more than
-  10,000 elements (or 8,000,000 characters) of its output unapplied waits. So
-  every stream is bounded both ways. A sender that will not apply its
-  callee's output until the callee applies its input, both full, waits for
-  ever, as two programs writing each other through bounded pipes do. Memory
-  and SQLite keep this bound now; Effect Cluster, Cloudflare and Golem take
-  it in ticket 111's next stages, and until then their callers send as their
-  input comes (a provider's port says it keeps the bound with `applies`).
-  `test/input-bound.ts` checks it, with mutants that remove each part.
+  10,000 elements (or 8,000,000 characters) of its output unapplied waits,
+  and so does a function run streaming to it. So every stream is bounded
+  both ways. Memory, SQLite and Effect Cluster keep this bound now;
+  Cloudflare and Golem take it in ticket 111's next stages, and until then
+  their callers send as their input comes (a provider's port says it keeps
+  the bound with `applies`). `test/input-bound.ts` checks it on memory and
+  SQLite, and Cluster's `test/input-bound.ts` there, each with mutants that
+  remove each part.
+- **A cycle of waits ends `BackpressureCycle`** (ticket 111, decision 798,
+  provisional). Two parties that each wait for room on the other's stream,
+  both full, could wait for ever, as programs writing each other through
+  bounded pipes do. The provider follows the waits instead: a party whose
+  wait closes a cycle (each party waiting on the next, the last on it) has
+  the call whose stream it waits on ended. That call's caller hears
+  `Unavailable`, reason `BackpressureCycle`, `ran: true`, whose `chain`
+  names each party in order; its callee is let go, as one whose caller went
+  away. An actor's turn waiting for room is a fact Shem sees, so a cycle of
+  actors ends at once. A function run is different: its element to the
+  actor calling it may wait while another fiber of the run would still
+  take its input, and Shem cannot see that fiber. So a cycle through a run
+  ends only when the run took no input across a window: from the check to
+  a re-check twice the longest pause between takes the run has shown since
+  it began (the whole time since it began, if it has taken none). A take
+  within it starts the check again. The law, plainly: a run that does slow
+  work for an element between takes, longer than twice any pause it showed
+  before, while the actor feeding it waits on its output, can be ended
+  though it would have gone on. Memory and SQLite keep this now; Effect
+  Cluster, Cloudflare and Golem take it in ticket 111's next stages.
+  `test/backpressure-cycle.ts` checks it (an acyclic chain and a slow taker
+  within its window are not ended; one past it is, the known cost), with
+  mutants.
   Every provider keeps the output bound: memory, SQLite, Cloudflare, Effect
   Cluster and Golem (see Providers). On Golem, the platform takes a router's
   whole response whether or not the client reads and keeps it for the client

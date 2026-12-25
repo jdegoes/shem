@@ -70,7 +70,13 @@ export const UnavailableReason = Schema.Union([
    *  (decision 670: on Golem a deploy gates new calls, drains the work in flight, deploys, moves every agent, then lifts
    *  the gate). Nothing of the call was sent: `ran: false`, so making it again later is safe. `retryAfter`: the seconds
    *  the caller is asked to wait. Over HTTP it is 503 with `Retry-After`. */
-  tagged("Deploying", { retryAfter: Schema.Number })
+  tagged("Deploying", { retryAfter: Schema.Number }),
+  /** Two or more parties each waited for room on a stream the next one in the chain had to make room on, back to the
+   *  first: a wait-for cycle, which no party could leave (ticket 111). The provider ends the wait that closed the
+   *  cycle: the request whose stream it waited on ends so for its caller, and its callee is let go. `chain`: the
+   *  parties in order, from the one whose wait closed it, back to it. A function run counts as waiting only when it
+   *  took none of its input across the provider's check (the guide's law). Always `ran: true`. */
+  tagged("BackpressureCycle", { chain: Schema.Array(Schema.String) })
 ])
 export type UnavailableReason = typeof UnavailableReason.Type
 /** The seconds a 503 answering `Exhausted` asks its caller to wait (`Retry-After`, decision 591): a slot or worker
@@ -138,6 +144,7 @@ export const reasonText = (r: UnavailableReason): string => {
     case "StoreRefused": return r.detail
     case "ProtocolRefused": return r.detail
     case "Exhausted": return `every one of its provider's ${r.limit} ${r.resource === "inbox" ? "inboxes" : "function workers"} is in use; try again later`
+    case "BackpressureCycle": return `a cycle of parties each waiting for room on the next one's stream: ${r.chain.join(" -> ")}`
     case "Deploying": return `its provider is deploying a change of Shem's protocol; try again in ${Math.max(1, Math.ceil(r.retryAfter))} s`
   }
 }

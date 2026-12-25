@@ -32,7 +32,7 @@ const expect = "the bounds leave it"
 const mutants = [
   { name: "caller-unbounded", target: "IB1", file: forms, edits: [["const bounded = port.applies === true;", "const bounded = false;"]], expect },
   { name: "streams-unbounded", target: "IB2", file: local, edits: [["const s = this.streams.get(key);\n        if (s === undefined)\n            return true;", "const s = this.streams.get(key);\n        if (s === undefined || s !== undefined)\n            return true;"]], expect },
-  { name: "taken-at-delivery", target: "IB3", file: local, edits: [["port.send(wire.value, a === undefined ? undefined : () => { this.notices.push(a); this.notify(); });", "port.send(wire.value, undefined);"], ["                        if (a !== undefined)\n                            this.acks.delete(wire);\n", ""]], expect },
+  { name: "taken-at-delivery", target: "IB3", file: local, edits: [["port.send(wire.value, () => { this.took(h); if (a !== undefined) {\n                            this.notices.push(a);\n                            this.notify();\n                        } });", "port.send(wire.value, () => { this.took(h); });"], ["                        if (a !== undefined)\n                            this.acks.delete(wire);\n", ""]], expect },
   { name: "body-unbounded", target: "IB9", file: http, edits: [["hasRoom() || controller.signal.aborted ? Effect.void", "true ? Effect.void"]], expect },
   { name: "self-test-stream-end", target: "IB1", file: local, edits: [["if (this.streams.delete(key))\n                this.roomChanged(key);", "void key;"]], expect, selfTest: true }
 ]
