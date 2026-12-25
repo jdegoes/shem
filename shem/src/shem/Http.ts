@@ -920,6 +920,11 @@ export const provider = (url: string, options: {
       if (feed !== undefined) {
         const enc = new TextEncoder()
         let sink: ReadableStreamDefaultController<Uint8Array> | undefined
+        // (the caller's next element taken from its input only once the body has room for it: fetch reads the body as
+        // the connection takes it, and the endpoint reads it as its call has room, `bounds.ts`, so a slow endpoint
+        // holds the caller back; between two requests of a receipt's call there is no body, and the caller waits)
+        let room: (() => void) | undefined
+        const wake = () => { const r = room; room = undefined; r?.() }
         /** The element lines this request's body was given (a receipt's call: those its router may not have passed
          *  on, sent again to the next, decision 517), and whether the caller's input has ended. */
         let sent: Array<Uint8Array> = []
@@ -933,7 +938,7 @@ export const provider = (url: string, options: {
           if (first.length > 0) c.enqueue(first)
           for (const l of lines) c.enqueue(l)
           if (inputDone) c.close()
-        } }) })
+        }, pull: () => { wake() }, cancel: () => { wake() } }, { highWaterMark: 64 }) })
         // (the first request's body made now, so what the caller pipes in before it is sent is in it)
         const firstBody = opened([])
         streamOf = (running) => {
@@ -943,11 +948,15 @@ export const provider = (url: string, options: {
         }
         // (what the caller pipes in goes as it comes; its end closes the body, which the endpoint reads as no more
         // elements, not as an end of input: none is sent, spec §4.3)
-        const forward = Effect.forever(Effect.flatMap(upstream, (v) => Effect.sync(() => {
+        controller.signal.addEventListener("abort", wake)
+        const hasRoom = () => { try { return (sink?.desiredSize ?? 0) > 0 } catch { return false } }
+        const roomInBody: Effect.Effect<void> = Effect.suspend(() => hasRoom() || controller.signal.aborted ? Effect.void
+          : Effect.flatMap(Effect.callback<void>((resume) => { room = () => resume(Effect.void) }), () => roomInBody))
+        const forward = Effect.forever(Effect.flatMap(upstream, (v) => Effect.andThen(roomInBody, Effect.sync(() => {
           const l = enc.encode(`${JSON.stringify({ element: feed.element(v) })}\n`)
           if (decode.receipt === true) sent.push(l)
           try { sink!.enqueue(l) } catch { /* between two requests: sent with the next, `sent` */ }
-        })))
+        }))))
         yield* Effect.forkIn(Effect.ensuring(Effect.ignore(forward), Effect.sync(() => { inputDone = true; close() })), scope)
       }
       const r = yield* respond(controller.signal, streamOf)

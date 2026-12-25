@@ -222,6 +222,7 @@
     "rerun-one-run": {"oks": 6, "wall": 1.5, "cpu": 0.3, "kind": "timer", "deadline": 204},
     "held-bound": {"oks": 12, "wall": 0.8, "cpu": 0.9, "kind": "cpu", "deadline": 204},
     "held-bound-http": {"oks": 1, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204},
+    "input-bound": {"oks": 9, "wall": 37, "cpu": 34, "kind": "cpu", "deadline": 300},
     "properties/delivery:fast": {"oks": 6, "wall": 2, "cpu": 0.6, "kind": "timer", "deadline": 204},
     "properties/types-requirements:fast": {"oks": 2, "wall": 9.6, "cpu": 29.7, "kind": "cpu", "deadline": 204},
     "properties/types-slots:fast": {"oks": 5, "wall": 2, "cpu": 0.6, "kind": "timer", "deadline": 204},

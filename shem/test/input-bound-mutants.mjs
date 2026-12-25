@@ -1,0 +1,47 @@
+// The mutants of ticket 111's input bound on memory and SQLite, each judged by test/input-bound.ts (built,
+// dist/test/input-bound.js) in its own words ("the bounds leave it": the caller took more than the bounds let it):
+// - caller-unbounded: a caller in Effect code sends as its input comes, its port's `applied` ignored (IB1);
+// - streams-unbounded: an actor's turn never waits for room on a stream between actors, its input to a request or its
+//   output to an actor calling it (IB2);
+// - taken-at-delivery: an element sent to a function run counts as applied once delivered, not once the run takes it
+//   (IB3);
+// - body-unbounded: `Http.provider` puts each element in the request's body as it comes, not as fetch reads it (IB9).
+// On a private copy of the package (test/mutant-run.mjs): a control first, the checks unmutated; a crash, a timeout or
+// no verdict is a harness error. Self-test: a mutant of what a stream's end lets go, which IB1 (no stream between
+// actors) does not meet, must leave IB1 passing and be reported not caught.
+// Run after `npm run build`: node test/input-bound-mutants.mjs [--check] [log dir]. Exits 1 when one is not caught or
+// does not apply, 2 when the control fails.
+import { readFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { runBatch } from "./mutant-run.mjs"
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..")
+const forms = "dist/src/shem/internal/forms.js"
+const local = "dist/src/shem/internal/local.js"
+const http = "dist/src/shem/Http.js"
+const test = "dist/test/input-bound.js"
+const targets = {
+  IB1: { test, check: "IB1", style: "tap" },
+  IB2: { test, check: "IB2", style: "tap" },
+  IB3: { test, check: "IB3", style: "tap" },
+  IB9: { test, check: "IB9", style: "tap" }
+}
+const expect = "the bounds leave it"
+const mutants = [
+  { name: "caller-unbounded", target: "IB1", file: forms, edits: [["const bounded = port.applies === true;", "const bounded = false;"]], expect },
+  { name: "streams-unbounded", target: "IB2", file: local, edits: [["const s = this.streams.get(key);\n        if (s === undefined)\n            return true;", "const s = this.streams.get(key);\n        if (s === undefined || s !== undefined)\n            return true;"]], expect },
+  { name: "taken-at-delivery", target: "IB3", file: local, edits: [["port.send(wire.value, a === undefined ? undefined : () => { this.notices.push(a); this.notify(); });", "port.send(wire.value, undefined);"], ["                        if (a !== undefined)\n                            this.acks.delete(wire);\n", ""]], expect },
+  { name: "body-unbounded", target: "IB9", file: http, edits: [["hasRoom() || controller.signal.aborted ? Effect.void", "true ? Effect.void"]], expect },
+  { name: "self-test-stream-end", target: "IB1", file: local, edits: [["if (this.streams.delete(key))\n                this.roomChanged(key);", "void key;"]], expect, selfTest: true }
+]
+const args = process.argv.slice(2)
+if (args.includes("--check")) {
+  const stale = mutants.filter((m) => m.edits.some(([from]) => readFileSync(join(root, m.file), "utf8").split(from).length !== 2)).map((m) => m.name)
+  if (stale.length > 0) { console.log(`not ok - input-bound mutants: not found once (the code changed): ${stale.join(", ")}`); process.exit(1) }
+  console.log(`ok - input-bound mutants: each of ${mutants.length} applies once`)
+  process.exit(0)
+}
+const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `input-bound-mutants-${process.pid}`)
+process.exit(runBatch({ title: "input-bound", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 600_000 }))

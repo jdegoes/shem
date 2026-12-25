@@ -140,6 +140,41 @@ characters, or a turn of 12,000 elements, still goes on, held alone.
 yield* Ch.runForEach(feed.watch(), (e) => slowly(e))
 ```
 
+## What a callee holds of its input
+
+The input a caller sends is bounded the same way, by its own two
+numbers. A callee holds an element from when it is sent until it
+applies it: a turn of the actor handling it is saved, or a function run
+takes it. While a callee holds 10,000 elements of one sender's input on
+one invocation, or 8,000,000 characters of their JSON, that sender
+waits:
+
+- a caller in Effect code takes its next element from its own input
+  only once there is room, so `Http.handler` reads a request's body
+  only as fast, and `Http.provider` sends an element only as the
+  request's body is read;
+- an actor's turn that would leave its callee holding more of its input
+  is not applied, and waits, as for output.
+
+An actor that calls is bounded as a receiver too: its callee's turn
+that would leave it holding more than 10,000 elements of output it has
+not applied waits. So every stream is bounded in both directions.
+
+```ts
+// the actor applies one element per turn, and its turns wait for this
+// caller to read: the caller then takes at most 10,000 more elements
+// from `numbers` than the actor has applied, however fast they come
+yield* Ch.runForEach(Ch.pipeTo(numbers, echo.echo()), (n) => slowly(n))
+```
+
+Laws: a sender holds back once its callee holds the bound of its input,
+and goes on once the callee applies some; one element is always
+admitted where the callee holds none; nothing is lost or reordered. Two
+parties that each wait to apply the other's stream until their own is
+taken, both full, wait for ever, as programs writing each other through
+bounded pipes do. Memory and SQLite keep this bound now; Effect
+Cluster, Cloudflare and Golem take it next (ticket 111).
+
 A caller that goes away holds nothing from then on, so a producer
 waiting on it goes on at once; its call is interrupted as usual. One
 rule, with one number, says when, on every provider: a caller is let go

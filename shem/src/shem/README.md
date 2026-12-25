@@ -286,10 +286,31 @@ const program = Effect.gen(function* () {
   keeps every element it has emitted, for an attach to hear from the
   start, and is kept for its retention after the end (see Receipts below;
   how much one long stream's record holds is ticket 34). The constants
-  live in `internal/bounds.ts`. Every provider keeps
-  the bound: memory, SQLite, Cloudflare, Effect Cluster and Golem (see
-  Providers). On Golem, the platform takes a router's whole response whether
-  or not the client reads and keeps it for the client (no flow control there,
+  live in `internal/bounds.ts`.
+- **What a callee holds of its input is bounded too** (ticket 111, decision
+  794). A callee holds an element its sender sent from when it is sent until
+  it applies it: a turn of the actor handling it is saved, or a function run
+  takes it. While a callee holds 10,000 elements of one sender's input on one
+  invocation (`HELD_INPUT_ELEMENTS`), or 8,000,000 characters of their JSON
+  (`HELD_INPUT_CHARS`), that sender waits. A caller in Effect code takes its
+  next element from its own input only once there is room, so `Http.handler`
+  reads a request's body only as fast, and `Http.provider` puts an element in
+  its request's body only as fetch reads it. An actor's turn that would leave
+  its callee holding more of its input is not applied, and waits, with the
+  later messages of its invocation, as for output. An actor caller is bounded
+  as a receiver as well: a callee's turn that would leave it holding more than
+  10,000 elements (or 8,000,000 characters) of its output unapplied waits. So
+  every stream is bounded both ways. A sender that will not apply its
+  callee's output until the callee applies its input, both full, waits for
+  ever, as two programs writing each other through bounded pipes do. Memory
+  and SQLite keep this bound now; Effect Cluster, Cloudflare and Golem take
+  it in ticket 111's next stages, and until then their callers send as their
+  input comes (a provider's port says it keeps the bound with `applies`).
+  `test/input-bound.ts` checks it, with mutants that remove each part.
+  Every provider keeps the output bound: memory, SQLite, Cloudflare, Effect
+  Cluster and Golem (see Providers). On Golem, the platform takes a router's
+  whole response whether or not the client reads and keeps it for the client
+  (no flow control there,
   read in Golem 1.6.1's source and still so on 1.6.4), so there the producer is
   held back by what Golem has taken, about 220,000 characters a second on Golem
   1.6.4, not by the client (a platform limit).
@@ -3893,7 +3914,7 @@ The names follow a few rules, so one can be guessed from another:
 | `internal/implement.ts` | the handler API |
 | `internal/engine.ts` | the pure engine and the log's Schema codecs |
 | `internal/forms.ts` | message and method forms, calls |
-| `internal/bounds.ts` | the bound on what a caller holds unread |
+| `internal/bounds.ts` | the bounds on what callers and callees hold |
 | `internal/runtime.ts` | the deterministic runtime (`TestRuntime`) |
 | `internal/launch.ts` | availability, hosting, remote, clients |
 | `internal/requirements.ts` | requirements computed from implementation types |

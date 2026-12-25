@@ -75,7 +75,7 @@ export { isImplementation } from "./internal/implement.js"
 /** The bound on what a caller holds unread, the same on every provider: its constants, how an element is measured,
  *  whether there is room, and a function run's Channel run ahead of its caller within it. */
 export { RECEIPT_RETENTION } from "./internal/local.js"
-export { ATTACH_BOUND, CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, runAhead, sizeOf } from "./internal/bounds.js"
+export { ATTACH_BOUND, CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, HELD_CHARS, HELD_ELEMENTS, HELD_INPUT_CHARS, HELD_INPUT_ELEMENTS, hasInputRoom, hasRoom, runAhead, sizeOf } from "./internal/bounds.js"
 export { refusedTurnWaitOf } from "./internal/launch.js"
 // the inspection routes' shared parts (decision 496, tickets 65 to 71): their paths, the gate's refusal, the 501, the
 // listing's page; and a SQLite store's time columns (ticket 65)

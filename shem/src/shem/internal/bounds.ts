@@ -51,6 +51,25 @@
  * it only as the client takes it, so a slow HTTP client holds its producer
  * back as a slow caller in Effect code does.
  *
+ * What a callee holds of its senders' input is bounded the same way, by its own two numbers (ticket 111, decision
+ * 794): a callee holds an element a sender sent it from when it is sent until the callee applies it (a turn of the
+ * actor that handles it is saved; a function run takes it). While a callee holds `HELD_INPUT_ELEMENTS` elements, or
+ * `HELD_INPUT_CHARS` characters of their JSON, sent by one sender on one invocation, that sender waits for it to
+ * apply them:
+ *
+ * - a sender in Effect code (a streaming call's Channel, `Http.handler` reading a request's body for one) takes its
+ *   next element from its own input only once there is room for it, the provider telling it of each element applied
+ *   (`InvocationPort.start`'s `applied`);
+ * - an actor's turn that would leave its callee holding more of its input is not applied: the actor stays as it was,
+ *   and the message waits, with the messages of its own invocation behind it, until there is room, as for output.
+ *
+ * Where a callee holds none of a sender's input, one element (or one turn's elements) is always admitted, however
+ * large. An actor caller is bounded as a receiver too: a turn that would leave it holding more than `HELD_ELEMENTS`
+ * (or `HELD_CHARS`) elements of one invocation's output it has not applied waits, as for a caller in Effect code.
+ * So every stream between two parties is bounded in both directions, and nothing a provider queues for a party grows
+ * past these bounds while that party is slow. A sender that will not apply its callee's output until the callee has
+ * applied its input, both full, waits for ever, as two programs writing each other through bounded pipes do.
+ *
  * Receipts are not held to these bounds: a submitted invocation's record
  * keeps every element for whoever attaches, for its retention after the
  * end (`ReceiptRetention`, ticket 32; one record's size is ticket 34).
@@ -63,6 +82,11 @@ import * as Ch from "effect/Channel"
 export const HELD_ELEMENTS = 10_000
 /** The most characters of JSON a caller holds unread before its producer waits. */
 export const HELD_CHARS = 8_000_000
+/** The most elements a callee holds of one sender's input on one invocation, unapplied, before that sender waits. */
+export const HELD_INPUT_ELEMENTS = 10_000
+/** The most characters of JSON a callee holds of one sender's input on one invocation, unapplied, before that sender
+ *  waits. */
+export const HELD_INPUT_CHARS = 8_000_000
 /** How often a caller outside the provider's process renews its liveness lease. */
 export const CALLER_RENEW = 1_000
 /** How long a caller's lease may go unrenewed before the caller is taken as gone and its calls are fenced. */
@@ -87,6 +111,11 @@ export const sizeOf = (json: unknown): number => JSON.stringify(json ?? null).le
  *  all: it has where it holds none, whatever they are. */
 export const hasRoom = (held: number, chars: number, count: number, size: number): boolean =>
   held === 0 || (held + count <= HELD_ELEMENTS && chars + size <= HELD_CHARS)
+
+/** Whether a callee holding `held` elements of `chars` characters of a sender's input, unapplied, has room for `count`
+ *  more of `size` characters in all: it has where it holds none, whatever they are. */
+export const hasInputRoom = (held: number, chars: number, count: number, size: number): boolean =>
+  held === 0 || (held + count <= HELD_INPUT_ELEMENTS && chars + size <= HELD_INPUT_CHARS)
 
 /**
  * A function run's Channel (its elements JSON, as a provider's `call` answers them) run ahead of its caller, within

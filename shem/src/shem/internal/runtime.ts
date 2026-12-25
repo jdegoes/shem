@@ -24,6 +24,7 @@ import { isImplementation } from "./implement.js"
 import type { ActorIn, Engine, NodeState, Op, Path, Request } from "./engine.js"
 import { childOf, engine, freshNode, get, nodePaths } from "./engine.js"
 import { fromJson, toJson } from "./json.js"
+import { sizeOf } from "./bounds.js"
 import { defectReport, turnMethodOf } from "./defect-report.js"
 import type { InOrder } from "./heard.js"
 import { arrive, heardAll } from "./heard.js"
@@ -265,12 +266,17 @@ export class Runtime {
       this.sameDefinition("messageClient", d)
       const method = (d.methods as Record<string, Definition<Signature>>)[m._tag]!
       let h: { id: string } | undefined
+      let applied: (() => void) | undefined
       const port: InvocationPort = {
+        applies: true,
+        size: (v) => sizeOf(toJson(method.schemas.receives, v)),
         start: (events, key, keyed) => {
+          applied = events.applied
           h = this.invokeFor(id as never, method as never, m.argument, key, events, keyed === true)
           this.run()
         },
-        send: (v) => { if (h) { this.send(h as never, v as never); this.run() } },
+        // (its caller told the element was applied once the queue has delivered it, after it in order, `bounds.ts`)
+        send: (v) => { if (h) { this.send(h as never, v as never); const told = applied; if (told !== undefined) this.queue.push({ to: "", message: { _tag: "Began" }, call: told }); this.run() } else applied?.() },
         interrupt: () => { if (h) { this.interrupt(h as never); this.run() } }
       }
       const streams = method.schemas.emits.ast._tag !== "Never" || method.schemas.receives.ast._tag !== "Never"   // (by the AST)

@@ -63,16 +63,23 @@ export const asOverTheWire = (name: string, raw: Effect.Effect<unknown, unknown>
 /** What a running call is sent by its caller (its `receives`): made with
  *  the call, it keeps elements that arrive before the call starts. */
 export interface CallInput {
-  readonly offer: (value: unknown) => void
+  /** (the provider) an element its caller sent; `taken`, told once the run has taken it (it applied it, `bounds.ts`:
+   *  what the run holds of its caller's input went down by one), in the order offered */
+  readonly offer: (value: unknown, taken?: () => void) => void
   /** (the executor) take what arrived, and what arrives from now on */
   readonly attach: (to: (value: unknown) => void) => void
+  /** (the executor) the run took the oldest element it had not taken */
+  readonly took: () => void
 }
 export const callInput = (): CallInput => {
   let target: ((value: unknown) => void) | undefined
   const early: Array<unknown> = []
+  // (who is told of each element taken, in the order offered; one offered without is told nothing)
+  const told: Array<(() => void) | undefined> = []
   return {
-    offer: (v) => { if (target) target(v); else early.push(v) },
-    attach: (to) => { target = to; for (const v of early.splice(0)) to(v) }
+    offer: (v, taken) => { told.push(taken); if (target) target(v); else early.push(v) },
+    attach: (to) => { target = to; for (const v of early.splice(0)) to(v) },
+    took: () => { const t = told.shift(); t?.() }
   }
 }
 
@@ -124,7 +131,9 @@ export const executeCall = (
       }
       Queue.offerUnsafe(inbox, value)
     })
-    const channel = Ch.pipeTo(Ch.fromQueue(inbox as never), implementationKeyed(raw as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, wire.key))
+    // (each element the run takes told to its provider, which tells its sender: `CallInput.took`, `bounds.ts`)
+    const taking = input === undefined ? Ch.fromQueue(inbox as never) : Ch.map(Ch.fromQueue(inbox as never), (v: unknown) => { input.took(); return v })
+    const channel = Ch.pipeTo(taking, implementationKeyed(raw as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, wire.key))
     const exit = yield* Effect.exit(Effect.scoped(Effect.gen(function* () {
       const pull = yield* Ch.toPull(channel)
       while (true) {

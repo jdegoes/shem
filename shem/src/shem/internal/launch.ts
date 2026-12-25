@@ -18,7 +18,7 @@ import type { ClashesAny } from "./tools.js"
  * registry.ts).
  */
 import { Cause, Context, Data, Duration, Effect, Exit, Fiber, Layer, Logger, Option, PubSub, Queue, References, Schema, Stream } from "effect"
-import { DEFAULT_LEASE } from "./bounds.js"
+import { DEFAULT_LEASE, sizeOf } from "./bounds.js"
 import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
 import * as Pull from "effect/Pull"
@@ -632,15 +632,17 @@ const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTIO
     const told = fromEffect ? (w: Wire) => { if (w.t === "end" && w.exit?._tag === "Failure") sys.fork(Effect.logWarning(`a triggered call of ${wire.name} failed`, w.exit.error)); return answer(w) } : answer
     // (an answer the system says to wait on, an element whose actor's turn waits for room: the run waits, `bounds.ts`)
     const fiber = sys.fork(executeCall(f, wire, (w) => Effect.suspend(() => { const applied = told(w); return applied === undefined ? Effect.void : Effect.promise(() => applied) }), (m) => { sys.defect(m) }, input))
-    return { send: (v) => input.offer(v), interrupt: () => { Effect.runFork(Fiber.interrupt(fiber)) } }
+    return { send: (v, taken) => input.offer(v, taken), interrupt: () => { Effect.runFork(Fiber.interrupt(fiber)) } }
   }
   const portFor = (d: ActorDefinitionBase<any, any, any>, method: string, handle: string, id?: ActorId<string>): unknown => {
     const m = (d.methods as Record<string, Definition<Signature>>)[method]!
     let started: Parameters<InvocationPort["start"]>[0] | undefined
     const port: InvocationPort = {
+      applies: true,
+      size: (v) => sizeOf(encodeWith(m.schemas.receives, v)),
       // (no record: never submitted, another method's, or deleted after its retention, ticket 32)
       start: (events) => { started = events; if (sys.attach(d, method, handle, events)) events.found?.(); else events.end(receiptNotFound(id, method, handle)) },
-      send: (v) => sys.send(d, handle, v),
+      send: (v) => sys.send(d, handle, v, started?.applied),
       interrupt: () => sys.interrupt(handle),
       // (an attach over HTTP at its bound: it hears nothing more, its invocation running on, decision 517)
       leave: () => { if (started !== undefined) sys.detach(started) }

@@ -26,7 +26,7 @@
  * and a method client (research/shem-actor-forms.md).
  */
 import { unavailableOf } from "./unavailable.js"
-import { ATTACH_BOUND } from "./bounds.js"
+import { ATTACH_BOUND, hasInputRoom } from "./bounds.js"
 import { Cause, Context, Effect, Queue, Scope } from "effect"
 import { IdempotencyKey } from "../Idempotency.js"
 import { KeyGiven, keyedBy } from "./given.js"
@@ -146,7 +146,20 @@ export interface InvocationPort {
   // that leaving is one answer, never a message beside it whose order to the request's end could break)
   // (`keyed`: the key is the one its caller gave, so the call is one per (actor, method, key), decision 714: the
   // provider marks its invoke so, `Wire`'s `keyed`)
-  readonly start: (events: { readonly element: (v: unknown) => void; readonly end: (exit: import("./function.js").Exit) => void; readonly found?: () => void; readonly atBound?: AtBound }, idempotencyKey?: string, keyed?: boolean) => void
+  // (`applied`: the invocation applied the oldest element its caller sent that it had not yet applied (a turn handling
+  // it was saved, a function run took it, or it ended): what it holds of its caller's input, which bounds the caller
+  // (`bounds.ts`, `HELD_INPUT_ELEMENTS`), went down by one. A port that receives tells each, or its caller, having sent
+  // the bound, waits until the invocation's end)
+  readonly start: (events: { readonly element: (v: unknown) => void; readonly end: (exit: import("./function.js").Exit) => void; readonly found?: () => void; readonly atBound?: AtBound; readonly applied?: () => void }, idempotencyKey?: string, keyed?: boolean) => void
+  /** Whether this port tells each element its invocation applied (`start`'s `applied`): its caller then sends one only
+   *  while the invocation has room for it (`bounds.ts`). Ticket 111 gives every provider's port this; until a port has
+   *  it, its caller sends as its input comes. */
+  readonly applies?: true
+  /** (a port that `applies`) The characters of an element's JSON as the invocation is sent it, encoded through its
+   *  method's `receives`: what its caller counts against `HELD_INPUT_CHARS`. Not the value's own JSON, which a bigint
+   *  or a symbol has none of, and a date or an option another; one that does not encode counts 0 (its send is the
+   *  defect, as before, decision 794). */
+  readonly size?: (v: unknown) => number
   /** Send an element to the invocation (what it receives). */
   readonly send: (v: unknown) => void
   /** Interrupt the invocation. */
@@ -207,6 +220,12 @@ const channelOf = (port: InvocationPort, key: string | undefined, found: (() => 
   Ch.fromTransform((upstream: Pull.Pull<unknown, unknown, unknown>, scope: Scope.Scope) => Effect.gen(function* () {
     const out = yield* Queue.unbounded<unknown, unknown>()
     let ended = false
+    // (what the invocation holds of this caller's input, unapplied: each element's size, oldest first; the caller takes
+    // its next element from its input only while there is room for it, `bounds.ts`)
+    const unapplied: Array<number> = []
+    let unappliedChars = 0
+    let roomWaiter: (() => void) | undefined
+    const wakeSender = () => { const w = roomWaiter; roomWaiter = undefined; w?.() }
     const close = (exit: import("./function.js").Exit) => {
       ended = true
       Queue.failCauseUnsafe(out, exit._tag === "Success" ? Cause.fail(Cause.Done(exit.value)) : exit._tag === "Failure" ? Cause.fail(exit.error) : exit._tag === "Unavailable" ? Cause.die(unavailableOf(exit)) : Cause.interrupt())
@@ -216,13 +235,25 @@ const channelOf = (port: InvocationPort, key: string | undefined, found: (() => 
       ...atBoundOf(leave, () => { if (!ended) close({ _tag: "Interrupt" }) }),
       // (in order, from the provider, decision 462; nothing after the end)
       element: (v) => { if (!ended) Queue.offerUnsafe(out, v) },
-      end: (exit) => { if (!ended) close(exit) }
+      end: (exit) => { if (!ended) close(exit); wakeSender() },
+      applied: () => { if (unapplied.length > 0) unappliedChars -= unapplied.shift()!; wakeSender() }
     }, key, keyed)
     yield* Scope.addFinalizer(scope, Effect.sync(() => { if (!ended) goneAway(port, leave) }))
     // Feed what the caller sends; stop quietly when its input ends.
-    // (each counted as it is passed on, for an attach that leaves: `Leave.received`)
+    // (each counted as it is passed on, for an attach that leaves: `Leave.received`; the next taken from the caller's
+    // input only once the invocation has room for it, so a slow invocation holds its caller back, `bounds.ts`; the
+    // element in hand waits here, not counted; after the end nothing is sent)
+    const bounded = port.applies === true
+    const measured = (v: unknown): number => { try { return port.size?.(v) ?? 0 } catch { return 0 } }
+    const room = (size: number): Effect.Effect<void> => Effect.suspend(() => !bounded || ended || hasInputRoom(unapplied.length, unappliedChars, 1, size)
+      ? Effect.void
+      : Effect.flatMap(Effect.callback<void>((resume) => { roomWaiter = () => resume(Effect.void) }), () => room(size)))
     yield* Effect.forkIn(
-      Effect.forever(Effect.flatMap(upstream, (v) => Effect.sync(() => { port.send(v); if (leave !== undefined) leave.received++ }))).pipe(Effect.catchCause(() => Effect.void)),
+      Effect.forever(Effect.flatMap(upstream, (v) => { const size = bounded ? measured(v) : 0; return Effect.andThen(room(size), Effect.sync(() => {
+        if (ended) return
+        if (bounded) { unapplied.push(size); unappliedChars += size }
+        port.send(v); if (leave !== undefined) leave.received++
+      })) })).pipe(Effect.catchCause(() => Effect.void)),
       scope
     )
     // (each element taken is one its caller has read: the provider's producer may go on, `InvocationPort.read`)

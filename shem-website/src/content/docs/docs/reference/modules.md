@@ -98,7 +98,7 @@ API and may change at any time.
 | `internal/implement.ts` | the handler API |
 | `internal/engine.ts` | the pure engine and the log's Schema codecs |
 | `internal/forms.ts` | message and method forms, calls |
-| `internal/bounds.ts` | the bound on what a caller holds unread |
+| `internal/bounds.ts` | the bounds on what callers and callees hold |
 | `internal/runtime.ts` | the deterministic runtime (`TestRuntime`) |
 | `internal/launch.ts` | availability, hosting, remote, clients |
 | `internal/requirements.ts` | requirements computed from implementation types |

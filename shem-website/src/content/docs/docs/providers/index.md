@@ -354,6 +354,9 @@ that is ticket 13's.
 What a caller holds unread is bounded on memory, SQLite, Cloudflare,
 Effect Cluster and Golem alike, over HTTP too (see
 [What a caller holds](/docs/guides/streaming/#what-a-caller-holds)).
+What a callee holds of its input is bounded on memory and SQLite, and
+on Effect Cluster, Cloudflare and Golem in ticket 111's next stages (see
+[What a callee holds of its input](/docs/guides/streaming/#what-a-callee-holds-of-its-input)).
 
 [t13]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0013-deploying-new-code-while-work-is-in-flight-has-no-story.md
 [global-scope]: https://github.com/cloudflare/workerd/blob/db9389200ce743c21176e2f6987a8740657a5bc0/src/workerd/io/io-context.h#L627-L633
