@@ -135,16 +135,30 @@ const shemsIn = (pgid) => {
     .map(([, , pid, , command]) => `${pid} ${command.replace(/^.*?bin\/shem\.mjs/, "bin/shem.mjs")}`)
 }
 
+/** The environment without Node's compile cache settings: a test process is given only the runner's
+ *  (`compileCacheOf`, off), never one the runner inherited. */
+const withoutCompileCache = (env) => { const { NODE_COMPILE_CACHE: _a, NODE_DISABLE_COMPILE_CACHE: _b, ...rest } = env; return rest }
+/**
+ * Node's compile cache for a run's test processes (ticket 152, decision 773): off. One folder on the machine for every
+ * run, as before, grew to 10 GB in 525,420 files: each process of a freshly built tree wrote its entries there as it
+ * exited, and under two suites' load those writes (`rename`, `pwritev` in Node's exit, `CompileCacheHandler::Persist`)
+ * held processes past their end for minutes, reported hung. Measured on Cluster's suite: off, 527 s and 21 failures,
+ * one hung; a cache of the run's own, 799 s and 87 failures, 81 hung (every process of its first wave writing a cold
+ * cache as it exits); one per worktree, 79 hung cold, then 637 s and 26 failures warm. 48 processes importing Cluster
+ * at once exit in 13 ms (median) with it off, 18 ms with a warm cache, 109 s with a cold one, and start faster off
+ * (1.5 s against 2.2 s). (TypeScript's compiler turns the cache on in its temporary folder unless it is off, so it is
+ * turned off, not left unset.)
+ */
+export const compileCacheOf = () => ({ NODE_DISABLE_COMPILE_CACHE: "1" })
 /** Start one file; `done` gets `{ result: "passed" | "failed" | "hung", output, seconds, silent, cpu, left, leaked }`. */
-const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports }, done) => {
+const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports, cache }, done) => {
   const tmp = join(dir, "t"), scratch = join(dir, "s"), log = join(dir, "out"), cpuFile = join(dir, "cpu"), recordFile = join(dir, "record.json")
   mkdirSync(tmp); mkdirSync(scratch)
   const out = openSync(log, "w")
   const child = spawn(process.execPath, ["--import", hangReport, ...node, file], {
     cwd, stdio: ["ignore", out, out], detached: true,
-    // (TypeScript's compiler keeps Node's compile cache in the temporary folder unless told where: the machine's one,
-    // shared, as when run outside the runner)
-    env: { ...process.env, CLOUDFLARE_CF_FETCH_ENABLED: "false", NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(realTmp, "node-compile-cache"),
+    // (Node's compile cache, `cache`: off, never one a process shares with another run, `compileCacheOf`)
+    env: { ...withoutCompileCache(process.env), CLOUDFLARE_CF_FETCH_ENABLED: "false", ...cache,
       ...env, TMPDIR: tmp, SHEM_PROPERTY_SCRATCH: scratch,
       SHEM_TEST_PORTS: ports, SHEM_RUN_CPU: cpuFile, SHEM_RUN_PARENT: String(process.pid), SHEM_SHARD_RECORD: recordFile }
   })
@@ -376,7 +390,7 @@ export const runSuite = async ({ root, suite, steps }) => {
       const [path, variant] = s.file.split(":")
       const silentMs = Number(process.env.SHEM_RUN_SILENT_MS ?? 0) || (entries[s.name]?.deadline ?? 204) * 1000
       const job = start({ cwd: root, node: s.node ?? [], file: path, env: { ...(variant === "fast" ? { SHEM_PROPERTY_FAST: "1" } : {}), ...(s.env ?? {}), ...(s.shard ? { SHEM_SHARD: `${s.shard.k}/${s.shard.n}` } : {}) },
-        silentMs, name: s.label, dir, live, ports: ports.range }, (r) => {
+        silentMs, name: s.label, dir, live, ports: ports.range, cache: compileCacheOf() }, (r) => {
         running.delete(id)
         load -= w
         ports.release()
