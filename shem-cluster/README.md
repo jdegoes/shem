@@ -869,7 +869,11 @@ table state (processed or not, last read never, long ago or just now,
 on a shard asked for or not, each kind of reply, delivered at no time,
 before, at or after now; one, two and three messages, some sharing a
 request): it finds a message exactly when Effect Cluster's read does
-(PR1), and the storage made with it answers the same (PR2). After an
+(PR1), and the storage made with it answers the same (PR2). Its tables
+are in memory, behind the client's one connection, so no disk's syncs
+bound it (PR3; ticket 150: on a file it ran past its deadline while the
+suite loaded the disk; `test/pre-read-mutants.mjs`, in `npm test`,
+puts them on a file and PR3 catches it). After an
 acquire, the first take of each shard it took answers with the file
 held, the generation moved on after another runner's and again after a
 release (LO20). A message read that finds a message claims it ahead of

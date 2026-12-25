@@ -11,23 +11,26 @@
  *   sharing a request, so one's reply holds the other back), and some of three;
  * - PR1 the plain read finds a message exactly when Effect Cluster's read finds one, in every state;
  * - PR2 the storage made with it (`preReading`) answers exactly what Effect Cluster's read answers, in every state;
- * - coverage: every class, both answers, and every condition alone deciding an answer, each seen.
+ * - coverage: every class, both answers, and every condition alone deciding an answer, each seen;
+ * - PR3 no disk bounds it: the tables are in memory, written and read through the client's one connection.
+ *
+ * (Ticket 150: on a file, each state cost about five synced commits of the test's own writes, and the provider's file
+ * syncs with `fullfsync`, decision 479; some 10,000 syncs, 15 s alone, ran past the runner's 204 s silence deadline
+ * while the suite's other files loaded the disk, and the file printed nothing until its end. What it checks, the
+ * answers of two queries over the same rows, depends on no disk: so no disk is used, and it says how far it has got
+ * every 250 states, so its silence is a stall's, not its length.)
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { DatabaseSync } from "node:sqlite"
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
 import { Context, Effect, Exit, Layer } from "effect"
 import { SqlMessageStorage } from "effect/cluster"
 import * as SqlClient from "effect/sql/SqlClient"
 import * as ShemCluster from "../src/shem-cluster.js"
-import { tempDir } from "./temp.js"
 
-const dir = tempDir(join(tmpdir(), "shem-cluster-pre-read-"))
-const file = join(dir, "pre-read.db")
+/** The tables' database: in memory (`PR3`). */
+const file = ":memory:"
 const SHARDS: [string, ...Array<string>] = ["default:1", "default:2"]
 
 const processed = [0, 1] as const
@@ -57,30 +60,36 @@ const program = Effect.gen(function* () {
   const sql = Context.get(ctx, SqlClient.SqlClient)
   const encoded = yield* Effect.provide(SqlMessageStorage.makeEncodedStorage(), Layer.merge(Layer.succeedContext(ctx), NodeCrypto.layerDigest))
   const pre = ShemCluster.preReadForTesting.preReading(encoded, sql)
-  const db = new DatabaseSync(file)
-  db.exec("pragma busy_timeout = 5000")
+  // (PR3: the database the client's connection holds is in memory, no file under it)
+  const where = yield* sql.unsafe<{ readonly name: string; readonly file: string }>("pragma database_list")
+  const main = where.find((d) => d.name === "main")
+  const onDisk = main === undefined || main.file !== "" ? `on ${main?.file ?? "no database"}` : undefined
   const now = Date.now()
-  const put = (st: State) => {
-    db.exec("delete from cluster_messages; delete from cluster_replies")
-    st.messages.forEach((c, i) => {
+  // (each state's rows written in one transaction of the client's own connection, as one write)
+  const put = (st: State) => sql.withTransaction(Effect.gen(function* () {
+    yield* sql.unsafe("delete from cluster_messages")
+    yield* sql.unsafe("delete from cluster_replies")
+    for (const [i, c] of st.messages.entries()) {
       const id = i + 1
       const request = st.shared ? 1 : id
-      db.prepare("insert into cluster_messages (id, message_id, shard_id, entity_type, entity_id, kind, tag, payload, headers, processed, request_id, last_read, deliver_at) values (?, ?, ?, 'T', 'e', 0, 't', '{}', '{}', ?, ?, " +
-        (c.lastRead === "never" ? "NULL" : c.lastRead === "stale" ? "DATETIME('now', '-11 minute')" : "CURRENT_TIMESTAMP") + ", ?)")
-        .run(id, `m${id}`, c.shard === "in" ? SHARDS[i % 2]! : "default:3", c.processed, request, c.deliver === "never" ? null : c.deliver === "past" ? now - 1000 : c.deliver === "now" ? now : now + 60_000)
+      yield* sql.unsafe("insert into cluster_messages (id, message_id, shard_id, entity_type, entity_id, kind, tag, payload, headers, processed, request_id, last_read, deliver_at) values (?, ?, ?, 'T', 'e', 0, 't', '{}', '{}', ?, ?, " +
+        (c.lastRead === "never" ? "NULL" : c.lastRead === "stale" ? "DATETIME('now', '-11 minute')" : "CURRENT_TIMESTAMP") + ", ?)",
+        [id, `m${id}`, c.shard === "in" ? SHARDS[i % 2]! : "default:3", c.processed, request, c.deliver === "never" ? null : c.deliver === "past" ? now - 1000 : c.deliver === "now" ? now : now + 60_000])
       // (a shared request keeps one reply of each kind: a second would break the table's uniqueness)
-      if (c.reply !== "none") db.prepare("insert or ignore into cluster_replies (id, kind, request_id, payload, sequence, acked) values (?, ?, ?, '{}', ?, ?)")
-        .run(1000 + id, c.reply === "exit" ? 0 : null, request, c.reply === "exit" ? null : id, c.reply === "acked" ? 1 : 0)
-    })
-  }
+      if (c.reply !== "none") yield* sql.unsafe("insert or ignore into cluster_replies (id, kind, request_id, payload, sequence, acked) values (?, ?, ?, '{}', ?, ?)",
+        [1000 + id, c.reply === "exit" ? 0 : null, request, c.reply === "exit" ? null : id, c.reply === "acked" ? 1 : 0])
+    }
+  }))
   const ids = (rows: ReadonlyArray<{ readonly envelope: unknown }>) => rows.map((r) => JSON.stringify(r)).join(",")
   let both = 0, neither = 0, mismatched: Array<string> = [], differ: Array<string> = []
   const decisive = new Set<string>()
   const seen = new Set<string>()
-  for (const st of states) {
+  for (const [n, st] of states.entries()) {
+    // (how far it has got, every 250 states: its runner's silence deadline then measures a stall, not its length)
+    if (n > 0 && n % 250 === 0) console.log(`# ${n} of ${states.length} states`)
     const label = `${st.shared ? "shared " : ""}[${st.messages.map(name).join(" + ")}]`
     for (const c of st.messages) seen.add(name(c))
-    put(st)
+    yield* put(st)
     const found = yield* ShemCluster.preReadForTesting.anyUnprocessed(sql, SHARDS, now)
     const theirs = yield* encoded.unprocessedMessages(SHARDS, now)
     if (found !== (theirs.length > 0)) mismatched.push(`${label}: the plain read ${found ? "found" : "missed"}, Effect Cluster's read ${theirs.length}`)
@@ -93,16 +102,15 @@ const program = Effect.gen(function* () {
       const off = (Object.keys(base) as Array<keyof Class>).filter((k) => c[k] !== base[k])
       if (off.length === 1 && !due(c)) decisive.add(`${off[0]}=${c[off[0]!]}`)
     }
-    put(st)
+    yield* put(st)
     const ours = yield* pre.unprocessedMessages(SHARDS, now)
     if (ids(ours) !== ids(theirs)) differ.push(`${label}: ours [${ids(ours)}], Effect Cluster's [${ids(theirs)}]`)
   }
-  db.close()
   // coverage
   assert.equal(seen.size, 192, `only ${seen.size} of 192 classes generated`)
   assert.ok(both >= 100 && neither >= 100, `the control: ${both} states found, ${neither} not`)
   for (const k of ["processed=1", "lastRead=fresh", "shard=out", "reply=exit", "reply=chunk", "deliver=future"]) assert.ok(decisive.has(k), `the control: no state where ${k} alone held the message back`)
-  return { states: states.length, both, neither, mismatched, differ }
+  return { states: states.length, both, neither, mismatched, differ, onDisk }
 })
 
 const exit = await Effect.runPromise(Effect.exit(Effect.scoped(program)))
@@ -113,4 +121,6 @@ if (r.mismatched.length === 0) console.log(`ok - PR1 the plain read finds a mess
 else { failed = true; console.log(`not ok - PR1 the plain read finds a message exactly when Effect Cluster's read does\n  ${r.mismatched.length} state(s): ${r.mismatched.slice(0, 5).join("\n  ")}`) }
 if (r.differ.length === 0) console.log(`ok - PR2 the storage made with the plain read answers what Effect Cluster's read answers, in every class of table state (${r.states} states)`)
 else { failed = true; console.log(`not ok - PR2 the storage made with the plain read answers what Effect Cluster's read answers\n  ${r.differ.length} state(s): ${r.differ.slice(0, 5).join("\n  ")}`) }
+if (r.onDisk === undefined) console.log("ok - PR3 no disk bounds the comparison: its tables are in memory, behind the client's one connection")
+else { failed = true; console.log(`not ok - PR3 no disk bounds the comparison\n  its tables are on disk (${r.onDisk}): each state's writes wait on the disk's syncs`) }
 process.exit(failed ? 1 : 0)

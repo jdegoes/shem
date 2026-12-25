@@ -310,3 +310,9 @@ alone, quiet, on 2026-12-20 at 22:09 and 22:10. Logs:
   when quiet and fails when load stretches it. Its bound should be
   derived from its waits (`RefusedTurnWait` 300 ms, four
   `4 × WAIT + 2000` waits), not fixed.
+- 2026-12-25: pre-read's part is ticket 150, closed: it was slow, not
+  blocked. The "0.0 s CPU" noted above is no evidence (a file killed as
+  hung never reports its CPU), so this ticket's account held. Beside
+  four syncing processes it took 222 s; it now runs in memory in 0.8 s,
+  2 s under the same contention, printing progress, its deadline
+  re-derived (3 s).

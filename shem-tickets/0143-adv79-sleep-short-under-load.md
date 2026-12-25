@@ -1,12 +1,12 @@
 ---
 id: 143
-title: "Checks that fail under load: ADV79-1's short sleep, flue F4's silent exit, T71-CF1's listing"
+title: "Checks that fail under load: ADV79-1's short sleep, flue F4's silent exit, T71-CF1's listing, output-gate CU"
 state: open
 kind: bug
-area: [core, provider-memory, provider-cloudflare, tests]
+area: [core, provider-memory, provider-cloudflare, provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 decisions: []
 resolution: null
 closed_by: null
@@ -76,3 +76,23 @@ than 2500 ms, the timers fire first, and the listing is rightly empty.
 The fix is to set the time from a bound the steps cannot reach, or to
 check from the Worker's timestamps that the listing came before the
 time, not a longer lead alone.
+
+## Also: output-gate CU ends past its fixed 10 s
+
+shem-cluster's test/output-gate.ts, CU ("memory, SQLite and Cluster
+alike: a turn the store keeps refusing …"), failed with "did not end
+within 10000 millis" in 2 of 13 runs with ticket 33's change and 0 of
+13 on base (1ca44637), alone and at load 6 to 14. Logs in
+`~/.tmp/agent-a823-logs/`: `og-base.log` and `og-change.log` (the
+suite alone, three runs each), `cu10-base.log` and `cu10-change.log`
+(the check's child, ten runs each), and the suite's failure in
+`cluster-test2.log`.
+
+A timing probe of each step (a copy of the built test, removed after)
+measured the body the same with and without the change: memory done at
+1.42 s, SQLite at 2.84 to 3.06 s, Cluster at 7.03 to 7.26 s. That is
+7.2 s of a fixed 10 s bound (`LIMIT_MS`, "a few hundred milliseconds
+needed, ten seconds given"). The bound assumes a quiet machine: four
+waits of up to `4 × WAIT + 2000` ms (`WAIT`, the `RefusedTurnWait`, is
+300 ms) and Cluster's redelivery of the later message dominate it. It
+should be derived from those waits, not fixed; a pass does not clear it.
