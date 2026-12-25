@@ -396,3 +396,46 @@ changed to count writers, with the reader named, and its mutant must
 still be caught.
 Until 156 lands, that reader is the one exception to "no statement on
 main".
+
+### Doubled runs on the fixed runner (2026-12-25)
+
+Ticket 152 found that the earlier doubled runs were confounded: every
+test process wrote one shared compile cache as it exited, and processes
+were held past their end for minutes. These are the same runs again,
+with the cache off (`NODE_DISABLE_COMPILE_CACHE=1`, which also
+overrides base's older runner). Each is Cluster's suite with every
+file run twice at once (`SHEM_TEST_COPIES=2`), one tree at a time.
+
+| Tree | Failures | Files failed | Hung lines | Wall |
+| --- | --- | --- | --- | --- |
+| base 1ca44637 | 66 | 32 | 4 | 636 s |
+| main 2c9cb8d1 (no stage A) | 69 | 34 | 4 | 588 s |
+| before the fix: base | | 69 | 134 | |
+| before the fix: main with stage A | 64 | 31 | 2 | |
+
+- Failed on both (31): adversarial66, adversarial67, audit4-end-kill,
+  audit5-stall, audit6-stall, deploys, fencing, gates-derive,
+  held-bound-http, lease-lapse, mid-call-bound, output-gate,
+  pre-read, shard-move, sqlite-one-writer, start-bound, store-busy,
+  ticket10, ticket21, ticket25, ticket27, ticket27-end, ticket28,
+  ticket30, ticket31, ticket65, ticket66, ticket67, ticket69,
+  ticket70, ticket71.
+- On main only (3): deploys-rolling (tickets 116 and 123), ticket32
+  and ticket68. On base only (1): lock-ops.
+- On both trees, held-bound-http hung in both copies at its 204 s
+  deadline, and pre-read hung in both copies. Base's pre-read was
+  sampled: the main thread was in `fsync` under `DatabaseSync::Exec`,
+  the file-backed tables ticket 150 later took off disk. Main's
+  pre-read printed nothing past its 3 s deadline. The sampler did not
+  catch main's held-bound-http before the runner killed it.
+
+Correction to the stage A revert's evidence: "On base, held-bound-http
+fails at that timeout instead" came from the confounded runs. With the
+cache off, base hangs held-bound-http the same way under this load.
+The sample of stage A's hang (the main thread in `Atomics.wait`, the
+thread in an INSERT) still holds. The invariant ruled since (decision
+775) stands on its own. But stage A alone was not shown worse than base
+on this measure. These doubled runs fail about a third of the files on
+every tree, so they are a load measure, not a verdict per file. A
+difference of one to three files is not shown to be more than the
+variation between runs. Repeated runs would be needed to show that.
