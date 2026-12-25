@@ -3835,6 +3835,18 @@ Decision 719 amends it: it can, and the call's inbox bounds it.
   writes to (`heartbeat`, decision 781), so a live agent busy with wires, its
   watch's timer queued behind them, is not taken for lost. Its caller
   hears `Unavailable` (`Unconfirmed`, `ran: true`) for the actor.
+- A submission's record is bounded too (decision 776). Its actor's
+  agent reads the record's lease as its writer at the invocation's
+  begin, at each look of its watch (armed while a submitted invocation
+  runs, attached or not) and at each beat. A look that finds the writer
+  silent for `MID_CALL_BOUND` (`admit`, `attach`, `peek`) is answered
+  the loss (`recordSeen`), but the record keeps no such end. A writer
+  that comes back and ends the invocation stores its real end, which a
+  later attach reads. An attach whose first look, through the actor's
+  agent, waits its `ATTACH_BOUND` (50 s), the agent busy in a turn,
+  peeks the record before it answers "still running", and answers the
+  loss if the record has it. A call that streams or receives, whose
+  elements a peek does not read, still hears "still running" there.
 - At each poll (`poll`) or take (`take`), an inbox whose writer has
   shown none for `MID_CALL_BOUND` takes it for lost (`writerLost`,
   noting `writerLostAt`). `MID_CALL_BOUND` is `FIRST_START` plus
@@ -3849,8 +3861,6 @@ Decision 719 amends it: it can, and the call's inbox bounds it.
   lease. The worker's next lease read finds the call fenced and stops
   the run, if it ever runs again.
 - It does not cover:
-  - a kept call (a submission), whose end waits for its run however
-    long that takes;
   - a call whose agents Golem cannot create at all (G34), where the
     client's own timeout ends the wait.
 - A run that keeps its worker busy in its own code for 68 s or more,
@@ -3916,6 +3926,18 @@ mutant `actor-call-unarmed` (an actor's lease read no sign of life)
 makes MC-6 answer only once the turn is over, and
 `actor-watch-not-life` (only the begin and the heartbeat count) cuts
 MC-7 at the bound.
+
+MC-8 submits `longturn.spin` for one 158 s turn and attaches 71 s in.
+The attach's first look waits behind the turn for 50 s, and the peek
+then answers 500 `Unavailable` (`Unconfirmed`, `ran: true`) for the
+actor, before the turn ends. Once the turn is over, an attach hears its
+real end, 200. MC-9, alongside, submits `sleeper.nap` for 80 s,
+attached by nobody until 72 s in, and that attach answers 200. The live
+mutants: `record-unbounded` (no look judges the writer) leaves MC-8's
+attach "still running"; `record-loss-stored-peek` (the peek stores the
+loss) makes MC-8's later attach hear the loss, not the real end; and
+`record-untouched` (the watch touches no running record) has MC-9's
+attach answered the loss.
 
 `scripts/spin-starve.mjs <run>` (a probe, outside the suite, no Shem
 code: `src/spin-probe.ts`) asks whether an agent busy in its own code

@@ -360,7 +360,10 @@ The router answers as `Http.handler` does:
   from the call's begin there too. An actor call's writer is its
   actor's agent: its begin of the invocation, its watch's lease reads,
   and any wire it runs are its signs of life, and its caller hears
-  `Unavailable` for the actor.
+  `Unavailable` for the actor. A submission's record is bounded the same
+  way: an attach that finds its writer silent for 68 s hears the loss,
+  but the record keeps its real end for a later attach, should the
+  writer come back and finish.
   When 68 s pass with none (`FIRST_START` plus the watch's longest gap,
   `IN_RUN_CAP`), the inbox takes the worker for lost. Its caller hears
   interruption if it has had elements, or `Unavailable`
@@ -368,7 +371,6 @@ The router answers as `Http.handler` does:
   the bound. A live call longer than that is never cut, because its
   watch reads the lease at least every 8 s. The bound is fixed and does
   not cover:
-  - a kept call (a submission), whose end waits for its run;
   - a run, or an actor turn, that blocks its own event loop for 68 s
     or more, which is taken as lost;
   - a call whose agents Golem cannot create at all (G34), where the

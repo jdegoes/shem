@@ -916,6 +916,15 @@ const writerLost = (x: InboxState, now: number): InboxState => {
   return { ...rest, writerLostAt: now,
     end: toJson({ t: "end", handle: x.handle, exit: had ? { _tag: "Interrupt" } : unconfirmedExit(actor ? "actor" : "function", actor ? x.watch!.actor : x.watch?.key ?? "", why), toCaller: true }) } as InboxState
 }
+/** A submitted invocation's record as a look at `now` sees it (decision 776): its writer, the record's actor's agent,
+ *  silent for `MID_CALL_BOUND` while the invocation runs, the look is answered the loss, as `writerLost` has it for any
+ *  call's caller (interruption after elements, else `Unavailable` `Unconfirmed` for the actor), but the record keeps
+ *  no such end: a writer that comes back and ends the invocation stores its real end, which a later look reads. */
+const recordSeen = (x: InboxState, now: number): InboxState => {
+  if (!x.kept) return x
+  const lost = writerLost({ ...x, kept: undefined, watch: { actor: x.kept.actor, key: x.kept.key, router: "" } } as unknown as InboxState, now)
+  return lost.writerLostAt === undefined ? x : { ...x, end: lost.end }
+}
 /** An inbox's state: the elements, and the watch on a router's caller (its last poll, the actor to interrupt if it
  *  goes away); a pool inbox's, its calls. */
 interface InboxState {
@@ -2013,7 +2022,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       const watchArmed = (s: State) => armedIn(s, WATCH_WIRE, Date.now())
       const armWatch = Effect.gen(function* () {
         const s0 = yield* Ref.get(state)
-        const routers = Object.values(s0.receipts ?? {}).some((r) => Object.keys(r.routers ?? {}).length > 0)
+        // (and while a submitted invocation runs, its record given a sign of life each look, decision 776)
+        const routers = Object.values(s0.receipts ?? {}).some((r) => Object.keys(r.routers ?? {}).length > 0 || r.until === undefined)
         if ((Object.keys(s0.readers ?? {}).length === 0 && !routers) || watchArmed(s0)) return
         // (its gap backs off while it watches: `ROUTER_SWEEP` first, doubled each look to `WATCH_CAP`, src/watch-pace.ts)
         const at = Date.now() + (s0.watchGap ?? ROUTER_SWEEP)
@@ -2031,8 +2041,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
        *  at once (`begin`); and, at most once each `BEAT`, each call this actor writes to and watches. Each a lease read
        *  marked as the writer's, awaited; its answer is the watch's to act on, at its next look. */
       const heartbeat = (begin: Extract<Wire, { t: "invoke" }> | undefined) => Effect.gen(function* () {
-        const single = begin?.replyTo.kind === "client" && recordOf(begin.replyTo.id) === undefined ? singleInbox(begin.replyTo.id) : undefined
-        if (single?.reader !== undefined) yield* leaseRead(single.inboxType, single.inbox, true)
+        // (a submission's record too, its writer this agent: its begin and its beat, decision 776)
+        const id = begin?.replyTo.kind === "client" ? begin.replyTo.id : undefined
+        const rec = id === undefined ? undefined : recordOf(id), single = id === undefined || rec !== undefined ? undefined : singleInbox(id)
+        if (rec !== undefined) yield* leaseRead(rec.inboxType, rec.inbox, true)
+        else if (single?.reader !== undefined) yield* leaseRead(single.inboxType, single.inbox, true)
         const s = yield* Ref.get(state), now = Date.now()
         if (now - (s.beatAt ?? 0) < BEAT) return
         yield* Ref.update(state, (x) => ({ ...x, beatAt: now }))
@@ -2041,7 +2054,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           const w = singleInbox(r.id)
           if (w?.reader !== undefined) yield* leaseRead(w.inboxType, w.inbox, true)
         }
+        yield* touchRecords(s)
       })
+      /** Each record of a submitted invocation of this actor's that still runs (its deadline not set), given its
+       *  writer's sign of life (`lease`, as this agent's): at each look of its watch, and each beat (decision 776). */
+      const touchRecords = (s: State) => Effect.forEach(Object.entries(s.receipts ?? {}), ([inbox, r]) => r.until !== undefined ? Effect.void : Effect.asVoid(leaseRead(r.inboxType, inbox, true)), { discard: true })
       /** A call this actor writes to whose reader is named (a router, or a caller in a function's worker), watched from
        *  now on (`handle`, its invocation's). */
       const watchReader = (handle: string, replyTo: Address) => Effect.gen(function* () {
@@ -2286,6 +2303,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           if (gone) local.push(toJson({ t: "end", handle, toCaller: false }))
           yield* Ref.update(state, (s) => s.receipts?.[handle] === undefined ? s : { ...s, receipts: { ...s.receipts, [handle]: { ...s.receipts[handle]!, routers: keep } } })
         }
+        yield* touchRecords(s0)
         yield* armWatch
       })
       /** An agent that holds no actor (a created id never created; a key spelled otherwise than its definition spells
@@ -2471,6 +2489,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           if (w.t === "invoke") yield* watchReader(w.handle, w.replyTo)
           // (a submitted invocation's record: held, Invariant Q, step 2d)
           if (w.t === "invoke") yield* keepReceipt(w.replyTo)
+          // (its record touched by the watch while it runs, decision 776)
+          if (w.t === "invoke" && w.replyTo.kind === "client" && recordOf(w.replyTo.id) !== undefined) yield* armWatch
           // (an outside caller's call interrupted, every reader of it gone, `interruptFor`: kept as interrupted for its
           // retention, so a retry hears that and does not run it again, and each retry's inbox let go)
           if (w.t === "end" && !w.toCaller) yield* outsideInterrupted(w.handle)
@@ -4905,7 +4925,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           }
           // (admitted again after it left: held again, until it leaves again)
           const y = yield* Ref.updateAndGet(st, (y) => ({ ...y, readers: { ...y.readers, [r.id]: now }, left: (y.left ?? []).filter((l) => l !== r.id), lapsedReaders: (y.lapsedReaders ?? []).filter((l) => l !== r.id) }))
-          return looked(y, from)
+          // (its writer silent past the mid-call bound: this look answered the loss, kept nowhere, `recordSeen`)
+          return looked(recordSeen(y, now), from)
         }).pipe(Effect.orDie),
         // (an admitted reader's later look, its lease renewed; past the deadline, one whose lease has lapsed (no look
         // for `CALLER_LEASE`) is let go as a reader: the record is gone for it, as on every provider, and its agent
@@ -4935,7 +4956,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
             yield* Ref.update(st, (y) => ({ ...y, lapsedReaders: [...new Set([...(y.lapsedReaders ?? []), id])] }))
             return noRecord(false)
           }
-          return looked(yield* Ref.updateAndGet(st, (y) => ({ ...y, readers: { ...y.readers, [id]: now } })), from)
+          return looked(recordSeen(yield* Ref.updateAndGet(st, (y) => ({ ...y, readers: { ...y.readers, [id]: now } })), now), from)
         }).pipe(Effect.orDie),
         // (a look by a router that reads no element and is no reader (the calls listing, a cancel): the record and its
         // end, nothing registered, so nothing to release; past the deadline, none (`past`), as on every provider. An
@@ -4950,7 +4971,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
             return noRecord(false)
           }
           if ((x.keptUntil !== undefined && Date.now() >= x.keptUntil) || x.lapseAll === true) return noRecord(true)
-          return looked(x, Number.MAX_SAFE_INTEGER)
+          return looked(recordSeen(x, Date.now()), Number.MAX_SAFE_INTEGER)
         }).pipe(Effect.orDie),
         // (an admitted reader's release, its last word (Invariant Q), sent once its looks have ended; or a router's, as
         // its request ends)
@@ -6857,6 +6878,14 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const firstTimed = yield* Effect.timeoutOption(Effect.exit(firstLook(actor, id, h, m, 0)), ATTACH_BOUND)
         if (Option.isNone(firstTimed)) {
           yield* leaveFirst
+          // (decision 776: the actor's agent busy past the bound, its writer perhaps frozen in a turn: the record
+          // itself peeked, and a writer silent past the mid-call bound answered as the loss, `recordSeen`; a call
+          // that streams or receives, whose elements a peek does not read, hears "still running" as before)
+          if (!streams && !receives) {
+            const p = yield* Effect.exit(peekRecord(h))
+            const end = Exit.isSuccess(p) && p.value.kept !== null && p.value.kept.actor === actor && p.value.kept.method === m ? p.value.end : null
+            if (end !== null) return answerEnd(httpEnd((fromJson(end) as Extract<Wire, { t: "end" }>).exit as never))
+          }
           const running = { running: { elements: 0, received: 0 } }
           return streams || receives
             ? HttpServerResponse.stream(Stream.fromIterable(pieces(JSON.stringify(running) + "\n")), { status: 200, contentType: "application/x-ndjson" })

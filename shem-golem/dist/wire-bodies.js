@@ -23,12 +23,13 @@ export const TEST_ONLY_PROTOCOL_SKEW = 0;
 /**
  * Shem's Golem protocol: the version of what Shem's agents send each other, raised whenever it changes. 3 was
  * 43f02350's index on an inbox's `push` (`i`), 4 ticket 32's `holder` on the inboxes' and input agents' methods (both
- * made without a bump at the time, decision 566), 5 the envelope itself, and 6 decision 591's pools: an inbox's
- * methods carry the slot they address (`slot`), and an inbox claims one (`claim`). The wires a helper sends an actor inside
+ * made without a bump at the time, decision 566), 5 the envelope itself, 6 decision 591's pools: an inbox's
+ * methods carry the slot they address (`slot`), and an inbox claims one (`claim`), and 7 decision 776's lease read as
+ * the writer's (`lease`'s `writer`, made without a bump in ticket 144 (b), 16337004, and bumped after). The wires a helper sends an actor inside
  * `deliver` (a waker's `~tick`, an inbox's `~room`, a wire due later, `~later`, a cancel's `~cancelBy`) carry it too
  * (decision 409's extension 9, as Cluster's `PROTOCOL`).
  */
-export const PROTOCOL = 6 - TEST_ONLY_PROTOCOL_SKEW;
+export const PROTOCOL = 7 - TEST_ONLY_PROTOCOL_SKEW;
 /**
  * The input every enveloped method declares to Golem (decision 569, the coordinator's ruling): the protocol, the body,
  * and `refuseTo`, where a refusal of a call that someone waits for is told ("" for none): the call's origin, the agent

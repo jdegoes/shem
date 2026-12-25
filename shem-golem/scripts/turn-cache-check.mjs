@@ -84,6 +84,7 @@ const ALLOW = {
   "module:probeBumps": "for tests only (traced): `ShemLog.keyBump`'s count, kept outside state on purpose so a snapshot recovery shows (scripts/fresh-key-replay.mjs); no handler reads it but `keyProbe`, which keeps it as a measure",
   "module:SLOTTED": "the inbox methods that address a slot, from the wire bodies as the module loads (decision 591): never changed after",
   "module:WRITER_WORDS": "the words of a call's writer to its inbox, a constant (decision 591): never changed after",
+  "host:slowPolls": "a poller's slow polls (`pollWithin`, traced only), kept until its call is over and written then (decision 774): only routers and waiters poll so, ephemeral agents Golem never replays, each invocation an instance of its own",
   "host:slotNow": "the slot an inbox's invocation acts on (`viaSlot`, decision 591): set before its method runs and cleared after it in that invocation, so it is unset at every invocation's start, in the run and in a replay; it decides no host call",
   "host:poolName": "a pool inbox's own handle (decision 591), written from its state by `viaSlot` before any read in that invocation; for log lines only, no host call",
   "module:turnTraced": "each host's `traced`, pushed once as the module loads (a host per component, called at load): never changed after, so every turn reads the same",

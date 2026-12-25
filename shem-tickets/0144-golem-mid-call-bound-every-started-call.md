@@ -1,14 +1,14 @@
 ---
 id: 144
 title: Golem's mid-call bound holds from every call's begin, a worker's and a submission's too
-state: open
+state: closed
 kind: bug
 area: [provider-golem]
 assignee: agent (ticket 127 session)
 created: 2026-12-24
 updated: 2026-12-25
-decisions: [719, 776]
-resolution: null
+decisions: [719, 776, 781]
+resolution: fixed
 closed_by: null
 ---
 
@@ -84,6 +84,28 @@ its writer, a live control longer than the bound, and a live mutant.
   also gives each call it writes to a sign of life on any wire it runs,
   at most every 4 s (`heartbeat`, decision 781), so that a live agent
   whose watch's timer waits behind other wires is not taken for lost.
+- 2026-12-25, (c) landed. A submission's actor reads its record's lease
+  as the writer at the invocation's begin, at each look of its watch
+  (armed while a submitted invocation runs) and at each beat. `admit`,
+  `attach` and `peek` answer a writer silent for `MID_CALL_BOUND` the
+  loss (`recordSeen`) without storing it. A router's attach whose first
+  look waits its `ATTACH_BOUND` behind a busy actor peeks the record
+  before it answers "still running". `mid-call.mjs` MC-8 (a 158 s turn
+  submitted, attached 71 s in: 500 `Unconfirmed` for the actor, then
+  its real end once the turn is over) and MC-9 (an 80 s submission
+  unattached until 72 s in: 200). Runs mc-h1 and mc-h2 passed every check. Live
+  mutants caught: `record-unbounded` (run mc-rub), `record-loss-stored-peek`
+  (run mc-rls), `record-untouched` (run mc-rut).
+- Left as it is: a call that streams or receives, re-attached while its
+  actor is busy past `ATTACH_BOUND`, still hears "still running", since
+  a peek does not read the elements. An actor's call of a function is
+  ticket 146.
+- 2026-12-25, rebased onto main with ticket 126: run mc-h3 passed every
+  check. Golem's setup part (run setup-l1) failed `wire-shapes-current`:
+  (b) had added `lease`'s `writer` without a bump of `PROTOCOL`, so the
+  protocol is now 7 (decision 795), and (b)'s `dist/wire-bodies.js` was
+  committed stale (6aa091ea, decision 790). Neither commit had been
+  through the setup part.
 
 ## Done when
 
