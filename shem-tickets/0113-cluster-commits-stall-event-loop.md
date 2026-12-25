@@ -7,7 +7,7 @@ area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-19
 updated: 2026-12-25
-decisions: [767, 768, 769]
+decisions: [767, 768, 769, 772]
 resolution: null
 closed_by: null
 ---
@@ -252,3 +252,29 @@ ticket10's refused collection, and with pre-read hanging in the full
 run for a cause not yet found. The forward fixes above are on the
 branch `t113-B2`. Stage B lands again with them once a full
 `npm test` shows no file failing that passes on base.
+
+### Stage A reverted (2026-12-25)
+
+Stage A is reverted on main too (decision 772). Under load, a slow file
+became a hang. With every file of the suite run twice at once
+(`SHEM_TEST_COPIES=2`), main at f1276f9d (stage A) failed 31 of 100
+files, and held-bound-http hung in both copies, its event loop blocked.
+A sample of one hung copy (`sample <pid> 1`) showed the main thread in
+`Atomics.wait`, a statement's synchronous ask. The connection's thread
+was working: for the whole sample it was in one INSERT, writing pages
+out to the WAL (`pagerStress`, `pagerWalFrames`, `pwrite`). With the
+event loop blocked, the test's own 120 s timeout could not fire, and
+the runner cut it off as hung at 204 s. On base, held-bound-http fails
+at that timeout instead. Why base's event loop was free to fire it is
+not yet measured. The stack is kept in
+`/Users/john/.tmp/agent-a823-logs/two-main/94196.stack`.
+
+Stages A and B land again together, from `t113-B2`, once a full run is
+clean against base. Two more checks come before that:
+
+- Two worktrees running the suite at once, as ticket 126's agent ran
+  them, which gave 88 of 100 files failing on stage A. Any hung process
+  is sampled, and its stacks are kept here.
+- A check of the new invariant: no blocking wait on the main thread for
+  a commit, so a test's own timeout can always fire. A mutant that puts
+  `Atomics.wait` back must be caught by it.

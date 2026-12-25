@@ -1560,8 +1560,7 @@ call's record once its caller has the end, processed messages after its
 `retention`; `code/shem-cluster/README.md` has the rest). Its runners
 keep Sharding's messages and Shem's store in one SQLite file through
 `sqliteClient(path)` and `sqliteStore(path)`, which share one connection
-per file per process (on a thread of its own, answering each statement as
-`node:sqlite` would): `node:sqlite` waits for a lock synchronously, so a
+per file per process: `node:sqlite` waits for a lock synchronously, so a
 second connection writing during a transaction stopped the thread and
 failed "database is locked". The store's writes wait for another
 process's lock without blocking the event loop: each is tried with no
