@@ -16,6 +16,7 @@
 import { Context, Effect } from "effect"
 import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
+import { KeyGiven } from "./internal/given.js"
 
 /** The current invocation's idempotency key, if any. */
 export const IdempotencyKey = Context.Reference<string | undefined>("shem/IdempotencyKey", { defaultValue: () => undefined })
@@ -37,10 +38,14 @@ export const keyRefusal = (key: unknown): string | undefined =>
 const checkKey = (key: unknown): void => { const why = keyRefusal(key); if (why !== undefined) throw new Error(`Idempotency.withIdempotencyKey: ${why}`) }
 
 type Call = Effect.Effect<any, any, any> | Channel.Channel<any, any, any, any, any, any, any>
+// (given: the call dedupes by it, decision 714)
 const keyed = (self: Effect.Effect<unknown, unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown, unknown>, key: string) =>
-  Effect.isEffect(self) ? Effect.provideService(self, IdempotencyKey, key) : Ch.provideService(self, IdempotencyKey, key)
+  Effect.isEffect(self) ? Effect.provideService(Effect.provideService(self, KeyGiven, key), IdempotencyKey, key) : Ch.provideService(Ch.provideService(self, KeyGiven, key), IdempotencyKey, key)
 /** Run `self` (a call: an Effect, or a Channel if it streams) with this idempotency key. A key that cannot travel
- *  unchanged as an `Idempotency-Key` header (`keyRefusal`) is refused when given. */
+ *  unchanged as an `Idempotency-Key` header (`keyRefusal`) is refused when given. A call of an actor's method made
+ *  with it, or a submission, is one call per (actor, method, key) within its receipt retention: made again while the
+ *  first runs, it attaches to it; after its end, it hears the kept end and nothing runs; after the retention, it runs
+ *  again (decision 714). */
 export const withIdempotencyKey: {
   (key: string): <C extends Call>(self: C) => C
   <C extends Call>(self: C, key: string): C

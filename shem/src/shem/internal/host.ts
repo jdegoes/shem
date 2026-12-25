@@ -47,7 +47,11 @@ export type Address =
   | { readonly kind: "void" }
 export type Wire =
   | { readonly t: "init"; readonly argument: unknown }
-  | { readonly t: "invoke"; readonly handle: string; readonly method: string; readonly argument: unknown; readonly key: string; readonly replyTo: Address }
+  | { readonly t: "invoke"; readonly handle: string; readonly method: string; readonly argument: unknown; readonly key: string; readonly replyTo: Address
+      /** the key is one its caller gave (`Idempotency.withIdempotencyKey`, an `Idempotency-Key` header), so the call is
+       *  one per (actor, method, key): kept by the actor for this long (ms) after its end, a same-key call attaching to
+       *  it meanwhile (decision 714); none: the key is the implementation's only, and the call runs */
+      readonly keyed?: number }
   | { readonly t: "call"; readonly handle: string; readonly name: string; readonly argument: unknown; readonly key: string; readonly replyTo: Address
       /** the calling actor's type (its implementations hold the function's), even when the outcome goes nowhere */
       readonly by?: string
@@ -110,7 +114,28 @@ interface Incoming {
   made?: number
   /** How many elements it has emitted toward its caller: the next one's index, and its end's `count` (decision 462). */
   emitted?: number
+  /** A call kept by its caller's key (decision 714): its record in `kept`, by `keptKey`. */
+  readonly kept?: string
+  /** Its first caller went away while retries were attached to it: it runs on for them (decision 714). */
+  readonly left?: true
 }
+/**
+ * A call made with a key its caller gave (decision 714), kept by (method, key) for its retention after its end, so that
+ * the same key is one call on every provider: a same-key call while it runs attaches to it (`attached`: it hears what
+ * the call emitted so far, then the rest and its end, under its own handle); one after its end hears the kept elements
+ * and end, and nothing runs; one after `until` runs again. Its elements and end are kept encoded, as they went.
+ */
+export interface Kept {
+  readonly handle: string
+  readonly retention: number
+  readonly elements: Array<unknown>
+  end?: Exit
+  count?: number
+  until?: number
+  attached: Array<{ readonly handle: string; readonly caller: Address }>
+}
+/** The key a kept call is found by: its method and its caller's key. */
+export const keptKey = (method: string, key: string): string => JSON.stringify([method, key])
 /** A host's whole state: the engine tree (encoded) and the routes. */
 export interface HostSnapshot {
   readonly node: unknown
@@ -120,6 +145,8 @@ export interface HostSnapshot {
   /** A fingerprint of the Schemas the code that wrote it reads the tree with (`Engine.print`; none: written before
    *  Shem kept one). A restore by code with another reads it strictly (ticket 13). */
   readonly schemas?: string
+  /** The calls kept by their callers' keys (decision 714), by `keptKey`; none: no call is kept. */
+  readonly kept?: Readonly<Record<string, Kept>>
 }
 
 /**
@@ -158,6 +185,7 @@ export class ActorHost {
   private state: NodeState
   private outgoing: Record<string, Outgoing>
   private incoming: Record<string, Incoming>
+  private kept: Record<string, Kept>
   private turn: number
   readonly self: Address
 
@@ -189,13 +217,15 @@ export class ActorHost {
       catch (e) { throw new SnapshotUndecodable(id, e instanceof Error ? e.message : String(e), snapshot.schemas, reads) }
       this.outgoing = { ...snapshot.outgoing }
       this.incoming = { ...snapshot.incoming }
+      // (copied: a record changes in place as its call answers, and the snapshot is its provider's)
+      this.kept = snapshot.kept === undefined ? {} : structuredClone(snapshot.kept) as Record<string, Kept>
       this.turn = snapshot.turn
       for (const [handle, i] of gone) {
         delete this.incoming[handle]
         const at = i.path
         for (const [h, o] of Object.entries(this.outgoing)) if (under(o.path, at)) { delete this.outgoing[h]; this.release(h, o) }
         transport.defect(`${showId(id)}: an invocation of ${at[0]}, a method its definition no longer has, ends Unavailable`)
-        if (i.caller.kind !== "void") transport.send(i.caller, { t: "end", handle, exit: unavailableExit("actor", id.actor, { _tag: "NoSuchMethod", method: String(at[0]) }, true), toCaller: true })
+        this.answer(handle, i, { t: "end", handle, exit: unavailableExit("actor", id.actor, { _tag: "NoSuchMethod", method: String(at[0]) }, true), toCaller: true }, i.caller.kind !== "void")
       }
     } else {
       // not started yet: `begin` opens its linked children and runs its Start
@@ -205,6 +235,7 @@ export class ActorHost {
       this.engine.snapshot(this.state)
       this.outgoing = {}
       this.incoming = {}
+      this.kept = {}
       this.turn = 0
     }
   }
@@ -243,7 +274,7 @@ export class ActorHost {
   private method(i: Incoming): Definition<Signature> { return methodOf(this.impl.definition, i.path[0]!) }
 
   snapshot(): HostSnapshot {
-    return { node: this.engine.snapshot(this.state), outgoing: this.outgoing, incoming: this.incoming, turn: this.turn, schemas: this.engine.print(this.state) }
+    return { node: this.engine.snapshot(this.state), outgoing: this.outgoing, incoming: this.incoming, turn: this.turn, schemas: this.engine.print(this.state), ...(Object.keys(this.kept).length > 0 ? { kept: this.kept } : {}) }
   }
   /**
    * What comes for an actor that cannot be hosted (ticket 13: its snapshot does not decode, `SnapshotUndecodable`), as
@@ -256,6 +287,8 @@ export class ActorHost {
     transport.defect(`${showId(id)}: not hosted: ${reasonText(reason)}`)
     const open = snapshot?.incoming ?? {}
     for (const [handle, i] of Object.entries(open)) if (i.caller.kind !== "void") transport.send(i.caller, { t: "end", handle, exit, toCaller: true })
+    // (and each retry attached to one of them, decision 714)
+    for (const r of Object.values(snapshot?.kept ?? {})) if (r.end === undefined && Object.hasOwn(open, r.handle)) for (const a of r.attached) transport.send(a.caller, { t: "end", handle: a.handle, exit, toCaller: true })
     if (wire === undefined) return
     if (wire.t === "invoke") {
       if (!Object.hasOwn(open, wire.handle) && wire.replyTo.kind !== "void") transport.send(wire.replyTo, { t: "end", handle: wire.handle, exit: { ...exit, ran: false }, toCaller: true })
@@ -350,8 +383,12 @@ export class ActorHost {
         if (!Object.hasOwn(this.impl.definition.methods, wire.method)) return refused({ _tag: "NoSuchMethod", method: wire.method })
         try { message = this.engine.messages.decode({ _tag: wire.method, argument }) as AnyMessage }
         catch (e) { return refused({ _tag: "ArgumentUndecodable", method: wire.method, detail: String(e) }) }
+        // (a call whose key its caller gave, decision 714: a retry of one kept is answered by it, and does not run)
+        if (wire.keyed !== undefined && this.retried(wire)) return
         if (this.incoming[wire.handle]) return   // a resent invocation this actor already serves
-        this.incoming[wire.handle] = { path: [wire.method, wire.handle], caller: wire.replyTo }
+        const rk = wire.keyed !== undefined ? keptKey(wire.method, wire.key) : undefined
+        this.incoming[wire.handle] = { path: [wire.method, wire.handle], caller: wire.replyTo, ...(rk !== undefined ? { kept: rk } : {}) }
+        if (rk !== undefined) Object.defineProperty(this.kept, rk, { value: { handle: wire.handle, retention: wire.keyed!, elements: [], attached: [] } satisfies Kept, enumerable: true, writable: true, configurable: true })
         return this.process({ _tag: "Invoked", message, handle: { id: wire.handle }, idempotencyKey: wire.key }, wire.key)
       }
       case "element": {
@@ -389,7 +426,7 @@ export class ActorHost {
           // (ticket 13: an element this code cannot read ends the invocation `Unavailable` for its caller, and here as
           // its caller's going away ends it)
           delete this.incoming[wire.handle]
-          if (i.caller.kind !== "void") this.transport.send(i.caller, { t: "end", handle: wire.handle, exit: unavailableExit("actor", this.id.actor, { _tag: "ElementUndecodable", from: "caller", method: String(i.path[0]), detail: this.bad }, true), toCaller: true })
+          this.answer(wire.handle, i, { t: "end", handle: wire.handle, exit: unavailableExit("actor", this.id.actor, { _tag: "ElementUndecodable", from: "caller", method: String(i.path[0]), detail: this.bad }, true), toCaller: true }, i.caller.kind !== "void")
           return this.process({ _tag: "Closed", path: i.path })
         }
         return this.process({ _tag: "Element", path: i.path, value })
@@ -413,9 +450,9 @@ export class ActorHost {
           return this.closeRequest(wire.handle, at, wire.exit)
         }
         const i = this.incoming[wire.handle]
-        if (!i) return
-        delete this.incoming[wire.handle]
-        return this.process({ _tag: "Closed", path: i.path })
+        // (a retry attached to a kept call, going away: decision 714)
+        if (!i) return this.retryLeft(wire.handle)
+        return this.callerLeft(wire.handle, i)
       }
       case "call": return this.transport.defect(`${showId(this.id)}: a function call reached an actor`)
     }
@@ -589,7 +626,7 @@ export class ActorHost {
     this.transport.defect(defectReport(`${showId(this.id)} ${turnMethodOf(input)}`, e instanceof Error ? e.stack ?? e.message : String(e)))
     if (input._tag === "Invoked") {
       const i = this.incoming[input.handle.id]
-      if (i) { delete this.incoming[input.handle.id]; this.transport.send(i.caller, { t: "end", handle: input.handle.id, exit: INTERRUPT, toCaller: true, count: i.emitted ?? 0 }) }
+      if (i) { delete this.incoming[input.handle.id]; this.answer(input.handle.id, i, { t: "end", handle: input.handle.id, exit: INTERRUPT, toCaller: true, count: i.emitted ?? 0 }) }
       return
     }
     // a forced removal that crashed (it runs no handler, but what it holds might not encode): the node goes all the
@@ -605,7 +642,7 @@ export class ActorHost {
       for (const [handle, i] of Object.entries(this.incoming)) {
         if (!gone(i.path)) continue
         delete this.incoming[handle]
-        this.transport.send(i.caller, { t: "end", handle, exit: INTERRUPT, toCaller: true, count: i.emitted ?? 0 })
+        this.answer(handle, i, { t: "end", handle, exit: INTERRUPT, toCaller: true, count: i.emitted ?? 0 })
       }
       for (const [handle, o] of Object.entries(this.outgoing)) {
         if (!gone(o.path)) continue
@@ -629,7 +666,7 @@ export class ActorHost {
       const incoming = Object.entries(this.incoming).find(([, i]) => i.path[0] === target[0] && i.path[1] === target[1] && target.length === 2)
       this.turnOnce({ _tag: "Remove", path: target }, undefined, opened)
       // an invocation removed without reaching its caller (it is no longer in the tree) is ended here
-      if (incoming && this.incoming[incoming[0]]) { delete this.incoming[incoming[0]]; this.transport.send(incoming[1].caller, { t: "end", handle: incoming[0], exit: INTERRUPT, toCaller: true, count: this.incoming[incoming[0]]?.emitted ?? incoming[1].emitted ?? 0 }) }
+      if (incoming && this.incoming[incoming[0]]) { const now = this.incoming[incoming[0]]!; delete this.incoming[incoming[0]]; this.answer(incoming[0], now, { t: "end", handle: incoming[0], exit: INTERRUPT, toCaller: true, count: now.emitted ?? incoming[1].emitted ?? 0 }) }
     }
     // requests under it that were sent but never opened (their opening turn crashed)
     const under = (path: Path) => target !== undefined && target.every((x, n) => path[n] === x)
@@ -638,6 +675,71 @@ export class ActorHost {
       delete this.outgoing[handle]
       // (Shem's own, a creation or a sleep, is no call: nothing runs to interrupt, so nothing is sent)
       this.release(handle, o)
+    }
+  }
+  /**
+   * What goes toward the caller of invocation `handle` (an element, or its end): to its caller (unless `direct` is
+   * false), and, for a call kept by its caller's key (decision 714), into its record and to each retry attached to it,
+   * under the retry's handle. Its end sets the record's deadline, after which a same-key call runs again.
+   */
+  private answer(handle: string, i: Incoming, w: Wire, direct = true): void {
+    if (direct) this.transport.send(i.caller, w)
+    const r = i.kept === undefined ? undefined : own(this.kept, i.kept)
+    if (r === undefined || r.handle !== handle || r.end !== undefined) return
+    if (w.t === "element") r.elements.push(w.value)
+    else if (w.t === "end") this.ended(r, w.exit ?? INTERRUPT, w.count ?? r.elements.length)
+    for (const a of r.attached) this.transport.send(a.caller, { ...w, handle: a.handle } as Wire)
+    if (w.t === "end") r.attached = []
+  }
+  /** A kept call's end (decision 714): kept until its retention has passed. */
+  private ended(r: Kept, exit: Exit, count: number): void {
+    r.end = exit
+    r.count = count
+    r.until = this.transport.now() + r.retention
+  }
+  /** The kept calls past their deadline let go: a same-key call from now on runs (decision 714). */
+  private prune(now: number): void {
+    for (const [k, r] of Object.entries(this.kept)) if (r.until !== undefined && r.until <= now) delete this.kept[k]
+  }
+  /**
+   * A call whose key its caller gave (decision 714): if a call of its method with its key is kept, and is not this one,
+   * this one is answered by it and runs nothing: once ended, with its kept elements and end; while it runs, attached to
+   * it, with what it emitted so far and then the rest. False: none is kept (or it is past its retention): it runs.
+   */
+  private retried(wire: Extract<Wire, { t: "invoke" }>): boolean {
+    this.prune(this.transport.now())
+    const r = own(this.kept, keptKey(wire.method, wire.key))
+    if (r === undefined || r.handle === wire.handle) return false
+    if (r.attached.some((a) => a.handle === wire.handle)) return true   // a retry re-sent
+    const to = wire.replyTo
+    r.elements.forEach((value, i) => this.transport.send(to, { t: "element", handle: wire.handle, value, toCaller: true, i }))
+    if (r.end !== undefined) this.transport.send(to, { t: "end", handle: wire.handle, exit: r.end, toCaller: true, count: r.count ?? r.elements.length })
+    else r.attached.push({ handle: wire.handle, caller: to })
+    return true
+  }
+  /**
+   * The caller of invocation `handle` went away: the invocation is interrupted, unless it is a kept call with retries
+   * attached (decision 714), which runs on for them. A kept call interrupted so is kept, interrupted: a retry hears
+   * that, and does not run it again.
+   */
+  private callerLeft(handle: string, i: Incoming): void {
+    const r = i.kept === undefined ? undefined : own(this.kept, i.kept)
+    const mine = r !== undefined && r.handle === handle && r.end === undefined ? r : undefined
+    if (mine !== undefined && mine.attached.length > 0) { this.incoming[handle] = { ...i, caller: { kind: "void" }, left: true }; return }
+    delete this.incoming[handle]
+    this.process({ _tag: "Closed", path: i.path })
+    if (mine !== undefined && mine.end === undefined) this.ended(mine, INTERRUPT, i.emitted ?? mine.elements.length)
+  }
+  /** A retry attached to a kept call went away (decision 714): it hears nothing more; the call, if its first caller
+   *  went too and no retry is left, is interrupted, as a call whose caller goes away is. */
+  private retryLeft(handle: string): void {
+    for (const r of Object.values(this.kept)) {
+      const at = r.attached.findIndex((a) => a.handle === handle)
+      if (at < 0) continue
+      r.attached.splice(at, 1)
+      const first = own(this.incoming, r.handle)
+      if (r.attached.length === 0 && first?.left === true) this.callerLeft(r.handle, first)
+      return
     }
   }
   /** A request this actor no longer waits for: a call is ended at its callee; a sleep's timer is dropped. */
@@ -671,14 +773,14 @@ export class ActorHost {
     const o = toCaller === true ? undefined : this.outgoing[handle]
     if (o) { const w: Wire = { t: "element", handle, value: encodeWith(this.target(o).schemas.receives, value), toCaller: false }; return () => { if (this.outgoing[handle]) this.transport.send(o.callee, w) } }
     const i = toCaller === false ? undefined : this.incoming[handle]
-    if (i) { const w: Wire = { t: "element", handle, value: encodeWith(this.method(i).schemas.emits, value), toCaller: true, ...(index !== undefined ? { i: index } : {}) }; return () => { if (this.incoming[handle]) this.transport.send(i.caller, w) } }
+    if (i) { const w: Wire = { t: "element", handle, value: encodeWith(this.method(i).schemas.emits, value), toCaller: true, ...(index !== undefined ? { i: index } : {}) }; return () => { const now = this.incoming[handle]; if (now) this.answer(handle, now, w) } }
     return undefined
   }
   /** The end of `handle`, encoded now and sent when the turn commits (`count`: toward its caller, how many elements its
    *  invocation emitted, decision 462). */
   private endOn(handle: string, exit: Exit, toCaller?: boolean, count?: number): (() => void) | undefined {
     const i = toCaller === false ? undefined : this.incoming[handle]
-    if (i) { const w: Wire = { t: "end", handle, exit: mapExit(exit, this.method(i).schemas, encodeWith), toCaller: true, count: count ?? i.emitted ?? 0 }; return () => { if (this.incoming[handle]) { delete this.incoming[handle]; this.transport.send(i.caller, w) } } }
+    if (i) { const w: Wire = { t: "end", handle, exit: mapExit(exit, this.method(i).schemas, encodeWith), toCaller: true, count: count ?? i.emitted ?? 0 }; return () => { const now = this.incoming[handle]; if (now) { delete this.incoming[handle]; this.answer(handle, now, w) } } }
     const o = toCaller === true ? undefined : this.outgoing[handle]
     if (o) return () => { if (this.outgoing[handle]) { delete this.outgoing[handle]; this.release(handle, o) } }
     return undefined

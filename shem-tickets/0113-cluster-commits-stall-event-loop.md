@@ -256,6 +256,38 @@ run for a cause not yet found. The forward fixes above are on the
 branch `t113-B2`. Stage B lands again with them once a full
 `npm test` shows no file failing that passes on base.
 
+### Two suites at once hang with stage A (2026-12-25, ticket 126's agent)
+
+Two Cluster full suites run at once, each with stage A in (B
+reverted), beside a Golem suite, load average about 6, hung across the
+suite:
+
+- `origin/main` at db4d461e (`/Users/john/.tmp/t126-base2`): 88 of 100
+  files failed, with 243 `hung` lines in
+  `/Users/john/.tmp/t126-logs/base4-cluster-test-1.log`. Among them:
+  protocol-boundary hung (CPU 0.7 s in 140 s); group-crash:fast "the
+  child hung" at kill 0 in each workload; pre-read, sqlite-one-writer,
+  held-bound, held-bound-http (which also left 5 files in its TMPDIR),
+  adversarial114, adversarial123 and cluster-parity hung.
+- Ticket 126's branch merged with db4d461e, at the same time
+  (`/Users/john/.tmp/t126-logs/m2-cluster-test-2.log`): its same-key
+  mutants' control passed all ten checks in about 61 s and then did not
+  exit; it was killed at 300 s
+  (`/Users/john/.tmp/cluster-same-key-mutants-59355/control-CSK1.out`).
+
+That branch's tree, run alone beside the Golem suite, exited cleanly:
+the same control passed, and 23 files failed, the set ticket 105 holds
+(`/Users/john/.tmp/t126-logs/m2-cluster-test-1.log`). Before stage A,
+two suites at once failed 23 and 26 files, with no such hangs
+(`base3-cluster-test-1.log`, `m-cluster-test-1.log`). Unverified
+reading: stage A's connection thread keeps a process alive, or holds
+up its teardown, when two suites contend for the disk. Unsettled: both
+runs shared Node's compile cache (`run-file.mjs`'s default,
+`<tmp>/node-compile-cache`), and `/Users/john/.tmp/t126-base2` was a
+fresh worktree, its cache cold. Ticket 152 finds that the cache's write
+at exit blocks under load, so the hang differences between the cold
+tree and the warm one may be the cache's.
+
 ### Stage A reverted (2026-12-25)
 
 Stage A is reverted on main too (decision 772). Under load, a slow file

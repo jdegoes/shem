@@ -12,7 +12,7 @@ import { Cause, Effect, Exit, Option, Queue, Schema } from "effect"
 import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
 import * as Pull from "effect/Pull"
-import { IdempotencyKey } from "../Idempotency.js"
+import { implementationKeyed } from "./keyed.js"
 import type { Exit as WireExit } from "./function.js"
 import type { Wire } from "./host.js"
 import { mapExit } from "./host.js"
@@ -109,7 +109,7 @@ export const executeCall = (
     }
     const raw = (f.run ?? f.call)(argument)
     if (Effect.isEffect(raw)) {
-      const exit = yield* Effect.exit(Effect.provideService(raw, IdempotencyKey, wire.key))
+      const exit = yield* Effect.exit(implementationKeyed(raw, wire.key))
       return yield* end(mapExit(wireExitOf(exit, defect), sc, encode))
     }
     // A streaming function: feed what the caller sends; answer each element as it is yielded.
@@ -124,7 +124,7 @@ export const executeCall = (
       }
       Queue.offerUnsafe(inbox, value)
     })
-    const channel = Ch.pipeTo(Ch.fromQueue(inbox as never), Ch.provideService(raw as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, IdempotencyKey, wire.key))
+    const channel = Ch.pipeTo(Ch.fromQueue(inbox as never), implementationKeyed(raw as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, wire.key))
     const exit = yield* Effect.exit(Effect.scoped(Effect.gen(function* () {
       const pull = yield* Ch.toPull(channel)
       while (true) {

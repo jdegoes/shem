@@ -150,8 +150,9 @@ The retry law follows from `ran`:
   until code that serves it runs.
 - **`ran: true`:** its effects may have happened. Make it again only if
   the method is idempotent, or with the same idempotency key
-  (`Idempotency.withIdempotencyKey`), so a run that did happen is not
-  run twice. This covers `Unconfirmed` and every passed-on
+  (`Idempotency.withIdempotencyKey`), which makes it the same call, so a
+  run that did happen is not run twice. This covers `Unconfirmed` and
+  every passed-on
   `Unavailable`.
 
 ```ts

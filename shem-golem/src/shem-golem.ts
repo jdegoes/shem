@@ -142,6 +142,7 @@ import { actorsBody, inspectionGate, inspectionPath, inspectionVerifierOf, isKey
 import type { ListedActor, ListedCall } from "shem/provider"
 import { actorTimedCalls, callPageFrom, callsOf, keeperTimedCalls, keptCall, openCalls, submittedCall } from "shem/provider"
 import { inspectedOf } from "shem/provider"
+import { SHEM_KEY } from "shem/provider"
 import { historyOfOplog, historyPageFrom, historyQueryOf, oplogDocumentOfRest, queuedCallsOfOplog, type OplogDocument } from "shem/provider"
 import { cancelledOf, cancelPathOf, endJsonOf, NOT_SUBMITTED, type CancelPath } from "shem/provider"
 import { freshTimerId, SHEM_TIMER, TIMER_CANCELLED, TIMER_NOT_PENDING, timerCancelPathOf, timerRefOf, type TimerCancelPath, type TimerTarget } from "shem/provider"
@@ -1426,6 +1427,16 @@ const ReceiptHeld = Schema.Struct({ inboxType: Schema.String, retention: Schema.
   routers: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ holder: Schema.String, looks: Schema.Number, unread: Schema.optional(Schema.Boolean) }))) })
 /** The base of an outside call's invocation key, derived from the outside caller's idempotency key (`outsideKey`). */
 const OUTSIDE_KEY_BASE = "shem-golem/outside"
+/** The key an outside caller's call is kept by (`outside`): its method and invocation key, so that the same key on
+ *  another method is another call (decision 714). */
+const outsideKeyOf = (w: { readonly method: string; readonly key: string }): string => JSON.stringify([w.method, w.key])
+/** The key a router's request gives its call (decision 714): its `Idempotency-Key` (given: the call is one per
+ *  (actor, method, key), when it is not empty), else the `Shem-Key` Shem's own client passes on (the invocation's
+ *  only), else a fresh one. */
+const routerKeyOf = (headers: Readonly<Record<string, string | undefined>>): { readonly key: string; readonly given: boolean } => {
+  const given = headers["idempotency-key"]
+  return { key: given ?? headers[SHEM_KEY] ?? freshKey(), given: given !== undefined && given !== "" }
+}
 /** An outside caller's call (through a waiter, `waiterCall`) an actor keeps by its invocation key (`outside`), so that
  *  a retry of it, with a fresh waiter and inbox, is attached to it rather than run again: the call's handle, its
  *  elements and end so far (wires as JSON), the retries attached while it runs (each its handle and reply-to), the
@@ -2069,19 +2080,22 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
        */
       const attachRetry = (w: Extract<Wire, { t: "invoke" }>, local: Array<string>): Effect.Effect<Effect.Effect<void, any, any> | undefined> => Effect.gen(function* () {
         const s0 = yield* Ref.get(state)
-        const o = s0.outside?.[w.key]
+        const ok = outsideKeyOf(w)
+        const o = s0.outside?.[ok]
         if (o === undefined || o.handle === w.handle || o.attached.some((a) => a.handle === w.handle)) return undefined
         if (o.until !== undefined && o.until <= Date.now()) {
-          yield* Ref.update(state, (s) => ({ ...s, outside: Object.fromEntries(Object.entries(s.outside ?? {}).filter(([k]) => k !== w.key)) }))
+          yield* Ref.update(state, (s) => ({ ...s, outside: Object.fromEntries(Object.entries(s.outside ?? {}).filter(([k]) => k !== ok)) }))
           return undefined
         }
+        // (a submission's record attached: held as its own invocation's would be, Invariant Q, step 2d)
+        yield* keepReceipt(w.replyTo)
         const kept: Outbox = o.elements.map((e) => ({ to: w.replyTo, wire: { ...(fromJson(e) as Wire), handle: w.handle } as Wire }))
         if (o.end !== undefined) return Effect.andThen(
           Effect.log(`shem-golem: ${name}/${s0.key}: a retry of ${o.handle} (${w.handle}) answered its kept end`),
           send([...kept, { to: w.replyTo, wire: { t: "end", handle: w.handle, exit: fromJson(o.end) as never, toCaller: true } }], local))
         return Effect.gen(function* () {
           yield* Effect.log(`shem-golem: ${name}/${s0.key}: a retry of ${o.handle} (${w.handle}) attached to it while it runs`)
-          yield* Ref.update(state, (s) => s.outside?.[w.key] === undefined ? s : { ...s, outside: { ...s.outside, [w.key]: { ...s.outside[w.key]!, attached: [...s.outside[w.key]!.attached, { handle: w.handle, to: (w.replyTo as { readonly id: string }).id }] } } })
+          yield* Ref.update(state, (s) => s.outside?.[ok] === undefined ? s : { ...s, outside: { ...s.outside, [ok]: { ...s.outside[ok]!, attached: [...s.outside[ok]!.attached, { handle: w.handle, to: (w.replyTo as { readonly id: string }).id }] } } })
           yield* watchReader(w.handle, w.replyTo)
           if (kept.length > 0) yield* send(kept, local)
         })
@@ -2463,7 +2477,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           // (an outside caller's call: kept by its invocation key, so that a retry attaches to it, `attachRetry`)
           if (w.t === "invoke") {
             const retention = outsideOf(w.replyTo), inv = w
-            if (retention !== undefined) yield* Ref.update(state, (x) => x.outside?.[inv.key] !== undefined ? x : { ...x, outside: { ...x.outside, [inv.key]: { handle: inv.handle, retention, elements: [], attached: [] } } })
+            if (retention !== undefined) yield* Ref.update(state, (x) => x.outside?.[outsideKeyOf(inv)] !== undefined ? x : { ...x, outside: { ...x.outside, [outsideKeyOf(inv)]: { handle: inv.handle, retention, elements: [], attached: [] } } })
           }
           yield* send(outbox, local, w.t === "end" && w.toCaller ? w.handle : undefined, ender !== undefined ? endedBy : undefined)
         })
@@ -3536,7 +3550,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     /** Whose answers these are (an actor type's): an end or an element that does not decode ends the call `Unavailable`
      *  naming it, as on every provider (ticket 13). */
     readonly who?: string
-    readonly open: (key: string) => Effect.Effect<((from: number, as?: PollAs) => Effect.Effect<Polled, unknown, any>) | null, unknown, any>
+    // (`keyed`: the key is the one its caller gave, decision 714)
+    readonly open: (key: string, keyed?: boolean) => Effect.Effect<((from: number, as?: PollAs) => Effect.Effect<Polled, unknown, any>) | null, unknown, any>
     readonly send: (value: unknown) => Effect.Effect<void, unknown, any>
     readonly interrupt: Effect.Effect<void, never, any>
     /** After `interrupt`, before `done`: what the caller waits for (an owned function call's end, Invariant R). */
@@ -3562,7 +3577,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     const r = reading()
     return {
       read: () => r.took(),
-      start: (events, key) => {
+      start: (events, key, keyed) => {
         const end = (exit: WireExit) => {
           if (ended) return
           ended = true
@@ -3572,7 +3587,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         }
         gaveUp = () => { if (reader) run(Fiber.interrupt(reader)); end(INTERRUPTED) }
         reader = run(Effect.gen(function* () {
-          const poll = yield* o.open(key ?? freshKey())
+          const poll = yield* o.open(key ?? freshKey(), keyed === true && key !== undefined)
           opened(poll !== null)
           if (poll === null) {
             if (o.missing === undefined) return end(INTERRUPTED)
@@ -3762,7 +3777,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     // that does not stream touches every `CALLER_RENEW` until its end)
     // (`onEnd`: given the wait for the call's end, once it is sent)
     // (`named`: given the call's inbox once claimed, a slot of a pool inbox, decision 591, for the call's `done`)
-    const awaited = (handle: string, streams: boolean, watch: { readonly actor: string; readonly key: string }, send: (replyTo: Address) => Effect.Effect<void, unknown>, onEnd?: (end: Effect.Effect<string>) => void, named?: (inbox: string) => void) => Effect.gen(function* () {
+    // (`outside`: the retention its call is kept for by (method, key), its key given, decision 714)
+    const awaited = (handle: string, streams: boolean, watch: { readonly actor: string; readonly key: string }, send: (replyTo: Address) => Effect.Effect<void, unknown>, onEnd?: (end: Effect.Effect<string>) => void, named?: (inbox: string) => void, outside?: number) => Effect.gen(function* () {
       // (Invariant R, reader ownership: this caller makes the call's inbox and marks itself its reader, `open`, before
       // it sends the call, then reads it by calls of its own, each `owned`; the inbox is deleted only once this caller
       // has closed it (`close`, a direct trigger, its last word, Invariant Q), or once its writer's watch finds Golem has no such agent or has failed it. So no take of its own is under way, or made again
@@ -3786,7 +3802,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // (`made`: this reader made the inbox, `open`, before the call is sent, so no push makes it, nor asks the creator,
       // decision 500)
       // (a send that failed: the slot closed as unsent, decision 591, then the failure, as before)
-      yield* Effect.onError(send({ kind: "client", id: toJson({ promise, inbox: name, inboxType: helper.inbox, reads: true, reader, made: true }) }), () => closeInbox(name, undefined, true))
+      yield* Effect.onError(send({ kind: "client", id: toJson({ promise, inbox: name, inboxType: helper.inbox, reads: true, reader, made: true, ...(outside !== undefined ? { outside } : {}) }) }), () => closeInbox(name, undefined, true))
       const ended = yield* Deferred.make<string>()
       // (an end that cannot be awaited (the promise's host call failed) ends the call interrupted, said, `forkFailed`:
       // never a caller waiting for an end that cannot come)
@@ -3844,9 +3860,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         let inbox: string | undefined
         const ip = port(run, runPromise, {
           schemas: m.schemas, who: id.actor,
-          open: (k) => Effect.suspend(() => {
+          open: (k, keyed) => Effect.suspend(() => {
             const argument = encoded(m.schemas.argument, message.argument)
-            return awaited(handle, m.schemas.emits.ast._tag !== "Never", { actor: id.actor, key }, (replyTo) => sendWire(id.actor, key, { t: "invoke", handle, method: message._tag, argument, key: k, replyTo }, DURABLE), undefined, (n) => { inbox = n })
+            return awaited(handle, m.schemas.emits.ast._tag !== "Never", { actor: id.actor, key }, (replyTo) => sendWire(id.actor, key, { t: "invoke", handle, method: message._tag, argument, key: k, replyTo }, DURABLE), undefined, (n) => { inbox = n }, keyed === true ? retention : undefined)
           }),
           send: (value) => sendWire(id.actor, key, { t: "element", handle, value, toCaller: false }, DURABLE),
           interrupt: interrupt(id.actor, key, handle, DURABLE),
@@ -3906,9 +3922,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         if (fingerprint(found as never) !== fingerprint(r.definition as never)) return yield* Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name, reason: { _tag: "DefinitionDiffers" }, ran: false }))
         if (r.kind === "function") resolved.set(name, r.definition)
       })) as never,
-      submit: (d, id, message, key, asked) => at(Effect.suspend(() => {
+      submit: (d, id, message, key, asked, keyed) => at(Effect.suspend(() => {
         const m = methodOf(d, message._tag)
-        return Effect.orDie(submitted(id.actor, respelled(d, id.key), message._tag, encoded(m.schemas.argument, message.argument), key ?? freshKey(), DURABLE, asked))
+        return Effect.orDie(submitted(id.actor, respelled(d, id.key), message._tag, encoded(m.schemas.argument, message.argument), key ?? freshKey(), DURABLE, asked, keyed === true && key !== undefined))
       }), { kind: "actor", name: id.actor, key: id.key, method: message._tag }),
       // a submitted invocation's record (its inbox, kept), read from: its elements, then its end; a handle never submitted,
       // or another method's, or a record deleted past its retention, fails with ReceiptNotFound (ticket 32)
@@ -5588,7 +5604,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   // (no keeper, Invariant Q's step 2e: the record's holders are its submitter, its actor, its readers and its waker; a
   // keeper that awaited a promise only to hand the end on was one more agent to delete, and the actor hands the end
   // to the record itself)
-  const submitted = (actor: string, key: string, m: string, argument: unknown, idempotencyKey: string, by: StartBy, asked?: number): Effect.Effect<string, unknown> => Effect.scoped(Effect.gen(function* () {
+  // (`keyed`: its key is the one its caller gave, decision 714: its actor keeps it by (method, key) as an outside
+  // caller's call, `outside`, so a call or submission with the key within the retention is this one)
+  const submitted = (actor: string, key: string, m: string, argument: unknown, idempotencyKey: string, by: StartBy, asked?: number, keyed = false): Effect.Effect<string, unknown> => Effect.scoped(Effect.gen(function* () {
     const kept = `rc-${freshKey()}`
     // (its submitter, this agent, a registered holder of the record, Invariant Q: `keep` and, if the invocation could
     // not be sent, `unsent` are its calls to it)
@@ -5597,7 +5615,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     yield* Effect.flatMap(inboxAt(helper.inbox, kept), (c: any) => c.keep({ actor, key, method: m, retention: keptFor, holder }))
     // (`record`: an interrupted invocation's end goes to it too, ticket 20; `retention`: how long after its end the actor
     // admits its readers (Invariant Q, step 2d), then lets it go)
-    const replyTo: Address = { kind: "client", id: toJson({ inbox: kept, inboxType: helper.inbox, endTo: "inbox", record: true, retention: keptFor }) }
+    const replyTo: Address = { kind: "client", id: toJson({ inbox: kept, inboxType: helper.inbox, endTo: "inbox", record: true, retention: keptFor, ...(keyed ? { outside: keptFor } : {}) }) }
     const invoked = yield* Effect.exit(sendWire(actor, key, { t: "invoke", handle: kept, method: m, argument, key: idempotencyKey, replyTo }, by))
     if (invoked._tag === "Failure") {
       // (the record released by its submitter, its last word, and kept its retention from now: an invocation that
@@ -6125,7 +6143,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     // (`reader`: this router, its inbox's reader, whose agent the call's writer watches, Invariant Q; `made`: the router
     // made it first, `claimInbox`; `late`: for tests, traced only, the index of an element its producer sends after its
     // end, `lateForTest`)
-    const inboxReply = (handle: string, reader: Holder, late?: number, pushFirst?: boolean, stallFirst?: boolean, fence?: boolean): Address => ({ kind: "client", id: toJson({ inbox: handle, inboxType: helper.inbox, endTo: "inbox", reads: true, reader, made: true, ...(fence === true ? { fence } : {}), ...(late !== undefined ? { late } : {}), ...(pushFirst === true ? { pushFirst } : {}), ...(stallFirst === true ? { stallFirst } : {}) }) })
+    // (`outside`: the retention its call is kept for by (method, key), its key given, decision 714)
+    const inboxReply = (handle: string, reader: Holder, late?: number, pushFirst?: boolean, stallFirst?: boolean, fence?: boolean, outside?: number): Address => ({ kind: "client", id: toJson({ inbox: handle, inboxType: helper.inbox, endTo: "inbox", reads: true, reader, made: true, ...(fence === true ? { fence } : {}), ...(outside !== undefined ? { outside } : {}), ...(late !== undefined ? { late } : {}), ...(pushFirst === true ? { pushFirst } : {}), ...(stallFirst === true ? { stallFirst } : {}) }) })
     /**
      * `POST /fn/<name>`: a call of a function this component serves (its `functions`), run in a worker agent as an
      * actor's call of it is, answered as Http.handler answers (ticket 18): JSON, or NDJSON for a function that streams or
@@ -6188,7 +6207,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const kept = yield* Effect.exit(Effect.scoped(Effect.gen(function* () {
           const ft = `ft-${freshKey()}`
           const holder = yield* selfHolder
-          const call = { t: "call", name, argument, key: request.headers["idempotency-key"] ?? freshKey(), replyTo: { kind: "void" }, triggered: true }
+          const call = { t: "call", name, argument, key: routerKeyOf(request.headers).key, replyTo: { kind: "void" }, triggered: true }
           if (at === undefined) {
             // (its worker claimed first, decision 598: every one held for its bound, 503 `Exhausted`)
             const wk = yield* claimWorker(ft, { kind: "function", name }, { kind: "void" } as Address, deadline)
@@ -6224,7 +6243,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // inbox left for the check (`x-shem-test-late`: the worker's handle and its wire), which starts the run itself, as
       // Golem might after its caller gave up, router-first-call-stall)
       const stall = traced() ? request.headers["x-shem-test-stall-first"] : undefined
-      const callKey = request.headers["idempotency-key"] ?? freshKey()
+      const callKey = routerKeyOf(request.headers).key
       // (this router the call's starter and its inbox's reader, Invariant Q: named in the wire, `holder`, and the reply-to)
       const me = yield* selfHolder
       const replyTo = inboxReply(inbox, me, late, traced() && request.headers["x-shem-test-push-first"] === "1", stall === "1", true)
@@ -6560,7 +6579,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       if (!(at instanceof Date)) return undefined
       let parts: Array<string>
       try { parts = new URL(request.url, "http://shem").pathname.split("/").filter(Boolean).map(decodeURIComponent); if (parts.length === 3) parts[1] = keyOfSegment(parts[1]!) } catch { return undefined }
-      const idempotencyKey = request.headers["idempotency-key"] ?? freshKey()
+      const idempotencyKey = routerKeyOf(request.headers).key
       // ---- a function's, as `functionRoute` checks it: its run, kept for a new worker, as that route's triggered call
       if (parts.length === 2 && parts[0] === "fn") {
         const name = parts[1]!
@@ -6803,7 +6822,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         // (`Receipt-Retention`: how long its record is kept after its end, whole milliseconds; one that is none, 400)
         const asked = request.headers["receipt-retention"]
         if (asked !== undefined && !/^[0-9]{1,15}$/.test(asked)) return respond(400, { error: "Receipt-Retention is not a whole number of milliseconds" })
-        const kept = yield* Effect.exit(submitted(actor, prepared.key, m, prepared.argument, request.headers["idempotency-key"] ?? freshKey(), Date.now() + ROUTER_WAIT, asked === undefined ? undefined : Number(asked)))
+        const submitKey = routerKeyOf(request.headers)
+        const kept = yield* Effect.exit(submitted(actor, prepared.key, m, prepared.argument, submitKey.key, Date.now() + ROUTER_WAIT, asked === undefined ? undefined : Number(asked), submitKey.given))
         if (kept._tag === "Failure") return yield* unsent(kept.cause)
         return respond(202, { actor: { actor, key: prepared.key }, method: m, handle: kept.value })
       }
@@ -6890,7 +6910,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       const at = timeOf(request)
       if (at === null) return respond(400, { error: "Trigger-At is not an RFC 3339 date-time (2026-12-24T09:00:00Z)" })
       if (at !== undefined && (streams || receives)) return respond(400, { error: `${m} streams or receives, so it cannot be triggered` })
-      const invocation = { handle: `http-${freshKey()}`, key: "", idempotencyKey: request.headers["idempotency-key"] ?? freshKey() }
+      // (an `Idempotency-Key` given makes the call one per (actor, method, key) within the retention, decision 714: its
+      // reply-to says so, `outside`, as an outside caller's waiter's does, and the actor attaches a retry to it)
+      const routerKey = routerKeyOf(request.headers)
+      const invocation = { handle: `http-${freshKey()}`, key: "", idempotencyKey: routerKey.key }
       // (an element given up on: the call's end, interrupted, written to its inbox, as a fence writes one, so that its
       // caller hears it; the actor is sent its interrupt after it, `sendWire`. Set once the call's inbox is known)
       let gaveUp: Effect.Effect<void> = Effect.void
@@ -6932,7 +6955,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // the element of index i after the stream's end, when both are of one turn, `lateForTest`: its caller still hears
       // every element in order and the end after the last, router-stream-late-element)
       const late = lateOf(request)
-      const invoked = yield* Effect.exit(sendWire(actor, prepared.key, { t: "invoke", handle: invocation.handle, method: m, argument: prepared.argument, key: invocation.idempotencyKey, replyTo: inboxReply(inbox, me, late) }, deadline))
+      const invoked = yield* Effect.exit(sendWire(actor, prepared.key, { t: "invoke", handle: invocation.handle, method: m, argument: prepared.argument, key: invocation.idempotencyKey, replyTo: inboxReply(inbox, me, late, undefined, undefined, undefined, routerKey.given ? retention : undefined) }, deadline))
       mark(`invoke: sent (${invocation.handle}, in ${inbox})`)
       if (invoked._tag === "Failure") { yield* closeInbox(inbox, undefined, true); return yield* unsent(invoked.cause) }
       yield* Deferred.succeed(read.sent, undefined)

@@ -7,6 +7,7 @@ import { otick } from "../other/src/otick.js"
 import { relay } from "../other/src/relay.js"
 import { ohang } from "../other/src/ohang.js"
 import { region } from "../other/src/region.js"
+import { oSameKey } from "../src/same-key-app.js"
 
 const app = [
   // (the main component's environment sets its trace, SHEM_GOLEM_TRACE, golem.yaml: its actors may read it. The other's
@@ -15,7 +16,7 @@ const app = [
   // APP_REGION, which both components set, each to its own name: router-own-environment; the main component's may too,
   // so that its actor `regionask`, calling the other's `region`, has a value of its own that Golem would pass on)
   { component: "shemgolem:effect-main", actors: mainActors, traced: true, env: ["APP_REGION"] },
-  { component: "shemgolem:effect-other", scope: "other", actors: [relay, poker, otick, ohang, region], traced: true, env: ["APP_REGION"] }
+  { component: "shemgolem:effect-other", scope: "other", actors: [relay, poker, otick, ohang, region, oSameKey], traced: true, env: ["APP_REGION"] }
 ]
 // (`--capabilities`: each actor agent type's capabilities instead, as JSON, for scripts/cards-calls-check.mjs)
 if (process.argv.includes("--capabilities")) { console.log(JSON.stringify(capabilities(app))); process.exit(0) }

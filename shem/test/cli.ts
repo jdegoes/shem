@@ -369,10 +369,12 @@ const main = async () => {
   // (2) a defect anywhere (here a module whose export throws when read) is said on stderr, never stdout
   writeFileSync(join(dir, "throws.mjs"), 'export default { get [Symbol.for("shem/cli-app")]() { throw new Error("the module broke") } }\n')
   expect(await shem(["call", "fn/greet", "--app", join(dir, "throws.mjs")]), { code: 1, out: [], err: ["shem: failed unexpectedly: the module broke"] }, "a defect: stderr, exit 1")
-  // (3) Shem does not deduplicate calls by their key: the same key twice is two calls (the key is the implementation's)
+  // (3) the same key is one call (decision 714): an actor's method called again with it hears the first call's end and
+  // runs nothing; another key is another call
   expect(await call(["call", "counter", '{"start":1000}', "next", "--idempotency-key", "same", "--url", plain.base]), { code: 0, out: ["1001"] }, "a key, once")
-  expect(await call(["call", "counter", '{"start":1000}', "next", "--idempotency-key", "same", "--url", plain.base]), { code: 0, out: ["1002"] }, "the same key again: a second call")
-  assert.ok((await run(["call", "--help"])).out.some((l) => l.includes("Shem does not deduplicate calls by it")), "--idempotency-key's help says so")
+  expect(await call(["call", "counter", '{"start":1000}', "next", "--idempotency-key", "same", "--url", plain.base]), { code: 0, out: ["1001"] }, "the same key again: the same call, its kept end")
+  expect(await call(["call", "counter", '{"start":1000}', "next", "--idempotency-key", "other", "--url", plain.base]), { code: 0, out: ["1002"] }, "another key: another call, run once more")
+  assert.ok((await run(["call", "--help"])).out.join(" ").replace(/\s+/g, " ").includes("called again with it within the receipt retention is the same call"), "--idempotency-key's help says so")
   // (4) trigger of a streaming target: refused with the module; without it, the deployment's stream is stopped, exit 2
   usage(await call(["trigger", "fn/countdown", "from:=2"]), /^shem: fn\/countdown streams, so it cannot be triggered/, "trigger of a streaming function")
   usage(await run(["trigger", "ticker", "null", "count", "to:=2", "--url", plain.base]), /^shem: ticker count streams, so it cannot be triggered \(its elements need a caller\): call it instead; the call sent was stopped$/, "over --url without the module")

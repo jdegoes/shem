@@ -362,6 +362,12 @@ echo "$tr"
 # `inbox-from-key`)
 orr=$(checked outside-retry 2 node scripts/outside-retry.mjs "$run" 2>&1) || fail=1
 echo "$orr"
+# the same key is the same call (decision 714): through the router (Http.provider, a plain Idempotency-Key header)
+# and from Effect code in a worker, after its end, during its run, per method, a submission, and past the retention
+# (on the other component, whose retention is 5 s)
+# (scripts/same-key.mjs; its mutants `router-unmarked`, `worker-unmarked`, `kept-by-key`, scripts/outside-check.mjs)
+sk=$(checked same-key 3 node scripts/same-key.mjs "$run" 2>&1) || fail=1
+echo "$sk"
 # an attach issued during its actor's long turn answers within ATTACH_PAST_TURN of the turn's end, as on every provider
 # (decision 391; scripts/attach-long-turn.mjs, its mutant `look-behind-queue`)
 alt=$(checked attach-long-turn 1 node scripts/attach-long-turn.mjs "$run" 2>&1) || fail=1

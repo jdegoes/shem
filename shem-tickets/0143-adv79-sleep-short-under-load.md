@@ -96,3 +96,18 @@ needed, ten seconds given"). The bound assumes a quiet machine: four
 waits of up to `4 × WAIT + 2000` ms (`WAIT`, the `RefusedTurnWait`, is
 300 ms) and Cluster's redelivery of the later message dominate it. It
 should be derived from those waits, not fixed; a pass does not clear it.
+
+## Also: RB-CF1 reconnects before its refusals end under load
+
+shem-cloudflare's `test/reconnect-bounds.mjs`, in a full `npm test` on
+ticket 126's merged branch beside core's `npm test` (2026-12-25), failed
+RB-CF1: "it reconnected after 4164 ms, not past the minute": its caller
+heard the call's end about 4 s in, though every reconnect was to be
+refused for 75 s (`/Users/john/.tmp/t126-logs/m-cf-test-2.log`, kept in
+`/Users/john/.shem-test-failures/test-2026-12-25T05-36-15-656Z-xt54Li`).
+The file then passed alone on `origin/main` (0fb02c8b) and on the
+branch, run at once (`base2-rb-1.log`, `m-rb-1.log`). The check drives a
+function call, which ticket 126 does not dedupe. Unverified: whether the
+eviction posted 300 ms in landed after the call had already ended (an
+800 ms call, its object slow to start under load), so no reconnect was
+needed; that would make the check's precondition a race.

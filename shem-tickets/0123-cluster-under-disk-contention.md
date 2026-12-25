@@ -289,6 +289,28 @@ in, a `[200]` that remains would be a real loss and a product defect.
   test's own raw `fetch` (ticket67.ts:49 and :54), the same pattern as
   T65-CL1 and T71-CL1, which ticket 134's fix to `Http.provider` does not
   touch. Log `~/.tmp/agent-a823-logs/cluster-test2.log`, line 262.
+- 2026-12-25 (ticket 126's run, load 9 to 15): `CSK3 cluster header`
+  (code/shem-cluster's `test/same-key.ts`) died of `TypeError: fetch
+  failed (cause: Error: read ECONNRESET)` from the test's own raw
+  `fetch`, the same pattern again. It passed in the next two full runs.
+  Log `/Users/john/.tmp/t126-logs/cluster-test-1.log`, line 3753.
+- 2026-12-25 (ticket 126's agent): CSK3's reset traced, and fixed in its
+  test. Run with output-gate and ticket21 through the runner, Node's
+  diagnostics channels hooked on both ends of every socket (the test
+  unchanged), CSK3 header was reset (ECONNRESET) on its first run
+  (`/Users/john/.tmp/t126-logs/sk-trio/run-1.log`). Its request went out
+  on a pooled keep-alive socket that had carried CSK1 header's two
+  requests. The server had closed that socket 21 ms earlier, at CSK1's
+  runner's teardown (`closeAllConnections`), and the client had not yet
+  read the close. CSK3's new runner served the same port, so the
+  process's one fetch pool still held the socket for that origin. The
+  server closed nothing mid-request. `test/same-key.ts` now gives each
+  check's runner an HTTP port of its own (a new origin, so no socket of
+  an earlier runner is reused), with the reason in its header. A file
+  that restarts a runner on one port in one process and fetches it again
+  may carry the same reuse: ticket21 does so. T70 keeps both its runners
+  up throughout, so its resets are not this. T65, T67 and T71 are not
+  checked here.
 - 2026-12-25 (ticket 113's law list): LP1 is written as `lock-ops`
   LO24, with the mutant `lease-unchecked` (a fenced save that checks
   only its generation), caught (`test/store-law-mutants.mjs`). It

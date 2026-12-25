@@ -1632,7 +1632,8 @@ export class LocalSystem {
   /** A call from Effect code: open an invocation whose answers reach `events`. */
   // (`done`, a submission's: once its record is saved and its invoke queued, or the store refused the record)
   // (`retention`, a submission's: how long its record is kept after its end, in ms; else the system's)
-  open(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, key: string, durable: boolean, events?: Events, done: (handle: string | undefined, error?: unknown) => void = (h, e) => { if (h === undefined) throw e }, retention?: number): string {
+  // (`keyed`: the key is the one its caller gave: the invoke is marked so, kept by the actor for the retention, decision 714)
+  open(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, key: string, durable: boolean, events?: Events, done: (handle: string | undefined, error?: unknown) => void = (h, e) => { if (h === undefined) throw e }, retention?: number, keyed = false): string {
     const handle = `c-${fresh()}`
     const m = methodOf(d, method)
     if (this.stopped) {
@@ -1643,7 +1644,7 @@ export class LocalSystem {
       return handle
     }
     const to: Address = { kind: "actor", actor: id.actor, key: id.key }
-    const wire: Wire = { t: "invoke", handle, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "client", id: handle } }
+    const wire: Wire = { t: "invoke", handle, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "client", id: handle }, ...(keyed ? { keyed: retention ?? this.receiptRetention } : {}) }
     const record = () => {
       // (a submitted one keeps its invoke with its record, durably, until its actor has it: a restart re-sends it)
       this.clients.set(handle, { actor: keyOf(id), method, durable, elements: [], ...(durable ? { invoke: { to, wire }, retention: retention ?? this.receiptRetention, key, at: Date.now() } : {}) })
@@ -1780,7 +1781,7 @@ export class LocalSystem {
       const method = methodOf(d, m._tag)
       let handle: string | undefined
       const port: InvocationPort = {
-        start: (events, key) => { handle = this.open(d, id, m._tag, m.argument, key ?? fresh(), false, events) },
+        start: (events, key, keyed) => { handle = this.open(d, id, m._tag, m.argument, key ?? fresh(), false, events, undefined, undefined, keyed === true) },
         send: (v) => { if (handle) this.send(d, handle, v) },
         interrupt: () => { if (handle) this.interrupt(handle) },
         read: () => { if (handle) this.read(handle) }

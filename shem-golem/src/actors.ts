@@ -5,6 +5,7 @@ import { caller as dplCaller, counter as dplCounter, holder as dplHolder } from 
 import { DEPLOYS_VERSION } from "./deploys-version.js"
 import { umvOf, umvcaller, umvmark } from "./unmovable-app.js"
 import { UMV_BUILD } from "./unmovable-version.js"
+import { sameKey } from "./same-key-app.js"
 import { apiUser, idCaller, echoer, pacer, hbtap, hbtally, hbnote, once, longTurn, hangs, hrcounter, later, keyer, marker, slow, turnOnce, whom, gate, alarm, alarmrun, caller83, counter, selfy, spin, target83, voidarg, xorder, desk, front, meter, pairtwo, pcrash, pmaker, ptrio, pworker, racer, shouter, ticker, regionAsk, sleeper, infeed } from "./app.js"
 
 export const harness = Harness.loop({ workspaceTools: false })
@@ -14,4 +15,4 @@ export const Scribe = Harness.named("scribe")
 export const scribe = Harness.loop({ as: Scribe, contextFiles: [] })
 /** Ticket 13's actors, in the version deployed (scripts/deploys.mjs). */
 export const deploysActors = [dplCounter(DEPLOYS_VERSION), dplHolder, dplCaller(DEPLOYS_VERSION === "v1" ? 1 : 2)] as const
-export const mainActors = [counter, desk, front, alarm, ticker, meter, shouter, harness, scribe, Workspace.files, racer, pairtwo, pworker, pmaker, pcrash, ptrio, alarmrun, xorder, selfy, spin, voidarg, target83, caller83, gate, keyer, hangs, slow, echoer, whom, later, hrcounter, apiUser, idCaller, marker, pacer, turnOnce, hbtap, hbtally, hbnote, once, longTurn, umvOf(UMV_BUILD), umvmark, umvcaller, ...deploysActors, regionAsk, sleeper, infeed] as const
+export const mainActors = [counter, desk, front, alarm, ticker, meter, shouter, harness, scribe, Workspace.files, racer, pairtwo, pworker, pmaker, pcrash, ptrio, alarmrun, xorder, selfy, spin, voidarg, target83, caller83, gate, keyer, hangs, slow, echoer, whom, later, hrcounter, apiUser, idCaller, marker, pacer, turnOnce, hbtap, hbtally, hbnote, once, longTurn, umvOf(UMV_BUILD), umvmark, umvcaller, ...deploysActors, regionAsk, sleeper, infeed, sameKey] as const

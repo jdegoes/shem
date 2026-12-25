@@ -1,15 +1,15 @@
 ---
 id: 126
 title: "A retry with a cut call's idempotency key runs the call again on most providers, so restart's advice can double an effect"
-state: open
+state: closed
 kind: bug
 area: [core, provider-cloudflare, provider-cluster, provider-golem, docs]
 assignee: unassigned
 created: 2026-12-24
-updated: 2026-12-24
-decisions: [708]
-resolution: null
-closed_by: null
+updated: 2026-12-25
+decisions: [708, 714, 720, 721]
+resolution: fixed
+closed_by: 76c75d0f
 ---
 
 ## Problem
@@ -105,3 +105,64 @@ invocation may also be what answers there.
 - A deploy-style test asserts it per provider: a same-key call after the end,
   and one during the run.
 - The CLI help, the retry law and the `restart` passage agree with it.
+
+## Log
+
+- 2026-12-25: Cluster's full suite, run on `origin/main` (e6106372) and on
+  this branch at once beside a Golem suite, failed four files on the
+  branch only (`/Users/john/.tmp/t126-logs/m-cluster-test-1.log`; base
+  `base3-cluster-test-1.log`). Run together, all four passed on both
+  (`m-cluster-files-1.log`, `base3-cluster-files-1.log`). What each failing
+  step hit, and why none reaches the same-key path: every new branch in
+  `ActorHost` (`retried`, the `kept` record, `answer`'s bookkeeping) is
+  gated on the invoke wire's `keyed`. Only a client's `openCall` or
+  `submit` sets that, and only when its caller gave the key (`KeyGiven`).
+  For a call without it, an interrupt's `callerLeft` deletes the incoming
+  call and closes it as before, and `retryLeft` finds nothing.
+  - T70-CL1: `fetch failed (ECONNRESET)` in the test's raw `req`, whose
+    requests carry neither `Idempotency-Key` nor `Shem-Key`. The router
+    then takes a fresh key with `keyGiven` false, as on base. The reset
+    is the HTTP server's socket, under load (a 52 s silence; base's file
+    had a 68 s one). Ticket 105.
+  - LO14: the SQLite lock store's lease timing (a refresh 6545 ms after
+    its acquire left the shard unanswered). No Shem invocation runs in
+    it. Ticket 157 has it failing on main too.
+  - T32-20: its control refused a verdict (the setup's stop of the first
+    runner took 21096 ms). The setup's submissions give no key. Ticket
+    105.
+  - C5: "an actor's open request of it" was `(not run)` where `(ran)` was
+    expected. Holder's request of `hold` is an actor's call, never
+    `keyed`. It had not reached the counter in the test's fixed 300 ms
+    wait before the deploy, so the new definition refused it (the
+    unchanged `NoSuchMethod` path, `ran: false`). Ticket 151.
+- 2026-12-25 (closing): the matched Golem shared run of this branch merged
+  with main a32a3c70 (`/Users/john/.tmp/t126-logs/golem-mine8.log`, kept
+  in `/private/tmp/shem-golem-failed/2026-12-25T14-02-12-534Z-68221`),
+  setup run for the record (its turn-cache gate fails on main too, ticket
+  154), then `golem build` and the shared part, with Cluster's full suite
+  looping in main's tree as load. GSK1 to GSK6, `outside-keys` with its
+  seven mutants and the four `outside-retry` checks passed. Of the
+  failures, the seven stream-paths `-long` checks, `golem-calls-list`,
+  `golem-calls-ended` and `actor-fn-dispatch-stall` (where
+  `router-checks` was stopped as hung) fail on main too
+  (`golem-base7.log`). The rest passed on main's run and are traced off
+  the same-key path. None of their requests gives a key (no
+  `Idempotency-Key`, no `Shem-Key`), so `routerKeyOf` answers
+  `given: false` and no `outside` mark is made:
+  - pairtwo-2, pairtwo-3 and creation-under-load are one event: Golem
+    took over 10 s to make three agents between 13:06 and 13:08 UTC, at
+    load 12 to 16 (other agents' suites ran beside it). The senders'
+    oplogs name them: the two ShemPairtwo agents not seen in time
+    (10740 and 10352 ms), whose waiters answered Interrupt before their
+    actor got its invoke, and ShemPmaker at 10018 ms, the check's
+    longest. creation-under-load counts the whole run's creations.
+  - end-parity: `NotStarted`, Golem not starting the function's agent in
+    time.
+  - router-openapi: one router fetch past its 30 s, at load 9 to 13.
+  - rerun-turn-cut-once: its caller heard one run and the count was 1;
+    only Golem's oplog had no interruption inside the 2 s cut.
+
+  The past-retention GSK4, which timed out at 60 s in the run before
+  (`golem-mine7.log`) when Golem took 12.3 s to make its router agent
+  and the invoke reached the actor 51 s after the request, passed here.
+  Tickets 140, 141 and 148 are absorbed into ticket 118 by decision 780.

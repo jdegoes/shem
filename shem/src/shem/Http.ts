@@ -94,6 +94,8 @@ import { methodOf } from "./internal/host.js"
 import { keyOfSegment, keySegment } from "./internal/path.js"
 import { openApi as openApiOf, type OpenApiDocument, type OpenApiOptions } from "./internal/openapi.js"
 import { fresh, IdempotencyKey } from "./Idempotency.js"
+import { SHEM_KEY } from "./internal/given.js"
+import { callKey, routerKeyed } from "./internal/keyed.js"
 import { CANNOT_CANCEL, cancelPathFor, cancelPathOf, isCancelled, type CancelPath, type Cancelled } from "./internal/cancel.js"
 import type { Unsupported } from "./internal/inspection.js"
 import { CANNOT_CANCEL_TIMER, freshTimerId, isTimerCancelled, SHEM_TIMER, timerCancelPathFor, timerCancelPathOf, timerRefOf, type TimerCancelled, type TimerCancelPath, type TimerRef } from "./internal/timers.js"
@@ -406,6 +408,9 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       // (`Receipt-Retention`, on a submission: how long its record is kept after its end, in whole milliseconds,
       // `Invocation.withRetention`; one that is none is refused, 400)
       const retentionHeader = request.headers.get("receipt-retention")
+      // (an `Idempotency-Key` the caller gave, not empty: the call is one per (actor, method, key), decision 714; a key
+      // Shem's own client passes on, `Shem-Key`, an implementation's, or one made here, is the invocation's only)
+      const keyGiven = (request.headers.get("idempotency-key") ?? "") !== ""
       /** A submitted invocation re-attached by its receipt's handle: its call. */
       let attach: (() => Promise<unknown | Response>) | undefined
       let name: string
@@ -478,7 +483,7 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
             if (retentionHeader !== null && !/^[0-9]{1,15}$/.test(retentionHeader)) return json(400, { error: "Receipt-Retention is not a whole number of milliseconds" })
             const id = await idOf()
             if (id instanceof Response) return id
-            const kept = await Effect.runPromiseExit(provider.submit(d, id, { _tag: method, argument }, k, retentionHeader === null ? undefined : Number(retentionHeader)))
+            const kept = await Effect.runPromiseExit(provider.submit(d, id, { _tag: method, argument }, k, retentionHeader === null ? undefined : Number(retentionHeader), keyGiven))
             return Exit.isSuccess(kept) ? json(202, { actor: { actor: id.actor, key: id.key }, method, handle: kept.value }) : json(500, { defect: "the call could not be submitted" })
           }
         } else {
@@ -508,7 +513,7 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
         catch (e) { console.error(`${method}: an outcome that does not encode: ${String(e)}`); return { defect: "the implementation failed unexpectedly" } }
       }
       // the caller's idempotency key (spec §12) becomes the invocation's; with none, a fresh one (every invocation has a key)
-      const idempotencyKey = request.headers.get("idempotency-key") ?? fresh()
+      const idempotencyKey = request.headers.get("idempotency-key") ?? request.headers.get(SHEM_KEY) ?? fresh()
       // a call of a method that receives: its body is NDJSON, `{"argument": ...}` first for a call with one, then one
       // line per element sent (`{"element": ...}`), read as they come while the answer streams back (a receipt's call:
       // element lines only)
@@ -545,7 +550,7 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       // meanwhile does not interrupt it, as an aborted request interrupts an awaited call)
       const triggered = /(^|[\s,;])respond-async($|[\s,;=])/i.test(request.headers.get("prefer") ?? "") || at !== undefined
       if (fire && !streams(m) && !receives(m) && triggered) return fire(argument, idempotencyKey)
-      const keyed = <A>(e: A): A => (Effect.isEffect(e) ? Effect.provideService(e, IdempotencyKey, idempotencyKey) : Ch.provideService(e as never, IdempotencyKey, idempotencyKey)) as A
+      const keyed = <A>(e: A): A => routerKeyed(e, idempotencyKey, keyGiven)
       const opened = attach !== undefined ? await attach() : await open(argument)
       if (opened instanceof Response) return opened
       /** A re-attach whose receipt has no record (ticket 32): 404, its error tagged, for every route that serves receipts. */
@@ -831,14 +836,16 @@ export const provider = (url: string, options: {
   // (`resend`: a request it is lawful to make twice (an attach: ticket 134), sent once more when its connection is reset
   // before any answer (a stale pooled connection the server had closed: `resetOf`); the reset connection is gone, so
   // the second goes on another. A body sent as it is made cannot be sent again, so its request is not.)
-  const post = async (path: string, body: unknown, key: string | undefined, signal: AbortSignal, async = false, stream?: { readonly first: Uint8Array; readonly body: ReadableStream<Uint8Array> }, at?: Date, retention?: number, resend = false) => {
+  // (`keyed`: the key is the one its caller gave, sent as `Idempotency-Key`, so the call is one per (actor, method,
+  // key) there; else the key is passed on as `Shem-Key`, the invocation's key only, decision 714)
+  const post = async (path: string, body: unknown, key: string | undefined, signal: AbortSignal, async = false, stream?: { readonly first: Uint8Array; readonly body: ReadableStream<Uint8Array> }, at?: Date, retention?: number, resend = false, keyed = false) => {
     const bytes = stream !== undefined ? stream.first : new TextEncoder().encode(body === undefined ? "" : JSON.stringify(body))
     const extra = typeof options.headers === "function" ? await options.headers(bytes) : options.headers
     const once = () => send(`${base}${path}`, {
       method: "POST", signal,
       // (a header named idempotency-key is the call's own, never `headers`': a fixed one would make
       // every call one invocation, decision 277)
-      headers: { "content-type": stream !== undefined ? "application/x-ndjson" : "application/json", ...Object.fromEntries(Object.entries(extra ?? {}).filter(([h]) => h.toLowerCase() !== "idempotency-key")), ...(key ? { "idempotency-key": key } : {}), ...(async ? { prefer: "respond-async" } : {}), ...(at ? { "trigger-at": at.toISOString() } : {}), ...(retention !== undefined ? { "receipt-retention": String(retention) } : {}) },
+      headers: { "content-type": stream !== undefined ? "application/x-ndjson" : "application/json", ...Object.fromEntries(Object.entries(extra ?? {}).filter(([h]) => h.toLowerCase() !== "idempotency-key" && h.toLowerCase() !== SHEM_KEY)), ...(key ? { [keyed ? "idempotency-key" : SHEM_KEY]: key } : {}), ...(async ? { prefer: "respond-async" } : {}), ...(at ? { "trigger-at": at.toISOString() } : {}), ...(retention !== undefined ? { "receipt-retention": String(retention) } : {}) },
       ...(stream !== undefined ? { body: stream.body, duplex: "half" } : body === undefined ? {} : { body: bytes })
     } as RequestInit)
     if (!resend || stream !== undefined) return once()
@@ -898,10 +905,11 @@ export const provider = (url: string, options: {
     // sends, a method that receives, made again for each request from what the last one passed on, `streamOf`)
     type Body = { readonly first: Uint8Array; readonly body: ReadableStream<Uint8Array> }
     // (an attach's requests are resent once on a reset connection, ticket 134; a call's are not: a call made again may
-    // run again, ticket 126; either reset is `Unavailable`, `lostOf`)
-    const respond = (signal?: AbortSignal, streamOf?: (running: Running | undefined) => Body) => Effect.flatMap(Effect.service(IdempotencyKey), (key) =>
+    // run again unless its caller gave its key (decision 714), and resending one that was given is ticket 148's; either
+    // reset is `Unavailable`, `lostOf`)
+    const respond = (signal?: AbortSignal, streamOf?: (running: Running | undefined) => Body) => Effect.flatMap(callKey, ({ key, keyed }) =>
       Effect.tryPromise({ try: (own) => {
-        const once = (running: Running | undefined) => { const stream = streamOf?.(running); return post(path, stream ? undefined : body(), key, signal ?? own, async, stream, undefined, undefined, decode.receipt === true) }
+        const once = (running: Running | undefined) => { const stream = streamOf?.(running); return post(path, stream ? undefined : body(), key, signal ?? own, async, stream, undefined, undefined, decode.receipt === true, keyed) }
         return decode.receipt === true ? reattaching(once) : once(undefined)
       }, catch: (e) => lostOf(path, e) }).pipe(Effect.orDie))
     if (!streaming && feed === undefined) return Effect.flatMap(respond(), (r) => Effect.flatMap(jsonOf(r), (json) => ending(decode, r.status, json)))
@@ -1000,7 +1008,7 @@ export const provider = (url: string, options: {
     })
   // (none of these is resent on a reset connection: a creation, submission, trigger or cancel made twice may do twice
   // or answer otherwise; a reset is `Unavailable`, `lostOf`)
-  const posted = (path: string, body: unknown, key?: string, at?: Date, async = at !== undefined, retention?: number) => Effect.orDie(Effect.tryPromise({ try: (signal) => post(path, body, key, signal, async, undefined, at, retention), catch: (e) => lostOf(path, e) }))
+  const posted = (path: string, body: unknown, key?: string, at?: Date, async = at !== undefined, retention?: number, keyed = false) => Effect.orDie(Effect.tryPromise({ try: (signal) => post(path, body, key, signal, async, undefined, at, retention, false, keyed), catch: (e) => lostOf(path, e) }))
   /**
    * A triggered call's answer: 202 with `Preference-Applied: respond-async` (the server kept the call rather than running
    * it now and awaiting it), and, for one at a time, a `Trigger-At` echoing that time. Anything else is a defect naming
@@ -1041,10 +1049,10 @@ export const provider = (url: string, options: {
     // an endpoint serves what it serves: a definition it does not have shows up as a 404 on use
     resolve: (r) => Effect.sync(() => { if (r.kind === "function") functions.set(r.definition.name, r.definition) }),
     // POST /<actor>/<key>/<method>/receipts: kept where the endpoint runs, answered its receipt once kept
-    submit: (d, id, message, key, retention) => Effect.suspend(() => {
+    submit: (d, id, message, key, retention, keyed) => Effect.suspend(() => {
       const m = methodOf(d, message._tag)
       const none = takesNothingOf(m.schemas.argument) || (message.argument === undefined && mayBeLeftOut(m.schemas.argument))
-      return Effect.flatMap(posted(`${actorPath(id, message._tag)}/receipts`, none ? undefined : toJson(m.schemas.argument, message.argument), key ?? fresh(), undefined, false, retention),
+      return Effect.flatMap(posted(`${actorPath(id, message._tag)}/receipts`, none ? undefined : toJson(m.schemas.argument, message.argument), key ?? fresh(), undefined, false, retention, keyed === true),
         (r) => expect(`the submission of ${id.actor}.${message._tag}`, 202, r, (j) => typeof (j as { handle?: unknown } | null)?.handle === "string" ? (j as { handle: string }).handle : undefined))
     }),
     // POST /<actor>/<key>/<method>/receipts/<handle>: the call, answered as a call is (what a method that receives is

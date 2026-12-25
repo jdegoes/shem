@@ -38,6 +38,7 @@
     "../src/turn-scoped.ts",
     "../src/golem-context.d.ts",
     "../src/app.ts",
-    "../src/cards.ts"
+    "../src/cards.ts",
+    "../src/same-key-app.ts"
   ]
 }

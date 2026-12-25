@@ -221,17 +221,17 @@ const program = Effect.gen(function* () {
   assert.equal(canonicalKey("arg:"), "arg:")
   ok("X10 fromId respells argument keys; a key or path that does not decode is refused")
 
-  // X11. A call retried with the same key makes the same keys downstream (so callees can deduplicate).
+  // X11. A call retried with the same key is the same call (decision 714): it runs once, so its downstream request is
+  // made once; another key runs, and derives another key downstream.
   noted.length = 0
   const pay = Actor.client(Payer)()
   yield* pay.pay().pipe(Idempotency.withIdempotencyKey("order-9"))
   yield* Actor.client(Cnt)({ start: 1 }).get()             // other turns in between
   yield* pay.pay().pipe(Idempotency.withIdempotencyKey("order-9"))
   yield* pay.pay().pipe(Idempotency.withIdempotencyKey("order-10"))
-  assert.equal(noted.length, 3)
-  assert.equal(noted[0], noted[1])
-  assert.notEqual(noted[0], noted[2])
-  ok("X11 the same key, retried, derives the same keys downstream")
+  assert.equal(noted.length, 2, "the retry with order-9 ran nothing")
+  assert.notEqual(noted[0], noted[1])
+  ok("X11 the same key, retried, is the same call: run once, its downstream key made once")
 
   // X12. A harness tool name means one tool: a clash with a workspace method is refused at once.
   const ReadFn = Fn.define("read", { argument: { url: Schema.String }, result: Schema.String })

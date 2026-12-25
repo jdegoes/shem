@@ -107,6 +107,18 @@
 1	CF-HB3 the 8,000,000-character bound
 1	CF-HB4 a caller that goes away releases the actor at once
 1	CF-HB5 a client over HTTP that does not read holds the actor's turn back, and lets it go on as it reads
+1	CF-SK1 cloudflare call-route
+1	CF-SK1 cloudflare header
+1	CF-SK1 cloudflare http
+1	CF-SK2 cloudflare http
+1	CF-SK3 cloudflare call-route
+1	CF-SK3 cloudflare header
+1	CF-SK3 cloudflare http
+1	CF-SK4 cloudflare call-route
+1	CF-SK4 cloudflare header
+1	CF-SK4 cloudflare http
+1	CF-SK5 cloudflare http
+1	CF-SK6 cloudflare effect
 1	CF1 an actor is a Durable Object; its state persists
 1	CF1 compatible
 1	CF10 the Worker's routes answer as Http.handler does
@@ -124,6 +136,7 @@
 1	CF7 the worker answers as Http does
 1	CF8 a harness with a workspace (Workspace.files
 1	CF9 Effect code elsewhere calls Cloudflare-hosted actors with the client API
+1	CFD8 the same key across a deploy is the same call
 1	CLI-CF1 on cloudflare-local, call, create, submit and trigger print and exit as on memory
 1	CLI-CF10 a stopping turn's defects that are no crash of a call (its handler throws, it calls while stopping, what it ends with does not encode) are said alike on memory and cloudflare-local
 1	CLI-CF2 cloudflare-local keeps keys and receipts across commands, in .shem/cloudflare/ of the package.json naming the app
@@ -320,4 +333,9 @@
 1	evict-cut-mutant never-counted
 1	evict-cut-mutant requests-counted
 1	evict-cut-mutants
+1	same-key-mutant call-unmarked
+1	same-key-mutant router-unmarked
+1	same-key-mutant self-test-wrong-target
+1	same-key-mutant submit-unmarked
+1	same-key-mutants
 4	the Worker's routes give each request the status Http.handler gives

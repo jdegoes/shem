@@ -2532,10 +2532,12 @@ provider out; `--provider` replaces it, and a target with a `url` and
 Every call carries an idempotency key, a fresh one unless
 `--idempotency-key` gives it. Shem gives the key to the call's
 implementation (`Idempotency.IdempotencyKey`, and the requests it makes
-derive theirs from it); it does not deduplicate calls by it. The same
-key sent twice is two calls, each run: against a persistent application,
-`shem call counter '{"start":0}' next --idempotency-key k1` twice prints
-1, then 2.
+derive theirs from it). A key you give names the call: an actor's
+method called again with it within the receipt retention is the same
+call, which runs once, and the retry hears its end. Against a persistent
+application, `shem call counter '{"start":0}' next --idempotency-key k1`
+twice prints 1, then 1 again, and `--idempotency-key k2` then prints 2.
+See [Idempotency](/docs/guides/idempotency/) for the law.
 
 A call cut off (Ctrl-C, a signal, a connection lost after the request
 was sent) may have run, so `shem` prints its key on stderr:
@@ -2544,8 +2546,8 @@ was sent) may have run, so `shem` prints its key on stderr:
 shem: cut off; to retry it as the same call: --idempotency-key 91be3cf4-...
 ```
 
-Retry with that key, and an implementation that keys its effects by it
-(a payment recorded under its key, say) does them once.
+Retry with that key and the retry is the same call: it attaches to the
+call if it still runs, or hears its kept end, and nothing runs twice.
 
 ## Checking the setup: `shem doctor`
 

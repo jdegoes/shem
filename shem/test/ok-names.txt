@@ -595,6 +595,7 @@
 1	D4 a field's type changed
 1	D5 a method removed
 1	D6 pending requests whose argument the new Schemas do not read end Unavailable, to an actor and to a function
+1	D7 the same key across a deploy is the same call
 1	DEP1 shem deploy names its platforms
 1	DEP2 deploy cloudflare refuses, each with one shem
 1	DEP3 on a terminal deploy cloudflare asks (name, account, a new wrangler.jsonc) and only y or yes deploys; --yes skips the question; --dry-run never asks
@@ -964,11 +965,43 @@
 1	SERVE7 --url, -H, a store flag with a module that has its provider, --store with --memory, a bad port, --provider with it, an unknown flag (--inspect) and no module exit 2; a port in use or a Layer that fails exits 3 with one shem
 1	SERVE8 serve --help prints its flags on stdout (exit 0); shem --help lists serve
 1	SERVE9 a module without its provider
+1	SK1 memory effect
+1	SK1 memory header
+1	SK1 memory http
+1	SK1 sqlite effect
+1	SK1 sqlite header
+1	SK1 sqlite http
+1	SK2 memory effect
+1	SK2 memory http
+1	SK2 sqlite effect
+1	SK2 sqlite http
+1	SK3 memory effect
+1	SK3 memory header
+1	SK3 memory http
+1	SK3 sqlite effect
+1	SK3 sqlite header
+1	SK3 sqlite http
+1	SK4 memory effect
+1	SK4 memory header
+1	SK4 memory http
+1	SK4 sqlite effect
+1	SK4 sqlite header
+1	SK4 sqlite http
+1	SK5 memory
+1	SK5 sqlite
+1	SK6 memory
+1	SK6 sqlite
 1	SKILL1 skills/shem/SKILL.md is in the Agent Skills format
 1	SKILL2 every command in the tree (root.ts's commands, and their subcommands) is mentioned in the skill
 1	SKILL3 every command line of the skill's sh blocks runs in a shell against test/cli-app.ts (check's against its provider-less twin; shem serve in the background, on a free port), each with the exit code the skill states
 1	SKILL4 shem skill prints the packaged SKILL.md byte for byte, --path an existing folder holding it, both exit 0 with no module found; an unknown flag exits 2
 1	SKILL5 cp -r "$(shem skill --path)" .claude/skills/ installs it where Claude Code reads a project's skills
+1	SKR1 TestRuntime
+1	SKR2 TestRuntime
+1	SKR3 TestRuntime
+1	SKR4 TestRuntime
+1	SKR5 TestRuntime
+1	SKR6 TestRuntime
 2	SQLite answers every class of operation, each once, as the table says
 2	SQLite, restarted, answers each failing callee as the table says
 2	SQLite, with restarts answers 40 cancels raced against their timers' firing (due and sent 0 to 15 ms apart) true exactly when the call never ran, and both sides win some
@@ -1066,7 +1099,7 @@
 1	X1 a handler that throws ends its invocation as interrupted; callers, triggers and timers survive it
 1	X1 memory
 1	X10 fromId respells argument keys; a key or path that does not decode is refused
-1	X11 the same key, retried, derives the same keys downstream
+1	X11 the same key, retried, is the same call
 1	X12 a harness refuses two tools of one name, and says how to resolve it
 1	X13 an interceptor keeps its Layer's other functions, runs the implementation lazily, can rewrite the argument
 1	X14 a one-turn method that interrupts its caller ends it as interrupted
@@ -1206,6 +1239,15 @@
 4	retention
 8	runtime-definitions
 2	s accepting no value implies emptyAst(s), where its type is never (decision 252
+4	same-key control
+1	same-key mutant attached-unanswered caught by SK2 sqlite effect:
+1	same-key mutant retry-runs caught by SK2 memory effect:
+1	same-key mutant runtime-attached-untold caught by SKR2 TestRuntime:
+1	same-key mutant runtime-first-left-interrupts caught by SKR6 TestRuntime:
+1	same-key mutant runtime-retry-runs caught by SKR1 TestRuntime:
+1	same-key mutant unmarked-memory caught by SK1 memory effect:
+1	same-key mutant unmarked-sqlite caught by SK1 sqlite http:
+1	same-key self-test self-test-refuse-untold
 1	six processes saving to one store file at once all succeed
 1	status-gate
 1	status-gate mutant still-building-503 caught by rule 503

@@ -16,7 +16,9 @@
 //                 S2 had when it fired, and one armed after the move on the new (DG6); the running function call is
 //                 left on its code (DG7); the kept function call (in a timer agent, decision 599) runs once, on the code
 //                 of the pooled worker that ran it, and one kept after the move on the new (DG9); S1, updated, triggers the caller, so its card came with its code (DG10); and every actor is
-//                 moved by the deploy, which says in how long (DG11).
+//                 moved by the deploy, which says in how long (DG11); K's call and stream, made with keys on v1, are
+//                 the same calls under the new code: the call made again with its key hears the kept end, the stream
+//                 attaches while it runs and hears its kept end after (DG16, decision 714).
 //   dropped       a field removed without a transform: A is not hosted (DG1: its calls and its open invocations'
 //                 receipts end Unavailable, naming its state), its snapshot left as it was.
 //   droppedFixed  the field removed with a transform: A is hosted again, its state as before the refused deploy (DG2);
@@ -70,7 +72,7 @@ import { createHash } from "node:crypto"
 import { readFileSync, renameSync, writeFileSync } from "node:fs"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Fn, Http, Invocation, ShemProvider } from "shem"
+import { Actor, Fn, Http, Idempotency, Invocation, ShemProvider } from "shem"
 import { items, methodOf } from "./oplog-items.mjs"
 import { componentsFor, shemTypes } from "../update-agents.mjs"
 import { treeCopy } from "./tree-copy.mjs"
@@ -937,6 +939,11 @@ try {
     // (H's hold, asked for by an actor: the holder's own invocation kept by a receipt)
     open.viaHold = yield* Actor.client(Holder)().viaHold.submit()
     for (const k of ["s1", "s2"]) yield* Actor.client(Counter)(id(k)).add({ by: 5 })
+    // (DG16, decision 714: K's call made with a key, and its stream opened with one, an element out)
+    const kc = Actor.client(Counter)(id("k"))
+    assert.equal(yield* Idempotency.withIdempotencyKey(kc.add({ by: 5 }), `add-${run}`), 5)
+    open.keyed = yield* Idempotency.withIdempotencyKey(kc.watch.submit(), `watch-${run}`)
+    yield* kc.push({ x: 1 })
     yield* Effect.forEach(Array.from({ length: BULK }, (_, i) => i), (i) => Actor.client(Counter)(id(`n${i}`)).add({ by: 1 }), { concurrency: 8 })
     return open
   }))
@@ -1000,6 +1007,19 @@ try {
       caller = (await agents(now.id)).find((w) => w.agentId.agentId.startsWith("ShemDplcaller("))
     assert.ok(caller, "no caller agent was made: S1's trigger of it was refused, so it runs with v1's card")
   })
+  await check("DG16 the same key across a deploy is the same call: after its end it hears the kept end, during its run it attaches", () => go(Effect.gen(function* () {
+    const c = Actor.client(Counter)(id("k"))
+    const k = (key) => (e) => Idempotency.withIdempotencyKey(e, key)
+    assert.equal(yield* within(k(`add-${run}`)(c.add({ by: 5 }))), 5, "the same key after the end, across the deploy: the kept end, not a second run")
+    assert.equal(yield* within(c.get()), 5, "it ran once")
+    const retry = yield* k(`watch-${run}`)(c.watch.submit())
+    yield* c.push({ x: 2 })
+    yield* c.stop()
+    assert.deepEqual(yield* within(attached(Counter, opened.keyed)), { elements: [1, 200], end: "ok 100" }, "the stream v1 opened")
+    assert.deepEqual(yield* within(attached(Counter, retry)), { elements: [1, 200], end: "ok 100" }, "the same key during the run, across the deploy: attached to it, told what it emitted before")
+    const after = yield* k(`watch-${run}`)(c.watch.submit())
+    assert.deepEqual(yield* within(attached(Counter, after)), { elements: [1, 200], end: "ok 100" }, "the same key after its end: its kept elements and end")
+  })))
   await check("DG6 an actor's triggerAt kept across a deploy runs once, on the code its agent had when it fired; one armed after the move runs the new code", async () => {
     // (decision 509, in any ordering of the timer and the move: the agent's oplog says which came first, not the clock.
     // Before, this check took the deploy to end within 120 s of the timer's arming and failed when it took longer,

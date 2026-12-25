@@ -29,6 +29,7 @@ import { unavailableOf } from "./unavailable.js"
 import { ATTACH_BOUND } from "./bounds.js"
 import { Cause, Context, Effect, Queue, Scope } from "effect"
 import { IdempotencyKey } from "../Idempotency.js"
+import { KeyGiven, keyedBy } from "./given.js"
 import type { Channel, Pull, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Schema as S } from "effect"
@@ -143,7 +144,9 @@ export interface InvocationPort {
   // another process) to apply the bound where it is served: it calls `take` as it starts, so `Http.handler` does not
   // leave by its own clock, and `left` once the attach was ended there at the bound, the invocation running on, so
   // that leaving is one answer, never a message beside it whose order to the request's end could break)
-  readonly start: (events: { readonly element: (v: unknown) => void; readonly end: (exit: import("./function.js").Exit) => void; readonly found?: () => void; readonly atBound?: AtBound }, idempotencyKey?: string) => void
+  // (`keyed`: the key is the one its caller gave, so the call is one per (actor, method, key), decision 714: the
+  // provider marks its invoke so, `Wire`'s `keyed`)
+  readonly start: (events: { readonly element: (v: unknown) => void; readonly end: (exit: import("./function.js").Exit) => void; readonly found?: () => void; readonly atBound?: AtBound }, idempotencyKey?: string, keyed?: boolean) => void
   /** Send an element to the invocation (what it receives). */
   readonly send: (v: unknown) => void
   /** Interrupt the invocation. */
@@ -159,7 +162,7 @@ export interface InvocationPort {
 /** A non-streaming call: the invocation's Exit is the Effect's. Interrupting
  *  the Effect interrupts the invocation. */
 export const effectCall = (port: InvocationPort): Effect.Effect<unknown, unknown> =>
-  Effect.flatMap(Effect.all([Effect.service(IdempotencyKey), Effect.service(AttachFound), Effect.service(AttachLeave)]), ([key, found, leave]) => Effect.callback<unknown, unknown>((resume, signal) => {
+  Effect.flatMap(Effect.all([Effect.service(IdempotencyKey), Effect.service(AttachFound), Effect.service(AttachLeave), Effect.service(KeyGiven)]), ([key, found, leave, given]) => Effect.callback<unknown, unknown>((resume, signal) => {
     let ended = false
     signal.addEventListener("abort", () => { if (!ended) goneAway(port, leave) })
     port.start({
@@ -170,14 +173,14 @@ export const effectCall = (port: InvocationPort): Effect.Effect<unknown, unknown
         ended = true
         resume(exit._tag === "Success" ? Effect.succeed(exit.value) : exit._tag === "Failure" ? Effect.fail(exit.error) : exit._tag === "Unavailable" ? Effect.die(unavailableOf(exit)) : Effect.interrupt)
       }
-    }, key)
+    }, key, keyedBy(key, given))
   }))
 
 /** A streaming call: a Channel. Output elements are the invocation's emitted elements
  *  and its done value is its result; input elements are sent to it. Closing
  *  the Channel's scope early interrupts the invocation. */
 export const channelCall = (port: InvocationPort): Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> =>
-  Ch.unwrap(Effect.map(Effect.all([Effect.service(IdempotencyKey), Effect.service(AttachFound), Effect.service(AttachLeave)]), ([key, found, leave]) => channelOf(port, key, found, leave))) as never
+  Ch.unwrap(Effect.map(Effect.all([Effect.service(IdempotencyKey), Effect.service(AttachFound), Effect.service(AttachLeave), Effect.service(KeyGiven)]), ([key, found, leave, given]) => channelOf(port, key, found, leave, keyedBy(key, given)))) as never
 /** Told once a receipt's call has found its record (`InvocationPort.start`'s `found`): `Http.handler` provides it to a
  *  re-attach's call (internal, not API). */
 export const AttachFound = Context.Reference<(() => void) | undefined>("shem/internal/AttachFound", { defaultValue: () => undefined })
@@ -200,7 +203,7 @@ export const AttachLeave = Context.Reference<Leave | undefined>("shem/internal/A
 export const AttachBound = Context.Reference<number>("shem/internal/AttachBound", { defaultValue: () => ATTACH_BOUND })
 /** The caller went away: the invocation is interrupted, or, for an attach leaving at its bound, let go. */
 const goneAway = (port: InvocationPort, leave: Leave | undefined): void => { if (leave?.leaving === true) port.leave?.(); else port.interrupt() }
-const channelOf = (port: InvocationPort, key: string | undefined, found: (() => void) | undefined, leave?: Leave): Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> =>
+const channelOf = (port: InvocationPort, key: string | undefined, found: (() => void) | undefined, leave?: Leave, keyed = false): Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> =>
   Ch.fromTransform((upstream: Pull.Pull<unknown, unknown, unknown>, scope: Scope.Scope) => Effect.gen(function* () {
     const out = yield* Queue.unbounded<unknown, unknown>()
     let ended = false
@@ -214,7 +217,7 @@ const channelOf = (port: InvocationPort, key: string | undefined, found: (() => 
       // (in order, from the provider, decision 462; nothing after the end)
       element: (v) => { if (!ended) Queue.offerUnsafe(out, v) },
       end: (exit) => { if (!ended) close(exit) }
-    }, key)
+    }, key, keyed)
     yield* Scope.addFinalizer(scope, Effect.sync(() => { if (!ended) goneAway(port, leave) }))
     // Feed what the caller sends; stop quietly when its input ends.
     // (each counted as it is passed on, for an attach that leaves: `Leave.received`)

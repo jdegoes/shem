@@ -514,7 +514,9 @@ as `Http.handler` serves the definitions it is given, checking
 method, argument and key (an actor type a component neither hosts nor lists is
 404 there, as one `Http.handler` is not given), and its function
 implementations resolve them. It also hosts `ohang`, whose call never
-answers, behind a router of its own, `ShemOtherHttp` at `/shem-other`.
+answers, behind a router of its own, `ShemOtherHttp` at `/shem-other`,
+and `osamekey`, ticket 126's same-key actor, whose key is forgotten
+past the component's 5 s receipt retention (`scripts/same-key.mjs`'s GSK4).
 That router runs without its trace (`SHEM_GOLEM_TRACE_OTHER`), so
 `router-cancel-untraced` checks that a router that is not traced
 ignores the test headers. Its `region` reads a variable both components
@@ -3047,7 +3049,15 @@ runs `scripts/http-client.mjs` against it.
 The router sends each invocation itself, as `Http.handler` does
 (`scripts/router-checks.mjs`, run by `test.sh`):
 
-- An `Idempotency-Key` header becomes the invocation's key (`router-key`).
+- An `Idempotency-Key` header becomes the invocation's key (`router-key`);
+  else a `Shem-Key` header (the key `Http.provider` passes on when its
+  caller gave none), else a fresh one. One not empty makes the call one
+  per (actor, method, key) within the retention (decision 714): its
+  call and its submission are marked `outside`, as a waiter's are, and
+  the actor attaches a call with the key to the first; past the retention
+  the key is a new call (GSK4, on the other component, whose retention
+  is 5 s: its `osamekey`)
+  (`scripts/same-key.mjs`).
 - Its elements and its end go to a `ShemInbox` agent the router polls
   (its own, `http-<uuid>`: see [Call inboxes](#call-inboxes);
   every 25 ms while they arrive, backing off to 250 ms), written as
@@ -4152,8 +4162,14 @@ the reply-to so that the actor watches it as it watches a router:
   retention. Nothing else is derived from the outside key. Each retry still
   gets a fresh waiter and a fresh `ext-` inbox, so no retry ever calls an
   inbox that may be deleting itself (G32).
-- The actor keeps an outside call by that key (`outside` in its state:
+- The actor keeps an outside call by its method and that key (`outside`
+  in its state, under `outsideKeyOf`, decision 714; it was by the key
+  alone, so the same key on two methods was one call:
+  mutant `kept-by-key`; each entry holds
   the call's handle, its elements and end so far, the retries attached).
+  The router's call and submission with an `Idempotency-Key`, and a
+  worker's actor call with a key its caller gave, are marked `outside`
+  too (mutants `router-unmarked`, `worker-unmarked`).
   A retry of a call that is still running is attached to it rather than
   run again. Its inbox gets what the call has emitted so far, then the
   rest and the end as the first caller gets them. A retry of a call
@@ -5172,7 +5188,8 @@ for up to 5 s, and fails by name only past that (decision 686).
   debugging surface, not a client: they cannot interrupt or send
   elements (a retry with the same idempotency key does run its call
   once, through the actor's `outside` keys, if the waiter can read its
-  own oplog over the REST API),
+  own oplog over the REST API, as a call through the router with the
+  key does),
   and a bad key or argument is answered as `{"error": ...}`, a created
   id never created as interruption. Shem's clients on Golem are Effect
   code: a function's implementation in its worker, and `Http.provider`

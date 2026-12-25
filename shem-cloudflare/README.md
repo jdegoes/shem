@@ -477,7 +477,10 @@ keeps it in its storage with its alarm (`/fntrigger`) and is answered 202,
 so `Fn.client(F).triggerAt` through `Http.provider` is kept by the Worker
 (ticket 21): 400 for a time that is none, an argument that does not
 decode, or a function that streams or receives.
-Either form honours `Idempotency-Key`,
+Either form honours `Idempotency-Key` (one not empty makes the call one
+per (actor, method, key) within the receipt retention, decision 714:
+`test/same-key.mjs`, its mutants `test/same-key-mutants.mjs`) and reads
+`Shem-Key` as the invocation's key only,
 answers non-POST with 405 and an argument for a method without one with
 400 (CF10), and interrupts the invocation when its caller cancels the
 body or aborts the request. The runtime delivers the abort under the

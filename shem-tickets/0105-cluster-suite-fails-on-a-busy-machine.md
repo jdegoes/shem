@@ -316,3 +316,36 @@ alone, quiet, on 2026-12-20 at 22:09 and 22:10. Logs:
   four syncing processes it took 222 s; it now runs in memory in 0.8 s,
   2 s under the same contention, printing progress, its deadline
   re-derived (3 s).
+- 2026-12-25 (ticket 126's agent): the full suite, run on `origin/main`
+  (152390bb, `/Users/john/.tmp/t126-base`) and on ticket 126's branch at
+  once, beside a Golem suite and other projects' builds (load 9 to 15),
+  failed on both. Base: its runner died with `EBADF: bad file descriptor,
+  read` after 92 files, with 74 failed or hung
+  (`/Users/john/.tmp/t126-logs/base-cluster-test-1.log`). The branch: 23
+  of 100 failed (`/Users/john/.tmp/t126-logs/cluster-test-3.log`, kept
+  in `/Users/john/.shem-test-failures/test-2026-12-25T05-14-56-612Z-26s9aQ`).
+  Failed on both: shard-move, gates-derive, fencing, adversarial66,
+  adversarial67, audit4-end-kill, audit5-stall, audit6-stall, ticket21,
+  ticket25 (both "it ran with no runner", 1 !== 0), ticket27,
+  ticket27-end, ticket28, ticket30, ticket70, sqlite-one-writer (SQ4
+  "took 45828 ms" on the branch's earlier run), lease-lapse and pre-read
+  (hung on both, leaving 5 files in its TMPDIR). The other five
+  (store-busy, SB-3 "the event loop stopped for 2486 ms"; output-gate;
+  ticket31; held-bound-http; start-bound) then passed on both, run
+  together (`base-cluster-files-1.log`, `cluster-files-1.log`).
+- 2026-12-25 (ticket 126's agent, after merging `origin/main`): the full
+  suite again, on `origin/main` (e6106372) and on the merged branch at
+  once, beside a Golem suite: 23 failed on base
+  (`/Users/john/.tmp/t126-logs/base3-cluster-test-1.log`), 26 on the
+  branch (`/Users/john/.tmp/t126-logs/m-cluster-test-1.log`, kept in
+  `/Users/john/.shem-test-failures/test-2026-12-25T06-16-00-836Z-UWMVUH`).
+  Four failed on the branch only: ticket70 (T70-CL1, a raw fetch's
+  `ECONNRESET`), lock-ops (LO14's timing), ticket32 (T32-20, the control
+  gave no verdict) and deploys (C5: the removed method's open invocation
+  ended `(not run)`, not `unavailable (ran): no such method hold`). Run
+  together on both trees, all four passed on both
+  (`base3-cluster-files-1.log`, `m-cluster-files-1.log`). A pass does not
+  clear them. None reaches ticket 126's same-key path (that ticket's Log
+  names what each hit). C5 is a fixed 300 ms wait in the test, now
+  ticket 151. The other three stay this ticket's, with the base run's
+  failures.

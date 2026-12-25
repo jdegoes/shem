@@ -10,6 +10,7 @@ import { jsonCodec } from "./json.js"
 import type { ActorDefinitionBase } from "./actor.js"
 import { idForArgument } from "./actor.js"
 import { fresh, IdempotencyKey } from "../Idempotency.js"
+import { implementationKeyed } from "./keyed.js"
 import type { Definition, Signature } from "./function.js"
 import type { FunctionService, Provider } from "./launch.js"
 
@@ -106,7 +107,7 @@ export const makeRegistry = (provider: Provider, functions: ReadonlyArray<Functi
       // with the caller's idempotency key, or a fresh one (every invocation has a key, spec §12)
       return Effect.flatMap(decode(f.definition.schemas.argument, argument), (a) => Effect.flatMap(Effect.service(IdempotencyKey), (k) =>
         // (suspended: an implementation that throws when called is a defect of the call, ended Interrupted)
-        settle(f.definition, Effect.provideService(Effect.suspend(() => f.call(a) as Effect.Effect<unknown, unknown>), IdempotencyKey, k ?? fresh()))))
+        settle(f.definition, implementationKeyed(Effect.suspend(() => f.call(a) as Effect.Effect<unknown, unknown>), k ?? fresh()))))
     },
     invoke: (actor, key, method, argument) => {
       const d = acts.get(actor)

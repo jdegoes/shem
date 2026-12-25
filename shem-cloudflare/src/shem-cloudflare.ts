@@ -54,6 +54,7 @@ import type { InvocationPort } from "shem/internal/forms"
 import type { ActorDefinitionBase, ActorId, ActorImpl, AnyActorImpl, Address, CallInput, FunctionService, HostSnapshot, WireExit, ActorsRequired, ActorTypesCalled, DeclaredRequirements, Relabelled, HostedTogether, TwiceHosted, HostOptions, Transport, Wire } from "shem/provider"
 import type { Provider } from "shem/internal/launch"
 import { isKey, listed, pageFrom } from "shem/provider"
+import { SHEM_KEY } from "shem/provider"
 import { inspectedOf } from "shem/provider"
 import { endOf, eventLine, eventLog, EVENT_WIRES } from "shem/provider"
 
@@ -801,11 +802,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       this.lookAtLeases()
       // (once per load: ends an earlier deploy kept unmarked are collected from the alarm, `scanEnds`)
       if (!this.scanChecked) { this.scanChecked = true; void this.checkScan().catch((e) => { this.scanChecked = false; console.error(e) }) }
-      const body = await request.json() as { name: string; wire?: Wire; method?: string; argument?: unknown; key?: string; from?: string; seq?: number; async?: boolean; handle?: string; value?: unknown; at?: number; numbered?: boolean; lease?: string; retention?: number }
+      const body = await request.json() as { name: string; wire?: Wire; method?: string; argument?: unknown; key?: string; from?: string; seq?: number; async?: boolean; handle?: string; value?: unknown; at?: number; numbered?: boolean; lease?: string; retention?: number; keyed?: boolean }
       // (a turn without room for a caller's elements waits for it where its sender may wait, a function call's answer,
       // `hold`; else it is refused, `NoRoom`, and its sender, an outbox, holds it and sends it again)
       if (url.pathname === "/deliver") { await this.deliver(body.name, body.wire!, typeof body.from === "string" && typeof body.seq === "number" ? { from: body.from, seq: body.seq } : undefined, undefined, undefined, (body as { hold?: unknown }).hold === true); return new Response("ok") }
-      if (url.pathname === "/call") return this.call(body.name, body.method!, body.argument, body.key, request.signal, body.async === true, body.handle, body.numbered === true, typeof body.lease === "string" ? body.lease : undefined)
+      if (url.pathname === "/call") return this.call(body.name, body.method!, body.argument, body.key, request.signal, body.async === true, body.handle, body.numbered === true, typeof body.lease === "string" ? body.lease : undefined, body.keyed === true)
       if (url.pathname === "/fn") { await this.fnReceive(body.wire!, typeof body.seq === "number" ? body.seq : undefined); return new Response("ok") }
       // a function object's calls from the Worker's `/fn/<name>` routes (ticket 23): a call whose answers stream back to
       // the request (elements and interruption come by `/fn`), and a call triggered at a time (ticket 21)
@@ -822,7 +823,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (url.pathname === "/exists") return new Response(JSON.stringify(await this.exists(body.name)))
       if (url.pathname === "/feed") { await this.deliver(body.name, { t: "element", handle: body.handle!, value: body.value, toCaller: false }); return new Response("ok") }
       if (url.pathname === "/interrupt") { await this.interrupt(body.name, body.handle!); return new Response("ok") }
-      if (url.pathname === "/submit") return this.submit(body.name, body.method!, body.argument, body.key, body.retention)
+      if (url.pathname === "/submit") return this.submit(body.name, body.method!, body.argument, body.key, body.retention, body.keyed === true)
       if (url.pathname === "/attach") return this.attach(body.name, body.method!, body.handle!, request.signal, (body as { bound?: number }).bound)
       if (url.pathname === "/cancel") return this.cancel(body.name, body.method!, body.handle!)
       // (answered with the timer's id, ticket 71)
@@ -2646,7 +2647,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     // (`given`: the handle the Worker chose, which it sends the invocation's elements and interruption under)
     // (`numbered`: elements and the end carry their numbers, `n`, for the Worker's reconnecting port; the Worker's own
     // `POST /call` route passes the answer on as it is, without them)
-    private async call(name: string, method: string, argument: unknown, idempotencyKey?: string, signal?: AbortSignal, async = false, given?: string, numbered = false, lease?: string): Promise<Response> {
+    // (`keyed`: the key is the one its caller gave: the invoke is marked so, kept by the actor for the retention after its
+    // end, decision 714)
+    private async call(name: string, method: string, argument: unknown, idempotencyKey?: string, signal?: AbortSignal, async = false, given?: string, numbered = false, lease?: string, keyed = false): Promise<Response> {
       const [actor, ...rest] = name.split("/")
       const impl = impls.get(actor!)!
       // an actor exists once created; only an argument key brings one into being (a key of neither form names none)
@@ -2691,7 +2694,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         if (signal?.aborted) queueMicrotask(goneAway)   // gone before it began
         // (one its caller reconnects to is kept first, in a write of its own, so an eviction before its turn's write does
         // not lose it: `keptTriggerKey`, ticket 125)
-        void this.deliverRetrying(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "client", id: handle } },
+        void this.deliverRetrying(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "client", id: handle }, ...(keyed && idempotencyKey !== undefined ? { keyed: retention } : {}) },
           numbered && reconnects(handle) ? { lease: lease ?? "" } : undefined)
       }
       if (!streams) return new Response(new ReadableStream({ start: (c) => open(() => {}, (end) => { c.enqueue(line(exitOf(end))); c.close() }), cancel: goneAway }))
@@ -2866,12 +2869,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     }
     /** A submission: the invocation, and its record, kept with the snapshot that applies it; answered its handle (and
      *  refused, 500, if the storage refuses them: then nothing of it is kept). */
-    private async submit(name: string, method: string, argument: unknown, idempotencyKey?: string, asked?: number): Promise<Response> {
+    private async submit(name: string, method: string, argument: unknown, idempotencyKey?: string, asked?: number, keyed = false): Promise<Response> {
       const [actor] = name.split("/")
       const m = methodOf(impls.get(actor!)!.definition, method)
       const handle = `rcpt-${Idempotency.fresh()}`
       const key = idempotencyKey ?? Idempotency.fresh()
-      await this.deliver(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key, replyTo: { kind: "client", id: handle } },
+      await this.deliver(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key, replyTo: { kind: "client", id: handle }, ...(keyed && idempotencyKey !== undefined ? { keyed: retentionFor(asked, retention, maxRetention) } : {}) },
         undefined, { handle, method, key, at: Date.now(), retention: retentionFor(asked, retention, maxRetention) })
       return new Response(JSON.stringify({ handle }), { headers: { "content-type": "application/json" } })
     }
@@ -3277,7 +3280,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  `lost`: what to do when the object is lost before the end (no answer, or one cut off); without it, the call
      *  ends interrupted. */
     // (`reopen`: how to reconnect once the actor's object is lost before the end)
-    const port = (d: ActorDefinitionBase<any, any, any>, method: string, name: string, handle: string, open: (signal: AbortSignal, key: string | undefined, bound?: number) => Promise<Response>, lost: (() => void) | undefined,
+    const port = (d: ActorDefinitionBase<any, any, any>, method: string, name: string, handle: string, open: (signal: AbortSignal, key: string | undefined, bound?: number, keyed?: boolean) => Promise<Response>, lost: (() => void) | undefined,
       reopen: { readonly reopen: (signal: AbortSignal, bound?: number) => Promise<Response>; readonly ack?: (a: Omit<Ack, "handle">) => Promise<boolean>; readonly missing?: () => WireExit; readonly appliesBound?: true }): InvocationPort =>
       portOf(methodOf(d, method).schemas, method, name, open, lost, {
         feed: (value) => post(name, "/feed", { name, handle, value }),
@@ -3287,7 +3290,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     /** `port`, for any call: its Schemas, what it is (`method`, for what is logged), the object it runs in (`name`),
      *  and how what the caller sends it (`feed`, encoded) and its interruption (`stop`) reach that object. */
     const portOf = (schemas: { readonly result: Schema.Top; readonly error: Schema.Top; readonly emits: Schema.Top; readonly receives: Schema.Top }, method: string, name: string,
-      open: (signal: AbortSignal, key: string | undefined, bound?: number) => Promise<Response>, lost: (() => void) | undefined,
+      // (`keyed`: the key is the one its caller gave, decision 714)
+      open: (signal: AbortSignal, key: string | undefined, bound?: number, keyed?: boolean) => Promise<Response>, lost: (() => void) | undefined,
       ops: { readonly feed: (value: unknown) => Promise<unknown>; readonly stop: () => Promise<unknown>
         /** (an attach) The object applies an attach's bound (decision 517, `AtBound`): `open` and `reopen` are given
          *  what is left of it, and the object's `{"left":true}` ends the call as one that left, the invocation running
@@ -3327,7 +3331,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         })
       }
       return {
-        start: (events, key) => {
+        start: (events, key, keyed) => {
           let ended = false
           // (its caller's lease renewed while it is open)
           const release = lease?.hold() ?? (() => {})
@@ -3526,7 +3530,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
               if (done) return cut()   // (an answer cut off before its end)
             }
           }
-          const answer = open(controller.signal, key, boundLeft())
+          const answer = open(controller.signal, key, boundLeft(), keyed)
           opened = answer.catch(() => undefined)
           void read(answer).catch(() => end(INTERRUPT))
         },
@@ -3634,8 +3638,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         const name = nameOf(id)
         return withRun(flows(m), (lost) => {
           const handle = `ext-${Idempotency.fresh()}`
-          const p = port(d, message._tag, name, handle, (signal, key) =>
-            post(name, "/call", { name, method: message._tag, argument: encoded(m.schemas.argument, message.argument), key, handle, numbered: true, ...(lease !== undefined ? { lease: lease.id } : {}) }, signal), lost,
+          const p = port(d, message._tag, name, handle, (signal, key, _bound, keyed) =>
+            post(name, "/call", { name, method: message._tag, argument: encoded(m.schemas.argument, message.argument), key, ...(keyed === true ? { keyed: true } : {}), handle, numbered: true, ...(lease !== undefined ? { lease: lease.id } : {}) }, signal), lost,
             // (its object lost mid-call: reconnected to the invocation it restores, which goes on from its snapshot)
             { reopen: (signal) => post(name, "/reattach", { name, handle }, signal), ack: (a) => acker(name, { handle, ...a }) })
           return flows(m) ? channelCall(p) : effectCall(p)
@@ -3644,9 +3648,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       call: (name) => unsupported(`call the function ${name} by name (its /fn/<name> routes call functions in function objects)`) as never,
       registry: unsupported("list what it serves"),
       resolve: () => Effect.void,
-      submit: (d, id, message, key, asked) => request(async () => {
+      submit: (d, id, message, key, asked, keyed) => request(async () => {
         const name = nameOf(id)
-        const r = await reach(name, "/submit", { name, method: message._tag, argument: encoded(methodOf(d, message._tag).schemas.argument, message.argument), key, ...(asked !== undefined ? { retention: asked } : {}) })
+        const r = await reach(name, "/submit", { name, method: message._tag, argument: encoded(methodOf(d, message._tag).schemas.argument, message.argument), key, ...(keyed === true ? { keyed: true } : {}), ...(asked !== undefined ? { retention: asked } : {}) })
         if (!r.ok) throw new Error(`${name} refused a submission: ${r.status}`)
         return ((await r.json()) as { handle: string }).handle
       }),
@@ -3856,7 +3860,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       let key = given
       try { key = canonicalId(impl.definition, { actor, key: given }).key } catch { return refuse(400, "the key does not match the actor's constructor", typeof given === "string" ? keyIssuesOf(impl.definition.constructorSchema, given) : undefined) }
       const name = `${actor}/${key}`
-      const idempotencyKey = request.headers.get("idempotency-key") ?? undefined
+      // (an `Idempotency-Key` the caller gave, not empty, makes the call one per (actor, method, key), decision 714; a
+      // key Shem's own client passes on, `Shem-Key`, is the invocation's only)
+      const idempotencyKey = request.headers.get("idempotency-key") ?? request.headers.get(SHEM_KEY) ?? undefined
+      const keyGiven = (request.headers.get("idempotency-key") ?? "") !== ""
       // (triggered, as an actor method's route triggers it: `Prefer: respond-async`, or a good `Trigger-At`, kept for that
       // time; a method that streams has no triggered calls, 400, not run now in place of then)
       const triggered = /(^|[\s,;])respond-async($|[\s,;=])/i.test(request.headers.get("prefer") ?? "") || atGiven !== undefined
@@ -3877,7 +3884,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       // (its answer awaited within the first-call bound, `START_BOUND`: past it, the request is aborted and the caller
       // answered Unavailable, as Http.handler answers it, the call perhaps run)
       const giveUp = new AbortController()
-      const sent = env.SHEM.get(env.SHEM.idFromName(name)).fetch("https://shem/call", { method: "POST", signal: AbortSignal.any([request.signal, giveUp.signal]), body: JSON.stringify({ name, method, argument: none ? undefined : argument, key: idempotencyKey, handle: `xc-${Idempotency.fresh()}` }) })
+      const sent = env.SHEM.get(env.SHEM.idFromName(name)).fetch("https://shem/call", { method: "POST", signal: AbortSignal.any([request.signal, giveUp.signal]), body: JSON.stringify({ name, method, argument: none ? undefined : argument, key: idempotencyKey, ...(keyGiven ? { keyed: true } : {}), handle: `xc-${Idempotency.fresh()}` }) })
       let timer: ReturnType<typeof setTimeout> | undefined
       const answered = await Promise.race([sent, new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), START_BOUND) })]).finally(() => clearTimeout(timer))
       if (answered !== undefined) return answered

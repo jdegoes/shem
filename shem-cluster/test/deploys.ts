@@ -20,6 +20,10 @@
  *   runner that stops removes its own mark only; a store without swap is refused; a mark that stops moving lapses
  *   after the lease, by the reader's clock, and a runner taken as gone while another protocol's started stops.
  *
+ * - C13 the same key across a deploy (decision 714), as code/shem/test/deploys.ts's D7: a call v1 ran with a key,
+ *   made again with it by the new runner, hears the kept end; a stream v1 opened with a key, made again with it while
+ *   it runs, attaches to it, and once it has ended hears its kept elements and end.
+ *
  * (`deploys-rolling.ts` runs old and new code side by side.) Prints `ok - <name>` or `not ok - <name>`; any failure
  * exits non-zero.
  */
@@ -30,7 +34,7 @@ import { DatabaseSync } from "node:sqlite"
 import { Cause, Context, Effect, Exit, Layer, Logger, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
 import * as Ch from "effect/Channel"
-import { Actor, Http, Invocation, ShemProvider } from "shem"
+import { Actor, Http, Idempotency, Invocation, ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { Caller, caller, Counter, CounterLess, counter, describe, f1, f1Started, f2, Holder, holder, type Version } from "./deploys-app.js"
 import { portBlock } from "./ports.js"
@@ -107,6 +111,31 @@ const refused = (v: Version, fixed: Version) => Effect.gen(function* () {
     assert.equal(yield* c.version(), fixed)
     assert.equal(yield* c.get(), 5, "the state, untouched by the refused deploy")
     assert.equal(yield* c.add({ by: 2 }), 7)
+  }))
+})
+
+/** C13: the same key is the same call across a deploy, after its end and during its run (decision 714). */
+const sameKey = Effect.gen(function* () {
+  const sqlite = fresh()
+  const k = (key: string) => <A, E, R>(e: Effect.Effect<A, E, R>) => Idempotency.withIdempotencyKey(e, key)
+  const first = yield* deployed(of("v1"), sqlite, Effect.gen(function* () {
+    const c = Actor.client(Counter)(id)
+    assert.equal(yield* k("add-1")(c.add({ by: 5 })), 5)
+    const watch = yield* k("watch-1")(c.watch.submit())
+    yield* c.push({ x: 1 })
+    return watch as Receipt
+  }))
+  yield* deployed(of("compatible"), sqlite, Effect.gen(function* () {
+    const c = Actor.client(Counter)(id)
+    assert.equal(yield* k("add-1")(c.add({ by: 5 })), 5, "the same key after the end, across the deploy: the kept end, not a second run")
+    assert.equal(yield* c.get(), 5, "it ran once")
+    const retry = (yield* k("watch-1")(c.watch.submit())) as Receipt
+    yield* c.push({ x: 2 })
+    yield* c.stop()
+    assert.deepEqual(yield* within(attached(first)), { elements: [1, 200], end: "ok 100" }, "the stream v1 opened")
+    assert.deepEqual(yield* within(attached(retry)), { elements: [1, 200], end: "ok 100" }, "the same key during the run, across the deploy: attached to it, told what it emitted before")
+    const after = (yield* k("watch-1")(c.watch.submit())) as Receipt
+    assert.deepEqual(yield* within(attached(after)), { elements: [1, 200], end: "ok 100" }, "the same key after its end: its kept elements and end")
   }))
 })
 
@@ -291,5 +320,6 @@ await Effect.runPromise(Effect.gen(function* () {
   yield* check("C10 a runner that stops removes its own protocol mark only: a sibling still running keeps another protocol out", siblings)
   yield* check("C11 a store without swap: the runner does not start, and says why", noSwap)
   yield* check("C12 a protocol mark that stops moving lapses after the lease, by the reader's clock; a runner taken as gone stops", lapsed)
+  yield* check("C13 the same key across a deploy is the same call: after its end it hears the kept end, during its run it attaches", sameKey)
 }))
 process.exit(failed ? 1 : 0)

@@ -85,6 +85,7 @@
  * the rest for `retention`).
  */
 import { refuseUnknownKeys } from "shem/internal/function"
+import { callKey } from "shem/provider"
 import { refuseNonObject, shown } from "shem/internal/options"
 import { guardKeepAlive } from "shem/internal/keep-alive"
 import { Cause, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PrimaryKey, Schema, Scope } from "effect"
@@ -2453,7 +2454,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       if (fingerprint(found as never) !== fingerprint(r.definition as never)) return Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: { _tag: "DefinitionDiffers" }, ran: false }))
       return Effect.void
     },
-    submit: (d, id, message, given, asked) => Effect.suspend(() => {
+    submit: (d, id, message, given, asked, keyed) => Effect.suspend(() => {
       const handle = `c-${Idempotency.fresh()}`
       const key = given ?? Idempotency.fresh()
       // (with its method: a receipt rebuilt from its parts with another method's name is not this invocation, pass 115;
@@ -2464,7 +2465,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       const record = stopped ? undefined : base.issue(store.save(`~call/${handle}`, JSON.stringify({ count: 0, seen: [] } satisfies CallHead)))
       // (a receipt is durable: given once its invoke is handed to the cluster, whose message storage keeps it; given
       // before, a process ending right after it left a receipt whose invocation never ran, adversarial pass 122)
-      return Effect.andThen(made([callee, record]), Effect.as(kept((done) => invoke(d, id, message._tag, message.argument, handle, key, done, true), () => handedOver(id.actor, id.key)), handle))
+      return Effect.andThen(made([callee, record]), Effect.as(kept((done) => invoke(d, id, message._tag, message.argument, handle, key, done, true, keyed === true ? retentionFor(asked, retention, maxRetention) : undefined), () => handedOver(id.actor, id.key)), handle))
     }),
     // (its callee, as `submit` kept it: a caller re-attached by receipt that stops interrupts it, as on memory)
     attach: (d, method, handle, id) => {
@@ -2570,8 +2571,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   }
   // (a submitted call's record saved first (`submit`), in the store every runner shares, so its `ShemCall` entity finds it
   // whenever anything comes for the call, and one that finds none knows the call has ended: ticket 16)
-  const invoke = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, handle: string, key: string, done?: () => void, once = false) => {
-    return send({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle } }, undefined, false, done, once)
+  // (`keyed`: the key is the one its caller gave, kept by the actor this long after the end, decision 714)
+  const invoke = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, handle: string, key: string, done?: () => void, once = false, keyed?: number) => {
+    return send({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle }, ...(keyed !== undefined ? { keyed } : {}) }, undefined, false, done, once)
   }
 
   /** A call from Effect code (not a receipt's): `ready` once its `Open` is handed over; `told` once its caller is done
@@ -2593,12 +2595,13 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    * invocation to the actor (one persisted message: a process killed at any point leaves both or neither), under this
    * process's owner, whose lease the call holds once the `Open` is handed over; the caller polls only after that.
    */
-  const openCall = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, key: string): OwnCall => {
+  // (`keyed`: the key is the one its caller gave, so the call is one per (actor, method, key), decision 714)
+  const openCall = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, key: string, keyed = false): OwnCall => {
     const handle = `c-${Idempotency.fresh()}`
     const c: OwnCall = { handle, owner, ready: Deferred.makeUnsafe<void>(), handed: false, told: false, abandoned: false, by: Date.now() + testing.startBound }
     if (stopped) return c
     const to: Address = { kind: "actor", actor: id.actor, key: id.key }
-    const wire: Wire = { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle } }
+    const wire: Wire = { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle }, ...(keyed ? { keyed: retention } : {}) }
     ordered(`c:${handle}`, callClient(handle).Open(new Envelope({ p: PROTOCOL, id: `open:${handle}`, wire: JSON.stringify({ owner: c.owner, to, invoke: wire }) }), { discard: true }), () => {
       c.handed = true
       own(c.owner)
@@ -2778,8 +2781,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   const call = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown): unknown => {
     const m = methodOf(d, method)
     const actor: Address = { kind: "actor", actor: id.actor, key: id.key }
-    const start = Effect.flatMap(Effect.service(Idempotency.IdempotencyKey), (key) => Effect.suspend(() => {
-      const c = openCall(d, id, method, argument, key ?? Idempotency.fresh())
+    const start = Effect.flatMap(callKey, ({ key, keyed }) => Effect.suspend(() => {
+      const c = openCall(d, id, method, argument, key ?? Idempotency.fresh(), keyed)
       return Effect.as(Effect.onInterrupt(opened(c), () => Effect.sync(() => tell(c, "interrupted"))), c)
     }))
     if (m.schemas.receives.ast._tag !== "Never") {

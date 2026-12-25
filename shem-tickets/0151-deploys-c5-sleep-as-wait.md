@@ -50,3 +50,18 @@ B it failed, and in base's run it passed.
 C5 waits for the condition itself: the counter "h" serving the hold
 request, observed and not slept for, with a deadline derived from what
 it waits on. Twelve copies at once then pass.
+
+## Log
+
+- 2026-12-25 (ticket 126's agent): seen also on ticket 126's branch in a
+  full suite beside a Golem suite
+  (`/Users/john/.tmp/t126-logs/m-cluster-test-1.log`, kept in
+  `/Users/john/.shem-test-failures/test-2026-12-25T06-16-00-836Z-UWMVUH`),
+  with the same words. Run alone, it passed there and on `origin/main`
+  (e6106372) (`m-cluster-files-1.log`, `base3-cluster-files-1.log`). The
+  "not run" end is the `NoSuchMethod` refusal in core's `ActorHost`
+  (`code/shem/src/shem/internal/host.ts`): the request arrived after the
+  deploy as a new invoke. In "ran" it was open in the counter's
+  snapshot when v1 stopped. Holder's request is an actor's call and
+  carries no `keyed` mark, so ticket 126's same-key path is not on it.
+  Filed on that branch as 149 before this one landed; folded in here.

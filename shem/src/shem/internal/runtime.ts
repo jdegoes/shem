@@ -40,6 +40,7 @@ import type { AnyMessage, MessageClient, InvocationPort, MessageOf } from "./for
 import { channelCall, effectCall } from "./forms.js"
 import { fingerprint, functionDefinitions, sameFunction } from "./launch.js"
 import { reasonText, unavailableExit, type UnavailableReason } from "./unavailable.js"
+import { RECEIPT_RETENTION } from "./local.js"
 
 type Party = { readonly kind: "void" } | { readonly kind: "client" } | { readonly kind: "actor"; readonly id: string } | { readonly kind: "function" } | { readonly kind: "timer" }
 interface Route { readonly caller: Party; readonly callerPath: Path; readonly callee: Party; readonly calleePath: Path; open: boolean
@@ -48,6 +49,10 @@ interface Route { readonly caller: Party; readonly callerPath: Path; readonly ca
 const handleId = () => `i-${fresh()}`
 /** As the host: timers past what every platform reaches (Cloudflare's alarms stop in 2189) never fire. */
 const LAST_TIMER = Date.UTC(2189, 0, 1)
+/** A client's call made with a key it gave (decision 714), kept by (actor, method, key): what it emitted, its end once
+ *  ended (kept until `until`), the calls with the same key attached to it while it runs, and whether its first caller
+ *  went away while they were (it runs on for them). */
+interface Kept { readonly first: string; readonly route: Route; readonly elements: unknown[]; end?: Exit; until?: number; readonly attached: string[]; firstLeft: boolean }
 interface Running { readonly engine: Engine; initial: NodeState; state: NodeState; readonly log: string[]; startedByCrash?: boolean }
 
 export type SyncFunction<Sg extends Signature> = (input: Sg["argument"]) => { readonly ok: true; readonly result: Sg["result"] } | { readonly ok: false; readonly error: Sg["error"] }
@@ -76,6 +81,14 @@ export class Runtime {
   private readonly heardOn = new Map<string, { heard?: InOrder<ActorIn>; held?: { readonly to: string; readonly message: ActorIn } }>()
   private created = 0
   now = 0
+  /** How long a call made with a key its caller gave is kept after its end (decision 714), as a provider's receipt
+   *  retention (`ShemProvider.ReceiptRetention`, 24 hours by default); on the runtime's clock (`advance`). */
+  receiptRetention = RECEIPT_RETENTION
+  /** The calls kept by their callers' keys, by (actor, method, key); the kept call of each first handle; of each
+   *  attached one. */
+  private readonly kept = new Map<string, Kept>()
+  private readonly keptOf = new Map<string, string>()
+  private readonly attachedTo = new Map<string, string>()
 
   /** Make an actor implementation available. */
   /** An implementation `Actor.implement` made (of the definition it names), as `ShemProvider.host` takes. */
@@ -206,12 +219,14 @@ export class Runtime {
   /** A client invokes a method of an actor. */
   // (a void argument is given, `undefined`: a documented limit, decision 232; leaving it out, typed through a
   // conditional, let a helper generic over the method leave out a required one)
+  // (a key given here is the caller's own: the call is one per (actor, method, key) within `receiptRetention`,
+  // decision 714, as on every provider)
   invoke<Sg extends Signature>(id: ActorId<Sg["owner"]>, m: Definition<Sg>, input: OneSig<Sg, Sg["argument"]>, idempotencyKey?: string): Outgoing<Sg> {
     this.sameMethod(m as Definition<Signature>)
-    return this.invokeFor(id as ActorId<string>, m as Definition<Signature>, input, idempotencyKey) as unknown as Outgoing<Sg>
+    return this.invokeFor(id as ActorId<string>, m as Definition<Signature>, input, idempotencyKey, undefined, idempotencyKey !== undefined) as unknown as Outgoing<Sg>
   }
   /** `invoke`, with the client's listener (a message client's) registered before anything is answered. */
-  private invokeFor(id: ActorId<string>, m: Definition<Signature>, input: unknown, idempotencyKey?: string, events?: Parameters<InvocationPort["start"]>[0]): Outgoing<Signature> {
+  private invokeFor(id: ActorId<string>, m: Definition<Signature>, input: unknown, idempotencyKey?: string, events?: Parameters<InvocationPort["start"]>[0], keyed = false): Outgoing<Signature> {
     const h = { id: handleId() } as Outgoing<Signature>
     if (events) this.listeners.set(h.id, events)
     id = this.canon(id) as never
@@ -227,7 +242,11 @@ export class Runtime {
     // the argument is encoded at the caller, as a provider's client encodes it: one its Schema refuses is the
     // caller's defect (thrown here), not a crash of the actor's turn
     input = fromJson(m.schemas.argument, toJson(m.schemas.argument, input))
-    this.routes.set(h.id, { caller: { kind: "client" }, callerPath: [], callee: { kind: "actor", id: showId(id) }, calleePath: [m.name, h.id], open: true })
+    const kk = keyed && idempotencyKey !== undefined ? JSON.stringify([showId(id), m.name, idempotencyKey]) : undefined
+    if (kk !== undefined && this.retried(kk, h.id)) return h
+    const route: Route = { caller: { kind: "client" }, callerPath: [], callee: { kind: "actor", id: showId(id) }, calleePath: [m.name, h.id], open: true }
+    this.routes.set(h.id, route)
+    if (kk !== undefined) { this.kept.set(kk, { first: h.id, route, elements: [], attached: [], firstLeft: false }); this.keptOf.set(h.id, kk) }
     this.deliver(showId(id), { _tag: "Invoked", message: { _tag: m.name, argument: input }, handle: h, idempotencyKey: idempotencyKey ?? fresh() })
     return h
   }
@@ -247,8 +266,8 @@ export class Runtime {
       const method = (d.methods as Record<string, Definition<Signature>>)[m._tag]!
       let h: { id: string } | undefined
       const port: InvocationPort = {
-        start: (events, key) => {
-          h = this.invokeFor(id as never, method as never, m.argument, key, events)
+        start: (events, key, keyed) => {
+          h = this.invokeFor(id as never, method as never, m.argument, key, events, keyed === true)
           this.run()
         },
         send: (v) => { if (h) { this.send(h as never, v as never); this.run() } },
@@ -269,7 +288,55 @@ export class Runtime {
     }
     this.sendFrom({ kind: "client" }, h, value, false)
   }
-  interrupt(h: Outgoing<any> | Incoming<any>): void { this.endFrom({ kind: "client" }, h, { _tag: "Interrupt" }) }
+  interrupt(h: Outgoing<any> | Incoming<any>): void {
+    // (a call attached to a kept one, decision 714: it hears nothing more; the kept call, its first caller gone too
+    // and no call left attached, is interrupted, and kept so)
+    const at = this.attachedTo.get(h.id)
+    if (at !== undefined) {
+      this.attachedTo.delete(h.id)
+      const k = this.kept.get(at)!
+      k.attached.splice(k.attached.indexOf(h.id), 1)
+      this.toClient(h.id, k.route, { end: { _tag: "Interrupt" } })
+      if (k.firstLeft && k.attached.length === 0 && k.end === undefined) { this.keptEnd(k, { _tag: "Interrupt" }); this.endFrom({ kind: "client" }, { id: k.first }, { _tag: "Interrupt" }) }
+      return
+    }
+    // (a kept call whose first caller goes away while others are attached runs on for them; with none, it is
+    // interrupted, and kept so: the same key later hears that, as on a provider)
+    const kk = this.keptOf.get(h.id), k = kk === undefined ? undefined : this.kept.get(kk)
+    if (k !== undefined && k.end === undefined && k.attached.length > 0) { k.firstLeft = true; this.listeners.delete(h.id); return }
+    if (k !== undefined && k.end === undefined && this.routes.get(h.id)?.open === true) this.keptEnd(k, { _tag: "Interrupt" })
+    this.endFrom({ kind: "client" }, h, { _tag: "Interrupt" })
+  }
+  /** Kept calls past their retention, on the runtime's clock, forgotten. */
+  private prune(): void {
+    for (const [kk, k] of this.kept) if (k.until !== undefined && k.until <= this.now) { this.kept.delete(kk); this.keptOf.delete(k.first) }
+  }
+  /** A call with a key its caller gave, if one with its (actor, method, key) is kept (decision 714): answered by it,
+   *  running nothing, with its elements and end, or attached to it while it runs. False: none is kept: it runs. */
+  private retried(kk: string, id: string): boolean {
+    this.prune()
+    const k = this.kept.get(kk)
+    if (k === undefined) return false
+    for (const value of k.elements) this.toClient(id, k.route, { element: value })
+    if (k.end !== undefined) this.toClient(id, k.route, { end: k.end })
+    else { k.attached.push(id); this.attachedTo.set(id, kk) }
+    return true
+  }
+  /** A kept call's end: kept for `receiptRetention`, and told to every call attached to it. */
+  private keptEnd(k: Kept, exit: Exit): void {
+    k.end = exit
+    k.until = this.now + this.receiptRetention
+    for (const a of k.attached.splice(0)) { this.attachedTo.delete(a); this.toClient(a, k.route, { end: exit }) }
+  }
+  /** An element or an end toward a client: to its listener, or as an inbox line. */
+  private toClient(id: string, r: Route, what: { readonly element: unknown } | { readonly end: Exit }): void {
+    const l = this.listeners.get(id)
+    if ("element" in what) return l ? l.element(what.element) : void this.inbox.push(`${id} ${this.inboxJson(this.yieldsSchema(r), what.element)}`)
+    const exit = what.end
+    if (l) { this.listeners.delete(id); return l.end(exit) }
+    const sc = this.outcomeSchemas(r)
+    this.inbox.push(exit._tag === "Success" ? `${id} = ${this.inboxJson(sc?.result, exit.value)}` : exit._tag === "Failure" ? `${id} ! ${this.inboxJson(sc?.error, exit.error)}` : exit._tag === "Unavailable" ? `${id} unavailable: ${reasonText(exit.reason)}` : `${id} interrupted`)
+  }
   // (timer by timer, in due order, the clock at each one's due time: a sleep a fired timer's handler starts
   // is due from then, and fires within the same advance if it falls in it)
   advance(t: number): void {
@@ -643,6 +710,8 @@ export class Runtime {
     // (undefined, a void result, as before: `undefined`)
     try { return v === undefined ? "undefined" : JSON.stringify(s === undefined ? v : toJson(s, v)) } catch (e) { return `(a value that does not encode: ${String(e).split("\n")[0]})` }
   }
+  /** The kept call (decision 714) whose first handle `id` is, if any. */
+  private keptHere(id: string): Kept | undefined { const kk = this.keptOf.get(id); return kk === undefined ? undefined : this.kept.get(kk) }
   private sendFrom(from: Party, h: { id: string }, value0: unknown, toCallerSaid?: boolean): void {
     let value = value0
     const r = this.routes.get(h.id)
@@ -651,8 +720,10 @@ export class Runtime {
     const toCaller = toCallerSaid ?? this.same(from, r.callee)
     const to = toCaller ? r.caller : r.callee
     if (to.kind === "client") {
-      const l = this.listeners.get(h.id)
-      return l ? l.element(value) : void this.inbox.push(`${h.id} ${this.inboxJson(this.yieldsSchema(r), value)}`)
+      // (a kept call's element is kept, and told to the calls attached to it, decision 714)
+      const k = toCaller ? this.keptHere(h.id) : undefined
+      if (k !== undefined) { k.elements.push(value); for (const a of k.attached) this.toClient(a, r, { element: value }); if (k.firstLeft) return }
+      return this.toClient(h.id, r, { element: value })
     }
     if (to.kind === "void" || to.kind === "function") return
     if (to.kind !== "actor") return
@@ -713,6 +784,9 @@ export class Runtime {
     if (to.kind === "timer") return void this.timers.delete(h.id)
     if (to.kind === "void" || to.kind === "function") return
     if (to.kind === "client") {
+      // (a kept call's end is kept, and told to the calls attached to it, decision 714)
+      const k = toCaller ? this.keptHere(h.id) : undefined
+      if (k !== undefined && k.end === undefined) { this.keptEnd(k, exit); if (k.firstLeft) return }
       const l = this.listeners.get(h.id)
       if (l) { this.listeners.delete(h.id); return l.end(exit) }
       const sc = this.outcomeSchemas(r)

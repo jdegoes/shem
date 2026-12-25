@@ -93,7 +93,7 @@ export const shownTarget = (t: Target) => t._tag === "Function" ? `fn/${t.name}`
 // ---------------------------------------------------------------- arguments and flags of more than one command
 
 export const keyFlag = Flag.String("idempotency-key").pipe(Flag.withMetavar("key"),
-  Flag.withDescription("the call's idempotency key (default: a fresh one), given to its implementation; Shem does not deduplicate calls by it"), Flag.optional)
+  Flag.withDescription("the call's idempotency key (default: a fresh one), given to its implementation; an actor's method called again with it within the receipt retention is the same call: it hears the first call's end, and runs once"), Flag.optional)
 export const targetArg = Argument.String("target").pipe(Argument.withDescription("an actor's name, then its key and method; or fn/<name>, a function"))
 export const restArg = Argument.String("key method argument").pipe(Argument.withDescription(
   "for an actor: its key ('{\"start\":0}', '\"alice\"', null, arg:..., create:...), its method, and the argument; for a function: the argument"), Argument.variadic())

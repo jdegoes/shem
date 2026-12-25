@@ -53,6 +53,8 @@ export type { AnyMessage } from "./internal/forms.js"
  *  `InvocationPort` reads it from the call's context and calls it): `Http.handler` answers a re-attach that streams once it
  *  is, so a receipt with no record is a 404 (ticket 32). */
 export { AttachFound } from "./internal/forms.js"
+export { KeyGiven, keyedBy, SHEM_KEY } from "./internal/given.js"
+export { callKey, implementationKeyed, routerKeyed } from "./internal/keyed.js"
 /** An attach over HTTP that leaves at its bound, its invocation running on (decision 517): `Http.handler` provides it to a
  *  re-attach's call, sets `leaving` before it interrupts the call, and reads `received`, the elements its caller sent
  *  that reached the invocation. A provider whose attach is not built on `InvocationPort` reads it, as `AttachFound`.

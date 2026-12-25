@@ -270,6 +270,11 @@ attaches the retry to the call: a retry while the call runs gets the
 same end, and a retry after it ended gets the kept end within the
 receipt retention. Each retry still has its own fresh waiter and
 inbox, so no retry calls into an inbox that may be deleting itself.
+A call through Shem's router with an `Idempotency-Key` header, a
+submission with it, and a call from a worker with a key its caller
+gave keep the same law, as on every provider: the actor keeps the
+call by its method and key (see
+[Idempotency](/docs/guides/idempotency/)).
 
 One limit: Golem gives the waiter no host call for its key, so the
 waiter reads it from its own oplog, and Golem leaves out an entry over

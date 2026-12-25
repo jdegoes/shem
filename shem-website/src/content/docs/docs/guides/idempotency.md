@@ -1,6 +1,6 @@
 ---
 title: Idempotency
-description: Every invocation carries an idempotency key; set one with withIdempotencyKey, read it in an implementation, and rely on derived keys for replays.
+description: Every invocation carries an idempotency key; a key you give makes an actor's method call one call, run once; read it in an implementation, and rely on derived keys for replays.
 ---
 
 Shem delivers each message at least once, and durable providers re-send
@@ -30,6 +30,58 @@ The key is ambient, the Effect way:
 
 An implementation may ignore the key. One that calls an external service
 passes it on, for example as that service's own idempotency header.
+
+## The same key is the same call
+
+A key you give makes a call of an actor's method one call, on every
+provider (memory, SQLite, Effect Cluster, Cloudflare, Golem). The first
+call with the key is kept by (actor, method, key) for the receipt
+retention (`ShemProvider.ReceiptRetention`, 24 hours unless set; a
+submission's `Invocation.withRetention`).
+
+```ts
+const c = Actor.client(Counter)({ start: 0 })
+yield* c.next().pipe(Idempotency.withIdempotencyKey("order-7"))   // 1
+yield* c.next().pipe(Idempotency.withIdempotencyKey("order-7"))   // 1 again
+yield* c.next().pipe(Idempotency.withIdempotencyKey("order-8"))   // 2
+```
+
+The laws:
+
+- **During the run:** a call with the same key attaches to the first. It
+  hears what the call has emitted so far, then the rest, then its end.
+  Nothing runs twice.
+- **After the end:** a call with the same key hears the kept elements and
+  the kept end, and nothing runs.
+- **Past the retention:** the same key is a new call, and runs.
+- **Per method:** the same key on another method or another actor is
+  another call. A submission (`.submit`) and a call with one key are one
+  call.
+- **Leaving:** a caller that attaches and leaves does not end the call.
+  The call is interrupted only once its first caller and every attached
+  one have left.
+
+Only a key you give counts: `Idempotency.withIdempotencyKey`, an
+`Idempotency-Key` header that is not empty, or the CLI's
+`--idempotency-key`. The key an implementation runs under is passed on
+to what it calls, but makes no two of its calls one: an implementation
+that calls a method twice makes two calls. Triggers (fire and forget,
+`Trigger-At`) and function calls are not deduplicated by the key.
+
+`TestRuntime` keeps the same laws. A key given to `invoke`, or by Effect
+code through its `messageClient`, is kept for `rt.receiptRetention`
+(milliseconds, 24 hours unless set) on the runtime's own clock, so a
+test can check both sides of the retention with `advance`:
+
+```ts
+const rt = new TestRuntime().register(counter)
+rt.receiptRetention = 1000
+rt.invoke(id, Counter.methods.next, undefined, "k"); rt.run()   // 1
+rt.advance(999)
+rt.invoke(id, Counter.methods.next, undefined, "k"); rt.run()   // 1: the kept end
+rt.advance(1)
+rt.invoke(id, Counter.methods.next, undefined, "k"); rt.run()   // 2: a new call
+```
 
 ## Derived keys
 
@@ -68,9 +120,11 @@ A key travels as the `Idempotency-Key` header:
 
 - `Http.handler` makes an incoming `Idempotency-Key` header the
   invocation's key.
-- `Http.provider` sends each call's key in that header. An
-  `idempotency-key` among the headers you configure is dropped, because
-  each call's own key goes there.
+- `Http.provider` sends a key you gave in that header, and one you did
+  not give (a fresh or an implementation's key) as `Shem-Key`, which
+  names the invocation and dedupes nothing. An `idempotency-key` or
+  `shem-key` among the headers you configure is dropped, because each
+  call's own key goes there.
 
 The Cloudflare Worker and Golem's router honor the header too. See
 [HTTP](/docs/guides/http/).
@@ -87,7 +141,8 @@ refuses one that is:
 :::tip[Pick keys from the domain]
 Use a key that names the operation in your domain, such as an order
 number, rather than a random value. Then a client that retries after a
-lost response sends the same key, and the work happens once.
+lost response sends the same key, and hears the first call's end: the
+work happens once.
 :::
 
 ## See also

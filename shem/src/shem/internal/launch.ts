@@ -46,6 +46,8 @@ import { channelCall, effectCall } from "./forms.js"
 import type { Registry } from "./registry.js"
 import { makeRegistry } from "./registry.js"
 import { IdempotencyKey, fresh } from "../Idempotency.js"
+import { callKey, implementationKeyed } from "./keyed.js"
+import { KeyGiven } from "./given.js"
 import * as Policy from "../Policy.js"
 import { Sleep } from "../Timer.js"
 
@@ -126,7 +128,7 @@ export function implement<Sg extends Signature>(f: Fn<Sg>): unknown {
     // around it by its caller; one present when the Layer was built, `Effect.provide(price)` inside a keyed region,
     // overrode every call's, so an implementation read that key instead of its invocation's, and `Policy.retry`'s
     // attempts all read it, adversarial pass 128)
-    return Layer.effect(fnKey(f.name), Effect.map(Effect.map(Effect.context<Env>(), Context.omit(IdempotencyKey)), (ctx) => {
+    return Layer.effect(fnKey(f.name), Effect.map(Effect.map(Effect.context<Env>(), Context.omit(IdempotencyKey, KeyGiven)), (ctx) => {
       const implementation = (argument: unknown): Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> => {
         const c = (run as (a: unknown) => unknown)(argument)
         if (!Effect.isEffect(c)) return Ch.catchCause(Ch.provideContext(c as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown, Env>, ctx), (cause: Cause.Cause<unknown>) => Ch.failCause(passedOnIn(cause))) as never
@@ -305,7 +307,8 @@ export interface Provider {
   /** Start an invocation whose outcome is kept; its receipt's handle. */
   // (`retention`: what the submission asks its record be kept after its end, in ms (`Invocation.withRetention`); the
   // provider keeps its default when none is asked, and at most its maximum, `retentionFor`)
-  readonly submit: (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, message: { readonly _tag: string; readonly argument: unknown }, key?: string, retention?: number) => Effect.Effect<string>
+  // (`keyed`: the key is the one its caller gave, so the submission is one call per (actor, method, key), decision 714)
+  readonly submit: (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, message: { readonly _tag: string; readonly argument: unknown }, key?: string, retention?: number, keyed?: boolean) => Effect.Effect<string>
   /** Re-attach to a submitted invocation, as a call (an Effect, or a Channel if it streams). */
   // (`id`: the receipt's actor, for a provider that reaches the invocation through it, as `Http.provider` does)
   readonly attach: (d: ActorDefinitionBase<any, any, any>, method: string, handle: string, id?: ActorId<string>) => unknown
@@ -705,8 +708,8 @@ const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTIO
       if (fingerprint(found as never) !== fingerprint(r.definition as never)) return Effect.fail(new Unavailable({ kind: r.kind, name: r.definition.name, reason: { _tag: "DefinitionDiffers" }, ran: false }))
       return Effect.void
     },
-    submit: (d, id, message, key, asked) => awaiting<string>((ok, fail) => {
-      sys.open(d, id, message._tag, message.argument, key ?? fresh(), true, undefined, (handle, e) => handle !== undefined ? ok(handle) : fail(e), retentionFor(asked, retention, maxRetention))
+    submit: (d, id, message, key, asked, keyed) => awaiting<string>((ok, fail) => {
+      sys.open(d, id, message._tag, message.argument, key ?? fresh(), true, undefined, (handle, e) => handle !== undefined ? ok(handle) : fail(e), retentionFor(asked, retention, maxRetention), keyed === true)
     }),
     attach: (d, method, handle, id) => portFor(d, method, handle, id),
     events: Stream.fromPubSub(pubsub),
@@ -1003,8 +1006,8 @@ const clientOf = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, id
     const call = (argument?: unknown) => streams(m)
       ? Ch.unwrap(Effect.map(sender, (s) => s.send({ _tag: tag, argument }) as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>))
       : Effect.flatMap(sender, (s) => s.send({ _tag: tag, argument }) as Effect.Effect<unknown, unknown>)
-    const submit = (argument?: unknown) => Effect.flatMap(sender, (s) => Effect.flatMap(Effect.all([Effect.service(IdempotencyKey), Effect.service(SubmitRetention)]), ([key, asked]) =>
-      Effect.map(s.provider.submit(d, s.id, { _tag: tag, argument }, key, asked === undefined ? undefined : receiptRetentionMillis(asked)), (handle) => ({ actor: s.id, method: tag, handle }))))
+    const submit = (argument?: unknown) => Effect.flatMap(sender, (s) => Effect.flatMap(Effect.all([callKey, Effect.service(SubmitRetention)]), ([{ key, keyed }, asked]) =>
+      Effect.map(s.provider.submit(d, s.id, { _tag: tag, argument }, key, asked === undefined ? undefined : receiptRetentionMillis(asked), keyed), (handle) => ({ actor: s.id, method: tag, handle }))))
     client[tag] = streams(m) ? Object.assign(call, { submit }) : Object.assign(call, {
       submit,
       // fire and forget, with the caller's idempotency key (or a fresh one)
@@ -1144,7 +1147,7 @@ export const intercept = <Sg extends Signature>(f: Fn<Sg>,
   around: (argument: Sg["argument"], next: Call<Sg>, call: (...argument: ArgsOf<Sg["argument"]>) => Call<Sg>) => Call<Sg>) =>
   <A, E, R>(implementation: Layer.Layer<A | ProvidedFn<Sg>, E, R>): Layer.Layer<A | ProvidedFn<Sg>, E, R> =>
     // (less the idempotency key, as `implement` keeps its context: one present when the Layer was built is no call's)
-    Layer.effectContext(Effect.map(Effect.map(Effect.context<A | ProvidedFn<Sg>>(), Context.omit(IdempotencyKey)), (ctx) => {
+    Layer.effectContext(Effect.map(Effect.map(Effect.context<A | ProvidedFn<Sg>>(), Context.omit(IdempotencyKey, KeyGiven)), (ctx) => {
       const key = fnKey(f.name)
       const svc = Context.get(ctx as Context.Context<never>, key as never) as FunctionService
       // the implementation, run only when what `around` answers is run
@@ -1257,8 +1260,8 @@ export const fnClient: {
   }
   // the caller's key, or a fresh one, is the invocation's key
   const call = (argument?: unknown) => streams(f as Definition<Signature>)
-    ? Ch.unwrap(Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.sync(() => noEndOfInput(Ch.provideService(start(svc, argument) as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, IdempotencyKey, k ?? fresh()))))))
-    : Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.suspend(() => Effect.provideService(start(svc, argument) as Effect.Effect<unknown, unknown>, IdempotencyKey, k ?? fresh()))))
+    ? Ch.unwrap(Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.sync(() => noEndOfInput(implementationKeyed(start(svc, argument) as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, k ?? fresh()))))))
+    : Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.suspend(() => implementationKeyed(start(svc, argument) as Effect.Effect<unknown, unknown>, k ?? fresh()))))
   const description = (f as { description?: string }).description
   if (streams(f as Definition<Signature>)) return Object.assign(call, { schemas: sc, description }) as never
   const client = oneValueClient(String(f.name), call as never, sc, description) as { triggerAt: (at: Date, argument?: unknown) => Effect.Effect<TimerRef, never, unknown> }

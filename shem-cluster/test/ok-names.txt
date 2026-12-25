@@ -78,6 +78,7 @@
 1	C10 a runner that stops removes its own protocol mark only
 1	C11 a store without swap
 1	C12 a protocol mark that stops moving lapses after the lease, by the reader's clock; a runner taken as gone stops
+1	C13 the same key across a deploy is the same call
 1	C2 renamed by a transform
 1	C2b a field removed with a transform
 1	C3 a field removed without a transform
@@ -100,6 +101,19 @@
 1	CG-8 hosting a type wakes no stored actor whose snapshot is still waiting to be written
 1	CG-8 the lease watch counts no renewal still waiting to be written, nor one refused
 4	CP memory, SQLite and Cluster alike
+1	CSK1 cluster effect
+1	CSK1 cluster header
+1	CSK1 cluster http
+1	CSK2 cluster effect
+1	CSK2 cluster http
+1	CSK3 cluster effect
+1	CSK3 cluster header
+1	CSK3 cluster http
+1	CSK4 cluster effect
+1	CSK4 cluster header
+1	CSK4 cluster http
+1	CSK5 cluster effect
+1	CSK5 cluster http
 1	CU memory, SQLite and Cluster alike
 1	Cluster limits
 1	DROP306-C an element that arrives after its stream's end is dropped on Effect Cluster
@@ -255,6 +269,10 @@
 2	cluster consistency
 1	cluster deploys
 2	cluster faults
+2	cluster same-key control
+1	cluster same-key mutant call-unmarked caught by CSK1 cluster effect:
+1	cluster same-key mutant submit-unmarked caught by CSK5 cluster effect:
+1	cluster same-key self-test self-test-wrong-target
 2	cluster values
 1	counter-state
 20	coverage

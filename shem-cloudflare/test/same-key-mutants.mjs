@@ -1,0 +1,83 @@
+// The mutants of the same-key law on Cloudflare (decision 714), each judged by test/same-key.mjs run on a private copy
+// of this package's `src` (`.mut/same-key-<label>/src`, `node_modules` resolved from the package above it;
+// SHEM_SAME_KEY_SRC), which goes after its run:
+// - router-unmarked: the Worker's own `POST /call` route does not pass on that its `Idempotency-Key` header was given (`keyGiven`), so
+//   the actor runs a same-key call again: CF-SK1 cloudflare call-route hears a second run after the end.
+// - call-unmarked: the object's `call` sends its invoke without `keyed`: CF-SK1 cloudflare http hears a second run.
+// - submit-unmarked: the object's `submit` sends its invoke without `keyed`: CF-SK5 cloudflare http's submission runs
+//   again.
+// Self-test: submit-unmarked judged by CF-SK1 cloudflare header (no submission) must be reported not caught.
+// The control (the copy unmutated) must pass every check. Each edited file gets a first line logging a mark
+// (`shem-mutant-mark <label>`) from wherever it runs; a run without its mark is a harness error, as are a crash, a
+// timeout and no verdict line. A mutant is caught only when its check fails in its own words (`expect`). Prints
+// `ok - ...` or `not ok - ...`; exits 0 every verdict right, 1 a verdict wrong, 2 a harness error.
+//   node test/same-key-mutants.mjs
+import { spawnSync } from "node:child_process"
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..")
+const HOST = "src/shem-cloudflare.ts"
+const SUBMIT = [HOST, "...(keyed && idempotencyKey !== undefined ? { keyed: retentionFor(asked, retention, maxRetention) } : {})", "...({})"]
+const mutants = [
+  { name: "router-unmarked", check: "CF-SK1 cloudflare call-route:", expect: /the kept end, not a second run/, edits: [[HOST, "...(keyGiven ? { keyed: true } : {})", "...({})"]] },
+  { name: "call-unmarked", check: "CF-SK1 cloudflare http:", expect: /the kept end, not a second run/, edits: [[HOST, "...(keyed && idempotencyKey !== undefined ? { keyed: retention } : {})", "...({})"]] },
+  { name: "submit-unmarked", check: "CF-SK5 cloudflare http:", expect: /a submission with the key hears the kept end/, edits: [SUBMIT] },
+  { name: "self-test-wrong-target", check: "CF-SK1 cloudflare header:", expect: /the kept end, not a second run/, edits: [SUBMIT], selfTest: true }
+]
+
+let wrong = false, harness = false
+const say = (line) => console.log(line)
+const runOn = (label, edits) => {
+  const copy = join(root, ".mut", `same-key-${label}`)
+  rmSync(copy, { recursive: true, force: true })
+  mkdirSync(copy, { recursive: true })
+  try {
+    cpSync(join(root, "src"), join(copy, "src"), { recursive: true })
+    const files = new Map()
+    for (const [file, from, to] of edits) {
+      const text = files.get(file) ?? readFileSync(join(copy, file), "utf8")
+      const at = text.indexOf(from)
+      if (at < 0 || text.indexOf(from, at + 1) >= 0) return { harness: `the edit of ${file} does not apply once: ${JSON.stringify(from)}` }
+      files.set(file, text.replace(from, to))
+    }
+    for (const f of edits.length === 0 ? [HOST] : [...files.keys()]) {
+      const text = files.get(f) ?? readFileSync(join(copy, f), "utf8")
+      writeFileSync(join(copy, f), `console.log("shem-mutant-mark ${label}");\n${text}`)
+    }
+    const r = spawnSync(process.execPath, [join(root, "test", "same-key.mjs")], { cwd: root, encoding: "utf8", env: { ...process.env, SHEM_SAME_KEY_SRC: join(copy, "src") }, timeout: 300_000, maxBuffer: 256 * 1024 * 1024 })
+    const out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`
+    if (r.error !== undefined) return { harness: r.error.message }
+    if (!out.includes(`shem-mutant-mark ${label}`)) return { harness: "its edited source was not loaded (no mark)" }
+    return { out }
+  } finally { rmSync(copy, { recursive: true, force: true }) }
+}
+/** The `not ok` block of check `name` (its line and the indented lines under it), or undefined when it passed. */
+const failure = (out, name) => {
+  const lines = out.split("\n"), at = lines.findIndex((l) => l.startsWith(`not ok - ${name} `))
+  if (at < 0) return lines.some((l) => l.startsWith(`ok - ${name} `)) ? undefined : null
+  const block = [lines[at]]
+  for (let i = at + 1; i < lines.length && lines[i].startsWith("  "); i++) block.push(lines[i])
+  return block.join("\n")
+}
+const control = runOn("control", [])
+if (control.harness !== undefined) { say(`not ok - same-key-mutants: control: harness error: ${control.harness}`); harness = true }
+else if (/^not ok - /m.test(control.out) || !/^ok - CF-SK6 /m.test(control.out)) { say(`not ok - same-key-mutants: control: same-key.mjs unmutated did not pass\n${control.out.split("\n").filter((l) => /^(not )?ok - |^  /.test(l)).join("\n")}`); wrong = true }
+else say("ok - same-key-mutants: control passes")
+for (const m of mutants) {
+  const r = runOn(m.name, m.edits)
+  if (r.harness !== undefined) { say(`not ok - same-key-mutant ${m.name}: harness error: ${r.harness}`); harness = true; continue }
+  const f = failure(r.out, m.check)
+  const caught = f !== null && f !== undefined && m.expect.test(f)
+  if (m.selfTest === true) {
+    if (f === null) { say(`not ok - same-key-mutant ${m.name}: harness error: no verdict of ${m.check}`); harness = true }
+    else if (caught) { say(`not ok - same-key-mutant ${m.name}: the self-test was reported caught by ${m.check}`); wrong = true }
+    else say(`ok - same-key-mutant ${m.name}: self-test, not caught by ${m.check}, as it must not be`)
+  }
+  else if (f === null) { say(`not ok - same-key-mutant ${m.name}: harness error: no verdict of ${m.check}`); harness = true }
+  else if (f === undefined) { say(`not ok - same-key-mutant ${m.name}: not caught (${m.check} passed)`); wrong = true }
+  else if (!caught) { say(`not ok - same-key-mutant ${m.name}: ${m.check} failed, not in its own words:\n${f}`); wrong = true }
+  else say(`ok - same-key-mutant ${m.name}: caught by ${m.check}`)
+}
+process.exit(harness ? 2 : wrong ? 1 : 0)

@@ -25,7 +25,7 @@ const targets = {
 const mutants = [
   { name: "not-resent", target: "attach", file, edits: [["        if (!resend || stream !== undefined)\n            return once();", "        return once();"]], expect: "the attach was not resent" },
   { name: "reset-a-defect", target: "call", file, edits: [["        if (code === undefined)\n            return e;", "        if (code === undefined || true)\n            return e;"]], expect: "died otherwise than Unavailable" },
-  { name: "calls-resent", target: "call", file, edits: [["stream, undefined, undefined, decode.receipt === true); };", "stream, undefined, undefined, true); };"]], expect: "it was resent" },
+  { name: "calls-resent", target: "call", file, edits: [["stream, undefined, undefined, decode.receipt === true, keyed); };", "stream, undefined, undefined, true, keyed); };"]], expect: "it was resent" },
   { name: "self-test-wrong-target", target: "call", file, edits: [["            : status === 409 ? Effect.interrupt", "            : status === 409 ? Effect.die(new Error(\"409\"))"]], expect: "it was resent", selfTest: true }
 ]
 process.exit(runBatch({ title: "reset", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

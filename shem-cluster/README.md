@@ -435,7 +435,11 @@ delivers it to the runner that holds the actor's shard.
   `triggerAt` there with `Trigger-At`, kept by the cluster, as an actor
   method's `triggerAt` is on its route), so any
   HTTP client, or Effect code through `Http.provider(url)`, reaches the
-  actors and functions through any runner with the whole client API.
+  actors and functions through any runner with the whole client API; an
+  `Idempotency-Key` header not empty makes the call one per (actor,
+  method, key) within the receipt retention, as on every provider
+  (decision 714: `test/same-key.ts`, its mutants
+  `test/same-key-mutants.mjs`).
 
 `host`'s types check the program is whole, as Golem's and Cloudflare's do:
 `functions` must implement every function the actors call (and need nothing

@@ -656,6 +656,51 @@ yield* Ch.runDrain(c.watch().pipe(                 // streams too
 const key = yield* Effect.service(Idempotency.IdempotencyKey)
 ```
 
+A key you give makes a call of an actor's method one call (decision
+714), on every provider: the first call with a key is kept by (actor,
+method, key) for the receipt retention (`ShemProvider.ReceiptRetention`,
+24 hours unless set; a submission's own `Invocation.withRetention`).
+The law:
+
+- the same key while the first call runs attaches to it: it hears what
+  the call has emitted, then the rest, and the call's end;
+- the same key after its end hears the kept elements and the kept end,
+  and nothing runs again;
+- the same key past the retention is a new call, and runs;
+- the key is per method: the same key on another method, or another
+  actor, is another call; a submission (`.submit`) and a call with one
+  key are one call.
+
+A call that attaches and leaves does not end the call; the call is
+interrupted only when its first caller and every attached one has left.
+Only a key you give counts: `Idempotency.withIdempotencyKey`, an
+`Idempotency-Key` header that is not empty, or the CLI's
+`--idempotency-key`. The key an implementation runs under, its own or
+derived, is passed on to what it calls but makes no two of its calls
+one: an implementation that calls a method twice makes two calls.
+Shem's HTTP client sends a key it was not given as `Shem-Key`, which
+names the invocation and dedupes nothing. Function calls (ticket 140)
+and triggers (fire and forget, `Trigger-At`, timers; ticket 141) are
+not deduplicated by the key (decision 721).
+
+`TestRuntime` keeps the law too: a key given to `invoke`, or by Effect
+code through `messageClient` (`Idempotency.withIdempotencyKey`), makes
+the call one per (actor, method, key), kept for the runtime's
+`receiptRetention` (24 hours unless set, in milliseconds) on its own
+clock, so a test reaches both sides of the retention with `advance`:
+
+```ts
+const rt = new TestRuntime().register(counter)
+rt.receiptRetention = 1000
+const m = Counter.methods.next
+const next = () => { rt.invoke(id, m, undefined, "k"); rt.run() }
+next()             // 1
+rt.advance(999)
+next()             // 1: the kept end
+rt.advance(1)
+next()             // 2: past the retention, a new call
+```
+
 Requests an actor makes while handling an invocation get keys derived
 from its key and how many requests it made before, so replays, and calls
 retried with the same key, derive the same keys. A key travels as the
@@ -1208,7 +1253,9 @@ nothing, so making it again is as safe as making it the first time, for
 any method (it is `Unavailable` again until code that serves it runs).
 One with `ran: true` may have had its effects, so make it again only if
 the method is idempotent, or with the same idempotency key
-(`Idempotency.withIdempotencyKey`): an `Unconfirmed` call, or one passed
+(`Idempotency.withIdempotencyKey`), which makes it the same call: run
+once, its end heard by the retry ([Idempotency keys](#idempotency-keys)).
+An `Unconfirmed` call, or one passed
 on, is retried so, never blindly. On the wire and over HTTP the end
 carries them all (`{ _tag: "Unavailable", kind, name, reason, ran,
 via? }`). Every provider gives the same pair for the same case, as
@@ -1888,7 +1935,10 @@ streams, so `Http.verified`, which reads a whole body, cannot check it.
 `Invocation.attach` work through it, and a call that receives streams
 its elements as the request's body, which needs a `fetch` that sends a
 body as it is made (Node's does). An
-`Idempotency-Key` header becomes the invocation's key. A client that
+`Idempotency-Key` header becomes the invocation's key, and one not empty
+makes the call one per (actor, method, key) within the receipt retention
+([Idempotency keys](#idempotency-keys)); `Shem-Key`, which
+`Http.provider` sends for a key not given, only names it. A client that
 goes away (cancels the stream, aborts the request) interrupts the
 invocation. A request with `Prefer: respond-async` to a method that does
 not stream is fire and forget: 202 once its invocation is kept by the
@@ -2514,11 +2564,12 @@ shem skill --path                              # the skill for coding agents' fo
   header names (never values) and file.
 - **Idempotency.** Each call carries a key, fresh unless
   `--idempotency-key` (or `-H 'Idempotency-Key: ...'`, not both) gives
-  it. Shem passes it to the implementation and does not deduplicate by
-  it: the same key twice is two calls. A call cut off (a signal, a
-  connection lost after sending) prints its key on stderr, so a retry
-  with it lets an implementation that keys its effects by it do them
-  once.
+  it. A key given is the call's: an actor's method called again with it
+  within the receipt retention is the same call, which runs once and
+  whose end the retry hears ([Idempotency keys](#idempotency-keys)); a
+  fresh key is a new call. A call cut off (a signal, a connection lost
+  after sending) prints its key on stderr, so a retry with it hears the
+  first call's end rather than run it again.
 - **`--provider`** chooses where a module without its provider runs: `memory`
   (this process; nothing outlives the command, said on stderr), `sqlite`
   (`ShemProvider.persistent` over `.shem/store.db` beside the package.json

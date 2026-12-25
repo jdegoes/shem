@@ -17,6 +17,11 @@
  * - D6 pending requests whose argument the new Schemas do not read: to an actor type hosted only after the deploy, and
  *   to a function implemented again: each request ends `Unavailable`, which its calling actor's handler hears.
  *
+ * - D7 the same key across a deploy (decision 714): a call v1 ran with a key, made again with it under the new code,
+ *   hears the kept end and runs nothing; a stream v1 opened with a key, made again with it under the new code while it
+ *   runs, attaches to it (it hears the element v1 emitted before it, then the rest), and once it has ended, again, hears
+ *   its kept elements and end.
+ *
  * Before ticket 13, D3 and D4 answered interruption, D5's receipt waited for ever, and D6's requests ended interrupted.
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -25,7 +30,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Cause, Effect, Exit, Layer, Logger } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Http, Invocation, ShemProvider } from "../src/shem/index.js"
+import { Actor, Http, Idempotency, Invocation, ShemProvider } from "../src/shem/index.js"
 import type { Receipt } from "../src/shem/internal/launch.js"
 import { Caller, caller, Counter, CounterLess, counter, describe, f1, f1Started, f2, Holder, holder, target2, type Version } from "./deploys-app.js"
 import { tempDir } from "./temp.js"
@@ -168,6 +173,31 @@ const pending = Effect.gen(function* () {
   }), ctx as never)))
 })
 
+/** D7: the same key is the same call across a deploy, after its end and during its run (decision 714). */
+const sameKey = Effect.gen(function* () {
+  const store = fresh()
+  const k = (key: string) => <A, E, R>(e: Effect.Effect<A, E, R>) => Idempotency.withIdempotencyKey(e, key)
+  const first = yield* deployed("v1", store, Effect.gen(function* () {
+    const c = Actor.client(Counter)(id)
+    assert.equal(yield* k("add-1")(c.add({ by: 5 })), 5)
+    const watch = yield* k("watch-1")(c.watch.submit())
+    yield* c.push({ x: 1 })
+    return watch
+  }))
+  yield* deployed("compatible", store, Effect.gen(function* () {
+    const c = Actor.client(Counter)(id)
+    assert.equal(yield* k("add-1")(c.add({ by: 5 })), 5, "the same key after the end, across the deploy: the kept end, not a second run")
+    assert.equal(yield* c.get(), 5, "it ran once")
+    const retry = yield* k("watch-1")(c.watch.submit())
+    yield* c.push({ x: 2 })
+    yield* c.stop()
+    assert.deepEqual(yield* within(attached(first)), { elements: [1, 200], end: "ok 100" }, "the stream v1 opened")
+    assert.deepEqual(yield* within(attached(retry)), { elements: [1, 200], end: "ok 100" }, "the same key during the run, across the deploy: attached to it, told what it emitted before")
+    const after = yield* k("watch-1")(c.watch.submit())
+    assert.deepEqual(yield* within(attached(after)), { elements: [1, 200], end: "ok 100" }, "the same key after its end: its kept elements and end")
+  }))
+})
+
 await Effect.runPromise(Effect.gen(function* () {
   yield* check("D1 compatible (a field added): moved by the deploy, it runs the new code; the state, an open invocation and an open stream go on under it", newestWins("compatible"))
   yield* check("D2 renamed by a transform: the same, the state read through the transform", newestWins("renamed"))
@@ -176,5 +206,6 @@ await Effect.runPromise(Effect.gen(function* () {
   yield* check("D4 a field's type changed: not hosted (Unavailable), then v1 deployed back reads it", refused("incompatible", "v1"))
   yield* check("D5 a method removed: its open invocation, and a new call over HTTP, die with Unavailable; the rest goes on", removedMethod)
   yield* check("D6 pending requests whose argument the new Schemas do not read end Unavailable, to an actor and to a function", pending)
+  yield* check("D7 the same key across a deploy is the same call: after its end it hears the kept end, during its run it attaches", sameKey)
 }))
 process.exit(failed ? 1 : 0)
