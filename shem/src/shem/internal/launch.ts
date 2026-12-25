@@ -456,6 +456,20 @@ export const receiptNotFound = (actor: ActorId<string> | undefined, method: stri
  * Layer is built.
  */
 export const RefusedTurnWait = Context.Reference<Duration.Input | undefined>("shem/RefusedTurnWait", { defaultValue: () => undefined })
+/**
+ * How long an actor of a memory or SQLite provider stays in memory with no open work (no invocation it serves, no
+ * request it waits on but a sleep) before it is let go (ticket 33): on SQLite its snapshot is the store's, on memory one
+ * kept for it; its next message restores it from there, as Effect Cluster passivates an idle entity and Cloudflare and
+ * Golem evict an idle object or agent. A timer it set still fires, and wakes it. 5 minutes by default, as Effect
+ * Cluster's actor entities. Read as the provider's Layer is built.
+ */
+export const IdleTime = Context.Reference<Duration.Input>("shem/IdleTime", { defaultValue: () => "5 minutes" })
+/** An `IdleTime` in milliseconds; one that is not a finite duration of zero or more is refused, naming it. */
+export const idleTimeOf = (given: Duration.Input): number => {
+  const d = Duration.fromInput(given)
+  if (Option.isNone(d) || !Duration.isFinite(d.value) || Duration.isNegative(d.value)) throw new Error(`ShemProvider.IdleTime ${shown(given)} is not a finite duration of zero or more`)
+  return Duration.toMillis(d.value)
+}
 /** A `RefusedTurnWait` in milliseconds, `lease` where it is unset. */
 export const refusedTurnWaitOf = (given: Duration.Input | undefined, lease: Duration.Input = DEFAULT_LEASE): number =>
   Duration.toMillis(Duration.fromInputUnsafe(given ?? lease))
@@ -580,10 +594,10 @@ const logging = Effect.map(Effect.all([Effect.service(Logger.CurrentLoggers), Ef
   ([loggers, toStderr, least]) => <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(
     Effect.provideService(Logger.CurrentLoggers, loggers), Effect.provideService(Logger.LogToStderr, toStderr), Effect.provideService(References.MinimumLogLevel, least)))
 type Logging = Effect.Success<typeof logging>
-const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTION, maxRetention: number = MAX_RECEIPT_RETENTION, refusedTurnWait = refusedTurnWaitOf(undefined), logged?: Logging): Provider => {
+const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTION, maxRetention: number = MAX_RECEIPT_RETENTION, refusedTurnWait = refusedTurnWaitOf(undefined), logged?: Logging, idleTime = idleTimeOf("5 minutes")): Provider => {
   checkRetentions("ShemProvider", retention, maxRetention)
   const core = coreFunctions()
-  const sys = new LocalSystem(store, retention)
+  const sys = new LocalSystem(store, retention, idleTime)
   if (logged !== undefined) sys.fork = (effect) => Effect.runFork(logged(effect))
   sys.refusedTurnWait = refusedTurnWait
   const pubsub = Effect.runSync(PubSub.unbounded<ProviderEvent>())
@@ -716,14 +730,14 @@ export const SYSTEM: unique symbol = Symbol.for("shem/internal/system") as never
 /** The in-memory provider: one process, actor hosts over a queue. */
 export const memory: Layer.Layer<ShemProvider> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(ReceiptRetention), Effect.service(MaxReceiptRetention)]), ([retention, max]) =>
   // when the provider goes, so do its timers
-  Effect.acquireRelease(Effect.map(Effect.all([Effect.service(RefusedTurnWait), logging]), ([wait, logged]) => makeProvider(undefined, receiptRetentionMillis(retention), receiptRetentionMillis(max), refusedTurnWaitOf(wait), logged)), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.()))))
+  Effect.acquireRelease(Effect.flatMap(Effect.all([Effect.service(RefusedTurnWait), logging, Effect.service(IdleTime)]), ([wait, logged, idle]) => Effect.sync(() => makeProvider(undefined, receiptRetentionMillis(retention), receiptRetentionMillis(max), refusedTurnWaitOf(wait), logged, idleTimeOf(idle)))), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.()))))
 /** The in-memory runtime with actor state in a `Store` (memory or SQLite):
  *  actors survive a restart of the provider, and their pending work resumes. */
-export const persistent: Layer.Layer<ShemProvider, never, Store> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(Store), Effect.service(ReceiptRetention), Effect.service(MaxReceiptRetention), Effect.service(RefusedTurnWait), logging]), ([store, retention, max, wait, logged]) =>
+export const persistent: Layer.Layer<ShemProvider, never, Store> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(Store), Effect.service(ReceiptRetention), Effect.service(MaxReceiptRetention), Effect.service(RefusedTurnWait), logging, Effect.service(IdleTime)]), ([store, retention, max, wait, logged, idle]) =>
   // when the provider goes (a restart), its timers stop here; the store keeps them for the next one
   // (once what it writes as it starts is made: refused, at once or later, the Layer fails, the provider stopped)
   Effect.acquireRelease(Effect.suspend(() => {
-    const p = makeProvider(store, receiptRetentionMillis(retention), receiptRetentionMillis(max), refusedTurnWaitOf(wait), logged)
+    const p = makeProvider(store, receiptRetentionMillis(retention), receiptRetentionMillis(max), refusedTurnWaitOf(wait), logged, idleTimeOf(idle))
     const stop = Effect.sync(() => (p as { readonly stop?: () => void }).stop?.())
     return Effect.as(Effect.onError((p as unknown as { readonly [SYSTEM]: LocalSystem })[SYSTEM].opened, () => stop), p)
   }), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.()))))

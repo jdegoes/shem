@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-18
-updated: 2026-12-20
+updated: 2026-12-25
 decisions: []
 resolution: null
 closed_by: null
@@ -266,3 +266,47 @@ alone, quiet, on 2026-12-20 at 22:09 and 22:10. Logs:
 - `npm test` in code/shem-cluster passes alone at its default width three
   times in a row, with the load recorded.
 - ADV66-1's and held-bound-http's causes are stated, with the fix commits.
+
+## Log
+
+- 2026-12-25: pre-read was reported hung three times in a row in
+  shem-cluster's `npm test` on branch `t125-134-33`, once on base
+  (1ca44637, origin/main then, with no ticket 33 change):
+  `~/.tmp/agent-a823-logs/cluster-test.log`, `cluster-test2.log` and
+  `cluster-base-full.log`. Each says "printed nothing for 204 s", its
+  hang report "open handles: Immediate x1", and reports 0.0 s CPU over
+  about 205 s. When it passed (a 24-file run on base,
+  `cluster-base.log`), it took 141.2 s with 5.8 s CPU. A run doing about
+  6000 commits, as this ticket explains, would use CPU. So it may block
+  rather than run slowly: a synchronous SQLite call waiting on a lock
+  uses no CPU. Unverified: a killed child's CPU may simply not be
+  counted. The coordinator asked for it to be filed as a high-priority
+  hang; a ticket number is to come.
+- 2026-12-25: the full shem-cluster `npm test`, with ticket 33's change and on
+  base (1ca44637), logs in `~/.tmp/agent-a823-logs/`: `cluster-test2.log`
+  (load 14 to 17) and `cluster-base-full.log` (load 11 to 25). Base failed 21
+  suites (shard-move, fencing, ticket31, gates-derive, adversarial67,
+  audit4-end-kill, sqlite-one-writer, ticket27-end, ticket30, mid-call-bound,
+  ticket21, ticket28, ticket25, store-busy, ticket27, audit6-stall,
+  lease-lapse, held-bound-http, adversarial66, start-bound, pre-read hung).
+  With the change those 21 failed, plus ticket67 and ticket70 (ECONNRESET in
+  the tests' own `fetch`, ticket 123) and output-gate. A 24-suite run on base
+  (`cluster-base.log`) failed 6 of them. The failing checks' words, on base:
+  SQ4 "took 26668 ms"; GD3 "the control: 0 commits asked through a gap their
+  asks could not miss (… ρ 0.96 …)"; GD6 "the other held the file 0.849 of the
+  time, not about half"; ticket 28 "liveness: no verdict, probe too sparse";
+  ticket 25 "it ran with no runner"; HB-CH1 "Operation timed out after '2m'";
+  shard move "Fwd a1.relay had not ended 55 s after it began".
+- output-gate's CU ("did not end within 10000 millis"), the one
+  failure over the memory provider that base did not show: alone, it
+  passed 3 of 3 on base and 2 of 3 with the change (`og-base.log`,
+  `og-change.log`); CU's child alone passed 10 of 10 on base and 9 of 10
+  with the change (`cu10-base.log`, `cu10-change.log`). A probe timing
+  each step (a copy of the built test, removed after) found the body
+  the same on both: memory done at 1.42 s, SQLite at 2.84 to 3.06 s,
+  Cluster at 7.03 to 7.26 s (base 7.03 to 7.20 s), of the check's
+  10 s bound; the Cluster part, 4.2 s, waits mostly on the later
+  message after the store recovers. So CU spends 70% of its fixed bound
+  when quiet and fails when load stretches it. Its bound should be
+  derived from its waits (`RefusedTurnWait` 300 ms, four
+  `4 × WAIT + 2000` waits), not fixed.

@@ -1,9 +1,9 @@
 ---
 id: 143
-title: "Two core checks fail under load: ADV79-1's short sleep, flue F4's silent exit"
+title: "Checks that fail under load: ADV79-1's short sleep, flue F4's silent exit, T71-CF1's listing"
 state: open
 kind: bug
-area: [core, provider-memory]
+area: [core, provider-memory, provider-cloudflare, tests]
 assignee: unassigned
 created: 2026-12-24
 updated: 2026-12-24
@@ -60,3 +60,19 @@ calls, `take(2)` never completes, and with nothing else on the event
 loop Node exits 0 with the join still pending. The fix is to wait for
 the subscription itself (or subscribe in scope before calling), not a
 longer sleep; and a pending test should fail by name, not exit 0.
+
+## Also: T71-CF1 lists no timer under load
+
+Seen in shem-cloudflare's `npm test` on the same branch, with ticket
+33's change in core (which Cloudflare does not run) and the load
+average at 18 (log `~/.tmp/agent-a823-logs/cf-test3.log`, line 8092);
+it also failed in a run during ticket 125 that was invalid for other
+reasons. `listed.calls` held no timed call where three were expected.
+
+T71-CF1 (code/shem-cloudflare/test/ticket71-timers.mjs:124) sets three
+timers due 2500 ms ahead, then makes three more requests and the
+listing. Hypothesis (unverified): under load those steps take longer
+than 2500 ms, the timers fire first, and the listing is rightly empty.
+The fix is to set the time from a bound the steps cannot reach, or to
+check from the Worker's timestamps that the listing came before the
+time, not a longer lead alone.

@@ -125,6 +125,7 @@ What Shem keeps, whatever the store:
 | a timer, a `triggerAt` call | stored, fired after a restart; cancellable |
 | a trigger | kept until its actor has applied it (persistent) |
 | a receipt | kept in the store; any process over it attaches or cancels it |
+| an idle actor | let go after `IdleTime`, restored on its next message |
 
 With `ShemProvider.memory`, timers go with the provider: when its scope
 ends, so do they.
@@ -161,6 +162,14 @@ interrupted at once (a receiving function waits for no more input, a
 model's stream stops), and nothing of the call is kept. See
 [Durability](/docs/guides/durability/) for receipts, saved actor ids and
 what is kept.
+
+An actor with no open work (no invocation it serves, no request it
+waits on but a sleep, no message for it not yet applied) leaves memory
+after `ShemProvider.IdleTime`, 5 minutes unless you provide another, as
+an Effect Cluster entity is passivated. On `persistent` its snapshot is
+the store's; on `memory` one is kept for it in the process. Its next
+message, or a timer it set falling due, restores it as it left it. See
+[the providers' overview](/docs/providers/#idle-actors).
 
 ## Callers outside
 

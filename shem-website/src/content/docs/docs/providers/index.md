@@ -148,6 +148,23 @@ Shem store write refuses a turn: an actor's state is kept by Golem's
 oplog, and a turn cut short is retried by Golem, its caller hearing the
 run kept and its state applied once.
 
+### Idle actors
+
+An actor with no open work leaves memory on every provider, and its
+next message restores it from its snapshot, so idle actors cost no
+memory. Effect Cluster passivates its entity, Cloudflare evicts its
+object, Golem its agent, and memory and SQLite let its host go after
+`ShemProvider.IdleTime` (5 minutes by default). Open work holds an
+actor: an invocation it serves, a request it waits on (but a sleep),
+or a message for it not yet applied. A timer it set stays with the
+provider and wakes it. Its state is as it left it:
+
+```ts
+// memory and SQLite: let idle actors go after a minute
+app.pipe(Layer.provideMerge(ShemProvider.memory),
+  Layer.provide(Layer.succeed(ShemProvider.IdleTime, "1 minute")))
+```
+
 ## What runs where
 
 Effect programs (clients, `create`, `trigger`, `submit`, receiving

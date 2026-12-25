@@ -252,7 +252,7 @@ export class LocalSystem {
    *  follower of an invocation called from outside sees of it. */
   observer?: (event: { readonly actor: string; readonly wire: Wire["t"]; readonly handle?: string; readonly method?: string; readonly end?: CallEnd; readonly toCaller?: true }) => void
 
-  constructor(readonly store?: SystemStore, readonly receiptRetention: number = RECEIPT_RETENTION) {
+  constructor(readonly store?: SystemStore, readonly receiptRetention: number = RECEIPT_RETENTION, readonly idleTime: number = 5 * 60_000) {
     // (a store that cannot list its ids: the actors it holds, from their index entries; each entry is written once and
     // never removed, so the first missing number ends the list)
     if (store && store.ids === undefined) {
@@ -516,6 +516,7 @@ export class LocalSystem {
     if (this.dropRetry !== undefined) { clearTimeout(this.dropRetry); this.dropRetry = undefined }
     if (this.clientsRetry !== undefined) { clearTimeout(this.clientsRetry); this.clientsRetry = undefined }
     if (this.sweep !== undefined) { clearTimeout(this.sweep.timer); this.sweep = undefined }
+    if (this.idleSweep !== undefined) { clearTimeout(this.idleSweep.timer); this.idleSweep = undefined }
     this.blocked.clear()
     this.blockedPause.clear()
     for (const t of this.refusedCalls.values()) if (t !== "told") clearTimeout(t)
@@ -532,6 +533,61 @@ export class LocalSystem {
     for (const l of open) l.end({ _tag: "Interrupt" })
   }
   private stopped = false
+  /** Without a store: what is kept of each actor let go idle (ticket 33), its snapshot as a store would hold it, until
+   *  its next message restores it. */
+  private readonly suspended = new Map<string, string>()
+  /** An actor's snapshot as kept: the store's, or, without one, what was kept of it as it was let go idle. */
+  private savedOf(k: string): string | undefined { return this.store !== undefined ? this.store.load(k) : this.suspended.get(k) }
+  /** When each actor in memory last had a message delivered (ms), and the sweep that lets go of idle ones, armed for the
+   *  earliest that may be (ticket 33). */
+  private readonly lastActive = new Map<string, number>()
+  private idleSweep: { readonly at: number; readonly timer: ReturnType<typeof setTimeout> } | undefined
+  /** Actors let go idle so far (tests). */
+  readonly letGo = { count: 0 }
+  /** A message delivered to actor `k`: it is active now, and the idle sweep is armed for it. */
+  private active(k: string): void {
+    const now = Date.now()
+    this.lastActive.set(k, now)
+    this.armIdle(now + this.idleTime)
+  }
+  private armIdle(at: number): void {
+    if (this.stopped || (this.idleSweep !== undefined && this.idleSweep.at <= at)) return
+    if (this.idleSweep !== undefined) clearTimeout(this.idleSweep.timer)
+    const timer = setTimeout(() => { this.idleSweep = undefined; this.sweepIdle() }, Math.min(Math.max(0, at - Date.now()), MAX_WAIT))
+    ;(timer as { unref?: () => void }).unref?.()
+    this.idleSweep = { at, timer }
+  }
+  /**
+   * Each actor in memory with no message for `idleTime` and no open work let go (ticket 33): its host goes, with what
+   * the system kept for it (`forget`); its snapshot stays where it is kept, the store's (saved with its last turn), or,
+   * without a store, kept here; its next message restores it (`hostOrThrow`). An actor is held while it has open work:
+   * an invocation it serves or a request it waits on (but a sleep, whose timer the system keeps, and which wakes it); a
+   * message for it queued, being delivered, held behind a refused one or waiting for room; or elements it numbered for
+   * a caller or callee not yet held there. Nothing is let go while a write is in flight (the gate) or a drain runs; the
+   * sweep comes back for the rest.
+   */
+  private sweepIdle(): void {
+    if (this.stopped) return
+    const now = Date.now()
+    if (this.draining || this.gateClosed) { this.armIdle(now + Math.max(1, Math.min(this.idleTime, 1_000))); return }
+    const queued = new Set<string>()
+    for (const [to] of this.queue) if (to.kind === "actor") queued.add(keyOf({ actor: to.actor, key: respelled(this.impls.get(to.actor)?.definition, to.key) }))
+    // (what the system keeps for an actor's invocations and requests is trimmed as its turns are saved, `saving`, and
+    // an idle one serves and waits on nothing: elements still to be sent a submitted invocation's record hold it)
+    const holding = (k: string): boolean => [...this.toClients.values()].some((e) => e.callee === k && e.wires.length > 0)
+      || [...this.roomWaits.keys()].some((rk) => rk.startsWith(`${k}\u0000`)) || this.blocked.has(k)
+    let next = Infinity
+    for (const [k, h] of [...this.hosts]) {
+      const at = (this.lastActive.get(k) ?? now) + this.idleTime
+      if (at > now) { next = Math.min(next, at); continue }
+      if (!h.idle() || queued.has(k) || this.delivering?.[0].kind === "actor" && keyOf(this.delivering[0]) === k || holding(k)) { next = Math.min(next, now + this.idleTime); continue }
+      if (this.store === undefined) this.suspended.set(k, JSON.stringify(h.snapshot()))
+      this.forget(k)
+      this.lastActive.delete(k)
+      this.letGo.count++
+    }
+    if (next !== Infinity) this.armIdle(next)
+  }
   /** Timers fired whose wires have not been applied yet (still saved with the pending ones). */
   private readonly firing = new Map<string, Timer>()
   /** Triggered requests sent and not yet applied, saved in the store when there is one. */
@@ -772,8 +828,10 @@ export class LocalSystem {
     if (running) return then(running)
     const impl = this.impls.get(id.actor)
     if (!impl) return then(undefined)
-    const saved = this.store?.load(k)
+    const saved = this.savedOf(k)
     if (saved !== undefined) {
+      // (one let go idle, without a store: restored from what was kept for it, which goes, ticket 33)
+      this.suspended.delete(k)
       const snap = JSON.parse(saved) as Saved
       // (what the system keeps with an actor's snapshot: the elements it sent its callers and has not seen held, the
       // elements its own requests have had)
@@ -1231,12 +1289,14 @@ export class LocalSystem {
     // the key respelled through its definition (an id may come in an argument, spelled as its sender spelled it)
     const id = { actor: to.actor, key: respelled(this.impls.get(to.actor)?.definition, to.key) } as ActorId<string>
     if (wire.t === "init") {
+      this.active(keyOf(id))
       // (a creation, observed as every other wire delivered: ticket 68)
       this.observer?.({ actor: keyOf(id), wire: "init" })
-      if (!this.hosts.has(keyOf(id)) && this.store?.load(keyOf(id)) === undefined) this.pendingInit.set(keyOf(id), wire.argument)
+      if (!this.hosts.has(keyOf(id)) && this.savedOf(keyOf(id)) === undefined) this.pendingInit.set(keyOf(id), wire.argument)
       return this.host(id, () => then(false))
     }
     const k = keyOf(id)
+    this.active(k)
     // (behind a delivery the store refused: held, in order, until it is retried)
     const blocked = this.blocked.get(k)
     if (blocked) { blocked.push([to, wire, kept]); return then(true) }
@@ -1546,7 +1606,7 @@ export class LocalSystem {
   /** Whether an actor exists (running, stored, or an argument id): `done`, once it is known. */
   ensure(id: ActorId<string>, done: (exists: boolean) => void): void { this.whenOpen(() => { this.host(id, (h) => { this.run(); done(h !== undefined) }) }) }
   /** Whether a created id was created (its init recorded), whether or not its actor could start. */
-  created(id: ActorId<string>): boolean { const k = keyOf(id); return this.hosts.has(k) || this.pendingInit.has(k) || this.store?.load(INIT + k) !== undefined }
+  created(id: ActorId<string>): boolean { const k = keyOf(id); return this.hosts.has(k) || this.suspended.has(k) || this.pendingInit.has(k) || this.store?.load(INIT + k) !== undefined }
 
   /** A trigger from Effect code: an invocation no caller waits on (a refused turn holds and retries it, as any wire no
    *  caller waits on; opened as a call, a refused turn answered its handle "interrupted" and it was lost, adversarial
@@ -1787,7 +1847,7 @@ export class LocalSystem {
     const k = keyOf(id)
     let snapshot: HostSnapshot | undefined
     if (this.store) { const saved = this.store.load(k); if (saved !== undefined && saved !== "") snapshot = JSON.parse(saved) as HostSnapshot }
-    else snapshot = this.hosts.get(k)?.snapshot()
+    else { const kept = this.suspended.get(k); snapshot = kept !== undefined ? JSON.parse(kept) as HostSnapshot : this.hosts.get(k)?.snapshot() }
     if (snapshot === undefined) return undefined
     // (a timed trigger still armed with its timer's id, ticket 71; one firing is no longer cancellable)
     const mine = (t: Timer) => t.to.kind === "actor" && t.to.actor === id.actor && t.to.key === id.key
@@ -1813,7 +1873,7 @@ export class LocalSystem {
     const store = this.store
     if (store === undefined) {
       const keys = new Set<string>()
-      for (const k of [...this.hosts.keys(), ...this.pendingInit.keys(), ...this.stamps.keys()]) if (k.startsWith(prefix)) keys.add(k)
+      for (const k of [...this.hosts.keys(), ...this.suspended.keys(), ...this.pendingInit.keys(), ...this.stamps.keys()]) if (k.startsWith(prefix)) keys.add(k)
       return [...keys].map((k) => {
         const s = this.stamps.get(k)
         return listed(k.slice(prefix.length), s === undefined ? [] : [s as Stamps], s?.turn)

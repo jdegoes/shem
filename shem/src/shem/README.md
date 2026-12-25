@@ -822,6 +822,34 @@ const call = yield* Invocation.attach(Counter)(receipt)   // any process
 const ended = yield* Invocation.cancel(Counter)(receipt)  // {cancelled, end}
 ```
 
+### Idle actors
+
+An actor with no open work leaves memory, on every provider, and its
+next message restores it from its snapshot. Effect Cluster passivates
+its entity, Cloudflare evicts its object, Golem its agent; memory and
+SQLite let its host go after `ShemProvider.IdleTime` (a
+`Context.Reference`, 5 minutes by default, as Effect Cluster's actor
+entities):
+
+```ts
+const env = app.pipe(Layer.provideMerge(ShemProvider.persistent),
+  Layer.provide(ShemProvider.sqliteStore("shem.db")),
+  Layer.provide(Layer.succeed(ShemProvider.IdleTime, "1 minute")))
+```
+
+- **Only idle actors go.** Open work holds an actor: an invocation it
+  serves, a request it waits on (but a sleep), a message for it queued,
+  being delivered or held behind a refused one, a turn waiting for its
+  caller's room, or elements still to be sent a submitted invocation's
+  record.
+- **Nothing is lost.** On SQLite its snapshot is the store's, saved with
+  its last turn; on memory one is kept for it. Its next message finds
+  its state as it left it: going idle and coming back is not seen in
+  any answer, only in what the process holds (`shem actors` and
+  `shem inspect` list and read it as before).
+- **A timer wakes it.** A sleep or timed trigger stays with the
+  provider, and restores the actor when it falls due.
+
 ### Receipts and their retention
 
 A receipt's record is kept while its invocation runs and for the

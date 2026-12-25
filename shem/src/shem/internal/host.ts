@@ -323,6 +323,12 @@ export class ActorHost {
    *  invocation is answered no end by the actor, so a provider whose caller keeps a record of the end (a submitted
    *  invocation's) writes the interruption there itself (ticket 20). */
   callerOf(handle: string): Address | undefined { return own(this.incoming, handle)?.caller }
+  /** Whether this actor has no open work (ticket 33): no invocation it serves, and no request it waits on but its
+   *  sleeps (a timer alone waits in the provider, and wakes it). A provider may let such an actor go from memory. */
+  idle(): boolean {
+    if (Object.keys(this.incoming).length > 0) return false
+    return Object.values(this.outgoing).every((o) => o.request.owner === "" && o.request.name === "shem.sleep")
+  }
   /** Process one wire addressed to this actor. */
   receive(wire: Wire): void {
     switch (wire.t) {

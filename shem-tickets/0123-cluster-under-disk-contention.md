@@ -284,3 +284,8 @@ in, a `[200]` that remains would be a real loss and a product defect.
   commit) while other agents' Cluster mutants, a Golem server and rustc
   builds loaded the machine (load average 13.7). Stopped; log at
   `~/.tmp/agent-a823-logs/cluster-test.log`.
+- 2026-12-24 (ticket 33's run, load average about 9): T67-CL1 died of
+  `TypeError: fetch failed (cause: Error: read ECONNRESET)` from the
+  test's own raw `fetch` (ticket67.ts:49 and :54), the same pattern as
+  T65-CL1 and T71-CL1, which ticket 134's fix to `Http.provider` does not
+  touch. Log `~/.tmp/agent-a823-logs/cluster-test2.log`, line 262.
