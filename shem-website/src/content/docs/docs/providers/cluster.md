@@ -458,6 +458,11 @@ says which.
   with its fenced call. A runner's HTTP port writes the answer only as
   the client takes it, so an HTTP client that does not read holds the
   actor back too.
+- An attachment waiting through one runner's HTTP port answers
+  `409 {"interrupted": true}` when its call is cancelled through
+  another's, and a runner's port answers a request sent on a pooled
+  connection as its idle timer runs, never a reset
+  ([A reset connection](/docs/guides/http#a-reset-connection)).
 - Shem's `Store` is a SQLite file the runners share: one machine, or a
   shared filesystem SQLite trusts.
 - A call from Effect code waits at most its first-call bound for a

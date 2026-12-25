@@ -1,15 +1,15 @@
 ---
 id: 117
 title: "Cluster: a request to a runner's HTTP API can end in a reset connection, not a typed end (a receipt attachment, ticket70; a timer cancel's check, ticket71)"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster]
-assignee: unassigned
+assignee: agent
 created: 2026-12-20
-updated: 2026-12-20
-decisions: []
-resolution: null
-closed_by: null
+updated: 2026-12-25
+decisions: [782]
+resolution: fixed
+closed_by: decision 782
 ---
 
 ## Problem
@@ -135,3 +135,67 @@ interrupted or times out under load, instead of writing a typed answer.
 - ticket71's reset is traced too: which request, and whether it has the
   same cause as ticket70's. Both of its HTTP callers end with a typed
   answer.
+
+## Resolution (2026-12-25)
+
+The cause, traced: Node's own keep-alive timer, not the cancel and not
+an interruption. Cluster's full suite ran with a preload that recorded
+every server and client socket's history and the stack of whoever
+destroyed a server socket (`net.server.socket`,
+`http.server.request.start` and `response.finish`, undici's
+`sendHeaders` and `request:error`; build output only). Its one reset,
+in ticket70, times in ms from the test's start:
+
+| ms | Event |
+| --- | --- |
+| 5691 | the client sends the submit on a new connection |
+| 6144 | A's server finishes the submit's response; the connection idles |
+| 22327 | the client sends the waiting attachment on that pooled connection |
+| 22332 | A's server destroys it: Node's `socketOnTimeout`, from a timer |
+| 22334 | the attachment fails `read ECONNRESET` |
+
+The process had stalled about 16 s past the connection's 6 s keep-alive
+timeout (5 s and its 1 s buffer) under the suite's load. Node runs that
+timer in the event loop's timers phase, before the poll phase reads
+what has arrived, so the attachment, written as the loop resumed, was
+in the socket unread when Node destroyed it. The client's own idle
+timer (4 s) had not run for the same reason. The cancel through B came
+later and played no part. A deterministic repro: a request, then the
+loop blocked 7 s inside an I/O callback, then a request at once on the
+same connection, resets every time; blocked inside a timer instead, it
+does not (the poll phase reads the request first).
+
+The fix: `guardKeepAlive` (core, `internal/keep-alive.ts`) on every
+Node HTTP server Shem makes: `shem serve`'s (`cli/serve.ts`), a Cluster
+runner's HTTP port (`listen`) and the Cluster example's admin port
+(`src/main.ts`). With a `timeout` listener Node leaves an idle
+connection to the server. The guard closes it a turn later
+(`setImmediate`, after the poll phase), and only if it read no byte
+meanwhile. A request that came in is served, and its answer restarts
+the connection's keep-alive timer.
+
+Checks, each failing before the fix:
+
+- core `test/keep-alive.ts`, on `shem serve`'s server with a 300 ms
+  keep-alive timeout: KA0 (a plain Node server resets the request, so
+  the shape reaches the race), KA1 (the request is answered) and KA2
+  (an idle connection still closes, never before its timeout). Mutants
+  (`test/keep-alive-mutants.mjs`), each caught by name: the guard left
+  out of `shem serve` and closing at once (KA1), never closing (KA2),
+  and a self-test left uncaught.
+- Cluster `test/keep-alive.ts`, KAC1, on a runner's HTTP port with
+  Node's timeouts and a 7 s stall: answered. Mutant
+  (`test/keep-alive-mutants.mjs`): the port without the guard, caught
+  by name.
+
+ticket71: its reset did not recur in the traced run, so which of its
+requests was reset is still not named. Every request in it goes to a
+runner's HTTP port, as in ticket70, and its error has the same shape
+(`read ECONNRESET` from fetch). The only server-side reset found on
+that port is this one. KAC1 checks the port for every route, since the
+guard runs before any route. This is inference, not a trace.
+
+The guide already said what a waiting attachment answers after a
+cancel. It now names the case of a cancel through another runner
+(`409 {"interrupted": true}`) and the servers' keep-alive law. The
+website's HTTP guide and Cluster page say the same.

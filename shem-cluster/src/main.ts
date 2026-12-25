@@ -9,6 +9,7 @@
  * which runner holds an entity (`GET /owner/<entity type>/<entity id>`).
  */
 import { createServer } from "node:http"
+import { guardKeepAlive } from "shem/internal/keep-alive"
 import { Effect, Layer } from "effect"
 import { Sharding } from "effect/cluster"
 import { NodeRuntime } from "@effect/platform-node"
@@ -31,13 +32,13 @@ const runner = host({
 /** `GET /owner/<type>/<id>`: whether this runner holds that entity's shard now. */
 const adminPort = admin === undefined ? Layer.empty : Layer.effectDiscard(Effect.gen(function* () {
   const sharding = yield* Sharding.Sharding
-  yield* Effect.acquireRelease(Effect.sync(() => createServer((req, res) => {
+  yield* Effect.acquireRelease(Effect.sync(() => guardKeepAlive(createServer((req, res) => {
     const [, what, type, id] = (req.url ?? "").split("/").map(decodeURIComponent)
     if (what !== "owner" || type === undefined || id === undefined) { res.writeHead(404); res.end(); return }
     const owned = sharding.hasShardId(sharding.getShardId(id as never, "default"))
     res.writeHead(200, { "content-type": "application/json" })
     res.end(JSON.stringify({ owned, type }))
-  }).listen(Number(admin))), (server) => Effect.sync(() => { server.closeAllConnections(); server.close() }))
+  })).listen(Number(admin))), (server) => Effect.sync(() => { server.closeAllConnections(); server.close() }))
 }))
 
 Layer.launch(adminPort.pipe(Layer.provideMerge(runner))).pipe(

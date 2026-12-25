@@ -217,6 +217,7 @@
     "adversarial129": {"oks": 4, "wall": 0.3, "cpu": 0.3, "kind": "cpu", "deadline": 204},
     "ticket134-reset": {"oks": 2, "wall": 0.5, "cpu": 0.3, "kind": "cpu", "deadline": 204},
     "ticket33-idle": {"oks": 3, "wall": 2, "cpu": 0.8, "kind": "cpu", "deadline": 204},
+    "keep-alive": {"oks": 3, "wall": 3, "cpu": 2.5, "kind": "timer", "deadline": 60},
     "rerun-one-run": {"oks": 6, "wall": 1.5, "cpu": 0.3, "kind": "timer", "deadline": 204},
     "held-bound": {"oks": 12, "wall": 0.8, "cpu": 0.9, "kind": "cpu", "deadline": 204},
     "held-bound-http": {"oks": 1, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204},

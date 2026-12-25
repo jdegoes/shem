@@ -427,6 +427,24 @@ yield* c.next().pipe(Effect.catchDefect((d) =>
     ? Effect.fail("unconfirmed" as const) : Effect.die(d)))
 ```
 
+Shem's own Node servers, `shem serve`'s and a Cluster runner's HTTP
+port, never reset a request a client sent on a pooled connection as
+the server's idle timer ran. Node runs that timer before it reads what
+arrived, so after the server's event loop stalls past it, Node's own
+server destroys the connection with the request unread. Shem's servers
+close an idle connection a turn later, and only if nothing came in:
+
+```ts
+const url = "http://localhost:8431/counter/a/next"
+const next = () => fetch(url, { method: "POST" })
+await next() // answered; fetch keeps the connection in its pool
+// (the server's event loop stalls past its 5 s keep-alive timeout)
+await next() // sent on the pooled connection: answered, not reset
+```
+
+Laws: a request read on a connection is answered on it; an idle
+connection still closes, at its timeout and a turn, never before.
+
 ## Webhooks
 
 `Http.verified(verify)` wraps any fetch handler so only verified requests

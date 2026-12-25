@@ -986,7 +986,10 @@ attaching to it, waits for it to end, and answers how it ended:
 (`{"result": ...}`, `{"error": ...}`, `{"interrupted": true}` or
 `{"defect": ...}`) and `cancelled` whether this cancel ended it. The
 law it keeps: once cancel has answered, every attach of the receipt,
-and every attachment still waiting, ends as `end` says. So for a call
+and every attachment still waiting, ends as `end` says, wherever each
+was made: on Effect Cluster an attachment waiting through one runner's
+HTTP port answers `409 {"interrupted": true}` when the cancel goes
+through another's. So for a call
 still running (before its turn, mid-turn, mid-stream, parked on a
 request, across a restart) `cancelled` is `true`, the end is
 interrupted and the actor serves the invocation no more; an attachment
@@ -1952,6 +1955,12 @@ an actor's call is a timer in its actor's object, a function's is kept
 in a function object with its alarm), or the Golem router (a Golem
 scheduled invocation: of the actor's agent for a method, of a new worker
 agent for a function).
+
+Shem's own Node servers (`shem serve`'s and a Cluster runner's HTTP
+port) close an idle keep-alive connection only once it is idle. A
+request sent on it as its idle timer runs, as one is after the server's
+event loop stalls past that timer, is read and answered, not reset;
+Node's own server would destroy the connection with the request unread.
 
 A connection that is reset before any answer (a server closing a
 pooled keep-alive connection as the next request goes out: `ECONNRESET`,

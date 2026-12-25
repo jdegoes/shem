@@ -86,6 +86,7 @@
  */
 import { refuseUnknownKeys } from "shem/internal/function"
 import { refuseNonObject, shown } from "shem/internal/options"
+import { guardKeepAlive } from "shem/internal/keep-alive"
 import { Cause, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PrimaryKey, Schema, Scope } from "effect"
 import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
@@ -4536,6 +4537,8 @@ const listen = (handle: (request: Request) => Promise<Response>, options: HttpOp
       res.end()
     }).catch((e) => { if (!res.headersSent) res.writeHead(500); res.end(String(e)) })
   })
+  // (an idle connection closed only once idle: a request sent on it as its timeout ran is read, not reset, ticket 117)
+  guardKeepAlive(server)
   server.once("error", (e) => resume(Effect.die(e)))   // (a port in use, say)
   server.listen(options.port, options.host ?? "0.0.0.0", () => resume(Effect.succeed(server)))
 }), (server) => Effect.callback<void>((resume) => { server.closeAllConnections(); server.close(() => resume(Effect.void)) }))

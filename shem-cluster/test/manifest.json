@@ -19,6 +19,7 @@
     "ticket68": {"oks": 1, "wall": 5, "cpu": 1.5, "kind": "timer", "deadline": 204},
     "ticket69": {"oks": 1, "wall": 5, "cpu": 1.5, "kind": "timer", "deadline": 204},
     "ticket70": {"oks": 1, "wall": 6, "cpu": 1.5, "kind": "timer", "deadline": 204},
+    "keep-alive": {"oks": 1, "wall": 10, "cpu": 8, "kind": "timer", "deadline": 60},
     "ticket71": {"oks": 1, "wall": 23, "cpu": 2.3, "kind": "timer", "deadline": 204},
     "ticket27": {"oks": 2, "wall": 22.4, "cpu": 2.3, "kind": "timer", "deadline": 204},
     "shard-move": {"oks": 1, "wall": 20.6, "cpu": 3.2, "kind": "timer", "deadline": 204},

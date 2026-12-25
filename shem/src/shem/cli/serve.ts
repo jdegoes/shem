@@ -31,6 +31,7 @@ import { runOf, started } from "./transport.js"
 import { inspectionPath, notEnabled } from "../internal/inspection.js"
 import type { Verifier } from "../Http.js"
 import { EVICT_PATH, front, RESTART_HEADER, RESTART_PATH, started as startedVersion } from "./versions.js"
+import { guardKeepAlive } from "../internal/keep-alive.js"
 
 /** Whether `serve` stopped as asked (a signal), its scope closed: `main` then exits 0, not 130. */
 let stoppedOnRequest = false
@@ -126,6 +127,8 @@ export const listening = (handle: (request: Request) => Promise<Response>, port:
         res.writeHead(500); res.end(String(e))
       })
     })
+    // (an idle connection closed only once idle: a request sent on it as its timeout ran is read, not reset, ticket 117)
+    guardKeepAlive(server)
     server.once("error", (e: NodeJS.ErrnoException) => {
       const why = e.code === "EADDRINUSE" ? "the port is in use" : e.code === "EACCES" ? "permission denied" : e.code === "EADDRNOTAVAIL" ? "this machine has no such address"
         : e.code === "ENOTFOUND" || e.code === "EAI_AGAIN" ? "no such host" : firstLine(e)
