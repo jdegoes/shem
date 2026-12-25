@@ -7,10 +7,13 @@ area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-19
 updated: 2026-12-25
-decisions: [767, 768, 769, 772, 775]
+decisions: [767, 768, 769, 772, 775, 779]
 resolution: null
 closed_by: null
 ---
+
+Parked: on branch `t113-B2` (ece76ec4), by decision 779, until John
+decides it is worth several days.
 
 ## Problem
 

@@ -7,10 +7,13 @@ area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudf
 assignee: agent
 created: 2026-12-25
 updated: 2026-12-25
-decisions: [391, 775]
+decisions: [391, 775, 779]
 resolution: null
 closed_by: null
 ---
+
+Parked: on branch `t113-B2` (ece76ec4), by decision 779, until John
+decides it is worth several days.
 
 ## Problem
 
