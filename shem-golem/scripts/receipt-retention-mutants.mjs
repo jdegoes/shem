@@ -39,6 +39,8 @@
 //   mutant, `watch-armed-overdue`, is watch-pace-check.mjs's, offline);
 // - `closing-failed-traced-only`: closingFailed counts a failure only when traced, as before (test.sh's
 //   closing-none-failed: ShemOtherLog's probe not read, its component untraced);
+// - `mid-call-unbounded`: a started function call's inbox never takes its writer for lost, as before ticket 81
+//   (mid-call.mjs's MC-1: the frozen call answered only once its freeze ends, "the frozen call was not taken as lost");
 // - `fresh-unrecorded`: fresh keys from a count kept in instance memory (fresh-key-replay.mjs, if recovery starts
 //   from a snapshot).
 // - `deleted-router-kept`: `routerEnded` reads a router's absent metadata (its agent deleted) as not ended, decision
@@ -341,7 +343,9 @@ const MUTANTS = {
   "release-unsettled": ["    return Effect.andThen(settled(id), Effect.flatMap(selfHolder, (h) => owned(id, Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, input), (c: any) =>\n      c.inRelease", "    return Effect.andThen(Effect.void, Effect.flatMap(selfHolder, (h) => owned(id, Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, input), (c: any) =>\n      c.inRelease"],
   "empty-record-kept": ["          yield* recordClosing\n          yield* emptyClosing\n", "          yield* recordClosing\n"],
   "empty-delete-on-first-leave": ["        if (x.kept || (x.lookers ?? []).length === 0) return\n",
-    "        if (x.kept || (x.lookers ?? []).length === 0) return\n        { const api = options.cleanup?.(), me = process.env.GOLEM_AGENT_ID; if (api !== undefined && me !== undefined) return yield* selfDelete(api, me) }\n"]
+    "        if (x.kept || (x.lookers ?? []).length === 0) return\n        { const api = options.cleanup?.(), me = process.env.GOLEM_AGENT_ID; if (api !== undefined && me !== undefined) return yield* selfDelete(api, me) }\n"],
+  // (decision 719: a started call's inbox never takes its writer for lost, as before ticket 81: mid-call.mjs's MC-1)
+  "mid-call-unbounded": ["    || (x.end !== undefined && x.end !== null) || x.heldEnd !== undefined || now - x.writerSeen < MID_CALL_BOUND) return x", "    || (true as boolean)) return x"],
 }
 /**
  * Each mutant's own check, and the words its failure must say (ticket 32's runner audit): `check`, the check's name as
@@ -464,7 +468,8 @@ const JUDGED = {
   "router-in-hold": { check: "DR-7", expect: ["a router call while a hold of"] },
   "release-unsettled": { check: "DR-7", expect: ["the owner's release saying it waits for its send: not within"] },
   "empty-record-kept": { check: "receipt-retention-empty-record", expect: ["record(s) still kept after"] },
-  "empty-delete-on-first-leave": { check: "receipt-retention-empty-record", expect: ["deleted on its first looker's leave"] }
+  "empty-delete-on-first-leave": { check: "receipt-retention-empty-record", expect: ["deleted on its first looker's leave"] },
+  "mid-call-unbounded": { check: "MC-1", expect: ["the frozen call was not taken as lost"] },
 }
 /** A run's verdict on `check`, from its log's result lines: the `not ok` line and those after it up to the next result. */
 const verdictOf = (log, check) => {

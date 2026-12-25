@@ -898,6 +898,21 @@ const fence = <S extends Holding & { readonly end?: string | null; readonly inte
 const lapsed = (x: InboxState, now: number): InboxState =>
   x.watch === null || x.kept || x.closed || x.interrupted || x.keptUntil !== undefined || now - x.lastPoll < CALLER_LEASE ? x
     : fence(x, x.handle, x.lastPoll + CALLER_LEASE)
+/** A call's inbox as a poll or a take at `now` finds it: if its writer, once armed (`writerSeen`), has given no sign of
+ *  life for `MID_CALL_BOUND`, the call is over for its caller, as decision 485 has it on Cluster and Cloudflare: a caller
+ *  that has had elements (any came) hears interruption after them, one that has had none `Unavailable` (`Unconfirmed`,
+ *  ran: true). Its elements are kept for the caller; one held ahead of a gap, a producer's wait and an end held for
+ *  elements to come are dropped, none coming. The call itself goes on where it runs, as one whose caller went away: its
+ *  run's next look at the lease hears it fenced (`lease`). Else as it is: an end in, a call closed, fenced or kept. */
+const writerLost = (x: InboxState, now: number): InboxState => {
+  if (x.writerSeen === undefined || x.writerLostAt !== undefined || x.kept || x.closed || x.interrupted || x.keptUntil !== undefined
+    || (x.end !== undefined && x.end !== null) || x.heldEnd !== undefined || now - x.writerSeen < MID_CALL_BOUND) return x
+  const had = (x.base ?? 0) + x.elements.length + (x.ahead?.length ?? 0) > 0
+  const { waiting: _, ahead: __, heldEnd: ___, ...rest } = x
+  const why = `its worker gave no sign of life for ${Math.round((now - x.writerSeen) / 1000)} s, past the mid-call bound (${MID_CALL_BOUND / 1000} s): frozen in a host call, or busy in its own code`
+  return { ...rest, writerLostAt: now,
+    end: toJson({ t: "end", handle: x.handle, exit: had ? { _tag: "Interrupt" } : unconfirmedExit("function", x.watch?.key ?? "", why), toCaller: true }) } as InboxState
+}
 /** An inbox's state: the elements, and the watch on a router's caller (its last poll, the actor to interrupt if it
  *  goes away); a pool inbox's, its calls. */
 interface InboxState {
@@ -975,6 +990,11 @@ interface InboxState {
   readonly run?: "begun" | "refused"
   /** Read by its reader (`read`): an inbox remade by a worker's ask after it was deleted is not, and refuses its run. */
   readonly opened?: boolean
+  /** A started function call's writer's last sign of life (decision 719): its run's begin (`fence`), a look of its run's
+   *  watch at the lease (`lease`, from a function's worker), or a push once that has armed it; none for any other call. */
+  readonly writerSeen?: number
+  /** When this inbox took its writer for lost, `MID_CALL_BOUND` after its last sign of life (`writerLost`). */
+  readonly writerLostAt?: number
   /** A pool inbox's slots (decision 591), by index: each one's generation, and the call that holds it now (none: free).
    *  Each call's state is a single call's inbox's, these fields' own. */
   readonly slots?: Readonly<Record<string, { readonly gen: number; readonly call?: InboxState }>>
@@ -1042,6 +1062,7 @@ const InboxStateSchema = Schema.Struct({
   left: Schema.optional(Schema.Array(Schema.String)), lookers: Schema.optional(Schema.Array(Schema.String)), lapseAll: Schema.optional(Schema.Boolean), expired: Schema.optional(Schema.Boolean), unsent: Schema.optional(Schema.Boolean),
   run: Schema.optional(Schema.Literals(["begun", "refused"])),
   opened: Schema.optional(Schema.Boolean),
+  writerSeen: Schema.optional(Schema.Number), writerLostAt: Schema.optional(Schema.Number),
   slots: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ gen: Schema.Number, call: Schema.optional(Schema.suspend((): Schema.Codec<InboxState> => InboxStateSchema as never)) }))),
   wrote: Schema.optional(Schema.Boolean), freed: Schema.optional(Schema.Boolean),
   staleSeen: Schema.optional(Schema.Array(Schema.String)), claimedAt: Schema.optional(Schema.Number),
@@ -1278,6 +1299,16 @@ const FIRST_START = 60_000
 /** The longest agent start measured (46.4 s, an agent of a just-deployed revision waiting for its load, Golem 1.6.4):
  *  scripts-check.mjs holds `FIRST_START` at least a quarter over it (decision 706). */
 const FIRST_START_MEASURED = 46_400
+/**
+ * The mid-call bound on Golem (decision 719, amending decision 485; ticket 81): how long a started function call's
+ * writer, its worker, may lawfully give no sign of life. A live run's watch looks at its reader's lease at least every
+ * `IN_RUN_CAP` (its gaps double from `ROUTER_SWEEP` to that cap, and from 2 s on it reads the lease every look), and a
+ * worker that Golem stops (an executor restart, a recovery, a reload) comes back within `FIRST_START`, the bound on an
+ * agent's start (derived from the 46.4 s measured, decision 706). Their sum, 68 s, as Cluster's is its first-call bound
+ * plus a poll's wait. Past it the worker is taken as lost: frozen in a host call that never returns (ticket 81's run r5),
+ * or busy in its own code so long that nothing of it runs, which a caller cannot tell apart.
+ */
+const MID_CALL_BOUND = FIRST_START + IN_RUN_CAP
 /**
  * How long a sender looks for an agent it had its creator make (`Sender`'s `create` and `makeInbox`, which trigger the
  * creator and never await it) to be there, in Golem's metadata, before it answers that it is not: the caller's call
@@ -4643,6 +4674,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         if (x.kept) return yield* recordClosing
         yield* closing
       })
+      /** Whether a holder (`register`'s text) is a function's worker: only its run's watch looks at a lease while its call
+       *  runs (an actor's watch, a claim agent's release watch and a worker's release after its end look too, and arm
+       *  nothing: a long actor turn is lawful), decision 719. */
+      const isWorker = (holder: string): boolean => { try { return (JSON.parse(holder) as { readonly name?: unknown }).name?.toString().startsWith(`${helper.fn}(`) === true } catch { return false } }
+      /** A push's sign of life, once the bound is armed (`writerSeen`), decision 719. */
+      const seenNow = (x: InboxState) => x.writerSeen !== undefined && x.writerLostAt === undefined ? { writerSeen: Date.now() } : {}
       const plain: Record<string, (input: any) => Effect.Effect<any, any, any>> = {
         // (a pool inbox's slot, named by the call's origin, `refuseTo`'s `callId`, decision 591: the refusal acts on it
         // only if it is held by that call at that generation)
@@ -4650,7 +4687,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           const at = slotIn(callId)
           return (at === undefined ? refusedCall(callId, text) : viaSlot("refused", at, () => refusedCall(callId, text))).pipe(Effect.orDie)
         },
-        push: ({ value, i, holder }: { value: string; i: number; holder: string }) => Effect.andThen(register(holder), Ref.update(st, (x) => ({ ...placed(x, [value], [i]), ...(traced() ? { came: { polls: 0, ...x.came, pushes: [...x.came?.pushes ?? [], Date.now()] } } : {}) }))),
+        push: ({ value, i, holder }: { value: string; i: number; holder: string }) => Effect.andThen(register(holder), Ref.update(st, (x) => ({ ...placed(x, [value], [i]), ...seenNow(x), ...(traced() ? { came: { polls: 0, ...x.came, pushes: [...x.came?.pushes ?? [], Date.now()] } } : {}) }))),
         // (`opened`: its reader has read it, so a run's begin is not refused for want of a reader, `fence`)
         read: ({ from }: { from: number }) => Effect.andThen(ownMade(), Effect.map(Ref.updateAndGet(st, (x) => x.opened === true ? x : { ...x, opened: true }), (x) => x.elements.slice(Math.max(0, from - (x.base ?? 0))))),
         // (a router's poll: what it has been given, `from`, dropped, and what it has read heard; a touch takes nothing;
@@ -4660,7 +4697,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           yield* register(holder)
           yield* ownMade()
           const now = Date.now()
-          const x0 = lapsed(yield* Ref.get(st), now)
+          // (its writer lost past the mid-call bound: the call's end is the loss's, `writerLost`, decision 719)
+          const x0 = writerLost(lapsed(yield* Ref.get(st), now), now)
           const [reply, x] = answered(x0, from, touch === true, read, readChars)
           yield* Ref.set(st, { ...x, lastPoll: now, watch: { actor, key, router }, armed: true, ...(traced() && touch !== true ? { came: { pushes: [], ...x.came, polls: (x.came?.polls ?? 0) + 1 } } : {}) })
           return { ...reply, ...(traced() ? { came: { ...x.came, polled: now } } : {}) }
@@ -4671,7 +4709,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           yield* ownMade()
           const now = Date.now()
           const watched = actor !== undefined && key !== undefined
-          const was = yield* Ref.get(st), x0 = watched ? lapsed(was, now) : was
+          const was = yield* Ref.get(st), x0 = writerLost(watched ? lapsed(was, now) : was, now)
           // (made by this take, never opened by a reader (deleted under its reader by hand, and reached again): over for
           // the caller, as an attach of a record that is not there is; nothing else ends that caller's reads, as no
           // writer has this inbox, so it counts as let go by one. The caller, registered, is its one holder: its `close`,
@@ -4688,8 +4726,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           }
           const [{ end, ...reply }, x] = answered(x0, from, touch === true, read, readChars)
           yield* Ref.set(st, watched ? { ...x, lastPoll: now, watch: x.watch ?? { actor, key, router: "" }, armed: true } : x)
-          // (whether a poll would have answered the end: the take's caller has every element its end counts, `Order`)
-          return { ...reply, ended: end !== null }
+          // (whether a poll would have answered the end: the take's caller has every element its end counts, `Order`;
+          // its writer lost, decision 719, the loss's end given as a fence's is, `fenced`, for no promise will bring one: to a
+          // touch (a call that does not stream, `touching`), or once every element before it is given)
+          return { ...reply, ended: end !== null, ...(x.writerLostAt !== undefined && (end !== null || touch === true) ? { fenced: x.end! } : {}) }
         }).pipe(Effect.orDie),
         // (a call no longer held, its caller having the end, is waited on by no one)
         // (`now`, from a producer that awaits this call, a function's worker: a caller that has already read enough has
@@ -4702,9 +4742,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         })),
         // (a function call's run, which its router fences: begun or refused, whichever comes first, the inbox's order
         // deciding; asked by the worker before it runs anything, and by the router, its reader, which closes it after)
+        // (a run begun arms the mid-call bound, its begin the writer's first sign of life, `writerSeen`, decision 719:
+        // every run a router fences is watched by its worker, which looks at the lease, `lease`)
         fence: ({ as }: { as: "begin" | "refuse" | "look" }) => Ref.modify(st, (x) => {
           const run = as === "look" ? x.run : x.run ?? (as === "begin" && x.opened === true ? "begun" : "refused")
-          return [{ refused: run === "refused", begun: run === "begun" }, as === "look" ? x : { ...x, run }] as const
+          const arms = as === "begin" && run === "begun" && x.run === undefined
+          return [{ refused: run === "refused", begun: run === "begun" }, as === "look" ? x : { ...x, run, ...(arms ? { writerSeen: Date.now() } : {}) }] as const
         }),
         // (the cancel's two halves, in this inbox's order: the second completes the worker's promise, `completeCancel`)
         cancelBy: ({ promise, holder }: { promise: string; holder: string }) => Effect.gen(function* () {
@@ -4742,19 +4785,25 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         }).pipe(Effect.orDie),
         // (the writer's look at its reader's lease (Invariant Q, the writer watches), judged as of now: a lease lapsed
         // fences the call (`lapsed`), and the writer interrupts it if it runs)
+        // (from a function's worker, a run's watch, while the call runs: its sign of life, `writerSeen`, decision 719, which
+        // arms the mid-call bound for a call no fence armed; its writer lost already, the call is fenced for it)
         lease: ({ holder }: { holder: string }) => Effect.gen(function* () {
           yield* register(holder)
-          const was = yield* Ref.get(st), x = lapsed(was, Date.now())
+          const now = Date.now()
+          const was = yield* Ref.get(st), lapsedNow = lapsed(was, now)
+          const alive = isWorker(holder) && lapsedNow.run !== "refused" && lapsedNow.writerLostAt === undefined && (lapsedNow.end ?? null) === null && lapsedNow.heldEnd === undefined
+          const x = alive ? { ...lapsedNow, writerSeen: now } : lapsedNow
           if (x !== was) yield* Ref.set(st, x)
-          return { closed: x.readerFreed === true, fenced: x.keptUntil !== undefined, ended: x.end !== undefined && x.end !== null, keptUntil: x.keptUntil ?? null }
+          return { closed: x.readerFreed === true, fenced: x.keptUntil !== undefined || x.writerLostAt !== undefined, ended: x.end !== undefined && x.end !== null, keptUntil: x.keptUntil ?? null }
         }).pipe(Effect.orDie),
         held: ({ call }: { call: string }) => Effect.map(Ref.get(st), (x) => {
           const c: InboxState | undefined = call === "" ? x : undefined
           return JSON.stringify(c === undefined ? null : { read: c.read ?? 0, readChars: c.readChars ?? 0, lastPoll: c.lastPoll ?? 0, waits: c.waiting !== undefined,
-            ...(c.keptUntil !== undefined ? { keptUntil: c.keptUntil, polledBefore: c.polledBefore ?? 0, interrupted: c.interrupted === true, ended: c.end !== undefined && c.end !== null } : {}) })
+            ...(c.keptUntil !== undefined ? { keptUntil: c.keptUntil, polledBefore: c.polledBefore ?? 0, interrupted: c.interrupted === true, ended: c.end !== undefined && c.end !== null } : {}),
+            ...(c.writerSeen !== undefined ? { writerSeen: c.writerSeen } : {}), ...(c.writerLostAt !== undefined ? { writerLostAt: c.writerLostAt } : {}) })
         }),
         // (each placed by its index, an end held for it following the last, `Order`)
-        pushAll: ({ values, at, holder }: { values: ReadonlyArray<string>; at: ReadonlyArray<number>; holder: string }) => Effect.andThen(register(holder), Ref.update(st, (x) => ({ ...placed(x, values, at), ...(traced() ? { came: { polls: 0, ...x.came, pushes: [...x.came?.pushes ?? [], ...values.map(() => Date.now())] } } : {}) }))),
+        pushAll: ({ values, at, holder }: { values: ReadonlyArray<string>; at: ReadonlyArray<number>; holder: string }) => Effect.andThen(register(holder), Ref.update(st, (x) => ({ ...placed(x, values, at), ...seenNow(x), ...(traced() ? { came: { polls: 0, ...x.came, pushes: [...x.came?.pushes ?? [], ...values.map(() => Date.now())] } } : {}) }))),
         // (for tests, traced only: holds this inbox's queue `millis`; a check asks for it with golem agent invoke)
         hold: ({ millis }: { millis: number }) => !traced() ? Effect.void : Effect.sleep(millis),
         // (for tests, traced only: a fenced call's time up now, as if `END_KEPT` had passed; its writer's next look at
@@ -6007,6 +6056,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         // (traced: every poll that took over 100 ms, the first, and the one with the end; with the inbox's times)
         polls++
         if (polls === 1 || got.end !== null || Date.now() - asked > 100) {
+          // (the first names its inbox's slot: scripts/mid-call.mjs reads the call's `held` by it)
+          if (polls === 1) mark(`poll: of ${handle}`)
           mark(`poll ${polls}: asked`, asked)
           if (got.came?.polled !== undefined) mark(`poll ${polls}: inbox ran it (its poll ${got.came.polls})`, got.came.polled)
           mark(`poll ${polls}: answered${got.end !== null ? " with the end" : ""}`)

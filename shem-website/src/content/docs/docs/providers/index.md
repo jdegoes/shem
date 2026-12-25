@@ -256,12 +256,12 @@ what you get.
 - A caller whose call has started and then cannot reach the call's
   host waits at most its provider's mid-call bound: Cluster 47 s under
   `shardingDefaults`, Cloudflare 60 s, each settable per runner or
-  Worker ([Deploys](/docs/guides/deploys/#when-the-callee-never-starts)).
+  Worker, and Golem 68 s from a function worker's last sign of life ([Deploys](/docs/guides/deploys/#when-the-callee-never-starts)).
   Past it the caller hears interruption if it has had elements of the
   call (as a caller whose run was lost after an element does
   everywhere), or `Unavailable` (`Unconfirmed`, `ran: true`) if it has
   had none; the call itself is not stopped: it goes on to its end. The
-  case cannot arise on memory, SQLite or Golem. A caller whose callee
+  case cannot arise on memory or SQLite. A caller whose callee
   never starts hears `Unavailable` at its provider's first-call bound
   on every provider
   ([Deploys](/docs/guides/deploys/#when-the-callee-never-starts)):

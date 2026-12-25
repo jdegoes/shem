@@ -1237,8 +1237,17 @@ ShemCluster.host({
 host({ actors, midCallBound: "2 minutes" })
 ```
 
-The case cannot arise on memory, SQLite or Golem, where a call's host is
-the caller's own process or Golem's durable agent.
+The case cannot arise on memory or SQLite, where a call's host is the
+caller's own process. On Golem a function's worker can freeze, in a
+Golem host call that never returns or busy in its own code, and no
+timer of its own then fires. So a started function call's inbox takes
+its worker for lost once the worker has shown no sign of life for 68 s
+(`FIRST_START` plus the longest gap of the worker's watch,
+`IN_RUN_CAP`), and its caller hears interruption or `Unavailable`
+(`Unconfirmed`, `ran: true`) as above. A sign of life is the worker's
+watch reading its lease, or an element or end it writes. The bound is
+fixed, not settable, and it does not cover a call that Golem cannot
+create the agents for (the Golem provider's README).
 
 Each provider moves to the new code its own way. Memory and SQLite: the
 process restarts. Effect Cluster: runners are replaced one at a time, and

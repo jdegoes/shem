@@ -997,6 +997,17 @@ export const fnSleep = Fn.implement(FnSleep)(({ run, millis, step }) => Effect.g
   yield* log.add({ entry: JSON.stringify({ done: true, at: Date.now() }) })
   return millis
 }).pipe(Effect.scoped, Effect.orDie))
+/** The mid-call bound's frozen worker (`scripts/mid-call.mjs`, decision 719, ticket 81): a run that keeps its worker
+ *  busy in its own code for `ms`, no fiber of it running meanwhile (its run's watch and its poller included), as a run
+ *  frozen in a Golem host call that never returns is (ticket 81's run r5), then answers how long it was. The clock is
+ *  read once every million steps, each read a host call Golem records, as `hbreader`'s spin does. */
+export const FnFreeze = Fn.define("fnfreeze", { argument: { ms: Schema.Number }, result: Schema.Number })
+export const fnFreeze = Fn.implement(FnFreeze)(({ ms }) => Effect.sync(() => {
+  const t = Date.now()
+  let x = 0, now = t
+  while (now - t < ms) { for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003; now = Date.now() }
+  return now - t + (x === -1 ? 1 : 0)
+}))
 export const Sleeper = Actor.define("sleeper", { make: { run: Schema.String }, methods: { nap: { argument: { run: Schema.String, millis: Schema.Number, step: Schema.Number }, result: Schema.Number } } })
 export const sleeper = Actor.implement(Sleeper)({
   methods: {

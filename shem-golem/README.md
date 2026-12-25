@@ -3792,6 +3792,63 @@ it: its router's awaited `run` is retried by Golem, which resumes the
 worker within 0.1 s, so a stall that long comes only from the worker's
 own code or from a server that does not run it.
 
+### The mid-call bound
+
+A lease bounds a caller that goes away. A started function call also
+needs a bound on a worker that goes away without ending: one frozen in
+a Golem host call that never returns (ticket 81's run r5, 2026-12-16,
+waited 300 s, its client's timeout), or busy in its own code. Its
+JavaScript runs on one thread, so no timer of its own fires, and it
+cannot end its call. Decision 485 said the case cannot arise on Golem.
+Decision 719 amends it: it can, and the call's inbox bounds it.
+
+- The inbox notes the worker's last sign of life (`writerSeen`). It is
+  set by the router's begin fence (`fence`, as `begin`), by each lease
+  read of the worker's run watch (`lease`, from a holder named
+  `ShemFunction(...)`), and by each element or end the worker writes
+  (`push`, `pushAll`).
+- At each poll (`poll`) or take (`take`), an inbox whose writer has
+  shown none for `MID_CALL_BOUND` takes it for lost (`writerLost`,
+  noting `writerLostAt`). `MID_CALL_BOUND` is `FIRST_START` plus
+  `IN_RUN_CAP`, 68 s: a worker's watch reads its lease at least every
+  `IN_RUN_CAP` (8 s) once its gap has backed off, and a worker that was
+  live but stopped from its host (an interruption or a crash) is back
+  within `FIRST_START`, as a first start is.
+- The call then ends for its caller as on the other providers. A caller
+  that has had elements hears interruption and keeps them. One that has
+  had none hears `Unavailable` (`Unconfirmed`, `ran: true`), its detail
+  naming the gap and the bound. A take says `fenced`, as after a lapsed
+  lease. The worker's next lease read finds the call fenced and stops
+  the run, if it ever runs again.
+- It does not cover:
+  - a kept call (a submission), whose end waits for its run however
+    long that takes;
+  - a call from a worker before that call's watch first reads its lease
+    (about 3.5 s in), as only the router's begin fence arms it before;
+  - a call whose agents Golem cannot create at all (G34), where the
+    client's own timeout ends the wait.
+- A run that keeps its worker busy in its own code for 68 s or more,
+  with no host call letting its watch run, is taken as lost. It is
+  indistinguishable from a frozen one.
+
+`scripts/mid-call-check.mjs` (setup part, no Golem) runs `writerLost`
+from the source against every state it must leave alone (never armed,
+ended, held, closed, fenced, kept, already lost) and at the bound and
+one millisecond before it, with four mutants: `mid-call-unbounded`,
+`lost-early`, `lost-had-ignored` and `lost-drops-elements`.
+`scripts/mid-call.mjs` (latency part) checks it live. MC-1 is a
+router's call of `fnfreeze` (`src/app.ts`), whose run keeps its worker
+busy for 108 s. The router answers 500 `Unconfirmed`, `ran: true`,
+naming the bound, before the freeze ends. The inbox's `held` shows it
+took the worker for lost 68 s to 70.5 s after its last sign of life.
+MC-2, alongside, is a call of `fnsleep` that sleeps 80 s with its
+worker live, and it answers 200. The live mutant `mid-call-unbounded`
+(`scripts/receipt-retention-mutants.mjs`) makes MC-1 answer only after
+the freeze, 200: "the frozen call was not taken as lost". In one run
+(r2, 2026-12-24) the two calls shared a pool inbox. That inbox slowed
+until its routers' polls took 8 s, and both calls were answered
+interrupted at 74 s. This is not explained, and ticket 139 holds it.
+
 ## Deleting helper agents
 
 Deletion is switched off for now (decision 503, John). Each helper

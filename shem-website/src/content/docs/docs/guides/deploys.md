@@ -212,8 +212,7 @@ long the host lawfully takes to come back. Past it, a caller that has
 had elements hears interruption, as a caller whose run was lost after an
 element hears everywhere, and one that has had none hears `Unavailable`
 (`Unconfirmed`, `ran: true`). The call goes on where it runs, as one
-whose caller went away. The case cannot arise on memory, SQLite or
-Golem.
+whose caller went away. The case cannot arise on memory or SQLite.
 
 - **Effect Cluster** counts from the send of the first poll that goes
   unanswered: the first-call bound plus the 10 s a poll waits for news,
@@ -221,6 +220,12 @@ Golem.
 - **Cloudflare** counts the time the call's object is away: 60 s
   (`MID_CALL_BOUND`), the first-call bound, as a lost object starts
   again at the next request.
+- **Golem** counts from a function worker's last sign of life (its
+  watch reading its lease, or an element or end it writes): 68 s,
+  `FIRST_START` plus the longest gap of the watch (`IN_RUN_CAP`). A
+  worker frozen in a Golem host call that never returns, or busy in its
+  own code, shows none. The bound is fixed; it cannot answer a call
+  whose agents Golem cannot create (G34).
 
 Set another on a runner or a Worker, at most 15 minutes (how long an end
 is kept for a caller away):

@@ -345,6 +345,36 @@ The router answers as `Http.handler` does:
   `Exhausted`, and nothing is sent. `Exhausted` means every pool inbox
   was heard holding every slot. A claim the bound cuts before then ends
   the call `NotStarted`.
+- A started function call has a mid-call bound (decision 719). A
+  worker frozen in a Golem host call that never returns, or busy in its
+  own code, runs no timer, so it cannot end its call itself. Its inbox
+  notes the worker's last sign of life: the router's begin fence, each
+  lease read of the worker's watch, and each element or end it writes.
+  When 68 s pass with none (`FIRST_START` plus the watch's longest gap,
+  `IN_RUN_CAP`), the inbox takes the worker for lost. Its caller hears
+  interruption if it has had elements, or `Unavailable`
+  (`Unconfirmed`, `ran: true`) if it has had none, the detail naming
+  the bound. A live call longer than that is never cut, because its
+  watch reads the lease at least every 8 s. The bound is fixed and does
+  not cover:
+  - a kept call (a submission), whose end waits for its run;
+  - a worker's call before its watch's first lease read, about 3.5 s
+    in;
+  - a run that blocks its own event loop for 68 s or more, which is
+    taken as lost;
+  - a call whose agents Golem cannot create at all (G34), where the
+    client's own timeout ends the wait.
+
+  Example: a router's call whose worker freezes is answered 500 within
+  about 70 s, not after the freeze:
+
+  ```json
+  {"unavailable":{"kind":"function","name":"fnfreeze","ran":true,
+    "reason":{"_tag":"Unconfirmed",
+      "detail":"... past the mid-call bound (68 s) ..."}}}
+  ```
+
+  `scripts/mid-call.mjs` checks it live, with a mutant.
 - A slot has two holders: its reader (the router, or a caller in a
   function's worker) and its writer (the actor or worker answering the
   call). The reader closes it once it has the end; the writer lets it

@@ -9,7 +9,7 @@
 # npm test runs it); npm run test:parallel (scripts/parallel.mjs) runs each server's share so. The parts: setup (the
 # Shem copy refreshed, cards, typecheck, names: no server needed), old (the earlier revision's agents, made and checked),
 # shared (the checks that can share a server), held-bound, throughput, latency (leases, timer-prompt, interrupt-prompt,
-# watch-new-call and await-watch, whose bounds are for a server running nothing else), watch-held, deploy (deploy-check, then
+# watch-new-call, await-watch and mid-call, whose bounds are for a server running nothing else), watch-held, deploy (deploy-check, then
 # `shem deploy golem`'s), guard
 # (watch-moved: it needs only a deployment of its own, not deploy-check's, so the two parts run on two servers in npm
 # run test:parallel), deploys (ticket 13: deploys of other versions of its actors,
@@ -173,6 +173,9 @@ if part setup; then
   node scripts/watch-pace-check.mjs --mutants || exit 1
   # an own await of a promise whose release has begun never starts, a failed completion included (decision 707)
   node scripts/own-release-check.mjs --mutants || exit 1
+  # a started function call's inbox takes its writer for lost exactly at the mid-call bound, never unarmed or sooner
+  # (decision 719; mutants `mid-call-unbounded`, `lost-early`, `lost-had-ignored`, `lost-drops-elements`)
+  node scripts/mid-call-check.mjs --mutants || exit 1
   # two agent listings compared by name: each agent added, removed or listed twice named (inbox-per-call's diff;
   # mutants diff-by-set, added-only)
   node scripts/listing-diff.mjs --mutants || exit 1
@@ -680,6 +683,11 @@ part latency && { checked router-unconfirmed 2 node scripts/router-unconfirmed.m
 # own promises at its end (`awaitOwn`, G52; the `own-promises-kept` mutant); a function's own await, which Shem cannot
 # see, leaves its worker Suspended (G52, the guide); each interrupted within the watch's bound
 part latency && { checked await-watch 2 node scripts/await-watch.mjs "$run" || fail=1; }
+# a started function call whose worker freezes (busy in its own code, as one frozen in a host call is) is answered
+# Unavailable Unconfirmed at the mid-call bound, as the inbox's own times show; a live call longer than it is never cut
+# (ticket 81, decision 719; scripts/mid-call.mjs, live mutant `mid-call-unbounded`); its slack is for a server running
+# nothing else, as leases.mjs's is
+part latency && { checked mid-call 4 node scripts/mid-call.mjs "$run" || fail=1; }
 # the writer's watch, event first: a reader's close tells its writer, which lets the inbox go at once; a call that never
 # ends is looked at a backed-off number of times, one look armed at a time (src/watch-pace.ts; mutants `no-event`,
 # `no-backoff` and `closed-clears-watch`, decision 701)
