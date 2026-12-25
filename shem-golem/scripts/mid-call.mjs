@@ -9,12 +9,14 @@
 //   inbox's own).
 // - MC-2: the control, at the same time: a router's call of `fnsleep` that sleeps BOUND + 12 s, its worker live (its
 //   watch looks at the lease every `IN_RUN_CAP` at most), answers 200 with its result: never cut.
+// - MC-3: a router keeps a slow poll only once its call's end is in (below; live mutant `poll-slow-mid-call`).
 // Live mutant `mid-call-unbounded` (scripts/receipt-retention-mutants.mjs: `writerLost` never fires): MC-1 answers
 // only once the freeze ends, 200, "the frozen call was not taken as lost". The offline rule's own cases and mutants
 // are scripts/mid-call-check.mjs's (setup part).
 //   node scripts/mid-call.mjs <run>
 import { need } from "./env.mjs"
 import { execFile } from "node:child_process"
+import { createHash } from "node:crypto"
 
 const run = process.argv[2] ?? String(Date.now())
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -27,9 +29,17 @@ const SLEEP = BOUND + 12_000
 const SLACK = 2_500
 let failed = false
 const say = (name, wrong) => { if (wrong.length === 0) console.log(`ok - ${name}`); else { failed = true; console.log(`not ok - ${name}: ${wrong.join("; ")}`) } }
-const post = async (fn, body) => {
+/** Two call handles in one pool inbox and one worker claim agent (ticket 139: run r2 put its calls together by
+ *  chance): both are chosen by the handle's SHA-256 (`poolInboxOf`, `claimWorker`; 16 inboxes, 8 claim agents), so two
+ *  handles whose first 8 hex digits agree mod 16 share both. The router takes each from `x-shem-test-handle`. */
+const bucket = (key) => parseInt(createHash("sha256").update(`http-${key}`).digest("hex").slice(0, 8), 16) % 16
+const together = (() => {
+  const first = `mc-${run}-0`, want = bucket(first)
+  for (let i = 1; ; i++) if (bucket(`mc-${run}-${i}`) === want) return [first, `mc-${run}-${i}`]
+})()
+const post = async (fn, body, key) => {
   const t = Date.now()
-  const r = await fetch(`${base}/fn/${fn}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(FREEZE + 60_000) })
+  const r = await fetch(`${base}/fn/${fn}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", "x-shem-test-handle": key }, signal: AbortSignal.timeout(FREEZE + 60_000) })
   return { status: r.status, text: await r.text(), ms: Date.now() - t, headers: Object.fromEntries(r.headers) }
 }
 const json = (t) => { try { return JSON.parse(t) } catch { return undefined } }
@@ -46,7 +56,8 @@ const held = (inbox, call) => new Promise((resolve) => execFile("golem", ["agent
   resolve(line === undefined ? { error: String(e?.message ?? out).slice(-300) } : JSON.parse(JSON.parse(line).resultJson.value.value))
 }))
 
-const [frozen, slept] = await Promise.all([post("fnfreeze", { ms: FREEZE }), post("fnsleep", { run: `mc-${run}`, millis: SLEEP, step: 0 })])
+console.log(`# mid-call: both calls in pool inbox pool-3-${bucket(together[0])} and claim agent wpool-3-${bucket(together[0]) % 8} (handles http-${together.join(", http-")})`)
+const [frozen, slept] = await Promise.all([post("fnfreeze", { ms: FREEZE }, together[0]), post("fnsleep", { run: `mc-${run}`, millis: SLEEP, step: 0 }, together[1])])
 {
   const wrong = [], b = json(frozen.text), u = b?.unavailable
   if (frozen.status === 200) wrong.push(`the frozen call was not taken as lost: answered 200 after ${frozen.ms} ms (${frozen.text.slice(0, 100)})`)
@@ -74,5 +85,47 @@ const [frozen, slept] = await Promise.all([post("fnfreeze", { ms: FREEZE }), pos
     wrong.push(`answered ${slept.status} after ${slept.ms} ms: ${slept.text.slice(0, 300)}; its inbox: ${at === undefined ? "not traced" : JSON.stringify(await held(at.inbox, at.call))}; the trace: ${slept.headers["x-shem-trace"]?.slice(-1500)}`)
   }
   say(`MC-2 a router's call that sleeps ${SLEEP / 1000} s, its worker live, is never cut`, wrong)
+}
+// MC-3 (ticket 139, decision 774): a router writes nothing for a slow poll while it holds the call, only once the poll
+// that carries its end has answered. In run r2 each router, its poll slow, made the ShemLog it keeps slow polls in: a
+// host call that held it 20 s, until its caller's lease lapsed and its live call was fenced; and in run mc-d2 a write
+// into a log that was there took about 1 s on a slow server, each slow poll making the next one slow. Here a poll is
+// made slow (its inbox's queue held 2.5 s, `hold`, traced), the call must answer, and each slow poll of its inbox that
+// the logs keep (golem-server.mjs reads them, `poll-slow-<k>s` for each power of two) must have been written no sooner
+// than the end's poll was asked (the trace's `x-shem-trace-t0` and its `poll <n>: asked`).
+const cli = (args) => new Promise((resolve) => execFile("golem", args, { encoding: "utf8", timeout: 60_000 }, (e, out, err) => resolve({ ok: !e, out: `${out ?? ""}${err ?? ""}` })))
+{
+  // (its call in MC-1's and MC-2's pool inbox and claim agent, made by then: in run mc-d2 a fresh inbox, claim agent
+  // and worker took 9 s to 17 s each for Golem to make on a slow server, and the call ended `NotStarted` before its
+  // case was made; what is checked here is the router's polls, not Golem's creation)
+  const key = (() => { for (let i = 0; ; i++) if (bucket(`mc-${run}-log-${i}`) === bucket(together[0])) return `mc-${run}-log-${i}` })()
+  const wrong = [], n = bucket(key), inbox = `ShemInbox("pool-3-${n}")`
+  const logs = Array.from({ length: 10 }, (_, i) => `poll-slow-${2 ** i}s`)
+  const call = post("fnsleep", { run: `mc-${run}-log`, millis: 12_000, step: 0 }, key)
+  await new Promise((r) => setTimeout(r, 3_000))
+  const held = await cli(["agent", "invoke", "-L", "--no-stream", "--trigger", inbox, "hold", "2500"])
+  if (!held.ok) wrong.push(`HARNESS: the hold of ${inbox} not sent: ${held.out.replace(/\s+/g, " ").slice(-200)}`)
+  const r = await call
+  if (r.status !== 200 || json(r.text) !== 12_000) wrong.push(`answered ${r.status} after ${r.ms} ms: ${r.text.slice(0, 200)}`)
+  const t0 = Number(r.headers["x-shem-trace-t0"])
+  const polls = JSON.parse(r.headers["x-shem-trace"] ?? "[]").reduce((acc, [step, t]) => {
+    const m = /^poll (\d+): (asked|answered)( with the end)?/.exec(step)
+    if (m) { (acc[m[1]] ??= {})[m[2]] = t; if (m[3]) acc[m[1]].end = true }
+    return acc }, {})
+  const slowest = Math.max(0, ...Object.values(polls).map((p) => (p.answered ?? 0) - (p.asked ?? 0)))
+  const endAsked = Object.values(polls).find((p) => p.end)?.asked
+  if (slowest < 1_000) wrong.push(`HARNESS: no poll took 1 s or more (the slowest ${slowest} ms): the case was not made`)
+  if (!Number.isFinite(t0) || endAsked === undefined) wrong.push(`HARNESS: the trace has no t0 or no poll with the end`)
+  else {
+    const kept = []
+    for (const name of logs) {
+      const got = await fetch(`${base}/~log/${name}`, { method: "POST", signal: AbortSignal.timeout(60_000) }).then((x) => x.text()).catch((e) => `${e}`)
+      try { for (const e of JSON.parse(got).entries ?? []) if (String(e.agent).includes(`pool-3-${n}"`) && Number(e.at) >= t0) kept.push({ name, at: Number(e.at) - t0, ms: Number(e.text) }) }
+      catch { wrong.push(`HARNESS: ShemLog ${name} not read: ${got.slice(0, 200)}`) }
+    }
+    if (kept.length === 0) wrong.push(`HARNESS: no slow poll of ${inbox} kept (the slowest ${slowest} ms): the case was not made`)
+    for (const k of kept) if (k.at < endAsked) wrong.push(`a slow poll (${k.ms} ms, ShemLog ${k.name}) was written while the router held its call, ${k.at} ms in, before the end's poll was asked at ${endAsked} ms`)
+  }
+  say(`MC-3 a router keeps a slow poll only once its call's end is in, never while it holds the call, and the call answers`, wrong)
 }
 process.exit(failed ? 1 : 0)

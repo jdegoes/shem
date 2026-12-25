@@ -110,6 +110,33 @@ whether the Golem server's executor is starved under load. Interrupted
 streams near 80 s, timeouts and agents not started in time fit that,
 but nothing here measures it.
 
+## Ticket 139's findings (2026-12-25)
+
+- **No starvation by a busy guest.** `scripts/spin-starve.mjs` (no
+  Shem code, run ss3, Golem 1.6.5) ran 120 sleeps of 250 ms beside a
+  60 s CPU-busy agent. None was over 1 s late, and the longest was
+  670 ms. A fresh agent answered in 160 ms beside the spin, against
+  120 ms alone. So one busy agent does not starve the executor. The
+  same probe on the same server type 40 minutes earlier (run ss2,
+  just after another full suite) took 3.8 s for a fresh agent alone.
+  So the server's speed varies widely with the machine's state, not
+  only with its load average (3.5 to 5 then).
+- **A traced router stalled itself** (decision 774). Before ticket
+  139, a traced router whose poll took 1 s or more wrote it into
+  ShemLog `poll-slow-<k>s` at once, while it held its call. The first
+  write made the log: a host call that held the router 20 s on a slow
+  server. Each later write cost about 1 s of host calls. A router that
+  does not poll for `CALLER_LEASE` (10 s) has its live call fenced, and
+  its caller hears `{"interrupted":true}`, or `Interrupt` as the end
+  of a stream. Inference, not verified: the shared part runs traced,
+  and its streams answered `Interrupt` near 80 s and `{"interrupted":
+  true}` (`stream-paths-*-long`) fit this. Those runs were on main
+  before decision 774, so a rerun on main after it is the test.
+- **Server-wide slow stretches remain.** In ticket 139's mutant run,
+  every agent but a frozen worker advanced about once every 220 ms for
+  a second or more at a time. Neither a busy guest (above) nor SQLite
+  (no slow statement logged then) explains it. Unexplained.
+
 ## Done when
 
 - Each failure above is traced to its cause: the server starved (by
@@ -123,3 +150,4 @@ but nothing here measures it.
 ## Log
 
 - 2026-12-25: filed by ticket 126's agent.
+- 2026-12-25: ticket 139's probe and the slow-poll stall added (decision 774).

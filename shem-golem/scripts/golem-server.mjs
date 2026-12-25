@@ -303,6 +303,19 @@ let deployedHttp
 /** The slowest router polls the run kept (decision 614, `POLL_SLOW` in src/shem-golem.ts): each poll at least 1 s slow
  *  is in ShemLog `poll-slow-<k>s`, `k` its power of two of whole seconds; said for the measure of `POLL_BOUND`. A log
  *  that cannot be read is said, never a failure. */
+/** The logs a router keeps its slow polls in, made once its deploy is done (ticket 139, decision 774): a router writes
+ *  its slow polls only once its call's end is in (`keepSlowPolls`), and making an agent then would hold its answer until
+ *  Golem has made it (20 s on a slow server, ticket 139's run r2). Read once through the router's log route, which
+ *  makes each; one that cannot be made is said. */
+const makePollLogs = async () => {
+  for (let k = 1; k <= 512; k *= 2) {
+    try {
+      const r = await fetch(`${deployedHttp}/shem/~log/poll-slow-${k}s`, { method: "POST", signal: AbortSignal.timeout(60_000) })
+      if (r.status !== 200) say(`router polls: ShemLog poll-slow-${k}s not made: answered ${r.status}`)
+      await r.text()
+    } catch (e) { say(`router polls: ShemLog poll-slow-${k}s not made: ${String(e?.message ?? e).split("\n")[0]}`) }
+  }
+}
 const slowestPolls = async () => {
   const kept = []
   for (let k = 1; k <= 512; k *= 2) {
@@ -644,6 +657,7 @@ const main = async () => {
     }
     say("deployed")
     deployedHttp = env.SHEM_GOLEM_HTTP
+    await makePollLogs()
     // (the deploy's build left the dependencies as committed: decision 575)
     const after = depsAfter(D, "deploy")
     if (after.note) say(after.note)

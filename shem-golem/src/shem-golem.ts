@@ -5636,13 +5636,27 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     if (test.hold === true) yield* Effect.ignore(Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, inbox), (c: any) => c.hold.trigger({ millis: 2 * POLL_BOUND + 10_000 }))))
     return yield* pollAsked({ poll, ...(test.fail === true ? { first: Effect.fail(new Error("an injected host error (x-shem-test-poll-fail)")) } : {}),
       there: isThere(undefined, who), who, slot: slot && at !== undefined, bound: POLL_BOUND,
-      took: (ms) => traced() && ms >= POLL_SLOW ? pollSlow(who, ms) : Effect.void })
-  }) as unknown as Effect.Effect<PollAnswer>
-  /** A poll at least `POLL_SLOW` slow, kept for the measure of `POLL_BOUND` in ShemLog `poll-slow-<k>s`, `k` the power of
-   *  two of whole seconds at or below it (each log keeps its latest `LOG_KEPT`, so the slowest is never pushed out by
-   *  faster ones); traced only, its failure ignored. */
-  const pollSlow = (who: string, ms: number) => Effect.ignore(Effect.scoped(Effect.flatMap(
-    ShemLog.client.get({ name: `poll-slow-${2 ** Math.floor(Math.log2(ms / 1000))}s` }), (c: any) => c.record.trigger({ at: Date.now(), agent: who, text: String(ms) }))))
+      took: (ms) => traced() && ms >= POLL_SLOW ? Effect.sync(() => { slowPolls.push({ who, ms }) }) : Effect.void })
+  }).pipe(Effect.tap((answer) => {
+    // (the call over for this poller (its end, or a poll answered stale or unconfirmed): its slow polls written now)
+    const a = answer as PollAnswer & { readonly end?: string | null }
+    return (a.end !== undefined && a.end !== null) || a.stale === true || a.unconfirmed !== undefined ? keepSlowPolls : Effect.void
+  })) as unknown as Effect.Effect<PollAnswer>
+  /** The polls at least `POLL_SLOW` slow that this agent has made, not yet kept (traced only): `keepSlowPolls`. */
+  const slowPolls: Array<{ readonly who: string; readonly ms: number }> = []
+  /** The slow polls kept, for the measure of `POLL_BOUND`, in ShemLog `poll-slow-<k>s`, `k` the power of two of whole
+   *  seconds at or below each (each log keeps its latest `LOG_KEPT`, so the slowest is never pushed out by faster
+   *  ones); traced only, a failure ignored. Written only once the poll that carries the call's end has answered, never
+   *  while the call is held: each write is host calls that hold the router's whole instance, and a router that does not
+   *  poll for `CALLER_LEASE` has its call fenced as gone, live or not. Writing the log at each slow poll made it, the
+   *  first time, for 20 s on a slow server, and both calls of ticket 139's run r2 were fenced; on a slow server even a
+   *  write into a log that is there took about 1 s, so each slow poll made the next one slow (its run mc-d2). The logs
+   *  are made by golem-server.mjs after its deploy. A router stopped before its end keeps none (decision 774). */
+  const keepSlowPolls: Effect.Effect<void> = Effect.suspend(() => {
+    const kept = slowPolls.splice(0)
+    return Effect.forEach(kept, ({ who, ms }) => Effect.ignore(Effect.scoped(Effect.flatMap(ShemLog.client.get({ name: `poll-slow-${2 ** Math.floor(Math.log2(ms / 1000))}s` }),
+      (c: any) => c.record.trigger({ at: Date.now(), agent: who, text: String(ms) })))), { discard: true })
+  }) as Effect.Effect<void>
   /** The end of a call whose poll was not answered (`unconfirmed`, decision 615) or refused (decision 613): its pool
    *  inbox deleted under it (`incarnation`), or the poll failed or went unanswered, `Unconfirmed`, `ran: true`, as
    *  for a worker deleted mid-run; else (its slot freed under it, decision 591) interrupted. */
@@ -6105,7 +6119,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // the body is read, as its elements go there as they come; one Golem does not start in time, or every slot held
       // for its bound, ends the request 503 as the inbox's claim does. A request answered before its run is sent
       // releases it as unsent: freed at once)
-      const handle = `http-${freshKey()}`
+      // (for tests, traced only: `x-shem-test-handle`, the call's handle, `http-` and its value, so that a check can put
+      // calls in the pool inbox and worker claim agent it names, both chosen by the handle's hash: scripts/mid-call.mjs)
+      const testHandle = traced() ? request.headers["x-shem-test-handle"] : undefined
+      const handle = `http-${testHandle ?? freshKey()}`
       let input: string | undefined
       if (receives) {
         const got = yield* Effect.exit(claimInbox(`in:${handle}`, { kind: "function", name }, deadline, false, true))

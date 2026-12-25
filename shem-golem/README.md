@@ -348,7 +348,9 @@ answer a poll" no sooner than the bound and within 15 s after it
 (provisional; mutant `poll-unbounded`, an unanswered poll asked again
 for good). A run's end says the slowest
 router poll it kept (`golem-server.mjs`, ShemLog `poll-slow-<k>s`, each
-poll of 1 s or more, traced), the measure for `POLL_BOUND`. Every one
+poll of 1 s or more, traced), the measure for `POLL_BOUND`. The script
+makes those logs after its deploy. A router writes its slow polls only
+once its call's end is in, never while it holds the call (ticket 139). Every one
 wait of a router stays within Golem's ephemeral wait (`EPHEMERAL_WAIT`,
 60 s, G27) less `EPHEMERAL_MARGIN` (10 s): a router is ephemeral, Golem
 traps one whose single wait asks for longer at once, so every routed
@@ -3844,10 +3846,39 @@ took the worker for lost 68 s to 70.5 s after its last sign of life.
 MC-2, alongside, is a call of `fnsleep` that sleeps 80 s with its
 worker live, and it answers 200. The live mutant `mid-call-unbounded`
 (`scripts/receipt-retention-mutants.mjs`) makes MC-1 answer only after
-the freeze, 200: "the frozen call was not taken as lost". In one run
-(r2, 2026-12-24) the two calls shared a pool inbox. That inbox slowed
-until its routers' polls took 8 s, and both calls were answered
-interrupted at 74 s. This is not explained, and ticket 139 holds it.
+the freeze, 200: "the frozen call was not taken as lost". The two
+calls are put in one pool inbox and one worker claim agent (traced
+only: `x-shem-test-handle` names a router call's handle, and both are
+chosen by its hash). In run r2 (2026-12-24) they shared one by chance,
+and both were answered interrupted at 74 s. The cause was not the
+shared inbox. Each router, its poll over 1 s, made the ShemLog it keeps
+slow polls in, and making an agent is a host call that held the
+router's whole instance for 20 s on that loaded server. So its caller's
+lease lapsed, and the inbox fenced its live call (ticket 139). On a
+slow server even a write into a log that is there took about 1 s, so
+each slow poll made the next one slow. Now a router keeps its slow
+polls in memory and writes them only once the poll that carries its
+call's end has answered (`keepSlowPolls`). It never writes them while
+it holds the call, and a router stopped before its end keeps none.
+`golem-server.mjs` makes the logs after its deploy, so that the write
+at the end makes no agent either. MC-3 slows a poll by holding the
+inbox 2.5 s (`hold`, traced) and checks that the call answers. It also
+checks that each slow poll of that inbox that the logs keep was written
+no sooner than the end's poll was asked. Its call goes in MC-1's
+inbox, which exists by then: in one run, Golem took 9 s to 17 s to make
+each of a fresh inbox, claim agent and worker. The live mutant
+`poll-slow-mid-call` writes each slow poll at once: "written while the
+router held its call".
+
+`scripts/spin-starve.mjs <run>` (a probe, outside the suite, no Shem
+code: `src/spin-probe.ts`) asks whether an agent busy in its own code
+delays other agents on the same server. `TickProbe.tick` sleeps 250 ms
+120 times, first alone and then beside a 60 s `SpinProbe.spin`, and
+answers each sleep's real length. The probe also times a fresh agent's
+first answer, alone and beside the spin. It says `not starved` when no
+sleep beside the spin is over 1 s late. On Golem 1.6.5 (2026-12-25,
+run ss3) none was: the longest was 670 ms, and a fresh agent answered
+in 160 ms beside the spin, against 120 ms alone.
 
 ## Deleting helper agents
 
