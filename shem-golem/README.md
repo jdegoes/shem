@@ -1306,14 +1306,20 @@ reapers comes from the package's built JavaScript,
 `dist/wire-bodies.js` (`npm run build`, `tsconfig.build.json`, committed
 with the source), through `wire-envelope.mjs`.
 `scripts/old-revision/apply-skew.sh` skews that build as it skews the
-source. `scripts/pack-check.mjs` (setup part) checks that the build is
-the source's as it is now, then unpacks `npm pack`'s tarball into a
-project's `node_modules` and imports `shem-golem/deploy`,
-`shem-golem/local` and `shem-golem/generate` from there. The tarball
+source. `scripts/pack-check.mjs` (setup part) checks that every file
+`tsconfig.build.json` builds into `dist/` is its source's as it is now
+(`pack-built-current`) and, as committed at HEAD, its committed
+source's built afresh (`pack-built-committed`), so a source committed
+without its rebuilt `dist/` fails the setup part. It then unpacks
+`npm pack`'s tarball into a project's `node_modules` and imports
+`shem-golem/deploy`, `shem-golem/local` and `shem-golem/generate` from
+there. The tarball
 holds only what the library runs, `package.json`'s `files` (about
 340 KB packed); `pack-contents` checks it has no `evidence/` (16 MB of
 recorded runs), `golem-temp/` or `node_modules/`. Its mutants are a
-build one protocol behind (`pack-mutant-stale-build`), a package
+build one protocol behind (`pack-mutant-stale-build`), HEAD's source
+edited, a protocol ahead, against HEAD's `dist/`
+(`pack-mutant-src-edited`), a package
 without `files` packing an `evidence/` file
 (`pack-mutant-files-dropped`), and the deploy taking its envelope from
 `src/*.ts` again (`pack-mutant-ts-import`, caught by Node's refusal to

@@ -239,7 +239,8 @@ if part setup; then
   node scripts/deploy-lib.mjs --mutants || exit 1
   # shem-golem as a user installs it: `npm pack`'s tarball in a project's node_modules imports the deploy library, which
   # reads the protocol from the built dist/wire-bodies.js, never src/*.ts (Node strips no types under node_modules), and
-  # that build is the source's as it is now (scripts/pack-check.mjs, with its mutants)
+  # that build is the source's as it is now, and HEAD's committed dist/ its committed source's built afresh
+  # (scripts/pack-check.mjs, with its mutants: pack-mutant-src-edited among them)
   node scripts/pack-check.mjs --mutants || exit 1
   # `shem init --provider golem` (ticket 59): the template installed, built and tested, answering on memory
   node scripts/cli-init.mjs

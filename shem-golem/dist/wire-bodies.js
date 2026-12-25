@@ -83,7 +83,7 @@ export const BODIES = {
         open: { reader: Schema.String, holder: Schema.String, slot },
         close: { holder: Schema.String, slot, unsent: Schema.optional(Schema.Boolean) },
         letGo: { holder: Schema.String, gone: Schema.Boolean, slot },
-        lease: { holder: Schema.String, slot },
+        lease: { holder: Schema.String, writer: Schema.optional(Schema.Boolean), slot },
         pushAll: { values: Schema.Array(Schema.String), at: Schema.Array(Schema.Number), holder: Schema.String, slot },
         fence: { as: Schema.Literals(["begin", "refuse", "look"]), slot },
         cancelBy: { promise: Schema.String, holder: Schema.String, slot },
