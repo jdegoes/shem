@@ -427,7 +427,13 @@ const makeLease = (env: Env): Lease => {
 /** In an actor's object: a trigger from outside (`Prefer: respond-async`, `Actor.client(D)(...).m.trigger`), kept
  *  before its turn is tried, as memory and SQLite keep a triggered request in their store before it is queued
  *  (shem/src/shem/internal/local.ts), and deleted with the snapshot that applies it; a turn of it the storage refuses
- *  is retried from the alarm (`TRIGGER_RETRY` on), so its caller, answered once it is kept, never loses it. */
+ *  is retried from the alarm (`TRIGGER_RETRY` on), so its caller, answered once it is kept, never loses it.
+ *  Likewise an invocation from a caller over a request that reconnects (`/call`, numbered, an `ext-` handle), in a
+ *  write of its own before its first turn, with its caller's lease (ticket 125): an eviction that cuts that turn before
+ *  its write leaves the invoke kept, and the restored object runs it, once, when its caller reconnects (`reattach`) or
+ *  from its alarm (`retryTriggers`, set on its first request, `checkScan`); its caller stopping it first drops it. Its
+ *  work resumes, its effect once, as Golem replays a cut turn. (Kept only by that turn's write, the invoke was lost with
+ *  it: its caller heard Interrupted, and the effect never happened.) */
 const keptTriggerKey = (handle: string): string => `ktrig:${handle}`
 /** In an actor's or a function object: the interruption of a call or invocation its caller sent (a caller going away,
  *  or one that heard interruption, `torn`) whose applying the storage refused, kept (a small write of its own) until it
@@ -2196,8 +2202,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  room for a caller's elements (tried again once that room has come, `awaitRoom`). */
     private async retryTriggers(): Promise<boolean | "room"> {
       let left = false, room = false
-      for (const [k, v] of await this.state.storage.list<StoredWire<{ readonly name: string; readonly wire: Wire }>>({ prefix: "ktrig:" })) {
-        const { name, wire } = await this.withWire<{ readonly name: string; readonly wire: Wire }>(k, v)
+      for (const [k, v] of await this.state.storage.list<StoredWire<{ readonly name: string; readonly wire: Wire; readonly lease?: string }>>({ prefix: "ktrig:" })) {
+        const { name, wire, lease } = await this.withWire<{ readonly name: string; readonly wire: Wire; readonly lease?: string }>(k, v)
+        // (one being delivered here now, by its own request, is that request's: not tried beside it)
+        if (wire.t === "invoke" && this.opening.has(wire.handle)) continue
+        // (an invocation's from a caller over a request: its caller's lease, kept with it, ticket 125)
+        if (lease !== undefined && wire.t === "invoke" && !this.leasing.has(wire.handle)) this.leasing.set(wire.handle, lease)
         // (from the alarm, which waits for no room: one without it is tried again once it has room)
         try { await this.deliver(name, wire, undefined, undefined, k, false) } catch (e) {
           if (isNoRoom(e)) { room = true; this.awaitRoom(k, e instanceof NoRoom ? e.need : undefined, () => this.retryKeptSoon()); continue }
@@ -2447,6 +2457,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       return this.answering(handle, signal, () => { this.stopPersistently(() => this.stopInvocation(name, handle)) },
         async () => {
           await this.restore()
+          // (an invoke kept before its first turn and not yet applied, its object evicted before that turn's write (ticket
+          // 125): applied now, once (its kept record decides, under the lock), so its work resumes and its caller hears its
+          // real end; a turn refused is answered an error, `TryAgain`, so the caller reconnects again)
+          await this.resumeKept(name, handle)
           // (its elements come numbered from the invocation's start, those it has not acknowledged given first, read under
           // the lock, and its caller attached in the same step (`Holding`, until they are given), so none answered after
           // the read is lost: the caller hears the one invocation, each element once; none, once it was let go)
@@ -2459,6 +2473,17 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
             return () => ({ replay: kept, holding, ask: this.waitsForRoom(handle) })
           })
         })
+    }
+    /** The invoke of `handle` kept before its first turn (`keptTriggerKey`), if it still is: applied now, with its
+     *  caller's lease (ticket 125). A turn the storage refuses, or one held behind another's refused turn, is `TryAgain`. */
+    private async resumeKept(name: string, handle: string): Promise<void> {
+      const k = keptTriggerKey(handle)
+      const stored = await this.state.storage.get<StoredWire<{ readonly name: string; readonly wire: Wire; readonly lease?: string }>>(k)
+      if (stored === undefined) return
+      const { wire, lease } = await this.withWire<{ readonly name: string; readonly wire: Wire; readonly lease?: string }>(k, stored)
+      if (wire.t !== "invoke") return
+      if (lease !== undefined && !this.leasing.has(handle)) this.leasing.set(handle, lease)
+      try { await this.deliver(name, wire, undefined, undefined, k) } catch (e) { throw new TryAgain(e) }
     }
     /** A waiter for `handle` that holds what it is told until its caller is attached (`answering`). */
     private holdFor(handle: string): Holding {
@@ -2664,7 +2689,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         // (its lines from the invocation's start, in order, decision 462)
         this.linesFrom(handle, 0)
         if (signal?.aborted) queueMicrotask(goneAway)   // gone before it began
-        void this.deliverRetrying(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "client", id: handle } })
+        // (one its caller reconnects to is kept first, in a write of its own, so an eviction before its turn's write does
+        // not lose it: `keptTriggerKey`, ticket 125)
+        void this.deliverRetrying(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "client", id: handle } },
+          numbered && reconnects(handle) ? { lease: lease ?? "" } : undefined)
       }
       if (!streams) return new Response(new ReadableStream({ start: (c) => open(() => {}, (end) => { c.enqueue(line(exitOf(end))); c.close() }), cancel: goneAway }))
       // elements arrive encoded (the wire carries them so); they are passed on as they are
@@ -2681,15 +2709,28 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  before then had nothing of it applied, and it is tried no more. Past the bound from the first refusal its caller
      *  hears `Unavailable` (`StoreRefused`, `ran: true`), once (`refusedTooLong`), and it is still tried, until a run of
      *  it is stored, so the call may yet be applied. */
-    private async deliverRetrying(name: string, wire: Extract<Wire, { t: "invoke" }>): Promise<void> {
+    // (`keep`: the invoke kept first, with its caller's lease, `keptTriggerKey`, so an eviction before its turn's write
+    // does not lose it; a keep the storage refuses is tried again as a refused turn is)
+    private async deliverRetrying(name: string, wire: Extract<Wire, { t: "invoke" }>, keep?: { readonly lease: string }): Promise<void> {
       let pause = TRIGGER_RETRY, wait: number | undefined, told = false
+      const k = keep === undefined ? undefined : keptTriggerKey(wire.handle)
+      let kept = false
       let bound: ReturnType<typeof setTimeout> | undefined
       const waited = () => told || this.waiters.has(wire.handle)
       // (a caller gone before it was stored: nothing of it applied, and the actor's later wires wait behind it no more)
       const gone = () => { if (this.refusedFirst === wire.handle) this.refusedFirst = undefined }
       try {
         for (;;) {
-          try { await this.deliver(name, wire); return } catch (e) {
+          try {
+            if (k !== undefined && !kept) {
+              const entries: Record<string, unknown> = {}
+              storeWire(entries, k, { name, wire, lease: keep!.lease })
+              await this.commit(entries)
+              kept = true
+            }
+            await this.deliver(name, wire, undefined, undefined, k)
+            return
+          } catch (e) {
             if (!waited()) return gone()
             // (behind another's refused turn, not refused itself: it waits, with no bound, as a message behind a refused
             // one waits on memory, SQLite and Cluster)
@@ -2980,8 +3021,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         return
       }
       // (an invocation this object still has, attached or not: a caller that heard interruption, its object lost and
-      // restored meanwhile, interrupts it too, rather than leave it running unheard)
-      if (!this.waiters.has(handle)) { await this.restore(); if (this.host?.callerOf(handle) === undefined) return }
+      // restored meanwhile, interrupts it too, rather than leave it running unheard; one kept and not yet applied is
+      // dropped, `dropKept`)
+      if (!this.waiters.has(handle)) { await this.dropKept(handle); await this.restore(); if (this.host?.callerOf(handle) === undefined) return }
       await this.stopInvocation(name, handle)
     }
     /** By handle: the lease of the caller over a request that opened a call here, until it is kept with the call. */
@@ -3088,12 +3130,27 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  Only a stop that cannot be kept either fails, so its sender sends it again. Its caller, gone, is let go at once
      *  (`letGoStopped`). */
     private async stopInvocation(name: string, handle: string): Promise<void> {
-      try { await this.deliver(name, { t: "end", handle, toCaller: false }) } catch (e) {
+      // (its invoke, if kept and not yet applied, dropped first: interrupted before it began, `dropKept`)
+      try { await this.dropKept(handle); await this.deliver(name, { t: "end", handle, toCaller: false }) } catch (e) {
         try { await this.state.storage.put(stopKey(handle), 1) } catch { throw e }
         console.error(`${name}: an interruption's turn was refused; kept, and applied from the alarm: ${e instanceof Error ? e.message : String(e)}`)
         if (!this.alarming) this.armAtMost(Date.now() + TRIGGER_RETRY)
       }
       await this.letGoStopped(handle).catch((e) => { console.error(`${name}: letting go of a caller that stopped its invocation was refused (it is let go once away ${END_HOLD} ms): ${e instanceof Error ? e.message : String(e)}`) })
+    }
+    /** The invoke of `handle` kept before its first turn (`keptTriggerKey`, ticket 125) and not yet applied, deleted
+     *  under the lock: its caller stopped it before it began, so no later try (a reconnect's, the alarm's) applies it
+     *  with its caller gone. Whether one was dropped. One being delivered here now (`opening`: its turn under way, or
+     *  waiting for room) is not dropped: it is applied first, and the interruption after it ends it, as on memory. */
+    private dropKept(handle: string): Promise<boolean> {
+      return this.serial(async () => {
+        if (this.opening.has(handle)) return false
+        const k = keptTriggerKey(handle)
+        const stored = await this.state.storage.get<object>(k)
+        if (stored === undefined) return false
+        await this.commit({}, [k, ...partKeysOf(k, stored)])
+        return true
+      })
     }
     /** The caller of `handle` stopped its invocation (interrupted it, or went away): it reads nothing more, so nothing
      *  more is held for it, what was kept for it is deleted (`purge`), and a turn waiting for room for it goes on at once,
@@ -3127,7 +3184,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         const handle = k.slice("cstop:".length)
         try {
           await this.restore()
-          if (name === undefined || this.host?.callerOf(handle) === undefined) { await this.state.storage.delete(k); continue }
+          // (one this actor does not serve: its invoke, if kept and not yet applied, dropped with it, `dropKept`)
+          if (name === undefined || this.host?.callerOf(handle) === undefined) { await this.dropKept(handle); await this.state.storage.delete(k); continue }
           await this.deliver(name, { t: "end", handle, toCaller: false }, undefined, undefined, undefined, false)
         } catch (e) {
           if (isNoRoom(e)) { room = true; this.awaitRoom(k, e instanceof NoRoom ? e.need : undefined, () => this.retryKeptSoon()); continue }

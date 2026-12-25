@@ -1,12 +1,18 @@
 // The mutants of what one actor's eviction on cloudflare-local says it cut (decision 708), each judged by
-// test/evict-cut.mjs run on a private copy of this package's `src` (`.mut/<label>/src`, `node_modules` resolved from
-// the package above it; SHEM_EVICT_CUT_SRC), which goes after its run:
+// test/evict-cut.mjs run on a private copy of this package's `src` (`.mut-evict-cut/<label>/src`, a folder of its
+// own, since test/mutant-run.mjs deletes `.mut` whole as it ends; `node_modules` resolved from the package above it;
+// SHEM_EVICT_CUT_SRC), which goes after its run, the folder with the last:
 // - count-after-abort: the object reads whether a turn is under way after its abort, not in the same step (EC-CF1:
 //   the eviction is not seen, or not as cut).
 // - never-counted: a serial step is never counted as under way (EC-CF1: a held turn evicted gives false).
 // - requests-counted: requests in flight on the object (until each answer's body ends) are counted instead of turns
 //   (EC-CF3: a call waiting on a function gives true).
-// The control (the copy unmutated) must pass every check. Each edited file gets a first line logging a mark
+// And the mutants of ticket 125's keep (a cut turn's work resumes, its effect once):
+// - invoke-not-kept: a caller's invoke is not kept before its turn (EC-CF1: its caller hears Interrupted, not 7).
+// - kept-not-resumed: a caller reconnecting does not have the kept invoke applied (EC-CF1: likewise).
+// - kept-not-dropped: a caller's interruption does not drop its kept invoke, so a later try applies it with its caller
+//   gone (test/refused-turn.mjs's RG-CF, run on the same copy, SHEM_REFUSED_TURN_SRC: the invoke is still kept).
+// The control (the copy unmutated) must pass every check of both tests. Each edited file gets a first line logging a mark
 // (`shem-mutant-mark <label>`) from wherever it runs; a run without its mark is a harness error, as are a crash, a
 // timeout and no verdict line. A mutant is caught only when its check fails in its own words (`expect`). Prints
 // `ok - ...` or `not ok - ...`; exits 0 every verdict right, 1 a verdict wrong, 2 a harness error.
@@ -26,13 +32,18 @@ const mutants = [
   { name: "requests-counted", check: "EC-CF3", expect: /a call waiting on a function is no turn/, edits: [[LOCAL,
     "  `    if (u.pathname !== ${JSON.stringify(EVICT)}) return super.fetch(request)`,\n",
     "  `    if (u.pathname !== ${JSON.stringify(EVICT)}) { this.inFlight = (this.inFlight ?? 0) + 1; const done = () => { this.inFlight-- }; return Promise.resolve(super.fetch(request)).then((r) => r.body === null ? (done(), r) : new Response(r.body.pipeThrough(new TransformStream({ flush: done })), r), (e) => { done(); throw e }) }`,\n"],
-    [LOCAL, "this.turnUnderWay)\",\n", "(this.inFlight ?? 0) > 0)\",\n"]] }
+    [LOCAL, "this.turnUnderWay)\",\n", "(this.inFlight ?? 0) > 0)\",\n"]] },
+  { name: "invoke-not-kept", check: "EC-CF1", expect: /the cut turn's caller hears its real end/, edits: [[HOST,
+    "\n          numbered && reconnects(handle) ? { lease: lease ?? \"\" } : undefined)", "\n          undefined)"]] },
+  { name: "kept-not-resumed", check: "EC-CF1", expect: /the cut turn's caller hears its real end/, edits: [[HOST, "          await this.resumeKept(name, handle)\n", ""]] },
+  { name: "kept-not-dropped", test: "refused-turn.mjs", check: "RG-CF", expect: /the invoke its caller left is still kept/, edits: [[HOST,
+    "        if (stored === undefined) return false\n        await this.commit({}, [k, ...partKeysOf(k, stored)])", "        if (stored === undefined || true) return false\n        await this.commit({}, [k, ...partKeysOf(k, stored)])"]] }
 ]
 
 let wrong = false, harness = false
 const say = (line) => console.log(line)
-const runOn = (label, edits) => {
-  const copy = join(root, ".mut", `evict-cut-${label}`)
+const runOn = (label, edits, test = "evict-cut.mjs") => {
+  const copy = join(root, ".mut-evict-cut", label)
   rmSync(copy, { recursive: true, force: true })
   mkdirSync(copy, { recursive: true })
   try {
@@ -44,11 +55,11 @@ const runOn = (label, edits) => {
       if (at < 0 || text.indexOf(from, at + 1) >= 0) return { harness: `the edit of ${file} does not apply once: ${JSON.stringify(from)}` }
       files.set(file, text.replace(from, to))
     }
-    for (const f of edits.length === 0 ? [LOCAL] : [...files.keys()]) {
+    for (const f of edits.length === 0 ? [HOST] : [...files.keys()]) {
       const text = files.get(f) ?? readFileSync(join(copy, f), "utf8")
       writeFileSync(join(copy, f), `console.log("shem-mutant-mark ${label}");\n${text}`)
     }
-    const r = spawnSync(process.execPath, [join(root, "test", "evict-cut.mjs")], { cwd: root, encoding: "utf8", env: { ...process.env, SHEM_EVICT_CUT_SRC: join(copy, "src") }, timeout: 300_000, maxBuffer: 256 * 1024 * 1024 })
+    const r = spawnSync(process.execPath, [join(root, "test", test)], { cwd: root, encoding: "utf8", env: { ...process.env, SHEM_EVICT_CUT_SRC: join(copy, "src"), SHEM_REFUSED_TURN_SRC: join(copy, "src") }, timeout: 300_000, maxBuffer: 256 * 1024 * 1024 })
     const out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`
     if (r.error !== undefined) return { harness: r.error.message }
     if (!out.includes(`shem-mutant-mark ${label}`)) return { harness: "its edited source was not loaded (no mark)" }
@@ -63,12 +74,14 @@ const failure = (out, name) => {
   for (let i = at + 1; i < lines.length && lines[i].startsWith("  "); i++) block.push(lines[i])
   return block.join("\n")
 }
-const control = runOn("control", [])
-if (control.harness !== undefined) { say(`not ok - evict-cut-mutants: control: harness error: ${control.harness}`); harness = true }
-else if (/^not ok - /m.test(control.out) || !/^ok - EC-CF4 /m.test(control.out)) { say(`not ok - evict-cut-mutants: control: evict-cut.mjs unmutated did not pass\n${control.out.split("\n").filter((l) => /^(not )?ok - |^  /.test(l)).join("\n")}`); wrong = true }
-else say("ok - evict-cut-mutants: control passes")
+for (const [test, last] of [["evict-cut.mjs", "EC-CF4"], ["refused-turn.mjs", "RO-CF"]]) {
+  const control = runOn("control", [], test)
+  if (control.harness !== undefined) { say(`not ok - evict-cut-mutants: control (${test}): harness error: ${control.harness}`); harness = true }
+  else if (/^not ok - /m.test(control.out) || !new RegExp(`^ok - ${last} `, "m").test(control.out)) { say(`not ok - evict-cut-mutants: control: ${test} unmutated did not pass\n${control.out.split("\n").filter((l) => /^(not )?ok - |^  /.test(l)).join("\n")}`); wrong = true }
+  else say(`ok - evict-cut-mutants: control passes ${test}`)
+}
 for (const m of mutants) {
-  const r = runOn(m.name, m.edits.map(([f, a, b]) => [f, a, b]))
+  const r = runOn(m.name, m.edits.map(([f, a, b]) => [f, a, b]), m.test)
   if (r.harness !== undefined) { say(`not ok - evict-cut-mutant ${m.name}: harness error: ${r.harness}`); harness = true; continue }
   const f = failure(r.out, m.check)
   if (f === null) { say(`not ok - evict-cut-mutant ${m.name}: harness error: no verdict of ${m.check}`); harness = true }
@@ -76,4 +89,5 @@ for (const m of mutants) {
   else if (!m.expect.test(f)) { say(`not ok - evict-cut-mutant ${m.name}: ${m.check} failed, not in its own words:\n${f}`); wrong = true }
   else say(`ok - evict-cut-mutant ${m.name}: caught by ${m.check}`)
 }
+rmSync(join(root, ".mut-evict-cut"), { recursive: true, force: true })
 process.exit(harness ? 2 : wrong ? 1 : 0)

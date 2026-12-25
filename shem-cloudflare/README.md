@@ -531,8 +531,17 @@ checks a held turn (true), an idle object and a call waiting on a
 function (false), and that nothing is kept once read;
 `test/evict-cut-mutants.mjs` requires it to catch the count read after
 the abort, a step never counted, and requests in flight counted
-instead. A turn cut before its first write loses its invoke, a known
-defect against the restart law (ticket 125). `test/cli-local.mjs` checks that
+instead. A cut turn's work resumes, its effect once (ticket 125): the
+object keeps a caller's invoke (`ktrig:`, with its caller's lease) in a
+write of its own before its first turn, and the turn's write deletes it;
+a restored object applies one still kept when its caller reconnects
+(`/reattach`) or from its alarm, and a caller's interruption drops it.
+EC-CF1 holds a turn's write, evicts the object, and checks that the
+caller hears 7 and the next call gives 8; `refused-turn.mjs`'s RG-CF
+checks that a caller that leaves while its turn is refused has nothing
+applied. `test/evict-cut-mutants.mjs` requires them to catch the invoke
+not kept, not resumed on a reconnect, and not dropped by an
+interruption. `test/cli-local.mjs` checks that
 each command prints and exits as on memory, and both restarts; its
 CLI-CF10 runs `shem check -- try` without `--seed`, as users do, and
 `test/check-seed-mutants.mjs` requires it to catch a check that does

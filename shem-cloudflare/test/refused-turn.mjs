@@ -16,6 +16,10 @@
 // kept, its caller's count, away mark and lease deleted), only its delete refused, at once or late, is applied once:
 // the storage refuses all of the commit or none (one transaction), so the turn, run again, is not applied twice (made
 // as two writes, the puts were stored, then the turn ran again: properties-refusals.mjs found it).
+// RG-CF: a caller over a request that goes away while the storage refuses its turn has nothing of it applied, once the
+// storage recovers: its invoke, kept before its turn (ticket 125), is dropped by its interruption, so no later try (the
+// alarm's) applies it with its caller gone.
+// It bundles the Worker from `src`, or from SHEM_REFUSED_TURN_SRC (test/evict-cut-mutants.mjs's copies).
 // Each prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
@@ -84,11 +88,29 @@ const refusing = (storage, who) => new Proxy(storage, { get: (t, k) => {
   return v.bind(t)
 } })
 export class ShemActor extends hosted.ShemActor {
-  constructor(state, env) { super(new Proxy(state, { get: (t, k) => k === "storage" ? refusing(t.storage, String(state.id.name)) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env) }
+  constructor(state, env) { super(new Proxy(state, { get: (t, k) => k === "storage" ? refusing(t.storage, String(state.id.name)) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env); this.raw = state }
+  async fetch(request) {
+    const path = new URL(request.url).pathname
+    // (what it keeps, by key)
+    if (path === "/keys") return Response.json([...(await this.raw.storage.list()).keys()])
+    // (the object's own /call, as the Worker's port makes it, its signal aborted \`abort\` ms on: Miniflare passes a
+    // caller's abort to an object only once the object's answer has begun, as abort-during-begin.mjs says)
+    if (path === "/selfcall") {
+      const { name, method, argument, handle, abort } = await request.json()
+      const controller = new AbortController()
+      setTimeout(() => controller.abort(), abort)
+      const r = await super.fetch(new Request("https://shem/call", { method: "POST", signal: controller.signal, body: JSON.stringify({ name, method, argument, handle, numbered: true }) }))
+      const reader = r.body.getReader()
+      for (;;) { const next = await Promise.race([reader.read(), new Promise((res) => setTimeout(() => res({ timeout: true }), abort + 50))]); if (next.timeout || next.done) break }
+      return new Response("left")
+    }
+    return super.fetch(request)
+  }
 }
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname
+    if (path === "/keys" || path === "/selfcall") { const b = await request.text(); return env.SHEM.get(env.SHEM.idFromName(JSON.parse(b).name)).fetch("https://shem" + path, { method: "POST", body: b }) }
     if (path === "/plan") { const p = await request.json(); Object.assign(plan, p); return new Response(JSON.stringify(plan)) }
     return hosted.worker.fetch(request, env)
   }
@@ -97,7 +119,7 @@ export default {
 const dir = tempDir(join(tmpdir(), "shem-cf-refused-turn-"))
 const out = join(dir, "worker.mjs")
 await build({
-  stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
+  stdin: { contents: source, resolveDir: process.env.SHEM_REFUSED_TURN_SRC ?? new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
   outfile: out, external: ["cloudflare:*"], logLevel: "error"
 })
@@ -186,6 +208,25 @@ try {
       assert.equal(p.hits, 1, "the control: the storage refused a delete of the turn")
       assert.ok(p.deleted.length > 0, "the control: the refused delete named keys")
       assert.deepEqual({ heard, next: await post(`${relay}/bump`, JSON.stringify({ n: 1 })) }, { heard: "200 7", next: "200 8" })
+    })
+  }
+  {
+    const r = "gone"
+    const relay = `/rtrelay/${encodeURIComponent(`arg:${JSON.stringify({ r })}`)}`
+    await check("RG-CF a caller over a request that goes away while the storage refuses its turn has nothing of it applied, once the storage recovers", async () => {
+      const name = `rtrelay/arg:${JSON.stringify({ r })}`
+      assert.equal(await post(`${relay}/bump`, JSON.stringify({ n: 2 })), "200 2")
+      await plan({ name, late: false, hits: 0, keep: true })
+      // (its caller leaves 300 ms on, the turn refused meanwhile)
+      assert.equal(await post("/selfcall", JSON.stringify({ name, method: "bump", argument: { n: 5 }, handle: "ext-rg-cf", abort: 300 })), "200 left")
+      assert.ok((await plan({})).hits >= 1, "the control: the storage refused the turn")
+      // (its interruption applied: the invoke kept before its turn is no longer kept, so no later try applies it)
+      const kept = async () => (JSON.parse((await post("/keys", JSON.stringify({ name }), 10000, true)).slice(4))).filter((k) => k.startsWith("ktrig:"))
+      let left = await kept()
+      for (const end = Date.now() + 10_000; left.length > 0 && Date.now() < end; await new Promise((res) => setTimeout(res, 20))) left = await kept()
+      assert.deepEqual(left, [], "the invoke its caller left is still kept, to be applied once the storage recovers")
+      await plan({ name: null, keep: false })
+      assert.equal(await post(`${relay}/bump`, JSON.stringify({ n: 1 })), "200 3", "the call its caller left was applied once the storage recovered")
     })
   }
   {

@@ -2,3 +2,4 @@ node_modules
 dist/
 .test-lock
 .mut/
+.mut-evict-cut/

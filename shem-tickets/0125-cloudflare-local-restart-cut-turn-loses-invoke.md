@@ -1,14 +1,14 @@
 ---
 id: 125
 title: "cloudflare-local: a turn cut by restart before its write loses its invoke (the caller hears Interrupted, the effect never happens)"
-state: open
+state: closed
 kind: bug
 area: [provider-cloudflare]
-assignee: unassigned
+assignee: agent (tickets 125, 134, 33)
 created: 2026-12-24
 updated: 2026-12-24
-decisions: [708]
-resolution: null
+decisions: [708, 725]
+resolution: fixed
 closed_by: null
 ---
 
@@ -68,3 +68,42 @@ law once this lands.
 - The guide's and the per-provider table's defect notes are removed.
 - Mutants are caught by EC-CF1: the invoke not stored before the turn (a1), or
   not re-sent (a2).
+
+## Log
+
+- 2026-12-24: fixed by option (a1), decision 725. Root cause, from
+  source: `ShemActor.call` (src/shem-cloudflare.ts) handed a caller's
+  invoke to `deliverRetrying` in memory only, and the first durable
+  trace of it was its turn's own commit; `reattach` then found no
+  `callerOf(handle)` and no kept end, and answered Interrupted. Now:
+  - `deliverRetrying`, for a caller that reconnects (`numbered`, an
+    `ext-` handle), stores the invoke with its caller's lease as a kept
+    trigger (`ktrig:<handle>`, a write of its own) before the turn, and
+    delivers it as that kept trigger, so the turn's commit deletes it
+    (one more put per such invoke; its delete rides the turn's write).
+    A refused keep is retried as a refused turn is.
+  - `reattach` applies a kept invoke first (`resumeKept`, its kept
+    record deciding under the lock), so the reconnected caller hears its
+    real end; the alarm's `retryTriggers` (set on the object's first
+    request by `checkScan`) applies it too, skipping one being delivered
+    here, and restores its lease.
+  - A caller's interruption drops a kept invoke not yet applied
+    (`dropKept`, in `stopInvocation`, `interrupt` and `retryStops`),
+    unless it is being delivered here (`opening`), when it is applied
+    first and the interruption ends it, as on memory (room-waits RW-CF3).
+- Tests: EC-CF1 asserts the law (cut true, the caller hears 7, the
+  object restored, the next call 8); refused-turn.mjs RG-CF: a caller
+  that leaves while its turn is refused has nothing applied once the
+  storage recovers. Mutants in test/evict-cut-mutants.mjs, each seen
+  caught in its check's own words: `invoke-not-kept` and
+  `kept-not-resumed` by EC-CF1 ("the cut turn's caller hears its real
+  end"), `kept-not-dropped` by RG-CF ("the invoke its caller left is
+  still kept"); the three earlier mutants still caught. The harness
+  now copies into `.mut-evict-cut/`: test/mutant-run.mjs deletes `.mut`
+  whole as it ends, and check-seed-mutants's did so under a running
+  evict-cut copy in a loaded run.
+- shem-cloudflare `npm test`: all 322 passed (104 files);
+  `npm run properties`: all 32 passed (20 files). A first `npm test`
+  run was discarded: the source was edited while it ran.
+- The guide's restart passage, the website's CLI guide and the
+  package README no longer list a defect.

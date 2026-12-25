@@ -4,13 +4,13 @@
 // no turn: its object is evicted with nothing cut.
 //
 // The turn is held under way by this test's own object class (product code has no hook): it wraps the object's
-// `state.storage` so that, once armed, the turn's write waits on a gate the test opens. The eviction loses the turn's
-// memory and its write. The law (the guide's `restart`, as Golem keeps it in restart-actor-mid-turn) is that a cut
-// turn's work resumes, its effect once. EC-CF1 asserts what cloudflare-local does today, a known defect against that
-// law (ticket 125): the invoke is stored only by its first turn's write, so its caller hears Interrupted and the
-// effect happens zero times, until a retry with the same Idempotency-Key applies it once. It flips to the law (the
-// caller hears 7, the effect once) when ticket 125 lands. (The Map of evictions and the gate are module state of the one bundled script, which the Worker and the
-// object share in Miniflare, as `shem restart` does.)
+// `state.storage` so that, once armed, the turn's write (a transaction, or a put carrying its snapshot) waits on a gate
+// the test opens. The eviction loses the turn's memory and its write. The law (the guide's `restart`, as Golem keeps it
+// in restart-actor-mid-turn) is that a cut turn's work resumes, its effect once. EC-CF1 asserts it (ticket 125): the
+// invoke was kept before its turn, in a write of its own, so the restored object runs it when its caller reconnects,
+// and the caller hears 7, the effect once (the next call gives 8). (The Map of
+// evictions and the gate are module state of the one bundled script, which the Worker and the object share in
+// Miniflare, as `shem restart` does.)
 //
 // It bundles the Worker from `src` (esbuild, no type check), or from SHEM_EVICT_CUT_SRC (test/evict-cut-mutants.mjs's
 // copies). Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
@@ -55,7 +55,9 @@ const gated = (storage) => new Proxy(storage, { get: (t, k) => {
   const v = Reflect.get(t, k, t)
   if (typeof v !== "function") return v
   if (k === "put" || k === "transaction") return async (...a) => {
-    if (G.armed) { G.armed = false; G.reached = true; await new Promise((open) => { G.open = open }) }
+    // (a turn's write: a transaction, or a put carrying its snapshot; the invoke's own keep, a put before it, passes)
+    const turns = k === "transaction" || (typeof a[0] === "object" && a[0] !== null && "hostParts" in a[0])
+    if (G.armed && turns) { G.armed = false; G.reached = true; await new Promise((open) => { G.open = open }) }
     G.writes++
     return v.apply(t, a)
   }
@@ -108,24 +110,21 @@ const until = async (what, ready) => {
 const saved = console.error
 try {
   console.error = () => {}
-  await check("EC-CF1 an actor's object evicted with a turn under way (its write held): cut true; today (ticket 125) its caller hears Interrupted, the effect zero times, and a retry with its Idempotency-Key applies it once", async () => {
+  await check("EC-CF1 an actor's object evicted with a turn under way (its write held): cut true, and the turn's work resumes: its caller hears 7, the effect once, the object restored (ticket 125)", async () => {
     const key = encodeURIComponent('arg:{"start":5}'), name = 'counterec/arg:{"start":5}'
     assert.equal(await post(`/counterec/${key}/next`), "200 6", "the control: not evicted")
     assert.equal(await post("/arm"), "200 armed")
-    const idem = { "idempotency-key": "ec-cf1-held" }
-    const answer = post(`/counterec/${key}/next`, "", 20000, idem)
+    const answer = post(`/counterec/${key}/next`)
     await until("the turn's write reached the gate", async () => (await gate()).reached)
     const held = await gate()
     assert.equal(held.made, 1, "made once before the eviction")
     assert.deepEqual(await evictOne(mf, name), { cut: true }, "a turn under way: cut")
-    // (its memory and its held write lost, the invoke with them: ticket 125's defect, against the law's "200 7")
-    assert.equal(await answer, '409 {"interrupted":true}', "today: the caller hears Interrupted (ticket 125)")
+    // (its memory and its held write lost; the invoke, kept before the turn, run again by the restored object)
+    assert.equal(await answer, "200 7", "the cut turn's caller hears its real end: its work resumed")
     const after = await gate()
     assert.equal(after.made, 2, "the object restored from its storage")
-    assert.equal(after.writes, held.writes, "the cut turn not run again: nothing stored for it")
-    // (the retry, as the CLI's `--idempotency-key` gives it: the effect applied once, on the stored 6)
-    assert.equal(await post(`/counterec/${key}/next`, "", 20000, idem), "200 7", "a retry with its Idempotency-Key applies it once")
-    assert.equal(await post(`/counterec/${key}/next`), "200 8", "its effect happened once")
+    assert.ok(after.writes > held.writes, "the resumed turn stored")
+    assert.equal(await post(`/counterec/${key}/next`), "200 8", "its effect happened once: the next call gives 8")
     await post("/open")
   })
   await check("EC-CF2 an actor's object evicted idle: cut false", async () => {

@@ -1663,12 +1663,12 @@ its provider can:
 - **cloudflare-local** (`shem serve --provider cloudflare-local`): the
   actor's Durable Object evicted, as Cloudflare evicts one: what it had
   not committed is lost, and it is restored from its storage when next
-  reached; a call in flight on it that was stored reconnects and hears
-  its real end. Graceful and `--crash` are the same there. `"cut"` is
-  whether a turn of the object's was under way, read in the same
-  synchronous step as the eviction (the Worker and the object share an
-  isolate in Miniflare, which this relies on). The whole application is
-  Miniflare stopped and started over its kept storage.
+  reached; a call in flight on it reconnects and hears its real end,
+  its invoke kept before its first turn. Graceful and `--crash` are the
+  same there. `"cut"` is whether a turn of the object's was under way,
+  read in the same synchronous step as the eviction (the Worker and the
+  object share an isolate in Miniflare, which this relies on). The whole
+  application is Miniflare stopped and started over its kept storage.
 - **golem-local** (`shem serve --provider golem-local`): the actor's
   agent on the server `serve` deployed to, interrupted and resumed, or
   with `--crash` a simulated crash, as the Golem form below does, and
@@ -1714,11 +1714,10 @@ shem restart --url http://localhost:8787
 
 `"cut"` means the same on every provider: a turn was under way and the
 restart cut it. A call waiting on a function is not a turn, and gives
-`"cut": false`. A cut turn's work resumes, with its effect once, as
-Golem replays and finishes it. **Known defect (ticket 125):** on
-cloudflare-local a turn cut before its first write loses its invoke:
-its caller hears Interrupted, the effect happens zero times, and only a
-retry with the call's idempotency key applies it.
+`"cut": false`. A cut turn's work resumes, with its effect once, and
+its caller hears its answer. Golem replays the turn and finishes it;
+cloudflare-local keeps a caller's invoke before its first turn, so a
+turn cut before its write runs again, once, when the caller reconnects.
 
 **Exit codes.** 0 restarted (also `"cut": false` or `null`); 2 a usage mistake
 (no `--url`; a server without the restart route; the one-actor form

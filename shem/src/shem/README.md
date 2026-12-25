@@ -2775,7 +2775,7 @@ shem skill --path                              # the skill for coding agents' fo
   application is Miniflare stopped and started over its kept
   storage, and one actor is its object evicted (graceful and `--crash`
   alike: what it had not committed is lost; a call in flight on it
-  that was stored reconnects and hears its real end), answered
+  reconnects and hears its real end), answered
   `{"restarted":true, "actor", "key", "cut", ...}`. On golem-local
   (`serve --provider golem-local`) one actor is its agent on that
   server interrupted and resumed, or (`--crash`) a simulated crash,
@@ -2801,11 +2801,11 @@ shem skill --path                              # the skill for coding agents' fo
   and Effect Cluster offer no one-actor restart.
 
   The law for a cut turn is that its work resumes, with its effect once,
-  as Golem keeps it: the turn is replayed and finished, and its caller
-  hears its answer. **Known defect (ticket 125):** on cloudflare-local,
-  a turn cut before its first write loses its invoke. Its caller hears
-  Interrupted, the effect happens zero times, and only a retry with the
-  call's idempotency key applies it. On a store,
+  and its caller hears its answer. Golem replays the turn and finishes
+  it. On cloudflare-local the object keeps a caller's invoke, in a write
+  of its own, before its first turn, so a restored object runs a turn
+  cut before its write again, once, when the caller reconnects; a caller
+  that stops the call before that has it dropped. On a store,
   the whole application's answer counts what the new application
   found kept and took up, `"kept": {"requests", "triggers", "timers",
   "functionCalls"}`: requests re-sent

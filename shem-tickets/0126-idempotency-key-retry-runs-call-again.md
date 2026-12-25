@@ -59,7 +59,7 @@ A second call, with the same key, made after the first call ended:
 - **Cloudflare**: runs again (the Worker sends a fresh `xc-` handle; `cend:`
   ends are kept by handle, for reconnects only). Decided at:
   shem-cloudflare.ts:3822, 2633. Kept for: `cend:` 15 min, by handle. Test: none
-  (EC-CF1's 7 is a first run after a lost call, ticket 125).
+  (EC-CF1 no longer retries: since ticket 125 the cut call itself resumes).
 - **Golem, Shem's HTTP router**: runs again (a fresh `http-` handle; the key is
   not passed as Golem's invocation idempotency key). Decided at:
   shem-golem.ts:6811, 6853. Kept for: n/a. Test: none.
