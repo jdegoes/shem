@@ -697,7 +697,8 @@ part latency && { checked router-deleted 2 node scripts/router-deleted.mjs "$run
 part latency && { checked router-unconfirmed 2 node scripts/router-unconfirmed.mjs "$run" || fail=1; }
 # a worker whose run is interrupted while it waits in a Golem promise still finishes its invocation: it completes its
 # own promises at its end (`awaitOwn`, G52; the `own-promises-kept` mutant); a function's own await, which Shem cannot
-# see, leaves its worker Suspended (G52, the guide); each interrupted within the watch's bound
+# see, leaves its worker Suspended (G52, the guide); each interrupted within the watch's bound; and no call is given to
+# that left worker while Golem does not say it is idle (await-watch-reuse, ticket 164; the `closing-ignored` mutant)
 part latency && { checked await-watch 2 node scripts/await-watch.mjs "$run" || fail=1; }
 # a started function call whose worker freezes (busy in its own code, as one frozen in a host call is) is answered
 # Unavailable Unconfirmed at the mid-call bound, as the inbox's own times show; a live call longer than it is never cut

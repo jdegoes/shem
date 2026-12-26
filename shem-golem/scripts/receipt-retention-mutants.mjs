@@ -138,6 +138,9 @@
 // - `own-promises-kept`: a worker completes none of its own promises still awaited at its end, `releaseOwn` a no-op
 //   (leases.mjs's LS-6: a fenced call's end await is left open and the worker's invocation never finishes, G52; the
 //   room and cancel awaits are released by `stopRun` and the run's end themselves since decision 692).
+// - `closing-ignored`: a claim gives a slot freed by its run's last word to its worker while Golem does not yet say
+//   it is idle (await-watch.mjs's await-watch-reuse: the user case's worker, left in its invocation by G52, is given
+//   a call of the flood after it, which queues behind that invocation and is fenced 503 NotStarted, ticket 164).
 // - `own-release-skipped`: a run stopped early (its exit interrupted) skips completing its cancel await before
 //   joining it (await-watch.mjs's control case: its caller gone, the run stopped, and its invocation never finishes:
 //   decision 692's guard, an uninterruptible await nothing completes).
@@ -302,8 +305,8 @@ const MUTANTS = {
   "worker-exhausted-at-once": ["    const until = by === DURABLE ? Date.now() + FIRST_START : by\n    const agents = Math.ceil(pool.workers / WORKER_SLOTS)\n", "    const until = Date.now()\n    const agents = Math.ceil(pool.workers / WORKER_SLOTS)\n"],
   "restore-drops-winc": ["    winc: Schema.optional(Schema.String), last: Schema.optional(Schema.Struct({ inc: Schema.String, gen: Schema.Number })) })\n", "    last: Schema.optional(Schema.Struct({ inc: Schema.String, gen: Schema.Number })) })\n"],
   "worker-generation-unsnapshotted": ["    winc: Schema.optional(Schema.String), last: Schema.optional(Schema.Struct({ inc: Schema.String, gen: Schema.Number })) })\n", "    winc: Schema.optional(Schema.String) })\n"],
-  "never-retire": ["        if (runs < WORKER_RETIRE) return kept(runs, r, winc)\n", "        if ((true as boolean)) return kept(runs, r, winc)\n"],
-  "retire-same-name": ["        return kept(0, r + 1, undefined)\n", "        return kept(0, r, undefined)\n"],
+  "never-retire": ["        if (runs < WORKER_RETIRE) return kept(runs, r, winc, closing)\n", "        if ((true as boolean)) return kept(runs, r, winc, closing)\n"],
+  "retire-same-name": ["        return kept(0, r + 1, undefined, false)\n", "        return kept(0, r, undefined, false)\n"],
   "claim-own-agent": ["        if (got.inc !== undefined && got.i !== undefined && got.gen !== undefined) return slotName(agent, got.inc, got.i, got.gen, handle)\n", "        if (got.inc !== undefined && got.i !== undefined && got.gen !== undefined) return handle\n"],
   "empty-record-back": ["        const firstTimed = yield* Effect.timeoutOption(Effect.exit(firstLook(actor, id, h, m, 0)), ATTACH_BOUND)\n", "        const firstTimed = Option.some(yield* Effect.exit(Effect.orDie(Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, h), (c: any) => c.attach({ from: 0, holder: reader })))) as Effect.Effect<Look>))\n"],
   "slot-gen-unchecked": ["        const w = slotWord(whole.incarnation!, held, at)\n", "        const w = slotWord(whole.incarnation!, held, { ...at, gen: held?.gen ?? at.gen })\n"],
@@ -350,6 +353,7 @@ const MUTANTS = {
   "waker-skips-sleep": ["        for (let left = at - Date.now(); left > 0; left = at - Date.now()) yield* Effect.sleep(left)\n        // (decision 670: held, asleep, while a deploy's gate is shut; then sent, on this waker's code)\n", "        // (decision 670: held, asleep, while a deploy's gate is shut; then sent, on this waker's code)\n"],
   "tick-loop": ["            return yield* deliverAll(due.map((t) => t.wire))\n", "            if (due.length === 0 && rest.length === 0) yield* wake(now + 200)\n            return yield* deliverAll(due.map((t) => t.wire))\n"],
   "own-promises-kept": ["    const left = [...own.pending.values()]\n", "    const left = [] as Array<OwnAwait>\n"],
+  "closing-ignored": ["            if (w?.closing !== undefined) {\n", "            if (w?.closing !== undefined && (false as boolean)) {\n"],
   "own-release-skipped": ["        if (canceller !== undefined && cancelOf !== undefined) yield* Effect.andThen(releaseOne(own, cancelOf), Fiber.await(canceller))\n", "        if (canceller !== undefined && cancelOf !== undefined) yield* (Exit.isFailure(exit) && Exit.hasInterrupts(exit) ? Fiber.await(canceller) : Effect.andThen(releaseOne(own, cancelOf), Fiber.await(canceller)))\n"],
   "stop-unreleased": ["          return Effect.andThen(roomWait === undefined ? Effect.void : releaseOne(own, roomWait), Fiber.interrupt(running))\n", "          return Effect.andThen(Effect.void, Fiber.interrupt(running))\n"],
   "cut-pre-read": ["  const before = crash ? 0 : lastOplogIndex(yield* oplog(\"before the restart\"))\n", "  const before = crash ? 0 : lastOplogIndex(yield* oplog(\"before the restart\"))\n  const seen = /\"status\"\\s*:\\s*\"Running\"/.test((yield* golem([\"agent\", \"get\", ...where, id, \"--format\", \"json\"])).out)\n", "../../shem/src/shem/cli/restart.ts",
@@ -503,6 +507,7 @@ const JUDGED = {
   "waker-skips-sleep": { check: "timer-early", expect: ["before their due time"] },
   "tick-loop": { check: "timer-rings", expect: ["(a ~tick loop?)"] },
   "own-promises-kept": { check: "LS-6", expect: ["'s invocation not finished"] },
+  "closing-ignored": { check: "await-watch-reuse", expect: ["was given a run", "not answered 200 within"] },
   "own-release-skipped": { check: "await-watch", expect: ["control: its run interrupted", "control: not interrupted"] },
   "stop-unreleased": { check: "await-watch", expect: ["room: its run interrupted", "room: not interrupted"] },
   "cut-pre-read": { check: "restart-actor-idle", expect: ["of an idle agent: exit"] },

@@ -47,6 +47,8 @@
 // are scripts/mid-call-check.mjs's (setup part).
 //   node scripts/mid-call.mjs <run>
 import { need } from "./env.mjs"
+import { bound } from "./src-bounds.mjs"
+import { sayWhileQuiet } from "./said-progress.mjs"
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 
@@ -59,6 +61,18 @@ const SLEEP = BOUND + 12_000
  *  `POLL_MAX` (250 ms) while its call runs, and each poll is judged as of its own time; a poll's round trip on a server
  *  running nothing else is well under a second (leases.mjs's SLACK, 2.5 s, for the same kind of judgment). */
 const SLACK = 2_500
+/** Each request waits as long as Shem may take to answer it on its path, read from src/shem-golem.ts (decision 705),
+ *  so the check sees Shem's own answer, never a timeout of its own before it (ticket 164: MC-7's run, queued behind a
+ *  worker left in its invocation, was answered at `WORKER_BEGIN`, 180 s, after the 168 s this check used to wait, and
+ *  the check heard nothing). A router's function call not begun within `REQUEST_BUDGET` is fenced and answered; a run
+ *  sent from a worker or an actor waits up to `FIRST_START` for a worker, then up to `WORKER_BEGIN` to begin, cut by
+ *  its claim agent's watch, which looks every `WATCH_PACE`; an actor's agent is found or made within `FIRST_START`.
+ *  Then the run takes its own time. SLACK on top, for the answer's way back. */
+const ROUTER_BEGIN = bound("REQUEST_BUDGET")
+const POOLED_BEGIN = bound("FIRST_START") + bound("WORKER_BEGIN") + bound("WATCH_PACE")
+const ACTOR_START = bound("FIRST_START")
+const within = (...ms) => ms.reduce((a, b) => a + b, 0) + SLACK
+sayWhileQuiet("mid-call")
 let failed = false
 const say = (name, wrong) => { if (wrong.length === 0) console.log(`ok - ${name}`); else { failed = true; console.log(`not ok - ${name}: ${wrong.join("; ")}`) } }
 /** Two call handles in one pool inbox and one worker claim agent (ticket 139: run r2 put its calls together by
@@ -73,9 +87,10 @@ const together = (() => {
  *  every other answer, never thrown (fl8: one call unanswered past its timeout threw, and no check had a verdict). */
 const answerOf = (url, init) => fetch(url, init).then(async (r) => ({ status: r.status, text: await r.text(), headers: Object.fromEntries(r.headers) }),
   (e) => ({ status: 0, text: `no answer: ${e?.name ?? ""} ${e?.message ?? e}`, headers: {} }))
-const post = async (fn, body, key) => {
+/** A router's call of `fn`, answered within `wait` (`within`: its path's bounds and its run's own time). */
+const post = async (fn, body, key, wait) => {
   const t = Date.now()
-  const r = await answerOf(`${base}/fn/${fn}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", "x-shem-test-handle": key }, signal: AbortSignal.timeout(FREEZE + 60_000) })
+  const r = await answerOf(`${base}/fn/${fn}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", "x-shem-test-handle": key }, signal: AbortSignal.timeout(wait) })
   return { ...r, ms: Date.now() - t }
 }
 const json = (t) => { try { return JSON.parse(t) } catch { return undefined } }
@@ -100,9 +115,12 @@ console.log(`# mid-call: both calls in pool inbox pool-3-${bucket(together[0])} 
 const inboxAtAnswer = async (r) => { const at = traced(r.headers); return { ...r, at, inbox: at === undefined ? undefined : await held(at.inbox, at.call) } }
 // (MC-6's spin sized: a round's time as a caller sees it, every evaluation of the turn's handler included)
 const CALIBRATION = 16
-const actorPost = async (actor, key, method, body) => {
+/** A turn that does nothing long (`next`, the calibrating spin's few rounds): its own time, at most. */
+const PROMPT_TURN = 30_000
+/** A router's call of an actor's method, answered within `wait` (by default its agent's start and a short turn). */
+const actorPost = async (actor, key, method, body, wait = within(ACTOR_START, PROMPT_TURN)) => {
   const t = Date.now()
-  const r = await answerOf(`${base}/${actor}/${encodeURIComponent(`arg:${JSON.stringify(key)}`)}/${method}`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }), signal: AbortSignal.timeout(FREEZE + 60_000) })
+  const r = await answerOf(`${base}/${actor}/${encodeURIComponent(`arg:${JSON.stringify(key)}`)}/${method}`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }), signal: AbortSignal.timeout(wait) })
   return { status: r.status, text: r.text, ms: Date.now() - t }
 }
 const spinKey = { run: Number(String(Date.now()).slice(-9)) }
@@ -121,13 +139,15 @@ console.log(`# mid-call: a spin's round ${perRound.toFixed(1)} ms as a caller se
 const SUBMIT_FREEZE = BOUND + 50_000 + 40_000, ATTACH_BOUND = 50_000
 const after = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const receiptOf = async (actor, key, method, body) => {
-  const r = await answerOf(`${base}/${actor}/${encodeURIComponent(`arg:${JSON.stringify(key)}`)}/${method}/receipts`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(120_000) })
+  const r = await answerOf(`${base}/${actor}/${encodeURIComponent(`arg:${JSON.stringify(key)}`)}/${method}/receipts`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(within(ACTOR_START)) })
   const text = r.text
   return r.status === 202 ? json(text)?.handle : `HARNESS: submitted ${r.status}: ${text.slice(0, 200)}`
 }
-const attachTo = async (actor, key, method, handle, t0) => {
+/** An attach to a submission, answered within `wait`, counted from the submission (`t0`): its path's bounds and its
+ *  turn's own time, less the time already gone. */
+const attachTo = async (actor, key, method, handle, t0, wait) => {
   const t = Date.now()
-  const r = await answerOf(`${base}/${actor}/${encodeURIComponent(`arg:${JSON.stringify(key)}`)}/${method}/receipts/${encodeURIComponent(handle)}`, { method: "POST", signal: AbortSignal.timeout(SUBMIT_FREEZE + 60_000) })
+  const r = await answerOf(`${base}/${actor}/${encodeURIComponent(`arg:${JSON.stringify(key)}`)}/${method}/receipts/${encodeURIComponent(handle)}`, { method: "POST", signal: AbortSignal.timeout(Math.max(SLACK, wait - (t - t0))) })
   return { status: r.status, text: r.text, ms: Date.now() - t, at: t - t0 }
 }
 const submitKey = { run: Number(String(Date.now() + 1).slice(-9)) }
@@ -139,23 +159,23 @@ const frozenSubmission = (async () => {
   const t0 = Date.now(), handle = await receiptOf("longturn", submitKey, "spin", { rounds: Math.ceil(SUBMIT_FREEZE / perRound) })
   if (handle.startsWith("HARNESS")) return { error: handle }
   await after(BOUND + 3_000 - (Date.now() - t0))
-  const lost = await attachTo("longturn", submitKey, "spin", handle, t0)
+  const lost = await attachTo("longturn", submitKey, "spin", handle, t0, within(ACTOR_START, SUBMIT_FREEZE))
   // (the real end, once the turn is over: attached again until it answers other than "running", at most 4 times)
   await after(Math.max(0, SUBMIT_FREEZE + 2_000 - (Date.now() - t0)))
   let real
-  for (let i = 0; i < 4; i++) { real = await attachTo("longturn", submitKey, "spin", handle, t0); if (real.status !== 202) break }
+  for (let i = 0; i < 4; i++) { real = await attachTo("longturn", submitKey, "spin", handle, t0, within(ACTOR_START, SUBMIT_FREEZE)); if (real.status !== 202) break }
   return { lost, real, rounds: Math.ceil(SUBMIT_FREEZE / perRound) }
 })()
 const liveSubmission = (async () => {
   const t0 = Date.now(), handle = await receiptOf("sleeper", { run: `mc-${run}-sub` }, "nap", { run: `mc-${run}-sub`, millis: SLEEP, step: 0 })
   if (handle.startsWith("HARNESS")) return { error: handle }
   await after(BOUND + 4_000 - (Date.now() - t0))
-  return { live: await attachTo("sleeper", { run: `mc-${run}-sub` }, "nap", handle, t0) }
+  return { live: await attachTo("sleeper", { run: `mc-${run}-sub` }, "nap", handle, t0, within(ACTOR_START, POOLED_BEGIN, SLEEP)) }
 })()
-const [frozen, slept, viaFrozen, viaSlept, actorFrozen, actorSlept, submittedFrozen, submittedLive, turnSends] = await Promise.all([post("fnfreeze", { ms: FREEZE }, together[0]).then(inboxAtAnswer), post("fnsleep", { run: `mc-${run}`, millis: SLEEP, step: 0 }, together[1]),
-  post("fnvia", { fn: "freeze", ms: FREEZE, run: `mc-${run}-via` }, `mc-${run}-via-0`), post("fnvia", { fn: "sleep", ms: SLEEP, run: `mc-${run}-via` }, `mc-${run}-via-1`),
-  actorPost("longturn", spinKey, "spin", { rounds: spinRounds }), actorPost("sleeper", { run: `mc-${run}-nap` }, "nap", { run: `mc-${run}-nap`, millis: SLEEP, step: 0 }),
-  frozenSubmission, liveSubmission, actorPost("idcaller", turnKey, "pair", { key: heldSend("a"), other: heldSend("b") })])
+const [frozen, slept, viaFrozen, viaSlept, actorFrozen, actorSlept, submittedFrozen, submittedLive, turnSends] = await Promise.all([post("fnfreeze", { ms: FREEZE }, together[0], within(ROUTER_BEGIN, FREEZE)).then(inboxAtAnswer), post("fnsleep", { run: `mc-${run}`, millis: SLEEP, step: 0 }, together[1], within(ROUTER_BEGIN, SLEEP)),
+  post("fnvia", { fn: "freeze", ms: FREEZE, run: `mc-${run}-via` }, `mc-${run}-via-0`, within(ROUTER_BEGIN, POOLED_BEGIN, FREEZE)), post("fnvia", { fn: "sleep", ms: SLEEP, run: `mc-${run}-via` }, `mc-${run}-via-1`, within(ROUTER_BEGIN, POOLED_BEGIN, SLEEP)),
+  actorPost("longturn", spinKey, "spin", { rounds: spinRounds }, within(ACTOR_START, FREEZE)), actorPost("sleeper", { run: `mc-${run}-nap` }, "nap", { run: `mc-${run}-nap`, millis: SLEEP, step: 0 }, within(ACTOR_START, POOLED_BEGIN, SLEEP)),
+  frozenSubmission, liveSubmission, actorPost("idcaller", turnKey, "pair", { key: heldSend("a"), other: heldSend("b") }, within(ACTOR_START, 2 * TURN_HOLD))])
 {
   const wrong = [], b = json(frozen.text), u = b?.unavailable
   if (frozen.status === 200) wrong.push(`the frozen call was not taken as lost: answered 200 after ${frozen.ms} ms (${frozen.text.slice(0, 100)})`)
@@ -255,7 +275,7 @@ const cli = (args) => new Promise((resolve) => execFile("golem", args, { encodin
   const key = (() => { for (let i = 0; ; i++) if (bucket(`mc-${run}-log-${i}`) === bucket(together[0])) return `mc-${run}-log-${i}` })()
   const wrong = [], n = bucket(key), inbox = `ShemInbox("pool-3-${n}")`
   const logs = Array.from({ length: 10 }, (_, i) => `poll-slow-${2 ** i}s`)
-  const call = post("fnsleep", { run: `mc-${run}-log`, millis: 12_000, step: 0 }, key)
+  const call = post("fnsleep", { run: `mc-${run}-log`, millis: 12_000, step: 0 }, key, within(ROUTER_BEGIN, 12_000))
   await new Promise((r) => setTimeout(r, 3_000))
   const held = await cli(["agent", "invoke", "-L", "--no-stream", "--trigger", inbox, "hold", "2500"])
   if (!held.ok) wrong.push(`HARNESS: the hold of ${inbox} not sent: ${held.out.replace(/\s+/g, " ").slice(-200)}`)

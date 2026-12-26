@@ -1660,7 +1660,10 @@ at its deadline. A function that awaits a Golem promise itself
 (`Agents.Promises.await` in its own code) must complete it before it
 returns, on any exit: Golem does not finish an invocation while an await
 it started is pending (G52), so a run interrupted in one leaves its
-worker suspended for good. Nor should the await be interrupted at all.
+worker suspended for good. Shem gives no other call to such a worker
+(its slot waits until Golem says it is idle, and after 60 s the worker
+is left, never deleted, and a fresh one takes its slot), but each one
+left is an agent kept. Nor should the await be interrupted at all.
 Shem interrupts a run that is cancelled, fenced or left by its caller.
 An interrupted promise await stays open, and a later replay of its
 worker can stop for good where Golem delivered its completion (G69). So

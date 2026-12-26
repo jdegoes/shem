@@ -1044,6 +1044,9 @@ interface WorkerSlot {
   /** Its worker's retirements so far (its name, `workerIdOf`), and the runs its worker has begun since (`WORKER_RETIRE`). */
   readonly r?: number
   readonly runs?: number
+  /** When its last call ended (its run's last word, `wDone`, or ended by name, `endWorkerCall`) while its worker may
+   *  still be in that call's invocation: not claimed again until Golem says the worker is idle (`WORKER_CLOSE`). */
+  readonly closing?: number
   readonly call?: { readonly handle: string; readonly name: string; readonly kind: "actor" | "function"; readonly replyTo: string; readonly claimedAt: number; readonly winc: string; readonly began?: number; readonly by?: string }
 }
 /** A helper's holder, as its state keeps it (Invariant Q; `Holder`, `selfHolder`). */
@@ -1082,7 +1085,7 @@ const InboxStateSchema = Schema.Struct({
   wrote: Schema.optional(Schema.Boolean), freed: Schema.optional(Schema.Boolean),
   staleSeen: Schema.optional(Schema.Array(Schema.String)), claimedAt: Schema.optional(Schema.Number),
   incarnation: Schema.optional(Schema.String),
-  workers: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ gen: Schema.Number, winc: Schema.optional(Schema.String), r: Schema.optional(Schema.Number), runs: Schema.optional(Schema.Number),
+  workers: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ gen: Schema.Number, winc: Schema.optional(Schema.String), r: Schema.optional(Schema.Number), runs: Schema.optional(Schema.Number), closing: Schema.optional(Schema.Number),
     call: Schema.optional(Schema.Struct({ handle: Schema.String, name: Schema.String, kind: Schema.Literals(["actor", "function"]), replyTo: Schema.String, claimedAt: Schema.Number, winc: Schema.String, began: Schema.optional(Schema.Number), by: Schema.optional(Schema.String) })) }))),
   workersDue: Schema.optional(Schema.Number),
   releasing: Schema.optional(Schema.Array(Schema.Struct({ inboxType: Schema.String, inbox: Schema.String, reader: Schema.String }))),
@@ -1184,6 +1187,16 @@ type WorkerAt = { readonly agent: string; readonly inc: string; readonly i: numb
  *  (decision 598): 3 `FIRST_START`, as a latch call's worker is given to start (Golem once took 71 s to make one under
  *  load, README); a run that begins later is refused, its slot's generation past. */
 const WORKER_BEGIN = 180_000
+/** How long a freed worker slot waits for its worker's last invocation to end before its claim agent takes it for left
+ *  open and retires the worker (ticket 164). A run's end is its code's: Golem does not finish an invocation while a
+ *  promise await it started is pending (G52), so a function whose own await (one Shem cannot see) was left by an
+ *  interrupt keeps its worker in that invocation for good, and a run sent to it would queue behind it, never begun.
+ *  So a slot freed by its run's last word (`wDone`), or whose call was ended by name, is claimed again only once Golem
+ *  says its worker is idle (or gone), its metadata read at the claim; until then the claim passes it by. Past this,
+ *  its worker is retired as at `WORKER_RETIRE`, the slot moving to a fresh name, and the old one is left, named in
+ *  ShemLog `worker-left`: never deleted (decision 503), one left agent for each such invocation. 60 s, as
+ *  `FIRST_START`: a worker's closing work after its last word is a few host calls. */
+const WORKER_CLOSE = 60_000
 /** A function worker's snapshot, every this many of its invocations (decision 591): it is never deleted, so replay
  *  starts from its last snapshot, not from its first run. */
 /** A pooled worker snapshots at the end of every invocation (decision 698): so a resume replays at most its current
@@ -2921,7 +2934,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   }) as Effect.Effect<number, unknown>
   /** Whether an agent (`name`, its Golem id) is there, by Golem's metadata, which makes nothing: of `actor`'s
    *  component, or, with none, of the component whose type its id names (`Reflection`). */
-  const isThere = (actor: string | undefined, name: string): Effect.Effect<boolean, Error> => thereBy(name, Effect.gen(function* () {
+  const isThere = (actor: string | undefined, name: string): Effect.Effect<boolean, Error> => thereBy(name, Effect.map(metaOf(actor, name), (m) => m !== undefined), Date.now() + FIRST_START) as Effect.Effect<boolean, Error>
+  /** An agent's metadata (undefined: Golem has no such agent), `isThere`'s read: its component's id found once. */
+  const metaOf = (actor: string | undefined, name: string) => Effect.gen(function* () {
     const type = name.slice(0, name.indexOf("("))
     let componentId = componentOfType.get(type)
     if (componentId === undefined) {
@@ -2929,13 +2944,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       else {
         missed(TURN, "componentOfType")
         const registered = yield* Reflection.getAgentType(type)
-        if (registered === undefined) return false
+        if (registered === undefined) return undefined
         componentId = registered.implementedBy as ComponentIdOf
       }
       componentOfType.set(type, componentId!)
     }
-    return (yield* Agents.getAgentMetadata({ componentId, agentId: name } as never)) !== undefined
-  }), Date.now() + FIRST_START) as Effect.Effect<boolean, Error>
+    return yield* Agents.getAgentMetadata({ componentId, agentId: name } as never)
+  })
   /** The creator triggered (`make`), then the agent looked for every `CREATE_LOOK` ms until it is there ("") or
    *  `CREATE_VISIBLE` (or `bound`, if positive) has passed (`NOT_VISIBLE`); or why the trigger failed. */
   const madeByCreator = (actor: string | undefined, name: string, bound: number, make: Effect.Effect<unknown, unknown, any>): Effect.Effect<string> => Effect.gen(function* () {
@@ -4504,12 +4519,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
        *  if its call had begun, and at the `WORKER_RETIRE`th its worker retired, in this same turn, so the next claim of
        *  the slot names a worker of a fresh name, never the one retired (its name queued, `retired`, for the watch to
        *  delete once Golem says it is idle). */
-      const freedSlot = (x: InboxState, i: number, w: WorkerSlot, gen: number, winc: string | undefined): InboxState => {
+      const freedSlot = (x: InboxState, i: number, w: WorkerSlot, gen: number, winc: string | undefined, closing: boolean): InboxState => {
         const runs = (w.runs ?? 0) + (w.call?.began !== undefined ? 1 : 0), r = w.r ?? 0
-        const kept = (n: number, rr: number, inc: string | undefined): InboxState => ({ ...x, workers: { ...x.workers, [String(i)]: { gen, ...(inc !== undefined ? { winc: inc } : {}), ...(rr > 0 ? { r: rr } : {}), ...(n > 0 ? { runs: n } : {}) } } })
-        if (runs < WORKER_RETIRE) return kept(runs, r, winc)
+        const kept = (n: number, rr: number, inc: string | undefined, c: boolean): InboxState => ({ ...x, workers: { ...x.workers, [String(i)]: { gen, ...(inc !== undefined ? { winc: inc } : {}), ...(rr > 0 ? { r: rr } : {}), ...(n > 0 ? { runs: n } : {}), ...(c ? { closing: Date.now() } : {}) } } })
+        // (its worker may still be in the call's invocation: claimed again once Golem says it is idle, `WORKER_CLOSE`)
+        if (runs < WORKER_RETIRE) return kept(runs, r, winc, closing)
         // (its worker retired: the next claim names a fresh one, its incarnation not yet heard)
-        return kept(0, r + 1, undefined)
+        return kept(0, r + 1, undefined, false)
       }
       /** Whether the run a slot is claimed for now is its worker's last before it is retired (`WORKER_RETIRE`). */
       const lastRun = (w: WorkerSlot): boolean => (w.runs ?? 0) + 1 >= WORKER_RETIRE
@@ -4522,7 +4538,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         if (inc !== whole.incarnation || w?.call === undefined || w.gen !== gen || w.call.handle !== handle)
           return yield* workerStale(method, i, gen, handle, inc !== whole.incarnation ? `incarnation ${inc}, not this claim agent's ${whole.incarnation}` : "generation")
         if (unsent && w.call.began !== undefined) return
-        yield* Ref.update(st, (x) => freedSlot(x, i, w, gen + 1, w.winc))
+        // (a run's last word comes from inside its invocation, which may yet not end, G52: `closing`; a run not sent,
+        // or refused at its begin, ran nothing)
+        yield* Ref.update(st, (x) => freedSlot(x, i, w, gen + 1, w.winc, !unsent))
       })
       /** A held worker slot's call ended by name (`exit`, to its reply-to; for a reply inbox, let go as its writer, the
        *  worker being gone), its slot freed, its generation risen, its worker's incarnation `winc` (none: not known). */
@@ -4542,7 +4560,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           else yield* (single.reader === undefined ? letGoReaderless(single.inboxType, single.inbox) : Effect.void)
         }
         const releasing = single?.reader !== undefined && !(to.kind === "client" && recordOf(to.id) !== undefined) ? [{ inboxType: single.inboxType, inbox: single.inbox, reader: JSON.stringify(single.reader) }] : []
-        yield* Ref.update(st, (y) => ({ ...freedSlot(y, i, w, w.gen + 1, winc), releasing: [...(y.releasing ?? []), ...releasing] }))
+        yield* Ref.update(st, (y) => ({ ...freedSlot(y, i, w, w.gen + 1, winc, true), releasing: [...(y.releasing ?? []), ...releasing] }))
       })
       /** One look of the watch on the reader of a reply inbox let go for a worker gone (`endWorkerCall`), as the writer's
        *  watch looks (`releaseWhenRead`): its reader ended, or its fenced call's time up, `letGo` with `gone`; its inbox
@@ -5029,8 +5047,25 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           const j = Number(whole.handle.slice(WORKER_POOL_NAME.length + 1))
           const size = Math.min(WORKER_SLOTS, pool.workers - j * WORKER_SLOTS)
           for (let i = 0; i < size; i++) {
-            const w = slots[String(i)]
+            let w = slots[String(i)]
             if (w?.call !== undefined) continue
+            // (its worker may still be in its last call's invocation (G52, `WORKER_CLOSE`): claimed only once Golem says
+            // it is idle or gone, else passed by; past the bound, retired, the slot on a fresh name, the old one left)
+            if (w?.closing !== undefined) {
+              const worker = agentIdText(helper.fn, workerIdOf(j, i, w.r ?? 0))
+              const status = yield* Effect.orElseSucceed(Effect.map(metaOf(undefined, worker), (m) => m === undefined ? "gone" : String(m.status)), () => "unread")
+              const { closing: endedAt, ...rest } = w
+              if (status === "idle" || status === "gone") w = rest
+              else if (Date.now() - endedAt < WORKER_CLOSE) continue
+              else {
+                const text = `${worker}, worker slot ${i} of ${agentIdText(helper.inbox, whole.handle)}, still ${status} ${Date.now() - endedAt} ms after its last call ended (over ${WORKER_CLOSE} ms): left, its slot moved to ${workerIdOf(j, i, (w.r ?? 0) + 1)}`
+                yield* Effect.logWarning(`shem-golem: worker-left: ${text}`)
+                yield* Effect.scoped(Effect.flatMap(ShemLog.client.get({ name: "worker-left" }), (c: any) => c.record.trigger({ at: Date.now(), agent: agentIdText(helper.inbox, whole.handle), text }))).pipe(Effect.ignore)
+                w = { gen: w.gen, r: (w.r ?? 0) + 1 }
+              }
+              const freed = w
+              yield* Ref.update(st, (x) => ({ ...x, workers: { ...x.workers, [String(i)]: freed } }))
+            }
             const gen = w?.gen ?? 0, winc = w?.winc ?? ""
             yield* Ref.update(st, (x) => ({ ...x, workers: { ...x.workers, [String(i)]: { ...w, gen, call: { handle, name, kind, replyTo, claimedAt: Date.now(), winc } } } }))
             yield* watchWorkers(whole.handle)

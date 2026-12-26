@@ -18,6 +18,14 @@
 //            code, which Shem cannot see: the guide says such a function must complete it itself). Interrupted within
 //            BOUND, as the control is (the watch looks beside the await); its invocation does not finish, G52. Should
 //            it finish, Golem no longer has G52: the check says so (ticket 97: drop `awaitOwn`'s end completion).
+//   reuse    ticket 164: the user case's worker, left in its invocation, must take no run of another call. Before the
+//            cases, FLOOD calls of `fnsleep` (as many as the pool has workers) make every worker; after the user case,
+//            FLOOD calls again, at once, so every slot is claimed: each must answer 200 within the router's
+//            `REQUEST_BUDGET` (its promise: a call not begun by then is answered 503, fenced), and the left worker's
+//            oplog must have no invocation after the user's run. Mutant `closing-ignored` (the claim gives the slot
+//            to its worker while it is not idle): one call queues behind the left invocation, fenced 503 NotStarted.
+//            The claim's wait for a worker that is not idle, and its retirement past `WORKER_CLOSE`, are
+//            src/shem-golem.ts's; the bounds are read from it (scripts/src-bounds.mjs).
 // BOUND: CLEANUP (Golem's HTTP session cleanup, after which it interrupts the router) plus `IN_RUN_CAP` (the watch's
 // longest gap) plus PROMPT (a look, a host call, and the interrupt). Each worker's oplog after the leave, by host
 // function, is printed: whether the watch looked.
@@ -28,6 +36,7 @@ import { sayWhileQuiet } from "./said-progress.mjs"
 import { items } from "./oplog-items.mjs"
 import { execFileSync } from "node:child_process"
 import { oneCall } from "./call-slice.mjs"
+import { bound } from "./src-bounds.mjs"
 
 sayWhileQuiet("await-watch")
 const CLEANUP = 2000, PROMPT = 1000, BOUND = CLEANUP + IN_RUN_CAP + PROMPT, OBSERVE = 30_000, STARTED = 20_000, FINISHED = 15_000, WAITING = 30_000
@@ -91,6 +100,16 @@ const cases = [
   { label: "replayed", fn: "fnfloodread", inner: true, finishes: true, restart: true },
   { label: "user", fn: "fnawaithang", finishes: false }
 ]
+/** FLOOD calls of `fnsleep` at once, tagged `<tag>-<k>`, each sleeping NAP: for each, its status and body, or why
+ *  none came within `ms` (the request's own timeout). */
+const FLOOD = 64, NAP = 3000, REUSE_ANSWER = bound("REQUEST_BUDGET") + PROMPT
+const flood = (tag, ms) => Promise.all(Array.from({ length: FLOOD }, (_, k) => fetch(`${base}/fn/fnsleep`, { method: "POST", body: JSON.stringify({ run: `${tag}-${k}`, millis: NAP, step: 1000 }), signal: AbortSignal.timeout(ms) })
+  .then(async (r) => ({ k, status: r.status, body: (await r.text()).slice(0, 200) }), (e) => ({ k, status: 0, body: `no answer within ${ms} ms: ${e?.name ?? ""} ${String(e?.message ?? e)}` }))))
+// (every worker made first, so the flood after the user case waits on no worker's making: Shem's bound for a run's
+// begin on a worker not yet made is `WORKER_BEGIN`, beyond the router's budget)
+const warm = await flood(`aw-warm-${run}`, bound("WORKER_BEGIN") + bound("FIRST_START") + NAP + PROMPT)
+const warmBad = warm.filter((a) => a.status !== 200)
+console.log(`# await-watch: warm-up: ${FLOOD - warmBad.length} of ${FLOOD} fnsleep calls answered 200${warmBad.length > 0 ? `; not: ${warmBad.slice(0, 3).map((a) => `${a.k}: ${a.status} ${a.body}`).join("; ")}` : ""}`)
 const results = {}
 for (const c of cases) {
   const tag = `aw-${c.label}-${run}`
@@ -156,6 +175,27 @@ for (const c of cases) {
   else if (c.finishes && (r.finished === undefined || r.finished > r.interrupted + FINISHED)) r.wrong = `its run interrupted ${r.interrupted} ms after its caller left, but ${watched}'s invocation not finished ${FINISHED} ms after that (status ${r.status})`
   else if (!c.finishes && r.finished !== undefined) r.wrong = `its invocation finished ${r.finished} ms after its caller left, its user's promise still pending: Golem no longer has G52 (ticket 97: drop awaitOwn's end completion, and this case's expectation)`
 }
+// (reuse: the user's worker is left in its invocation; every slot claimed at once, it must take none)
+let reuseWrong, reuseSaid = ""
+const leftWorker = results.user?.worker
+if (warmBad.length > 0) reuseWrong = `HARNESS: the warm-up left ${warmBad.length} of ${FLOOD} calls not answered 200, so the pool's workers were not all made: ${warmBad.slice(0, 3).map((a) => `${a.k}: ${a.status} ${a.body}`).join("; ")}`
+else if (leftWorker === undefined || results.user.wrong !== undefined) reuseWrong = `HARNESS: no worker left by the user case: ${results.user?.wrong ?? "none"}`
+else {
+  const userStart = (await runOf(leftWorker, `aw-user-${run}`))[0].raw.oplogIndex
+  const t0 = Date.now()
+  const answers = await flood(`aw-reuse-${run}`, REUSE_ANSWER)
+  const took = Date.now() - t0
+  await sleep(2000)
+  const after = (await oplogOf(leftWorker)).filter((e) => e.raw.oplogIndex > userStart && ["PendingAgentInvocation", "AgentInvocationStarted"].includes(e.type))
+  const bad = answers.filter((a) => a.status !== 200)
+  reuseSaid = `${FLOOD} calls answered 200 in ${took} ms (bound ${REUSE_ANSWER} ms each, REQUEST_BUDGET + ${PROMPT}); ${leftWorker}, left ${await statusOf(leftWorker)}, took no run`
+  if (after.length > 0 || bad.length > 0) reuseWrong = [
+    ...(after.length > 0 ? [`the left worker ${leftWorker} was given a run: ${after.length} invocation(s) after its user run (${after.slice(0, 2).map((e) => `${e.raw.oplogIndex} ${e.type}`).join(", ")})`] : []),
+    ...(bad.length > 0 ? [`${bad.length} of ${FLOOD} calls not answered 200 within ${REUSE_ANSWER} ms: ${bad.slice(0, 3).map((a) => `${a.k}: ${a.status} ${a.body}`).join("; ")}`] : [])].join("; ")
+}
+if (reuseWrong !== undefined) console.log(`not ok - await-watch-reuse: ${reuseWrong}`)
+else console.log(`ok - await-watch-reuse: ${reuseSaid}`)
 const wrong = Object.entries(results).flatMap(([l, r]) => r.wrong !== undefined ? [`${l}: ${r.wrong}`] : [])
 if (wrong.length > 0) { console.log(`not ok - await-watch: ${wrong.join("; ")} (bound ${BOUND} ms: Golem's cleanup ${CLEANUP} + IN_RUN_CAP ${IN_RUN_CAP} + ${PROMPT})`); process.exit(1) }
+if (reuseWrong !== undefined) process.exitCode = 1
 console.log(`ok - await-watch: interrupted ${results.control.interrupted}, ${results.room.interrupted}, ${results.replayed.interrupted} and ${results.user.interrupted} ms after their callers left (bound ${BOUND} ms); the control's, the room wait's and the replayed room wait's invocations finished ${results.control.finished}, ${results.room.finished} and ${results.replayed.finished} ms after; the user's await left its worker ${results.user.status} (G52)`)

@@ -207,8 +207,15 @@ Each function call runs on one of its component's pooled `ShemFunction`
 workers: 64 by default (`pool.workers`), never deleted, each claimed
 for one call at a time through a slot of a claim agent before the call
 is sent. A worker refuses a run addressed to an earlier claim of its
-slot, and frees the slot at the run's end. A worker deleted by hand
-mid-run ends its call `Unavailable` `Unconfirmed`. With every worker
+slot, and frees the slot at the run's end. The slot is claimed again
+only once Golem says its worker is idle: a worker still in an
+invocation it cannot finish (a function's own promise await left by an
+interrupt, G52) is passed by, so no call queues behind it. After 60 s
+the slot moves to a worker of a fresh name, and the old one is left,
+named in ShemLog `worker-left` and never deleted: one agent left for
+each run whose Golem invocation stays open. A
+worker deleted by hand mid-run ends its call `Unavailable`
+`Unconfirmed`. With every worker
 held for the request's budget, a call ends `Unavailable`
 `Exhausted{resource: "worker"}` (503 with `Retry-After` over HTTP) and
 does not run. `Exhausted` means every claim agent was heard holding
@@ -869,7 +876,10 @@ says which.
   its code has returned (G52), so a run interrupted in such an await, or
   one that leaves the await behind in another fiber, leaves its worker
   suspended for good. Shem completes the promises it awaits itself at
-  each run's end; it cannot see the function's own.
+  each run's end; it cannot see the function's own. Such a worker gets
+  no other call: its slot waits until Golem says it is idle, and after
+  60 s Shem leaves it (never deleted, one agent each time) and makes a
+  fresh one in its place.
 - Don't interrupt a promise await: complete the promise instead. Shem
   interrupts a run that is cancelled, fenced or left by its caller, and
   a timeout or race interrupts the side that loses. An await interrupted

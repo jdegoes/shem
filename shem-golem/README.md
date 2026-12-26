@@ -541,7 +541,29 @@ agent, incarnation, slot,
 generation, the worker's incarnation); the worker refuses one of another
 incarnation, or of a generation not past the last it accepted from that
 claim agent (ShemLog `worker-stale`), asks its slot before it runs
-(`wBegin`), and frees it at its end (`wDone`). The claim agent's watch,
+(`wBegin`), and frees it at its end (`wDone`). That last word comes from
+inside the run's invocation, which Golem may not finish: it keeps an
+invocation open while a promise await it started is pending (G52), and
+a function's own await, left by an interrupt, is one Shem cannot see.
+A run sent to that worker would queue behind it and never begin (ticket
+164: MC-7's call waited 180 s for its cut, and the 503 `NotStarted` answers
+of lm2 and fl9 were routers' calls fenced at 35 s behind such a
+worker). So a slot freed by `wDone`, or whose call the watch ended, is
+marked `closing`, and a claim reads its worker's metadata (one host
+call, 1.4 ms at the median) and takes the slot only if Golem says the
+worker is idle or gone; else it passes the slot by. Past `WORKER_CLOSE`
+(60 s, as `FIRST_START`; a worker's closing work after its last word is
+a few host calls) the worker is left, named in ShemLog `worker-left`,
+and the slot moves to a fresh name, as at a retirement. A left worker
+is never deleted (decision 503): the bound is one agent for each run
+that leaves its invocation open, which only a function that breaks the
+guide's rule on its own promises does. `await-watch-reuse`
+(`scripts/await-watch.mjs`, the latency part) checks it: after the user
+case leaves its worker suspended, as many `fnsleep` calls as the pool
+has workers, at once, each answered 200 within the router's
+`REQUEST_BUDGET` plus 1 s, and none given to the left worker (its oplog
+has no invocation after the user's run); mutant `closing-ignored`.
+The claim agent's watch,
 every 3 s while a slot is held, ends a begun run whose worker Golem no
 longer has `Unconfirmed`, and one not begun within 180 s `NotStarted`. With
 every slot held for its bound, the call ends `Unavailable`
@@ -552,10 +574,15 @@ last run's address says so, the worker deletes itself after that run's
 closing work (behind `deleteHelpers`, decision 503; off, it is left, ticket
 91), and its slot moves to a worker of a fresh name,
 `ShemFunction("w-3-<j>-<i>-r<k>")`, in the turn that frees it, so no claim
-reaches the retired one. Why 1000: Golem keeps every oplog entry of a live
-agent, none trimmed behind its snapshots (G33). Measured on 1.6.5, a pooled
-worker keeps about 3.3 KB a run, compressed (142 chunks of 1024 entries
-after 1000 runs, 3.3 MB, the first still kept after 33,388 snapshots).
+reaches the retired one. A worker left in an invocation Golem never
+finishes (G52, above) moves its slot the same way, after
+`WORKER_CLOSE`, but is not retired: it is left, named in ShemLog
+`worker-left`, and never deleted. So beside the retired workers the pool
+leaves one agent for each run whose Golem invocation stays open.
+Why 1000: Golem keeps every oplog entry of a live agent, none trimmed
+behind its snapshots (G33). Measured on 1.6.5, a pooled worker keeps
+about 3.3 KB a run, compressed (142 chunks of 1024 entries after 1000
+runs, 3.3 MB, the first still kept after 33,388 snapshots).
 Its replay is being measured again: the first curve was read from
 snapshots that saved nothing (G66), so it does not stand. So 1000
 runs bound one worker to about 3.3 MB and a full pool of 64 to about
@@ -3912,7 +3939,15 @@ worker live, and it answers 200. The live mutant `mid-call-unbounded`
 the freeze, 200: "the frozen call was not taken as lost". The two
 calls are put in one pool inbox and one worker claim agent (traced
 only: `x-shem-test-handle` names a router call's handle, and both are
-chosen by its hash). In run r2 (2026-12-24) they shared one by chance,
+chosen by its hash). Each request waits as long as Shem may take to
+answer it on its path, read from the source (`src-bounds.mjs`): a
+router's call begins within `REQUEST_BUDGET` or is fenced, a run sent
+from a worker or an actor waits up to `FIRST_START` for a worker and
+`WORKER_BEGIN` to begin (the claim agent's watch looking every
+`WATCH_PACE`), an actor's agent is found within `FIRST_START`, and
+then the run takes its own time, plus SLACK (ticket 164: a fixed 168 s
+timeout ended MC-7 before Shem's answer at 180 s). In run r2
+(2026-12-24) they shared one by chance,
 and both were answered interrupted at 74 s. The cause was not the
 shared inbox. Each router, its poll over 1 s, made the ShemLog it keeps
 slow polls in, and making an agent is a host call that held the
