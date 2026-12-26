@@ -253,3 +253,43 @@ a run waits. Cluster's
 detection is built only if it is as exact there; on Cloudflare and
 Golem a cycle waits and is documented as waiting (the coordinator
 accepted that assessment).
+
+## Stage 3: Cloudflare (decision 803, 2026-12-26)
+
+Cloudflare keeps the input bound (references are to
+`code/shem-cloudflare/src/shem-cloudflare.ts`):
+
+- The Worker's port (`portOf`), which every caller in Effect code and
+  `Http.handler`'s request bodies go through, says it keeps the bound
+  (`applies`, `size`) and tells each element applied once its object
+  answers it. `/feed` already answered once the turn handling the
+  element was stored. `/fn`, asked with `taken`, still answers once the
+  element is stored, and its answer's body now ends once the call's run
+  takes it (`fnReceiveTaking`, `takes`). What the caller sends after,
+  its interruption among them, waits only for the store, never for a
+  run that may take nothing more.
+- A stream between actors is counted by the sending actor's object from
+  the snapshot of the turn that sends on it until its receiver applied
+  each element (`streamKeyOf`, `streams`). An element to an actor
+  counts while it is in the outbox (`out:`), which an actor leaves once
+  it stored the turn applying it. An element to a function call counts
+  until the function object reports the run took it (`/fntook`,
+  `reportTook`); its record (`fin:<handle>:<seq>`) is kept with the
+  snapshot, deleted by the report, by the call's end heard, or by this
+  actor interrupting the call. A turn that would leave a stream past
+  its bound waits for room as for a caller's output (`roomNeeded`,
+  `hasRoom`).
+- A function run's element to the actor calling it already waited
+  until that actor applied it (`fnAnswer`, `hold`). Effect code calling
+  a function (`Fn.client`) runs it in its own isolate, its run pulling
+  its input, so it is bounded as on memory.
+- Checks `test/input-bound.mjs` (IBCF1 to IBCF5: an echo, a relay of
+  four streams, an actor feeding a run that holds back, a client over
+  HTTP to a function the Worker serves, and that client going away,
+  which interrupts the run without the request-signal flag; elements
+  of 1,000,000 characters, 8 of which fill a stream) and
+  `test/input-bound-mutants.mjs` (five mutants, each caught by name,
+  and a control).
+
+Left: the input bound on Golem; cycle detection on Effect Cluster only
+if it is exact there.

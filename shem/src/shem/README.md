@@ -301,12 +301,12 @@ const program = Effect.gen(function* () {
   as a receiver as well: a callee's turn that would leave it holding more than
   10,000 elements (or 8,000,000 characters) of its output unapplied waits,
   and so does a function run streaming to it. So every stream is bounded
-  both ways. Memory, SQLite and Effect Cluster keep this bound now;
-  Cloudflare and Golem take it in ticket 111's next stages, and until then
-  their callers send as their input comes (a provider's port says it keeps
-  the bound with `applies`). `test/input-bound.ts` checks it on memory and
-  SQLite, and Cluster's `test/input-bound.ts` there, each with mutants that
-  remove each part.
+  both ways. Memory, SQLite, Effect Cluster and Cloudflare keep this bound
+  now; Golem takes it in ticket 111's next stage, and until then its callers
+  send as their input comes (a provider's port says it keeps the bound with
+  `applies`). `test/input-bound.ts` checks it on memory and SQLite,
+  Cluster's `test/input-bound.ts` there and Cloudflare's
+  `test/input-bound.mjs` there, each with mutants that remove each part.
 - **A cycle of actors' waits ends `BackpressureCycle`** (ticket 111,
   decisions 798 and 800). Two parties that each wait for room on the other's stream,
   both full, could wait for ever, as programs writing each other through

@@ -343,6 +343,41 @@ memory and SQLite: what was kept for it is deleted and a turn waiting
 for room for it goes on (`test/held-bound.mjs`'s CF-HB4; before, it
 waited 15 minutes).
 
+What a callee holds of a sender's input is bounded too (ticket 111,
+`HELD_INPUT_ELEMENTS` and `HELD_INPUT_CHARS`, 10,000 elements and
+8,000,000 characters of their JSON, unapplied). The Worker's port (a
+caller in Effect code, and so `Http.handler`'s request bodies) says it
+keeps the bound (`applies`) and tells each element applied once its
+object's answer ends: `/feed` answers once the turn handling it is
+stored; `/fn` (asked with `taken`) answers once the element is stored,
+its answer's body ending once the call's run takes it (`takes`, in the
+function object's memory: an eviction loses the wait with the request,
+whose caller counts that element gone). What the caller sends after,
+its interruption among them, waits only for the store, never for a run
+that may take nothing more. Before, `/feed` was sent each
+element as it came, one at a time, the rest queued in the Worker's
+memory without bound, and `/fn` answered once the element was stored.
+Between actors, a turn counts each element it sends on a stream
+(`streamKeyOf`: its input to an actor it requested, `~in/`; its output
+to an actor calling it, `~out/`; its input to a function call it made,
+`~fin/`) from its snapshot until the receiver applied it: an element to
+an actor while it is in the outbox (`out:`), one to a function call
+until the function object reports the run took it (`/fntook`, sent
+again, backing off, until heard or the call is no longer kept; made
+again by a later run of it), its record (`fin:<handle>:<seq>`) kept with
+the snapshot and deleted then, or once the call's end is heard or this
+actor interrupts it. A turn that would leave a stream past its bound
+waits for room, as for a caller's output (`roomNeeded`, `hasRoom`):
+a stream's receiver is asked nothing, and makes room as it applies.
+Before, a turn sent whatever its receiver held, kept in its outbox, and
+the function object took every element as it came. `test/input-bound.mjs`
+checks each (IBCF1 to IBCF5: an echo, a relay of four streams, an actor
+feeding a run that holds back, a client over HTTP to a function the
+Worker serves, and that client going away, which interrupts the run
+without the request-signal flag),
+and `test/input-bound-mutants.mjs` removes each part.
+A cycle of parties waiting on each other's streams waits (decision 800).
+
 A caller cut off is taken as gone by the rule every provider keeps, with
 one number (`shem/internal/bounds.ts`): its liveness lease. Each Worker
 request with calls open, and each function object whose code calls,

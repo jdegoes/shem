@@ -356,7 +356,27 @@ timer. What a caller sends an invocation whose invoke is waiting (its
 elements, its interruption) is applied after the invoke, as on memory. A
 caller that stops its invocation (interrupts it, or goes away, its
 request aborted) reads nothing more, so it is let go at once, as on
-memory and SQLite. A caller cut off is taken as gone by the rule every
+memory and SQLite.
+
+What a callee holds of its input is bounded too, as on every provider
+(see
+[What a callee holds of its input](/docs/guides/streaming/#what-a-callee-holds-of-its-input)):
+at most 10,000 elements of one sender's input on one invocation, and
+8,000,000 characters of their JSON, unapplied. A caller in Effect code
+takes its next element only while there is room: its object answers
+each element once it is applied (an actor's once the turn handling it
+is stored; a function object's once the call's run takes it), and the
+Worker counts it applied then. An actor's turn that would leave the
+actor it requested holding more of its input, or an actor calling it
+more of its output, waits as for a caller's output: each element it
+sends another actor stays in its outbox until that actor applied it.
+An element it sends a function call counts until the run takes it: the
+function object reports each taken (`/fntook`), and the actor keeps
+what is untaken (`fin:`) with the snapshot of the turn that sent it.
+A cycle of parties waiting on each other's streams waits here (decision
+800).
+
+A caller cut off is taken as gone by the rule every
 provider keeps
 ([What a caller holds](/docs/guides/streaming/#what-a-caller-holds)):
 each Worker request with calls open, and each function object whose

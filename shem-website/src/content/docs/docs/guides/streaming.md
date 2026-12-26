@@ -171,8 +171,8 @@ yield* Ch.runForEach(Ch.pipeTo(numbers, echo.echo()), (n) => slowly(n))
 Laws: a sender holds back once its callee holds the bound of its input,
 and goes on once the callee applies some; one element is always
 admitted where the callee holds none; nothing is lost or reordered.
-Memory, SQLite and Effect Cluster keep this bound now; Cloudflare and
-Golem take it next (ticket 111).
+Memory, SQLite, Effect Cluster and Cloudflare keep this bound now;
+Golem takes it next (ticket 111).
 
 ## When two parties wait on each other
 

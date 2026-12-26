@@ -45,7 +45,7 @@
 import { Cause, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Http, Idempotency, ShemProvider } from "shem"
-import { CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, refusedTurnWaitOf, HELD_CHARS, HELD_ELEMENTS, hasRoom, sizeOf, ActorHost, SnapshotUndecodable, Unavailable, unavailableExit, unconfirmedExit, unconfirmedFields, notStartedFields, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, issuesOf, keyIssuesOf, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson, receiptNotFound, receiptRetentionOption, maxReceiptRetentionOption, retentionFor, checkRetentions } from "shem/provider"
+import { CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, refusedTurnWaitOf, HELD_CHARS, HELD_ELEMENTS, hasInputRoom, hasRoom, sizeOf, ActorHost, SnapshotUndecodable, Unavailable, unavailableExit, unconfirmedExit, unconfirmedFields, notStartedFields, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, issuesOf, keyIssuesOf, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson, receiptNotFound, receiptRetentionOption, maxReceiptRetentionOption, retentionFor, checkRetentions } from "shem/provider"
 import { channelCall, effectCall } from "shem/internal/forms"
 import { endStatus, unavailableEnd, type EndJson } from "shem/internal/end-status"
 import { arrive, heardAll } from "shem/internal/heard"
@@ -147,6 +147,23 @@ const timerKey = (at: number, seq: number): string => `timer:${String(Math.max(0
 const outKey = (seq: number): string => `out:${String(seq).padStart(15, "0")}`
 /** A send kept in storage until it has gone: re-sent by a restored object, under the same sequence number. */
 type PendingSend = { readonly seq: number; readonly to: Address; readonly wire: Wire }
+/** A stream between this actor and another party, by the invocation or call it is of (ticket 111, `bounds.ts`): its
+ *  input to an actor's invocation it requested (`in`), its output to an actor calling it (`out`), or its input to a
+ *  function call it made (`fin`). A turn that would leave the receiver holding more of it unapplied than the bound
+ *  (`HELD_INPUT_ELEMENTS` and `HELD_INPUT_CHARS` for input, `HELD_ELEMENTS` and `HELD_CHARS` for output) waits for room,
+ *  as for a caller over a request (`Need`, whose `handle` is then this key). */
+const streamKeyOf = (dir: "in" | "out" | "fin", handle: string): string => `~${dir}/${handle}`
+const isStreamKey = (k: string): boolean => k.startsWith("~")
+/** The stream an outbox send is an element of, if any: to an actor, its outbox entry kept until that actor applied it;
+ *  to a function call, until its run took it (`fin:`, which the function object reports, `/fntook`). */
+const streamOfSend = (o: { readonly to: Address; readonly wire: Wire }): string | undefined =>
+  o.wire.t !== "element" ? undefined
+    : o.to.kind === "actor" ? streamKeyOf(o.wire.toCaller ? "out" : "in", o.wire.handle)
+    : o.to.kind === "function" && !o.wire.toCaller ? streamKeyOf("fin", o.wire.handle) : undefined
+/** An element this actor sent a function call that its run has not taken: its outbox number and size, kept with the
+ *  snapshot of the turn that sent it, deleted once the function object reports it taken or the call ends. */
+type FnSent = { readonly handle: string; readonly seq: number; readonly size: number }
+const fnSentKey = (handle: string, seq: number): string => `fin:${handle}:${seq}`
 /** In a function object: a call it runs, by handle, kept until its end is delivered (or its caller interrupts it). */
 const fnCallKey = (handle: string): string => `fcall:${handle}`
 /** In a function object: an element the caller sent a call, under the number its caller's outbox gave it (so keys sort
@@ -332,7 +349,8 @@ const acknowledged = (r: Replay, n: number): void => {
  *  answered its end, and its call is being forgotten (`forgetRun`): it is not run again, and a caller attaching is given
  *  that end. */
 // (\`run\`: its number among the call's runs, counted in storage, \`fnRunKey\`: what its answers to an actor carry)
-type Run = { readonly feed: CallInput; fiber?: Fiber.Fiber<void>; readonly seen: Set<number>; readonly id: string; readonly run: number; readonly replay: Replay; ended?: Forgetting }
+// (`replyTo`: its caller, told of each element its run takes that an actor sent, `reportTook`)
+type Run = { readonly feed: CallInput; fiber?: Fiber.Fiber<void>; readonly seen: Set<number>; readonly id: string; readonly run: number; readonly replay: Replay; ended?: Forgetting; readonly replyTo: Address }
 /** A run's call being forgotten (`fnForget`): the end its caller over a request waits on, if any, with the run's elements
  *  the caller has not acknowledged, as writes of bounded size (`FORGET_CHARS`, `MAX_KEYS`; an element's parts before
  *  it), and how many of them are stored so far (`written`), so a write the storage refuses is tried again from there;
@@ -807,7 +825,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       // `hold`; else it is refused, `NoRoom`, and its sender, an outbox, holds it and sends it again)
       if (url.pathname === "/deliver") { await this.deliver(body.name, body.wire!, typeof body.from === "string" && typeof body.seq === "number" ? { from: body.from, seq: body.seq } : undefined, undefined, undefined, (body as { hold?: unknown }).hold === true); return new Response("ok") }
       if (url.pathname === "/call") return this.call(body.name, body.method!, body.argument, body.key, request.signal, body.async === true, body.handle, body.numbered === true, typeof body.lease === "string" ? body.lease : undefined, body.keyed === true)
-      if (url.pathname === "/fn") { await this.fnReceive(body.wire!, typeof body.seq === "number" ? body.seq : undefined); return new Response("ok") }
+      // (the function object's report that a run took an element this actor sent its call, ticket 111)
+      if (url.pathname === "/fntook") { await this.fnTook(body.handle!, body.seq!); return new Response("ok") }
+      // (`taken`: a caller in Effect code's element, answered once stored, the answer's body ending once the run takes
+      // it, so its caller counts what the call holds of its input, ticket 111, `takes`; what it sends after, its
+      // interruption among them, waits only for the store, not for a run that may take nothing more)
+      if (url.pathname === "/fn") {
+        const { taken } = await this.fnReceiveTaking(body.wire!, typeof body.seq === "number" ? body.seq : undefined)
+        if ((body as { taken?: boolean }).taken !== true || taken === undefined) return new Response("ok")
+        return new Response(new ReadableStream({ start: (c) => { void taken.then(() => { c.enqueue(new TextEncoder().encode("ok")); c.close() }) } }))
+      }
       // a function object's calls from the Worker's `/fn/<name>` routes (ticket 23): a call whose answers stream back to
       // the request (elements and interruption come by `/fn`), and a call triggered at a time (ticket 21)
       if (url.pathname === "/fncall") return this.fnCall(body.wire as Extract<Wire, { t: "call" }>, request.signal, typeof body.lease === "string" ? body.lease : undefined)
@@ -1599,8 +1626,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
             if (o.to.kind !== "actor" && o.to.kind !== "function") return { to: o.to, wire: o.wire }
             const p: PendingSend = { seq: ++seq, to: o.to, wire: o.wire }
             storeWire(entries, outKey(p.seq), p)
+            // (an element to a function call: kept until its run takes it, ticket 111)
+            if (streamOfSend(p)?.startsWith("~fin/")) entries[fnSentKey(p.wire.t === "element" ? p.wire.handle : "", p.seq)] = { handle: (p.wire as { readonly handle: string }).handle, seq: p.seq, size: sizeOf((p.wire as { readonly value?: unknown }).value) } satisfies FnSent
             return p
           })
+          // (a function call that ended, its end heard here, or that this turn interrupts: nothing more of its input is
+          // taken, so what it held is no longer counted)
+          const finEnding = [...(wire.t === "end" && wire.toCaller ? [wire.handle] : []), ...sends.filter((o) => o.to.kind === "function" && o.wire.t === "end" && !o.wire.toCaller).map((o) => (o.wire as { readonly handle: string }).handle)]
+          const finStreams = finEnding.length > 0 ? await this.streamsNow() : undefined
+          const finEnded = finEnding.filter((h) => finStreams?.has(streamKeyOf("fin", h)) === true)
+          for (const h of finEnded) for (const sq of this.streams!.get(streamKeyOf("fin", h))!.keys()) stale.push(fnSentKey(h, sq))
           entries["outSeq"] = seq
           // sends kept to go: an alarm soon (unless one is due sooner), stored before them, which sends them if this
           // object is evicted before they go (without it, they waited for the next wire, ticket 8). The turn does not
@@ -1612,6 +1647,18 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           // (the alarm for the checks and ends it keeps, set before them: one set for nothing finds nothing to do)
           if (checks.length > 0) this.collectEndsAt(Math.min(...checks))
           await this.commit(entries, [...new Set(stale)].filter((k) => !(k in entries)))
+          // (each element this turn sent on a stream between parties, counted on it once stored, until applied)
+          if (this.streams !== undefined) {
+            for (const p of out) {
+              const k = p.seq === undefined ? undefined : streamOfSend(p)
+              if (k === undefined) continue
+              let one = this.streams.get(k)
+              if (one === undefined) this.streams.set(k, one = new Map())
+              one.set(p.seq!, sizeOf((p.wire as { readonly value?: unknown }).value))
+            }
+            for (const h of finEnded) this.streams.delete(streamKeyOf("fin", h))
+            if (finEnded.length > 0) this.roomChanged()
+          }
           if (wire.t === "invoke") { this.refusedInvokes.delete(wire.handle); if (this.refusedFirst === wire.handle) this.refusedFirst = undefined }
         } catch (e) {
           // a write the storage refuses (still too large, full, busy): the actor goes back to what is stored (restored by
@@ -1654,6 +1701,15 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     private async roomNeeded(sends: ReadonlyArray<{ readonly to: Address; readonly wire: Wire }>): Promise<Need | undefined> {
       const per = new Map<string, { count: number; chars: number }>()
       for (const o of sends) {
+        // (an element on a stream between this actor and another party, counted on that stream, ticket 111)
+        const stream = streamOfSend(o)
+        if (stream !== undefined) {
+          await this.streamsNow()
+          const p = per.get(stream) ?? { count: 0, chars: 0 }
+          p.count++; p.chars += sizeOf((o.wire as { readonly value?: unknown }).value)
+          per.set(stream, p)
+          continue
+        }
         if (o.to.kind !== "client" || isReceipt(o.to) || !reconnects(o.to.id) || o.wire.t !== "element") continue
         const p = per.get(o.to.id) ?? { count: 0, chars: 0 }
         p.count++; p.chars += sizeOf(o.wire.value)
@@ -1666,7 +1722,15 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     /** Whether the caller of `handle` has room for `count` more elements of `chars` characters, or has been let go (it
      *  stopped its invocation, or its lease lapsed and the invocation was fenced, `checkLeases`), or none is kept for
      *  it. A caller cut off waits for room as one attached does, until it reconnects or its lease lapses. */
+    // (a stream between this actor and another party, `streamKeyOf`: what its receiver holds of it unapplied)
     private async hasRoom(handle: string, count: number, chars: number): Promise<boolean> {
+      if (isStreamKey(handle)) {
+        const one = (this.streams ?? await this.serial(() => this.streamsNow())).get(handle)
+        if (one === undefined) return true
+        let held = 0
+        for (const size of one.values()) held += size
+        return handle.startsWith("~out/") ? hasRoom(one.size, held, count, chars) : hasInputRoom(one.size, held, count, chars)
+      }
       const c = await this.readCount(handle)
       return c === undefined || c.off || hasRoom(c.held, c.chars, count, chars)
     }
@@ -1678,6 +1742,38 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  actor and undoes the turn. In memory: an object evicted meanwhile tries each again once, from its alarm, as its
      *  first request or alarm after it loads finds such turns kept (`checkScan`, `alarmFor`). */
     private readonly roomWaits = new Map<string, { readonly need: Need; readonly retry: () => void }>()
+    /** By stream between this actor and another party (`streamKeyOf`): the elements it sent on it that the receiver has
+     *  not applied, by outbox number, with their sizes; read from storage (the outbox, `fin:`) the first time a turn
+     *  needs it, under the lock, and kept in memory after. What went meanwhile (`streamGone`) is not counted. */
+    private streams: Map<string, Map<number, number>> | undefined
+    private readonly streamGone = { out: new Set<number>(), fin: new Set<number>() }
+    /** `streams`, read from storage if not yet (under the lock). */
+    private async streamsNow(): Promise<Map<string, Map<number, number>>> {
+      if (this.streams !== undefined) return this.streams
+      const m = new Map<string, Map<number, number>>()
+      const add = (k: string, seq: number, size: number) => { let one = m.get(k); if (one === undefined) m.set(k, one = new Map()); one.set(seq, size) }
+      for (const o of await this.storedSends()) {
+        const k = streamOfSend(o)
+        if (k !== undefined && !k.startsWith("~fin/") && !this.streamGone.out.has(o.seq)) add(k, o.seq, sizeOf((o.wire as { readonly value?: unknown }).value))
+      }
+      for (const [, f] of await this.state.storage.list<FnSent>({ prefix: "fin:" })) if (!this.streamGone.fin.has(f.seq)) add(streamKeyOf("fin", f.handle), f.seq, f.size)
+      this.streamGone.out.clear(); this.streamGone.fin.clear()
+      return this.streams = m
+    }
+    /** An element on stream `key` applied by its receiver (sent to an actor, which stored the turn applying it; taken by
+     *  a function call's run): what it holds of this actor's stream went down, and turns waiting for room look again. */
+    private streamApplied(key: string, seq: number): void {
+      if (this.streams === undefined) { this.streamGone[key.startsWith("~fin/") ? "fin" : "out"].add(seq); return }
+      const one = this.streams.get(key)
+      if (one === undefined || !one.delete(seq)) return
+      if (one.size === 0) this.streams.delete(key)
+      this.roomChanged()
+    }
+    /** The function object's report that the run of call `handle` took element `seq` this actor sent it (`/fntook`). */
+    private async fnTook(handle: string, seq: number): Promise<void> {
+      await this.state.storage.delete(fnSentKey(handle, seq))
+      this.streamApplied(streamKeyOf("fin", handle), seq)
+    }
     /** A turn refused for room (`need`) to be tried again by `retry` once there is room. Looked at again at once: room
      *  that came between the refusal and now would wake nothing later. (A need not known, a refusal from another object,
      *  is tried again `ROOM_RETRY` on.) */
@@ -1722,7 +1818,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  away from when it is first found so (`awayKey`, kept, so an eviction does not restart it). */
     private async prompt(need: Need): Promise<void> {
       for (const n of need) {
-        if (await this.hasRoom(n.handle, n.count, n.chars)) continue
+        // (a stream's receiver makes room as it applies what it holds: nothing to ask of it)
+        if (isStreamKey(n.handle) || await this.hasRoom(n.handle, n.count, n.chars)) continue
         const w = this.waiters.get(n.handle)
         if (w !== undefined) w.ask?.()
         else await this.markAway(n.handle).catch((e) => { console.error(e) })
@@ -1794,6 +1891,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           continue
         }
         if (o.seq !== undefined) { try { await this.commit({}, [outKey(o.seq), ...partKeysOf(outKey(o.seq), o)]) } catch (e) { console.error(e) } }
+        // (an element to an actor, applied there: its stream holds one fewer, ticket 111; one to a function call is
+        // applied once its run takes it, `/fntook`)
+        const stream = o.seq === undefined ? undefined : streamOfSend(o)
+        if (stream !== undefined && !stream.startsWith("~fin/")) this.streamApplied(stream, o.seq!)
       }
       if (this.held.size === 0 && this.retryAt === undefined) this.retryDelay = 0
     }
@@ -1931,13 +2032,62 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     // request and the caller has not yet acknowledged, which a caller attaching mid-run is given first, so it hears
     // exactly this run's)
     private readonly runs = new Map<string, Run>()
+    /** By call, its caller's numbered elements this object holds and its run has not taken: each resolved once the run
+     *  takes it, or once it is dropped or the call is forgotten (ticket 111: what a callee holds of its caller's input,
+     *  `bounds.ts`). In memory: an eviction loses them with the request waiting on each, whose caller counts it gone. */
+    private readonly takes = new Map<string, Map<number, { readonly done: Promise<void>; readonly resolve: (took?: boolean) => void }>>()
+    /** The wait for the run of call `handle` to take its caller's element `seq`. */
+    private takeOf(handle: string, seq: number): { readonly done: Promise<void>; readonly resolve: (took?: boolean) => void } {
+      let byCall = this.takes.get(handle)
+      if (byCall === undefined) this.takes.set(handle, byCall = new Map())
+      let t: { readonly done: Promise<void>; readonly resolve: (took?: boolean) => void } | undefined = byCall.get(seq)
+      if (t === undefined) {
+        let resolve!: () => void
+        const done = new Promise<void>((r) => { resolve = r })
+        t = { done, resolve: (took = true) => {
+          if (byCall!.get(seq) !== t) return
+          byCall!.delete(seq); if (byCall!.size === 0 && this.takes.get(handle) === byCall) this.takes.delete(handle); resolve()
+          // (its run took an element an actor sent: that actor is told, so it counts it applied)
+          const to = took ? this.runs.get(handle)?.replyTo : undefined
+          if (to?.kind === "actor") void this.reportTook(to, handle, seq)
+        } }
+        byCall.set(seq, t)
+      }
+      return t
+    }
+    /** Call `handle` is forgotten, or its run ended: every element of its caller waiting to be taken is let go. */
+    private tookAll(handle: string): void {
+      const byCall = this.takes.get(handle)
+      if (byCall === undefined) return
+      this.takes.delete(handle)
+      for (const t of byCall.values()) t.resolve(false)
+    }
+    /** Tell the actor calling `handle` its run took element `seq` (`/fntook`): sent again, backing off from 50 ms to 5 s,
+     *  until it is heard or the call is no longer kept here (ended: the actor no longer counts its input once it hears
+     *  the end). A report lost with this object, evicted, is made again as the call's next run takes the element. */
+    private async reportTook(to: Extract<Address, { kind: "actor" }>, handle: string, seq: number): Promise<void> {
+      const name = `${to.actor}/${respelled(impls.get(to.actor)?.definition, to.key)}`
+      for (let tries = 0; ; tries++) {
+        try {
+          const r = await this.env.SHEM.get(this.env.SHEM.idFromName(name)).fetch("https://shem/fntook", { method: "POST", body: JSON.stringify({ name, handle, seq }) })
+          void r.body?.cancel()
+          if (r.ok) return
+        } catch (e) { console.error(e) }
+        if ((await this.state.storage.get(fnCallKey(handle))) === undefined) return
+        await new Promise((r) => setTimeout(r, Math.min(5000, 50 * 2 ** Math.min(tries, 7))))
+      }
+    }
     /** Elements answered so far, by the handle of an invocation a caller waits on over a request (`elementCountKey`). */
     private readonly elementCounts = new Map<string, Count>()
     /** How many times in a row a call's run was stopped because a provider operation of its implementation lost its
      *  object mid-answer (the pause before it runs again grows with it). */
     private readonly lostTries = new Map<string, number>()
     /** A wire from the actor whose calls this object runs (one at a time, in the order sent: it holds behind a failed one). */
-    private async fnReceive(wire: Wire, seq?: number): Promise<void> {
+    private async fnReceive(wire: Wire, seq?: number): Promise<void> { await this.fnReceiveTaking(wire, seq) }
+    /** `fnReceive`, answered, for a numbered element, with the wait for the run to take it (`takes`; in an object, so
+     *  the answer is not that wait itself, which an async function's result would adopt). */
+    private async fnReceiveTaking(wire: Wire, seq?: number): Promise<{ readonly taken: Promise<void> | undefined }> {
+      let taken: Promise<void> | undefined
       await this.serial(async () => {
         if (wire.t === "call") {
           // (one its caller stopped, whose forgetting is still to be stored, is not run again)
@@ -1964,13 +2114,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           if ((await this.state.storage.get(fnCallKey(wire.handle))) === undefined) return
           const run = this.runs.get(wire.handle)
           if (seq === undefined) { run?.feed.offer(wire.value); return }
-          if (run?.seen.has(seq)) return
+          // (sent again: held once, taken when the first is; a run holds what it has seen, the storage what it keeps)
+          if (run?.seen.has(seq)) { taken = this.takes.get(wire.handle)?.get(seq)?.done; return }
           const k = fnElKey(wire.handle, seq)
-          if ((await this.state.storage.get(k)) !== undefined) return   // sent again: stored once
+          if ((await this.state.storage.get(k)) !== undefined) { taken = this.takes.get(wire.handle)?.get(seq)?.done; return }
           const entries: Record<string, unknown> = {}
           storeWire(entries, k, { wire })
           await this.commit(entries)
-          if (run) { run.seen.add(seq); run.feed.offer(wire.value) } else await this.fnStart(wire.handle)
+          const t = this.takeOf(wire.handle, seq)
+          taken = t.done
+          if (run) { run.seen.add(seq); run.feed.offer(wire.value, () => t.resolve()) } else await this.fnStart(wire.handle)
           return
         }
         if (wire.t === "end") {
@@ -1992,6 +2145,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           this.stopped.delete(wire.handle)
         }
       })
+      return { taken: taken as Promise<void> | undefined }
     }
     /** Calls their callers stopped whose forgetting is still to be stored (in memory; `cstop:`, in storage). */
     private readonly stopped = new Set<string>()
@@ -2011,12 +2165,14 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       // and its call is run again as one cut off is, from the alarm or as it is next asked for)
       const run = ((await this.state.storage.get<number>(fnRunKey(handle))) ?? 0) + 1
       await this.state.storage.put(fnRunKey(handle), run)
-      const entry: Run = { feed: callInput(), seen: new Set(), id: Idempotency.fresh(), run, replay: { next: 0, from: 0, items: [], sizes: [], chars: 0, off: false, wake: [] } }
+      const entry: Run = { feed: callInput(), seen: new Set(), id: Idempotency.fresh(), run, replay: { next: 0, from: 0, items: [], sizes: [], chars: 0, off: false, wake: [] }, replyTo: wire.replyTo }
       for (const [k, v] of await this.state.storage.list<StoredWire<{ readonly wire: Wire }>>({ prefix: fnElPrefix(handle) })) {
         const el = (await this.withWire<{ readonly wire: Wire }>(k, v)).wire
         if (el.t !== "element") continue
-        entry.seen.add(Number(k.slice(fnElPrefix(handle).length)))
-        entry.feed.offer(el.value)
+        const seq = Number(k.slice(fnElPrefix(handle).length))
+        entry.seen.add(seq)
+        const t = this.takeOf(handle, seq)
+        entry.feed.offer(el.value, () => t.resolve())
       }
       this.runs.set(handle, entry)
       void this.fnLaunch(wire, entry)
@@ -2151,6 +2307,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  a caller cut off just before the end is given them, then the end), written a bounded batch at a time, after any an
      *  earlier forgetting cut off left were deleted. A write refused is tried again from where it stopped. */
     private async fnForget(handle: string, f?: Forgetting): Promise<void> {
+      this.tookAll(handle)
       const k = fnCallKey(handle)
       const stored = await this.state.storage.get<object>(k)
       // (and the stop kept for it, if any, `cstop:`)
@@ -3314,6 +3471,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       const controller = new AbortController()
       let opened: Promise<unknown> = Promise.resolve()
       let sent: Promise<unknown> = Promise.resolve()
+      /** Told once the invocation applied an element its caller sent (`InvocationPort.start`'s `applied`, ticket 111):
+       *  its object's answer to it ends once it has (`/feed`, answered once the turn handling it is stored; `/fn`,
+       *  answered once stored, its body ending once the run takes it), each in the order sent. One whose request or
+       *  answer fails is lost, as before, and counts applied, so its caller is not held for it. */
+      let onApplied: () => void = () => {}
+      /** The elements sent whose answers have not yet ended, in order (`onApplied` told as each ends). */
+      let applying: Promise<unknown> = Promise.resolve()
       /** Its caller has heard its end (the call's, or interruption once torn): an interruption after is moot. */
       let finished = false
       /** Its caller read an element (`InvocationPort.read`): set by `start`. */
@@ -3335,6 +3499,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       return {
         start: (events, key, keyed) => {
           let ended = false
+          onApplied = events.applied ?? (() => {})
           // (its caller's lease renewed while it is open)
           const release = lease?.hold() ?? (() => {})
           const end = (exit: WireExit) => {
@@ -3536,9 +3701,15 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           opened = answer.catch(() => undefined)
           void read(answer).catch(() => end(INTERRUPT))
         },
+        // (it tells each element applied, `onApplied`: its caller sends one only while the invocation has room for it)
+        applies: true,
+        size: (v) => { try { return sizeOf(toJson(m.schemas.receives, v)) } catch { return 0 } },
         send: (v) => {
           const value = toJson(m.schemas.receives, v)
-          sent = sent.then(() => opened).then(() => ops.feed(value)).catch((e) => console.error(e))
+          sent = sent.then(() => opened).then(() => ops.feed(value)).then((r) => {
+            const answer = r as Response | undefined
+            applying = applying.then(() => answer?.text()).catch(() => {}).finally(() => onApplied())
+          }, (e) => { console.error(e); applying = applying.finally(() => onApplied()) })
         },
         read: () => { onRead() },
         // (its request to the object aborted at once, which the object takes for the interruption: once the caller
@@ -3567,7 +3738,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         let seq = 0
         const wire = (key: string | undefined): Wire => ({ t: "call", handle, name: d.name, argument: toJson(sc.argument, argument), key: key ?? Idempotency.fresh(), replyTo: { kind: "client", id: handle } })
         return portOf(sc, d.name, `the function object of ${d.name}`, async (signal, key) => post(await object, "/fncall", { wire: wire(key), ...(lease !== undefined ? { lease: lease.id } : {}) }, signal), undefined, {
-          feed: async (value) => post(await object, "/fn", { wire: { t: "element", handle, value, toCaller: false }, seq: ++seq }),
+          // (answered once the run takes it, `taken`: what the call holds of its caller's input, ticket 111)
+          feed: async (value) => post(await object, "/fn", { wire: { t: "element", handle, value, toCaller: false }, seq: ++seq, taken: true }),
           stop: async () => post(await object, "/fn", { wire: { t: "end", handle, toCaller: false } }),
           // (its object lost mid-call: reconnected to the call it keeps, the run under way or one it starts again from the
           // start, with its key, fed again what was sent: the caller hears exactly one run's elements, or, where the run

@@ -86,6 +86,8 @@
     "leases.mjs": {"oks": 2, "wall": 30.5, "cpu": 2.8, "kind": "timer", "deadline": 204},
     "torn-stop.mjs": {"oks": 4, "wall": 61.1, "cpu": 9.6, "kind": "timer", "deadline": 204},
     "room-waits.mjs": {"oks": 4, "wall": 9.6, "cpu": 3.2, "kind": "timer", "deadline": 204},
+    "input-bound.mjs": {"oks": 5, "wall": 7.2, "cpu": 6, "kind": "cpu", "deadline": 204},
+    "input-bound-mutants.mjs": {"oks": 6, "wall": 80, "cpu": 40, "kind": "cpu", "deadline": 204},
     "held-answer.mjs": {"oks": 2, "wall": 11.1, "cpu": 1.9, "kind": "timer", "deadline": 204},
     "stream-runs.mjs": {"oks": 4, "wall": 14.3, "cpu": 1.9, "kind": "timer", "deadline": 204},
     "ends-scan.mjs": {"oks": 2, "wall": 4.8, "cpu": 1.6, "kind": "timer", "deadline": 204},
