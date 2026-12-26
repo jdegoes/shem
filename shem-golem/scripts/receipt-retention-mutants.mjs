@@ -43,7 +43,11 @@
 //   not taken as lost");
 // - `record-loss-stored-peek`: a peek's loss stored as the record's end (MC-8's later attach: "the real end was not
 //   kept");
+// - `turn-beat-dropped`: an actor's turn gives its writer's sign of life only as it starts, not before each awaited
+//   host call (src/turn-beat.ts), as 144 (b) had it (mid-call.mjs's MC-10: "answered 500");
 // - `record-untouched`: the actor's watch touches no running record (MC-9: "answered 500");
+// - `fence-late`: a lapsed lease fenced as of the look that finds it, not as of the lapse (leases.mjs's LS-1: "fenced as
+//   of");
 // - `actor-call-unarmed`: an actor's lease reads no sign of life, as before ticket 144 (MC-6: "the frozen actor call
 //   was not taken as lost");
 // - `actor-watch-not-life`: the actor's watch's lease reads no sign of life (MC-7: "answered 500");
@@ -361,7 +365,10 @@ const MUTANTS = {
   // (decision 776: a peek's loss stored as the record's end: MC-8's later attach)
   "record-loss-stored-peek": ["          return looked(recordSeen(x, Date.now()), Number.MAX_SAFE_INTEGER)", "          return looked(yield* Ref.updateAndGet(st, (y) => recordSeen(y, Date.now())), Number.MAX_SAFE_INTEGER)"],
   // (decision 776: the actor's watch touches no running record: MC-9)
+  "turn-beat-dropped": ["const turned = <A, E, R>(e: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.provideService(e, TurnBeat, Effect.orDie(heartbeat(undefined)) as Effect.Effect<void>)", "const turned = <A, E, R>(e: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => e"],
   "record-untouched": ["        yield* touchRecords(s0)\n        yield* armWatch", "        yield* armWatch"],
+  // (a lapsed lease fenced as of the look that finds it, not as of its lapse: LS-1)
+  "fence-late": ["    : fence(x, x.handle, x.lastPoll + CALLER_LEASE)", "    : fence(x, x.handle, now)"],
   // (decision 776: an actor's lease reads no sign of life, its calls unbounded, as before ticket 144: MC-6)
   "actor-call-unarmed": ["          const alive = (isWorker(holder) || writer === true) && lapsedNow.run", "          const alive = (isWorker(holder) || ((false as boolean) && writer === true)) && lapsedNow.run"],
   // (decision 776: the actor's watch's lease reads no sign of life, only its begin and its heartbeat: MC-7)
@@ -502,7 +509,9 @@ const JUDGED = {
   "actor-call-unarmed": { check: "MC-6", expect: ["the frozen actor call was not taken as lost"] },
   "record-unbounded": { check: "MC-8", expect: ["the frozen submission was not taken as lost"] },
   "record-loss-stored-peek": { check: "MC-8", expect: ["the real end was not kept"] },
+  "turn-beat-dropped": { check: "MC-10", expect: ["answered 500"] },
   "record-untouched": { check: "MC-9", expect: ["answered 500"] },
+  "fence-late": { check: "LS-1", expect: ["fenced as of"] },
   "actor-watch-not-life": { check: "MC-7", expect: ["answered 500"] },
 }
 /** A run's verdict on `check`, from its log's result lines: the `not ok` line and those after it up to the next result. */

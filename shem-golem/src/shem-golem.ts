@@ -111,7 +111,9 @@ declare module "shem/meta" {
   }
 }
 import { Cause, Context, Data, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Redacted, Ref, Schema, Scheduler, Scope, Semaphore, Stream } from "effect"
-import { Agents, defineAgent, defineConfig, Http, HttpRouter, method, Oplog, Principal, Quota, Reflection, Retry, Snapshot, WitTypes } from "@golemcloud/effect-golem"
+import { defineAgent, defineConfig, Http, HttpRouter, method, Oplog, Principal, Quota, Retry, Snapshot, WitTypes } from "@golemcloud/effect-golem"
+// (every awaited host call after an actor turn's sign of life, if one is under way: src/turn-beat.ts, decision 776)
+import { Agents, hostStep, Reflection, TurnBeat } from "./turn-beat.js"
 import { HttpRouter as Routes, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Budget, Http as ShemHttp, Idempotency, ShemProvider, Timer } from "shem"
 import { ATTACH_BOUND, CALLER_LEASE, CALLER_RENEW, END_KEPT, ActorHost, SnapshotUndecodable, unavailableExit, notStartedExit, unconfirmedExit, unavailableOf, unavailableFields, notStartedFields, unconfirmedFields, type UnavailableFields, callInput, canonicalId, canonicalKey, executeCall, fingerprint, fnKey, fromJson as decodeJson, hasRoom, issuesOf, keyIssuesOf, isImplementation, keyOfSegment, makeRegistry, mapExit, otherFunctions, respelled, mayBeLeftOut, methodOf, takesNothingOf, toJson as encodeJson, receiptNotFound, receiptRetentionOption, maxReceiptRetentionOption, retentionFor, checkRetentions } from "shem/provider"
@@ -322,7 +324,7 @@ const tellRefused = (refuseTo: unknown, text: string): Effect.Effect<void> => {
   const x = decodeRefuseTo(parsed, { onExcessProperty: "error" })
   if (Exit.isFailure(x)) return Effect.logError(`shem-golem: refused call's origin does not decode, so it was not told: ${refuseTo.slice(0, 200)}`)
   const o = x.value as { readonly type: string; readonly kind: "inbox" | "actor"; readonly id: string; readonly callId: string }
-  return Effect.scoped(Effect.flatMap(refusedClient(o.kind, o.type).client.get(o.kind === "actor" ? { key: o.id } : { handle: o.id }), (c: any) => c.refused.trigger({ callId: o.callId, text }))).pipe(
+  return Effect.scoped(Effect.flatMap(refusedClient(o.kind, o.type).client.get(o.kind === "actor" ? { key: o.id } : { handle: o.id }), (c: any) => hostStep(c.refused.trigger({ callId: o.callId, text })))).pipe(
     Effect.catchCause((cause) => Effect.logError(`shem-golem: a refused call's origin, ${o.type}(${o.id}), could not be told: ${Cause.pretty(cause).slice(0, 400)}`))) as Effect.Effect<void>
 }
 /** The end a refused call's origin gives it (`callId`: what `refuseToOf` wrote): `Unavailable`, `ProtocolRefused`,
@@ -481,10 +483,11 @@ const enveloped = (role: Role, agent: string, name: string, m: any) => {
   })
   const named = (e: unknown) => e !== null && typeof e === "object" && !("_tag" in e) && typeof (e as { refused?: unknown }).refused === "string"
     ? new ShemProtocolRefused({ agent, method: name, reason: (e as { refused: string }).refused }) : e
-  const call: any = (input: unknown) => Effect.flatMap(enc(input), (x) => Effect.mapError(m(x), named))
-  call.trigger = (input: unknown) => Effect.flatMap(enc(input), (x) => m.trigger(x))
-  call.schedule = (at: unknown, input: unknown) => Effect.flatMap(enc(input), (x) => m.schedule(at, x))
-  call.withScopeCard = (card: unknown) => (input: unknown) => Effect.flatMap(enc(input), (x) => Effect.mapError(m.withScopeCard(card)(x), named))
+  // (each one a `hostStep`: after an actor turn's sign of life, if one is under way, src/turn-beat.ts)
+  const call: any = (input: unknown) => Effect.flatMap(enc(input), (x) => hostStep(Effect.mapError(m(x), named)))
+  call.trigger = (input: unknown) => Effect.flatMap(enc(input), (x) => hostStep(m.trigger(x)))
+  call.schedule = (at: unknown, input: unknown) => Effect.flatMap(enc(input), (x) => hostStep(m.schedule(at, x)))
+  call.withScopeCard = (card: unknown) => (input: unknown) => Effect.flatMap(enc(input), (x) => hostStep(Effect.mapError(m.withScopeCard(card)(x), named)))
   return call
 }
 // (the SDK's definitions, clients and remote agents are frozen, so no Proxy may answer otherwise for their properties:
@@ -2514,6 +2517,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           }
           yield* send(outbox, local, w.t === "end" && w.toCaller ? w.handle : undefined, ender !== undefined ? endedBy : undefined)
         })
+      /** A wire method's work with this agent's beat under way (src/turn-beat.ts, decision 776; DR-5 on 1fa32a8f): each
+       *  awaited host call of it (a lease read, a look, a creation, a trigger, a run's send, a promise completed, a wait
+       *  for room told) comes after this agent's sign of life (`heartbeat`, at most once each `BEAT`), in the turn's
+       *  order, so a live turn is never silent past the mid-call bound however many calls it makes, each bounded by
+       *  `FIRST_START`. */
+      const turned = <A, E, R>(e: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.provideService(e, TurnBeat, Effect.orDie(heartbeat(undefined)) as Effect.Effect<void>)
       return {
         // (decision 669: a deliver of another protocol refused (an old waker's wake-up, or this actor's own wake-up
         // scheduled on the old code: one-way, no caller to hear it), its timers armed again from its own state, by
@@ -2527,9 +2536,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         refused: ({ callId, text }: { callId: string; text: string }) => Effect.suspend(() => {
           let end: ReturnType<typeof refusedEnd>
           try { end = refusedEnd(callId, text) } catch { return Effect.logError(`shem-golem: ${name} was told of a refused call it cannot read: ${callId.slice(0, 200)}`) }
-          return Effect.andThen(Effect.logWarning(`shem-golem: ${name}'s call was refused: ${text}`), deliverAll([end.wire]))
+          return turned(Effect.andThen(Effect.logWarning(`shem-golem: ${name}'s call was refused: ${text}`), deliverAll([end.wire])))
         }),
-        deliver: ({ wire: given }: { wire: string }) => Effect.gen(function* () {
+        deliver: ({ wire: given }: { wire: string }) => turned(Effect.gen(function* () {
           let wire = given
           let control: { readonly t?: unknown; readonly key?: unknown; readonly wire?: unknown; readonly at?: unknown; readonly p?: unknown; readonly id?: unknown } | undefined
           try { control = JSON.parse(wire) as typeof control } catch { control = undefined }
@@ -2621,7 +2630,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
             return yield* deliverAll([])
           }
           return yield* deliverAll([wire])
-        }),
+        })),
         waiting: () => Effect.map(Ref.get(state), (s) => JSON.stringify({ parked: (s.parked ?? []).length, calls: [...new Set((s.parked ?? []).flatMap((p) => Object.keys(p.need)))] })),
         // (Invariant Q, step 2d: a reader's first look at a record of this actor's, admitted by this agent's own call
         // to it while the record is held here; none for a handle this actor holds no record of (never submitted to it,
@@ -4882,8 +4891,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           if (x !== was) yield* Ref.set(st, x)
           return { closed: x.readerFreed === true, fenced: x.keptUntil !== undefined || x.writerLostAt !== undefined, ended: x.end !== undefined && x.end !== null, keptUntil: x.keptUntil ?? null }
         }).pipe(Effect.orDie),
+        // (as a look now finds it: a lease lapsed shows its fence, as of the lapse, `lapsed`, which every look applies the
+        // same; shown, not stored, so a check's read changes nothing and never waits for a writer's look, leases.mjs's LS-1)
         held: ({ call }: { call: string }) => Effect.map(Ref.get(st), (x) => {
-          const c: InboxState | undefined = call === "" ? x : undefined
+          const c: InboxState | undefined = call === "" ? lapsed(x, Date.now()) : undefined
           return JSON.stringify(c === undefined ? null : { read: c.read ?? 0, readChars: c.readChars ?? 0, lastPoll: c.lastPoll ?? 0, waits: c.waiting !== undefined,
             ...(c.keptUntil !== undefined ? { keptUntil: c.keptUntil, polledBefore: c.polledBefore ?? 0, interrupted: c.interrupted === true, ended: c.end !== undefined && c.end !== null } : {}),
             ...(c.writerSeen !== undefined ? { writerSeen: c.writerSeen } : {}), ...(c.writerLostAt !== undefined ? { writerLostAt: c.writerLostAt } : {}) })

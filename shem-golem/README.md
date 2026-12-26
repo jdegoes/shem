@@ -2791,7 +2791,11 @@ imported `items`, and threw at a large invocation (mutant
 through `methodOf` from the same file: Golem keeps a pending or started
 invocation's method in the entry's `invocation`, a finished one's at the
 top, and `watch-events.mjs`'s raw `entry.methodName` read found no
-`letGo` in run 44cf7103 (mutant `method-raw`). A check that waits on a
+`letGo` in run 44cf7103 (mutant `method-raw`). No script prints a
+parsed response body through `String()` or a template: a body that is
+an object read `[object Object]`, and MC-5's 503 in a latency run lost
+its reason that way; each prints it as JSON (mid-call.mjs's `shown`;
+mutant `body-coerced`). A check that waits on a
 deploy or a build (`watch-moved`, `deploy-check`, `deploys`) says its step and
 elapsed time every 30 s while it waits
 (`scripts/said-progress.mjs`), so a slow deploy is told from a hang:
@@ -3753,10 +3757,11 @@ had stopped, held its call for good.
 
 `scripts/leases.mjs` (run by `test.sh`) checks it. LS-1 to LS-3 stall
 a router (the traced-only `x-shem-test-stall` header: neither polling
-nor touching for that long once a poll has given it elements): 12 s
-while its call runs (fenced 10 s to 12.5 s after its last poll before
-the fence, by the inbox's `held`, then the router answers
-interruption), 5 s (kept, the
+nor touching for that long once a poll has given it elements): 20 s
+while its call runs (the inbox, asked itself by `held`, which shows it
+as a look now finds it, has the call unfenced a second before its lease
+lapses and fenced as of the lapse at it, exactly its last poll plus
+`CALLER_LEASE`; then the router answers interruption), 5 s (kept, the
 call goes on), and 12 s after its call ended (fenced and kept 15
 minutes, then the router reads every element and the end). LS-4 and
 LS-5 stall `hbreader`, a caller in a function's worker, in its own
@@ -3767,9 +3772,14 @@ They interrupted the worker's agent before, but Golem resumes an
 interrupted worker when anything awaits it (within 0.1 s while the
 router awaited its run directly), and it polls again: both failed so
 (never fenced, and the resume refused because the agent was running). A
-stall in the worker's own code holds however its run was sent. The
-bound on how late a fence comes (10 s to 12.5 s, `SLACK` in
-`scripts/leases.mjs`) is for a server running nothing else (`npm test`
+stall in the worker's own code holds however its run was sent. LS-1 asks
+for the law directly: the fence is lazy, applied by the look that finds
+the lease lapsed, as of the lapse, and a writer's watch backs off (0.5,
+1, 2, 4, 8 s), so in runs fl8 and lt1-1 no writer looked between the
+lapse and the router's own poll 12 s on, which freed the slot first
+(mutant `fence-late`, a fence as of the look: "fenced as of"). The
+bound on how late a fence comes for LS-3 and LS-4 (10 s to 12.5 s,
+`SLACK` in `scripts/leases.mjs`) is for a server running nothing else (`npm test`
 runs its checks one at a time; a parallel layout must run this one
 alone on its server). The lease is judged when the writer reads it
 (`lease`, every 1.5 s from the writer's own timer or run), and at each
@@ -3942,6 +3952,47 @@ attach "still running"; `record-loss-stored-peek` (the peek stores the
 loss) makes MC-8's later attach hear the loss, not the real end; and
 `record-untouched` (the watch touches no running record) has MC-9's
 attach answered the loss.
+
+An actor's handlers are synchronous, so a turn awaits only Shem's own
+host calls: lease reads, a send's look, creation and trigger, a
+function run's send, promise completions, and a caller's inbox told of
+a wait for room. Each is bounded by `FIRST_START` (60 s), by a timer of
+Shem's or by Golem's agent start, or it is a call that never returns,
+which the bound exists to catch. An actor's watch is a wire of its own,
+so it waits behind the turn. So while an actor's agent runs a wire,
+every awaited host call comes after the agent's sign of life
+(`heartbeat`, at most once each `BEAT`; `src/turn-beat.ts`, in the
+turn's own order, with no fiber beside it). A live turn is then silent
+for at most `BEAT` plus one call, 64 s, under the 68 s bound, however
+many calls it makes. Anything longer an actor waits for (a function's
+HTTP call, a timer) is a call answered as a later wire, between turns,
+where its watch beats: MC-7 waits 80 s so.
+
+MC-10 is a router's call of `idcaller.pair`, one turn that sends two
+wires, each to an actor not there whose send is held `FIRST_START`,
+60 s (traced, `x-shem-test-send-hold-60000`), the longest one call of
+a turn may lawfully take. The live turn of 120 s answers 200 with both
+sends' outcomes. Before, as 144 (b) had it, a turn gave its sign of
+life only as it started, so DR-5's turn, with a send held 90 s, was cut
+at the bound on 1fa32a8f and after. The live mutant `turn-beat-dropped`
+puts it back: "answered 500". DR-5's hold is now 30 s, within a lawful
+call. `scripts/turn-beat-check.mjs` (setup part) checks that every
+awaited host call of `src/shem-golem.ts` is stepped
+(`hostStep`: Golem's `Agents` and `Reflection` only through
+`src/turn-beat.ts`, every helper client's method through `enveloped`,
+every other client allowed with its call stepped) and that an actor's
+wire methods run under its beat, with mutants `metadata-raw`,
+`definition-raw`, `tell-unstepped`, `envelope-unstepped`,
+`member-unstepped`, `deliver-unturned` and `beat-recursive`.
+
+`scripts/tsconfig-files-check.mjs` (setup part) checks that every file
+a component's entry imports, followed transitively, is in that
+component's tsconfig. A component's build transpiles only those files:
+`tsc -p` follows imports past the list, but the bundler cannot parse a
+TypeScript file left out. `src/turn-beat.ts`, missing from
+`other/tsconfig.json`, failed `golem build` in a live chain; the main
+`tsconfig.json` now takes in `other/src` too, whose files its entry
+imports. Its mutant `file-dropped` drops that file again.
 
 `scripts/spin-starve.mjs <run>` (a probe, outside the suite, no Shem
 code: `src/spin-probe.ts`) asks whether an agent busy in its own code

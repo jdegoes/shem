@@ -359,7 +359,13 @@ The router answers as `Http.handler` does:
   worker reads its lease before it starts the run, and the bound holds
   from the call's begin there too. An actor call's writer is its
   actor's agent: its begin of the invocation, its watch's lease reads,
-  and any wire it runs are its signs of life, and its caller hears
+  any wire it runs, and a sign of life before each host call a turn
+  awaits, at most once each 4 s. A handler is synchronous, so a turn
+  awaits only Shem's own host calls (lease reads, sends, creations,
+  completions), each within 60 s, and a live turn is never cut, however
+  many it makes. Anything longer an actor waits for (an HTTP call or an
+  LLM call in a function, a timer) is a call answered as a later wire,
+  while its watch beats, and is never cut either. Its caller hears
   `Unavailable` for the actor. A submission's record is bounded the same
   way: an attach that finds its writer silent for 68 s hears the loss,
   but the record keeps its real end for a later attach, should the

@@ -1393,8 +1393,13 @@ agent, for lost once it has shown no sign of life for 68 s
 (`Unconfirmed`, `ran: true`) as above. A sign of life is the call's
 begin, the writer's watch reading its lease, or an element or end it
 writes, so the bound holds from the call's begin, whoever its caller.
-An actor turn that blocks its own event loop for 68 s or more is taken
-as lost, as a frozen one is: keep long work in functions.
+An actor's handler is synchronous: anything an actor waits for (an HTTP
+call or an LLM call in a function, a timer) is a call whose answer comes
+as a later turn, and a live actor waiting so is never taken as lost. A
+turn itself waits only on Shem's own host calls, each with a sign of
+life before it. An actor turn that blocks its own event loop for 68 s
+or more is taken as lost, as a frozen one is: keep long work in
+functions.
 The bound is fixed, not settable, and it does not cover a call that
 Golem cannot create the agents for (the Golem provider's README).
 

@@ -224,6 +224,14 @@ if part setup; then
   # (src/turn-scoped.ts; mutants `begin-keeps`, `made-unscoped`, `refused-open-in-memory`, `ended-in-memory`,
   # `fresh-counter`, `turn-not-begun`, `router-not-turned`)
   node scripts/turn-cache-check.mjs --mutants || exit 1
+  # an actor turn's every awaited host call comes after its sign of life (decision 776, DR-5's regression;
+  # src/turn-beat.ts): every one of src/shem-golem.ts's stepped, its wire methods under the beat (mutants
+  # `metadata-raw`, `definition-raw`, `tell-unstepped`, `envelope-unstepped`, `member-unstepped`, `deliver-unturned`,
+  # `beat-recursive`)
+  node scripts/turn-beat-check.mjs --mutants || exit 1
+  # every file a component's entry imports is in its tsconfig, which its build's bundler transpiles alone: one left out
+  # (src/turn-beat.ts, from other/tsconfig.json) failed `golem build` in a live chain (mutant `file-dropped`)
+  node scripts/tsconfig-files-check.mjs --mutants || exit 1
   # stream-paths' parsers, its liveness rule and its shem call and HTTP paths, against Shem's own Http.handler (no
   # Golem); the `router-buffered` mutant must be refused
   node scripts/stream-paths.mjs --self-test || exit 1

@@ -1,4 +1,4 @@
-// Four static checks of the test scripts, and one of the provider's code, each with its mutant (`--mutants`), found by
+// Static checks of the test scripts and of the provider's code, each with its mutant (`--mutants`), found by
 // ticket 32's server runs.
 // 1. The scripts (scripts/*.mjs) name nothing undefined: TypeScript's checker over them, as JavaScript, keeping
 // only its "cannot find name" errors (TS2304, TS2552; its type errors in untyped scripts are not this check's). A name
@@ -27,7 +27,8 @@
 // `await-after-close`, `released-marked-late`, `released-cleared`, `release-not-ensured`, `interrupt-unstopped`,
 // `canceller-interrupted`.
 // 5. The provider's code (src/ and other/src/, but the test apps') awaits a Golem promise only through `awaitOwn`
-// (src/shem-golem.ts): an await left pending keeps its invocation from finishing for good (G52), and `awaitOwn` has the
+// (src/shem-golem.ts; src/turn-beat.ts's stepped `Agents.Promises.await` is the one it calls): an await left pending keeps
+// its invocation from finishing for good (G52), and `awaitOwn` has the
 // worker complete it at its end. The test apps (src/app.ts, other/src/app.ts) are user code, which awaits its own
 // promises (the guide: a function that awaits a Golem promise itself must complete it, G52). Mutant `await-raw` puts the
 // room wait's raw await back.
@@ -49,6 +50,10 @@
 // required `by`, so a new caller cannot leave it out (TypeScript). Mutants: `waiter-claim-uncapped`,
 // `tell-closed-uncapped`, `wake-producer-uncapped`, `creator-single-wait` (the creator's touch in one `FIRST_START`
 // wait) and `router-start-uncapped` (a router's start of an actor's agent so).
+// 9. No script prints a parsed response body through `String()` or a template (`String(json(...))`, `${json(...)}`): a
+// body that is an object reads `[object Object]`, and a failure's reason is lost (the latency part's MC-5, fl7: "answered
+// 503 after 35136 ms: [object Object]"). Each prints it as JSON (mid-call.mjs's `shown`). Mutant `body-coerced` puts
+// MC-5's `String(json(...))` back.
 //   node scripts/scripts-check.mjs [--mutants]
 import { spawnSync } from "node:child_process"
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -72,7 +77,7 @@ const testSh = join(scripts, "..", "test.sh")
 /** The provider's files (not the test apps') that await a Golem promise other than in `awaitOwn` itself. */
 const USER_CODE = /\/(app|app-[a-z-]+)\.ts$/
 const providerFiles = () => ["src", "other/src"].flatMap((d) => readdirSync(join(scripts, "..", d)).filter((f) => f.endsWith(".ts")).map((f) => join(scripts, "..", d, f))).filter((f) => !USER_CODE.test(f))
-const rawAwaits = (byFile) => [...byFile].flatMap(([f, text]) => text.split("\n").map((l, i) => [i + 1, l]).filter(([, l]) => /Promises\.await\(/.test(l) && !/^\s*return Effect\.uninterruptible\(Agents\.Promises\.await\(promise as never\)\)/.test(l)).map(([n]) => `${f.slice(f.indexOf("/src/") - (f.includes("/other/src/") ? 6 : 0))}:${n}`))
+const rawAwaits = (byFile) => [...byFile].flatMap(([f, text]) => text.split("\n").map((l, i) => [i + 1, l]).filter(([, l]) => /Promises\.await\(/.test(l) && !/^\s*return Effect\.uninterruptible\(Agents\.Promises\.await\(promise as never\)\)/.test(l) && !(f.endsWith("/src/turn-beat.ts") && /^\s*await: \(\(id\) => hostStep\(GolemAgents\.Promises\.await\(id\)\)\) as typeof GolemAgents\.Promises\.await,$/.test(l))).map(([n]) => `${f.slice(f.indexOf("/src/") - (f.includes("/other/src/") ? 6 : 0))}:${n}`))
 const providerSources = new Map(providerFiles().map((f) => [f, readFileSync(f, "utf8")]))
 const files = readdirSync(scripts).filter((f) => f.endsWith(".mjs")).map((f) => join(scripts, f))
 /** The scripts that read REST oplog pages (`/oplog?` in a request) and read an item's `entry.` without `?.`, but not
@@ -103,6 +108,8 @@ const unnormalised = (byFile) => [...byFile].flatMap(([f, text]) => {
   })
   return out
 })
+/** The scripts' lines that print a parsed body coerced to a string (rule 9), as `file:line`. */
+const coercedBodies = (byFile) => [...byFile].filter(([f]) => !f.endsWith("scripts-check.mjs")).flatMap(([f, text]) => text.split("\n").map((l, i) => [i + 1, l]).filter(([, l]) => /String\(json\(|\$\{json\(/.test(l)).map(([n]) => `${f.slice(f.lastIndexOf("/") + 1)}:${n}`))
 /** The scripts that read an oplog entry's method raw (`.methodName`), not through `methodOf` (./oplog-items.mjs). */
 const rawMethods = (byFile) => [...byFile].filter(([f, text]) => !f.endsWith("oplog-items.mjs") && !f.endsWith("scripts-check.mjs") && /\.methodName\b/.test(text)).map(([f]) => f.slice(f.lastIndexOf("/") + 1))
 const sources = new Map(files.map((f) => [f, readFileSync(f, "utf8")]))
@@ -128,6 +135,9 @@ else { failed = true; console.log(`not ok - oplog-items: ${bare.join(", ")} read
   if (wrong.length === 0) console.log(`ok - omitted-count: ${cases.length} offline cases (${cases.map(([n]) => n).join("; ")})`)
   else { failed = true; console.log(`not ok - omitted-count: ${wrong.join("; ")}`) }
 }
+const coerced = coercedBodies(sources)
+if (coerced.length === 0) console.log("ok - bodies-shown: no script prints a parsed body coerced to a string")
+else { failed = true; console.log(`not ok - bodies-shown: ${coerced.join(", ")} print a parsed body through String() or a template (an object reads [object Object]; print it as JSON)`) }
 const raws = rawMethods(sources)
 if (raws.length === 0) console.log("ok - oplog-methods: every script reads an oplog entry's method through methodOf()")
 else { failed = true; console.log(`not ok - oplog-methods: ${raws.join(", ")} read an entry's method raw (.methodName; use methodOf from oplog-items.mjs)`) }
@@ -351,6 +361,14 @@ if (process.argv.includes("--mutants")) {
       else if (ownRelease(m).length > 0) console.log(`ok - own-release mutant ${name} caught: ${ownRelease(m)[0]}`)
       else { failed = true; console.log(`not ok - own-release mutant ${name}: not caught`) }
     }
+  }
+  {
+    // (rule 9: MC-5's body coerced again, as fl7 printed it)
+    const mc = [...sources.keys()].find((f) => f.endsWith("/mid-call.mjs"))
+    const coercedSrc = mc === undefined ? "" : sources.get(mc).replace("said = shown(json(viaSlept.text) ?? viaSlept.text)", "said = String(json(viaSlept.text) ?? viaSlept.text)")
+    if (mc === undefined || coercedSrc === sources.get(mc)) { failed = true; console.log("not ok - bodies-shown mutant body-coerced: it does not apply (mid-call.mjs changed)") }
+    else if (coercedBodies(new Map([...sources, [mc, coercedSrc]])).some((c) => c.startsWith("mid-call.mjs:"))) console.log(`ok - bodies-shown mutant body-coerced caught: ${coercedBodies(new Map([...sources, [mc, coercedSrc]]))[0]}`)
+    else { failed = true; console.log("not ok - bodies-shown mutant body-coerced: not caught") }
   }
   {
     const we = [...sources.keys()].find((f) => f.endsWith("/watch-events.mjs"))

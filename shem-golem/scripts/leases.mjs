@@ -4,9 +4,14 @@
 // call is fenced, a running one interrupted (its caller, if it comes back, hears interruption), an ended one kept
 // 15 minutes (`END_KEPT`) for a caller that was only stalled. A caller stalled for less keeps its call.
 //
-// - LS-1: over HTTP, a router that stalls 12 s (polling and touching nothing once a poll has given it elements: the traced-only
-//   `x-shem-test-stall`)
-//   while its call runs has the call fenced 10 s after its last poll, and after the stall hears interruption;
+// - LS-1: over HTTP, a router that stalls 20 s (polling and touching nothing once a poll has given it elements: the traced-only
+//   `x-shem-test-stall`) while its call runs: its inbox, asked itself (`held`, as a look now finds it), shows the call
+//   unfenced a second before its lease lapses and fenced as of the lapse (keptUntil - END_KEPT exactly its last poll +
+//   CALLER_LEASE) at it; and after the stall the router hears interruption. The fence is lazy, applied by the look
+//   that finds the lease lapsed (a poll, a take, a writer's `lease`), as of the lapse; before, the check waited for
+//   such a look within SLACK, and a writer's backed-off watch (src/watch-pace.ts: 0.5, 1, 2, 4, 8 s) could come only
+//   after the router's own poll freed the slot (runs fl8, lt1-1). Live mutant `fence-late` (fenced as of the look):
+//   "fenced as of";
 // - LS-2: one that stalls 5 s keeps its call: it is never fenced, and the call goes on;
 // - LS-3: one that stalls 12 s after its call has ended (its last elements and its end unread) has the call fenced
 //   and kept 15 minutes, and after the stall reads every element and the end;
@@ -75,7 +80,8 @@ const env = ShemProvider.remote({ actors: [HbTally, HbTap, HbNote, HbGate], func
  *  (21.745, 24.670, 27.423, 30.169, 32.485 in Golem's DEBUG log), so none was judged as of a time between the lease's
  *  lapse (29.27) and the router's next poll (31.28): the call was never fenced (a poll after the lease has lapsed now
  *  fences it, as of the lapse: LS-1 passed at a load of 73 on 32 cores); in a run under more load LS-3's call was
- *  fenced 12,715 ms, and LS-4's 14,606 ms, after their caller's last poll. So LS-1, LS-3 and LS-4 claim the bound
+ *  fenced 12,715 ms, and LS-4's 14,606 ms, after their caller's last poll. So LS-3 and LS-4 claim the bound (LS-1
+ *  asks the inbox itself at the lapse, no writer's look waited for)
  *  for a server running nothing else (npm test runs them one at a time; a parallel layout must run them alone on
  *  their server). That a caller is never fenced before its lease has lapsed (LS-2, LS-5) holds under any load: each
  *  judgment is as of a time its caller's earlier polls precede. */
@@ -92,6 +98,12 @@ const check = async (name, body) => {
 const assert = (ok, why) => ok ? Effect.void : Effect.die(new Error(why))
 const step = (what) => process.env.HB_TRACE ? Effect.sync(() => console.log(`# ${new Date().toISOString()} ${what}`)) : Effect.void
 const sleep = (ms) => Effect.promise(() => new Promise((r) => setTimeout(r, ms)))
+/** Sleeps until the clock reads `t` (ms since the epoch; the server's agents read the same host clock). */
+const untilTime = (t) => sleep(Math.max(0, t - Date.now()))
+/** LS-1's stall: long past the lease (10 s), so that the check's own reads at the lapse (each a `golem agent invoke`,
+ *  about 0.1 s alone, seconds under load) come before the router polls again and frees its slot (run lt1-1: 12 s left
+ *  2 s, and the slot was gone at the read). */
+const LS1_STALL = 20_000
 /** A Golem CLI command, its output. */
 const golem = (...args) => Effect.callback((resume) => {
   execFile("golem", args, { encoding: "utf8", maxBuffer: 1 << 24 }, (e, out, err) => {
@@ -183,14 +195,29 @@ const pour = (name, stall) => Effect.gen(function* () {
   return { req, lines, lineCount, ...traced(response.headers) }
 })
 
-await check("LS-1 a router that stalls 12 s while its call runs has the call fenced 10 s after its last poll, then hears interruption", Effect.scoped(Effect.gen(function* () {
-  const p = yield* pour(named("stall12"), 12_000)
+await check("LS-1 a router that stalls 20 s while its call runs has the call fenced as of 10 s after its last poll, then hears interruption", Effect.scoped(Effect.gen(function* () {
+  const p = yield* pour(named("stall20"), LS1_STALL)
   yield* assert(yield* p.lineCount(1, 30_000), "no first element")
-  const h = yield* fencedBy(p.inbox, p.call, Date.now() + 30_000)
-  yield* fencedInTime(h)
+  // (its last poll, the one that gave it the element: the router polls nothing more for LS1_STALL)
+  const h0 = yield* heldOf(p.inbox, p.call)
+  yield* assert(h0 !== null && h0.keptUntil === undefined, `the call is not held, or fenced at once: ${JSON.stringify(h0)}`)
+  const last = h0.lastPoll
+  // (the law asked of the inbox itself, by its own judgment as a look now finds it (`held`): never a writer's look,
+  // whose pace is the watch's, so the check does not depend on when one comes)
+  yield* untilTime(last + CALLER_LEASE - 1_000)
+  const before = yield* heldOf(p.inbox, p.call)
+  yield* step(`held a second before the lease's end ${JSON.stringify(before)}`)
+  yield* assert(before !== null && before.lastPoll === last, `HARNESS: the router polled again during its stall, or its slot is gone: ${JSON.stringify(before)}`)
+  yield* assert(before.keptUntil === undefined, `fenced before its lease lapsed: ${JSON.stringify(before)}`)
+  yield* untilTime(last + CALLER_LEASE)
+  const h = yield* heldOf(p.inbox, p.call)
+  yield* step(`held at the lease's end ${JSON.stringify(h)}`)
+  yield* assert(h !== null, `HARNESS: the slot is gone before the router's stall (${LS1_STALL} ms) ended: ${JSON.stringify(h)}`)
+  yield* assert(h.keptUntil !== undefined, `not fenced once its lease lapsed: ${JSON.stringify(h)}`)
+  yield* assert(h.polledBefore === last && h.keptUntil - END_KEPT === last + CALLER_LEASE, `fenced as of ${h.keptUntil - END_KEPT - last} ms after its caller's last poll (${h.polledBefore === last ? "that poll" : `polledBefore ${h.polledBefore}, not ${last}`}), not as of the lapse, ${CALLER_LEASE} ms: ${JSON.stringify(h)}`)
   yield* assert(h.interrupted === true, `a running call fenced is interrupted: ${JSON.stringify(h)}`)
   // (after its stall, the router hears interruption)
-  yield* assert(yield* p.lineCount(2, 20_000), `nothing after the stall: ${JSON.stringify(p.lines)}`)
+  yield* assert(yield* p.lineCount(2, LS1_STALL + 20_000), `nothing after the stall: ${JSON.stringify(p.lines)}`)
   yield* assert(JSON.stringify(p.lines[1]) === JSON.stringify({ interrupted: true }), `after the stall: ${JSON.stringify(p.lines[1])}`)
 })))
 await check("LS-2 a router that stalls 5 s keeps its call", Effect.scoped(Effect.gen(function* () {

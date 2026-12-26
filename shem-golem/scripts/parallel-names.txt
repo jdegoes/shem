@@ -45,7 +45,7 @@
 1	HB-C6 a caller that goes away releases the actor at once
 1	HB-CH1 a client over HTTP that does not read holds the actor's turn back, and lets it go on as it reads
 1	HB-CH2 a client over HTTP paused 90 s, then resumed, gets every element once
-1	LS-1 a router that stalls 12 s while its call runs has the call fenced 10 s after its last poll, then hears interruption
+1	LS-1 a router that stalls 20 s while its call runs has the call fenced as of 10 s after its last poll, then hears interruption
 1	LS-2 a router that stalls 5 s keeps its call
 1	LS-3 a router that stalls 12 s after its call ended has the call fenced and kept 15 minutes, then reads all of it
 1	LS-4 a caller in a worker that vanishes has its call fenced 10 s after its last poll, and the turn that waited on it goes on

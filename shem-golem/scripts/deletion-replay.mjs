@@ -22,8 +22,11 @@
 //   there handed to the reaper's `forward`, awaited) has the reaper in that oplog.
 // - DR-5: a sender's presence cache lives in its persisted state, so a turn it answered replays from a snapshot as it
 //   ran: an `idcaller` that has seen a created `hrcounter` there sends to it from its cache, then, in the same turn, to
-//   a key it finds absent and is held on (traced, `x-shem-test-send-hold-90000`: 90 s, past `until`'s 60 s bound on
-//   seeing that read in its oplog); its agent interrupted and resumed while held (Golem replays this turn), it answers
+//   a key it finds absent and is held on (traced, `x-shem-test-send-hold-30000`: 30 s, past the 25 s bound on seeing
+//   that read in its oplog, and short enough that the turn's silence, the time to see the read and the hold after the
+//   resume, stays under the mid-call bound, 68 s, as a real turn's does: each awaited host call of a turn waits at
+//   most `FIRST_START`, 60 s, with a sign of life before it (src/turn-beat.ts), and a hold of 90 s, longer than any
+//   lawful call, had the live turn taken as lost, decision 776); its agent interrupted and resumed while held (Golem replays this turn), it answers
 //   both, is not failed, and was recovered from a snapshot whose replay agreed with its oplog. Golem 1.6.4 abandons a
 //   snapshot whose replay diverges, silently, and replays from an earlier baseline (the whole history at last), so no
 //   outcome shows a divergence; its event stream does ("failed to load snapshot …"), and the check reads it there. The
@@ -306,10 +309,10 @@ await check("DR-5 a send its agent's presence cache answered is replayed from a 
   const warmReads = oplog().split(/\n#\d+:/).filter((e) => e.includes("get_agent_metadata") && e.includes(`ShemHrcounter(\\"${warm}\\")`)).length
   // (then, in one turn, a send its cache answers and one to a key it finds absent and is held on, the agent stopped
   // while it is held)
-  const other = `create:x-shem-test-send-hold-90000-dr5-${run}`
+  const other = `create:x-shem-test-send-hold-30000-dr5-${run}`
   const answered = new Promise((resolve) => execFile("golem", ["agent", "invoke", "-L", `ShemCall("dr5-${run}")`, "invoke", "idcaller", key, "pair", JSON.stringify({ key: warm, other })],
     { encoding: "utf8", timeout: 240_000 }, (e, out, err) => resolve({ ok: !e, text: `${out}${err}`.replace(/\\"/g, '"') })))
-  const held = await until("the pair's second send held", async () => { const o = oplog(); return o.split(/\n#\d+:/).some((e) => e.includes("get_agent_metadata") && e.includes(other)) ? o : undefined })
+  const held = await until("the pair's second send held", async () => { const o = oplog(); return o.split(/\n#\d+:/).some((e) => e.includes("get_agent_metadata") && e.includes(other)) ? o : undefined }, 25_000)
   // (the warm target's metadata read by the warm-up's turn only, however many reads that turn makes (its `targetOf`;
   // from 67dc3117 to decision 509, `reach`'s `hosted` too): the pair's send to it was answered by the cache, so the pair's turn adds
   // none. Before, the check asked for one read in all, and failed on the warm-up's second: ticket 32's gap 5)

@@ -106,6 +106,16 @@ its writer, a live control longer than the bound, and a live mutant.
   protocol is now 7 (decision 795), and (b)'s `dist/wire-bodies.js` was
   committed stale (6aa091ea, decision 790). Neither commit had been
   through the setup part.
+- 2026-12-25, a regression: Golem shared's DR-5 failed on 8237a9d4. A
+  bisect of DR-5 alone failed on 8237a9d4, 55d1da63 and 1fa32a8f. From
+  the code (inferred, not bisected further), (b) caused it: an actor
+  gave its signs of life only as a wire started, and a live turn whose
+  one send was held 90 s was cut. Fixed by decision 802: a sign of life
+  before each host call a turn awaits (`src/turn-beat.ts`), checked
+  statically by `scripts/turn-beat-check.mjs`. MC-10 checks a live
+  turn of two sends held 60 s each, `FIRST_START`, and the mutant
+  `turn-beat-dropped` must fail it. DR-5's hold is 30 s. Landings that
+  change Golem's source now run the shared and latency parts too.
 
 ## Done when
 

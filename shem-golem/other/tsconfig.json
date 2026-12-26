@@ -36,6 +36,7 @@
     "../src/wire-bodies.ts",
     "../src/app-build.ts",
     "../src/turn-scoped.ts",
+    "../src/turn-beat.ts",
     "../src/golem-context.d.ts",
     "../src/app.ts",
     "../src/cards.ts",
