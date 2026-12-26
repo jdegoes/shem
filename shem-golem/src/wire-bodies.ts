@@ -29,11 +29,13 @@ export const TEST_ONLY_PROTOCOL_SKEW: number = 0
  * methods carry the slot they address (`slot`), and an inbox claims one (`claim`), and 7 decision 776's lease read as
  * the writer's (`lease`'s `writer`, made without a bump in ticket 144 (b), 16337004, and bumped after), and 8 ticket 118's
  * table: an outside caller's invoke inside `deliver` marked `keyed` (its retention), held by the actor's host's table,
- * not by its reply-to's `outside` (decision 806). The wires a helper sends an actor inside
+ * not by its reply-to's `outside` (decision 806), and 9 the table's bounds:
+ * an actor's call of another actor's carries its `scope` and first send (`sent`), entering the callee's table (decision
+ * 807). The wires a helper sends an actor inside
  * `deliver` (a waker's `~tick`, an inbox's `~room`, a wire due later, `~later`, a cancel's `~cancelBy`) carry it too
  * (decision 409's extension 9, as Cluster's `PROTOCOL`).
  */
-export const PROTOCOL: number = 8 - TEST_ONLY_PROTOCOL_SKEW
+export const PROTOCOL: number = 9 - TEST_ONLY_PROTOCOL_SKEW
 
 /**
  * The input every enveloped method declares to Golem (decision 569, the coordinator's ruling): the protocol, the body,

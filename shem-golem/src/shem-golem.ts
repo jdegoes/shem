@@ -116,7 +116,7 @@ import { defineAgent, defineConfig, Http, HttpRouter, method, Oplog, Principal, 
 import { Agents, hostStep, Reflection, TurnBeat } from "./turn-beat.js"
 import { HttpRouter as Routes, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Budget, Http as ShemHttp, Idempotency, ShemProvider, Timer } from "shem"
-import { ATTACH_BOUND, CALLER_LEASE, CALLER_RENEW, END_KEPT, ActorHost, SnapshotUndecodable, unavailableExit, notStartedExit, unconfirmedExit, unavailableOf, unavailableFields, notStartedFields, unconfirmedFields, type UnavailableFields, callInput, canonicalId, canonicalKey, executeCall, fingerprint, fnKey, fromJson as decodeJson, hasRoom, issuesOf, keyIssuesOf, isImplementation, keyOfSegment, makeRegistry, mapExit, otherFunctions, respelled, mayBeLeftOut, methodOf, takesNothingOf, toJson as encodeJson, receiptNotFound, receiptRetentionOption, maxReceiptRetentionOption, retentionFor, checkRetentions } from "shem/provider"
+import { ATTACH_BOUND, CALLER_LEASE, CALLER_RENEW, END_KEPT, ActorHost, SnapshotUndecodable, unavailableExit, notStartedExit, unconfirmedExit, unavailableOf, unavailableFields, notStartedFields, unconfirmedFields, type UnavailableFields, callInput, canonicalId, canonicalKey, executeCall, fingerprint, fnKey, fromJson as decodeJson, hasRoom, issuesOf, keyIssuesOf, isImplementation, keyOfSegment, makeRegistry, mapExit, otherFunctions, respelled, mayBeLeftOut, methodOf, takesNothingOf, toJson as encodeJson, receiptNotFound, receiptRetentionOption, checkTableBounds, DEFAULT_TABLE_BOUNDS, type TableBounds, maxReceiptRetentionOption, retentionFor, checkRetentions } from "shem/provider"
 import { channelCall, effectCall } from "shem/internal/forms"
 import { endStatus, unavailableEnd, type EndJson } from "shem/internal/end-status"
 import type { InvocationPort } from "shem/internal/forms"
@@ -1563,6 +1563,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   /** The longest a submission may ask its record be kept (`Invocation.withRetention`): 7 days when left out; one asking
    *  more is kept this long. A `receiptRetention` past it is refused. */
   readonly maxReceiptRetention?: Duration.Input
+  /** The bounds of each actor's table of the calls it ran by key (decision 780, ticket 118): how many it keeps
+   *  (`count`, 1024 when left out), their bytes in all (`bytes`, 1 MiB) and the most one end may take to be kept
+   *  (`endBytes`, 64 KiB; a larger one is kept as having run, and a same-key call hears `Unconfirmed`), as
+   *  `ShemProvider.CallTableBounds` sets them where a Layer builds the provider. */
+  readonly callTableBounds?: Partial<TableBounds>
   /** The definitions of actor types other components of the application
    *  host, which this one reaches by name: its router (`http`) serves them
    *  as `Http.handler` serves the definitions it is given (an actor type it
@@ -1589,7 +1594,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   readonly pool?: { readonly inboxes?: number; readonly slots?: number; readonly workers?: number }
 }, ..._check: HostedTogether<DeclaredRequirements<As> | Relabelled<As>>) => {   // (a loop harness's tool checks; an actor type listed twice is refused when it runs)
   // (a key it does not read is refused: a misspelled `http` or `scope` served no router, decision 286)
-  refuseUnknownKeys("host", options, ["actors", "functions", "scope", "http", "cleanup", "remote", "receiptRetention", "maxReceiptRetention", "deleteHelpers", "inspection", "pool"])
+  refuseUnknownKeys("host", options, ["actors", "functions", "scope", "http", "cleanup", "remote", "receiptRetention", "maxReceiptRetention", "callTableBounds", "deleteHelpers", "inspection", "pool"])
   if (options.inspection !== undefined && typeof options.inspection !== "function") throw new Error("host: inspection is not a verifier, or a function giving one")
   /** Whether helpers delete themselves (`deleteHelpers`, decision 503): off, none is deleted. */
   const deleting = options.deleteHelpers === true
@@ -1624,6 +1629,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   /** The longest a submission may ask its record be kept (ms, `Invocation.withRetention`). */
   const maxRetention = maxReceiptRetentionOption("host", options.maxReceiptRetention)
   checkRetentions("host", retention, maxRetention)
+  /** Each actor's table of calls by key: its bounds (decision 780, ticket 118 stage 5), the defaults where not given. */
+  const tableBounds: TableBounds = (() => {
+    const b = options.callTableBounds
+    if (b != null && (typeof b !== "object" || Array.isArray(b))) throw new Error(`host: callTableBounds ${String(b)} is not an object ({ count?, bytes?, endBytes? })`)
+    refuseUnknownKeys("host: callTableBounds", b, ["count", "bytes", "endBytes"])
+    try { return checkTableBounds({ ...DEFAULT_TABLE_BOUNDS, ...b }) } catch (e) { throw new Error(`host: ${(e as Error).message}`) }
+  })()
   const prefix = "Shem" + pascal(options.scope ?? "")
   /** Whether this component's test trace is on (above): its own setting, named by its scope, which no agent of another
    *  component reads, though Golem gives an agent that one creates its own variables ahead of this component's. */
@@ -2314,7 +2326,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
             send: (to, w) => { outbox.push({ to, wire: w }) },
             schedule: (to, w, at) => { outbox.push({ to, wire: w, at }) },
             defect: (message) => { Effect.runSync(Effect.logError(message)) },
-            now: () => Date.now()
+            now: () => Date.now(),
+            tableBounds: () => tableBounds
           }
           const id = { actor: name, key: s.key }
           // an agent keyed by a hash that no wire has told its actor's key: there is no actor to run

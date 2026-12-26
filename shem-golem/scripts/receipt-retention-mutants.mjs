@@ -245,6 +245,11 @@
 //   the kept add runs twice);
 // - `timer-never-woken`: an actor's timer gets no wake-up (deploys.mjs's DG6: neither timer runs);
 // - `timed-arm-unscheduled`: a timed worker's `run` is never scheduled (deploys.mjs's DG9: neither kept call runs);
+// - `table-bounds-unread`: an actor's transport gives its host no `tableBounds`, as before ticket 118's stage 5 A2;
+// - `table-bounds-option-ignored`: `host`'s `callTableBounds` read as the defaults.
+//   Each leaves the other component's table at the defaults, so it fails exactly the checks that read the bounds
+//   (`exact`): same-key.mjs's GSK4 (the window of 2 not kept, the evicted key heard again), GSK9 both ways (an end
+//   of more than 256 bytes kept, not "ran") and GSK10 (an actor's request first sent below the watermark run).
 //   node scripts/receipt-retention-mutants.mjs <mutant>
 import { readFileSync, writeFileSync } from "node:fs"
 
@@ -383,6 +388,9 @@ const MUTANTS = {
   // mid-call.mjs's MC-3)
   "poll-slow-mid-call": ["Effect.sync(() => { slowPolls.push({ who, ms }) })", "Effect.andThen(Effect.sync(() => { slowPolls.push({ who, ms }) }), keepSlowPolls)"],
   // (decision 719: a started call's inbox never takes its writer for lost, as before ticket 81: mid-call.mjs's MC-1)
+  // (ticket 118 stage 5 A2, decision 807: an actor's table bounded by the defaults and kept by time, as before)
+  "table-bounds-unread": ["            now: () => Date.now(),\n            tableBounds: () => tableBounds\n", "            now: () => Date.now()\n"],
+  "table-bounds-option-ignored": ["    try { return checkTableBounds({ ...DEFAULT_TABLE_BOUNDS, ...b }) }", "    try { return checkTableBounds({ ...DEFAULT_TABLE_BOUNDS }) }"],
   "mid-call-unbounded": ["    || (x.end !== undefined && x.end !== null) || x.heldEnd !== undefined || now - x.writerSeen < MID_CALL_BOUND) return x", "    || (true as boolean)) return x"],
 }
 /**
@@ -396,6 +404,9 @@ const MUTANTS = {
  * `--judge`), until the check says it in words. Read from each check's source and from earlier mutant logs.
  */
 const JUDGED = {
+  // (`exact`: the checks the mutant's run must fail, every one and no other)
+  "table-bounds-unread": { check: "GSK4 golem header", expect: ["count 2: kr and ka evicted"], exact: ["GSK4 golem header", "GSK9 golem header", "GSK9 golem http", "GSK10 golem actor"] },
+  "table-bounds-option-ignored": { check: "GSK4 golem header", expect: ["count 2: kr and ka evicted"], exact: ["GSK4 golem header", "GSK9 golem header", "GSK9 golem http", "GSK10 golem actor"] },
   "inbox-moved-empty": { check: "DG13 a record kept across the move is there after it, and past its retention it is gone", expect: ["the record after the move"] },
   "drain-skipped": { check: "DG13 a call in flight when the gate shut answers (the drain waits for it), and calls while it is shut are refused 503 Deploying with a Retry-After, the router answering again once it lifts", expect: ["the call in flight when the gate shut"] },
   "waker-ignores-gate": { check: "DG13 a timer due while the gate was shut fires once, after it lifts, not during it", expect: ["a wake-up while the gate was shut"] },
@@ -565,6 +576,15 @@ if (name === "--judge" || name === "--judge-control") {
   if (cut !== undefined) { console.log(`not ok - ${mutant}: HARNESS ERROR, ${j.check} was cut off ("${cut}"), no verdict: ${v.text.slice(0, 300)}`); process.exit(2) }
   if (v.status === "ok") { console.log(`not ok - ${mutant}: not caught, ${j.check} passed`); process.exit(1) }
   const hit = j.expect.find((e) => v.text.includes(e))
+  if (hit !== undefined && j.exact !== undefined) {
+    // (the run fails exactly `exact`: each of them, and no other check)
+    const failed = readFileSync(logPath, "utf8").split("\n").filter((l) => /^not ok - /.test(l))
+    const named = (c) => new RegExp(`^not ok - ${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(:| |$)`)
+    const missing = j.exact.filter((c) => !failed.some((l) => named(c).test(l)))
+    const outside = failed.filter((l) => !j.exact.some((c) => named(c).test(l)))
+    if (missing.length > 0 || outside.length > 0) { console.log(`not ok - ${mutant}: caught by ${j.check}, but not failing exactly its expected set: missing ${missing.join("; ") || "none"}; outside it ${outside.map((l) => l.slice(9, 80)).join("; ") || "none"}`); process.exit(1) }
+    console.log(`ok - ${mutant} caught by ${j.check}: "${hit}", failing exactly ${j.exact.join(", ")}`); process.exit(0)
+  }
   if (hit !== undefined) { console.log(`ok - ${mutant} caught by ${j.check}: "${hit}"`); process.exit(0) }
   console.log(`not ok - ${mutant}: not caught by its words, ${j.check} failed otherwise: ${v.text.slice(0, 400)}`); process.exit(1)
 }

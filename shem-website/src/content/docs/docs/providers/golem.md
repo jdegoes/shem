@@ -123,6 +123,7 @@ Golem runs one invocation per agent at a time and recovers agents itself:
 | `deleteHelpers` | let helpers delete themselves (off by default) |
 | `pool` | the pools' sizes: `{ inboxes, slots, workers }` (16, 64, 64) |
 | `remote` | definitions of actor types other components host |
+| `callTableBounds` | the bounds of each actor's table of calls by key |
 | `inspection` | the inspection routes' verifier, or a function giving it |
 
 Behind `inspection`, the router lists a type's actors
@@ -273,8 +274,17 @@ inbox, so no retry calls into an inbox that may be deleting itself.
 A call through Shem's router with an `Idempotency-Key` header, a
 submission with it, and a call from a worker with a key its caller
 gave keep the same law, as on every provider: the actor keeps the
-call by its method and key (see
-[Idempotency](/docs/guides/idempotency/)).
+call by its method and key in its table of calls by key (see
+[Idempotency](/docs/guides/idempotency/)). `host` builds no Layer, so
+it takes the table's bounds as an option, each bound left out a
+default:
+
+```ts
+host({
+  actors: [counter], cleanup: cleanupFromEnv,
+  callTableBounds: { count: 4096 }
+})
+```
 
 One limit: Golem gives the waiter no host call for its key, so the
 waiter reads it from its own oplog, and Golem leaves out an entry over

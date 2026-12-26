@@ -117,8 +117,9 @@ Layer.provide(Layer.succeed(ShemProvider.CallTableBounds,
   { count: 4096, bytes: 8 * 1024 * 1024, endBytes: 64 * 1024 }))
 ```
 
-A Cloudflare Worker builds no Layer, so its `host` takes the bounds as
-an option. Any bound left out keeps its default:
+A Cloudflare Worker and a Golem component build no Layer, so their
+`host` takes the bounds as an option. Any bound left out keeps its
+default:
 
 ```ts
 const { ShemActor, worker } = host({ actors, callTableBounds: { count: 4096 } })

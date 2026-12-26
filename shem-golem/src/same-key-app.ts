@@ -8,8 +8,10 @@
  * - `keyednext`, a function: `next` of `id` with `Idempotency.withIdempotencyKey(key)` (a key given by Effect code in
  *   a worker).
  * - `samekeypair`, a function: `next` twice under its own invocation's key (passed on, not given): two calls.
- * - `osamekey`, `samekey` again under another name, hosted by the other component (other/src/main.ts), whose receipt
- *   retention is 5 s: past it, the law's third case (scripts/same-key.mjs's GSK4).
+ * - `echo`: its text, answered (an end as large as its argument, for the table's `endBytes`).
+ * - `osamekey`, `samekey` again under another name, hosted by the other component (other/src/main.ts), whose table
+ *   keeps 2 calls and ends of at most 256 bytes: the window, "ran" and the watermark (scripts/same-key.mjs's GSK4,
+ *   GSK9, GSK10).
  */
 import { Effect, Layer, Schema } from "effect"
 import { Actor, Fn, Idempotency, Method, ShemProvider } from "shem"
@@ -23,7 +25,8 @@ function sameKeyActor<N extends string>(name: N) {
       add: { argument: { by: Schema.Number }, result: Schema.Number },
       watch: { emits: Schema.Number, result: Schema.Number },
       release: { result: Schema.Number },
-      get: { result: Schema.Number }
+      get: { result: Schema.Number },
+      echo: { argument: { text: Schema.String }, result: Schema.String }
     }
   })
   const impl = Actor.implement(D)({
@@ -34,7 +37,8 @@ function sameKeyActor<N extends string>(name: N) {
       add: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] }),
       watch: Method.implement(D.methods.watch)({ on: { start: ({ emit }) => [emit(0)] } }),
       release: ({ serving, succeedFor, succeed }) => { const open = Object.values(serving.watch); return [...open.map((h) => succeedFor(h, open.length)), succeed(open.length)] },
-      get: ({ state, succeed }) => [succeed(state)]
+      get: ({ state, succeed }) => [succeed(state)],
+      echo: ({ argument, succeed }) => [succeed(argument.text)]
     }
   })
   return [D, impl] as const

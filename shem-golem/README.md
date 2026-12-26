@@ -515,8 +515,10 @@ method, argument and key (an actor type a component neither hosts nor lists is
 404 there, as one `Http.handler` is not given), and its function
 implementations resolve them. It also hosts `ohang`, whose call never
 answers, behind a router of its own, `ShemOtherHttp` at `/shem-other`,
-and `osamekey`, ticket 126's same-key actor, whose key is forgotten
-past the component's 5 s receipt retention (`scripts/same-key.mjs`'s GSK4).
+and `osamekey`, ticket 126's same-key actor, under a table of calls by
+key that keeps 2 calls and ends of at most 256 bytes (`callTableBounds`,
+ticket 118): the window, "ran" and the watermark (`scripts/same-key.mjs`'s
+GSK4, GSK9 and GSK10).
 That router runs without its trace (`SHEM_GOLEM_TRACE_OTHER`), so
 `router-cancel-untraced` checks that a router that is not traced
 ignores the test headers. Its `region` reads a variable both components
@@ -3062,20 +3064,27 @@ The router sends each invocation itself, as `Http.handler` does
 - An `Idempotency-Key` header becomes the invocation's key (`router-key`);
   else a `Shem-Key` header (the key `Http.provider` passes on when its
   caller gave none), else a fresh one. One not empty makes the call one
-  per (actor, method, key) within the retention (decision 714): its
-  call and its submission are marked `outside`, as a waiter's are, and
-  the actor attaches a call with the key to the first; past the retention
-  the key is a new call (GSK4, on the other component, whose retention
-  is 5 s: its `osamekey`)
-  (`scripts/same-key.mjs`). A trigger with one (`Prefer:
-  respond-async`, `Trigger-At`) is the same call too (ticket 141): its
-  reply-to is a sink (`sinkReplyTo`), marked `outside`, which the actor
-  keeps as it keeps the call, and to which nothing is sent (GSK7,
-  GSK8). `GET /?calls` lists it as the trigger or timed call it is
-  (`asKept` reads the sink as answered to no one, for `keptCall`):
-  without that, 10fcd8fb left every keyed trigger and timed call out
-  of the listing (`golem-calls-list`, `golem-calls-queued`; mutant
-  `sink-unlisted`).
+  per (actor, method, key) within the actor's table of calls by key
+  (decisions 714 and 780): its call and its submission are marked
+  `keyed`, as a waiter's are, and the actor's host attaches a call with
+  the key to the first, or answers it the kept end. A key the table has
+  evicted is a new call (GSK4, the window, on the other component, whose
+  `osamekey` keeps 2), and an end too large to keep answers
+  `Unconfirmed` (GSK9) (`scripts/same-key.mjs`). A trigger with one
+  (`Prefer: respond-async`, `Trigger-At`) is the same call too (ticket
+  141): it is marked `keyed`, its reply-to a sink (`sinkReplyTo`), to
+  which nothing is sent (GSK7, GSK8). `GET /?calls` lists it as the
+  trigger or timed call it is (`asKept` reads the sink as answered to
+  no one, for `keptCall`): without that, 10fcd8fb left every keyed
+  trigger and timed call out of the listing (`golem-calls-list`,
+  `golem-calls-queued`; mutant `sink-unlisted`).
+- `host`'s `callTableBounds` bounds each actor's table (`count`, `bytes`,
+  `endBytes`; 1024 calls, 1 MiB and 64 KiB unless set), as
+  `ShemProvider.CallTableBounds` does where a Layer builds a provider:
+  `host` builds none. An actor's call of another actor carries its
+  scope and first send, so the callee's watermark refuses a request
+  first sent before a key it may have evicted (GSK10, delivered through
+  the CLI; protocol 9, decision 807).
 - Its elements and its end go to a `ShemInbox` agent the router polls
   (its own, `http-<uuid>`: see [Call inboxes](#call-inboxes);
   every 25 ms while they arrive, backing off to 250 ms), written as

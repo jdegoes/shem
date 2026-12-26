@@ -7,7 +7,7 @@ area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudf
 assignee: unassigned
 created: 2026-12-21
 updated: 2026-12-25
-decisions: [518, 780, 791, 792, 796, 804, 805, 806]
+decisions: [518, 780, 791, 792, 796, 804, 805, 806, 807]
 resolution: null
 closed_by: null
 ---
@@ -266,3 +266,13 @@ Each check must fail on today's code. One per path and provider:
   protocol is 8. `scripts/outside-check.mjs` checks each sender's
   marking, with two new mutants. On a server, before the verdict:
   same-key (GSK1 to GSK8) and outside-retry pass.
+- 2026-12-25, stage 5 A2 (decision 807): Golem's `host` takes
+  `callTableBounds`, and an actor's call of another enters the callee's
+  table with its scope and first send. Golem's protocol is 9.
+  `scripts/same-key.mjs` adds, on the other component (2 calls, 256
+  bytes):
+  - GSK4: now the window;
+  - GSK9: "ran", two ways;
+  - GSK10: the watermark, delivered through the CLI.
+  Two server mutants in `scripts/receipt-retention-mutants.mjs`, each
+  failing exactly GSK4, GSK9 both ways and GSK10 (`exact`).
