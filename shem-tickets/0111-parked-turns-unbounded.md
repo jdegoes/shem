@@ -7,7 +7,7 @@ area: [core, provider-memory, provider-sqlite, provider-cloudflare, provider-clu
 assignee: unassigned
 created: 2026-12-19
 updated: 2026-12-25
-decisions: [391, 794, 797, 798]
+decisions: [391, 794, 797, 798, 799, 800, 801]
 resolution: null
 closed_by: null
 ---
@@ -156,3 +156,81 @@ and one slower, ended, documented as the known cost. Decision 798.
 
 Left: cycles on Effect Cluster, Cloudflare and Golem, and the input bound
 on Cloudflare and Golem.
+
+## Stage 2's commits (2026-12-25)
+
+The coordinator ruled audit5-stall a change-only failure: it failed in
+both of stage 2's full Cluster runs and passed in main's like-for-like
+run (10fcd8fb, same worktree, same lock). Starvation does not clear it,
+since stage 2 may add to it: every Cluster commit is a synchronous fsync
+on the event loop (ticket 113).
+
+Measured (a scratch harness, kept at
+`/Users/john/.tmp/agent-a823-logs/t111/measure-t111.mjs` and run from
+`code/shem-cluster`, counting every `node:sqlite` statement in the
+process; a commit is a `COMMIT`, or a write made outside a transaction).
+One runner on one SQLite file, elements of 200 characters, each read
+back, the difference between 120 and 20 elements, three rounds each,
+alone. Commits an element:
+
+| Path | main 10fcd8fb | stage 2 d0fe6d0d | fixed |
+| --- | --- | --- | --- |
+| caller in Effect code to an actor | 16.3 | 17.3 | 16.3 |
+| through a relay actor | 26.4 | 29.6 | 26.4 |
+| actor feeding a function run | 24.4 | 27.6 | 22.9 |
+| function run streaming to an actor | 16.3 | 16.2 | 14.5 |
+
+Bytes bound into writes an element moved by under 5% (caller 8,115 to
+8,276; relay 17,300 to 18,120; feeding a run 16,975 to 17,520; the
+run's output 19,140 to 16,730).
+
+Cause, from the writes by key: every store write was its own commit
+(`pump` batches only writes already queued together), and stage 2 added
+a `~applied/` mark to each turn that applies input, a `~read/` mark to
+an actor's turn reading a request of its own, and a run's `~applied/`
+mark as it takes. Fix (decision 801): a turn's writes are issued
+together (`TOGETHER`: the file's pump held while `save` issues them,
+then made in one transaction), and a run's mark as it takes is made with
+the file's next write (`SOON`, at the latest at the end of that turn of
+the event loop). The run's first take may still be made alone, as
+nothing else writes then. Checked by `test/turn-one-commit.ts` (TOC1,
+TOC2) and its mutants.
+
+### audit5-stall's cause (2026-12-25)
+
+With the fix (42a79bc0), audit5-stall still failed in both full Cluster
+runs under the lock (17:35 to 17:56), with the host's own heartbeat
+error (`no heartbeat of localhost:<host> ended within 12000 ms`). Of the
+60 full-suite logs on this machine that ran it, those labelled base or
+main (two pathological runs left out) passed 8 and failed 8, so one
+main run cannot judge it. Traced alone, with a preloaded `node:sqlite`
+tracer in the host and the caller
+(`/Users/john/.tmp/agent-a823-logs/t111/trace.mjs`; traces in
+`/Users/john/.tmp/agent-a823-logs/t111/a5trace-*/`):
+
+- Passing runs: the test's SIGSTOP landed between the caller's writes
+  (its last statement an autocommit that had ended, no transaction
+  open), and the host's heartbeat committed every second through the
+  stop.
+- With the caller made to take the file's write lock (`BEGIN
+  IMMEDIATE`, as a commit under way holds it) once the host's `~call/`
+  record is in the file, and stop itself there: 2 of 2 failed with the
+  suite's signature, "lease lapsed ... confirmed none of 300 shard(s)
+  within 12000 ms", then "did not hear interruption (done)". In one, the
+  host made 14,301 statements during the 14 s stop, every one refused
+  "database is locked" (9,205 `BEGIN IMMEDIATE`, its heartbeat's
+  transaction among them; 5,096 store writes), and its first heartbeat
+  landed 1 ms after the caller resumed.
+
+So a process stopped while it holds the file's write lock freezes every
+other writer of the file, and after the lease less its margin (12 s)
+every other runner drops its shards. Idle, the caller writes about
+twice a second for 5 to 8 ms each, so a stop lands mid-write about 1%
+of the time; under suite load commits take hundreds of milliseconds
+(ticket 113), and the test's stop lands mid-write far more often
+(inferred, not measured under load). This is main's, not ticket 111's.
+mid-call-bound, ticket27 and ticket31, which failed in both runs with
+the same heartbeat errors and no SIGSTOP, are ticket 113's fsync
+starvation. The coordinator ruled so. John's decision 799 makes it a stated
+limit of one SQLite file, not engineered around; the test's
+determinism, the limit and the recovery after resume are ticket 159.

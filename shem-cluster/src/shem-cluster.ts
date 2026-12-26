@@ -414,6 +414,18 @@ interface DueIndex {
   readonly earliest: (shards: ReadonlyArray<string>, skip: ReadonlySet<string>) => number | undefined
 }
 const DUE = Symbol.for("shem/cluster/due")
+/** A store's writes issued together (`sqliteStore`'s): `body` issues them, and they are made once it returns, in one
+ *  transaction when several wait (`batch`), so a turn's snapshot and its marks are one commit, not one each (ticket
+ *  111: the input bound's `~applied/` marks, made one commit each, added a commit an element on every input hop). A
+ *  store without it (one in memory) makes each write as it is issued. */
+const TOGETHER = Symbol.for("shem/cluster/together")
+type Together = (body: () => void) => void
+/** A store's writes issued to be made with the next it makes (`sqliteStore`'s): `body` issues them, and they are made
+ *  with the next write issued in this process, in one transaction (`batch`), or at the end of this turn of the event
+ *  loop (`setImmediate`) if none comes. For a function run's `~applied/` mark as it takes (ticket 111), made alone a
+ *  commit an element: it is made all the same, before anything this turn of the loop waits on, but joins the commit
+ *  the run's answer or the next input makes. A store without it makes each write as it is issued. */
+const SOON = Symbol.for("shem/cluster/soon")
 /** The runner `runner` builds, as Effect Cluster's lock rows name it (`host:port`), for what the provider writes outside
  *  an entity (`sweepDue`), fenced as an entity's writes are; none elsewhere (no shard locks to fence on). */
 const RunnerName = Context.Reference<string | undefined>("shem/cluster/RunnerName", { defaultValue: () => undefined })
@@ -725,6 +737,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   checkRetentions("ShemCluster.provider", retention, maxRetention)
   /** Where submitted calls' records are found by their deadline. */
   const dueIndex: DueIndex = (store as { readonly [DUE]?: DueIndex })[DUE] ?? localDue(store)
+  const together: Together = (store as { readonly [TOGETHER]?: Together })[TOGETHER] ?? ((body) => body())
+  const soon: Together = (store as { readonly [SOON]?: Together })[SOON] ?? ((body) => body())
   // (the message storage's unprocessed calls, read natively: ticket 67)
   const readKept = yield* KeptMessages
   // (the store an entity writes with: fenced by a token its activation takes, where the store fences, `Fenced`; the
@@ -1686,7 +1700,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     const takenOne = (size: number) => () => {
       took = { n: took.n + 1, chars: took.chars + size }
       if (took.n <= floor.n || stopped || over) return
-      gate.issue(store.save(appliedAt, JSON.stringify(took satisfies AppliedMark)))
+      // (made with the next write of the file, `SOON`: one commit an element less)
+      const mark: AppliedMark = took
+      soon(() => { gate.issue(store.save(appliedAt, JSON.stringify(mark))) })
       wakeApplied(callHandle, took)
     }
     /** The call is over (its tombstone saved): what still comes for it is dropped, and its `Run` answered at once. */
@@ -2465,7 +2481,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
             const live = host
             return {
               sent,
-              save: () => {
+              // (one commit: the snapshot and its marks issued together, `TOGETHER`)
+              save: () => together(() => {
                 gate.issue(store.save(self, snapshot))
                 // (a wire waiting for room: each caller it waits on is marked, with a token of this wait, so the caller,
                 // reading, wakes this actor (`Room`); the actor then looks again itself, `retryParked`, in case the caller
@@ -2478,7 +2495,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
                 // (its creation mark, needed only until the actor is saved: kept, one per actor created, for ever, ticket 10;
                 // one whose start failed has no snapshot, and keeps its mark)
                 if (fresh && store.remove) gate.issue(store.remove(`~created/${self}`))
-              },
+              }),
               // (once the snapshot is written)
               after: () => {
                 for (const [h, a] of appliedNow) wakeApplied(h, a)
@@ -3108,6 +3125,8 @@ interface OpenFile {
   readonly overlay: Map<string, { readonly write: StoreWrite; readonly value: string | undefined }>
   /** The next try of the first write, while the file is busy. */
   retry: ReturnType<typeof setTimeout> | undefined
+  /** Writes being issued together (`TOGETHER`): made once none is (`pump`). */
+  held: number
   /** The file's write lock taken in turn with other processes (`Turn`). */
   readonly turn: Turn
   /** The SQL client's transaction a fiber is in (Effect SQL's `TransactionConnection`, this file's): a `Store` write
@@ -3247,7 +3266,7 @@ const openFile =(path: string): Effect.Effect<OpenFile, never, Scope.Scope> => E
     db.exec("pragma synchronous = full")
     db.exec("pragma fullfsync = 1")
     leaseTesting()?.opened?.(path, db)
-    f = { key, db, users: 0, client: undefined, joined: [], writes: [], overlay: new Map(), retry: undefined, turn: turnOf(path), transaction: SqlClient.TransactionConnection(--transactionIds) }
+    f = { key, db, users: 0, client: undefined, joined: [], writes: [], overlay: new Map(), retry: undefined, held: 0, turn: turnOf(path), transaction: SqlClient.TransactionConnection(--transactionIds) }
     openFiles.set(key, f)
   }
   f.users++
@@ -3308,6 +3327,8 @@ const enqueue = (f: OpenFile, w: StoreWrite): void => {
  * waiting, outside the SQL client's transaction, are made in one transaction (`batch`): one commit, the costly part.
  */
 const pump = (f: OpenFile): void => {
+  // (writes being issued together: made, in one, once they all are)
+  if (f.held > 0) return
   // (the lock left to another process waiting for it, this process having just let it go: tried once it is taken)
   if (f.writes.length > 0 && f.retry === undefined && !f.db.isTransaction && f.turn.yields()) { f.retry = setTimeout(() => { f.retry = undefined; pump(f) }, BUSY_PAUSE); return }
   if (f.writes.length > 1 && f.retry === undefined && !f.db.isTransaction && !batch(f)) return
@@ -4495,7 +4516,9 @@ export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => La
       }
     }
   }
-  return Object.assign(base, { [FENCE]: fencing, [DUE]: due })
+  const together: Together = (body) => { f.held++; try { body() } finally { if (--f.held === 0) pump(f) } }
+  const soon: Together = (body) => { f.held++; try { body() } finally { if (--f.held === 0) setImmediate(() => pump(f)) } }
+  return Object.assign(base, { [FENCE]: fencing, [DUE]: due, [TOGETHER]: together, [SOON]: soon })
 })))
 
 /**

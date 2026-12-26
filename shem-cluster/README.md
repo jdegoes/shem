@@ -1070,6 +1070,15 @@ the actor's wait for its callee's input, a run's elements counted as
 taken when they arrive, the run's wait for its actor), each caught in
 its check's own words, with a self-test.
 
+The marks add no commit of their own (decision 801). A turn's snapshot
+and the marks it changes are made in one transaction, and a function
+run's mark as it takes joins the file's next write (or is made at the
+end of that turn of the event loop if none comes). Made one commit each,
+the marks had added a commit an element on every input hop.
+`test/turn-one-commit.ts` checks both (TOC1, TOC2), counting through
+`node:sqlite`, and `test/turn-one-commit-mutants.mjs` makes each write
+alone again, each caught, with a self-test.
+
 A cycle of parties each waiting on the other's stream is ended
 `BackpressureCycle` on memory and SQLite (decision 798, provisional);
 this provider takes it in ticket 111's next stage, and until then such a
