@@ -28,6 +28,18 @@ for. Seen on main and on branches, a different check each time:
   script crashed on an uncaught TimeoutError at 168 s. `mid-call.mjs`
   now judges an unanswered request as status 0 (`answerOf`), so this
   shows as a failure instead of a crash.
+- A1's final run (ticket 118 stage 5 A1, its verdict on main 485d9bc3,
+  2026-12-26): MC-7's router call of `sleeper.nap`, whose actor waits
+  80 s for its own call of `fnsleep`, was never answered ("answered 0
+  after 168002 ms: no answer: TimeoutError"); MC-1 to MC-6 and MC-8 to
+  MC-10 passed. This is the second instance of the shape fl8 showed
+  without A1: a caller never answered when its callee sleeps past the
+  mid-call bound (fl8 a function's caller, MC-5; here an actor's,
+  MC-7). A1 changes nothing on that path: the call carries no
+  idempotency key, so neither A1's `keyed` marking nor the `outside`
+  handling it removed ever applies, and the actor's call of `fnsleep` is
+  a function call no Golem code intercepted (the coordinator's ruling,
+  A1 landed with it).
 
 It is intermittent: cf4 (cc16733c, 2026-12-26) passed every MC check.
 Decision 802's landing (f110c78e) was allowed with this failure (the
@@ -84,6 +96,11 @@ why the worker had not begun the run within 35 s.
 - `fl7.out`.
 - `fl8-lat-server.log`: the server log of the run where `fnvia` was
   never answered.
+
+`/Users/john/.tmp/t118-evidence/a1-mc7/`, 13 MB: A1's latency server
+run where MC-7 was never answered (`server.log.gz`, which holds no
+agent output, `progress.log`, `load.log`, `rss.log`) and the run's
+`golem.log` (MC-7 at its line 16203).
 
 ## Done when
 

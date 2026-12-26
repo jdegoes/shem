@@ -4246,35 +4246,34 @@ the reply-to so that the actor watches it as it watches a router:
   `outside-retry-big-argument` retries a 1.5 MiB call through the REST API:
   one run, or the counted miss and a skip line naming G40. It derives the
   invocation's key from it (`Idempotency.derive("shem-golem/outside", key,
-  actor, actor key, method)`) and marks the reply-to `outside` with the
+  actor, actor key, method)`) and marks its invoke `keyed` with the
   retention. Nothing else is derived from the outside key. Each retry still
   gets a fresh waiter and a fresh `ext-` inbox, so no retry ever calls an
   inbox that may be deleting itself (G32).
-- The actor keeps an outside call by its method and that key (`outside`
-  in its state, under `outsideKeyOf`, decision 714; it was by the key
-  alone, so the same key on two methods was one call:
-  mutant `kept-by-key`; each entry holds
-  the call's handle, its elements and end so far, the retries attached).
-  The router's call and submission with an `Idempotency-Key`, and a
-  worker's actor call with a key its caller gave, are marked `outside`
-  too (mutants `router-unmarked`, `worker-unmarked`). So is a trigger
-  whose key its caller gave, through a sink reply-to that delivers
+- The actor's host keeps an outside call in its table, by its method
+  and that key, as on every provider (ticket 118, decision 806, protocol
+  8; until then Golem kept its own `outside` record of them). The
+  waiter's call, the router's call and submission with an
+  `Idempotency-Key`, and a worker's actor call or submission with a key
+  its caller gave, are marked `keyed` (mutants `waiter-unmarked`,
+  `router-unmarked`, `worker-unmarked`, `submission-unmarked`). So is a
+  trigger whose key its caller gave, with a sink reply-to that delivers
   nothing (`sinkReplyTo`, ticket 141; mutants `trigger-unmarked`,
   `timed-unmarked`, `router-trigger-unmarked`, `sink-delivered`).
   A retry of a call that is still running is attached to it rather than
   run again. Its inbox gets what the call has emitted so far, then the
   rest and the end as the first caller gets them. A retry of a call
-  that has ended, within the retention, gets the kept elements and end.
-  Past the retention, the key is forgotten through the record timer
-  (`~receipts`) and a retry is a new call. The actor's de-duplication
-  had been by handle only (a resent wire it already serves); this is
-  the receipts' retention and the writer's watch, reused.
+  that has ended, within the retention, gets the kept elements and end,
+  or `Unconfirmed` when the end was too large for the table to keep.
+  Past the retention a retry is a new call.
 - Each retry's inbox is written as any caller's is: watched
-  (`watchReader`) and let go once done (`doneWriting`). So Invariant Q
-  holds: only holders call it. The watch interrupts the call only once
-  every reader of it is gone, its first caller's and its retries'. Such
-  a call is kept as interrupted for its retention, so a later retry
-  hears that instead of running it again.
+  (`watchReader`), its record held (`keepReceipt`), and let go once done
+  (`doneWriting`), whether the host attached it or answered it from the
+  table. So Invariant Q holds: only holders call it. A reader gone ends
+  its own handle at the host: a retry's leaves the call, and the first
+  caller's interrupts it only once no retry is attached, as on memory.
+  Such a call is kept as interrupted, so a later retry hears that
+  instead of running it again.
 - An attach issued while its actor is in a long turn answers within
   `ATTACH_PAST_TURN` (1 s) of that turn's end, as on every provider
   (decision 391; `scripts/attach-long-turn.mjs`, its mutant

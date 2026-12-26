@@ -21,7 +21,7 @@
 //   `Http.provider` and a plain header (`Trigger-At`).
 // Their mutants (`trigger-unmarked`, `timed-unmarked`, `router-trigger-unmarked`, `sink-delivered`) are caught
 // statically by scripts/outside-check.mjs --mutants.
-// Its mutant `router-unmarked` (the router's call sent without `outside`, so the actor runs a same-key call again) is
+// Its mutant `router-unmarked` (the router's call sent without `keyed`, so the actor runs a same-key call again) is
 // caught statically by scripts/outside-check.mjs --mutants, and by GSK1 golem header on a server.
 //   node scripts/same-key.mjs <run>
 // Prints `ok - <name>` or `not ok - <name>: ...`; exits non-zero on any failure.

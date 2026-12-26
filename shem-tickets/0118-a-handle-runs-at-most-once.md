@@ -7,7 +7,7 @@ area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudf
 assignee: unassigned
 created: 2026-12-21
 updated: 2026-12-25
-decisions: [518, 780, 791, 792, 796, 804, 805]
+decisions: [518, 780, 791, 792, 796, 804, 805, 806]
 resolution: null
 closed_by: null
 ---
@@ -260,3 +260,9 @@ Each check must fail on today's code. One per path and provider:
   - CF-SK11: the option's refusals.
   `test/same-key-mutants.mjs` catches three new mutants beside the ten
   remarked.
+- 2026-12-25, stage 5 A1 (decision 806): Golem's outside calls go
+  through the host's table, marked `keyed` with their retention, and
+  Golem no longer intercepts a retry with its `outside` record. Golem's
+  protocol is 8. `scripts/outside-check.mjs` checks each sender's
+  marking, with two new mutants. On a server, before the verdict:
+  same-key (GSK1 to GSK8) and outside-retry pass.
