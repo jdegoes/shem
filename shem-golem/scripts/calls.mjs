@@ -16,7 +16,13 @@
 import assert from "node:assert/strict"
 import { base, check, checks, get, getAnon, request, runShem, sleep, token, withToken } from "./inspection-checks.mjs"
 
+// (the run's id: a whole number, as its keys and the counter's `start` are made of it; anything else refused at once,
+// as "m<epoch>" once gave NaN, which broke every check at once and read as a mutant's catch, cf2, 2026-12-26)
 const run = Number(process.argv[2] ?? Date.now())
+if (!Number.isSafeInteger(run)) {
+  console.error(`calls.mjs: the run id must be a whole number, not ${JSON.stringify(process.argv[2])}`)
+  process.exit(2)
+}
 const post = async (path, body, headers = {}) => {
   const r = await request(path, { method: "POST", headers, ...(body === undefined ? {} : { body }) })
   return { status: r.status, text: await r.text() }

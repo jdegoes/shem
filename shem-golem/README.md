@@ -3071,7 +3071,11 @@ The router sends each invocation itself, as `Http.handler` does
   respond-async`, `Trigger-At`) is the same call too (ticket 141): its
   reply-to is a sink (`sinkReplyTo`), marked `outside`, which the actor
   keeps as it keeps the call, and to which nothing is sent (GSK7,
-  GSK8).
+  GSK8). `GET /?calls` lists it as the trigger or timed call it is
+  (`asKept` reads the sink as answered to no one, for `keptCall`):
+  without that, 10fcd8fb left every keyed trigger and timed call out
+  of the listing (`golem-calls-list`, `golem-calls-queued`; mutant
+  `sink-unlisted`).
 - Its elements and its end go to a `ShemInbox` agent the router polls
   (its own, `http-<uuid>`: see [Call inboxes](#call-inboxes);
   every 25 ms while they arrive, backing off to 250 ms), written as
@@ -3325,7 +3329,8 @@ The router sends each invocation itself, as `Http.handler` does
   cancel answers not submitted, as on every provider. An agent made
   again by the look (the record deleted since it was found) holds its
   router as a looker, whose `leave` closes it (Invariant Q).
-  `scripts/calls.mjs` and `scripts/cancel.mjs` check it. Main's look, an
+  `scripts/calls.mjs` and `scripts/cancel.mjs` check it (`calls.mjs`
+  refuses a run id that is not a whole number, exit 2). Main's look, an
   `attach` without a reader, no longer fits ticket 32's record, whose
   `attach` serves only a reader its actor admitted.
 

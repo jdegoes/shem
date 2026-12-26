@@ -48,6 +48,8 @@
 // - `record-untouched`: the actor's watch touches no running record (MC-9: "answered 500");
 // - `fence-late`: a lapsed lease fenced as of the look that finds it, not as of the lapse (leases.mjs's LS-1: "fenced as
 //   of");
+// - `sink-unlisted`: a keyed trigger's wire listed as kept, its reply-to a sink (`asKept` the identity), as 10fcd8fb had
+//   it: no keyed trigger or timed call in `GET /?calls` (calls.mjs's golem-calls-queued: "listed (seen:");
 // - `actor-call-unarmed`: an actor's lease reads no sign of life, as before ticket 144 (MC-6: "the frozen actor call
 //   was not taken as lost");
 // - `actor-watch-not-life`: the actor's watch's lease reads no sign of life (MC-7: "answered 500");
@@ -369,6 +371,8 @@ const MUTANTS = {
   "record-untouched": ["        yield* touchRecords(s0)\n        yield* armWatch", "        yield* armWatch"],
   // (a lapsed lease fenced as of the look that finds it, not as of its lapse: LS-1)
   "fence-late": ["    : fence(x, x.handle, x.lastPoll + CALLER_LEASE)", "    : fence(x, x.handle, now)"],
+  // (a keyed trigger's sink reply-to read as it is, so the listing leaves it out: calls.mjs's golem-calls-queued)
+  "sink-unlisted": ["w.replyTo?.kind === \"client\" && isSink(w.replyTo.id) ? ", "w.replyTo?.kind === \"client\" && isSink(w.replyTo.id) && (false as boolean) ? "],
   // (decision 776: an actor's lease reads no sign of life, its calls unbounded, as before ticket 144: MC-6)
   "actor-call-unarmed": ["          const alive = (isWorker(holder) || writer === true) && lapsedNow.run", "          const alive = (isWorker(holder) || ((false as boolean) && writer === true)) && lapsedNow.run"],
   // (decision 776: the actor's watch's lease reads no sign of life, only its begin and its heartbeat: MC-7)
@@ -512,6 +516,7 @@ const JUDGED = {
   "turn-beat-dropped": { check: "MC-10", expect: ["answered 500"] },
   "record-untouched": { check: "MC-9", expect: ["answered 500"] },
   "fence-late": { check: "LS-1", expect: ["fenced as of"] },
+  "sink-unlisted": { check: "golem-calls-queued", expect: ["listed (seen:"] },
   "actor-watch-not-life": { check: "MC-7", expect: ["answered 500"] },
 }
 /** A run's verdict on `check`, from its log's result lines: the `not ok` line and those after it up to the next result. */

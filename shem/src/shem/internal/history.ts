@@ -496,7 +496,9 @@ export const queuedOfOplog = (docs: ReadonlyArray<OplogDocument>): Array<{ reado
  * update, a call to another method) raise lists more, never fewer. `pending` unknown: each is listed. TODO(ticket 107,
  * Golem report G59): a bound, not a match; match the start by its key once Golem's page gives one.
  */
-export const queuedCallsOfOplog = (docs: ReadonlyArray<OplogDocument>, actor: string, agent: string, key: string | undefined, pending?: number): Array<ListedCall> => {
+// (`asKept`: the provider's reading of a queued wire before `keptCall` lists it, Golem's keyed trigger, whose reply-to is
+// a sink that answers no one, read as the trigger it is, ticket 141)
+export const queuedCallsOfOplog = (docs: ReadonlyArray<OplogDocument>, actor: string, agent: string, key: string | undefined, pending?: number, asKept: (wire: unknown) => unknown = (w) => w): Array<ListedCall> => {
   const queued = queuedOfOplog(docs)
   const omitted = queued.filter((q) => "omitted" in q)
   const room = pending === undefined ? omitted.length : Math.max(0, pending - (queued.length - omitted.length))
@@ -508,7 +510,7 @@ export const queuedCallsOfOplog = (docs: ReadonlyArray<OplogDocument>, actor: st
     if ("control" in q) return []
     if ("unread" in q) return [unreadCall({ agent, actor, ...(key === undefined ? {} : { key }) }, q.golemKey ?? "", q.unread, when)]
     const k = q.key ?? key
-    const c = k === undefined ? undefined : keptCall({ kind: "actor", actor, key: k }, q.wire as never, undefined, when)
+    const c = k === undefined ? undefined : keptCall({ kind: "actor", actor, key: k }, asKept(q.wire) as never, undefined, when)
     return c === undefined ? [] : [c]
   })
 }

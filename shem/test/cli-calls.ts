@@ -85,7 +85,9 @@ const main = async (spawn: Spawn) => {
   const heldReceipt = JSON.parse(held.out[0]!) as { handle: string }
   const later = hourAhead(), latest = hourAhead(90)
   expect(await run(["trigger", "fn/remind", "note=tea", "--at", latest, "--idempotency-key", "k-tea", ...app]), { code: 0 }, "trigger fn/remind --at")
-  expect(await run(["trigger", "counter", '{"start":0}', "add", "by:=2", "--at", later, ...app]), { code: 0 }, "trigger add --at")
+  // (with the key its caller gave: one call with that key's calls, ticket 141, and listed as the timed call it is, as on
+  // Golem, whose keyed trigger's reply-to is a sink, cli-history's HI17)
+  expect(await run(["trigger", "counter", '{"start":0}', "add", "by:=2", "--at", later, "--idempotency-key", "k-add", ...app]), { code: 0 }, "trigger add --at")
   // (the actor's timed call is listed with its actor in scope; a wider listing leaves it out and says so)
   const listed = await run(["calls", ...app])
   expect(listed, { code: 0, err: perActor }, "calls")
@@ -105,7 +107,7 @@ const main = async (spawn: Spawn) => {
   assert.equal(mineDoc.actorTimers, undefined, "one actor's listing says nothing of actors' timers")
   const timedCall = mineDoc.calls.find((c) => c.kind === "timed")!
   assert.deepEqual([timedCall.target, doc.calls[0]!.target], [{ actor: "counter", key: 'arg:{"start":0}', method: "add" }, { fn: "remind" }])
-  assert.deepEqual([doc.calls[0]!.idempotencyKey, doc.calls[1]!.idempotencyKey], ["k-tea", "k-hold"], "the idempotency keys")
+  assert.deepEqual([timedCall.idempotencyKey, doc.calls[0]!.idempotencyKey, doc.calls[1]!.idempotencyKey], ["k-add", "k-tea", "k-hold"], "the idempotency keys")
   for (const c of [timedCall, ...doc.calls]) assert.ok(typeof c.submitted === "string" && typeof c.idempotencyKey === "string" && c.status !== "ended", `${c.handle}: submitted time, key, not ended`)
   assert.deepEqual([timedCall.at, doc.calls[0]!.at], [later, latest])
   ok("CALLS1 a persistent application with a call submitted, a method triggered an hour ahead and a function triggered --at lists them (timed, timed by due time, then submitted running), each with its idempotency key and submission time; the receipt as submit printed it; exit 0")

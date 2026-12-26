@@ -746,6 +746,7 @@
 1	HI14 a queued call whose envelope names a protocol the reader does not know is listed (GET /?calls, shem calls) by its agent and Golem's idempotency key, unread with its reason, never skipped; scoped to its actor, and gone once it starts
 1	HI15 a queued call whose body Golem left out (G59
 1	HI16 Shem's own control wires (GOLEM_CONTROL_WIRES
+1	HI17 a queued wire is read by the provider's asKept before keptCall lists it
 1	HI2 GET /<actor>/<key>/history on Http.handler is 403 without a verifier, 401 when it refuses; then 404 an unknown actor, 400 a key its constructor refuses, else 501 no-store with error, unsupported history and instead shem inspect; reading changes nothing
 1	HI3 over --url a router's 200 (Golem's) prints its page (text
 1	HI4 fn/greet, an unknown actor, a key that does not decode or that its constructor refuses, --limit 0 or 1001, --after -1, --raw without --golem or with --json, --golem with --url, no key, a third word and words after -- without --golem each exit 2

@@ -481,6 +481,24 @@ cat ${JSON.stringify(join(dir, "oplog.txt"))}
     assert.deepEqual(queuedCallsOfOplog(docs as never, "counter", agent, k0, 1), [], "GET /?calls lists no wake-up")
   }
   ok("HI16 Shem's own control wires (GOLEM_CONTROL_WIRES: a ~tick, ~receipts, a ~keyed ~tick) are no turn, no wire sent, no event and no listed call, as on Cluster and Cloudflare; never unread; a ~later's wire is shown sent as the wire it carries, and the timer a tick fires is a turn of its own")
+  // ---------------------------------------------------------------- HI17 a queued trigger read by the provider first
+  {
+    index = 0
+    // (Golem's keyed trigger, ticket 141: its reply-to a sink that answers no one, read by the provider as the trigger it
+    // is; unread so, it is no call keptCall lists, as calls.mjs's golem-calls-queued found)
+    const sink = { kind: "client", id: JSON.stringify({ sink: true, outside: 900_000 }) }
+    const keyed = { t: "invoke", handle: "wt-k", method: "add", argument: { by: 1 }, key: "given", replyTo: sink }
+    const queued = (s: number, wire: unknown, idem: string) => doc({ type: "PendingAgentInvocation", timestamp: time(s),
+      invocation: { type: "AgentMethodInvocation", idempotencyKey: idem, methodName: "deliver", functionInput: input(wire, 5), traceId: "t", traceStates: [], invocationContext: [] } })
+    const agent = `ShemCounter("${k0}")`
+    const docs = [doc({ type: "Create", timestamp: time(0) }), queued(1, keyed, "g-1")]
+    assert.deepEqual(queuedCallsOfOplog(docs as never, "counter", agent, k0), [], "unread by the provider: a reply-to that is a client's is no trigger")
+    const asKept = (w: unknown) => ({ ...(w as object), replyTo: { kind: "void" } })
+    assert.deepEqual(queuedCallsOfOplog(docs as never, "counter", agent, k0, undefined, asKept), [
+      { kind: "triggered", target: { actor: "counter", key: k0, method: "add" }, handle: "wt-k", status: "pending", idempotencyKey: "given", submitted: time(1) }
+    ], "read by the provider first: listed as the trigger it is, with the key its caller gave")
+  }
+  ok("HI17 a queued wire is read by the provider's asKept before keptCall lists it: Golem's keyed trigger, whose reply-to is a sink, is listed as triggered with its caller's key")
   ok("HI8 an agent Golem does not have exits 2 (no actor with that key), golem failing or missing exits 3 with its stderr and a shem: line; documents are read whatever surrounds them; an oplog that starts after creation says where; an omitted input shows its size")
   // ---------------------------------------------------------------- HI9 help
   {

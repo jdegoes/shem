@@ -1448,6 +1448,14 @@ const sinkReplyTo = (retention: number): Address => ({ kind: "client", id: toJso
 const isSink = (id: string): boolean => {
   try { return (fromJson(id) as { readonly sink?: unknown }).sink === true } catch { return false }
 }
+/** A kept wire as a listing of calls reads it (`keptCall`, which lists an `invoke` answered to no one): a keyed trigger's,
+ *  its reply-to a sink (`sinkReplyTo`), as the trigger it is, answered to no one; any other as it is. Without it, a
+ *  timed call or a queued trigger given an `Idempotency-Key` was left out of `GET /?calls` (calls.mjs's
+ *  golem-calls-list and golem-calls-queued, from ticket 141's sink, bisect cb1). */
+const asKept = (wire: unknown): unknown => {
+  const w = wire as { readonly replyTo?: Address } | null
+  return typeof w === "object" && w !== null && w.replyTo?.kind === "client" && isSink(w.replyTo.id) ? { ...w, replyTo: { kind: "void" } } : wire
+}
 /** The base of an outside call's invocation key, derived from the outside caller's idempotency key (`outsideKey`). */
 const OUTSIDE_KEY_BASE = "shem-golem/outside"
 /** The key an outside caller's call is kept by (`outside`): its method and invocation key, so that the same key on
@@ -6452,7 +6460,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
               yield* Effect.logError(`listing ${d.name}'s timed calls failed: ${Cause.pretty(read.cause)}`)
               return respond(500, { defect: "the calls could not be listed" })
             }
-            all.push(...actorTimedCalls(d.name, key, (JSON.parse(read.value) as ReadonlyArray<{ readonly at: number; readonly wire: string; readonly id: string }>).map((t) => ({ ...t, wire: fromJson(t.wire) }))))
+            all.push(...actorTimedCalls(d.name, key, (JSON.parse(read.value) as ReadonlyArray<{ readonly at: number; readonly wire: string; readonly id: string }>).map((t) => ({ ...t, wire: asKept(fromJson(t.wire)) }))))
           }
         }
       }
@@ -6565,7 +6573,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           }
         }
       }
-      const read = yield* Effect.forEach(agents, ({ actor, name, key, pending }) => Effect.map(actorOplog(api, actor, name), (docs) => queuedCallsOfOplog(docs, actor, name, key, pending)), { concurrency: LIST_LOOKS })
+      const read = yield* Effect.forEach(agents, ({ actor, name, key, pending }) => Effect.map(actorOplog(api, actor, name), (docs) => queuedCallsOfOplog(docs, actor, name, key, pending, asKept)), { concurrency: LIST_LOOKS })
       return read.flat()
     }) as Effect.Effect<Array<ListedCall> | "too many", unknown>
     /**
