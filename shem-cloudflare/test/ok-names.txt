@@ -110,6 +110,8 @@
 1	CF-SK1 cloudflare call-route
 1	CF-SK1 cloudflare header
 1	CF-SK1 cloudflare http
+1	CF-SK10 cloudflare http
+1	CF-SK11 cloudflare host
 1	CF-SK2 cloudflare http
 1	CF-SK3 cloudflare call-route
 1	CF-SK3 cloudflare header
@@ -127,6 +129,9 @@
 1	CF-SK8 cloudflare effect
 1	CF-SK8 cloudflare header
 1	CF-SK8 cloudflare http
+1	CF-SK9 cloudflare call-route
+1	CF-SK9 cloudflare header
+1	CF-SK9 cloudflare http
 1	CF1 an actor is a Durable Object; its state persists
 1	CF1 compatible
 1	CF10 the Worker's routes answer as Http.handler does
@@ -341,6 +346,9 @@
 1	evict-cut-mutant never-counted
 1	evict-cut-mutant requests-counted
 1	evict-cut-mutants
+1	same-key-mutant bounds-option-ignored
+1	same-key-mutant bounds-unread
+1	same-key-mutant bounds-unread-watermark
 1	same-key-mutant call-unmarked
 1	same-key-mutant provider-timer-unmarked
 1	same-key-mutant provider-timer-unmarked-effect

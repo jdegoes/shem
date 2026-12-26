@@ -704,7 +704,9 @@ has ended most recently, written in the commit of the turn that ends
 each one. `ShemProvider.CallTableBounds` bounds it, a `Context.Reference`
 read when a provider is built: 1024 calls and 1 MiB of keys, elements
 and ends unless set, a call whose elements and end pass 64 KiB kept
-only as "ran". The law:
+only as "ran". A Cloudflare Worker, which builds no Layer, takes them
+as `host`'s option, each bound left out a default:
+`host({ actors, callTableBounds: { count: 4096 } })`. The law:
 
 - the same key while the first call runs attaches to it: it hears what
   the call has emitted, then the rest, and the call's end;

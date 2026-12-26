@@ -513,8 +513,11 @@ so `Fn.client(F).triggerAt` through `Http.provider` is kept by the Worker
 (ticket 21): 400 for a time that is none, an argument that does not
 decode, or a function that streams or receives.
 Either form honours `Idempotency-Key` (one not empty makes the call one
-per (actor, method, key) within the receipt retention, decision 714:
-`test/same-key.mjs`, its mutants `test/same-key-mutants.mjs`) and reads
+per (actor, method, key) within the callee's window: each actor keeps
+the calls it ended in its table of calls by key, in its storage with
+its snapshot, bounded by `host`'s `callTableBounds`, decisions 714, 780
+and 805: `test/same-key.mjs`, CF-SK1 to CF-SK11, the watermark among
+them; its mutants `test/same-key-mutants.mjs`) and reads
 `Shem-Key` as the invocation's key only,
 answers non-POST with 405 and an argument for a method without one with
 400 (CF10), and interrupts the invocation when its caller cancels the

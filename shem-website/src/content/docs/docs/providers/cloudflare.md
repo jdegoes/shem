@@ -105,8 +105,20 @@ const use = Fn.implement(Use)(({ start }) => Effect.gen(function* () {
 ## Hosting
 
 `host` takes `actors` and `functions`, and refuses any other key but
-`midCallBound`, `inspection` and `api`. It returns the Durable Object
+`receiptRetention`, `maxReceiptRetention`, `midCallBound`,
+`callTableBounds`, `inspection` and `api`. It returns the Durable Object
 class `ShemActor` and the `worker` to export.
+
+`callTableBounds` bounds each actor's table of calls by key, the window
+in which a key you give is one call (see
+[Idempotency](/docs/guides/idempotency/)). Give any of `count`, `bytes`
+and `endBytes`; the rest keep their defaults of 1024 calls, 1 MiB and
+64 KiB. A bound that is not a whole number of at least 1 is refused,
+and so is a key that is none of the three, by name:
+
+```ts
+const hosted = host({ actors: [counter], callTableBounds: { count: 4096 } })
+```
 
 `inspection` is the [inspection routes'](/docs/guides/http/#inspection-routes)
 verifier, or a function of the Worker's `env` giving one, so its secret

@@ -80,6 +80,7 @@ import { freshTimerId, isTimerCancelled, SHEM_TIMER, TIMER_CANCELLED, TIMER_NOT_
 import type { CallScope, ListedCall } from "shem/provider"
 import { Context } from "effect"
 import { refuseUnknownKeys } from "shem/internal/function"
+import { checkTableBounds, DEFAULT_TABLE_BOUNDS, type TableBounds } from "shem/provider"
 import { WATCHDOG } from "./watchdog.js"
 import { shown } from "shem/internal/options"
 
@@ -602,15 +603,17 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   // `receiptRetention`: how long a submitted invocation's record is kept after its end (24 hours when left out), as
   // `ShemProvider.ReceiptRetention` sets it where a Layer builds the provider (ticket 32); `maxReceiptRetention`: the
   // longest a submission may ask for (`Invocation.withRetention`; 7 days when left out), as
-  // `ShemProvider.MaxReceiptRetention` sets it
-  options: HostOptions<As, never, unknown> & { readonly receiptRetention?: Duration.Input; readonly maxReceiptRetention?: Duration.Input; readonly midCallBound?: Duration.Input } & InspectionOptions,
+  // `ShemProvider.MaxReceiptRetention` sets it; `callTableBounds`: each actor's table of calls by key (decision 780), any
+  // of `count`, `bytes` and `endBytes` over the defaults (1024 calls, 1 MiB, 64 KiB), as `ShemProvider.CallTableBounds`
+  // sets them where a Layer builds the provider
+  options: HostOptions<As, never, unknown> & { readonly receiptRetention?: Duration.Input; readonly maxReceiptRetention?: Duration.Input; readonly midCallBound?: Duration.Input; readonly callTableBounds?: Partial<TableBounds> } & InspectionOptions,
   // every actor type lives in this Worker's one namespace: the actor types they create or call must be hosted here
   ..._check: HostedTogether<ActorsRequired<As> | ActorTypesCalled<As> | DeclaredRequirements<As> | Relabelled<As>>) => {   // (and a loop harness's tool checks)
   // (a key it does not read is refused: a misspelled `functions` left every function unimplemented, adversarial pass 102)
   // (and each value of the right type, refused naming its option: a functions value that is no Layer was taken, and
   // actors that are no list or options that are no object died with a TypeError naming none, pass 109)
   if (options === null || typeof options !== "object" || Array.isArray(options)) throw new Error(`host: the options ${shown(options)} are not an object ({ actors, functions? })`)
-  refuseUnknownKeys("host", options, ["actors", "functions", "receiptRetention", "maxReceiptRetention", "midCallBound", "inspection", "api"])
+  refuseUnknownKeys("host", options, ["actors", "functions", "receiptRetention", "maxReceiptRetention", "midCallBound", "callTableBounds", "inspection", "api"])
   if (options.inspection != null && typeof options.inspection !== "function") throw new Error(`host: inspection ${shown(options.inspection)} is not a verifier, or a function of env giving one`)
   if (options.api != null && typeof options.api !== "function") throw new Error(`host: api ${shown(options.api)} is not a function of env giving { account, token } (apiFromEnv)`)
   /** The inspection routes' verifier for this request's `env` (decision 496): the option itself, or what a function of
@@ -714,6 +717,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   /** The longest a submission may ask its record be kept (ms, `Invocation.withRetention`; 7 days when left out). */
   const maxRetention = maxReceiptRetentionOption("host", options.maxReceiptRetention)
   checkRetentions("host", retention, maxRetention)
+  /** Each actor's table of calls by key: its bounds (decision 780, ticket 118 stage 4), the defaults where not given. */
+  const tableBounds: TableBounds = (() => {
+    const b = options.callTableBounds
+    if (b != null && (typeof b !== "object" || Array.isArray(b))) throw new Error(`host: callTableBounds ${shown(b)} is not an object ({ count?, bytes?, endBytes? })`)
+    refuseUnknownKeys("host: callTableBounds", b, ["count", "bytes", "endBytes"])
+    try { return checkTableBounds({ ...DEFAULT_TABLE_BOUNDS, ...b }) } catch (e) { throw new Error(`host: ${(e as Error).message}`) }
+  })()
   // function names implemented from another definition than the actors request (known once the Layer is built)
   let refusedNames: ReadonlySet<string> = new Set()
   /** Whether a definition a `ShemProvider.remote` names is implemented here, as memory's `resolve` decides: an actor
@@ -1377,7 +1387,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       send: (to, wire) => { this.outbox.push({ to, wire }) },
       schedule: (to, wire, at) => { this.timersSet.push({ to, wire, at }) },
       defect: (message) => { console.error(message) },
-      now: () => Date.now()
+      now: () => Date.now(),
+      tableBounds: () => tableBounds
     }
     /** Run a wire under the actor's lock; send what it produced after releasing
      *  it (a callee answering this actor must not wait behind it). */
@@ -2804,8 +2815,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     // (`given`: the handle the Worker chose, which it sends the invocation's elements and interruption under)
     // (`numbered`: elements and the end carry their numbers, `n`, for the Worker's reconnecting port; the Worker's own
     // `POST /call` route passes the answer on as it is, without them)
-    // (`keyed`: the key is the one its caller gave: the invoke is marked so, kept by the actor for the retention after its
-    // end, decision 714)
+    // (`keyed`: the key is the one its caller gave: the invoke is marked so, and the actor keeps the call in its table by
+    // (method, key), decisions 714 and 780)
     private async call(name: string, method: string, argument: unknown, idempotencyKey?: string, signal?: AbortSignal, async = false, given?: string, numbered = false, lease?: string, keyed = false): Promise<Response> {
       const [actor, ...rest] = name.split("/")
       const impl = impls.get(actor!)!
@@ -2820,7 +2831,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (numbered && handle.startsWith("ext-")) this.leasing.set(handle, lease ?? "")
       if (async && !streams) {
         // (a trigger with the key its caller gave is one call with that key's calls, ticket 141)
-        const wire: Wire = { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...(keyed && idempotencyKey !== undefined ? { keyed: retention } : {}) }
+        const wire: Wire = { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...(keyed && idempotencyKey !== undefined ? { scope: "" } : {}) }
         // kept first, as memory and SQLite keep a triggered request before queueing it (one this object's storage
         // refuses to keep is refused to its caller, as their store's refusal is); then its turn is tried: one the storage
         // refuses is held, kept, and tried again from the alarm, and its caller is answered 202 all the same
@@ -2852,7 +2863,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         if (signal?.aborted) queueMicrotask(goneAway)   // gone before it began
         // (one its caller reconnects to is kept first, in a write of its own, so an eviction before its turn's write does
         // not lose it: `keptTriggerKey`, ticket 125)
-        void this.deliverRetrying(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "client", id: handle }, ...(keyed && idempotencyKey !== undefined ? { keyed: retention } : {}) },
+        void this.deliverRetrying(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "client", id: handle }, ...(keyed && idempotencyKey !== undefined ? { scope: "" } : {}) },
           numbered && reconnects(handle) ? { lease: lease ?? "" } : undefined)
       }
       if (!streams) return new Response(new ReadableStream({ start: (c) => open(() => {}, (end) => { c.enqueue(line(exitOf(end))); c.close() }), cancel: goneAway }))
@@ -3032,7 +3043,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       const m = methodOf(impls.get(actor!)!.definition, method)
       const handle = `rcpt-${Idempotency.fresh()}`
       const key = idempotencyKey ?? Idempotency.fresh()
-      await this.deliver(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key, replyTo: { kind: "client", id: handle }, ...(keyed && idempotencyKey !== undefined ? { keyed: retentionFor(asked, retention, maxRetention) } : {}) },
+      await this.deliver(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key, replyTo: { kind: "client", id: handle }, ...(keyed && idempotencyKey !== undefined ? { scope: "" } : {}) },
         undefined, { handle, method, key, at: Date.now(), retention: retentionFor(asked, retention, maxRetention) })
       return new Response(JSON.stringify({ handle }), { headers: { "content-type": "application/json" } })
     }
@@ -3115,7 +3126,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       const timer = freshTimerId()
       const [actor, ...rest] = name.split("/")
       const m = methodOf(impls.get(actor!)!.definition, method)
-      const wire: Wire = { t: "invoke", handle: `ext-${Idempotency.fresh()}`, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...(keyed && idempotencyKey !== undefined ? { keyed: retention } : {}) }
+      const wire: Wire = { t: "invoke", handle: `ext-${Idempotency.fresh()}`, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...(keyed && idempotencyKey !== undefined ? { scope: "" } : {}) }
       this.named ??= name
       await this.serial(async () => {
         // (the object's name stored with it: an alarm waking the object evicted delivers it here, under that name)

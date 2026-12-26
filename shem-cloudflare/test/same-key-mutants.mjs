@@ -1,18 +1,22 @@
-// The mutants of the same-key law on Cloudflare (decision 714), each judged by test/same-key.mjs run on a private copy
+// The mutants of the same-key law on Cloudflare (decisions 714 and 780, ticket 118 stage 4), each judged by test/same-key.mjs run on a private copy
 // of this package's `src` (`.mut/same-key-<label>/src`, `node_modules` resolved from the package above it;
 // SHEM_SAME_KEY_SRC), which goes after its run:
 // - router-unmarked: the Worker's own `POST /call` route does not pass on that its `Idempotency-Key` header was given (`keyGiven`), so
 //   the actor runs a same-key call again: CF-SK1 cloudflare call-route hears a second run after the end.
-// - call-unmarked: the object's `call` sends its invoke without `keyed`: CF-SK1 cloudflare http hears a second run.
-// - submit-unmarked: the object's `submit` sends its invoke without `keyed`: CF-SK5 cloudflare http's submission runs
+// - call-unmarked: the object's `call` sends its invoke without its scope: CF-SK1 cloudflare http hears a second run.
+// - submit-unmarked: the object's `submit` sends its invoke without its scope: CF-SK5 cloudflare http's submission runs
 //   again.
 // - trigger-unmarked, timer-unmarked (ticket 141): the object's trigger (an async `call`) and its `triggerAt` keep their
-//   invoke without `keyed`: CF-SK7 and CF-SK8 cloudflare http run a same-key trigger or timer again.
+//   invoke without its scope: CF-SK7 and CF-SK8 cloudflare http run a same-key trigger or timer again.
 // - router-trigger-unmarked, router-timer-unmarked: the Worker's own `POST /call` route does not pass on that a
 //   trigger's `Idempotency-Key` was given: CF-SK7 and CF-SK8 cloudflare call-route.
 // - provider-trigger-unmarked, provider-timer-unmarked: the provider's `trigger` (Effect code in the Worker, and
 //   Http.handler's routes over it) sends without `keyed`: CF-SK7 and CF-SK8 cloudflare header, and the same judged by
 //   cloudflare effect (provider-trigger-unmarked-effect, provider-timer-unmarked-effect).
+// - bounds-unread: the object's transport gives its actor no table bounds, so the table holds the default 1024 calls:
+//   CF-SK4 cloudflare http's evicted call is answered from the table; and, judged by CF-SK10, nothing is evicted, so no
+//   watermark refuses the actor's request first sent before (bounds-unread-watermark).
+// - bounds-option-ignored: `host` takes the default bounds, not its `callTableBounds`: CF-SK4 cloudflare header.
 // Self-test: submit-unmarked judged by CF-SK1 cloudflare header (no submission) must be reported not caught.
 // The control (the copy unmutated) must pass every check. Each edited file gets a first line logging a mark
 // (`shem-mutant-mark <label>`) from wherever it runs; a run without its mark is a harness error, as are a crash, a
@@ -26,18 +30,22 @@ import { fileURLToPath } from "node:url"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const HOST = "src/shem-cloudflare.ts"
-const SUBMIT = [HOST, "...(keyed && idempotencyKey !== undefined ? { keyed: retentionFor(asked, retention, maxRetention) } : {})", "...({})"]
+const SUBMIT = [HOST, 'key, replyTo: { kind: "client", id: handle }, ...(keyed && idempotencyKey !== undefined ? { scope: "" } : {})', 'key, replyTo: { kind: "client", id: handle }, ...({})']
+const UNREAD = [[HOST, "now: () => Date.now(),\n      tableBounds: () => tableBounds", "now: () => Date.now()"]]
 const mutants = [
   { name: "router-unmarked", check: "CF-SK1 cloudflare call-route:", expect: /the kept end, not a second run/, edits: [[HOST, "...(keyGiven ? { keyed: true } : {})", "...({})"]] },
-  { name: "call-unmarked", check: "CF-SK1 cloudflare http:", expect: /the kept end, not a second run/, edits: [[HOST, 'replyTo: { kind: "client", id: handle }, ...(keyed && idempotencyKey !== undefined ? { keyed: retention } : {})', 'replyTo: { kind: "client", id: handle }, ...({})']] },
-  { name: "trigger-unmarked", check: "CF-SK7 cloudflare http:", expect: /a call with the triggers' key/, edits: [[HOST, 'handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...(keyed && idempotencyKey !== undefined ? { keyed: retention } : {})', 'handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...({})']] },
-  { name: "timer-unmarked", check: "CF-SK8 cloudflare http:", expect: /two timed calls with one key: one ran/, edits: [[HOST, 'handle: `ext-${Idempotency.fresh()}`, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...(keyed && idempotencyKey !== undefined ? { keyed: retention } : {})', 'handle: `ext-${Idempotency.fresh()}`, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...({})']] },
+  { name: "call-unmarked", check: "CF-SK1 cloudflare http:", expect: /the kept end, not a second run/, edits: [[HOST, 'Idempotency.fresh(), replyTo: { kind: "client", id: handle }, ...(keyed && idempotencyKey !== undefined ? { scope: "" } : {})', 'Idempotency.fresh(), replyTo: { kind: "client", id: handle }, ...({})']] },
+  { name: "trigger-unmarked", check: "CF-SK7 cloudflare http:", expect: /a call with the triggers' key/, edits: [[HOST, 'handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...(keyed && idempotencyKey !== undefined ? { scope: "" } : {})', 'handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...({})']] },
+  { name: "timer-unmarked", check: "CF-SK8 cloudflare http:", expect: /two timed calls with one key: one ran/, edits: [[HOST, 'handle: `ext-${Idempotency.fresh()}`, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...(keyed && idempotencyKey !== undefined ? { scope: "" } : {})', 'handle: `ext-${Idempotency.fresh()}`, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...({})']] },
   { name: "router-trigger-unmarked", check: "CF-SK7 cloudflare call-route:", expect: /a call with the triggers' key/, edits: [[HOST, "key: idempotencyKey, keyed: keyGiven, async: true", "key: idempotencyKey, keyed: false, async: true"]] },
   { name: "router-timer-unmarked", check: "CF-SK8 cloudflare call-route:", expect: /two timed calls with one key: one ran/, edits: [[HOST, "key: idempotencyKey, keyed: keyGiven, at: atGiven.getTime()", "key: idempotencyKey, keyed: false, at: atGiven.getTime()"]] },
   { name: "provider-trigger-unmarked", check: "CF-SK7 cloudflare header:", expect: /a call with the triggers' key/, edits: [[HOST, "...(keyed === true ? { keyed: true } : {}), async: true", "...({}), async: true"]] },
   { name: "provider-timer-unmarked", check: "CF-SK8 cloudflare header:", expect: /two timed calls with one key: one ran/, edits: [[HOST, "...(keyed === true ? { keyed: true } : {}), at: at.getTime()", "...({}), at: at.getTime()"]] },
   { name: "provider-trigger-unmarked-effect", check: "CF-SK7 cloudflare effect:", expect: /a call with the triggers' key/, edits: [[HOST, "...(keyed === true ? { keyed: true } : {}), async: true", "...({}), async: true"]] },
   { name: "provider-timer-unmarked-effect", check: "CF-SK8 cloudflare effect:", expect: /two timed calls with one key: one ran/, edits: [[HOST, "...(keyed === true ? { keyed: true } : {}), at: at.getTime()", "...({}), at: at.getTime()"]] },
+  { name: "bounds-unread", check: "CF-SK4 cloudflare http:", expect: /evicted, with no first send given: the same key runs again/, edits: UNREAD },
+  { name: "bounds-unread-watermark", check: "CF-SK10 cloudflare http:", expect: /is refused unrun/, edits: UNREAD },
+  { name: "bounds-option-ignored", check: "CF-SK4 cloudflare header:", expect: /evicted, with no first send given: the same key runs again/, edits: [[HOST, "checkTableBounds({ ...DEFAULT_TABLE_BOUNDS, ...b })", "checkTableBounds({ ...DEFAULT_TABLE_BOUNDS })"]] },
   { name: "submit-unmarked", check: "CF-SK5 cloudflare http:", expect: /a submission with the key hears the kept end/, edits: [SUBMIT] },
   { name: "self-test-wrong-target", check: "CF-SK1 cloudflare header:", expect: /the kept end, not a second run/, edits: [SUBMIT], selfTest: true }
 ]

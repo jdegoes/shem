@@ -7,7 +7,7 @@ area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudf
 assignee: unassigned
 created: 2026-12-21
 updated: 2026-12-25
-decisions: [518, 780, 791, 792, 796, 804]
+decisions: [518, 780, 791, 792, 796, 804, 805]
 resolution: null
 closed_by: null
 ---
@@ -251,3 +251,12 @@ Each check must fail on today's code. One per path and provider:
   remarked. The protocol-boundary checks name the current protocol.
   Found: an earlier protocol's snapshot's calls kept by key are dropped unnamed
   (ticket 161, on every provider since decision 796).
+- 2026-12-25, stage 4 (decision 805): Cloudflare keeps the table,
+  bounded by `host`'s new `callTableBounds`. Its object marks a given
+  key with `scope: ""`. `test/same-key.mjs` adds:
+  - CF-SK4: the window;
+  - CF-SK9: "ran", three ways;
+  - CF-SK10: the watermark, through the object's `/deliver`;
+  - CF-SK11: the option's refusals.
+  `test/same-key-mutants.mjs` catches three new mutants beside the ten
+  remarked.
