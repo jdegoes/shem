@@ -317,7 +317,7 @@ const MUTANTS = {
   // turning the trace on too, router-cancel-untraced, its other component's times on and its trace off; ticket 32)
   "create-time-unlogged": ["        if (testTimes()) yield* Effect.log(`x-shem-test-create-visible-ms: ${Date.now() - t0} ${name}`)\n", "\n"],
   "test-times-traces": ["traced = () => process.env[trace] === \"1\"\n", "traced = () => process.env[trace] === \"1\" || process.env[testTimesVariable(options.scope)] === \"1\"\n"],
-  "look-no-interrupt": ["            yield* set({ ...rk, looks, gone: true })\n            const stop = yield* interruptFor(handle)\n", "            yield* set({ ...rk, looks, gone: true })\n            const stop = undefined as string | undefined\n"],
+  "look-no-interrupt": ["            yield* set({ ...rk, looks, gone: true })\n            local.push(toJson({ t: \"end\", handle, toCaller: false }))\n", "            yield* set({ ...rk, looks, gone: true })\n"],
   "inbox-exhausted-at-once": ["      if (claimStep({ now: Date.now(), gap, lastRound, until, heardAll, cut: false }) === \"exhausted\") return yield* Effect.die(exhausted(who, \"inbox\"", "      if (true as boolean) return yield* Effect.die(exhausted(who, \"inbox\""],
   "inbox-fallback": ["      if (claimStep({ now: Date.now(), gap, lastRound, until, heardAll, cut: false }) === \"exhausted\") return yield* Effect.die(exhausted(who, \"inbox\", pool.inboxes * pool.slots))\n", "      if (claimStep({ now: Date.now(), gap, lastRound, until, heardAll, cut: false }) === \"exhausted\") return handle\n"],
   "slot-never-freed": ["slotSettled(on, call, freed === true)", "slotSettled(on, call, (false as boolean) && freed === true)"],
@@ -472,7 +472,7 @@ const JUDGED = {
   "stale-unlogged": { check: "slot-stale", expect: ["no entry for the late push"] },
   "create-time-unlogged": { check: "creation-under-load", expect: ["creations have no time in the senders' oplogs since it began, by name"] },
   "test-times-traces": { check: "router-cancel-untraced", expect: ["the router not traced answered"] },
-  "look-no-interrupt": { check: "deploy-disconnect-prompt", expect: ["is not followed in its turn by the call's end"] },
+  "look-no-interrupt": { check: "deploy-disconnect-prompt", expect: ["is not followed in its turn by the call's end"], exact: ["deploy-disconnect-prompt", "deploy-disconnect-interrupted"] },
   "inbox-exhausted-at-once": { check: "slot-exhausted", expect: ["ms after its start, not within ["] },
   "inbox-fallback": { check: "slot-exhausted", expect: ["with every slot held, the call was not refused 503"] },
   "slot-never-freed": { check: "slot-leak", expect: ["slots still held"] },

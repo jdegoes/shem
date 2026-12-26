@@ -3093,13 +3093,13 @@ The router sends each invocation itself, as `Http.handler` does
   caller gave none), else a fresh one. One not empty makes the call one
   per (actor, method, key) within the actor's table of calls by key
   (decisions 714 and 780): its call and its submission are marked
-  `keyed`, as a waiter's are, and the actor's host attaches a call with
+  `scope: ""`, as a waiter's are, and the actor's host attaches a call with
   the key to the first, or answers it the kept end. A key the table has
   evicted is a new call (GSK4, the window, on the other component, whose
   `osamekey` keeps 2), and an end too large to keep answers
   `Unconfirmed` (GSK9) (`scripts/same-key.mjs`). A trigger with one
   (`Prefer: respond-async`, `Trigger-At`) is the same call too (ticket
-  141): it is marked `keyed`, its reply-to a sink (`sinkReplyTo`), to
+  141): it is marked `scope: ""`, its reply-to a sink (`sinkReplyTo`), to
   which nothing is sent (GSK7, GSK8). `GET /?calls` lists it as the
   trigger or timed call it is (`asKept` reads the sink as answered to
   no one, for `keptCall`): without that, 10fcd8fb left every keyed
@@ -4092,10 +4092,10 @@ pushes and 8 reads: each element read once, in order, and the kept never
 more than the unacknowledged (mutants `trim-unread` and
 `keep-everything`). The other helpers were audited for the same growth:
 a call's inbox already drops what its reader has (`base`); a record
-keeps its elements until its deadline, by design; an actor's `outside`
-calls go at their `until`; holder and `left` lists grow only by distinct
-holders. TODO ticket 91 switches deletion on once Golem fixes G32 and
-G38, its "done when" a run of the whole suite with
+keeps its elements until its deadline, by design; an actor's table of
+calls by key is bounded (`callTableBounds`); holder and `left` lists
+grow only by distinct holders. TODO ticket 91 switches deletion on once
+Golem fixes G32 and G38, its "done when" a run of the whole suite with
 `SHEM_GOLEM_DELETE_HELPERS=1` and both components set to `true` on the
 fixed Golem. Until then:
 
@@ -4290,16 +4290,17 @@ the reply-to so that the actor watches it as it watches a router:
   `outside-retry-big-argument` retries a 1.5 MiB call through the REST API:
   one run, or the counted miss and a skip line naming G40. It derives the
   invocation's key from it (`Idempotency.derive("shem-golem/outside", key,
-  actor, actor key, method)`) and marks its invoke `keyed` with the
-  retention. Nothing else is derived from the outside key. Each retry still
+  actor, actor key, method)`) and marks its invoke one per key
+  (`scope: ""`). Nothing else is derived from the outside key. Each retry still
   gets a fresh waiter and a fresh `ext-` inbox, so no retry ever calls an
   inbox that may be deleting itself (G32).
 - The actor's host keeps an outside call in its table, by its method
   and that key, as on every provider (ticket 118, decision 806, protocol
-  8; until then Golem kept its own `outside` record of them). The
+  8; until then Golem kept its own `outside` record of them, removed
+  with its time retention in decision 809). The
   waiter's call, the router's call and submission with an
   `Idempotency-Key`, and a worker's actor call or submission with a key
-  its caller gave, are marked `keyed` (mutants `waiter-unmarked`,
+  its caller gave, are marked `scope: ""` (mutants `waiter-unmarked`,
   `router-unmarked`, `worker-unmarked`, `submission-unmarked`). So is a
   trigger whose key its caller gave, with a sink reply-to that delivers
   nothing (`sinkReplyTo`, ticket 141; mutants `trigger-unmarked`,
@@ -5321,7 +5322,7 @@ for up to 5 s, and fails by name only past that (decision 686).
 - Golem's CLI callers (`ShemCall`'s `invoke` and `stream`) are a
   debugging surface, not a client: they cannot interrupt or send
   elements (a retry with the same idempotency key does run its call
-  once, through the actor's `outside` keys, if the waiter can read its
+  once, through the actor's table of calls by key, if the waiter can read its
   own oplog over the REST API, as a call through the router with the
   key does),
   and a bad key or argument is answered as `{"error": ...}`, a created

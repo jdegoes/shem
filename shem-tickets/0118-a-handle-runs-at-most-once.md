@@ -7,7 +7,7 @@ area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudf
 assignee: unassigned
 created: 2026-12-21
 updated: 2026-12-25
-decisions: [518, 780, 791, 792, 796, 804, 805, 806, 807]
+decisions: [518, 780, 791, 792, 796, 804, 805, 806, 807, 809]
 resolution: null
 closed_by: null
 ---
@@ -276,3 +276,8 @@ Each check must fail on today's code. One per path and provider:
   - GSK10: the watermark, delivered through the CLI.
   Two server mutants in `scripts/receipt-retention-mutants.mjs`, each
   failing exactly GSK4, GSK9 both ways and GSK10 (`exact`).
+- 2026-12-25, stage 5 A3 (decision 809): Golem's `outside` record goes,
+  with its time retention and the reply-tos' `outside` field. A given key
+  is marked `scope: ""`. Left for the last stage: core's host still reads
+  `keyed`, which no provider sends now; it, its `expires` and the tests
+  that use it go then.
