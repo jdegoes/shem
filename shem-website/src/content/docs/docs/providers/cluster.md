@@ -551,6 +551,11 @@ says which.
   record is never swept, one small record per cancelled timer. Runners
   of Shem Cluster protocol 1 knew no such record, so this release is
   protocol 2: stop every runner of an older Shem before starting it.
+- Shem Cluster protocol 5 keeps each actor's ended calls by key in its
+  snapshot, in its table of calls by key. A runner of 5 does not run
+  beside one of 4. An actor's snapshot from an earlier protocol loads, but the
+  calls it kept by key are not carried over, so a call whose key was
+  given before the upgrade runs again after it (ticket 161).
 
 :::note[Dependencies]
 The package pins `effect` and `@effect/platform-node` at 4.1.2, the

@@ -437,9 +437,11 @@ delivers it to the runner that holds the actor's shard.
   HTTP client, or Effect code through `Http.provider(url)`, reaches the
   actors and functions through any runner with the whole client API; an
   `Idempotency-Key` header not empty makes the call one per (actor,
-  method, key) within the receipt retention, as on every provider
-  (decision 714: `test/same-key.ts`, its mutants
-  `test/same-key-mutants.mjs`).
+  method, key) within the callee's window, as on every provider: each
+  actor keeps the calls it ended in its table of calls by key, in its
+  snapshot, bounded by `ShemProvider.CallTableBounds` (decisions 714,
+  780 and 801: `test/same-key.ts`, CSK1 to CSK10, the watermark among
+  them; its mutants `test/same-key-mutants.mjs`).
 
 `host`'s types check the program is whole, as Golem's and Cloudflare's do:
 `functions` must implement every function the actors call (and need nothing
@@ -494,7 +496,8 @@ fresh read if another runner changed it first.
 
 A new Shem Cluster protocol is a boundary (decision 570; protocol 3 is
 the first to carry it; protocol 4 adds the input bound's records and
-messages, decision 797), and work in flight across it may be lost, by
+messages, decision 797; protocol 5 the callee's table, decision 804),
+and work in flight across it may be lost, by
 name:
 
 - Every persisted message carries the protocol it was sent at (`p`).
@@ -517,6 +520,13 @@ name:
   the boundary (PB2). One of another format (`v`) is not read: the actor
   refuses each call, `Unavailable` `ProtocolRefused`, naming both
   formats, and the snapshot is left as it is (PB4).
+
+Protocol 5 (ticket 118, decision 804) marks an invoke that is one per
+key with its scope and first send, and keeps an actor's ended calls by
+key in its snapshot's table. A snapshot of an earlier protocol loads, but the
+calls it kept by key (its `kept`) are not read: a key given before the
+upgrade runs again after it, and nothing yet names that loss (ticket
+161).
 
 To lose nothing, let work drain before upgrading Shem.
 `test/protocol-boundary.ts` checks each (PB1 to PB5).

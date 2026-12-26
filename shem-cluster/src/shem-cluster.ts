@@ -108,6 +108,7 @@ import * as Stream from "effect/Stream"
 import { resolve as resolvePath } from "node:path"
 import { Http, Idempotency, ShemProvider, Timer } from "shem"
 import { pageFrom, stampColumns, stampsOf, storeActors } from "shem/provider"
+import { checkTableBounds, type TableBounds } from "shem/provider"
 import { inspectedOf, type Inspected } from "shem/provider"
 import { keptCall, submittedCall, type ListedCall } from "shem/provider"
 import { cancelledOf, endJsonOf, NOT_SUBMITTED, type Cancelled } from "shem/provider"
@@ -552,7 +553,11 @@ const streams = (m: Definition<Signature>) => m.schemas.emits.ast._tag !== "Neve
 // another protocol left, by name, decision 570)
 // (4: what a callee applied of a sender's input, `~applied/`, a sender's wait for room, `~inwait/`, and `Applied`,
 // `AwaitApplied` and `FnRoom`, ticket 111: a runner of 3 would never wake a sender of 4 that waits)
-export const PROTOCOL = 4
+// (5: an invoke whose key is one per key carries its scope and first send, and an actor keeps the calls it ended by
+// key in its snapshot's table, not its kept records: decisions 780 and 796, ticket 118 stage 3)
+export const PROTOCOL = 5
+/** The first protocol whose messages and store carry it (decision 570): one that carries none is of a protocol before. */
+const CARRIED_SINCE = 3
 /** The protocol that wrote the store's working records (`sweepBoundary`): written once they are all of this one. */
 const RECORDS_KEY = "~protocol-records"
 /** The store's working records: what a call, a function call, a timer or a caller in flight keeps. Across a protocol
@@ -572,7 +577,7 @@ export const workingKindOf = (id: string): string | undefined => WORKING.find((k
 const sweepBoundary = (store: ShemProvider.Store["Service"], protocol: number): Effect.Effect<void> => Effect.gen(function* () {
   const was = store.load(RECORDS_KEY)
   if (was === String(protocol)) return
-  const from = was === undefined ? `a protocol before ${protocol} (it kept no record of its protocol)` : `protocol ${was}`
+  const from = was === undefined ? `a protocol before ${CARRIED_SINCE} (it kept no record of its protocol)` : `protocol ${was}`
   if (!store.ids) {
     yield* Effect.logWarning(`shem-cluster: this store was written by ${from}; this runner runs protocol ${protocol}, but the store cannot list its entries, so the earlier protocol's working records are left, unread`)
   } else {
@@ -735,6 +740,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   // (the longest a submission may ask for, `Invocation.withRetention`)
   const maxRetention = receiptRetentionMillis(yield* ShemProvider.MaxReceiptRetention)
   checkRetentions("ShemCluster.provider", retention, maxRetention)
+  // (each actor's table of calls by key, decision 780: its bounds, `ShemProvider.CallTableBounds`, ticket 118 stage 3)
+  const tableBounds: TableBounds = checkTableBounds(yield* ShemProvider.CallTableBounds)
   /** Where submitted calls' records are found by their deadline. */
   const dueIndex: DueIndex = (store as { readonly [DUE]?: DueIndex })[DUE] ?? localDue(store)
   const together: Together = (store as { readonly [TOGETHER]?: Together })[TOGETHER] ?? ((body) => body())
@@ -848,7 +855,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       return Rpc.wrapMap(handler(request) as Effect.Effect<unknown, unknown>, (e) => Effect.tap(e, () => gate.settled))
     }])) as H
   const droppedOfProtocol = (address: { readonly entityType: string; readonly entityId: string }, tag: string, payload: Envelope | Later | TimerCancel): Effect.Effect<unknown> => Effect.gen(function* () {
-    const of = payload.p === undefined ? `a protocol before ${PROTOCOL} (it carries none)` : `protocol ${payload.p}`
+    const of = payload.p === undefined ? `a protocol before ${CARRIED_SINCE} (it carries none)` : `protocol ${payload.p}`
     const detail = `${address.entityType}(${address.entityId}) runs Shem's Cluster protocol ${PROTOCOL}, and its ${tag} message was sent at ${of}`
     let told = ""
     const wire = (() => { try { return "wire" in payload ? JSON.parse(payload.wire) as Partial<Record<string, unknown>> : undefined } catch { return undefined } })()
@@ -2184,6 +2191,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           schedule: (to, wire, at) => emit({ id: Idempotency.fresh(), to, wire, at }),
           defect,
           now: () => Date.now(),
+          tableBounds: () => tableBounds,
           // (an interrupted sleep: its on-time send stops; its persisted copy still comes, and its end is ignored)
           cancel: (to, handle) => {
             if (to.kind !== "actor") return
@@ -2634,7 +2642,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       const record = stopped ? undefined : base.issue(store.save(`~call/${handle}`, JSON.stringify({ count: 0, seen: [] } satisfies CallHead)))
       // (a receipt is durable: given once its invoke is handed to the cluster, whose message storage keeps it; given
       // before, a process ending right after it left a receipt whose invocation never ran, adversarial pass 122)
-      return Effect.andThen(made([callee, record]), Effect.as(kept((done) => invoke(d, id, message._tag, message.argument, handle, key, done, true, keyed === true ? retentionFor(asked, retention, maxRetention) : undefined), () => handedOver(id.actor, id.key)), handle))
+      return Effect.andThen(made([callee, record]), Effect.as(kept((done) => invoke(d, id, message._tag, message.argument, handle, key, done, true, keyed === true), () => handedOver(id.actor, id.key)), handle))
     }),
     // (its callee, as `submit` kept it: a caller re-attached by receipt that stops interrupts it, as on memory)
     attach: (d, method, handle, id) => {
@@ -2694,7 +2702,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     // method, key) with the calls of that key, decision 714 and ticket 141)
     trigger: (d, id, message, at, key, keyed) => Effect.suspend(() => {
       const m = methodOf(d, message._tag)
-      const wire: Wire = { t: "invoke", handle: `t-${Idempotency.fresh()}`, method: message._tag, argument: encode(m.schemas.argument, message.argument), key: key ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...(keyed === true && key !== undefined ? { keyed: retention } : {}) }
+      const wire: Wire = { t: "invoke", handle: `t-${Idempotency.fresh()}`, method: message._tag, argument: encode(m.schemas.argument, message.argument), key: key ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...(keyed === true && key !== undefined ? { scope: "" } : {}) }
       const delay = at ? Math.max(0, at.getTime() - Date.now()) : 0
       // (a call triggered at a time answers once its persisted send is saved in the message storage, as memory and SQLite keep
       // it in the store before answering: answered before, a runner stopping right after lost it, adversarial pass 123)
@@ -2742,9 +2750,10 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   }
   // (a submitted call's record saved first (`submit`), in the store every runner shares, so its `ShemCall` entity finds it
   // whenever anything comes for the call, and one that finds none knows the call has ended: ticket 16)
-  // (`keyed`: the key is the one its caller gave, kept by the actor this long after the end, decision 714)
-  const invoke = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, handle: string, key: string, done?: () => void, once = false, keyed?: number) => {
-    return send({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle }, ...(keyed !== undefined ? { keyed } : {}) }, undefined, false, done, once)
+  // (`keyed`: the key is the one its caller gave, so the actor keeps the call in its table by (method, key), decisions
+  // 714 and 780)
+  const invoke = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, handle: string, key: string, done?: () => void, once = false, keyed = false) => {
+    return send({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle }, ...(keyed ? { scope: "" } : {}) }, undefined, false, done, once)
   }
 
   /** A call from Effect code (not a receipt's): `ready` once its `Open` is handed over; `told` once its caller is done
@@ -2772,7 +2781,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     const c: OwnCall = { handle, owner, ready: Deferred.makeUnsafe<void>(), handed: false, told: false, abandoned: false, by: Date.now() + testing.startBound }
     if (stopped) return c
     const to: Address = { kind: "actor", actor: id.actor, key: id.key }
-    const wire: Wire = { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle }, ...(keyed ? { keyed: retention } : {}) }
+    const wire: Wire = { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle }, ...(keyed ? { scope: "" } : {}) }
     ordered(`c:${handle}`, callClient(handle).Open(new Envelope({ p: PROTOCOL, id: `open:${handle}`, wire: JSON.stringify({ owner: c.owner, to, invoke: wire }) }), { discard: true }), () => {
       c.handed = true
       own(c.owner)

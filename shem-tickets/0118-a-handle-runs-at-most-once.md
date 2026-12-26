@@ -7,7 +7,7 @@ area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudf
 assignee: unassigned
 created: 2026-12-21
 updated: 2026-12-25
-decisions: [518, 780, 791, 792, 796]
+decisions: [518, 780, 791, 792, 796, 804]
 resolution: null
 closed_by: null
 ---
@@ -237,3 +237,17 @@ Each check must fail on today's code. One per path and provider:
     transport has no `tableBounds`, DR-5's calls give no key, so
     `idcaller`'s snapshot has no `running`, `table` or `expires`, and
     its derived keys and salts are unchanged.
+- 2026-12-25, stage 3 (decision 804): Effect Cluster keeps the table,
+  its protocol 5 (ticket 111 took 4).
+  The provider reads `ShemProvider.CallTableBounds` and its transport
+  hands the bounds to each actor's host. The senders mark a given key
+  with `scope: ""`, not a retention, and the protocol moves to 4.
+  `test/same-key.ts` adds:
+  - CSK4: the window;
+  - CSK8: "ran" past the per-entry bound;
+  - CSK9: the watermark, through a raw delivery of an actor's request;
+  - CSK10: the table across a runner's restart.
+  `test/same-key-mutants.mjs` catches three new mutants beside the four
+  remarked. The protocol-boundary checks name the current protocol.
+  Found: an earlier protocol's snapshot's calls kept by key are dropped unnamed
+  (ticket 161, on every provider since decision 796).

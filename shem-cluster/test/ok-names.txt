@@ -104,6 +104,7 @@
 1	CSK1 cluster effect
 1	CSK1 cluster header
 1	CSK1 cluster http
+1	CSK10 cluster effect
 1	CSK2 cluster effect
 1	CSK2 cluster http
 1	CSK3 cluster effect
@@ -120,6 +121,10 @@
 1	CSK7 cluster effect
 1	CSK7 cluster header
 1	CSK7 cluster http
+1	CSK8 cluster effect
+1	CSK8 cluster header
+1	CSK8 cluster http
+1	CSK9 cluster effect
 1	CU memory, SQLite and Cluster alike
 1	Cluster limits
 1	DROP306-C an element that arrives after its stream's end is dropped on Effect Cluster
@@ -275,7 +280,10 @@
 2	cluster consistency
 1	cluster deploys
 2	cluster faults
-4	cluster same-key control
+7	cluster same-key control
+1	cluster same-key mutant bounds-default caught by CSK4 cluster http:
+1	cluster same-key mutant bounds-unread caught by CSK4 cluster effect:
+1	cluster same-key mutant bounds-unread-watermark caught by CSK9 cluster effect:
 1	cluster same-key mutant call-unmarked caught by CSK1 cluster effect:
 1	cluster same-key mutant submit-unmarked caught by CSK5 cluster effect:
 1	cluster same-key mutant timer-unmarked caught by CSK7 cluster effect:

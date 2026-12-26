@@ -1,6 +1,6 @@
 /**
  * Ticket 126 (decision 714) on Effect Cluster: the idempotency key a caller gives is one call per (actor, method, key)
- * within the receipt retention, as on every provider (code/shem/test/same-key.ts on memory and SQLite). A runner
+ * within the callee's window, as on every provider (code/shem/test/same-key.ts on memory and SQLite). A runner
  * (`ShemCluster.host` over SQLite, its HTTP routes on a port), called three ways: Effect code
  * (`Idempotency.withIdempotencyKey`), `Http.provider` over the runner's routes, and a plain `Idempotency-Key` header.
  *
@@ -9,12 +9,20 @@
  *   once `release` ends the one open watch (1), the same end; a third after the end hears 0 and the kept end, and
  *   opens nothing (`release` answers 0).
  * - CSK3 the key is per method: `next`, then `add` with the key, both run.
- * - CSK4 past the retention (300 ms here) the same key runs again.
+ * - CSK4 within the window (two calls here, `ShemProvider.CallTableBounds`) the kept end; once two later calls have
+ *   evicted it, the same key runs again (no first send given, so no watermark refuses it).
  * - CSK5 a submission with the key is the same call as a call with it.
  * - CSK6 a trigger with the key is the same call (ticket 141): two triggers of `next` and a call with one key run it
  *   once; a trigger with a call's key after its end runs nothing.
  * - CSK7 a timed call (`triggerAt`) with the key is the same call: two timers of `next` with one key, then one of
  *   `add` (100) with none due a second after them; once that has run the count is 101, one run of `next`.
+ * - CSK8 an end past the table's per-entry bound (`endBytes`, 8 bytes here) is kept only as "ran": the same key after
+ *   it hears `Unconfirmed`, and nothing runs again.
+ * - CSK9 the watermark (decision 791): with a window of one call, two calls of `next` evict the first; an `add` from an
+ *   actor (its scope and first send in its invoke, as an actor's request carries them, delivered as the cluster
+ *   delivers one) first sent before the evicted call's first send is refused unrun, and one first sent after runs.
+ * - CSK10 the table is the actor's, kept in the store: after the runner stops, a new one on the same store answers
+ *   the same key with the kept end, and nothing runs again.
  *
  * Each check's runner serves its HTTP routes on a port of its own. Every request here (Http.provider's and the plain
  * header's) goes through this process's one fetch pool, which keeps a socket open between requests. Served on one
@@ -33,6 +41,7 @@ import { join } from "node:path"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Http, Idempotency, Invocation, ShemProvider } from "shem"
+import type { TableBounds } from "shem/provider"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { portBlock } from "./ports.js"
 import { SameKey, sameKey } from "./same-key-app.js"
@@ -107,20 +116,20 @@ const headerCaller = (base: string, fallback: Caller): Caller => {
   })
   return { ...fallback, next: (id, key) => post(id, "next", key), add: (id, by, key) => post(id, "add", key, { by }), trigger }
 }
-/** Run `body` with a caller of `via` against one runner over a fresh store, its retention `retention` ms if given. */
-const withCaller = (via: Via, body: (c: Caller) => Effect.Effect<void, unknown>, retention?: number) => Effect.scoped(Effect.gen(function* () {
-  const sqlite = join(tempDir(join(tmpdir(), "shem-cluster-same-key-")), "shem.db")
+/** Run `body` with a caller of `via` against one runner over the store `sqlite` (a fresh one unless given), its
+ *  actors' tables bounded by `bounds` over the defaults; `body` also gets the runner's context. */
+const withCaller = (via: Via, body: (c: Caller, ctx: unknown) => Effect.Effect<void, unknown>, bounds?: Partial<TableBounds>, sqlite = join(tempDir(join(tmpdir(), "shem-cluster-same-key-")), "shem.db")) => Effect.scoped(Effect.gen(function* () {
   // (a check over HTTP gets an HTTP port of its own: see the header, a new origin so no earlier runner's socket is reused)
   const http = via === "effect" ? port + 1 : nextHttp++
   const base = `http://127.0.0.1:${http}`
   const app = (ShemCluster.host({ actors: [sameKey] as never, sqlite, runner: { port }, http: { port: http } }) as unknown as Layer.Layer<any, unknown, never>).pipe(Layer.provide(quiet),
-    Layer.provide(retention === undefined ? Layer.empty : Layer.succeed(ShemProvider.ReceiptRetention, Duration.millis(retention))))
+    Layer.provide(bounds === undefined ? Layer.empty : Layer.succeed(ShemProvider.CallTableBounds, { ...ShemProvider.CallTableBounds.defaultValue(), ...bounds })))
   const ctx = yield* Layer.build(app)
   const direct = effectCaller(ctx)
-  if (via === "effect") return yield* body(direct)
+  if (via === "effect") return yield* body(direct, ctx)
   const client = yield* Layer.build(ShemProvider.remote({ actors: [SameKey] }).pipe(Layer.provideMerge(Http.provider(base))) as Layer.Layer<any, unknown, never>)
   const overHttp = effectCaller(client)
-  return yield* body(via === "http" ? overHttp : headerCaller(base, overHttp))
+  return yield* body(via === "http" ? overHttp : headerCaller(base, overHttp), ctx)
 }))
 
 const csk1 = (c: Caller) => Effect.gen(function* () {
@@ -147,11 +156,12 @@ const csk3 = (c: Caller) => Effect.gen(function* () {
 })
 const csk4 = (c: Caller) => Effect.gen(function* () {
   assert.equal(yield* c.next("r", "kr"), 1)
-  // (within the retention the kept end is the first check's, under the default retention: asked here,
-  // under a retention this short, it would race the clock)
-  // (the retention, 300 ms, let pass: the law's own precondition, not a wait for a race)
-  yield* Effect.sleep("600 millis")
-  assert.equal(yield* c.next("r", "kr"), 2, "past the retention: the same key runs again")
+  assert.equal(yield* c.next("r", "ka"), 2)
+  assert.equal(yield* c.next("r", "kr"), 1, "within the window: the kept end")
+  assert.equal(yield* c.next("r", "kb"), 3)
+  assert.equal(yield* c.next("r", "kc"), 4)
+  assert.equal(yield* c.next("r", "kb"), 3, "the window holds the latest two")
+  assert.equal(yield* c.next("r", "kr"), 5, "evicted, with no first send given: the same key runs again")
 })
 const csk5 = (c: Caller) => Effect.gen(function* () {
   assert.equal(yield* c.next("s", "ks"), 1)
@@ -181,16 +191,48 @@ const csk7 = (c: Caller) => Effect.gen(function* () {
   yield* c.trigger("ta", undefined, 100, new Date(at + 1000))
   assert.equal(yield* countReaches(c, "ta", 100), 101, "two timed calls with one key: one ran")
 })
+const csk8 = (c: Caller) => Effect.gen(function* () {
+  assert.equal(yield* c.next("e", "ke"), 1, "the first call answered as it ran")
+  const again = yield* Effect.exit(c.next("e", "ke"))
+  // (the reason's tag: the error's, or, over a plain header, the one in the answer's body)
+  const reason = Exit.isFailure(again) ? (() => { const e = Cause.squash(again.cause) as { readonly reason?: { readonly _tag?: string }; readonly message?: string }; return e?.reason?._tag ?? /"reason":\{"_tag":"(\w+)"/.exec(String(e?.message))?.[1] })() : undefined
+  assert.equal(reason, "Unconfirmed", `the same key after an end kept only as "ran": Unconfirmed, not ${Exit.isSuccess(again) ? `answered ${again.value}` : Cause.pretty(again.cause).slice(0, 300)}`)
+  assert.equal(yield* c.get("e"), 1, "kept as ran: it ran once")
+})
+const csk9 = (c: Caller, ctx: unknown) => Effect.gen(function* () {
+  assert.equal(yield* c.next("m", "k1"), 1)
+  assert.equal(yield* c.next("m", "k2"), 2, "a window of one: the first call evicted")
+  // (an `add` as an actor's request carries it: its scope (the calling actor) and its first send; replied to no one)
+  const add = (handle: string, by: number, sent: number) => ShemCluster.persistedForTesting.deliver("samekey", `arg:${JSON.stringify({ id: "m" })}`, handle, { t: "invoke", handle, method: "add", argument: { by }, key: handle, replyTo: { kind: "void" }, scope: "asker/one", sent }, ShemCluster.PROTOCOL)
+  const run = <A>(e: Effect.Effect<A, unknown, any>) => Effect.provide(e, ctx as never) as Effect.Effect<A, unknown>
+  yield* run(add("wm-old", 100, 1))
+  yield* run(add("wm-new", 10, Date.now() + 3_600_000))
+  // (each wire to one actor applied in the order sent: both adds before this call)
+  assert.equal(yield* c.next("m", "k3"), 13, "an actor's request first sent before the evicted call's first send is refused unrun (100 not added), one first sent after runs (10 added)")
+})
+const csk10 = (c: Caller) => Effect.gen(function* () {
+  assert.equal(yield* c.next("p", "kp"), 1, "the first call, on the first runner")
+})
+const csk10After = (c: Caller) => Effect.gen(function* () {
+  assert.equal(yield* c.next("p", "kp"), 1, "the same key on a new runner over the same store: the kept end")
+  assert.equal(yield* c.get("p"), 1, "and nothing ran again")
+})
 
 await Effect.runPromise(Effect.gen(function* () {
   for (const via of ["effect", "http", "header"] as const) {
     yield* check(`CSK1 cluster ${via}: the same key after the end hears the kept end and runs nothing`, withCaller(via, csk1))
     if (via !== "header") yield* check(`CSK2 cluster ${via}: the same key during the run attaches to it`, withCaller(via, csk2))
     yield* check(`CSK3 cluster ${via}: the key is per method`, withCaller(via, csk3))
-    yield* check(`CSK4 cluster ${via}: past the retention the same key runs again`, withCaller(via, csk4, 300))
+    yield* check(`CSK4 cluster ${via}: within the window the kept end, evicted a second run`, withCaller(via, csk4, { count: 2 }))
     if (via !== "header") yield* check(`CSK5 cluster ${via}: a submission with the key is the same call`, withCaller(via, csk5))
     yield* check(`CSK6 cluster ${via}: a trigger with the key is the same call`, withCaller(via, csk6))
     yield* check(`CSK7 cluster ${via}: a timed call with the key is the same call`, withCaller(via, csk7))
+    yield* check(`CSK8 cluster ${via}: an end past the per-entry bound is kept as ran, the same key Unconfirmed`, withCaller(via, csk8, { endBytes: 8 }))
   }
+  yield* check("CSK9 cluster effect: an actor's request first sent before an evicted call is refused, one after runs", withCaller("effect", csk9, { count: 1 }))
+  yield* check("CSK10 cluster effect: the table outlives its runner", Effect.suspend(() => {
+    const sqlite = join(tempDir(join(tmpdir(), "shem-cluster-same-key-")), "shem.db")
+    return Effect.andThen(withCaller("effect", csk10, undefined, sqlite), withCaller("effect", csk10After, undefined, sqlite))
+  }))
 }))
 process.exit(failed ? 1 : 0)
