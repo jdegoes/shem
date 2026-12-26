@@ -49,6 +49,7 @@
     "held-bound-http": {"oks": 1, "wall": 8.3, "cpu": 2.3, "kind": "timer", "deadline": 204},
     "input-bound": {"oks": 4, "wall": 4.2, "cpu": 4.2, "kind": "cpu", "deadline": 204},
     "turn-one-commit": {"oks": 2, "wall": 26.4, "cpu": 2, "kind": "timer", "deadline": 204},
+    "frozen-writer": {"oks": 1, "wall": 41, "cpu": 2.5, "kind": "timer", "deadline": 204},
     "audit4": {"oks": 7, "wall": 33.5, "cpu": 2.6, "kind": "timer", "deadline": 204},
     "audit4-end-kill": {"oks": 2, "wall": 28.2, "cpu": 3.4, "kind": "timer", "deadline": 204},
     "audit4-killed": {"oks": 1, "wall": 37.5, "cpu": 1.6, "kind": "timer", "deadline": 204},

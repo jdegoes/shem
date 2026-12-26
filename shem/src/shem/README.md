@@ -307,8 +307,8 @@ const program = Effect.gen(function* () {
   the bound with `applies`). `test/input-bound.ts` checks it on memory and
   SQLite, and Cluster's `test/input-bound.ts` there, each with mutants that
   remove each part.
-- **A cycle of waits ends `BackpressureCycle`** (ticket 111, decision 798,
-  provisional). Two parties that each wait for room on the other's stream,
+- **A cycle of actors' waits ends `BackpressureCycle`** (ticket 111,
+  decisions 798 and 800). Two parties that each wait for room on the other's stream,
   both full, could wait for ever, as programs writing each other through
   bounded pipes do. The provider follows the waits instead: a party whose
   wait closes a cycle (each party waiting on the next, the last on it) has
@@ -316,20 +316,17 @@ const program = Effect.gen(function* () {
   `Unavailable`, reason `BackpressureCycle`, `ran: true`, whose `chain`
   names each party in order; its callee is let go, as one whose caller went
   away. An actor's turn waiting for room is a fact Shem sees, so a cycle of
-  actors ends at once. A function run is different: its element to the
-  actor calling it may wait while another fiber of the run would still
-  take its input, and Shem cannot see that fiber. So a cycle through a run
-  ends only when the run took no input across a window: from the check to
-  a re-check twice the longest pause between takes the run has shown since
-  it began (the whole time since it began, if it has taken none). A take
-  within it starts the check again. The law, plainly: a run that does slow
-  work for an element between takes, longer than twice any pause it showed
-  before, while the actor feeding it waits on its output, can be ended
-  though it would have gone on. Memory and SQLite keep this now; Effect
-  Cluster, Cloudflare and Golem take it in ticket 111's next stages.
-  `test/backpressure-cycle.ts` checks it (an acyclic chain and a slow taker
-  within its window are not ended; one past it is, the known cost), with
-  mutants.
+  actors ends at once. A cycle through a function run is not detected: it
+  waits, as programs writing each other through bounded pipes do. A run's
+  element to the actor calling it may wait while another fiber of the run
+  would still take its input, and Shem cannot see that fiber, so any rule
+  for it would end some live calls (decision 800). A caller in Effect code
+  is no party either. Memory and SQLite keep this now; Effect Cluster
+  detects it only if it can be as exact there (ticket 111), and on
+  Cloudflare and Golem, whose actors share no store to see a cycle in, a
+  cycle waits. `test/backpressure-cycle.ts` checks it (a cycle of actors
+  ended on memory and SQLite; one through a run and an acyclic chain not
+  ended), with mutants.
   Every provider keeps the output bound: memory, SQLite, Cloudflare, Effect
   Cluster and Golem (see Providers). On Golem, the platform takes a router's
   whole response whether or not the client reads and keeps it for the client
@@ -1690,8 +1687,14 @@ failed "database is locked". The store's writes wait for another
 process's lock without blocking the event loop: each is tried with no
 busy timeout and tried again after a pause (2 ms, doubling to 50 ms), in
 order, so a busy file holds the runner's output back but never answers a
-caller with "database is locked". A write of an actor or call waits no
-longer than its runner's lease of the shard: once that lapses the write
+caller with "database is locked". One file makes it a provider for one
+node (decision 799): a process stopped while it holds the file's write
+lock (a debugger, a frozen VM, `SIGSTOP`) stops every other writer, and
+each runner lets its shards go once its lease lapses, holding them again
+within 11 s of the lock's release at the defaults, with no write lost or
+doubled. A write
+of an actor or call waits no longer than its runner's lease of the
+shard: once that lapses the write
 is refused (`Fenced`) and the entity stops there. An actor or call has
 one owner at a time there too, as on Cloudflare and Golem: a runner that
 stalls past its lease (15 s, so a runner gone is noticed in about that)

@@ -448,6 +448,19 @@ fixed. [What differs between providers](/docs/providers/#what-differs-between-pr
 says which.
 
 - Every runner hosts the same actor types and functions.
+- The runners share one SQLite file: Cluster here is for one node, as
+  Shem's SQLite host is. A process stopped while it holds the file's
+  write lock (a debugger, a frozen VM, `SIGSTOP`, a pause inside a
+  commit) stops every other writer on the file, the runners' heartbeats
+  and lock refreshes among them, since SQLite cannot take the lock back.
+  Past the lease less its margin (12 s at the default 15 s lease) each
+  runner lets its shards go and refuses their writes, so nothing unsafe
+  is written. Once the process lets the lock go, every runner holds its
+  shards again within 11 s at the defaults (a probe of the lock storage
+  each second, the release and reacquisition of the shards, and three
+  statements given the lease's 3 s margin each), and no write is lost
+  or doubled. A platform
+  limit.
 - A caller holds at most 10,000 unread elements or 8,000,000
   characters, as on every provider
   ([What a caller holds](/docs/guides/streaming/#what-a-caller-holds)):
@@ -465,9 +478,10 @@ says which.
   sender with no room marks its wait and is woken by a persisted
   message. A function run streaming to an actor waits for it the same
   way.
-- A cycle of parties each waiting for room on the other's stream still
+- A cycle of actors each waiting for room on the other's stream still
   waits for ever here; memory and SQLite end it `BackpressureCycle`,
-  and this provider takes that next (ticket 111).
+  and this provider detects it only if it can be as exact here
+  (ticket 111). A cycle through a function run waits on every provider.
 - An attachment waiting through one runner's HTTP port answers
   `409 {"interrupted": true}` when its call is cancelled through
   another's, and a runner's port answers a request sent on a pooled

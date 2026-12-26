@@ -223,7 +223,11 @@ what you get.
   filesystem SQLite trusts) and host the same actor types; a killed
   runner's actors resume once its shard locks expire (fifteen seconds by
   default), and a runner only stalled that long is fenced: it writes
-  nothing more of what it held.
+  nothing more of what it held. It is for one node: a process stopped
+  while it holds the file's write lock (a debugger, a frozen VM,
+  `SIGSTOP`) stops every other writer on the file, since SQLite cannot
+  take the lock back, and each runner lets its shards go once its lease
+  lapses; they are held again within seconds of the lock's release.
 - Effect Cluster takes a process whose calls from Effect code wait as
   gone once it has not renewed its lease for ten seconds, and no runner
   can tell a process gone from one only stalled that long (a GC pause,
@@ -362,9 +366,10 @@ What a callee holds of its input is bounded on memory, SQLite and
 Effect Cluster, and on Cloudflare and Golem in ticket 111's next stages
 (see
 [What a callee holds of its input](/docs/guides/streaming/#what-a-callee-holds-of-its-input)).
-A cycle of parties waiting on each other's streams ends
-`BackpressureCycle` on memory and SQLite, and on the other providers in
-ticket 111's next stages (see
+A cycle of actors waiting on each other's streams ends
+`BackpressureCycle` on memory and SQLite, and on Effect Cluster only if
+it can be seen as exactly there (ticket 111); on Cloudflare and Golem,
+and through a function run anywhere, a cycle waits (decision 800; see
 [When two parties wait on each other](/docs/guides/streaming/#when-two-parties-wait-on-each-other)).
 
 [t13]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0013-deploying-new-code-while-work-is-in-flight-has-no-story.md

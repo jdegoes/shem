@@ -197,18 +197,17 @@ Laws:
 
 - A cycle of actors ends at once: an actor's turn waiting for room is a
   fact the provider sees.
-- A cycle through a function run ends only if the run took none of its
-  input across a window: twice the longest pause between takes the run
-  has shown since it began. Any take starts the check again.
-- So a run that takes at its own pace is never ended. A run that does
-  slow work between takes, longer than twice any pause it showed
-  before, while the actor feeding it waits on its output, can be ended
-  though it would have gone on. That is the cost of not hanging.
+- A cycle through a function run is not detected, and waits, as
+  programs writing each other through bounded pipes do. A run may take
+  its input in a fiber the provider cannot see, so no rule could tell a
+  stuck run from a slow one without ending some live calls. A caller in
+  Effect code is no party either.
 - A chain of waits that ends at a party waiting on nobody is no cycle,
   and nothing ends.
 
-Memory and SQLite keep this now; Effect Cluster, Cloudflare and Golem
-take it next (ticket 111). The decision is provisional (decision 798).
+Memory and SQLite keep this now. Effect Cluster detects it only if it
+can be as exact there (ticket 111). On Cloudflare and Golem, whose
+actors share no store to see a cycle in, a cycle waits (decision 800).
 
 A caller that goes away holds nothing from then on, so a producer
 waiting on it goes on at once; its call is interrupted as usual. One

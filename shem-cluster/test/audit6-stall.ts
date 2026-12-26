@@ -13,9 +13,10 @@
  * function `a6gate`, answering only once this test opens its gate. Each case, by handshakes:
  *
  * 1. the call's record and the caller's lease are saved, and the function runs;
- * 2. the caller is stopped (SIGSTOP), and its poll waiting at the record is answered (so no poll can carry the end to
- *    it: the record's runner counts them, `testing.polls`, and answers each within 500 ms, `testing.pollWait`, rather
- *    than 10 s, which is as long as the lease lives);
+ * 2. the caller is stopped (SIGSTOP), outside the file's write lock (probed, `stop-outside-lock.ts`; ticket 159), and
+ *    its poll waiting at the record is answered (so no poll can carry the end to it: the record's runner counts them,
+ *    `testing.polls`, and answers each within 500 ms, `testing.pollWait`, rather than 10 s, which is as long as the
+ *    lease lives);
  * 3. the gate is opened: the call ends, its end in the record;
  * 4. the record takes the caller as gone (its lease removed) and fences the call (the record marked `fenced`, or, on
  *    the code before, collected).
@@ -37,6 +38,7 @@ import { ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { gate, gates, log as ran, work } from "./audit6-app.js"
 import { portBlock } from "./ports.js"
+import { stopOutsideWriteLock } from "./stop-outside-lock.js"
 import { tempDir } from "./temp.js"
 
 /** The hold of the killed case (the provider's own is 15 minutes). */
@@ -92,7 +94,10 @@ const stalledAfterItsEnd = (testing: Testing, tag: string) => Effect.gen(functio
   // 2. (stopped, and the poll it left waiting answered: none can carry the end to it)
   const polls = () => testing.polls!.get(handle) ?? { waiting: 0, answered: 0, ended: 0 }
   const before = polls().answered
-  child.kill("SIGSTOP")
+  // (stopped outside the file's write lock, `stop-outside-lock.ts`: stopped holding it, the caller would freeze every
+  // writer on the file, this runner's heartbeat among them, and its shards would lapse, ticket 159)
+  const retries = yield* stopOutsideWriteLock(child, sqlite)
+  console.log(`# call ${tag}'s caller stopped outside the file's write lock, after ${retries} stop(s) retried`)
   assert.ok(yield* until(() => polls().waiting === 0 && polls().answered > before, 30_000), `the control: the poll waiting for call ${tag} was never answered (${JSON.stringify(polls())})`)
   // 3. (the call ends, its end in the record)
   gates.get(tag)!()

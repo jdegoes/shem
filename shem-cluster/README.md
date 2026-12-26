@@ -613,8 +613,13 @@ saved (in process), and one killed with its calls waiting
 before its `Run` (`audit4-orphan.ts`). `test/audit5-stall.ts` holds
 the fifth audit's: a caller process stopped (`SIGSTOP`) past its lease
 and resumed hears interruption, its invocation interrupted too, never
-run to its end, and nothing of the call kept. `test/audit6-stall.ts`
-holds the sixth audit's: a caller process stopped past its lease after
+run to its end, and nothing of the call kept; the caller is stopped
+only outside the file's write lock (probed from the test's own
+connection; `A5_FORCE_HOLD=1` makes the caller hold it, and the probe
+retry). `test/frozen-writer.ts` FW1 checks the limit that probe keeps
+out (Limits, below). `test/audit6-stall.ts`
+holds the sixth audit's: a caller process stopped past its lease
+(outside the file's write lock too, `test/stop-outside-lock.ts`) after
 its call ended (a function the test lets answer once the caller's
 waiting poll has been answered, so no poll carries the end to it) hears
 the end when it resumes, not interruption, and the record is collected
@@ -1079,15 +1084,38 @@ the marks had added a commit an element on every input hop.
 `node:sqlite`, and `test/turn-one-commit-mutants.mjs` makes each write
 alone again, each caught, with a self-test.
 
-A cycle of parties each waiting on the other's stream is ended
-`BackpressureCycle` on memory and SQLite (decision 798, provisional);
-this provider takes it in ticket 111's next stage, and until then such a
-cycle waits for ever.
+A cycle of actors each waiting on the other's stream is ended
+`BackpressureCycle` on memory and SQLite (decisions 798 and 800); this
+provider detects it only if it can be as exact here, in the store
+transaction of the wait (ticket 111), and until then such a cycle waits
+for ever. A cycle through a function run waits on every provider.
 
 ## Limits
 
 - Every runner hosts the same actor types and functions: an actor's
   entity, or a function call's, runs on whichever runner holds its shard.
+- Cluster on SQLite is for one node, as Shem's SQLite host is (decision
+  799). A process stopped while it holds the file's write lock (a
+  debugger, a frozen VM, `SIGSTOP`, a pause inside a commit) stops every
+  other writer on the file, the runners' heartbeats and lock refreshes
+  among them: SQLite cannot take the lock back, and the kernel holds it
+  until the process resumes or dies. Past the lease less its margin
+  (12 s at the default 15 s lease) each runner lets its shards go and
+  refuses their writes (fencing). Once the process lets the lock go,
+  every runner holds its shards again within 11 s at the defaults:
+  Effect Cluster, having marked its lock storage unhealthy, probes it
+  each `shardLockRefreshInterval` (1 s) and finds it healthy once a
+  heartbeat ends; it then releases the shards (answered within half an
+  interval), and its acquisition loop's next pass
+  (`entityMessagePollInterval`, 0.5 s) takes them again. Those three
+  statements (heartbeat, delete, acquire) each get the lease's margin
+  (3 s) on a file the freeze left busy. No write is lost or
+  doubled. `test/frozen-writer.ts` FW1 checks it, with a mutant
+  (a runner that never takes back a shard it let go). The stalled-caller
+  tests (`test/audit5-stall.ts`, `test/audit6-stall.ts`) stop their
+  callers only outside the file's write lock, probed from their own
+  connection, so the limit does not stand in for the laws they check
+  (ticket 159).
 - Shem's `Store` is a SQLite file the runners share: one machine, or a
   shared filesystem SQLite trusts. Across machines,
   `runner`'s pieces take any SQL database for the cluster

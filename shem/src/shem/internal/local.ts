@@ -169,8 +169,6 @@ type Delivery = readonly [Address, Wire, string?]
 // applied, so a read lets one turn go, not every message behind it tried and parked again, which was quadratic)
 // (`at`: the actor whose turns wait, for the cycle check, `cycleFrom`)
 type RoomWait = { need: ReadonlyMap<string, { readonly count: number; readonly chars: number }>; readonly wires: Array<Delivery>; trying?: Delivery; readonly at?: Extract<Address, { kind: "actor" }> }
-/** A function run as a party of the wait-for graph (`cycleFrom`), by its call's handle. */
-const RUN = "\u0002"
 /** A stream an actor's turns send on, as `RoomWait.need` names it: its input to a request it made (`in`), or its
  *  output to an actor calling it (`out`), by the invocation's handle (`bounds.ts`). */
 const streamKey = (dir: "in" | "out", handle: string) => `\u0001${dir}\u0000${handle}`
@@ -259,15 +257,9 @@ export class LocalSystem {
   private roomParked = false
   /** Deliveries whose sender waits until each is applied (a function run's elements, `Executor`). */
   private readonly whenApplied = new WeakMap<Delivery, () => void>()
-  /** Wait-for cycles (ticket 111, `cycleFrom`): whom each bounded stream goes to; the runs whose element to their
-   *  actor caller waits to be applied (by the call's handle); what each run has taken (its generation, `gen`, moved on
-   *  by every take, and the longest pause it has shown between takes, from its start); the cycle checks waiting out
-   *  their window, by the wait they start from; and the ends a cycle check made, which do not wait behind the room
-   *  waits of their request. */
+  /** Wait-for cycles of actors' turns (ticket 111, `cycleFrom`; decision 800): whom each bounded stream goes to; and the
+   *  ends a cycle check made, which do not wait behind the room waits of their request. */
   private readonly streamTo = new Map<string, Address>()
-  private readonly runEmits = new Map<string, { readonly to: Address; readonly d: Delivery }>()
-  private readonly runTakes = new Map<string, { readonly name: string; readonly start: number; last?: number; longest: number; gen: number }>()
-  private readonly cycleChecks = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly cycleEnds = new WeakSet<Wire>()
   /** Elements sent on a bounded stream, each with whom to tell once its receiver has applied it (`bounds.ts`): a turn of
    *  the receiving actor saved, a function run took it, or it was dropped, its invocation over. Not once it waits (for
@@ -547,7 +539,6 @@ export class LocalSystem {
    *  the store a new one is using). */
   stop(): void {
     this.stopped = true
-    for (const t of this.cycleChecks.values()) clearTimeout(t); this.cycleChecks.clear()
     for (const h of this.handles.values()) clearTimeout(h); this.handles.clear(); this.timers.clear(); this.firing.clear(); this.triggered.clear()
     if (this.dropRetry !== undefined) { clearTimeout(this.dropRetry); this.dropRetry = undefined }
     if (this.clientsRetry !== undefined) { clearTimeout(this.clientsRetry); this.clientsRetry = undefined }
@@ -1032,31 +1023,17 @@ export class LocalSystem {
   private streamEnded(handle: string): void {
     for (const dir of ["in", "out"] as const) { const key = streamKey(dir, handle); this.streamTo.delete(key); if (this.streams.delete(key)) this.roomChanged(key) }
   }
-  /** The run of call `handle` took an element: its generation moves on, and the pause since its last take (or its start)
-   *  counts toward the longest it has shown (`checkCycle`'s window). */
-  private took(handle: string): void {
-    const t = this.runTakes.get(handle)
-    if (t === undefined) return
-    const now = Date.now()
-    t.longest = Math.max(t.longest, now - (t.last ?? t.start)); t.last = now; t.gen++
-  }
   /** The party of the wait-for graph that a receiver of a stream of call `handle` is: an actor's turns on the call (its
-   *  room wait's key), or a function run (`RUN`); a caller in Effect code is none (what it does is its own). */
+   *  room wait's key). A function run is none, nor a caller in Effect code: what each does meanwhile (a run's other
+   *  fibers, whether it would take its input) Shem cannot see, so a cycle through one is not detected and waits, as a
+   *  cycle of bounded pipes does (decision 800). */
   private partyOf(to: Address, handle: string): string | undefined {
-    if (to.kind === "actor") return `${keyOf({ actor: to.actor, key: respelled(this.impls.get(to.actor)?.definition, to.key) })}\u0000${handle}`
-    return to.kind === "function" ? RUN + handle : undefined
+    return to.kind === "actor" ? `${keyOf({ actor: to.actor, key: respelled(this.impls.get(to.actor)?.definition, to.key) })}\u0000${handle}` : undefined
   }
   /** Whom party `p` waits on, and through which stream (`via`, `streamKey`). An actor's turn parked for room (not one
    *  being tried again: that one is going) waits on each receiver of a stream between parties it lacks room on, which
-   *  makes room only by applying what its turns on the call hold. A function run waits on the actor it answers while its
-   *  element to it waits to be applied; whether it would take its input meanwhile Shem cannot see, so that edge is
-   *  confirmed over a window (`checkCycle`). */
-  private waitsOn(p: string): ReadonlyArray<{ readonly next: string; readonly via?: string }> {
-    if (p.startsWith(RUN)) {
-      const h = p.slice(RUN.length), e = this.runEmits.get(h)
-      const next = e === undefined ? undefined : this.partyOf(e.to, h)
-      return next === undefined ? [] : [{ next }]
-    }
+   *  makes room only by applying what its turns on the call hold. */
+  private waitsOn(p: string): ReadonlyArray<{ readonly next: string; readonly via: string }> {
     const w = this.roomWaits.get(p)
     if (w === undefined || w.trying !== undefined) return []
     const out: Array<{ readonly next: string; readonly via: string }> = []
@@ -1085,37 +1062,15 @@ export class LocalSystem {
     }
     return go(start, [start])
   }
-  /** Party `start` began to wait: if that closed a cycle of waits, the cycle is ended (`endCycle`). One of actors' turns
-   *  alone at once: each edge is a fact. One through a function run once every run on it has taken nothing over a
-   *  window: from this probe to a re-check, twice the longest pause between takes the run has shown since it began (the
-   *  whole time since it began, if it has taken nothing); a take within it moves the run's generation on, and, the
-   *  cycle still there, the check begins again. So a run that takes at its own pace is never ended; one that pauses
-   *  past twice its longest pause, with its own caller waiting on it, is (the guide's law). */
+  /** Party `start` began to wait: if that closed a cycle of actors' turns, the cycle is ended (`endCycle`), at once:
+   *  each edge is a fact the provider sees whole. */
   private checkCycle(start: string): void {
-    if (this.stopped || this.cycleChecks.has(start)) return
+    if (this.stopped) return
     const chain = this.cycleFrom(start)
-    if (chain === undefined) return
-    const runs = chain.filter((p) => p.startsWith(RUN)).map((p) => p.slice(RUN.length))
-    if (runs.length === 0) return this.endCycle(start, chain)
-    const gens = runs.map((h) => this.runTakes.get(h)?.gen)
-    const now = Date.now()
-    const window = Math.max(...runs.map((h) => { const t = this.runTakes.get(h); return t === undefined ? 0 : 2 * (t.longest > 0 ? t.longest : now - t.start) }))
-    const timer = setTimeout(() => {
-      this.cycleChecks.delete(start)
-      if (this.stopped) return
-      const again = this.cycleFrom(start)
-      if (again === undefined) return
-      const still = again.filter((p) => p.startsWith(RUN)).map((p) => p.slice(RUN.length))
-      const quiet = still.every((h) => { const i = runs.indexOf(h); return i >= 0 && this.runTakes.get(h)?.gen === gens[i] })
-      if (quiet) return this.endCycle(start, again)
-      this.checkCycle(start)
-    }, window)
-    ;(timer as { unref?: () => void }).unref?.()
-    this.cycleChecks.set(start, timer)
+    if (chain !== undefined) this.endCycle(start, chain)
   }
   /** A party in words, for `BackpressureCycle`'s chain. */
   private partyName(p: string): string {
-    if (p.startsWith(RUN)) { const h = p.slice(RUN.length); return `function ${this.runTakes.get(h)?.name ?? "?"} (run of call ${h})` }
     const at = this.roomWaits.get(p)?.at
     const h = p.slice(p.indexOf("\u0000") + 1)
     return at === undefined ? `actor ${p.slice(0, p.indexOf("\u0000"))} (call ${h})` : `actor ${keyOf(at)} (call ${h})`
@@ -1127,20 +1082,14 @@ export class LocalSystem {
     const names = chain.map((p) => this.partyName(p))
     const reason = { _tag: "BackpressureCycle" as const, chain: [...names, names[0]!] }
     const next = chain[1] ?? start
-    let caller: Address | undefined, callee: Address | undefined, handle: string
-    if (start.startsWith(RUN)) {
-      handle = start.slice(RUN.length)
-      caller = this.runEmits.get(handle)?.to
-      callee = { kind: "function", name: this.runTakes.get(handle)?.name ?? "" }
-    } else {
-      const via = this.waitsOn(start).find((e) => e.next === next)?.via
-      const st = via === undefined ? undefined : streamOf(via)
-      const at = this.roomWaits.get(start)?.at
-      if (st === undefined || at === undefined || via === undefined) return
-      handle = st.handle
-      const other = this.streamTo.get(via)
-      if (st.dir === "in") { caller = at; callee = other } else { caller = other; callee = at }
-    }
+    const via = this.waitsOn(start).find((e) => e.next === next)?.via
+    const st = via === undefined ? undefined : streamOf(via)
+    const at = this.roomWaits.get(start)?.at
+    if (st === undefined || at === undefined || via === undefined) return
+    const handle = st.handle
+    const other = this.streamTo.get(via)
+    let caller: Address | undefined, callee: Address | undefined
+    if (st.dir === "in") { caller = at; callee = other } else { caller = other; callee = at }
     if (caller === undefined || callee === undefined) return
     this.fork(Effect.logWarning(`shem: a wait-for cycle ended, its call ${handle} ended for its caller: ${names.join(" -> ")} -> ${names[0]}`))
     const end: Wire = { t: "end", handle, exit: unavailableExit(callee.kind === "function" ? "function" : "actor", callee.kind === "function" ? callee.name : callee.kind === "actor" ? callee.actor : "", reason, true), toCaller: true }
@@ -1454,7 +1403,7 @@ export class LocalSystem {
           // anything but room, as before; one waiting for room tells it when it is applied in the end)
           if (!this.roomParked) {
             const f = this.whenApplied.get(next)
-            if (f !== undefined) { this.whenApplied.delete(next); if ("handle" in next[1] && this.runEmits.get(next[1].handle)?.d === next) this.runEmits.delete(next[1].handle); f() }
+            if (f !== undefined) { this.whenApplied.delete(next); f() }
           }
           // (a message tried again, done with but for room: the next behind it is tried)
           if (!this.roomParked) this.triedApplied(next)
@@ -1538,8 +1487,6 @@ export class LocalSystem {
     if (waiting) {
       const d = this.delivering ?? [to, wire, kept]
       waiting.wires.push(d); this.roomParked = true
-      // (a run's element waiting behind its actor's room wait: the run waits on the actor, which may close a cycle)
-      if (wire.t === "element" && wire.toCaller && this.runEmits.get(wire.handle)?.d === d) this.checkCycle(RUN + wire.handle)
       return then(true)
     }
     /** A delivery whose turn the store refused (at once, or late): held, with the actor's later ones behind it, and
@@ -1696,8 +1643,6 @@ export class LocalSystem {
             // (an element to an actor: the run waits until it is applied, so a run whose actor's turn waits for room for a
             // caller's elements waits too, as on Cloudflare, `bounds.ts`)
             const applied = answer.t === "element" && wire.replyTo.kind === "actor" ? new Promise<void>((resolve) => { this.whenApplied.set(d, resolve) }) : undefined
-            if (applied !== undefined) this.runEmits.set(wire.handle, { to: wire.replyTo, d })
-            if (answer.t === "end") { this.runEmits.delete(wire.handle); this.runTakes.delete(wire.handle) }
             this.queue.push(d); this.run()
             return applied
           })
@@ -1706,7 +1651,7 @@ export class LocalSystem {
           // (and one that ended so is no missing implementation: that defect was logged for every call answered at once,
           // adversarial pass 112; the executor reports a missing one itself)
           if (!port) { this.defect(`no implementation for function ${wire.name}`); return false }
-          if (!over) { this.functionPorts.set(wire.handle, port); this.runTakes.set(wire.handle, { name: wire.name, start: Date.now(), longest: 0, gen: 0 }) }
+          if (!over) this.functionPorts.set(wire.handle, port)
           // (a kept call stays kept until its end, released above)
           return kept !== undefined
         } else if (wire.t === "element") {
@@ -1715,11 +1660,10 @@ export class LocalSystem {
           const a = this.acks.get(wire)
           if (port !== undefined) {
             if (a !== undefined) this.acks.delete(wire)
-            const h = wire.handle
-            port.send(wire.value, () => { this.took(h); if (a !== undefined) { this.notices.push(a); this.notify() } })
+            port.send(wire.value, a === undefined ? undefined : () => { this.notices.push(a); this.notify() })
           }
         }
-        else if (wire.t === "end") { this.functionPorts.get(wire.handle)?.interrupt(); this.functionPorts.delete(wire.handle); this.runEmits.delete(wire.handle); this.runTakes.delete(wire.handle) }
+        else if (wire.t === "end") { this.functionPorts.get(wire.handle)?.interrupt(); this.functionPorts.delete(wire.handle) }
         return false
       }
       case "client": {

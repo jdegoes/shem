@@ -1,28 +1,26 @@
 /**
- * Wait-for cycles under the bounds on memory and SQLite (ticket 111): two parties each waiting for room on the other's
+ * Wait-for cycles under the bounds on memory and SQLite (ticket 111): two actors each waiting for room on the other's
  * stream wait for ever, so the provider finds the cycle and ends the wait that closed it, `Unavailable`
- * `BackpressureCycle`, naming the chain (`internal/local.ts`, `cycleFrom`). Each check streams elements of 500,000
+ * `BackpressureCycle`, naming the chain (`internal/local.ts`, `cycleFrom`). A cycle through a function run is not
+ * detected and waits (decision 800: a run's other fibers are invisible to the provider). Each check streams elements of 500,000
  * characters (16 fill a stream's 8,000,000) through an actor that, for each element its callee answers, sends it two
  * more (so its stream to the callee fills, and then the callee's to it):
  * - BC1 (memory) and BC2 (SQLite): an actor and an echoing actor: a cycle of actors' turns, ended at once; the actor's
  *   request ends `BackpressureCycle`, the chain naming both.
  * - BC3: an actor and a function run that answers each element before it takes the next: the run's element waits on
- *   the actor, the actor's turn on the run's input; the run takes nothing more, so the cycle is ended, the chain naming
- *   the run.
+ *   the actor, the actor's turn on the run's input, a cycle through a run: not ended, it waits.
  * - BC4, acyclic (self-test): an actor feeding a run that takes nothing and answers nothing: the actor waits on the
  *   run, the run on nobody: not ended.
- * - BC5, a slow taker within the window (self-test): a run that takes in a fiber of its own, slowly (its first take
- *   after 300 ms, then one each 20 ms), answering from another: each time its element waits on the actor and the actor
- *   on it, it takes within twice its longest pause, so it is never ended; it takes 60.
- * - BC6, the known cost: the same run, but after 20 quick takes it pauses 3 s, past twice its longest pause, while its
- *   actor waits on it: it is ended, the chain naming it, though it would have taken again.
+ * - BC5, acyclic through two actors (self-test): an actor feeding a relay actor that feeds that run: the actor waits on
+ *   the relay, a party, whose turns wait on the run, none: a chain of two parties ending at a party waiting on nobody,
+ *   not ended.
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Effect, Exit, Fiber, Layer, Logger, Queue, Schema } from "effect"
+import { Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
 import type { Pull } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Call, Fn, Method, ShemProvider } from "../src/shem/index.js"
@@ -48,31 +46,16 @@ const seq = Fn.implement(Seq)(() => Ch.fromTransform((upstream: Pull.Pull<string
 /** Takes nothing, answers nothing. */
 const Hold = Fn.define("bchold", { receives: Schema.String, emits: Schema.String, result: Schema.Number })
 const hold = Fn.implement(Hold)(() => Ch.fromTransform(() => Effect.succeed(Effect.never)) as never)
-/** Takes in a fiber of its own, pausing `pause(i)` ms before its `i`th take, and answers what it took from another. */
-const slow = { pause: (_i: number) => 0, took: 0 }
-const Slow = Fn.define("bcslow", { receives: Schema.String, emits: Schema.String, result: Schema.Number })
-const slowImpl = Fn.implement(Slow)(() => Ch.fromTransform((upstream: Pull.Pull<string, unknown, unknown>, scope) => Effect.gen(function* () {
-  const q = yield* Queue.unbounded<string>()
-  const taker = Effect.forever(Effect.gen(function* () {
-    yield* Effect.sleep(`${slow.pause(slow.took)} millis`)
-    const v = yield* upstream
-    slow.took++
-    yield* Queue.offer(q, v)
-  }))
-  yield* Effect.forkIn(Effect.ignore(taker), scope)
-  return Queue.take(q)
-})) as never)
-
 /** An actor that sends what its caller sends to its call `c`, and two elements back for each `c` answers; its caller
  *  hears how `c` ended (`String(outcome)`). */
-const pump = <D extends Parameters<typeof Call.one>[0]>(name: string, callee: D, to: (argument: string) => unknown) => {
+const pump = <D extends Parameters<typeof Call.one>[0]>(name: string, callee: D, to: (argument: string) => unknown, arg?: unknown) => {
   const Def = Actor.define(name, { make: { name: Schema.String }, methods: { go: { argument: Schema.String, receives: Schema.String, result: Schema.String } } })
   const impl = Actor.implement(Def)({
     methods: {
       go: Method.implement(Def.methods.go)({
         calls: { c: Call.one(callee) },
         on: {
-          start: ({ argument, request }: any) => [request.c(undefined, to(argument))],
+          start: ({ argument, request }: any) => [request.c(arg, to(argument))],
           received: ({ element, calls, send }: any) => calls.c ? [send(calls.c, element)] : [],
           emitted: { c: ({ element, calls, send }: any) => calls.c ? [send(calls.c, element), send(calls.c, element)] : [] },
           response: { c: ({ response, succeed }: any) => [succeed(String(response))] }
@@ -85,12 +68,13 @@ const pump = <D extends Parameters<typeof Call.one>[0]>(name: string, callee: D,
 const loop = pump("bcloop", Echo.methods.echo, (argument) => Actor.idFor(Echo)({ name: argument }))
 const pseq = pump("bcpseq", Seq, () => undefined)
 const phold = pump("bcphold", Hold, () => undefined)
-const pslow = pump("bcpslow", Slow, () => undefined)
+/** Feeds `phold` (its `go("")`, on the actor named by its argument), a relay to the run that takes nothing. */
+const prelay = pump("bcprelay", phold.Def.methods.go as never, (argument) => Actor.idFor(phold.Def as never)({ name: argument }), "")
 
 const server = (store?: Layer.Layer<ShemProvider.Store>) => {
   const hosted = Layer.mergeAll(ShemProvider.host(echo, loop.impl as never),
     ShemProvider.host(pseq.impl as never).pipe(Layer.provide(seq)), ShemProvider.host(phold.impl as never).pipe(Layer.provide(hold)),
-    ShemProvider.host(pslow.impl as never).pipe(Layer.provide(slowImpl)))
+    ShemProvider.host(prelay.impl as never))
   return (store ? hosted.pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(store)) : hosted.pipe(Layer.provideMerge(ShemProvider.memory))).pipe(Layer.provide(quiet))
 }
 const on = <A>(store: boolean, body: Effect.Effect<A, unknown, ShemProvider.ShemProvider>) =>
@@ -121,7 +105,11 @@ const bcActors = (store: boolean) => on(store, Effect.scoped(Effect.gen(function
 })))
 const bc3 = on(false, Effect.scoped(Effect.gen(function* () {
   const f = yield* started(pseq, "a", "")
-  return yield* endedForCycle(f, ["actor bcpseq/", "function bcseq"], "30 seconds")
+  // (the run's element waits on the actor once the actor's stream back is full, and the actor's turn on the run's input
+  // once its own is: many rounds of turns, still open)
+  for (let i = 0; i < 200; i++) yield* turns
+  assert.ok(f.pollUnsafe() === undefined, `a cycle through a function run was ended: ${String(f.pollUnsafe())}`.slice(0, 400))
+  return "an actor and a run each waiting on the other; not ended, it waits"
 })))
 const bc4 = on(false, Effect.scoped(Effect.gen(function* () {
   const input = Effect.sync(() => item(0)) as Pull.Pull<string, never, void>
@@ -134,31 +122,21 @@ const bc4 = on(false, Effect.scoped(Effect.gen(function* () {
   return "the actor waits on a run that waits on nobody; not ended"
 })))
 const bc5 = on(false, Effect.scoped(Effect.gen(function* () {
-  slow.took = 0
-  slow.pause = (i) => i === 0 ? 300 : 20
-  const f = yield* started(pslow, "a", "")
-  while (slow.took < 60) {
-    yield* Effect.sleep("20 millis")
-    const done = f.pollUnsafe()
-    if (done !== undefined) assert.fail(`a run that takes within its window was ended, after ${slow.took} takes: ${String(done)}`.slice(0, 400))
-  }
-  return `took ${slow.took}, never ended`
+  const input = Effect.sync(() => item(0)) as Pull.Pull<string, never, void>
+  const call = (Actor.client(prelay.Def as never) as any)({ name: "a" }).go("r")
+  const pull = (yield* Ch.toTransform(call as import("effect").Channel.Channel<never, unknown, string, string, never, void>)(input as never, yield* Effect.scope)) as Effect.Effect<never, unknown>
+  const f = yield* Effect.forkScoped(pull)
+  // (the relay's turns wait on the run once its stream holds 16, and the actor on the relay once its own does: many
+  // rounds of turns, still open)
+  for (let i = 0; i < 400; i++) yield* turns
+  assert.ok(f.pollUnsafe() === undefined, `an acyclic chain was ended: ${String(f.pollUnsafe())}`.slice(0, 400))
+  return "the actor waits on a relay that waits on a run that waits on nobody; not ended"
 })))
-const bc6 = on(false, Effect.scoped(Effect.gen(function* () {
-  slow.took = 0
-  slow.pause = (i) => i === 20 ? 3000 : 0
-  const f = yield* started(pslow, "b", "")
-  const why = yield* endedForCycle(f, ["actor bcpslow/", "function bcslow"], "30 seconds")
-  assert.equal(slow.took, 20, `ended during its pause, at 20 takes (took ${slow.took})`)
-  return why
-})))
-
 await Effect.runPromise(Effect.gen(function* () {
   yield* check("BC1 memory: an actor and an echo, each waiting on the other's stream, end BackpressureCycle", bcActors(false))
   yield* check("BC2 SQLite: an actor and an echo, each waiting on the other's stream, end BackpressureCycle", bcActors(true))
-  yield* check("BC3 memory: an actor and a run that answers before it takes, each waiting on the other, end BackpressureCycle", bc3)
+  yield* check("BC3 memory: an actor and a run that answers before it takes, each waiting on the other, are not ended: a cycle through a run waits", bc3)
   yield* check("BC4 memory, self-test: an actor waiting on a run that waits on nobody is not ended", bc4)
-  yield* check("BC5 memory, self-test: a run taking within twice its longest pause is never ended", bc5)
-  yield* check("BC6 memory, the known cost: a run pausing past twice its longest pause, its actor waiting on it, is ended", bc6)
+  yield* check("BC5 memory, self-test: an actor waiting on a relay actor that waits on a run waiting on nobody is not ended", bc5)
 }))
 if (failed) process.exit(1)

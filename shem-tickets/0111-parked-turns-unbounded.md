@@ -234,3 +234,22 @@ the same heartbeat errors and no SIGSTOP, are ticket 113's fsync
 starvation. The coordinator ruled so. John's decision 799 makes it a stated
 limit of one SQLite file, not engineered around; the test's
 determinism, the limit and the recovery after resume are ticket 159.
+
+## Cycles through a run: the window rule removed (decision 800, 2026-12-25)
+
+John's decision 800 keeps detection only where it is exact and cheap:
+cycles of actors' turns on memory and SQLite. Decision 798's window
+for function runs is removed from `internal/local.ts`: the run party
+(`RUN`), `runEmits`, `runTakes`, `took` and the timed re-check. A run
+is now no party of the wait-for graph, like a caller in Effect code, so
+a cycle through one waits. In `test/backpressure-cycle.ts`, BC3 now
+checks that a cycle through a run is not ended, and BC5 and BC6 (the
+window's slow taker and its known cost) are gone. In the mutants,
+window-ignored is replaced by run-as-party: a run counted a party, so
+the cycle through it is ended, which BC3 catches. The self-test is now
+dead-end-as-cycle judged by BC1. The guide, the website's streaming
+guide and provider pages, and the Cluster README say a cycle through
+a run waits. Cluster's
+detection is built only if it is as exact there; on Cloudflare and
+Golem a cycle waits and is documented as waiting (the coordinator
+accepted that assessment).
