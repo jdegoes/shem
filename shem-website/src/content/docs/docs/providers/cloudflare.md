@@ -141,7 +141,9 @@ its log as a line `shem-event {...}`, and `shem events --wrangler
 <worker>` reads them through `wrangler tail <worker> --format json`
 (Wrangler may sample a busy Worker's log, so lines can be missing
 there). Under `cloudflare-local` those lines are kept off the
-command's output.
+command's output, and so are workerd's own diagnostics (its `warning:`
+lines, such as NOSENTRY), which go to `.shem/cloudflare-runtime.log` in
+the application's home.
 [`shem history`](/docs/guides/cli/#turn-by-turn-shem-history)
 (`GET /<actor>/<key>/history`) answers 501 (exit 5): an object keeps
 its actor's latest snapshot, not a history of its turns.

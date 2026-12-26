@@ -203,12 +203,15 @@ not change them.
   objects were key-value-backed, is refused (exit 2): a storage type
   cannot change once it exists, so move the folder aside
   (`mv .shem/cloudflare .shem/cloudflare.kv`) to start fresh, leaving
-  its actors behind. `shem doctor` reports the same. What the runtime
-  itself writes on stderr (a workerd warning) arrives as `shem`'s own
-  note lines, `shem: workerd:
-  <line>` (with `--json`, `{"shem":"workerd: <line>","kind":"note"}`), so
-  stderr holds only the shapes the [Output reference](#output-reference)
-  lists.
+  its actors behind. `shem doctor` reports the same. The runtime's own
+  diagnostics (workerd's `warning:`, `info:` and `debug:` lines, such as
+  its NOSENTRY warnings) go to `.shem/cloudflare-runtime.log`, not to
+  the command's stderr, so a command prints on stderr what it prints on
+  memory. Anything else the runtime writes on stderr (an
+  implementation's `console.error`, a failure) arrives as `shem`'s own
+  note lines, `shem: workerd: <line>` (with `--json`,
+  `{"shem":"workerd: <line>","kind":"note"}`), so stderr holds only the
+  shapes the [Output reference](#output-reference) lists.
 - **golem-local**: the module is generated as a Golem component, as
   `shem deploy golem` generates it, into `.shem/local/golem/` (its own
   standalone `golem.yaml`, the app `<name>-local`, apart from the

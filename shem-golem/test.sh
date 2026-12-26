@@ -753,7 +753,7 @@ if [[ -z "$cf" ]]; then echo "ok - closing-none-failed"; else echo "not ok - clo
 # a timed trigger is kept where it runs (ticket 71, decision 504: an actor's timers, a function's timed worker): its 202 carries the reference and
 # Shem-Timer; POST .../timers/<id>/cancel drops a pending one (it never runs), answers false for one fired, cancelled
 # before, never made or another target's, races its firing with exactly one outcome; shem trigger --at / timers cancel --url
-tm=$(checked timers 2 node scripts/timers.mjs "$run" "${comp:-none}" 2>&1) || fail=1
+tm=$(checked timers 10 node scripts/timers.mjs "$run" "${comp:-none}" 2>&1) || fail=1
 echo "$tm"
 # a router-made timer is kept in its actor's snapshot with its id (decision 504): recovered from the snapshot, the
 # actor cancels one by its id and fires the other once

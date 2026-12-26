@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url"
 import { outputSchema } from "shem/cli"
 import { assertOutput } from "shem/test-properties/outputs"
 import { tempDir } from "./temp.mjs"
-import { asNotes } from "../src/local.mjs"
+import { asNotes, runtimeLog } from "../src/local.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const bin = join(root, "node_modules", "shem", "bin", "shem.mjs")
@@ -227,24 +227,37 @@ await check("CLI-CF10 a stopping turn's defects that are no crash of a call (its
   }
 })
 
-await check("CLI-CF8 the runtime's own stderr lines (workerd's warnings) reach the command's stderr as Shem's note lines, with and without --json, which shem output-schema accepts, where workerd's line as it is fails", async () => {
-  // (workerd's warning from the first full run that met it, split across chunks, with an empty line)
+await check("CLI-CF8 the runtime's own diagnostics (workerd's NOSENTRY warning) go to its log, not the command's stderr, which is then memory's, as CLI-CF1 compares it; its other stderr lines reach the command's stderr as Shem's note lines, with and without --json", async () => {
+  // (workerd's warning from the first full run that met it, split across chunks, with an empty line; an
+  // implementation's console.error and a failure's line, which are the application's, and a last line without its newline)
   const warning = "workerd/io/actor-sqlite.c++:1045: warning: NOSENTRY SQLite alarm handler canceled with requestScheduledAlarm.; scheduledTime = 1797559033.924s"
-  const through = (json) => new Promise((done) => {
+  const through = (json, chunks, options = {}) => new Promise((done) => {
     let text = ""
-    const t = asNotes(json)
-    t.on("data", (b) => { text += b }).on("end", () => done(lines(text)))
-    t.write(warning.slice(0, 40)); t.write(warning.slice(40) + "\n\n"); t.end("a last line without its newline")
+    const logged = []
+    const t = asNotes(json, { log: (l) => logged.push(l), ...options })
+    t.on("data", (b) => { text += b }).on("end", () => done({ err: lines(text), logged }))
+    for (const c of chunks.slice(0, -1)) t.write(c)
+    t.end(chunks.at(-1))
   })
+  const mixed = [warning.slice(0, 40), warning.slice(40) + "\n\n", "the run failed: boom\n", "a last line without its newline"]
   const args = ["call", "fn/greet", "name=Ada", "--provider", "cloudflare-local"]
-  const text = await through(false)
-  assert.deepEqual(text, [`shem: workerd: ${warning}`, "shem: workerd: a last line without its newline"])
-  assertOutput(outputs, args, { code: 0, out: ["\"Hello, Ada\""], err: text })
-  const json = await through(true)
-  assert.deepEqual(json.map((l) => JSON.parse(l)), [{ shem: `workerd: ${warning}`, kind: "note" }, { shem: "workerd: a last line without its newline", kind: "note" }])
-  assertOutput(outputs, [...args, "--json"], { code: 0, out: ["\"Hello, Ada\""], err: json })
-  // (the mutant: the line as workerd writes it, which CLI-CF1 met, is refused)
-  assert.throws(() => assertOutput(outputs, args, { code: 0, out: ["\"Hello, Ada\""], err: [warning] }), /matches no shape/)
+  const text = await through(false, mixed)
+  assert.deepEqual(text.err, ["shem: workerd: the run failed: boom", "shem: workerd: a last line without its newline"])
+  assert.deepEqual(text.logged, [warning])
+  assertOutput(outputs, args, { code: 0, out: ["\"Hello, Ada\""], err: text.err })
+  const json = await through(true, mixed)
+  assert.deepEqual(json.err.map((l) => JSON.parse(l)), [{ shem: "workerd: the run failed: boom", kind: "note" }, { shem: "workerd: a last line without its newline", kind: "note" }])
+  assert.deepEqual(json.logged, [warning])
+  assertOutput(outputs, [...args, "--json"], { code: 0, out: ["\"Hello, Ada\""], err: json.err })
+  // (a command whose runtime wrote only the warning: its stderr is memory's, nothing, as CLI-CF1 requires)
+  const alone = await through(false, [warning + "\n"])
+  assert.deepEqual(alone, { err: [], logged: [warning] })
+  // (the mutant: the runtime's diagnostic let through, as before ticket 165, reaches the stderr CLI-CF1 compares with
+  // memory's, and is caught)
+  const through_ = await through(false, [warning + "\n"], { diagnostic: () => false })
+  assert.notDeepEqual(through_.err, [], "the mutant (diagnostics let through) is not caught")
+  // (the launcher's log: in the application's home, beside its store)
+  assert.equal(runtimeLog("/h"), join("/h", ".shem", "cloudflare-runtime.log"))
 })
 
 process.exit(failed ? 1 : 0)

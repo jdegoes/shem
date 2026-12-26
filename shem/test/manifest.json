@@ -62,7 +62,7 @@
     "cli-history": {"oks": 17, "wall": 15, "cpu": 6, "kind": "timer", "deadline": 204},
     "inspection-gate": {"oks": 3, "wall": 1.5, "cpu": 1.5, "kind": "cpu", "deadline": 204},
     "cli-cancel": {"oks": 13, "wall": 15, "cpu": 6, "kind": "timer", "deadline": 204},
-    "cli-timers": {"oks": 13, "wall": 35, "cpu": 6, "kind": "timer", "deadline": 204},
+    "cli-timers": {"oks": 13, "wall": 95, "cpu": 20, "kind": "timer", "deadline": 204},
     "http-client": {"oks": 4, "wall": 0.5, "cpu": 0.3, "kind": "cpu", "deadline": 204},
     "unavailable-reasons": {"oks": 12, "wall": 0.5, "cpu": 0.5, "kind": "cpu", "deadline": 204},
     "http-receipts": {"oks": 3, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204},

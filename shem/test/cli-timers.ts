@@ -5,6 +5,13 @@
 // the routes on `Http.handler` (statuses, a provider that cannot cancel) and `triggerAt`'s reference with
 // `Invocation.cancelTimer` in process, through `Http.provider`, and for a composite's in-process timer. Each check prints
 // `ok - <name>`.
+//
+// No step races the clock (ticket 143). A `shem` process is killed past `PROCESS_MS`, and Effect code run in process
+// (`inCtx`) fails past `STEP_MS`, failing its check by name; so k steps in a row end within k times their bound or
+// fail, and steps run together count once. A timer that must still be pending when it is cancelled, and is then waited
+// past, is due two steps ahead: its triggers run together, then its cancels together. A timer cancelled but never
+// waited for is due an hour ahead. A firing is waited for until one step's bound past its time: it is one call on the
+// provider, no more work than one step.
 import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -24,6 +31,15 @@ const memoryApp = join(root, "dist", "test", "cli-app.js")
 const dir = tempDir(join(root, ".cli-timers-test-"))
 const lines = (text: string) => text === "" ? [] : text.replace(/\n$/, "").split("\n")
 const sleep = (ms: number) => new Promise((go) => setTimeout(go, ms))
+const PROCESS_MS = 30_000
+const STEP_MS = 10_000
+/** Waits until `ok()` holds, failing with `what` once `ms` past `at` (a time). */
+const until = async (what: string, at: number, ms: number, ok: () => boolean | Promise<boolean>) => {
+  while (!(await ok())) {
+    if (Date.now() > at + ms) assert.fail(`${what}, ${ms} ms past its time`)
+    await sleep(50)
+  }
+}
 const NOT_PENDING = "shem: the timer was not pending (it fired, was cancelled before, or never existed); nothing was cancelled"
 const TRUE = '{"cancelled":true}'
 const FALSE = '{"cancelled":false}'
@@ -43,7 +59,8 @@ const shem = (args: ReadonlyArray<string>, env: Record<string, string> = {}, std
   child.stdout!.on("data", (b) => { out += b })
   child.stderr!.on("data", (b) => { err += b })
   child.stdin!.end(stdin)
-  child.on("close", (code) => done(checked(args, { code: code ?? -1, out: lines(out), err: lines(err) })))
+  const bound = setTimeout(() => { err += `\n(killed: still running after ${PROCESS_MS} ms)`; child.kill("SIGKILL") }, PROCESS_MS)
+  child.on("close", (code) => { clearTimeout(bound); done(checked(args, { code: code ?? -1, out: lines(out), err: lines(err) })) })
 })
 const logFile = join(dir, "reminded.log")
 const reminded = () => existsSync(logFile) ? lines(readFileSync(logFile, "utf8")) : []
@@ -81,7 +98,7 @@ const onMemory = (withoutCancel = false) => Effect.runPromise(Effect.gen(functio
     : ShemProvider.memory
   const ctx = yield* Layer.buildWithScope(Layer.mergeAll(ShemProvider.host(counter), remind).pipe(Layer.provideMerge(provider)), scope)
   const handle = yield* Effect.provide(Http.handler(Counter, Remind) as Effect.Effect<Http.Handler, never, any>, ctx)
-  const inCtx = <A>(e: Effect.Effect<A, unknown, any>) => Effect.runPromise(Effect.provide(e, ctx) as Effect.Effect<A>)
+  const inCtx = <A>(e: Effect.Effect<A, unknown, any>) => Effect.runPromise(Effect.provide(Effect.timeout(e, `${STEP_MS} millis`), ctx) as Effect.Effect<A>)
   return { handle, inCtx, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) }
 }).pipe(Effect.orDie) as never) as Promise<{ handle: Http.Handler; inCtx: <A>(e: Effect.Effect<A, unknown, any>) => Promise<A>; close: () => Promise<void> }>
 const post = (handle: Http.Handler, path: string, headers: Record<string, string> = {}, body?: unknown, method = "POST") =>
@@ -149,17 +166,25 @@ const main = async (spawn: Spawn) => {
 
   // ---------------------------------------------------------------- TIMERS3 a pending timer cancelled never runs, across a restart
   {
-    const soon = inSeconds(12)  // (past the cancels and the restart, under load too)
-    const a = await shem(["trigger", "counter", '{"start":100}', "add", "by:=1", "--at", soon, ...url])
-    const f = await shem(["trigger", "fn/remind", "to=cancelled", "--at", soon, ...url])
-    const keep = await shem(["trigger", "fn/remind", "to=kept", "--at", soon, ...url])
+    // (two processes ahead: the triggers run together, then the cancels together)
+    const soon = inSeconds((2 * PROCESS_MS) / 1000)
+    const [a, f, keep] = await Promise.all([
+      shem(["trigger", "counter", '{"start":100}', "add", "by:=1", "--at", soon, ...url]),
+      shem(["trigger", "fn/remind", "to=cancelled", "--at", soon, ...url]),
+      shem(["trigger", "fn/remind", "to=kept", "--at", soon, ...url])
+    ])
     expect(keep, { code: 0 }, "a timer left to fire")
-    expect(await shem(["timers", "cancel", a.out[0]!, "--yes", ...url]), { code: 0, out: [TRUE], err: [] }, "cancel the actor's")
-    expect(await shem(["timers", "cancel", `@${file("f.json", f.out[0]!)}`, "--yes", ...url]), { code: 0, out: [TRUE], err: [] }, "cancel the function's")
+    const [ca, cf] = await Promise.all([
+      shem(["timers", "cancel", a.out[0]!, "--yes", ...url]),
+      shem(["timers", "cancel", `@${file("f.json", f.out[0]!)}`, "--yes", ...url])
+    ])
+    expect(ca, { code: 0, out: [TRUE], err: [] }, "cancel the actor's")
+    expect(cf, { code: 0, out: [TRUE], err: [] }, "cancel the function's")
+    assert.ok(Date.now() < Date.parse(soon), "the cancels ended before the time")
     await served.stop()
     served = await serving(spawn, "serve2", db)
     url = ["--url", served.url]
-    await sleep(Math.max(0, Date.parse(soon) - Date.now()) + 1500)
+    await until("the timer left alone did not run", Date.parse(soon), PROCESS_MS, () => reminded().includes("kept"))
     expect(await shem(["call", "counter", '{"start":100}', "get", ...url]), { code: 0, out: ["100"] }, "the actor's call never ran")
     assert.deepEqual(reminded(), ["kept"], "the function's cancelled call never ran; the other did")
     // (a second cancel of a cancelled timer, and a cancel after the restart)
@@ -172,7 +197,7 @@ const main = async (spawn: Spawn) => {
     const soon = inSeconds(1)
     const a = await shem(["trigger", "counter", '{"start":200}', "add", "by:=7", "--at", soon, ...url])
     const f = await shem(["trigger", "fn/remind", "to=fired", "--at", soon, ...url])
-    await sleep(Math.max(0, Date.parse(soon) - Date.now()) + 1000)
+    await until("a timer did not fire", Date.parse(soon), PROCESS_MS, async () => reminded().includes("fired") && (await shem(["call", "counter", '{"start":200}', "get", ...url])).out[0] === "207")
     expect(await shem(["timers", "cancel", a.out[0]!, "--yes", ...url]), { code: 0, out: [FALSE], err: [NOT_PENDING] }, "cancel a fired actor timer")
     expect(await shem(["timers", "cancel", f.out[0]!, "--yes", ...url]), { code: 0, out: [FALSE], err: [NOT_PENDING] }, "cancel a fired function timer")
     expect(await shem(["call", "counter", '{"start":200}', "get", ...url]), { code: 0, out: ["207"] }, "its effect stands")
@@ -275,20 +300,23 @@ const main = async (spawn: Spawn) => {
   {
     const { handle, inCtx, close } = await onMemory()
     const c = Actor.client(Counter)({ start: 0 })
-    const ref = await inCtx(c.add.triggerAt(new Date(Date.now() + 300), { by: 3 }))
+    // (a composite's triggerAt runs in this process: its reference cancels it here)
+    const doubled = Fn.map(Fn.client(Remind), Schema.String, (s: string) => `${s}!`)
+    // (two steps ahead: the four triggers run together, then the three cancels together; the fourth is left to fire)
+    const due = new Date(Date.now() + 2 * STEP_MS)
+    const [ref, fnRef, compositeRef, fired] = await Promise.all([
+      inCtx(c.add.triggerAt(due, { by: 3 })),
+      inCtx(Fn.client(Remind).triggerAt(due, { to: "memory" })),
+      inCtx(doubled.triggerAt(due, { to: "composite" })),
+      inCtx(c.add.triggerAt(due, { by: 10 }))
+    ])
     assert.deepEqual({ ...ref, timer: "" }, { actor: { actor: "counter", key: 'arg:{"start":0}' }, method: "add", timer: "" })
-    assert.deepEqual(await inCtx(Invocation.cancelTimer(ref)), { cancelled: true })
-    assert.deepEqual(await inCtx(Invocation.cancelTimer(ref)), { cancelled: false })
-    const fnRef = await inCtx(Fn.client(Remind).triggerAt(new Date(Date.now() + 300), { to: "memory" }))
     assert.deepEqual({ ...fnRef, timer: "" }, { function: "remind", timer: "" })
-    assert.deepEqual(await inCtx(Invocation.cancelTimer(fnRef)), { cancelled: true })
-    const fired = await inCtx(c.add.triggerAt(new Date(Date.now() + 50), { by: 10 }))
-    await sleep(400)
-    assert.equal(await inCtx(c.get()), 10, "the cancelled one never ran; the other did")
-    assert.deepEqual(memoryRuns, [], "the cancelled function call never ran")
-    assert.deepEqual(await inCtx(Invocation.cancelTimer(fired)), { cancelled: false }, "a fired one")
+    assert.deepEqual(await Promise.all([ref, fnRef, compositeRef].map((r) => inCtx(Invocation.cancelTimer(r)))), [{ cancelled: true }, { cancelled: true }, { cancelled: true }])
+    assert.ok(Date.now() < due.getTime(), "the cancels ended before the time")
+    assert.deepEqual(await inCtx(Invocation.cancelTimer(ref)), { cancelled: false })
     // (statuses: 405, 400, 404 actor, 404 method with NoSuchMethod, 404 function, 200 a key never created)
-    const pending = await inCtx(c.add.triggerAt(new Date(Date.now() + 60_000), { by: 1 }))
+    const pending = await inCtx(c.add.triggerAt(new Date(Date.now() + 3_600_000), { by: 1 }))
     assert.equal((await post(handle, `/counter/${keyA}/add/timers/${pending.timer}/cancel`, {}, undefined, "GET")).status, 405)
     assert.equal((await post(handle, `/counter/${encodeURIComponent('arg:{"start":"x"}')}/add/timers/x/cancel`)).status, 400)
     assert.equal((await post(handle, `/counter/%E0%A4%A/add/timers/x/cancel`)).status, 400)
@@ -303,7 +331,7 @@ const main = async (spawn: Spawn) => {
     const spelled = await post(handle, `/counter/${encodeURIComponent('arg:{ "start" : 0 }')}/add/timers/${pending.timer}/cancel`)
     assert.deepEqual([spelled.status, await spelled.json()], [200, { cancelled: true }])
     // (the 202 of a Trigger-At through the handler: the reference and Shem-Timer; respond-async alone: null)
-    const at = await post(handle, `/fn/remind`, { prefer: "respond-async", "trigger-at": new Date(Date.now() + 60_000).toISOString() }, { to: "x" })
+    const at = await post(handle, `/fn/remind`, { prefer: "respond-async", "trigger-at": new Date(Date.now() + 3_600_000).toISOString() }, { to: "x" })
     const atBody = await at.json() as { function: string; timer: string }
     assert.deepEqual([at.status, atBody.function, at.headers.get("shem-timer")], [202, "remind", atBody.timer])
     assert.equal(await (await post(handle, `/fn/remind/timers/${encodeURIComponent(atBody.timer)}/cancel`)).text(), TRUE)
@@ -314,20 +342,20 @@ const main = async (spawn: Spawn) => {
     const client = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [Counter], functions: [Remind] }).pipe(
       Layer.provideMerge(Http.provider("http://shem.test", { fetch: ((input: string, init: RequestInit) => handle(new Request(input, init))) as never }))) as never, scope))
     const inClient = <A>(e: Effect.Effect<A, unknown, any>) => Effect.runPromise(Effect.provide(e, client) as Effect.Effect<A>)
-    const viaHttp = await inClient(Actor.client(Counter)({ start: 7 }).add.triggerAt(new Date(Date.now() + 60_000), { by: 1 }))
+    const viaHttp = await inClient(Actor.client(Counter)({ start: 7 }).add.triggerAt(new Date(Date.now() + 3_600_000), { by: 1 }))
     assert.deepEqual({ ...viaHttp, timer: "" }, { actor: { actor: "counter", key: 'arg:{"start":7}' }, method: "add", timer: "" })
     assert.deepEqual(await inClient(Invocation.cancelTimer(viaHttp)), { cancelled: true })
     assert.deepEqual(await inClient(Invocation.cancelTimer(viaHttp)), { cancelled: false })
-    const fnViaHttp = await inClient(Fn.client(Remind).triggerAt(new Date(Date.now() + 60_000), { to: "http" }))
+    const fnViaHttp = await inClient(Fn.client(Remind).triggerAt(new Date(Date.now() + 3_600_000), { to: "http" }))
     assert.equal("function" in fnViaHttp ? fnViaHttp.function : undefined, "remind")
     assert.deepEqual(await inClient(Invocation.cancelTimer(fnViaHttp)), { cancelled: true })
     await Effect.runPromise(Scope.close(scope, Exit.void))
-    // (a composite's triggerAt runs in this process: its reference cancels it here)
-    const doubled = Fn.map(Fn.client(Remind), Schema.String, (s: string) => `${s}!`)
-    const compositeRef = await inCtx(doubled.triggerAt(new Date(Date.now() + 200), { to: "composite" }))
-    assert.deepEqual(await inCtx(Invocation.cancelTimer(compositeRef)), { cancelled: true })
-    await sleep(400)
+    // (past the time: the one left alone ran, the cancelled three never did)
+    await until("the timer left alone did not fire", due.getTime(), STEP_MS, async () => (await inCtx(c.get())) >= 10)
+    assert.equal(await inCtx(c.get()), 10, "the cancelled actor call never ran; the one left alone ran once")
+    assert.ok(!memoryRuns.includes("memory"), "the cancelled function call never ran")
     assert.ok(!(memoryRuns as Array<string>).includes("composite"), "a composite's cancelled call never ran")
+    assert.deepEqual(await inCtx(Invocation.cancelTimer(fired)), { cancelled: false }, "a fired one")
     await close()
   }
   {

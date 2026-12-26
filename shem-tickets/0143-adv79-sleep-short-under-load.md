@@ -3,11 +3,11 @@ id: 143
 title: "Checks that fail under load: ADV79-1's short sleep, flue F4's silent exit, T71-CF1's listing, output-gate CU"
 state: open
 kind: bug
-area: [core, provider-memory, provider-cloudflare, provider-cluster, tests]
+area: [core, provider-memory, provider-cloudflare, provider-cluster, provider-golem, tests]
 assignee: unassigned
 created: 2026-12-24
-updated: 2026-12-25
-decisions: []
+updated: 2026-12-26
+decisions: [810]
 resolution: null
 closed_by: null
 ---
@@ -76,6 +76,53 @@ than 2500 ms, the timers fire first, and the listing is rightly empty.
 The fix is to set the time from a bound the steps cannot reach, or to
 check from the Worker's timestamps that the listing came before the
 time, not a longer lead alone.
+
+Seen again on 2026-12-26 in ticket 165's landing verdict
+(shem-cloudflare's `npm test` on `t165-nosentry`, load about 9; log
+`/Users/john/.shem-test-failures/test-2026-12-26T16-15-43-723Z-XDLgzu/ticket71-timers.mjs.log`):
+the same empty `listed.calls`.
+
+**Fixed (decision 810).** The leads are set from the steps'
+bounds by construction, on every provider's ticket 71 checks
+(Cloudflare, Cluster, core's memory and serve, Golem). The listing and
+cancel steps use timers an hour ahead. Timers that are cancelled and
+then waited past are due two step bounds ahead, with their triggers
+sent together and then their cancels, and the check asserts that the
+cancels ended first. Firings wait with a derived deadline. Cloudflare's
+firing steps moved from CF1, CF3 and CF4 into a new T71-CF6. The rest
+of this ticket stays open.
+
+The reworked checks still catch a cancel that does not cancel. Ticket 71
+has one mutant, Golem's `timed-run-unchecked`
+(`scripts/receipt-retention-mutants.mjs`, judged by
+`golem-timers-fn`), which the landing verdict runs against the new
+`timers.mjs`. The other providers have none, so each was broken by hand
+in two ways, then put back, with these results (logs in
+`/Users/john/.tmp/agent-a823-logs/t143/`):
+
+- A cancel that answers `{"cancelled":true}` every time and drops
+  nothing (`breaks.sh`). Memory fails TIMERS11 ("a cancelled timer
+  leaves the listing"). Cloudflare fails all six T71-CF checks: CF1 with
+  "cancelled before", and CF6 with "cancelled where it was made".
+  Cluster fails T71-CL1 on its second cancel.
+- A cancel that answers as one should (true, then false) but leaves the
+  timer to fire (`breaks2.sh`), so only the steps that wait past the
+  time can catch it.
+  - Memory: the store is never told, and TIMERS3 fails with "the
+    actor's call never ran", after `shem serve`'s restart.
+  - Cloudflare: the actor object deletes nothing. T71-CF6 fails with
+    "each left alone ran once; none of the cancelled", and so does
+    T71-CF5.
+  - Cluster: the entity marks nothing, and T71-CL1 fails with "a
+    cancelled timer is not listed".
+
+Unverified, for this ticket: the same fixed-lead shape is in checks
+outside ticket 71, left as they are:
+
+- Golem's `scripts/timers-pending.mjs` cancels a timer 15 s ahead
+  (`timers-pending-cancelled`).
+- Golem's `scripts/http-trigger-at.mjs` keeps calls 12 s ahead and
+  gives runs a fixed 25 s.
 
 ## Also: output-gate CU ends past its fixed 10 s
 

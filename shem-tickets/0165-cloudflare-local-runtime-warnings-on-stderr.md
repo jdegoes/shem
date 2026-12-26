@@ -1,15 +1,15 @@
 ---
 id: 165
 title: "cloudflare-local's runtime warnings reach Shem's stderr, so CLI-CF1 fails"
-state: open
+state: closed
 kind: bug
 area: [provider-cloudflare, cli]
-assignee: unassigned
+assignee: agent-a823b6689371f217e
 created: 2026-12-26
 updated: 2026-12-26
-decisions: []
-resolution: null
-closed_by: null
+decisions: [811]
+resolution: fixed
+closed_by: agent-a823b6689371f217e
 ---
 
 ## Problem
@@ -76,3 +76,18 @@ it, in a new decision that names the ticket 57 entry it amends.
   warning) still reach stderr.
 - The guide, the Cloudflare page and the README say where the runtime's
   warnings go.
+
+## Resolution (2026-12-26, decision 811)
+
+- `src/local.mjs`: `runtimeDiagnostic` recognises workerd's own
+  diagnostic lines, and `asNotes` gives them to the launcher's log,
+  `runtimeLog(home)`, `.shem/cloudflare-runtime.log`, instead of the
+  command's stderr. Other runtime lines stay note lines.
+- `test/cli-local.mjs` CLI-CF8 injects the warning, split across
+  chunks, beside an application's line. The warning is logged, the
+  command's stderr is memory's (empty) when the runtime wrote only the
+  warning, and the other lines are notes with and without `--json`. Its
+  mutant lets the diagnostic through to stderr and is caught. Without
+  the fix CLI-CF8 fails (run against main's `src/local.mjs`).
+- Ticket 114's record of CLI-CF8's mutant failing `/matches no shape/`
+  describes the check before this decision.

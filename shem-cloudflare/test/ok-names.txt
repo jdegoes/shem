@@ -310,9 +310,10 @@
 1	T70-CF2 a call that had ended answers its end with cancelled false, and its attach still does; a handle never submitted answers cancelled false, interrupted; 405, 404 actor or method, 400 key
 1	T71-CF1 an actor method triggered at a time answers 202 with its reference and Shem-Timer (its route and POST /call); listed with its reference and inspected with its id; cancelled
 1	T71-CF2 a timer that fired answers cancelled false and its effect stands; an id never made, or another method's, answers false; 404 no actor, 404 NoSuchMethod, 400 a key that does not decode or a path not URI-encoded
-1	T71-CF3 a function triggered at a time through /fn/<name> answers its reference and Shem-Timer; cancelled true, again false; never runs past its time, after a restart; the one left alone runs; fired answers false; an id never made false
-1	T71-CF4 a function triggered at a time by Effect code in a function object answers its reference; cancelled there by Invocation.cancelTimer (true, then false), or through the Worker's route (true, again false), it never runs, after a restart too; the one left alone runs
+1	T71-CF3 a function triggered at a time through /fn/<name> answers its reference and Shem-Timer; cancelled true, again false; an id never made false
+1	T71-CF4 a function triggered at a time by Effect code in a function object answers its reference; cancelled there by Invocation.cancelTimer (true, then false), or through the Worker's route
 1	T71-CF5 racing a cancel against the firing
+1	T71-CF6 timers cancelled before their time (an actor method's on its route and on POST /call, a function's on /fn/<name>, one Effect code in a function object made and cancelled there, one it made cancelled through the Worker's route) never fire past it, after their object is evicted and Miniflare restarted; the timers beside them fire once; a fired one answers cancelled false
 1	TAF-CF1 a /fn/ request with a bad Trigger-At while the functions Layer is still building
 1	TAF-CF2 a /fn/ request with a bad Trigger-At whose functions Layer failed to build
 1	TAF-CF3 POST /call with a bad Trigger-At

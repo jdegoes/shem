@@ -29,8 +29,22 @@
 // Run by test.sh: node scripts/timers.mjs <run> <component id>. Prints `ok - <name>` or `not ok - <name>: ...`; exits
 // non-zero on a failure. SHEM_GOLEM_HTTP and SHEM_GOLEM_API_URL (required: scripts/env.mjs). Every request and
 // process bounded (scripts/inspection-checks.mjs).
+//
+// No step races the clock (ticket 143). A request is aborted past `REQUEST_MS`, and the `shem` processes here are
+// killed past it too, failing the check by name; so k steps in a row end within k × REQUEST_MS or fail.
+// - A timer cancelled and then waited past is due `CANCEL_LEAD` ahead: it is made (one request), then cancelled (one
+//   more), so 2 × REQUEST_MS.
+// - A timer listed or cancelled but never waited past is due `PENDING_MS` (an hour) ahead: no check makes 40 steps in
+//   a row (golem-timers-listed, the longest, makes 10).
+// - A firing is waited for until `FIRE_MS` past its time: Golem's scheduler looks every 2 s, twice on this path (the
+//   timer's fire, then its call), and the call is one request's work, so 2 × 2 s + REQUEST_MS.
+// (The race's timers are cancelled about their time on purpose: either answer is checked.)
 import assert from "node:assert/strict"
-import { base, check, checks, command, get, request, runShem, sleep } from "./inspection-checks.mjs"
+import { base, check, checks, command, get, REQUEST_MS, request, runShem, sleep } from "./inspection-checks.mjs"
+
+const CANCEL_LEAD = 2 * REQUEST_MS
+const PENDING_MS = 3_600_000
+const FIRE_MS = 2 * 2000 + REQUEST_MS
 
 const run = Number(process.argv[2] ?? Date.now())
 const component = process.argv[3] ?? "none"
@@ -70,9 +84,9 @@ const cancel = async (ref) => {
   return JSON.parse(r.text)
 }
 const yes = { cancelled: true }, no = { cancelled: false }
-/** Not run by `due` + 20 s (Golem's scheduler looks every 2 s, twice on this path: the timer's fire, then its call). */
+/** Not run by `due` + FIRE_MS, the bound a call left alone is given to run (`until` below). */
 const neverRan = async (tag, due) => {
-  while (Date.now() < due + 20_000) { assert.deepEqual(await log(tag), [], `a cancelled timer's call ran`); await sleep(2000) }
+  while (Date.now() < due + FIRE_MS) { assert.deepEqual(await log(tag), [], `a cancelled timer's call ran`); await sleep(2000) }
 }
 
 // (the checks run side by side: each its own tags and timers)
@@ -80,9 +94,10 @@ checks(async () => {
 const pending = []
 for (const route of ["actor", "fn"]) {
   pending.push(check(`golem-timers-${route}`, async () => {
-    const tag = `${run}-t71-${route}`, due = Date.now() + 15_000
+    const tag = `${run}-t71-${route}`, due = Date.now() + CANCEL_LEAD
     const ref = await timed(route, tag, due, `t71-${route}-${run}`)
     assert.deepEqual(await cancel(ref), yes)
+    assert.ok(Date.now() < due, "the cancel ended before the time")
     assert.deepEqual(await cancel(ref), no, "a second cancel")
     await neverRan(tag, due)
     assert.deepEqual(await cancel(ref), no, "a cancel after its time")
@@ -100,23 +115,24 @@ const inAgent = async (to, tag, delay) => {
 for (const to of ["actor", "fn"]) {
   pending.push(check(`golem-timers-in-agent-${to}`, async () => {
     const tag = `${run}-t71-in-${to}`, made = Date.now()
-    const ref = await inAgent(to, tag, 15_000)
+    const ref = await inAgent(to, tag, CANCEL_LEAD)
     assert.deepEqual(await cancel(ref), yes)
+    assert.ok(Date.now() < made + CANCEL_LEAD, "the cancel ended before the time")
     assert.deepEqual(await cancel(ref), no, "a second cancel")
-    await neverRan(tag, made + 15_000)
+    await neverRan(tag, made + CANCEL_LEAD)
   }))
 }
 pending.push(check("golem-timers-in-agent-fired", async () => {
-  const tag = `${run}-t71-in-fired`
+  const tag = `${run}-t71-in-fired`, made = Date.now()
   const ref = await inAgent("fn", tag, 2000)
-  await until("it did not run", 30_000, async () => (await log(tag)).length > 0)
+  await until("it did not run", made + 2000 + FIRE_MS - Date.now(), async () => (await log(tag)).length > 0)
   assert.deepEqual(await cancel(ref), no)
   await sleep(3000)
   assert.equal((await log(tag)).length, 1, "its call ran once, and stands")
 }))
 
 pending.push(check("golem-timers-listed", async () => {
-  const tag = `${run}-t71-listed`, due = Date.now() + 600_000
+  const tag = `${run}-t71-listed`, due = Date.now() + PENDING_MS
   const a = await timed("actor", tag, due), f = await timed("fn", tag, due)
   const page = async (query) => { const r = await get(`/?calls&kind=timed&limit=1000${query}`); assert.equal(r.status, 200, await r.clone().text()); return r.json() }
   const one = await page(`&actor=marker&key=${encodeURIComponent(a.actor.key)}`)
@@ -139,7 +155,7 @@ pending.push(check("golem-timers-listed", async () => {
 pending.push(check("golem-timers-fired", async () => {
   const tag = `${run}-t71-fired`, due = Date.now() + 3000
   const ref = await timed("actor", tag, due)
-  await until("it did not run", 30_000, async () => (await log(tag)).length > 0)
+  await until("it did not run", due + FIRE_MS - Date.now(), async () => (await log(tag)).length > 0)
   assert.deepEqual(await cancel(ref), no)
   await sleep(3000)
   assert.equal((await log(tag)).length, 1, "its call ran once, and stands")
@@ -153,13 +169,14 @@ pending.push(check("golem-timers-refusals", async () => {
   // decision 599, so no agent of the id's own is made or left to look for; the timed listing, by id, is the proof.
   // Its control: a timer armed and left must be seen by the same look, or the look proves nothing, and is said so)
   const armed = async (id, query = "") => { const r = await get(`/?calls&kind=timed&limit=1000${query}`); assert.equal(r.status, 200, await r.clone().text()); return (await r.json()).calls.filter((c) => c.timer?.timer === id) }
-  const leftTag = `${run}-t71-left`, left = await timed("fn", leftTag, Date.now() + 600_000)
+  const leftTag = `${run}-t71-left`, left = await timed("fn", leftTag, Date.now() + PENDING_MS)
   assert.ok((await armed(left.timer)).length === 1, `the control: a function timer armed and left (${left.timer}) not seen by the look for one armed`)
   assert.deepEqual(await cancel(left), yes, "the control's timer cancelled")
   assert.deepEqual(await armed(`${never}-fn`), [], `a function timer armed under the unknown id ${never}-fn`)
   assert.deepEqual(await armed(never, `&actor=marker&key=${encodeURIComponent("arg:")}`), [], `an actor timer armed under the unknown id ${never}`)
-  // (a timer's id under another target cancels nothing: the timer is still its own target's to cancel)
-  const tag = `${run}-t71-other`, due = Date.now() + 15_000
+  // (a timer's id under another target cancels nothing: the timer is still its own target's to cancel. That a timer
+  // cancelled never runs is golem-timers-fn's: this one is never waited past)
+  const tag = `${run}-t71-other`, due = Date.now() + PENDING_MS
   const ref = await timed("fn", tag, due)
   assert.deepEqual(await cancel({ actor: { actor: "marker", key: "arg:" }, method: "mark", timer: ref.timer }), no, "another target's")
   assert.deepEqual(await cancel(ref), yes, "its own target's, after")
@@ -171,7 +188,6 @@ pending.push(check("golem-timers-refusals", async () => {
   assert.equal((await post(`/fn/nosuch${run}/timers/${never}/cancel`)).status, 404, "no such function")
   assert.equal((await post(`/hrcounter/${encodeURIComponent('arg:{"start":"x"}')}/next/timers/${never}/cancel`)).status, 400, "a key the constructor refuses")
   assert.equal((await post(`/marker/${encodeURIComponent("arg:")}/mark/timers/%E0%A4%A/cancel`)).status, 400, "a path not URI-encoded")
-  await neverRan(tag, due)
 }))
 
 // (generated: SHEM_PROPERTY_SEED, SHEM_PROPERTY_RUNS timers, each cancelled at an offset from its time)
@@ -187,20 +203,21 @@ pending.push(check("golem-timers-race", async () => {
     await sleep(Math.max(0, due + offset - Date.now()))
     return { tag, offset, answer: await cancel(ref) }
   }))
-  await sleep(Math.max(0, due + 25_000 - Date.now()))
+  await sleep(Math.max(0, due + FIRE_MS - Date.now()))
   const wrong = (await Promise.all(cases.map(async (c) => ({ ...c, ran: (await log(c.tag)).length })))).filter((c) => c.answer.cancelled ? c.ran !== 0 : c.ran !== 1)
   assert.deepEqual(wrong, [], `cancelled and ran, or not cancelled and not run once (seed ${seed})`)
   console.log(`# golem-timers-race: ${cases.filter((c) => c.answer.cancelled).length} of ${n} cancelled (seed ${seed})`)
 }))
 
 pending.push(check("golem-timers-cli-url", async () => {
-  const tag = `${run}-t71-cli`, due = new Date(Date.now() + 20_000).toISOString()
-  const t = await runShem(["trigger", "fn/stamp", `run=${tag}`, "n:=1", "--at", due, "--url", base])
+  const tag = `${run}-t71-cli`, due = new Date(Date.now() + CANCEL_LEAD).toISOString()
+  const t = await runShem(["trigger", "fn/stamp", `run=${tag}`, "n:=1", "--at", due, "--url", base], { timeout: REQUEST_MS })
   assert.equal(t.status, 0, t.stderr)
   const ref = JSON.parse(t.stdout)
   assert.deepEqual(ref, { function: "stamp", timer: ref.timer })
-  const c = await runShem(["timers", "cancel", t.stdout.trim(), "--yes", "--url", base])
+  const c = await runShem(["timers", "cancel", t.stdout.trim(), "--yes", "--url", base], { timeout: REQUEST_MS })
   assert.deepEqual([c.status, c.stdout.trim()], [0, JSON.stringify(yes)], c.stderr)
+  assert.ok(Date.now() < Date.parse(due), "the cancel ended before the time")
   const again = await runShem(["timers", "cancel", t.stdout.trim(), "--yes", "--url", base])
   assert.deepEqual([again.status, again.stdout.trim()], [0, JSON.stringify(no)], again.stderr)
   await neverRan(tag, Date.parse(due))

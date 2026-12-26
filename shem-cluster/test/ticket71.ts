@@ -9,6 +9,13 @@
  * timer with its id. Real socket runners in this process on one SQLite file: the triggers through one, the cancels
  * and reads through another, then both stopped and a third started. Prints `ok - <name>` or `not ok - <name>`; any
  * failure exits non-zero.
+ *
+ * No step races the clock (ticket 143). Every request is aborted past `REQUEST_MS`, failing the check by name, so k
+ * requests in a row end within k × REQUEST_MS or fail; requests sent together count once. Timers that are listed and
+ * cancelled but never waited for are due `PENDING_MS` (an hour) ahead, past the check's own limit. Timers cancelled and
+ * then waited past are due `CANCEL_LEAD` ahead: their triggers are sent together, then their cancels together, two
+ * requests in a row, so 2 × REQUEST_MS. (The race's timers are cancelled about their time on purpose: either answer is
+ * checked.)
  */
 import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
@@ -21,6 +28,9 @@ import { portBlock } from "./ports.js"
 import { tempDir } from "./temp.js"
 
 let failed = false
+const REQUEST_MS = 15_000
+const PENDING_MS = 3_600_000
+const CANCEL_LEAD = 2 * REQUEST_MS
 /** `fetch`, its failure naming the request (method, port, path) and its cause's code: a reset connection says which. */
 const namedFetch = (input: string | Request, init: RequestInit = {}) => {
   const url = new URL(typeof input === "string" ? input : input.url)
@@ -72,7 +82,7 @@ const body = Effect.gen(function* () {
   yield* Layer.buildWithScope(ShemCluster.host({ ...hosting, runner: { port: base + 10 }, http: { port: httpA } }) as never, first)
   yield* Layer.buildWithScope(ShemCluster.host({ ...hosting, runner: { port: base + 15 }, http: { port: httpB, inspection } }) as never, first)
   const req = (port: number, path: string, init: RequestInit = { method: "POST" }) =>
-    Effect.promise(() => namedFetch(`http://127.0.0.1:${port}${path}`, init).then(async (r) => ({ status: r.status, text: await r.text(), timer: r.headers.get("shem-timer") })))
+    Effect.promise(() => namedFetch(`http://127.0.0.1:${port}${path}`, { ...init, signal: AbortSignal.timeout(REQUEST_MS) }).then(async (r) => ({ status: r.status, text: await r.text(), timer: r.headers.get("shem-timer") })))
   const key = (start: number) => `arg:${JSON.stringify({ start })}`
   const path = (start: number) => `/t71counter/${encodeURIComponent(key(start))}`
   const get = (port: number, start: number) => Effect.map(req(port, `${path(start)}/get`), (r) => { assert.equal(r.status, 200, r.text); return JSON.parse(r.text) as number })
@@ -118,15 +128,15 @@ const body = Effect.gen(function* () {
   for (const s of [0, 1, 2, 3]) assert.equal(yield* get(httpA, s * 1000), s * 1000)
 
   // ---- pending: listed and inspected with their references, then cancelled (true), again (false), no longer listed
-  const due = new Date(Date.now() + 9_000)
-  const pendingAdd = yield* addAt(httpA, 0, 5, due)
-  const pendingFn = yield* remindAt(httpA, "pending", due)
-  const control = yield* addAt(httpA, 1000, 7, due)   // (never cancelled: it runs after the restart)
+  const far = new Date(Date.now() + PENDING_MS)
+  const pendingAdd = yield* addAt(httpA, 0, 5, far)
+  const pendingFn = yield* remindAt(httpA, "listed", far)
+  const control = yield* addAt(httpA, 1000, 7, far)
   const listed = [...(yield* calls()), ...(yield* calls(0))]
   const timed = (ref: Ref) => listed.find((c) => c.timer?.timer === ref.timer)
   assert.deepEqual(timed(pendingAdd)?.timer, pendingAdd, "the listing carries the actor's timer reference")
   assert.deepEqual(timed(pendingFn)?.timer, pendingFn, "and the function's")
-  assert.equal(timed(pendingAdd)?.at, due.toISOString())
+  assert.equal(timed(pendingAdd)?.at, far.toISOString())
   const inspected = yield* inspect(0)
   assert.deepEqual(inspected.map((t) => [t.wire, t.method, t.timer]), [["invoke", "add", pendingAdd.timer]], "inspect lists the pending timer with its id")
   // (a reference rebuilt with another method, or another actor, is not this timer's)
@@ -140,6 +150,14 @@ const body = Effect.gen(function* () {
   assert.ok(!after.some((c) => c.timer?.timer === pendingAdd.timer || c.timer?.timer === pendingFn.timer), "a cancelled timer is not listed")
   assert.ok(after.some((c) => c.timer?.timer === control.timer), "the control still is")
   assert.deepEqual(yield* inspect(0), [], "nor inspected")
+  assert.deepEqual(yield* cancel(httpB, control), { cancelled: true }, "the control, cancelled last")
+
+  // ---- cancelled before their time (sent together, then cancelled together): they never run past it, across the
+  // restart below, while the one beside them runs
+  const due = new Date(Date.now() + CANCEL_LEAD)
+  const [goneAdd, goneFn, kept] = (yield* Effect.all([addAt(httpA, 0, 5, due), remindAt(httpA, "pending", due), addAt(httpA, 1000, 7, due)], { concurrency: 3 })) as Array<Ref>
+  assert.deepEqual(yield* Effect.all([cancel(httpB, goneAdd!), cancel(httpB, goneFn!)], { concurrency: 2 }), [{ cancelled: true }, { cancelled: true }])
+  assert.ok(Date.now() < due.getTime(), "the cancels ended before the time")
 
   // ---- never made; refusals
   assert.deepEqual(yield* cancel(httpB, { function: "t71remind", timer: "t-never-made" }), { cancelled: false })
@@ -180,7 +198,7 @@ const body = Effect.gen(function* () {
   yield* Scope.close(first, Exit.void)
   const second = yield* Scope.make()
   yield* Layer.buildWithScope(ShemCluster.host({ ...hosting, runner: { port: base + 5 }, http: { port: httpC } }) as never, second)
-  yield* until("the control timer, after the restart", () => Effect.map(get(httpC, 1000), (n) => n === 1007), 60_000)
+  yield* until("the timer beside the cancelled ones, after the restart", () => Effect.map(get(httpC, 1000), (n) => n === 1007), 60_000)
   // (past the cancelled timers' time, with a margin for the persisted copies' poll)
   yield* Effect.sleep(`${Math.max(0, due.getTime() + 5_000 - Date.now())} millis` as never)
   assert.equal(yield* get(httpC, 0), 0, "the cancelled actor's call never ran, across the restart")
@@ -189,8 +207,8 @@ const body = Effect.gen(function* () {
     assert.equal(yield* get(httpC, r.start), r.a ? r.start : r.start + 1, `seed ${r.seed}: the actor's call ${r.a ? "never ran" : "ran once"}`)
     assert.equal(ran.has(`race-${r.seed}`), !r.f, `seed ${r.seed}: the function call ${r.f ? "never ran" : "ran"}`)
   }
-  assert.deepEqual(yield* cancel(httpC, pendingAdd), { cancelled: false }, "after the restart, still false")
-  assert.deepEqual(yield* cancel(httpC, control), { cancelled: false }, "the control, fired")
+  assert.deepEqual(yield* cancel(httpC, goneAdd!), { cancelled: false }, "after the restart, still false")
+  assert.deepEqual(yield* cancel(httpC, kept!), { cancelled: false }, "the one beside them, fired")
   console.log(`# race outcomes: ${outcomes.join(" ")}`)
   yield* Scope.close(second, Exit.void)
 })

@@ -2662,7 +2662,9 @@ shem skill --path                              # the skill for coding agents' fo
   Objects SQLite-backed as a deploy's are; a store an earlier, key-value-backed
   cloudflare-local wrote is refused, exit 2, saying to move it aside; a Node
   module a Worker lacks stops the bundle, exit 3 naming the import; the
-  runtime's own stderr lines arrive as note lines, `shem: workerd: ...`),
+  runtime's diagnostics, workerd's warnings, go to
+  `.shem/cloudflare-runtime.log`, and its other stderr lines arrive as note
+  lines, `shem: workerd: ...`),
   `golem-local` (the module generated as a Golem component, as `shem deploy
   golem` generates it, into `.shem/local/golem/`, standalone, the app
   `<name>-local`, deployed with Shem's Golem deploy to a local server, requests

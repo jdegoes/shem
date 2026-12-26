@@ -11,7 +11,7 @@
 // the bundle, naming the import and the file that imports it. `shem/cli` in the module is bundled as `Cli.app` alone
 // (its `cli/app.js`): the rest of the command line is Node's.
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { builtinModules } from "node:module"
 import { Transform } from "node:stream"
 import { tmpdir } from "node:os"
@@ -38,20 +38,32 @@ const withoutEventLines = () => {
   })
 }
 
-/** A stream of the runtime's own stderr (workerd's warnings, an implementation's console.error) as Shem's own note
- *  lines (ticket 79: every stderr line of a command is one of its shapes): `shem: workerd: <line>`, or with --json
- *  `{"shem":"workerd: <line>","kind":"note"}`, as the core's `lineOf` writes them; `json` as the core's `asksJson`. */
-export const asNotes = (json = (() => { const a = process.argv, end = a.indexOf("--"); return (end === -1 ? a : a.slice(0, end)).includes("--json") })()) => {
+/** Whether a line of the runtime's stderr is the runtime's own diagnostic, not the application's: workerd's
+ *  `<source>:<line>: warning|info|debug: ...` (its NOSENTRY warnings, ticket 165), which depends on its timing and says
+ *  nothing of the command. */
+export const runtimeDiagnostic = (line) => /^workerd\/\S+:\d+: (?:warning|info|debug): /.test(line)
+/** Where the runtime's own diagnostics go (ticket 165): appended to `.shem/cloudflare-runtime.log` in the application's
+ *  home, never the command's stderr, so that cloudflare-local's stderr is memory's. */
+export const runtimeLog = (home) => join(home, ".shem", "cloudflare-runtime.log")
+/** A stream of the runtime's other stderr lines (an implementation's console.error, a failure that ends the command) as
+ *  Shem's own note lines (ticket 79: every stderr line of a command is one of its shapes): `shem: workerd: <line>`, or
+ *  with --json `{"shem":"workerd: <line>","kind":"note"}`, as the core's `lineOf` writes them; `json` as the core's
+ *  `asksJson`. The runtime's own diagnostics (`diagnostic`) are given to `log` instead, each line as workerd wrote it. */
+export const asNotes = (json = (() => { const a = process.argv, end = a.indexOf("--"); return (end === -1 ? a : a.slice(0, end)).includes("--json") })(), { log = () => {}, diagnostic = runtimeDiagnostic } = {}) => {
   let rest = ""
   const note = (l) => (json ? JSON.stringify({ shem: `workerd: ${l}`, kind: "note" }) : `shem: workerd: ${l}`) + "\n"
+  const shown = (ls) => {
+    const kept = []
+    for (const l of ls) { if (l.trim() === "") continue; if (diagnostic(l)) log(l); else kept.push(note(l)) }
+    return kept.length === 0 ? undefined : kept.join("")
+  }
   return new Transform({
     transform(chunk, _encoding, done) {
       const lines = (rest + chunk.toString("utf8")).split("\n")
       rest = lines.pop() ?? ""
-      const out = lines.filter((l) => l.trim() !== "").map(note).join("")
-      done(null, out === "" ? undefined : out)
+      done(null, shown(lines))
     },
-    flush(done) { done(null, rest.trim() === "" ? undefined : note(rest)) }
+    flush(done) { done(null, shown([rest])) }
   })
 }
 
@@ -225,8 +237,9 @@ export const make = (imports = { esbuild: () => import("esbuild"), miniflare: ()
         cf: false,
         // (the Worker's console: its stdout is the command's stdout, as an implementation's console is on memory, but for
         // the objects' event log lines (ticket 68: what wrangler tail carries from a deployed Worker), which are no
-        // command's answer; the runtime's own lines on stderr, each as Shem's own note line)
-        handleRuntimeStdio: (stdout, stderr) => { stdout.pipe(withoutEventLines(), { end: false }).pipe(process.stdout, { end: false }); stderr.pipe(asNotes(), { end: false }).pipe(process.stderr, { end: false }) }
+        // command's answer; the runtime's other lines on stderr, each as Shem's own note line, and its own diagnostics
+        // in its log, `runtimeLog`, ticket 165)
+        handleRuntimeStdio: (stdout, stderr) => { stdout.pipe(withoutEventLines(), { end: false }).pipe(process.stdout, { end: false }); stderr.pipe(asNotes(undefined, { log: (l) => { try { appendFileSync(runtimeLog(home), `${l}\n`) } catch {} } }), { end: false }).pipe(process.stderr, { end: false }) }
       })
     } finally { if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before }
     const unhook = () => { for (const [s, kept] of signals) for (const l of process.listeners(s)) if (!kept.includes(l)) process.off(s, l) }
