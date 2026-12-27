@@ -32,7 +32,9 @@ Fields:
 - `kind`: `bug`, `feature`, `docs`, `test` or `chore`.
 - `area`: a list from `core`, `harness`, `claude-agent`, `http`,
   `provider-memory`, `provider-sqlite`, `provider-cluster`,
-  `provider-cloudflare`, `provider-golem`, `website`, `docs`, `tests`.
+  `provider-cloudflare`, `provider-golem`, `website`, `docs`, `tests`,
+  `console` (Shem Console's core, backend, job service and commands) and
+  `console-web` (its web host).
 - `assignee`: who works on it (a person, or an agent session's name), or
   `unassigned`.
 - `created`, `updated`: `YYYY-MM-DD`; set `updated` on every change.
