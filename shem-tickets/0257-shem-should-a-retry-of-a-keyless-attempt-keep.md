@@ -7,7 +7,7 @@ area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudf
 assignee: unassigned
 created: 2026-12-27
 updated: 2026-12-27
-decisions: [714, 720, 780, 784]
+decisions: [714, 720, 780, 784, 822]
 resolution: null
 closed_by: null
 ---
@@ -18,8 +18,7 @@ S16 is answered for a key the caller gives (decisions 714, 720, 780) and open
 for an invocation that was not given one: its requests derive from a key it ran
 under but was not given, which decision 720 keeps from being one call per key,
 so a retry sends them again. The console guards it with a typed key meanwhile
-(the console's keyless-retry decision, which amends 818 (on the console branch
-in round 31, numbered when it lands on main)).
+(decision 822, which amends 818).
 
 ## Expected
 

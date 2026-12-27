@@ -7,7 +7,7 @@ area: [console, console-web]
 assignee: unassigned
 created: 2026-12-27
 updated: 2026-12-27
-decisions: [728, 739, 746, 749, 750, 770, 784, 785, 793]
+decisions: [728, 739, 746, 749, 750, 770, 784, 785, 793, 822]
 resolution: null
 closed_by: null
 ---
@@ -76,7 +76,7 @@ split: those that hold the canon to itself (`guide.mjs`, `usecases.mjs`,
 acceptance tests.
 
 **Provisional ground.** Many of the console decisions these tickets rest on
-(739, 746, 747, 749, 750, 770, 818 and the keyless-retry decision among them)
+(739, 746, 747, 749, 750, 770, 818 and 822 among them)
 are provisional, for John to confirm; a ticket built on one rechecks it first.
 The tickets are open but not started: decisions 784 and 793 hold the console at
 mocks only until John lifts them.

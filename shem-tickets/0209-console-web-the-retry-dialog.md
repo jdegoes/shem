@@ -7,7 +7,7 @@ area: [console-web]
 assignee: unassigned
 created: 2026-12-27
 updated: 2026-12-27
-decisions: [509, 512, 736, 742, 747, 784]
+decisions: [509, 512, 736, 742, 747, 784, 822]
 resolution: null
 closed_by: null
 ---
@@ -19,8 +19,7 @@ current one, with a preview that runs itself (and runs again on a new revision),
 the purity guard on opening turns, the reach, and the requests the first run
 made. Under a given key those are answered from the callees' tables (decision
 818); for a keyless attempt they run again, listed as "went out, and will run
-again" behind a typed key (the console's keyless-retry decision, which amends
-818 (on the console branch in round 31, numbered when it lands on main)). On a
+again" behind a typed key (decision 822, which amends 818). On a
 job's target the dialog names the job and offers it; the removal variant replays
 through What-if. One job per target (decision 747): on a job's target "Retry
 when a new version is deployed" becomes "Open j-0043". Memory has Retry and no

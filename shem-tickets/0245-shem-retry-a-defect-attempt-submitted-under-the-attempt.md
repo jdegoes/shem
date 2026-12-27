@@ -7,7 +7,7 @@ area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudf
 assignee: unassigned
 created: 2026-12-27
 updated: 2026-12-27
-decisions: [481, 714, 720, 747, 762, 780, 784, 813, 818]
+decisions: [481, 714, 720, 747, 762, 780, 784, 813, 818, 822]
 resolution: null
 closed_by: null
 ---
@@ -21,8 +21,7 @@ key, past the actor's kept end for that key: a bypass of the actor's table of
 calls by key (decision 714) that Shem does not do today. The retry's end
 replaces the kept end. Under a given key its requests are answered from the
 callees' tables (decision 818); under a key that was not given they run again
-(decision 720; the console's keyless-retry decision, which amends 818 (on the
-console branch in round 31, numbered when it lands on main)). Whether that case
+(decision 720; decision 822, which amends 818). Whether that case
 should change is S16, which does not block this.
 
 ## Expected
