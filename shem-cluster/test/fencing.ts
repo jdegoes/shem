@@ -1,12 +1,14 @@
 /**
- * Fencing: a runner that stalls past its lease, while another runner takes its shard over, lands no write after the
+ * Fencing: a runner judged dead while it lives, whose shard another runner takes over, lands no write after the
  * takeover, and no effect of it shows twice or out of place (decision 391: one owner at a time, as on Cloudflare and
- * Golem).
+ * Golem). Safety never rests on the judgement of a runner's life (ticket 123): on one node a stalled live runner keeps
+ * its shards (`runner-life.ts`), so the takeover here is forced, p judging c dead (the test hook `life`) while c
+ * stalls, as a wrong judgement would.
  *
  * Two runners on one SQLite file, with short leases (`fencing-app.ts`): this process (p) and a child (c,
  * `fencing-runner.ts`) whose first `slow` turn blocks its event loop for 20 s, as SQLite's synchronous wait for another
  * process's write lock blocked runners on a loaded disk. A ledger held by c is sent `a0` (applied by c), then `slow`
- * (c stalls in that turn, before saving it); c's leases lapse and p takes its shards over, applying `slow` again
+ * (c stalls in that turn, before saving it); p, judging c dead, takes its shards over, applying `slow` again
  * (redelivered: c never answered it) and then `b1`. Then c resumes, in the middle of its `slow` turn, still holding the
  * ledger in memory as it was before `b1`. Without fencing c saved that turn over p's, and `b1` was lost: the ledger
  * read `a0,s`. With it, c's save is refused (the ledger's generation moved on when p took it), c stops the ledger
@@ -41,6 +43,9 @@ const child = spawn(process.execPath, [join(here, "fencing-runner.js"), sqlite, 
 process.on("exit", () => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); rmSync(dir, { recursive: true, force: true }) })
 const cLog = () => { try { return readFileSync(log, "utf8") } catch { return "" } }
 const P = `localhost:${base}`, C = `localhost:${base + 1}`
+// (p judges c dead once c stalls: forced, as a wrong judgement of c's life would be)
+let forced = false
+;(globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] = { life: (a: string) => forced && a === C ? "dead" : undefined }
 
 /** Who holds a shard's lock now, read from the file (as Sharding's own storage keeps it). */
 const lockOf = (shard: string): string | undefined => {
@@ -84,7 +89,7 @@ const body = Effect.gen(function* () {
     // `slow`: c stalls in its turn; p takes the shard over
     const f = Effect.runFork(Effect.provide(Effect.exit(book.slow({ tag: "s" })), ctx) as Effect.Effect<unknown>)
     const began = yield* Effect.promise(() => until(() => /stalling/.test(cLog()), 10_000, "").then(() => true, () => false))
-    if (began) slow = f
+    if (began) { slow = f; forced = true }
   }
   assert.ok(slow !== undefined, "the control: c never stalled in a slow turn (8 ledgers tried)")
   yield* Effect.promise(() => until(() => lockOf(shard) === P, STALL - 1000, "the control: p never took the ledger's shard while c stalled"))
@@ -108,10 +113,10 @@ const body = Effect.gen(function* () {
   // (and c's write was the one refused: its save of the slow turn, after p's)
   const refusal = cLog().split("\n").find((l) => l.startsWith(`fenced: Shem/fence-ledger/arg:{"k":"${k}"}`))
   assert.ok(refusal !== undefined, "the control: c's save was never refused (no split brain came)")
-  return `c stalled ${STALL} ms in its slow turn while p took the ledger over; c's save was refused; the ledger reads ${after.join(",")}`
+  return `c stalled ${STALL} ms in its slow turn, judged dead, while p took the ledger over; c's save was refused; the ledger reads ${after.join(",")}`
 }) as unknown as Effect.Effect<string, unknown, never>
 
-const name = "fencing: a runner stalled past its lease while another takes its shard lands no write after the takeover (the ledger keeps every tag once)"
+const name = "fencing: a runner judged dead while it lives (forced), whose shard another takes, lands no write after the takeover (the ledger keeps every tag once)"
 const exit = await Effect.runPromise(Effect.exit(Effect.timeout(body, "120 seconds")))
 let failed = false
 if (Exit.isSuccess(exit)) console.log(`ok - ${name} (${exit.value})`)

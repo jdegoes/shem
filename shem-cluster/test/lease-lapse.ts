@@ -1,34 +1,33 @@
 /**
- * A runner whose lock operations stop completing keeps its shards for the lease less 3 s since its last refresh began
- * (12 s at the default 15 s lease), then lets them go, and from then on none of its writes lands; its shards are held
- * again within a bound, by it once its storage answers again (under a new fencing generation), or by another runner
- * while it does not.
+ * On one node a runner's lease is its process's life (ticket 123): a runner whose lock operations stop completing,
+ * alive, keeps its shards however long they stall, and a slow file makes it slower, never makes it fail over; a runner
+ * that dies has its shards held by another within a bound of its death, not of its lease.
  *
- * A runner's lock refreshes are answered within half a second from what its last successful refresh confirmed
- * (`leased`), while that confirmation provably holds: on a busy file a refresh may take seconds, and Effect Cluster,
- * which gives a refresh one interval (a second), dropped every shard of a runner whose refresh overran. Once the
- * confirmation lapses with no refresh having ended, the shards are answered gone, Effect Cluster releases them, and
- * the runner's store refuses their writes (`stillHeld`): its fencing generation is dead, and its next take of the
- * shard moves the generation on. Its heartbeat is a lock operation too: while none completes it ages, and once it is
- * a lease old the other runners take the runner as gone and share its shards among themselves.
+ * Every lock operation of a runner (refresh, heartbeat, acquire, release) is a write, and on one SQLite file every write
+ * waits for the file's one write lock: a runner judged by its renewals' times was judged gone when the file was only
+ * slow (the file busy 15 s under the suite's load), and dropped its shards, spuriously, again and again. Judged by its
+ * process (`lifeOf`), it holds them until it releases them or its process ends.
  *
  * Two runners on one SQLite file, on the default leases: p in this process, c a child (`fencing-runner.ts`, with
  * `FENCE_BLOCK_FILE`). A ledger whose shard c holds is sent a stamp every 250 ms (`<tag>@<runner>`: which runner
- * applied it; when, c's log line saying so, stamped with its time by its runner, not by the handler, which reads no
- * clock). Then every lock operation c makes (refresh, heartbeat, acquire, release) is held back while
- * the file exists (the provider's test hook). Checked, in each case: c keeps its shards for 9 s at least and says its
- * lease lapsed 10 to 14 s after the block; every stamp sent is in the ledger once; and none applied by c after its
- * lapse (while blocked) is. Then:
- * - LL1, its storage answers again 2 s after the lapse: the ledger's shard is held again within 5 s of that, and its
- *   fencing generation has moved on;
- * - LL2, its storage never answers again: p holds the ledger's shard within 25 s of the block (c's heartbeat a lease
- *   old, 15 s, and the assignment refreshed).
- * c is never killed: a runner alive, but whose storage stopped answering, must not hold its shards from everyone.
+ * applied it; when, c's log line saying so). Then every lock operation c makes is held back while the file exists (the
+ * provider's test hook), as a file too busy to let any through would. Checked, in each case: every stamp sent is in
+ * the ledger once. Then:
+ * - LL1, c's lock operations held back `HELD` (20 s, past the 15 s lease), then let through: c holds the ledger's shard
+ *   throughout, says no lapse, and applies stamps while held back; afterwards it holds it still, under the same fencing
+ *   generation (nothing moved);
+ * - LL2, c's lock operations held back for good, then c killed 5 s later: p's acquire commits the ledger's shard
+ *   within `KILL_BOUND` of the kill (its derivation, and what it assumes, below), and c applied none of the stamps
+ *   after it.
+ * Watched with no read of the file while it runs: p is in this process, so a synchronous read here (busy up to its
+ * timeout on a busy file) would hold up the very runner it times. p's takes are heard from the provider's `acquired`
+ * hook, c's releases from its own lock operations on its output (`FENCE_TRACE`), through a pipe; the file is read
+ * only to find a ledger c holds, before, and for the shard's generation, after.
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { openSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createWriteStream, rmSync, writeFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -45,25 +44,93 @@ import { tempDir } from "./temp.js"
 const here = dirname(fileURLToPath(import.meta.url))
 const children: Array<ReturnType<typeof spawn>> = []
 process.on("exit", () => { for (const c of children) if (c.exitCode === null && c.signalCode === null) c.kill("SIGKILL") })
-const until = async (ok: () => boolean | Promise<boolean>, ms: number, what: string | (() => string)) => {
-  const end = Date.now() + ms
-  while (Date.now() < end) { if (await ok()) return; await new Promise((r) => setTimeout(r, 100)) }
-  throw new Error(`${typeof what === "string" ? what : what()}, in ${ms} ms`)
-}
 
-/** One case: c's lock operations blocked, then (`recover`) let through again 2 s after its lease lapsed, or never. */
+/** How long LL1 holds c's lock operations back: past the default lease (15 s), by which a runner judged by time had
+ *  dropped its shards. */
+const HELD = 20_000
+/**
+ * Within how long of c's death p's acquire commits c's shard, term by term:
+ * - p learns of the death at its next assignments read (`getRunners`, every `refreshAssignmentsInterval`, 1 s, the
+ *   death just after one): c's process is gone, so `kill(pid, 0)` says so (ESRCH) and c is left out, with no start
+ *   time read (c's row is not past the lease: its heartbeat stopped 5 s before);
+ * - the new assignments open p's shard acquisition loop, which waits on a latch also opened every
+ *   `entityMessagePollInterval` (500 ms) and pauses 1 s after each acquire it makes (Effect Cluster's `Sharding`);
+ * - one round of those, 1000 + 500 + 1000, twice: once as the loop may have just begun its pause, and once more as an
+ *   acquire of other shards may be in flight when the assignments change: the loop waits for it and its pause before
+ *   it asks for c's shards, and a storage `acquire` called while one runs joins it (`acquires.single`) and answers
+ *   with what that one was asked, so the shard is asked only by the next round. Both are Effect Cluster's and main's
+ *   storage's, not ticket 123's; 123 adds the holders' judgement (`holdersJudged`) at the acquire's start, a read;
+ * - a second for the acquire itself: that read, its transaction and its commit.
+ * It assumes (1) this process's timers fire about on time, each interval above taking about its length, and (3) each
+ * statement once given the connection (`connectionLock`: its wait bounded in grants, ticket 179) ends within its term:
+ * the assignments read and the acquire within the last second. Neither is bounded here; a run that breaks one says
+ * so by failing, and the watching itself takes no time of p's: p's take is heard from its own hook, `acquired`.
+ */
+const KILL_BOUND = 2 * (1000 + 500 + 1000) + 1000
+/** How long LL2 waits for p's take at most: only so that a take that never comes ends the run (four bounds). */
+const HANG_GUARD = 4 * KILL_BOUND
+
+/** One case: c's lock operations blocked, then (`recover`) let through again after `HELD`, or c killed. */
 const scenario = (recover: boolean) => Effect.gen(function* () {
   const dir = tempDir(join(tmpdir(), "shem-cluster-lease-lapse-"))
   const sqlite = join(dir, "lapse.db")
   const block = join(dir, "block")
   const base = yield* Effect.promise(() => portBlock(20))
-  const log = join(dir, "c.log")
+  // (c's output, its lock operations among it (`FENCE_TRACE`), kept as it comes, through a pipe: nothing here reads a
+  // file or the database to watch c or p, so the watching never holds up p, whose event loop is this one; a copy
+  // written beside the file for a failure's reading)
+  const log = createWriteStream(join(dir, "c.log"))
   const child = spawn(process.execPath, [join(here, "fencing-runner.js"), sqlite, String(base + 1)], {
-    env: { ...process.env, FENCE_NAME: "c", FENCE_BLOCK_FILE: block, FENCE_DEFAULTS: "1" }, stdio: ["ignore", openSync(log, "a"), openSync(log, "a")]
+    env: { ...process.env, FENCE_NAME: "c", FENCE_BLOCK_FILE: block, FENCE_DEFAULTS: "1", FENCE_TRACE: "1" }, stdio: ["ignore", "pipe", "pipe"]
   })
   children.push(child)
-  const cLog = () => { try { return readFileSync(log, "utf8") } catch { return "" } }
+  let cOut = ""
   const P = `localhost:${base}`, C = `localhost:${base + 1}`
+  // (each time c let a shard go, by a release or every shard's that ended: the times of its lines)
+  const cLet = new Map<string, Array<number>>()
+  const cLetAll: Array<number> = []
+  const heard = (chunk: Buffer) => {
+    const text = chunk.toString("utf8")
+    cOut += text
+    log.write(text)
+    for (const m of text.matchAll(new RegExp(`^\\[(\\d+)\\] lock ${C.replace(/[.]/g, "\\.")} (release|releaseAll) ended \\d+ms asked=\\[([^\\]]*)\\]`, "gm"))) {
+      if (m[2] === "releaseAll") cLetAll.push(Number(m[1]))
+      else for (const s of m[3]!.split(",")) if (s !== "") cLet.set(s, [...(cLet.get(s) ?? []), Number(m[1])])
+    }
+  }
+  child.stdout!.on("data", heard)
+  child.stderr!.on("data", heard)
+  const cLog = () => cOut
+  // (each time p took a shard: the provider's `acquired` hook, as p's acquire commits, in this process, with no
+  // read of the file)
+  const pTook = new Map<string, Array<number>>()
+  const tookWaiters: Array<() => void> = []
+  /** p's first take of `shard` at or after `since` (Date.now()), as heard. */
+  const pTookSince = (shard: string, since: number) => pTook.get(shard)?.find((t) => t >= since)
+  const hooks = globalThis as { [k: symbol]: object | undefined }
+  const hookKey = Symbol.for("shem/cluster/testing")
+  hooks[hookKey] = { ...hooks[hookKey], acquired: (runner: string, shards: ReadonlyArray<string>) => {
+    if (runner !== P) return
+    const now = Date.now()
+    for (const s of shards) pTook.set(s, [...(pTook.get(s) ?? []), now])
+    for (const w of tookWaiters.splice(0)) w()
+  } }
+  const bare = (shard: string) => shard.replace(/^default:/, "")
+  /** Who let `shard` go or took it from c since `since` (Date.now()), as heard: undefined, c holds it still. */
+  const moved = (shard: string, since: number): string | undefined => {
+    const took = pTookSince(shard, since), let_ = cLet.get(bare(shard))?.find((t) => t >= since), all = cLetAll.find((t) => t >= since)
+    if (took !== undefined) return `p took it ${took - since} ms after`
+    if (let_ !== undefined) return `c released it ${let_ - since} ms after`
+    if (all !== undefined) return `c released every shard ${all - since} ms after`
+    return undefined
+  }
+  /** When p took `shard` at or after `since`, waiting at most `ms` of this process's timers (a guard against a hang,
+   *  not the bound). */
+  const pTakes = (shard: string, since: number, ms: number) => new Promise<number | undefined>((resolve) => {
+    const timer = setTimeout(() => resolve(pTookSince(shard, since)), ms)
+    const look = () => { const t = pTookSince(shard, since); if (t !== undefined) { clearTimeout(timer); resolve(t) } else tookWaiters.push(look) }
+    look()
+  })
   const read = <A>(f: (db: DatabaseSync) => A, otherwise: A): A => {
     const db = new DatabaseSync(sqlite)
     try { db.exec("pragma busy_timeout = 5000"); return f(db) } catch { return otherwise } finally { db.close() }
@@ -87,6 +154,10 @@ const scenario = (recover: boolean) => Effect.gen(function* () {
       if (cLog().includes(`stamped first-l${next}@c\n`)) { k = `l${next}`; shard = s }
     }
     assert.ok(k !== "", "the control: c applied no ledger's stamp")
+    // (c holds the shard from here: what moves it from now on is heard, `moved`)
+    const heldFrom = Date.now()
+    // (the control: c's lock operations are heard, in the form its releases are read from: its acquires' ends)
+    assert.ok(new RegExp(`^\\[\\d+\\] lock ${C} acquire ended \\d+ms asked=\\[`, "m").test(cLog()), "the control: no lock operation of c's heard on its output")
     const book = Actor.client(Ledger)({ k })
     const genBefore = genOf(shard)
     // stamps every 250 ms, from before the block until the ledger is held again
@@ -104,23 +175,33 @@ const scenario = (recover: boolean) => Effect.gen(function* () {
     // from now on every lock operation c makes is held back
     const blocked = Date.now()
     writeFileSync(block, "")
-    yield* Effect.sleep("9 seconds")
-    assert.ok(lapsedAt() === undefined, `c said its lease lapsed ${(lapsedAt() ?? 0) - blocked} ms after the block, before 9 s`)
-    assert.equal(lockOf(shard), C, "c let the ledger's shard go within 9 s of the block")
-    yield* Effect.promise(() => until(() => lapsedAt() !== undefined, 20_000, "c never said its lease lapsed"))
-    const lapse = lapsedAt()!
-    assert.ok(lapse - blocked >= 10_000 && lapse - blocked <= 14_000, `c's lease lapsed ${lapse - blocked} ms after the block, not within 10 to 14 s`)
-    let unblocked = Infinity
-    let heldAgain: string
+    let killed = Infinity
+    let held: string
     if (recover) {
-      yield* Effect.sleep("2 seconds")
-      unblocked = Date.now()
+      // (c holds the shard every moment it is held back, and says no lapse: no take of p's and no release of c's
+      // heard since c was found holding it, each as it happened, not sampled)
+      yield* Effect.sleep(HELD)
+      const during = moved(shard, heldFrom)
+      assert.ok(during === undefined, `c let the ledger's shard go while its lock operations were held back: ${during} c was found holding it (held back ${blocked - heldFrom} ms after)`)
+      assert.ok(lapsedAt() === undefined, `c said its lease lapsed ${(lapsedAt() ?? 0) - blocked} ms after its lock operations were held back`)
       rmSync(block)
-      yield* Effect.promise(() => until(() => lockOf(shard) !== undefined && genOf(shard) > genBefore, 5_000, () => `the ledger's shard not held again under a new generation 5 s after c's storage answered again (held by ${lockOf(shard)}, generation ${genOf(shard)}, was ${genBefore})`))
-      heldAgain = `held again by ${lockOf(shard) === C ? "c" : "p"} ${Date.now() - unblocked} ms after c's storage answered again, generation ${genBefore} -> ${genOf(shard)}`
+      yield* Effect.sleep("3 seconds")
+      const after = moved(shard, heldFrom)
+      assert.ok(after === undefined, `c let the ledger's shard go once its lock operations were let through: ${after} c was found holding it`)
+      assert.equal(genOf(shard), genBefore, `the ledger's shard moved: generation ${genBefore} -> ${genOf(shard)}`)
+      held = `held by c throughout ${HELD} ms of its lock operations held back and after, generation ${genBefore} unmoved`
     } else {
-      yield* Effect.promise(() => until(() => lockOf(shard) === P, Math.max(0, blocked + 25_000 - Date.now()), () => `p did not hold the ledger's shard within 25 s of the block (held by ${lockOf(shard)})`))
-      heldAgain = `held by p ${Date.now() - blocked} ms after the block`
+      yield* Effect.sleep("5 seconds")
+      const before = moved(shard, heldFrom)
+      assert.ok(before === undefined, `c let the ledger's shard go within 5 s of its lock operations held back: ${before} c was found holding it`)
+      child.kill("SIGKILL")
+      killed = Date.now()
+      // (when p's acquire committed the shard, from p's own hook, against the kill: waited for at most HANG_GUARD, which
+      // only stops a run that would hang; the bound judged is KILL_BOUND)
+      const took = yield* Effect.promise(() => pTakes(shard, killed, HANG_GUARD))
+      assert.ok(took !== undefined, `p did not take the ledger's shard within ${HANG_GUARD} ms of c's death (the bound is ${KILL_BOUND} ms)`)
+      assert.ok(took - killed <= KILL_BOUND, `p took the ledger's shard ${took - killed} ms after c's death, past the bound, ${KILL_BOUND} ms`)
+      held = `taken by p ${took - killed} ms after c was killed (bound ${KILL_BOUND} ms)`
     }
     yield* Effect.sleep("3 seconds")
     sending = false
@@ -135,19 +216,19 @@ const scenario = (recover: boolean) => Effect.gen(function* () {
     assert.deepEqual(twice, [], `stamps applied twice: ${twice.join(", ")}`)
     const missing = sent.filter((t) => !tags.includes(t))
     assert.deepEqual(missing, [], `stamps sent but not in the ledger: ${missing.join(", ")} (${failed.length} call(s) failed)`)
-    // none by c after its lapse while its storage stayed blocked
+    // none by c after its death
     // (when c applied each: its runner's line `[<ms>] stamped <tag>@c`, the first of a turn evaluated more than once)
     const appliedAt = new Map<string, number>()
     for (const m of cLog().matchAll(/^\[(\d+)\] stamped (\S+)$/gm)) if (!appliedAt.has(m[2]!)) appliedAt.set(m[2]!, Number(m[1]))
     const timed = (e: string) => { const [, who] = e.split("@"); return { who, at: appliedAt.get(e) ?? NaN } }
-    const late = entries.filter((e) => { const { who, at } = timed(e); return who === "c" && at > lapse && at < unblocked })
-    assert.deepEqual(late, [], `c's writes after its lease lapsed landed: ${late.join(", ")}`)
-    // (the control: c applied stamps after the block, before its lapse)
+    const late = entries.filter((e) => { const { who, at } = timed(e); return who === "c" && at > killed })
+    assert.deepEqual(late, [], `c's writes after its death landed: ${late.join(", ")}`)
+    // (the control: c applied stamps while its lock operations were held back)
     const unstamped = entries.filter((e) => e.endsWith("@c") && !appliedAt.has(e))
     assert.deepEqual(unstamped, [], `c's entries with no line of c's saying when: ${unstamped.join(", ")}`)
-    const byCBlocked = entries.filter((e) => { const { who, at } = timed(e); return who === "c" && at > blocked && at < lapse }).length
-    assert.ok(byCBlocked > 0, "the control: c applied no stamp while its lock operations were blocked")
-    return `c's lease lapsed ${lapse - blocked} ms after the block; the ledger's shard ${heldAgain}; ${sent.length} stamps each once, ${byCBlocked} by c while blocked, none by c after its lapse while blocked`
+    const byCBlocked = entries.filter((e) => { const { who, at } = timed(e); return who === "c" && at > blocked && at < Math.min(killed, blocked + HELD) }).length
+    assert.ok(byCBlocked > 0, "the control: c applied no stamp while its lock operations were held back")
+    return `the ledger's shard ${held}; ${sent.length} stamps each once, ${byCBlocked} by c while its lock operations were held back`
   }).pipe(Effect.ensuring(Effect.gen(function* () {
     yield* Scope.close(scope, Exit.void)
     child.kill("SIGKILL")
@@ -160,6 +241,6 @@ const check = async (name: string, recover: boolean) => {
   if (Exit.isSuccess(exit)) console.log(`ok - ${name} (${exit.value})`)
   else { bad = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 20).join("\n  ")}`) }
 }
-await check("LL1 lease lapse: a runner whose lock operations stop completing keeps its shards for the lease less 3 s, then lets them go and writes nothing; once its storage answers again its shards are held again within 5 s, under a new generation", true)
-await check("LL2 lease lapse: a runner whose lock operations never complete again, though alive, has its shards held by another runner within 25 s, and writes nothing after its lapse", false)
+await check("LL1 lease lapse: a live runner whose lock operations stop completing past its lease keeps its shards, says no lapse and goes on applying, and holds them still once they complete, under the same generation", true)
+await check("LL2 lease lapse: a runner whose lock operations stop completing, then killed, has its shards held by another runner within a bound of its death, and writes nothing after it", false)
 process.exit(bad ? 1 : 0)

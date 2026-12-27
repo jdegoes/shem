@@ -1,8 +1,9 @@
-// The mutant of ticket 159's law on Effect Cluster, applied to a private copy of the built provider
-// (dist/src/shem-cluster.js; ../../shem/test/mutant-run.mjs), judged by test/frozen-writer.ts in its own words
-// ("not held again": some shard not renewed within the bound once the stopped writer let the file's lock go):
-// - never-retaken: an acquire takes no shard this runner let go (`leases.dead`), so a runner whose lease lapsed while
-//   the file was frozen never holds those shards again (FW1).
+// The mutant of ticket 159's law on Effect Cluster, as ticket 123 makes it (a runner's lease is its process's life),
+// applied to a private copy of the built provider (dist/src/shem-cluster.js; ../../shem/test/mutant-run.mjs), judged
+// by test/frozen-writer.ts in its own words ("said its lease lapsed": a runner let its shards go while the file was
+// frozen):
+// - lapse-by-time: a runner's shards lapse by time though it judges and is judged by its process (`stillHeld` ignores
+//   `Leases.timed`), so the freeze makes it let them go (FW1).
 // A control runs the check unmutated first; a crash, a timeout or no verdict is a harness error. Self-test: ticket
 // 111's turn-alone edit (a turn's writes one commit each), judged by FW1, which counts no commits, must leave it
 // passing and be reported not caught. `--check`: only that each edit applies once. Run after `npm run build`:
@@ -16,9 +17,9 @@ import { runBatch } from "../../shem/test/mutant-run.mjs"
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const SRC = "dist/src/shem-cluster.js"
 const targets = { FW1: { test: "dist/test/frozen-writer.js", check: "FW1", style: "tap" } }
-const expect = "not held again"
+const expect = "said its lease lapsed"
 const mutants = [
-  { name: "never-retaken", target: "FW1", file: SRC, edits: [["const taking = asked.filter((s) => !releasedSince(s));", "const taking = asked.filter((s) => !releasedSince(s) && !leases.dead.has(s));"]], expect },
+  { name: "lapse-by-time", target: "FW1", file: SRC, edits: [["return at !== undefined && (!l.timed || performance.now() < at + l.lease - LEASE_MARGIN);", "return at !== undefined && (performance.now() < at + l.lease - LEASE_MARGIN);"]], expect },
   { name: "self-test-turn-alone", target: "FW1", file: SRC, edits: [["save: () => together(() => {", "save: () => ((body) => body())(() => {"]], expect, selfTest: true }
 ]
 const args = process.argv.slice(2)
@@ -31,6 +32,6 @@ if (args.includes("--check")) {
 const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `cluster-frozen-writer-mutants-${process.pid}`)
 // (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
 const EXACT = {
-  "never-retaken": ["FW1 a writer stopped holding the file's write lock freezes the file's other writers, and each runner lets its shards go; once it lets the lock go, every runner holds its shards again within the probe's interval, half of it, the acquisition loop's interval and three statements' margins, and no write is lost or doubled"]
+  "lapse-by-time": ["FW1 a writer stopped holding the file's write lock freezes the file's other writers, and each runner keeps its shards; once it lets the lock go, every runner renews its own locks within the refresh interval and a statement's margin, and no write is lost or doubled"]
 }
 process.exit(runBatch({ exact: EXACT, title: "cluster frozen-writer", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

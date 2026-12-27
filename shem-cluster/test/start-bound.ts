@@ -8,9 +8,9 @@
  *   record a tombstone. Then a runner that holds every shard joins: the call's `Open`, still in the message storage,
  *   is delivered, finds the tombstone and opens nothing; the actor never runs the call, while a call made then runs.
  * - FCB2: the measured start lag. A child runner (`start-bound-runner.ts`) and the runner that joined share the shards;
- *   the child is killed (SIGKILL), and 24 calls are made at once, some to actors on its shards, which wait for its
- *   locks to lapse and the shards to be taken: every call answers, none past the bound, and the longest wait is
- *   reported against it.
+ *   the child is killed (SIGKILL), and 24 calls are made at once, some to actors on its shards, which wait for the
+ *   shards to be taken (once the child is found dead, ticket 123): every call answers, none past the bound, and the
+ *   longest wait is reported against it.
  * - FCB3: no `NotStarted` after an element. On a file of its own, a child runner (`ticket27-runner.ts`) holds every
  *   shard, and this process's runner none; a call of `t27fwd.relay` (an actor streaming a function's elements, 3 s
  *   apart) hears an element, then the child is killed (SIGKILL), so no runner holds the call's shard. The call had
@@ -28,6 +28,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Cause, Effect, Exit, Layer, Scope } from "effect"
+import { Sharding } from "effect/cluster"
 import { Actor } from "shem"
 import { unavailableIn } from "shem/provider"
 import * as ShemCluster from "../src/shem-cluster.js"
@@ -60,6 +61,10 @@ const records = (): Array<{ readonly id: string; readonly snapshot: string }> =>
     db.exec("pragma busy_timeout = 5000")
     return (db.prepare("select id, snapshot from shem_actors where id like '~call/%'").all() as Array<{ id: string; snapshot: string }>).filter((r) => !r.id.slice(6).includes("/"))
   } catch { return [] } finally { db.close() }
+}
+const readLocks = (): Array<{ readonly shard_id: string; readonly address: string }> => {
+  const db = new DatabaseSync(sqlite)
+  try { db.exec("pragma busy_timeout = 5000"); return db.prepare("select shard_id, address from cluster_locks").all() as Array<{ shard_id: string; address: string }> } catch { return [] } finally { db.close() }
 }
 const go = (ctx: unknown, k: string) => Effect.exit(Effect.provide(Actor.client(Run)({ k }).go({ tag: k }), ctx as never) as unknown as Effect.Effect<string, unknown>)
 
@@ -99,17 +104,24 @@ const body = Effect.gen(function* () {
     const proc = spawn(process.execPath, [join(here, "start-bound-runner.js"), sqlite, String(base + 2)], { stdio: ["ignore", openSync(join(dir, "c.log"), "a"), openSync(join(dir, "c.log"), "a")] })
     children.push(proc)
     yield* shardsShared(sqlite, [`localhost:${base + 1}`, `localhost:${base + 2}`])
-    proc.kill("SIGKILL")
     const keys = Array.from({ length: 24 }, (_, i) => `sb2-${i}`)
+    // (which calls' actors are on the shards the child holds as it dies: they wait for those shards to be taken)
+    const shardOf = (k: string) => Effect.provide(Effect.gen(function* () { const s = yield* Sharding.Sharding; return s.getShardId(`sbrun/arg:{"k":"${k}"}` as never, "default").toString() }), a as never) as unknown as Effect.Effect<string>
+    const childs = new Set(readLocks().filter((l) => l.address === `localhost:${base + 2}`).map((l) => l.shard_id))
+    const onChild = new Set<string>()
+    for (const k of keys) if (childs.has(yield* shardOf(k))) onChild.add(k)
+    proc.kill("SIGKILL")
     const began = Date.now()
     const ends = yield* Effect.forEach(keys, (k) => Effect.map(go(a, k), (x) => ({ k, x, took: Date.now() - began })), { concurrency: "unbounded" })
     const wrong = ends.filter((e) => !Exit.isSuccess(e.x) || e.x.value !== e.k)
     assert.deepEqual(wrong.map((e) => `${e.k} after ${e.took} ms: ${Exit.isSuccess(e.x) ? e.x.value : Cause.pretty(e.x.cause).split("\n")[0]}`), [])
     const longest = Math.max(...ends.map((e) => e.took))
-    // (the control: some call waited for the killed runner's locks to lapse)
-    assert.ok(longest >= 5000, `the control: every call answered within ${longest} ms, so none waited for the killed runner's shards`)
+    // (the control: some call's actor was on the killed runner's shards, so waited for them to be taken; on one node
+    // they are taken once it is found dead, not once its locks lapse, ticket 123)
+    assert.ok(onChild.size > 0, `the control: no call's actor was on the ${childs.size} shard(s) the killed runner held`)
+    const waited = Math.max(...ends.filter((e) => onChild.has(e.k)).map((e) => e.took))
     assert.ok(longest < bound, `a call took ${longest} ms, past the bound of ${bound} ms`)
-    return `24 calls, the longest ${longest} ms after the kill, ${Math.round((longest / bound) * 100)}% of the bound of ${bound} ms`
+    return `24 calls, ${onChild.size} on the killed runner's shards (the longest of those ${waited} ms after the kill), the longest ${longest} ms, ${Math.round((longest / bound) * 100)}% of the bound of ${bound} ms`
   }), 180_000)
   yield* check("FCB3 a call that has had an element is not ended by its first-call bound when no runner holds its shard: it waits, and ends once a runner does, never NotStarted", Effect.gen(function* () {
     const file = join(dir, "fcb3.db")

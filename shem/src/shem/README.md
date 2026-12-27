@@ -1770,15 +1770,21 @@ order, so a busy file holds the runner's output back but never answers a
 caller with "database is locked". One file makes it a provider for one
 node (decision 799): a process stopped while it holds the file's write
 lock (a debugger, a frozen VM, `SIGSTOP`) stops every other writer, and
-each runner lets its shards go once its lease lapses, holding them again
-within 11 s of the lock's release at the defaults, with no write lost or
-doubled. A write
+the runners wait: on one node a runner's lease is its process's life
+(decision 819), so a slow or frozen file makes Cluster slower, never
+makes a runner drop its shards or fail over. A runner holds a shard
+until it releases it or its process ends (a runner in another process
+is judged by its process id and start time; a hung process keeps its
+shards until it is restarted, its callers hearing `Unavailable` at
+their mid-call bound). Once the lock is let go each runner renews its
+own locks within 4 s at the defaults, with no write lost or doubled. A write
 of an actor or call waits no longer than its runner's lease of the
 shard: once that lapses the write
 is refused (`Fenced`) and the entity stops there. An actor or call has
-one owner at a time there too, as on Cloudflare and Golem: a runner that
-stalls past its lease (15 s, so a runner gone is noticed in about that)
-while another takes its shards over writes nothing more of what it held.
+one owner at a time there too, as on Cloudflare and Golem: a runner
+whose shards another takes over (once it is found dead, or by time where
+runners cannot be judged by process) writes nothing more of what it
+held.
 Each shard has a generation, moved on when a runner other than the last
 takes it (or the last takes it back after its lease lapsed); an
 activation takes it under a check that the shard's lock is this

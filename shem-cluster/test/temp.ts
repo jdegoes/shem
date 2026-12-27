@@ -6,6 +6,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 const made: Array<string> = []
 process.on("exit", () => { for (const dir of made) try { rmSync(dir, { recursive: true, force: true }) } catch {} })
 
+/** `dir` kept past this process's exit (a failing check's evidence: its logs, its store), not deleted. */
+export const keepTemp = (dir: string): void => { const i = made.indexOf(dir); if (i >= 0) made.splice(i, 1) }
 /** `mkdtempSync(prefix)`, deleted with everything in it when this process exits. */
 export const tempDir = (prefix: string): string => {
   const dir = mkdtempSync(prefix)

@@ -76,6 +76,11 @@
  *   refreshed alone 1.5 s later, then no refresh, a write on the refreshed shard lands after the other has lapsed, and
  *   is refused once its own confirmation is past the lease less the margin, as is one on the other (ticket 123's LP1;
  *   lease-lapse's LL1 and LL2 read the runner-wide lapse line instead, and fail on main under load).
+ * - LO25 a write waiting for the connection is overtaken by at most one read of each runner's read loop, then by none
+ *   (ticket 179): urgent work and a runner's read loop each hold the connection 150 ms (past a group commit's span, `GROUP_SPAN`, so none joins another's) and ask again as they let it go,
+ *   no other process on the file, and a write asks during one of the loop's reads. Counted in grants, not time: the
+ *   loop's reads given the connection before the write, at most one (a read went ahead of every other waiter each time
+ *   it asked, so the two took turns for ever, as Sharding's unregister waited behind them at a runner's close).
  *
  * The leases here: 6 s, at a 1 s interval. Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -84,7 +89,7 @@ import { spawn } from "node:child_process"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Context, Effect, Exit, Fiber, Layer, Schedule, Scope } from "effect"
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Schedule, Scope } from "effect"
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
 import { RunnerStorage, ShardId, ShardingConfig, SqlMessageStorage, SqlRunnerStorage } from "effect/cluster"
 import * as SqlClient from "effect/sql/SqlClient"
@@ -847,6 +852,57 @@ await check("LO24 a fenced write is judged against its own shard's lapse: one re
   const landed = read(file, (db) => db.prepare("select id from shem_actors where id like 'lo24-%' order by id").all().map((r) => String(r.id)))
   assert.deepEqual(landed, ["lo24-2-mid"], "the file holds other writes than the one made within its shard's lease")
   return `shard 1 refused ${Math.round(between - t0)} ms after its acquire; shard 2 landed ${Math.round(between - tR)} ms and refused ${Math.round(after - tR)} ms after its refresh`
+}))
+
+await check("LO25 a write waiting for the connection is overtaken by at most one read of each runner's read loop, then by none, while urgent work and the loop take turns holding it", Effect.gen(function* () {
+  const file = join(dir, "lo25.db")
+  const { sql } = yield* storage(file, R, yield* Effect.scope)
+  read(file, (db) => db.exec("create table if not exists lo25 (x)"))
+  // (urgent work and runner A's read loop each hold the connection 150 ms, past a group commit's span (`GROUP_SPAN`), so none joins another's, and ask again as they let it go, so each asks
+  // while the other holds it, as a lease refresh and Effect Cluster's read loop do: no other process holds the file)
+  const A = {}
+  let stop = false, urgents = 0, reads = 0
+  // (the write asks while A's read holds the connection; from then, each grant of the connection as the test hook
+  // tells it (its kind, lent or given, the order of its waiter's ask, a number the lock gives each ask, and the
+  // waiter's fiber): the write's is the one given to its fiber, and a read of A overtook it if given before it and
+  // asked after it; the reads given since it asked stop the run at 3, past the law's most (one waiting ahead of it as
+  // it asked, one overtaking it))
+  let asked = false, done = false, readsAfter = 0
+  const grants: Array<{ readonly kind: string; readonly lent: boolean; readonly order: number; readonly mine: boolean }> = []
+  let write: Fiber.Fiber<unknown, unknown> | undefined
+  const scope = yield* Effect.scope
+  const hold = (x: string) => sql.withTransaction(Effect.andThen(sql.unsafe(`insert into lo25 values ('${x}')`), Effect.sleep("150 millis")))
+  const urgentLoop: Effect.Effect<void, unknown> = Effect.suspend(() => stop ? Effect.void : Effect.andThen(ShemCluster.urgentForTesting(hold("u")), Effect.sync(() => { urgents++ })).pipe(Effect.andThen(urgentLoop)))
+  const readLoop: Effect.Effect<void, unknown> = Effect.suspend(() => stop ? Effect.void : Effect.andThen(ShemCluster.aheadForTesting(sql.withTransaction(Effect.gen(function* () {
+    if (write !== undefined && !done) { readsAfter++; if (readsAfter >= 3) stop = true }
+    yield* sql.unsafe("insert into lo25 values ('a')")
+    // (the write asks during the tenth read's hold, from the check's own fiber: one forked here would be a read of A
+    // inside A's transaction)
+    if (!asked && reads === 9) { asked = true; Deferred.doneUnsafe(go, Effect.void) }
+    yield* Effect.sleep("150 millis")
+  })), A), Effect.sync(() => { reads++ })).pipe(Effect.andThen(readLoop)))
+  const go = Deferred.makeUnsafe<void>()
+  const hooks = globalThis as { [k: symbol]: unknown }
+  const before = hooks[Symbol.for("shem/cluster/testing")]
+  hooks[Symbol.for("shem/cluster/testing")] = { ...(before as object ?? {}), conn: (kind: string, lent: boolean, _asked: number, _given: number, order: number, fiber: unknown) => { if (write !== undefined && !done) grants.push({ kind, lent, order, mine: fiber === write }) } }
+  yield* Effect.addFinalizer(() => Effect.sync(() => { hooks[Symbol.for("shem/cluster/testing")] = before }))
+  const u = yield* Effect.forkScoped(urgentLoop)
+  const a = yield* Effect.forkScoped(readLoop)
+  yield* Deferred.await(go)
+  write = yield* Effect.forkIn(Effect.andThen(sql.unsafe("insert into lo25 values ('w')"), Effect.sync(() => { done = true; stop = true })), scope)
+  yield* Fiber.join(u)
+  yield* Fiber.join(a)
+  if (!done) yield* Fiber.interrupt(write)
+  // (the write's grant, given to its fiber; the reads given before it that asked after it overtook it)
+  const at = grants.findIndex((g) => g.mine && !g.lent)
+  const wroteOrder = at < 0 ? Infinity : grants[at]!.order
+  const overtook = grants.slice(0, at < 0 ? grants.length : at).filter((g) => !g.lent && g.kind === "normal" && g.order > wroteOrder).length
+  const trail = grants.map((g) => `${g.kind}${g.lent ? "(lent)" : ""}${g.order > wroteOrder ? "+" : ""}`).join(" ")
+  assert.ok(asked, "the control: the write never asked")
+  assert.ok(urgents >= 5, `the control: urgent work held the connection ${urgents} times in the run, not taking turns with the reads`)
+  assert.ok(done && at >= 0, `the write still waited after ${readsAfter} reads of one runner's read loop given since it asked, more than the law's two (the grants since it asked: ${trail})`)
+  assert.ok(overtook <= 1, `the write was overtaken by ${overtook} reads of one runner's read loop asked after it, more than one (the grants since it asked, + asked after it: ${trail})`)
+  return `the write overtaken by ${overtook} read(s) of the loop asked after it, ${readsAfter} given before it; ${urgents} urgent holds, ${reads} reads`
 }))
 
 process.exit(failed ? 1 : 0)

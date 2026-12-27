@@ -45,9 +45,11 @@
  *   `HANDOFF_BOUND_MS` of the take, seen in the shard's lock: it held no shard when its timer was first armed, so only
  *   the take arms it (mutant `missed-after-handoff`).
  * - T32-21 Cluster: the same when the runner holding the shard dies (a process of its own, SIGKILL: no release): the
- *   survivor takes the shard once the lease has run out (5 s here) and sweeps the record within `HANDOFF_BOUND_MS` of
- *   the take, and within the lease, the health check and the assignments' refresh, from its settings, and
- *   `HANDOFF_BOUND_MS` of the later of the deadline and the death (mutant `missed-after-expiry`).
+ *   survivor takes the shard within the lease (5 s here; on one node at once, its process judged dead, ticket 123) and
+ *   sweeps the record within `HANDOFF_BOUND_MS` of the later of the deadline and the take, the README's promise (it
+ *   timed from the take alone, which held only while the take came after the deadline), and within the lease, the
+ *   health check and the assignments' refresh, from its settings, and `HANDOFF_BOUND_MS` of the later of the deadline
+ *   and the death (mutant `missed-after-expiry`).
  * - T32-22 Cluster: one arm of a runner's sweep (its pass, and its look for the next deadline) reads the marks in a
  *   statement a chunk of shards (`DUE_CHUNK`, 500), never one a shard: on the default 300 shards, two a pass (handoff
  *   10b: 600 a pass before, measured; mutant `per-shard-statements`).
@@ -795,7 +797,9 @@ const t21 = Effect.gen(function* () {
   console.log(`# T32-21 the dead runner's shard taken ${taken - died} ms after its death (lease ${lease} ms); the record deleted ${gone - Math.max(deadline, died)} ms after the later of its deadline and the death, ${gone - taken} ms after the take (deadline ${deadline - died} ms after the death; seen every 20 ms)`)
   assert.ok(taken - died <= lease + health + refresh + DEAD_TAKE_MARGIN_MS, `the dead runner's shard taken within the lease, the health check and the refresh: ${lease} + ${health} + ${refresh} + DEAD_TAKE_MARGIN_MS ${DEAD_TAKE_MARGIN_MS} ms of its death (${taken - died} ms)`)
   assert.ok(gone - Math.max(deadline, died) <= bound, `the record deleted by the runner that took its shard after its holder died, within ${bound} ms of the later of its deadline and the death (lease ${lease} + health check ${health} + assignments ${refresh} + HANDOFF_BOUND_MS ${HANDOFF_BOUND_MS}; ${gone - Math.max(deadline, died)} ms)`)
-  assert.ok(gone - taken <= HANDOFF_BOUND_MS, `the record deleted by the runner that took its shard after its holder died, within ${HANDOFF_BOUND_MS} ms of the take (${gone - taken} ms)`)
+  // (the README's promise: from the later of the record's deadline and the take; a dead runner's shard is taken at
+  // once once its process is judged dead, ticket 123, before the deadline, and the sweep waits for the deadline)
+  assert.ok(gone - Math.max(taken, deadline) <= HANDOFF_BOUND_MS, `the record deleted by the runner that took its shard after its holder died, within ${HANDOFF_BOUND_MS} ms of the later of its deadline and the take (${gone - Math.max(taken, deadline)} ms; ${gone - taken} ms after the take)`)
   assert.ok(f.markOf(handle) === undefined, "its mark is gone")
   void b
   yield* Scope.close(second, Exit.void)

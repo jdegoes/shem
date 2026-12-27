@@ -74,16 +74,56 @@ there is one. At the call's time the runner that set it tells the
 entity's runner to read its due messages, so it starts on time rather
 than at the next poll.
 
+## Leases on one node
+
+On one node a shard's lease is its runner's life (decision 819,
+provisional). A runner holds a shard until it releases it or its
+process ends. A slow or busy file makes it slower; it never makes the
+runner drop its shards or fail over. Each runner records its process id,
+that process's start time and its machine in the file, and the others
+judge it by them:
+
+- a runner in the same process is alive while its lease keeping is;
+- a runner in another process is dead when no process has its id, or
+  the process with that id started at another time. A stopped process
+  (a pause, `SIGSTOP`) is alive. The start time is read only for a lock
+  past the lease, never for a live holder refreshing in time.
+
+```ts
+// c's lock operations held back 20 s, past the 15 s lease (a busy file)
+lockOf(shard)   // "c" every moment, and after: no lapse, same generation
+// c killed
+lockOf(shard)   // "p" 1.6 s after the kill (bound 6 s)
+```
+
+The laws (`test/runner-life.ts`, `test/lease-lapse.ts`):
+
+- a live runner keeps its shards however long its lock operations
+  stall, under the same fencing generation;
+- a dead runner's shards are taken within the assignments' and the
+  acquire loop's intervals of its death, not a lease;
+- a wrong judgement costs no safety: a runner taken for dead has its
+  writes refused by fencing (below).
+
+The limits: a hung process (alive, its work stopped) keeps its shards
+until it is restarted, and its callers hear `Unavailable` at their
+mid-call bound. On macOS a start time has whole seconds, so a process id
+reused within the same second is read as the old runner, alive, until
+that process exits (liveness, never safety). A runner in another
+process-id namespace (two containers on one volume), or one of an
+earlier version, is judged by the time rule as before, and while one is
+registered every runner of the file keeps the time rule too.
+
 ## One owner at a time
 
 An actor, a call's record and a function call each have one owner at a
-time, as on Cloudflare and Golem. A runner that stalls past its lease (a
-blocked event loop, a paused process) while another takes its shards
-over still holds their entities in memory, and Effect Cluster's shard
-lock is a lease with no fencing token. Without more, the stale runner
-resumed mid-turn and saved over the new owner's turns. So each shard has
-a generation, which moves on when a runner other than the last takes it,
-or the last takes it back after its lease lapsed.
+time, as on Cloudflare and Golem. A runner whose shards another takes
+over (one taken for dead, or by the time rule where runners cannot be
+judged by process) may still hold their entities in memory, and Effect
+Cluster's shard lock is a lease with no fencing token. Without more, the
+stale runner resumed mid-turn and saved over the new owner's turns. So
+each shard has a generation, which moves on when a runner other than the
+last takes it, or the last takes it back after its lease lapsed.
 An entity's activation takes it, in one transaction that first finds the
 shard's lock held by this runner, and every write the entity makes to
 Shem's store is a compare-and-set on that generation. The runner keeps
@@ -453,14 +493,20 @@ says which.
   write lock (a debugger, a frozen VM, `SIGSTOP`, a pause inside a
   commit) stops every other writer on the file, the runners' heartbeats
   and lock refreshes among them, since SQLite cannot take the lock back.
-  Past the lease less its margin (12 s at the default 15 s lease) each
-  runner lets its shards go and refuses their writes, so nothing unsafe
-  is written. Once the process lets the lock go, every runner holds its
-  shards again within 11 s at the defaults (a probe of the lock storage
-  each second, the release and reacquisition of the shards, and three
-  statements given the lease's 3 s margin each), and no write is lost
-  or doubled. A platform
-  limit.
+  The runners wait and keep their shards, as a slow disk only makes
+  them slower (see [Leases on one node](#leases-on-one-node)). Once the
+  process lets the lock go, every runner renews its own locks within
+  4 s at the defaults, and no write is lost or doubled. A runner closed
+  meanwhile does not wait for the freeze: its close has one deadline, a
+  lease from its start, past which every statement and write of that
+  runner (Effect Cluster's own among them) fails at once, so the close
+  ends within the lease and one statement in flight (5 s), past which a
+  shard's release is bookkeeping only, with no IO; it says what it
+  left, and what it leaves is a dead runner's, collected as such. A
+  runner built from `ShemCluster.host` starts the deadline as its close
+  begins; one assembled by hand from `ShemCluster.runner` starts it as
+  `runner`'s own layer closes, so entity types registered above it close
+  first under no deadline. A platform limit.
 - A caller holds at most 10,000 unread elements or 8,000,000
   characters, as on every provider
   ([What a caller holds](/docs/guides/streaming/#what-a-caller-holds)):

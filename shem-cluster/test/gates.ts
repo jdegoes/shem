@@ -67,6 +67,7 @@
 import { appendFileSync, closeSync, openSync, readSync } from "node:fs"
 import { spawn } from "node:child_process"
 import { Cause, Effect, Exit, Fiber } from "effect"
+import { unavailableIn } from "shem/provider"
 import { TURN_SUFFIX } from "../src/shem-cluster.js"
 
 /** What a step waits on, one after another: `commits`, and `hops`, messages each delivered through a read loop. */
@@ -525,14 +526,18 @@ export const report = (name: string, safety: ReadonlyArray<string>, exit: Exit.E
 }
 
 /** How a call ended, as the tests record it: `result <value>`, `interrupted`, `gated ...` (cut off at its gate:
- *  liveness), or `failed <cause>`. */
+ *  liveness), `unavailable <reason> ...` (Shem's honest `Unavailable` at a stated bound: liveness, never safety,
+ *  ticket 123), or `failed <cause>`. */
 export const endOf = (x: Exit.Exit<unknown, unknown>): string => {
   if (Exit.isSuccess(x)) return `result ${String(x.value)}`
   if (String(x.cause).includes("not done within its gate")) return `gated (${String(x.cause).split("\n")[0]})`
+  const u = unavailableIn(x)
+  if (u !== undefined) return `unavailable ${u.reason._tag} (${String(x.cause).split("\n")[0]})`
   return Exit.hasInterrupts(x) ? "interrupted" : `failed ${String(x.cause).split("\n")[0]}`
 }
-/** A call not yet answered, as far as liveness goes: not ended, or cut off at its gate. */
-export const unanswered = (end: string | undefined): boolean => end === undefined || end.startsWith("gated")
+/** A call not yet answered, as far as liveness goes: not ended, cut off at its gate, or answered `Unavailable` at a
+ *  stated bound (an honest answer that it could not be served then: liveness, not safety, ticket 123). */
+export const unanswered = (end: string | undefined): boolean => end === undefined || end.startsWith("gated") || end.startsWith("unavailable ")
 
 /** What a call heard (`what`, its elements, its end). */
 interface HeardRun { readonly what: string; readonly elements: ReadonlyArray<string>; readonly end?: string | undefined }

@@ -342,7 +342,8 @@ delivers it to the runner that holds the actor's shard.
   acquire that waited behind a forced release's delete on a busy file
   took its shards and was answered nothing, and no runner held them for
   up to 55 s (LO13, LO14). The answer can only leave
-  shards out, never add one. A runner keeps its shards while some
+  shards out, never add one. Under the time rule (below: where runners
+  cannot be judged by process), a runner keeps its shards while some
   refresh succeeds within 12 s; one that cannot refresh for that long
   lets them go (a failover, spurious if it was only slow), and its
   store refuses their writes from then on. Its generation of each is
@@ -384,6 +385,50 @@ delivers it to the runner that holds the actor's shard.
   later, but never with a shard released after it was asked. The
   liveness probe succeeds while a heartbeat ended within the lease less
   3 s. A lease no longer than 3 s and the interval together is refused.
+- A shard's lease on one node is its runner's life (ticket 123,
+  decision 819, provisional). A runner holds a shard until it releases
+  it or its process ends. A slow file makes it slower, never makes it
+  fail over: every lock operation is a write waiting for the file's one
+  write lock, and judged by its renewals' times a runner was taken as
+  gone when the file was only busy (15 s under the suite's load), and
+  its shards moved again and again. Each runner records its identity
+  in the file (`shem_runner`: its process id, that process's start
+  time, and the machine and process-id namespace). Another runner
+  judges it:
+  - in the same process, alive exactly while its lease keeping is
+    (two runners of one process are told apart by no lock of the
+    operating system);
+  - in another process of the same namespace, dead exactly when no
+    process has its id, or the process with its id started at another
+    time (the id reused); a stopped process (SIGSTOP, a pause) is
+    alive. The start time is read (`ps`, or `/proc` on Linux) only when
+    the row judged is past the lease by time: a live holder refreshing
+    in time is judged with no read;
+  - with no identity (a runner of an earlier version, a platform that
+    cannot say) or of another namespace (two containers on one volume),
+    by the time rule, as before. While any registered runner of the
+    file is so, every runner of it keeps the time rule for itself too.
+
+  An acquire takes another runner's shard only if that runner is dead,
+  or cannot be judged and its lock is past the lease. The runners
+  present (`getRunners`), the rows `unregister` sweeps and the runners'
+  health (Effect Cluster's ping) are judged the same way, so a slow
+  runner neither drops out of the assignments nor is pinged out. A
+  runner that dies has its shards taken within the assignments' and
+  acquire loop's intervals of its death (LL2: 1.6 s, bound 6 s), not a
+  lease. Safety never rests on the judgement: fencing (below) refuses
+  every write of a runner wrongly judged dead (`test/fencing.ts`, with
+  the takeover forced). The limits, stated: a hung process (alive, its
+  work stopped) keeps its shards until it is restarted, its callers
+  hearing `Unavailable` at their mid-call bound; on macOS a start time
+  has whole seconds, so a process id reused within the second its
+  runner's process started is judged that runner, alive, until that
+  process ends (a cost in liveness, never in safety); a runner of
+  another namespace, or with no identity, falls back to the time rule.
+  `test/runner-life.ts` RL1 to RL5 and `test/lease-lapse.ts` LL1 and
+  LL2 check it, with the mutants `time-rule-only`, `registry-ignored`,
+  `dead-ignored`, `start-time-always`, `present-by-time` and
+  `timed-never-kept` (`test/store-law-mutants.mjs`).
 - Fencing: one owner of an entity at a time. A runner that stalls past
   its lease (a blocked event loop, a paused process) while another runner
   takes its shards over still holds their entities in memory, and Effect
@@ -845,13 +890,18 @@ ledger lost `b1`); now it is refused (`fenced: ...` in its log) and the
 ledger holds each tag once. `test/lease-lapse.ts` holds back every
 storage write of a child runner (refresh, heartbeat, registration,
 acquire, release), on the default leases, while a ledger on its shard
-is sent a stamp every 250 ms, and never kills it: the runner keeps its
-shards for 9 s at least, says its lease lapsed 10 to 14 s after the
-block, and no stamp it applied after the lapse is in the ledger, each
-sent once. In LL1 its writes go through again 2 s after the lapse and
-the ledger's shard is held again within 5 s, under a new generation;
-in LL2 they never do, and the other runner holds the shard within 25 s
-of the block. `test/lock-ops.ts` checks the lock operations on a file
+is sent a stamp every 250 ms, each in the ledger once. In LL1 they are
+held back 20 s, past the lease, and let through: the runner, alive,
+keeps the ledger's shard throughout and after, says no lapse, and the
+shard's generation is unmoved. In LL2 they are held back for good and
+the runner is killed 5 s later: the other runner's acquire commits the
+shard within 6 s of the death (the bound's terms, and the timers and
+statement times it assumes, are written beside it), and nothing the
+dead runner applied after its death is in the ledger. The test watches
+without reading the file, since the runner it times shares its event
+loop: the other runner's takes come from the provider's test hook
+(`acquired`), the child's releases from its own lock operations on its
+output. `test/lock-ops.ts` checks the lock operations on a file
 another process holds: a late acquire answered by the next, the fencing
 generation moved on after it as after one in time (LO1); a shard
 released while its acquire is in flight ends released (LO2); a release
@@ -1110,19 +1160,29 @@ for ever. A cycle through a function run waits on every provider.
   debugger, a frozen VM, `SIGSTOP`, a pause inside a commit) stops every
   other writer on the file, the runners' heartbeats and lock refreshes
   among them: SQLite cannot take the lock back, and the kernel holds it
-  until the process resumes or dies. Past the lease less its margin
-  (12 s at the default 15 s lease) each runner lets its shards go and
-  refuses their writes (fencing). Once the process lets the lock go,
-  every runner holds its shards again within 11 s at the defaults:
-  Effect Cluster, having marked its lock storage unhealthy, probes it
-  each `shardLockRefreshInterval` (1 s) and finds it healthy once a
-  heartbeat ends; it then releases the shards (answered within half an
-  interval), and its acquisition loop's next pass
-  (`entityMessagePollInterval`, 0.5 s) takes them again. Those three
-  statements (heartbeat, delete, acquire) each get the lease's margin
-  (3 s) on a file the freeze left busy. No write is lost or
-  doubled. `test/frozen-writer.ts` FW1 checks it, with a mutant
-  (a runner that never takes back a shard it let go). The stalled-caller
+  until the process resumes or dies. The runners wait: a runner's lease
+  is its process's life (decision 819), so each keeps every shard it
+  held, says no lapse and moves no generation. Once the process lets
+  the lock go, every runner renews its own locks within 4 s at the
+  defaults (its next lock refresh, `shardLockRefreshInterval`, 1 s,
+  given the lease's margin, 3 s, on a file the freeze left busy). No
+  write is lost or doubled. `test/frozen-writer.ts` FW1 checks it,
+  with a mutant (a runner whose shards lapse by time though it is
+  judged by its process). A runner closed meanwhile does not wait for
+  the freeze: its close has one deadline, a lease from its start, held
+  in a cell the runner's SQL client and store capture as they are built,
+  so every fiber heeds it, Effect Cluster's loops forked long before
+  among them. Past it every statement fails at once (as it is asked,
+  while it waits for the connection, as it takes it) and every store
+  write at its next try, so the close ends within the lease and one
+  statement in flight (5 s), says what it left (its callers' lease keys,
+  its protocol mark), and what it leaves is a dead runner's, collected
+  as such (ticket 176, `test/close-frozen.ts` CB1, with mutants: a close
+  under no deadline, a deadline heeded only by fibers forked after it
+  was set, and a refused wait that leaves a lender waiting for the
+  connection it lent). `ShemCluster.host` sets the deadline first in its close;
+  a stack assembled from `ShemCluster.runner` sets it as `runner`'s
+  layer closes, after the entity types registered above it. The stalled-caller
   tests (`test/audit5-stall.ts`, `test/audit6-stall.ts`) stop their
   callers only outside the file's write lock, probed from their own
   connection, so the limit does not stand in for the laws they check

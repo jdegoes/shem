@@ -1,15 +1,15 @@
 ---
 id: 123
 title: Cluster suites fail when SQLite commits stall under disk contention
-state: open
+state: closed
 kind: bug
 area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-22
-updated: 2026-12-25
-decisions: []
-resolution: null
-closed_by: null
+updated: 2026-12-27
+decisions: [819]
+resolution: fixed
+closed_by: agent
 ---
 
 ## Problem
@@ -341,3 +341,93 @@ in, a `[200]` that remains would be a real loss and a product defect.
   reproduced. The resets in these files are still unexplained. The
   probe prints each failed request's socket history, for use under
   the suite's load next.
+
+## Fix: a lease is its runner's life (decision 819, provisional)
+
+Mapping Cluster's 21 known-fail files (2026-12-26, from 118's S3
+landing verdict, `/Users/john/.shem-test-failures/test-2026-12-26T07-37-16-658Z-l4xZo6`)
+found about 14 failing for one cause. A runner was judged gone when it
+had not renewed for 12 s, and every renewal is a write waiting for the
+file's one write lock, which stayed busy for 15 s. The files: fencing,
+lease-lapse, shard-move, start-bound, ticket21, ticket25, ticket27,
+ticket27-end, ticket28, ticket30, ticket31, audit4-end-kill,
+mid-call-bound and adversarial66 (ADV66-2).
+
+The fix judges a runner by its process instead of its renewals' times:
+
+- each runner records its process id, that process's start time and
+  its machine and process-id namespace (`shem_runner`);
+- a runner of the same process is alive while its lease keeping is
+  open; a runner of another process is dead when no process has its
+  id, or the process with that id started at another time; the start
+  time is read only when the holder's lock is past the lease;
+- acquire, `getRunners`, `unregister` and the runners' health checks
+  judge so; a runner that cannot be judged (no identity, another
+  namespace) keeps the time rule, and so does every runner of its file
+  while it is registered (`Leases.timed`);
+- a write of no shard waits for a busy file instead of failing
+  `Stalled`, where every runner of its process judges by process.
+
+File locks were rejected: POSIX locks are per process, so runners in
+one process never conflict, and closing any descriptor of the file
+drops them; Node has no `flock`.
+
+Checks, each with mutants:
+
+- `test/runner-life.ts` RL1 to RL5 (`time-rule-only`,
+  `registry-ignored`, `dead-ignored`, `start-time-always`,
+  `present-by-time`, `timed-never-kept`, in `test/store-law-mutants.mjs`);
+- `test/lease-lapse.ts` LL1 (lock operations held back 20 s: every
+  shard kept, same generation) and LL2 (the shard taken 1.6 s after the
+  holder is killed, bound 6 s);
+- `test/fencing.ts`, the takeover forced by judging a live runner dead:
+  its save is refused and every tag is kept once;
+- `test/frozen-writer.ts` FW1, made the stronger law: no runner lets
+  go during the freeze (mutant `lapse-by-time`);
+- `test/gates-safety.ts` GS1 and GS2: an honest `Unavailable` at a
+  stated bound is liveness in the streaming checks' safety judges, not
+  a breach (ticket 28's safety line).
+
+The other files on the list are not lease failures: adversarial67,
+gates-derive, sqlite-one-writer and pre-read (tickets 85 and 167),
+held-bound-http and store-busy (ticket 105), and output-gate (ticket
+143). A caller's lease (`~owner/`) is still judged by time: ticket 168.
+
+It does not close ticket31's repeated run number (land-k, 2026-12-26:
+`~fnrun` read 1, not 2, after a shard moved). The token cache that
+activations take from is not the cause: a shard found another's, or
+released, marks its generation dead, so the next take moves it on. The
+cause is that a numbered run's count write (`begin`, `~fnrun/<entity>`)
+can be refused while its elements still go out (`ordered` waits on
+`writesBefore`, which ignores a refusal), and then a death alone repeats
+the number. 123 removes the takeovers from a live runner, not that
+path: Cluster's run-count fix, which follows 123, closes it.
+
+At the first landing verdict (f123b, 2026-12-27) the mutant
+`lapse-by-time` made `frozen-writer` fail in its words, but the check
+then hung: it closed its runner's scope with the holder still stopped,
+and that close waited on the frozen file for ever. The check now kills
+the holder before the close, and reports within a derived bound,
+whatever its cleanup does. That kill hid a hang 123 itself made, filed
+as ticket 176 and fixed in this commit: a runner's close waited with no
+bound while another process held the file's lock, stopped (its writes
+of no shard waited `unshardedWait`, `Infinity` under 123's leases). Each
+phase of a close gave up what it could not write within a lease; then
+Effect Cluster's own close was found waiting too (its unregister
+starved of the connection), so a close now has one deadline, held by
+the runner's SQL client and store, past which everything fails at once
+(check CB1); `frozen-writer` closes with the holder still stopped.
+
+2026-12-27: the landing verdict f123h held on LL2 (`test/lease-lapse.ts`).
+p took the dead runner's shard just past its 6 s bound in two full
+suites, and in under 1.4 s alone and under CPU or fsync load. The check
+watched by reading the file synchronously every 100 ms, busy up to
+5 s, on the event loop of p, the runner it timed. It now hears p's takes
+from the provider's `acquired` hook, and c's releases from c's own lock
+operations, through a pipe. The bound's derivation is written term by
+term, with what it assumes. gates-hang, which failed the same verdict,
+fails the same way on main under load: ticket 183, known-fail.
+
+2026-12-27: the next verdict, f123i, passed LL2 in the full suite (p
+took the shard 1556 ms after the death) and held on audit6-stall, which
+fails the same way on main's tree under load: ticket 185, known-fail.
