@@ -480,18 +480,24 @@ export type Probe = ReturnType<typeof probe>
 export class Gated extends Error {
   constructor(readonly ms: number) { super(`not done within its gate, ${Math.round(ms)} ms`) }
 }
-/** `effect`, cut off (failing with `Gated`) once it has taken longer than `gate()`, read as it runs. */
+/** `effect`, cut off (failing with `Gated`) once it has taken longer than `gate()`, read as it runs. The step runs
+ *  detached, not as a child: a fiber waits for its children to end, so a step stuck where it cannot be interrupted (a
+ *  runner's scope closing, which no interrupt cuts short) held the gate's own fiber, and the test never reached its
+ *  report (ticket 170: ticket31 ran 37 minutes past its gate). Cut off, it is interrupted without waiting for it to
+ *  end, and so it is when the gate is interrupted itself (GC1, `gates-close.ts`). */
 export const within = <A, E, R>(effect: Effect.Effect<A, E, R>, gate: () => number): Effect.Effect<A, E | Gated, R> => Effect.gen(function* () {
   const start = performance.now()
-  const fiber = yield* Effect.forkChild(effect)
-  for (;;) {
-    const done = fiber.pollUnsafe()
-    if (done !== undefined) return yield* done
-    const g = gate()
-    // (interrupted without waiting for it to end: a step stuck in a hang must not hold its gate up too)
-    if (performance.now() - start > g) { yield* Effect.forkDetach(Fiber.interrupt(fiber)); return yield* Effect.fail(new Gated(g)) }
-    yield* Effect.sleep(50)
-  }
+  const fiber = yield* Effect.forkDetach(effect)
+  return yield* Effect.onInterrupt(Effect.gen(function* () {
+    for (;;) {
+      const done = fiber.pollUnsafe()
+      if (done !== undefined) return yield* done
+      const g = gate()
+      // (interrupted without waiting for it to end: a step stuck in a hang must not hold its gate up too)
+      if (performance.now() - start > g) { yield* Effect.forkDetach(Fiber.interrupt(fiber)); return yield* Effect.fail(new Gated(g)) }
+      yield* Effect.sleep(50)
+    }
+  }), () => Effect.asVoid(Effect.forkDetach(Fiber.interrupt(fiber))))
 })
 /** Waits until `done()`, or its gate has passed; answers whether it is done, and the gate. */
 export const until = (done: () => boolean, gate: () => number): Effect.Effect<{ readonly done: boolean; readonly ms: number }> => Effect.gen(function* () {

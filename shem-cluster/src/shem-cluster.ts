@@ -1758,13 +1758,46 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     const begin = (wire: Extract<Wire, { t: "call" }>, f: FunctionService | undefined, numbered: boolean, told: (w: Wire) => void = () => {}): Fiber.Fiber<void> => {
       started = true
       let r = 0
+      // (each element carries its index in the run, and the end their count, from `executeCall`: decision 462)
+      const answers: { gaveUp: boolean } = chain = { gaveUp: false }
+      // Record before send (ticket 170): a numbered run sends nothing until its count of runs (`~fnrun/<entity>`) is
+      // written, so a run again is numbered past every run whose answers went out. Refused at once, the write throws
+      // here, and nothing begins; refused later (`Fenced`, `Stalled`), the run is given up before its first send: its
+      // answers abandoned (`answers.gaveUp`, so its `Run` stays unanswered, for the next runner to run again, under the
+      // same number, since none of this run's went out), and the run stopped. (Before, its sends waited only for the
+      // write to end, `writesBefore`, refused or not: a run whose count was refused sent its elements, and a run again
+      // after its runner died read the count before it and took the same number; its receiver heard two runs spliced,
+      // and the call never ended, ticket31 under load.)
+      let counted: "made" | "refused" | Deferred.Deferred<boolean> = "made"
       if (numbered) {
         r = Math.max(Number(store.load(countKey) ?? "0") || 0, Number(store.load(RUNS) ?? "0") || 0) + 1
-        gate.issue(store.save(countKey, String(r)))
+        const write = gate.issue(store.save(countKey, String(r)))
+        if (write !== undefined) {
+          const made = Deferred.makeUnsafe<boolean>()
+          counted = made
+          run(Effect.flatMap(Effect.exit(write), (x) => Effect.sync(() => {
+            counted = Exit.isSuccess(x) ? "made" : "refused"
+            Deferred.doneUnsafe(made, Effect.succeed(Exit.isSuccess(x)))
+          })))
+        }
       }
+      /** The run given up, its count refused: nothing more of it is sent, and it is stopped (once). */
+      let refusedOnce = false
+      const countRefused = (): void => {
+        answers.gaveUp = true
+        if (refusedOnce) return
+        refusedOnce = true
+        const f = fiber
+        run(Effect.andThen(f === undefined ? Effect.void : Fiber.interrupt(f), Effect.sync(() => { leaseTesting()?.countRefused?.(entity) })))
+      }
+      /** Once the run's count is written; false: refused (the run given up). */
+      const whenCounted: Effect.Effect<boolean> = Effect.suspend(() => {
+        if (counted === "made") return Effect.succeed(true)
+        if (counted === "refused") return Effect.succeed(false)
+        leaseTesting()?.countWait?.(entity)
+        return Deferred.await(counted)
+      })
       let n = 0
-      // (each element carries its index in the run, and the end their count, from `executeCall`: decision 462)
-      const answers = chain = { gaveUp: false }
       // (an element to an actor that called it waits for room: what the actor holds of the run's output unapplied,
       // what the run sent less what the actor saved it applied, `~read/<handle>`, within the bound on what a caller holds,
       // as an actor's turn does; ticket 111)
@@ -1782,12 +1815,18 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           Effect.sync(() => { testing.inwait.delete(`fn:${entity}`) }))
         return Effect.andThen(Effect.ignore(mark ?? Effect.void), Effect.suspend(() => roomNow(size) ? Effect.void : Effect.andThen(waited, roomOut(size))))
       })
-      const f0 = run(executeCall(f, wire, (w) => Effect.suspend(() => {
+      const f0 = run(executeCall(f, wire, (w) => Effect.flatMap(whenCounted, (ok) => {
+        if (!ok || answers.gaveUp) { if (!ok) countRefused(); return Effect.void }
         const size = toActor && w.t === "element" ? sizeOf(w.value) : 0
         return Effect.andThen(toActor && w.t === "element" ? roomOut(size) : Effect.void, Effect.sync(() => {
+          if (answers.gaveUp) return
           told(w)
           if (toActor && w.t === "element") sentOut = { n: sentOut.n + 1, chars: sentOut.chars + size }
-          dispatch({ id: `${entity}#r${r}#${++n}`, to: wire.replyTo, wire: (numbered && (w.t === "element" || w.t === "end") ? { ...w, run: r } : w) as Wire }, entity, undefined, false, false, answers)
+          const id = `${entity}#r${r}#${++n}`
+          dispatch({ id, to: wire.replyTo, wire: (numbered && (w.t === "element" || w.t === "end") ? { ...w, run: r } : w) as Wire }, entity, undefined, false, false, answers)
+          // (the send's place in its destination's chain, `ordered`: the tail, after every earlier send there)
+          const to = wire.replyTo
+          leaseTesting()?.runSent?.(entity, id, tails.get(to.kind === "actor" ? actorPlace(to.actor, to.key) : to.kind === "client" ? `c:${to.id}` : ""))
         }))
       }), defect, input))
       fiber = f0
@@ -3354,6 +3393,9 @@ const storeWrite = (f: OpenFile, cell: CloseCell | undefined, entry: string, val
   Effect.withFiber((fiber) => {
     const own = Option.isSome(Context.getOption(fiber.context, f.transaction))
     return Effect.callback<void, unknown>((resume) => {
+      // (ticket 170's check: held pending, then refused, never made)
+      const refuse = leaseTesting()?.refuseWrite?.(entry)
+      if (refuse !== undefined) { void refuse.then(() => resume(Effect.die(new Stalled(entry, 0)))); return }
       const asked = performance.now()
       const lapsedOf = fenced ?? (() => { const waited = performance.now() - asked, max = unshardedWait(); return waited >= max ? new Stalled(entry, max) : undefined })
       // (a write of a runner closing: refused past the close's deadline, whatever the lease rule, ticket 176)
@@ -4344,7 +4386,13 @@ const leaseTesting = (): { blockLocks?: () => boolean; blockRenew?: () => boolea
   /** Ticket 176's check: the close's deadline from its start (ms; none: a lease), and each thing a close left, as said. */
   closeWait?: () => number | undefined; closeLeft?: (said: string) => void
   /** Each step of a runner's close as it begins and ends (`"leases begin"`, `"protocol end"`, ...), for a timeline. */
-  closeStep?: (step: string) => void } | undefined => (globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] as never
+  closeStep?: (step: string) => void
+  /** Ticket 170's check: a store write of `entry` held pending, then refused once the promise it gives settles (none:
+   *  written), as a write refused later is (`Stalled`), never made; a numbered run's send parked waiting for its count
+   *  (`countWait`); the run, its count refused, once stopped (`countRefused`); and each send of a run (`runSent`: its
+   *  id, and the fiber that hands it to the cluster, to wait for). */
+  refuseWrite?: (entry: string) => Promise<void> | undefined; countWait?: (entity: string) => void
+  countRefused?: (entity: string) => void; runSent?: (entity: string, id: string, fiber: Fiber.Fiber<void> | undefined) => void } | undefined => (globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] as never
 const traced = (runner: string, what: string, asked: ReadonlyArray<unknown>, answered?: ReadonlyArray<unknown>): void => {
   const trace = leaseTesting()?.trace
   if (trace === undefined) return

@@ -1217,7 +1217,10 @@ for ever. A cycle through a function run waits on every provider.
   A call numbers its own runs, in its own entity, one turn at a time
   (`~fnrun/`, never below the old shared sequence `~fnruns`, which is
   only read), so a run again never repeats an earlier run's number and
-  the store needs no atomic increment. A receiver keeps the run it
+  the store needs no atomic increment. A run sends nothing until its
+  count is written; a count write refused gives the run up before its
+  first send, its `Run` left for the next runner (decision 821, ticket
+  170). A receiver keeps the run it
   hears in its turn's own save (an actor) or its record (Effect code),
   one write, so a runner killed at any point hears the same message
   again, not a new run (ticket 31: a separate run mark, `~run/`, written

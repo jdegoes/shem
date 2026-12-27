@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-26
-updated: 2026-12-26
+updated: 2026-12-27
 decisions: []
 resolution: null
 closed_by: null
@@ -133,3 +133,38 @@ Ticket 169 is why the test runner did not catch the hang either.
   first and sends nothing on a refusal (mutant
   `resend-despite-refusal`). Cluster's count write in `begin()` is left
   to ticket 123's agent, after 123 lands.
+- 2026-12-27: Cluster's part fixed (decision 821). In `begin()` a
+  numbered run's sends now wait for its count write and are given up if
+  it is refused, the run stopped and its `Run` left unanswered for the
+  next runner. The focused check RC1 (`test/run-count.ts`) holds the
+  count write pending, refuses it once the run's first send is parked
+  for it (no clock decides), and requires no send, the run's end, and
+  one run again heard whole; mutants `send-before-count` (a count
+  written after the first element is sent) and `refusal-ignored` (a
+  refusal ignored) are each caught in its words. Audited per decision 391: Cloudflare's
+  `fnStart` awaits its count's put before the run starts, and Golem has
+  no run again. Plan step 4 done too: `within` (`test/gates.ts`) runs
+  its step detached, so a step that cannot be interrupted no longer
+  holds the gate; reproduced first (a gate over an uninterruptible step
+  never returned), now checked by GC1 (`test/gates-close.ts`, mutant
+  `step-as-child`). Still open here: ticket31, ticket27 and
+  ticket27-end passing under load, judged by the full runs.
+- 2026-12-27: the exact sets of its two mutant batches (ticket 171's
+  judge), recorded from a locked run of this commit rebased onto main
+  26fd5c7e (59a3a6cf): run-count's `send-before-count` and
+  `refusal-ignored` each fail exactly RC1, gates-close's `step-as-child`
+  exactly GC1; pasted into `test/run-count-mutants.mjs` and
+  `test/gates-close-mutants.mjs`.
+- 2026-12-27: f170e (the landing verdict, on e71c43d9) held on
+  fencing, its control ("c resumed before p applied b1"): c's 20 s
+  stall, sized from a round timed at load, lasted 9.9 s. The tree's,
+  not this ticket's (no fencing file changed here): ticket 186, and
+  fencing listed among Cluster's known failures until it is fixed.
+- 2026-12-27: f170f (on bf37098a) held on gates-hang, its control
+  ("on a free file the gate was 2024 ms, not about its base"): ticket
+  183's known fault, read from the probe before `within` runs. Ruled
+  by the coordinator: in the suite run gates-hang is judged by the
+  known-fail rule (under 183); after the suite, in the same locked
+  verdict, it runs alone on the landing HEAD and must pass outright,
+  since its checks after the control are the only hang test of
+  `within`, which this ticket changes.
