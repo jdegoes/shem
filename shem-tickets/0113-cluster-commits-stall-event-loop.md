@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-19
-updated: 2026-12-26
+updated: 2026-12-27
 decisions: [767, 768, 769, 772, 775, 779]
 resolution: null
 closed_by: null
@@ -487,3 +487,20 @@ A failure on main never listed, not a regression: lock-ops is added to
 the landing verdicts' known-fail set for Cluster (the coordinator's
 ruling). Ticket 123 rewrites lock refresh; it judges whether that
 changes LO7, and lock-ops leaves the set only on a passing full run.
+
+2026-12-26, ticket 171's core-judge landing verdict (`mx-land.sh`,
+main 0f96b44d plus `test/mutant-run.mjs`'s change, which no Cluster
+`run.mjs` file loads): six files outside the known set failed, all
+started 21:26:58 to 21:27:01 as the run's 28-wide batch began:
+`deploys` (exited after 337 s), `keep-alive` (hung, "its event loop is
+blocked"), `ticket65` and `ticket66` (T65-CL1 and T66-CL1 timed out
+after 1 m 30 s), `ticket70` (T70-CL1's interrupted assertion) and
+`ticket71` (T71-CL1's counter GET timed out). The run:
+/Users/john/.tmp/agent-a823-logs/t143/mx-cluster-test.out; kept:
+/Users/john/.shem-test-failures/test-2026-12-27T02-27-22-078Z-7YuHB5.
+The six run alone (`node test/run.mjs test <the six>`, core installed
+fresh, under the suite lock, 2026-12-27 01:02 to 01:05) passed on both
+the change's tree and main 08831f65: 19 ok, 0 not ok each
+(/Users/john/.tmp/agent-a823-logs/t143/six-change.out and
+six-main.out). A stall of the whole batch at that moment, not the
+change; recorded here as a case of it.

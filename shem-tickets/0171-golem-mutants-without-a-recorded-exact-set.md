@@ -81,10 +81,10 @@ commit lands, one suite per commit.
   `keep-alive-mutants`, `pre-read-mutants`,
   `protocol-boundary-mutants`, `same-key-mutants`,
   `store-law-mutants` and `turn-one-commit-mutants`.
-- Cloudflare: `check-seed-mutants` and `evict-cut-mutants` run on
-  `mutant-run.mjs`. `attach-bound-mutants`, `input-bound-mutants` and
-  `same-key-mutants` have their own runners, each "caught only when
-  its check fails in its own words".
+- Cloudflare: `check-seed-mutants` runs on `mutant-run.mjs`.
+  `attach-bound-mutants`, `evict-cut-mutants`, `input-bound-mutants`
+  and `same-key-mutants` have their own runners, each "caught only
+  when its check fails in its own words".
 - Core's gates with `--mutants` (`conflict-gate`, `status-gate`,
   `priority-gate`, `compile-cache-gate`, `children-failure`;
   `ok-names-gate` was deleted with ticket 174) and Golem's
@@ -122,3 +122,11 @@ set of checks its run fails.
     named in each entry's `recorded`.
   - 65 have `exact: null`: no run is on record, or the newest run found
     did not show the catch by its words (7 of them).
+- 2026-12-26: Core's `test/mutant-run.mjs`, the judge of 20 suites in
+  core, Cluster and Cloudflare, takes the same rule. A batch's
+  `exact` map, or a mutant's own `exact`, names the checks its run
+  must fail. A run fails the checks its control passed that it did not
+  pass, and any it printed `not ok` for. A mutant with no set is
+  judged by its words, reported "recorded, not exact", and its set is
+  printed on a `#` line naming its batch. `--record <logDir> <mutant>`
+  prints that line from a kept batch.

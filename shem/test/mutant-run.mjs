@@ -21,10 +21,42 @@
 //   It must leave the target passing; only then is its verdict ("not caught") counted, and it shows the judge does
 //   not count a pass as a catch.
 // - A check is named by its first words (`check`), followed on its line by a space or nothing.
+// - Exact sets (ticket 171): a mutant's `exact` names every check its run must fail and no other, each by its name
+//   (`okName`, below). A run fails the checks its control passed that it did not pass, and any it printed
+//   `not ok` for. A mutant with a set is caught only when its words are found and it fails exactly that set: a
+//   judgement on one check's words alone passed a mutant that failed a check outside its list (Golem's
+//   timed-run-unchecked, 2026-12-26). The set is the batch's `exact[<mutant>]`, or the mutant's own `exact`.
+//   A mutant with no set (null or absent) is judged by its words as before,
+//   reported "recorded, not exact", and the set its run failed is printed on a `#` line to paste into it; the landing
+//   that ran it pastes it in the same commit. `node test/mutant-run.mjs --record <logDir> <mutant>` prints that line
+//   again from a batch's kept logs.
 // Every child's stdout and stderr are kept in `<logDir>/<label>.out`, and the verdicts in `<logDir>/verdicts.txt`.
 import { spawnSync } from "node:child_process"
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+/** A check's name: what an ok line says before its first ": ", less a parenthesized ending, which carries what the
+ *  check measured (`timer (718 ms)`: two runs of Cluster's suites on their own differed only there, 2026-12-15). */
+const okName = (line) => {
+  let name = line.split(": ")[0].trim()
+  if (name.endsWith(")")) {
+    // (the ending's balanced group, from its last ")" back to the "(" that opens it)
+    let depth = 0
+    for (let i = name.length - 1; i >= 0; i--) {
+      if (name[i] === ")") depth++
+      else if (name[i] === "(" && --depth === 0) { if (i > 0) name = name.slice(0, i).trim(); break }
+    }
+  }
+  return name
+}
+/** The checks a run failed: the names its control passed that it did not pass, and every one it said `not ok` for. */
+const failedSet = (controlOut, runOut) => {
+  const names = (text, mark) => new Set(text.split("\n").filter((l) => l.startsWith(mark)).map((l) => okName(l.slice(mark.length))))
+  const passed = names(runOut, "ok - ")
+  return [...new Set([...[...names(controlOut, "ok - ")].filter((n) => !passed.has(n)), ...names(runOut, "not ok - ")])].sort()
+}
+const pasteLine = (name, set, logDir, title) => `# ${title === undefined ? "" : `${title} mutant `}${name}: paste into its batch's exact: ${JSON.stringify(name)}: ${JSON.stringify(set)}, (from ${logDir})`
 
 const marked = (text, rel, markFile) => {
   const line = `import { appendFileSync as __shemMutantMark } from "node:fs"; __shemMutantMark(${JSON.stringify(markFile)}, ${JSON.stringify(rel)} + " " + process.pid + "\\n");\n`
@@ -37,10 +69,11 @@ const marked = (text, rel, markFile) => {
  * `options`: { title, root (the package), logDir, folders (copied, e.g. ["dist", "bin", "test"]), timeout (ms),
  *   targets: { <id>: { test (path in the package, e.g. "dist/test/end-parity.js"), check (e.g. "EP1"), style
  *   ("tap" | "seq"), env? } }, mutants: [{ name, target (an id), file (path in the package), edits ([[from, to], ...]),
- *   expect, selfTest? }] }
+ *   expect, selfTest?, exact? }], exact? ({ <mutant>: [check, ...] }: the exact sets, ticket 171) }
  */
 export const runBatch = (options) => {
   const { title, root, logDir, folders, targets, mutants } = options
+  for (const name of Object.keys(options.exact ?? {})) if (!mutants.some((m) => m.name === name)) { console.log(`not ok - ${title}: HARNESS ERROR, exact names ${name}, no mutant of the batch`); return 2 }
   const timeout = options.timeout ?? 300_000
   mkdirSync(logDir, { recursive: true })
   const verdicts = []
@@ -73,7 +106,7 @@ export const runBatch = (options) => {
       const okLines = stdout.filter((l) => l.startsWith("ok - ")).map((l) => l.slice(5))
       const what = `exit ${r.status}, signal ${r.signal}${r.error ? `, ${r.error.message}` : ""}, ${secs} s; loaded ${loaded.length} marked file(s); stderr: ${stderr.trim().split("\n").slice(-3).join(" | ").slice(0, 300)}`
       const unloaded = files.filter((rel) => !loaded.some((l) => l.startsWith(`${rel} `)))
-      const base = { what, okLines, loaded }
+      const base = { what, okLines, loaded, stdout: r.stdout ?? "" }
       if (r.error !== undefined || r.signal !== null) return { ...base, status: "harness", what: `crashed or timed out: ${what}` }
       if (unloaded.length > 0) return { ...base, status: "harness", what: `the copy's ${unloaded.join(", ")} never loaded: ${what}` }
       const named = (l, mark) => l === `${mark}${t.check}` || l.startsWith(`${mark}${t.check} `)
@@ -97,11 +130,13 @@ export const runBatch = (options) => {
   const editsOf = (m) => new Map([[m.file, m.edits]])
   // (the control: each target unmutated, every file its mutants edit marked)
   const before = new Map()
+  const controlOut = new Map()
   let controlOk = true
   for (const [id, t] of Object.entries(targets)) {
     const files = [...new Set(mutants.filter((m) => m.target === id).map((m) => m.file))]
     const c = runOn(`control-${id}`, t, files, new Map())
     if (c.status === "ok") {
+      controlOut.set(id, c.stdout)
       const i = c.okLines.findIndex((l) => l === t.check || l.startsWith(`${t.check} `))
       before.set(id, i > 0 ? c.okLines[i - 1] : undefined)
       say(`ok - ${title} control: ${t.check} passes unmutated (loaded from the copy: ${c.loaded.join(", ")})`)
@@ -130,8 +165,28 @@ export const runBatch = (options) => {
     // that match from an earlier check are not its catch)
     const prev = before.get(m.target)
     if (t.style === "seq" && prev !== undefined && !r.okLines.includes(prev)) { code = 1; say(`not ok - ${title} mutant ${m.name}: HARNESS ERROR, the file ended before ${t.check} ran (${prev} did not pass): ${r.cause.slice(0, 300)}`); continue }
-    if (r.cause.includes(m.expect)) { say(`ok - ${title} mutant ${m.name} caught by ${t.check}: "${m.expect}"`); continue }
+    if (r.cause.includes(m.expect)) {
+      const set = failedSet(controlOut.get(m.target), r.stdout)
+      const exact = m.exact ?? options.exact?.[m.name]
+      if (!Array.isArray(exact)) { say(`ok - ${title} mutant ${m.name} caught by ${t.check}: "${m.expect}" (recorded, not exact: no set was on record)`); say(pasteLine(m.name, set, logDir, title)); continue }
+      const missing = exact.filter((c) => !set.includes(c)), outside = set.filter((c) => !exact.includes(c))
+      if (missing.length === 0 && outside.length === 0) { say(`ok - ${title} mutant ${m.name} caught by ${t.check}: "${m.expect}", failing exactly ${exact.join(", ")}`); continue }
+      code = 1; say(`not ok - ${title} mutant ${m.name}: caught by ${t.check}, but not failing exactly its set: missing ${missing.join("; ") || "none"}; outside it ${outside.join("; ") || "none"}`); say(pasteLine(m.name, set, logDir, title)); continue
+    }
     code = 1; say(`not ok - ${title} mutant ${m.name}: not caught by "${m.expect}", ${t.check} failed otherwise: ${r.cause.slice(0, 400)}`)
   }
   return finish(code)
+}
+
+// `--record <logDir> <mutant>`: the set a kept batch's run of the mutant failed, against its target's control (the
+// control whose header names the same test and check).
+if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1] && process.argv[2] === "--record") {
+  const [, , , logDir, name] = process.argv
+  const out = join(logDir ?? "", `${name}.out`)
+  if (logDir === undefined || name === undefined || !existsSync(out)) { console.log(`not ok - --record: usage: --record <logDir> <mutant>, and <logDir>/<mutant>.out must exist`); process.exit(2) }
+  const run = readFileSync(out, "utf8"), head = (text) => /^# (.*?) in /.exec(text)?.[1]
+  const { readdirSync } = await import("node:fs")
+  const control = readdirSync(logDir).filter((f) => f.startsWith("control-") && f.endsWith(".out")).map((f) => readFileSync(join(logDir, f), "utf8")).find((c) => head(c) === head(run))
+  if (control === undefined) { console.log(`not ok - --record: no control in ${logDir} ran ${head(run)}`); process.exit(2) }
+  console.log(pasteLine(name, failedSet(control, run), logDir))
 }
