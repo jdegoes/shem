@@ -27,7 +27,7 @@ import * as Pull from "effect/Pull"
 import type { ActorDefinitionBase, ActorId, ArgsAll, ArgsOf, ArgumentsOfSigs, ConstructorArgs, ConstructorOf, CreateSig } from "./actor.js"
 import { createDefinition, idForArgument, canonicalId, respelled } from "./actor.js"
 import type { Definition, Exit as WireExit, Fn, IsMethod, ReservedName, Schemas, Signature, SignatureOf } from "./function.js"
-import { refuseUnknownKeys } from "./function.js"
+import { refuseUnknownKeys, unsafeToRepeat } from "./function.js"
 import { refuseNonObject, refuseValue, shown } from "./options.js"
 import type { AttachedCall, Call, InputOf, MessageClient, MessageOf, NotUnion, SignatureOfMessage, Streams, UnionDefinition } from "./forms.js"
 import type { ActorImpl, AnyActorImpl } from "./implement.js"
@@ -48,7 +48,7 @@ import { channelCall, effectCall } from "./forms.js"
 import type { Registry } from "./registry.js"
 import { makeRegistry } from "./registry.js"
 import { IdempotencyKey, fresh } from "../Idempotency.js"
-import { callKey, implementationKeyed } from "./keyed.js"
+import { callKey, implementationKeyed, routerKeyed } from "./keyed.js"
 import { KeyGiven } from "./given.js"
 import * as Policy from "../Policy.js"
 import { Sleep } from "../Timer.js"
@@ -138,12 +138,10 @@ export function implement<Sg extends Signature>(f: Fn<Sg>): unknown {
         const e = Effect.withSpan(Effect.provideContext(c as Effect.Effect<unknown, unknown, Env>, ctx), String(f.name))
         return Effect.catchCause(policy ? Policy.apply(e, policy) : e, (cause) => Effect.failCause(passedOnIn(cause))) as never
       }
-      return offered(ctx, {
-        definition: f as Definition<Signature>,
-        // (called in its caller's process, it ends as a call over the wire ends: a defect logged here and the call
-        // interrupted, decision 636; `executeCall` runs `run` and reports a defect to its provider itself)
-        // (one that throws when called is a crash too, as `executeCall` takes it)
-        call: (argument: unknown) => {
+      // (called in its caller's process, it ends as a call over the wire ends: a defect logged here and the call
+      // interrupted, decision 636; `executeCall` runs `run` and reports a defect to its provider itself)
+      // (one that throws when called is a crash too, as `executeCall` takes it)
+      const direct = (argument: unknown): Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> => {
           let raw: Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>
           // (a throw is a crash in the call's own shape: a channel's for one that streams or receives, which its caller
           // runs as one, so it too ends interrupted, not as an Effect where a channel was expected)
@@ -155,14 +153,63 @@ export function implement<Sg extends Signature>(f: Fn<Sg>): unknown {
           // on stdout: an `Http.handler` request runs with none, and `shem mcp`'s stdout is the protocol's)
           const p = Context.getOption(ctx as Context.Context<never>, ShemProvider)
           const sink = Option.isSome(p) ? p.value.defect : undefined
-          return asOverTheWire(String(f.name), raw, (said) => sink !== undefined ? Effect.sync(() => sink(said)) : Effect.provideContext(Effect.logError(said), ctx as Context.Context<never>)) as never
-        },
+          const report = (said: string) => sink !== undefined ? Effect.sync(() => sink(said)) : Effect.provideContext(Effect.logError(said), ctx as Context.Context<never>)
+          // (a result, error or element its Schema refuses to encode is a crash of the call, decision 636, here as
+          // `executeCall` and `Http.handler` have it, decision 391: reported in `defectReport`'s wording, the call
+          // interrupted; before ticket 118's F1 the caller's own client died with it, a defect)
+          const refused = (what: string, e: unknown) => Effect.andThen(report(defectReport(String(f.name), `${what} does not encode: ${String(e)}`)), Effect.interrupt)
+          const encodes = (s: Schema.Top, v: unknown, what: string) => Effect.suspend(() => { try { toJson(s, v) } catch (e) { return refused(what, e) } return Effect.succeed(v) })
+          const errorEncodes = (cause: Cause.Cause<unknown>) => {
+            const e = Cause.findErrorOption(cause)
+            return e._tag === "Some" ? Effect.flatMap(encodes(sc.error, e.value, "its error"), () => Effect.failCause(cause)) : Effect.failCause(cause)
+          }
+          const checked = Effect.isEffect(raw)
+            ? Effect.catchCause(Effect.flatMap(raw, (v) => encodes(sc.result, v, "its result")), errorEncodes)
+            : (raw as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>).pipe(
+                Ch.mapEffect((v: unknown) => encodes(sc.emits, v, "an element")),
+                Ch.catchCause((cause: Cause.Cause<unknown>) => Ch.fromEffect(errorEncodes(cause) as Effect.Effect<never, unknown>)),
+                Ch.mapDoneEffect((v: unknown) => encodes(sc.result, v, "its result")))
+          return asOverTheWire(String(f.name), checked, report) as never
+      }
+      const svc: FunctionService = {
+        definition: f as Definition<Signature>,
+        // (a call made with a key its caller gave: one per key in its provider's table, where the provider keeps one,
+        // decision 815; any other runs here; run through the table, it is `direct`, so its crash is reported in the one
+        // wording, `defectReport`'s, as a run here is, decision 391, not as the provider's `executeCall` says one)
+        call: (argument: unknown) => throughTable(ctx as Context.Context<never>, { ...svc, run: direct }, argument, direct),
         run: implementation
-      })
+      }
+      return offered(ctx, svc)
     })) as never
   }) as never
 }
+/** A call of an implementation (`svc`, its `run` the implementation): made with a key its caller gave, through the
+ *  provider's table of calls by key (`callOnce`, decision 815), where the provider it was built over keeps one; else
+ *  `direct`, run here. */
+const throughTable = (ctx: Context.Context<never>, svc: FunctionService, argument: unknown,
+  direct: (argument: unknown) => Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>): Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> => {
+  const p = Context.getOption(ctx, ShemProvider)
+  const once = Option.isSome(p) ? p.value.callOnce : undefined
+  // (run here, it runs under its key as its own only: its calls pass the key on, and each runs, decision 714)
+  const here = () => { const c = direct(argument); return Effect.isEffect(c) ? Effect.provideService(c, KeyGiven, undefined) : Ch.provideService(c, KeyGiven, undefined) }
+  // (through the table, the run is the provider's: it runs with its caller's services, as one run here does, less the
+  // caller's key, the run's own being its invocation's)
+  const pick = Effect.flatMap(Effect.context<never>(), (caller) => Effect.map(callKey, ({ keyed }) => keyed && once !== undefined ? once(withServices(svc, Context.omit(IdempotencyKey, KeyGiven)(caller) as Context.Context<never>), argument) : here()))
+  // (a stream's channel built in the scope its caller runs it in: under `Ch.unwrap`, a run waiting for room was never
+  // interrupted once its caller went away, held-bound's HB-12, measured 2026-12-26)
+  return streams(svc.definition)
+    ? Ch.fromTransform((upstream, scope) => Effect.flatMap(pick as Effect.Effect<Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>>, (c) => Ch.toTransform(c)(upstream as never, scope))) as never
+    : Effect.flatten(pick as Effect.Effect<Effect.Effect<unknown, unknown>>)
+}
 
+/** `svc` whose runs have the services of `services` beside their own (theirs first). */
+const withServices = (svc: FunctionService, services: Context.Context<never>): FunctionService => svc.run === undefined ? svc : ({
+  ...svc,
+  run: (argument: unknown) => {
+    const c = svc.run!(argument)
+    return Effect.isEffect(c) ? Effect.provideContext(c, services) : Ch.provideContext(c as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown, never>, services)
+  }
+})
 /** An implementation's end, an `Unavailable` it died with passed on (decision 596): what was unavailable is a call it
  *  made, and it ran, so its caller hears `via: "callee"`, `ran: true`, kind, name and reason the innermost's. */
 const passedOnIn = (cause: Cause.Cause<unknown>): Cause.Cause<unknown> => {
@@ -325,7 +372,13 @@ export interface Provider {
   /** Fire and forget a function call at a time, kept with the provider's other durable work until it has run (`f`: the
    *  implementation the caller sees, run in this process; `argument`: its JSON). A provider without it leaves
    *  `Fn.client(F).triggerAt` to run the call in the caller's process. */
-  readonly triggerFunction?: (f: FunctionService, argument: unknown, at: Date, key: string) => Effect.Effect<string | void>
+  // (`keyed`: the key is the one its caller gave: the call is one per key in its function's table, decision 815)
+  readonly triggerFunction?: (f: FunctionService, argument: unknown, at: Date, key: string, keyed?: boolean) => Effect.Effect<string | void>
+  /** A call of a function implemented here (`f`, with its implementation, `run`), made with a key its caller gave
+   *  (`Idempotency.withIdempotencyKey`, an `Idempotency-Key`), through the function's table of calls by key in this
+   *  provider (decision 815): one call per key, as an actor's own calls of it are. `argument` decoded; the call answers
+   *  decoded values (an Effect, or a Channel if it streams). A provider without it runs such a call as any other. */
+  readonly callOnce?: (f: FunctionService, argument: unknown) => Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>
   /** Drop a timed trigger that has not fired (ticket 71, `POST .../timers/<id>/cancel`), atomically against its firing:
    *  `{cancelled: true}` when it was pending (the call then never runs, after any restart too), else
    *  `{cancelled: false}` (it fired, was cancelled before, or never existed; `fired`, its time, where kept). `target`:
@@ -597,6 +650,7 @@ const coreFunctions = (): ReadonlyMap<string, FunctionService> => new Map([
 const encodeWith = toJson
 const decodeWith = fromJson
 import { fromJson, toJson } from "./json.js"
+import { defectReport } from "./defect-report.js"
 
 /** An entry point of the in-process system that answers once its store writes have completed (at once, for a store
  *  whose writes complete synchronously; else once the output gate lets them through): a failure, or a throw, dies, as
@@ -625,21 +679,26 @@ const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTIO
   // from Effect code in this process was made through, by handle: what a call kept in the store runs, ticket 1)
   const implementations = new Map<string, FunctionService>()
   const triggeredWith = new Map<string, FunctionService>()
+  // (and the implementation each call made with a key its caller gave runs, by handle: `callOnce`, decision 815)
+  const calledWith = new Map<string, FunctionService>()
   /** The implementation a function call runs: its actor's (hosted with it), or registered; for a call triggered from
    *  Effect code (no actor made it), the one its caller saw, else one registered, built here, or hosted with any actor. */
   const implementationOf = (wire: Extract<Wire, { t: "call" }>): FunctionService | undefined => {
     const type = wire.by ?? (wire.replyTo.kind === "actor" ? wire.replyTo.actor : "")
     if (type !== "") return core.get(wire.name) ?? hosted.get(type)?.functions.get(wire.name) ?? registered.get(wire.name)
-    const f = core.get(wire.name) ?? triggeredWith.get(wire.handle) ?? registered.get(wire.name) ?? implementations.get(wire.name)
+    const f = core.get(wire.name) ?? calledWith.get(wire.handle) ?? triggeredWith.get(wire.handle) ?? registered.get(wire.name) ?? implementations.get(wire.name)
     if (f) return f
     for (const h of hosted.values()) { const g = h.functions.get(wire.name); if (g) return g }
     return undefined
   }
   sys.canCall = (wire) => implementationOf(wire) !== undefined
+  // (a function unsafe to repeat, by its implementation's definition: its start is recorded before it runs, 815)
+  sys.unsafe = (wire) => unsafeToRepeat(implementationOf(wire)?.definition as never)
   // Function calls run here, through the implementations their actor was hosted with.
   sys.executor = (wire, answer) => {
     // (none here: the call is still answered, interrupted, as every other provider's `executeCall` answers it)
     const f = implementationOf(wire)
+    calledWith.delete(wire.handle)
     const fromEffect = triggeredWith.delete(wire.handle)
     const input = callInput()
     // (a call triggered from Effect code that fails is logged, as a triggered call run in its caller's process was)
@@ -693,12 +752,35 @@ const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTIO
     implemented: (f) => { implementations.set(f.definition.name, f); sys.functionsChanged() },
     defect: (message) => { sys.defect(message) },
     // kept in the store as a timer whose wire is the call, until the call has ended (with a store, it survives a restart)
-    triggerFunction: (f, argument, at, key) => awaiting<string>((ok, fail) => {
+    // (`keyed`: one per key in the function's table, decision 815)
+    triggerFunction: (f, argument, at, key, keyed) => awaiting<string>((ok, fail) => {
       const handle = `ft-${fresh()}`
       triggeredWith.set(handle, f)
       const timer = freshTimerId()
-      sys.callAt(f.definition.name, argument, at.getTime(), key, handle, (made, e) => { if (made) return ok(timer); triggeredWith.delete(handle); fail(e) }, timer)
+      sys.callAt(f.definition.name, argument, at.getTime(), key, handle, (made, e) => { if (made) return ok(timer); triggeredWith.delete(handle); fail(e) }, timer, keyed === true)
     }),
+    // a call made with a key its caller gave: through the function's table here (decision 815), run by `f`
+    callOnce: (f, argument) => {
+      const d = f.definition
+      let call: ReturnType<LocalSystem["callOnce"]> | undefined
+      let applied: (() => void) | undefined
+      // (the handle `f` is bound to, until the call ends or is left: a duplicate's, attached or answered from the table,
+      // never runs, so nothing else would let it go)
+      let bound: string | undefined
+      const done = () => { if (bound !== undefined) calledWith.delete(bound) }
+      const port: InvocationPort = {
+        applies: true,
+        size: (v) => sizeOf(encodeWith(d.schemas.receives, v)),
+        start: (events, key) => {
+          applied = events.applied
+          const decoded = { element: (v: unknown) => events.element(decodeWith(d.schemas.emits, v)), end: (exit: WireExit) => { done(); events.end(decodeEnd(d, exit, (m) => sys.defect(m))) } }
+          call = sys.callOnce(d.name, encodeWith(d.schemas.argument, argument), key ?? fresh(), decoded, (handle) => { bound = handle; calledWith.set(handle, f) })
+        },
+        send: (v) => { if (call !== undefined) call.send(encodeWith(d.schemas.receives, v), applied); else applied?.() },
+        interrupt: () => { done(); call?.interrupt() }
+      }
+      return streams(d) ? channelCall(port) : effectCall(port)
+    },
     start: (actor, how) => awaiting<ActorId<string>>((ok, fail) => {
       if (!hosted.has(actor)) throw new Error(`no implementation of ${actor} is hosted`)
       if ("create" in how) return sys.create(actor, how.create, how.definition, (id, e) => id ? ok(id) : fail(e))
@@ -989,6 +1071,14 @@ const idSymbol = Symbol.for("shem/actor-id")
 
 // (by the AST, as Cluster and Http decide: an annotated Schema.Never is another object, and never streams)
 const streams = (m: Definition<Signature>) => m.schemas.emits.ast._tag !== "Never" || m.schemas.receives.ast._tag !== "Never"
+/** A call's end (JSON) through its definition's Schemas; one that does not decode ends it interrupted, a defect. */
+/** A client's call under its key `key`: given by its caller (`keyed`), passed on as given (`routerKeyed`); else the
+ *  call's own key only (`implementationKeyed`). */
+const keyedFor = <C>(c: C, key: string, keyed: boolean): C => keyed ? routerKeyed(c, key, true) : implementationKeyed(c, key)
+const decodeEnd = (d: Definition<Signature>, exit: WireExit, defect: (m: string) => void): WireExit => {
+  try { return mapExit(exit, d.schemas, decodeWith) }
+  catch (e) { defect(`the end of ${d.name} does not decode: ${e instanceof Error ? e.message : String(e)}`); return { _tag: "Interrupt" } }
+}
 
 const prints = new WeakMap<object, string>()
 const printOf = (d: ActorDefinitionBase<any, any, any>) => { let p = prints.get(d); if (p === undefined) { p = fingerprint(d as never); prints.set(d, p) } return p }
@@ -1275,10 +1365,12 @@ export const fnClient: {
           }),
           Ch.mapDone((v: unknown) => { Schema.asserts(sc.result as never, v); return v }))
   }
-  // the caller's key, or a fresh one, is the invocation's key
+  // the caller's key, or a fresh one, is the invocation's key; one its caller gave is passed on as given, so the call
+  // is one per key in its function's table (decision 815: `throughTable`, or the endpoint `Http.provider` calls), and
+  // an implementation run here runs under it as its own key only
   const call = (argument?: unknown) => streams(f as Definition<Signature>)
-    ? Ch.unwrap(Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.sync(() => noEndOfInput(implementationKeyed(start(svc, argument) as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, k ?? fresh()))))))
-    : Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.suspend(() => implementationKeyed(start(svc, argument) as Effect.Effect<unknown, unknown>, k ?? fresh()))))
+    ? Ch.unwrap(Effect.flatMap(service, (svc) => Effect.flatMap(callKey, ({ key: k, keyed }) => Effect.sync(() => noEndOfInput(keyedFor(start(svc, argument) as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, k ?? fresh(), keyed))))))
+    : Effect.flatMap(service, (svc) => Effect.flatMap(callKey, ({ key: k, keyed }) => Effect.suspend(() => keyedFor(start(svc, argument) as Effect.Effect<unknown, unknown>, k ?? fresh(), keyed))))
   const description = (f as { description?: string }).description
   if (streams(f as Definition<Signature>)) return Object.assign(call, { schemas: sc, description }) as never
   const client = oneValueClient(String(f.name), call as never, sc, description) as { triggerAt: (at: Date, argument?: unknown) => Effect.Effect<TimerRef, never, unknown> }
@@ -1291,8 +1383,9 @@ export const fnClient: {
     if (keep === undefined) return inProcess(at, argument)
     // (answered with the timer's reference, ticket 71: the provider's id, or, from one that gives none, a reference no
     // cancel reaches)
-    return Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) =>
-      Effect.map(Effect.suspend(() => keep(svc, toJson(sc.argument, argument), at, k ?? fresh())), (timer) => timerRefOf({ fn: String(f.name) }, typeof timer === "string" ? timer : freshTimerId()))))
+    // (a key its caller gave makes the call one per key in its function's table, decision 815)
+    return Effect.flatMap(service, (svc) => Effect.flatMap(callKey, ({ key: k, keyed }) =>
+      Effect.map(Effect.suspend(() => keep(svc, toJson(sc.argument, argument), at, k ?? fresh(), keyed)), (timer) => timerRefOf({ fn: String(f.name) }, typeof timer === "string" ? timer : freshTimerId()))))
   }))
   return client as never
 }

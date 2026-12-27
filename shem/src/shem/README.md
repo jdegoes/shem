@@ -54,7 +54,8 @@ const Counter = Actor.define("counter", {
 A signature has `argument` (a Schema, named fields, or omitted for none),
 and optionally `result` (default: void), `error` (default: cannot fail),
 `emits` (elements to the caller), `receives` (elements from the caller)
-and `description`; a part is void or never as its type reads, however its
+and `description`; a function's definition also takes `replay` (below,
+under Idempotency keys); a part is void or never as its type reads, however its
 Schema spells it (a union with `Schema.Never`, a suspension). A
 misspelled key is a compile error. An actor's
 constructor is `make` (Effect's name for constructors). Definitions take
@@ -224,8 +225,11 @@ const program = Effect.gen(function* () {
   without `make` is a singleton: `Actor.client(Shop)()`. Equal arguments
   give the same actor, however their JSON is spelled.
 - Calls check their argument against the definition when they run: one
-  that does not conform (1.5 for a `Schema.Int`) is a defect; so is a
-  result, error or element that does not, local implementation or remote.
+  that does not conform (1.5 for a `Schema.Int`) is a defect. A result,
+  error or element that its Schema refuses to encode is a crash of the
+  call, as a throw is: the implementation's host reports it, and the
+  call ends interrupted, local implementation or remote. One that a
+  remote answers without conforming is a defect at the client.
   A `triggerAt` at an Invalid Date is a defect too. A `triggerAt`
   answers the timer's reference (Durability, Timed triggers, below).
 - A client has one call per method: an `Effect<result, error, R>`, or a
@@ -736,8 +740,64 @@ absorbed into 118 by decision 780): fire and forget (`.trigger`, `Prefer:
 respond-async`) and a timed call (`.triggerAt`, `Trigger-At`), when it
 fires. Two triggers with one key run the method once; a trigger with
 the key of a call kept runs nothing; a call with a trigger's key
-attaches to its run, or hears its kept end. Function calls (ticket 140)
-are not deduplicated by the key (decision 721).
+attaches to its run, or hears its kept end.
+
+A function call with a key you give is one call per key too (decision
+815, which supersedes decision 721's function part): an Effect call
+(`Fn.client`, `.trigger`, `.triggerAt`) or an HTTP call of `/fn/<name>`
+with an `Idempotency-Key`. So is each call an actor makes of a function
+while it handles an invocation whose key was given (below): scoped by
+that actor, carrying the time it first sent it. The function's
+provider keeps a table of calls by key per function, as an actor does,
+bounded by `ShemProvider.CallTableBounds` per shard: one shard per
+(function, calling scope), all keys an outside caller gave sharing one,
+each calling actor its own; a durable provider writes each shard to its
+store. The law, per shard:
+
+- the same key while the call runs attaches to it, and hears what it
+  has emitted, then the rest and its end;
+- within the window, the same key after the end hears the kept elements
+  and end, and nothing runs again; an end over `endBytes` is kept as
+  "ran", and hears `Unavailable` with reason `Unconfirmed`;
+- a call's end is recorded in the table, and written, before it is sent
+  to anyone: a crash between the two leaves it kept, and the resend
+  after the restart hears it; a record the store refuses is not kept,
+  so the end is withheld and its callers hear `Unconfirmed`;
+- a crash of the run, a result, error or element its Schema refuses to
+  encode included, is reported once and ends the call interrupted: that
+  end is recorded like any other, so the same key later hears the same
+  interruption, and nothing runs again;
+- a run whose every caller went away is interrupted and did not end:
+  nothing of it is recorded, so the same key later runs it again (one
+  declared `replay: "unsafe"` has its start recorded, and hears
+  `Unconfirmed`);
+- an actor's resend first sent at or below the shard's watermark (the
+  first send of the newest call it evicted) whose key it no longer holds
+  hears `Unconfirmed`, and nothing runs; a key an outside caller gave
+  carries no first send, so the watermark never refuses it;
+- a crash mid-run: a function safe to repeat (the default) runs again
+  for the resend; one declared `replay: "unsafe"` has its start recorded,
+  and written, before it runs, so the resend finds the start and hears
+  `Unconfirmed`, and the function never begins a second time.
+
+```ts
+const Charge = Fn.define("charge", {
+  argument: { order: Schema.String },
+  result: Schema.String,
+  replay: "unsafe"          // provisional name (decision 815)
+})
+```
+
+A resend after a restart is the actor's next run of the call (ticket
+27): the kept end is sent under the run that produced it, so an actor
+that heard some of its elements hears the rest and the end, each once,
+and one that heard none hears it all. The run's number is saved in the
+actor's snapshot before the resend goes: if the store refuses that
+save, nothing is sent, and the request waits for the next restart, so
+two runs never share a number (ticket 170). Without a key you give, a
+function call runs every time, as before; so does a call an
+implementation makes under its own key. A call through the table runs
+on its provider, with its caller's services beside its own.
 
 `TestRuntime` keeps the law too: a key given to `invoke`, or by Effect
 code through `messageClient` (`Idempotency.withIdempotencyKey`), makes
@@ -758,12 +818,18 @@ next("k2")         // 2: the window now holds k2 only
 next("k")          // 3: evicted, a new call
 ```
 
+`rt.call(F, input, key?)` calls a function provided with `rt.provide`
+as a client would, its end in the inbox (`<handle> = <result>`). With a
+key, the same key while it is queued attaches to it, and after its end
+hears the kept end, within `rt.callTableBounds`; without one, each call
+runs.
+
 Requests an actor makes while handling an invocation get keys derived
 from its key, its method and how many requests it made before, so
 replays, and calls retried with the same key, derive the same keys, and
 two methods invoked with one given key derive keys of their own. Each
-such request to an actor is one call per key at its callee too
-(decision 780), scoped
+such request to an actor or a function is one call per key at its
+callee too (decisions 780 and 815), scoped
 by the actor that makes it, which keeps the time it first sent it and
 sends that again with every resend. A resend after a restart, of a
 request whose call has ended, hears the kept end, and nothing runs
@@ -2547,11 +2613,14 @@ shem skill --path                              # the skill for coding agents' fo
   gives one object (`target`, `seed`, `count`, `classes`, `findings`).
   try interrupts none of its calls, so an
   interruption is a crash (a crashed implementation ends its call
-  interrupted, on every provider) or a provider stop: its finding reads
+  interrupted, on every provider; so does a result, error or element
+  its Schema refuses to encode, a crash of the call, reported as one,
+  on every path, a table of calls by key's included) or a provider
+  stop: its finding reads
   `interrupted, not by try (a crash or a provider stop; see the host's
   log)`, the same on every provider. A defect finding is the server's
-  own 500 without `unavailable`: a result its Schema refuses, or the
-  server's own failure; in process (memory, SQLite) the host's log is
+  own 500 without `unavailable`, its own failure; in process (memory,
+  SQLite) the host's log is
   try's stderr, where the crash is a `shem:` line. An `Unavailable` (a
   503, or a 500 or a stream's last line carrying `unavailable`) is the
   provider's state, never a finding, whether its call ran or not: each

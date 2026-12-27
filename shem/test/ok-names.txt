@@ -59,7 +59,7 @@
 1	ADV101-1 a loop harness answers tool params that decode but cannot be written back with a failed tool entry
 1	ADV102-1 checkJson accepts a union of structs holding Schema.Json (and Mcp.tools' import of an anyOf of object shapes), whose values are plain JSON
 1	ADV102-2 Mode.make refuses an argument Schema checkJson refuses, as every other site does
-1	ADV102-3 Fn.client of a local implementation makes a result its Schema refuses a defect, as every other path does
+1	ADV102-3 Fn.client of a local implementation makes a result its Schema refuses a crash, as every other path does
 1	ADV102-4 a name holding a lone surrogate (no URL spelling) is refused by define, or reached through Http.provider
 1	ADV102-5 Http.mounted refuses a prefix with an encoded dot segment, or can be reached under it
 1	ADV102-6 Fn.implement refuses a timeout that is no duration
@@ -677,6 +677,19 @@
 1	F7 orchestration
 1	F8 agents side by side
 1	F9 a recurring schedule
+1	FT1 a duplicate while the call runs attaches to it
+1	FT2a a duplicate after the end gets the kept end
+1	FT2b a duplicate after the end gets the kept end
+1	FT2c a duplicate after the end gets the kept end
+1	FT3 after eviction a resend at or below the watermark is Unconfirmed and does not run; a newer key runs
+1	FT4 a crash mid-run
+1	FT5 a streaming call's duplicate after the end hears its elements and end; one over endBytes is Unconfirmed
+1	FT6 the scope is part of the key
+1	FT7 a crash between the table's record and the end's send
+1	FT8 a resend whose count of runs the store refuses sends nothing; once the store takes it, the call runs again
+1	FT9 an end whose record the store refuses is withheld
+1	FT10 a result its Schema refuses is a crash
+1	FT11 a run whose every caller went away did not end
 1	Fn.implement refuses a policy that is no object, and a retry that is no Schedule, naming it
 2	Fn.toolkit's handlers arrive as memory's direct call, answering r's JSON
 1	G1 definitions, implementations, clients; Channels run without casts
@@ -1084,7 +1097,7 @@
 1	TRY10 an application that does not start, or a --url that stops answering part way, exits 3 (the partial report on stdout); 401 exits 4
 1	TRY11 fresh actors left on a persistent store or deployment are counted on stderr
 1	TRY12 shem try --help matches the sketch
-1	TRY13 a function whose result its Schema refuses is a defect finding (the server's own 500, decision 636), each with its repeat line; a result that encodes is none
+1	TRY13 a function whose result its Schema refuses is a crash's finding (its call interrupted, the crash reported on stderr, decision 636), each with its repeat line; a result that encodes is none
 1	TRY14 an Unavailable a function passes on (on memory, a 500 carrying unavailable, ran
 1	TRY15 over the wire an Unavailable is read by its body
 1	TRY16 crashes beside Unavailables
@@ -1157,6 +1170,7 @@
 1	a finally around a yield* does not run, nor a catch catch, when the yielded effect dies
 1	a finally around a yield* does not run, nor a catch catch, when the yielded effect fails
 1	a finally around a yield* does not run, nor a catch catch, when the yielded effect is interrupted
+2	a function's table runs each key at most once (an unsafe one begun at most once), answers a duplicate its kept end or Unconfirmed, and records each end before it is sent (every declared shape
 2	a loop harness's tools (Model.scripted sending the params) arrive as memory's direct call, the model hearing r's JSON
 2	a mounted handler's prefix, spelled as a client spells it, reaches the handler (or the prefix is refused); another prefix gets 404
 2	a one-turn method that never calls succeed, its result with a void member, ends with undefined
@@ -1186,26 +1200,26 @@
 1	conflict-gate mutants
 2	consistency
 2	counts
-114	coverage
+116	coverage
 2	delivery
 2	delivery across a restart point
 2	delivery, the callee to its caller
 2	deploys
 2	emptyAst(s) iff the type of s is never
 2	emptyAst(s) implies s accepts no value
-12	end-status control
+11	end-status control
 1	end-status mutant actor-own-crash-text caught by TRY6
 1	end-status mutant check-seed-unshared caught by CHECK13
 1	end-status mutant classify-by-status caught by TRY15
 1	end-status mutant defect-500 caught by EP1
-1	end-status mutant defect-as-it-came-policy caught by policies, a callee that dies:
+1	end-status mutant defect-as-it-came-policy caught by TRY2
 1	end-status mutant defect-unlogged caught by EP4
 1	end-status mutant mcp-logs-stdout caught by MCP14
 1	end-status mutant normalize-drops-all caught by CHECK12
 1	end-status mutant notstarted-500 caught by EP2
 1	end-status mutant passed-on-exhausted-503 caught by EP1
 1	end-status mutant ran-always-false caught by TRY15
-1	end-status mutant refused-result-interrupted caught by TRY13
+1	end-status mutant refused-result-bare-report caught by TRY13
 1	end-status mutant try-ignores-interrupt caught by TRY2
 1	end-status mutant unavailable-as-finding caught by TRY14
 1	end-status self-test self-test-wrong-target
@@ -1223,6 +1237,20 @@
 2	for every Schema of the grammar, checkJson refuses it, or each value of it crosses JSON text as an equal value
 2	fromJson(s, JSON text of toJson(s, v)) deep-equals v for unions of structs, records, classes (nested, suspended) that checkJson takes, beside Effect's declarations, and recursive
 2	fromJson(s, JSON text of toJson(s, v)) deep-equals v, for every value v of s
+11	function-table control
+1	function-table mutant caller-left-recorded caught by FT11
+1	function-table mutant elements-dropped caught by FT5
+1	function-table mutant end-refusal-ignored caught by FT9
+1	function-table mutant end-unrecorded caught by FT2a
+1	function-table mutant function-key-unscoped caught by FT6
+1	function-table mutant interrupted-end-unrecorded caught by FT10
+1	function-table mutant no-watermark caught by FT3
+1	function-table mutant record-after-send caught by FT7
+1	function-table mutant resend-despite-refusal caught by FT8
+1	function-table mutant run-while-running caught by FT1
+1	function-table mutant started-read-as-new caught by FT4
+1	function-table mutant unsafe-start-unrecorded caught by FT4
+1	function-table self-test self-test-refused-start
 5	history control
 1	history mutant calls-control-listed caught by HI16
 1	history mutant calls-omitted-skipped caught by HI15

@@ -17,7 +17,7 @@ export const Parse = Fn.define("parse", {
 const parse = Fn.implement(Parse)((a) =>
   a === "" ? Effect.fail("empty" as const) : typeof a === "object" && "list" in a ? Effect.die(new Error("lists are not parsed")) : Effect.succeed("parsed"))
 
-/** `loose` returns a value its result Schema refuses for `false` (try's TRY13: the server's own defect, 500). */
+/** `loose` returns a value its result Schema refuses for `false` (try's TRY13: a crash of the call, decision 636). */
 export const Loose = Fn.define("loose", { argument: Schema.Boolean, result: Schema.Boolean })
 const loose = Fn.implement(Loose)((a) => Effect.succeed(a ? true : ("no" as unknown as boolean)))
 

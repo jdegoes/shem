@@ -113,9 +113,11 @@ are interrupted.
 ## Arguments are checked
 
 Calls check their argument against the definition when they run. One that
-does not conform, such as 1.5 for a `Schema.Int`, is a defect. So is a
-result, error or element that does not conform, whether the implementation
-is local or remote.
+does not conform, such as 1.5 for a `Schema.Int`, is a defect. A result,
+error or element that its Schema refuses to encode is a crash of the
+call, as a throw is: the implementation's host reports it, and the call
+ends interrupted, whether the implementation is local or remote. One that
+a remote answers without conforming is a defect at the client.
 
 ## Receipts
 

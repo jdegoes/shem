@@ -353,23 +353,28 @@ const main = async () => {
   ok("TRY12 shem try --help matches the sketch: its forms, flags and description; shem --help lists it")
 
   // ---------------------------------------------------------------- TRY13 a result its Schema refuses (decision 636)
-  // (not a crash: the implementation returned, and its result does not encode, so the server answers its own defect,
-  // 500, `Http.handler`'s `finished`; try reports that as a `defect` finding, the end a crash no longer has)
+  // (a crash of the call, decision 636: the implementation returned, and its result does not encode, so its host reports
+  // it in `defectReport`'s wording and the call ends interrupted, on every path alike, decision 391: `executeCall`'s,
+  // which a call made with a key runs through its provider's table, and `Http.handler`'s own encoding; try's finding is
+  // a crash's. Before ticket 118's F1 it was the server's own 500, a `defect` finding: an expectation that held only
+  // because a call with a key ran in the handler's process, not through the table)
   const loose = await tried(["fn/loose", "--count", "6", "--seed", "1", "--json"])
   expect(loose, 1, "a result its Schema refuses is a finding")
   const looseReport = report(loose)
   const refusedRow = looseReport.classes.find((c) => c.shape === "false")
-  assert.ok(refusedRow !== undefined && refusedRow.calls > 0 && refusedRow.defects === refusedRow.calls && refusedRow.interrupted === 0,
-    `a result its Schema refuses is not a defect finding: ${JSON.stringify(looseReport.classes)}`)
-  assert.equal(looseReport.classes.find((c) => c.shape === "true")?.defects, 0, "a result that encodes is no finding")
+  assert.ok(refusedRow !== undefined && refusedRow.calls > 0 && refusedRow.interrupted === refusedRow.calls && refusedRow.defects === 0,
+    `a result its Schema refuses is not a crash's finding: ${JSON.stringify(looseReport.classes)}`)
+  assert.equal(looseReport.classes.find((c) => c.shape === "true")?.interrupted, 0, "a result that encodes is no finding")
   assert.equal(looseReport.findings.length, refusedRow.calls, "one finding per refused result")
   for (const f of looseReport.findings) {
-    assert.deepEqual(f.end, { defect: "the implementation failed unexpectedly" }, "a refused result's finding: the server's defect")
+    assert.deepEqual(f.end, { interrupted: NOT_BY_TRY }, "a refused result's finding: a crash's")
     assert.equal(f.repeat, "shem call fn/loose false", "its repeat line")
   }
+  const refusedLines = loose.err.filter((l) => l.includes("loose: a defect; its call ends interrupted: its result does not encode"))
+  assert.equal(refusedLines.length, refusedRow.calls, `each refused result reported by the host on stderr, as a crash is: ${JSON.stringify(loose.err)}`)
   const looseText = await tried(["fn/loose", "--count", "6", "--seed", "1"])
-  assert.ok(looseText.out.some((l) => /^finding: case \d+ \(seed 1\), false: defect "the implementation failed unexpectedly"$/.test(l)), `the finding's line: ${JSON.stringify(looseText.out)}`)
-  ok("TRY13 a function whose result its Schema refuses is a defect finding (the server's own 500, decision 636), each with its repeat line; a result that encodes is none")
+  assert.ok(looseText.out.some((l) => /^finding: case \d+ \(seed 1\), false: interrupted, not by try \(a crash or a provider stop; see the host's log\)$/.test(l)), `the finding's line: ${JSON.stringify(looseText.out)}`)
+  ok("TRY13 a function whose result its Schema refuses is a crash's finding (its call interrupted, the crash reported on stderr, decision 636), each with its repeat line; a result that encodes is none")
 
   // ---------------------------------------------------------------- TRY14 an Unavailable on memory: listed, no finding
   // (an Unavailable is the provider's state, not the user's code: never a finding, ran or not; listed apart with what

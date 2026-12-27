@@ -152,6 +152,7 @@ export const parseRfc3339 = (text: string): Date | undefined => {
 const encode = toJson
 import { fromJson, issuesOf, keyIssuesOf, toJson } from "./internal/json.js"
 import { mayBeLeftOut, takesNothingOf } from "./internal/tools.js"
+import { defectReport } from "./internal/defect-report.js"
 const streams = (m: Definition<Signature>) => m.schemas.emits.ast._tag !== "Never"
 const receives = (m: Definition<Signature>) => m.schemas.receives.ast._tag !== "Never"
 
@@ -432,7 +433,7 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
           if (keep === undefined) return json(500, { defect: "this server's provider cannot keep a triggered function call" })
           let encoded: unknown
           try { encoded = toJson(svc.definition.schemas.argument, argument) } catch { return json(400, { error: "the argument does not match the method's Schema" }) }
-          const kept = await Effect.runPromiseExit(keep(svc, encoded, at ?? new Date(), k))
+          const kept = await Effect.runPromiseExit(keep(svc, encoded, at ?? new Date(), k, keyGiven))
           // (with a `Trigger-At`, its timer's reference, ticket 71; without one it is sent now: no timer)
           return Exit.isSuccess(kept) ? accepted(at, at === undefined ? undefined : timerRefOf({ fn: name }, typeof kept.value === "string" ? kept.value : freshTimerId())) : json(500, { defect: "the call could not be kept" })
         }
@@ -508,10 +509,17 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
         if (gone !== undefined) return unavailableEnd(gone)
         return Exit.hasInterrupts(exit) ? { interrupted: true } : { defect: "the implementation failed unexpectedly" }
       }
-      /** The end, encoded: an outcome its Schema refuses is a defect (500, or a defect line), as every executor has it. */
+      /** The end, encoded: an outcome its Schema refuses is a crash of the call (decision 636), as `executeCall` has it on
+       *  every provider and through a table of calls by key (decision 391): reported in `defectReport`'s wording, where
+       *  the host reports its defects, and the call ends interrupted (409). Before ticket 118's F1 it was a 500 here only. */
       const finished = (exit: Exit.Exit<unknown, unknown>): { result: unknown } | { error: unknown } | { interrupted: true } | { defect: string; unavailable?: UnavailableJson } => {
         try { return Exit.isSuccess(exit) ? { result: encode(m.schemas.result, exit.value) } : endOf(exit) }
-        catch (e) { console.error(`${method}: an outcome that does not encode: ${String(e)}`); return { defect: "the implementation failed unexpectedly" } }
+        catch (e) { refusedOutcome(`its ${Exit.isSuccess(exit) ? "result" : "error"} does not encode: ${String(e)}`); return { interrupted: true } }
+      }
+      /** An outcome its Schema refuses, reported as a crash is, in `defectReport`'s wording, where the host reports its defects. */
+      function refusedOutcome(what: string): void {
+        const said = defectReport(method, what)
+        if (provider.defect !== undefined) provider.defect(said); else console.error(said)
       }
       // the caller's idempotency key (spec §12) becomes the invocation's; with none, a fresh one (every invocation has a key)
       const idempotencyKey = request.headers.get("idempotency-key") ?? request.headers.get(SHEM_KEY) ?? fresh()
@@ -607,7 +615,14 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
               if ((controller.desiredSize ?? 1) > 0) return resume(Effect.void)
               wanted = () => { wanted = undefined; resume(Effect.void) }
             })
-            fiber = Effect.runFork(Ch.runForEach(call as never, (e: unknown) => Effect.andThen(Effect.andThen(Effect.sync(found), room), Effect.sync(() => { line({ element: encode(m.schemas.emits, e) }); given++ }))) as Effect.Effect<unknown, unknown>)
+            // (an element its Schema refuses to encode is a crash of the call, as its end's is: `finished`)
+            const written = (e: unknown) => Effect.suspend(() => {
+              let value: unknown
+              try { value = encode(m.schemas.emits, e) } catch (err) { refusedOutcome(`an element does not encode: ${String(err)}`); return Effect.interrupt }
+              line({ element: value }); given++
+              return Effect.void
+            })
+            fiber = Effect.runFork(Ch.runForEach(call as never, (e: unknown) => Effect.andThen(Effect.andThen(Effect.sync(found), room), written(e))) as Effect.Effect<unknown, unknown>)
             stop = () => { if (fiber) Effect.runFork(Fiber.interrupt(fiber)) }
             // (unless the provider applies the bound where the attach is served, `AtBound`: then it ends the call as left)
             if (leave !== undefined) bound = setTimeout(() => { if (leave.taken) return; leave.leaving = true; stop() }, attachBound)
@@ -1097,9 +1112,9 @@ export const provider = (url: string, options: {
     }),
     // a function's `triggerAt`: POST /fn/<name> with `Trigger-At` (and `Prefer: respond-async`), kept where the endpoint
     // runs until the call has ended, answered 202 once kept (ticket 21: it ran in this process, and a restart lost it)
-    triggerFunction: (f, argument, at, key) => Effect.suspend(() => {
+    triggerFunction: (f, argument, at, key, keyed) => Effect.suspend(() => {
       const name = f.definition.name
-      return Effect.flatMap(posted(`/fn/${encodeURIComponent(name)}`, takesNothingOf(f.definition.schemas.argument) ? undefined : argument, key, at),
+      return Effect.flatMap(posted(`/fn/${encodeURIComponent(name)}`, takesNothingOf(f.definition.schemas.argument) ? undefined : argument, key, at, at !== undefined, undefined, keyed === true),
         (r) => kept(`the triggered call of ${name}`, r, at))
     }),
     // an actor method's `trigger` and `triggerAt`: POST /<actor>/<key>/<method> with `Prefer: respond-async` (and, at a

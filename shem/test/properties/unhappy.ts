@@ -15,7 +15,7 @@
  * | a one-turn handler that throws, an output or a state its Schema refuses | interrupted, the state kept | | 409 |
  * | a function that fails | its error | `error` | 422 |
  * | a function that dies or throws when called (its defect logged on the host, decision 636) | interrupted | interrupted | 409 |
- * | a function that answers a result its Schema refuses | a defect | interrupted | 500 |
+ * | a function that answers a result its Schema refuses (a crash of the call, decision 636, on every path since ticket 118's F1) | interrupted | interrupted | 409 |
  * | an actor for an argument whose start throws | interrupted | interrupted | 409 |
  * | a created actor whose start throws | interrupted on use | the creation's id, then interrupted on use | |
  * | a created id never created | a defect at `fromId` | interrupted | 404 |

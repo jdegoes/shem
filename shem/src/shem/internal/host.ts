@@ -61,7 +61,13 @@ export type Wire =
       /** the calling actor's type (its implementations hold the function's), even when the outcome goes nowhere */
       readonly by?: string
       /** which run of the call this is (a call re-sent after a restart runs again: `resend` numbers it; none: the first) */
-      readonly run?: number }
+      readonly run?: number
+      /** the call is one per key (decision 815, ticket 118): its function's table holds it by (key, scope), `scope` the
+       *  calling actor's id ("" for a key its caller gave), as an invoke's; none: the call runs every time */
+      readonly scope?: string
+      /** when its caller first sent it, as an invoke's (persisted with the pending request, sent with every resend);
+       *  none: an outside caller's, never refused by its function's watermark */
+      readonly sent?: number }
   | { readonly t: "element"; readonly handle: string; readonly value: unknown; readonly toCaller: boolean
       /** the run of a function call that yielded it (see `Outgoing.heard`; none: it passes as before) */
       readonly run?: number
@@ -322,14 +328,21 @@ export class ActorHost {
    *  handle; an actor that already has the invocation ignores it). */
   // (`numbered`: a function call is sent as its next run, `Outgoing.runs`, for a provider whose answers carry their run:
   // the local providers; Cluster and Cloudflare number runs their own way)
-  resend(handle: string, numbered = false): void {
+  // (`numbered` with `saved`: the run's count, raised here, is saved by `saved` before the call goes, and the call goes
+  // only if that save is made: a run sent with a count the store never took would be numbered again the same after
+  // the next restart, and its caller would hear two runs as one, ticket 170)
+  resend(handle: string, numbered = false, saved?: (send: () => void) => void): void {
     const o = this.outgoing[handle]
     if (!o || core(o.request)) return
     let run: number | undefined
     if (numbered && o.callee.kind === "function") { run = Math.max(o.runs ?? 1, o.heard ?? 0) + 1; this.outgoing[handle] = { ...o, runs: run } }
-    this.transport.send(o.callee, o.callee.kind === "function"
-      ? { t: "call", handle, name: o.request.name, argument: o.request.argument, key: o.key, replyTo: this.self, by: this.id.actor, ...(run !== undefined ? { run } : {}) }
-      : { t: "invoke", handle, method: o.request.name, argument: o.request.argument, key: o.key, replyTo: this.self, ...(o.scope !== undefined ? { scope: o.scope, sent: o.sent ?? this.transport.now() } : {}) })
+    // (one per key, an actor's or a function's: the same scope, and the first send, decision 815)
+    const keyedAs = o.scope !== undefined ? { scope: o.scope, sent: o.sent ?? this.transport.now() } : {}
+    const send = () => this.transport.send(o.callee, o.callee.kind === "function"
+      ? { t: "call", handle, name: o.request.name, argument: o.request.argument, key: o.key, replyTo: this.self, by: this.id.actor, ...(run !== undefined ? { run } : {}), ...keyedAs }
+      : { t: "invoke", handle, method: o.request.name, argument: o.request.argument, key: o.key, replyTo: this.self, ...keyedAs })
+    if (run !== undefined && saved !== undefined) saved(send)
+    else send()
   }
   /** The end of request `handle`, as it arrived (`exit`, encoded): the request is closed. */
   private closeRequest(handle: string, o: Outgoing, exit: Exit | undefined): void {
@@ -615,11 +628,11 @@ export class ActorHost {
           }
           const { argumentSchema: _s, ...request } = o.request
           void _s
-          // (an invoke one per key: scoped by this actor, first sent now, decision 780)
-          const keyedAs = callee.kind === "actor" && once && !core(o.request) ? { scope: showId(this.id), sent: this.processNow ?? this.transport.now() } : undefined
+          // (a request one per key: scoped by this actor, first sent now, decision 780; a function call too, decision 815)
+          const keyedAs = once && !core(o.request) ? { scope: showId(this.id), sent: this.processNow ?? this.transport.now() } : undefined
           const wire: Wire = callee.kind === "actor"
             ? { t: "invoke", handle, method: o.request.name, argument, key, replyTo: this.self, ...keyedAs }
-            : { t: "call", handle, name: o.request.name, argument, key, replyTo: this.self, by: this.id.actor }
+            : { t: "call", handle, name: o.request.name, argument, key, replyTo: this.self, by: this.id.actor, ...keyedAs }
           if (o.trigger) {
             // Shem's own requests are answered here, not sent: a triggered creation creates (its id dropped),
             // a triggered sleep is nothing

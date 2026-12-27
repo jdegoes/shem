@@ -496,7 +496,8 @@ fresh read if another runner changed it first.
 
 A new Shem Cluster protocol is a boundary (decision 570; protocol 3 is
 the first to carry it; protocol 4 adds the input bound's records and
-messages, decision 797; protocol 5 the callee's table, decision 804),
+messages, decision 797; protocol 5 the callee's table, decision 804;
+protocol 6 a function call's scope and first send, decision 815),
 and work in flight across it may be lost, by
 name:
 

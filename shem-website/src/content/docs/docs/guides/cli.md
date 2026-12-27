@@ -1052,10 +1052,12 @@ shem try fn/parse --count 12 --seed 815
   constructor's argument names). Exit 1 if there is one, else 0: a
   typed error is no finding. `try` interrupts none of its calls, so an
   interruption is a crash (an implementation that crashes ends its call
-  interrupted, on every provider, its defect logged on the host) or a
-  provider stop: the finding says so, the same on every provider. A
-  defect finding is the server's own 500 without `unavailable`: a
-  result its Schema refuses, or a failure of the server itself. In
+  interrupted, on every provider, its defect logged on the host; a
+  result, error or element its Schema refuses to encode is a crash of
+  the call too, reported and ended alike on every path) or a provider
+  stop: the finding says so, the same on every provider. A defect
+  finding is the server's own 500 without `unavailable`, a failure of
+  the server itself. In
   process (memory, SQLite) the crash is the host's log line on `try`'s
   stderr.
 - **Unavailable calls.** An `Unavailable` is the provider's state, not

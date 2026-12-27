@@ -3116,7 +3116,9 @@ The router sends each invocation itself, as `Http.handler` does
   `host` builds none. An actor's call of another actor carries its
   scope and first send, so the callee's watermark refuses a request
   first sent before a key it may have evicted (GSK10, delivered through
-  the CLI; protocol 9, decision 807).
+  the CLI; protocol 9, decision 807). An actor's function call carries
+  them too (protocol 11, decision 815). Golem's workers do not read them
+  yet: a function's own table on Golem is ticket 118's F4.
 - Its elements and its end go to a `ShemInbox` agent the router polls
   (its own, `http-<uuid>`: see [Call inboxes](#call-inboxes);
   every 25 ms while they arrive, backing off to 250 ms), written as

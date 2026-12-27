@@ -55,8 +55,8 @@ const adv2 = Effect.sync(() => {
 // ---------------------------------------------------------------- ADV102-3
 // `Fn.client` of a local implementation (launch.ts `fnClient`) checks the argument against the definition
 // (`Schema.asserts`) but hands back whatever the implementation answers: a result its Schema refuses (1.5 for a
-// `Schema.Int`, which the implementation's type allows) arrives as a success. Every other path makes it a defect: an
-// actor's request ends interrupted, Http.handler answers 500, so Http.provider dies (the unhappy property).
+// `Schema.Int`, which the implementation's type allows) arrives as a success. Every other path makes it a crash of the
+// call (decision 636, and 391 since ticket 118's F1): reported, the call interrupted (the unhappy property).
 const Half = Fn.define("adv102half", { result: Schema.Int })
 const adv3 = Effect.gen(function* () {
   const half = Fn.implement(Half)(() => Effect.succeed(1.5))
@@ -164,7 +164,7 @@ const adv8 = Effect.gen(function* () {
 Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV102-1 checkJson accepts a union of structs holding Schema.Json (and Mcp.tools' import of an anyOf of object shapes), whose values are plain JSON", adv1)
   yield* check("ADV102-2 Mode.make refuses an argument Schema checkJson refuses, as every other site does", adv2)
-  yield* check("ADV102-3 Fn.client of a local implementation makes a result its Schema refuses a defect, as every other path does", adv3)
+  yield* check("ADV102-3 Fn.client of a local implementation makes a result its Schema refuses a crash, as every other path does", adv3)
   yield* check("ADV102-4 a name holding a lone surrogate (no URL spelling) is refused by define, or reached through Http.provider", adv4)
   yield* check("ADV102-5 Http.mounted refuses a prefix with an encoded dot segment, or can be reached under it", adv5)
   yield* check("ADV102-6 Fn.implement refuses a timeout that is no duration (NaN interrupted every call at once)", adv6)

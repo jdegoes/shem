@@ -58,12 +58,11 @@ export const handler = Effect.gen(function* () {
     request.signal.addEventListener("abort", () => { Effect.runFork(Fiber.interrupt(fiber)) })
     if (request.signal.aborted) Effect.runFork(Fiber.interrupt(fiber))   // gone before it started
     const exit = await Effect.runPromise(Fiber.await(fiber))
-    // (an outcome its Schema refuses is a defect: 500, as `Http.handler` answers it)
-    try {
-      if (Exit.isSuccess(exit)) return json(200, { result: toJson(definition.schemas.result, exit.value) ?? null })
-      const error = Exit.findErrorOption(exit)
-      if (Option.isSome(error)) return json(422, { error: toJson(definition.schemas.error, error.value) })
-    } catch (e) { return json(500, { error: `the operation failed: an outcome that does not encode: ${String(e)}` }) }
+    // (an outcome its Schema refuses never reaches here: the call, run in this process, checks it and ends
+    // interrupted, its crash reported, decision 636, so it is answered 409 below, as `Http.handler` answers a crash)
+    if (Exit.isSuccess(exit)) return json(200, { result: toJson(definition.schemas.result, exit.value) ?? null })
+    const error = Exit.findErrorOption(exit)
+    if (Option.isSome(error)) return json(422, { error: toJson(definition.schemas.error, error.value) })
     if (Exit.hasInterrupts(exit)) return json(409, { interrupted: true })
     const defect = Cause.squash(exit.cause)
     return json(500, { error: `the operation failed: ${defect instanceof Error ? defect.message : String(defect)}` })

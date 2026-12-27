@@ -6,8 +6,8 @@ kind: bug
 area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem, docs]
 assignee: unassigned
 created: 2026-12-21
-updated: 2026-12-26
-decisions: [518, 780, 791, 792, 796, 804, 805, 806, 807, 809, 812]
+updated: 2026-12-27
+decisions: [518, 780, 791, 792, 796, 804, 805, 806, 807, 809, 812, 815]
 resolution: null
 closed_by: null
 ---
@@ -144,6 +144,17 @@ Each check must fail on today's code. One per path and provider:
     them runs twice or loses the entry;
   - on Golem, the key not passed as Golem's invocation key;
   - an unsafe-to-repeat function rerun after a crash mid-run.
+- A crash's end, a result its Schema refuses to encode included, is
+  recorded like any other end (FT10 on memory, memory-durable and
+  SQLite, from F1): the call is interrupted, reported once in
+  `defectReport`'s wording, and a duplicate with its key hears the same
+  interruption without a second run. `executeCall` covers every
+  provider in code, but the law is checked on each: FT10's case on
+  Cluster in F2, on Cloudflare in F3 and on Golem in F4, each with the
+  mutant interrupted-end-unrecorded (the coordinator, 2026-12-26), and
+  with a mutant that reports `executeCall`'s refused result in the
+  encode failure's own words, not `defectReport`'s: in process every
+  call runs `direct`, so no core check reaches that path.
 - Bound checks:
   - a remembered end is pruned at `until` plus the scheduler's
     lateness, never before;
@@ -290,4 +301,86 @@ Each check must fail on today's code. One per path and provider:
   point 6. A function's own table, with a function declared unsafe to
   repeat, exists only in `call-table.ts` and its property suite. No
   host or provider keeps it yet, and the function-call checks per
-  provider are not written.
+  provider are not written. (Memory and SQLite keep it since F1, below.)
+- 2026-12-26, F1 (decision 815, provisional): a function's own table on
+  memory and SQLite. The actor host marks its function calls one per
+  key (`scope`, `sent`) as it marks its actor requests; an outside
+  caller's given key is `scope: ""`. `LocalSystem` keeps a `CallTable`
+  per (function, scope) shard, written as `~fntable/<shard>`, records
+  each end (and an unsafe function's start) before it is sent, and
+  replays a kept end under the run that produced it (ticket 27's
+  `admitRun`). `Fn.define` takes `replay: "safe" | "unsafe"`;
+  `TestRuntime.call` keeps the law. Checks `test/function-table.ts`
+  (FT1 to FT7, memory, memory-durable and SQLite), the property suite
+  `test/properties/function-table.ts` (store x replay x interleaving,
+  28 rows) and `test/function-table-mutants.mjs` (eight mutants and a
+  self-test). Left: the other providers' function tables (Cluster,
+  Cloudflare, Golem), which now receive `scope` and `sent` on function
+  calls from the actor host. So Cluster's protocol is 6 and Golem's 11
+  (10 is ticket 145's).
+- 2026-12-26, F1, refused writes (decision 815): an end whose record the
+  store refuses is withheld, and its callers hear `Unconfirmed` (FT9,
+  mutant end-refusal-ignored). A numbered resend saves its count of
+  runs before it goes, and sends nothing if the store refuses it (FT8,
+  mutant resend-despite-refusal). FT8 failed on F1's tree before the
+  fix ("2 !== 1"): core's part of ticket 170, which ticket 123's agent
+  read in the code. FT8 counts the host's sends of the request as they
+  are made (`LocalSystem`'s `requestsSent`, a test hook), so no time
+  window judges it: none by the time the refusal is said.
+- 2026-12-26 (F1): F1's dev run failed the end-status controls TRY2,
+  TRY6, TRY13, TRY14 and MCP14. `shem try` gives every call a key, so
+  under F1 each ran through the table, and `executeCall` reported a
+  crash in its bare words, not `defectReport`'s. A call through the
+  table now runs the implementation as a run in process does. A result,
+  error or element its Schema refuses to encode is a crash on every
+  path (decisions 636 and 391): `executeCall`, `Http.handler` (a 500
+  before) and `TestRuntime` alike. Its interrupted end is recorded, and
+  a duplicate hears it without a second run (FT10, mutant
+  interrupted-end-unrecorded). TRY13 now expects a crash's finding, and
+  its mutant is refused-result-bare-report. The mutants end-unrecorded
+  and record-after-send are re-spelled for keepShard's `(ok)` callback.
+- 2026-12-26 (F1, second dev run): five failures, each F1's own.
+  - **The unhappy property and ADV102-3:** a result its Schema refuses,
+    run in the caller's own process, is now a crash too (reported, the
+    call interrupted), not a defect at the client. Core's and Cluster's
+    unhappy tables say interrupted for it.
+  - **HB-12:** a streaming call through `throughTable` was built under
+    `Ch.unwrap`, and a run waiting for room was never interrupted once
+    its caller went away. It is now built in its caller's own scope.
+  - **CLI12:** a run whose every caller went away was recorded as an
+    interrupted end, so a retry with the printed key never ran. Such a
+    run now records nothing (FT11, mutant caller-left-recorded).
+- 2026-12-27 (F1, third dev run): core's mutant suites stopped at
+  end-status. defect-500 and defect-as-it-came-policy no longer applied
+  to launch.js, whose call now returns `checked`, not `raw`.
+  refused-result-bare-report was not caught: try's call, since the
+  table runs `direct`, reports a refused result in launch.js, not in
+  `executeCall`. None is dropped; each is re-aimed at F1's code to
+  break the same law (the coordinator, 2026-12-27):
+  - defect-500: the in-process call returns `checked` unwrapped, so
+    `Http.handler` answers a crash 500; caught by EP1.
+  - defect-as-it-came-policy: `asOverTheWire` reports a crash in bare
+    Cause text, not `defectReport`'s; caught by TRY2. It was
+    defect-500's edit judged by the policy property, and one edit is one
+    mutant. The policy property's target, now unused, is dropped.
+  - refused-result-bare-report: launch.js reports a refused result in
+    the encode failure's own words; caught by TRY13.
+
+  end-status run alone: 11 controls pass, all 14 mutants are caught,
+  and the self-test is not. Every mutant file in core, Cluster and
+  Cloudflare is checked offline to apply to F1's dist. No Golem mutant
+  edits a core file F1 changed.
+- 2026-12-27 (F1, fourth dev run, 56e62663): core's npm test failed
+  ADV34-5 alone, apart from A3 (ticket 115's known TODO). Its sandbox's
+  `read` answers 5 for a string result and fails "worse", outside
+  `NotFound`. That is an outcome its Schema refuses, a crash under
+  decision 636 (case a, the coordinator), so `direct` ends the call
+  interrupted and `WorkspaceRemote.handler` answers 409, not 500.
+  ADV34-5 now expects 409. The handler's own catch, its 500 for an
+  outcome that does not encode, can no longer be reached: an
+  in-process call checks its outcome, and a call over the wire decodes
+  its answer, and a decoded value encodes. So the catch is deleted, and
+  the handler has one path, as `Http.handler` has. A grep of every
+  package's checks finds no other 500 expected on a crash, refused or
+  unencodable path. The rest are Unavailable, layer-build, input-decode
+  and router-failure answers, which F1 leaves alone.

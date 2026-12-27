@@ -27,10 +27,12 @@ export interface TableBounds { readonly count: number; readonly bytes: number; r
 export const DEFAULT_TABLE_BOUNDS: TableBounds = { count: 1024, bytes: 1024 * 1024, endBytes: 64 * 1024 }
 
 /** What a table keeps of a call. */
+// (`run`: a function call's, the run that ran or started, ticket 27's numbering, so its `Unconfirmed` reaches an actor
+// caller that heard that run's elements as that run's end; decision 815)
 export type KeptEnd =
   | { readonly tag: "end"; readonly end: string }
-  | { readonly tag: "ran" }
-  | { readonly tag: "started" }
+  | { readonly tag: "ran"; readonly run?: number }
+  | { readonly tag: "started"; readonly run?: number }
 
 /** One entry: a call's key, its caller's first send, and what is kept of it. */
 export interface TableEntry { readonly key: string; readonly firstSent: number; readonly kept: KeptEnd }
@@ -44,7 +46,7 @@ export const emptyTable: CallTable = { entries: [], bytes: 0 }
 /** How a table answers a request. */
 export type Lookup =
   | { readonly tag: "kept"; readonly end: string }
-  | { readonly tag: "unconfirmed"; readonly why: "ran" | "started" | "evicted" }
+  | { readonly tag: "unconfirmed"; readonly why: "ran" | "started" | "evicted"; readonly run?: number }
   | { readonly tag: "new" }
 
 /** The bytes an entry counts: its key and its end. */
@@ -57,7 +59,7 @@ export const entryBytes = (key: string, kept: KeptEnd): number => key.length + (
  */
 export const lookup = (table: CallTable, key: string, firstSent: number): Lookup => {
   const e = table.entries.find((x) => x.key === key)
-  if (e !== undefined) return e.kept.tag === "end" ? { tag: "kept", end: e.kept.end } : { tag: "unconfirmed", why: e.kept.tag }
+  if (e !== undefined) return e.kept.tag === "end" ? { tag: "kept", end: e.kept.end } : { tag: "unconfirmed", why: e.kept.tag, ...(e.kept.run !== undefined ? { run: e.kept.run } : {}) }
   if (table.watermark !== undefined && firstSent <= table.watermark) return { tag: "unconfirmed", why: "evicted" }
   return { tag: "new" }
 }

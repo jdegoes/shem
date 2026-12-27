@@ -231,6 +231,57 @@ export class Runtime {
     this.sameMethod(m as Definition<Signature>)
     return this.invokeFor(id as ActorId<string>, m as Definition<Signature>, input, idempotencyKey, undefined, idempotencyKey !== undefined) as unknown as Outgoing<Sg>
   }
+  /**
+   * A client calls a function provided here (`provide`), as Effect code calls one through `Fn.client`. A key given
+   * here is the caller's own: the call is one per (function, key) in the function's table, kept while the table holds
+   * it (`callTableBounds`), as on every provider (decision 815): the same key again before its call has run attaches
+   * to it, and after its end hears the kept end (`Unconfirmed` for an end too large to keep), and nothing runs again.
+   * With no key, it runs every time. Its outcome is an inbox line (`<handle> = ...`), as `invoke`'s.
+   */
+  call<Sg extends Signature>(f: Fn<Sg>, input: OneSig<Sg, Sg["argument"]>, idempotencyKey?: string): Outgoing<Sg> {
+    const name = String(f.name)
+    const run = this.functions.get(name)
+    if (run === undefined) throw new Error(`TestRuntime.call: no implementation of ${name} is provided`)
+    this.sameFunctionHere("call", this.functionDefs.get(name)!, f as never)
+    const h = { id: handleId() } as Outgoing<Sg>
+    const sc = (f as Definition<Signature>).schemas
+    // (encoded at the caller, as a provider's client encodes it: one its Schema refuses is the caller's defect)
+    const argument = fromJson(sc.argument, toJson(sc.argument, input))
+    const route: Route = { caller: { kind: "client" }, callerPath: [], callee: { kind: "function" }, calleePath: [name, h.id], open: true }
+    const fk = idempotencyKey === undefined ? undefined : JSON.stringify([name, idempotencyKey])
+    if (fk !== undefined) {
+      const waiting = this.fnWaiting.get(fk)
+      if (waiting !== undefined) { waiting.push(h.id); return h }
+      const found = lookup(this.fnTables.get(name) ?? emptyTable, fk, Number.POSITIVE_INFINITY)
+      if (found.tag === "kept") { this.toClient(h.id, route, { end: (JSON.parse(found.end) as { exit: Exit }).exit }); return h }
+      if (found.tag === "unconfirmed") { this.toClient(h.id, route, { end: unconfirmedExit("function", name, "it ran, and its end was too large for its function to keep") }); return h }
+      this.fnWaiting.set(fk, [])
+    }
+    // (it waits its turn in the queue, as an actor's call of it does, then runs and answers)
+    this.queue.push({ to: "", message: { _tag: "Began" }, call: () => {
+      let exit: Exit
+      try {
+        const r = run(argument)
+        exit = r.ok ? { _tag: "Success", value: r.result } : { _tag: "Failure", error: r.error }
+      } catch (e) { this.defects.push(`${name}: a defect: ${String(e)}`); exit = { _tag: "Interrupt" } }
+      // (through its Schemas, as a provider's wire carries it)
+      if (exit._tag === "Success") exit = { _tag: "Success", value: fromJson(sc.result, toJson(sc.result, exit.value)) }
+      else if (exit._tag === "Failure") exit = { _tag: "Failure", error: fromJson(sc.error, toJson(sc.error, exit.error)) }
+      const attached = fk === undefined ? [] : this.fnWaiting.get(fk) ?? []
+      if (fk !== undefined) {
+        this.fnWaiting.delete(fk)
+        const b = this.callTableBounds
+        this.fnTables.set(name, record(this.fnTables.get(name) ?? emptyTable, b, fk, this.now, keptOf(b, JSON.stringify({ exit }))))
+      }
+      // (recorded before it is told, as on a provider)
+      for (const id of [h.id, ...attached]) this.toClient(id, route, { end: exit })
+    } })
+    return h
+  }
+  /** The functions' tables of calls by key their callers gave (`call`), by function; and the calls of a key waiting to
+   *  run, with the calls attached to each (decision 815). */
+  private readonly fnTables = new Map<string, CallTable>()
+  private readonly fnWaiting = new Map<string, Array<string>>()
   /** `invoke`, with the client's listener (a message client's) registered before anything is answered. */
   private invokeFor(id: ActorId<string>, m: Definition<Signature>, input: unknown, idempotencyKey?: string, events?: Parameters<InvocationPort["start"]>[0], keyed = false): Outgoing<Signature> {
     const h = { id: handleId() } as Outgoing<Signature>

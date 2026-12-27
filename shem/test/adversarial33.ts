@@ -24,12 +24,14 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // and `endOf`'s `encode(m.schemas.error, error.value)`), so the encode throws out of the async handler: the
 // handler's promise rejects instead of answering a Response. For a streaming function the last line's
 // encode (`line({ result: encode(...) })`) throws inside the ReadableStream's `start`: the body errors with
-// no end line.
+// no end line. Since ticket 118's F1 (decisions 636 and 391) such an outcome is a crash of the call on every path,
+// the handler's own encoding included: reported, and the call ends interrupted (409, or an interrupted last line),
+// where the handler answered 500 before.
 const Bad1 = Fn.define("bad331", { argument: { n: Schema.Number }, result: Schema.Number, error: Schema.Literal("bad") })
 const bad1 = Fn.implement(Bad1)(((a: { n: number }) => a.n === 0 ? Effect.succeed("not a number") : Effect.fail("worse")) as never)
 const Stream1 = Fn.define("stream331", { emits: Schema.String, result: Schema.Number })
 const stream1 = Fn.implement(Stream1)((() => Ch.fromIterable((function* () { yield "a"; return "not a number" })())) as never)
-const adv331 = check("ADV33-1 Http.handler POST /fn/<name>: an outcome its Schema refuses is a defect (500, or a defect line), not a rejected handler or a broken stream", Effect.gen(function* () {
+const adv331 = check("ADV33-1 Http.handler POST /fn/<name>: an outcome its Schema refuses is a crash (409, or an interrupted last line), not a rejected handler or a broken stream", Effect.gen(function* () {
   const handle = yield* (Http.handler(Bad1, Stream1) as unknown as Effect.Effect<Http.Handler>)
   const answer = (path: string, body?: unknown) => Effect.promise(async () => {
     try {
@@ -41,10 +43,10 @@ const adv331 = check("ADV33-1 Http.handler POST /fn/<name>: an outcome its Schem
   const result = yield* answer("bad331", { n: 0 })
   const error = yield* answer("bad331", { n: 1 })
   const streamed = yield* answer("stream331")
-  assert.deepEqual({ result, error, streamed: typeof streamed === "string" ? streamed : streamed.last.startsWith("{\"defect\"") ? "a defect line" : streamed.last }, {
-    result: { status: 500, last: JSON.stringify({ defect: "the implementation failed unexpectedly" }) },
-    error: { status: 500, last: JSON.stringify({ defect: "the implementation failed unexpectedly" }) },
-    streamed: "a defect line"
+  assert.deepEqual({ result, error, streamed: typeof streamed === "string" ? streamed : streamed.last }, {
+    result: { status: 409, last: JSON.stringify({ interrupted: true }) },
+    error: { status: 409, last: JSON.stringify({ interrupted: true }) },
+    streamed: JSON.stringify({ interrupted: true })
   })
 }).pipe(Effect.provide(Layer.mergeAll(bad1, stream1).pipe(Layer.provideMerge(ShemProvider.memory)))) as never)
 

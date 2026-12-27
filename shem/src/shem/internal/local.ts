@@ -8,8 +8,8 @@
  * Recovery: hosting an actor type restores its stored actors and re-sends
  * their pending requests (at least once, same idempotency key).
  */
-import type { TableBounds } from "./call-table.js"
-import { DEFAULT_TABLE_BOUNDS } from "./call-table.js"
+import type { CallTable, KeptEnd, Lookup, TableBounds } from "./call-table.js"
+import { DEFAULT_TABLE_BOUNDS, emptyTable, keptOf, lookup, record } from "./call-table.js"
 import { Cause, Duration, Effect, Exit as EffectExit, Fiber } from "effect"
 import type { ActorDefinitionBase, ActorId } from "./actor.js"
 import { respelled, showId } from "./actor.js"
@@ -18,8 +18,8 @@ import type { AnyMessage, InvocationPort, MessageClient, MessageOf } from "./for
 import { channelCall, effectCall } from "./forms.js"
 import type { AnyDef } from "./node.js"
 import type { Address, HostSnapshot, InOrder, Transport, Wire } from "./host.js"
-import { ActorHost, arrive, heardAll, mapExit, methodOf, SnapshotUndecodable } from "./host.js"
-import { unavailableExit, type FreeReason } from "./unavailable.js"
+import { ActorHost, arrive, heardAll, keptKey, mapExit, methodOf, SnapshotUndecodable } from "./host.js"
+import { unavailableExit, unconfirmedExit, type FreeReason } from "./unavailable.js"
 import { endOf, keptCall, listed, storeActors, submittedCall, type CallEnd, type ListedActor, type ListedCall, type Stamps } from "./inspection.js"
 import { inspectedOf, type Inspected } from "./inspect.js"
 import { cancelledOf, endJsonOf, NOT_SUBMITTED, type Cancelled } from "./cancel.js"
@@ -201,6 +201,44 @@ const RECEIPT = "~receipt/"
  *  one, so there are never more slots than records held at once (by handle, such a store kept an empty entry of every
  *  record ever made). */
 const RECEIPT_SLOT = "~receipt-slot/"
+/** The prefix of the entries holding the functions' tables of calls by key (decision 815), one per shard: a function
+ *  and the scope of the calls it holds (`fnShardOf`; the calling actor's id, or "" for keys their callers gave). Each is
+ *  a `CallTable` as JSON, bounded by the provider's `CallTableBounds`, written when a call one per key ends (before its
+ *  end is sent) or, unsafe to repeat, starts (before it runs). A store from before has none: no table, nothing kept. */
+const FN_TABLE = "~fntable/"
+/** A function's shard of calls by key: its name and the calls' scope. */
+const fnShardOf = (name: string, scope: string): string => JSON.stringify([name, scope])
+/** What a function's table keeps of a call's end (as its entry's JSON): the elements it emitted, its end, how many
+ *  elements the end counts, and the run that ended it (ticket 27's numbering; none: an outside caller's call). */
+interface FnEnded { readonly elements: ReadonlyArray<unknown>; readonly exit: Exit; readonly count: number; readonly run?: number }
+/**
+ * A function call one per key that is running here (decision 815): its first caller (`handle`, `replyTo`, its `run`),
+ * the time that caller first sent it, the elements it has emitted (encoded, as sent), the calls of its key attached to
+ * it (each hears what it emitted so far, then the rest and its end, under its own handle), and the ids of the stored
+ * deliveries of it (a triggered or timed call) released once its end is recorded. `first`: its first caller still
+ * hears it (it went away while calls were attached: the run goes on for them).
+ */
+interface FnRun {
+  readonly rk: string; readonly shard: string; readonly name: string
+  readonly handle: string; readonly replyTo: Address; readonly run?: number; readonly sent: number
+  readonly elements: Array<unknown>
+  readonly attached: Array<{ readonly handle: string; readonly replyTo: Address; readonly run?: number }>
+  readonly keptIds: Array<string>
+  first: boolean
+  /** its end recorded (or its start refused): nothing more of it is recorded or sent */
+  done?: boolean
+}
+/** The run an actor caller hears a function call's answers as (ticket 27: `run`, none the first); none for any other. */
+const runOfCaller = (replyTo: Address, run: number | undefined): number | undefined => replyTo.kind === "actor" ? run ?? 1 : undefined
+/** An answer of a call one per key, for another caller of it: under that caller's handle and run. */
+const restamped = (w: Wire, handle: string, run: number | undefined): Wire => {
+  const { run: _r, ...rest } = w as Wire & { readonly run?: number }
+  void _r
+  return { ...rest, handle, ...(run !== undefined ? { run } : {}) } as Wire
+}
+/** An Effect caller's call of a function with a key it gave (`callOnce`), in this process: its events, and its stream's
+ *  elements by index and its end held until they are in (decision 462). */
+interface FnCaller { readonly events: Events; heard?: InOrder; held?: { readonly exit: Exit; readonly count: number } }
 /** How long a submitted invocation's record is kept after its end by default: 24 hours (`ShemProvider.ReceiptRetention`). */
 export const RECEIPT_RETENTION = 24 * 60 * 60_000
 /** The longest retention a submission may ask for by default: 7 days (`ShemProvider.MaxReceiptRetention`). */
@@ -228,6 +266,10 @@ const SLOW_DELIVERY = 5
 /** The longest single wait a timer allows. */
 const MAX_WAIT = 2 ** 31 - 1
 
+/** For tests: told of every `LocalSystem` as it is made (a provider's, built inside its Layer), so a check can read
+ *  its state (`requestsSent`); none set: nothing. */
+export const localSystems: { built?: (s: LocalSystem) => void } = {}
+
 export class LocalSystem {
   private readonly impls = new Map<string, Impl>()
   private readonly hosts = new Map<string, ActorHost>()
@@ -237,6 +279,16 @@ export class LocalSystem {
   private readonly clients = new Map<string, ClientRecord>()
   private readonly listeners = new Map<string, Events>()
   private readonly functionPorts = new Map<string, { readonly send: (v: unknown, taken?: () => void) => void; readonly interrupt: () => void }>()
+  /** The functions' tables of calls by key, by shard (`fnShardOf`), as loaded from the store or kept here (decision
+   *  815); the calls one per key running here, by their key in the table (`keptKey`), and by each caller's handle. */
+  private readonly fnShards = new Map<string, CallTable>()
+  private readonly fnRuns = new Map<string, FnRun>()
+  private readonly fnRunOf = new Map<string, FnRun>()
+  /** Effect callers' calls of functions with keys they gave, by handle (`callOnce`). */
+  private readonly fnCallers = new Map<string, FnCaller>()
+  /** Whether a function call's function is unsafe to repeat (`replay: "unsafe"`, decision 815): its start is recorded
+   *  in its table before it runs. */
+  unsafe?: (wire: Extract<Wire, { t: "call" }>) => boolean
   readonly defects: Array<string> = []
   /** How the system runs what it starts on its own (its logs, function calls): `Effect.runFork`, with the logging of
    *  the context its provider was built in once the provider sets it (under `shem`, stderr's, never stdout's). */
@@ -279,7 +331,12 @@ export class LocalSystem {
    *  follower of an invocation called from outside sees of it. */
   observer?: (event: { readonly actor: string; readonly wire: Wire["t"]; readonly handle?: string; readonly method?: string; readonly end?: CallEnd; readonly toCaller?: true }) => void
 
+  /** For tests: how many times each request (by handle) went to the host's transport, a call or an invoke, sent or
+   *  re-sent; counted as `send` is called, before any write or queue, so a send is seen the moment it is made. */
+  readonly requestsSent = new Map<string, number>()
+
   constructor(readonly store?: SystemStore, readonly receiptRetention: number = RECEIPT_RETENTION, readonly idleTime: number = 5 * 60_000) {
+    localSystems.built?.(this)
     // (a store that cannot list its ids: the actors it holds, from their index entries; each entry is written once and
     // never removed, so the first missing number ends the list)
     if (store && store.ids === undefined) {
@@ -553,6 +610,11 @@ export class LocalSystem {
     this.parkedCalls.length = 0
     for (const port of this.functionPorts.values()) port.interrupt()
     this.functionPorts.clear()
+    // (a run one per key cut by the stop is no end: nothing of it is recorded, and its callers here hear interruption)
+    this.fnRuns.clear(); this.fnRunOf.clear()
+    const callers = [...this.fnCallers.values()]
+    this.fnCallers.clear()
+    for (const c of callers) c.events.end({ _tag: "Interrupt" })
     this.queue.length = 0
     // its running calls are interrupted (their answers would never come)
     const open = [...this.listeners.values()]
@@ -670,9 +732,10 @@ export class LocalSystem {
   /** Call a function at a time, durably (fire and forget, from Effect code; `argument` its JSON): a timer whose wire is
    *  the call, kept in the store until the call has ended, so a restart before then runs it (ticket 1: it ran in the
    *  caller's process, and a restart before its time lost it). */
-  callAt(name: string, argument: unknown, at: number, key: string, handle: string = `ft-${fresh()}`, done: (ok: boolean, error?: unknown) => void = (ok, e) => { if (!ok) throw e }, timer: string = freshTimerId()): string {
+  // (`keyed`: the key is the one its caller gave: the call is one per key in its function's table, decision 815)
+  callAt(name: string, argument: unknown, at: number, key: string, handle: string = `ft-${fresh()}`, done: (ok: boolean, error?: unknown) => void = (ok, e) => { if (!ok) throw e }, timer: string = freshTimerId(), keyed = false): string {
     if (this.stopped) { this.defect(`a triggerAt of ${name} after its provider stopped (its Layer's scope closed): keep the provider's Layer for as long as its clients are used`); done(true); return timer }
-    this.schedule({ kind: "function", name }, { t: "call", handle, name, argument, key, replyTo: { kind: "void" } }, at, done, timer)
+    this.schedule({ kind: "function", name }, { t: "call", handle, name, argument, key, replyTo: { kind: "void" }, ...(keyed ? { scope: "" } : {}) }, at, done, timer)
     return timer
   }
 
@@ -684,6 +747,7 @@ export class LocalSystem {
     // that refuses one of them refuses the turn, adversarial pass 107)
     send: (to, wire) => {
       if (this.stopped) return
+      if (wire.t === "call" || wire.t === "invoke") this.requestsSent.set(wire.handle, (this.requestsSent.get(wire.handle) ?? 0) + 1)
       const held = this.holding
       const later = (write: (() => Effect.Effect<void, unknown>) | undefined, enqueue: () => void) => {
         if (held) { if (write) held.writes.push(write); held.sends.push(enqueue); return }
@@ -1628,31 +1692,11 @@ export class LocalSystem {
             this.parkedCalls.push([to, wire, kept])
             return true
           }
-          let over = false
-          // (an actor's call: its answers carry the run they are of, the call's `run`, none the first; its actor hears one
-          // run only, ticket 27's rule: a call re-sent after a restart runs again from the start, and need not answer the
-          // same, so, unnumbered, its caller heard two runs spliced)
-          const run = wire.replyTo.kind === "actor" ? wire.run ?? 1 : undefined
-          const port = this.executor?.(wire, (answer0) => {
-            const answer: Wire = run !== undefined && (answer0.t === "element" || answer0.t === "end") && answer0.toCaller ? { ...answer0, run } : answer0
-            // (a function's answer comes after real time, even within a burst: the burst's clock is read again)
-            if (this.draining) this.burstNow = Date.now()
-            // the call is over (one kept in the store leaves it now: kept until then, a restart while it ran ran it again)
-            if (answer.t === "end") { over = true; this.functionPorts.delete(wire.handle); if (kept !== undefined) this.release(kept) }
-            const d: Delivery = [wire.replyTo, answer]
-            // (an element to an actor: the run waits until it is applied, so a run whose actor's turn waits for room for a
-            // caller's elements waits too, as on Cloudflare, `bounds.ts`)
-            const applied = answer.t === "element" && wire.replyTo.kind === "actor" ? new Promise<void>((resolve) => { this.whenApplied.set(d, resolve) }) : undefined
-            this.queue.push(d); this.run()
-            return applied
-          })
-          // (one that ended before its executor returned, failing or dying at once, is not kept: kept, its port stayed
-          // in memory for good, one per such call, pass 109)
-          // (and one that ended so is no missing implementation: that defect was logged for every call answered at once,
-          // adversarial pass 112; the executor reports a missing one itself)
-          if (!port) { this.defect(`no implementation for function ${wire.name}`); return false }
-          if (!over) this.functionPorts.set(wire.handle, port)
-          // (a kept call stays kept until its end, released above)
+          // (a call one per key, decision 815: a duplicate attaches to its running call, or is answered from its
+          // function's table, and does not run)
+          if (wire.scope !== undefined) return this.callOncePerKey(wire, kept)
+          this.execute(wire, kept, undefined)
+          // (a kept call stays kept until its end, released then)
           return kept !== undefined
         } else if (wire.t === "element") {
           // (its sender told once the run takes it, `CallInput`; with no run, as a dropped one, once delivered)
@@ -1663,10 +1707,19 @@ export class LocalSystem {
             port.send(wire.value, a === undefined ? undefined : () => { this.notices.push(a); this.notify() })
           }
         }
-        else if (wire.t === "end") { this.functionPorts.get(wire.handle)?.interrupt(); this.functionPorts.delete(wire.handle) }
+        else if (wire.t === "end") {
+          // (a caller of a call one per key going away: the call runs on while another caller of it is left, decision
+          // 815 as 714 has it for actors)
+          const fr = this.fnRunOf.get(wire.handle)
+          if (fr !== undefined) { this.fnCallerLeft(fr, wire.handle); return false }
+          this.functionPorts.get(wire.handle)?.interrupt(); this.functionPorts.delete(wire.handle)
+        }
         return false
       }
       case "client": {
+        // (an Effect caller's call of a function with a key it gave, `callOnce`)
+        const fc = this.fnCallers.get(to.id)
+        if (fc !== undefined) { this.toFnCaller(to.id, fc, wire); return false }
         const r = this.clients.get(to.id)
         // (a record gone, its deadline passed: what its restored sender still kept for it goes too)
         if (!r) { this.toClients.delete(to.id); return false }
@@ -1704,6 +1757,235 @@ export class LocalSystem {
       case "void": return false
     }
     return false
+  }
+
+  // ---- functions' tables of calls by key (decision 815, ticket 118)
+  /** Run a function call through its executor: its answers go to its caller (`wire.replyTo`), stamped with its run for
+   *  an actor caller (ticket 27); for a call one per key (`r`), to the calls attached to it as well, its elements kept
+   *  and its end recorded in its function's table before it is sent (`fnEnded`). Whether it is held (`kept`, a stored
+   *  delivery released at its end). */
+  private execute(wire: Extract<Wire, { t: "call" }>, kept: string | undefined, r: FnRun | undefined): boolean {
+    let over = false
+    // (an actor's call: its answers carry the run they are of, the call's `run`, none the first; its actor hears one
+    // run only, ticket 27's rule: a call re-sent after a restart runs again from the start, and need not answer the
+    // same, so, unnumbered, its caller heard two runs spliced)
+    const run = runOfCaller(wire.replyTo, wire.run)
+    const port = this.executor?.(wire, (answer0) => {
+      const answer: Wire = run !== undefined && (answer0.t === "element" || answer0.t === "end") && answer0.toCaller ? { ...answer0, run } : answer0
+      // (a function's answer comes after real time, even within a burst: the burst's clock is read again)
+      if (this.draining) this.burstNow = Date.now()
+      if (answer.t === "end") {
+        over = true; this.functionPorts.delete(wire.handle)
+        // (one per key: recorded in its function's table, and written, before its end goes to anyone, decision 815)
+        if (r !== undefined) { this.fnEnded(r, answer); return undefined }
+        // the call is over (one kept in the store leaves it now: kept until then, a restart while it ran ran it again)
+        if (kept !== undefined) this.release(kept)
+      }
+      if (r !== undefined && answer.t === "element" && answer.toCaller) {
+        // (kept for a later duplicate, and heard by each call attached to it)
+        r.elements.push(answer.value)
+        for (const a of r.attached) if (a.replyTo.kind !== "void") this.queue.push([a.replyTo, restamped(answer, a.handle, a.run)])
+        if (!r.first) { this.run(); return undefined }
+      }
+      const d: Delivery = [wire.replyTo, answer]
+      // (an element to an actor: the run waits until it is applied, so a run whose actor's turn waits for room for a
+      // caller's elements waits too, as on Cloudflare, `bounds.ts`)
+      const applied = answer.t === "element" && wire.replyTo.kind === "actor" ? new Promise<void>((resolve) => { this.whenApplied.set(d, resolve) }) : undefined
+      this.queue.push(d); this.run()
+      return applied
+    })
+    // (one that ended before its executor returned, failing or dying at once, is not kept: kept, its port stayed
+    // in memory for good, one per such call, pass 109)
+    // (and one that ended so is no missing implementation: that defect was logged for every call answered at once,
+    // adversarial pass 112; the executor reports a missing one itself)
+    if (!port) {
+      this.defect(`no implementation for function ${wire.name}`)
+      if (r !== undefined) this.fnEnded(r, { t: "end", handle: wire.handle, exit: { _tag: "Interrupt" }, toCaller: true, count: 0 })
+      return false
+    }
+    if (!over) this.functionPorts.set(wire.handle, port)
+    return kept !== undefined
+  }
+  /** A function's shard of its table (`fnShardOf`): as kept here, else as the store holds it (none: empty). */
+  private fnShard(shard: string): CallTable {
+    const held = this.fnShards.get(shard)
+    if (held !== undefined) return held
+    const saved = this.store?.load(FN_TABLE + shard)
+    let t: CallTable = emptyTable
+    if (saved !== undefined && saved !== "") {
+      try { t = JSON.parse(saved) as CallTable }
+      catch (e) { this.defect(`the table of calls by key ${shard} does not read (taken as empty): ${e instanceof Error ? e.message : String(e)}`) }
+    }
+    this.fnShards.set(shard, t)
+    return t
+  }
+  /** Keep a shard of a function's table, and write it to the store: `then` once written (at once without a store),
+   *  with whether it was. */
+  private keepShard(shard: string, t: CallTable, name: string, then: (ok: boolean) => void): void {
+    this.fnShards.set(shard, t)
+    const store = this.store
+    if (store === undefined || this.stopped) return then(true)
+    this.write(() => Effect.suspend(() => this.stopped ? Effect.void : store.save(FN_TABLE + shard, JSON.stringify(t))), (ok, e) => {
+      if (!ok) this.defect(`saving ${name}'s table of calls by key (refused by the store; kept in memory): ${e instanceof Error ? e.message : String(e)}`)
+      then(ok)
+    })
+  }
+  /**
+   * A function call one per key (decision 815), `scope` its caller's (the calling actor's id; "" for a key its caller
+   * gave): while a call of its key runs, it attaches to it, hearing what it emitted so far and then the rest and its
+   * end; once one has ended, it hears the table's kept elements and end, or `Unconfirmed` when the table cannot confirm
+   * (an end too large to keep, a start of a function unsafe to repeat that never ended, or a key the table may have
+   * evicted: first sent at or below its watermark). None of these runs. Else it runs: a function unsafe to repeat
+   * once its start is recorded and written. Whether it is held (`kept`, released once its end is recorded).
+   */
+  private callOncePerKey(wire: Extract<Wire, { t: "call" }>, kept: string | undefined): boolean {
+    const scope = wire.scope ?? ""
+    const rk = keptKey(wire.name, wire.key, scope), shard = fnShardOf(wire.name, scope)
+    const run = runOfCaller(wire.replyTo, wire.run)
+    const running = this.fnRuns.get(rk)
+    if (running !== undefined) {
+      if (kept !== undefined) running.keptIds.push(kept)
+      // (a caller already hearing it, sent again: it hears the run already)
+      if (running.handle === wire.handle || running.attached.some((a) => a.handle === wire.handle)) return kept !== undefined
+      if (wire.replyTo.kind !== "void") running.elements.forEach((value, i) => this.queue.push([wire.replyTo, { t: "element", handle: wire.handle, value, toCaller: true, i, ...(run !== undefined ? { run } : {}) }]))
+      running.attached.push({ handle: wire.handle, replyTo: wire.replyTo, ...(run !== undefined ? { run } : {}) })
+      this.fnRunOf.set(wire.handle, running)
+      return kept !== undefined
+    }
+    // (a call with no first send of its caller's, an outside caller's, is never refused by the watermark)
+    const found = lookup(this.fnShard(shard), rk, wire.sent ?? Number.POSITIVE_INFINITY)
+    if (found.tag !== "new") { this.answerKept(wire, found); return false }
+    const r: FnRun = { rk, shard, name: wire.name, handle: wire.handle, replyTo: wire.replyTo, ...(run !== undefined ? { run } : {}), sent: wire.sent ?? this.transport.now(), elements: [], attached: [], keptIds: kept !== undefined ? [kept] : [], first: true }
+    this.fnRuns.set(rk, r); this.fnRunOf.set(wire.handle, r)
+    if (this.unsafe?.(wire) !== true) { this.execute(wire, undefined, r); return kept !== undefined }
+    // (unsafe to repeat: its start recorded, and written, before it runs, so a duplicate after a crash mid-run finds it
+    // and is `Unconfirmed`; one the store refuses does not run, its callers told it did not)
+    const before = this.fnShard(shard)
+    this.keepShard(shard, record(before, this.tableBounds, rk, r.sent, { tag: "started", ...(run !== undefined ? { run } : {}) }), wire.name, (ok) => {
+      if (this.fnRuns.get(rk) !== r) return
+      if (ok) { this.execute(wire, undefined, r); return }
+      this.fnShards.set(shard, before)
+      r.done = true
+      this.fnRuns.delete(rk); this.fnRunOf.delete(r.handle)
+      const exit = unavailableExit("function", wire.name, { _tag: "StoreRefused", detail: "the store refused the record of its start, so it did not run (it is unsafe to repeat)" }, false)
+      for (const c of [r, ...r.attached]) { this.fnRunOf.delete(c.handle); if (c.replyTo.kind !== "void") this.queue.push([c.replyTo, { t: "end", handle: c.handle, exit, toCaller: true, count: 0, ...(c.run !== undefined ? { run: c.run } : {}) }]) }
+      for (const id of r.keptIds) this.release(id)
+      this.run()
+    })
+    return kept !== undefined
+  }
+  /** A duplicate of a call its function's table holds (`found`), answered from it: the kept elements and end, under the
+   *  run that produced them (an actor that heard some of that run's elements hears the rest and the end, each index
+   *  once; one that heard none hears it all: ticket 27's `admitRun`); or `Unconfirmed`. */
+  private answerKept(wire: Extract<Wire, { t: "call" }>, found: Exclude<Lookup, { tag: "new" }>): void {
+    const to = wire.replyTo
+    if (to.kind === "void") return
+    const own = runOfCaller(to, wire.run)
+    if (found.tag === "kept") {
+      const e = JSON.parse(found.end) as FnEnded
+      const run = own === undefined ? undefined : e.run ?? own
+      const at = run !== undefined ? { run } : {}
+      e.elements.forEach((value, i) => this.queue.push([to, { t: "element", handle: wire.handle, value, toCaller: true, i, ...at }]))
+      this.queue.push([to, { t: "end", handle: wire.handle, exit: e.exit, toCaller: true, count: e.count, ...at }])
+      return
+    }
+    const run = own === undefined ? undefined : found.run ?? own
+    const why = found.why === "evicted" ? "its key may have run: it is older than the oldest call its function still holds by key"
+      : found.why === "started" ? "a run of it began and was cut short by a crash, and its function is unsafe to repeat (replay: \"unsafe\")"
+      : "it ran, and its end was too large for its function to keep"
+    this.queue.push([to, { t: "end", handle: wire.handle, exit: unconfirmedExit("function", wire.name, why), toCaller: true, count: 0, ...(run !== undefined ? { run } : {}) }])
+  }
+  /** A call one per key ended (decision 815): its end is recorded in its function's table, with its elements (as `ran`
+   *  when too large to keep), and written; only then is it sent to its callers, so a crash between the two leaves the
+   *  end kept, and a resend hears it, once. Its stored deliveries leave the store then too. */
+  private fnEnded(r: FnRun, end: Extract<Wire, { t: "end" }>): void {
+    if (r.done === true) return
+    r.done = true
+    if (this.fnRuns.get(r.rk) === r) this.fnRuns.delete(r.rk)
+    this.fnRunOf.delete(r.handle)
+    for (const a of r.attached) this.fnRunOf.delete(a.handle)
+    const ended: FnEnded = { elements: r.elements, exit: end.exit ?? { _tag: "Interrupt" }, count: end.count ?? r.elements.length, ...(r.run !== undefined ? { run: r.run } : {}) }
+    const bounds = this.tableBounds
+    const k0 = keptOf(bounds, JSON.stringify(ended))
+    const k: KeptEnd = k0.tag === "ran" && r.run !== undefined ? { tag: "ran", run: r.run } : k0
+    this.keepShard(r.shard, record(this.fnShard(r.shard), bounds, r.rk, r.sent, k), r.name, (ok) => {
+      // (a record the store refused is not kept: the end is withheld, and its callers hear `Unconfirmed`, since a
+      // duplicate of the key after a restart would find no record and run again; heard as the real end, the call would
+      // read as once when it may not be)
+      const sent: Extract<Wire, { t: "end" }> = ok ? end : { ...end, exit: unconfirmedExit("function", r.name, "its end could not be recorded in its function's table (the store refused it), so a later call with its key may run it again"), count: 0 }
+      if (r.first && r.replyTo.kind !== "void") this.queue.push([r.replyTo, sent])
+      for (const a of r.attached) if (a.replyTo.kind !== "void") this.queue.push([a.replyTo, restamped(sent, a.handle, a.run)])
+      for (const id of r.keptIds) this.release(id)
+      this.run()
+    })
+  }
+  /** A caller of a call one per key went away (its end toward the function): it hears nothing more; the run goes on
+   *  while another caller of it is left (decision 714's rule for actors), else it is interrupted. A run cut so did not
+   *  end, as one cut by a crash or a stop did not: nothing of it is recorded (a start recorded for one unsafe to
+   *  repeat stays, so the same key later hears `Unconfirmed`), and the same key later runs again. Recorded as an
+   *  interrupted end, a retry with the key its cut-off caller printed heard the interruption, never a run (cli.ts's
+   *  CLI12, F1's dev run of 2026-12-26). */
+  private fnCallerLeft(r: FnRun, handle: string): void {
+    if (handle === r.handle) r.first = false
+    else {
+      const at = r.attached.findIndex((a) => a.handle === handle)
+      if (at >= 0) r.attached.splice(at, 1)
+      this.fnRunOf.delete(handle)
+    }
+    if (r.first || r.attached.length > 0) return
+    this.functionPorts.get(r.handle)?.interrupt(); this.functionPorts.delete(r.handle)
+    r.done = true
+    if (this.fnRuns.get(r.rk) === r) this.fnRuns.delete(r.rk)
+    this.fnRunOf.delete(r.handle)
+    for (const id of r.keptIds) this.release(id)
+  }
+  /** An answer to an Effect caller's call of a function with a key it gave (`callOnce`): its elements in order, each
+   *  once, then its end once they are in (decision 462). */
+  private toFnCaller(id: string, fc: FnCaller, wire: Wire): void {
+    if (wire.t === "element") {
+      if (wire.i === undefined) return
+      const got = arrive(fc.heard, wire.i, wire.value)
+      if (got === undefined) return
+      fc.heard = got.state
+      for (const v of got.ready) this.notices.push(() => fc.events.element(v))
+      if (fc.held !== undefined && heardAll(fc.heard, fc.held.count)) this.fnCallerEnded(id, fc, fc.held.exit)
+      return
+    }
+    if (wire.t !== "end" || fc.held !== undefined) return
+    const exit: Exit = wire.exit ?? { _tag: "Interrupt" }
+    if (wire.count !== undefined && !heardAll(fc.heard, wire.count)) { fc.held = { exit, count: wire.count }; return }
+    this.fnCallerEnded(id, fc, exit)
+  }
+  private fnCallerEnded(id: string, fc: FnCaller, exit: Exit): void {
+    this.fnCallers.delete(id)
+    this.notices.push(() => fc.events.end(exit))
+  }
+  /**
+   * Effect code's call of function `name` with a key its caller gave (decision 815; `argument` its JSON): sent as a
+   * call with `scope` "", so its function's table holds it by its key: the same key while it runs attaches, after its
+   * end hears the kept end, and nothing runs again. Its answers reach `events` (as JSON). `start`: told the call's
+   * handle before it is sent (what runs it is bound to it). Its input goes by `send`; `interrupt` leaves it.
+   */
+  callOnce(name: string, argument: unknown, key: string, events: Events, start?: (handle: string) => void): { readonly send: (v: unknown, applied?: () => void) => void; readonly interrupt: () => void } {
+    const handle = `fc-${fresh()}`
+    if (this.stopped) {
+      this.defect(`a call of ${name} after its provider stopped (its Layer's scope closed): keep the provider's Layer for as long as its clients are used`)
+      events.end({ _tag: "Interrupt" })
+      return { send: (_v, applied) => { applied?.() }, interrupt: () => {} }
+    }
+    start?.(handle)
+    const to: Address = { kind: "function", name }
+    this.fnCallers.set(handle, { events })
+    this.queue.push([to, { t: "call", handle, name, argument, key, replyTo: { kind: "client", id: handle }, scope: "" }])
+    this.run()
+    return {
+      send: (value, applied) => {
+        const w: Wire = { t: "element", handle, value, toCaller: false }
+        if (applied !== undefined) this.acks.set(w, () => { this.notices.push(applied) })
+        this.queue.push([to, w]); this.run()
+      },
+      interrupt: () => { this.fnCallers.delete(handle); this.queue.push([to, { t: "end", handle, toCaller: false }]); this.run() }
+    }
   }
 
   /** A client record's call ended (`outcome`): kept, if durable, and told to whoever listens. */
@@ -1766,15 +2048,19 @@ export class LocalSystem {
 
   /** Re-send a pending request (recovery), then the elements its caller sent it that its callee may not hold. */
   private resend(h: ActorHost, handle: string, callee: Address): void {
-    // (a function call goes as its next run, counted in the actor's snapshot, saved here before the run can answer: its
-    // answers carry the run, and the actor hears one run only, ticket 27's rule, `Outgoing.heard` in host.ts; a save the
-    // store refuses is only logged: the count is saved with the actor's next turn, and the first element it hears saves
-    // a count at least that run's, so a later restart's run is still a later one)
-    h.resend(handle, true)
-    if (callee.kind === "function") {
-      this.write(() => this.saving(h), (ok, e) => { if (!ok) this.defect(`saving ${keyOf(h.id)}'s count of runs of a function call (saved with its next turn): ${e instanceof Error ? e.message : String(e)}`) })
-    }
-    for (const w of this.sent.get(handle)?.wires ?? []) this.queue.push([callee, w])
+    // (a function call goes as its next run, counted in the actor's snapshot: its answers carry the run, and the actor
+    // hears one run only, ticket 27's rule, `Outgoing.heard` in host.ts. The count is saved before the call goes, and
+    // a save the store refuses sends nothing, its input neither: sent with a count the store never took, the run would
+    // be numbered again the same after the next restart, and its actor would hear two runs as one (ticket 170). The
+    // request stays pending, re-sent at the next restart.)
+    const inputs = () => { for (const w of this.sent.get(handle)?.wires ?? []) this.queue.push([callee, w]) }
+    if (callee.kind !== "function") { h.resend(handle, true); inputs(); return }
+    h.resend(handle, true, (send) => {
+      this.write(() => this.saving(h), (ok, e) => {
+        if (ok) { send(); inputs(); this.run(); return }
+        this.defect(`saving ${keyOf(h.id)}'s count of runs of a function call (refused by the store; the call is not re-sent until the next restart): ${e instanceof Error ? e.message : String(e)}`)
+      })
+    })
   }
   /** Create an actor: a fresh key, its constructor argument delivered first. */
   // (`by`: the caller's definition, whose constructor Schema encodes the argument, as a call's argument is encoded with

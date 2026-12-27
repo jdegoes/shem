@@ -113,17 +113,19 @@ const adv344 = check("ADV34-4 memory: an actor for an argument that cannot start
 // `WorkspaceRemote.handler` serving a `Sandbox` adapter whose operation answers a value its Schema refuses (a
 // number from `sandbox.read`, whose result is a string; an error outside `NotFound`). Decision 215 made such an
 // outcome a defect wherever it escaped (`Http.handler`'s `finished`, the registry's `encoded`), as every
-// executor has it, and `WorkspaceRemote.handler` answers a defect 500 (decision 177). But it encodes the
+// executor has it, and `WorkspaceRemote.handler` answers a defect 500 (decision 177). But it encoded the
 // outcome outside any Effect or try (WorkspaceRemote.ts: `json(200, { result: toJson(definition.schemas.result,
-// exit.value) ?? null })`, and `toJson(definition.schemas.error, error.value)` for 422), so the encode throws
-// out of the async handler: its promise rejects instead of answering a Response.
+// exit.value) ?? null })`, and `toJson(definition.schemas.error, error.value)` for 422), so the encode threw
+// out of the async handler: its promise rejected instead of answering a Response. Since ticket 118's F1 the
+// call itself, run in this process, checks its outcome: one its Schema refuses is a crash (decision 636), the
+// call interrupted and the crash reported, so the handler answers it 409 as `Http.handler` answers a crash.
 const badRead5 = Fn.implement(Sandbox.read)(((a: { path: string }) => a.path === "n" ? Effect.succeed(5) : Effect.fail("worse")) as never)
-const adv345 = check("ADV34-5 WorkspaceRemote.handler: an outcome its Schema refuses is a defect (500), not a rejected handler", Effect.gen(function* () {
+const adv345 = check("ADV34-5 WorkspaceRemote.handler: an outcome its Schema refuses is a crash (409, interrupted), not a rejected handler", Effect.gen(function* () {
   const handle = yield* (WorkspaceRemote.handler as unknown as Effect.Effect<Http.Handler, never, never>)
   const answer = (path: string) => Effect.promise(() =>
     handle(new Request("http://box/read", { method: "POST", body: JSON.stringify({ workspace: "w", path }) }))
       .then((r) => r.status, (e) => `the handler rejected: ${String(e).slice(0, 60)}`))
-  assert.deepEqual({ result: yield* answer("n"), error: yield* answer("e") }, { result: 500, error: 500 })
+  assert.deepEqual({ result: yield* answer("n"), error: yield* answer("e") }, { result: 409, error: 409 })
 }).pipe(Effect.provide(Layer.mergeAll(badRead5, Fn.implement(Sandbox.upload)(() => Effect.void), Fn.implement(Sandbox.write)(() => Effect.void),
   Fn.implement(Sandbox.edit)(() => Effect.void), Fn.implement(Sandbox.list)(() => Effect.succeed([])),
   Fn.implement(Sandbox.exec)(() => Effect.succeed({ stdout: "", stderr: "", code: 0 }))))) as never)

@@ -9,9 +9,10 @@
 // - defect-500: a function's implementation called in its caller's process ends as it came, not as over the wire
 //   (`Fn.implement`'s `call` without `asOverTheWire`, dist/src/shem/internal/launch.js): a defect answered 500, as
 //   memory and Cluster did before decision 636: caught by EP1 (`defect, its call interrupted`).
-// - defect-as-it-came-policy: defect-500's edit, judged by properties/policy's pass of a callee that dies (every class:
-//   site, provider, fault, policy and key): a call on memory, SQLite or Http whose implementation dies, no fault, ends
-//   a defect, not interrupted: caught there ("the outcome is defect, not interrupted").
+// - defect-as-it-came-policy: a function's crash in its caller's process is reported in bare Cause text, as it came
+//   (`asOverTheWire`'s report, dist/src/shem/internal/execute.js), not in `defectReport`'s wording (decision 391):
+//   caught by TRY2 (each crash logged by the host on stderr, in that wording). (Before ticket 118's F1 it was
+//   defect-500's edit judged by properties/policy; one edit is one mutant, so it now breaks the report's wording.)
 // - defect-unlogged: a defect so ended is not reported to the host (`asOverTheWire` without its report): caught by
 //   EP4.
 // - try-ignores-interrupt: shem try takes an interruption it did not ask for as no finding (dist/src/shem/cli/try.js),
@@ -21,9 +22,12 @@
 // - actor-own-crash-text: an actor's handler's crash keeps a text of its own (`<id>: a handler crashed: ...`,
 //   dist/src/shem/internal/host.js), not the one report a function's crash makes: shem check would compare it, and
 //   try's stderr would not carry the report: caught by test/cli-try.ts's TRY6.
-// - refused-result-interrupted: a result its Schema refuses ends its call interrupted (dist/src/shem/Http.js's
-//   `finished`), not as the server's own defect, 500: try's `defect` finding, the one a crash no longer makes, is never
-//   reached: caught by test/cli-try.ts's TRY13.
+// - refused-result-bare-report: a result its Schema refuses is reported in the encode failure's own words
+//   (dist/src/shem/internal/launch.js, `Fn.implement`'s call in its caller's process, the path try's call takes since
+//   F1's table runs `direct`), not in `defectReport`'s, the one a crash's report has (decision 391; ticket 118's F1,
+//   which made it a crash, decision 636: before, a 500 the handler answered): caught by TRY13. (`executeCall`'s own
+//   encode check, dist/src/shem/internal/execute.js, runs only where a provider calls an implementation over the wire;
+//   F2 judges its bare-report mutant by Cluster's FT10.)
 // - unavailable-as-finding: try counts an Unavailable as a finding (dist/src/shem/cli/try.js: exit 1): caught by
 //   test/cli-try.ts's TRY14 (an Unavailable passed on, on memory).
 // - classify-by-status: try reads an end by its status alone, every 500 a defect and a 503 no Shem answer, never by
@@ -62,7 +66,6 @@ const targets = {
   TRY14: { test: "dist/test/cli-try.js", check: "TRY14", style: "seq" },
   TRY15: { test: "dist/test/cli-try.js", check: "TRY15", style: "seq", env: { SHEM_TRY_ONLY: "TRY15" } },
   CHECK12: { test: "dist/test/cli-check.js", check: "CHECK12", style: "seq", env: { SHEM_CHECK_ONLY: "CHECK12" } },
-  POLICY_DIES: { test: "dist/test/properties/policy.js", check: "policies, a callee that dies:", style: "tap" },
   CHECK13: { test: "dist/test/cli-check.js", check: "CHECK13", style: "seq", env: { SHEM_CHECK_ONLY: "CHECK13" } },
   MCP14: { test: "dist/test/cli-mcp.js", check: "MCP14", style: "seq", env: { SHEM_MCP_ONLY: "MCP14" } }
 }
@@ -71,11 +74,11 @@ const mutants = [
   { name: "passed-on-exhausted-503", target: "EP1", file: mapping, edits: [[RAN_FALSE, "end.unavailable !== undefined && (end.unavailable.ran === false || retryAfterOf(end.unavailable) !== undefined)"]], expect: "Exhausted via callee: status 503, not 500" },
   { name: "notstarted-500", target: "EP2", file: mapping, edits: [[RAN_FALSE, `${RAN_FALSE} && end.unavailable.reason._tag !== "NotStarted"`]], expect: "NotStarted direct ran:false: status 500, not 503" },
   { name: "defect-unlogged", target: "EP4", file: "dist/src/shem/internal/execute.js", edits: [["if (crashed === undefined)\n            return end;", "if (true)\n            return end;"]], expect: "the host logged" },
-  { name: "defect-500", target: "EP1", file: "dist/src/shem/internal/launch.js", edits: [["return asOverTheWire(String(f.name), raw, ", "return raw; asOverTheWire(String(f.name), raw, "]], expect: "defect, its call interrupted: status 500, not 409" },
-  { name: "defect-as-it-came-policy", target: "POLICY_DIES", file: "dist/src/shem/internal/launch.js", edits: [["return asOverTheWire(String(f.name), raw, ", "return raw; asOverTheWire(String(f.name), raw, "]], expect: "the outcome is defect, not interrupted" },
+  { name: "defect-500", target: "EP1", file: "dist/src/shem/internal/launch.js", edits: [["return asOverTheWire(String(f.name), checked, ", "return checked; asOverTheWire(String(f.name), checked, "]], expect: "defect, its call interrupted: status 500, not 409" },
+  { name: "defect-as-it-came-policy", target: "TRY2", file: "dist/src/shem/internal/execute.js", edits: [["const said = defectReport(name, crashed);", "const said = ((n, d) => d)(name, crashed);"]], expect: "each crash logged by the host on stderr" },
   { name: "try-ignores-interrupt", target: "TRY2", file: "dist/src/shem/cli/try.js", edits: [[' && end._tag !== "Interrupted")', ")"]], expect: "a crash is a finding: exit 0" },
   { name: "actor-own-crash-text", target: "TRY6", file: "dist/src/shem/internal/host.js", edits: [["this.transport.defect(defectReport(`${showId(this.id)} ${turnMethodOf(input)}`, ", "this.transport.defect(((n, d) => `${showId(this.id)}: a handler crashed: ${d}`)(`${showId(this.id)} ${turnMethodOf(input)}`, "]], expect: "the actor's crashes, the host's log on stderr" },
-  { name: "refused-result-interrupted", target: "TRY13", file: "dist/src/shem/Http.js", edits: [["console.error(`${method}: an outcome that does not encode: ${String(e)}`);\n                return { defect: \"the implementation failed unexpectedly\" };", "console.error(`${method}: an outcome that does not encode: ${String(e)}`);\n                return { interrupted: true };"]], expect: "a result its Schema refuses is not a defect finding" },
+  { name: "refused-result-bare-report", target: "TRY13", file: "dist/src/shem/internal/launch.js", edits: [["report(defectReport(String(f.name), `${what} does not encode", "report(((n, d) => d)(String(f.name), `${what} does not encode"]], expect: "each refused result reported by the host on stderr, as a crash is" },
   { name: "unavailable-as-finding", target: "TRY14", file: "dist/src/shem/cli/try.js", edits: [["report.findings > 0 ? 1 :", "report.findings + report.unavailable > 0 ? 1 :"]], expect: "an Unavailable is no finding: exit 1, not 0" },
   { name: "classify-by-status", target: "TRY15", file: "dist/src/shem/cli/try.js", edits: [["const gone = r.status === 500 || r.status === 503 ? unavailableOf(body) : undefined;", "const gone = undefined;"], ["unavailableOf(o) !== undefined ? { _tag: \"Unavailable\"", "false ? { _tag: \"Unavailable\""]], expect: "a 503 carrying unavailable: listed, the run going on" },
   { name: "ran-always-false", target: "TRY15", file: "dist/src/shem/cli/try.js", edits: [["...end.unavailable })", "...end.unavailable, ran: false })"]], expect: "each unavailable call keeps its reason, ran and via" },

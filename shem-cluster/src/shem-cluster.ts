@@ -555,7 +555,8 @@ const streams = (m: Definition<Signature>) => m.schemas.emits.ast._tag !== "Neve
 // `AwaitApplied` and `FnRoom`, ticket 111: a runner of 3 would never wake a sender of 4 that waits)
 // (5: an invoke whose key is one per key carries its scope and first send, and an actor keeps the calls it ended by
 // key in its snapshot's table, not its kept records: decisions 780 and 796, ticket 118 stage 3)
-export const PROTOCOL = 5
+// (6: an actor's function call that is one per key carries its scope and first send too: decision 815, ticket 118 F1)
+export const PROTOCOL = 6
 /** The first protocol whose messages and store carry it (decision 570): one that carries none is of a protocol before. */
 const CARRIED_SINCE = 3
 /** The protocol that wrote the store's working records (`sweepBoundary`): written once they are all of this one. */

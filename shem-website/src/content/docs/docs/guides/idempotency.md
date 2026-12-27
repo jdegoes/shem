@@ -1,6 +1,6 @@
 ---
 title: Idempotency
-description: Every invocation carries an idempotency key; a key you give makes an actor's method call one call, run once; read it in an implementation, and rely on derived keys for replays.
+description: Every invocation carries an idempotency key; a key you give makes an actor's method call, or a function call, one call, run once; read it in an implementation, and rely on derived keys for replays.
 ---
 
 Shem delivers each message at least once, and durable providers re-send
@@ -90,8 +90,6 @@ yield* c.next().pipe(k)             // the trigger's run: its end
 - **Timers:** two timed calls with one key are two timers (each has its
   own id to cancel), and one call when they fire.
 
-Function calls are not deduplicated by the key.
-
 `TestRuntime` keeps the same laws. A key given to `invoke`, or by Effect
 code through its `messageClient`, is kept while the actor's table holds
 it (`rt.callTableBounds`, the providers' defaults unless set), however
@@ -110,6 +108,11 @@ next("k2")                   // 2: the window now holds k2 only
 next("k")                    // 3: evicted, a new call
 ```
 
+`rt.call(F, input, key?)` calls a function provided with `rt.provide`,
+its end in the inbox. With a key, the same key while the call is queued
+attaches to it, and after its end hears the kept end; without one, each
+call runs.
+
 To set the window on a provider:
 
 ```ts
@@ -125,6 +128,70 @@ default:
 const { ShemActor, worker } = host({ actors, callTableBounds: { count: 4096 } })
 ```
 
+## Function calls
+
+A function call with a key you give is one call per key too: an Effect
+call (`Fn.client`, `.trigger`, `.triggerAt`), or an HTTP call of
+`/fn/<name>` with an `Idempotency-Key`. So is a call an actor makes of a
+function while it handles an invocation whose key was given (see
+[Derived keys](#derived-keys)). The function's provider keeps a table of
+calls by key per function, bounded by `ShemProvider.CallTableBounds` per
+shard: one shard per function and calling scope (all keys an outside
+caller gave share one; each calling actor has its own). A durable
+provider writes each shard to its store. On the memory and SQLite
+providers today; the other providers' tables for functions are still to
+come.
+
+```ts
+const Charge = Fn.define("charge", {
+  argument: { order: Schema.String },
+  result: Schema.String,
+  replay: "unsafe"           // provisional name
+})
+const charge = Fn.client(Charge)
+const k = Idempotency.withIdempotencyKey("o-7")
+yield* charge({ order: "o-7" }).pipe(k)     // runs
+yield* charge({ order: "o-7" }).pipe(k)     // the kept end
+```
+
+The laws, per shard:
+
+- **During the run:** the same key attaches to the running call, and
+  hears what it has emitted so far, then the rest and its end.
+- **After the end:** within the window, the same key hears the kept
+  elements and end, and nothing runs. An end over `endBytes` is kept as
+  "ran", and answered `Unavailable` with reason `Unconfirmed`.
+- **Record before send:** a call's end is recorded in the table, and
+  written, before it is sent to anyone. A crash between the two leaves
+  it kept, and the resend after the restart hears it. A record the store
+  refuses is not kept, so the end is withheld and its callers hear
+  `Unconfirmed`.
+- **Watermark:** an actor's resend first sent at or below the first send
+  of the newest call the shard evicted, whose key the shard no longer
+  holds, is `Unconfirmed`, and nothing runs. A key an outside caller
+  gave carries no first send, so the watermark never refuses it.
+- **Replay:** after a crash mid-run, a function safe to repeat (the
+  default) runs again for the resend. One declared `replay: "unsafe"`
+  has its start recorded, and written, before it runs: the resend finds
+  it and is `Unconfirmed`, and the function never begins a second time.
+- **A crash is an end too:** a run that crashes, or whose result, error
+  or element its Schema refuses to encode, is reported once and ends
+  interrupted. That end is recorded like any other, so the same key
+  later hears the same interruption, and nothing runs again.
+- **A run its callers left did not end:** once every caller of a run
+  has gone away, the run is interrupted and nothing of it is recorded.
+  The same key later runs it again, or, for a function declared
+  `replay: "unsafe"`, whose start is recorded, hears `Unconfirmed`.
+
+A resend after a restart is the calling actor's next run of the call:
+the kept end comes under the run that produced it, so an actor that
+heard some of its elements hears the rest and the end, each once. The
+run's number is saved in the actor's snapshot before the resend goes;
+if the store refuses that save, nothing is sent until the next restart,
+so two runs never share a number.
+Without a key you give, a function call runs every time; so does a call
+an implementation makes under its own key.
+
 ## Derived keys
 
 Requests an actor makes while it handles an invocation get keys derived
@@ -138,9 +205,10 @@ before. So:
 - a call retried with the same key derives the same keys below it;
 - a request re-sent after a restart carries the key it had before.
 
-Each request an actor makes of another actor is one call per key at the
-callee, scoped by the actor that makes it. The caller keeps the time it
-first sent the request and sends it again with every resend. Under that:
+Each request an actor makes of another actor, or of a function, is one
+call per key at the callee, scoped by the actor that makes it. The
+caller keeps the time it first sent the request and sends it again with
+every resend. Under that:
 
 - **A resend after the end:** a restart's resend of a request whose call
   has ended hears the kept end, and nothing runs again.

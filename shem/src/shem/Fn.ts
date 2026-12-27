@@ -13,7 +13,7 @@ export type { OneValueClient, SignatureOfClient, RequirementsOfClient, TaggedArg
  */
 export { implement } from "./internal/launch.js"
 export type { FnAvailable as Available, ProvidedFn as AvailableOf, Implementation, FnClient as Client, AnyClient, ClientSignature } from "./internal/launch.js"
-export type { Definition, Fn, Incoming, Outcome, Outgoing, PureSchema, Signature, SignatureOf, Token } from "./internal/function.js"
+export type { Definition, Fn, Incoming, Outcome, Outgoing, PureSchema, Replay, Signature, SignatureOf, Token } from "./internal/function.js"
 export { fold } from "./internal/fold.js"
 /** A helper generic over a whole signature takes a request's arguments as `Fn.CallArgs<Sg>` (for `call` and a
  *  request mode's `enter`) and a linked child's start as `Fn.StartOf<Sg>`: decided once the helper is used. */

@@ -82,7 +82,15 @@ export interface Definition<Sg extends Signature> {
 /** A function: a definition you can describe calls to. */
 export interface Fn<Sg extends Signature> extends Definition<Sg> {
   readonly kind: "function"
+  /** Whether a call cut by a crash mid-run may run again (decision 815, provisional name): "safe" (none: the default)
+   *  reruns it; "unsafe" answers its retry `Unavailable` `Unconfirmed`, never a second run. */
+  readonly replay?: Replay
 }
+/** A function's retry after a crash mid-run (decision 815, after Durable Pi's tools): "safe" runs it again, "unsafe"
+ *  never does (the provider records that its key started before the run begins). */
+export type Replay = "safe" | "unsafe"
+/** Whether a function's calls are unsafe to repeat (`replay: "unsafe"`). */
+export const unsafeToRepeat = (d: { readonly replay?: unknown } | undefined): boolean => d?.replay === "unsafe"
 export type SignatureOf<D> = D extends Definition<infer Sg> ? Sg : never
 
 /** An argument, result or constructor is declared as a Schema, as a record of
@@ -121,6 +129,9 @@ export interface SignatureSpec {
 export interface FunctionSpec extends SignatureSpec {
   /** Provider-specific metadata (extend `Meta.Signature`, or `Meta.Function` for a function's only). */
   readonly meta?: Meta.Signature & Meta.Function
+  /** Whether a call cut by a crash mid-run may run again: "safe" (the default) or "unsafe" (decision 815, provisional
+   *  name; see `Fn.replay`). */
+  readonly replay?: Replay
 }
 /** Keys a spec may not have: a misspelled key is an error, not ignored. */
 /** `S`, with any key `Shape` does not have marked as an error that names it. */
@@ -295,7 +306,13 @@ export function define(name: string, spec: SignatureSpec): unknown {
   if (/^(shem\.|create:)/.test(name)) throw new Error(`Fn.define: the name ${name} is reserved (shem. names Shem's own functions; create: an actor creation)`)
   if (name === "" || name === "." || name === "..") throw new Error(`Fn.define: a function's name may not be "${name}" (a URL path cannot carry it)`)
   if (!urlSpelled(name)) throw new Error(`Fn.define: a function's name may not hold a lone surrogate (${JSON.stringify(name)}): it has no UTF-8, so a URL path cannot carry it`)
-  return defineCore(name, spec as never) as never
+  // (decision 815: whether a call cut by a crash mid-run may run again; anything but its two values is refused by name)
+  const replay = (spec as FunctionSpec).replay
+  if (replay !== undefined && replay !== "safe" && replay !== "unsafe") throw new Error(`Fn.define("${name}"): replay is ${JSON.stringify(replay)}; it is "safe" (a call cut by a crash runs again, the default) or "unsafe" (it never runs again: its retry is Unconfirmed)`)
+  const { replay: _r, ...rest } = spec as FunctionSpec
+  void _r
+  const d = defineCore(name, rest as never) as object
+  return (replay === undefined ? d : { ...d, replay }) as never
 }
 /** Names Shem keeps: `shem.` for its own functions (timers), `create:` for creations. */
 // (an overload for reserved names, which gives no function: a generic helper's name, `price.${string}`

@@ -114,10 +114,17 @@ export const executeCall = (
       defect(`${wire.name}: an argument that does not decode: ${String(e)}`)
       return yield* end(unavailableExit("function", wire.name, { _tag: "ArgumentUndecodable", detail: String(e) }, false))
     }
+    // (an outcome or element its own Schema refuses to encode is a crash of the call, decision 636: reported in the one
+    // wording, `defectReport`'s, decision 391, and the call ends interrupted, an end every caller hears alike and a
+    // provider's table records, ticket 118's F1; before, it threw, and was reported as the Cause's bare text)
+    const encoded = (w: WireExit): WireExit => {
+      try { return mapExit(w, sc, encode) }
+      catch (e) { defect(defectReport(wire.name, `its ${w._tag === "Success" ? "result" : "error"} does not encode: ${String(e)}`)); return { _tag: "Interrupt" } }
+    }
     const raw = (f.run ?? f.call)(argument)
     if (Effect.isEffect(raw)) {
       const exit = yield* Effect.exit(implementationKeyed(raw, wire.key))
-      return yield* end(mapExit(wireExitOf(exit, defect), sc, encode))
+      return yield* end(encoded(wireExitOf(exit, defect)))
     }
     // A streaming function: feed what the caller sends; answer each element as it is yielded.
     const inbox = yield* Queue.unbounded<unknown, unknown>()
@@ -138,12 +145,17 @@ export const executeCall = (
       const pull = yield* Ch.toPull(channel)
       while (true) {
         const pulled = yield* Effect.exit(pull)
-        if (Exit.isSuccess(pulled)) { yield* say({ t: "element", handle: wire.handle, value: encode(sc.emits, pulled.value), toCaller: true, i: emitted++ }); continue }
+        if (Exit.isSuccess(pulled)) {
+          let value: unknown
+          try { value = encode(sc.emits, pulled.value) }
+          catch (e) { defect(defectReport(wire.name, `an element does not encode: ${String(e)}`)); return yield* Effect.interrupt }
+          yield* say({ t: "element", handle: wire.handle, value, toCaller: true, i: emitted++ }); continue
+        }
         const done = Pull.doneExitFromCause(pulled.cause)
         return yield* (Exit.isSuccess(done) ? Effect.succeed(done.value) : Effect.failCause(done.cause))
       }
     })))
-    return yield* end(mapExit(wireExitOf(exit, defect), sc, encode))
+    return yield* end(encoded(wireExitOf(exit, defect)))
   }).pipe(Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) || answerFailed ? Effect.failCause(cause) : Effect.suspend(() => { defect(Cause.pretty(cause)); return end({ _tag: "Interrupt" }) })))
 }
 

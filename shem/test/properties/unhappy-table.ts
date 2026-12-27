@@ -27,7 +27,7 @@ export type Op =
   | { readonly op: "restart" }
 
 /** The table: what each operation answers, given how many gets came before. (A crashed implementation ends its call
- *  interrupted, decision 636; a result its Schema refuses is a defect.) */
+ *  interrupted, decision 636; so does one whose result its Schema refuses, on every path since ticket 118's F1.) */
 export const expected = (ops: ReadonlyArray<Op>): ReadonlyArray<string> => {
   let gets = 0
   return ops.map((o) => {
@@ -35,7 +35,7 @@ export const expected = (ops: ReadonlyArray<Op>): ReadonlyArray<string> => {
       case "get": return `ok ${gets++}`
       case "crash": return "interrupted"
       case "callFn": return `ok ${JSON.stringify(o.how === "ok" ? "ok 1" : o.how === "fail" ? 'error "nope"' : "interrupted")}`
-      case "fn": return o.how === "ok" ? "ok 1" : o.how === "fail" ? 'error "nope"' : o.how === "exhausted" ? "passed on Exhausted" : o.how === "bad" ? "defect" : "interrupted"
+      case "fn": return o.how === "ok" ? "ok 1" : o.how === "fail" ? 'error "nope"' : o.how === "exhausted" ? "passed on Exhausted" : "interrupted"
       case "pool": return "exhausted"
       case "spawn": return `ok ${JSON.stringify(o.bad ? "hi: interrupted" : 'hi: ok "hi"')}`
       case "orphan": return `ok ${JSON.stringify("hi: interrupted")}`

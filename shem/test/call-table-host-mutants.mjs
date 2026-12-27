@@ -41,7 +41,7 @@ const mutants = [
   m("elements-dropped", "ct6", "JSON.stringify({ elements: r.elements, exit, count })", "JSON.stringify({ elements: [], exit, count })", "with endBytes 65536"),
   m("end-bytes-ignored", "ct6", "keptOf(bounds, end)", "({ tag: \"end\", end })", "with endBytes 8"),
   m("attach-runs", "ct7", "            if (r.handle === handle)\n                return false;\n", "            return false;\n", "attached: one watch open, both hear its end"),
-  m("requests-unscoped", "ct8", "callee.kind === \"actor\" && once && !core(o.request) ?", "false ?", "scoped by its caller"),
+  m("requests-unscoped", "ct8", "once && !core(o.request) ? { scope:", "false ? { scope:", "scoped by its caller"),
   m("resend-resent-now", "ct8", "sent: o.sent ?? this.transport.now()", "sent: this.transport.now()", "the resend: the same key, scope and first send"),
   m("implementation-key-scoped", "ct9", "return [derive(ikey, path[0], \"request\", n), [], i.kept !== undefined];", "return [derive(ikey, path[0], \"request\", n), [], true];", "multi-turn: neither is one per key"),
   m("implementation-turn-key-scoped", "ct9", "[`turn:${turn}`], turnOnce]", "[`turn:${turn}`], true]", "one-turn: neither is one per key"),
