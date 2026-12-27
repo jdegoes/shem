@@ -7,7 +7,7 @@ area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudf
 assignee: unassigned
 created: 2026-12-27
 updated: 2026-12-27
-decisions: [481, 714, 720, 747, 762, 780, 784, 813, 818, 822]
+decisions: [481, 714, 720, 747, 762, 780, 784, 813, 818, 822, 825]
 resolution: null
 closed_by: null
 ---
@@ -23,6 +23,13 @@ replaces the kept end. Under a given key its requests are answered from the
 callees' tables (decision 818); under a key that was not given they run again
 (decision 720; decision 822, which amends 818). Whether that case
 should change is S16, which does not block this.
+
+A second change (decision 825): each request the retry re-sends that the first
+run already sent carries the first run's send time, read from the journal's
+turn that sent it, not now (`internal/host.ts:632` stamps now today), so a
+callee that evicted it answers `Unconfirmed` (`internal/call-table.ts:63`)
+instead of running it again. A request open at the crash was interrupted and
+keeps no end, so it runs again.
 
 ## Expected
 
@@ -41,8 +48,9 @@ should change is S16, which does not block this.
 ## Done when
 
 - Laws tested on every provider: a double click, a bulk job or a redelivery
-  applies it once, a given key's requests are not rerun, a keyless attempt's
-  are, the end replaces the kept end.
+  applies it once, a given key's requests are not rerun, an evicted one
+  answers `Unconfirmed`, one interrupted at the crash runs again, a keyless
+  attempt's are rerun, the end replaces the kept end.
 - The Shem guide and the website document it, with its route, CLI and MCP tool.
 
 ## Log
