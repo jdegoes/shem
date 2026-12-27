@@ -28,4 +28,10 @@ const mutants = [
   { name: "calls-resent", target: "call", file, edits: [["stream, undefined, undefined, decode.receipt === true, keyed); };", "stream, undefined, undefined, true, keyed); };"]], expect: "it was resent" },
   { name: "self-test-wrong-target", target: "call", file, edits: [["            : status === 409 ? Effect.interrupt", "            : status === 409 ? Effect.die(new Error(\"409\"))"]], expect: "it was resent", selfTest: true }
 ]
-process.exit(runBatch({ title: "reset", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "calls-resent": ["RST2 a call with no key whose connection is reset fails Unavailable (Unconfirmed, ran), not as a raw defect, and is not resent"],
+  "not-resent": ["RST1 an attach whose connection is reset before any answer is resent once on another, and answers its end"],
+  "reset-a-defect": ["RST2 a call with no key whose connection is reset fails Unavailable (Unconfirmed, ran), not as a raw defect, and is not resent"]
+}
+process.exit(runBatch({ exact: EXACT, title: "reset", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

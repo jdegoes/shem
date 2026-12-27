@@ -37,4 +37,9 @@ if (args.includes("--check")) {
   process.exit(0)
 }
 const logDir = args[0] ?? join(tmpdir(), `pre-read-mutants-${process.pid}`)
-process.exit(runBatch({ title: "pre-read", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "file-stale-state": ["PR4 on a file, both reads see another connection's commits and agree", "PR4 on a file, both reads see another connection's commits and agree (21 states"],
+  "on-disk": ["PR3 no disk bounds the comparison"]
+}
+process.exit(runBatch({ exact: EXACT, title: "pre-read", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

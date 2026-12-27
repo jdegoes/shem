@@ -36,4 +36,9 @@ if (args.includes("--check")) {
   process.exit(0)
 }
 const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `cluster-turn-one-commit-mutants-${process.pid}`)
-process.exit(runBatch({ title: "cluster turn-one-commit", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "take-alone": ["TOC2 Cluster on SQLite"],
+  "turn-alone": ["TOC1 Cluster on SQLite", "TOC2 Cluster on SQLite"]
+}
+process.exit(runBatch({ exact: EXACT, title: "cluster turn-one-commit", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

@@ -36,4 +36,10 @@ if (args.includes("--check")) {
   process.exit(0)
 }
 const logDir = args[0] ?? join(tmpdir(), `store-law-mutants-${process.pid}`)
-process.exit(runBatch({ title: "store laws", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "connection-per-open": ["SQ7 two runners' SQL clients and Stores and the message storage's collector on one file open one connection to it in this process"],
+  "lease-unchecked": ["LO24 a fenced write is judged against its own shard's lapse"],
+  "not-single": ["LO23 a runner's lease keeping has at most one refresh, one heartbeat and one acquire in flight"]
+}
+process.exit(runBatch({ exact: EXACT, title: "store laws", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

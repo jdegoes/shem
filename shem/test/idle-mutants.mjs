@@ -28,4 +28,10 @@ const mutants = [
   { name: "memory-not-kept", target: "idle", file: local, edits: [["                this.suspended.set(k, JSON.stringify(h.snapshot()));", "                void h;"]], expect: "lost its state" },
   { name: "self-test-wrong-target", target: "idle", file: local, edits: [["        this.sweep = { at, timer };", "        this.sweep = { at, timer }; clearTimeout(timer);"]], expect: "lost its state", selfTest: true }
 ]
-process.exit(runBatch({ title: "idle", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "busy-let-go": ["IDLE2 an actor serving an invocation stays in memory past its idle time, and leaves once it has ended"],
+  "memory-not-kept": ["IDLE1 an actor with no open work leaves memory after its idle time, and its next call finds its state", "IDLE3 an actor let go with a timed trigger pending is woken by it, and the trigger is applied once"],
+  "never-let-go": ["IDLE1 an actor with no open work leaves memory after its idle time, and its next call finds its state", "IDLE2 an actor serving an invocation stays in memory past its idle time, and leaves once it has ended", "IDLE3 an actor let go with a timed trigger pending is woken by it, and the trigger is applied once"]
+}
+process.exit(runBatch({ exact: EXACT, title: "idle", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

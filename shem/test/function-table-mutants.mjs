@@ -63,4 +63,19 @@ const mutants = [
   m("self-test-refused-start", "ft4", "            this.fnShards.set(shard, before);\n            r.done = true;\n", "            r.done = true;\n",
     "an unsafe function's call cut by a crash is Unconfirmed", true)
 ]
-process.exit(runBatch({ title: "function-table", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "caller-left-recorded": ["FT11 a run whose every caller went away did not end"],
+  "elements-dropped": ["FT2a a duplicate after the end gets the kept end", "FT5 a streaming call's duplicate after the end hears its elements and end; one over endBytes is Unconfirmed"],
+  "end-refusal-ignored": ["FT9 an end whose record the store refuses is withheld"],
+  "end-unrecorded": ["FT10 a result its Schema refuses is a crash", "FT2a a duplicate after the end gets the kept end", "FT2b a duplicate after the end gets the kept end", "FT3 after eviction a resend at or below the watermark is Unconfirmed and does not run; a newer key runs", "FT5 a streaming call's duplicate after the end hears its elements and end; one over endBytes is Unconfirmed", "FT6 the scope is part of the key", "FT7 a crash between the table's record and the end's send"],
+  "function-key-unscoped": ["FT6 the scope is part of the key"],
+  "interrupted-end-unrecorded": ["FT10 a result its Schema refuses is a crash"],
+  "no-watermark": ["FT3 after eviction a resend at or below the watermark is Unconfirmed and does not run; a newer key runs"],
+  "record-after-send": ["FT7 a crash between the table's record and the end's send", "FT9 an end whose record the store refuses is withheld"],
+  "resend-despite-refusal": ["FT8 a resend whose count of runs the store refuses sends nothing; once the store takes it, the call runs again"],
+  "run-while-running": ["FT1 a duplicate while the call runs attaches to it"],
+  "started-read-as-new": ["FT11 a run whose every caller went away did not end", "FT4 a crash mid-run"],
+  "unsafe-start-unrecorded": ["FT11 a run whose every caller went away did not end", "FT4 a crash mid-run"]
+}
+process.exit(runBatch({ exact: EXACT, title: "function-table", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

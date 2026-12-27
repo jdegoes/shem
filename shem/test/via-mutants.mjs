@@ -19,4 +19,8 @@ const mutants = [
   { name: "via-dropped", target: "via", file, edits: [['reason: u.reason, ran: true, via: "callee" });', "reason: u.reason, ran: true });"]], expect: "passed on without via" },
   { name: "self-test-wrong-target", target: "via", file, edits: [['export const isExhausted = (u) => u?.reason._tag === "Exhausted";', "export const isExhausted = (u) => false;"]], expect: "passed on without via", selfTest: true }
 ]
-process.exit(runBatch({ title: "via", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "via-dropped": ["unhappy via law"]
+}
+process.exit(runBatch({ exact: EXACT, title: "via", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

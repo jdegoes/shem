@@ -29,4 +29,8 @@ if (args.includes("--check")) {
   process.exit(0)
 }
 const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `cluster-frozen-writer-mutants-${process.pid}`)
-process.exit(runBatch({ title: "cluster frozen-writer", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "never-retaken": ["FW1 a writer stopped holding the file's write lock freezes the file's other writers, and each runner lets its shards go; once it lets the lock go, every runner holds its shards again within the probe's interval, half of it, the acquisition loop's interval and three statements' margins, and no write is lost or doubled"]
+}
+process.exit(runBatch({ exact: EXACT, title: "cluster frozen-writer", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

@@ -42,4 +42,14 @@ const mutants = [
   { name: "bounds-default", target: "CSK4http", file: JS, edits: [["checkTableBounds(yield* ShemProvider.CallTableBounds)", "checkTableBounds(ShemProvider.CallTableBounds.defaultValue())"]], expect: "evicted, with no first send given: the same key runs again" },
   { name: "self-test-wrong-target", target: "CSK1", file: JS, edits: SUBMIT, expect: "the kept end, not a second run", selfTest: true }
 ]
-process.exit(runBatch({ title: "cluster same-key", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "bounds-default": ["CSK4 cluster http"],
+  "bounds-unread": ["CSK4 cluster effect"],
+  "bounds-unread-watermark": ["CSK9 cluster effect"],
+  "call-unmarked": ["CSK1 cluster effect"],
+  "submit-unmarked": ["CSK5 cluster effect"],
+  "timer-unmarked": ["CSK7 cluster effect"],
+  "trigger-unmarked": ["CSK6 cluster header"]
+}
+process.exit(runBatch({ exact: EXACT, title: "cluster same-key", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

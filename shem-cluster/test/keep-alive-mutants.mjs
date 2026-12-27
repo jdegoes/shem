@@ -25,4 +25,8 @@ if (args.includes("--check")) {
   process.exit(0)
 }
 const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `cluster-keep-alive-mutants-${process.pid}`)
-process.exit(runBatch({ title: "cluster keep-alive", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 120_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "port-unguarded": ["KAC1 a runner's HTTP port answers a request sent on a keep-alive connection as its idle timer runs, after a stall past it"]
+}
+process.exit(runBatch({ exact: EXACT, title: "cluster keep-alive", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 120_000 }))

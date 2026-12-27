@@ -38,4 +38,10 @@ if (args.includes("--check")) {
   process.exit(0)
 }
 const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `keep-alive-mutants-${process.pid}`)
-process.exit(runBatch({ title: "keep-alive", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 120_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "destroy-at-once": ["KA1 shem serve's server answers a request sent on a keep-alive connection as its idle timer runs, after a stall past it"],
+  "never-closed": ["KA2 shem serve's server still closes an idle keep-alive connection, at its timeout and a turn, not before"],
+  "serve-unguarded": ["KA1 shem serve's server answers a request sent on a keep-alive connection as its idle timer runs, after a stall past it"]
+}
+process.exit(runBatch({ exact: EXACT, title: "keep-alive", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 120_000 }))

@@ -44,4 +44,11 @@ if (args.includes("--check")) {
   process.exit(0)
 }
 const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `input-bound-mutants-${process.pid}`)
-process.exit(runBatch({ title: "input-bound", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 600_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "body-unbounded": ["IB9 a caller in Effect code over Http.provider takes from its input only as the request's body is read"],
+  "caller-unbounded": ["IB1 memory", "IB2 memory", "IB3 memory", "IB4 SQLite", "IB5 SQLite", "IB6 SQLite", "IB8 Http.handler reads a request's body only as its call has room", "IB9 a caller in Effect code over Http.provider takes from its input only as the request's body is read"],
+  "streams-unbounded": ["IB2 memory", "IB3 memory", "IB5 SQLite", "IB6 SQLite"],
+  "taken-at-delivery": ["IB3 memory", "IB6 SQLite"]
+}
+process.exit(runBatch({ exact: EXACT, title: "input-bound", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 600_000 }))

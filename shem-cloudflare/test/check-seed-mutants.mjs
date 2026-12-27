@@ -24,7 +24,11 @@ const targets = { CF10: { test: "test/cli-local.mjs", check: "CLI-CF10", style: 
 const mutants = [
   { name: "check-seed-unshared", target: "CF10", file: "node_modules/shem/dist/src/shem/cli/check.js", edits: [["command[0] !== \"try\" ||", "true ||"]], expect: "check agrees: differ: stdout" }
 ]
-const code = runBatch({ title: "check-seed", root, logDir, folders: ["dist", "src", "test", "node_modules/shem"], targets, mutants, timeout: 300_000 })
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "check-seed-unshared": ["CLI-CF10 a stopping turn's defects that are no crash of a call (its handler throws, it calls while stopping, what it ends with does not encode) are said alike on memory and cloudflare-local"]
+}
+const code = runBatch({ exact: EXACT, title: "check-seed", root, logDir, folders: ["dist", "src", "test", "node_modules/shem"], targets, mutants, timeout: 300_000 })
 if (given === undefined && code === 0) rmSync(logDir, { recursive: true, force: true })
 else console.log(`# check-seed mutants: logs in ${logDir}`)
 process.exit(code)

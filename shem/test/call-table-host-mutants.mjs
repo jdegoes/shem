@@ -48,4 +48,20 @@ const mutants = [
   { name: "request-key-without-method", target: "rk1", file: HOST, edits: [["[derive(turnKey, turnMethod, \"turn\", nth++), [`turn:${turn}`], turnOnce]", "[derive(turnKey, \"turn\", nth++), [`turn:${turn}`], turnOnce]"], ["return [derive(ikey, path[0], \"request\", n), [], i.kept !== undefined];", "return [derive(ikey, \"request\", n), [], i.kept !== undefined];"]], expect: "samekey ran each request" },
   m("self-test-retry-resend", "ct1", "            if (r.attached.some((a) => a.handle === handle))\n                return true; // a retry re-sent\n", "", "the resend by its handle: the kept end", true)
 ]
-process.exit(runBatch({ title: "call-table-host", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "all-keyed": ["CT3 an invoke with no scope (an implementation's own key) runs every time", "CT9 a request under an implementation's own key is not one per key"],
+  "attach-runs": ["CT7 a duplicate while the call runs attaches to it"],
+  "elements-dropped": ["CT6 a stream's elements are kept with its end and replayed; one over endBytes is Unconfirmed"],
+  "end-bytes-ignored": ["CT6 a stream's elements are kept with its end and replayed; one over endBytes is Unconfirmed"],
+  "implementation-key-scoped": ["CT9 a request under an implementation's own key is not one per key"],
+  "implementation-turn-key-scoped": ["CT9 a request under an implementation's own key is not one per key"],
+  "no-watermark": ["CT4 evicted"],
+  "request-key-without-method": ["RK1 one-turn methods invoked with one given key make requests of their own keys, each run", "RK2 multi-turn methods invoked with one given key make requests of their own keys, each run"],
+  "requests-unscoped": ["CT8 an actor's request is one per key, scoped by its caller, its first send kept and sent again with every resend", "CT9 a request under an implementation's own key is not one per key"],
+  "resend-resent-now": ["CT8 an actor's request is one per key, scoped by its caller, its first send kept and sent again with every resend"],
+  "snapshot-drops-table": ["CT5 the table survives the snapshot"],
+  "unrecorded": ["CT1 a resend after the end hears the kept end and runs nothing, by its handle or another's", "CT2 the scope is part of the key", "CT4 evicted", "CT5 the table survives the snapshot", "CT6 a stream's elements are kept with its end and replayed; one over endBytes is Unconfirmed"],
+  "unscoped": ["CT2 the scope is part of the key"]
+}
+process.exit(runBatch({ exact: EXACT, title: "call-table-host", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

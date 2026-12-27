@@ -23,4 +23,10 @@ const mutants = [
   { name: "no-reattach", target: "RR18", file: "dist/src/shem/Http.js", edits: [["return decode.receipt === true ? reattaching(once) : once(undefined);", "return once(undefined);"]], expect: "the call through Http.provider, past three bounds" },
   { name: "resend-all", target: "RR18", file: "dist/src/shem/Http.js", edits: [["sent = sent.slice(running.received);", "sent = sent.slice(0);"]], expect: "what a method that receives was sent, across attaches" }
 ]
-process.exit(runBatch({ title: "attach-bound", root, logDir, folders: ["dist", "bin", "test"], targets, mutants, timeout: 300_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "leave-interrupts": ["RR18 over HTTP"],
+  "no-reattach": ["RR18 over HTTP"],
+  "resend-all": ["RR18 over HTTP"]
+}
+process.exit(runBatch({ exact: EXACT, title: "attach-bound", root, logDir, folders: ["dist", "bin", "test"], targets, mutants, timeout: 300_000 }))

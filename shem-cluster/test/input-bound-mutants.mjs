@@ -46,4 +46,11 @@ if (args.includes("--check")) {
   process.exit(0)
 }
 const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `cluster-input-bound-mutants-${process.pid}`)
-process.exit(runBatch({ title: "cluster input-bound", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "caller-unbounded": ["IBC1 Cluster", "IBC2 Cluster", "IBC3 Cluster"],
+  "fn-output-unbounded": ["IBC4 Cluster"],
+  "streams-unbounded": ["IBC2 Cluster", "IBC3 Cluster"],
+  "taken-at-delivery": ["IBC3 Cluster"]
+}
+process.exit(runBatch({ exact: EXACT, title: "cluster input-bound", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

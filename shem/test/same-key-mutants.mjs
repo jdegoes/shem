@@ -61,4 +61,18 @@ const mutants = [
   { name: "client-trigger-unmarked", target: "sk7Http", file: HTTP, edits: [["key ?? fresh(), at, true, undefined, keyed === true && key !== undefined)", "key ?? fresh(), at, true, undefined, false)"]], expect: "a call with the triggers' key" },
   { name: "self-test-refuse-untold", target: "sk2Memory", file: HOST, edits: [["transport.send(a.caller, { t: \"end\", handle: a.handle, exit, toCaller: true });", "void a;"]], expect: "attached to it rather than run it again", selfTest: true }
 ]
-process.exit(runBatch({ title: "same-key", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))
+// (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "attached-unanswered": ["SK2 memory effect", "SK2 memory http", "SK2 sqlite effect", "SK2 sqlite http"],
+  "client-trigger-unmarked": ["SK7 memory http", "SK7 sqlite http", "SK8 memory http", "SK8 sqlite http"],
+  "retry-runs": ["SK1 memory effect", "SK1 memory header", "SK1 memory http", "SK1 sqlite effect", "SK1 sqlite header", "SK1 sqlite http", "SK2 memory effect", "SK2 memory http", "SK2 sqlite effect", "SK2 sqlite http", "SK4 memory effect", "SK4 memory header", "SK4 memory http", "SK4 sqlite effect", "SK4 sqlite header", "SK4 sqlite http", "SK6 memory", "SK6 sqlite", "SK7 memory effect", "SK7 memory header", "SK7 memory http", "SK7 sqlite effect", "SK7 sqlite header", "SK7 sqlite http", "SK8 memory effect", "SK8 memory header", "SK8 memory http", "SK8 sqlite effect", "SK8 sqlite header", "SK8 sqlite http"],
+  "router-trigger-unmarked": ["SK7 memory header", "SK7 memory http", "SK7 sqlite header", "SK7 sqlite http", "SK8 memory header", "SK8 memory http", "SK8 sqlite header", "SK8 sqlite http"],
+  "runtime-attached-untold": ["SKR2 TestRuntime", "SKR6 TestRuntime"],
+  "runtime-first-left-interrupts": ["SKR6 TestRuntime"],
+  "runtime-retry-runs": ["SKR1 TestRuntime", "SKR2 TestRuntime", "SKR4 TestRuntime", "SKR5 TestRuntime", "SKR6 TestRuntime"],
+  "timer-unmarked": ["SK8 memory effect", "SK8 memory header", "SK8 memory http", "SK8 sqlite effect", "SK8 sqlite header", "SK8 sqlite http"],
+  "trigger-unmarked": ["SK7 memory effect", "SK7 memory header", "SK7 memory http", "SK7 sqlite effect", "SK7 sqlite header", "SK7 sqlite http"],
+  "unmarked-memory": ["SK1 memory effect", "SK1 memory header", "SK1 memory http", "SK1 sqlite effect", "SK1 sqlite header", "SK1 sqlite http", "SK2 memory effect", "SK2 memory http", "SK2 sqlite effect", "SK2 sqlite http", "SK4 memory effect", "SK4 memory header", "SK4 memory http", "SK4 sqlite effect", "SK4 sqlite header", "SK4 sqlite http", "SK6 memory", "SK6 sqlite", "SK7 memory effect", "SK7 memory header", "SK7 memory http", "SK7 sqlite effect", "SK7 sqlite header", "SK7 sqlite http"],
+  "unmarked-sqlite": ["SK1 memory effect", "SK1 memory header", "SK1 memory http", "SK1 sqlite effect", "SK1 sqlite header", "SK1 sqlite http", "SK2 memory effect", "SK2 memory http", "SK2 sqlite effect", "SK2 sqlite http", "SK4 memory effect", "SK4 memory header", "SK4 memory http", "SK4 sqlite effect", "SK4 sqlite header", "SK4 sqlite http", "SK6 memory", "SK6 sqlite", "SK7 memory effect", "SK7 memory header", "SK7 memory http", "SK7 sqlite effect", "SK7 sqlite header", "SK7 sqlite http"]
+}
+process.exit(runBatch({ exact: EXACT, title: "same-key", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))
