@@ -164,7 +164,8 @@
 //   loaded from its snapshot has its router-made timers with no id (timers-snapshot.mjs's timers-snapshot-kept: the
 //   cancel answers false, and the timer runs);
 // - `timed-run-unchecked`: a timer agent's `run` does not look for its entry, so a cancelled timed call runs all the
-//   same (timers.mjs's golem-timers-fn, golem-timers-in-agent-fn, golem-timers-race);
+//   same (timers.mjs's golem-timers-fn, golem-timers-in-agent-fn, golem-timers-race, golem-timers-cli-url: each a
+//   cancelled function timer);
 // - `input-made`: every call's worker reads its input, a call of a function that does not receive too, so an actor's
 //   call of one claims an input slot (A.4; fn-cancel.mjs's fn-cancel-no-input: a slot held for it while it runs);
 // - `cancel-unawaited`: the cancel's promise never awaited (fn-cancel.mjs's fn-cancel-prompt: the call sleeps on);
@@ -408,132 +409,138 @@ const MUTANTS = {
  * `--judge`), until the check says it in words. Read from each check's source and from earlier mutant logs.
  */
 const JUDGED = {
-  // (`exact`: the checks the mutant's run must fail, every one and no other)
+  // (`exact`: the checks the mutant's run must fail, every one and no other, each named by what precedes its `not ok`
+  // line's first ": "; `per-part`, the harness's own judgement of a part against code/ as it was, which any mutant
+  // fails, is not counted. Every entry has one: a judgement on one check's words alone passed a mutant that failed a
+  // check outside its recorded list (timed-run-unchecked, 2026-12-26). `recorded`: the run's log it was read from,
+  // by --record. `exact: null`: no run of the mutant is on record yet (ticket 171): --judge judges it by its check's
+  // words, as before, says "recorded, not exact" and prints the set its run failed, which the landing that ran it
+  // writes into the entry in the same commit; only an entry with a set is judged exactly)
   "table-bounds-unread": { check: "GSK4 golem header", expect: ["count 2: kr and ka evicted"], exact: ["GSK4 golem header", "GSK9 golem header", "GSK9 golem http", "GSK10 golem actor"] },
   "table-bounds-option-ignored": { check: "GSK4 golem header", expect: ["count 2: kr and ka evicted"], exact: ["GSK4 golem header", "GSK9 golem header", "GSK9 golem http", "GSK10 golem actor"] },
-  "inbox-moved-empty": { check: "DG13 a record kept across the move is there after it, and past its retention it is gone", expect: ["the record after the move"] },
-  "drain-skipped": { check: "DG13 a call in flight when the gate shut answers (the drain waits for it), and calls while it is shut are refused 503 Deploying with a Retry-After, the router answering again once it lifts", expect: ["the call in flight when the gate shut"] },
-  "waker-ignores-gate": { check: "DG13 a timer due while the gate was shut fires once, after it lifts, not during it", expect: ["a wake-up while the gate was shut"] },
-  "gate-recheck-enqueues": { check: "DG16 a held waker's queue does not grow with the gate's length, and its timer fires once after the gate", expect: ["the held waker's queue grew with the gate's length"] },
-  "deliver-no-rearm": { check: "DG13 a timer kept across the move by an actor fires once after it, on the new code; its waker slept through the move", expect: ["the timer's add, after its time"] },
-  "default-scheduler": { check: "DR-13", expect: [": a handler not run steadily"] },
-  "lapsed-no-leave": { check: "receipt-retention-reader-lapsed", expect: ["the record left by its reader (a leave in its oplog): not within", "the record deleted, left by its reader: not within"] },
-  "router-lost-interrupted": { check: "receipt-retention-router-lapsed", expect: ["the router's stream after the lapse:"] },
-  "router-lost-no-close": { check: "receipt-retention-router-lapsed", expect: ["the record left by its router (a leave in its oplog): not within", "the record deleted, left by its router: not within"] },
-  "waker-without-switch": { check: "receipt-retention-deadline-waker", expect: ["a waker was made for the record, its deletion off"] },
-  "closing-failed-traced-only": { check: "closing-none-failed", expect: ["ShemOtherLog: the probe's closing failure not read within"] },
+  "inbox-moved-empty": { check: "DG13 a record kept across the move is there after it, and past its retention it is gone", expect: ["the record after the move"], exact: ["DG13 a record kept across the move is there after it, and past its retention it is gone"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-inbox-moved-empty.log" },
+  "drain-skipped": { check: "DG13 a call in flight when the gate shut answers (the drain waits for it), and calls while it is shut are refused 503 Deploying with a Retry-After, the router answering again once it lifts", expect: ["the call in flight when the gate shut"], exact: ["DG13 a call in flight when the gate shut answers (the drain waits for it), and calls while it is shut are refused 503 Deploying with a Retry-After, the router answering again once it lifts", "DG13 the deploy across the protocol shut the gate, drained the work in flight, moved every agent, and lifted it (decision 668)"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-drain-skipped-1.log" },
+  "waker-ignores-gate": { check: "DG13 a timer due while the gate was shut fires once, after it lifts, not during it", expect: ["a wake-up while the gate was shut"], exact: ["DG13 a call in flight when the gate shut answers (the drain waits for it), and calls while it is shut are refused 503 Deploying with a Retry-After, the router answering again once it lifts", "DG13 a timer due while the gate was shut fires once, after it lifts, not during it"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-waker-ignores-gate-1.log" },
+  "gate-recheck-enqueues": { check: "DG16 a held waker's queue does not grow with the gate's length, and its timer fires once after the gate", expect: ["the held waker's queue grew with the gate's length"], exact: ["DG16 a held waker's queue does not grow with the gate's length, and its timer fires once after the gate"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-gate-recheck-enqueues-3.log" },
+  "deliver-no-rearm": { check: "DG13 a timer kept across the move by an actor fires once after it, on the new code; its waker slept through the move", expect: ["the timer's add, after its time"], exact: ["DG13 a timer kept across the move by an actor fires once after it, on the new code; its waker slept through the move"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-deliver-no-rearm-3.log" },
+  "default-scheduler": { check: "DR-13", expect: [": a handler not run steadily"], exact: null },
+  "lapsed-no-leave": { check: "receipt-retention-reader-lapsed", expect: ["the record left by its reader (a leave in its oplog): not within", "the record deleted, left by its reader: not within"], exact: null },
+  "router-lost-interrupted": { check: "receipt-retention-router-lapsed", expect: ["the router's stream after the lapse:"], exact: null },
+  "router-lost-no-close": { check: "receipt-retention-router-lapsed", expect: ["the record left by its router (a leave in its oplog): not within", "the record deleted, left by its router: not within"], exact: null },
+  "waker-without-switch": { check: "receipt-retention-deadline-waker", expect: ["a waker was made for the record, its deletion off"], exact: null },
+  "closing-failed-traced-only": { check: "closing-none-failed", expect: ["ShemOtherLog: the probe's closing failure not read within"], exact: null },
   // (no `~closed` is sent: the check says so by its count, or the letGo comes only by the watch's backed-off look,
   // past its bound; the audit of 2026-12-23 found both in its runs, neither in these words before)
-  "no-event": { check: "watch-event-prompt", expect: ["the reader's close did not tell it", "watch-event-prompt: 0 ~closed for", "watch-event-prompt: no letGo for"] },
-  "always-tell": { check: "watch-short-untold", expect: ["told its writer ~closed"] },
-  "pool-refusal-fatal": { check: "old-skew-deploy-pool", expect: ["the skew deploy exited"] },
-  "refusal-untyped": { check: "old-agent-skew-nested-refused", expect: ["the user did not hear ProtocolRefused"] },
-  "route-refusal-500": { check: "old-agent-skew-nested-refused", expect: ["the router's cancel route did not answer the refusal 503"] },
-  "router-refusal-500": { check: "old-agent-skew-exists-refused", expect: ["not answered 503"] },
-  "listing-refusal-500": { check: "old-agent-skew-listing-refused", expect: ["not answered 503"] },
-  "refusal-as-absent": { check: "old-agent-skew-exists-refused", expect: ["a refusal read as no such actor"] },
-  "admit-refusal-trapped": { check: "old-agent-skew-record-refused", expect: ["an attach to the skew build's record through the moved actor: not answered 503"] },
-  "inspect-refusal-500": { check: "old-agent-skew-inspect-refused", expect: ["an inspection of the skew build's actor: not answered 503"] },
-  "actor-open-refusal-skipped": { check: "old-agent-skew-actor-calls-refused", expect: ["the skew build's actor's open calls: not answered 503"] },
-  "actor-timed-refusal-500": { check: "old-agent-skew-actor-calls-refused", expect: ["the skew build's actor's timed calls: not answered 503"] },
-  "deleted-router-kept": { check: "router-deleted", expect: ["the call is still open"] },
-  "actor-listing-reads-fn-timers": { check: "old-agent-skew-actor-calls-refused", expect: ["timed calls: the refusal does not name the actor alarmrun"] },
-  "helper-named-actor": { check: "old-agent-skew-listing-refused", expect: ["the calls listing: the refusal's kind is not shem"] },
-  "input-failure-swallowed": { check: "input-read-failed", expect: ["of its input slot freed"] },
-  "input-stale-unread": { check: "input-read-failed", expect: ["of its input slot freed"] },
-  "protocol-unchecked": { check: "old-agent-skew-refused", expect: ["the current router's call was served by an agent of the previous protocol"] },
-  "refuseTo-not-derived": { check: "old-agent-skew-refused", expect: ["the refusal came after"] },
-  "refused-not-failing-call": { check: "old-agent-skew-refused", expect: ["the refusal came after"] },
-  "skip-ignored": { check: "old-agent-behind-serves", expect: ["not left on an earlier revision by the deploy"] },
-  "timer-id-unkept": { check: "timers-snapshot-kept", expect: ["its id was not kept"] },
-  "timed-run-unchecked": { check: "golem-timers-fn", expect: ["a cancelled timer's call ran"] },
-  "fired-timer-kept": { check: "DG6", expect: ["did not run exactly once"] },
-  "timer-never-woken": { check: "DG6", expect: ["did not run exactly once"] },
-  "timed-arm-unscheduled": { check: "DG9", expect: ["no pooled worker began its run within"] },
-  "unbounded-early-input": { check: "early-input-bounded", expect: ["waited for what it keeps: kept without bound"] },
-  "fence-unanswered-not-started": { check: "router-unconfirmed", expect: [", not Unconfirmed"] },
-  "inspect-control-timers": { check: "golem-inspect-state", expect: ["the same document again:"] },
-  "fired-entry-kept": { check: "timers-pending-fired", expect: ["its entry is still pending after its run"] },
-  "cancel-missed": { check: "timers-pending-cancelled", expect: [": its cancel"] },
-  "worker-exhausted-at-once": { check: "pool-worker-exhausted", expect: ["it did not wait its bound for a worker"] },
-  "resend-runs-again": { check: "resend-ended", expect: ["the resent invoke ran add again"] },
-  "exhausted-old-body": { check: "pool-worker-exhausted", expect: ["the 503's body is not {defect, unavailable}"] },
-  "restore-drops-winc": { check: "await-dropped-restore", expect: ["Golem abandoned its snapshot"] },
-  "worker-generation-unsnapshotted": { check: "pool-worker-restart-generation", expect: ["did not refuse it itself"] },
+  "no-event": { check: "watch-event-prompt", expect: ["the reader's close did not tell it", "watch-event-prompt: 0 ~closed for", "watch-event-prompt: no letGo for"], exact: null },
+  "always-tell": { check: "watch-short-untold", expect: ["told its writer ~closed"], exact: null },
+  "pool-refusal-fatal": { check: "old-skew-deploy-pool", expect: ["the skew deploy exited"], exact: null },
+  "refusal-untyped": { check: "old-agent-skew-nested-refused", expect: ["the user did not hear ProtocolRefused"], exact: null },
+  "route-refusal-500": { check: "old-agent-skew-nested-refused", expect: ["the router's cancel route did not answer the refusal 503"], exact: null },
+  "router-refusal-500": { check: "old-agent-skew-exists-refused", expect: ["not answered 503"], exact: null },
+  "listing-refusal-500": { check: "old-agent-skew-listing-refused", expect: ["not answered 503"], exact: null },
+  "refusal-as-absent": { check: "old-agent-skew-exists-refused", expect: ["a refusal read as no such actor"], exact: null },
+  "admit-refusal-trapped": { check: "old-agent-skew-record-refused", expect: ["an attach to the skew build's record through the moved actor: not answered 503"], exact: null },
+  "inspect-refusal-500": { check: "old-agent-skew-inspect-refused", expect: ["an inspection of the skew build's actor: not answered 503"], exact: null },
+  "actor-open-refusal-skipped": { check: "old-agent-skew-actor-calls-refused", expect: ["the skew build's actor's open calls: not answered 503"], exact: null },
+  "actor-timed-refusal-500": { check: "old-agent-skew-actor-calls-refused", expect: ["the skew build's actor's timed calls: not answered 503"], exact: null },
+  "deleted-router-kept": { check: "router-deleted", expect: ["the call is still open"], exact: null },
+  "actor-listing-reads-fn-timers": { check: "old-agent-skew-actor-calls-refused", expect: ["timed calls: the refusal does not name the actor alarmrun"], exact: null },
+  "helper-named-actor": { check: "old-agent-skew-listing-refused", expect: ["the calls listing: the refusal's kind is not shem"], exact: null },
+  "input-failure-swallowed": { check: "input-read-failed", expect: ["of its input slot freed"], exact: null },
+  "input-stale-unread": { check: "input-read-failed", expect: ["of its input slot freed"], exact: ["input-read-failed"], recorded: "/Users/john/.tmp/t32-env/t16-mut-input-stale-unread.log" },
+  "protocol-unchecked": { check: "old-agent-skew-refused", expect: ["the current router's call was served by an agent of the previous protocol"], exact: ["old-agent-skew-refused"], recorded: "/Users/john/.tmp/t32-env/mut-protocol-unchecked.log" },
+  "refuseTo-not-derived": { check: "old-agent-skew-refused", expect: ["the refusal came after"], exact: null },
+  "refused-not-failing-call": { check: "old-agent-skew-refused", expect: ["the refusal came after"], exact: ["old-agent-skew-refused"], recorded: "/Users/john/.tmp/t32-env/mut-refused-not-failing-call.log" },
+  "skip-ignored": { check: "old-agent-behind-serves", expect: ["not left on an earlier revision by the deploy"], exact: null },
+  "timer-id-unkept": { check: "timers-snapshot-kept", expect: ["its id was not kept"], exact: null },
+  "timed-run-unchecked": { check: "golem-timers-fn", expect: ["a cancelled timer's call ran"], exact: ["golem-timers-cli-url", "golem-timers-fn", "golem-timers-in-agent-fn", "golem-timers-race"], recorded: "/Users/john/.tmp/agent-a823-logs/t143/v-golem-timers-mutant.out" },
+  "fired-timer-kept": { check: "DG6", expect: ["did not run exactly once"], exact: ["DG6 an actor's triggerAt kept across a deploy runs once, on the code its agent had when it fired; one armed after the move runs the new code"], recorded: "/Users/john/.tmp/t32-env/mut-fired-timer-kept.log" },
+  "timer-never-woken": { check: "DG6", expect: ["did not run exactly once"], exact: ["DG6 an actor's triggerAt kept across a deploy runs once, on the code its agent had when it fired; one armed after the move runs the new code"], recorded: "/Users/john/.tmp/t32-env/mut-timer-never-woken.log" },
+  "timed-arm-unscheduled": { check: "DG9", expect: ["no pooled worker began its run within"], exact: null },
+  "unbounded-early-input": { check: "early-input-bounded", expect: ["waited for what it keeps: kept without bound"], exact: ["early-input-bounded"], recorded: "/Users/john/.tmp/t32-env/t2-mut-unbounded-early-input.log" },
+  "fence-unanswered-not-started": { check: "router-unconfirmed", expect: [", not Unconfirmed"], exact: ["router-unconfirmed"], recorded: "/Users/john/.tmp/t32-env/t2-mut-fence-unanswered-not-started.log" },
+  "inspect-control-timers": { check: "golem-inspect-state", expect: ["the same document again:"], exact: ["golem-inspect-cli", "golem-inspect-state"], recorded: "/Users/john/.tmp/t32-env/t3-mut-inspect-control-timers.log" },
+  "fired-entry-kept": { check: "timers-pending-fired", expect: ["its entry is still pending after its run"], exact: ["timers-pending-fired"], recorded: "/Users/john/.tmp/t32-env/t9-mut-fired-entry-kept.log" },
+  "cancel-missed": { check: "timers-pending-cancelled", expect: [": its cancel"], exact: ["timers-pending-cancelled"], recorded: "/Users/john/.tmp/t32-env/t12-mut-cancel-missed.log" },
+  "worker-exhausted-at-once": { check: "pool-worker-exhausted", expect: ["it did not wait its bound for a worker"], exact: ["pool-worker-deleted", "pool-worker-exhausted", "pool-worker-restart-generation"], recorded: "/Users/john/.tmp/t32-env/t9-mut-worker-exhausted-at-once.log" },
+  "resend-runs-again": { check: "resend-ended", expect: ["the resent invoke ran add again"], exact: null },
+  "exhausted-old-body": { check: "pool-worker-exhausted", expect: ["the 503's body is not {defect, unavailable}"], exact: null },
+  "restore-drops-winc": { check: "await-dropped-restore", expect: ["Golem abandoned its snapshot"], exact: ["await-dropped-restore"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-restore-drops-winc-live.log" },
+  "worker-generation-unsnapshotted": { check: "pool-worker-restart-generation", expect: ["did not refuse it itself"], exact: null },
   // (the slot never retires, so the check's wait for a retirement fails first, by name: worker-pool.mjs's
   // untilRetired; the bound on entries is reached only if it does retire)
-  "never-retire": { check: "pool-worker-retired-storage", expect: ["entries, over the bound of", "X's slot not retired within"] },
+  "never-retire": { check: "pool-worker-retired-storage", expect: ["entries, over the bound of", "X's slot not retired within"], exact: null },
   // (the next claim names the retired worker, which may be deleting itself: the call after the retirement fails, or
   // runs there)
-  "retire-same-name": { check: "pool-worker-retire-race", expect: ["a run after the retirement reached the retired worker", "the call after the retirement: "] },
-  "claim-own-agent": { check: "inbox-per-call", expect: ["agents of a call's own"] },
-  "empty-record-back": { check: "receipt-gets", expect: [" agents made"] },
-  "slot-gen-unchecked": { check: "slot-stale", expect: ["the slot's call was given"] },
-  "stale-unlogged": { check: "slot-stale", expect: ["no entry for the late push"] },
-  "create-time-unlogged": { check: "creation-under-load", expect: ["creations have no time in the senders' oplogs since it began, by name"] },
-  "test-times-traces": { check: "router-cancel-untraced", expect: ["the router not traced answered"] },
+  "retire-same-name": { check: "pool-worker-retire-race", expect: ["a run after the retirement reached the retired worker", "the call after the retirement: "], exact: null },
+  "claim-own-agent": { check: "inbox-per-call", expect: ["agents of a call's own"], exact: ["inbox-per-call", "slot-exhausted", "slot-leak", "slot-stale"], recorded: "/Users/john/.tmp/t32-env/t20-mut-claim-own-agent.log" },
+  "empty-record-back": { check: "receipt-gets", expect: [" agents made"], exact: ["receipt-gets"], recorded: "/Users/john/.tmp/t32-env/t20-mut-empty-record-back.log" },
+  "slot-gen-unchecked": { check: "slot-stale", expect: ["the slot's call was given"], exact: ["pool-inbox-restart", "slot-exhausted", "slot-leak", "slot-stale"], recorded: "/Users/john/.tmp/t32-env/t19-mut-slot-gen-unchecked.log" },
+  "stale-unlogged": { check: "slot-stale", expect: ["no entry for the late push"], exact: ["pool-inbox-restart", "slot-exhausted", "slot-leak", "slot-stale"], recorded: "/Users/john/.tmp/t32-env/t19-mut-stale-unlogged.log" },
+  "create-time-unlogged": { check: "creation-under-load", expect: ["creations have no time in the senders' oplogs since it began, by name"], exact: null },
+  "test-times-traces": { check: "router-cancel-untraced", expect: ["the router not traced answered"], exact: null },
   "look-no-interrupt": { check: "deploy-disconnect-prompt", expect: ["is not followed in its turn by the call's end"], exact: ["deploy-disconnect-prompt", "deploy-disconnect-interrupted"] },
-  "inbox-exhausted-at-once": { check: "slot-exhausted", expect: ["ms after its start, not within ["] },
-  "inbox-fallback": { check: "slot-exhausted", expect: ["with every slot held, the call was not refused 503"] },
-  "slot-never-freed": { check: "slot-leak", expect: ["slots still held"] },
-  "incarnation-unsnapshotted": { check: "pool-inbox-restart", expect: ["the pool inbox's incarnation changed through the restart"] },
-  "incarnation-unchecked": { check: "pool-inbox-deleted", expect: ["ended interrupted, "] },
-  "deleted-pool-call-hangs": { check: "pool-inbox-deleted", expect: ["'s request did not end within"] },
-  "firstlook-unconfirmed-on-wait": { check: "attach-past-budget", expect: ["not still running at its bound"] },
-  "firstlook-unbounded": { check: "attach-past-budget", expect: ["not still running at its bound"] },
-  "left-router-gone": { check: "attach-past-bound-running", expect: ["the end through re-attach", ": 409 "] },
-  "snapshot-saves-holder": { check: "snapshot-restart-actor", expect: ["no snapshot of", "the latest snapshot does not hold the actor's state", "next after the restart", "failed after the restart"] },
-  "waker-per-wakeup": { check: "soak", expect: ["over the bound of 2 per lane actor"] },
-  "leave-after-end": { check: "attach-past-bound-running", expect: ["the end through re-attach", ": 409 "] },
-  "poll-failure-500": { check: "router-poll-failed", expect: ["the router's 500:"] },
-  "poll-unbounded": { check: "router-poll-bounded", expect: ["ended after its hold released ("], harness: ["the request did not end within"] },
-  "deleted-inbox-interrupted": { check: "pool-inbox-deleted", expect: ["ended interrupted, ", "did not end Unconfirmed, naming its inbox's deletion"] },
-  "deleted-worker-call-hangs": { check: "pool-worker-deleted", expect: ["W's caller did not end within"] },
-  "actor-release-dropped": { check: "DR-6", expect: ["'s close and release in"] },
-  "input-made": { check: "fn-cancel-no-input", expect: ["holds an input slot for"] },
-  "cancel-unawaited": { check: "fn-cancel-prompt", expect: ["the call was not interrupted within"] },
-  "cancel-wanted-dropped": { check: "fn-cancel-early", expect: ["a call cancelled at once still runs"] },
-  "actors-unmoved": { check: "old-agents-moved-by-deploy", expect: [" still on revision "] },
-  "late-unnamed": { check: "old-agents-moved-by-deploy", expect: ["the busy agent not named as not yet moved"] },
-  "waker-unowned": { check: "old-agent-behind-serves", expect: ["it answered no answer"] },
-  "actor-moves-alone": { check: "DG13 a timer kept across the move by an actor fires once after it, on the new code; its waker slept through the move", expect: ["the timer's add, after its time"] },
-  "mid-unasked": { check: "DG13 every agent the move named mid-invocation is on the new revision once its invocation has ended", expect: ["named mid-invocation by the move and still behind"] },
-  "rollback-skips-drain": { check: "DG15 a rollback across Shem's protocol shuts the gate and drains before its switch; from the switch until its move has finished new calls are refused 503 Deploying, past a lapsed lease too; once it has, the router answers again", expect: ["the rollback did not shut the gate before its switch"] },
-  "rollback-lease-only": { check: "DG15 a rollback across Shem's protocol shuts the gate and drains before its switch; from the switch until its move has finished new calls are refused 503 Deploying, past a lapsed lease too; once it has, the router answers again", expect: ["a call admitted between the switch and the end of the move"] },
-  "rollback-rerun-refused": { check: "DG17 a rollback killed after its switch leaves the target's routers refusing 503 Deploying past the gate's lease; run again, naming that deployment, it finishes the move and lifts the gate", expect: ["the rerun did not finish the rollback's move"] },
-  "kept-ignored": { check: "DG15K a waker left above the target mid-invocation by a rollback finishes its wake on its own code once the gate lifts, then takes its update to the target", expect: ["never let go past the gate (kept)"] },
-  "kept-excludes-queued": { check: "DG15K a waker left above the target mid-invocation by a rollback finishes its wake on its own code once the gate lifts, then takes its update to the target", expect: ["never let go past the gate (kept)"] },
-  "timer-behind-sleeper": { check: "DG13 a waker asleep past the move holds no wake-up due before its sleep's end", expect: ["a wake-up queued behind a waker's sleep, due before the sleep's end"] },
-  "waker-skips-sleep": { check: "timer-early", expect: ["before their due time"] },
-  "tick-loop": { check: "timer-rings", expect: ["(a ~tick loop?)"] },
-  "own-promises-kept": { check: "LS-6", expect: ["'s invocation not finished"] },
-  "closing-ignored": { check: "await-watch-reuse", expect: ["was given a run", "not answered 200 within"] },
-  "own-release-skipped": { check: "await-watch", expect: ["control: its run interrupted", "control: not interrupted"] },
-  "stop-unreleased": { check: "await-watch", expect: ["room: its run interrupted", "room: not interrupted"] },
-  "cut-pre-read": { check: "restart-actor-idle", expect: ["of an idle agent: exit"] },
-  "await-dropped-old": { check: "await-dropped-order", expect: ["with a host call between", "had another host call between their completion and their return"] },
-  "no-backoff": { check: "watch-backoff", expect: ["the watch did not back off"] },
-  "closed-clears-watch": { check: "watch-armed-once", expect: ["and watchAt gone: the armed look not its watchAt"] },
-  "fresh-unrecorded": { check: "fresh-key-replay", expect: ["made no generate_idempotency-key host call"] },
+  "inbox-exhausted-at-once": { check: "slot-exhausted", expect: ["ms after its start, not within ["], exact: ["slot-exhausted"], recorded: "/Users/john/.tmp/t32-env/t19-mut-inbox-exhausted-at-once.log" },
+  "inbox-fallback": { check: "slot-exhausted", expect: ["with every slot held, the call was not refused 503"], exact: null },
+  "slot-never-freed": { check: "slot-leak", expect: ["slots still held"], exact: ["pool-inbox-restart", "slot-exhausted", "slot-leak", "slot-stale"], recorded: "/Users/john/.tmp/t32-env/t20-mut-slot-never-freed.log" },
+  "incarnation-unsnapshotted": { check: "pool-inbox-restart", expect: ["the pool inbox's incarnation changed through the restart"], exact: ["pool-inbox-restart"], recorded: "/Users/john/.tmp/t32-env/t19-mut-incarnation-unsnapshotted.log" },
+  "incarnation-unchecked": { check: "pool-inbox-deleted", expect: ["ended interrupted, "], exact: ["pool-inbox-deleted"], recorded: "/Users/john/.tmp/t32-env/t20-mut-incarnation-unchecked.log" },
+  "deleted-pool-call-hangs": { check: "pool-inbox-deleted", expect: ["'s request did not end within"], exact: ["pool-inbox-deleted"], recorded: "/Users/john/.tmp/t32-env/t20-mut-deleted-pool-call-hangs.log" },
+  "firstlook-unconfirmed-on-wait": { check: "attach-past-budget", expect: ["not still running at its bound"], exact: null },
+  "firstlook-unbounded": { check: "attach-past-budget", expect: ["not still running at its bound"], exact: null },
+  "left-router-gone": { check: "attach-past-bound-running", expect: ["the end through re-attach", ": 409 "], exact: null },
+  "snapshot-saves-holder": { check: "snapshot-restart-actor", expect: ["no snapshot of", "the latest snapshot does not hold the actor's state", "next after the restart", "failed after the restart"], exact: null },
+  "waker-per-wakeup": { check: "soak", expect: ["over the bound of 2 per lane actor"], exact: null },
+  "leave-after-end": { check: "attach-past-bound-running", expect: ["the end through re-attach", ": 409 "], exact: null },
+  "poll-failure-500": { check: "router-poll-failed", expect: ["the router's 500:"], exact: ["router-poll-failed"], recorded: "/Users/john/.tmp/t32-env/t20-mut-poll-failure-500.log" },
+  "poll-unbounded": { check: "router-poll-bounded", expect: ["ended after its hold released ("], harness: ["the request did not end within"], exact: null },
+  "deleted-inbox-interrupted": { check: "pool-inbox-deleted", expect: ["ended interrupted, ", "did not end Unconfirmed, naming its inbox's deletion"], exact: null },
+  "deleted-worker-call-hangs": { check: "pool-worker-deleted", expect: ["W's caller did not end within"], exact: ["pool-worker-deleted", "pool-worker-exhausted", "pool-workers-freed"], recorded: "/Users/john/.tmp/t32-env/t12-mut-deleted-worker-call-hangs.log" },
+  "actor-release-dropped": { check: "DR-6", expect: ["'s close and release in"], exact: null },
+  "input-made": { check: "fn-cancel-no-input", expect: ["holds an input slot for"], exact: null },
+  "cancel-unawaited": { check: "fn-cancel-prompt", expect: ["the call was not interrupted within"], exact: ["fn-cancel-early", "fn-cancel-prompt", "fn-cancel-suspended"], recorded: "/Users/john/.tmp/t32-env/t5-mut-cancel-unawaited.log" },
+  "cancel-wanted-dropped": { check: "fn-cancel-early", expect: ["a call cancelled at once still runs"], exact: ["fn-cancel-early", "fn-cancel-suspended"], recorded: "/Users/john/.tmp/t32-env/t5-mut-cancel-wanted-dropped.log" },
+  "actors-unmoved": { check: "old-agents-moved-by-deploy", expect: [" still on revision "], exact: null },
+  "late-unnamed": { check: "old-agents-moved-by-deploy", expect: ["the busy agent not named as not yet moved"], exact: null },
+  "waker-unowned": { check: "old-agent-behind-serves", expect: ["it answered no answer"], exact: ["old-agent-behind-serves"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-waker-unowned-1.log" },
+  "actor-moves-alone": { check: "DG13 a timer kept across the move by an actor fires once after it, on the new code; its waker slept through the move", expect: ["the timer's add, after its time"], exact: ["DG13 a timer due while the gate was shut fires once, after it lifts, not during it", "DG13 a timer kept across the move by an actor fires once after it, on the new code; its waker slept through the move", "DG13 a waker asleep past the move holds no wake-up due before its sleep's end", "DG13 after a deploy across a change of Shem's protocol, no Shem agent of any type is behind but those the move named mid-invocation", "DG13 every agent the move named mid-invocation is on the new revision once its invocation has ended"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-actor-moves-alone-1.log" },
+  "mid-unasked": { check: "DG13 every agent the move named mid-invocation is on the new revision once its invocation has ended", expect: ["named mid-invocation by the move and still behind"], exact: ["DG13 a timer due while the gate was shut fires once, after it lifts, not during it", "DG13 a timer kept across the move by an actor fires once after it, on the new code; its waker slept through the move", "DG13 a waker asleep past the move holds no wake-up due before its sleep's end", "DG13 every agent the move named mid-invocation is on the new revision once its invocation has ended"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-mid-unasked-1.log" },
+  "rollback-skips-drain": { check: "DG15 a rollback across Shem's protocol shuts the gate and drains before its switch; from the switch until its move has finished new calls are refused 503 Deploying, past a lapsed lease too; once it has, the router answers again", expect: ["the rollback did not shut the gate before its switch"], exact: ["DG15 a rollback across Shem's protocol shuts the gate and drains before its switch; from the switch until its move has finished new calls are refused 503 Deploying, past a lapsed lease too; once it has, the router answers again", "DG15K a waker left above the target mid-invocation by a rollback finishes its wake on its own code once the gate lifts, then takes its update to the target", "DG17 a rollback killed after its switch leaves the target's routers refusing 503 Deploying past the gate's lease; run again, naming that deployment, it finishes the move and lifts the gate"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-rollback-skips-drain-1.log" },
+  "rollback-lease-only": { check: "DG15 a rollback across Shem's protocol shuts the gate and drains before its switch; from the switch until its move has finished new calls are refused 503 Deploying, past a lapsed lease too; once it has, the router answers again", expect: ["a call admitted between the switch and the end of the move"], exact: ["DG15 a rollback across Shem's protocol shuts the gate and drains before its switch; from the switch until its move has finished new calls are refused 503 Deploying, past a lapsed lease too; once it has, the router answers again", "DG15K a waker left above the target mid-invocation by a rollback finishes its wake on its own code once the gate lifts, then takes its update to the target", "DG17 a rollback killed after its switch leaves the target's routers refusing 503 Deploying past the gate's lease; run again, naming that deployment, it finishes the move and lifts the gate"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-rollback-lease-only-1.log" },
+  "rollback-rerun-refused": { check: "DG17 a rollback killed after its switch leaves the target's routers refusing 503 Deploying past the gate's lease; run again, naming that deployment, it finishes the move and lifts the gate", expect: ["the rerun did not finish the rollback's move"], exact: ["DG17 a rollback killed after its switch leaves the target's routers refusing 503 Deploying past the gate's lease; run again, naming that deployment, it finishes the move and lifts the gate"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-rollback-rerun-refused-1.log" },
+  "kept-ignored": { check: "DG15K a waker left above the target mid-invocation by a rollback finishes its wake on its own code once the gate lifts, then takes its update to the target", expect: ["never let go past the gate (kept)"], exact: ["DG15K a waker left above the target mid-invocation by a rollback finishes its wake on its own code once the gate lifts, then takes its update to the target"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-kept-ignored-1.log" },
+  "kept-excludes-queued": { check: "DG15K a waker left above the target mid-invocation by a rollback finishes its wake on its own code once the gate lifts, then takes its update to the target", expect: ["never let go past the gate (kept)"], exact: ["DG15K a waker left above the target mid-invocation by a rollback finishes its wake on its own code once the gate lifts, then takes its update to the target", "DG17 a rollback killed after its switch leaves the target's routers refusing 503 Deploying past the gate's lease; run again, naming that deployment, it finishes the move and lifts the gate"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-kept-excludes-queued-1.log" },
+  "timer-behind-sleeper": { check: "DG13 a waker asleep past the move holds no wake-up due before its sleep's end", expect: ["a wake-up queued behind a waker's sleep, due before the sleep's end"], exact: ["DG13 a waker asleep past the move holds no wake-up due before its sleep's end"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-timer-behind-sleeper-1.log" },
+  "waker-skips-sleep": { check: "timer-early", expect: ["before their due time"], exact: ["timer-early", "watch-backoff"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-waker-skips-sleep-1.log" },
+  "tick-loop": { check: "timer-rings", expect: ["(a ~tick loop?)"], exact: null },
+  "own-promises-kept": { check: "LS-6", expect: ["'s invocation not finished"], exact: null },
+  "closing-ignored": { check: "await-watch-reuse", expect: ["was given a run", "not answered 200 within"], exact: null },
+  "own-release-skipped": { check: "await-watch", expect: ["control: its run interrupted", "control: not interrupted"], exact: ["await-watch"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-own-release-skipped-live.log" },
+  "stop-unreleased": { check: "await-watch", expect: ["room: its run interrupted", "room: not interrupted"], exact: ["await-watch"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-stop-unreleased-live.log" },
+  "cut-pre-read": { check: "restart-actor-idle", expect: ["of an idle agent: exit"], exact: null },
+  "await-dropped-old": { check: "await-dropped-order", expect: ["with a host call between", "had another host call between their completion and their return"], exact: ["await-dropped-order"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-await-dropped-old-live.log" },
+  "no-backoff": { check: "watch-backoff", expect: ["the watch did not back off"], exact: ["watch-backoff"], recorded: "/Users/john/.tmp/t32solo3/mutant-no-backoff.log" },
+  "closed-clears-watch": { check: "watch-armed-once", expect: ["and watchAt gone: the armed look not its watchAt"], exact: ["watch-armed-once"], recorded: "/Users/john/.tmp/t32-env/wb/mut-closed-clears-watch-live.log" },
+  "fresh-unrecorded": { check: "fresh-key-replay", expect: ["made no generate_idempotency-key host call"], exact: ["fresh-key-replay"], recorded: "/Users/john/.tmp/t32solo4/mutant-fresh-unrecorded.log" },
   // (the replay diverges: Golem says it failed to load the snapshot, or, falling back to an earlier baseline, never
   // says it loaded one)
-  "turn-not-begun": { check: "DR-5", expect: ["the replay from a snapshot diverged:", "not recovered from a snapshot:"] },
-  "watch-not-pulled": { check: "watch-new-call", expect: ["the look armed for the long call was not pulled forward"] },
-  "router-in-hold": { check: "DR-7", expect: ["a router call while a hold of"] },
-  "release-unsettled": { check: "DR-7", expect: ["the owner's release saying it waits for its send: not within"] },
-  "empty-record-kept": { check: "receipt-retention-empty-record", expect: ["record(s) still kept after"] },
-  "empty-delete-on-first-leave": { check: "receipt-retention-empty-record", expect: ["deleted on its first looker's leave"] },
-  "mid-call-unbounded": { check: "MC-1", expect: ["the frozen call was not taken as lost"] },
-  "poll-slow-mid-call": { check: "MC-3", expect: ["written while the router held its call"] },
-  "worker-call-unarmed": { check: "MC-4", expect: ["the frozen call was not taken as lost"] },
-  "actor-call-unarmed": { check: "MC-6", expect: ["the frozen actor call was not taken as lost"] },
-  "record-unbounded": { check: "MC-8", expect: ["the frozen submission was not taken as lost"] },
-  "record-loss-stored-peek": { check: "MC-8", expect: ["the real end was not kept"] },
-  "turn-beat-dropped": { check: "MC-10", expect: ["answered 500"] },
-  "record-untouched": { check: "MC-9", expect: ["answered 500"] },
-  "fence-late": { check: "LS-1", expect: ["fenced as of"] },
-  "sink-unlisted": { check: "golem-calls-queued", expect: ["listed (seen:"] },
-  "actor-watch-not-life": { check: "MC-7", expect: ["answered 500"] },
+  "turn-not-begun": { check: "DR-5", expect: ["the replay from a snapshot diverged:", "not recovered from a snapshot:"], exact: null },
+  "watch-not-pulled": { check: "watch-new-call", expect: ["the look armed for the long call was not pulled forward"], exact: ["await-watch", "watch-new-call"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-watch-not-pulled-live.log" },
+  "router-in-hold": { check: "DR-7", expect: ["a router call while a hold of"], exact: ["DR-10 a worker stopped with a read of its call's inbox under way, the call fenced and its time up meanwhile, hears interruption", "DR-13 a turn's host calls do not depend on its operations", "DR-7 a starter's release waits for its calls to the input slot still under way, from any fiber", "end-parity", "fn-cut-once-interrupt", "golem-calls-in-agent", "golem-calls-in-agent-fired", "input-read-failed", "router-fn-trigger-at-routes"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-router-in-hold-1.log" },
+  "release-unsettled": { check: "DR-7", expect: ["the owner's release saying it waits for its send: not within"], exact: null },
+  "empty-record-kept": { check: "receipt-retention-empty-record", expect: ["record(s) still kept after"], exact: null },
+  "empty-delete-on-first-leave": { check: "receipt-retention-empty-record", expect: ["deleted on its first looker's leave"], exact: null },
+  "mid-call-unbounded": { check: "MC-1", expect: ["the frozen call was not taken as lost"], exact: null },
+  "poll-slow-mid-call": { check: "MC-3", expect: ["written while the router held its call"], exact: null },
+  "worker-call-unarmed": { check: "MC-4", expect: ["the frozen call was not taken as lost"], exact: null },
+  "actor-call-unarmed": { check: "MC-6", expect: ["the frozen actor call was not taken as lost"], exact: null },
+  "record-unbounded": { check: "MC-8", expect: ["the frozen submission was not taken as lost"], exact: null },
+  "record-loss-stored-peek": { check: "MC-8", expect: ["the real end was not kept"], exact: null },
+  "turn-beat-dropped": { check: "MC-10", expect: ["answered 500"], exact: null },
+  "record-untouched": { check: "MC-9", expect: ["answered 500"], exact: null },
+  "fence-late": { check: "LS-1", expect: ["fenced as of"], exact: null },
+  "sink-unlisted": { check: "golem-calls-queued", expect: ["listed (seen:"], exact: null },
+  "actor-watch-not-life": { check: "MC-7", expect: ["answered 500"], exact: null },
 }
 /** A run's verdict on `check`, from its log's result lines: the `not ok` line and those after it up to the next result. */
 const verdictOf = (log, check) => {
@@ -557,6 +564,8 @@ if (name === "--check") {
   }
   const stale = Object.entries(MUTANTS).filter(([, m]) => !applies(m)).map(([n]) => n)
   if (stale.length > 0) { console.log(`not ok - receipt-retention-mutants: not found once (the source changed): ${stale.join(", ")}`); process.exit(1) }
+  const inexact = Object.keys(JUDGED).filter((n) => !Object.hasOwn(JUDGED[n], "exact"))
+  if (inexact.length > 0) { console.log(`not ok - receipt-retention-mutants: no exact set (an array, or null while no run is recorded): ${inexact.join(", ")}`); process.exit(1) }
   const unjudged = Object.keys(MUTANTS).filter((n) => JUDGED[n] === undefined)
   if (unjudged.length > 0) { console.log(`not ok - receipt-retention-mutants: no check named to judge: ${unjudged.join(", ")}`); process.exit(1) }
   console.log(`ok - receipt-retention-mutants: each of the ${Object.keys(MUTANTS).length} server mutants applies once`)
@@ -566,6 +575,15 @@ if (name === "--check") {
 // unmutated run of the same part, whose check must pass, else no verdict of that part counts. Exits 0 caught (or the
 // control passed), 1 not caught, 2 a harness error: no result line, a skip, no expected words, or the check failing
 // unmutated)
+// (`--record <mutant> <log>`: the exact set a run's log shows, every check it failed but per-part, to write into the
+// mutant's JUDGED entry with the log's path once the run is judged by hand)
+if (name === "--record") {
+  const [mutant, logPath] = process.argv.slice(3)
+  if (JUDGED[mutant] === undefined || logPath === undefined) { console.error(`usage: --record <mutant> <log>; mutants: ${Object.keys(JUDGED).join(", ")}`); process.exit(2) }
+  const names = [...new Set(readFileSync(logPath, "utf8").split("\n").filter((l) => /^not ok - /.test(l)).map((l) => l.slice("not ok - ".length).split(": ")[0].trimEnd()).filter((n) => n !== "per-part"))].sort()
+  console.log(`exact: ${JSON.stringify(names)}, recorded: ${JSON.stringify(logPath)}`)
+  process.exit(0)
+}
 if (name === "--judge" || name === "--judge-control") {
   const [mutant, logPath] = process.argv.slice(3)
   const j = JUDGED[mutant]
@@ -581,16 +599,23 @@ if (name === "--judge" || name === "--judge-control") {
   if (cut !== undefined) { console.log(`not ok - ${mutant}: HARNESS ERROR, ${j.check} was cut off ("${cut}"), no verdict: ${v.text.slice(0, 300)}`); process.exit(2) }
   if (v.status === "ok") { console.log(`not ok - ${mutant}: not caught, ${j.check} passed`); process.exit(1) }
   const hit = j.expect.find((e) => v.text.includes(e))
-  if (hit !== undefined && j.exact !== undefined) {
+  const failed = readFileSync(logPath, "utf8").split("\n").filter((l) => /^not ok - /.test(l) && !/^not ok - per-part(:| |$)/.test(l))
+  if (hit !== undefined && !Array.isArray(j.exact)) {
+    // (no set recorded yet, ticket 171: judged by its check's words as before, and the set this run failed said, for the
+    // landing that ran it to write into the entry in the same commit)
+    const names = [...new Set(failed.map((l) => l.slice("not ok - ".length).split(": ")[0].trimEnd()))].sort()
+    console.log(`ok - ${mutant} caught by ${j.check}: "${hit}" (recorded, not exact: no set was on record)`)
+    console.log(`# ${mutant}: paste into its JUDGED entry: exact: ${JSON.stringify(names)}, recorded: ${JSON.stringify(logPath)}`)
+    process.exit(0)
+  }
+  if (hit !== undefined) {
     // (the run fails exactly `exact`: each of them, and no other check)
-    const failed = readFileSync(logPath, "utf8").split("\n").filter((l) => /^not ok - /.test(l))
     const named = (c) => new RegExp(`^not ok - ${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(:| |$)`)
     const missing = j.exact.filter((c) => !failed.some((l) => named(c).test(l)))
     const outside = failed.filter((l) => !j.exact.some((c) => named(c).test(l)))
     if (missing.length > 0 || outside.length > 0) { console.log(`not ok - ${mutant}: caught by ${j.check}, but not failing exactly its expected set: missing ${missing.join("; ") || "none"}; outside it ${outside.map((l) => l.slice(9, 80)).join("; ") || "none"}`); process.exit(1) }
     console.log(`ok - ${mutant} caught by ${j.check}: "${hit}", failing exactly ${j.exact.join(", ")}`); process.exit(0)
   }
-  if (hit !== undefined) { console.log(`ok - ${mutant} caught by ${j.check}: "${hit}"`); process.exit(0) }
   console.log(`not ok - ${mutant}: not caught by its words, ${j.check} failed otherwise: ${v.text.slice(0, 400)}`); process.exit(1)
 }
 const m = MUTANTS[name]
