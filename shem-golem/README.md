@@ -396,7 +396,8 @@ slow first start that a durable caller would wait out. That is the
 request's budget, not a race, and was so before decision 706. A
 waiter's tell of a closed inbox (`~closed`) and an inbox's wake of its
 producer (`~room`) wait one `ROUTER_WAIT`; past it they are dropped and
-logged, and the watch acts later. Until then the mutant
+logged, and the watch acts later, or the inbox offers the wake again
+(ticket 145). A router waits on neither: it forks the wake. Until then the mutant
 `poll-unbounded` was a bound ten times as long: Golem trapped it at once,
 so it could never show its own behaviour.
 
@@ -1254,12 +1255,16 @@ time, is not read. Its exceptions are listed, each with its reason, and
 an exception that matches no call fails the gate too. The fake golem CLI
 in `scripts/deploy-lib.mjs` answers `inspect` and `revision` asks with
 `type: "agent.invoke"` records; those answers are exceptions, and a raw
-call added beside them is still caught (mutants `raw-attach`,
-`raw-attach-split`, `raw-inspect-beside-fake`). An agent of a Shem from
-before the envelope is not refused by name (Golem rejects its call's
-shape first): there is no compatibility with earlier Shem versions, so
-upgrading Shem across a deploy refuses old agents' calls until the move
-reaches them.
+call added beside them is still caught. So is
+`scripts/complete-trap.mjs`'s probe of the test app's CompleteProbe
+agent's own `complete`, excepted for that file and that call only, never
+for the name: a raw call of the ShemSender's `complete` added beside it
+is still caught (mutants `raw-attach`, `raw-attach-split`,
+`raw-inspect-beside-fake`, `raw-complete-beside-probe`). An agent of a
+Shem from before the envelope is not refused by name (Golem rejects its
+call's shape first): there is no compatibility with earlier Shem
+versions, so upgrading Shem across a deploy refuses old agents' calls
+until the move reaches them.
 
 On the new revision an actor whose snapshot does not decode is not
 hosted, its snapshot left as it was: the callers of its open invocations,
@@ -3416,11 +3421,51 @@ admitted when it holds nothing.
   once. Without that answer a run whose caller had read but not polled
   since stopped one element short (HB-C1).
 - The first poll or touch after which the caller has room answers
-  `room`, once per wait, and the poller wakes the producer: an actor by
-  a `~room` wire to its agent, which tries its waiting wires again in
-  order; a function's worker by completing its promise. The inbox
-  itself calls no agent, so an inbox's invocations wait on nothing
-  (decision 415).
+  `room`, and the poller wakes the producer through its component's
+  sender, by an awaited call: an actor by a `~room` wire (`deliver`),
+  which tries its waiting wires again in order; a function's worker by
+  the sender's `complete` of its promise (protocol 10). So the poller
+  makes no host call that holds it, and makes no agent: the senders are
+  made by the deploy. The inbox itself calls no agent, so an inbox's
+  invocations wait on nothing (decision 415).
+- A router forks each wake off its poll (ticket 145): a poll that waited
+  on its wake held the router's next poll for as long as the wake took,
+  up to `ROUTER_WAIT`, past its caller's lease, and the call was fenced,
+  live or not. A forked wake ends with the router's invocation at the
+  latest. So that no wake is lost, the inbox keeps a wait it answered
+  `room` for until its producer writes again (`push`, `pushAll`,
+  `finish`) or waits anew, and answers `room` again `WAKE_AGAIN` (5 s)
+  after. A wake that failed, or never landed, is so offered to whichever
+  reader polls next; a producer woken twice reads it as once.
+- A failure a router meets while it holds a call (its touch of the
+  inbox failing) is said at once and handed off at once to a sender
+  (its `keep`, by an awaited call forked aside), which writes it into
+  the log `fork-failed` (ticket 145). The router never writes it: the
+  write is a host call that holds its whole instance, and makes the log
+  on its first use. Nor does it keep it to write later: Golem cancels a
+  router whose client has gone before it could. Traced, the router tells
+  its call's inbox on each poll how many it has handed off (`failed`),
+  which the inbox's `held` says.
+  `scripts/wake-paths.mjs` (latency part) streams turns and a run larger
+  than the bound through a router: each wake held 15 s (WP-1, WP-2), the
+  first wake's send failed (WP-3, WP-4), and the router's touch failed
+  with its log write blocking the sender 15 s, then the client gone
+  from an actor's pour (WP-5) or a run that ends (WP-6). Each must
+  give every element within 170 s, and a function's run its end too.
+  An actor's pour does not end: after its last element its call's
+  inbox is asked what it holds of the call (`held`), and it must still
+  hold it, unfenced (a fence is kept, `keptUntil`). WP-5 and WP-6 must
+  see the router's count of failures handed off at one or more, and
+  find that call's failure in the log. The fault fired if either shows
+  it (the log keeps the injected failure whoever wrote it). Only if
+  neither does is the check void ("proves nothing"), and that message
+  quotes no defect's words. A failure in the log that was never handed
+  off is the router writing it itself. Its live mutants are
+  `wake-inline` (judged on WP-1 and WP-2), `room-offered-once` (WP-3
+  and WP-4), and `fork-failed-held` and `held-failure-dropped` (WP-5
+  and WP-6); its offline check that
+  `wakeProducer` completes no promise itself has the mutant
+  `worker-wake-in-router` (setup part).
 - A caller that goes away has its invocation interrupted by its
   writer's watch ([Disconnects](#disconnects)), which releases the
   actor at once; an interrupted function run clears its wait. A caller

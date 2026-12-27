@@ -15,7 +15,8 @@
 // Mutants (`--mutants`): `raw-attach`, receipt-retention.mjs's `attach` called with the body's own fields again, as
 // before 67d6231f; `raw-attach-split`, the same with its method on a line below the invoke; and
 // `raw-inspect-beside-fake`, a raw `inspect` call added to deploy-lib.mjs, beside its fake golem's excepted answers;
-// the gate must name each.
+// and `raw-complete-beside-probe`, a raw `complete` of the ShemSender's added to complete-trap.mjs, beside its excepted probe of
+// CompleteProbe's own `complete` (ticket 145); the gate must name each.
 //   node scripts/envelope-gate.mjs [--mutants]
 import { readdirSync, readFileSync } from "node:fs"
 
@@ -29,6 +30,7 @@ const EXCEPTIONS = [
   { file: "scripts/deploy-lib.mjs", name: "inspect", premise: "fake === \"inspect-refused\"", reason: "the fake golem CLI's answer to an inspect it was sent (`type: \"agent.invoke\"` is its output's record type): prints, calls nothing" },
   { file: "scripts/deploy-lib.mjs", name: "inspect", premise: "method === \"revision\" ? \"3\" : method === \"inspect\"", reason: "the fake golem CLI's answer to an inspect it was sent (its output's record type): prints, calls nothing" },
   { file: "scripts/deploy-lib.mjs", name: "revision", premise: "method === \"revision\" ? \"3\"", reason: "the fake golem CLI's answer to a revision ask it was sent (its output's record type): prints, calls nothing" },
+  { file: "scripts/complete-trap.mjs", name: "complete", premise: "agent(name), \"complete\"", reason: "the test app's CompleteProbe agent's own method (ticket 138's probe: that file's `agent` names CompleteProbe), not the ShemSender's enveloped `complete` (ticket 145); scoped to this file and this call, `raw-complete-beside-probe` checks a raw call of the ShemSender's beside it is still named" },
   { file: "scripts/deletion-replay.mjs", name: "inClose", premise: "(await invoked(pool, \"inClose\", input))", reason: "reads the pool inbox's oplog for the invocations its input slot had, calls nothing" },
   { file: "scripts/deletion-replay.mjs", name: "inRelease", premise: "(await invoked(pool, \"inRelease\", input))", reason: "reads the pool inbox's oplog for the invocations its input slot had, calls nothing" },
   { file: "scripts/router-checks.mjs", name: "read", premise: "\"invoke\", \"region\"", reason: "ShemCall's invoke of the test app's region actor's own method `read` (a user method, not Shem's)" },
@@ -102,5 +104,13 @@ if (process.argv.includes("--mutants")) {
   const rawCaught = findings(new Map([...sources, [dl, sources.get(dl) + raw]])).find((w) => w.startsWith(`${dl}:`) && w.includes("`inspect`") && w.includes("const raw"))
   if (rawCaught !== undefined) console.log(`ok - envelope-gate mutant raw-inspect-beside-fake caught: ${rawCaught.slice(0, 160)}`)
   else { failed = true; console.log("not ok - envelope-gate mutant raw-inspect-beside-fake: not caught") }
+  // (`raw-complete-beside-probe`: a raw call of the ShemSender's own `complete` added to complete-trap.mjs, beside its excepted
+  // probe of CompleteProbe's `complete`: the exception is that call's, not the method's, ticket 145)
+  const ct = "scripts/complete-trap.mjs"
+  // (the call built from parts: it is a mutant's text, and own-server-check.mjs reads `cli([` as a spawn of the CLI)
+  const rawSender = `\nconst rawSender = ${"cli"}(["agent", "invoke", "-L", "ShemSender(\\"s\\")", "complete", "{}"])\n`
+  const senderCaught = findings(new Map([...sources, [ct, sources.get(ct) + rawSender]])).find((w) => w.startsWith(`${ct}:`) && w.includes("`complete`") && w.includes("rawSender"))
+  if (senderCaught !== undefined) console.log(`ok - envelope-gate mutant raw-complete-beside-probe caught: ${senderCaught.slice(0, 160)}`)
+  else { failed = true; console.log("not ok - envelope-gate mutant raw-complete-beside-probe: not caught") }
 }
 process.exit(failed ? 1 : 0)

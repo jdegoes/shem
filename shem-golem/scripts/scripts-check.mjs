@@ -300,7 +300,7 @@ if (process.argv.includes("--mutants")) {
     const formMutants = {
       "waiter-claim-uncapped": ["const inbox = yield* claimInbox(handle, { kind: \"actor\", name: actor }, Date.now() + FIRST_START)", "const inbox = yield* claimInbox(handle, { kind: \"actor\", name: actor }, DURABLE)"],
       "tell-closed-uncapped": ["JSON.stringify({ t: \"~closed\", handle, p: PROTOCOL })), Date.now() + ROUTER_WAIT)", "JSON.stringify({ t: \"~closed\", handle, p: PROTOCOL })), DURABLE)"],
-      "wake-producer-uncapped": ["chars: room.chars, p: PROTOCOL })), Date.now() + ROUTER_WAIT) as Effect.Effect<void, unknown>", "chars: room.chars, p: PROTOCOL })), DURABLE) as Effect.Effect<void, unknown>"],
+      "wake-producer-uncapped": ["...read, p: PROTOCOL })), Date.now() + ROUTER_WAIT) as Effect.Effect<void, unknown>", "...read, p: PROTOCOL })), DURABLE) as Effect.Effect<void, unknown>"],
       "creator-single-wait": ["startedStepped(\"actor\", actor, Effect.scoped(Effect.flatMap(agentOf(actor).client.get({ key }), (target: any) => target.touch({}))))", "startedDurable(\"actor\", actor, Effect.scoped(Effect.flatMap(agentOf(actor).client.get({ key }), (target: any) => target.touch({}))))"],
       "router-start-uncapped": ["startedWithin(\"actor\", actor, ensureMade(actor, prepared.key, true, deadline), deadline)", "startedDurable(\"actor\", actor, ensureMade(actor, prepared.key, true, deadline))"]
     }

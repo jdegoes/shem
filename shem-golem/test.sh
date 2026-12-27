@@ -176,6 +176,9 @@ if part setup; then
   # a started function call's inbox takes its writer for lost exactly at the mid-call bound, never unarmed or sooner
   # (decision 719; mutants `mid-call-unbounded`, `lost-early`, `lost-had-ignored`, `lost-drops-elements`)
   node scripts/mid-call-check.mjs --mutants || exit 1
+  # a router's wake of a function's worker completes no promise in the router, a host call that holds its instance:
+  # the sender completes it (ticket 145; mutant `worker-wake-in-router`)
+  node scripts/wake-paths.mjs --static --mutants || exit 1
   # two agent listings compared by name: each agent added, removed or listed twice named (inbox-per-call's diff;
   # mutants diff-by-set, added-only)
   node scripts/listing-diff.mjs --mutants || exit 1
@@ -705,6 +708,10 @@ part latency && { checked await-watch 2 node scripts/await-watch.mjs "$run" || f
 # (ticket 81, decision 719; scripts/mid-call.mjs, live mutant `mid-call-unbounded`); its slack is for a server running
 # nothing else, as leases.mjs's is
 part latency && { checked mid-call 4 node scripts/mid-call.mjs "$run" || fail=1; }
+# a router holding a call waits on nothing but its polls: its wakes of a producer that waited for room forked and sent
+# through the sender, a wake that fails offered again until the producer writes, a failure it meets written once the
+# call is over (ticket 145; scripts/wake-paths.mjs, live mutants `wake-inline`, `room-offered-once`, `fork-failed-held`)
+part latency && { checked wake-paths 9 node scripts/wake-paths.mjs "$run" || fail=1; }
 # the writer's watch, event first: a reader's close tells its writer, which lets the inbox go at once; a call that never
 # ends is looked at a backed-off number of times, one look armed at a time (src/watch-pace.ts; mutants `no-event`,
 # `no-backoff` and `closed-clears-watch`, decision 701)

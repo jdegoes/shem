@@ -192,6 +192,9 @@ export const cards = (app: ReadonlyArray<Component>): Record<string, { readonly 
           ...app.map((k) => agent(k.component, `${prefix(k)}Inbox`, "refused")),
           // (a function call's run, by trigger, for a router or an actor of its component: `Sender`'s `run`)
           agent(c.component, `${prefix(c)}Function`, "run"),
+          // (a router's touch failure handed to it, written in its component's log off the router's call, ticket 145:
+          // `Sender`'s `keep`)
+          agent(c.component, `${prefix(c)}Log`, "record"),
           // (an actor's agent, or another component's inbox, made by its component's creator, by trigger, then looked
           // for in Golem's metadata: `Sender`'s `create` and `makeInbox`)
           agent(c.component, `${prefix(c)}Creator`, "create"),

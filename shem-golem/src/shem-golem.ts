@@ -626,7 +626,7 @@ const inboxAgent = (typeName: string) => helperAgent("inbox", {
       // (`room`: the producer waiting for room for what this caller holds now has it, `waitRoom`: the poller wakes it;
       // `waits`: it still waits; `more`: elements past those answered, `POLL_CHARS`, the end answered only with the last)
       success: Schema.Struct({ elements: Schema.Array(Schema.String), end: Schema.NullOr(Schema.String),
-        came: Schema.optional(Schema.Struct({ pushes: Schema.optional(Schema.Array(Schema.Number)), finish: Schema.optional(Schema.Number), polls: Schema.optional(Schema.Number), polled: Schema.optional(Schema.Number), held: Schema.optional(Schema.Number) })),
+        came: Schema.optional(Schema.Struct({ pushes: Schema.optional(Schema.Array(Schema.Number)), finish: Schema.optional(Schema.Number), polls: Schema.optional(Schema.Number), polled: Schema.optional(Schema.Number), held: Schema.optional(Schema.Number), failed: Schema.optional(Schema.Number) })),
         room: Schema.optional(Room), waits: Schema.optional(Schema.Boolean), more: Schema.optional(Schema.Boolean), stale: Schema.optional(Schema.Boolean),
         staleReason: Schema.optional(Schema.Literals(["incarnation", "generation"])) }),
       description: "Elements from an offset and the end once in, for a router's call; each poll says its caller is still there"
@@ -739,7 +739,10 @@ const Looked = Schema.Struct({ kept: Schema.NullOr(Kept), elements: Schema.Array
  * and what it would add; the first poll or touch after which the caller has room for that answers `room`, once per
  * wait, and the poller wakes the producer: an actor by a `~room` wire to its agent, a function's worker by completing
  * the promise it awaits. Until then each poll answers `waits`, and the poller says at once what its consumer reads. The
- * inbox itself calls nothing (a pool inbox never does, decision 415).
+ * inbox itself calls nothing (a pool inbox never does, decision 415). A wait it has answered `room` for is kept until
+ * its producer writes again (`push`, `pushAll`, `finish`) or waits anew (`waitRoom`), and answered `room` again
+ * `WAKE_AGAIN` after: a wake that failed, or never landed (its poller's invocation ended first), is offered again to
+ * whichever reader polls next, and a producer woken twice reads it as once (ticket 145).
  */
 interface Waiting {
   /** whom to wake, as JSON: `{ actor, key }`, or `{ promise }` (a function's worker) */
@@ -749,8 +752,10 @@ interface Waiting {
   readonly chars: number
   readonly count: number
   readonly size: number
+  /** when a poll last answered `room` for it, its wake not yet seen land (ticket 145) */
+  readonly offered?: number
 }
-const WaitingSchema = Schema.Struct({ wake: Schema.String, n: Schema.Number, chars: Schema.Number, count: Schema.Number, size: Schema.Number })
+const WaitingSchema = Schema.Struct({ wake: Schema.String, n: Schema.Number, chars: Schema.Number, count: Schema.Number, size: Schema.Number, offered: Schema.optional(Schema.Number) })
 /** A poll's `room`: whom to wake, and what the caller has read. */
 const Room = Schema.Struct({ wake: Schema.String, n: Schema.Number, chars: Schema.Number })
 /** The most characters of elements one poll answers (at least one element): the rest at the next, so no answer copied
@@ -826,13 +831,14 @@ const elementsFrom = (s: Holding, from: number): ReadonlyArray<string> => {
 }
 /** The call's producer's wait, over if its caller now has room for what it would add: whom to wake, with what the
  *  caller has read; and the state without the wait. */
-const roomIn = <S extends Holding>(s: S): readonly [typeof Room.Type | undefined, S] => {
+// (the wait kept, marked `offered`, until its producer writes, `resumed`: offered again `WAKE_AGAIN` after, ticket 145)
+const roomIn = <S extends Holding>(s: S, now = Date.now()): readonly [typeof Room.Type | undefined, S] => {
   const w = s.waiting
   if (w === undefined) return [undefined, s]
   const n = s.read ?? 0, chars = s.readChars ?? 0
   if (!hasRoom(w.n - n, w.chars - chars, w.count, w.size)) return [undefined, s]
-  const { waiting: _, ...rest } = s
-  return [{ wake: w.wake, n, chars }, rest as unknown as S]
+  if (w.offered !== undefined && now - w.offered < WAKE_AGAIN) return [undefined, s]
+  return [{ wake: w.wake, n, chars }, { ...s, waiting: { ...w, offered: now } }]
 }
 /** A poll's answer (or a touch's, `touch`: nothing taken) and the call's state after it: the elements from `from` (at
  *  most `POLL_CHARS` of them), the end once they are all answered, and whether its producer's wait is over (`room`) or
@@ -847,7 +853,8 @@ const answered = <S extends Holding & { readonly end?: string | null }>(s: S, fr
 }
 /** How a caller polls its inbox: a touch, taking
  *  nothing; with what it has read (`Waiting`). */
-type PollAs = { readonly touch?: boolean; readonly read?: { readonly n: number; readonly chars: number } }
+// (`aside`: a touch by a router's touch fiber, traced only, for its test hook `touchFail`, ticket 145)
+type PollAs = { readonly touch?: boolean; readonly aside?: boolean; readonly read?: { readonly n: number; readonly chars: number } }
 /** A poll's answer to a caller: elements, the end once in, and whether its producer waits for room (`Waiting`). */
 type Polled = { readonly elements: ReadonlyArray<string>; readonly end: string | null; readonly waits?: boolean; readonly gone?: boolean }
 /**
@@ -877,6 +884,9 @@ const reading = () => {
       Effect.callback<void>((resume) => { signal = () => resume(Effect.void); return Effect.sync(() => { signal = undefined }) })))
   }
 }
+/** The call's state once its producer writes again (`push`, `pushAll`, `finish`): a wait it was answered `room` for is
+ *  over, its wake having landed; one not answered yet is kept (ticket 145). */
+const resumed = <S extends Holding>(s: S): S => s.waiting?.offered !== undefined ? withWaiting(s, undefined) : s
 /** The call's state with a producer's wait (`waitRoom`), or with none (`wake` "", or `undefined`). */
 const withWaiting = <S extends Holding>(s: S, w: Waiting | undefined): S => {
   const { waiting: _, ...rest } = s
@@ -938,7 +948,7 @@ interface InboxState {
    *  runs first (the time `check` judges by). */
   readonly lookDue?: number
   /** (traced only) when its elements and its end came in */
-  readonly came?: { readonly pushes: ReadonlyArray<number>; readonly finish?: number; readonly polls: number; readonly held?: number }
+  readonly came?: { readonly pushes: ReadonlyArray<number>; readonly finish?: number; readonly polls: number; readonly held?: number; readonly failed?: number }
   readonly handle: string
   /** its call's elements from `base` on, and what its caller has read */
   readonly elements: ReadonlyArray<string>
@@ -1052,7 +1062,7 @@ interface WorkerSlot {
 /** A helper's holder, as its state keeps it (Invariant Q; `Holder`, `selfHolder`). */
 const HolderSchema = Schema.Struct({ id: Schema.String, component: Schema.String, name: Schema.String, durable: Schema.Boolean, reads: Schema.Boolean })
 const Watch = Schema.NullOr(Schema.Struct({ actor: Schema.String, key: Schema.String, router: Schema.String }))
-const Came = Schema.Struct({ pushes: Schema.Array(Schema.Number), finish: Schema.optional(Schema.Number), polls: Schema.Number, held: Schema.optional(Schema.Number) })
+const Came = Schema.Struct({ pushes: Schema.Array(Schema.Number), finish: Schema.optional(Schema.Number), polls: Schema.Number, held: Schema.optional(Schema.Number), failed: Schema.optional(Schema.Number) })
 /** `Order`, as a snapshot keeps it. */
 const AheadSchema = Schema.optional(Schema.Array(Schema.Struct({ i: Schema.Number, value: Schema.String })))
 const HeldEndSchema = Schema.optional(Schema.Struct({ end: Schema.String, count: Schema.Number }))
@@ -1103,6 +1113,10 @@ const InboxStateSchema = Schema.Struct({
  */
 const WATCH_PACE = 3000
 const POLL_MAX = 250
+/** How long after a poll answered `room` for a producer's wait, with no word from the producer since, the next poll
+ *  answers it again: its wake failed, or never landed (ticket 145). Above a wake's usual landing, which is a sender's
+ *  trigger; a wake offered while one is on its way costs a duplicate, which its producer reads as once. */
+const WAKE_AGAIN = 5000
 /** The longest one wait may last in an ephemeral agent: Golem traps one that waits (a sleep, a promise, a pollable)
  *  this long, `suspend.ephemeral_max_sleep`, "1m" by default (G27: read in Golem 1.6.4's source; measured as a router's
  *  client answered 502 after 60.04 s, G11). Not a setting of Shem's: every wait of its ephemeral agents stays well
@@ -2915,6 +2929,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     methods: {
       ready: method({ input: B.sender.ready, success: Schema.Void, description: "Nothing: makes this agent, with the pool" }),
       deliver: method({ input: B.sender.deliver, success: Schema.String, description: "Sends a wire to an actor's agent (its type, and its agent's key): \"\", or why it could not" }),
+      complete: method({ input: B.sender.complete, success: Schema.String, description: "Completes the promise a function's worker awaits for room, with what its caller has read: \"\", or why it could not" }),
+      keep: method({ input: B.sender.keep, success: Schema.String, description: "Writes a failure a router met while it held a call into the log fork-failed, for the router: \"\"" }),
       run: method({ input: B.sender.run, success: Schema.String, description: "Sends a function call's run to its new worker, by trigger: \"\", or why it could not" }),
       create: method({ input: B.sender.create, success: Schema.String, description: "Has the creator make an actor's agent, by trigger, and looks for it: \"\", or why it is not there" }),
       makeInbox: method({ input: B.sender.makeInbox, success: Schema.String, description: "Has the creator make a call's inbox, by trigger, and looks for it: \"\", or why it is not there" })
@@ -2923,12 +2939,22 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     init: ({ slot }: { slot: string }) => Ref.make<{ readonly slot: string }>({ slot }),
     methods: () => ({
       ready: () => Effect.void,
+      // (a function's worker woken for room, `wakeProducer`: its promise completed here, a host call that holds this
+      // sender until Golem has done it, never the poller that asked, a router holding its call among them (ticket 145);
+      // completed already (the worker's end came first, or a wake offered again, `WAKE_AGAIN`): nothing)
+      complete: ({ promise, value }: { promise: string; value: string }) =>
+        Effect.map(Effect.exit(Agents.Promises.complete(fromJson(promise) as never, bytes(value))), (e) =>
+          Exit.isSuccess(e) || e.cause.reasons.some((r: any) => r.error?._tag === "PromiseAlreadyCompletedError") ? ""
+            : `could not complete the promise: ${Cause.pretty(e.cause).slice(0, 1000)}`),
       // (a function call's run, for a router or an actor, which await this call and can give up on it: a trigger's host
       // call holds this sender until Golem has dispatched it, not them. A trigger, never an awaited call: an awaited call
       // whose callee is deleted during it is retried by Golem, which makes the deleted agent again and runs the method
       // from its start, and a retry that meets the deletion under way aborts the server (G38); a worker has itself
       // deleted once its run has answered. This sender is never deleted, so the awaited call into it is never retried so)
       // (the run names this sender, `sentBy`: the worker's one holder by a call, Invariant Q)
+      // (a router's failure met while it held a call, `heldFailed`: written into the log here, a host call that holds
+      // this sender and makes the log on its first use, never the router; it never fails, `forkKept`)
+      keep: ({ text }: { text: string }) => Effect.as(forkKept(text), ""),
       run: ({ handle, wire }: { handle: string; wire: string }) =>
         Effect.scoped(Effect.flatMap(selfHolder, (sentBy) => Effect.flatMap(ShemFunction.client.get({ handle }), (worker: any) => worker.run.trigger({ wire: toJson({ ...(fromJson(wire) as object), sentBy }) })))).pipe(
           Effect.as(""), Effect.catchCause((cause) => Effect.succeed(`could not send the run of ${handle}: ${Cause.pretty(cause).slice(0, 1000)}`))),
@@ -4703,20 +4729,23 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           const at = slotIn(callId)
           return (at === undefined ? refusedCall(callId, text) : viaSlot("refused", at, () => refusedCall(callId, text))).pipe(Effect.orDie)
         },
-        push: ({ value, i, holder }: { value: string; i: number; holder: string }) => Effect.andThen(register(holder), Ref.update(st, (x) => ({ ...placed(x, [value], [i]), ...seenNow(x), ...(traced() ? { came: { polls: 0, ...x.came, pushes: [...x.came?.pushes ?? [], Date.now()] } } : {}) }))),
+        push: ({ value, i, holder }: { value: string; i: number; holder: string }) => Effect.andThen(register(holder), Ref.update(st, (x) => ({ ...placed(resumed(x), [value], [i]), ...seenNow(x), ...(traced() ? { came: { polls: 0, ...x.came, pushes: [...x.came?.pushes ?? [], Date.now()] } } : {}) }))),
         // (`opened`: its reader has read it, so a run's begin is not refused for want of a reader, `fence`)
         read: ({ from }: { from: number }) => Effect.andThen(ownMade(), Effect.map(Ref.updateAndGet(st, (x) => x.opened === true ? x : { ...x, opened: true }), (x) => x.elements.slice(Math.max(0, from - (x.base ?? 0))))),
         // (a router's poll: what it has been given, `from`, dropped, and what it has read heard; a touch takes nothing;
         // either may end a producer's wait, `room`. A poll after the lease lapsed fences the call as of the lapse,
         // `lapsed`: its writer's next look at the lease interrupts it)
-        poll: ({ from, actor, key, router, touch, read, readChars, holder }: { from: number; actor: string; key: string; router: string; touch?: boolean; read?: number; readChars?: number; holder: string }) => Effect.gen(function* () {
+        poll: ({ from, actor, key, router, touch, read, readChars, holder, failed }: { from: number; actor: string; key: string; router: string; touch?: boolean; read?: number; readChars?: number; holder: string; failed?: number }) => Effect.gen(function* () {
           yield* register(holder)
           yield* ownMade()
           const now = Date.now()
           // (its writer lost past the mid-call bound: the call's end is the loss's, `writerLost`, decision 719)
           const x0 = writerLost(lapsed(yield* Ref.get(st), now), now)
           const [reply, x] = answered(x0, from, touch === true, read, readChars)
-          yield* Ref.set(st, { ...x, lastPoll: now, watch: { actor, key, router }, armed: true, ...(traced() && touch !== true ? { came: { pushes: [], ...x.came, polls: (x.came?.polls ?? 0) + 1 } } : {}) })
+          // (traced: how many failures its router has handed off, `failed`, kept for `held`)
+          const came0 = traced() && touch !== true ? { pushes: [], ...x.came, polls: (x.came?.polls ?? 0) + 1 } : x.came
+          const came = traced() && failed !== undefined ? { pushes: [], polls: 0, ...came0, failed: Math.max(came0?.failed ?? 0, failed) } : came0
+          yield* Ref.set(st, { ...x, lastPoll: now, watch: { actor, key, router }, armed: true, ...(came !== undefined ? { came } : {}) })
           return { ...reply, ...(traced() ? { came: { ...x.came, polled: now } } : {}) }
         }).pipe(Effect.orDie),
         // (a function's worker's poll, as a router's: its caller is in the worker, and its end comes by its promise;
@@ -4819,10 +4848,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           const c: InboxState | undefined = call === "" ? lapsed(x, Date.now()) : undefined
           return JSON.stringify(c === undefined ? null : { read: c.read ?? 0, readChars: c.readChars ?? 0, lastPoll: c.lastPoll ?? 0, waits: c.waiting !== undefined,
             ...(c.keptUntil !== undefined ? { keptUntil: c.keptUntil, polledBefore: c.polledBefore ?? 0, interrupted: c.interrupted === true, ended: c.end !== undefined && c.end !== null } : {}),
-            ...(c.writerSeen !== undefined ? { writerSeen: c.writerSeen } : {}), ...(c.writerLostAt !== undefined ? { writerLostAt: c.writerLostAt } : {}) })
+            ...(c.writerSeen !== undefined ? { writerSeen: c.writerSeen } : {}), ...(c.writerLostAt !== undefined ? { writerLostAt: c.writerLostAt } : {}),
+            ...(c.came?.failed !== undefined ? { failed: c.came.failed } : {}) })
         }),
         // (each placed by its index, an end held for it following the last, `Order`)
-        pushAll: ({ values, at, holder }: { values: ReadonlyArray<string>; at: ReadonlyArray<number>; holder: string }) => Effect.andThen(register(holder), Ref.update(st, (x) => ({ ...placed(x, values, at), ...seenNow(x), ...(traced() ? { came: { polls: 0, ...x.came, pushes: [...x.came?.pushes ?? [], ...values.map(() => Date.now())] } } : {}) }))),
+        pushAll: ({ values, at, holder }: { values: ReadonlyArray<string>; at: ReadonlyArray<number>; holder: string }) => Effect.andThen(register(holder), Ref.update(st, (x) => ({ ...placed(resumed(x), values, at), ...seenNow(x), ...(traced() ? { came: { polls: 0, ...x.came, pushes: [...x.came?.pushes ?? [], ...values.map(() => Date.now())] } } : {}) }))),
         // (for tests, traced only: holds this inbox's queue `millis`; a check asks for it with golem agent invoke)
         hold: ({ millis }: { millis: number }) => !traced() ? Effect.void : Effect.sleep(millis),
         // (for tests, traced only: a fenced call's time up now, as if `END_KEPT` had passed; its writer's next look at
@@ -4852,7 +4882,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           yield* register(holder)
           const now = Date.now()
           // (the end, or held until every element it counts is in, `Order`, decision 462; the first end kept)
-          const before = yield* Ref.getAndUpdate(st, (x) => x.end || x.heldEnd !== undefined ? x : { ...finished(x, value), ...(x.kept && x.keptUntil === undefined ? { keptUntil: now + (x.kept.retention ?? retention) } : {}) })
+          const before = yield* Ref.getAndUpdate(st, (x) => x.end || x.heldEnd !== undefined ? x : { ...finished(resumed(x), value), ...(x.kept && x.keptUntil === undefined ? { keptUntil: now + (x.kept.retention ?? retention) } : {}) })
           if (!before.end && before.heldEnd === undefined && before.kept && before.keptUntil === undefined) yield* expireAt(now + (before.kept.retention ?? retention))
         }).pipe(Effect.orDie),
         // (a reader's first look, through the record's actor (Invariant Q, the judge's record design: a first look sent
@@ -5292,15 +5322,27 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   })
   /** A poll's `room` (`Waiting`): the producer that waited for room for what the caller of call `handle` holds, woken: an
    *  actor by a `~room` wire to its agent, a function's worker by completing the promise it awaits, each told what the
-   *  caller has read. By the poller: an inbox calls no other agent. */
-  const wakeProducer = (handle: string, room: typeof Room.Type): Effect.Effect<void> => Effect.suspend((): Effect.Effect<void, unknown> => {
+   *  caller has read. By the poller: an inbox calls no other agent. Both through this component's sender for it, by an
+   *  awaited call, so the poller makes no host call that holds it, nor makes an agent: the senders are made by the
+   *  deploy (ticket 145). A wake that fails is said; its inbox answers `room` again (`WAKE_AGAIN`). */
+  // (`test`, traced only, a router's `x-shem-test-wake-hold: <ms>` and `x-shem-test-wake-fail-once`: the wake held that
+  // long, or its send failed, as a wake slowed or lost: wake-paths.mjs)
+  const wakeProducer = (handle: string, room: typeof Room.Type, test: { readonly hold?: number; readonly fail?: boolean } = {}): Effect.Effect<void> => Effect.suspend((): Effect.Effect<void, unknown> => {
     const w = JSON.parse(room.wake) as { readonly actor?: unknown; readonly key?: unknown; readonly promise?: unknown }
-    if (typeof w.promise === "string") return Effect.asVoid(Agents.Promises.complete(fromJson(w.promise) as never, bytes(JSON.stringify({ n: room.n, chars: room.chars })))) as Effect.Effect<void, unknown>
-    if (typeof w.actor !== "string" || typeof w.key !== "string") return Effect.void
-    const actor = w.actor, key = w.key
-    // (woken through this component's sender for it, `deliverText`, in one wait, `ROUTER_WAIT`: an inbox wakes its
-    // producer for whichever reader polls it, a router or a waiter among them; past it dropped and logged, decision 706)
-    return deliverText(actor, key, wireTo(actor, key, JSON.stringify({ t: "~room", handle, n: room.n, chars: room.chars, p: PROTOCOL })), Date.now() + ROUTER_WAIT) as Effect.Effect<void, unknown>
+    const read = { n: room.n, chars: room.chars }
+    let wake: Effect.Effect<void, unknown>
+    if (typeof w.promise === "string") {
+      const promise = w.promise
+      wake = Effect.flatMap(Effect.scoped(Effect.flatMap(Sender.client.get({ slot: senderSlot(`room/${handle}`) }), (c: any) => c.complete({ promise, value: JSON.stringify(read) }))) as Effect.Effect<string, unknown>,
+        (failed) => failed === "" ? Effect.void : Effect.fail(new Error(failed)))
+    } else if (typeof w.actor === "string" && typeof w.key === "string") {
+      const actor = w.actor, key = w.key
+      // (in one wait, `ROUTER_WAIT`: an inbox wakes its producer for whichever reader polls it, a router or a waiter
+      // among them; past it dropped and logged, decision 706)
+      wake = deliverText(actor, key, wireTo(actor, key, JSON.stringify({ t: "~room", handle, ...read, p: PROTOCOL })), Date.now() + ROUTER_WAIT) as Effect.Effect<void, unknown>
+    } else return Effect.void
+    const sent = traced() && test.fail === true ? Effect.fail(new Error("an injected failure of a wake's send (x-shem-test-wake-fail-once)")) : wake
+    return traced() && test.hold !== undefined && test.hold > 0 ? Effect.andThen(Effect.sleep(test.hold), sent) : sent
   }).pipe(Effect.catchCause((cause) => Effect.logError(`could not wake what waits for room for ${handle}'s caller: ${Cause.pretty(cause)}`))) as Effect.Effect<void>
   /** A function call's cancel (A.4): its worker's promise completed, which the worker awaits beside the run (`cancelOf`)
    *  and then interrupts it. Completed twice (the worker's own completion at its end, `releaseOwn`, came first) is
@@ -5479,11 +5521,33 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   const forkFailed = (what: string, cause: Cause.Cause<unknown>): Effect.Effect<void> =>
     Effect.suspend(() => forkLogged(`${what}: ${Cause.pretty(cause).split("\n").slice(0, 3).join(" ")}`))
   /** A failure kept in the log `fork-failed` (and the agent's own log), by its text. */
-  const forkLogged = (text: string): Effect.Effect<void> => Effect.suspend(() => {
-    return Effect.andThen(Effect.logError(`shem-golem: ${text}`),
-      Effect.scoped(Effect.flatMap(ShemLog.client.get({ name: "fork-failed" }), (c: any) => c.record.trigger({ at: Date.now(), agent: process.env.GOLEM_AGENT_ID ?? "", text }))).pipe(
-        Effect.catchCause((c) => Effect.logError(`shem-golem: could not keep a forked fiber's failure in the log: ${Cause.pretty(c).split("\n")[0]}`))))
+  const forkLogged = (text: string): Effect.Effect<void> => Effect.andThen(Effect.logError(`shem-golem: ${text}`), forkKept(text)) as Effect.Effect<void>
+  /** A failure's text written into the log `fork-failed`: a trigger, a host call that holds this agent's whole instance
+   *  until Golem has dispatched it, and makes the log on its first use. */
+  // (traced, a text that says `x-shem-test-log-block-<ms>`: the instance blocked that long first, as a slow host call
+  // blocks it, wake-paths.mjs WP-5)
+  const forkKept = (text: string): Effect.Effect<void> => Effect.suspend(() => {
+    const block = traced() ? /x-shem-test-log-block-(\d+)/.exec(text) : null
+    if (block !== null) { const until = Date.now() + Number(block[1]); while (Date.now() < until) { /* blocked */ } }
+    return Effect.scoped(Effect.flatMap(ShemLog.client.get({ name: "fork-failed" }), (c: any) => c.record.trigger({ at: Date.now(), agent: process.env.GOLEM_AGENT_ID ?? "", text }))).pipe(
+      Effect.catchCause((c) => Effect.logError(`shem-golem: could not keep a forked fiber's failure in the log: ${Cause.pretty(c).split("\n")[0]}`)))
   }) as Effect.Effect<void>
+  /** A router's failure met while it holds a call: said at once, and handed off at once to a sender (its `keep`, by an
+   *  awaited call forked aside), which writes it into the log `fork-failed`. Never written by the router: the write is a
+   *  host call that holds its whole instance (and makes the log on its first use), and a router that does not poll for
+   *  `CALLER_LEASE` has its call fenced as gone, live or not. Never kept in the router to write later: Golem cancels a
+   *  router whose client has gone, before it could (ticket 145). A hand-off that fails is said. */
+  // (`heldHandedOff`: how many this router has handed off, told to its call's inbox on each poll, traced only, `failed`:
+  // its `held` says it, so wake-paths.mjs's WP-5 and WP-6 know a failure was met)
+  let heldHandedOff = 0
+  const heldFailed = (what: string, cause: Cause.Cause<unknown>): Effect.Effect<void> => Effect.suspend(() => {
+    const text = `${what}: ${Cause.pretty(cause).split("\n").slice(0, 3).join(" ")}`
+    heldHandedOff++
+    const keep = Effect.flatMap(Effect.scoped(Effect.flatMap(Sender.client.get({ slot: senderSlot(`keep/${text}`) }), (c: any) => c.keep({ text }))) as Effect.Effect<string, unknown>,
+      (failed) => failed === "" ? Effect.void : Effect.fail(new Error(failed))).pipe(
+      Effect.catchCause((c) => Effect.logError(`shem-golem: a router's failure could not be handed to its sender for the log: ${Cause.pretty(c).split("\n")[0]}`)))
+    return Effect.andThen(Effect.logError(`shem-golem: ${text}`), Effect.asVoid(Effect.forkDetach(keep)))
+  })
   const closingFailed = (agent: string, what: string, cause: Cause.Cause<unknown>): Effect.Effect<void> =>
     Effect.andThen(Effect.logError(`shem-golem: ${what} to ${agent} failed: it is left (${Cause.pretty(cause).split("\n")[0]})`),
       Effect.flatMap(revisionOf(agent), (revision) =>
@@ -5664,9 +5728,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   /** For tests, traced only: a router's first poll of its call fails as a host call would (`fail`,
    *  router-poll-failed), or its inbox is held past `POLL_BOUND` first, so that poll is not answered in time (`hold`,
    *  router-poll-bounded). */
-  type PollTest = { readonly fail?: boolean; readonly hold?: boolean }
+  // (and, for each wake this router's polls ask, `wakeHold` and `wakeFailOnce` (wake-paths.mjs), and its first touch
+  // failed, `touchFail`, the failure's log write blocking this router's instance that many ms: ticket 145)
+  type PollTest = { readonly fail?: boolean; readonly hold?: boolean; readonly wakeHold?: number; readonly wakeFailOnce?: boolean; readonly touchFail?: number }
   const pollTestOf = (request: HttpServerRequest.HttpServerRequest): PollTest => !traced() ? {}
-    : { fail: request.headers["x-shem-test-poll-fail"] === "1", hold: request.headers["x-shem-test-poll-held"] === "1" }
+    : { fail: request.headers["x-shem-test-poll-fail"] === "1", hold: request.headers["x-shem-test-poll-held"] === "1",
+      wakeHold: Number(request.headers["x-shem-test-wake-hold"] ?? 0), wakeFailOnce: request.headers["x-shem-test-wake-fail-once"] === "1",
+      touchFail: Number(request.headers["x-shem-test-touch-fail"] ?? 0) }
   /** A router's poll of its call's inbox while the call is in flight: src/poll-within.ts (decisions 613, 614, 615,
    *  709), with the test hooks (`hold`, `fail`), the slow polls traced (`pollSlow`), and the inbox's metadata read
    *  (`isThere`, only after a poll and its re-ask are both refused). */
@@ -5953,9 +6021,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         (begun) => begun ? call : Effect.succeed(undefined),
         (begun) => !begun ? Effect.void : Effect.suspend(() => { polls = callEnded(polls, ""); return mayRelease(polls, "") ? Effect.flatMap(Ref.getAndSet(pollsDone, []), (ws) => Effect.forEach(ws, (d) => Deferred.succeed(d, undefined), { discard: true })) : Effect.void }))
       const close = Effect.suspend(() => mayRelease(polls, "") ? o.close : Effect.andThen(Effect.flatMap(Deferred.make<void>(), (d) => Effect.andThen(Ref.update(pollsDone, (ws) => [...ws, d]), Deferred.await(d))), o.close))
-      const pollOf = (from: number, touch: boolean) => Effect.map(o.poll(from, { read: r.read(), ...(touch ? { touch } : {}) }), (got) => { r.asked(got.waits); return got })
+      const pollOf = (from: number, touch: boolean, aside = false) => Effect.map(o.poll(from, { read: r.read(), ...(touch ? { touch } : {}), ...(aside ? { aside } : {}) }), (got) => { r.asked(got.waits); return got })
       const poll = (from: number) => ownPoll(pollOf(from, false)) as Effect.Effect<Polled>
-      const touchPoll = (from: number) => Effect.asVoid(ownPoll(pollOf(from, true), true))
+      const touchPoll = (from: number, aside = false) => Effect.asVoid(ownPoll(pollOf(from, true, aside), true))
       const gone = o.looks === false ? Effect.succeed(false) : yield* cancelled(mark, o.injectCancel)
       // (its caller gone and Golem's interrupt of this router dropped: the call stopped here, as a caller that goes
       // away stops it, and the router ends; no one reads its answer)
@@ -6036,9 +6104,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       yield* Effect.forkScoped(Effect.gen(function* () {
         while (!ended) {
           yield* r.wait
-          if (!ended && !r.caughtUp()) yield* touchPoll(from)
+          if (!ended && !r.caughtUp()) yield* touchPoll(from, true)
         }
-      }).pipe(Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : forkFailed(`a router's touch of its call's inbox failed: the touches stop`, cause))))
+      }).pipe(Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : heldFailed(`a router's touch of its call's inbox failed: the touches stop`, cause))))
       // a caller that goes away (the response's stream fails or is dropped) interrupts the invocation at once
       const body = Stream.onExit(loop(first), () => ended ? Effect.void : o.stop)
       return HttpServerResponse.stream(body, { status: 200, contentType: "application/x-ndjson" })
@@ -6087,24 +6155,29 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     // interrupting it does not end: a router that awaited its promise aside was killed 60 s into any response its client
     // had not read to the end)
     const following = (handle: string, actor: string, key: string, router: string, mark: Mark = noMark, test: PollTest = {}) => Effect.gen(function* () {
-      let polls = 0
+      let polls = 0, wakes = 0, touched = false
       // (this router, a holder of the call's inbox, Invariant Q: its reader, which names itself in each call)
       const holder = JSON.stringify(yield* selfHolder)
       // (`from`: what the router has been given; `read`: what it has written, as its client takes it; `touch`: a poll
       // that takes nothing, from a router that has not written all it was given, `Waiting`)
       return (from: number, o: PollAs = {}) => Effect.gen(function* () {
         const touch = o.touch === true
+        // (traced: its first touch failed, its failure's log write to block this router's instance, `forkKept`)
+        if (touch && o.aside === true && (test.touchFail ?? 0) > 0 && !touched) { touched = true; return yield* Effect.fail(new Error(`an injected failure of a router's touch of ${handle} (x-shem-test-touch-fail; x-shem-test-log-block-${test.touchFail})`)) }
         const asked = Date.now()
         const read = { touch, read: o.read?.n, readChars: o.read?.chars }
         // (the first poll's test hooks only, traced: router-poll-failed, router-poll-bounded)
         const hooks = polls === 0 && !touch ? test : {}
         const got = (yield* pollWithin(Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, handle), (c: any) =>
-          c.poll({ from, actor, key, router, ...read, holder }))), handle, hooks)) as PollAnswer & { readonly elements: ReadonlyArray<string>; readonly end: string | null; readonly stale?: boolean; readonly arm?: boolean; readonly room?: typeof Room.Type; readonly waits?: boolean; readonly more?: boolean; readonly came?: { readonly pushes?: ReadonlyArray<number>; readonly finish?: number; readonly polls?: number; readonly polled?: number; readonly held?: number } }
+          c.poll({ from, actor, key, router, ...read, holder, ...(traced() && heldHandedOff > 0 ? { failed: heldHandedOff } : {}) }))), handle, hooks)) as PollAnswer & { readonly elements: ReadonlyArray<string>; readonly end: string | null; readonly stale?: boolean; readonly arm?: boolean; readonly room?: typeof Room.Type; readonly waits?: boolean; readonly more?: boolean; readonly came?: { readonly pushes?: ReadonlyArray<number>; readonly finish?: number; readonly polls?: number; readonly polled?: number; readonly held?: number } }
         // (what its producer waited for room for, this router's reads have made: it is woken)
         // (its inbox deleted under it: `Unconfirmed`, named, decision 613; its slot freed under it, decision 591 (it was
         // taken as gone): over, interrupted)
         if (got.stale === true || got.unconfirmed !== undefined) return { elements: [] as ReadonlyArray<string>, end: staleEnd(got, handle, slotOf(handle)?.handle ?? handle, actor === "" ? "function" : "actor", actor === "" ? key : actor), waits: false }
-        if (got.room !== undefined) yield* wakeProducer(slotOf(handle)?.handle ?? handle, got.room)
+        // (the wake forked, never awaited here: a poll that waited on it held this router's next poll for as long as the
+        // wake took, up to `ROUTER_WAIT`, past its caller's lease (ticket 145). It ends with this router's invocation at
+        // the latest; one that fails or is cut short so is answered `room` again, `WAKE_AGAIN`)
+        if (got.room !== undefined) yield* Effect.forkDetach(wakeProducer(slotOf(handle)?.handle ?? handle, got.room, { hold: test.wakeHold, fail: test.wakeFailOnce === true && wakes++ === 0 }))
         if (touch) return { elements: [] as ReadonlyArray<string>, end: null, waits: got.waits === true }
         // (traced: every poll that took over 100 ms, the first, and the one with the end; with the inbox's times)
         polls++

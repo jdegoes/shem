@@ -367,6 +367,14 @@ The router answers as `Http.handler` does:
   `Exhausted`, and nothing is sent. `Exhausted` means every pool inbox
   was heard holding every slot. A claim the bound cuts before then ends
   the call `NotStarted`.
+- While a router holds a call, it waits on nothing but its polls
+  (ticket 145). A producer that waited for room is woken aside, through
+  a sender the deploy made, so no slow wake delays the router's next
+  poll past its caller's lease. A wake that fails is offered again by
+  the call's inbox until the producer writes, so a stream is never left
+  waiting for a wake that was lost. A failure the router meets while it
+  holds the call is handed at once to a sender, which writes it to the
+  log `fork-failed`, so it is kept even when the client leaves first.
 - A started call has a mid-call bound (decisions 719 and 776). A
   worker frozen in a Golem host call that never returns, or busy in its
   own code, runs no timer, so it cannot end its call itself. Its inbox

@@ -29,11 +29,12 @@ export const TEST_ONLY_PROTOCOL_SKEW = 0;
  * table: an outside caller's invoke inside `deliver` marked `keyed` (its retention), held by the actor's host's table,
  * not by its reply-to's `outside` (decision 806), and 9 the table's bounds:
  * an actor's call of another actor's carries its `scope` and first send (`sent`), entering the callee's table (decision
- * 807). The wires a helper sends an actor inside
+ * 807), and 10 ticket 145's wake of a function's worker through the sender (`complete`). The wires a helper sends an
+ * actor inside
  * `deliver` (a waker's `~tick`, an inbox's `~room`, a wire due later, `~later`, a cancel's `~cancelBy`) carry it too
  * (decision 409's extension 9, as Cluster's `PROTOCOL`).
  */
-export const PROTOCOL = 9 - TEST_ONLY_PROTOCOL_SKEW;
+export const PROTOCOL = 10 - TEST_ONLY_PROTOCOL_SKEW;
 /**
  * The input every enveloped method declares to Golem (decision 569, the coordinator's ruling): the protocol, the body,
  * and `refuseTo`, where a refusal of a call that someone waits for is told ("" for none): the call's origin, the agent
@@ -82,7 +83,7 @@ export const BODIES = {
     inbox: {
         push: { value: Schema.String, i: Schema.Number, holder: Schema.String, slot },
         read: { from: Schema.Number, slot },
-        poll: { from: Schema.Number, actor: Schema.String, key: Schema.String, router: Schema.String, touch: Schema.optional(Schema.Boolean), read: Schema.optional(Schema.Number), readChars: Schema.optional(Schema.Number), holder: Schema.String, slot },
+        poll: { from: Schema.Number, actor: Schema.String, key: Schema.String, router: Schema.String, touch: Schema.optional(Schema.Boolean), read: Schema.optional(Schema.Number), readChars: Schema.optional(Schema.Number), holder: Schema.String, failed: Schema.optional(Schema.Number), slot },
         take: { from: Schema.Number, read: Schema.Number, readChars: Schema.Number, touch: Schema.optional(Schema.Boolean), actor: Schema.optional(Schema.String), key: Schema.optional(Schema.String), holder: Schema.String, slot },
         waitRoom: { call: Schema.optional(Schema.String), wake: Schema.String, n: Schema.Number, chars: Schema.Number, count: Schema.Number, size: Schema.Number, now: Schema.optional(Schema.Boolean), holder: Schema.String, slot },
         open: { reader: Schema.String, holder: Schema.String, slot },
@@ -125,6 +126,8 @@ export const BODIES = {
     sender: {
         ready: {},
         deliver: { actor: Schema.String, key: Schema.String, wire: Schema.String },
+        complete: { promise: Schema.String, value: Schema.String },
+        keep: { text: Schema.String },
         run: { handle: Schema.String, wire: Schema.String },
         create: { actor: Schema.String, key: Schema.String, bound: Schema.Number },
         makeInbox: { type: Schema.String, handle: Schema.String, bound: Schema.Number }

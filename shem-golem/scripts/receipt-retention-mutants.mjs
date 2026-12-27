@@ -45,6 +45,15 @@
 //   kept");
 // - `turn-beat-dropped`: an actor's turn gives its writer's sign of life only as it starts, not before each awaited
 //   host call (src/turn-beat.ts), as 144 (b) had it (mid-call.mjs's MC-10: "answered 500");
+// - `wake-inline`: a router's wake of its producer awaited on its poll path again, as before ticket 145 (wake-paths.mjs's
+//   WP-1 and WP-2: "the call ended before its producer did");
+// - `room-offered-once`: a producer's wait answered `room` once, its wake never offered again, as before ticket 145
+//   (WP-3 and WP-4: "did not end within");
+// - `fork-failed-held`: a router's touch failure written into its log by the router at once, while it holds the call,
+//   as before ticket 145 (WP-5 and WP-6: "but its router handed off none to its sender", the failure in the log with
+//   no hand-off, or "the call ended before its producer did");
+// - `held-failure-dropped`: a router's touch failure said and counted, never handed off to its sender (WP-5 and WP-6:
+//   "is not in the log fork-failed");
 // - `record-untouched`: the actor's watch touches no running record (MC-9: "answered 500");
 // - `fence-late`: a lapsed lease fenced as of the look that finds it, not as of the lapse (leases.mjs's LS-1: "fenced as
 //   of");
@@ -378,6 +387,13 @@ const MUTANTS = {
   "record-loss-stored-peek": ["          return looked(recordSeen(x, Date.now()), Number.MAX_SAFE_INTEGER)", "          return looked(yield* Ref.updateAndGet(st, (y) => recordSeen(y, Date.now())), Number.MAX_SAFE_INTEGER)"],
   // (decision 776: the actor's watch touches no running record: MC-9)
   "turn-beat-dropped": ["const turned = <A, E, R>(e: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.provideService(e, TurnBeat, Effect.orDie(heartbeat(undefined)) as Effect.Effect<void>)", "const turned = <A, E, R>(e: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => e"],
+  // (ticket 145: the wake awaited on the poll path: wake-paths.mjs WP-1)
+  "wake-inline": ["        if (got.room !== undefined) yield* Effect.forkDetach(wakeProducer(slotOf(handle)?.handle ?? handle, got.room, { hold: test.wakeHold, fail: test.wakeFailOnce === true && wakes++ === 0 }))", "        if (got.room !== undefined) yield* wakeProducer(slotOf(handle)?.handle ?? handle, got.room, { hold: test.wakeHold, fail: test.wakeFailOnce === true && wakes++ === 0 })"],
+  // (ticket 145: a wait answered `room` once: WP-3)
+  "room-offered-once": ["  if (w.offered !== undefined && now - w.offered < WAKE_AGAIN) return [undefined, s]\n  return [{ wake: w.wake, n, chars }, { ...s, waiting: { ...w, offered: now } }]", "  const { waiting: _, ...rest } = s\n  return [{ wake: w.wake, n, chars }, rest as unknown as S]"],
+  // (ticket 145: a router's touch failure written at once: WP-5)
+  "held-failure-dropped": ["    return Effect.andThen(Effect.logError(`shem-golem: ${text}`), Effect.asVoid(Effect.forkDetach(keep)))", "    return Effect.andThen(Effect.logError(`shem-golem: ${text}`), Effect.asVoid(Effect.succeed(keep)))"],
+  "fork-failed-held": [": heldFailed(`a router's touch of its call's inbox failed: the touches stop`, cause)", ": forkFailed(`a router's touch of its call's inbox failed: the touches stop`, cause)"],
   "record-untouched": ["        yield* touchRecords(s0)\n        yield* armWatch", "        yield* armWatch"],
   // (a lapsed lease fenced as of the look that finds it, not as of its lapse: LS-1)
   "fence-late": ["    : fence(x, x.handle, x.lastPoll + CALLER_LEASE)", "    : fence(x, x.handle, now)"],
@@ -537,6 +553,15 @@ const JUDGED = {
   "record-unbounded": { check: "MC-8", expect: ["the frozen submission was not taken as lost"], exact: null },
   "record-loss-stored-peek": { check: "MC-8", expect: ["the real end was not kept"], exact: null },
   "turn-beat-dropped": { check: "MC-10", expect: ["answered 500"], exact: null },
+  "wake-inline": { check: "WP-1", expect: ["the call ended before its producer did"], exact: ["WP-1 an actor's turns streamed through a router whose every wake of its actor is held 15 s","WP-2 a function's run streamed through a router whose every wake of its worker is held 15 s"], recorded: "/Users/john/.tmp/t127/wpc5-wake-inline.log" },
+  // (the same mutant's verdict on a function's path, judged from the same log: its worker woken through the sender)
+  "wake-inline-fn": { check: "WP-2", expect: ["the call ended before its producer did"], exact: ["WP-1 an actor's turns streamed through a router whose every wake of its actor is held 15 s","WP-2 a function's run streamed through a router whose every wake of its worker is held 15 s"], recorded: "/Users/john/.tmp/t127/wpc5-wake-inline.log" },
+  "room-offered-once": { check: "WP-3", expect: ["did not end within"], exact: ["WP-3 an actor's turns streamed through a router whose first wake's send fails","WP-4 a function's run streamed through a router whose first wake's send fails"], recorded: "/Users/john/.tmp/t127/wpc5-room-offered-once.log" },
+  "room-offered-once-fn": { check: "WP-4", expect: ["did not end within"], exact: ["WP-3 an actor's turns streamed through a router whose first wake's send fails","WP-4 a function's run streamed through a router whose first wake's send fails"], recorded: "/Users/john/.tmp/t127/wpc5-room-offered-once.log" },
+  "fork-failed-held": { check: "WP-5", expect: ["but its router handed off none to its sender", "the call ended before its producer did", "the call was fenced"], exact: ["WP-5 an actor's turns streamed through a router whose touch fails while it holds the call, its log write blocking 15 s, then its client gone","WP-6 a function's run streamed through a router whose touch fails while it holds the call, its log write blocking 15 s"], recorded: "/Users/john/.tmp/t127/wpc5-fork-failed-held.log" },
+  "fork-failed-held-fn": { check: "WP-6", expect: ["but its router handed off none to its sender", "the call ended before its producer did"], exact: ["WP-5 an actor's turns streamed through a router whose touch fails while it holds the call, its log write blocking 15 s, then its client gone","WP-6 a function's run streamed through a router whose touch fails while it holds the call, its log write blocking 15 s"], recorded: "/Users/john/.tmp/t127/wpc5-fork-failed-held.log" },
+  "held-failure-dropped": { check: "WP-5", expect: ["is not in the log fork-failed"], exact: ["WP-5 an actor's turns streamed through a router whose touch fails while it holds the call, its log write blocking 15 s, then its client gone","WP-6 a function's run streamed through a router whose touch fails while it holds the call, its log write blocking 15 s"], recorded: "/Users/john/.tmp/t127/wpc5-held-failure-dropped.log" },
+  "held-failure-dropped-fn": { check: "WP-6", expect: ["is not in the log fork-failed"], exact: ["WP-5 an actor's turns streamed through a router whose touch fails while it holds the call, its log write blocking 15 s, then its client gone","WP-6 a function's run streamed through a router whose touch fails while it holds the call, its log write blocking 15 s"], recorded: "/Users/john/.tmp/t127/wpc5-held-failure-dropped.log" },
   "record-untouched": { check: "MC-9", expect: ["answered 500"], exact: null },
   "fence-late": { check: "LS-1", expect: ["fenced as of"], exact: null },
   "sink-unlisted": { check: "golem-calls-queued", expect: ["listed (seen:"], exact: null },

@@ -1015,7 +1015,9 @@ laws, the same on every provider:
   live, so a record survives a shard move while its caller's renewals
   reach the new owner within `CALLER_LEASE / 2 - CALLER_RENEW` (4 s);
   on Golem its router or agent renews the lease as it polls, touching
-  while it holds what it has not read.
+  while it holds what it has not read; a router holding a call waits on
+  nothing else, waking a producer aside and handing a failure it meets
+  at once to a sender, which writes it to the log (ticket 145).
 - A record is never deleted before its deadline, and is deleted after
   it within the provider's scheduler lateness (as a timer fires, never
   early, late by what its provider's scheduler allows): memory and
