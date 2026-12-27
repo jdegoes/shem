@@ -6,8 +6,8 @@ kind: bug
 area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem, docs]
 assignee: unassigned
 created: 2026-12-21
-updated: 2026-12-25
-decisions: [518, 780, 791, 792, 796, 804, 805, 806, 807, 809]
+updated: 2026-12-26
+decisions: [518, 780, 791, 792, 796, 804, 805, 806, 807, 809, 812]
 resolution: null
 closed_by: null
 ---
@@ -281,3 +281,13 @@ Each check must fail on today's code. One per path and provider:
   is marked `scope: ""`. Left for the last stage: core's host still reads
   `keyed`, which no provider sends now; it, its `expires` and the tests
   that use it go then.
+- 2026-12-26, the last stage (decision 812): core's staging shim goes.
+  The host reads a given key from `scope: ""` alone, keeps no retention
+  or `expires`, and marks an actor's request on every transport. No
+  provider's wire or snapshot shape changes, so no protocol moves.
+  `test/call-table-host.ts` and its mutants send `scope: ""`.
+- Left of this ticket after the provider stages: decision 780's
+  point 6. A function's own table, with a function declared unsafe to
+  repeat, exists only in `call-table.ts` and its property suite. No
+  host or provider keeps it yet, and the function-call checks per
+  provider are not written.

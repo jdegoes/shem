@@ -12,9 +12,9 @@
 //   attached (runtime.js's `interrupt`): SKR6's release finds no watch open.
 // - runtime-attached-untold: TestRuntime tells the calls attached to a kept call nothing of its end (runtime.js's
 //   `keptEnd`): SKR2's attached watch hears no end.
-// - trigger-unmarked: a trigger's invoke sent without `keyed` (local.js's `fire`): SK7 memory effect hears it run
+// - trigger-unmarked: a trigger's invoke sent without `scope: ""` (local.js's `fire`): SK7 memory effect hears it run
 //   again (ticket 141).
-// - timer-unmarked: a timed call's invoke kept without `keyed` (local.js's `invokeAt`): SK8 sqlite effect counts
+// - timer-unmarked: a timed call's invoke kept without `scope: ""` (local.js's `invokeAt`): SK8 sqlite effect counts
 //   two runs.
 // - router-trigger-unmarked: `Http.handler` hands a trigger with an `Idempotency-Key` on as not given (Http.js's
 //   `fire`): SK7 sqlite header hears it run again.

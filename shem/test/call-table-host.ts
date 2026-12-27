@@ -7,7 +7,7 @@
  *   runs nothing; so does one with another handle and the same (method, key, scope).
  * - CT2 the scope is part of the key: the same key from two calling actors (two scopes) is two calls; a key its caller
  *   gave (no scope) is a third.
- * - CT3 an invoke with neither `scope` nor `keyed` (an implementation's own key, passed on) runs every time.
+ * - CT3 an invoke with no `scope` (an implementation's own key, passed on) runs every time.
  * - CT4 once evicted, a resend first sent at or below the watermark is `Unconfirmed` and runs nothing; a new key first
  *   sent after it runs; a resend with no first send (an outside caller's) runs again.
  * - CT5 the table survives the snapshot: a host restored from it answers a resend with the kept end.
@@ -16,7 +16,7 @@
  *   runs.
  * - CT8 an actor's request to an actor is one per key, scoped by its caller, its first send kept and sent again, the
  *   same, with every resend.
- * - CT9 an actor's request under an invocation whose key is an implementation's own (no scope, no keyed) is not one
+ * - CT9 an actor's request under an invocation whose key is an implementation's own (no scope) is not one
  *   per key: two invocations under one key make two calls, each run.
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
@@ -68,12 +68,12 @@ check("CT2 the scope is part of the key: two callers' same key are two calls, a 
   const { host, sent } = fresh()
   host.receive(invoke("next", "a", "k", { scope: "caller/a", sent: 10 }))
   host.receive(invoke("next", "b", "k", { scope: "caller/b", sent: 10 }))
-  host.receive(invoke("next", "c", "k", { keyed: 1 }))
-  host.receive(invoke("next", "c2", "k", { keyed: 1 }))
+  host.receive(invoke("next", "c", "k", { scope: "" }))
+  host.receive(invoke("next", "c2", "k", { scope: "" }))
   assert.deepEqual([heard(sent, "a"), heard(sent, "b"), heard(sent, "c"), heard(sent, "c2")], [["= 1"], ["= 2"], ["= 3"], ["= 3"]], "two scopes and a given key: three calls")
 })
 
-check("CT3 an invoke with neither scope nor keyed (an implementation's own key) runs every time", () => {
+check("CT3 an invoke with no scope (an implementation's own key) runs every time", () => {
   const { host, sent } = fresh()
   host.receive(invoke("next", "a", "k"))
   host.receive(invoke("next", "b", "k"))
@@ -87,9 +87,9 @@ check("CT4 evicted: a resend first sent at or below the watermark is Unconfirmed
   host.receive(invoke("next", "a2", "ka", { scope: "caller/a", sent: 10 }))
   host.receive(invoke("next", "x", "kx", { scope: "caller/a", sent: 5 }))
   host.receive(invoke("next", "c", "kc", { scope: "caller/a", sent: 30 }))
-  host.receive(invoke("next", "o", "ko", { keyed: 1 }))
-  host.receive(invoke("next", "p", "kp", { keyed: 1 }))
-  host.receive(invoke("next", "o2", "ko", { keyed: 1 }))
+  host.receive(invoke("next", "o", "ko", { scope: "" }))
+  host.receive(invoke("next", "p", "kp", { scope: "" }))
+  host.receive(invoke("next", "o2", "ko", { scope: "" }))
   assert.deepEqual(heard(sent, "a2"), ["Unavailable Unconfirmed"], "the evicted key's resend")
   assert.deepEqual(heard(sent, "x"), ["Unavailable Unconfirmed"], "a key never seen, first sent below the watermark")
   assert.deepEqual(heard(sent, "c"), ["= 3"], "a key first sent after the watermark runs")
@@ -150,7 +150,7 @@ const toActor = (sent: ReadonlyArray<Sent>) => sent.filter((s) => s.to.kind === 
 check("CT8 an actor's request is one per key, scoped by its caller, its first send kept and sent again with every resend", () => {
   const tr = transportOf()
   const host = ActorHost.start(asker as never, ASKER, tr.t)
-  host.receive({ t: "invoke", handle: "g1", method: "go", argument: toJson(methodOf(Asker, "go").schemas.argument, undefined), key: "kg", replyTo: client("g1"), keyed: 1 } as Wire)
+  host.receive({ t: "invoke", handle: "g1", method: "go", argument: toJson(methodOf(Asker, "go").schemas.argument, undefined), key: "kg", replyTo: client("g1"), scope: "" } as Wire)
   const [first] = toActor(tr.sent)
   assert.ok(first !== undefined, "a request sent")
   assert.equal(first.scope, "asker118/a", "scoped by its caller")
@@ -168,11 +168,11 @@ check("CT9 a request under an implementation's own key is not one per key: two i
     for (const h of ["g1", "g2"]) host.receive({ t: "invoke", handle: h, method: "go", argument: toJson(methodOf(def, "go").schemas.argument, undefined), key: "kimpl", replyTo: client(h) } as Wire)
     const sentNow = toActor(tr.sent)
     assert.equal(sentNow.length, 2, `${how}: two requests`)
-    assert.deepEqual(sentNow.map((w) => [w.scope, w.keyed]), [[undefined, undefined], [undefined, undefined]], `${how}: neither is one per key`)
+    assert.deepEqual(sentNow.map((w) => w.scope), [undefined, undefined], `${how}: neither is one per key`)
     // (and under a key its caller gave, both are, scoped by the caller)
     const tr2 = transportOf()
     const host2 = ActorHost.start(impl as never, id, tr2.t)
-    host2.receive({ t: "invoke", handle: "g", method: "go", argument: toJson(methodOf(def, "go").schemas.argument, undefined), key: "kgiven", replyTo: client("g"), keyed: 1 } as Wire)
+    host2.receive({ t: "invoke", handle: "g", method: "go", argument: toJson(methodOf(def, "go").schemas.argument, undefined), key: "kgiven", replyTo: client("g"), scope: "" } as Wire)
     assert.deepEqual(toActor(tr2.sent).map((w) => w.scope), [`${id.actor}/a`], `${how}: under a given key, it is`)
   }
 })

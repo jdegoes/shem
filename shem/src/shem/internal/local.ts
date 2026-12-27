@@ -1828,7 +1828,7 @@ export class LocalSystem {
   /** A call from Effect code: open an invocation whose answers reach `events`. */
   // (`done`, a submission's: once its record is saved and its invoke queued, or the store refused the record)
   // (`retention`, a submission's: how long its record is kept after its end, in ms; else the system's)
-  // (`keyed`: the key is the one its caller gave: the invoke is marked so, kept by the actor for the retention, decision 714)
+  // (`keyed`: the key is the one its caller gave: the invoke is marked so (`scope` ""), kept in the actor's table, decision 714)
   open(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, key: string, durable: boolean, events?: Events, done: (handle: string | undefined, error?: unknown) => void = (h, e) => { if (h === undefined) throw e }, retention?: number, keyed = false): string {
     const handle = `c-${fresh()}`
     const m = methodOf(d, method)

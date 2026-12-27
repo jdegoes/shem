@@ -36,7 +36,7 @@ import { defectReport, turnMethodOf } from "./defect-report.js"
 import { Schema } from "effect"
 import { reasonText, unavailableExit, unconfirmedExit, type FreeReason } from "./unavailable.js"
 import type { CallTable, TableBounds } from "./call-table.js"
-import { DEFAULT_TABLE_BOUNDS, emptyTable, entryBytes, keptOf, lookup, record } from "./call-table.js"
+import { DEFAULT_TABLE_BOUNDS, emptyTable, keptOf, lookup, record } from "./call-table.js"
 import type { Definition, Signature } from "./function.js"
 import type { InOrder } from "./heard.js"
 import { arrive, heardAll } from "./heard.js"
@@ -50,13 +50,9 @@ export type Address =
 export type Wire =
   | { readonly t: "init"; readonly argument: unknown }
   | { readonly t: "invoke"; readonly handle: string; readonly method: string; readonly argument: unknown; readonly key: string; readonly replyTo: Address
-      /** the key is one its caller gave (`Idempotency.withIdempotencyKey`, an `Idempotency-Key` header), so the call is
-       *  one per (actor, method, key): kept by the actor for this long (ms) after its end, a same-key call attaching to
-       *  it meanwhile (decision 714); none: the key is the implementation's only, and the call runs */
-      readonly keyed?: number
       /** the call is one per key (decision 780, ticket 118): its callee's table holds it by (method, key) and, for a
-       *  key derived from the calling actor's invocation, that actor (`scope`, its id; "" for a key its caller gave, as
-       *  `keyed` marks it); none, and no `keyed`: the key is an implementation's own, passed on, and the call runs */
+       *  key derived from the calling actor's invocation, that actor (`scope`, its id; "" for a key its caller gave,
+       *  decision 714); none: the key is an implementation's own, passed on, and the call runs */
       readonly scope?: string
       /** when its caller first sent it (decision 780): persisted with the pending request and sent with every resend,
        *  for its callee's watermark; none: now */
@@ -145,10 +141,6 @@ interface Incoming {
 export interface Kept {
   readonly handle: string
   readonly sent: number
-  /** The retention its invoke carried (`Wire`'s `keyed`, ms) from a provider whose transport has no `tableBounds` yet
-   *  (ticket 118's stages: Cluster, Cloudflare and Golem until theirs): its entry also leaves the table that long after
-   *  its end, as decision 714 had it. */
-  readonly retention?: number
   readonly elements: Array<unknown>
   attached: Array<{ readonly handle: string; readonly caller: Address }>
 }
@@ -169,8 +161,6 @@ export interface HostSnapshot {
   readonly running?: Readonly<Record<string, Kept>>
   /** The ended calls by key (decision 780, `call-table.ts`), committed with the turn that ended them; none: none. */
   readonly table?: CallTable
-  /** When an entry of `table` with a retention (`Kept`'s `retention`) leaves it, by its key; none: none has one. */
-  readonly expires?: Readonly<Record<string, number>>
 }
 
 /**
@@ -211,7 +201,6 @@ export class ActorHost {
   private incoming: Record<string, Incoming>
   private kept: Record<string, Kept>
   private table: CallTable
-  private expires: Record<string, number>
   private turn: number
   readonly self: Address
 
@@ -246,7 +235,6 @@ export class ActorHost {
       // (copied: a record changes in place as its call answers, and the snapshot is its provider's)
       this.kept = snapshot.running === undefined ? {} : structuredClone(snapshot.running) as Record<string, Kept>
       this.table = snapshot.table ?? emptyTable
-      this.expires = { ...snapshot.expires }
       this.turn = snapshot.turn
       for (const [handle, i] of gone) {
         delete this.incoming[handle]
@@ -265,7 +253,6 @@ export class ActorHost {
       this.incoming = {}
       this.kept = {}
       this.table = emptyTable
-      this.expires = {}
       this.turn = 0
     }
   }
@@ -304,7 +291,7 @@ export class ActorHost {
   private method(i: Incoming): Definition<Signature> { return methodOf(this.impl.definition, i.path[0]!) }
 
   snapshot(): HostSnapshot {
-    return { node: this.engine.snapshot(this.state), outgoing: this.outgoing, incoming: this.incoming, turn: this.turn, schemas: this.engine.print(this.state), ...(Object.keys(this.kept).length > 0 ? { running: this.kept } : {}), ...(this.table.entries.length > 0 || this.table.watermark !== undefined ? { table: this.table } : {}), ...(Object.keys(this.expires).length > 0 ? { expires: this.expires } : {}) }
+    return { node: this.engine.snapshot(this.state), outgoing: this.outgoing, incoming: this.incoming, turn: this.turn, schemas: this.engine.print(this.state), ...(Object.keys(this.kept).length > 0 ? { running: this.kept } : {}), ...(this.table.entries.length > 0 || this.table.watermark !== undefined ? { table: this.table } : {}) }
   }
   /**
    * What comes for an actor that cannot be hosted (ticket 13: its snapshot does not decode, `SnapshotUndecodable`), as
@@ -416,15 +403,14 @@ export class ActorHost {
         if (this.incoming[wire.handle]) return   // a resent invocation this actor already serves
         // (a call that is one per key, decision 780 (714 for a key its caller gave): a duplicate is answered from the
         // running call or the table, and does not run)
-        const scope = wire.scope ?? (wire.keyed !== undefined ? "" : undefined)
+        const scope = wire.scope
         const rk = scope !== undefined ? keptKey(wire.method, wire.key, scope) : undefined
         // (a call with no first send of its caller's, an outside caller's that keeps none, is not refused by the
         // watermark: past the window it runs again, as a new call)
         const sent = wire.sent ?? this.transport.now()
         if (rk !== undefined && this.retried(wire, rk, wire.sent ?? Number.POSITIVE_INFINITY)) return
         this.incoming[wire.handle] = { path: [wire.method, wire.handle], caller: wire.replyTo, ...(rk !== undefined ? { kept: rk } : {}) }
-        const retention = this.transport.tableBounds === undefined && typeof wire.keyed === "number" ? { retention: wire.keyed } : {}
-        if (rk !== undefined) Object.defineProperty(this.kept, rk, { value: { handle: wire.handle, sent, elements: [], attached: [], ...retention } satisfies Kept, enumerable: true, writable: true, configurable: true })
+        if (rk !== undefined) Object.defineProperty(this.kept, rk, { value: { handle: wire.handle, sent, elements: [], attached: [] } satisfies Kept, enumerable: true, writable: true, configurable: true })
         return this.process({ _tag: "Invoked", message, handle: { id: wire.handle }, idempotencyKey: wire.key }, wire.key)
       }
       case "element": {
@@ -627,9 +613,7 @@ export class ActorHost {
           const { argumentSchema: _s, ...request } = o.request
           void _s
           // (an invoke one per key: scoped by this actor, first sent now, decision 780)
-          // (on a provider whose transport keeps the table's bounds: the others' wires carry neither until their stage
-          // of ticket 118)
-          const keyedAs = callee.kind === "actor" && once && !core(o.request) && this.transport.tableBounds !== undefined ? { scope: showId(this.id), sent: this.processNow ?? this.transport.now() } : undefined
+          const keyedAs = callee.kind === "actor" && once && !core(o.request) ? { scope: showId(this.id), sent: this.processNow ?? this.transport.now() } : undefined
           const wire: Wire = callee.kind === "actor"
             ? { t: "invoke", handle, method: o.request.name, argument, key, replyTo: this.self, ...keyedAs }
             : { t: "call", handle, name: o.request.name, argument, key, replyTo: this.self, by: this.id.actor }
@@ -741,17 +725,6 @@ export class ActorHost {
     const end = JSON.stringify({ elements: r.elements, exit, count } satisfies Ended)
     const bounds = this.transport.tableBounds?.() ?? DEFAULT_TABLE_BOUNDS
     this.table = record(this.table, bounds, rk, r.sent, keptOf(bounds, end))
-    for (const k of Object.keys(this.expires)) if (!this.table.entries.some((e) => e.key === k)) delete this.expires[k]
-    if (r.retention !== undefined && this.table.entries.some((e) => e.key === rk)) Object.defineProperty(this.expires, rk, { value: this.transport.now() + r.retention, enumerable: true, writable: true, configurable: true })
-  }
-  /** The table's entries past their retention (`expires`) let go: their keys run again, as decision 714 had it. */
-  private expire(now: number): void {
-    for (const [k, until] of Object.entries(this.expires)) {
-      if (until > now) continue
-      delete this.expires[k]
-      const e = this.table.entries.find((x) => x.key === k)
-      if (e !== undefined) this.table = { ...this.table, entries: this.table.entries.filter((x) => x !== e), bytes: this.table.bytes - entryBytes(e.key, e.kept) }
-    }
   }
   /**
    * A call that is one per key (decision 780; 714 for a key its caller gave), `rk` its key in the table, first sent at
@@ -770,7 +743,6 @@ export class ActorHost {
       r.attached.push({ handle, caller: to })
       return true
     }
-    this.expire(this.transport.now())
     const found = lookup(this.table, rk, sent)
     if (found.tag === "new") return false
     if (to.kind === "void") return true

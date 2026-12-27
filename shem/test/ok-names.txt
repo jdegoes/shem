@@ -580,7 +580,7 @@
 1	CT1 a resend after the end hears the kept end and runs nothing, by its handle or another's
 1	CT2 an actor's method with `to` goes to that actor
 1	CT2 the scope is part of the key
-1	CT3 an invoke with neither scope nor keyed (an implementation's own key) runs every time
+1	CT3 an invoke with no scope (an implementation's own key) runs every time
 1	CT3 an unbound method tool goes to the instance's binding; not bound or bound to another type, refused as the loop refuses
 1	CT4 evicted
 1	CT4 invalid params and unknown tools answer failed, with the loop's events

@@ -145,7 +145,7 @@ export interface InvocationPort {
   // leave by its own clock, and `left` once the attach was ended there at the bound, the invocation running on, so
   // that leaving is one answer, never a message beside it whose order to the request's end could break)
   // (`keyed`: the key is the one its caller gave, so the call is one per (actor, method, key), decision 714: the
-  // provider marks its invoke so, `Wire`'s `keyed`)
+  // provider marks its invoke so, `Wire`'s `scope` "")
   // (`applied`: the invocation applied the oldest element its caller sent that it had not yet applied (a turn handling
   // it was saved, a function run took it, or it ended): what it holds of its caller's input, which bounds the caller
   // (`bounds.ts`, `HELD_INPUT_ELEMENTS`), went down by one. A port that receives tells each, or its caller, having sent

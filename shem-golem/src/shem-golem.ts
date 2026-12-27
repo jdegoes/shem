@@ -1451,7 +1451,7 @@ const WATCH_WIRE = JSON.stringify({ t: "~watch", p: PROTOCOL })
 const ReceiptHeld = Schema.Struct({ inboxType: Schema.String, retention: Schema.Number, until: Schema.optional(Schema.Number),
   routers: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ holder: Schema.String, looks: Schema.Number, unread: Schema.optional(Schema.Boolean) }))) })
 /**
- * A trigger's reply-to when its caller gave the key (ticket 141; its invoke marked `keyed`, so its actor's table holds
+ * A trigger's reply-to when its caller gave the key (ticket 141; its invoke marked `scope: ""`, so its actor's table holds
  * it by (method, key), ticket 118, and a call or trigger with its key attaches to it or hears its kept end and runs
  * nothing): `sink`, what is sent to it goes nowhere
  * (`flushPlaced`), as a trigger answers no one. It has no inbox and no reader, so nothing watches or lets it go.
