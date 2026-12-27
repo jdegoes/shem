@@ -70,6 +70,7 @@
     "receipt-retention": {"oks": 18, "wall": 14, "cpu": 2.2, "kind": "timer", "deadline": 204},
     "same-key": {"oks": 44, "wall": 3, "cpu": 2, "kind": "timer", "deadline": 204},
     "call-table-host": {"oks": 9, "wall": 0.6, "cpu": 0.6, "kind": "cpu", "deadline": 204},
+    "request-keys-methods": {"oks": 2, "wall": 0.6, "cpu": 0.6, "kind": "cpu", "deadline": 204},
     "end-parity": {"oks": 4, "wall": 2, "cpu": 1, "kind": "cpu", "deadline": 120},
     "http-trigger-at": {"oks": 3, "wall": 2.8, "cpu": 0.3, "kind": "timer", "deadline": 204},
     "http-actor-trigger-at": {"oks": 3, "wall": 3, "cpu": 0.3, "kind": "timer", "deadline": 204},

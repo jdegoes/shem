@@ -14,6 +14,8 @@
 //   key) is one per key: CT9 finds it scoped.
 // - implementation-turn-key-scoped: a one-turn method's request under an implementation's own key (its turn's key) is
 //   one per key: CT9 finds it scoped.
+// - request-key-without-method: a request's key derives from its invocation's key without its method, one-turn and
+//   multi-turn (ticket 166's old derivation): test/request-keys-methods.ts's RK1 hears a's answer for b's request.
 // Each runs on a private copy of the package (test/mutant-run.mjs): a control first, unmutated, and a mutant caught
 // only when its check fails in its own words (`expect`). Self-test: a mutant of the attached-retry re-send branch,
 // which no CT check reaches, must be reported not caught.
@@ -27,7 +29,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const logDir = process.argv[2] ?? join(tmpdir(), `call-table-host-mutants-${process.pid}`)
 const test = "dist/test/call-table-host.js"
 const t = (check) => ({ test, check, style: "tap" })
-const targets = { ct1: t("CT1"), ct2: t("CT2"), ct3: t("CT3"), ct4: t("CT4"), ct5: t("CT5"), ct6: t("CT6"), ct7: t("CT7"), ct8: t("CT8"), ct9: t("CT9") }
+const targets = { rk1: { test: "dist/test/request-keys-methods.js", check: "RK1", style: "tap" }, ct1: t("CT1"), ct2: t("CT2"), ct3: t("CT3"), ct4: t("CT4"), ct5: t("CT5"), ct6: t("CT6"), ct7: t("CT7"), ct8: t("CT8"), ct9: t("CT9") }
 const HOST = "dist/src/shem/internal/host.js"
 const m = (name, target, from, to, expect, selfTest = false) => ({ name, target, file: HOST, edits: [[from, to]], expect, ...(selfTest ? { selfTest } : {}) })
 const mutants = [
@@ -41,8 +43,9 @@ const mutants = [
   m("attach-runs", "ct7", "            if (r.handle === handle)\n                return false;\n", "            return false;\n", "attached: one watch open, both hear its end"),
   m("requests-unscoped", "ct8", "callee.kind === \"actor\" && once && !core(o.request) ?", "false ?", "scoped by its caller"),
   m("resend-resent-now", "ct8", "sent: o.sent ?? this.transport.now()", "sent: this.transport.now()", "the resend: the same key, scope and first send"),
-  m("implementation-key-scoped", "ct9", "return [derive(ikey, \"request\", n), [], i.kept !== undefined];", "return [derive(ikey, \"request\", n), [], true];", "multi-turn: neither is one per key"),
+  m("implementation-key-scoped", "ct9", "return [derive(ikey, path[0], \"request\", n), [], i.kept !== undefined];", "return [derive(ikey, path[0], \"request\", n), [], true];", "multi-turn: neither is one per key"),
   m("implementation-turn-key-scoped", "ct9", "[`turn:${turn}`], turnOnce]", "[`turn:${turn}`], true]", "one-turn: neither is one per key"),
+  { name: "request-key-without-method", target: "rk1", file: HOST, edits: [["[derive(turnKey, turnMethod, \"turn\", nth++), [`turn:${turn}`], turnOnce]", "[derive(turnKey, \"turn\", nth++), [`turn:${turn}`], turnOnce]"], ["return [derive(ikey, path[0], \"request\", n), [], i.kept !== undefined];", "return [derive(ikey, \"request\", n), [], i.kept !== undefined];"]], expect: "samekey ran each request" },
   m("self-test-retry-resend", "ct1", "            if (r.attached.some((a) => a.handle === handle))\n                return true; // a retry re-sent\n", "", "the resend by its handle: the kept end", true)
 ]
 process.exit(runBatch({ title: "call-table-host", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

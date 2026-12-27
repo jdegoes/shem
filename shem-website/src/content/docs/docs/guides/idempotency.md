@@ -128,9 +128,13 @@ const { ShemActor, worker } = host({ actors, callTableBounds: { count: 4096 } })
 ## Derived keys
 
 Requests an actor makes while it handles an invocation get keys derived
-from that invocation's key and how many requests it made before. So:
+from that invocation's key, its method, and how many requests it made
+before. So:
 
 - a replay of the actor's turns derives the same keys;
+- two methods invoked with one given key are two calls (decision 714),
+  and their requests have keys of their own, so a callee never answers
+  one method's request with the other's result;
 - a call retried with the same key derives the same keys below it;
 - a request re-sent after a restart carries the key it had before.
 

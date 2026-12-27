@@ -326,7 +326,7 @@ const keyCheck = (k: KeyCase): Effect.Effect<Failure | undefined> => Effect.scop
   if (unsendable(k.key)) return refused !== undefined ? undefined : fail(`withIdempotencyKey took a key that cannot travel as a header unchanged; the call ${exit ? exitText(exit) : "?"}, the callee saw ${JSON.stringify(st.order[0])?.slice(0, 60)}`)
   if (refused !== undefined) return fail(`withIdempotencyKey refused a key that travels unchanged: ${refused}`)
   if (!exit || !Exit.isSuccess(exit)) return fail(`the call ended ${exit ? exitText(exit) : "?"}`)
-  const want = k.path === "function call" ? k.key as string : Idempotency.derive(k.key as string, "request", 0)
+  const want = k.path === "function call" ? k.key as string : Idempotency.derive(k.key as string, "go", "request", 0)
   return st.order[0] === want ? undefined : fail(`the callee saw ${JSON.stringify(st.order[0])?.slice(0, 60)}, not ${JSON.stringify(want).slice(0, 60)}`)
 }).pipe(Effect.timeout("10 seconds"), Effect.catchCause((cause) => Effect.succeed(fail(`the case itself failed: ${String(Cause.squash(cause)).split("\n")[0]}`))))) as Effect.Effect<Failure | undefined>
 

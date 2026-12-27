@@ -564,14 +564,17 @@ export class ActorHost {
     // (and whether the request is one per key at its callee, decision 780: its key derives from a key that is one per
     // key itself (an invocation's that is, or the turn's of one), or from this actor's turn, which a turn's rerun after
     // a crash numbers again; one derived from an implementation's own key, passed on, is not: two calls under it run)
+    // (and from the method invoked: a key its caller gave is one per (actor, method, key), decision 714, so two methods
+    // invoked with one key make requests of their own keys, never answered as each other's at a callee, ticket 166)
     const turnOnce = input._tag === "Invoked" && own(this.incoming, input.handle.id)?.kept !== undefined
+    const turnMethod = input._tag === "Invoked" ? input.message._tag : ""
     const keyFor = (path: Path): readonly [string, ReadonlyArray<string>, boolean] => {
       const ikey = ikeyAt(state, path)
       const i = path.length >= 2 ? own(this.incoming, path[1]!) : undefined
-      if (ikey === undefined || !i || i.path[0] !== path[0]) return turnKey !== undefined ? [derive(turnKey, "turn", nth++), [`turn:${turn}`], turnOnce] : [derive(`actor:${showId(this.id)}`, turn, nth++), [], true]
+      if (ikey === undefined || !i || i.path[0] !== path[0]) return turnKey !== undefined ? [derive(turnKey, turnMethod, "turn", nth++), [`turn:${turn}`], turnOnce] : [derive(`actor:${showId(this.id)}`, turn, nth++), [], true]
       const n = made[path[1]!] ?? i.made ?? 0
       made[path[1]!] = n + 1
-      return [derive(ikey, "request", n), [], i.kept !== undefined]
+      return [derive(ikey, path[0]!, "request", n), [], i.kept !== undefined]
     }
     const acts: Array<() => void> = []
     const opened: Array<Opening> = []

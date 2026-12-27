@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-19
-updated: 2026-12-25
+updated: 2026-12-26
 decisions: [767, 768, 769, 772, 775, 779]
 resolution: null
 closed_by: null
@@ -474,3 +474,16 @@ on this measure. These doubled runs fail about a third of the files on
 every tree, so they are a load measure, not a verdict per file. A
 difference of one to three files is not shown to be more than the
 variation between runs. Repeated runs would be needed to show that.
+
+2026-12-26, ticket 166's landing verdict: lock-ops LO7 (a refresh never
+waits behind the work queued for the file's connection) failed, shard 8
+answered gone 4196 ms into the queued work, its refreshes stalled
+between 1002 ms and 3176 ms. It fails the same way on main's base runs:
+/Users/john/.tmp/t126-logs/base4-cluster-test-1.log (gone at 6232 ms)
+and /Users/john/.tmp/t126-logs/load-base7-5.log (gone at 4586 ms), and
+in about ten kept failures from 12-17 to 12-25. This run's kept folder:
+/Users/john/.shem-test-failures/test-2026-12-27T03-33-09-708Z-SO9a6u.
+A failure on main never listed, not a regression: lock-ops is added to
+the landing verdicts' known-fail set for Cluster (the coordinator's
+ruling). Ticket 123 rewrites lock refresh; it judges whether that
+changes LO7, and lock-ops leaves the set only on a passing full run.

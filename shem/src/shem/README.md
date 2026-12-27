@@ -759,9 +759,11 @@ next("k")          // 3: evicted, a new call
 ```
 
 Requests an actor makes while handling an invocation get keys derived
-from its key and how many requests it made before, so replays, and calls
-retried with the same key, derive the same keys. Each such request to
-an actor is one call per key at its callee too (decision 780), scoped
+from its key, its method and how many requests it made before, so
+replays, and calls retried with the same key, derive the same keys, and
+two methods invoked with one given key derive keys of their own. Each
+such request to an actor is one call per key at its callee too
+(decision 780), scoped
 by the actor that makes it, which keeps the time it first sent it and
 sends that again with every resend. A resend after a restart, of a
 request whose call has ended, hears the kept end, and nothing runs

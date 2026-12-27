@@ -133,7 +133,7 @@ await check("router-actor-trigger-at", async () => {
   assert.equal(kept.status, 202, kept.text)
   const ref = JSON.parse(kept.text)
   assert.deepEqual([ref.actor?.actor, typeof ref.actor?.key, ref.method, /^t-./.test(ref.timer)], ["marker", "string", "mark", true], kept.text)
-  await keptUntil(tag, due, Idempotency.derive(key, "request", 0), "ShemFunction(")
+  await keptUntil(tag, due, Idempotency.derive(key, "mark", "request", 0), "ShemFunction(")
 })
 
 // ticket 25 through Http.provider: an actor method's triggerAt from a child process that ends at once (it sends the
@@ -141,7 +141,7 @@ await check("router-actor-trigger-at", async () => {
 await check("router-actor-trigger-at-provider", async () => {
   const tag = `${run}-actor-provider`, due = Date.now() + 12000, key = `t25p-${run}`
   execFileSync("node", [fileURLToPath(import.meta.url), "--trigger-actor", tag, String(due), key], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
-  await keptUntil(tag, due, Idempotency.derive(key, "request", 0), "ShemFunction(")
+  await keptUntil(tag, due, Idempotency.derive(key, "mark", "request", 0), "ShemFunction(")
 })
 
 // ticket 25, the route by hand: what is refused, and `Prefer: respond-async` alone (sent now, 202)
@@ -160,7 +160,7 @@ await check("router-actor-trigger-at-routes", async () => {
   await sleep(2000)
   const es = log(now)
   assert.equal(es.length, 1, JSON.stringify(es))
-  assert.equal(es[0].key, Idempotency.derive(`t25n-${run}`, "request", 0))
+  assert.equal(es[0].key, Idempotency.derive(`t25n-${run}`, "mark", "request", 0))
   assert.deepEqual(log(tag), [])
 })
 // the respond-async protocol and the order of checks, as Http.handler keeps them: a 202 answering `Prefer: respond-async`

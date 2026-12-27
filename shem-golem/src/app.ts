@@ -881,7 +881,7 @@ export const fnFloodRead = Fn.implement(FnFloodRead)(({ run }) => Effect.gen(fun
 /** Tickets 21 and 25: a call through the router triggered at a time (`Prefer: respond-async` and `Trigger-At`) is kept by
  *  Golem until it runs. `stamp` (served at `/fn/stamp`) reports each run to a `TriggerLog` agent: what it was given, its
  *  key, its worker agent and when it ran; `marker.mark` calls it (its key derived from the invocation's: the first
- *  request's, `Idempotency.derive(key, "request", 0)`). */
+ *  request's, `Idempotency.derive(key, "mark", "request", 0)`). */
 /** The one-run rule on Golem (`scripts/rerun-once.mjs`): a streaming function that emits its worker's agent id, then
  *  1..n, `wait` ms apart, then "done n"; one that receives; and an actor that forwards a call of the first. A test
  *  interrupts the call's worker or the actor mid-stream, while that agent computes (`spinning`: Golem ignores an

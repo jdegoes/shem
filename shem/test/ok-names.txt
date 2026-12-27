@@ -948,6 +948,8 @@
 1	RESTART7 restart without --url exits 2; against a deployment's router (Http.handler) exits 2 with the not-a-shem-serve line; against nothing listening, 3
 1	RESTART8 under shem dev, restart --crash keeps the port and ports file, and a submitted call's receipt attaches to its end
 1	RESTART9 Golem
+1	RK1 one-turn methods invoked with one given key make requests of their own keys, each run
+1	RK2 multi-turn methods invoked with one given key make requests of their own keys, each run
 1	RR1 storage returns to its size over N submits; attach before the deadline works, after the deletion fails with ReceiptNotFound
 1	RR10 a submission's own retention, capped at MaxReceiptRetention; bad ones refused; over HTTP by Receipt-Retention
 1	RR11 memory's sweep takes only the records due, never walking the records kept
@@ -1172,6 +1174,7 @@
 1	call-table-host mutant implementation-key-scoped caught by CT9
 1	call-table-host mutant implementation-turn-key-scoped caught by CT9
 1	call-table-host mutant no-watermark caught by CT4
+1	call-table-host mutant request-key-without-method caught by RK1
 1	call-table-host mutant requests-unscoped caught by CT8
 1	call-table-host mutant resend-resent-now caught by CT8
 1	call-table-host mutant snapshot-drops-table caught by CT5
