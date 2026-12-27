@@ -86,11 +86,12 @@ commit lands, one suite per commit.
   `same-key-mutants` have their own runners, each "caught only when
   its check fails in its own words".
 - Core's gates with `--mutants` (`conflict-gate`, `status-gate`,
-  `ok-names-gate`, `priority-gate`, `compile-cache-gate`,
-  `children-failure`) and Golem's `scripts/mutant-runner.mjs`: a
-  mutant is caught when the gate refuses it by that mutant's own rule.
-  Each gate is a single check, so the question there is whether other
-  rules of the same gate may also refuse it.
+  `priority-gate`, `compile-cache-gate`, `children-failure`;
+  `ok-names-gate` was deleted with ticket 174) and Golem's
+  `scripts/mutant-runner.mjs`: a mutant is caught when the gate
+  refuses it by that mutant's own rule. Each gate is a single check, so
+  the question there is whether other rules of the same gate may also
+  refuse it.
 - The website has no mutant suite.
 - Golem's `scripts/input-bound-mutants.mjs`, ticket 111's (on its
   branch, not yet on main), judges by its check's words.

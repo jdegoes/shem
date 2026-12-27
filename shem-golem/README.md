@@ -3030,12 +3030,9 @@ took 500 s to 536 s (8.3 to 8.9 min), at a load average of 20 to 35,
 every check passing.
 
 Each server's output is printed whole when it ends, with its wall time
-and the load average. At the end the run lists every `not ok` line, and every server
-that failed without one. It also checks the `ok` names, and how many
-times each is said, against a sequential run's
-(`scripts/parallel-names.txt`, made with `--names-from` from the logs
-of `npm test` and the three suites). `run-agents-deleted` is said once
-per swept server, so only its presence is compared.
+and the load average. At the end the run lists every `not ok` line,
+and every server that failed without one, and says how many checks
+passed and were skipped.
 
 The scripts reach a server only through the environment that
 `golem-server.mjs` sets (`scripts/env.mjs`). A script run without it

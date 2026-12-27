@@ -5,7 +5,6 @@
 //                                                   each server's output there, and the server log of each that
 //                                                   failed; --server-logs every one's)
 //   node scripts/parallel.mjs --reap                only the reaper, below
-//   node scripts/parallel.mjs --names-from <log>... the ok names of a sequential run's logs, for scripts/parallel-names.txt
 //
 // Each app is built once: this one (after test.sh's setup part: the Shem copy refreshed, cards, typecheck, names, the
 // lock), the earlier revision (scripts/old-revision/apply.sh, in a copy of its own) and the ordering copy
@@ -49,11 +48,9 @@
 // is the long pole), up to --budget at once, and gives back what it no longer weighs once past its deploy, and all of
 // it when it ends; the cores busy elsewhere are then the suites', already counted, and not measured.
 // Each server's output is printed whole when it ends, with its wall time and the load average then; every not ok line,
-// every server that failed without one, and every server whose deploy built again, is reported at the end; and the ok
-// names, with how many times each is said, must equal a sequential run's (scripts/parallel-names.txt, made with
-// --names-from from the logs of npm test and the three property suites; run-agents-deleted is said once per swept
-// server, so only its presence is compared). SHEM_GOLEM_SERVERS=<ids> (S10,S11, say) runs only those servers, for a
-// check of them on their own: the ok names are then not compared.
+// every server that failed without one, and every server whose deploy built again, is reported at the end, with how
+// many checks passed and were skipped (each check's own words are asserted in its file, so a count is all that is
+// summed here). SHEM_GOLEM_SERVERS=<ids> (S10,S11, say) runs only those servers, for a check of them on their own.
 //
 // Clean-up: the run's directory (/private/tmp/shem-golem-parallel-<random>: the builds, the clones, the logs) is deleted
 // at its end. SIGINT, SIGTERM or SIGHUP stops every server's runner (SIGTERM to its process group: it stops its command
@@ -140,8 +137,8 @@ const args = process.argv.slice(2)
 const load = () => loadavg()[0].toFixed(1)
 const secs = (ms) => `${Math.floor(ms / 60_000)}m${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}s`
 
-// ---- ok names
-/** A check's name in an ok or not ok line: what comes before its first ": ", if any. */
+// ---- ok names, counted for the summary
+/** A check's name in an ok or skip line: what comes before its first ": ", if any. */
 const okNames = (text) => {
   const counts = new Map()
   for (const l of text.split("\n")) {
@@ -153,19 +150,6 @@ const okNames = (text) => {
   }
   return counts
 }
-const NAMES = join(D, "scripts", "parallel-names.txt")
-const ONCE_PER_SERVER = new Set(["run-agents-deleted"])
-if (args[0] === "--names-from") {
-  const all = new Map()
-  for (const f of args.slice(1)) for (const [n, c] of okNames(readFileSync(f, "utf8"))) all.set(n, (all.get(n) ?? 0) + c)
-  if (all.size === 0) { console.error("no ok lines in those logs"); process.exit(1) }
-  console.log("# The ok names of a sequential run (npm test, npm run properties, properties:delivery, properties:restarts), each with")
-  console.log("# how many times it is said; scripts/parallel.mjs checks a parallel run against them. Made with")
-  console.log("# node scripts/parallel.mjs --names-from <their logs>.")
-  for (const [n, c] of [...all].sort((a, b) => (a[0] < b[0] ? -1 : 1))) console.log(`${c}\t${n}`)
-  process.exit(0)
-}
-
 // ---- processes
 const alive = (pid) => { try { process.kill(pid, 0); return true } catch (e) { return e.code === "EPERM" } }
 const commandOf = (pid) => { try { return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).trim() } catch { return "" } }
@@ -494,19 +478,6 @@ if (stopping !== undefined) await new Promise(() => {})
 const wall = Date.now() - t0
 console.log("")
 say(`wall ${secs(wall)}; ${results.filter((r) => /^S/.test(r.id)).map((r) => `${r.id} ${secs(r.ms)}${r.code ? ` (exit ${r.code})` : ""}`).join(", ")}`)
-if ((process.env.SHEM_GOLEM_SERVERS ?? "") !== "") say(`ok names: not compared, only ${process.env.SHEM_GOLEM_SERVERS} run`)
-else if (!existsSync(NAMES)) failures.push(`no ${NAMES}: the ok names of a sequential run (--names-from) to check this run's against`)
-else {
-  const want = new Map(read(NAMES).split("\n").filter((l) => l && !l.startsWith("#")).map((l) => { const [c, ...n] = l.split("\t"); return [n.join("\t"), Number(c)] }))
-  const diff = []
-  for (const [n, c] of want) {
-    const got = names.get(n) ?? 0
-    if (ONCE_PER_SERVER.has(n) ? got === 0 : got !== c) diff.push(`${n}: ${got} ok, ${c} in a sequential run`)
-  }
-  for (const [n, c] of names) if (!want.has(n)) diff.push(`${n}: ${c} ok, none in a sequential run`)
-  if (diff.length > 0) failures.push(`the ok names differ from a sequential run's (${NAMES}): ${diff.join("; ")}`)
-  else say(`ok names: the same as a sequential run's (${want.size} names)`)
-}
 broker?.end()
 try { removeDir(run) } catch (e) { failures.push(`${run} not removed: ${e.message}`) }
 if (existsSync(run)) failures.push(`${run} still there`)

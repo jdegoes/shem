@@ -3,8 +3,6 @@
 // and shem-machines' and shem-website's `npm test`, all at once under one CPU budget, at nice 19.
 //
 //   node test-all.mjs [--budget=<cores>] [--golem=<cores>] [--logs=<dir>] [--only=<part>,...] [--dry-run]
-//   node test-all.mjs --names <package>      the ok names of the package's suites run on their own, one after the
-//                                            other, written to its names file (below)
 //
 // - **Limits first.** It fails before anything runs unless the machine has the cores of the budget, enough open files
 //   and processes per user, an ephemeral port range clear of the runners' port blocks (20000 to 39999) with few ports
@@ -22,12 +20,6 @@
 //   one piece. So what Golem does not hold the suites use, and what they give back as they finish Golem's next server
 //   gets. A file shards as in its package (test/run-file.mjs), and its records merge the same way. Everything runs at
 //   nice 19, as Golem's servers do, so nothing in the run outranks a server.
-// - **The same checks as on their own.** The union of the `ok` names each package says (what precedes an `ok` line's
-//   first ": ", with how many times) must equal the union a run of its suites on their own says: the package's names
-//   file, `test/ok-names.txt` (core, Cluster, Cloudflare; `--names <package>` writes it) or Golem's
-//   `scripts/parallel-names.txt` (its parallel run checks that one itself, and `--names shem-golem` writes it). With
-//   `--only`, the names are not checked (a part of a suite says only part of them). Machines and the website pass by
-//   their exit code.
 // - **Installed first.** Every package a chosen part runs, and every one its suites type-check against or build with,
 //   must have its dependencies installed (each one in its node_modules), or it stops before anything runs, naming them.
 // - **Never a stack trace.** A folder of the run left without its owner's write permission is unlocked, deleted and
@@ -45,14 +37,13 @@
 // --dry-run           check the limits and say what would run, with the budgets; build and run nothing
 // --logs=<dir>        keep each part's whole output in <dir> (made if missing)
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, statfsSync, writeFileSync, closeSync, copyFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, statfsSync, closeSync, copyFileSync } from "node:fs"
 import { availableParallelism, cpus, getPriority, loadavg } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { acquire } from "./shem/test/lock.mjs"
 import { connectBudget, serveBudget } from "./shem/test/budget.mjs"
 import { remove } from "./shem/test/remove.mjs"
-import { diffNames, okNames, readNames } from "./shem/test/ok-names.mjs"
 import { lowestPriority } from "./shem/test/priority.mjs"
 
 const CODE = dirname(fileURLToPath(import.meta.url))
@@ -90,15 +81,6 @@ const say = (line) => console.log(`# test-all: ${line}`)
 const secs = (ms) => `${Math.floor(ms / 60_000)}m${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}s`
 const sh = (cmd) => spawnSync("sh", ["-c", cmd], { encoding: "utf8" }).stdout.trim()
 
-// ---- ok names (okName, okNames, readNames and diffNames: shem/test/ok-names.mjs, checked by its gate)
-const namesFile = (pkg) => pkg === GOLEM ? join(CODE, GOLEM, "scripts", "parallel-names.txt") : join(CODE, pkg, "test", "ok-names.txt")
-const writeNames = (pkg, names, how) => {
-  const lines = [`# The ok names of ${pkg}'s suites run on their own (${how}), each with how many times it is said;`,
-    "# code/test-all.mjs checks a combined run against them. Made with node test-all.mjs --names " + pkg + " (in code/).",
-    ...[...names].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([n, c]) => `${c}\t${n}`)]
-  writeFileSync(namesFile(pkg), `${lines.join("\n")}\n`)
-}
-
 // ---- the environment of every part, as it is when the part starts (the locks taken, SHEM_TEST_LOCKS): npm's own
 // variables dropped (npm run's npm_config_local_prefix names the directory it was run from, which the lock and
 // Golem's scripts read)
@@ -114,35 +96,6 @@ const step = (pkg, cmd, log, env) => new Promise((resolve) => {
 })
 const parts = new Set()
 const tail = (path, n = 15) => { try { return readFileSync(path, "utf8").split("\n").filter(Boolean).slice(-n) } catch { return [] } }
-
-// ---- --names: a package's suites on their own, one after the other
-if (args[0] === "--names") {
-  const pkg = args[1]
-  if (![...RUNNERS, GOLEM].includes(pkg)) { console.error(`--names <package>: one of ${[...RUNNERS, GOLEM].join(", ")}`); process.exit(2) }
-  lowestPriority(); process.env.SHEM_TEST_ALL_PRIORITY = String(getPriority()) // (19, or lower started so: shem/test/priority.mjs)
-  const dir = mkdtempSync(join("/tmp", "shem-names-"))
-  const log = (k) => join(dir, `${k}.log`)
-  const run = async (k, cmd) => {
-    say(`${pkg}: ${cmd}`)
-    const code = await step(pkg, cmd, log(k), {})
-    if (code !== 0) { for (const l of tail(log(k), 30)) console.log(l); say(`${pkg}: ${cmd} exited ${code}: no names written`); remove(dir); process.exit(1) }
-  }
-  if (pkg === GOLEM) {
-    const runs = [["test", "npm test"], ["properties", "npm run properties"], ["delivery", "npm run properties:delivery"], ["restarts", "npm run properties:restarts"]]
-    for (const [k, cmd] of runs) await run(k, cmd)
-    const r = spawnSync(process.execPath, ["scripts/parallel.mjs", "--names-from", ...runs.map(([k]) => log(k))], { cwd: join(CODE, GOLEM), encoding: "utf8" })
-    if (r.status !== 0) { console.log(r.stderr); process.exit(1) }
-    writeFileSync(namesFile(GOLEM), r.stdout)
-  } else {
-    for (const s of SUITES[pkg]) await run(s, SCRIPT[s])
-    const all = new Map()
-    for (const s of SUITES[pkg]) for (const [n, c] of okNames(readFileSync(log(s), "utf8"))) all.set(n, (all.get(n) ?? 0) + c)
-    writeNames(pkg, all, `${SUITES[pkg].map((x) => SCRIPT[x]).join(", then ")}${process.env.SHEM_TEST_WIDTH ? `, SHEM_TEST_WIDTH=${process.env.SHEM_TEST_WIDTH}` : ""}`)
-  }
-  remove(dir)
-  say(`wrote ${namesFile(pkg)} (${readNames(namesFile(pkg)).size} names)`)
-  process.exit(0)
-}
 
 // ---- the run
 const CORES = availableParallelism()
@@ -307,22 +260,6 @@ if (core.code === 0 && !stopping) {
   say(`the budget's most at once: ${broker.now().most}/${BUDGET}`)
   await broker.close()
 } else say("core not built: nothing run")
-
-// ---- the same checks as on their own
-if (built && !stopping && only === undefined) {
-  for (const pkg of RUNNERS) {
-    const got = new Map()
-    for (const s of SUITES[pkg]) for (const [n, c] of okNames(results.get(`${pkg}/${s}`)?.text ?? "")) got.set(n, (got.get(n) ?? 0) + c)
-    if (!existsSync(namesFile(pkg))) { failures.push(`${pkg}: no ${namesFile(pkg)} to check its ok names against (node test-all.mjs --names ${pkg})`); continue }
-    const diff = diffNames(readNames(namesFile(pkg)), got)
-    if (diff.length > 0) failures.push(`${pkg}: its ok names differ from its suites' on their own (${namesFile(pkg)}): ${diff.join("; ")}`)
-    else say(`${pkg}: ok names the same as its suites' on their own (${got.size} names)`)
-  }
-  // (Golem's run checks its own against scripts/parallel-names.txt, and fails if they differ)
-  const g = results.get(GOLEM)?.text ?? ""
-  if (!/^# parallel: ok names: the same as a sequential run's/m.test(g)) failures.push(`${GOLEM}: its run did not say its ok names were a sequential run's`)
-  else say(`${GOLEM}: ok names the same as a sequential run's (its own check)`)
-}
 
 // ---- nothing left
 const left = []

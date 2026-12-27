@@ -105,17 +105,9 @@ It answers whether `code/` is green:
   admitting dozens at once past the budget. Files shard and their
   records merge as in their package. Everything runs at nice 19, as
   Golem's servers do, so nothing in the run outranks a server.
-- **The same checks as on their own.** Each package's `ok` names (what
-  precedes the first colon and space of an `ok` line, less a
-  parenthesized ending, which carries what the check measured, as in
-  `timer (718 ms)`; with how many times each is said)
-  must equal those its suites say on their own. The reference is a file
-  per package: `test/ok-names.txt` for core, Cluster and Cloudflare, and
-  Golem's `scripts/parallel-names.txt`, which its own run checks.
-  `node test-all.mjs --names <package>` remakes one: it runs that
-  package's suites on their own, one after the other (`SHEM_TEST_WIDTH=1`
-  for one file at a time), and writes their names. The machines and the
-  website pass by their exit code.
+- **Each file's checks counted.** Each test file's `ok` lines are
+  counted against its package's manifest (`test/manifest.json`, `oks`),
+  as on its own; the machines and the website pass by their exit code.
 - **Nothing left.** Each suite's folders go under one folder of the run
   (`SHEM_TEST_BASE`), which must be empty at its end. Golem's run
   directory and its servers' must be gone. No process that carries the
@@ -226,18 +218,6 @@ side through one runner, `shem/test/run-file.mjs`:
   `README.md` (not `node_modules/` or `dist/`). Its `--mutants` plants
   each kind in a copy of a tracked file and requires it flagged, and a
   lookalike (`========`) not.
-- **The ok-names gate** (`shem/test/ok-names-gate.mjs`). `test-all.mjs`
-  fails a combined run whose ok names differ from a package's names
-  file (`test/ok-names.txt`); the comparison lives in
-  `shem/test/ok-names.mjs`, and the core's `npm test` checks it on its
-  own: a line dropped from the names file, a name the run never says,
-  and a file matching its run; and that no name in core's, Cluster's
-  or Cloudflare's names file holds ": ", which no run can say. Its
-  `--mutants` drops, in a copy, the
-  half that reports a name the file lacks, and requires the dropped
-  line's case to catch it; a self-test drops the other half, which
-  that case must not notice; and a name holding ": " planted in a
-  copy of Cluster's names must be caught.
 - **The priority gate** (`shem/test/priority-gate.mjs`). `test-all.mjs`
   first lowers its priority to 19 (`shem/test/priority.mjs`), and only
   when it is above 19: from 20 (`nice -n 19` in a shell itself niced)
