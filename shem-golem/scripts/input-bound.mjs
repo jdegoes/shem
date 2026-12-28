@@ -64,7 +64,8 @@ const N = 30, SIZE = 1_000_000, HELD = 7
 // times (as test.sh's bounds, scripts/bounded.mjs) the longest measured time for Golem to give the router what it
 // waits on, `GIVE` an element of SIZE characters (ibg5's IB-G1 router oplog: elements 10.4 s apart): the argument and
 // the HELD + 1 elements it reads before it parks; all G1_N, before the end, once the gate is open)
-// (END_BY, from the gate's opening to the response's end, term by term, each its source (IB-G1 alone, traced, its every
+// (ECHOED_BY, from the gate's opening to the last echo (ticket 279: the response's end before, END_BY, which only
+// Golem's 300 s cut of the exchange gave, `pour` never answering; the terms were the echoes' all along), term by term, each its source (IB-G1 alone, traced, its every
 // oplog, 2026-12-27, ticket 111's Log): the G1_N - HELD elements not yet sent, each its way in, GIVE; and each of the
 // G1_N echoes its way back, one element of SIZE through the router to the client, the same transfer as the way in, so
 // GIVE too (measured: 10 echoes in 56 s, at most 7.0 s apart, the client's receive times, while the inbox had the
@@ -72,7 +73,17 @@ const N = 30, SIZE = 1_000_000, HELD = 7
 // waker's 8 s wakes, which no element waited on, are inside those. Three runs with all four checks took 260 to 265 s,
 // 26 s an echo, which no term explains: ticket 278)
 const G1_N = HELD + 3, GIVE = 10_500
-const PARK_BY = 3 * (HELD + 2) * GIVE, END_BY = 3 * ((G1_N - HELD) + G1_N) * GIVE
+const PARK_BY = 3 * (HELD + 2) * GIVE, ECHOED_BY = 3 * ((G1_N - HELD) + G1_N) * GIVE
+// (CALL_OVER_BY, from the client's leaving to the call's being over at the actor (ticket 279), term by term, each its
+// source: Golem interrupts the router at the latest at its HTTP session's `cleanup_timeout`, 2 s by default
+// (golem-worker-service's custom_api/http_session, config.rs; at once for a streamed answer, its `StreamCancel`:
+// README, "Disconnects"); the actor's watch finds the router ended at its next look, within the gap in force, at most
+// `WATCH_CAP` (8 s, src/watch-pace.ts), plus one metadata read and the wake-up's lateness, 1 s (decision 681, the
+// allowance `interrupt-prompt` and `deploy-disconnect-prompt` hold each end to), and ends the call in that turn, the
+// reader kept as gone; at the look after, one gap and allowance more, it lets the reader and its inbox go and arms no
+// look (`watchReaders`; ticket 279's r1: the router seen Interrupted at 01:59:36, the actor with no reader nor timer at
+// 01:59:45). The check's own polling is no term: it fails only on a state read that began past the bound)
+const CALL_OVER_BY = 2_000 + 2 * (8_000 + 1_000)
 // (IB-G2 to IB-G4: the deadline for the state each reads, three times (as above) the longest measured time from its
 // call's being sent to that state (ibg5, 2026-12-26: IB-G2 16 pulled and 8 parked in 3 s, IB-G3 9 pulled in 1 s,
 // IB-G4 9 given in 4 s), after the call's start, which Golem may take up to `FIRST_START` (src/shem-golem.ts) to make)
@@ -124,6 +135,32 @@ const held = (agent) => Effect.callback((resume) => {
       else asked = true
     }
     resume(Effect.succeed({ held: elements - answered, asked, elements }))
+  })
+})
+/** An actor agent's call state, read from its oplog (IB-G1, ticket 279): from its last snapshot (one is taken each
+ *  invocation), the calls it still serves (`incoming`, its host's), the readers it watches (`readers`) and whether its
+ *  watch's timer is armed (`watch`, a `~watch` among its timers); and the `end` wires it was delivered for `handle`,
+ *  each its start time (`ends`: what its caller's router sends when it stops the call, `src/shem-golem.ts`'s
+ *  `interrupt`; the actor's own watch, ending a call whose reader it finds gone, delivers itself none). */
+const callState = (agent, handle) => Effect.callback((resume) => {
+  execFile("golem", ["agent", "oplog", "-L", "--format", "json", agent], { encoding: "utf8", maxBuffer: 1 << 30 }, (e, out, err) => {
+    if (e || /Failed to read oplog entry/.test(err ?? "")) return resume(Effect.die(new Error(`golem agent oplog ${agent}: ${String(err || e).replace(/\s+/g, " ").slice(-400)}`)))
+    let state, ends = []
+    for (const line of out.split("\n")) {
+      if (line.includes('"type":"Snapshot"')) state = JSON.parse(line).entry.data?.data?.state ?? state
+      if (handle === undefined || !line.includes('"AgentInvocationStarted"')) continue
+      const o = JSON.parse(line).entry
+      const body = o.invocation?.functionInput?.value?.value?.fields?.[1]?.value
+      if (typeof body !== "string" || !body.startsWith('{"wire"')) continue
+      const w = JSON.parse(JSON.parse(body).wire)
+      if (w.t === "end" && w.handle === handle) ends.push(Date.parse(o.timestamp))
+    }
+    if (state === undefined) return resume(Effect.die(new Error(`${agent}: no snapshot in its oplog`)))
+    const host = typeof state.host === "string" ? JSON.parse(state.host) : state.host
+    resume(Effect.succeed({
+      incoming: Object.keys(host?.incoming ?? {}), readers: Object.keys(state.readers ?? {}),
+      watch: (state.timers ?? []).some((t) => JSON.parse(t.wire).t === "~watch"), ends
+    }))
   })
 })
 const invoke = (agent, ...args) => Effect.callback((resume) => {
@@ -261,16 +298,43 @@ await check("IB-G1 over HTTP, the router sends an actor no more than it has room
       })
   })
   yield* step("gate opened")
-  for (const until = Date.now() + END_BY; Date.now() < until && !(yield* c.got).ended;) {
+  const echoesOf = (lines) => lines.filter((l) => Object.hasOwn(l, "element")).map((l) => Number(String(l.element).split(":")[0]))
+  for (const until = Date.now() + ECHOED_BY; Date.now() < until && !(yield* c.got).ended && echoesOf((yield* c.got).lines).length < G1_N;) {
     yield* progress("IB-G1 echoed", (yield* c.got).lines.length)
     yield* Effect.sleep("1 second")
   }
   const { lines, ended } = yield* c.got
-  const echoes = lines.filter((l) => Object.hasOwn(l, "element")).map((l) => Number(String(l.element).split(":")[0]))
-  yield* assert(ended, `the response did not end in ${END_BY} ms: ${echoes.length} echoes`)
-  yield* assert(JSON.stringify(echoes) === JSON.stringify(Array.from({ length: G1_N }, (_, i) => i)), `the echoes, not 0 to ${G1_N - 1} in order: ${JSON.stringify(echoes).slice(0, 200)} (the last line: ${JSON.stringify(lines.at(-1) ?? "none").slice(0, 200)})`)
-  return `the router parked holding ${h.held} (${h.elements} sent) while the actor's turn waited, then all ${G1_N} came back in order`
-}), `${PARK_BY + END_BY + 60_000} millis`)
+  const echoes = echoesOf(lines)
+  yield* progress("IB-G1 echoed", lines.length)
+  yield* assert(JSON.stringify(echoes) === JSON.stringify(Array.from({ length: G1_N }, (_, i) => i)), `the echoes, not 0 to ${G1_N - 1} in order within ${ECHOED_BY} ms: ${JSON.stringify(echoes).slice(0, 200)} (the last line: ${JSON.stringify(lines.at(-1) ?? "none").slice(0, 200)})`)
+  // (ticket 279: `pour` never answers (the callee decides, and it decides nothing), so its response stays open while its
+  // client reads; one that ended, with an end line or none, ended without its client: Golem's 300 s cut of the HTTP
+  // exchange (`exchange_timeout`), which IB-G1 waited for, and took for the end, before)
+  yield* assert(!ended, `the response ended before its client left (${lines.length} lines, the last ${JSON.stringify(lines.at(-1) ?? "none").slice(0, 200)})`)
+  // (the client, having read all it wanted, leaves: the call ends at the actor, which then serves, watches and times
+  // nothing of it (exact state, its last snapshot), within CALL_OVER_BY. Golem stops a router whose caller is gone with no
+  // finalizer (README, "A router Golem stops with no finalizer"; deploy-check's deploy-disconnect-prompt), so the end is
+  // the actor's watch finding its router ended, or the router's own `end` wire where it ran on to send one (`ends`,
+  // said); the `watch-blind` mutant, the watch reading no reader, leaves the call served and its watch armed for good,
+  // ticket 279's chain)
+  const before = yield* callState(agent)
+  yield* assert(before.incoming.length === 1, `the actor serves ${JSON.stringify(before.incoming)}, not one call, before its client leaves`)
+  const call = before.incoming[0], left = Date.now()
+  yield* c.abort
+  yield* step("client left")
+  let s = before
+  // (`readAt`: when the state read began; a read begun past the bound that finds the call not over fails, so a read
+  // under way across the bound, or the second between reads, never does)
+  for (const by = left + CALL_OVER_BY; ;) {
+    yield* Effect.sleep("1 second")
+    const readAt = Date.now()
+    s = yield* callState(agent, call)
+    yield* progress("IB-G1 after the client left", s)
+    if (s.incoming.length === 0 && s.readers.length === 0 && !s.watch) break
+    yield* assert(readAt <= by, `the call ${call} not over at the actor ${CALL_OVER_BY} ms after its client left (a read begun ${readAt - left} ms after): ${JSON.stringify(s)}`)
+  }
+  return `the router parked holding ${h.held} (${h.elements} sent) while the actor's turn waited, then all ${G1_N} came back in order; its client left, and the call was over at the actor ${Date.now() - left} ms later at most (${s.ends.length === 0 ? "its watch ended it, no end wire from its router" : `its router's end wire ${s.ends[0] - left} ms after`}), serving, watching and timing nothing of it`
+}), `${PARK_BY + ECHOED_BY + CALL_OVER_BY + 60_000} millis`)
 
 await check("IB-G2 a sender in a function's worker sends an actor no more than it has room for", Effect.gen(function* () {
   const k = run + 2, name = `ib-g2-${run}`

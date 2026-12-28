@@ -241,6 +241,56 @@ const ownAnsweredAwaitsOld = (entries) => invocations(entries).flatMap((v) => {
     return [{ await: at(a), complete: at(c), between }]
   })
 })
+/**
+ * trigger-at.mjs's trigger-at-kept (ticket 284): whether a timed call ran at its time, after its caller's run had ended,
+ * judged from the two runs' oplogs once both are over, by the server's own times, so no read has to beat the call's
+ * time. `planEntries`: the caller's pooled worker's oplog, its run of `plan` found by `mark` without the note's key
+ * prefix (decision 688); `noteEntries`: the oplog of the worker the note ran in, its run found by its key `key`, one
+ * invocation (a second is a run more than once). `plan` reads its clock inside its run and asks for `delay` after it,
+ * so the call's time is at or after the run's start plus `delay`: a note begun before that ran before its time; and a
+ * note begun before plan's run finished ran inside its caller's run. What is wrong, if anything.
+ */
+export const timedRunOf = (planEntries, noteEntries, { mark, key, delay, planAgent = "the caller's worker", noteAgent = "the note's worker" }) => {
+  const plan = runOfMark(planEntries, mark, undefined, planAgent, { without: key.replace(/\d+$/, "") })
+  if (plan.refusal) return [plan.refusal]
+  const note = runOfMark(noteEntries, key, undefined, noteAgent)
+  if (note.refusal) return [note.refusal]
+  const wrong = []
+  if (!plan.finished) return [`${planAgent}'s run of ${mark} (from ${plan.inv.start.oplogIndex}) has not finished`]
+  const due = time(plan.inv.start) + delay, began = time(note.inv.start), ended = time(plan.inv.finish)
+  if (began < due) wrong.push(`ran before its time: begun at ${note.inv.start.entry.timestamp}, ${due - began} ms before its caller's run's start plus ${delay} ms`)
+  if (began < ended) wrong.push(`ran before its caller's run ended: begun at ${note.inv.start.entry.timestamp}, the run finished at ${plan.inv.finish.entry.timestamp}`)
+  return wrong
+}
+/**
+ * trigger-at-kept's "once" (ticket 284, the coordinator's ruling of 2026-12-28: no sleep proves no second run comes):
+ * whether anything is left that could run the timed call again, from exact state, once its run has ended. A timed call
+ * runs only through its timer agent's pending entry (`ShemFunction`'s `run` removes the entry before it dispatches, and
+ * a delivery that finds none returns: Golem's scheduler is at-least-once), so `pending`, every timer agent's pending
+ * map as `timedLook` answers it, must keep no entry naming the call's key; and the worker it ran in must hold one
+ * invocation naming the key, finished, with no queued invocation naming it (as many `PendingAgentInvocation` entries
+ * naming it as started ones). Golem's CLI lists no scheduled invocation before it is due (`golem agent`'s commands:
+ * an agent's metadata and oplog, and `cancel-invocation` for an enqueued one only; a REST listing unverified; G55: none
+ * can be cancelled), so a
+ * run scheduled and not yet due is not seen here; it finds no entry and runs nothing. What is wrong, if anything.
+ */
+export const onceOf = (noteEntries, pending, { key, noteAgent = "the note's worker" }) => {
+  const note = runOfMark(noteEntries, key, undefined, noteAgent)
+  if (note.refusal) return [note.refusal]
+  const wrong = []
+  if (!note.finished) wrong.push(`${noteAgent}'s run of ${key} (from ${note.inv.start.oplogIndex}) has not finished`)
+  const naming = (type) => noteEntries.filter((e) => typeOf(e) === type && textOf(e).includes(key)).length
+  const queued = naming("PendingAgentInvocation") - naming("AgentInvocationStarted")
+  if (queued > 0) wrong.push(`${noteAgent} holds ${queued} queued invocation(s) naming ${key}, not started`)
+  const kept = pending.filter((p) => String(p.wire).includes(key))
+  if (kept.length > 0) wrong.push(`still kept to run again: ${kept.map((p) => `${p.agent} ${p.handle}, at ${new Date(p.at).toISOString()}`).join("; ")}`)
+  return wrong
+}
+/** trigger-at-kept's "once" before: its log counted 4 s after the run ended, which a later second run passes. */
+const onceOld = (entriesLogged) => entriesLogged === 2
+/** trigger-at-kept's judgement before ticket 284: a read of the note's log raced its time, and failed as too slow when
+ *  the read ended past 8.5 s, whatever the call did. */
+const timedRunOld = (readEndedAfter) => readEndedAfter > 8500 ? ["too slow to check before its time"] : []
 const fixture = () => {
   let i = 0
   const base = 1_800_000_000_000
@@ -286,6 +336,30 @@ export const MUTANTS = {
           ["plan and note on one worker: the old mark finds two", /2 invocations of the worker name 9-b/.test(runOfMark(both, "9-b", since).refusal ?? "")],
           ["plan and note on one worker: note's run by its key, interrupted", runOfMark(both, "tk-9-b-2", since).interrupted === true],
           ["plan and note on one worker: plan's run without note's key, finished and not interrupted", (() => { const r = runOfMark(both, "9-b", since, "the worker", { without: "tk-9-b-" }); return r.finished === true && r.interrupted === false })()]
+        ]
+      })(),
+      // (ticket 284: the timed run judged from the two oplogs, `timedRunOf`; plan's run from 1 s to 5 s, delay 9 s)
+      ...(() => {
+        const planLog = [e("Create", 0), ...runOf("9-b", 1_000, false)]
+        const noteAt = (t0) => [e("AgentInvocationStarted", t0, { invocation: { functionInput: [{ argument: { wire: '{"name":"note","argument":{"run":"9-b","n":2},"key":"tk-9-b-2"}' } }] } }), e("AgentInvocationFinished", t0 + 100)]
+        const o = { mark: "9-b", key: "tk-9-b-2", delay: 9_000 }
+        const late = [e("Create", 0), ...noteAt(10_500)]
+        return [
+          ["timed: control, begun after its time and its caller's end", timedRunOf(planLog, late, o).length === 0],
+          ["timed: the same run, read slowly: old refuses it as too slow", timedRunOld(8_824).length === 1],
+          ["timed: begun at once (its time ignored): before its time", timedRunOf(planLog, [e("Create", 0), ...noteAt(5_100)], o).some((w) => w.startsWith("ran before its time"))],
+          ["timed: begun past its time but inside its caller's run: before its caller's end", timedRunOf([e("Create", 0), ...runOf("9-b", 1_000, false).map((x) => x.entry.type === "AgentInvocationFinished" ? { ...x, entry: { ...x.entry, timestamp: new Date(base + 12_000).toISOString() } } : x)], late, o).some((w) => w.startsWith("ran before its caller's run ended"))],
+          ["timed: run twice: caught", /2 invocations of the note's worker name tk-9-b-2/.test(timedRunOf(planLog, [...late, ...noteAt(11_000)], o).join(";"))],
+          ["timed: never run: names its key", /no invocation of the note's worker names tk-9-b-2/.test(timedRunOf(planLog, [e("Create", 0)], o).join(";"))],
+          ["timed: its caller's run unfinished: said", timedRunOf([e("Create", 0), ...runOf("9-b", 1_000, false).slice(0, 2)], late, o).some((w) => /has not finished/.test(w))],
+          // (its "once", `onceOf`: nothing left that could run it again)
+          ["once: control, nothing left", onceOf(late, [{ agent: "ShemFunction(\"timers-3\")", handle: "ft-t-other", at: base, wire: '{"key":"tk-9-c-1"}' }], o).length === 0],
+          ["once: a second run kept to come later: still kept", onceOf(late, [{ agent: "ShemFunction(\"timers-3\")", handle: "ft-t-late", at: base + 16_000, wire: '{"name":"note","key":"tk-9-b-2"}' }], o).some((w) => w.startsWith("still kept to run again"))],
+          ["once: the same, its log counted 4 s on: old passes it", onceOld(2)],
+          ["once: a second delivery queued on its worker: queued", (() => { const pend = (t) => e("PendingAgentInvocation", t, { invocation: { functionInput: [{ argument: { wire: '{"key":"tk-9-b-2"}' } }] } }); return onceOf([e("Create", 0), pend(10_400), ...noteAt(10_500), pend(11_000)], [], o) })().some((w) => /queued invocation/.test(w))],
+          ["once: its pending entry started: nothing queued", onceOf([e("Create", 0), e("PendingAgentInvocation", 10_400, { invocation: { functionInput: [{ argument: { wire: '{"key":"tk-9-b-2"}' } }] } }), ...noteAt(10_500)], [], o).length === 0],
+          ["once: its run not finished: said", onceOf([e("Create", 0), noteAt(10_500)[0]], [], o).some((w) => /has not finished/.test(w))],
+          ["once: run twice: caught", /2 invocations of the note's worker name tk-9-b-2/.test(onceOf([...late, ...noteAt(11_000)], [], o).join(";"))]
         ]
       })()
     ]

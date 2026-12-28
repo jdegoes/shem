@@ -714,10 +714,21 @@ those built, so one built only inside another implementation's Layer, or
 intercepted, runs as the caller saw it), with the caller's idempotency
 key; a failure is logged. `scripts/trigger-at.mjs` checks it
 (`trigger-at-kept`: it runs once, with its key, at its time, after its
-caller's agent was deleted; `trigger-at-crash`: a run whose worker is
-interrupted while it waits inside its invocation, and then resumed, is
-carried on to its end, the interruption proven on that worker by the
-`Interrupted` entry in its own oplog). Run b's invocation is found by
+caller's run has ended, judged once both runs are over from their
+workers' oplogs by the server's own times: the note's run begins no
+earlier than `plan`'s run's start plus the delay, and after that run
+finished, so no read has to beat the call's time; and it ran once:
+no sleep before the count, but nothing left that could run it again,
+no timer agent keeping an entry naming its key and its worker holding
+one finished run and nothing queued for it. Golem's CLI lists no
+scheduled invocation before it is due (a REST listing is unverified),
+so a run scheduled and not yet due is not seen, and finding no entry it
+runs nothing (ticket 284; mutants `timed-at-once` and
+`timed-run-late`); `trigger-at-crash`, judged once the same way: a run
+whose worker is interrupted while it waits inside its invocation, and
+then resumed, is carried on to its end, the interruption proven on
+that worker by the `Interrupted` entry in its own oplog). Run b's
+invocation is found by
 `note`'s own key (`tk-<run>-b-2`), and the caller's `plan` by its run
 without that key, since a pooled worker may run both and both name the
 run (decision 688). When the run does not end, the
@@ -3553,8 +3564,13 @@ actor's agent (`golem agent interrupt`), so Golem queues what is sent to
 it and starts none of it. The check reads the agent's oplog until the
 router holds 7 unapplied with an ask queued, so that it may send no
 more, and fails if it ever reads more than 7. Then it resumes the agent,
-and all 10 come back in order. A client that reads nothing holds back
-its own request at Golem's gateway after a few elements, whatever the
+and all 10 come back in order. `pour` never answers, so the response
+must still be open then. The client then leaves, having read what it
+wanted. Within 20 s the actor must serve no call, watch no reader and
+have no `~watch` timer: Golem's 2 s session cleanup, then two of the
+watch's looks, each its 8 s gap plus decision 681's 1 s (ticket 279).
+A client that reads nothing holds back its own request at Golem's
+gateway after a few elements, whatever the
 router does. IB-G2 sends it 30 from a
 worker that reads one, and the worker pulls at most 16. IB-G3 sends a
 function call that takes one and then waits for its gate; the worker
@@ -3562,7 +3578,8 @@ pulls at most 9, then all 30 once the gate opens. IB-G4 sends the same
 over HTTP, and the body is read no further than 9 and 4 for the buffers
 between. Its mutants (`scripts/input-bound-mutants.mjs`) are
 `router-unbounded`, `port-not-applies`, `inwait-not-parked`,
-`taken-at-read` and `router-fn-unbounded`. An actor's own calls are
+`taken-at-read`, `router-fn-unbounded` and `watch-blind` (the watch
+reads no reader, so the call is never over). An actor's own calls are
 bounded in ticket 111's next stage.
 
 ### Disconnects

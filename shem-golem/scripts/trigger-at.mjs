@@ -11,7 +11,8 @@ import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"
 import { items } from "./oplog-items.mjs"
 import { deleting, skipUnlessDeleting } from "./deletion.mjs"
-import { runOfMark } from "./call-judges.mjs"
+import { onceOf, runOfMark, timedRunOf } from "./call-judges.mjs"
+import { answerOf, envelope } from "./envelope.mjs"
 
 const [run, component] = process.argv.slice(2)
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -37,6 +38,15 @@ const log = (tag) => {
   if (line === undefined) throw new Error(`no result in: ${out.slice(0, 300)}`)
   return JSON.parse(JSON.parse(line).resultJson.value.value)
 }
+/** Every timed call the main component keeps for later (decision 599): each of its 16 timer agents'
+ *  (`ShemFunction("timers-<i>")`, `TIMER_AGENTS` in src/shem-golem.ts) pending map, read by its `timedLook`:
+ *  `{ agent, handle, at, wire }` (as deploys.mjs's `timedPending` reads them). */
+const timedPending = () => Array.from({ length: 16 }, (_, i) => `ShemFunction("timers-${i}")`).flatMap((agent) => {
+  const out = execFileSync("golem", ["agent", "invoke", "-L", "--format", "json", agent, "timedLook", ...envelope({})], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+  const line = out.split("\n").find((l) => l.includes('"$type":"agent.invoke"'))
+  if (line === undefined) throw new Error(`${agent} timedLook: no result in: ${out.slice(0, 300)}`)
+  return Object.entries(JSON.parse(answerOf(JSON.parse(line).resultJson.value))).map(([handle, e]) => ({ agent, handle, at: e.at, wire: e.wire }))
+})
 /** An agent's whole oplog, through Golem's REST API (paged by its cursor); a read that fails throws, naming it. */
 const oplogOf = async (agent) => {
   const all = []
@@ -63,26 +73,31 @@ const until = async (what, ms, f) => {
 let heldWorker
 // runs once, with its key, at its time, after the run that triggered it has ended (its agent deleted, with deletion on)
 await check("trigger-at-kept", async () => {
-  const started = Date.now()
   const caller = await plan("a", 1, 9000, 0)
   if (!caller.startsWith("ShemFunction(")) throw new Error(`plan answered ${caller}`)
-  // (the precondition: nothing of the caller's is left running when the run comes: its run of `plan`, found in its
-  // pooled worker's oplog by its tag, finished. The worker itself is reused and never deleted, decision 598, so neither
-  // its deletion nor its being Idle says anything of this call: scripts/call-judges.mjs's runOfMark)
-  let seen
-  await until(`its caller's run of plan (${run}-a) in ${caller} had not finished`, 8000, async () => { seen = runOfMark(await oplogOf(caller), `${run}-a`, undefined, caller, { without: `tk-${run}-a-` }); return seen.finished === true })
-    .catch((e) => { throw new Error(`${e.message}${seen?.refusal ? `: ${seen.refusal}` : ""}`) })
-  const early = log("a")
-  // (a log read that ended past its time says nothing of a run before it: seen beside a CPU hog, 2026-12-14, a run at
-  // its time taken for one before it, its caller's deletion and the read slow)
-  const checked = Date.now() - started
-  if (checked > 8500) throw new Error(`too slow to check before its time: its log read ${checked} ms after the plan was asked for, its time 9000 ms after (a bound for a server running nothing else)`)
-  if (early.length !== 0) throw new Error(`ran before its time: ${JSON.stringify(early)}`)
   await until("it did not run", 25000, async () => log("a").some((e) => e.done))
-  await sleep(4000)
+  // (once: nothing left that could run it again, from exact state, then its runs counted by its key (ticket 284: a 4 s
+  // sleep before the count proved nothing of a run coming later, the mutant `timed-run-late`): no timer agent keeps an
+  // entry naming its key, and its worker holds its one run, finished, and nothing queued naming it (onceOf). Golem
+  // CLI lists no scheduled invocation before it is due (G55; a REST listing unverified), so what this proves is: ran once by its end, and nothing kept
+  // or queued that could run it again)
+  const ran = log("a")
+  const noteAgent = ran[0]?.agent
+  if (typeof noteAgent !== "string") throw new Error(`no worker in its log: ${JSON.stringify(ran)}`)
+  // (its log's last entry is written inside its run: the run's end in its worker's oplog waited for, as a state)
+  await until(`its run (tk-${run}-a-1) in ${noteAgent} had not finished`, 25000, async () => { const r = runOfMark(await oplogOf(noteAgent), `tk-${run}-a-1`, undefined, noteAgent); return r.finished === true || /invocations of .* name/.test(r.refusal ?? "") })
+  const left = onceOf(await oplogOf(noteAgent), timedPending(), { key: `tk-${run}-a-1`, noteAgent })
+  if (left.length > 0) throw new Error(`not once: ${left.join("; ")}`)
   const es = log("a")
-  if (Date.now() - started < 9000) throw new Error("ran before its time")
   if (es.length !== 2 || es[0].done || !es[1].done || es.some((e) => e.n !== 1 || e.key !== `tk-${run}-a-1`)) throw new Error(`ran otherwise than once with its key: ${JSON.stringify(es)}`)
+  // (ticket 284: at its time and after its caller's run ended, judged once both runs are over from their workers'
+  // oplogs, by the server's own times (call-judges.mjs's timedRunOf): its run of `plan` found in its pooled worker's
+  // oplog by its tag, finished (the worker is reused and never deleted, decision 598, so neither its deletion nor its
+  // being Idle says anything of this call), and the note's run, by its key, begun no earlier than that run's start plus
+  // the delay, and after it finished. A read of the note's log before its time raced the time, and a loaded machine's
+  // read lost the race: "too slow to check before its time", 8824 ms, ticket 279's verdict, 2026-12-28)
+  const wrong = timedRunOf(await oplogOf(caller), await oplogOf(es[0].agent), { mark: `${run}-a`, key: `tk-${run}-a-1`, delay: 9000, planAgent: caller, noteAgent: es[0].agent })
+  if (wrong.length > 0) throw new Error(wrong.join("; "))
   // (on one of its component's pooled workers, decisions 598 and 599: its caller's own, a pooled worker too, may be
   // the one, its run long over)
   if (!/^ShemFunction\("w-3-\d+-\d+"\)$/.test(es[0].agent)) throw new Error(`ran in ${es[0].agent}, not a pooled worker`)
@@ -154,7 +169,10 @@ await check("trigger-at-crash", async () => {
   if (back.status !== 200) throw new Error(`its resume answered ${back.status}: ${(await back.text()).slice(0, 200)}`)
   await until("it did not end after its worker was interrupted and resumed", 30000, async () => log("b").some((e) => e.done))
     .catch(async (e) => { await saidStuck(first.agent, atResume); throw e })
-  await sleep(3000)
+  // (once, as trigger-at-kept's: nothing kept or queued that could run it again, then its runs counted; no sleep)
+  await until(`its run (tk-${run}-b-2) in ${first.agent} had not finished`, 25000, async () => { const r = runOfMark(await oplogOf(first.agent), `tk-${run}-b-2`, undefined, first.agent); return r.finished === true || /invocations of .* name/.test(r.refusal ?? "") })
+  const left = onceOf(await oplogOf(first.agent), timedPending(), { key: `tk-${run}-b-2`, noteAgent: first.agent })
+  if (left.length > 0) throw new Error(`not once: ${left.join("; ")}`)
   const es = log("b")
   const done = es.filter((e) => e.done)
   if (done.length !== 1 || es.some((e) => e.n !== 2 || e.key !== `tk-${run}-b-2` || e.agent !== first.agent)) throw new Error(`a crashed run did not end once with its key: ${JSON.stringify(es)}`)

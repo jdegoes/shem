@@ -10,7 +10,9 @@
 // - `taken-at-read`: a function's worker says its run took each element as it reads it from the input slot, not as the
 //   run takes it (IB-G3: the sender pulled past 9, the slot never holding 7 untaken);
 // - `router-fn-unbounded`: a router sends a function call each element as the body gives it (IB-G4: its input slot
-//   held past 7 untaken, or the router read past 9 from the body).
+//   held past 7 untaken, or the router read past 9 from the body);
+// - `watch-blind`: an actor's watch reads none of its readers (IB-G1, ticket 279: its client gone, the call is never
+//   over at the actor, which serves it and arms its watch for good).
 //   node scripts/input-bound-mutants.mjs <mutant>    applies it
 //   node scripts/input-bound-mutants.mjs --check     each mutant's line found once (test.sh's setup part)
 //   node scripts/input-bound-mutants.mjs --judge <mutant> <log>   the verdict on a run of input-bound.mjs with it
@@ -29,14 +31,16 @@ const MUTANTS = {
   "port-not-applies": ["      ...(o.inwait !== undefined ? {\n        applies: true as const,", "      ...(o.inwait === null ? {\n        applies: true as const,"],
   "inwait-not-parked": ["        if (retried === undefined && (s.parked ?? []).some((q) => q.key === iw.handle)) return yield* park(wire, iw.handle, {}, undefined)\n", ""],
   "taken-at-read": ["for (const e of sent.elements) input.offer(fromJson(e), () => { taken++ })", "for (const e of sent.elements) { input.offer(fromJson(e)); taken++ }"],
-  "router-fn-unbounded": ["(value) => inMeter.send(value, sendToCall(input!, value, false))", "(value) => sendToCall(input!, value, false)"]
+  "router-fn-unbounded": ["(value) => inMeter.send(value, sendToCall(input!, value, false))", "(value) => sendToCall(input!, value, false)"],
+  "watch-blind": ["for (const [handle, r] of Object.entries(s0.readers ?? {})) {", "for (const [handle, r] of Object.entries({} as NonNullable<typeof s0.readers>)) {"]
 }
 const JUDGED = {
   "router-unbounded": { check: "IB-G1 over HTTP", expect: ["of the actor's input unapplied, past 7"], exact: ["IB-G1 over HTTP, the router sends an actor no more than it has room for"] },
   "port-not-applies": { check: "IB-G2 a sender", expect: ["past the bound"], exact: ["IB-G2 a sender in a function's worker sends an actor no more than it has room for"] },
   "inwait-not-parked": { check: "IB-G2 a sender", expect: ["past the bound"], exact: ["IB-G2 a sender in a function's worker sends an actor no more than it has room for"] },
   "taken-at-read": { check: "IB-G3 a sender", expect: ["past the bound"], exact: ["IB-G3 a sender in a function's worker sends a function call no more than its run has taken and room for"] },
-  "router-fn-unbounded": { check: "IB-G4 over HTTP", expect: ["past the bound"], exact: ["IB-G4 over HTTP, the router sends a function call no more than its run has taken and room for"] }
+  "router-fn-unbounded": { check: "IB-G4 over HTTP", expect: ["past the bound"], exact: ["IB-G4 over HTTP, the router sends a function call no more than its run has taken and room for"] },
+  "watch-blind": { check: "IB-G1 over HTTP", expect: ["not over at the actor"], exact: ["IB-G1 over HTTP, the router sends an actor no more than it has room for"] }
 }
 const file = new URL("../src/shem-golem.ts", import.meta.url)
 const source = readFileSync(file, "utf8")

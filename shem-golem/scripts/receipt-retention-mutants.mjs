@@ -260,6 +260,11 @@
 // - `timed-arm-unscheduled`: a timed worker's `run` is never scheduled (deploys.mjs's DG9: neither kept call runs);
 // - `table-bounds-unread`: an actor's transport gives its host no `tableBounds`, as before ticket 118's stage 5 A2;
 // - `table-bounds-option-ignored`: `host`'s `callTableBounds` read as the defaults.
+// - `timed-at-once` (ticket 284): a timed function call's `run` scheduled now, its time ignored (trigger-at.mjs's
+//   trigger-at-kept, judged from the two runs' oplogs: "ran before its time").
+// - `timed-run-late` (ticket 284): a timer agent's run of a timed call keeps a second run of it, under a handle of its
+//   own, 60 s on, and schedules it (trigger-at.mjs's trigger-at-kept: "still kept to run again", where a 4 s sleep
+//   before the count passed it).
 //   Each leaves the other component's table at the defaults, so it fails exactly the checks that read the bounds
 //   (`exact`): same-key.mjs's GSK4 (the window of 2 not kept, the evicted key heard again), GSK9 both ways (an end
 //   of more than 256 bytes kept, not "ran") and GSK10 (an actor's request first sent below the watermark run).
@@ -413,6 +418,10 @@ const MUTANTS = {
   "table-bounds-unread": ["            now: () => Date.now(),\n            tableBounds: () => tableBounds\n", "            now: () => Date.now()\n"],
   "table-bounds-option-ignored": ["    try { return checkTableBounds({ ...DEFAULT_TABLE_BOUNDS, ...b }) }", "    try { return checkTableBounds({ ...DEFAULT_TABLE_BOUNDS }) }"],
   "mid-call-unbounded": ["    || (x.end !== undefined && x.end !== null) || x.heldEnd !== undefined || now - x.writerSeen < MID_CALL_BOUND) return x", "    || (true as boolean)) return x"],
+  // (ticket 284: a timed call run at once, its time ignored: trigger-at.mjs's trigger-at-kept)
+  "timed-at-once": ["    const when = Math.max(Math.ceil(at), 0)\n", "    const when = Math.max(Math.ceil(Date.now()), 0)\n"],
+  // (ticket 284: a second run of a timed call kept and scheduled 60 s on: trigger-at.mjs's trigger-at-kept)
+  "timed-run-late": ["          yield* Ref.set(timedState, { ...x, pending: rest })\n          const { timed: _t, ...due } = call\n", "          const lateH = `${call.handle}-late`, lateWire = toJson({ ...call, handle: lateH, late: true }), lateFirst = (call as { readonly late?: boolean }).late !== true\n          yield* Ref.set(timedState, { ...x, pending: lateFirst ? { ...rest, [lateH]: { at: Date.now() + 60_000, wire: lateWire, kept: Date.now() } } : rest })\n          if (lateFirst) { const lid = process.env.GOLEM_AGENT_ID ?? \"\"; yield* rearmTimed(JSON.parse(lid.slice(lid.indexOf(\"(\") + 1, -1)) as string, [lateWire], Date.now() + 60_000) }\n          const { timed: _t, ...due } = call\n"],
 }
 /**
  * Each mutant's own check, and the words its failure must say (ticket 32's runner audit): `check`, the check's name as
@@ -566,6 +575,8 @@ const JUDGED = {
   "fence-late": { check: "LS-1", expect: ["fenced as of"], exact: null },
   "sink-unlisted": { check: "golem-calls-queued", expect: ["listed (seen:"], exact: null },
   "actor-watch-not-life": { check: "MC-7", expect: ["answered 500"], exact: null },
+  "timed-at-once": { check: "trigger-at-kept", expect: ["ran before its time"], exact: ["trigger-at-kept"], recorded: "/Users/john/.tmp/agent-a823-logs/t284/s284c/mut/timed-at-once.out" },
+  "timed-run-late": { check: "trigger-at-kept", expect: ["still kept to run again"], exact: ["trigger-at-crash","trigger-at-kept"], recorded: "/Users/john/.tmp/agent-a823-logs/t284/s284c/mut/timed-run-late.out" },
 }
 /** A run's verdict on `check`, from its log's result lines: the `not ok` line and those after it up to the next result. */
 const verdictOf = (log, check) => {
