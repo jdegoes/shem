@@ -4055,19 +4055,21 @@ slow polls in, and making an agent is a host call that held the
 router's whole instance for 20 s on that loaded server. So its caller's
 lease lapsed, and the inbox fenced its live call (ticket 139). On a
 slow server even a write into a log that is there took about 1 s, so
-each slow poll made the next one slow. Now a router keeps its slow
-polls in memory and writes them only once the poll that carries its
-call's end has answered (`keepSlowPolls`). It never writes them while
-it holds the call, and a router stopped before its end keeps none.
+each slow poll made the next one slow. A router then kept its slow
+polls in memory and wrote them once the poll that carries its call's
+end had answered, but one whose client left first lost them (MC-11,
+ticket 163). Now a router hands each slow poll to a sender as it
+answers (`keepSlow`, protocol 13, decision 861), as it hands off a
+failure, and the sender writes it. The router writes none.
 `golem-server.mjs` makes the logs after its deploy, so that the write
-at the end makes no agent either. MC-3 slows a poll by holding the
-inbox 2.5 s (`hold`, traced) and checks that the call answers. It also
-checks that each slow poll of that inbox that the logs keep was written
-no sooner than the end's poll was asked. Its call goes in MC-1's
-inbox, which exists by then: in one run, Golem took 9 s to 17 s to make
-each of a fresh inbox, claim agent and worker. The live mutant
-`poll-slow-mid-call` writes each slow poll at once: "written while the
-router held its call".
+makes no agent either. MC-3 slows a poll by holding the inbox 2.5 s
+(`hold`, traced) and checks that the call answers and its slow poll
+reaches its log. Its call goes in MC-1's inbox, which exists by then:
+in one run, Golem took 9 s to 17 s to make each of a fresh inbox,
+claim agent and worker. MC-11 makes a poll slow the same way and has
+the client leave after the slow poll has answered; the slow poll must
+still reach its log. The live mutant `poll-slow-kept-for-later` keeps
+it for the end: "the slow poll was lost when its client left".
 
 MC-4 (ticket 144, decision 776) is a call from a worker: the router
 calls `fnvia` (`src/app.ts`), whose run calls `fnfreeze`. That run is

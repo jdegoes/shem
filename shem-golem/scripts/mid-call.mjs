@@ -9,7 +9,7 @@
 //   inbox's own).
 // - MC-2: the control, at the same time: a router's call of `fnsleep` that sleeps BOUND + 12 s, its worker live (its
 //   watch looks at the lease every `IN_RUN_CAP` at most), answers 200 with its result: never cut.
-// - MC-3: a router keeps a slow poll only once its call's end is in (below; live mutant `poll-slow-mid-call`).
+// - MC-3: a router's slow poll reaches its log, and the call answers: MC-11's control, its client staying (below).
 // - MC-4 (ticket 144, decision 776): a caller in a function's worker (`fnvia`, src/app.ts) calls `fnfreeze`, whose run
 //   is busy in its own code from its first instant, before its watch's first lease read (about 3.5 s in): the call is
 //   taken for lost at the bound all the same, armed at its begin (its worker's lease read before the run), and the
@@ -42,6 +42,8 @@
 //   `FIRST_START` (60 s), the longest one awaited host call of a turn may lawfully take, so each silence between the
 //   turn's signs of life (one before each host call, src/turn-beat.ts) is the longest a live turn has, within `BEAT`.
 //   Live mutant `turn-beat-dropped` (a turn's sign of life only at its start, as 144 (b) had it): "answered 500".
+// - MC-11 (ticket 163): a router's slow poll reaches its log when its client leaves before the call ends (below; live
+//   mutant `poll-slow-kept-for-later`).
 // Live mutant `mid-call-unbounded` (scripts/receipt-retention-mutants.mjs: `writerLost` never fires): MC-1 answers
 // only once the freeze ends, 200, "the frozen call was not taken as lost". The offline rule's own cases and mutants
 // are scripts/mid-call-check.mjs's (setup part).
@@ -260,13 +262,13 @@ const [frozen, slept, viaFrozen, viaSlept, actorFrozen, actorSlept, submittedFro
   else console.log(`# mid-call: the turn of two held sends answered ${shown(said)} after ${turnSends.ms} ms`)
   say(`MC-10 a router's actor call whose one turn sends two wires, each held ${TURN_HOLD / 1000} s, live, is never cut`, wrong)
 }
-// MC-3 (ticket 139, decision 774): a router writes nothing for a slow poll while it holds the call, only once the poll
-// that carries its end has answered. In run r2 each router, its poll slow, made the ShemLog it keeps slow polls in: a
-// host call that held it 20 s, until its caller's lease lapsed and its live call was fenced; and in run mc-d2 a write
+// MC-3 (tickets 139 and 163, decision 774 as amended): a router writes nothing for a slow poll; it hands each to its
+// sender as it answers, which writes it. In run r2 each router, its poll slow, made the ShemLog it keeps slow polls in:
+// a host call that held it 20 s, until its caller's lease lapsed and its live call was fenced; and in run mc-d2 a write
 // into a log that was there took about 1 s on a slow server, each slow poll making the next one slow. Here a poll is
-// made slow (its inbox's queue held 2.5 s, `hold`, traced), the call must answer, and each slow poll of its inbox that
-// the logs keep (golem-server.mjs reads them, `poll-slow-<k>s` for each power of two) must have been written no sooner
-// than the end's poll was asked (the trace's `x-shem-trace-t0` and its `poll <n>: asked`).
+// made slow (its inbox's queue held 2.5 s, `hold`, traced), the call must answer, and a slow poll of its inbox must be
+// in the logs (golem-server.mjs reads them, `poll-slow-<k>s` for each power of two): MC-11's control, its client
+// staying to the end.
 const cli = (args) => new Promise((resolve) => execFile("golem", args, { encoding: "utf8", timeout: 60_000 }, (e, out, err) => resolve({ ok: !e, out: `${out ?? ""}${err ?? ""}` })))
 {
   // (its call in MC-1's and MC-2's pool inbox and claim agent, made by then: in run mc-d2 a fresh inbox, claim agent
@@ -287,9 +289,8 @@ const cli = (args) => new Promise((resolve) => execFile("golem", args, { encodin
     if (m) { (acc[m[1]] ??= {})[m[2]] = t; if (m[3]) acc[m[1]].end = true }
     return acc }, {})
   const slowest = Math.max(0, ...Object.values(polls).map((p) => (p.answered ?? 0) - (p.asked ?? 0)))
-  const endAsked = Object.values(polls).find((p) => p.end)?.asked
   if (slowest < 1_000) wrong.push(`HARNESS: no poll took 1 s or more (the slowest ${slowest} ms): the case was not made`)
-  if (!Number.isFinite(t0) || endAsked === undefined) wrong.push(`HARNESS: the trace has no t0 or no poll with the end`)
+  if (!Number.isFinite(t0)) wrong.push(`HARNESS: the trace has no t0`)
   else {
     const kept = []
     for (const name of logs) {
@@ -297,9 +298,83 @@ const cli = (args) => new Promise((resolve) => execFile("golem", args, { encodin
       try { for (const e of JSON.parse(got).entries ?? []) if (String(e.agent).includes(`pool-3-${n}"`) && Number(e.at) >= t0) kept.push({ name, at: Number(e.at) - t0, ms: Number(e.text) }) }
       catch { wrong.push(`HARNESS: ShemLog ${name} not read: ${got.slice(0, 200)}`) }
     }
-    if (kept.length === 0) wrong.push(`HARNESS: no slow poll of ${inbox} kept (the slowest ${slowest} ms): the case was not made`)
-    for (const k of kept) if (k.at < endAsked) wrong.push(`a slow poll (${k.ms} ms, ShemLog ${k.name}) was written while the router held its call, ${k.at} ms in, before the end's poll was asked at ${endAsked} ms`)
+    if (kept.length === 0 && slowest >= 1_000) wrong.push(`no slow poll of ${inbox} reached its log (the slowest ${slowest} ms)`)
   }
-  say(`MC-3 a router keeps a slow poll only once its call's end is in, never while it holds the call, and the call answers`, wrong)
+  say(`MC-3 a router's slow poll reaches its log, handed to its sender, and the call answers`, wrong)
+}
+// MC-11 (ticket 163): a router's slow poll reaches its log when its client leaves before the call ends. A router that
+// kept its slow polls in memory, to write them once the poll that carries its call's end had answered, lost them when
+// its client left first (this check on 750fd8e0): Golem ends a router whose client has left without running its
+// finalizers (G53). A router now hands each to its sender as it answers (MC-3). Live mutant `poll-slow-kept-for-later`
+// (the keep for later): "the slow poll was lost when its client left". Here a
+// router's call of `fnsleep` (LEFT_SLEEP ms) has a poll made slow as MC-3's is: its inbox held LEFT_HOLD ms by an
+// awaited `hold`, which returns once the hold is over. The inbox ran no poll for the hold's whole time (its `lastPoll`
+// before the hold and after it, each its own time), so the router's poll asked during it waited at least the hold
+// less one round of the router's polling (`POLL_MAX`), over `POLL_SLOW`: slow. Once the inbox has run a poll after
+// that one (the router asks its next poll only after the slow one has answered, and hands the slow one off as it answers),
+// the client leaves. Then the call is watched by its inbox's state until one of its two ends: its slot freed, its
+// reader's `close` the router's last word after its end, or its caller taken as gone (`keptUntil`: no poll for
+// `CALLER_LEASE`). Either way the slow poll must be in a log `poll-slow-<k>s`, by its inbox's name, at or after the
+// call began. Bounds, each a term of the source: the call polled within `REQUEST_BUDGET` (ROUTER_BEGIN: a router's
+// call not begun by then is fenced and answered); an end within ROUTER_BEGIN + LEFT_SLEEP (the run's own time, the
+// client leaving inside it) + `CALLER_LEASE` (the lease a caller gone lapses by) from the call's start. The wait for
+// the poll after the slow one has no derived term: the hang guard covers it (`sayWhileQuiet`, test.sh's `checked`).
+{
+  const LEFT_SLEEP = 12_000, LEFT_HOLD = 2_500
+  const POLL_MAX = bound("POLL_MAX"), POLL_SLOW = bound("POLL_SLOW"), CALLER_LEASE = bound("CALLER_LEASE")
+  const key = (() => { for (let i = 0; ; i++) if (bucket(`mc-${run}-left-${i}`) === bucket(together[0])) return `mc-${run}-left-${i}` })()
+  const wrong = [], n = bucket(key), inbox = `pool-3-${n}`, handle = `http-${key}`
+  const logs = Array.from({ length: 10 }, (_, i) => `poll-slow-${2 ** i}s`)
+  const look = () => held(inbox, handle)
+  const leave = new AbortController(), t0 = Date.now()
+  let answered = false
+  const call = fetch(`${base}/fn/fnsleep`, { method: "POST", body: JSON.stringify({ run: `mc-${run}-left`, millis: LEFT_SLEEP, step: 0 }),
+    headers: { "content-type": "application/json", "x-shem-test-handle": key }, signal: leave.signal }).then((r) => { answered = true; return `answered ${r.status}` }, (e) => `${e?.name ?? e}`)
+  // (its call polled: its slot found, a poll run)
+  let h = null
+  for (const by = t0 + ROUTER_BEGIN; Date.now() < by; ) { h = await look(); if (h !== null && h.error === undefined && h.lastPoll > 0) break }
+  if (h === null || h.error !== undefined || !(h.lastPoll > 0)) wrong.push(`HARNESS: the call was never polled within ROUTER_BEGIN (${ROUTER_BEGIN} ms): ${JSON.stringify(h)}`)
+  else {
+    const before = h.lastPoll
+    const hold = await cli(["agent", "invoke", "-L", "--no-stream", `ShemInbox(${JSON.stringify(inbox)})`, "hold", String(LEFT_HOLD)])
+    const after = await look()
+    if (!hold.ok) wrong.push(`HARNESS: the hold of ${inbox} failed: ${hold.out.replace(/\s+/g, " ").slice(-200)}`)
+    else if (after === null || after.error !== undefined) wrong.push(`HARNESS: the call's slot is gone after the hold: ${JSON.stringify(after)}`)
+    else if (after.lastPoll - before < LEFT_HOLD) wrong.push(`HARNESS: the inbox ran a poll during the hold (${after.lastPoll - before} ms between polls, the hold ${LEFT_HOLD} ms): no poll was made slow`)
+    else if (LEFT_HOLD - POLL_MAX < POLL_SLOW) wrong.push(`HARNESS: the hold less a round of polling (${LEFT_HOLD - POLL_MAX} ms) is under POLL_SLOW (${POLL_SLOW} ms)`)
+    else {
+      // (a poll run after the slow one: the slow one has answered, and is handed off)
+      let next = after
+      while (next !== null && next.error === undefined && next.lastPoll <= after.lastPoll) next = await look()
+      if (next === null || next.error !== undefined) wrong.push(`HARNESS: the call's slot was gone, or not read, before a poll after the slow one: ${JSON.stringify(next)}`)
+      else if (answered) wrong.push(`HARNESS: the call answered before its client could leave: the case was not made`)
+      else {
+        leave.abort()
+        const leftAt = Date.now() - t0
+        console.log(`# mid-call: MC-11's client left ${leftAt} ms in (the slow poll's inbox ran no poll for ${after.lastPoll - before} ms)`)
+        // (the call's end, as its inbox shows it: its slot freed, or its caller taken as gone)
+        let last = next, end
+        const endBy = ROUTER_BEGIN + LEFT_SLEEP + CALLER_LEASE
+        for (const by = t0 + endBy; Date.now() < by; ) {
+          const x = await look()
+          if (x === null) { end = "its slot freed: its router closed it after its end"; break }
+          if (x.error === undefined) { last = x; if (x.keptUntil !== undefined) { end = `its caller taken as gone (no poll for ${CALLER_LEASE} ms): its last poll ${x.lastPoll - t0 - leftAt} ms after the client left`; break } }
+        }
+        if (end === undefined) wrong.push(`the call reached neither end within ROUTER_BEGIN + LEFT_SLEEP + CALLER_LEASE (${endBy} ms) of its start: ${JSON.stringify(last)}`)
+        else {
+          console.log(`# mid-call: MC-11's call: ${end}; its client heard ${await call}`)
+          const kept = []
+          for (const name of logs) {
+            const got = await fetch(`${base}/~log/${name}`, { method: "POST", signal: AbortSignal.timeout(60_000) }).then((x) => x.text()).catch((e) => `${e}`)
+            try { for (const e of JSON.parse(got).entries ?? []) if (String(e.agent).includes(`${inbox}"`) && Number(e.at) >= t0) kept.push({ name, ms: Number(e.text) }) }
+            catch { wrong.push(`HARNESS: ShemLog ${name} not read: ${got.slice(0, 200)}`) }
+          }
+          if (kept.length === 0) wrong.push(`the slow poll was lost when its client left (${end}): no poll of ${inbox} is in a log poll-slow-<k>s`)
+          else console.log(`# mid-call: MC-11's slow polls kept: ${kept.map((k) => `${k.ms} ms in ${k.name}`).join(", ")}`)
+        }
+      }
+    }
+  }
+  say(`MC-11 a router's slow poll reaches its log when its client leaves before the call ends`, wrong)
 }
 process.exit(failed ? 1 : 0)

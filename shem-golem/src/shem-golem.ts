@@ -3006,6 +3006,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       deliver: method({ input: B.sender.deliver, success: Schema.String, description: "Sends a wire to an actor's agent (its type, and its agent's key): \"\", or why it could not" }),
       complete: method({ input: B.sender.complete, success: Schema.String, description: "Completes the promise a function's worker awaits for room, with what its caller has read: \"\", or why it could not" }),
       keep: method({ input: B.sender.keep, success: Schema.String, description: "Writes a failure a router met while it held a call into the log fork-failed, for the router: \"\"" }),
+      keepSlow: method({ input: B.sender.keepSlow, success: Schema.String, description: "Writes a router's slow poll into its log poll-slow-<k>s, for the router (traced only): \"\"" }),
       run: method({ input: B.sender.run, success: Schema.String, description: "Sends a function call's run to its new worker, by trigger: \"\", or why it could not" }),
       create: method({ input: B.sender.create, success: Schema.String, description: "Has the creator make an actor's agent, by trigger, and looks for it: \"\", or why it is not there" }),
       makeInbox: method({ input: B.sender.makeInbox, success: Schema.String, description: "Has the creator make a call's inbox, by trigger, and looks for it: \"\", or why it is not there" })
@@ -3030,6 +3031,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // (a router's failure met while it held a call, `heldFailed`: written into the log here, a host call that holds
       // this sender and makes the log on its first use, never the router; it never fails, `forkKept`)
       keep: ({ text }: { text: string }) => Effect.as(forkKept(text), ""),
+      // (a router's slow poll, `handOffSlow`: written into its log here, for the same reason; it never fails)
+      keepSlow: ({ who, ms }: { who: string; ms: number }) => Effect.as(slowKept(who, ms), ""),
       run: ({ handle, wire }: { handle: string; wire: string }) =>
         Effect.scoped(Effect.flatMap(selfHolder, (sentBy) => Effect.flatMap(ShemFunction.client.get({ handle }), (worker: any) => worker.run.trigger({ wire: toJson({ ...(fromJson(wire) as object), sentBy }) })))).pipe(
           Effect.as(""), Effect.catchCause((cause) => Effect.succeed(`could not send the run of ${handle}: ${Cause.pretty(cause).slice(0, 1000)}`))),
@@ -5665,6 +5668,14 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     return Effect.scoped(Effect.flatMap(ShemLog.client.get({ name: "fork-failed" }), (c: any) => c.record.trigger({ at: Date.now(), agent: process.env.GOLEM_AGENT_ID ?? "", text }))).pipe(
       Effect.catchCause((c) => Effect.logError(`shem-golem: could not keep a forked fiber's failure in the log: ${Cause.pretty(c).split("\n")[0]}`)))
   }) as Effect.Effect<void>
+  /** A slow poll written into its log, ShemLog `poll-slow-<k>s`, `k` the power of two of whole seconds at or below it
+   *  (each log keeps its latest `LOG_KEPT`, so the slowest is never pushed out by faster ones), for the measure of
+   *  `POLL_BOUND`: a trigger, a host call that holds this agent's instance until Golem has dispatched it; a failure is
+   *  ignored (traced only, a diagnostic). The logs are made by golem-server.mjs after its deploy. Written by a sender
+   *  for a router (`handOffSlow`), never by the router. */
+  const slowKept = (who: string, ms: number): Effect.Effect<void> =>
+    Effect.ignore(Effect.scoped(Effect.flatMap(ShemLog.client.get({ name: `poll-slow-${2 ** Math.floor(Math.log2(ms / 1000))}s` }),
+      (c: any) => c.record.trigger({ at: Date.now(), agent: who, text: String(ms) })))) as Effect.Effect<void>
   /** A router's failure met while it holds a call: said at once, and handed off at once to a sender (its `keep`, by an
    *  awaited call forked aside), which writes it into the log `fork-failed`. Never written by the router: the write is a
    *  host call that holds its whole instance (and makes the log on its first use), and a router that does not poll for
@@ -5890,27 +5901,22 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     if (test.hold === true) yield* Effect.ignore(Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, inbox), (c: any) => c.hold.trigger({ millis: 2 * POLL_BOUND + 10_000 }))))
     return yield* pollAsked({ poll, ...(test.fail === true ? { first: Effect.fail(new Error("an injected host error (x-shem-test-poll-fail)")) } : {}),
       there: isThere(undefined, who), who, slot: slot && at !== undefined, bound: POLL_BOUND,
-      took: (ms) => traced() && ms >= POLL_SLOW ? Effect.sync(() => { slowPolls.push({ who, ms }) }) : Effect.void })
-  }).pipe(Effect.tap((answer) => {
-    // (the call over for this poller (its end, or a poll answered stale or unconfirmed): its slow polls written now)
-    const a = answer as PollAnswer & { readonly end?: string | null }
-    return (a.end !== undefined && a.end !== null) || a.stale === true || a.unconfirmed !== undefined ? keepSlowPolls : Effect.void
-  })) as unknown as Effect.Effect<PollAnswer>
-  /** The polls at least `POLL_SLOW` slow that this agent has made, not yet kept (traced only): `keepSlowPolls`. */
-  const slowPolls: Array<{ readonly who: string; readonly ms: number }> = []
-  /** The slow polls kept, for the measure of `POLL_BOUND`, in ShemLog `poll-slow-<k>s`, `k` the power of two of whole
-   *  seconds at or below each (each log keeps its latest `LOG_KEPT`, so the slowest is never pushed out by faster
-   *  ones); traced only, a failure ignored. Written only once the poll that carries the call's end has answered, never
-   *  while the call is held: each write is host calls that hold the router's whole instance, and a router that does not
-   *  poll for `CALLER_LEASE` has its call fenced as gone, live or not. Writing the log at each slow poll made it, the
-   *  first time, for 20 s on a slow server, and both calls of ticket 139's run r2 were fenced; on a slow server even a
-   *  write into a log that is there took about 1 s, so each slow poll made the next one slow (its run mc-d2). The logs
-   *  are made by golem-server.mjs after its deploy. A router stopped before its end keeps none (decision 774). */
-  const keepSlowPolls: Effect.Effect<void> = Effect.suspend(() => {
-    const kept = slowPolls.splice(0)
-    return Effect.forEach(kept, ({ who, ms }) => Effect.ignore(Effect.scoped(Effect.flatMap(ShemLog.client.get({ name: `poll-slow-${2 ** Math.floor(Math.log2(ms / 1000))}s` }),
-      (c: any) => c.record.trigger({ at: Date.now(), agent: who, text: String(ms) })))), { discard: true })
-  }) as Effect.Effect<void>
+      took: (ms) => traced() && ms >= POLL_SLOW ? handOffSlow(who, ms) : Effect.void })
+  }) as unknown as Effect.Effect<PollAnswer>
+  /** A poll at least `POLL_SLOW` slow (traced only), handed off as it answers to a sender (its `keepSlow`, by an awaited
+   *  call forked aside, as `heldFailed` hands off a failure), which writes it into its log (`slowKept`). Never written
+   *  by the router: each write is host calls that hold the router's whole instance, and a router that does not poll for
+   *  `CALLER_LEASE` has its call fenced as gone, live or not. Writing the log at each slow poll made it, the first time,
+   *  for 20 s on a slow server, and both calls of ticket 139's run r2 were fenced; on a slow server even a write into a
+   *  log that is there took about 1 s, so each slow poll made the next one slow (its run mc-d2). Never kept to write
+   *  later either: a router whose client leaves before its call ends never writes what it kept (MC-11 on 750fd8e0,
+   *  ticket 163). A hand-off that fails is said. */
+  const handOffSlow = (who: string, ms: number): Effect.Effect<void> => Effect.suspend(() => {
+    const keep = Effect.flatMap(Effect.scoped(Effect.flatMap(Sender.client.get({ slot: senderSlot(`slow/${who}`) }), (c: any) => c.keepSlow({ who, ms }))) as Effect.Effect<string, unknown>,
+      (failed) => failed === "" ? Effect.void : Effect.fail(new Error(failed))).pipe(
+      Effect.catchCause((c) => Effect.logError(`shem-golem: a router's slow poll could not be handed to its sender for the log: ${Cause.pretty(c).split("\n")[0]}`)))
+    return Effect.asVoid(Effect.forkDetach(keep))
+  })
   /** The end of a call whose poll was not answered (`unconfirmed`, decision 615) or refused (decision 613): its pool
    *  inbox deleted under it (`incarnation`), or the poll failed or went unanswered, `Unconfirmed`, `ran: true`, as
    *  for a worker deleted mid-run; else (its slot freed under it, decision 591) interrupted. */

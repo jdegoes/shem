@@ -303,10 +303,10 @@ let deployedHttp
 /** The slowest router polls the run kept (decision 614, `POLL_SLOW` in src/shem-golem.ts): each poll at least 1 s slow
  *  is in ShemLog `poll-slow-<k>s`, `k` its power of two of whole seconds; said for the measure of `POLL_BOUND`. A log
  *  that cannot be read is said, never a failure. */
-/** The logs a router keeps its slow polls in, made once its deploy is done (ticket 139, decision 774): a router writes
- *  its slow polls only once its call's end is in (`keepSlowPolls`), and making an agent then would hold its answer until
- *  Golem has made it (20 s on a slow server, ticket 139's run r2). Read once through the router's log route, which
- *  makes each; one that cannot be made is said. */
+/** The logs a router's slow polls are kept in, made once its deploy is done (ticket 139, decision 774): a router hands
+ *  each slow poll to its sender as it answers, which writes it (`keepSlow`, ticket 163), and making an agent then would
+ *  hold the sender until Golem has made it (20 s on a slow server, ticket 139's run r2). Read once through the router's
+ *  log route, which makes each; one that cannot be made is said. */
 const makePollLogs = async () => {
   for (let k = 1; k <= 512; k *= 2) {
     try {

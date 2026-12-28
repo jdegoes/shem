@@ -64,8 +64,8 @@
 // - `actor-watch-not-life`: the actor's watch's lease reads no sign of life (MC-7: "answered 500");
 // - `worker-call-unarmed`: a call from a worker armed only by its watch's first lease read, as before ticket 144
 //   (mid-call.mjs's MC-4: "the frozen call was not taken as lost");
-// - `poll-slow-mid-call`: a router writes each slow poll into its log at once, while it holds the call, as before
-//   ticket 139 (mid-call.mjs's MC-3: a slow poll "written while the router held its call");
+// - `poll-slow-kept-for-later`: a router keeps each slow poll and writes it itself once its call's end is in, as
+//   before ticket 163 (mid-call.mjs's MC-11: "the slow poll was lost when its client left");
 // - `mid-call-unbounded`: a started function call's inbox never takes its writer for lost, as before ticket 81
 //   (mid-call.mjs's MC-1: the frozen call answered only once its freeze ends, "the frozen call was not taken as lost");
 // - `fresh-unrecorded`: fresh keys from a count kept in instance memory (fresh-key-replay.mjs, if recovery starts
@@ -410,9 +410,10 @@ const MUTANTS = {
   "actor-watch-not-life": ["          const l = yield* leaseRead(single.inboxType, single.inbox, true)\n          // (a slot freed under this call already", "          const l = yield* leaseRead(single.inboxType, single.inbox)\n          // (a slot freed under this call already"],
   // (decision 776: a call from a worker armed only by its watch's first lease read, as before ticket 144: MC-4)
   "worker-call-unarmed": ["        if (armAt?.reader !== undefined) yield* leaseRead(armAt.inboxType, armAt.inbox)", "        if ((false as boolean) && armAt?.reader !== undefined) yield* leaseRead(armAt.inboxType, armAt.inbox)"],
-  // (decision 774: a router's slow poll written into its log at once, while it holds the call, as before ticket 139:
-  // mid-call.mjs's MC-3)
-  "poll-slow-mid-call": ["Effect.sync(() => { slowPolls.push({ who, ms }) })", "Effect.andThen(Effect.sync(() => { slowPolls.push({ who, ms }) }), keepSlowPolls)"],
+  // (ticket 163: a router's slow poll kept in the router and written by it once its call's end is in, as before:
+  // mid-call.mjs's MC-11)
+  "poll-slow-kept-for-later": ["      took: (ms) => traced() && ms >= POLL_SLOW ? handOffSlow(who, ms) : Effect.void })\n  }) as unknown as Effect.Effect<PollAnswer>\n",
+    "      took: (ms) => traced() && ms >= POLL_SLOW ? Effect.sync(() => { slowLater.push({ who, ms }) }) : Effect.void })\n  }).pipe(Effect.tap((answer) => {\n    const a = answer as PollAnswer & { readonly end?: string | null }\n    return (a.end !== undefined && a.end !== null) || a.stale === true || a.unconfirmed !== undefined ? Effect.forEach(slowLater.splice(0), ({ who, ms }) => slowKept(who, ms), { discard: true }) : Effect.void\n  })) as unknown as Effect.Effect<PollAnswer>\n  const slowLater: Array<{ readonly who: string; readonly ms: number }> = []\n"],
   // (decision 719: a started call's inbox never takes its writer for lost, as before ticket 81: mid-call.mjs's MC-1)
   // (ticket 118 stage 5 A2, decision 807: an actor's table bounded by the defaults and kept by time, as before)
   "table-bounds-unread": ["            now: () => Date.now(),\n            tableBounds: () => tableBounds\n", "            now: () => Date.now()\n"],
@@ -556,7 +557,7 @@ const JUDGED = {
   "empty-record-kept": { check: "receipt-retention-empty-record", expect: ["record(s) still kept after"], exact: null },
   "empty-delete-on-first-leave": { check: "receipt-retention-empty-record", expect: ["deleted on its first looker's leave"], exact: null },
   "mid-call-unbounded": { check: "MC-1", expect: ["the frozen call was not taken as lost"], exact: null },
-  "poll-slow-mid-call": { check: "MC-3", expect: ["written while the router held its call"], exact: null },
+  "poll-slow-kept-for-later": { check: "MC-11", expect: ["the slow poll was lost when its client left"], exact: ["MC-11 a router's slow poll reaches its log when its client leaves before the call ends"], recorded: "/Users/john/.tmp/agent-a823-logs/t163/s163b/mut1.log" },
   "worker-call-unarmed": { check: "MC-4", expect: ["the frozen call was not taken as lost"], exact: null },
   "actor-call-unarmed": { check: "MC-6", expect: ["the frozen actor call was not taken as lost"], exact: null },
   "record-unbounded": { check: "MC-8", expect: ["the frozen submission was not taken as lost"], exact: null },
