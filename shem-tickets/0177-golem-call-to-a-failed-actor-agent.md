@@ -49,6 +49,24 @@ bug made the actor `ibecho`'s agent panic mid-call:
   call, interrupted.
 - 11:46:26.462: the router's poll reads that end, and the call closes.
 
+### Evidence: two more cases of part 2 (ticket 111's `ib-all`, 2026-12-27)
+
+Both are test-app bugs, since fixed, that crashed a callee. Each caller
+heard a bare interrupted end and no report of what crashed
+(`/Users/john/.tmp/agent-a823-logs/t111/ib-all.out`):
+
+- **An actor's agent denied a host call.** `ibecho`'s turn read the test
+  gate's log (`ShemLog.recentJson`), which its permission card did not
+  grant. Golem denied the call, and the agent panicked and failed for
+  good. Its sender's next delivery was answered "Previous invocation
+  failed". IB-G1's caller heard only `{"interrupted":true}`.
+- **A function run's defect.** `ibslow`'s pull ended, as a pull does,
+  by failing with its `Done`. An `Effect.orDie` over the whole pull
+  made that a defect (`ERROR: Error: {"_tag":"Done","value":30}` in its
+  log), so the run died after taking all 30. IB-G3's sender heard
+  `Cause([Interrupt(undefined)])`, and IB-G4's HTTP caller heard
+  `{"interrupted":true}`.
+
 ## Expected
 
 The law to propose: a callee whose agent has failed for good has

@@ -32,12 +32,13 @@ export const TEST_ONLY_PROTOCOL_SKEW: number = 0
  * not by its reply-to's `outside` (decision 806), and 9 the table's bounds:
  * an actor's call of another actor's carries its `scope` and first send (`sent`), entering the callee's table (decision
  * 807), and 10 ticket 145's wake of a function's worker through the sender (`complete`); 11 a function's
- * table: an actor's function call carries its `scope` and first send too (decision 815). The wires a helper
- * sends an actor inside
+ * table: an actor's function call carries its `scope` and first send too (decision 815); and 12 ticket 111's input
+ * bound: a sender's `~inwait` to an actor, an inbox's `applied`, an input slot's `inTaken` and `inRead`'s `taken`.
+ * The wires a helper sends an actor inside
  * `deliver` (a waker's `~tick`, an inbox's `~room`, a wire due later, `~later`, a cancel's `~cancelBy`) carry it too
  * (decision 409's extension 9, as Cluster's `PROTOCOL`).
  */
-export const PROTOCOL: number = 11 - TEST_ONLY_PROTOCOL_SKEW
+export const PROTOCOL: number = 12 - TEST_ONLY_PROTOCOL_SKEW
 
 /**
  * The input every enveloped method declares to Golem (decision 569, the coordinator's ruling): the protocol, the body,
@@ -98,6 +99,8 @@ export const BODIES = {
     letGo: { holder: Schema.String, gone: Schema.Boolean, slot },
     lease: { holder: Schema.String, writer: Schema.optional(Schema.Boolean), slot },
     pushAll: { values: Schema.Array(Schema.String), at: Schema.Array(Schema.Number), holder: Schema.String, slot },
+    // (an actor's answer to its caller's `~inwait`: it has applied `n` of the caller's elements, ticket 111)
+    applied: { s: Schema.String, n: Schema.Number, holder: Schema.String, slot },
     fence: { as: Schema.Literals(["begin", "refuse", "look"]), slot },
     cancelBy: { promise: Schema.String, holder: Schema.String, slot },
     cancelCall: { holder: Schema.String, slot },
@@ -114,7 +117,9 @@ export const BODIES = {
     // (a function call's input, a slot of its own (decision 591, F2): its starter pushes and releases, its worker reads
     // and closes)
     inPush: { value: Schema.String, holder: Schema.String, slot: SlotAt },
-    inRead: { from: Schema.Number, holder: Schema.String, slot: SlotAt },
+    // (`taken`: what its run has taken so far, ticket 111's input bound, which its starter reads, `inTaken`)
+    inRead: { from: Schema.Number, taken: Schema.optional(Schema.Number), holder: Schema.String, slot: SlotAt },
+    inTaken: { holder: Schema.String, slot: SlotAt },
     inClose: { holder: Schema.String, starter: Schema.String, slot: SlotAt },
     inRelease: { holder: Schema.String, unsent: Schema.optional(Schema.Boolean), slot: SlotAt },
     // (a worker pool's claim agent, decision 598)

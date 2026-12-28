@@ -364,7 +364,8 @@ What a caller holds unread is bounded on memory, SQLite, Cloudflare,
 Effect Cluster and Golem alike, over HTTP too (see
 [What a caller holds](/docs/guides/streaming/#what-a-caller-holds)).
 What a callee holds of its input is bounded on memory, SQLite,
-Effect Cluster and Cloudflare, and on Golem in ticket 111's next stage
+Effect Cluster and Cloudflare, and on Golem for every caller outside an
+actor, an actor's own calls there in ticket 111's next stage
 (see
 [What a callee holds of its input](/docs/guides/streaming/#what-a-callee-holds-of-its-input)).
 A cycle of actors waiting on each other's streams ends

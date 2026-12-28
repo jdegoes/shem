@@ -73,15 +73,17 @@ export const testTimesVariable = (scope?: string): string => (scope ?? "") === "
 export interface Card { readonly lowerBound: { readonly positive: ReadonlyArray<string> } }
 
 /** What an actor's card grants by: whether it calls functions (a function's worker, its input agent, its sender's
- *  `run`) and whether it streams (the inboxes' `push`, `pushAll` and `waitRoom`). */
-const capabilitiesOf = (a: ActorImpl<any, any, any, any>): { readonly functions: boolean; readonly streams: boolean } => ({
+ *  `run`), whether it streams (the inboxes' `push`, `pushAll` and `waitRoom`), and whether it receives (the inboxes'
+ *  `applied`: its answer to a sender's `~inwait`, ticket 111's input bound). */
+const capabilitiesOf = (a: ActorImpl<any, any, any, any>): { readonly functions: boolean; readonly streams: boolean; readonly receives: boolean } => ({
   functions: Actor.permissions(a).functions.length > 0,
+  receives: Object.values(a.definition.methods as Record<string, { schemas: { receives: { ast: { _tag: string } } } }>).some((m) => m.schemas.receives.ast._tag !== "Never"),
   streams: Object.values(a.definition.methods as Record<string, { schemas: { emits: { ast: { _tag: string } } } }>).some((m) => m.schemas.emits.ast._tag !== "Never")
 })
 
 /** Each actor agent type's capabilities (`capabilitiesOf`), by agent type name: what scripts/cards-calls-check.mjs
  *  reads to know which of the provider's capability-gated calls an actor's agent can reach. */
-export const capabilities = (app: ReadonlyArray<Component>): Record<string, { readonly functions: boolean; readonly streams: boolean }> =>
+export const capabilities = (app: ReadonlyArray<Component>): Record<string, { readonly functions: boolean; readonly streams: boolean; readonly receives: boolean }> =>
   Object.fromEntries(app.flatMap((c) => c.actors.map((a) => ["Shem" + pascal(a.definition.name), capabilitiesOf(a)] as const)))
 
 /** The `initialCard` of every actor agent type in the application, by agent type name. */
@@ -104,7 +106,7 @@ export const cards = (app: ReadonlyArray<Component>): Record<string, { readonly 
     const r = perms.get(name)!
     const callers = [...perms].filter(([, x]) => x.calls.includes(name) || x.creates.includes(name)).map(([n]) => n)
     const peers = [...new Set([name, ...r.calls, ...r.creates, ...callers])].sort()
-    const { streams } = capabilitiesOf(a)
+    const { streams, receives } = capabilitiesOf(a)
     const positive = [
       "env(?agent) @ ?agent : read : GOLEM_AGENT_ID",
       // (a component traced for tests, `traced`: the provider's test trace, which its hooks read; without the grant an
@@ -133,6 +135,8 @@ export const cards = (app: ReadonlyArray<Component>): Record<string, { readonly 
       // Invariant Q; its worker's slot, claimed from a claim agent, and let go if its run is not sent, decision 598)
       ...(r.functions.length > 0 ? [...["run", "arm", "cancelTimed"].map((v) => agent(c.component, `${prefix(c)}Function`, v)), ...["inPush", "inRelease", "wClaim", "wUnsent"].map((v) => agent(c.component, `${prefix(c)}Inbox`, v))] : []),
       ...(streams ? app.flatMap((k) => ["push", "pushAll", "waitRoom"].map((v) => agent(k.component, `${prefix(k)}Inbox`, v))) : []),
+      // (an actor with a method that receives answers its senders' `~inwait` in their calls' inboxes, ticket 111)
+      ...(receives ? app.map((k) => agent(k.component, `${prefix(k)}Inbox`, "applied")) : []),
       // (a router's call's end goes to its inbox, in whichever component the router is, ticket 26: one of its own; the
       // writer watches the call's reader, Invariant Q: its lease, read from the inbox, and its release, `letGo`; a
       // submitted invocation's record, in whichever component it was submitted from: its readers admitted, `admit`, the
@@ -147,6 +151,10 @@ export const cards = (app: ReadonlyArray<Component>): Record<string, { readonly 
       // (traced only: an agent whose component's deployment cannot be read is listed in `/~held` while it lasts, by
       // the component's log "held-back", `upToDate`)
       agent(c.component, `${prefix(c)}Log`, "record"),
+      // (traced only, as the trace's grant: a wire that says `x-shem-test-gate: <name>;` is applied once the log
+      // `<name>` has an entry, which the actor's `deliver` reads by the log's `recentJson`, for tests (ticket 111's
+      // IB-G1); without it Golem denied the read, and the actor failed for good, ib-all, 2026-12-27)
+      ...(c.traced === true ? [agent(c.component, `${prefix(c)}Log`, "recentJson")] : []),
       // (an actor's agent it sends a wire to first is made by its creator, which passes it no environment, asked by its
       // component's sender, which this actor awaits and the sender never does the creator: `Sender`'s `create`; and
       // another component's inbox it answers to, `inboxMade`)

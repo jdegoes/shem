@@ -344,10 +344,11 @@ await check("DR-5 a send its agent's presence cache answered is replayed from a 
   assert.ok(!/"status":"Failed"/.test(meta), `the agent failed: ${meta.slice(0, 300)}`)
 })
 
-/** Whether an agent's oplog has an invocation of `fn` started. */
+/** Whether an agent's oplog has an invocation of `fn` started, at or after `since` (its index; the whole oplog by
+ *  default). */
 // (`about`: only an invocation whose entry names it, a call's slot of a pool inbox shared with other calls)
-const invoked = async (agent, fn, about) => {
-  for (let from = 1; ; from += 100) {
+const invoked = async (agent, fn, about, since = 1) => {
+  for (let from = since; ; from += 100) {
     const r = await fetch(`${api}/v1/components/${mainComponent}/workers/${encodeURIComponent(agent)}/oplog?from=${from}&count=100`, { headers: { authorization: `Bearer ${token}` } })
     // (a read that fails is a failure, named, never "not yet": the wait would poll to its bound and say nothing)
     if (r.status !== 200) throw new Error(`the oplog of ${agent} from ${from}: ${r.status} ${(await r.text()).slice(0, 200)}`)
@@ -356,15 +357,41 @@ const invoked = async (agent, fn, about) => {
     if (entries.length < 100) return false
   }
 }
+/** A call's input slot, found in its pool inbox while the call is held on its latch, and that inbox's last oplog index
+ *  then (`since`): the slot's close and release, which only the call's end brings, come after it, so they are looked
+ *  for from there. A pool inbox is shared, and its history is all its calls' (ticket 111's verdict: pool-3-1's oplog was
+ *  15,145 entries and 84 MB when DR-6 looked, IB-G1's 1 MB echoes 60 MB of it; read from entry 1 on each look, twice,
+ *  it was not read once within 60 s; ticket 280). */
+const inputSlot = async (handle) => {
+  const pool = await until(`the call's input slot in:${handle} in a pool inbox (probed in its order)`, async () => await heldIn(`in:${handle}`))
+  const since = Number((await statusOf(pool)).lastOplogIndex)
+  if (!Number.isInteger(since) || since < 1) throw new Error(`${pool}'s metadata names no last oplog index: ${since}`)
+  return { pool, since }
+}
+// (The closing gates' waits, term by term, each from what it waits on (measured: ticket 111's verdict, 2026-12-27,
+// pool-3-1's oplog: in:5d22e508 claimed at 20:38:50.324, its inClose started at 51.969, its inRelease started at
+// 51.978 and finished at 51.979).
+// `CLOSE_BY`, from the call's answer heard to the slot's close and release both seen: two invocations of the pool
+// inbox, the worker's `inClose` (a trigger at its run's end) and the starter's `inRelease` (a trigger once it has
+// handled the end). Each is its own invocation, and either may wait up to `FIRST_START` (src/shem-golem.ts) for
+// Golem to start it: nothing makes one of them start warm (the pool inbox serves other calls between them), so two.
+// The work around them measured, both within 1.7 s of the slot's claim, which comes before the answer: three times
+// that, as the file's other bounds. Each look reads from `since`, a few pages.
+// `FREED_BY`, from both seen to the slot read as freed: the slot is freed inside the second of them (its gate), so
+// what is left is that invocation's own finish (1 ms measured: three times that) and the read, `held`, itself an
+// invocation of the pool inbox, which may wait up to `FIRST_START` to start)
+const FIRST_START = 60_000, CLOSE_MEASURED = 1_700, FREED_MEASURED = 1
+const CLOSE_BY = 2 * FIRST_START + 3 * CLOSE_MEASURED, FREED_BY = FIRST_START + 3 * FREED_MEASURED
 /** A function call's worker (its agent id) and input slot (in `pool`, its pool inbox, found while the call ran,
  *  decision 591; `handle`, the call's, read from the worker's claim slot then) reached their closing gates: the slot has
  *  its worker's `inClose` and its starter's `inRelease` (each its gate's half), and is freed; neither the worker nor the
- *  pool inbox Failed; then the worker's claim slot freed of the call (decision 598: pooled, never deleted). Mutants: `worker-no-holder`, `input-unreleased` (no release:
+ *  pool inbox Failed; then the worker's claim slot freed of the call (decision 598: pooled, never deleted). The close
+ *  and release are looked for from `since`, the pool inbox's last oplog index when the slot was found (`inputSlot`). Mutants: `worker-no-holder`, `input-unreleased` (no release:
  *  the slot's gate never reached). */
-const closingGates = async (worker, handle, pool) => {
+const closingGates = async (worker, handle, { pool, since }) => {
   const input = `in:${handle}`
-  await until(`${input}'s close and release in ${pool}`, async () => (await invoked(pool, "inClose", input)) && (await invoked(pool, "inRelease", input)) ? true : undefined)
-  await until(`${input}'s slot freed`, async () => (await heldAt(pool, input)) === null ? true : undefined, 30_000)
+  await until(`${input}'s close and release in ${pool}`, async () => (await invoked(pool, "inClose", input, since)) && (await invoked(pool, "inRelease", input, since)) ? true : undefined, CLOSE_BY)
+  await until(`${input}'s slot freed`, async () => (await heldAt(pool, input)) === null ? true : undefined, FREED_BY)
   for (const a of [worker, pool]) if (await known(mainComponent, a)) assert.ok(!/"status":"Failed"/.test(JSON.stringify(await statusOf(a))), `${a} failed`)
   await slotFreed(worker, handle)
 }
@@ -384,12 +411,12 @@ await check("DR-6 a function call's worker and input slot reach their closing ga
   const worker = await latched(note)
   // (its input slot, claimed by the worker for the actor's call and held while it runs)
   const handle = await handleOf(worker)
-  const pool = await until(`the call's input slot in:${handle} in a pool inbox (probed in its order)`, async () => await heldIn(`in:${handle}`))
+  const slot = await inputSlot(handle)
   await releaseLatch(`${note}-latch`)
   const heard = await answered
   assert.equal(heard.status, 200, heard.text)
   assert.equal(JSON.parse(heard.text), "ok done")
-  await closingGates(worker, handle, pool)
+  await closingGates(worker, handle, slot)
   const meta = await (await fetch(`${api}/v1/components/${mainComponent}/workers/${encodeURIComponent(actor)}`, { headers: { authorization: `Bearer ${token}` } })).text()
   assert.ok(!/"status":"Failed"/.test(meta), `the actor failed: ${meta.slice(0, 300)}`)
 })
@@ -422,17 +449,17 @@ await check("DR-7 a starter's release waits for its calls to the input slot stil
     const handle = await handleOf(callee)
     // (each slot where it is held, probed in its order: a full pool inbox sends a claim on to the next)
     const reply = await until(`the call's reply inbox ${handle} in a pool inbox (probed in its order)`, async () => await heldIn(handle))
-    const input = await until(`the call's input slot in:${handle} in a pool inbox (probed in its order)`, async () => await heldIn(`in:${handle}`))
-    return { note, answered, owner, callee, handle, reply, input }
+    const slot = await inputSlot(handle), input = slot.pool
+    return { note, answered, owner, callee, handle, reply, input, slot }
   }
   const drop = async (c) => {
     await releaseLatch(`${c.note}-go`)
     await releaseLatch(`${c.note}-in-latch`)
     const heard = await c.answered
     assert.equal(heard.status, 200, `the call skipped as sharing ${c.input}: ${heard.text}`)
-    await closingGates(c.callee, c.handle, c.input)
+    await closingGates(c.callee, c.handle, c.slot)
   }
-  const { call: { note, answered, owner, callee, handle, reply, input }, skipped } = await apartCall(start, drop, DR7_STARTS)
+  const { call: { note, answered, owner, callee, handle, reply, input, slot }, skipped } = await apartCall(start, drop, DR7_STARTS)
   console.log(`# DR-7: ${skipped} call(s) skipped, each with its reply inbox and input slot in one pool inbox; ${handle}'s in ${reply} and ${input}`)
   assert.notEqual(reply, input, `the case cannot be made: the call's reply inbox and input slot are both in ${input}`)
   // (both latches' ids read now, through the router: none of its calls may be made while the hold is live, `routed`)
@@ -463,7 +490,7 @@ await check("DR-7 a starter's release waits for its calls to the input slot stil
   const heard = await answered
   assert.equal(heard.status, 200, heard.text)
   assert.equal(JSON.parse(heard.text), "done")
-  await closingGates(callee, handle, input)
+  await closingGates(callee, handle, slot)
   const meta = await (await fetch(`${api}/v1/components/${mainComponent}/workers/${encodeURIComponent(owner)}`, { headers: { authorization: `Bearer ${token}` } })).text()
   assert.ok(!/"status":"Failed"/.test(meta), `the owner failed: ${meta.slice(0, 300)}`)
 })
@@ -481,7 +508,7 @@ await check("DR-8 a call its owner interrupts deletes its agents only once its r
   await until("the owner waiting to interrupt it", () => noteOf(`${note}-go`))
   const owner = await noteOf(note), callee = await noteOf(`${note}-in-callee`)
   const handle = await handleOf(callee)
-  const pool = await until(`the call's input slot in:${handle} in a pool inbox (probed in its order)`, async () => await heldIn(`in:${handle}`))
+  const slot = await inputSlot(handle)
   const events = streamOf(owner)
   try {
     await releaseLatch(`${note}-go`)
@@ -494,7 +521,7 @@ await check("DR-8 a call its owner interrupts deletes its agents only once its r
   const heard = await answered
   assert.equal(heard.status, 200, heard.text)
   assert.equal(JSON.parse(heard.text), "interrupted")
-  await closingGates(callee, handle, pool)
+  await closingGates(callee, handle, slot)
 })
 
 /** The agents whose deletion waits for a holder's last word, as the main component's log "held-back" counts them

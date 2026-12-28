@@ -306,11 +306,14 @@ const program = Effect.gen(function* () {
   10,000 elements (or 8,000,000 characters) of its output unapplied waits,
   and so does a function run streaming to it. So every stream is bounded
   both ways. Memory, SQLite, Effect Cluster and Cloudflare keep this bound
-  now; Golem takes it in ticket 111's next stage, and until then its callers
+  now. Golem keeps it for every caller outside an actor (Effect code in a
+  function's worker, and HTTP through its router, decision 828); an
+  actor's own calls there take it in ticket 111's next stage, and until then
   send as their input comes (a provider's port says it keeps the bound with
   `applies`). `test/input-bound.ts` checks it on memory and SQLite,
-  Cluster's `test/input-bound.ts` there and Cloudflare's
-  `test/input-bound.mjs` there, each with mutants that remove each part.
+  Cluster's `test/input-bound.ts` there, Cloudflare's
+  `test/input-bound.mjs` there and Golem's `scripts/input-bound.mjs`, each
+  with mutants that remove each part.
 - **A cycle of actors' waits ends `BackpressureCycle`** (ticket 111,
   decisions 798 and 800). Two parties that each wait for room on the other's stream,
   both full, could wait for ever, as programs writing each other through

@@ -3510,7 +3510,8 @@ admitted when it holds nothing.
   any HTTP exchange after 300 s (`exchange_timeout`).
 - Not bounded: a submitted invocation's receipt (its record keeps every
   element for whoever attaches), the CLI's `ShemCall` waiter, and an
-  actor's own calls (an actor's call is answered in its turns).
+  actor's own calls (an actor's call is answered in its turns), both
+  what it is sent and what it sends (ticket 111's next stage).
 
 `scripts/held-bound.mjs` (run by `test.sh`) makes the checks
 code/shem-cluster's `test/held-bound.ts` and `test/held-bound-http.ts`
@@ -3526,6 +3527,43 @@ and over HTTP the call's inbox's `held`, read after the tally each time,
 says what the router had read by then: the turn must not be applied
 before the router has said it has room for it, and must have waited
 across three of its touches before the client reads again.
+
+What a callee holds of its input is bounded for every sender outside an
+actor (ticket 111, decision 828; `src/input-meter.ts`). A sender
+counts the elements it has sent that its callee has not applied, and
+sends the next only while the callee has room (10,000 elements and
+8,000,000 characters of their JSON). It asks the callee how far it has
+got once, when it holds half the bound or the element in hand does not
+fit. To an actor the ask is a `~inwait` wire, sent by the same sender
+after the elements it counts. The actor applies it in its turn, behind
+any wire of that invocation still waiting for room, and then every
+element before it is applied, so it tells the call's inbox (`applied`,
+by sender), and the sender's next poll or take hears the count. To a
+function call the sender reads the call's input slot (`inTaken`) until
+the run has taken what it sent: the worker says what its run has taken
+with each read of the slot (`inRead`'s `taken`). The senders are the
+port of Effect code in a function's worker (a call, a function call, a
+re-attachment) and the router (a call, a function call, a
+re-attachment), which reads a request's body only as it may send.
+Protocol 12 carries the new bodies. `scripts/input-bound.mjs` (the
+shared part) checks it with 1,000,000-character elements, of which a
+callee holds at most 7. IB-G1 sends an actor 10 over HTTP and reads
+the response as it comes. After the first echo the check suspends the
+actor's agent (`golem agent interrupt`), so Golem queues what is sent to
+it and starts none of it. The check reads the agent's oplog until the
+router holds 7 unapplied with an ask queued, so that it may send no
+more, and fails if it ever reads more than 7. Then it resumes the agent,
+and all 10 come back in order. A client that reads nothing holds back
+its own request at Golem's gateway after a few elements, whatever the
+router does. IB-G2 sends it 30 from a
+worker that reads one, and the worker pulls at most 16. IB-G3 sends a
+function call that takes one and then waits for its gate; the worker
+pulls at most 9, then all 30 once the gate opens. IB-G4 sends the same
+over HTTP, and the body is read no further than 9 and 4 for the buffers
+between. Its mutants (`scripts/input-bound-mutants.mjs`) are
+`router-unbounded`, `port-not-applies`, `inwait-not-parked`,
+`taken-at-read` and `router-fn-unbounded`. An actor's own calls are
+bounded in ticket 111's next stage.
 
 ### Disconnects
 

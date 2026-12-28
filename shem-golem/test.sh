@@ -123,6 +123,9 @@ if part setup; then
   # the actors' cards grant no environment but their id and the test flag: never Golem's REST API (the
   # `card-grants-api` mutant)
   node scripts/cards-check.mjs --mutants || exit 1
+  # a traced component's actors may read the test gate's log (ticket 111's IB-G1), an untraced one's, as a deploy's,
+  # no test-only method or variable (its `gate-untraced` mutant)
+  npm run cards --silent -- --traced-check || exit 1
   # every method of another agent type a carded holder (an actor's agent, the sender, the creator) can reach a call to
   # is granted in its card: one Golem's card refuses is never dispatched, and a trigger's refusal is swallowed (the
   # `card-drops-release`, `call-added` and other mutants)
@@ -209,6 +212,8 @@ if part setup; then
   # every server mutant of scripts/receipt-retention-mutants.mjs still applies (its line found once in its file): one
   # that no longer does is found here, not when a suite's mutant phase reaches it
   node scripts/receipt-retention-mutants.mjs --check || exit 1
+  # and those of scripts/input-bound-mutants.mjs (ticket 111)
+  node scripts/input-bound-mutants.mjs --check || exit 1
   # every local module the provider imports is in the other component's tsconfig (its build transpiles only those)
   node scripts/other-includes-check.mjs --mutants || exit 1
   # a scope's variables are names a Golem manifest accepts, one suffix per scope (src/scope-suffix.ts, ticket 32)
@@ -573,6 +578,10 @@ fi
 if part shared; then
 hr=$(checked http-receipts 2 node scripts/http-receipts.mjs "$run" 2>&1) || fail=1
 echo "$hr"
+# a callee holds at most the input bound of a sender's elements, unapplied (ticket 111): over HTTP and from a
+# function's worker, to an actor and to a function call (IB-G1 to IB-G4; their mutants, scripts/input-bound-mutants.mjs)
+ib=$(checked input-bound 8 node scripts/input-bound.mjs "$run" 2>&1) || fail=1
+echo "$ib"
 # a handle runs at most once (ticket 32): a submitted invocation's invoke delivered again once ended is not run, by name
 # in the actor's log, and its receipt still answers its end (scripts/resend-ended.mjs; the `resend-runs-again` mutant, the host's forgetting
 # an ended handle, counts a second add)

@@ -512,7 +512,7 @@ const JUDGED = {
   "poll-unbounded": { check: "router-poll-bounded", expect: ["ended after its hold released ("], harness: ["the request did not end within"], exact: null },
   "deleted-inbox-interrupted": { check: "pool-inbox-deleted", expect: ["ended interrupted, ", "did not end Unconfirmed, naming its inbox's deletion"], exact: null },
   "deleted-worker-call-hangs": { check: "pool-worker-deleted", expect: ["W's caller did not end within"], exact: ["pool-worker-deleted", "pool-worker-exhausted", "pool-workers-freed"], recorded: "/Users/john/.tmp/t32-env/t12-mut-deleted-worker-call-hangs.log" },
-  "actor-release-dropped": { check: "DR-6", expect: ["'s close and release in"], exact: null },
+  "actor-release-dropped": { check: "DR-6", expect: ["'s close and release in"], exact: ["DR-6 a function call's worker and input slot reach their closing gates"], recorded: "/Users/john/.tmp/agent-a823-logs/t111/dr6b/mutant.out" },
   "input-made": { check: "fn-cancel-no-input", expect: ["holds an input slot for"], exact: null },
   "cancel-unawaited": { check: "fn-cancel-prompt", expect: ["the call was not interrupted within"], exact: ["fn-cancel-early", "fn-cancel-prompt", "fn-cancel-suspended"], recorded: "/Users/john/.tmp/t32-env/t5-mut-cancel-unawaited.log" },
   "cancel-wanted-dropped": { check: "fn-cancel-early", expect: ["a call cancelled at once still runs"], exact: ["fn-cancel-early", "fn-cancel-suspended"], recorded: "/Users/john/.tmp/t32-env/t5-mut-cancel-wanted-dropped.log" },

@@ -69,7 +69,10 @@ const GATES = [
   // room for them, `askRoom`, a function of the actor's own, whose one call is for elements its caller has no room for)
   { cap: "streams", kind: "IfStatement", anchor: 'if ("values" in o) return Effect.gen' },
   { cap: "streams", kind: "IfStatement", anchor: "if (wire.i !== undefined) yield* owned(" },
-  { cap: "streams", kind: "VariableDeclaration", anchor: "const askRoom = (" }
+  { cap: "streams", kind: "VariableDeclaration", anchor: "const askRoom = (" },
+  // (a `~inwait` comes only from a sender of elements to an invocation of the actor's, a method that receives: its
+  // answer, `applied`, to the call's inbox, ticket 111)
+  { cap: "receives", kind: "VariableDeclaration", anchor: "const answerInwait = (" }
 ]
 /** Calls allowed without a grant, each by holder kind, target, method, which inbox (its own component's or not), the
  *  source text it rests on (gone, the exemption is void), and why. */

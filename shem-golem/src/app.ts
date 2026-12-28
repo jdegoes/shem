@@ -1197,3 +1197,61 @@ export const hbReader = Fn.implement(HbReader)(() => Ch.fromTransform((input: Pu
     return "unknown"
   }).pipe(Effect.orDie))
 })) as never).pipe(Layer.provide(ShemProvider.remote({ actors: [HbTap, HbNote, Gate], functions: [HbGen] })))
+
+/** The input bound's checks (scripts/input-bound.mjs, ticket 111): `pour` echoes each element it receives `times`
+ *  times, adding 1 to the tally `name` for each turn applied. A caller that does not read holds the actor back once it holds the output
+ *  bound, so the elements behind wait in the actor, unapplied (its `waiting`), and the input bound holds their sender. */
+export const IbEcho = Actor.define("ibecho", { make: { run: Schema.Number }, methods: {
+  pour: { argument: { name: Schema.String, times: Schema.Number }, receives: Schema.String, emits: Schema.String, result: Schema.Number } } })
+export const ibecho = Actor.implement(IbEcho)({
+  methods: {
+    pour: Method.implement(IbEcho.methods.pour)({
+      calls: { add: Call.one(HbTally.methods.add) },
+      on: { received: ({ argument, element, trigger, emit }) => [...Array.from({ length: argument.times }, () => emit(element)), trigger.add({ by: 1 }, Actor.idFor(HbTally)({ name: argument.name }))] }
+    })
+  }
+})
+/** Takes its first element, then waits for `gate.wait` (its run's gate, opened by the check), then takes the rest; once
+ *  it has taken `n` it adds how many it took to the tally `name` and answers it. It decides when it has heard enough:
+ *  "A caller sends no end of input, so a receiving callee decides when it has heard enough" (Shem's guide, Defining),
+ *  so a callee that waited for its input's end would never answer (ticket 111's IB-G3 hang, 2026-12-27). Its pull
+ *  is not put under `orDie`: its answer is the pull's Done, which an `orDie` over the pull made a defect,
+ *  so the run died having taken all n, and its caller heard a bare Interrupt (ib-all, 2026-12-27, ticket 177). */
+export const IbSlow = Fn.define("ibslow", { argument: { run: Schema.Number, name: Schema.String, n: Schema.Number }, receives: Schema.String, result: Schema.Number })
+export const ibSlow = Fn.implement(IbSlow)(({ run, name, n: enough }) => Ch.fromTransform((input: Pull.Pull<string, unknown, unknown>) => Effect.succeed(Effect.gen(function* () {
+  let n = 0
+  while (n < enough) {
+    yield* Effect.orDie(input)
+    n++
+    if (n === 1) yield* (Actor.client(Gate)({ run }).wait() as Effect.Effect<string>)
+  }
+  yield* (Actor.client(HbTally)({ name }).add({ by: n }) as Effect.Effect<void>)
+  return yield* Cause.done(n)
+}))) as never).pipe(Layer.provide(ShemProvider.remote({ actors: [HbTally, Gate] })))
+/** A sender in Effect code, in a function's worker: `n` elements of `size` characters, each counted in the tally
+ *  `<name>-pulled` as its caller's channel pulls it, which it does only while the callee has room (the input bound).
+ *  `to` "actor": to `ibecho.pour`, of which it reads one element and then nothing (it waits until interrupted);
+ *  "function": to `ibslow`, told to take all `n`, run to its end; it answers "done <ibslow's answer>". */
+export const IbFeed = Fn.define("ibfeed", { argument: { run: Schema.Number, name: Schema.String, n: Schema.Number, size: Schema.Number, to: Schema.Literals(["actor", "function"]) }, result: Schema.String })
+export const ibFeed = Fn.implement(IbFeed)(({ run, name, n, size, to }) => Effect.scoped(Effect.gen(function* () {
+  let i = 0
+  // (its first element names the wait log `<name>-wait`, where its sender records each wait at the bound, traced only:
+  // what IB-G2 and IB-G3 read to tell a sender held at the bound from one only slow, ticket 111)
+  const up = Effect.suspend(() => i >= n ? Cause.done() : Effect.as(Actor.client(HbTally)({ name: `${name}-pulled` }).add({ by: 1 }) as Effect.Effect<void>,
+    (i === 0 ? `${i++}:x-shem-test-wait-log: ${name}-wait;` : `${i++}:`).padEnd(size, "x")))
+  const scope = yield* Effect.scope
+  if (to === "actor") {
+    const call = Actor.client(IbEcho)({ run }).pour({ name, times: 1 }) as never as import("effect").Channel.Channel<string, unknown, number, string>
+    const pull = yield* (Ch.toTransform(call)(up as never, scope) as Effect.Effect<Pull.Pull<string, unknown, unknown>>)
+    yield* pull
+    return yield* Effect.never
+  }
+  const call = Fn.client(IbSlow)({ run, name, n }) as never as import("effect").Channel.Channel<never, unknown, number, string>
+  const pull = yield* (Ch.toTransform(call)(up as never, scope) as Effect.Effect<Pull.Pull<never, unknown, unknown>>)
+  const e = yield* Effect.exit(pull)
+  if (Exit.isFailure(e) && Pull.isDoneCause(e.cause)) {
+    const answer = Pull.doneExitFromCause(e.cause)
+    if (Exit.isSuccess(answer)) return `done ${String(answer.value)}`
+  }
+  return `ended: ${String(Exit.isFailure(e) ? e.cause : "an element")}`.slice(0, 300)
+}).pipe(Effect.orDie))).pipe(Layer.provide(ShemProvider.remote({ actors: [HbTally, IbEcho], functions: [IbSlow] })))

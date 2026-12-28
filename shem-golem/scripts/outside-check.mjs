@@ -47,6 +47,7 @@ const refusals = (src) => {
   if (!/argument, key: k, replyTo, \.\.\.\(keyed === true \? \{ scope: "" \} : \{\}\) \}, DURABLE\)/.test(src)) out.push("a worker's actor call is not marked one per key when its key is given")
   if (!/key: idempotencyKey, replyTo, \.\.\.\(keyed \? \{ scope: "" \} : \{\}\) \}/.test(src)) out.push("a submission is not marked one per key when its key is given")
   if (!/key: invocationKey, replyTo, \.\.\.\(golemKey !== undefined \? \{ scope: "" \} : \{\}\) \}/.test(body)) out.push("an outside caller's waiter call is not marked one per key")
+  if (!/\(n\) => \{ inbox = n \}, heard\)/.test(src)) out.push("a worker's actor call does not hear what its callee applied")
   // (ticket 141)
   if (!/key: key \?\? freshKey\(\), replyTo: keyed === true && key !== undefined \? sinkReplyTo\(\) : \{ kind: "void" \}, \.\.\.\(keyed === true && key !== undefined \? \{ scope: "" \} : \{\}\) \}/.test(src)) out.push("a worker's or an actor's trigger is not marked one per key, to a sink, when its key is given")
   if (!/key: idempotencyKey, replyTo: routerKey\.given \? sinkReplyTo\(\) : \{ kind: "void" \}, \.\.\.\(routerKey\.given \? \{ scope: "" \} : \{\}\) \}/.test(src)) out.push("the router's timed trigger is not marked one per key, to a sink, when its key is given")

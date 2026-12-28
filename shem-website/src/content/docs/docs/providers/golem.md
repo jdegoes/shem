@@ -848,6 +848,17 @@ says which.
   when Golem has suspended it, and the run is interrupted at once.
   Golem has no API of its own to end a running invocation with a
   result.
+- What a callee holds of a caller's input is bounded for every caller
+  outside an actor, over HTTP and from a function's worker
+  ([What a callee holds of its input](/docs/guides/streaming/#what-a-callee-holds-of-its-input)).
+  Once a sender holds half the bound unapplied, or the element in hand
+  does not fit, it asks the callee once how far it has got. An actor
+  answers in its call's inbox once it has applied every element sent
+  before the ask, and the sender's next poll hears it. A function call's
+  worker says what its run has taken whenever it reads the call's input,
+  and the sender reads that. Over HTTP the router reads a request's body
+  only as it may send, so the client is held back too. An actor's own
+  calls are bounded in ticket 111's next stage.
 - What a streaming call's caller holds unread is bounded as on every
   provider ([What a caller holds](/docs/guides/streaming/#what-a-caller-holds)).
   The router and a function's worker poll the call's inbox for more

@@ -37,6 +37,7 @@
     "../src/app-build.ts",
     "../src/turn-scoped.ts",
     "../src/turn-beat.ts",
+    "../src/input-meter.ts",
     "../src/golem-context.d.ts",
     "../src/app.ts",
     "../src/cards.ts",

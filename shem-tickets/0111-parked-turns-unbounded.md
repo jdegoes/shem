@@ -6,8 +6,8 @@ kind: bug
 area: [core, provider-memory, provider-sqlite, provider-cloudflare, provider-cluster, provider-golem]
 assignee: unassigned
 created: 2026-12-19
-updated: 2026-12-25
-decisions: [391, 794, 797, 798, 799, 800, 801]
+updated: 2026-12-27
+decisions: [391, 794, 797, 798, 799, 800, 801, 803, 828]
 resolution: null
 closed_by: null
 ---
@@ -293,3 +293,140 @@ Cloudflare keeps the input bound (references are to
 
 Left: the input bound on Golem; cycle detection on Effect Cluster only
 if it is exact there.
+
+## Stage 4: Golem, callers outside an actor (decision 828, 2026-12-26)
+
+Every sender outside an actor keeps the bound on Golem: a function
+worker's port and the router, to an actor, a function call or a
+re-attachment (`src/input-meter.ts`; the Golem README says how).
+`scripts/input-bound.mjs` (the shared part), IB-G1 to IB-G4, checks
+HTTP and a worker, to an actor and to a function call. Its five mutants
+are in `scripts/input-bound-mutants.mjs`. Next: an actor's own calls,
+both what it sends and what it is sent, with an `~applied` wire
+between actors.
+
+### IB-G3's hang: the check's callee waited for an end of input (2026-12-27)
+
+ibg8's IB-G3 ran out its 5 minutes with all 30 elements sent and taken
+(state kept in `/Users/john/.tmp/agent-a823-logs/t111/ibg3-hang/`).
+The sender then waited for `ibslow`'s answer, and `ibslow` kept reading
+its input slot for more. It answered only at its input's end. By
+Shem's semantics no caller sends one ("A caller sends no end of input,
+so a receiving callee decides when it has heard enough", the guide's
+Defining). So the hang was in the check's test app, not in the
+provider or in Golem. `ibslow` now takes `n` and answers once it has
+taken that many. IB-G3 and IB-G4 pass 30 and check both the answer and
+the tally. IB-G3, as ibg8 ran it, is the check that fails without the
+fix.
+
+Every package's test apps and checks (core, Effect Cluster,
+Cloudflare, Golem) were searched for another callee that waits for its
+input's end: `Pull.isDoneCause` on an input, the reducing `Stream.run*`
+and `Channel.run*` over an input, and the comments "until the input
+ends". `ibslow` was the only one:
+
+- Every other receiving callee ends on an element it is sent.
+  - On "." (`upper`, `upperwho`, `insink`, `a4recv`, `t28recv`).
+  - On 0 (`hrtotal`, `pacedin`, `total`).
+  - On its first element (`whohears`, `a4once`).
+  - On an `{ op: "end" }` element (`hbreader`).
+- `Fn.fold` decides by its step.
+- `robustness.ts`'s `sum` reads forever on purpose: X7 checks that the
+  end of what a caller pipes in never reaches it.
+- The other `isDoneCause` reads are on a call's output, not on its input:
+  `hbreader`'s `tryread` and `ibfeed`'s end.
+
+### IB-G1 to IB-G4 pass; the mutants' sets (2026-12-27)
+
+`ib-all`, the first run of IB-G1, IB-G3 and IB-G4 in one session,
+failed all three. Each failure was a bug in the check's test app, not
+in the provider:
+
+- **IB-G1.** `ibecho`'s turn reads the test gate's log
+  (`ShemLog.recentJson`), and its card did not grant that. Golem
+  denied the read, and the agent failed for good. Traced components
+  now grant it (`src/cards.ts`). `npm run cards -- --traced-check`
+  (test.sh's setup) checks that a traced component grants it, that an
+  untraced one grants no test-only method, and that a mutant granting
+  it untraced is refused.
+- **IB-G3 and IB-G4.** `ibslow`'s pull was under an `Effect.orDie`,
+  which made the pull's `Done`, its answer, a defect. The run died
+  having taken all 30. The `orDie` is gone. No other pull in code/ is
+  under one.
+- **IB-G1, again (`ib-all2`).** The check opened its gate with a plain
+  `ShemLog.record`, which the log refuses (decision 566: its methods
+  take the envelope), so the gate never opened. It now sends the
+  envelope (`scripts/envelope.mjs`). The offline `envelope-gate.mjs`
+  flagged it, and ib runs now run every offline gate first.
+
+Both crashes ended their callers with a bare interrupted end and no
+defect report. They are recorded in ticket 177 as two more cases of
+its part 2.
+
+`ib-all4` then passed all three, and `router-unbounded` failed IB-G1
+alone.
+
+The mutants' sets are recorded in one Golem session per run, each
+mutant redeployed into it and isolated from the others. Between
+mutants the source is restored and checked byte-equal to HEAD's. Each
+check uses a run number of its own, so no run reuses an agent id. After
+the last mutant the control runs again on the clean source, and a
+failed control means no set from that session is trusted.
+
+- **`ib-mut3`: a count alone passed a mutant.** Three mutants failed
+  their own check alone. `router-fn-unbounded` (the router's bound to
+  a function call removed) passed IB-G4. Without its bound the router
+  still sent only about one element in 4 s, since each element costs a
+  log record and an input push. IB-G4 read 7 untaken and took that
+  for the bound. IB-G1, G2 and G3 had the same hole: each passed on a
+  count, and none required the sender to say it waits. A sender held
+  at the bound now records each wait (traced only) in a log its first
+  element names. Each check ends on the first of two states: that wait
+  with the bound held passes, and more than the bound held fails. The
+  deadline only ever fails. The control was stopped by golem-server's
+  hang watch, because the driver kept each check's output in files and
+  printed nothing for 8 minutes. The driver now tees it.
+- **`ib-mut4`: which state is past is a race.** IB-G2 to IB-G4 each
+  read two states against the bound. ib-mut3 read `port-not-applies`
+  with the pulls past and the parked within, and ib-mut4 read it with
+  both past. So a check that named the first state it found said one
+  thing or the other by timing. A read past the bound now fails in one
+  wording, "past the bound", naming every state with its value and its
+  most, and each mutant's expected words were replaced, not added to.
+  ib-mut4 was stopped between mutants, its sets unused.
+- **`ib-mut5`** records the five sets now in
+  `scripts/input-bound-mutants.mjs`.
+- **Before the verdict, from ib-mut5's control.** IB-G1's end
+  deadline counted only each element's way to the actor: 315 s, while
+  its 10 echoes took 260 to 265 s in three runs. It is now derived
+  term by term from IB-G1 run alone, traced, with every oplog kept:
+  the 3 elements not yet sent, each its way in (`GIVE`), and the 10
+  echoes, each its way back through the router, the same transfer of
+  one element (`GIVE` too). That is three times 13 `GIVE`, 409.5 s.
+  Alone, the 10 echoes took 56 s, at most 7.0 s apart; the inbox had
+  the 7 parked echoes within 1.8 s of the gate's opening; each actor
+  turn took under 0.2 s; and no element waited on the waker's 8 s
+  wakes. No term explains the 26 s an echo of the runs with all four
+  checks: ticket 278. And IB-G1 was silent 5 minutes without its
+  trace, against test.sh's 8-minute progress deadline for the script,
+  so the script now says each state it waits on as that state changes.
+  Neither change touches what a mutant fails on (the bound's states),
+  so the sets stand.
+- **The verdict f111c (2026-12-27) held on DR-6 alone.** Setup and
+  latency passed, and so did all four input-bound checks in the shared
+  part. DR-6 said that its input slot's close and release did not come
+  within 60 s, yet pool-3-1's oplog, read from the live server, had
+  both 1.7 s after the slot's claim. DR-6 read that shared pool inbox's
+  oplog from entry 1 on each look, twice, with `until`'s bare 60 s. The
+  oplog was then 15,145 entries and 84 MB, about 60 MB of it IB-G1's
+  ten 1 MB echoes. DR-6 passed in six earlier verdicts, none with
+  IB-G1. Each closing-gates check now looks from the pool inbox's last
+  oplog index when it found its slot (`inputSlot`). Its two waits are
+  derived term by term: `CLOSE_BY` is two invocation starts
+  (`FIRST_START` each) plus three times the measured 1.7 s; `FREED_BY`
+  is the `held` read's start plus three times the gate's measured 1 ms.
+  The mutant `actor-release-dropped` and a control after IB-G1 were
+  recorded in one locked session (dr6b). The mutant failed DR-6
+  alone, "not within 125.1 s", and its exact set is now recorded. The
+  control, after IB-G1, passed DR-6 to DR-8 in 19 s. Each element
+  sitting in the oplog four times is ticket 280.

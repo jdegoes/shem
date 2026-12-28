@@ -6,7 +6,7 @@ kind: test
 area: [provider-golem, tests]
 assignee: unassigned
 created: 2026-12-26
-updated: 2026-12-26
+updated: 2026-12-27
 decisions: []
 resolution: null
 closed_by: null
@@ -93,8 +93,37 @@ commit lands, one suite per commit.
   the question there is whether other rules of the same gate may also
   refuse it.
 - The website has no mutant suite.
-- Golem's `scripts/input-bound-mutants.mjs`, ticket 111's (on its
-  branch, not yet on main), judges by its check's words.
+- Golem's `scripts/input-bound-mutants.mjs`, ticket 111's, judges each
+  mutant by its exact set, recorded at 111's landing.
+
+### A check's name is a convention nothing enforces (2026-12-27)
+
+Every judge names a check by the text of its ok or not-ok line before
+the first ": " (core's `okName` also drops a trailing parenthesized
+group). A line whose own words carry a ": " before the measurement
+breaks that without warning. Ticket 123's set recording found three:
+CB1, FW1 and RL2 each had ": " inside the measurement of the ok line,
+so each check got two names, one of them carrying a timing.
+
+After tickets 111 and 177, add one of these:
+
+- a gate that fails any ok or not-ok line whose name part is not
+  unique: two checks in one file with the same derived name, or a name
+  that changes between runs of the same check; or
+- a delimiter that ends the name, which every check writes and every
+  judge reads, so that no judge has to guess where the name ends.
+
+Its mutant: a check whose name carries a ": " from its measurement.
+The gate must refuse it.
+
+The judge also names ok and not-ok lines differently (ae3e45, during
+ticket 123's recording). From a not-ok line it strips any closing
+parenthesized group. From an ok line it strips only the timing group.
+So any check whose name ends in "(...)" gets two names, and its
+control's pass and its mutant's failure are never matched. CB1 had
+this, and ticket 123 renames it. The fix goes in the judge: one name
+function for both kinds of line. Its mutant: the two kinds named
+apart again, which a check whose name ends in "(...)" must catch.
 
 ## Done when
 

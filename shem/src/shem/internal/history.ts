@@ -67,12 +67,15 @@ export const GOLEM_WIRE_FIELDS: Readonly<Record<number, Readonly<Record<string, 
   8: { deliver: "wire", run: "wire", finish: "value" },
   9: { deliver: "wire", run: "wire", finish: "value" },
   10: { deliver: "wire", run: "wire", finish: "value" },
-  11: { deliver: "wire", run: "wire", finish: "value" }
+  11: { deliver: "wire", run: "wire", finish: "value" },
+  12: { deliver: "wire", run: "wire", finish: "value" }
 }
 /**
  * The control wires of each protocol of shem-golem's bodies this reader knows: the `deliver`s an agent sends itself
  * or another of Shem's own agents (a waker's `~tick`, an inbox's `~room`, a wire due later, `~later`, a cancel's
- * `~cancelBy`, a watch's `~watch`, a reader's `~closed`, a kept end's letting go, `~receipts`), which are Shem's own
+ * `~cancelBy`, a watch's `~watch`, a reader's `~closed`, a kept end's letting go, `~receipts`; from protocol 12, the
+ * input bound's `~inwait`, a sender asking to hear what an actor has applied of its elements, ticket 111), which are
+ * Shem's own
  * wake-ups, not wires of an actor's protocol. As on Cluster and Cloudflare, whose wake-ups are no turn and no event, a
  * history shows none of them, as a turn or as a wire sent, and no listing shows one queued; the wires such a wake-up
  * applies (a timer it fires) are turns of their own, from their event lines, and a `~later`'s wire is shown sent, as
@@ -87,7 +90,8 @@ export const GOLEM_CONTROL_WIRES: Readonly<Record<number, ReadonlyArray<string>>
   8: ["~cancelBy", "~closed", "~later", "~receipts", "~room", "~tick", "~watch"],
   9: ["~cancelBy", "~closed", "~later", "~receipts", "~room", "~tick", "~watch"],
   10: ["~cancelBy", "~closed", "~later", "~receipts", "~room", "~tick", "~watch"],
-  11: ["~cancelBy", "~closed", "~later", "~receipts", "~room", "~tick", "~watch"]
+  11: ["~cancelBy", "~closed", "~later", "~receipts", "~room", "~tick", "~watch"],
+  12: ["~cancelBy", "~closed", "~inwait", "~later", "~receipts", "~room", "~tick", "~watch"]
 }
 /** A Golem typed value (`{ kind, value }`, as an oplog shows a method's input or a host call's request) as plain JSON:
  *  a record or tuple its fields in order, a list its elements, a variant its payload, a scalar its value. */

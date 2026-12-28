@@ -1,7 +1,7 @@
 import { Effect, Layer, Ref } from "effect"
 import { Http, Model } from "shem"
 import { budget, cleanupFromEnv, host } from "./shem-golem.js"
-import { steadyOps, bigCaller, bigEmit, charge, clientApi, fnAwaitHang, fnFlood, fnFloodRead, fnHang, hbGen, hbReader, paced, pacedIn, gateCheck, gateShow, hrTotal, keyOf, plan, price, slowReader, releasePromise, replayCheck, fnLatch, fnLatchIn, fnOwner, fnWaiter, stamp, TriggerLog, upper, whoAmI, whoHears, inSink, fnTick, fnRegion, fnRegions, inTimer, fnSleep, cancelTimerFn, upperWho, endParity, fnFreeze, fnVia } from "./app.js"
+import { ibFeed, ibSlow, steadyOps, bigCaller, bigEmit, charge, clientApi, fnAwaitHang, fnFlood, fnFloodRead, fnHang, hbGen, hbReader, paced, pacedIn, gateCheck, gateShow, hrTotal, keyOf, plan, price, slowReader, releasePromise, replayCheck, fnLatch, fnLatchIn, fnOwner, fnWaiter, stamp, TriggerLog, upper, whoAmI, whoHears, inSink, fnTick, fnRegion, fnRegions, inTimer, fnSleep, cancelTimerFn, upperWho, endParity, fnFreeze, fnVia } from "./app.js"
 import { mainActors } from "./actors.js"
 import { keyedNext, pair as samePair } from "./same-key-app.js"
 import { f1 as dplF1, f2 as dplF2 } from "./deploys-app.js"
@@ -31,7 +31,7 @@ const model = Model.scripted((a) => a.system.startsWith("Scribe")
 // inspection: the inspection routes (GET /<actor>, ticket 65) behind a bearer token (scripts/actors.mjs)
 host({
   actors: mainActors,
-  functions: Layer.mergeAll(keyedNext, samePair, price, charge.pipe(Layer.provide(budget)), model, upper, gateCheck, gateShow, keyOf, whoAmI, whoHears, inSink, steadyOps, plan, hrTotal, clientApi, bigEmit, bigCaller, fnHang, fnAwaitHang, fnFlood, fnFloodRead, stamp, paced, pacedIn, hbReader, hbGen, slowReader, releasePromise, replayCheck, fnLatch, fnLatchIn, fnOwner, fnWaiter, umvfn, umvcost, DEPLOYS_VERSION === "v1" ? dplF1 : dplF2, fnTick, fnRegion, fnRegions, inTimer, fnSleep, cancelTimerFn, upperWho, endParity, fnFreeze, fnVia),
+  functions: Layer.mergeAll(ibFeed, ibSlow, keyedNext, samePair, price, charge.pipe(Layer.provide(budget)), model, upper, gateCheck, gateShow, keyOf, whoAmI, whoHears, inSink, steadyOps, plan, hrTotal, clientApi, bigEmit, bigCaller, fnHang, fnAwaitHang, fnFlood, fnFloodRead, stamp, paced, pacedIn, hbReader, hbGen, slowReader, releasePromise, replayCheck, fnLatch, fnLatchIn, fnOwner, fnWaiter, umvfn, umvcost, DEPLOYS_VERSION === "v1" ? dplF1 : dplF2, fnTick, fnRegion, fnRegions, inTimer, fnSleep, cancelTimerFn, upperWho, endParity, fnFreeze, fnVia),
   http: "/shem", cleanup: cleanupFromEnv, deleteHelpers: false, remote: [Relay, Poker, OTick, Region],
   inspection: Http.bearer({ token: "shem-inspect-test" })
 })
