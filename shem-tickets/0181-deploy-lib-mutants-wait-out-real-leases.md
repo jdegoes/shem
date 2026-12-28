@@ -1,15 +1,15 @@
 ---
 id: 181
 title: "Golem: deploy-lib's mutants wait out real gate leases, unbounded, about 15 minutes of every verdict"
-state: open
+state: closed
 kind: test
 area: [provider-golem, tests]
 assignee: a823b6689371f217e (after ticket 177)
 created: 2026-12-27
-updated: 2026-12-27
-decisions: []
-resolution: null
-closed_by: null
+updated: 2026-12-28
+decisions: [670, 674, 835]
+resolution: fixed
+closed_by: decision 835
 ---
 
 ## Problem
@@ -67,3 +67,26 @@ The agent's dev-run gate wrapper (`dev-gates.sh` over
 
 - 2026-12-27: filed from ticket 111's ib-all3, at the coordinator's
   request.
+- 2026-12-28: closed (decision 835). Timed, the step's time was not
+  the gate's lease: DL10's included-default deploy drained the fake
+  server's in-flight counter until the default 120 s drain bound, in
+  the control and in each mutant's run. The stand-in golem now fails
+  that deploy's build (`FAKE=build-fails`), and DL10 asserts it ended
+  there, built and not deployed. A run of the script now takes about
+  41 s (DL12 to DL14's own drain windows, which they test), the whole
+  step about 200 s. Its deadline in `test.sh` is the hang guard
+  (`HANG_GUARD`, 4 minutes) plus one run's timed waits, which
+  `deploy-lib.mjs --waits` derives from their sources (25.05 s). A
+  first version set it to three times a measured silence; the
+  coordinator refused that, as a measured time times a factor. Each
+  mutant has its exact set, recorded by a run and checked by the next.
+  The dev-run wrapper is `dev-gates4.sh` (the name `dev-gates2.sh` was
+  taken), over `offline-gates5.sh`: each gate under the hang guard,
+  read from the tree's `test.sh`, said as "hang guard" when it fires;
+  `setup-static3.sh` streams the setup section, under the guard plus
+  deploy-lib's derived waits.
+- 2026-12-28: follow-up, not in this ticket (the coordinator): the
+  checks with their own 4-minute deadlines in `test.sh` (`mid-call`,
+  `watch-events`, `deploy-check`, `cli-deploy`, `cli-local-golem`)
+  do not read `HANG_GUARD`; making them do so is left to a ticket of
+  its own.

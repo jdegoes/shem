@@ -16,7 +16,9 @@
 // as a usage mistake), each failing DL14; and decision 677's `kept-unwritten` (a rollback's lift writing no `kept`)
 // and `kept-excludes-queued` (update-agents.mjs's `behind` without the agents it queued), each failing DL14's `kept`
 // assertions. A mutant verdict counts only after its control passed.
-//   node scripts/deploy-lib.mjs [--mutants]
+// `--waits` prints the timed waits one run of this script makes, in ms, each derived from its source (ticket 181):
+// test.sh's progress deadline for the step is its hang guard plus these.
+//   node scripts/deploy-lib.mjs [--mutants | --waits]
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
@@ -27,8 +29,46 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { envelope, PROTOCOL } from "../wire-envelope.mjs"
 // (the library: this package's, or the copy a mutant run names, SHEM_DEPLOY_LIB_MODULE)
 const LIB = process.env.SHEM_DEPLOY_LIB_MODULE
-const { currentDeployment, deploy, deployments, DID_NOT_START, HistoryError, installedSdk, rollback, SUPPORTED_SDK } =
+const { currentDeployment, deploy, deployments, DID_NOT_START, DRAIN_QUIET, HistoryError, installedSdk, rollback, SUPPORTED_SDK } =
   await import(LIB !== undefined ? pathToFileURL(LIB).href : "../deploy.mjs")
+
+// ---- the timed waits of one run (ticket 181), each read from its source. Every other stretch of a run is work of its
+// own (node processes started, the stand-in golem, the REST stand-in), with no wait to derive: test.sh's hang guard
+// covers it. The drain (deploy.mjs's crossGate) looks every DRAIN_LOOK ms while something is in flight and, once it
+// finds nothing, looks again DRAIN_QUIET + QUIET_PAST ms later; it ends at that second look, or at the first look at
+// or past its drain bound. A move (update-agents.mjs) looks again every UPDATE_LOOK ms until each agent is on its
+// revision; the stand-in moves each at once, so each move waits one look.
+/** The drain bounds these checks set below the default: DL12's and DL14's `stuck` and DL13's `timer` (ms); DL12's `flagged`
+ *  (`--drain-bound 2`, s). Every other drain here finds nothing in flight (the counter Idle) and ends at its second look. */
+const STUCK_BOUND = 1500, FLAGGED_BOUND = 2
+const waitsOf = () => {
+  const lib = dirname(LIB ?? fileURLToPath(new URL("../deploy.mjs", import.meta.url)))
+  const read = (f, re) => {
+    const m = [...readFileSync(join(lib, f), "utf8").matchAll(new RegExp(re, "g"))]
+    if (m.length !== 1) throw new Error(`deploy-lib --waits: ${f}: /${re}/ found ${m.length} times, not once`)
+    return m[0].slice(1).map(Number)
+  }
+  const [QUIET_PAST, DRAIN_LOOK] = read("deploy.mjs", "await sleep\\(quietAt !== undefined \\? DRAIN_QUIET - \\(now - quietAt\\) \\+ (\\d+) : (\\d+)\\)")
+  const [UPDATE_LOOK] = read("update-agents.mjs", "        await sleep\\((\\d+)\\)")
+  const quiet = DRAIN_QUIET + QUIET_PAST, bounded = (ms) => Math.ceil(ms / DRAIN_LOOK) * DRAIN_LOOK
+  const terms = [
+    // (the drains that find nothing: DL12's `drained`, DL13's `asleep`, DL14's rollbacks across the protocol: to a
+    // deployment not recorded, to one recorded lower, and the rerun that finishes a move)
+    ["quiet drains", 5, quiet],
+    // (the drains held to STUCK_BOUND by a counter in flight for good: DL12's `stuck`, DL13's `timer`, DL14's `stuck`)
+    ["stuck drains", 3, bounded(STUCK_BOUND)],
+    ["the flagged drain", 1, bounded(FLAGGED_BOUND * 1000)],
+    // (DL1's deploy's move, and DL14's six rollbacks that move agents)
+    ["moves", 7, UPDATE_LOOK]
+  ]
+  return { terms, total: terms.reduce((a, [, n, ms]) => a + n * ms, 0) }
+}
+if (process.argv.includes("--waits")) {
+  const { terms, total } = waitsOf()
+  console.error(terms.map(([what, n, ms]) => `${what}: ${n} x ${ms} ms`).join("; "))
+  console.log(total)
+  process.exit(0)
+}
 
 const here = dirname(dirname(fileURLToPath(import.meta.url)))
 const work = mkdtempSync(join(tmpdir(), "shem-golem-deploy-lib-"))
@@ -101,6 +141,9 @@ if (has("component", "list") && fake === "unreachable") { console.error("error: 
 if (has("component", "list")) { console.log(JSON.stringify({ components: [{ environmentId: "E" }] })); process.exit(0) }
 // (the build: on Golem 1.6.5 its check may move the SDK; FAKE=sdk-moved stands for that, writing another version)
 if (args[0] === "build") {
+  // (FAKE=build-fails: a build that fails with no word the deploy acts on, so a deploy that got as far as its build ends
+  // there, "failed": DL10's included default, judged by that state, not by a drain it would go on to, ticket 181)
+  if (fake === "build-fails") { console.error("error: the stand-in's build failed"); process.exit(1) }
   if (fake === "sdk-moved") {
     const { mkdirSync, writeFileSync } = await import("node:fs")
     mkdirSync("node_modules/@golemcloud/effect-golem", { recursive: true })
@@ -305,7 +348,7 @@ try {
     mkdirSync(bare, { recursive: true })
     writeFileSync(join(bare, "golem.yaml"), "manifestVersion: 1.6.0\napp: app\nenvironments:\n  local:\n    server: local\n")
     const err = []
-    const quietly = (cwd, args) => { writeFileSync(log, ""); err.length = 0; return deploy({ args, cwd, env: env(), out: () => {}, err: (l) => err.push(l), golemOutput: () => {} }) }
+    const quietly = (cwd, args, fake = "") => { writeFileSync(log, ""); err.length = 0; return deploy({ args, cwd, env: env(fake), out: () => {}, err: (l) => err.push(l), golemOutput: () => {} }) }
     const refused = await quietly(bare, ["-L"])
     assert.deepEqual([refused.code, refused.failure?.kind], [2, "gate-default-missing"], JSON.stringify(err))
     assert.ok(err.some((l) => l.includes("environment local") && l.includes('secretDefaults:\n  local:\n    shemDeploy: "{}"')), `names the environment and gives the lines: ${err.join(" | ")}`)
@@ -313,7 +356,12 @@ try {
     // (a default in an included file counts; another environment needs its own)
     writeFileSync(join(bare, "golem.yaml"), "manifestVersion: 1.6.0\napp: app\nincludes:\n  - more-*.yaml\nenvironments:\n  local:\n    server: local\n")
     writeFileSync(join(bare, "more-gate.yaml"), 'secretDefaults:\n  local:\n    shemDeploy: "{}"\n')
-    assert.notEqual((await quietly(bare, ["-L"])).failure?.kind, "gate-default-missing", err.join(" | "))
+    // (judged by state: the deploy went past the gate's check to its build, which the stand-in fails, so it ends there.
+    // Before, the build passed and the deploy went on to drain the fake server's in-flight counter for the default
+    // drain bound, 120 s of every run, ticket 181)
+    const included = await quietly(bare, ["-L"], "build-fails")
+    assert.deepEqual([included.code, included.failure?.kind], [1, "failed"], `past the gate's check, ended at the failed build: ${err.join(" | ")}`)
+    assert.ok(calls().some((a) => a[0] === "build") && !calls().some((a) => a[0] === "deploy"), `built, not deployed: ${JSON.stringify(calls())}`)
     const other = await quietly(bare, ["-E", "prod"])
     assert.ok(other.failure?.kind === "gate-default-missing" && err.some((l) => l.includes("environment prod")), err.join(" | "))
   }
@@ -333,7 +381,7 @@ try {
   {
     // (crossing: a reaper with no gate, code from before it. ShemCounter("b") Suspended, in flight, for good: the drain
     // ends at its bound, naming it, and lifts the gate; nothing deployed)
-    const stuck = await run({ drainBound: 1500 }, "", { current: 1 })
+    const stuck = await run({ drainBound: STUCK_BOUND }, "", { current: 1 })
     assert.deepEqual([stuck.result.code, stuck.result.failure?.kind], [1, "drain-unfinished"], JSON.stringify(stuck.err))
     assert.ok(stuck.err.some((l) => /still in flight: app:main: ShemCounter\("b"\) \(Suspended\), for at least \d+ s/.test(l)), stuck.err.join(" | "))
     assert.ok(stuck.err.some((l) => /longer --drain-bound/.test(l)))
@@ -352,7 +400,7 @@ try {
     assert.equal(d[0].moved, PROTOCOL - 1, "the gate shut with moved one below this protocol")
     assert.deepEqual([d.at(-1).moved, d.at(-1).deployments?.[1]], [PROTOCOL, PROTOCOL - 1], `lifted, moved to this protocol, the deployment before recorded: ${[...drained.out, ...drained.err].join(" | ")}`)
     // (the wrapper's flag: --drain-bound taken out of golem's arguments)
-    const flagged = await run({ args: ["-L", "--drain-bound", "2"] }, "", { current: 1 })
+    const flagged = await run({ args: ["-L", "--drain-bound", String(FLAGGED_BOUND)] }, "", { current: 1 })
     assert.equal(flagged.result.failure?.kind, "drain-unfinished")
     assert.ok(flagged.err.some((l) => /drain bound \(2 s\)/.test(l)) && !flagged.calls.some((a) => a.includes("--drain-bound")), flagged.err.join(" | "))
   }
@@ -367,7 +415,7 @@ try {
     const asleep = await run({}, "", { current: 1, more: moved })
     assert.ok(asleep.out.some((l) => /drained in \d+ ms/.test(l)) && asleep.calls.some((a) => a[0] === "deploy"), [...asleep.out, ...asleep.err].join(" | "))
     state.extra = [{ agentId: { agentId: "ShemFunction(\"timers-0\")" }, status: "Running" }]
-    const timer = await run({ drainBound: 1500 }, "", { current: 1, more: moved })
+    const timer = await run({ drainBound: STUCK_BOUND }, "", { current: 1, more: moved })
     assert.equal(timer.result.failure?.kind, "drain-unfinished", JSON.stringify(timer.err))
     assert.ok(timer.err.some((l) => /still in flight: app:main: ShemFunction\("timers-0"\) \(Running\)/.test(l)), timer.err.join(" | "))
     state.extra = []
@@ -419,7 +467,7 @@ try {
     const finished = await rolledGate(gateAt({ 1: P - 1, 2: P }, P - 1, P - 1), { to: 1 }, 1)
     assert.deepEqual([finished.code, finished.failure?.kind, finished.updates.length], [2, "mistake", 0], "the current deployment, its move finished: a usage mistake")
     state.inFlight = "Suspended"
-    const stuck = await rolledGate(gateAt({ 1: P - 1, 2: P }), { drainBound: 1500 })
+    const stuck = await rolledGate(gateAt({ 1: P - 1, 2: P }), { drainBound: STUCK_BOUND })
     assert.deepEqual([stuck.code, stuck.failure?.kind, stuck.deployment, state.current], [1, "drain-unfinished", null, 2], `nothing switched: ${stuck.err.join(" | ")}`)
     assert.ok(stuck.err.some((l) => /still in flight: app:main: ShemCounter\("b"\) \(Suspended\)/.test(l)) && stuck.err.some((l) => /Nothing switched; the gate lifted. Run the rollback again with a longer --drain-bound/.test(l)), stuck.err.join(" | "))
     assert.deepEqual(stuck.writes.at(-1), { moved: P, deployments: { 1: P - 1, 2: P } }, "lifted as it was")
@@ -451,6 +499,8 @@ if (process.argv.includes("--mutants")) {
     to: 'a.agent, "inspect"]',
     // (DL8's assertion that the moved actor's inspect carries the envelope)
     dl: "DL8",
+    // (its exact set, recorded by a run of this script, ticket 181)
+    exact: ["DL8", "DL9", "DL10", "DL11", "DL13", "DL12", "DL14"],
     caughtBy: "the moved actor asked for its inspection, enveloped (decision 566)"
   }, {
     // (decision 674: a rollback that crosses no gate, as before it)
@@ -458,6 +508,8 @@ if (process.argv.includes("--mutants")) {
     from: "    const crossing = !skipAgentUpdates && (crosses || resuming)\n",
     to: "    const crossing = false\n",
     dl: "DL14",
+    // (its exact set, recorded by a run of this script, ticket 181)
+    exact: ["DL14"],
     caughtBy: "a target with no record drains"
   }, {
     // (decision 674: the rerun of a rollback that died after its switch refused, as before it)
@@ -465,6 +517,8 @@ if (process.argv.includes("--mutants")) {
     from: "    const resuming = target.revision === current.revision\n",
     to: "    const resuming = target.revision === current.revision\n    if (resuming) return failed(2, \"mistake\", `deployment ${target.revision} is the current one`)\n",
     dl: "DL14",
+    // (its exact set, recorded by a run of this script, ticket 181)
+    exact: ["DL14"],
     caughtBy: "the rerun finishes the move"
   }, {
     // (decision 677: a rollback's lift that keeps no agent left off its target, the move's `behind` not written)
@@ -472,6 +526,8 @@ if (process.argv.includes("--mutants")) {
     from: "      keptAfter = keptFrom(moved.behind)\n      if (crossing) liftTo = toProtocol\n",
     to: "      if (crossing) liftTo = toProtocol\n",
     dl: "DL14",
+    // (its exact set, recorded by a run of this script, ticket 181)
+    exact: ["DL14"],
     // (the first lift after a move DL14 reads: the rollback at the same protocol's)
     caughtBy: "and kept the agent left (b, refused, at 3)"
   }, {
@@ -481,9 +537,13 @@ if (process.argv.includes("--mutants")) {
     from: KEPT_QUEUED_FROM,
     to: KEPT_QUEUED_TO,
     dl: "DL14",
+    // (its exact set, recorded by a run of this script, ticket 181)
+    exact: ["DL14"],
     caughtBy: "the lift keeps every agent the move left off the target"
   }]
   const lab = mkdtempSync(join(tmpdir(), "shem-golem-deploy-lib-mutants-"))
+  /** The checks a run passed, by name (`DL14`), in its order. */
+  const names = (stdout) => stdout.split("\n").filter((l) => /^ok - DL\d+ /.test(l)).map((l) => l.split(" ")[2])
   let failed = false
   /** This script, run against a copy of the library whose deploy.mjs is `text`: its status and output. */
   const against = async (name, text, file = "deploy.mjs") => {
@@ -508,7 +568,13 @@ if (process.argv.includes("--mutants")) {
       const file = m.file ?? "deploy.mjs", text = file === "deploy.mjs" ? source : readFileSync(join(here, file), "utf8")
       if (text.split(m.from).length !== 2) { console.log(`harness error - deploy-lib mutant ${m.name}: its target is not found once in ${file}`); process.exit(2) }
       const r = await against(m.name, text.replace(m.from, m.to), file)
-      if (r.status !== 0 && !r.stdout.includes(`ok - ${m.dl} `) && r.said.includes(m.caughtBy)) console.log(`ok - deploy-lib mutant ${m.name} caught by ${m.dl}`)
+      // (its exact set, ticket 171: the checks the control passed that its run did not, the one that failed and those
+      // after it, which a failed assertion leaves unrun; a mutant with none recorded prints the set to paste)
+      const set = names(control.stdout).filter((n) => !names(r.stdout).includes(n))
+      const caught = r.status !== 0 && !r.stdout.includes(`ok - ${m.dl} `) && r.said.includes(m.caughtBy)
+      if (caught && m.exact === undefined) { failed = true; console.log(`not ok - deploy-lib mutant ${m.name} caught by ${m.dl}, but no exact set is recorded: paste exact: ${JSON.stringify(set)}`) }
+      else if (caught && JSON.stringify(set) === JSON.stringify(m.exact)) console.log(`ok - deploy-lib mutant ${m.name} caught by ${m.dl}, failing exactly ${set.join(", ")}`)
+      else if (caught) { failed = true; console.log(`not ok - deploy-lib mutant ${m.name}: caught by ${m.dl}, but failing ${set.join(", ") || "none"}, not exactly ${m.exact.join(", ")}`) }
       else { failed = true; console.log(`not ok - deploy-lib mutant ${m.name}: ${r.status === 0 ? "not caught" : `caught, but not by ${m.dl}'s assertion (${m.caughtBy}): ${r.said.slice(-600)}`}`) }
     }
   } finally {

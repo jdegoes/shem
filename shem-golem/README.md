@@ -1326,7 +1326,9 @@ enveloped (decision 566): an actor whose earlier code speaks another
 protocol refuses it by name (decision 516), and is named in
 `agents.failed` with that refusal (DL8; mutant `rollback-inspect-bare`
 in `scripts/deploy-lib.mjs --mutants`, which runs DL1 to DL14 again
-against a copy of the library, unmutated first as its control). Across
+against a copy of the library, unmutated first as its control, and
+judges each mutant by its exact set of checks failed, ticket 181,
+under a progress deadline in `test.sh`). Across
 Shem's protocol it goes through the deploy's gate (decision 674, DL14,
 DG15, DG17, above): `drainBound` (`--drain-bound` in `shem rollback
 golem`), a drain unfinished switching nothing (`drain-unfinished`, exit

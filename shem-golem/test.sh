@@ -53,6 +53,10 @@ fi
 # check 41 s, the rest 34 s or less), is stopped and fails as hung, with its last lines and the server's;
 # scripts/golem-server.mjs keeps one for the whole run.
 checked() { local name=$1 minutes=$2; shift 2; node scripts/progress.mjs "$name" "$minutes" -- "$@"; }
+# The hang guard (ticket 181), in minutes: the deadline for silence with no wait of its own (a stretch of a check's own
+# work, which no derivation bounds). It judges nothing: a step's derived waits are added to it, and when it fires the
+# step has hung. The dev runs' offline gates read it from here.
+HANG_GUARD=4
 # The old phase's builds and deploys, bounded too (scripts/bounded.mjs): a build at ten times one `golem build
 # --force-build` measured alone (20.8 s, scripts/parallel.mjs), for a server shared with other builds; a deploy's
 # rollback or roll forward at scripts/deploy.mjs's LOAD_BOUND (10 min, over four times the slowest load measured, 138 s)
@@ -251,8 +255,12 @@ if part setup; then
   # --golem-server not answering, the note that nothing is kept
   node scripts/cli-local.mjs
   # shem-golem's deploy library (`shem-golem/deploy`, deploy.mjs; ticket 76) with a stand-in golem and REST API: its
-  # typed result, exit 3 for an application that did not start or a server not reached, and the wrappers over it
-  node scripts/deploy-lib.mjs --mutants || exit 1
+  # typed result, exit 3 for an application that did not start or a server not reached, and the wrappers over it.
+  # Its progress deadline (ticket 181): its longest silence is one run of the script against a copy of the library (the
+  # control, then each mutant, each printing its verdict once it ends), so the hang guard plus the timed waits of one
+  # run, which `--waits` derives from their sources (the drains' looks and bounds, the moves' looks)
+  waits=$(node scripts/deploy-lib.mjs --waits) || exit 1
+  checked deploy-lib "$(awk -v g="$HANG_GUARD" -v w="$waits" 'BEGIN { print g + w / 60000 }')" node scripts/deploy-lib.mjs --mutants || exit 1
   # shem-golem as a user installs it: `npm pack`'s tarball in a project's node_modules imports the deploy library, which
   # reads the protocol from the built dist/wire-bodies.js, never src/*.ts (Node strips no types under node_modules), and
   # that build is the source's as it is now, and HEAD's committed dist/ its committed source's built afresh
