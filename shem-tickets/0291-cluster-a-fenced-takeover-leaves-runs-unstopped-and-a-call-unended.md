@@ -69,3 +69,25 @@ single-node SQLite must be solid).
   calls in flight, and every run is stopped, every call ends and every
   message is processed after it, with a mutant that fails it in its own
   words.
+
+## Log
+
+- 2026-12-28, the fenced takeover is clean (branch tstall-6,
+  `test/stall-fenced.ts`, run stall6, both attempts ok). A live
+  runner's actor turn was held mid-write (the `latchWrite` test hook)
+  on a shard that Effect Cluster's own hash-ring assignment gives a
+  joining runner. The joiner took the shard: its reset named it, and it
+  read and answered every message there. Then the held write was
+  released and refused (`Fenced`), and the entity stopped. Every call
+  heard one run, every run ended or stopped, and nothing was kept. So
+  neither a lost message nor a lost reset happens on this path, and
+  ticket31's hang was not reproduced by it. `stall-fenced` stays as the
+  regression check that a fenced takeover is clean (coordinator).
+- Holding every one of a runner's actor writes at once stalled every
+  send of the process (stall4): ticket 305, a bug against decision 434.
+- Next: ticket 31's own crash, a runner killed right after it saves a
+  turn that stops a later run, made at a known save
+  (`test/stall-lost.ts`: the latch holds that save, then releases it).
+  If that is clean too, ticket31 itself runs in a bounded loop under
+  the lock with the stall trace, stopping at the first hang (at most
+  50), so a recurrence leaves a trace. The hang stays the target.
