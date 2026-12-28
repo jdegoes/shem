@@ -30,11 +30,18 @@
 //   reported "recorded, not exact", and the set its run failed is printed on a `#` line to paste into it; the landing
 //   that ran it pastes it in the same commit. `node test/mutant-run.mjs --record <logDir> <mutant>` prints that line
 //   again from a batch's kept logs.
+// - Each run in a process group of its own (test/group-run.mjs, ticket 178): at its timeout and at its end the whole
+//   group is killed with `SIGKILL`, so nothing it started outlives it (before, a timeout killed only the process
+//   started, and a mutant's child runner and its stopped lock holder ran on, orphaned). A descendant that left the
+//   group and was still alive at the end is a survivor: killed by pid, and a harness error that names it.
 // Every child's stdout and stderr are kept in `<logDir>/<label>.out`, and the verdicts in `<logDir>/verdicts.txt`.
 import { spawnSync } from "node:child_process"
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+
+/** The group runner each control and mutant runs under (ticket 178). */
+const GROUP_RUN = fileURLToPath(new URL("./group-run.mjs", import.meta.url))
 
 /** A check's name: what an ok line says before its first ": ", less a parenthesized ending, which carries what the
  *  check measured (`timer (718 ms)`: two runs of Cluster's suites on their own differed only there, 2026-12-15). */
@@ -98,15 +105,23 @@ export const runBatch = (options) => {
         writeFileSync(join(copy, rel), marked(text, rel, markFile))
       }
       const t0 = Date.now()
-      const r = spawnSync(process.execPath, [join(copy, t.test)], { cwd: copy, encoding: "utf8", env: { ...process.env, ...(t.env ?? {}) }, timeout, maxBuffer: 256 * 1024 * 1024 })
+      // (in a group of its own, killed whole at its timeout and its end, group-run.mjs: its result says how it ended)
+      const resultFile = join(logDir, `${label}.group.json`)
+      rmSync(resultFile, { force: true })
+      const g = spawnSync(process.execPath, [GROUP_RUN, String(timeout), resultFile, "--", process.execPath, join(copy, t.test)], { cwd: copy, encoding: "utf8", env: { ...process.env, ...(t.env ?? {}) }, maxBuffer: 256 * 1024 * 1024 })
+      const group = existsSync(resultFile) ? JSON.parse(readFileSync(resultFile, "utf8")) : undefined
+      const r = { stdout: g.stdout, stderr: g.stderr, status: group?.status ?? null, signal: group?.signal ?? null,
+        error: group === undefined ? new Error(`the group runner wrote no result (exit ${g.status}, signal ${g.signal}${g.error ? `, ${g.error.message}` : ""})`)
+          : group.error !== undefined ? new Error(group.error) : group.timedOut ? new Error(`timed out after ${timeout} ms, its group killed`) : undefined }
       const secs = Math.round((Date.now() - t0) / 1000)
       const loaded = existsSync(markFile) ? readFileSync(markFile, "utf8").trim().split("\n") : []
-      writeFileSync(join(logDir, `${label}.out`), `# ${t.test} (${t.check}) in ${copy}: exit ${r.status} signal ${r.signal} error ${r.error?.message ?? "-"} in ${secs} s\n# loaded from the copy: ${loaded.join(", ") || "nothing marked"}\n${r.stdout ?? ""}\n--- stderr\n${r.stderr ?? ""}`)
+      writeFileSync(join(logDir, `${label}.out`), `# ${t.test} (${t.check}) in ${copy}: exit ${r.status} signal ${r.signal} error ${r.error?.message ?? "-"} in ${secs} s\n# loaded from the copy: ${loaded.join(", ") || "nothing marked"}\n# its group: killed at its end ${group?.killedAtEnd?.join("; ") || "none"}; survivors ${group?.survivors?.join("; ") || "none"}\n${r.stdout ?? ""}\n--- stderr\n${r.stderr ?? ""}`)
       const stdout = (r.stdout ?? "").split("\n"), stderr = r.stderr ?? ""
       const okLines = stdout.filter((l) => l.startsWith("ok - ")).map((l) => l.slice(5))
       const what = `exit ${r.status}, signal ${r.signal}${r.error ? `, ${r.error.message}` : ""}, ${secs} s; loaded ${loaded.length} marked file(s); stderr: ${stderr.trim().split("\n").slice(-3).join(" | ").slice(0, 300)}`
       const unloaded = files.filter((rel) => !loaded.some((l) => l.startsWith(`${rel} `)))
       const base = { what, okLines, loaded, stdout: r.stdout ?? "" }
+      if (group?.survivors?.length > 0) return { ...base, status: "harness", what: `left running outside its process group, killed by pid: ${group.survivors.join("; ")}: ${what}` }
       if (r.error !== undefined || r.signal !== null) return { ...base, status: "harness", what: `crashed or timed out: ${what}` }
       if (unloaded.length > 0) return { ...base, status: "harness", what: `the copy's ${unloaded.join(", ")} never loaded: ${what}` }
       const named = (l, mark) => l === `${mark}${t.check}` || l.startsWith(`${mark}${t.check} `)
