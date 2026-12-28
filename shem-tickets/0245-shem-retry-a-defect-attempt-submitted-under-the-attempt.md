@@ -6,8 +6,8 @@ kind: feature
 area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [481, 714, 720, 747, 762, 780, 784, 813, 818, 822, 825, 826]
+updated: 2026-12-28
+decisions: [481, 714, 720, 747, 762, 780, 784, 813, 818, 822, 825, 826, 860]
 resolution: null
 closed_by: null
 ---
@@ -29,9 +29,12 @@ run already sent carries the first run's send time, read from the journal's
 turn that sent it, not now (`internal/host.ts:632` stamps now today), so a
 callee that evicted it answers `Unconfirmed` (`internal/call-table.ts:63`)
 instead of running it again. S1 must record that send time exactly (decision
-826). A request open at the crash depends on its callee (decision 826): an actor
-keeps it as ended, interrupted, so the retry hears that and nothing runs; a
-function runs it again; an unsafe function answers `Unconfirmed`. Replacing the
+826). A request open at the crash depends on its callee (decisions 826 and
+860): to an actor, nothing runs and the retry hears the callee's end for the
+call, interrupted or its own end if it finished or is still running, so it must
+not rest on today's interrupt on the caller's departure, which ticket 101
+removes (decision 509); a function may run it again, unless it ended first; an
+unsafe function answers `Unconfirmed`. Replacing the
 kept end with the retry's needs a change to `record`, which keeps the first end
 (`internal/call-table.ts:72-76`).
 
