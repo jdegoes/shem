@@ -6,7 +6,7 @@ kind: bug
 area: [core, provider-memory, provider-cloudflare, provider-cluster, provider-golem, tests]
 assignee: unassigned
 created: 2026-12-24
-updated: 2026-12-26
+updated: 2026-12-27
 decisions: [810]
 resolution: null
 closed_by: null
@@ -45,6 +45,14 @@ Find which, from the timer's `at` against `Date.now()` when `begin`
 sets it (a probe, not a widened bound). Fix the clock if (1); time the
 sleep from its start if (2). Decision 261 and adversarial passes 78
 and 79 own the burst clock.
+
+**ADV79-1 moved to ticket 281, fixed (decision 836).** Hypothesis 2
+holds: the check timed the sleep from when its caller heard the
+element, which comes after the drain ends and the caller's fiber is
+scheduled. Hypothesis 1 does not hold as a memory defect: the burst
+clock is at most `SLOW_DELIVERY` behind when a turn reads it. ADV79-1
+now times the sleep from the store's write of the worker's last turn.
+The rest of this ticket stays open.
 
 ## Also: flue F4 exits silently under load
 

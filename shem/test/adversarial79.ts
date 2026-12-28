@@ -23,8 +23,16 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // a 200 ms sleep ends at once. On Cluster, Cloudflare and Golem (`Date.now()` per input processed) and on TestRuntime (its
 // clock moves only by `advance`) it lasts its 200 ms.
 // (a handler reads no clock, the guide's purity (the engine may evaluate one more than once for a turn), so each run's
-// half millisecond is pure arithmetic, sized once when the module loads; and the sleep is timed by its caller, from
-// the element `go` emits as it starts the sleep to the call's end)
+// half millisecond is pure arithmetic, sized once when the module loads)
+// The sleep is timed from a point the runtime fixes, not from when its caller hears of it (ticket 281): the store's
+// write of the worker's last turn, which the runtime makes before it delivers that turn's answer to the chain, so
+// before the turn that starts the sleep. That turn reads the burst clock after the write, and the clock is then never
+// more than SLOW_DELIVERY (5 ms) behind the write (read again after the worker's delivery once 5 ms have passed since
+// its last reading), so a sleep that lasts its length ends at least 195 ms after the write; one counted from the
+// burst's start ends some 200 ms before it. The runtime is the in-memory one over a store in memory, so that its writes
+// can be timed: the burst clock is `ShemProvider.memory`'s. Timed from the element `go` emits, as before, the caller's
+// hearing (after the drain, then its fiber's scheduling) came after the sleep's start by however long the machine was
+// busy, and a loaded run read a sleep of its length as 139 ms.
 const STEPS = (() => {
   const t = performance.now()
   let x = 0
@@ -54,17 +62,31 @@ const chain = Actor.implement(Chain)({
     })
   }
 })
+// (a store in memory that notes when it last wrote one of the worker's turns, by the caller's clock: the time a write
+// is made is fixed by the runtime, which makes it within the worker's delivery)
+const saved79 = new Map<string, string>()
+let clients79: string | undefined
+let workerSaved = 0
+const timedStore = Layer.succeed(ShemProvider.Store, {
+  save: (id: string, snap: string) => Effect.sync(() => { saved79.set(id, snap); if (id.startsWith("adv79worker/")) workerSaved = Date.now() }),
+  load: (id: string) => saved79.get(id),
+  remove: (id: string) => Effect.sync(() => { saved79.delete(id) }),
+  ids: () => [...saved79.keys()],
+  saveClients: (json: string) => Effect.sync(() => { clients79 = json }),
+  loadClients: () => clients79
+})
 const adv1 = check("ADV79-1 memory: a sleep started after a long burst of short deliveries lasts its length", Effect.gen(function* () {
   const c = Actor.client(Chain)()
   const t0 = Date.now()
-  // (the sleep's start, its element heard; its end, the call's: both by the caller's clock)
   let began = 0
   yield* Ch.runForEach(c.go(), () => Effect.sync(() => { began = Date.now() }))
-  const slept = Date.now() - began
-  const burst = began - t0
+  const end = Date.now()
   assert.ok(began > 0, "go emitted no element before its sleep")
-  assert.ok(slept >= 190, `the 200 ms sleep lasted ${slept} ms, after a ${burst} ms burst: it counted from the burst's start`)
-}).pipe(Effect.provide(Layer.mergeAll(ShemProvider.host(chain), ShemProvider.host(worker79)).pipe(Layer.provideMerge(ShemProvider.memory)))) as never)
+  assert.ok(workerSaved > 0, "the worker's turns were never written")
+  const slept = end - workerSaved
+  const burst = workerSaved - t0
+  assert.ok(slept >= 190, `the 200 ms sleep lasted ${slept} ms from the worker's last write, after a ${burst} ms burst: it counted from the burst's start`)
+}).pipe(Effect.provide(Layer.mergeAll(ShemProvider.host(chain), ShemProvider.host(worker79)).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(timedStore)))) as never)
 
 // ---------------------------------------------------------------- ADV79-2
 // (Found by the type pass.) A handler for what its node's signature never carries is refused when built (decision
