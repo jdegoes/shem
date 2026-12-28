@@ -7,7 +7,9 @@
  * and a runner's write (a child process writing the file) both block for ever. A step waiting on the runner's write,
  * gated `base + 1 × W` (base 1 s), and a wait on a condition that never holds, gated the same, must both fail within
  * their ceiling, 16 s, and the probe must say the storage hung. The control: on the free file, before the freeze, W is
- * a few milliseconds and the gate about its base.
+ * a few milliseconds and the gate about its base, read once the probe has completed a commit and has none in flight,
+ * from completed commits only (ticket 183: read after a fixed 1 s sleep, it counted the probe child's start and first
+ * commit, in flight under a full suite's load, as storage latency, 2024 to 2580 ms).
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -35,10 +37,12 @@ const child = (code: string) => {
 const name = "gates: a frozen storage (the probe and a runner's write both blocked for ever) fails each gate within its ceiling, base + k × W_MAX, not never"
 const body = Effect.gen(function* () {
   const gauge = probe(file)
-  // the control: the free file
-  yield* Effect.sleep("1 second")
+  // the control: the free file, its gate read from completed commits, none in flight (a guard, not a window: the
+  // probe's first commit on a free file)
+  const settled = yield* until(() => gauge.commits() >= 1 && gauge.inFlight() === 0, () => 30_000)
+  assert.ok(settled.done, `the control: the probe completed no commit on the free file (${gauge.commits()} completed, one in flight ${Math.round(gauge.inFlight())} ms)`)
   const free = gauge.gate(1000, 1)
-  assert.ok(free < 1500, `the control: on a free file the gate was ${Math.round(free)} ms, not about its base`)
+  assert.ok(free < 1500, `the control: on a free file, after ${gauge.commits()} commits and none in flight, the gate was ${Math.round(free)} ms, not about its base`)
   // the freeze: the write lock taken and kept
   const holder = child(`db.exec("begin immediate"); db.exec("insert into w values (1)"); console.log("held"); setInterval(() => {}, 1000)`)
   yield* Effect.callback<void>((resume) => { holder.stdout!.once("data", () => resume(Effect.void)) })

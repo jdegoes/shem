@@ -6,11 +6,13 @@
  * stalls, as a wrong judgement would.
  *
  * Two runners on one SQLite file, with short leases (`fencing-app.ts`): this process (p) and a child (c,
- * `fencing-runner.ts`) whose first `slow` turn blocks its event loop for 20 s, as SQLite's synchronous wait for another
- * process's write lock blocked runners on a loaded disk. A ledger held by c is sent `a0` (applied by c), then `slow`
+ * `fencing-runner.ts`) whose first `slow` turn blocks its event loop until this test opens its gate, as SQLite's
+ * synchronous wait for another process's write lock blocked runners on a loaded disk. A ledger held by c is sent `a0` (applied by c), then `slow`
  * (c stalls in that turn, before saving it); p, judging c dead, takes its shards over, applying `slow` again
  * (redelivered: c never answered it) and then `b1`. Then c resumes, in the middle of its `slow` turn, still holding the
- * ledger in memory as it was before `b1`. Without fencing c saved that turn over p's, and `b1` was lost: the ledger
+ * ledger in memory as it was before `b1`: the test opens c's gate only once it has seen p apply `b1`, so nothing races
+ * the stall (ticket 186: a stall of 20 s, sized from a round timed when c loaded, ran 9.9 s under a full suite's load,
+ * and c resumed before p applied `b1`). Without fencing c saved that turn over p's, and `b1` was lost: the ledger
  * read `a0,s`. With it, c's save is refused (the ledger's generation moved on when p took it), c stops the ledger
  * instead, and the ledger reads `a0`, `s` and `b1`, each once.
  *
@@ -18,7 +20,7 @@
  */
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { openSync, readFileSync, rmSync } from "node:fs"
+import { openSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -31,14 +33,17 @@ import { Ledger, ledger, sharding } from "./fencing-app.js"
 import { portBlock } from "./ports.js"
 import { tempDir } from "./temp.js"
 
-const STALL = 20_000
+// (a guard on p's takeover, not a window it races: c stays frozen until the gate opens; LL2, lease-lapse.ts, bounds the
+// takeover itself)
+const TAKE_GUARD = 19_000
 const dir = tempDir(join(tmpdir(), "shem-cluster-fencing-"))
 const sqlite = join(dir, "fence.db")
 const base = await portBlock(20)
 const here = dirname(fileURLToPath(import.meta.url))
 const log = join(dir, "c.log")
+const gate = join(dir, "gate")
 const child = spawn(process.execPath, [join(here, "fencing-runner.js"), sqlite, String(base + 1)], {
-  env: { ...process.env, FENCE_STALL_MS: String(STALL) }, stdio: ["ignore", openSync(log, "a"), openSync(log, "a")]
+  env: { ...process.env, FENCE_GATE: gate }, stdio: ["ignore", openSync(log, "a"), openSync(log, "a")]
 })
 process.on("exit", () => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); rmSync(dir, { recursive: true, force: true }) })
 const cLog = () => { try { return readFileSync(log, "utf8") } catch { return "" } }
@@ -92,14 +97,15 @@ const body = Effect.gen(function* () {
     if (began) { slow = f; forced = true }
   }
   assert.ok(slow !== undefined, "the control: c never stalled in a slow turn (8 ledgers tried)")
-  yield* Effect.promise(() => until(() => lockOf(shard) === P, STALL - 1000, "the control: p never took the ledger's shard while c stalled"))
-  assert.ok(!/resumed/.test(cLog()), "the control: c resumed before p took the shard")
+  yield* Effect.promise(() => until(() => lockOf(shard) === P, TAKE_GUARD, "the control: p never took the ledger's shard while c stalled"))
+  assert.ok(!/resumed/.test(cLog()), "the control: c resumed before its gate opened (before p took the shard)")
   yield* Effect.promise(() => inCtx(book.add({ tag: "b1" })))
   const seen = yield* Effect.promise(() => inCtx(book.log()))
   assert.ok(seen.includes("b1"), `the control: p applied b1 (${seen.join(",")})`)
-  assert.ok(!/resumed/.test(cLog()), "the control: c resumed before p applied b1")
-  // c resumes, mid-turn; then whatever it does lands or is refused
-  yield* Effect.promise(() => until(() => /resumed/.test(cLog()), STALL + 10_000, "c never resumed"))
+  assert.ok(!/resumed/.test(cLog()), "the control: c resumed before its gate opened (before p applied b1)")
+  // c resumes, mid-turn, once its gate opens; then whatever it does lands or is refused
+  writeFileSync(gate, "open")
+  yield* Effect.promise(() => until(() => /resumed/.test(cLog()), 10_000, "c never resumed, its gate open"))
   yield* Fiber.await(slow)
   yield* Effect.sleep("4 seconds")
   const after = yield* Effect.promise(() => inCtx(book.log()))
@@ -113,7 +119,7 @@ const body = Effect.gen(function* () {
   // (and c's write was the one refused: its save of the slow turn, after p's)
   const refusal = cLog().split("\n").find((l) => l.startsWith(`fenced: Shem/fence-ledger/arg:{"k":"${k}"}`))
   assert.ok(refusal !== undefined, "the control: c's save was never refused (no split brain came)")
-  return `c stalled ${STALL} ms in its slow turn, judged dead, while p took the ledger over; c's save was refused; the ledger reads ${after.join(",")}`
+  return `c stalled in its slow turn until p had applied b1, judged dead, while p took the ledger over; c's save was refused; the ledger reads ${after.join(",")}`
 }) as unknown as Effect.Effect<string, unknown, never>
 
 const name = "fencing: a runner judged dead while it lives (forced), whose shard another takes, lands no write after the takeover (the ledger keeps every tag once)"

@@ -1,15 +1,15 @@
 ---
 id: 185
 title: "Cluster: audit6-stall's control samples the waiting poll count, so a poll sent before the caller's stop can still carry the end"
-state: open
+state: closed
 kind: test
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-27
 updated: 2026-12-27
-decisions: []
-resolution: null
-closed_by: null
+decisions: [830]
+resolution: fixed
+closed_by: decision 830
 ---
 
 ## Problem
@@ -63,3 +63,22 @@ gate. A sampled count is never taken for "no poll can carry the end".
   not on a sampled count.
 - It passes in a full Cluster suite run, and is off the known-fail
   list.
+
+## Log
+
+- 2026-12-27: fixed (decision 830). Stronger than the plan's numbered
+  sends: before the stop the caller is held from polling at all. The
+  provider's test hook `holdPoll` (not API) is asked before each poll an
+  external call sends; `audit6-caller.ts` counts the polls it sent and,
+  while the test's hold file exists, sends none and says `held after
+  <n> polls`. Step 2 waits until the record's runner has answered
+  exactly n polls of the call, none waiting, then stops the caller: no
+  poll can be in flight, by numbers on both sides. Case a lifts the hold
+  before SIGCONT. Mutant `count-held` (`test/audit6-stall-mutants.mjs`,
+  in `npm test`): the caller counts the held poll as sent, caught in the
+  check's own words ("its caller sent before its hold"). Alone on the
+  tree, audit6-stall passed in 34.8 s.
+- 2026-12-27: its mutant's exact set (ticket 171's judge), recorded
+  from a locked run of the branch at 4873ebd3 (sets186c):
+  `count-held` fails exactly audit 6 (its cases' shared
+  name); pasted into its batch.

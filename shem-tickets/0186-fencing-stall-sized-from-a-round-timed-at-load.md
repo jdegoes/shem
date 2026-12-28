@@ -1,15 +1,15 @@
 ---
 id: 186
 title: "Cluster: fencing's stall is sized from a round timed at load, so it can end before p applies b1"
-state: open
+state: closed
 kind: test
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-27
 updated: 2026-12-27
-decisions: []
-resolution: null
-closed_by: null
+decisions: [829]
+resolution: fixed
+closed_by: decision 829
 ---
 
 ## Problem
@@ -67,3 +67,20 @@ for the control to race.
   calibrated count of rounds.
 - fencing passes in a full Cluster suite run, and is off the
   known-fail list.
+
+## Log
+
+- 2026-12-27: fixed (decision 829). c's `slow` turn now waits, its
+  thread blocked (`Atomics.wait` between looks, no clock read), until
+  the file `FENCE_GATE` names exists; `fencing.ts` writes it only once
+  it has seen p apply `b1`, so the controls "c resumed before its gate
+  opened" hold by construction, and are kept as checks of the gate.
+  The round calibration and `FENCE_STALL_MS` are gone (no other test
+  used them). p's takeover keeps its 19 s guard, now a hang guard, not
+  a window it races. Mutant `stall-ungated`
+  (`test/fencing-mutants.mjs`, in `npm test`): the stall ends without
+  its gate, caught by fencing in its own words ("c resumed before its
+  gate opened"). Alone on the tree, fencing passed in 8.9 s.
+- 2026-12-27: its mutant's exact set (ticket 171's judge), recorded
+  from a locked run of the branch at 4873ebd3 (sets186c):
+  `stall-ungated` fails exactly fencing; pasted into its batch.

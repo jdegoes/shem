@@ -1,15 +1,15 @@
 ---
 id: 183
 title: "Cluster: gates-hang's control decides by a wall-clock window, reading the probe child's startup as storage latency"
-state: open
+state: closed
 kind: test
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-27
 updated: 2026-12-27
-decisions: []
-resolution: null
-closed_by: null
+decisions: [831]
+resolution: fixed
+closed_by: decision 831
 ---
 
 ## Problem
@@ -63,3 +63,20 @@ after a fixed sleep.
 - gates-hang's control waits on the probe's state, with no window.
 - It passes in a full Cluster suite run, and is off the known-fail
   list.
+
+## Log
+
+- 2026-12-27: fixed (decision 831). The probe (`test/gates.ts`) now
+  says how many commits it completed and how long the one in flight has
+  taken (`commits`, `inFlight`). gates-hang's control waits, under a
+  30 s guard that only fails it, until the probe has completed a commit
+  and has none in flight, then reads the gate from completed commits
+  only. No sleep, no window. Mutant `commit-unheard`
+  (`test/gates-hang-mutants.mjs`, in `npm test`): the probe's completed
+  commits are never heard, caught in the control's own words ("the
+  probe completed no commit on the free file"). Alone on the tree,
+  gates-hang passed in 16.7 s.
+- 2026-12-27: its mutant's exact set (ticket 171's judge), recorded
+  from a locked run of the branch at 4873ebd3 (sets186c):
+  `commit-unheard` fails exactly gates (the check's name
+  before its first colon); pasted into its batch.

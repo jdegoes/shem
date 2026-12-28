@@ -676,8 +676,11 @@ retry). `test/frozen-writer.ts` FW1 checks the limit that probe keeps
 out (Limits, below). `test/audit6-stall.ts`
 holds the sixth audit's: a caller process stopped past its lease
 (outside the file's write lock too, `test/stop-outside-lock.ts`) after
-its call ended (a function the test lets answer once the caller's
-waiting poll has been answered, so no poll carries the end to it) hears
+its call ended (a function the test lets answer once the caller,
+held from polling, has had every poll it sent answered, by number, so
+no poll carries the end to it; ticket 185: a sampled count of waiting
+polls read zero while one was on its way, and
+`test/audit6-stall-mutants.mjs` miscounts the polls sent) hears
 the end when it resumes, not interruption, and the record is collected
 once it has; one killed instead leaves the record, end and all, kept
 until the hold is over, then collected. Tests shorten the hold, and how
@@ -868,7 +871,11 @@ asks, or asking in SQLite's busy handler, misses such gaps and fails.
 `test/gates-hang.ts` freezes the
 file (another process keeps its write lock) and checks that a gated
 step and a gated wait both fail at their 16 s ceiling; with no cap
-they never did. The checks start their calls once
+they never did. Its control reads the gate on the free file once the
+probe has completed a commit and has none in flight (ticket 183: read
+after a fixed 1 s sleep, it counted the probe child's start as storage
+latency under load; `test/gates-hang-mutants.mjs` leaves the probe's
+commits unheard). The checks start their calls once
 every shard is held by its assigned runner, read from the file's lock
 rows (`test/shards.ts`), not after a fixed wait: under
 load the child runners had not started within 6 s, and every call ran
@@ -883,8 +890,12 @@ interruption (the actor's call whose shard moved, its run stopped with
 it), never two runs spliced.
 `test/fencing.ts` (with `test/fencing-app.ts` and
 `test/fencing-runner.ts`) forces split brain: a child runner stalls its
-event loop 20 s in a ledger's turn, past a 6 s lease, while the test's
-runner takes the ledger's shard, applies the turn again and a later one.
+event loop in a ledger's turn, past a 6 s lease, while the test's runner
+takes the ledger's shard, applies the turn again and a later one; the
+stall ends only when the test opens its gate, once it has seen the later
+turn applied (ticket 186: a stall of 20 s, sized from a round of
+arithmetic timed at load, ran 9.9 s under a full suite and raced the
+takeover; `test/fencing-mutants.mjs` ends the stall without its gate).
 Before fencing the stalled runner's save landed over the newer one (the
 ledger lost `b1`); now it is refused (`fenced: ...` in its log) and the
 ledger holds each tag once. `test/lease-lapse.ts` holds back every

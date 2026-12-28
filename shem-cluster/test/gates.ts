@@ -462,6 +462,10 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
     expected: () => now().expected,
     /** Whether the storage stopped (the probe in flight at `W_MAX`): a gate missed now is a hang. */
     hung: () => inFlight() >= W_MAX,
+    /** How many commits the probe has completed, and how long the one in flight has taken so far (ms; 0 if none): a
+     *  control reads its gate from completed commits, none in flight (gates-hang.ts, ticket 183). */
+    commits: () => samples.length,
+    inFlight,
     /** A read loop's iteration as a hop waits for it so far, `I` (ms). */
     iteration,
     /** `base + k × min(L, W_MAX) + hops × min(I, W_MAX)`, in ms (`k` a number: commits, no hops). */

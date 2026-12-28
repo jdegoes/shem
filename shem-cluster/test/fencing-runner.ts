@@ -1,10 +1,10 @@
 /**
  * The fencing test's runner process (`fencing.ts` spawns it):
  *
- *     FENCE_STALL_MS=8000 node dist/test/fencing-runner.js <sqlite> <port>
+ *     FENCE_GATE=<path> node dist/test/fencing-runner.js <sqlite> <port>
  *
  * It hosts the ledger (`fencing-app.ts`) with the test's short leases (the defaults with `FENCE_DEFAULTS=1`); its first
- * `slow` turn stalls it. With `FENCE_BLOCK_FILE=<path>` its lock refreshes and acquires never end once that file exists
+ * `slow` turn stalls it until the file `FENCE_GATE` names exists. With `FENCE_BLOCK_FILE=<path>` its lock refreshes and acquires never end once that file exists
  * (`lease-lapse.ts`); with `FENCE_TRACE=1` it writes each of its lock operations on its output.
  */
 import { existsSync } from "node:fs"

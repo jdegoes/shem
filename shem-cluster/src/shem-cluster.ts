@@ -2862,6 +2862,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   // went unanswered; `callee`, for its `Unavailable`)
   const poll = (handle: string, from: number, bounded?: { readonly callee: Address | undefined; readonly started: () => boolean }, since = Date.now()): Effect.Effect<Polled> => Effect.suspend(() => {
     if (stopped) return Effect.interrupt
+    const held = leaseTesting()?.holdPoll?.(handle)
+    if (held !== undefined) return Effect.andThen(held, poll(handle, from, bounded, since))
     const left = bounded === undefined || !bounded.started() ? Infinity : since + testing.midCallBound - Date.now()
     if (left <= 0) return Effect.succeed(unreached(handle, from, bounded!.callee, since))
     const asked = callClient(handle).Poll({ from, ...(bounded === undefined ? {} : { open: bounded.started() }) }).pipe(
@@ -4368,6 +4370,10 @@ const identitiesOf = (sql: SqlClient.SqlClient, addresses: ReadonlyArray<string>
 const leaseTesting = (): { blockLocks?: () => boolean; blockRenew?: () => boolean; callIdle?: () => Duration.Input | undefined; trace?: (line: string) => void; conn?: (queue: string, lent: boolean, asked: number, given: number, order: number, fiber: Fiber.Fiber<unknown, unknown>) => void;
   /** Each connection the provider opens on a file, once its pragmas are set. */
   opened?: (path: string, db: import("node:sqlite").DatabaseSync) => void
+  /** Asked as an external call is about to send a poll of its record, before it sends it: an effect to wait on first,
+   *  the poll held until it ends, or none (ticket 185: a caller held from polling, so that every poll it sent before
+   *  is known, and answered, before it is stopped). */
+  holdPoll?: (handle: string) => Effect.Effect<void> | undefined
   /** Each statement of the SQL client as it is answered: how it ran (`path`), its fiber's id, and whether it failed. */
   answered?: (path: string, sql: string, params: ReadonlyArray<unknown>, fiber: number, ok: boolean) => void
   /** Each `Store` write as it is answered: its entry, its value (none: removed), whether made in the client's own

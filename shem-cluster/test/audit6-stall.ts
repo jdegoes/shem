@@ -13,10 +13,12 @@
  * function `a6gate`, answering only once this test opens its gate. Each case, by handshakes:
  *
  * 1. the call's record and the caller's lease are saved, and the function runs;
- * 2. the caller is stopped (SIGSTOP), outside the file's write lock (probed, `stop-outside-lock.ts`; ticket 159), and
- *    its poll waiting at the record is answered (so no poll can carry the end to it: the record's runner counts them,
- *    `testing.polls`, and answers each within 500 ms, `testing.pollWait`, rather than 10 s, which is as long as the
- *    lease lives);
+ * 2. the caller is held from polling (`audit6-caller.ts`: it sends no poll while the hold file exists, and says how
+ *    many it sent before), every poll it sent has been answered at the record (its runner counts them, `testing.polls`,
+ *    and answers each within 500 ms, `testing.pollWait`, rather than 10 s, which is as long as the lease lives), and the
+ *    caller is stopped (SIGSTOP), outside the file's write lock (probed, `stop-outside-lock.ts`; ticket 159): no poll can
+ *    carry the end to it, by numbers, not a sample (ticket 185: a count of waiting polls read zero while a poll sent
+ *    before the stop was still on its way, and that poll carried the end);
  * 3. the gate is opened: the call ends, its end in the record;
  * 4. the record takes the caller as gone (its lease removed) and fences the call (the record marked `fenced`, or, on
  *    the code before, collected).
@@ -28,7 +30,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
-import { openSync, readFileSync, rmSync } from "node:fs"
+import { openSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -52,6 +54,7 @@ const base = await portBlock(20)
 const children: Array<ChildProcess> = []
 process.on("exit", () => { for (const c of children) if (c.exitCode === null && c.signalCode === null) c.kill("SIGKILL") })
 const logOf = (tag: string) => join(dir, `caller-${tag}.log`)
+const holdOf = (tag: string) => join(dir, `hold-${tag}`)
 const text = (tag: string) => { try { return readFileSync(logOf(tag), "utf8") } catch { return "" } }
 
 /** The store's keys that start with `prefix` (call records: their heads only). */
@@ -84,21 +87,24 @@ const until = (ok: () => boolean, limit: number) => Effect.gen(function* () {
 
 /** Steps 1 to 4 for a caller of `tag`: returns the record's key and the caller, stopped, its call ended and fenced. */
 const stalledAfterItsEnd = (testing: Testing, tag: string) => Effect.gen(function* () {
-  const child = spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "audit6-caller.js"), sqlite, String(base + children.length + 1)], { env: { ...process.env, A6_TAG: tag }, stdio: ["ignore", openSync(logOf(tag), "a"), openSync(logOf(tag), "a")] })
+  const child = spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "audit6-caller.js"), sqlite, String(base + children.length + 1)], { env: { ...process.env, A6_TAG: tag, A6_HOLD: holdOf(tag) }, stdio: ["ignore", openSync(logOf(tag), "a"), openSync(logOf(tag), "a")] })
   children.push(child)
   // 1. (the call's record, opened, the caller's lease, and the function running)
   assert.ok(yield* until(() => keys("~call/").length === 1 && keys("~owner/").length === 1 && gates.has(tag), 30_000),
     `the control: the record, lease or function run of call ${tag} never came (${keys("~call/").join(", ")}; ${keys("~owner/").join(", ")}): ${text(tag).slice(-400)}`)
   const key = keys("~call/")[0]!
   const handle = key.slice("~call/".length)
-  // 2. (stopped, and the poll it left waiting answered: none can carry the end to it)
+  // 2. (held from polling, every poll it sent answered, then stopped: none can carry the end to it)
   const polls = () => testing.polls!.get(handle) ?? { waiting: 0, answered: 0, ended: 0 }
-  const before = polls().answered
+  writeFileSync(holdOf(tag), "held")
+  const sentBefore = () => { const m = /held after (\d+) polls/.exec(text(tag)); return m === null ? undefined : Number(m[1]) }
+  assert.ok(yield* until(() => sentBefore() !== undefined, 30_000), `the control: call ${tag}'s caller never came to its next poll, held: ${text(tag).slice(-400)}`)
+  assert.ok(yield* until(() => polls().waiting === 0 && polls().answered === sentBefore(), 30_000),
+    `the control: the record answered ${polls().answered} polls of call ${tag} (${polls().waiting} waiting), not the ${sentBefore()} its caller sent before its hold`)
   // (stopped outside the file's write lock, `stop-outside-lock.ts`: stopped holding it, the caller would freeze every
   // writer on the file, this runner's heartbeat among them, and its shards would lapse, ticket 159)
   const retries = yield* stopOutsideWriteLock(child, sqlite)
-  console.log(`# call ${tag}'s caller stopped outside the file's write lock, after ${retries} stop(s) retried`)
-  assert.ok(yield* until(() => polls().waiting === 0 && polls().answered > before, 30_000), `the control: the poll waiting for call ${tag} was never answered (${JSON.stringify(polls())})`)
+  console.log(`# call ${tag}'s caller held after ${sentBefore()} polls, each answered, and stopped outside the file's write lock, after ${retries} stop(s) retried`)
   // 3. (the call ends, its end in the record)
   gates.get(tag)!()
   assert.ok(yield* until(() => headOf(key)?.end !== undefined, 30_000), `the control: call ${tag}'s end never reached its record (${JSON.stringify(headOf(key))})`)
@@ -114,6 +120,8 @@ const cases: Array<readonly [string, (testing: Testing) => Effect.Effect<void, u
   ["audit 6 (Cluster): a caller stalled past its lease after its call ended hears the end when it resumes, not interruption, and the record is collected once it has", (testing) => Effect.gen(function* () {
     const { key, child } = yield* stalledAfterItsEnd(testing, "a")
     const held = headOf(key)
+    // (its hold lifted first: resumed, it polls again, and hears the end)
+    unlinkSync(holdOf("a"))
     child.kill("SIGCONT")
     yield* until(() => text("a").includes("answered"), 30_000)
     const answer = /answered (.*)/.exec(text("a"))?.[1]
