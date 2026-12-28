@@ -4,7 +4,7 @@ title: "Cluster: the output gate makes every send wait for every write in flight
 state: open
 kind: bug
 area: [provider-cluster]
-assignee: unassigned
+assignee: agent-ae3e45c1ff0b4a32a (after ticket 287)
 created: 2026-12-28
 updated: 2026-12-28
 decisions: [434, 481, 801, 821]
@@ -70,9 +70,12 @@ tstall-2 at 3e3f47496.
   - Unverified inference: this may add to the liveness loss under load
     that decision 434 left open, and to ticket 291's hang.
 
-## Was process-wide chosen on purpose?
+## A bug against decision 434
 
-No decision found argues for it over a per-entity or causal gate.
+This is a bug against a recorded decision, not an open design question
+(coordinator, 2026-12-28). Decision 434 scopes Cluster's gate to each
+entity's own writes; the code waits for every write in the process. No
+decision chose process-wide.
 
 - Decision 434 introduced the gate. It says "the provider gates each
   entity's replies and sends on its writes", per entity. It also says,
@@ -110,12 +113,14 @@ A slow write of A never delays a send of an unrelated B.
 Frozen at filing (coordinator, 2026-12-28): no change to the gate under
 ticket 291.
 
-When taken up:
+Taken up after ticket 287 (coordinator, 2026-12-28):
 
+- Scope the gate to each entity's own writes, as decision 434 says
+  (the reads it depends on and the provider writes of its own flow
+  with it).
 - List each `writesBefore` caller and the writes it actually needs.
-  Check decisions 801 and 821 against a per-gate wait.
-- Design the causal scope: the entity's own gate, plus what it depends
-  on, plus the provider writes of the same flow. Log it as a decision.
+  Show that decisions 801 (item 3) and 821 hold under the per-entity
+  gate.
 - Add a test with one write of actor A held while B's sends are timed.
   B's sends must leave while A's write waits.
 - Add a mutant restoring the process-wide wait, which that test must
