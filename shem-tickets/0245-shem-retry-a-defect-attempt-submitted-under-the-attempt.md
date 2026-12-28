@@ -7,7 +7,7 @@ area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudf
 assignee: unassigned
 created: 2026-12-27
 updated: 2026-12-27
-decisions: [481, 714, 720, 747, 762, 780, 784, 813, 818, 822, 825]
+decisions: [481, 714, 720, 747, 762, 780, 784, 813, 818, 822, 825, 826]
 resolution: null
 closed_by: null
 ---
@@ -28,8 +28,12 @@ A second change (decision 825): each request the retry re-sends that the first
 run already sent carries the first run's send time, read from the journal's
 turn that sent it, not now (`internal/host.ts:632` stamps now today), so a
 callee that evicted it answers `Unconfirmed` (`internal/call-table.ts:63`)
-instead of running it again. A request open at the crash was interrupted and
-keeps no end, so it runs again.
+instead of running it again. S1 must record that send time exactly (decision
+826). A request open at the crash depends on its callee (decision 826): an actor
+keeps it as ended, interrupted, so the retry hears that and nothing runs; a
+function runs it again; an unsafe function answers `Unconfirmed`. Replacing the
+kept end with the retry's needs a change to `record`, which keeps the first end
+(`internal/call-table.ts:72-76`).
 
 ## Expected
 
@@ -49,7 +53,8 @@ keeps no end, so it runs again.
 
 - Laws tested on every provider: a double click, a bulk job or a redelivery
   applies it once, a given key's requests are not rerun, an evicted one
-  answers `Unconfirmed`, one interrupted at the crash runs again, a keyless
+  answers `Unconfirmed`, one interrupted at the crash runs again only to a
+  function callee, a keyless
   attempt's are rerun, the end replaces the kept end.
 - The Shem guide and the website document it, with its route, CLI and MCP tool.
 
