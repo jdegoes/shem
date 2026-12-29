@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-18
-updated: 2026-12-25
+updated: 2026-12-29
 decisions: []
 resolution: null
 closed_by: null
@@ -363,3 +363,15 @@ alone, quiet, on 2026-12-20 at 22:09 and 22:10. Logs:
   ADV67-1, ticket21's and ticket25's timeouts and resets, and the
   mid-call-bound and "the storage hung" ways of ticket27-end, ticket28,
   ticket31 and audit4-end-kill, each by its words.
+- 2026-12-29: lease-lapse's LL1 is listed on Cluster's known-fail list
+  until this ticket is fixed, by its words only (decision 867):
+  `TimeoutError: Operation timed out after '2m 30s'`. Ticket 314's
+  verdict s314i failed it alone in the file: its scenario ran out its
+  150 s timeout while the shard lock storage stalled ("no heartbeat of
+  localhost:31740 ended within 12000 ms", 144.9 s of silence), a path
+  314 does not touch (decision 874). Three runs of the file alone on
+  the same commit passed in 45.7 to 47.2 s. It is the second Cluster
+  storage-stall hang listed today, so the coordinator raised this
+  ticket's priority next to ticket 317, whose event-loop lead may explain
+  both. Failure log:
+  `/Users/john/.shem-test-failures/test-2026-12-29T21-31-52-364Z-9pwY1n`.
