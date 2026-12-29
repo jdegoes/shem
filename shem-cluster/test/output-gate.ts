@@ -28,7 +28,7 @@
  *   heard by Effect code (the relay's own turn refused) or by an actor (the sink's turn of the relay's request
  *   refused): on each the turn runs again and its caller hears the saved run, its request applied once, the same on all
  *   three (memory and SQLite ended the call interrupted while Cluster delivered it again, decision 481).
- * Each check runs in a process of its own, killed past 10 s. Prints `ok - <name>` or `not ok - <name>`; any failure
+ * Each check runs in a process of its own, killed past 10 s (CU: past its derived waits and the hang guard). Prints `ok - <name>` or `not ok - <name>`; any failure
  * exits non-zero.
  */
 import assert from "node:assert/strict"
@@ -43,18 +43,20 @@ import { TestRunner } from "effect/cluster"
 import { Actor, Call, Method, ShemProvider, Timer } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { tempDir } from "./temp.js"
+import { CU_WAIT, cuLimit, HANG_GUARD_MS, loopNow, retryDelays } from "./cu-bounds.js"
 
 let failed = false
 /** Each check bounded (10 s, against a few hundred ms needed): run in a fiber of its own, and given up on, not awaited,
  *  past its bound, so one that hangs (a gate that never opens, a provider that does not stop) fails alone and the file
  *  goes on to the next. */
-const check = (name: string, body: Effect.Effect<void, unknown, never>, limit: Duration.Input = "10 seconds") => Effect.gen(function* () {
+const check = (name: string, body: Effect.Effect<void, unknown, never>, limit: Duration.Input = "10 seconds", hung: () => string | undefined = () => undefined) => Effect.gen(function* () {
   const saved = { log: console.log, error: console.error }
   const fiber = yield* Effect.forkDetach(Effect.suspend(() => body))
   const exit = yield* Effect.timeoutOption(Fiber.await(fiber), limit)
   Object.assign(console, saved)
   if (exit._tag === "None") { failed = true; fiber.interruptUnsafe(); console.log(`not ok - ${name}\n  did not end within ${String(limit)}`); return }
-  if (Exit.isSuccess(exit.value)) console.log(`ok - ${name}`)
+  // (a run the hang guard ended prints no line of its own: the guard's says it, test/output-gate.ts's child)
+  if (Exit.isSuccess(exit.value)) { if (hung() === undefined) console.log(`ok - ${name}`) }
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.value.cause).split("\n").slice(0, 16).join("\n  ")}`) }
 })
 const quiet = Logger.layer([])
@@ -420,47 +422,84 @@ const refusedOn = (where: Where, who: "effect" | "actor", late: boolean) => sile
   assert.ok(st.refused, `${where}: the store never refused the turn`)
   return { heard: Exit.isSuccess(heard) ? heard.value : String(heard), total: yield* run(s.total()), next: yield* run(one.bump({ n: 1 })) }
 })))
+/** The hang guard's failure: a step silent past `HANG_GUARD_MS`, named by what it waited for. */
+class HangGuard extends Error { override readonly name = "HangGuard" }
 /** Over `where`: the relay's turn refused, at once, until its caller hears; then the store recovers. What the caller
- *  heard, whether it heard it before the bound, whether the turn was tried after, and the relay's next state. */
+ *  heard, whether it heard it before RefusedTurnWait, whether the turn was tried after, the relay's next state, and
+ *  each retry that came before its derived delay. */
 const refusedLong = (where: Where) => silently(Effect.scoped(Effect.gen(function* () {
-  const WAIT = 300
+  const WAIT = CU_WAIT
   const dir = where === "SQLite" ? tempDir(join(tmpdir(), "shem-cluster-og-")) : undefined
   if (dir !== undefined) yield* Effect.addFinalizer(() => Effect.sync(() => { rmSync(dir, { recursive: true, force: true }) }))
   const inner = dir === undefined ? storeOf().store
     : yield* Effect.service(ShemProvider.Store).pipe(Effect.provide(ShemProvider.sqliteStore(join(dir, "shem.db")) as Layer.Layer<ShemProvider.Store>))
-  let refusing = false, refusals = 0
+  // (recorded: when the store last did anything, for the hang guard; each refusal of the relay's turn, and its first
+  // save once the store recovered, for the delays, judged after the fact)
+  let refusing = false, active = performance.now(), step = "the provider's start"
+  const refusedAt: Array<number> = []
+  let recoveredAt: number | undefined, savedAt: number | undefined
   const self = isKey("ogrelay/", "one")
-  const refuse = <A>(k: string, e: () => Effect.Effect<A, unknown>) => Effect.suspend(() => refusing && self(k) && ++refusals > 0 ? Effect.die(new Error(`the store refused ${k}`)) : e())
-  const store: ShemProvider.Store["Service"] = { ...inner, save: (k, v) => refuse(k, () => inner.save(k, v)), ...(inner.remove ? { remove: (k: string) => refuse(k, () => inner.remove!(k)) } : {}) }
-  const platform = where === "Cluster" ? ShemCluster.provider.pipe(Layer.provide(TestRunner.layer)) : ShemProvider.persistent
-  const ctx = yield* Layer.build(ShemProvider.host(relay, sink, rec).pipe(Layer.provideMerge(platform as Layer.Layer<ShemProvider.ShemProvider, never, ShemProvider.Store>), Layer.provide(Layer.succeed(ShemProvider.Store, store)),
-    Layer.provide(Layer.succeed(ShemProvider.RefusedTurnWait, `${WAIT} millis`)), Layer.provide(quiet)) as unknown as Layer.Layer<never>)
-  const run = <A>(e: Effect.Effect<A, unknown, any>) => Effect.provide(e, ctx) as Effect.Effect<A, unknown>
-  const one = Actor.client(Relay)({ r: "one" })
-  assert.equal(yield* run(one.bump({ n: 2 })), 2)
-  refusing = true
-  const began = Date.now()
-  const exit = yield* Effect.exit(run(one.bump({ n: 5 })))
-  const waited = Date.now() - began
-  const u = Exit.isFailure(exit) ? exit.cause.reasons.map((r) => (r as { defect?: unknown }).defect).find((d): d is ShemProvider.Unavailable => d instanceof ShemProvider.Unavailable) : undefined
-  const told = refusals
-  // (still tried after its caller heard)
-  const triedAfter = yield* Effect.exit(until(() => refusals > told, "a try after the caller heard Unavailable", 4 * WAIT + 2_000))
-  // (a later message, sent while the store still refuses: it lands after the refused one, never first)
-  const later = yield* Effect.forkDetach(run(one.bump({ n: 1 })))
-  const before = refusals
-  yield* Effect.exit(until(() => refusals > before + 1, "tries while the later message waits", 4 * WAIT + 2_000))
-  refusing = false
-  const next = yield* Fiber.await(later)
-  return {
-    heard: u === undefined ? String(exit) : { reason: u.reason._tag, ran: u.ran, kind: u.kind, name: u.name },
-    early: waited < WAIT ? waited : false, triedAfter: Exit.isSuccess(triedAfter), next: Exit.isSuccess(next) ? next.value : String(next)
+  const touch = <A>(e: Effect.Effect<A, unknown>) => Effect.ensuring(e, Effect.sync(() => { active = performance.now() }))
+  const refuse = <A>(k: string, e: () => Effect.Effect<A, unknown>) => Effect.suspend(() => {
+    active = performance.now()
+    if (refusing && self(k)) { refusedAt.push(loopNow()); return Effect.die(new Error(`the store refused ${k}`)) }
+    return Effect.tap(e(), () => Effect.sync(() => { if (self(k) && recoveredAt !== undefined && savedAt === undefined) savedAt = loopNow() }))
+  })
+  const store: ShemProvider.Store["Service"] = {
+    ...inner,
+    load: (k: string) => { active = performance.now(); return inner.load(k) },
+    save: (k, v) => touch(refuse(k, () => inner.save(k, v))),
+    ...(inner.remove ? { remove: (k: string) => touch(refuse(k, () => inner.remove!(k))) } : {})
   }
+  // (the hang guard: silence past HANG_GUARD_MS, in whatever step, ends the run as hung, naming the step)
+  const guard = Effect.gen(function* () {
+    while (performance.now() - active < HANG_GUARD_MS) yield* Effect.sleep(1_000)
+    return yield* Effect.die(new HangGuard(`CU (${where}) heard no store operation for ${HANG_GUARD_MS / 60_000} min, waiting for ${step}`))
+  })
+  const body = Effect.gen(function* () {
+    const platform = where === "Cluster" ? ShemCluster.provider.pipe(Layer.provide(TestRunner.layer)) : ShemProvider.persistent
+    const ctx = yield* Layer.build(ShemProvider.host(relay, sink, rec).pipe(Layer.provideMerge(platform as Layer.Layer<ShemProvider.ShemProvider, never, ShemProvider.Store>), Layer.provide(Layer.succeed(ShemProvider.Store, store)),
+      Layer.provide(Layer.succeed(ShemProvider.RefusedTurnWait, `${WAIT} millis`)), Layer.provide(quiet)) as unknown as Layer.Layer<never>)
+    const run = <A>(e: Effect.Effect<A, unknown, any>) => Effect.provide(e, ctx) as Effect.Effect<A, unknown>
+    const one = Actor.client(Relay)({ r: "one" })
+    step = "the relay's first call"
+    assert.equal(yield* run(one.bump({ n: 2 })), 2)
+    refusing = true
+    step = "its caller to hear Unavailable"
+    const began = Date.now()
+    const exit = yield* Effect.exit(run(one.bump({ n: 5 })))
+    const waited = Date.now() - began
+    const u = Exit.isFailure(exit) ? exit.cause.reasons.map((r) => (r as { defect?: unknown }).defect).find((d): d is ShemProvider.Unavailable => d instanceof ShemProvider.Unavailable) : undefined
+    const told = refusedAt.length
+    // (still tried after its caller heard: no time bound of its own, only the hang guard's)
+    step = "a try after the caller heard Unavailable"
+    while (refusedAt.length <= told) yield* Effect.sleep(1)
+    // (a later message, sent while the store still refuses: it lands after the refused one, never first)
+    const later = yield* Effect.forkDetach(run(one.bump({ n: 1 })))
+    const before = refusedAt.length
+    step = "two tries while the later message waits"
+    while (refusedAt.length <= before + 1) yield* Effect.sleep(1)
+    recoveredAt = performance.now()
+    refusing = false
+    step = "the refused turn applied, then the later message"
+    const next = yield* Fiber.await(later)
+    // (after the fact: each retry at least its derived delay after the refusal before it; the recovery's save, the
+    // retry after the last refusal, too)
+    const delays = retryDelays(where, WAIT, refusedAt.length)
+    const tries = savedAt === undefined ? refusedAt : [...refusedAt, savedAt]
+    const soon = tries.slice(1).flatMap((t, i) => t - tries[i]! < delays[i]! ? [`retry ${i + 1}: ${Math.round(t - tries[i]!)} ms after the refusal before it, its delay ${delays[i]} ms`] : [])
+    return {
+      heard: u === undefined ? String(exit) : { reason: u.reason._tag, ran: u.ran, kind: u.kind, name: u.name },
+      early: waited < WAIT ? waited : false, triedAfter: true, next: Exit.isSuccess(next) ? next.value : String(next),
+      soon: soon.length === 0 ? false : `the gap is at least delay(i): ${soon.join("; ")}`
+    }
+  })
+  return yield* Effect.raceFirst(body, guard)
 })))
 const cu = Effect.gen(function* () {
   const seen: Array<readonly [Where, unknown]> = []
   for (const where of ["memory", "SQLite", "Cluster"] as const) seen.push([where, yield* refusedLong(where)])
-  for (const [where, o] of seen) assert.deepEqual(o, { heard: { reason: "StoreRefused", ran: true, kind: "actor", name: "ogrelay" }, early: false, triedAfter: true, next: 8 }, `${where}: ${JSON.stringify(o)} (all: ${JSON.stringify(seen)})`)
+  for (const [where, o] of seen) assert.deepEqual(o, { heard: { reason: "StoreRefused", ran: true, kind: "actor", name: "ogrelay" }, early: false, triedAfter: true, next: 8, soon: false }, `${where}: ${JSON.stringify(o)} (all: ${JSON.stringify(seen)})`)
 })
 const cp = (who: "effect" | "actor", late: boolean) => Effect.gen(function* () {
   const seen: Array<readonly [Where, unknown]> = []
@@ -468,7 +507,7 @@ const cp = (who: "effect" | "actor", late: boolean) => Effect.gen(function* () {
   for (const [where, o] of seen) assert.deepEqual(o, { heard: 7, total: 7, next: 3 }, `${where}: ${JSON.stringify(o)} (all: ${JSON.stringify(seen)})`)
 })
 
-const checks: ReadonlyArray<readonly [string, Effect.Effect<void, unknown, never>]> = [
+const checks: ReadonlyArray<readonly [string, Effect.Effect<void, unknown, never>, number?]> = [
   ["CG-2 a suspended save that dies refuses the turn, nothing of it out; it runs again, its caller hearing the saved run", refused("die")],
   ["CG-3 a suspended save refused by a typed failure (Fenced) refuses the turn alike; it runs again, heard once", refused("fenced")],
   ["CG-3 a save refused at once refuses the turn alike; it runs again, its caller hearing the saved run", refused("now")],
@@ -479,31 +518,40 @@ const checks: ReadonlyArray<readonly [string, Effect.Effect<void, unknown, never
   ["CG-8 hosting a type wakes no stored actor whose snapshot is still waiting to be written", cg8("stored")],
   ["CG-7 a lease renewal the store refuses late is renewed again, the lease not taken for lost", cg7],
   ["CG-6 a turn that reads another gate's waiting write waits on it, and runs again on what the store holds if it is refused", cg6],
-  ["CU memory, SQLite and Cluster alike: a turn the store keeps refusing: its caller hears Unavailable (StoreRefused, ran) at RefusedTurnWait, still tried, applied once the store recovers", cu],
+  ["CU memory, SQLite and Cluster alike: a turn the store keeps refusing: its caller hears Unavailable (StoreRefused, ran) at RefusedTurnWait, still tried, applied once the store recovers", cu, cuLimit()],
   ...(["effect", "actor"] as const).flatMap((who) => ([false, true] as const).map((late) =>
     [`CP memory, SQLite and Cluster alike: a turn refused ${late ? "late" : "at once"}, heard by ${who === "effect" ? "Effect code" : "an actor"}, runs again and its caller hears the saved run`, cp(who, late)] as const))
 ]
-/** The bound of one check: a few hundred milliseconds needed, ten seconds given. */
+/** The bound of one check: a few hundred milliseconds needed, ten seconds given (CU's its own, `cuLimit`). */
 const LIMIT_MS = 10_000
 const only = process.argv[2]
 if (only !== undefined) {
-  // (a child: one check)
-  const [name, body] = checks[Number(only)]!
-  await Effect.runPromise(check(name, body, `${LIMIT_MS} millis`))
+  // (a child: one check; CU's hang guard reported as such, not as CU failing)
+  const [name, body, limit] = checks[Number(only)]!
+  let hung: string | undefined
+  const guarded = Effect.catchDefect(body, (d) => d instanceof HangGuard ? Effect.sync(() => { hung = d.message }) : Effect.die(d))
+  await Effect.runPromise(check(name, guarded, `${limit ?? LIMIT_MS} millis`, () => hung))
+  // (CU's guard, a check of its own: it passes when CU never went silent past it)
+  if (name.startsWith("CU ")) console.log(hung === undefined ? `ok - output-gate hang guard: CU was never silent for ${HANG_GUARD_MS / 60_000} min` : `not ok - output-gate hang guard: ${hung}`)
+  if (hung !== undefined) failed = true
   process.exit(failed ? 1 : 0)
 }
 // (the parent: each check in a process of its own, killed past its bound, so one that hangs, even spinning the event
 // loop where no timeout can fire, fails alone and the next runs)
 for (let i = 0; i < checks.length; i++) {
+  // (SHEM_OG_ONLY: only the checks whose names start with it, test/output-gate-mutants.mjs's CU)
+  if (process.env.SHEM_OG_ONLY !== undefined && !checks[i]![0].startsWith(process.env.SHEM_OG_ONLY)) continue
+  const limit = checks[i]![2] ?? LIMIT_MS
   const out = await new Promise<{ readonly text: string; readonly killed: boolean }>((resolve) => {
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url), String(i)], { stdio: ["ignore", "pipe", "pipe"] })
     let text = "", killed = false
     child.stdout.on("data", (d) => { text += String(d) })
     child.stderr.on("data", (d) => { text += String(d) })
-    const kill = setTimeout(() => { killed = true; child.kill("SIGKILL") }, LIMIT_MS + 2_000)
-    child.once("exit", (code) => { clearTimeout(kill); if (code !== 0 && !killed && !text.includes("not ok")) text += `not ok - ${checks[i]![0]}\n  exited ${code}\n`; resolve({ text, killed }) })
+    const kill = setTimeout(() => { killed = true; child.kill("SIGKILL") }, limit + 2_000)
+    // (on "close", once the child's output is all read: on "exit" its last lines could still be in the pipe)
+    child.once("close", (code) => { clearTimeout(kill); if (code !== 0 && !killed && !text.includes("not ok")) text += `not ok - ${checks[i]![0]}\n  exited ${code}\n`; resolve({ text, killed }) })
   })
-  if (out.killed) { failed = true; console.log(`not ok - ${checks[i]![0]}\n  did not end within ${LIMIT_MS / 1000} s (killed)`) }
+  if (out.killed) { failed = true; console.log(`not ok - ${checks[i]![0]}\n  did not end within ${limit / 1000} s (killed)`) }
   else { if (out.text.includes("not ok")) failed = true; process.stdout.write(out.text) }
 }
 process.exit(failed ? 1 : 0)

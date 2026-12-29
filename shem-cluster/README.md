@@ -208,7 +208,12 @@ delivers it to the runner that holds the actor's shard.
   the runners' lease, its caller hears `Unavailable` (`StoreRefused`,
   `ran: true`) while the message is still tried, and a later message
   waits behind it (`test/output-gate.ts` CU, on memory, SQLite and
-  Cluster alike). The wait is measured from the first refusal its
+  Cluster alike). Cluster's redelivery is Effect Cluster's restart of
+  the entity, after `defaultRetryPolicy`'s delay (500 ms, then 1.5
+  times longer, at most 10 s). CU reads each retry's delay from the
+  code that runs (`test/cu-bounds.ts`) and checks, after the fact, that
+  no retry came before it; its mutants are in
+  `test/output-gate-mutants.mjs`. The wait is measured from the first refusal its
   current host sees; a move to another runner starts it again. The
   store's reads show its waiting writes (`waiting(id)` says which), and
   each entity has its own gate, so a turn that reads a value another

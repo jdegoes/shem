@@ -1,15 +1,15 @@
 ---
 id: 143
 title: "Checks that fail under load: ADV79-1's short sleep, flue F4's silent exit, T71-CF1's listing, output-gate CU"
-state: open
+state: closed
 kind: bug
 area: [core, provider-memory, provider-cloudflare, provider-cluster, provider-golem, tests]
-assignee: unassigned
+assignee: agent-a823b6689371f217e
 created: 2026-12-24
-updated: 2026-12-27
-decisions: [810]
-resolution: null
-closed_by: null
+updated: 2026-12-28
+decisions: [810, 869, 870, 871, 836]
+resolution: fixed
+closed_by: decision 871
 ---
 
 ## Problem
@@ -52,7 +52,8 @@ element, which comes after the drain ends and the caller's fiber is
 scheduled. Hypothesis 1 does not hold as a memory defect: the burst
 clock is at most `SLOW_DELIVERY` behind when a turn reads it. ADV79-1
 now times the sleep from the store's write of the worker's last turn.
-The rest of this ticket stays open.
+It is on main as `dc3e2b5ae`. With it this ticket closes (see the
+Log).
 
 ## Also: flue F4 exits silently under load
 
@@ -68,6 +69,14 @@ calls, `take(2)` never completes, and with nothing else on the event
 loop Node exits 0 with the join still pending. The fix is to wait for
 the subscription itself (or subscribe in scope before calling), not a
 longer sleep; and a pending test should fail by name, not exit 0.
+
+**Fixed (decision 870).** F4 subscribes first and waits on the
+subscription's own signal, its first event: calls are made until it
+has seen one, then the four counted calls, and F4 waits until one of
+them is heard. No sleep. A run that runs out of work with a check
+unfinished now fails by name (`beforeExit`): "the check after
+\<the last passed\> never ended". The other core suites that can exit
+0 unfinished are ticket 295.
 
 ## Also: T71-CF1 lists no timer under load
 
@@ -124,13 +133,9 @@ in two ways, then put back, with these results (logs in
   - Cluster: the entity marks nothing, and T71-CL1 fails with "a
     cancelled timer is not listed".
 
-Unverified, for this ticket: the same fixed-lead shape is in checks
-outside ticket 71, left as they are:
-
-- Golem's `scripts/timers-pending.mjs` cancels a timer 15 s ahead
-  (`timers-pending-cancelled`).
-- Golem's `scripts/http-trigger-at.mjs` keeps calls 12 s ahead and
-  gives runs a fixed 25 s.
+The same fixed-lead shape in two Golem checks outside ticket 71
+(`scripts/timers-pending.mjs`, `scripts/http-trigger-at.mjs`) is
+ticket 294.
 
 ## Also: output-gate CU ends past its fixed 10 s
 
@@ -152,17 +157,100 @@ waits of up to `4 × WAIT + 2000` ms (`WAIT`, the `RefusedTurnWait`, is
 300 ms) and Cluster's redelivery of the later message dominate it. It
 should be derived from those waits, not fixed; a pass does not clear it.
 
-## Also: RB-CF1 reconnects before its refusals end under load
+**Fixed (decision 871).** CU's bounds come from the code that runs
+(`test/cu-bounds.ts`). Each retry's delay is read from core's
+`retryBlocked` (memory, SQLite) and Effect Cluster's
+`defaultRetryPolicy` (Cluster's entity restart). After the run, CU
+checks from the recorded refusals, on the event loop's clock, that no
+retry came before its delay. Steps with no wait in any source run
+under one hang guard (4 min, Golem's `HANG_GUARD`), which judges only
+silence and reports as `output-gate hang guard`. CU's child limit is
+its derived waits plus the guard. Mutants:
+`test/output-gate-mutants.mjs`. `retry-dropped` reaches no defined
+end without a retry, so the guard's line, naming CU, is its expected
+words, after 4 minutes.
 
-shem-cloudflare's `test/reconnect-bounds.mjs`, in a full `npm test` on
-ticket 126's merged branch beside core's `npm test` (2026-12-25), failed
-RB-CF1: "it reconnected after 4164 ms, not past the minute": its caller
-heard the call's end about 4 s in, though every reconnect was to be
-refused for 75 s (`/Users/john/.tmp/t126-logs/m-cf-test-2.log`, kept in
-`/Users/john/.shem-test-failures/test-2026-12-25T05-36-15-656Z-xt54Li`).
-The file then passed alone on `origin/main` (0fb02c8b) and on the
-branch, run at once (`base2-rb-1.log`, `m-rb-1.log`). The check drives a
-function call, which ticket 126 does not dedupe. Unverified: whether the
-eviction posted 300 ms in landed after the call had already ended (an
-800 ms call, its object slow to start under load), so no reconnect was
-needed; that would make the check's precondition a race.
+## Also: RB-CF1
+
+Moved to ticket 293 (its eviction may land after its call has ended).
+
+## Log
+
+- 2026-12-28 (agent-a823b6689371f217e, the coordinator's ruling):
+  the rest of this ticket is split. It keeps flue F4 and output-gate
+  CU, each its own commit. RB-CF1 is ticket 293 and Golem's fixed
+  leads ticket 294, both unverified. ADV79-1 is settled by ticket 281,
+  which found it the test's fault (hypothesis 2) and times the sleep
+  from the store's write of the worker's last turn.
+- 2026-12-28, flue F4 (decision 870), checked alone and by hand
+  (logs in `/Users/john/.tmp/agent-a823-logs/t143/`): unbroken, 12 ok
+  (`flue1.log`); with its subscription started 200 ms late, which the
+  10 ms sleep did not cover, F4 still passes (`flue-late.log`); with F4
+  waiting on an event that never comes, the run fails 1 with "the check
+  after \"F3 a harness inside a function returns a typed result\"
+  never ended", not exit 0 (`flue-break1.log`).
+- 2026-12-28, output-gate CU (decision 871), checked alone (logs in
+  `/Users/john/.tmp/agent-a823-logs/t143/`). Timed on
+  `performance.now()`, a retry looked up to a loop turn early: a 300 ms
+  gap was read as 299.x ms (`cu1.log`). Node starts a timer at the
+  loop's cached time, so the refusals are read on that clock (a timer's
+  `_idleStart`, Node's internal field, read on Node v26.0.0; a Node
+  without it fails CU by name). Three runs outside the lock passed
+  (`cu2-*.log`): a sequence, evidence only. A probe of the recorded gaps
+  (`cu-gaps.txt`) tracks the derived delays on each provider: memory
+  and SQLite 200, then 300 ms; Cluster 500, 750, 1125 and 1688 ms. The
+  manifest's deadline for `output-gate` (a file's longest silence) is
+  derived in `test/cu-bounds.ts`: the file prints each check when its
+  child ends, so its longest silence is CU's child, killed at CU's limit
+  (250.9 s) plus the parent's 2 s kill grace: 253 s, past the runner's
+  204 s. The mutants' exact sets are recorded in the landing's own lock,
+  then judged exactly on a rerun alone.
+- 2026-12-28 (agent-a823b6689371f217e, the coordinator's ruling):
+  ADV79-1 closes by reference to ticket 281, landed on main as
+  `dc3e2b5ae` (decision 836). With flue F4 (decision 870) and
+  output-gate CU (decision 871) fixed, T71-CF1 fixed by decision 810,
+  and RB-CF1 and Golem's leads moved to tickets 293 and 294, nothing
+  is left here: 143 is closed with this landing.
+- 2026-12-28: the landing's run s143j held in its own lock. The
+  control of `test/output-gate-mutants.mjs` saw no line from
+  `output-gate hang guard`: the parent read a check's output until the
+  child's `exit`, and the guard's line, printed last, could still be
+  in the pipe. It now reads until `close`.
+- 2026-12-28: that was not the cause. s143l, with the parent reading
+  until `close`, held the same way. The guard's line was there: run
+  alone, CU printed `ok - output-gate hang guard: CU was never silent
+  for 4 min`. The shared runner (`code/shem/test/mutant-run.mjs`)
+  named a check only by its first words followed by a space or
+  nothing, and the guard's name is followed by a colon, so its line
+  was never matched. The runner now also takes a colon, through one
+  exported matcher (`namedLine`) with its own cases (a colon after a
+  name matches; `CU` never matches `CU2`), checked at every batch's
+  start and by `node test/mutant-run.mjs --self-check`. Reading until
+  `close` stays, as ticket 303 makes it the rule.
+- 2026-12-28: the new matcher judges no other batch differently. All
+  30 manifests under code/ were read for their targets (105). Against
+  8,034 distinct ok and not ok lines from 118 kept suite logs (core,
+  Cluster, Cloudflare and Golem), 103 targets were seen, and each
+  resolves to the same lines under both matchers. The two unseen are
+  `TOY1`, group-run-check's toy (its line `ok - TOY1 the toy check
+  passes`, a space), and the guard. In the targets' own sources only
+  the guard prints its name followed by a colon. The 17 manifests with
+  a `--check` mode each passed it.
+- 2026-12-28: s143n held on the guard mutant itself, its control now
+  passing: `retry-dropped` failed the guard as meant (`not ok -
+  output-gate hang guard: CU (memory) heard no store operation for 4
+  min, ...`), but its expected words began with the check's own name.
+  The runner judges the words past the name, as every other batch's
+  expectations are written, so they are now `CU (memory) heard no
+  store operation for 4 min`.
+- 2026-12-28: so that a mis-shaped expectation never reaches the lock
+  again, `runBatch` checks each tap mutant's `expect` by its shape
+  before it copies or runs anything: one that begins with its target
+  check's name, or with a TAP mark ("ok - " or "not ok - ", which the
+  judged part never holds), is a harness error naming the mutant.
+  `--check` or `--check-expect` on a batch file that reaches
+  `runBatch` runs only these checks. The self-check has 7 cases for
+  it, among them the old guard expectation, refused. Run once offline
+  over the 29 manifests (all but `group-run-check.mjs`, the runner's
+  own toy test), `--check-expect` found no other mis-shaped
+  expectation.

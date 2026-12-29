@@ -2,7 +2,7 @@
   "test": {
     "providers": {"oks": 5, "wall": 0.8, "cpu": 0.5, "kind": "cpu", "deadline": 204},
     "cluster-parity": {"oks": 2, "wall": 1.3, "cpu": 0.5, "kind": "timer", "deadline": 204},
-    "output-gate": {"oks": 17, "wall": 28.4, "cpu": 1, "kind": "timer", "deadline": 204},
+    "output-gate": {"oks": 18, "wall": 28.4, "cpu": 1, "kind": "timer", "deadline": 253},
     "ticket5": {"oks": 1, "wall": 7.8, "cpu": 1.1, "kind": "timer", "deadline": 204},
     "ticket6": {"oks": 2, "wall": 4.5, "cpu": 0.6, "kind": "timer", "deadline": 204},
     "ticket7": {"oks": 1, "wall": 0.5, "cpu": 0.3, "kind": "cpu", "deadline": 204},

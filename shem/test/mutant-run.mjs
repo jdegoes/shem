@@ -20,7 +20,11 @@
 // - Self-test: a mutant marked `selfTest` breaks something other than its target, in a file the target's run loads.
 //   It must leave the target passing; only then is its verdict ("not caught") counted, and it shows the judge does
 //   not count a pass as a catch.
-// - A check is named by its first words (`check`), followed on its line by a space or nothing.
+// - A tap mutant's `expect` is the words past its check's name: one beginning with the name, or with a TAP mark, is a
+//   harness error at the batch's start, and under `--check` or `--check-expect`, which run nothing else (ticket 143).
+// - A check is named by its first words (`check`), followed on its line by a space, a colon or nothing (a colon:
+//   `ok - output-gate hang guard: CU was never silent ...`, which a space alone never matched, so Cluster's guard
+//   target was a harness error in every run, ticket 143's s143j and s143l, 2026-12-28).
 // - Exact sets (ticket 171): a mutant's `exact` names every check its run must fail and no other, each by its name
 //   (`okName`, below). A run fails the checks its control passed that it did not pass, and any it printed
 //   `not ok` for. A mutant with a set is caught only when its words are found and it fails exactly that set: a
@@ -57,6 +61,48 @@ const okName = (line) => {
   }
   return name
 }
+/** Whether `line` is the target check `check`'s line, after `mark` (`ok - ` or `not ok - `): its name, then a space,
+ *  a colon or the line's end (ticket 143: `ok - output-gate hang guard: CU was never silent ...`). */
+export const namedLine = (line, mark, check) => line === `${mark}${check}` || line.startsWith(`${mark}${check} `) || line.startsWith(`${mark}${check}:`)
+/** The matcher's own cases, each [line, mark, check, matches]: a failing one is a harness error before any run. */
+const NAMED_CASES = [
+  ["ok - CU", "ok - ", "CU", true],
+  ["ok - CU memory, SQLite and Cluster alike", "ok - ", "CU", true],
+  ["ok - output-gate hang guard: CU was never silent for 4 min", "ok - ", "output-gate hang guard", true],
+  ["not ok - output-gate hang guard: CU (memory) heard no store operation for 4 min", "not ok - ", "output-gate hang guard", true],
+  ["ok - CU: refused", "ok - ", "CU", true],
+  ["ok - CU2 another check", "ok - ", "CU", false],
+  ["ok - CU2: another check", "ok - ", "CU", false],
+  ["ok - CUx", "ok - ", "CU", false],
+  ["not ok - CU memory", "ok - ", "CU", false],
+  ["ok - output-gate hang guards: other", "ok - ", "output-gate hang guard", false]
+]
+/** A tap mutant's expectation that cannot match the part of a line the runner judges, by its shape: why, or undefined.
+ *  The judged part is the failing line past `not ok - <check>` and the lines under it, to the next TAP mark. */
+export const misshapedExpect = (check, style, expect) => {
+  if (style !== "tap" || typeof expect !== "string") return undefined
+  if (expect === check || expect.startsWith(`${check}:`) || expect.startsWith(`${check} `))
+    return `its expect begins with its check's name ${JSON.stringify(check)}: the runner judges the words past the name`
+  if (/^(not )?ok - /.test(expect)) return "its expect begins with a TAP mark, which the judged part never holds"
+  return undefined
+}
+/** The expectation check's own cases, each [check, style, expect, refused]. */
+const EXPECT_CASES = [
+  ["output-gate hang guard", "tap", "output-gate hang guard: CU (memory) heard no store operation for 4 min", true],
+  ["output-gate hang guard", "tap", "CU (memory) heard no store operation for 4 min", false],
+  ["CU", "tap", "CU memory, SQLite and Cluster alike", true],
+  ["CU", "tap", "the gap is at least delay(i)", false],
+  ["CU", "tap", "CU2 is a different check", false],
+  ["EP1", "tap", "not ok - EP1 failed", true],
+  ["EP1", "seq", "EP1: something on stderr", false]
+]
+/** The matcher's self-check: the cases that fail, as lines. */
+export const namedSelfCheck = () => [
+  ...NAMED_CASES.filter(([l, m, c, want]) => namedLine(l, m, c) !== want)
+    .map(([l, m, c, want]) => `namedLine(${JSON.stringify(l)}, ${JSON.stringify(m)}, ${JSON.stringify(c)}) is ${!want}, want ${want}`),
+  ...EXPECT_CASES.filter(([c, st, e, want]) => (misshapedExpect(c, st, e) !== undefined) !== want)
+    .map(([c, st, e, want]) => `misshapedExpect(${JSON.stringify(c)}, ${st}, ${JSON.stringify(e)}) ${want ? "passed" : "refused"} it, want ${want ? "refused" : "passed"}`)
+]
 /** The checks a run failed: the names its control passed that it did not pass, and every one it said `not ok` for. */
 const failedSet = (controlOut, runOut) => {
   const names = (text, mark) => new Set(text.split("\n").filter((l) => l.startsWith(mark)).map((l) => okName(l.slice(mark.length))))
@@ -80,6 +126,20 @@ const marked = (text, rel, markFile) => {
  */
 export const runBatch = (options) => {
   const { title, root, logDir, folders, targets, mutants } = options
+  // (the check-name matcher's own cases first: a matcher that misnames a check judges every run wrongly)
+  const misnamed = namedSelfCheck()
+  if (misnamed.length > 0) { console.log(`not ok - ${title ?? "mutants"}: HARNESS ERROR, the check-name matcher fails its own cases: ${misnamed.join("; ")}`); return 2 }
+  // (each mutant's expectation by its shape, before anything is copied or run: one that cannot match is a harness
+  // error naming the mutant, not a hold found under the lock, s143n 2026-12-28)
+  const misshaped = mutants.map((m) => [m, targets[m.target]]).filter(([, t]) => t !== undefined)
+    .map(([m, t]) => [m.name, misshapedExpect(t.check, t.style, m.expect)]).filter(([, why]) => why !== undefined)
+  for (const [name, why] of misshaped) console.log(`not ok - ${title}: HARNESS ERROR, mutant ${name}: ${why}`)
+  if (misshaped.length > 0) return 2
+  // (--check or --check-expect: only these checks, nothing copied or run)
+  if (process.argv.includes("--check") || process.argv.includes("--check-expect")) {
+    console.log(`ok - ${title}: the check-name matcher keeps its cases, and each of ${mutants.length} mutants' expectations can match its check's judged words`)
+    return 0
+  }
   for (const name of Object.keys(options.exact ?? {})) if (!mutants.some((m) => m.name === name)) { console.log(`not ok - ${title}: HARNESS ERROR, exact names ${name}, no mutant of the batch`); return 2 }
   const timeout = options.timeout ?? 300_000
   mkdirSync(logDir, { recursive: true })
@@ -124,7 +184,7 @@ export const runBatch = (options) => {
       if (group?.survivors?.length > 0) return { ...base, status: "harness", what: `left running outside its process group, killed by pid: ${group.survivors.join("; ")}: ${what}` }
       if (r.error !== undefined || r.signal !== null) return { ...base, status: "harness", what: `crashed or timed out: ${what}` }
       if (unloaded.length > 0) return { ...base, status: "harness", what: `the copy's ${unloaded.join(", ")} never loaded: ${what}` }
-      const named = (l, mark) => l === `${mark}${t.check}` || l.startsWith(`${mark}${t.check} `)
+      const named = (l, mark) => namedLine(l, mark, t.check)
       const passed = stdout.some((l) => named(l, "ok - "))
       const at = stdout.findIndex((l) => named(l, "not ok - "))
       if (t.style === "tap") {
@@ -195,6 +255,13 @@ export const runBatch = (options) => {
 
 // `--record <logDir> <mutant>`: the set a kept batch's run of the mutant failed, against its target's control (the
 // control whose header names the same test and check).
+// `--self-check`: the check-name matcher's own cases (ticket 143), each said.
+if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1] && process.argv[2] === "--self-check") {
+  const misnamed = namedSelfCheck()
+  for (const m of misnamed) console.log(`not ok - mutant-run self-check: ${m}`)
+  if (misnamed.length === 0) console.log(`ok - mutant-run self-check: the check-name matcher keeps its ${NAMED_CASES.length} cases (a colon after a name matches; CU never matches CU2), and the expectation check its ${EXPECT_CASES.length} (an expect beginning with its check's name or a TAP mark is refused)`)
+  process.exit(misnamed.length === 0 ? 0 : 1)
+}
 if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1] && process.argv[2] === "--record") {
   const [, , , logDir, name] = process.argv
   const out = join(logDir ?? "", `${name}.out`)

@@ -3,12 +3,21 @@
 // harness inside a function, process-wide events, HTTP ingress, workspace
 // context (AGENTS.md), and orchestrating many runs with receipts.
 import assert from "node:assert/strict"
-import { Effect, Fiber, Layer, Schema, Stream, Exit } from "effect"
+import { Deferred, Effect, Fiber, Layer, Schema, Stream, Exit } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, Harness, Http, Invocation, Model, ShemProvider, Timer, Workspace, Call, Method } from "../src/shem/index.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
 
-const ok = (name: string) => console.log(`ok - ${name}`)
+// (the last check to pass, for a run that ends unfinished: ticket 143)
+let passed = "none"
+const ok = (name: string) => { passed = name; console.log(`ok - ${name}`) }
+// A check left waiting on what never comes leaves Node nothing to do: it would exit 0 with the run unfinished (flue F4
+// under load, ticket 143). Node says so (`beforeExit`, which an exit the run calls itself never raises); the check
+// after the last one passed fails, named by that one.
+process.on("beforeExit", () => {
+  console.log(`not ok - flue: the check after "${passed}" never ended (the process ran out of work with the run unfinished)`)
+  process.exit(1)
+})
 
 // ---- An approver: approvals are parked until a human rules (a person's decision as an actor).
 const Approver = Actor.define("approver", {
@@ -126,11 +135,25 @@ const program = Effect.gen(function* () {
   ok("F3 a harness inside a function returns a typed result")
 
   // F4. Process-wide events: every wire delivered to an actor.
-  const seen = yield* Effect.forkChild(Stream.runCollect(Stream.take(ShemProvider.events, 2)))
-  yield* Effect.sleep(10)                              // let the subscription start
+  // (the subscription starts in its own fiber, at its first pull: it is live once it has seen an event, its started
+  // signal, so calls are made until it has; then the four calls counted, each heard after the signal. No sleep: one
+  // started late under load heard nothing, and `take(2)` waited for ever, ticket 143)
+  const seen: Array<{ readonly actor: string; readonly wire: string; readonly method?: string }> = []
+  const live = yield* Deferred.make<void>()
+  const heard = yield* Deferred.make<void>()
+  let from = Infinity
+  const isPending = (e: { readonly actor: string; readonly wire: string; readonly method?: string }) => e.actor === "approver/arg:" && e.wire === "invoke" && e.method === "pending"
+  const sub = yield* Effect.forkChild(Stream.runForEach(ShemProvider.events, (e) => Effect.gen(function* () {
+    seen.push(e as never)
+    yield* Deferred.succeed(live, undefined)
+    if (seen.length > from && isPending(e as never)) yield* Deferred.succeed(heard, undefined)
+  })))
+  while (!(yield* Deferred.isDone(live))) yield* ap.pending()
+  from = seen.length
   for (let i = 0; i < 4; i++) yield* ap.pending()
-  const events = Array.from(yield* Fiber.join(seen))
-  assert.ok(events.some((e) => e.actor === "approver/arg:" && e.wire === "invoke" && e.method === "pending"))
+  yield* Deferred.await(heard)
+  yield* Fiber.interrupt(sub)
+  assert.ok(seen.slice(from).some(isPending))
   ok("F4 process-wide events")
 
   // F5. HTTP ingress: actors' methods over fetch, derived from definitions.
