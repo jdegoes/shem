@@ -1,15 +1,15 @@
 ---
 id: 318
 title: Golem's parts fail on a fresh tree (deploy writes managed files into code/) and on deploy-nothing-held-after's noise-based bound
-state: open
+state: closed
 kind: test
 area: [provider-golem, tests]
 assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-29
 updated: 2026-12-29
-decisions: []
-resolution: null
-closed_by: null
+decisions: [873, 874]
+resolution: fixed
+closed_by: 5dca518
 ---
 
 ## Problem
@@ -105,3 +105,12 @@ The coordinator's rulings, 2026-12-29:
   deploy-in-package mutant's caught line carried `--same`'s verdict
   on a second line, read as a failure; it now takes the verdict line
   alone, caught only by a failing one.
+- 2026-12-29: f318c (HEAD 5dca51818 on main 31d030289) passed every
+  check of 318's: the 15 offline gates; tree-unwritten for the shared
+  and deploy parts in a fresh tree; the live deploy-in-package mutant
+  caught; the bridge's checks; deploy-nothing-held-after (the longest
+  of 40 requests 546 ms, bounds 2,685 to 2,701 ms, the load 4,376 ms).
+  Its one failure was DR-10 in ticket 287's exact words, off 318's
+  path. The coordinator ruled that a landing holds only on what it
+  could have caused (decision 874), and 318 landed from f318c's own
+  logs, main unmoved and HEAD the same. Closed.
