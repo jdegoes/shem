@@ -6,8 +6,8 @@ kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-17
-updated: 2026-12-17
-decisions: [391]
+updated: 2026-12-28
+decisions: [391, 867]
 resolution: null
 closed_by: null
 ---
@@ -68,3 +68,11 @@ change keeps its mutant.
   load, so all five failures of the full run are this ticket's: the
   full run's own width, not the machine's load average, is what breaks
   their bounds.
+
+## Log
+
+- 2026-12-28: listed on Cluster's known-fail list until this ticket is
+  fixed, by their words only (decision 867): shard-move's control, and
+  the shard-assignment, deadline and "some calls had no element" ways of
+  ticket27, ticket27-end, ticket28, ticket30, ticket31 and
+  audit4-end-kill. Any other failure of those files holds a verdict.

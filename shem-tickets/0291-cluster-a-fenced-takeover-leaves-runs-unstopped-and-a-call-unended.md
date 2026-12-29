@@ -7,7 +7,7 @@ area: [provider-cluster]
 assignee: ae3e45c1ff0b4a32a
 created: 2026-12-28
 updated: 2026-12-28
-decisions: [799, 837]
+decisions: [799, 837, 867]
 resolution: null
 closed_by: null
 ---
@@ -91,3 +91,7 @@ single-node SQLite must be solid).
   If that is clean too, ticket31 itself runs in a bounded loop under
   the lock with the stall trace, stopping at the first hang (at most
   50), so a recurrence leaves a trace. The hang stays the target.
+- 2026-12-28: listed on Cluster's known-fail list until this ticket is
+  fixed, by their words only (decision 867): ticket31's "neither ended
+  nor stopped", its kept store keys and its hang. Any other failure of
+  those files holds a verdict.

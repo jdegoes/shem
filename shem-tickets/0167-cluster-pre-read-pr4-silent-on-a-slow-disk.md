@@ -6,8 +6,8 @@ kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-26
-updated: 2026-12-26
-decisions: []
+updated: 2026-12-28
+decisions: [867]
 resolution: null
 closed_by: null
 ---
@@ -71,3 +71,9 @@ Keep its mutant `file-stale-state` caught in its own words.
 - PR4 passes, or names its measured commit cost, in a full Cluster
   `npm test` on a contended disk, with the commit rate recorded.
 - pre-read leaves the known-fail list.
+
+## Log
+
+- 2026-12-28: listed on Cluster's known-fail list until this ticket is
+  fixed, by their words only (decision 867): pre-read's hang. Any other
+  failure of those files holds a verdict.

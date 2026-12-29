@@ -6,8 +6,8 @@ kind: test
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: []
+updated: 2026-12-28
+decisions: [867]
 resolution: null
 closed_by: null
 ---
@@ -72,3 +72,7 @@ because a set time has passed.
 
 - 2026-12-27: filed from 171's core-judge landing. ticket71 is added
   to Cluster's known-fail list as ticket 180 until it is fixed.
+- 2026-12-28: listed on Cluster's known-fail list until this ticket is
+  fixed, by their words only (decision 867): ticket71's T71-CL1 (its
+  timeouts and closed sockets). Any other failure of those files holds a
+  verdict.

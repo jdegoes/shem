@@ -6,8 +6,8 @@ kind: bug
 area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-19
-updated: 2026-12-27
-decisions: [767, 768, 769, 772, 775, 779]
+updated: 2026-12-28
+decisions: [767, 768, 769, 772, 775, 779, 867]
 resolution: null
 closed_by: null
 ---
@@ -504,3 +504,11 @@ the change's tree and main 08831f65: 19 ok, 0 not ok each
 (/Users/john/.tmp/agent-a823-logs/t143/six-change.out and
 six-main.out). A stall of the whole batch at that moment, not the
 change; recorded here as a case of it.
+
+## Log
+
+- 2026-12-28: listed on Cluster's known-fail list until this ticket is
+  fixed, by their words only (decision 867): sqlite-one-writer's SQ1,
+  SQ2 and SQ4, store-busy's SB-3 and SB-4, and the "database is locked"
+  ways of ticket27, ticket27-end, ticket28 and ticket31. Any other
+  failure of those files holds a verdict.

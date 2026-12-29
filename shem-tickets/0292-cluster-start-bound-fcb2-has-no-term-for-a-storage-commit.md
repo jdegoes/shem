@@ -7,7 +7,7 @@ area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-28
 updated: 2026-12-28
-decisions: [799, 837]
+decisions: [799, 837, 867]
 resolution: null
 closed_by: null
 ---
@@ -45,3 +45,18 @@ with a bound that leaves out storage.
 
 - FCB2 judges by state, with a mutant that fails it in its own words (a
   call that never starts), and the bound no longer decides it.
+
+## Log
+
+- 2026-12-28: listed on Cluster's known-fail list until it is fixed, by
+  its words only (decision 867). Ticket 143's verdict s143p failed
+  start-bound in FCB2 alone: "a call took 38144 ms, past the bound of
+  37000 ms". The list's entry passes start-bound only when every check
+  that failed in it is FCB2 and its failure text matches `a call took
+  \d+ ms, past the bound of \d+ ms`. Any other failure of start-bound,
+  or none (a hang), still holds the verdict. The entry comes off when
+  this ticket closes.
+- 2026-12-28: the list's entries now name each way (decision 867).
+  FCB2's other way, "Expected values to be strictly deep-equal" (its
+  calls ending Unavailable or interrupted, 6 of its 15 failures in the
+  28 kept runs), is a different failure and is ticket 311.

@@ -349,3 +349,17 @@ alone, quiet, on 2026-12-20 at 22:09 and 22:10. Logs:
   names what each hit). C5 is a fixed 300 ms wait in the test, now
   ticket 151. The other three stay this ticket's, with the base run's
   failures.
+- 2026-12-28: ticket31's liveness is listed on Cluster's known-fail
+  list until this ticket is fixed, by its words only (decision 867).
+  Ticket 143's verdict s143p failed ticket31 in its liveness check
+  alone, measuring storage saturated (ρ 0.97, Q 7005 ms, E 15213 ms a
+  commit), with SQLite's "database is locked" in the log. The entry
+  passes ticket31 only when every check that failed in it is the
+  liveness check and its words include `liveness (storage saturated:`.
+  Its safety check failing, or no check failing (a hang), still holds
+  the verdict.
+- 2026-12-28: with the list converted (decision 867), this ticket's
+  entries are adversarial66's ADV66-1 and ADV66-2, adversarial67's
+  ADV67-1, ticket21's and ticket25's timeouts and resets, and the
+  mid-call-bound and "the storage hung" ways of ticket27-end, ticket28,
+  ticket31 and audit4-end-kill, each by its words.
