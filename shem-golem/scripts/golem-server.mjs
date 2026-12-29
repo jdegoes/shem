@@ -82,6 +82,7 @@ import { loadavg } from "node:os"
 import { pinnedGolem } from "./golem-version.mjs"
 import { START_BOUND } from "./restart-server.mjs"
 import { depsAfter } from "./deps-gate.mjs"
+import { SCRATCH_ENV } from "./scratch-app.mjs"
 import { rssByCheck, rssByCheckLine } from "./rss-curve.mjs"
 /** The targets the checks read at DEBUG, the rest at the verbosity's level (`-vv`; G49's workaround). */
 const SERVER_LOG_FILTER = ["golem_worker_service::custom_api::request_handler", "golem_worker_executor::worker::invocation_loop",
@@ -600,6 +601,9 @@ const main = async () => {
     SHEM_GOLEM_EVIDENCE: evidence,
     // (the test harness: scripts/deploy-server.mjs and test.sh require every server variable above under it)
     SHEM_GOLEM_HARNESS: "1",
+    // (every deploy of the run, through scripts/deploy.mjs, goes from a scratch copy of this app in the run's directory,
+    // so Golem's check writes its managed files there, never into code/: ticket 318, scripts/scratch-app.mjs)
+    [SCRATCH_ENV]: join(dir, "app"),
     ...(flags.has("--restartable") ? { SHEM_GOLEM_RESTART: join(dir, "restart"), SHEM_GOLEM_PROBE_IDS: probeIds } : {})
   }
   if (flags.has("--restartable")) {

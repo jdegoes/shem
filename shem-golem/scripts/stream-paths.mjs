@@ -36,6 +36,7 @@ import { createRequire } from "node:module"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import "./env.mjs"
+import { deployPlace } from "./scratch-app.mjs"
 
 const EPHEMERAL_WAIT = 60_000, LONG_MS = EPHEMERAL_WAIT + 10_000, SHORT_MS = 500
 const LONG_BOUND = 2 * LONG_MS, SHORT_BOUND = 3 * 34_000
@@ -256,7 +257,13 @@ const shapeOf = (x, depth = 3) => x === null ? "null" : Array.isArray(x) ? (x.le
 const bridgeDir = join(here, "golem-temp", `stream-paths-bridge-${run}`)
 const bridge = await timed(async () => {
   rmSync(bridgeDir, { recursive: true, force: true })
-  execFileSync("golem", ["generate-bridge", "-L", "--language", "typescript", "--agent-type-name", "ShemCall", "--output-dir", bridgeDir], { cwd: here, stdio: ["ignore", "pipe", "pipe"], timeout: LONG_BOUND })
+  // (generate-bridge runs Golem's check, which writes its managed files into the folder it runs in and, in a tree
+  // without them, asks to (non-interactive: refused): in a run, from a scratch copy, its changes applied there with
+  // -Y, never here; ticket 318, f318b, scripts/scratch-app.mjs)
+  const place = deployPlace(here)
+  try {
+    execFileSync("golem", ["generate-bridge", ...(place === here ? [] : ["-Y"]), "-L", "--language", "typescript", "--agent-type-name", "ShemCall", "--output-dir", bridgeDir], { cwd: place, stdio: ["ignore", "pipe", "pipe"], timeout: LONG_BOUND })
+  } catch (e) { throw new Error(`golem generate-bridge in ${place} failed: ${String(e.stderr ?? e.message).replace(/\x1b\[[0-9;]*m/g, "").trim().split("\n").slice(-3).join(" ")}`) }
   const pkg = readdirSync(bridgeDir).map((d) => join(bridgeDir, d)).find((d) => existsSync(join(d, "package.json")))
   if (pkg === undefined) throw new Error(`no package generated in ${bridgeDir}`)
   execFileSync("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], { cwd: pkg, stdio: ["ignore", "pipe", "pipe"], timeout: LONG_BOUND })

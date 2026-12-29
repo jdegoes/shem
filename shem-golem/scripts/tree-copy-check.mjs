@@ -7,7 +7,8 @@
 //     static               deploys.mjs, cli-deploy.mjs and deploy-check.mjs take their folder from treeCopy(); a copy
 //                          of one with its folder the tree's (the old `new URL("..", import.meta.url)`, or no chdir)
 //                          is refused, by name
-//   node scripts/tree-copy-check.mjs --snap <file>  the tree's source files' digests and mtimes, written to <file>
+//   node scripts/tree-copy-check.mjs --snap <file>  the tree's source files' digests and mtimes, written to <file>, once
+//                                                   Golem's managed files are deleted from the package (ticket 318)
 //   node scripts/tree-copy-check.mjs --same <file>  fails, naming each, if a file changed since --snap (test.sh, after
 //                                                   the deploy parts)
 // Prints `ok - <name>` or `not ok - <name>: ...`; exits non-zero on a failure.
@@ -17,6 +18,7 @@ import { spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { codeDir, treeCopy, treeDir } from "./tree-copy.mjs"
+import { deleteManaged } from "./scratch-app.mjs"
 
 /** Every file under `dir` (code/ by default: the package and every sibling, since a copy reaches its siblings through
  *  links, scripts/tree-copy.mjs), each with what says whether it changed: a source file its digest and mtime; a build
@@ -54,7 +56,9 @@ let failed = false
 const check = (name, f) => { try { f(); console.log(`ok - ${name}`) } catch (e) { failed = true; console.log(`not ok - ${name}: ${String(e?.message ?? e).split("\n").join(" ")}`) } }
 const [mode, file] = process.argv.slice(2)
 const [, , name = "the part"] = process.argv.slice(2)
-if (mode === "--snap") { const t0 = Date.now(), snap = snapOf(); writeFileSync(file, JSON.stringify(snap)); console.log(`# tree-copy-check: ${Object.keys(snap).length} entries of code/ in ${Date.now() - t0} ms`) }
+// (--snap first deletes Golem's managed files, git-ignored, from the package, so a part is judged as in a fresh tree
+// every time: a deploy that runs Golem's check here writes them again, and --same names them; ticket 318, s303d)
+if (mode === "--snap") { const gone = deleteManaged(); if (gone.length > 0) console.log(`# tree-copy-check: Golem's managed files deleted first: ${gone.join(", ")}`); const t0 = Date.now(), snap = snapOf(); writeFileSync(file, JSON.stringify(snap)); console.log(`# tree-copy-check: ${Object.keys(snap).length} entries of code/ in ${Date.now() - t0} ms`) }
 else if (mode === "--same") check(`tree-unwritten: ${name} wrote nothing to code/ (the package and its siblings; ticket 32's R10)`, () => {
   const t0 = Date.now(), now = snapOf()
   console.log(`# tree-copy-check: ${Object.keys(now).length} entries of code/ in ${Date.now() - t0} ms`)

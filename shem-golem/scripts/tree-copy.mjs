@@ -25,9 +25,10 @@ export const treeDir = join(fileURLToPath(new URL("..", import.meta.url)))
 /** The folder of the package and its siblings (code/). */
 export const codeDir = dirname(treeDir.replace(/\/+$/, ""))
 /** A fresh copy of the package (`from`), as `<root>/<its name>`, each other entry of `code` (its siblings' folder)
- *  linked in `<root>`; removed at exit. Its path, ending in `/`. Throws, naming the entry, if a copy fails. */
-export const treeCopy = (from = treeDir, code = dirname(from.replace(/\/+$/, ""))) => {
-  const root = mkdtempSync(join(process.env.SHEM_GOLEM_COPY_ROOT ?? tmpdir(), "shem-golem-copy-"))
+ *  linked in `<root>`, made in `under` (SHEM_GOLEM_COPY_ROOT, else the temp folder; a run's deploy, its scratch folder,
+ *  scripts/scratch-app.mjs); removed at exit. Its path, ending in `/`. Throws, naming the entry, if a copy fails. */
+export const treeCopy = (from = treeDir, code = dirname(from.replace(/\/+$/, "")), under = process.env.SHEM_GOLEM_COPY_ROOT ?? tmpdir()) => {
+  const root = mkdtempSync(join(under, "shem-golem-copy-"))
   process.on("exit", () => { try { rmSync(root, { recursive: true, force: true }) } catch { /* said by nothing: a temp dir */ } })
   const name = basename(from.replace(/\/+$/, ""))
   const to = join(root, name)

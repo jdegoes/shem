@@ -1298,6 +1298,35 @@ output by size and mtime) and fails the part, naming each file, if it is
 not as it was after (`scripts/tree-copy-check.mjs`, whose mutants,
 `deploy-writes-tree`, `write-through-sibling` and `copy-no-siblings`
 among them, run in the setup; the snapshot takes about 0.6 s to 1.6 s).
+The snapshot first deletes Golem's managed files (`AGENTS.md`,
+`.agents/`, the `.claude` link; git-ignored, and refused if not), so
+every part is judged as in a fresh tree (ticket 318). Golem 1.6.5's
+`golem deploy`, and `golem build` without `--skip-check`, write them
+into the folder they run in, so a part that deployed in this package
+failed `tree-unwritten` only in a tree that lacked them: the shared
+part, in s303d, wrote `.agents/skills/`. Every deploy of a run
+therefore goes from a scratch copy: `scripts/golem-server.mjs` gives
+the run a folder for copies (`SHEM_GOLEM_SCRATCH_APP`, in its own
+directory), and `scripts/deploy.mjs`, which every part's deploy goes
+through, deploys from a fresh copy of this package made there
+(`scripts/scratch-app.mjs`, with `scripts/tree-copy.mjs`'s copy and
+the build markers rewritten for its path, so it builds nothing again)
+whenever it runs in the tree under test. A copy whose `package.json`
+or `package-lock.json` the deploy rewrote fails it.
+`golem generate-bridge` runs the check too. In a tree without the
+files it asks to write them and, non-interactive, fails (f318b,
+`stream-paths-bridge-built`), so `scripts/stream-paths.mjs` generates
+its bridge from a scratch copy with `-Y` as well. The CLI's agent,
+component, secret and oplog commands do not run the check (tried
+2026-12-29). `scripts/deploy-place-gate.mjs` (setup) refuses any
+script that runs `golem deploy`, `golem generate-bridge`, or
+`golem build` without `--skip-check`, other than through
+`scripts/deploy.mjs` or in a folder of its own that it names with its
+premise. Its mutants: a script that runs `golem deploy` itself,
+`test.sh` building without `--skip-check`, `scripts/deploy.mjs`
+deploying in its own folder again, `golem-server.mjs` giving no
+scratch folder, a named folder's premise gone, and `stream-paths.mjs`
+generating its bridge in the package again.
 `scripts/send-cost.mjs` measures what a send to an actor costs, from a
 function and from a turn.
 
@@ -2285,7 +2314,23 @@ not hold the routers to it but to Golem's own server log (below).
   actor's oplog with payloads as `deploy-check-<probe>-disconnect.json`
   beside the failed run.
 - `deploy-nothing-held-after`: each request sent after the deploy
-  returned answered within the reference plus twice its own lag. Its
+  returned answered within the bound plus twice its own lag. Held
+  means Golem held the request for a revision's load, so a held
+  request waits at least the deploy's own least load, which the deploy
+  reports (`revision 1 loaded in 3330 ms, before its deployment`). An
+  unheld one takes what the unheld router requests during the deploy
+  took (the reference, below). The bound is the midpoint of the two
+  (ticket 318, `scripts/held-after.mjs`). A deploy that reports no
+  load, or one no longer than the reference, does not make the case.
+  Before, the bound was the reference itself, the most of about 20
+  samples: in s303d (2026-12-29) 10 of 40 unheld requests after the
+  deploy, the most 547 ms, were over bounds of 454 ms to 472 ms, the
+  loads 3,330 ms and 4,501 ms. `scripts/held-after-check.mjs` (setup)
+  judges s303d's recorded run with the check's own function
+  (`scripts/held-after-s303d.json`): it passes, with bounds of 1,892 ms
+  to 1,910 ms. Its mutants: one request after the deploy held for the
+  load, caught as held; and a deploy reporting no load, or a load no
+  longer than the reference. Its
   lag comes from its twin: beside each router request and each probe,
   at the same moment, a request goes through the same gateway to
   `DeployTwin` (`src/deploy-twin.ts`), a durable agent made before the
@@ -2305,7 +2350,10 @@ not hold the routers to it but to Golem's own server log (below).
   1,095 ms, the longest request after 500 ms. A request held for a load
   after the deploy (`PLAIN=1` below) fails it: 33 of 40 requests, up to
   5,881 ms against bounds of 166 ms to 270 ms, their twins at the
-  median.
+  median. With `PLAIN=1` the deploy reports no load, so the check now
+  fails as not making its case. Not making the case is always a
+  failure, never a pass. `PLAIN=1` and `DEPLOY=<script>` are by-hand
+  modes, and `test.sh` refuses either in the deploy part by name.
 - `deploy-existing-unheld`: each invocation of an existing actor
   answered within 1.5 s (0.56 s at most over 7,169 in the kept checks).
 - `deploy-router-await-bounded`: each re-attach to a receipt kept

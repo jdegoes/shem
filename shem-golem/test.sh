@@ -203,6 +203,12 @@ if part setup; then
   # decision 670's deploy gate, offline: its read of the secret (a lease never renewed stops gating) and every source of
   # new work reading it, with mutants (live, DG13's drain in the deploys part)
   node scripts/deploy-gate-check.mjs --mutants || exit 1
+  # no script runs Golem's check (golem deploy, or golem build without --skip-check) in this package: every deploy goes
+  # through scripts/deploy.mjs, from a scratch copy outside code/ (ticket 318), with mutants
+  node scripts/deploy-place-gate.mjs --mutants || exit 1
+  # deploy-nothing-held-after's bound, between the unheld requests' spread and the deploy's own load, on s303d's
+  # recorded run, with a request held for that load caught in its own words (ticket 318)
+  node scripts/held-after-check.mjs || exit 1
   # every script loads: its imports resolved as Node resolves them, through this package's own files, so that one that
   # cannot load fails here by name (17690db8's deploys.mjs imported src/app.ts; mutant app-ts-imported)
   node scripts/script-imports-gate.mjs --mutants || exit 1
@@ -840,7 +846,10 @@ part shared && { checked rerun-turn 2 node scripts/rerun-turn.mjs "$run" || fail
 # part, not only this one, is judged by code/ as it was before it, scripts/per-part.mjs; its mutants in the setup. The
 # deploy parts are snapped here too, for a parallel run's share, which per-part.mjs does not start)
 part deploy && node scripts/tree-copy-check.mjs --snap "${TMPDIR:-/tmp}/tree-snap-deploy-$run.json"
-part deploy && { checked deploy-check 4 node scripts/deploy-check.mjs || fail=1; }
+# (PLAIN=1, `golem deploy` alone, reports no load, so deploy-nothing-held-after could not make its case; DEPLOY=<script>
+# deploys with another script: both are by-hand modes, refused here by name, ticket 318)
+if part deploy && { [ -n "${PLAIN:-}" ] || [ -n "${DEPLOY:-}" ]; }; then echo "not ok - deploy-check: PLAIN or DEPLOY is set (${PLAIN:+PLAIN=$PLAIN }${DEPLOY:+DEPLOY=$DEPLOY}): by-hand modes, never in the deploy part (ticket 318)"; fail=1
+else part deploy && { checked deploy-check 4 node scripts/deploy-check.mjs || fail=1; }; fi
 # `shem deploy golem` (ticket 76): this app deployed with the command (scripts/cli-deploy.mjs: the report, a second
 # deploy moving agents with traffic held, --skip-agent-updates, --plan, an agent left behind exiting 1, no server
 # exiting 3), and an application of `shem init`'s with no golem.yaml, its component generated
@@ -853,6 +862,27 @@ part deploy && { checked cli-deploy-generated 8 node scripts/cli-deploy-generate
 # commands (its standalone case, a throwaway server of its own, runs only when the script is run alone)
 part deploy && { checked cli-local-golem 4 node scripts/cli-local-golem.mjs || fail=1; }
 part deploy && { node scripts/tree-copy-check.mjs --same "${TMPDIR:-/tmp}/tree-snap-deploy-$run.json" "the deploy part" || fail=1; }
+# the tree guard's live mutant deploy-in-package (ticket 318): this app deployed again from the package folder itself
+# (the run's scratch folder unset, so scripts/deploy.mjs deploys where it runs) must fail tree-unwritten, Golem's check
+# writing its managed files here; they are deleted after, so the part's own snapshot is as it was
+deploy_in_package_mutant() {
+  local snap="${TMPDIR:-/tmp}/tree-snap-deploy-mutant-$run.json" out said
+  node scripts/tree-copy-check.mjs --snap "$snap" >/dev/null || { echo "not ok - tree-unwritten mutant deploy-in-package: no snapshot"; return 1; }
+  if ! out=$(env -u SHEM_GOLEM_SCRATCH_APP node scripts/deploy.mjs -L --skip-agent-updates 2>&1); then
+    echo "not ok - tree-unwritten mutant deploy-in-package: its deploy failed: $(printf '%s' "$out" | tail -3 | tr '\n' ' ' | cut -c1-300)"; return 1
+  fi
+  # (its verdict line alone: --same says its snapshot's size on a line of its own, f318b; caught only by a failing one)
+  said=$(node scripts/tree-copy-check.mjs --same "$snap" "the deploy-in-package mutant" | grep -E '^(not )?ok - tree-unwritten')
+  case "$said" in
+    "not ok - "*) ;;
+    *) node -e 'import("./scripts/scratch-app.mjs").then((m) => m.deleteManaged())'
+       echo "not ok - tree-unwritten mutant deploy-in-package: not caught (${said:-no verdict})"; return 1 ;;
+  esac
+  node -e 'import("./scripts/scratch-app.mjs").then((m) => console.log(m.deleteManaged().join(", ")))' >/dev/null || { echo "not ok - tree-unwritten mutant deploy-in-package: its managed files not deleted"; return 1; }
+  echo "ok - tree-unwritten mutant deploy-in-package caught: ${said#not ok - }" | cut -c1-400
+  return 0
+}
+part deploy && { deploy_in_package_mutant || fail=1; }
 # a call's writer keeps watching its reader across its own move: hang calls under way while a deploy moves their
 # actors, their callers gone after, are each interrupted by a look of the moved actor's at their router (its own
 # deploy: the guard part, on a server of its own in a parallel run, after the deploy part in npm test; the
