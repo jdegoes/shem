@@ -397,7 +397,7 @@ if (process.argv.includes("--mutants")) {
   else { failed = true; console.log("not ok - requests-not-fatal mutant curl-fatal: not caught") }
   const mutants = {
     // (run-agents.mjs's summary as step 2c left it)
-    "pool-count-kept": (s) => s.replace(/process\.exit\(left\.length === 0 \? 0 : 1\)/, "console.log(`kept: ${watchers.length} pool watchers (${[...watchedBy].length})`)\n$&")
+    "pool-count-kept": (s) => s.replace(/process\.exit\(0\)\s*$/, "console.log(`kept: ${watchers.length} pool watchers (${[...watchedBy].length})`)\n$&")
   }
   for (const [name, f] of Object.entries(mutants)) {
     const dir = mkdtempSync(join(tmpdir(), "scripts-check-"))

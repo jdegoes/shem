@@ -282,25 +282,9 @@ run=$(date +%s)
 # agents of an earlier build of this app (the same Shem, only the user code different, scripts/old-revision/apply.sh,
 # decision 566): deploy it, make agents on it, then build and deploy the current code; scripts/old-agents.mjs checks
 # them at the end
-# the agents this run makes are deleted at its end (scripts/run-agents.mjs; on an early exit too): Golem keeps each,
-# and an idle one in memory for hours, so runs that left theirs filled the server's memory
+# the agents this run makes are looked at at its end (scripts/run-agents.mjs), never deleted: the server is this run's
+# own, thrown away with its data by golem-server.mjs (ticket 322: a sweep of 632 deletes ran silent past the hang guard)
 node scripts/run-agents.mjs snapshot "$D/golem-temp/agents-before.json"
-swept=0
-# (on an early exit the sweep's outcome is shown, and a failed sweep fails the run too)
-# (not after a signal: golem-server.mjs stops this, then its server, whose data it deletes, so a sweep deletes nothing
-# that would stay, and one after a deploy cut short failed for agents that deploy never made, an earlier provider's
-# pool inboxes, 2026-12-14)
-signalled=""
-for sig in TERM INT HUP; do trap "signalled=$sig; exit 130" $sig; done
-early_sweep() {
-  local s=$? out
-  [[ $swept == 1 ]] && exit $s
-  if [[ -n $signalled ]]; then echo "# test.sh: stopped (SIG$signalled): no sweep, the server and its data go with the stop"; exit $s; fi
-  if out=$(node "$D/scripts/run-agents.mjs" sweep "$D/golem-temp/agents-before.json"); then echo "ok - run-agents-deleted (after an early exit): ${out#\# }"
-  else echo "not ok - run-agents-deleted (after an early exit): ${out#\# }"; (( s != 0 )) || s=1; fi
-  exit $s
-}
-trap early_sweep EXIT
 # (a build of this app, rewritten by `apply` in a copy of its own, or taken from `prebuilt`, built there already by
 # scripts/parallel.mjs, deployed with its code loaded; `skip`: the agents there left on their revision)
 earlier_deploy() { # prebuilt dir or "", apply script, the deploy's output file, deploy flags...
@@ -931,9 +915,8 @@ part soak && { checked soak 5 node scripts/soak.mjs "$run" || fail=1; }
 # the shared part)
 named=(); part shared && named=("shemgolem:effect-main/ShemCounter(\"arg:{\\\"start\\\":$run}\")" "shemgolem:effect-other/ShemRelay(\"arg:{\\\"run\\\":$run}\")")
 # no agent the run made is of a helper type decision 509 removed (scripts/agent-types.mjs), read from the data
-# directory before the sweep deletes them
+# directory; and the look sees the run's agents, those named among them, and no sender leaked (run-agents-seen)
 node scripts/run-agents.mjs types "$D/golem-temp/agents-before.json" || fail=1
-if sw=$(node scripts/run-agents.mjs sweep "$D/golem-temp/agents-before.json" ${named[@]+"${named[@]}"}); then echo "ok - run-agents-deleted: ${sw#\# }"
-else echo "not ok - run-agents-deleted: ${sw#\# }"; fail=1; fi
-swept=1
+if sw=$(node scripts/run-agents.mjs seen "$D/golem-temp/agents-before.json" ${named[@]+"${named[@]}"}); then echo "ok - run-agents-seen: ${sw#\# }"
+else echo "not ok - run-agents-seen: ${sw#\# }"; fail=1; fi
 exit $fail

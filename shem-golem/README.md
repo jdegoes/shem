@@ -2590,8 +2590,9 @@ process stopped 25.8 s and 28.5 s after SIGTERM in two runs
 
 A failed REST call says why in full: a request that got no answer
 (status 0) carries its cause, such as `ECONNREFUSED` or
-`EADDRNOTAVAIL`, in `golemRest`'s text, in the deletions of
-`run-agents-deleted` and in `old-agents`'s answers, which are no longer
+`EADDRNOTAVAIL`, in `golemRest`'s text, in `run-agents-seen`'s
+questions about senders it did not find and in `old-agents`'s answers,
+which are no longer
 cut at 120 characters. Scripts that trigger an invocation through the
 CLI pass `--no-stream` and are bounded: in one run Golem never answered
 a reaper's `hold`, and the CLI's live stream, which reconnects every
@@ -2813,60 +2814,30 @@ naming both, before any server starts (setup's mutants
 ports are `golem-server.mjs`'s own as before: a fresh directory under
 `/private/tmp`, and ports the OS picks.
 
-Each run deletes the agents it made (`run-agents-deleted`;
-`scripts/run-agents.mjs`, which `npm run properties` uses too). It notes
-this app's agents before the run and deletes, by name through the REST
-API, each one there afterwards that was not, looking again until none is
-left. It finds them without listing them through Golem: the local
-server keeps one oplog database per durable agent in its data
-directory, keyed by the agent's full id. A look reads every layer of
-each agent's oplog, as Golem's own scan of a component's agents does
-(golemcloud/golem v1.6.4, `MultiLayerOplogService::scan_for_component`):
-the primary (`kv-store/durable-oplog-<hash>.db`, namespace
-`durable-worker-oplog`) and the archives below it
-(`durable-compressed-oplog-l<n>-<hash>.db` and
-`durable-blob-oplog-l<n>-<hash>.db`, namespaces
-`durable-worker-c<n>-oplog` and `durable-worker-b<n>-oplog`), each
-with its `-present` marker. Before, it read the primary's entries
-only, and missed an agent whose entries Golem had just moved down:
-once an agent has 1,024 committed entries not yet archived
-(`entry_count_limit`), Golem copies all of them to the compressed layer
-and deletes them from the primary, leaving only a presence marker
-(`durable-worker-oplog-present`) until the agent's next entry. Every
-pool agent is moved so in a full run (in one, all 32 had the marker and
-1 to 34 compressed chunks), and one looked at in the instant after its
-move was not seen: `ShemInbox("pool-2-0")` in one full run, which
-Golem reported Idle, and 31 pool agents counted of 32 in another.
-Looking both ways at once, over and over, beside a full `npm test` on
-a busy machine (about 200 looks), the old look missed one or two pool
-watchers (`ShemWatcher("pool-2-0")`, `-4`, `-8`, `-12`) in 7 looks
-that the new one saw, and the new one missed none the old saw. The
-marker is written in the same transaction that deletes the entries, so
-a look that reads both cannot miss an agent between the two. Golem has
-no supported way to name an agent without knowing its name other than
-listing agents, which these tests do not do. A look that cannot see them
-fails rather than finding nothing: both components must resolve,
-`sqlite3` must run, the data directory (`SHEM_GOLEM_DATA`) must have a
-`kv-store`, and each database still there must read (one in WAL mode
-that the server has closed has no `-wal` file, and a read-only
-connection cannot make the `-shm` file it needs, so it is read as
-immutable: everything is in the database file; the first strict sweep
-found such a database, which the earlier one skipped). With no `-wal`
-file before or after it, the immutable read decides: a database Golem
-has just made, in WAL mode with no table committed yet, fails a
-read-only open with SQLITE_CANTOPEN (14) and an immutable one with "no
-such table", and holds no agent. A combined run's sweep failed on one,
-asking both reads to say "no such table"; a `-wal` file that appears
-meanwhile is read read-only again. `scripts/oplog-read.mjs` reads each
-database, and `scripts/oplog-read-check.mjs` (in the setup part) checks
-it on such a database, a closed one with agents, and a file that is no
-database. The sweep fails
-unless its first look finds agents the run made, among them those
-`test.sh` names as made and left by the run (a counter of this
-component and a relay of the other); before, a wrong data directory, no
-`sqlite3` or a changed layout read as "deleted: 0; left: 0" and passed.
-On an early exit `test.sh` sweeps too, prints the outcome, and fails
-the run if the sweep fails (before, that outcome was discarded).
+Each run looks at the agents it made at its end (`run-agents-seen`;
+`scripts/run-agents.mjs seen`, which `npm run test:parallel`'s property
+servers use too, through `scripts/seen.sh`). It notes this app's agents
+before the run, and afterwards fails unless one look finds agents the
+run made, those it is known to have made among them, and each
+component's 16 senders, none missing and none more. It deletes none:
+every server a run uses is its own, thrown away with its data at the
+end (`scripts/golem-server.mjs`). Before, the run deleted each agent it
+made by name, 16 at a time, which bought nothing on a server about to
+go, and a sweep of 632 agents ran silent for 8 minutes, past the hang
+guard (ticket 322). It lists them through Golem's own interface, the
+REST API's paged listing of each component's agents
+(`POST /v1/components/{id}/workers/find`, `precise`): listing is admin
+use, fit for tests (decision 502). Before, it read each agent's oplog
+databases in the server's data directory, every layer of them, as
+Golem's own scan does (`scripts/oplog-read.mjs`, still checked in the
+setup part); Golem's on-disk layout is its own and can change without a
+word, so the look no longer depends on it. A look that cannot see the
+agents fails rather than finding nothing: both components must resolve,
+and every page must be answered. The look fails
+unless it finds agents the run made, among them those `test.sh` names
+as made by the run (a counter of this component and a relay of the
+other); before, a look that saw nothing read as "deleted: 0; left: 0"
+and passed.
 `scripts/scripts-check.mjs` (setup part) keeps both from going wrong
 again: TypeScript's checker over the scripts finds no undefined name
 (the sweep's summary still named the pool step 2c removed, and threw;
@@ -2988,7 +2959,7 @@ builds fails the run.
 | S5 | `leases`, `timer-prompt`, `interrupt-prompt`, and more | `latency` |
 | S6 | `throughput` | `throughput` |
 | S7 | the checks that can share a server | `shared` |
-| S8 to S10 | `properties`, `:delivery`, `:restarts` | (`scripts/swept.sh`) |
+| S8 to S10 | `properties`, `:delivery`, `:restarts` | (`scripts/seen.sh`) |
 | S11 | `watch-moved` | `guard` |
 | S12 | `deploys` (ticket 13: four versions deployed in turn) | `deploys` |
 | S13 | `inbox-pool`, `worker-pool`, `timers-pending` | `pool` |

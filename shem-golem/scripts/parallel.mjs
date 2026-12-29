@@ -19,7 +19,7 @@
 //   S1   test.sh's old part: the earlier revision's agents, deployed from its build, then old-agents-check
 //   S3   held-bound           S4   watch-held (it holds its calls' inboxes)
 //   S7   test.sh's shared part: the checks that can share a server, then those that read the agents they made
-//   S8   properties (timers)  S9   properties:delivery   S10  properties:restarts (each swept: scripts/swept.sh)
+//   S8   properties (timers)  S9   properties:delivery   S10  properties:restarts (each looked at: scripts/seen.sh)
 //   S6   throughput
 //   S5   test.sh's latency part: leases, timer-prompt, interrupt-prompt
 //   S13  test.sh's pool part: the inbox pool, the worker pool and the timer agents (--restartable: worker-pool.mjs restarts it)
@@ -389,7 +389,7 @@ try {
 
   // ---- the servers
   const test = (parts, extra = {}) => ({ cmd: ["bash", "test.sh"], env: { SHEM_GOLEM_PARTS: parts, ...extra } })
-  const swept = (script, extra = {}) => ({ cmd: ["bash", "scripts/swept.sh", "node", `scripts/${script}`], env: extra })
+  const seen = (script, extra = {}) => ({ cmd: ["bash", "scripts/seen.sh", "node", `scripts/${script}`], env: extra })
   // (weights: the load each server's checks were seen to add once deployed, about 3 a server, the delivery suites' 4;
   // with 2 for each, the checks running beside S2 and S5 kept the machine's load at 25 to 30)
   const servers = [
@@ -400,9 +400,9 @@ try {
     { id: "S1", what: "the earlier revision's agents (old part)", flags: [], ...test("old", { SHEM_GOLEM_OLD_APP: B, SHEM_GOLEM_SKEW_APP: K }), weight: HEAVY },
     { id: "S3", what: "held-bound", flags: ["--prebuilt"], ...test("held-bound"), weight: 3 },
     { id: "S7", what: "the shared checks", flags: ["--prebuilt"], ...test("shared"), weight: 3 },
-    { id: "S9", what: "properties:delivery", flags: [`--ordering-from=${C}`], ...swept("properties-delivery.mjs"), weight: 4 },
-    { id: "S10", what: "properties:restarts", flags: [`--ordering-from=${C}`], ...swept("properties-restarts.mjs"), weight: 4 },
-    { id: "S8", what: "properties (timers)", flags: ["--prebuilt"], ...swept("properties-timers.mjs"), weight: 3 },
+    { id: "S9", what: "properties:delivery", flags: [`--ordering-from=${C}`], ...seen("properties-delivery.mjs"), weight: 4 },
+    { id: "S10", what: "properties:restarts", flags: [`--ordering-from=${C}`], ...seen("properties-restarts.mjs"), weight: 4 },
+    { id: "S8", what: "properties (timers)", flags: ["--prebuilt"], ...seen("properties-timers.mjs"), weight: 3 },
     { id: "S4", what: "watch-held", flags: ["--prebuilt"], ...test("watch-held"), weight: 3 },
     { id: "S6", what: "throughput", flags: ["--prebuilt"], ...test("throughput"), weight: 3, quiet: true },
     { id: "S5", what: "leases, timer-prompt, interrupt-prompt (latency part)", flags: ["--prebuilt"], ...test("latency"), weight: 2, quiet: true },

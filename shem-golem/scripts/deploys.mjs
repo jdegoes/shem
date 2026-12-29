@@ -835,7 +835,7 @@ const dg14 = async () => {
     setGate(JSON.stringify({ moved: PROTOCOL }))
     assert.equal((await until((a) => a.status !== 503, 5_000)).status, 404, "the move recorded: the router answers as before")
     // (and serves an actor's call: a call made through the gate's reader, the router, once it is open. Run alone, this
-    // is also the agent the run's sweep (run-agents-deleted) needs to see, DG14 alone making none otherwise)
+    // is also the agent the run's look (run-agents-seen) needs to see, DG14 alone making none otherwise)
     const c14 = Actor.client(Counter)(id("dg14c"))
     const n14 = await go(within(c14.add({ by: 1 })))
     assert.equal(await go(within(c14.add({ by: 1 }))), n14 + 1, "an actor's calls once the gate is open")

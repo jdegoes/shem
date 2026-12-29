@@ -17,7 +17,7 @@
 //   SHEM_GOLEM_API_URL       the same, for the scripts' REST calls
 //   SHEM_GOLEM_AGENT_API_URL the same, for the agents' own (golem.yaml's component env is made of it at deploy)
 //   SHEM_GOLEM_HTTP          http://shem.localhost:<its HTTP port>, the HTTP API's base
-//   SHEM_GOLEM_DATA          the server's data directory (scripts/run-agents.mjs reads agents' names there)
+//   SHEM_GOLEM_DATA          the server's data directory (scripts/server-stats.mjs counts agents there, a diagnostic)
 //   SHEM_GOLEM_SERVER_LOG    the server's log
 //   SHEM_GOLEM_PROGRESS      a file scripts/progress.mjs appends each check's progress to
 //
