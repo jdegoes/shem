@@ -95,3 +95,23 @@ export const record = (table: CallTable, bounds: TableBounds, key: string, first
   }
   return watermark === undefined ? { entries, bytes } : { entries, bytes, watermark }
 }
+
+// ---- a function's table of calls by key (decision 815): what every provider that keeps one shares
+
+/** A function's shard of calls by key: its name and the calls' scope (the calling actor's id, or "" for keys their
+ *  callers gave). */
+export const fnShardOf = (name: string, scope: string): string => JSON.stringify([name, scope])
+/** What a function's table keeps of a call's end (as its entry's JSON): the elements it emitted, its end, how many
+ *  elements the end counts, and the run that ended it (ticket 27's numbering; none: an outside caller's call). */
+export interface FnEnded { readonly elements: ReadonlyArray<unknown>; readonly exit: unknown; readonly count: number; readonly run?: number }
+/** Why a function's table answers a duplicate `Unconfirmed` (`Lookup`'s `why`), as its callers read it, one wording on
+ *  every provider (decision 391). */
+export const fnUnconfirmedWhy = (why: "ran" | "started" | "evicted"): string =>
+  why === "evicted" ? "its key may have run: it is older than the oldest call its function still holds by key"
+    : why === "started" ? "a run of it began and was cut short by a crash, and its function is unsafe to repeat (replay: \"unsafe\")"
+    : "it ran, and its end was too large for its function to keep"
+/** Why a call one per key whose end its function's table could not record is `Unconfirmed` (the store refused it). */
+export const FN_END_REFUSED = "its end could not be recorded in its function's table (the store refused it), so a later call with its key may run it again"
+/** Why a call one per key did not run when the store refused the record of its start (`StoreRefused`'s detail): an
+ *  unsafe function's start, or, where a provider records every run's start (Cluster's claim), any one's. */
+export const fnStartRefused = (unsafe: boolean): string => `the store refused the record of its start, so it did not run${unsafe ? " (it is unsafe to repeat)" : ""}`

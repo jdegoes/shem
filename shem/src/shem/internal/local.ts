@@ -9,7 +9,7 @@
  * their pending requests (at least once, same idempotency key).
  */
 import type { CallTable, KeptEnd, Lookup, TableBounds } from "./call-table.js"
-import { DEFAULT_TABLE_BOUNDS, emptyTable, keptOf, lookup, record } from "./call-table.js"
+import { DEFAULT_TABLE_BOUNDS, emptyTable, FN_END_REFUSED, fnShardOf, fnStartRefused, fnUnconfirmedWhy, keptOf, lookup, record, type FnEnded } from "./call-table.js"
 import { Cause, Duration, Effect, Exit as EffectExit, Fiber } from "effect"
 import type { ActorDefinitionBase, ActorId } from "./actor.js"
 import { respelled, showId } from "./actor.js"
@@ -206,11 +206,6 @@ const RECEIPT_SLOT = "~receipt-slot/"
  *  a `CallTable` as JSON, bounded by the provider's `CallTableBounds`, written when a call one per key ends (before its
  *  end is sent) or, unsafe to repeat, starts (before it runs). A store from before has none: no table, nothing kept. */
 const FN_TABLE = "~fntable/"
-/** A function's shard of calls by key: its name and the calls' scope. */
-const fnShardOf = (name: string, scope: string): string => JSON.stringify([name, scope])
-/** What a function's table keeps of a call's end (as its entry's JSON): the elements it emitted, its end, how many
- *  elements the end counts, and the run that ended it (ticket 27's numbering; none: an outside caller's call). */
-interface FnEnded { readonly elements: ReadonlyArray<unknown>; readonly exit: Exit; readonly count: number; readonly run?: number }
 /**
  * A function call one per key that is running here (decision 815): its first caller (`handle`, `replyTo`, its `run`),
  * the time that caller first sent it, the elements it has emitted (encoded, as sent), the calls of its key attached to
@@ -1867,7 +1862,7 @@ export class LocalSystem {
       this.fnShards.set(shard, before)
       r.done = true
       this.fnRuns.delete(rk); this.fnRunOf.delete(r.handle)
-      const exit = unavailableExit("function", wire.name, { _tag: "StoreRefused", detail: "the store refused the record of its start, so it did not run (it is unsafe to repeat)" }, false)
+      const exit = unavailableExit("function", wire.name, { _tag: "StoreRefused", detail: fnStartRefused(true) }, false)
       for (const c of [r, ...r.attached]) { this.fnRunOf.delete(c.handle); if (c.replyTo.kind !== "void") this.queue.push([c.replyTo, { t: "end", handle: c.handle, exit, toCaller: true, count: 0, ...(c.run !== undefined ? { run: c.run } : {}) }]) }
       for (const id of r.keptIds) this.release(id)
       this.run()
@@ -1886,13 +1881,11 @@ export class LocalSystem {
       const run = own === undefined ? undefined : e.run ?? own
       const at = run !== undefined ? { run } : {}
       e.elements.forEach((value, i) => this.queue.push([to, { t: "element", handle: wire.handle, value, toCaller: true, i, ...at }]))
-      this.queue.push([to, { t: "end", handle: wire.handle, exit: e.exit, toCaller: true, count: e.count, ...at }])
+      this.queue.push([to, { t: "end", handle: wire.handle, exit: e.exit as Exit, toCaller: true, count: e.count, ...at }])
       return
     }
     const run = own === undefined ? undefined : found.run ?? own
-    const why = found.why === "evicted" ? "its key may have run: it is older than the oldest call its function still holds by key"
-      : found.why === "started" ? "a run of it began and was cut short by a crash, and its function is unsafe to repeat (replay: \"unsafe\")"
-      : "it ran, and its end was too large for its function to keep"
+    const why = fnUnconfirmedWhy(found.why)
     this.queue.push([to, { t: "end", handle: wire.handle, exit: unconfirmedExit("function", wire.name, why), toCaller: true, count: 0, ...(run !== undefined ? { run } : {}) }])
   }
   /** A call one per key ended (decision 815): its end is recorded in its function's table, with its elements (as `ran`
@@ -1912,7 +1905,7 @@ export class LocalSystem {
       // (a record the store refused is not kept: the end is withheld, and its callers hear `Unconfirmed`, since a
       // duplicate of the key after a restart would find no record and run again; heard as the real end, the call would
       // read as once when it may not be)
-      const sent: Extract<Wire, { t: "end" }> = ok ? end : { ...end, exit: unconfirmedExit("function", r.name, "its end could not be recorded in its function's table (the store refused it), so a later call with its key may run it again"), count: 0 }
+      const sent: Extract<Wire, { t: "end" }> = ok ? end : { ...end, exit: unconfirmedExit("function", r.name, FN_END_REFUSED), count: 0 }
       if (r.first && r.replyTo.kind !== "void") this.queue.push([r.replyTo, sent])
       for (const a of r.attached) if (a.replyTo.kind !== "void") this.queue.push([a.replyTo, restamped(sent, a.handle, a.run)])
       for (const id of r.keptIds) this.release(id)

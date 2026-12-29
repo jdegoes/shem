@@ -488,6 +488,22 @@ delivers it to the runner that holds the actor's shard.
   780 and 801: `test/same-key.ts`, CSK1 to CSK10, the watermark among
   them; its mutants `test/same-key-mutants.mjs`).
 
+A function call with a key you give is one call per key too (decision
+868, provisional, ticket 118 F2): each shard of a function's table,
+one per (function, calling scope), is an entity of its own,
+`ShemFnTable`, whose state is the store record `~fntable/<shard>`. A
+call claims its key there first: a new key is marked running at the
+call's `ShemFn` entity (an unsafe function's start recorded with it)
+and runs; a key running elsewhere attaches to that run (`Attach`,
+`Detach` and `Heard`), which sends the newcomer what it has emitted,
+then the rest and its end; a kept key is answered from the table. A
+run's end is recorded (`Ended`) before it is sent; a refused record
+makes every caller hear `Unconfirmed`. A run every caller left records
+nothing. `test/function-table.ts`, CFT1 to CFT12 (CFT8, a run again
+sending under a count refused, is RC1), and its mutants
+`test/function-table-mutants.mjs` (the installed core's
+`executeCall` report among them).
+
 `host`'s types check the program is whole, as Golem's and Cloudflare's do:
 `functions` must implement every function the actors call (and need nothing
 more than what the runner gives them: its `Store`, which
@@ -542,7 +558,9 @@ fresh read if another runner changed it first.
 A new Shem Cluster protocol is a boundary (decision 570; protocol 3 is
 the first to carry it; protocol 4 adds the input bound's records and
 messages, decision 797; protocol 5 the callee's table, decision 804;
-protocol 6 a function call's scope and first send, decision 815),
+protocol 6 a function call's scope and first send, decision 815;
+protocol 7 a function's table of calls by key, its `ShemFnTable` entity
+and `ShemFn`'s `Attach`, `Detach` and `Heard`, decision 868),
 and work in flight across it may be lost, by
 name:
 
@@ -1185,13 +1203,32 @@ for ever. A cycle through a function run waits on every provider.
   so every fiber heeds it, Effect Cluster's loops forked long before
   among them. Past it every statement fails at once (as it is asked,
   while it waits for the connection, as it takes it) and every store
-  write at its next try, so the close ends within the lease and one
-  statement in flight (5 s), says what it left (its callers' lease keys,
-  its protocol mark), and what it leaves is a dead runner's, collected
-  as such (ticket 176, `test/close-frozen.ts` CB1, with mutants: a close
-  under no deadline, a deadline heeded only by fibers forked after it
-  was set, and a refused wait that leaves a lender waiting for the
-  connection it lent). `ShemCluster.host` sets the deadline first in its close;
+  write at its next try, so the close ends within its terms: the
+  deadline; past it, each shard's release, bookkeeping only, with no
+  statement; one statement in flight as the deadline passes (5 s,
+  SQLite's busy timeout); and Effect Cluster's entity termination
+  timeout (`entityTerminationTimeout`, 5 s under `shardingDefaults`),
+  which its drain waits for an entity's turn still running. CB1 checks
+  the per-shard term by itself, since the other terms' slack would hide
+  a cost per shard: no shard released past the deadline is in a
+  statement. It says what it left
+  (its callers' lease keys, its protocol mark), and what it leaves is a
+  dead runner's, collected as such (ticket 176, `test/close-frozen.ts`
+  CB1, with mutants: a close under no deadline, a deadline heeded only by
+  fibers forked after it was set, a refused wait that leaves a lender
+  waiting for the connection it lent, and each shard's release past the
+  deadline asking its statement again). A turn whose write the close
+  refuses (`CloseGaveUp`) is not ended by Shem: it waits for the drain,
+  which cuts it off, at once for the requests it interrupts on
+  termination and at the termination timeout for the rest, and its
+  request is left for replay. Ended by the refusal as a defect, Effect
+  Cluster restarted its entity, and a close begun within the restart's
+  delay waited out the whole termination timeout (ticket 118
+  F2, `test/close-entity.ts` CB2, with a mutant: the refused turn dies
+  again). Effect Cluster has no public ending that is neither restarted
+  nor answered before its drain: its `ClusterSchema.Abandon` is heeded
+  only once the drain has retired the entity, or for a shard the runner
+  no longer owns. `ShemCluster.host` sets the deadline first in its close;
   a stack assembled from `ShemCluster.runner` sets it as `runner`'s
   layer closes, after the entity types registered above it. The stalled-caller
   tests (`test/audit5-stall.ts`, `test/audit6-stall.ts`) stop their

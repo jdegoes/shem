@@ -81,6 +81,12 @@ export { refusedTurnWaitOf } from "./internal/launch.js"
  *  pure value a provider keeps with its actor's state. */
 export { DEFAULT_TABLE_BOUNDS, emptyTable, entryBytes, keptOf, lookup, record } from "./internal/call-table.js"
 export type { CallTable, KeptEnd, Lookup, TableBounds, TableEntry } from "./internal/call-table.js"
+/** A function's table of calls by key (decision 815): its shard, what it keeps of an end, the key a call is found by, and
+ *  its one wording of every answer it gives without a run (decision 391), shared by every provider that keeps one. */
+export { FN_END_REFUSED, fnShardOf, fnStartRefused, fnUnconfirmedWhy } from "./internal/call-table.js"
+export type { FnEnded } from "./internal/call-table.js"
+export { keptKey } from "./internal/host.js"
+export { unsafeToRepeat } from "./internal/function.js"
 // the inspection routes' shared parts (decision 496, tickets 65 to 71): their paths, the gate's refusal, the 501, the
 // listing's page; and a SQLite store's time columns (ticket 65)
 export { actorsBody, DEFAULT_LIMIT, inspectionGate, inspectionPath, inspectionVerifierOf, isKey, isUnsupported, listed, MAX_LIMIT, NOT_ENABLED, notEnabled, pageFrom, pageOf, storeActors, turnOf, unsupported } from "./internal/inspection.js"

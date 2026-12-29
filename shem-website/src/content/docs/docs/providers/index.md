@@ -228,7 +228,8 @@ what you get.
   `SIGSTOP`) stops every other writer on the file, since SQLite cannot
   take the lock back; the runners wait and keep their shards, renew
   their locks within seconds of the lock's release, and a runner closed
-  meanwhile ends its close within a lease and one statement in flight.
+  meanwhile ends its close within a lease, one statement in flight and
+  Effect Cluster's entity termination timeout.
 - Effect Cluster takes a process whose calls from Effect code wait as
   gone once it has not renewed its lease for ten seconds, and no runner
   can tell a process gone from one only stalled that long (a GC pause,

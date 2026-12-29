@@ -384,3 +384,75 @@ Each check must fail on today's code. One per path and provider:
   package's checks finds no other 500 expected on a crash, refused or
   unencodable path. The rest are Unavailable, layer-build, input-decode
   and router-failure answers, which F1 leaves alone.
+- 2026-12-27 (F2, decision 868, provisional; Cluster protocol 7):
+  Effect Cluster keeps a function's table of calls by key, built on
+  ticket 170's rule that a numbered run sends nothing before its count
+  of runs is written. Each shard (`fnShardOf(name, scope)`, now in
+  core's `call-table.ts` with the wording of `Unconfirmed`'s reasons,
+  shared by memory, SQLite and Cluster) is a `ShemFnTable` entity
+  whose state is `~fntable/<shard>`, read and written on each message,
+  one at a time. A keyed `Run` (a call, a trigger, or a `RunAt` when it
+  fires) claims its key: a new key is marked running at the call's
+  `ShemFn` entity, an unsafe function's start recorded with the mark,
+  and runs; a key marked at another entity attaches to its run
+  (`Attach`; `Heard` when that run is over; `Detach` when its own
+  caller leaves), and a mark whose entity answers "gone" is claimed
+  again; a kept key is answered from the table. The run's owner sends
+  each attached call what it emitted so far, then the rest, then the
+  end, which is recorded (`Ended`) first: a refused record withholds it
+  (`Unconfirmed`). A run whose callers all left sends `Ended` with no
+  end, which only takes the mark out. Cluster's `callOnce` opens a
+  `ShemCall` record for an Effect call through the table. Checks
+  CFT1 to CFT12 in `shem-cluster/test/function-table.ts` (FT8's case
+  is ticket 170's RC1); mutants in `function-table-mutants.mjs`, among
+  them the installed core's `executeCall` reporting a refused result in
+  bare words, judged by CFT10, as no core check reaches that path in
+  process. Known and left as on memory: an attached call takes no part
+  in its caller's room waits (ticket 111).
+- 2026-12-28 (F2, the close): F2's landing run held (f2-land15f): CB1's
+  control saw a runner's close outlast its bound. A `ShemCall` turn
+  died of its write refused at the close's deadline (`CloseGaveUp`,
+  `~call/<handle>`), Effect Cluster restarted the entity, and its
+  drain, begun within the restart's 500 ms delay, waited out the whole
+  `entityTerminationTimeout`. A repro without Shem shows the wait is
+  Effect Cluster's (filed for John as an Effect Cluster finding, not
+  sent), not Shem's `Fiber.interruptAll`. Now `behind` ends a turn
+  refused by the close with `Effect.never`: the drain cuts it off, so
+  it is neither answered nor restarted, and its request is replayed by
+  the shard's next owner. Effect Cluster has no public ending that is
+  neither restarted nor answered before its drain (`ClusterSchema.Abandon`
+  is heeded only by a retired entity). The cost, a request not
+  interrupted on termination waiting for the termination timeout, is
+  bounded and stated: the close ends within the deadline, one statement
+  in flight and `entityTerminationTimeout`, and CB1's limit is derived
+  from those terms. New checks: CB2 (`test/close-entity.ts`, the call's
+  Open turn held by a latch, `holdOpen`, until the holder is stopped and the
+  deadline set; its write refused, the entity not restarted; mutant
+  `refused-turn-dies` in `close-frozen-mutants.mjs`) and CB3
+  (`test/close-restart.ts`, an entity's own defect as the close
+  begins, its deadline set: restarted, and the close within all three
+  terms). The turn held is Open, not Done: Done is sent with discard,
+  and Effect Cluster never restarts an entity for a discarded request's
+  death, so a first version holding Done left the mutant uncaught and
+  CB3 without a restart (f2fix-check1). A second version killed the
+  turn once the provider's close had begun (a hook `holdClose`, now
+  gone). By then the entity's handlers were closing: Effect Cluster
+  neither restarted it nor ended the request, and the drain waited out
+  the termination timeout. That is still within the third term, but CB3
+  saw no restart. CB2 said only the overrun when mutant
+  `refused-turn-dies` restarted the entity, so the mutant was caught by
+  the bound, not by "restarted". CB2 now names a restart seen before
+  the overrun (f2fix-check2). In `f2fix-check3` the mutant's turn died
+  once the provider's close had begun, so no restart was logged at all
+  (ticket 306's case), and CB2 overran its bound again. The overrun is
+  what the mutant breaks either way, so its words are now "did not end
+  within".
+- 2026-12-28 (F2's rebase onto main): main's CB1 had gained a mutant,
+  `release-per-shard-past-deadline` (300 shards' releases past the
+  deadline each asking a statement, 30 ms each). Within F2's 12 s bound
+  its 9 s passes, so the bound now names each term, and CB1 checks
+  the per-shard term by itself: a statement for a shard whose release
+  was made past the deadline fails it, in the words "a shard's release
+  asked a statement past the deadline", which the mutant expects (the
+  coordinator; a first re-aim to 60 ms would have let a 30 ms
+  regression pass).

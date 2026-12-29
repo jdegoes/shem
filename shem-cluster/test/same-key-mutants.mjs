@@ -33,7 +33,7 @@ const SUBMIT = [["handle, key, done, true, keyed === true)", "handle, key, done,
 const TRIGGER = [['...(keyed === true && key !== undefined ? { scope: "" } : {}) };', "...({}) };"]]
 const UNREAD = [["tableBounds: () => tableBounds,", ""]]
 const mutants = [
-  { name: "call-unmarked", target: "CSK1", file: JS, edits: [['...(keyed ? { scope: "" } : {}) };', "...({}) };"]], expect: "the kept end, not a second run" },
+  { name: "call-unmarked", target: "CSK1", file: JS, edits: [['...(keyed ? { scope: "" } : {}) }));', "...({}) }));"]], expect: "the kept end, not a second run" },
   { name: "submit-unmarked", target: "CSK5", file: JS, edits: SUBMIT, expect: "a submission with the key hears the kept end" },
   { name: "trigger-unmarked", target: "CSK6", file: JS, edits: TRIGGER, expect: "a call with the triggers' key" },
   { name: "timer-unmarked", target: "CSK7", file: JS, edits: TRIGGER, expect: "two timed calls with one key: one ran" },

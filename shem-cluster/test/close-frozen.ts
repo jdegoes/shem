@@ -15,16 +15,21 @@
  *   the close ends within its bound, and says what it left (its protocol mark at least: the swap that removes it is a
  *   write). The holder is then resumed and lets go; the file is checked to be whole (`pragma integrity_check`).
  *   The close's deadline is shortened here to 2 s (the test hook `closeWait`; a lease, 15 s, by default).
- *   `CLOSED_WITHIN`, derived, only fails the check: the deadline, 2 s, plus at most one statement in flight as it
- *   passes, which `node:sqlite` waits for synchronously up to its busy timeout (5 s, `BUSY_TIMEOUT`): 7 s. Past the
- *   deadline the close's work per shard is bookkeeping only, with no IO: Effect Cluster releases each of the runner's
- *   shards in turn (300 here), and each release past the deadline asks no statement and is said once per close, so
- *   the term is no statement per shard, not a refusal per shard (300 refusals cost 9.3 s past the deadline under the
- *   full suite, f123g, 2026-12-27). A timer
- *   races the close: at `CLOSED_WITHIN` it prints "the close did not end within" and exits, so a close that hangs is
- *   failed at 7 s in those words; a close that ends later than that (the timer delayed) is failed in the same words.
- *   `REPORT_WITHIN`, the check's backstop for a check that never reports (its setup hung, say), prints "the check
- *   never reported" and exits.
+ *   The close's bound is composed term by term, and `CLOSED_WITHIN` only fails the check: the deadline, 2 s; past it,
+ *   the release of each of the runner's shards (300 here; Effect Cluster releases them in turn), bookkeeping only, with
+ *   no statement, said once per close, so the term is no statement per shard, not a refusal per shard (300 refusals
+ *   cost 9.3 s past the deadline under the full suite, f123g, 2026-12-27); at most one statement in flight as the
+ *   deadline passes, which `node:sqlite` waits for synchronously up to its busy timeout (5 s, `BUSY_TIMEOUT`); and
+ *   Effect Cluster's entity termination timeout (`entityTerminationTimeout`, 5 s under `shardingDefaults`), which its
+ *   drain waits for an entity's turn still running: 12 s in all. The per-shard term is checked by itself, in its own
+ *   unit, since the other terms' slack would hide a per-shard cost: each release and each release statement is
+ *   traced (the provider's `trace` hook), and a statement for a shard whose release was made past the deadline
+ *   (`release`, or `releaseAll` for every shard) fails the check as "a shard's release asked a statement past the
+ *   deadline", with how many. A timer
+ *   races the close: at `CLOSED_WITHIN` it prints "the close did not end within" (with the per-shard count, if any)
+ *   and exits, so a close that hangs is failed at 12 s in those words; a close that ends later than that (the timer
+ *   delayed) is failed in the same words. `REPORT_WITHIN`, the check's backstop for a check that never reports (its
+ *   setup hung, say), prints "the check never reported" and exits.
  *
  * Mutants (`close-frozen-mutants.mjs`), each caught by CB1 saying "the close did not end within": `close-unbounded`, the close
  * under no deadline again (as before ticket 176); `forked-before-close`, the deadline heeded only by fibers forked
@@ -32,7 +37,8 @@
  * `refusal-skips-then`, a wait refused past the deadline as it is asked skipping its `then`, so a lender waiting for
  * the connection it lent never gets it back and hangs in its pause; `release-per-shard-past-deadline`, each shard's
  * release past the deadline asking its statement again, each refusal costing a fixed 30 ms of the event loop's time
- * (standing in for load).
+ * (standing in for load), caught instead by the per-shard term's words, "a shard's release asked a statement past the
+ * deadline".
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -41,19 +47,32 @@ import { openSync, readFileSync, writeFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type Context, Effect, Exit, Layer, Scope } from "effect"
+import { type Context, Duration, Effect, Exit, Layer, Scope } from "effect"
 import { Actor } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { Ledger, ledger } from "./fencing-app.js"
 import { portBlock } from "./ports.js"
 import { keepTemp, tempDir } from "./temp.js"
 
+// (the close's bound, its three terms: the deadline, `closeWait` here; one statement in flight as it passes, SQLite's
+// busy timeout, `BUSY_TIMEOUT`; and Effect Cluster's entity termination timeout, which its drain waits for a turn
+// still running)
 const PHASE = 2_000
-const CLOSED_WITHIN = PHASE + 5_000
+const BUSY_TIMEOUT = 5_000
+const TERMINATION = Duration.toMillis(ShemCluster.shardingDefaults.entityTerminationTimeout!)
+// (the per-shard term past the deadline: statements per shard's release, none; checked by itself below)
+const SHARD_STATEMENTS = 0
+const CLOSED_WITHIN = PHASE + SHARD_STATEMENTS * BUSY_TIMEOUT + BUSY_TIMEOUT + TERMINATION
 const REPORT_WITHIN = 120_000
 const name = "CB1 a runner's close ends within its bound while a stopped process holds the file's write lock, and says what it left"
 
 const left: Array<string> = []
+// (the close's deadline, as `performance.now()`, once set; the shards released past it (and whether every shard
+// was); and each release statement asked for one of them)
+let deadline: number | undefined
+const pastReleases: Array<string> = []
+const pastShards = new Set<string>()
+let allPast = false
 // (the check's folder: its store and the holder's log; kept, and named, when the check fails)
 const dir = tempDir(join(tmpdir(), "shem-cluster-close-frozen-"))
 const kept = () => { keepTemp(dir); return `kept: ${dir}` }
@@ -63,8 +82,27 @@ const at = () => new Date().toISOString()
   ...(globalThis as { [k: symbol]: object | undefined })[Symbol.for("shem/cluster/testing")],
   closeWait: () => PHASE,
   closeLeft: (said: string) => { left.push(said) },
-  closeStep: (step: string) => console.log(`# the close: ${step} ${at()}`)
+  closeStep: (step: string) => {
+    const set = /^deadline set by the .*, (\d+) ms$/.exec(step)
+    if (set) deadline = performance.now() + Number(set[1])
+    console.log(`# the close: ${step} ${at()}`)
+  },
+  // (each release as it is made, `<runner> release asked=[<shard>]`, and each release statement as it ends,
+  // `<runner> release ended|failed <ms>ms asked=[<shards>]`: a statement for a shard whose release was made past the
+  // deadline is counted; a batch made before the deadline may still be asked after it, behind the statement in
+  // flight, and is not; `releaseAll` alike, its statement for every shard)
+  trace: (line: string) => {
+    const made = /^\S+ (release|releaseAll) asked=\[([^\]]*)\]$/.exec(line)
+    const past = deadline !== undefined && performance.now() >= deadline
+    if (made) {
+      if (past) { if (made[1] === "release") pastShards.add(made[2]!); else allPast = true }
+      return
+    }
+    const st = /^\S+ (release|releaseAll) (?:ended|failed) \d+ms[^[]*asked=\[([^\]]*)\]/.exec(line)
+    if (st && (st[1] === "releaseAll" ? allPast : st[2]!.split(",").some((x) => pastShards.has(x)))) pastReleases.push(line.slice(0, 160))
+  }
 }
+const shardTerm = () => pastReleases.length === 0 ? [] : [`a shard's release asked a statement past the deadline: ${pastReleases.length} (the term is ${SHARD_STATEMENTS}): ${pastReleases[0]}`]
 const children: Array<ReturnType<typeof spawn>> = []
 process.on("exit", () => { for (const c of children) if (c.exitCode === null && c.signalCode === null) { c.kill("SIGCONT"); c.kill("SIGKILL") } })
 const reported = setTimeout(() => {
@@ -109,7 +147,7 @@ const body = Effect.gen(function* () {
   console.log(`# the close begins ${at()}`)
   // (the close's bound, racing it: a close that hangs is failed at CLOSED_WITHIN, in its own words)
   const closing = setTimeout(() => {
-    console.log(`not ok - ${name}\n  the close did not end within ${CLOSED_WITHIN} ms: still closing at ${at()}\n  ${kept()}`)
+    console.log(`not ok - ${name}\n  ${[`the close did not end within ${CLOSED_WITHIN} ms: still closing at ${at()}`, ...shardTerm()].join("\n  ")}\n  ${kept()}`)
     process.exit(1)
   }, CLOSED_WITHIN)
   yield* Scope.close(scope, Exit.void)
@@ -117,6 +155,7 @@ const body = Effect.gen(function* () {
   console.log(`# the close ends ${at()}`)
   const took = performance.now() - t
   if (took > CLOSED_WITHIN) wrong.push(`the close did not end within ${CLOSED_WITHIN} ms: it took ${Math.round(took)} ms`)
+  wrong.push(...shardTerm())
   if (!left.some((l) => l.includes("protocol mark"))) wrong.push(`the close said nothing of its protocol mark left: ${left.join(" | ") || "nothing said"}`)
   // (the holder resumed: it lets go, and the file is whole)
   writeFileSync(release, "")

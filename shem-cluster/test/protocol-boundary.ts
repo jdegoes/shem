@@ -58,10 +58,11 @@ const FROZEN: Record<string, string> = {
   "ShemCall": "Complete Done Open Poll Renew Send Settle",
   "ShemFn": "CancelTimer Due Input Run RunAt Settle"
 }
-// (each message a later protocol added, by entity, with that protocol; its payload a frozen one)
+// (each message a later protocol added, by entity, with that protocol; its payload a frozen one. An entity a later
+// protocol added, `ShemFnTable` at 7, is not frozen; its payloads are frozen ones, checked below)
 const ADDED: Record<string, Record<string, number>> = {
   "ShemCall": { Applied: 4, AwaitApplied: 4 },
-  "ShemFn": { FnRoom: 4 }
+  "ShemFn": { FnRoom: 4, Attach: 7, Detach: 7, Heard: 7 }
 }
 const shapesNow = (): Record<string, string> => {
   const t = ShemCluster.persistedForTesting
@@ -113,7 +114,7 @@ await Effect.runPromise(Effect.gen(function* () {
       const kept = now[k]?.split(" ").filter((tag) => !(tag in added)).join(" ")
       assert.equal(kept, v, `${k} is ${now[k]}, frozen as ${v} (and added ${Object.keys(added).join(", ") || "none"}): a persisted message's outer shape never changes (decision 570)`)
     }
-    for (const [k, v] of Object.entries(now)) if (k.startsWith("actor ") || k.startsWith("ShemCall ") || k.startsWith("ShemFn ")) {
+    for (const [k, v] of Object.entries(now)) if (k.startsWith("actor ") || k.startsWith("ShemCall ") || k.startsWith("ShemFn ") || k.startsWith("ShemFnTable ")) {
       // (a persisted message's payload is one of the frozen payloads)
       if (v.includes("p?: Number")) assert.ok(Object.values(FROZEN).includes(v), `${k}'s payload ${v} is not a frozen one`)
     }

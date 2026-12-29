@@ -309,6 +309,44 @@ one that never resumes leaves the record collected once the 15 minutes
 are over. Its other waiting calls go the same way, and its new calls
 take a new lease.
 
+### A function's table of calls
+
+A function call with a key you give is one call per key on Cluster, as
+on memory and SQLite, with the
+[laws of the idempotency guide](/docs/guides/idempotency/#function-calls)
+(decision 868, provisional; Shem Cluster protocol 7). Each shard of a
+function's table, one per (function, calling scope), is a Cluster entity
+of its own, `ShemFnTable`, which handles one message at a time and
+writes the shard to the shared store before it answers:
+
+- A call through the table first claims its key there. A key new to the
+  shard is marked running at the call's own entity, and runs; one kept
+  is answered from the table (its elements and end, or `Unconfirmed`),
+  and nothing runs.
+- A key running at another call attaches to it: the running call sends
+  the newcomer what it has emitted, then the rest and its end. If that
+  call has gone (its runner ended mid-run), the key is claimed again:
+  a function safe to repeat runs again, and one declared
+  `replay: "unsafe"`, whose start the claim recorded, is `Unconfirmed`.
+- The end is recorded in the shard before it is sent to anyone. A record
+  the store refuses is not kept: every caller hears `Unconfirmed`, and
+  the key runs again later. A run every caller left is interrupted and
+  records nothing.
+
+```ts
+const Charge = Fn.define("charge", {
+  argument: { order: Schema.String },
+  result: Schema.String,
+  replay: "unsafe"
+})
+// on any runner, after any restart:
+yield* Fn.client(Charge)({ order: "o-7" }).pipe(Idempotency.withIdempotencyKey("o-7"))
+```
+
+A shard's entity lives where Cluster places it, so the table is shared
+by every runner of the cluster; the checks are `test/function-table.ts`,
+CFT1 to CFT12, and their mutants `test/function-table-mutants.mjs`.
+
 ## Hosting
 
 `host` takes:
@@ -500,9 +538,14 @@ says which.
   meanwhile does not wait for the freeze: its close has one deadline, a
   lease from its start, past which every statement and write of that
   runner (Effect Cluster's own among them) fails at once, so the close
-  ends within the lease and one statement in flight (5 s), past which a
-  shard's release is bookkeeping only, with no IO; it says what it
-  left, and what it leaves is a dead runner's, collected as such. A
+  ends within the lease, one statement in flight (5 s) and Effect
+  Cluster's entity termination timeout (`entityTerminationTimeout`, 5 s
+  at Shem's defaults), which its drain waits for a turn still running;
+  past the deadline a shard's release is bookkeeping only, with no IO.
+  It says what it left, and what it leaves is a dead runner's, collected
+  as such. A turn whose write the close refuses waits for that drain,
+  which cuts it off, so its message is replayed later; it is never
+  restarted. A
   runner built from `ShemCluster.host` starts the deadline as its close
   begins; one assembled by hand from `ShemCluster.runner` starts it as
   `runner`'s own layer closes, so entity types registered above it close
@@ -602,6 +645,10 @@ says which.
   beside one of 4. An actor's snapshot from an earlier protocol loads, but the
   calls it kept by key are not carried over, so a call whose key was
   given before the upgrade runs again after it (ticket 161).
+- Shem Cluster protocol 7 keeps a function's calls by key in a table of
+  its own, an entity per shard (decision 868). A runner of 7 does not
+  run beside one of 6; a function call with a key that was running
+  across the upgrade runs again.
 
 :::note[Dependencies]
 The package pins `effect` and `@effect/platform-node` at 4.1.2, the
