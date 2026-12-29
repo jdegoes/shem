@@ -7,6 +7,10 @@ import { Effect, Exit, Fiber, Layer, Schema } from "effect"
 import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, ClaudeAgent, Harness, ShemProvider } from "../src/shem/index.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("claude-agent")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 

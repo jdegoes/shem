@@ -20,6 +20,10 @@ import { fromJson } from "../src/shem/internal/json.js"
 import { capturedPromise as run, checked, type Captured, type CaptureOptions } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
 import { Validator } from "@seriousme/openapi-schema-validator"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("cli")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const root = resolve(".")

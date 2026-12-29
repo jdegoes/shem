@@ -17,6 +17,10 @@ import * as Cli from "../src/shem/Cli.js"
 import application, { Counter, Greet, env } from "./cli-app.js"
 import { capturedPromise as run, type Captured, type CaptureOptions } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("cli-doctor")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const root = resolve(".")

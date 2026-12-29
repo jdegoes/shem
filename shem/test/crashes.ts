@@ -6,6 +6,10 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import { Actor, Fn, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("crashes")
 
 const log: string[] = []
 const Hang = Fn.define("hang", { argument: { tag: Schema.String } })

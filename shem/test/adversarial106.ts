@@ -16,6 +16,10 @@ import { derive } from "../src/shem/Idempotency.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
 import { tempDir } from "./temp.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("adversarial106")
 
 // ---------------------------------------------------------------- a child process for ADV106-4 (a file size limit)
 // (run as `ADV106_CHILD=<json> node adversarial106.js` under `ulimit -f`: one sandbox write or upload of a large text,

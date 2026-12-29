@@ -9,6 +9,10 @@ import { Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Http, Invocation, ShemProvider } from "../src/shem/index.js"
 import { tempDir } from "./temp.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("park")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 

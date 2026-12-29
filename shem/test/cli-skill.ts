@@ -12,6 +12,10 @@ import { commandNames, tree } from "../src/shem/cli/root.js"
 import { skillFolder } from "../src/shem/cli/skill.js"
 import { capturedPromise as run } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("cli-skill")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const root = resolve(".")

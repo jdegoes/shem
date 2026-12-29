@@ -6,6 +6,10 @@ import assert from "node:assert/strict"
 import { Cause, Effect, Exit, Fiber, Layer, Option, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Call, Fn, Harness, Method, Model, ShemProvider } from "../src/shem/index.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("guide")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 

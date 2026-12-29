@@ -6,6 +6,10 @@ import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { join, resolve } from "node:path"
 import { checked } from "./cli-capture.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("cli-defect-log")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const root = resolve(".")

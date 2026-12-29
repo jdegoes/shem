@@ -18,6 +18,10 @@ import application from "./cli-app.js"
 import { capturedPromise as run, type Captured, type CaptureOptions } from "./cli-capture.js"
 import { outputProblems } from "./properties/output-check.js"
 import { tempDir } from "./temp.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("cli-output")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const root = resolve(".")

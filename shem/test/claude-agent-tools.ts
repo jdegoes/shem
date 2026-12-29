@@ -12,6 +12,10 @@ import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, ClaudeAgent, Fn, Harness, Method, ShemProvider, Workspace } from "../src/shem/index.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("claude-agent-tools")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 

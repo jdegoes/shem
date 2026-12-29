@@ -6,6 +6,10 @@ import { Cause, Effect, Layer, Schema, Exit } from "effect"
 import type * as Pull from "effect/Pull"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, Harness, Idempotency, Model, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("providers")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 

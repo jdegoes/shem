@@ -11,6 +11,10 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { join, resolve } from "node:path"
 import { tempDir } from "./temp.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("cli-mcp")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const root = resolve(".")

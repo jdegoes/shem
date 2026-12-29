@@ -16,6 +16,10 @@ import { Actor, Http, ShemProvider } from "../src/shem/index.js"
 import { inspectionGate, inspectionVerifierOf, NOT_ENABLED, NOT_VERIFIED, type InspectionVerifier } from "../src/shem/internal/inspection.js"
 import { anonRequest } from "./anon.js"
 import { tempDir } from "./temp.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("inspection-gate")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const root = resolve(".")

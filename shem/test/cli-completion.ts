@@ -13,6 +13,10 @@ import { join, resolve } from "node:path"
 import application from "./cli-app.js"
 import { capturedPromise as run } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("cli-completion")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const root = resolve(".")

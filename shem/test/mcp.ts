@@ -7,6 +7,10 @@ import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpTest from "effect/ai/McpTest"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, Harness, Mcp, Model, ShemProvider } from "../src/shem/index.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("mcp")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 

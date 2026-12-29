@@ -13,6 +13,10 @@ import { Cause, Deferred, Effect, Exit, Layer, Option, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import type * as Pull from "effect/Pull"
 import { Actor, Fn, Http, Invocation, ShemProvider, Method } from "../src/shem/index.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("http-receipts")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 

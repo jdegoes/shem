@@ -8,6 +8,10 @@ import { Validator } from "@seriousme/openapi-schema-validator"
 import { Fn, Http } from "../src/shem/index.js"
 import { Counter, Ticker, Greet, Boom, Countdown, Double, Whose, env } from "./cli-app.js"
 import { normalized, openApiChecks, type Sent } from "./properties/openapi-check.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("openapi")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const definitions = [Counter, Ticker, Greet, Boom, Countdown, Double, Whose] as const

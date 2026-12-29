@@ -8,6 +8,10 @@ import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, ShemProvider, Method } from "../src/shem/index.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("cluster-parity")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 

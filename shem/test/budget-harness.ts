@@ -5,6 +5,10 @@ import assert from "node:assert/strict"
 import { Effect, Exit, Layer } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Budget, Harness, Model, ShemProvider } from "../src/shem/index.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("budget-harness")
 
 const model = Model.scripted((a) => ({ text: `step for ${a.messages.length}` })).pipe(
   Model.withBudget({ resource: "steps", perStep: 1 }),

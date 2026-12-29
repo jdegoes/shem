@@ -14,6 +14,10 @@ import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
 import { Bash } from "just-bash"
 import { hostRm, rmCommand, StrictFs } from "../src/shem/internal/strict-fs.js"
 import { tempDir } from "./temp.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("workspace")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 

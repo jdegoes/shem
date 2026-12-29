@@ -8,6 +8,10 @@ import { join } from "node:path"
 import { Cause, Effect, Exit, Fiber, Layer, Schema, Scope, Option } from "effect"
 import { Actor, Fn, Invocation, ShemProvider, Call, Method } from "../src/shem/index.js"
 import { tempDir } from "./temp.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("intercept-server")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const log: Array<string> = []

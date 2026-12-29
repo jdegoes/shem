@@ -11,6 +11,10 @@ import { Effect, Layer, Schema, Exit } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, Idempotency, Invocation, ShemProvider, Call, Method } from "../src/shem/index.js"
 import { tempDir } from "./temp.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("recovery")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 

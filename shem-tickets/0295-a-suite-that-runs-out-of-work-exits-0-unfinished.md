@@ -1,15 +1,15 @@
 ---
 id: 295
 title: "A core suite left waiting on what never comes exits 0 unfinished, caught only by its manifest's count"
-state: open
+state: closed
 kind: test
 area: [core, tests]
 assignee: unassigned
 created: 2026-12-28
 updated: 2026-12-28
-decisions: []
-resolution: null
-closed_by: null
+decisions: [872]
+resolution: fixed
+closed_by: agent
 ---
 
 ## Problem
@@ -45,3 +45,25 @@ one flue's guard, or one shared helper that the suites import.
 
 Each such suite fails by name when a check is left waiting, shown by a
 hand break per suite, and core's `npm test` passes.
+
+## Log
+
+- 2026-12-28: Fixed (decision 872). Flue's guard is now one shared
+  helper, `test/unfinished.ts` (`guardUnfinished(<suite>)`). It is
+  called right after the imports of every core suite that ends by
+  `process.exit(0)`: 29 suites, flue's included. `children.ts`, a
+  child program, is left out. The guard reads the suite's stdout for
+  its last `ok` line. On `beforeExit` it prints `not ok - <suite>:
+  the check after "<last>" never ended` and exits 1.
+  - Every such suite gets the guard, not only those with no timeout.
+    One `Effect.timeout` in a file does not cover every check in it, and
+    the guard costs nothing where a timer is pending.
+  - `test/unfinished-check.mjs` (in `npm test`, after the build) breaks
+    each guarded suite by hand. A copy of its built file waits for ever
+    right after its guard, and each copy must fail by name
+    (`UF-<suite>`). UF-named is a toy suite: one check passes, then it is left
+    waiting, and the guard must name that check. Mutant `no-before-exit`
+    (the guard with no hook) must be caught: the toy exits 0, silently.
+    UF-all fails a suite that exits 0 by itself without the guard, so
+    one added later cannot go without it. Its verdict, the mutant's
+    included, is taken in the landing's lock.

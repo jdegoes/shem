@@ -7,17 +7,13 @@ import { Deferred, Effect, Fiber, Layer, Schema, Stream, Exit } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, Harness, Http, Invocation, Model, ShemProvider, Timer, Workspace, Call, Method } from "../src/shem/index.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
+import { guardUnfinished } from "./unfinished.js"
 
-// (the last check to pass, for a run that ends unfinished: ticket 143)
-let passed = "none"
-const ok = (name: string) => { passed = name; console.log(`ok - ${name}`) }
-// A check left waiting on what never comes leaves Node nothing to do: it would exit 0 with the run unfinished (flue F4
-// under load, ticket 143). Node says so (`beforeExit`, which an exit the run calls itself never raises); the check
-// after the last one passed fails, named by that one.
-process.on("beforeExit", () => {
-  console.log(`not ok - flue: the check after "${passed}" never ended (the process ran out of work with the run unfinished)`)
-  process.exit(1)
-})
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("flue")
+
+// (a check passed; flue F4 under load left its run unfinished, ticket 143, guarded above)
+const ok = (name: string) => { console.log(`ok - ${name}`) }
 
 // ---- An approver: approvals are parked until a human rules (a person's decision as an actor).
 const Approver = Actor.define("approver", {

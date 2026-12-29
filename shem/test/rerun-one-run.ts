@@ -20,6 +20,10 @@ import * as Ch from "effect/Channel"
 import { Actor, Call, Fn, Invocation, Method, ShemProvider } from "../src/shem/index.js"
 import { SYSTEM } from "../src/shem/internal/launch.js"
 import type { LocalSystem } from "../src/shem/internal/local.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("rerun-one-run")
 
 let failed = false
 const check = (name: string, body: () => Promise<void>) => body().then(

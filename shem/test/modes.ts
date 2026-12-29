@@ -5,6 +5,10 @@ import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import { isDeepStrictEqual } from "node:util"
 import { Actor, Call, Fn, Mode, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+import { guardUnfinished } from "./unfinished.js"
+
+// (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
+guardUnfinished("modes")
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 // Each check waits for the state it reads, not a fixed time (60 to 200 ms here once, which a loaded machine outran):
