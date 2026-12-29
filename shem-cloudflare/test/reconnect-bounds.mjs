@@ -11,7 +11,13 @@
 // after a second eviction, heard interruption although the call had succeeded. Then the call went on to its end once
 // its caller gave up, its caller taken as gone only 15 minutes on.)
 //
-// The three checks run at once (the last takes about four and a half minutes). Each prints `ok - <name>` or `not ok - <name>`;
+// Each call is evicted while it runs, by construction (ticket 293): the check waits until its run is recorded started
+// (its object known), then refuses its reconnects and evicts it; RB-CF1's and RB-CF2's calls are held on a gate the
+// check opens only after the eviction is posted, so no call can end before its eviction (a call of 800 ms evicted
+// 300 ms in could: under load RB-CF1 heard its end 4 s in, no reconnect needed). A call that never starts is the
+// runner's hang guard's, not a deadline of this file's.
+//
+// The three checks run at once (the last takes about four and a half minutes; SHEM_RB_ONLY runs one). Each prints `ok - <name>` or `not ok - <name>`;
 // any failure exits non-zero.
 import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
@@ -29,7 +35,10 @@ const Slow = Fn.define("slowrb", { argument: { id: Schema.String, millis: Schema
 const slow = Fn.implement(Slow)(({ id, millis }) => Effect.suspend(() => {
   const run = { id, done: false }
   ;(globalThis.__runsRb ??= []).push(run)
-  return Effect.as(Effect.sleep(millis), "slept").pipe(Effect.tap(() => Effect.sync(() => { run.done = true })))
+  // (millis 0: held until the check opens the call's gate, after its eviction is posted; else that long)
+  const opened = (globalThis.__openedRb ??= new Set())
+  const held = millis === 0 ? Effect.gen(function* () { while (!opened.has(id)) yield* Effect.sleep(25) }) : Effect.sleep(millis)
+  return Effect.as(held, "slept").pipe(Effect.tap(() => Effect.sync(() => { run.done = true })))
 }))
 const hosted = host({ actors: [], functions: slow, midCallBound: "100 seconds" })
 // (by the id a call's argument names: its function object, so this test can evict it, and until when a reconnect to
@@ -55,6 +64,8 @@ export default {
     const url = new URL(request.url)
     if (url.pathname === "/runs") return new Response(JSON.stringify(globalThis.__runsRb ?? []))
     if (url.pathname.startsWith("/refuse/")) { const [id, ms] = url.pathname.slice("/refuse/".length).split("/"); refused.set(id, Date.now() + Number(ms)); return new Response("refused") }
+    if (url.pathname.startsWith("/open/")) { (globalThis.__openedRb ??= new Set()).add(url.pathname.slice("/open/".length)); return new Response("opened") }
+    if (url.pathname.startsWith("/evictfn/") && !objects.has(url.pathname.slice("/evictfn/".length))) return new Response("no object")
     if (url.pathname.startsWith("/evictfn/")) { try { await env.SHEM.get(env.SHEM.idFromString(objects.get(url.pathname.slice("/evictfn/".length)))).fetch("https://shem/evict", { method: "POST", body: "{}" }) } catch {} return new Response("evicted") }
     return hosted.worker.fetch(request, env)
   }
@@ -82,17 +93,21 @@ const post = async (path, body = "", ms = 10000) => {
   return { status: r.status, text: await r.text() }
 }
 const runs = async (id) => JSON.parse((await post("/runs")).text).filter((r) => r.id === id)
-/** A call of `id` whose function object is evicted 300 ms in, every reconnect refused for `refuse` ms; `between` runs
- *  while it waits. Its answer, and how long it took. */
-const cutOff = async (id, refuse, between = async () => {}, millis = 800) => {
+/** A call of `id` whose function object is evicted while its run is under way, every reconnect refused for `refuse`
+ *  ms; `between` runs while it waits. `millis` 0 (the default): the call is held until its gate is opened, after the
+ *  eviction. Its answer, how long it took, and when its eviction was posted (each from before the call). */
+const cutOff = async (id, refuse, between = async () => {}, millis = 0) => {
   const t0 = Date.now()
   const answer = post("/fn/slowrb", JSON.stringify({ id, millis }), 400000)
-  await sleep(300)
+  // (its run recorded started, so its object is known and it is running: no deadline here, the hang guard's)
+  while ((await runs(id)).length === 0) await sleep(25)
   assert.equal((await post(`/refuse/${id}/${refuse}`)).text, "refused")
+  const evictedIn = Date.now() - t0
   assert.equal((await post(`/evictfn/${id}`)).text, "evicted")
+  if (millis === 0) assert.equal((await post(`/open/${id}`)).text, "opened")
   await between()
   const got = await answer
-  return { got, took: Date.now() - t0 }
+  return { got, took: Date.now() - t0, evictedIn }
 }
 /** Until the call of `id` has run again to its end (the watchdog alarm, ten seconds after the eviction). */
 const ranAgain = async (id) => {
@@ -122,17 +137,20 @@ try {
     }],
     ["RB-CF3 a caller that cannot reach its object for its mid-call bound, set on host to 100 s, hears Unavailable, Unconfirmed, ran, and waits no longer; its lease then lapses, and the call is fenced: it never reaches its end, nor runs again", async () => {
       // (the call takes four minutes: run again by the alarm ten seconds in, it is still running when its caller gives up)
-      const { got, took } = await cutOff("never", 3_600_000, async () => {}, 240_000)
+      const { got, took, evictedIn } = await cutOff("never", 3_600_000, async () => {}, 240_000)
       assert.equal(got.status, 500, got.text)
       const u = JSON.parse(got.text).unavailable
       assert.deepEqual([u?.kind, u?.name, u?.reason?._tag, u?.ran], ["function", "slowrb", "Unconfirmed", true], got.text)
-      // (no sooner than the bound set, counted from the eviction 300 ms in, and before the call's own end)
-      assert.ok(took >= 100_300 && took < 240000, `it gave up after ${took} ms`)
+      // (no sooner than the bound set, counted from the eviction as posted, and before the call's own end)
+      assert.ok(took >= evictedIn + 100_000 && took < 240000, `it gave up after ${took} ms, its eviction posted ${evictedIn} ms in`)
       assert.deepEqual((await runs("never")).map((r) => r.done), [false, false], "the call run again is not still under way when its caller gives up")
       await sleep(Math.max(0, 265_000 - took))
       assert.deepEqual((await runs("never")).map((r) => r.done), [false, false], "the call was not fenced once its caller's lease lapsed, or ran a third time")
     }]
   ]
-  await Promise.all(checks.map(async ([name, f]) => { try { await f(); report(name) } catch (e) { report(name, e) } }))
+  // (SHEM_RB_ONLY=<a check's first words>: only that check, as test/reconnect-bounds-mutants.mjs runs RB-CF1)
+  const only = process.env.SHEM_RB_ONLY
+  const chosen = only === undefined ? checks : checks.filter(([name]) => name.startsWith(only))
+  await Promise.all(chosen.map(async ([name, f]) => { try { await f(); report(name) } catch (e) { report(name, e) } }))
 } finally { console.error = saved; await mf.dispose(); rmSync(dir, { recursive: true, force: true }) }
 process.exit(failed ? 1 : 0)

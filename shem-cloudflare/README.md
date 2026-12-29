@@ -490,7 +490,9 @@ Effect Cluster past its own mid-call bound (`test/mid-call-bound.mjs`,
 then has no call open, its
 lease lapses, and the call is fenced 10 s on
 (`test/ticket23-functions.mjs`'s CF5 and CF6,
-`test/evicted-mid-call.mjs`, `test/reconnect-bounds.mjs`,
+`test/evicted-mid-call.mjs`, `test/reconnect-bounds.mjs`, whose calls
+are held on a gate until each eviction is posted, its order checked by
+`test/reconnect-bounds-mutants.mjs`,
 `test/reconnect-streams.mjs`).
 Each request that opens a call or reconnects to it waits at most the
 first-call bound, `START_BOUND` (60 s), for its object's answer: twice
