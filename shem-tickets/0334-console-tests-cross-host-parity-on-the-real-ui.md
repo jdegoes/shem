@@ -7,7 +7,7 @@ area: [console, console-web, console-tui, tests]
 assignee: console-infra
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [746, 750, 784, 915, 916, 929]
+decisions: [746, 750, 784, 915, 916, 929, 930]
 resolution: fixed
 closed_by: null
 ---
@@ -57,3 +57,12 @@ same way, or a host has grown its own copy or logic.
   the first slice's list, State tab and tail, and on the harness's
   `ActorList` and `EventTail`. It fails on a planted mismatch: the web
   draws the list's tally as 6.
+- 2026-12-30: each row's facts are now tied to its actor key (decision
+  930). Before, turns and statuses were compared as per-screen sets, so
+  two rows that swapped their turns or their statuses passed, as in the
+  mocks' round 36. Parity now compares the rows key by key:
+  `facts.ts`'s `rows` on the terminal side, the shown table's cells on
+  the web side. Two more planted cases each fail the rows and pass the
+  flat sets: two list rows' turns swapped, and two tail rows' ends
+  swapped (on the shop fixture). `frame-facts.test.ts` reads the rows
+  from a recorded frame.

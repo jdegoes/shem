@@ -1,20 +1,25 @@
 // Ticket 334, system: parity between the hosts. For each scenario the same fixture state is opened in the real web
 // UI (`shem console --web`, Playwright, as #332) and the real TUI (OpenTUI's test renderer on Bun, as #333: run by
-// test/system/parity-tui.ts), the facts each shows are extracted, and they are compared: the connection, the tallies,
-// the actors' keys (the terminal's cut with … where its column is narrow), the turns and the status words. A fact on
-// one host and not the other fails unless the guide marks it host-only (HOST_ONLY). A planted mismatch (a tally drawn
-// differently on the web, by an init script in the page) must fail. Each later UI ticket with both hosts adds its
-// scenarios in a named `describe` block.
+// test/system/parity-tui.ts), the facts each shows are extracted, and they are compared: the screen's connection
+// and tallies, and each table row's facts (its turn, status words and counts) tied to its actor's key, row by row (the
+// terminal's key cut with … where its column is narrow). The flat sets of turns and status words stay as an extra
+// check only: two rows that swap a turn or a status keep those sets, so only the rows catch them. A fact on one host
+// and not the other fails unless the guide marks it host-only (HOST_ONLY). Planted mismatches, made by an init script
+// in the web page, must fail: a tally drawn as 6, two rows' turns swapped, two rows' statuses swapped. Each later UI
+// ticket with both hosts adds its scenarios in a named `describe` block.
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { join } from "node:path"
 import type { Browser } from "playwright"
 import { startHarness } from "../harness/server.ts"
 import type { Running } from "../../src/web/server.ts"
 import { startWebConsole, type WebConsole } from "../fixture/console.ts"
-import { type Dev, PACKAGE, startDev } from "../fixture/shem-dev.ts"
+import { type Dev, orderKey, PACKAGE, startDev } from "../fixture/shem-dev.ts"
 import { printLogOnFailure } from "../fixture/vitest-log.ts"
-import { type Facts, factsOf } from "./tui/facts.ts"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+
+import { type Facts, factsOf, type RowFacts, rowsFromCells } from "./tui/facts.ts"
 import { launch } from "./web/walk.ts"
 
 /** Facts the guide marks as one host's only (guide, Conventions; Status and glyphs, C41): none among those compared
@@ -23,8 +28,9 @@ export const HOST_ONLY: ReadonlyArray<string> = []
 
 const CONNECTION = new Set(["connected", "connecting", "lost"])
 
-/** What differs between the web's facts and the terminal's; empty when they agree. */
-export const differences = (web: Facts, tui: Facts): ReadonlyArray<string> => {
+/** What differs on the screen as a whole: the connection, the tallies, and (an extra check, never in place of the
+ *  rows) the flat sets of turns and status words and the keys in order. */
+export const screenDifferences = (web: Facts, tui: Facts): ReadonlyArray<string> => {
   const out: Array<string> = []
   const same = (what: string, a: unknown, b: unknown) => {
     if (HOST_ONLY.includes(what)) return
@@ -33,7 +39,7 @@ export const differences = (web: Facts, tui: Facts): ReadonlyArray<string> => {
   same("connection", web.connection, tui.connection)
   same("tally of actors", web.tallies.actors, tui.tallies.actors)
   same("tally shown", web.tallies.showing, tui.tallies.showing)
-  same("turns", [...new Set(web.turns)], [...new Set(tui.turns)])
+  same("turns", [...new Set(web.turns)].sort(), [...new Set(tui.turns)].sort())
   same("status words", web.statuses.filter((w) => !CONNECTION.has(w)).sort(), tui.statuses.filter((w) => !CONNECTION.has(w)).sort())
   const webIds = [...new Set(web.ids)], tuiIds = [...new Set(tui.ids)]
   if (webIds.length !== tuiIds.length) out.push(`keys: web ${webIds.length}, terminal ${tuiIds.length}`)
@@ -41,11 +47,31 @@ export const differences = (web: Facts, tui: Facts): ReadonlyArray<string> => {
   return out
 }
 
-/** The web's facts, from the page's text: its connection anywhere in the header, the rest as the terminal's. */
-const webFacts = (text: string): Facts => {
-  const facts = factsOf(`\n${text}`)
-  const connection = /\b(connected|connecting|lost(?::[^\n]*)?)\b/.exec(text)?.[1] ?? null
-  return { ...facts, connection }
+/** What differs row by row: each actor's rows, keyed by its key (the terminal's matched as a prefix where it is cut). */
+export const rowDifferences = (web: Facts, tui: Facts): ReadonlyArray<string> => {
+  const out: Array<string> = []
+  const matched = new Set<string>()
+  const show = (rows: ReadonlyArray<RowFacts>) => JSON.stringify(rows)
+  for (const [key, rows] of Object.entries(web.rows)) {
+    const theirs = Object.keys(tui.rows).find((k) => !matched.has(k) && key.startsWith(k.replace(/…$/, "")))
+    if (theirs === undefined) { out.push(`row ${key}: on the web, not in the terminal`); continue }
+    matched.add(theirs)
+    if (show(rows) !== show(tui.rows[theirs]!)) out.push(`row ${key}: web ${show(rows)}, terminal ${show(tui.rows[theirs]!)}`)
+  }
+  for (const k of Object.keys(tui.rows)) if (!matched.has(k)) out.push(`row ${k}: in the terminal, not on the web`)
+  return out
+}
+
+/** Everything that differs: the screen's facts and its rows'. */
+export const differences = (web: Facts, tui: Facts): ReadonlyArray<string> => [...screenDifferences(web, tui), ...rowDifferences(web, tui)]
+
+/** The web's facts, from the page's text and its tables' cells: its connection anywhere in the header, its rows
+ *  from each table row's cells under the table's own column labels. */
+const webFacts = (page: { readonly text: string; readonly tables: ReadonlyArray<{ columns: Array<string>; cells: Array<Array<string>> }> }): Facts => {
+  const facts = factsOf(`\n${page.text}`)
+  const connection = /\b(connected|connecting|lost(?::[^\n]*)?)\b/.exec(page.text)?.[1] ?? null
+  const rows = Object.assign({}, ...page.tables.map((t) => rowsFromCells(t.columns, t.cells)))
+  return { ...facts, connection, rows }
 }
 
 interface Scenario {
@@ -57,40 +83,107 @@ interface Scenario {
 }
 
 let dev: Dev, web: WebConsole, harness: Running, browser: Browser, cart: string
+let shop: Dev, shopWeb: WebConsole
 beforeAll(async () => {
-  dev = await startDev({ gated: true })
-  web = await startWebConsole(dev)
+  ;[dev, shop] = await Promise.all([startDev({ gated: true }), startDev({ seed: "shop" })])
+  ;[web, shopWeb] = await Promise.all([startWebConsole(dev), startWebConsole(shop)])
+  // (the counters' turns made to differ, so a swap of two rows' turns is a change: 2, 3 and 4)
+  const counters = (JSON.parse(dev.shem(["actors", "counter", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key)
+  for (const [i, key] of counters.entries()) for (let n = 0; n < i; n++) await dev.post(`/counter/${encodeURIComponent(key)}/add`, { by: 1 })
   harness = await startHarness({ url: dev.url, types: dev.types, headers: dev.headers, port: 0 })
   browser = await launch()
   cart = (JSON.parse(dev.shem(["actors", "cart", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors[0]!.key
 }, 180_000)
-afterAll(async () => { await browser?.close(); await harness?.close(); await web?.stop(); await dev?.stop() }, 30_000)
-printLogOnFailure(() => [dev, web])
+afterAll(async () => {
+  await browser?.close(); await harness?.close(); await web?.stop(); await shopWeb?.stop(); await dev?.stop(); await shop?.stop()
+}, 30_000)
+printLogOnFailure(() => [dev, web, shop, shopWeb])
 
 const BUN = process.env.SHEM_CONSOLE_BUN ?? "bun"
 
-/** The terminal's frame and facts for an ask (test/system/parity-tui.ts on Bun). */
-const terminal = (ask: { path: string; until: RegExp; harness?: { name: string; params: Record<string, string> } }) => {
-  const r = spawnSync(BUN, [join(PACKAGE, "test", "system", "parity-tui.ts"), JSON.stringify({
-    url: dev.url, headers: dev.headers, types: dev.types, path: ask.path, until: ask.until.source, width: 140, height: 40,
-    ...(ask.harness === undefined ? {} : { harness: ask.harness })
-  })], { cwd: PACKAGE, encoding: "utf8", timeout: 60_000 })
-  if (r.status !== 0) throw new Error(`the terminal side failed (${r.status ?? r.signal}):\n${r.stderr}`)
-  return JSON.parse(r.stdout.trim().split("\n").at(-1)!) as { text: string; facts: Facts }
+interface Ask {
+  readonly path: string
+  readonly until: RegExp
+  readonly harness?: { name: string; params: Record<string, string> }
+  readonly on?: Dev
+  readonly ready?: { readonly file: string; readonly when: RegExp }
+}
+const argsOf = (ask: Ask) => {
+  const d = ask.on ?? dev
+  return [join(PACKAGE, "test", "system", "parity-tui.ts"), JSON.stringify({
+    url: d.url, headers: d.headers, types: d.types, path: ask.path, until: ask.until.source, width: 140, height: 40,
+    ...(ask.harness === undefined ? {} : { harness: ask.harness }),
+    ...(ask.ready === undefined ? {} : { ready: { file: ask.ready.file, when: ask.ready.when.source } })
+  })]
+}
+const parsed = (status: number | null, stdout: string, stderr: string) => {
+  if (status !== 0) throw new Error(`the terminal side failed (${status}):\n${stderr}`)
+  return JSON.parse(stdout.trim().split("\n").at(-1)!) as { text: string; facts: Facts }
 }
 
-/** The web's text once `drawn` shows, after opening `urls` in turn (the session's URL, then the screen's); `plant`
- *  runs in the page first. */
-const webText = async (urls: ReadonlyArray<string>, drawn: RegExp, plant?: string) => {
+/** The terminal's frame and facts for an ask (test/system/parity-tui.ts on Bun). */
+const terminal = (ask: Ask) => {
+  const r = spawnSync(BUN, argsOf(ask), { cwd: PACKAGE, encoding: "utf8", timeout: 60_000 })
+  return parsed(r.status, r.stdout, r.stderr)
+}
+
+/** The same, running while the test acts: resolves with the frame once the terminal side ends. */
+const terminalLater = (ask: Ask) => new Promise<{ text: string; facts: Facts }>((done, fail) => {
+  const child = spawn(BUN, argsOf(ask), { cwd: PACKAGE })
+  let out = "", err = ""
+  child.stdout.on("data", (b) => { out += b })
+  child.stderr.on("data", (b) => { err += b })
+  const timer = setTimeout(() => child.kill("SIGKILL"), 60_000)
+  child.on("exit", (code) => { clearTimeout(timer); try { done(parsed(code, out, err)) } catch (e) { fail(e) } })
+})
+
+const until = async (test: () => boolean, what: string, ms = 30_000) => {
+  for (const end = Date.now() + ms; !test();) {
+    if (Date.now() > end) throw new Error(`never ${what}`)
+    await new Promise((go) => setTimeout(go, 50))
+  }
+}
+
+/** A page of the web console: its text, and each shown table (the list stays mounted, hidden, under a screen)'s column labels and rows' cells. */
+const read = (page: import("playwright").Page) => page.evaluate(() => ({
+  text: document.getElementById("console")?.innerText ?? "",
+  tables: [...document.querySelectorAll("table")].filter((t) => t.closest("[hidden]") === null).map((t) => ({
+    columns: [...t.querySelectorAll("thead th")].map((th) => (th as HTMLElement).innerText.trim()),
+    cells: [...t.querySelectorAll("tbody tr")].map((tr) => [...tr.querySelectorAll("td")].map((td) => (td as HTMLElement).innerText.trim()))
+  }))
+}))
+
+/** The web page once `drawn` shows, after opening `urls` in turn (the session's URL, then the screen's); `plant`
+ *  runs in the page first; `meanwhile` runs once `ready` shows, before waiting for `drawn`. */
+const webPage = async (urls: ReadonlyArray<string>, drawn: RegExp, plant?: string, act?: { ready: RegExp; meanwhile: () => Promise<void> }) => {
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 } })
   try {
     if (plant !== undefined) await context.addInitScript(plant)
     const page = await context.newPage()
     for (const url of urls) await page.goto(url)
-    await page.waitForFunction((src) => new RegExp(src).test(document.getElementById("console")?.innerText ?? ""), drawn.source, { timeout: 20_000 })
-    return await page.locator("#console").innerText()
+    const shows = (re: RegExp) => page.waitForFunction((src) => new RegExp(src).test(document.getElementById("console")?.innerText ?? ""), re.source, { timeout: 20_000 })
+    if (act !== undefined) { await shows(act.ready); await act.meanwhile() }
+    await shows(drawn)
+    await page.waitForTimeout(300)
+    return await read(page)
   } finally { await context.close() }
 }
+const webText = async (urls: ReadonlyArray<string>, drawn: RegExp, plant?: string) => (await webPage(urls, drawn, plant)).text
+
+/** A planted fault: once the page's grid has `ready` rows, swap two rows' cells in `column` (the first two whose
+ *  cells differ), once. */
+const swapPlant = (column: string, ready: number) => `
+  const swap = () => {
+    const t = document.querySelector("table"); if (t === null || t.dataset.planted === "1") return
+    const i = [...t.querySelectorAll("thead th")].findIndex((th) => th.innerText.trim() === ${JSON.stringify(column)})
+    const rows = [...t.querySelectorAll("tbody tr")].filter((tr) => /\\S/.test(tr.children[i]?.innerText ?? "") && tr.children[i].innerText.trim() !== "—")
+    if (i < 0 || rows.length < ${ready}) return
+    for (let a = 0; a < rows.length; a++) for (let b = a + 1; b < rows.length; b++) {
+      const x = rows[a].children[i], y = rows[b].children[i]
+      if (x.innerText.trim() !== y.innerText.trim()) { const v = x.textContent; x.textContent = y.textContent; y.textContent = v; t.dataset.planted = "1"; return }
+    }
+  }
+  new MutationObserver(swap).observe(document, { subtree: true, childList: true, characterData: true })`
 
 const SCENARIOS: ReadonlyArray<Scenario> = [
   { name: "the actor list", path: () => "/", drawn: /5 actors[\s\S]*connected|connected[\s\S]*5 actors/ },
@@ -102,9 +195,10 @@ describe("parity: the first slice (#189)", () => {
   for (const s of SCENARIOS)
     it(`${s.name}: the same facts on both hosts`, async () => {
       const tui = terminal({ path: s.path(), until: s.drawn })
-      const page = await webText([web.url, `${web.origin}${s.path()}`], s.drawn)
+      const page = await webPage([web.url, `${web.origin}${s.path()}`], s.drawn)
       const w = webFacts(page)
-      assert.deepStrictEqual(differences(w, tui.facts), [], `web:\n${page}\n\nterminal:\n${tui.text}`)
+      assert.deepStrictEqual(differences(w, tui.facts), [], `web:\n${page.text}\n\nterminal:\n${tui.text}`)
+      if (s.name === "the actor list") assert.strictEqual(Object.keys(w.rows).length, 5, "every row read, by its key")
       assert.strictEqual(w.connection, "connected")
     }, 120_000)
 
@@ -115,9 +209,57 @@ describe("parity: the first slice (#189)", () => {
     }).observe(document, { subtree: true, childList: true, characterData: true })`
     const s = SCENARIOS[0]!
     const tui = terminal({ path: s.path(), until: s.drawn })
-    const w = webFacts(await webText([web.url], /6 actors/, plant))
+    const w = webFacts(await webPage([web.url], /6 actors/, plant))
     const found = differences(w, tui.facts)
     assert.deepStrictEqual(found, ["tally of actors: web 6, terminal 5"])
+  }, 120_000)
+
+  it("a planted mismatch fails the rows and not the screen's sets: two rows' turns swapped", async () => {
+    const s = SCENARIOS[0]!
+    const tui = terminal({ path: s.path(), until: s.drawn })
+    const w = webFacts(await webPage([web.url], s.drawn, swapPlant("TURN", 5)))
+    assert.deepStrictEqual(screenDifferences(w, tui.facts), [], "the flat sets cannot see a swap")
+    const rows = rowDifferences(w, tui.facts)
+    assert.strictEqual(rows.length, 2, rows.join("\n"))
+    for (const r of rows) assert.match(r, /^row create:.*"turn":\d.*terminal.*"turn":\d/)
+  }, 120_000)
+})
+
+describe("parity: the tail's ends, on the shop (#189, #331)", () => {
+  const WAITING = /Waiting for the first event[\s\S]*connected|connected[\s\S]*Waiting for the first event/
+  /** Both ends drawn: o-51000's add ends ok, o-50117's pay (its total "") ends interrupted, a defect. */
+  const ENDS = /✓ ok[\s\S]*interrupted|interrupted[\s\S]*✓ ok/
+  /** Both hosts on the tail at once; the calls made once both wait for the first event. */
+  const both = async (plant?: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "shem-console-parity-"))
+    try {
+      const file = join(dir, "ready")
+      const tui = terminalLater({ path: "/events", until: ENDS, on: shop, ready: { file, when: WAITING } })
+      const page = await webPage([shopWeb.url, `${shopWeb.origin}/events`], ENDS, plant, {
+        ready: WAITING,
+        meanwhile: async () => {
+          await until(() => existsSync(file), "the terminal's tail")
+          await shop.post(`/order/${encodeURIComponent(orderKey("o-51000"))}/add`, { sku: "tea", qty: 1, price: "1.50" })
+          await fetch(`${shop.url}/order/${encodeURIComponent(orderKey("o-50117"))}/pay`, { method: "POST", headers: { "content-type": "application/json", ...shop.headers }, body: "{}" })
+        }
+      })
+      return { web: webFacts(page), tui: await tui, text: page.text }
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }
+
+  it("each row's end, by its actor: the same on both hosts", async () => {
+    const { web: w, tui, text } = await both()
+    assert.deepStrictEqual(differences(w, tui.facts), [], `web:\n${text}\n\nterminal:\n${tui.text}`)
+    const ends = Object.values(w.rows).flat().flatMap((r) => r.statuses)
+    assert.includeMembers(ends, ["ok", "interrupted"])
+  }, 120_000)
+
+  it("a planted mismatch fails the rows and not the screen's sets: two rows' statuses swapped", async () => {
+    const { web: w, tui } = await both(swapPlant("END", 2))
+    assert.deepStrictEqual(screenDifferences(w, tui.facts), [], "the flat sets cannot see a swap")
+    const rows = rowDifferences(w, tui.facts)
+    assert.strictEqual(rows.length, 2, rows.join("\n"))
+    assert.isTrue(rows.some((r) => /o-50117/.test(r)) && rows.some((r) => /o-51000/.test(r)), rows.join("\n"))
   }, 120_000)
 })
 

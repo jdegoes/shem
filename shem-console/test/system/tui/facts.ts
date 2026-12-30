@@ -5,6 +5,7 @@
 // A frame is asserted on its facts (the connection, the actors' keys, turns, tallies, the status words), never on its
 // pixels; and every frame keeps the mock's fit rule (console/mocks/tui/fit.mjs, the parts a frame of today can break):
 // nothing past the width, a box's right border on each of its lines, and no word cut at the edge without `…`.
+import { copy } from "../../../src/core/copy.ts"
 import { statuses } from "../../../src/core/tokens.ts"
 
 /** `text` without its SGR escapes (colour and attributes). */
@@ -23,6 +24,69 @@ export interface Facts {
   readonly tallies: { readonly actors: number | null; readonly showing: readonly [number, number] | null }
   /** The status words drawn, each once, in the order first drawn. */
   readonly statuses: ReadonlyArray<string>
+  /** Each table row's facts, by its actor's key as shown (cut with … where its column is narrow), in the order the
+   *  rows are drawn: a row's facts are tied to its actor, so two rows that swap a turn or a status differ here. */
+  readonly rows: Readonly<Record<string, ReadonlyArray<RowFacts>>>
+}
+
+/** One table row's facts: its turn (the TURN column), its status words, and its counts (any other number cell). */
+export interface RowFacts {
+  readonly turn: number | null
+  readonly statuses: ReadonlyArray<string>
+  readonly counts: ReadonlyArray<number>
+}
+
+/** The tables the console draws: each one's column labels (the copy's). */
+export const TABLES: ReadonlyArray<ReadonlyArray<string>> = [copy.list.columns, copy.tail.columns]
+/** Columns that are no fact of a row: the time and the activity, which move on their own. */
+const UNREAD = new Set(["TIME", "LAST ACTIVITY", "TYPE", "WIRE", "METHOD", "HANDLE"])
+
+const KEY = /\b(?:create|arg):[^\s│]*/
+
+/** The status words of a cell. */
+const wordsOf = (text: string): ReadonlyArray<string> =>
+  WORDS.filter((w) => new RegExp(`(?:^|[\\s✓✗✘!◆●·↪⑂‖⏸◷⚠■○◐◌])${w}\\b`).test(text))
+
+/** Each row's facts from its cells, under `columns`; a row without a key is left out. */
+export const rowsFromCells = (columns: ReadonlyArray<string>, cells: ReadonlyArray<ReadonlyArray<string>>): Record<string, ReadonlyArray<RowFacts>> => {
+  const out: Record<string, Array<RowFacts>> = {}
+  for (const row of cells) {
+    const key = row.map((c) => KEY.exec(c)?.[0]).find((k) => k !== undefined)
+    if (key === undefined) continue
+    let turn: number | null = null
+    const words: Array<string> = [], counts: Array<number> = []
+    for (const [i, c] of row.entries()) {
+      const column = columns[i] ?? ""
+      if (column === "TURN") { turn = /^\d+$/.test(c.trim()) ? Number(c.trim()) : null; continue }
+      if (UNREAD.has(column) || KEY.test(c)) continue
+      words.push(...wordsOf(c))
+      if (/^\d+$/.test(c.trim())) counts.push(Number(c.trim()))
+    }
+    ;(out[key] ??= []).push({ turn, statuses: words, counts })
+  }
+  return out
+}
+
+/** A terminal frame's table: its rows' cells, cut at the columns' positions in its header line. */
+export const tableOf = (frame: string): { readonly columns: ReadonlyArray<string>; readonly cells: ReadonlyArray<ReadonlyArray<string>> } | null => {
+  const lines = plain(frame).split("\n").map((l) => [...l])
+  for (const [y, l] of lines.entries()) {
+    const text = l.join("")
+    for (const columns of TABLES) {
+      const starts: Array<number> = []
+      let from = 0
+      for (const c of columns) { const at = text.indexOf(c, from); if (at < 0) break; starts.push([...text.slice(0, at)].length); from = at + c.length }
+      if (starts.length !== columns.length) continue
+      const cells: Array<ReadonlyArray<string>> = []
+      for (const row of lines.slice(y + 1)) {
+        const r = row.join("")
+        if (!/[\p{L}\p{N}]/u.test(r) || /^[└┌]/.test(r)) break
+        cells.push(starts.map((s, i) => row.slice(s, i + 1 < starts.length ? starts[i + 1] : row.length).join("").replace(/│\s*$/, "").trim()))
+      }
+      return { columns, cells }
+    }
+  }
+  return null
 }
 
 /** The facts of a frame, in colour (SGR escapes) or without. */
@@ -36,7 +100,9 @@ export const factsOf = (frame: string): Facts => {
   const actors = /(?:^|[\s│])(\d+) actors\b/.exec(text) ?? (showing === null ? null : /\bof (\d+) actors\b/.exec(text))
   const found: Array<string> = []
   for (const l of lines.slice(1)) for (const w of WORDS) if (new RegExp(`(?:^|[\\s✓✘!◆●·↪‖◷⚠■○◐◌])${w}\\b`).test(l) && !found.includes(w)) found.push(w)
+  const table = tableOf(frame)
   return {
+    rows: table === null ? {} : rowsFromCells(table.columns, table.cells),
     connection, ids, turns,
     tallies: { actors: actors === null ? null : Number(actors[1]), showing: showing === null ? null : [Number(showing[1]), Number(showing[2])] },
     statuses: found

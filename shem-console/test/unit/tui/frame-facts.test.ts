@@ -29,6 +29,32 @@ describe("a frame's facts", () => {
     for (const id of f.ids) assert.match(id, /^create:[0-9a-f-]+…?$/, "a key, cut with … where its column is narrow")
   })
 
+  it("the list's rows: each one's turn, tied to its key", () => {
+    for (const n of ["list-256", "list-no-color"]) {
+      const f = factsOf(recorded(n))
+      assert.deepStrictEqual(Object.keys(f.rows), [...new Set(f.ids)], `${n}: a row per key, in order`)
+      for (const rows of Object.values(f.rows)) assert.deepStrictEqual(rows, [{ turn: 2, statuses: [], counts: [] }], n)
+    }
+  })
+
+  it("the tail's rows: each event's end, tied to its actor, two rows of one actor in order", () => {
+    const f = factsOf([
+      "  shem console   ● connected",
+      " p pause",
+      "┌───────────────────────────────────────────────────────────────────────────┐",
+      "│● live   showing 3 of 3                                                    │",
+      "│  TIME         ACTOR                    WIRE    METHOD   HANDLE   END      │",
+      "│  10:00:00.001 order arg:{\"id\":\"o-1\"}     invoke  pay      —        —        │",
+      "│  10:00:00.002 order arg:{\"id\":\"o-1\"}     end     pay      —        ■ interrupted│",
+      "│  10:00:00.003 order create:b             end     add      —        ✓ ok     │",
+      "└───────────────────────────────────────────────────────────────────────────┘"
+    ].join("\n"))
+    assert.deepStrictEqual(f.rows, {
+      "arg:{\"id\":\"o-1\"}": [{ turn: null, statuses: [], counts: [] }, { turn: null, statuses: ["interrupted"], counts: [] }],
+      "create:b": [{ turn: null, statuses: ["ok"], counts: [] }]
+    })
+  })
+
   it("the detail: its key, and its turn", () => {
     const f = factsOf(recorded("actor-no-color"))
     assert.strictEqual(f.connection, "connected")
