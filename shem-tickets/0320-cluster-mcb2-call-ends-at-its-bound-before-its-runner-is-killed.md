@@ -6,7 +6,7 @@ kind: test
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-30
 decisions: [867]
 resolution: null
 closed_by: null
@@ -49,9 +49,24 @@ says so by name (a control), not as MCB2's failure.
 2. Derive that gap term by term and make the test kill the runner
    within it, before the 6 s mid-call bound can fire; a run that cannot
    reach the kill within it says so by name, as a control.
+3. MCB1's control, a fixed 30 s wait for the call's first element
+   (`300 × sleep(100)`), derived term by term from the path the first
+   element takes (the call's save, its claim, the child's run, the
+   element's way back), with the storage's measured terms, as the gates
+   are (`gates.ts`).
+4. A child runner's log kept when its check fails, not deleted with the
+   test's temp folder, and its path said in the failure: the next such
+   failure shows the child's own lines.
 
 ## Log
 
 - 2026-12-29: filed from ticket 142's landing run s142n, which held on
   it; listed in the Cluster known-fail list by its words under this
   ticket until it is fixed (decision 867).
+- 2026-12-30: MCB1 failed in s314o, "the control: the call had no
+  element in 30 s (it ended undefined)", at the start of a machine-wide
+  storage stall (six files' processes logged the shard lock storage
+  unhealthy from 23:24:35.590 to 23:24:38.441); 314's changes are not on
+  its path (its function takes no input), and it passed 20 of 20 on 314
+  and 20 of 20 on main. Listed under ticket 85 by its words; its bound and
+  the child's log are items 3 and 4 here (the coordinator).

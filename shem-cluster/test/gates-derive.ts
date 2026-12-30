@@ -313,7 +313,7 @@ await check("GD7 a probe whose samples are too few for its σ gives no verdict o
   assert.ok(!hung.sparse && hung.why.startsWith("the storage hung"), hung.why)
   // (the verdict: none, said as such, for a run whose gates were met and for one cut off at its gate; a control that
   // failed is still said as a control)
-  const gauge = (d: ReturnType<typeof derive>) => ({ summary: () => "summary", saturated: () => d.saturated, sparse: () => d.sparse, why: () => d.why, worst: () => d.l, iteration: () => 0, state: () => d.state }) as unknown as Probe
+  const gauge = (d: ReturnType<typeof derive>) => ({ summary: () => "summary", saturated: () => d.saturated, sparse: () => d.sparse, why: () => d.why, worst: () => d.l, iteration: () => 0, state: () => d.state, began: () => performance.now() }) as unknown as Probe
   const said: Array<string> = []
   const log = console.log
   console.log = (...xs: Array<unknown>) => { said.push(xs.join(" ")) }

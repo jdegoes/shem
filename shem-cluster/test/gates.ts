@@ -70,6 +70,42 @@ import { Cause, Effect, Exit, Fiber } from "effect"
 import { unavailableIn } from "shem/provider"
 import { TURN_SUFFIX } from "../src/shem-cluster.js"
 
+/**
+ * The storage stalls this process logged, as its own log says them (ticket 324): each line it writes to stdout or
+ * stderr that says the shard lock storage is unhealthy, or a `LockTimeoutError`, kept with when it was written. A
+ * liveness failure that missed its gate at no saturation says the first one inside its probe's window (`stallIn`,
+ * `report`): the stall it saw, read from the run's own log, never inferred. A line that quotes a stall already said
+ * (a failure's own `storage stalled:` clause) is not one.
+ */
+export interface Stall { readonly at: number; readonly wall: string; readonly line: string }
+const stalls: Array<Stall> = []
+export const STALL = /Shard lock storage is (still )?unhealthy|LockTimeoutError/
+// eslint-disable-next-line no-control-regex
+const ansi = /\u001b\[[0-9;]*m/g
+/** Notes the stalls in `text`, written at `at` (performance.now()). Every write of this process passes here. */
+export const noteStalls = (text: string, at = performance.now()) => {
+  for (const raw of text.split("\n")) {
+    const line = raw.replace(ansi, "").trim()
+    if (line === "" || line.includes("storage stalled:") || !STALL.test(line)) continue
+    stalls.push({ at, wall: new Date(performance.timeOrigin + at).toISOString(), line: line.slice(0, 200) })
+  }
+}
+for (const stream of [process.stdout, process.stderr]) {
+  const write = stream.write.bind(stream) as (...a: Array<unknown>) => boolean
+  stream.write = ((chunk: unknown, ...rest: Array<unknown>) => {
+    try { noteStalls(typeof chunk === "string" ? chunk : Buffer.isBuffer(chunk) ? chunk.toString() : "") } catch { /* a note never fails a write */ }
+    return write(chunk, ...rest)
+  }) as typeof stream.write
+}
+/** The first stall noted from `from` to `to` (performance.now()), or undefined. */
+export const stallIn = (from: number, to: number): Stall | undefined => stalls.find((x) => x.at >= from && x.at <= to)
+/** `why`, a liveness failure's reason, with the stall seen in the probe's window from `from` to now added when it is a
+ *  plain miss (not hung, sparse or saturated, which say their condition already). */
+export const withStall = (why: string, from: number, to = performance.now()): string => {
+  const x = stallIn(from, to)
+  return x !== undefined && why.startsWith("liveness: missed") ? `${why}; storage stalled: ${x.line}, at ${x.wall} (${Math.round(x.at - from)} ms into the window)` : why
+}
+
 /** What a step waits on, one after another: `commits`, and `hops`, messages each delivered through a read loop. */
 export interface Step { readonly commits: number; readonly hops: number }
 const claim = /^the claim of /
@@ -457,6 +493,8 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
     ownHeld: () => probes.reduce((a, s) => a + (s.hold ?? 0), 0),
     /** The time per commit of the file, by every process, since the probe began (ms): `h` is `ρ` times it. */
     perCommit: () => { const c = wal(); return c > 0 ? (performance.now() - began) / c : Infinity },
+    /** When the probe began (performance.now()): its window's start. */
+    began: () => began,
     /** The lock's service time so far (ms): the time it is held per commit, by every process. */
     h: () => now().h,
     expected: () => now().expected,
@@ -529,9 +567,11 @@ export const report = (name: string, safety: ReadonlyArray<string>, exit: Exit.E
   }
   // (a run on a saturated storage fails its liveness, though every step met its gate: the lease cannot be kept)
   const live = Exit.isSuccess(exit) && !gauge.saturated()
-  if (Exit.isSuccess(exit) && !live) console.log(`not ok - ${name}: liveness (${gauge.why()})`)
+  // (a plain miss says the storage stall the run logged inside the probe's window, if any, ticket 324)
+  const why = withStall(gauge.why(), gauge.began())
+  if (Exit.isSuccess(exit) && !live) console.log(`not ok - ${name}: liveness (${why})`)
   else if (live) console.log(`ok - ${name}: liveness, within gates of base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms (${gauge.state()})`)
-  else if (!Exit.isSuccess(exit)) console.log(`not ok - ${name}: liveness or a control (gates: base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms; ${gauge.why()})\n  ${Cause.pretty(exit.cause).split("\n").slice(0, 40).join("\n  ")}`)
+  else if (!Exit.isSuccess(exit)) console.log(`not ok - ${name}: liveness or a control (gates: base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms; ${why})\n  ${Cause.pretty(exit.cause).split("\n").slice(0, 40).join("\n  ")}`)
   return safety.length > 0 || !live
 }
 

@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-17
-updated: 2026-12-28
+updated: 2026-12-30
 decisions: [391, 867]
 resolution: null
 closed_by: null
@@ -76,3 +76,17 @@ change keeps its mutant.
   the shard-assignment, deadline and "some calls had no element" ways of
   ticket27, ticket27-end, ticket28, ticket30, ticket31 and
   audit4-end-kill. Any other failure of those files holds a verdict.
+- 2026-12-30: the shard-assignment control ("the runners never held the
+  shards as assigned in \d+ ms") moved off this ticket to ticket 325: a
+  runner holding none of its 150 shards for over 90 s while its siblings
+  hold theirs is a fault of its own, not a fixed bound under load (the
+  coordinator). Listed here instead: mid-call-bound MCB1's control, "the
+  control: the call had no element in 30 s (it ended undefined)", a fixed
+  bound missed under a machine-wide storage stall (s314o; its bound to be
+  derived under ticket 320).
+- 2026-12-30: turn-one-commit TOC2 failed in s324a as a bare
+  "Cause([Interrupt(2657)])": its fixed 120 s timeout fired, with a 77 s
+  silence and a runner close past its 15 s deadline, while 40 unlocked
+  repeat runs loaded the machine. A bare interrupt is no verdict: the
+  timeout is to fail naming what it waited on and what it last saw, as
+  DR-10 does, and its 120 s bound is to be derived. Not listed.

@@ -375,3 +375,10 @@ alone, quiet, on 2026-12-20 at 22:09 and 22:10. Logs:
   ticket's priority next to ticket 317, whose event-loop lead may explain
   both. Failure log:
   `/Users/john/.shem-test-failures/test-2026-12-29T21-31-52-364Z-9pwY1n`.
+- 2026-12-29: a liveness miss that the run's own log shows under a
+  storage stall now says so (`; storage stalled:`, ticket 324, decision
+  879), and that form is listed under this ticket for audit4-end-kill,
+  t314-outbox-kill, ticket27, ticket28 and ticket31, as their saturated
+  form is. The first: s142p's audit4-end-kill, a miss at ρ 0.31 with the
+  shard lock storage unhealthy from 0.8 s into the run. A miss with no
+  stall still holds.
