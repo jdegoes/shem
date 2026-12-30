@@ -316,8 +316,10 @@ JSON (`by:=2`, `tags:='["a"]'`); pairs are flat. Mixing forms, a name
 given twice and an empty name are usage mistakes. A field the argument's
 Schema does not name (`extra=1`) is dropped as the Schema decodes it,
 not refused: that is a Schema's default for an object. A negative number is an
-argument, never a flag: `shem call fn/double -1` prints `-2`. `--` ends
-the flags.
+argument, never a flag: `shem call fn/double -1` prints `-2`. A word that
+starts with `-` and is no JSON number, such as `-Infinity`, is read as
+flags, and refused naming the whole word (`shem: Unrecognized flag:
+-Infinity in command shem call`). `--` ends the flags.
 
 ### Options
 

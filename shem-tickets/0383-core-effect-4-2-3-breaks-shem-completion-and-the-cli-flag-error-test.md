@@ -9,7 +9,7 @@ created: 2026-12-30
 updated: 2026-12-30
 decisions: [915, 916]
 resolution: fixed
-closed_by: null
+closed_by: bc4fdb9e0
 ---
 
 ## Problem
@@ -93,3 +93,6 @@ bump (2026-12-30).
   4.1.2-shaped and a 4.2.3-shaped script. The CLI test's flag line changes
   with the bump itself (189's bump commit), since 4.1.2 prints `-I` and 4.2.3
   the whole word, `-Infinity`, the better line.
+- 2026-12-30: the bump's commit moves `test/cli.ts` to 4.2.3's line,
+  `Unrecognized flag: -Infinity`, and says in the guide and on the website
+  how such a word is read.

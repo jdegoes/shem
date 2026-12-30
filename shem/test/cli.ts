@@ -430,7 +430,7 @@ const main = async () => {
   // (11) a URL without its scheme: a mistake, its fix shown, no scheme guessed
   usage(await run(["call", "fn/greet", "--url", "localhost:8787"]), /^shem: --url "localhost:8787" is not an http:\/\/ or https:\/\/ URL \(for example http:\/\/localhost:8787\)$/, "--url without http://")
   // (12, 15) effect/cli's own mistakes: one line, then where the usage is
-  expect(await call(["call", "fn/double", "-Infinity"]), { code: 2, out: [], err: ["shem: Unrecognized flag: -I in command shem call", "shem: see 'shem call --help'"] }, "a word that reads as flags: one error")
+  expect(await call(["call", "fn/double", "-Infinity"]), { code: 2, out: [], err: ["shem: Unrecognized flag: -Infinity in command shem call", "shem: see 'shem call --help'"] }, "a word that reads as flags: one error")
   // (13, 20) -H twice sends both, as curl does; -H Idempotency-Key is the call's key, refused beside --idempotency-key; a User-Agent
   let seen: Record<string, string | string[] | undefined> = {}
   const echo = await listen((req, res) => { seen = req.headers; req.resume(); res.writeHead(200, { "content-type": "application/json" }); res.end('"ok"') })

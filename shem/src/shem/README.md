@@ -2517,7 +2517,9 @@ shem skill --path                              # the skill for coding agents' fo
   (`arg:...`, `create:...`) passes as it is. Any other word is refused,
   a bare word shown quoted (`'"alice"'`).
 - **Arguments.** One form, or none: a JSON word (`'{"by":2}'`, `-1`: a
-  negative number is never a flag), `@file`, `@-` (stdin), or httpie's
+  negative number is never a flag; a word that starts with `-` and is no
+  JSON number, `-Infinity`, is read as flags and refused naming the whole
+  word), `@file`, `@-` (stdin), or httpie's
   pairs, `name=text` (a string) and `name:=json` (raw JSON), flat. Two
   forms, a name given twice or an empty name is a mistake; a field the
   Schema does not name is dropped as it decodes. `--` ends the flags.
