@@ -19,7 +19,7 @@ import { printLogOnFailure } from "../fixture/vitest-log.ts"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 
-import { type Facts, factsOf, type RowFacts, rowsFromCells } from "./tui/facts.ts"
+import { type Facts, factsOf, matchKey, type RowFacts, rowsFromCells } from "./tui/facts.ts"
 import { launch } from "./web/walk.ts"
 
 /** Facts the guide marks as one host's only (guide, Conventions; Status and glyphs, C41): none among those compared
@@ -47,18 +47,23 @@ export const screenDifferences = (web: Facts, tui: Facts): ReadonlyArray<string>
   return out
 }
 
-/** What differs row by row: each actor's rows, keyed by its key (the terminal's matched as a prefix where it is cut). */
+/** What differs row by row: each actor's rows, keyed by its key. A terminal key cut with … binds to a web key only
+ *  when it prefixes exactly that one, past the part it shares with every other key on the screen (`matchKey`); a cut
+ *  that could be two actors fails, naming both. */
 export const rowDifferences = (web: Facts, tui: Facts): ReadonlyArray<string> => {
   const out: Array<string> = []
   const matched = new Set<string>()
   const show = (rows: ReadonlyArray<RowFacts>) => JSON.stringify(rows)
-  for (const [key, rows] of Object.entries(web.rows)) {
-    const theirs = Object.keys(tui.rows).find((k) => !matched.has(k) && key.startsWith(k.replace(/…$/, "")))
-    if (theirs === undefined) { out.push(`row ${key}: on the web, not in the terminal`); continue }
-    matched.add(theirs)
-    if (show(rows) !== show(tui.rows[theirs]!)) out.push(`row ${key}: web ${show(rows)}, terminal ${show(tui.rows[theirs]!)}`)
+  const candidates = Object.keys(web.rows), screen = [...new Set([...candidates, ...web.ids])]
+  for (const [shown, rows] of Object.entries(tui.rows)) {
+    const m = matchKey(shown, candidates, screen)
+    if (m._tag === "None") { out.push(`row ${shown}: in the terminal, not on the web`); continue }
+    if (m._tag === "Ambiguous") { out.push(`row ${shown}: ambiguous, the cut key prefixes ${m.keys.join(" and ")}`); continue }
+    if (m._tag === "TooShort") { out.push(`row ${shown}: cut too short, ${m.has} of the ${m.needs} characters that tell ${m.key} from ${m.against}`); continue }
+    matched.add(m.key)
+    if (show(web.rows[m.key]!) !== show(rows)) out.push(`row ${m.key}: web ${show(web.rows[m.key]!)}, terminal ${show(rows)}`)
   }
-  for (const k of Object.keys(tui.rows)) if (!matched.has(k)) out.push(`row ${k}: in the terminal, not on the web`)
+  for (const k of candidates) if (!matched.has(k) && !out.some((o) => o.includes(k))) out.push(`row ${k}: on the web, not in the terminal`)
   return out
 }
 
@@ -106,12 +111,13 @@ interface Ask {
   readonly until: RegExp
   readonly harness?: { name: string; params: Record<string, string> }
   readonly on?: Dev
+  readonly width?: number
   readonly ready?: { readonly file: string; readonly when: RegExp }
 }
 const argsOf = (ask: Ask) => {
   const d = ask.on ?? dev
   return [join(PACKAGE, "test", "system", "parity-tui.ts"), JSON.stringify({
-    url: d.url, headers: d.headers, types: d.types, path: ask.path, until: ask.until.source, width: 140, height: 40,
+    url: d.url, headers: d.headers, types: d.types, path: ask.path, until: ask.until.source, width: ask.width ?? 140, height: ask.width === 80 ? 24 : 40,
     ...(ask.harness === undefined ? {} : { harness: ask.harness }),
     ...(ask.ready === undefined ? {} : { ready: { file: ask.ready.file, when: ask.ready.when.source } })
   })]
@@ -283,3 +289,50 @@ describe("parity: the harness views (#330)", () => {
       assert.deepStrictEqual(Object.keys(w).filter((k) => !(k in t) && !tui.text.includes(`${k}: `)), [], "every field on both hosts")
     }, 120_000)
 })
+
+describe("parity: a cut key binds to one actor only (#189)", () => {
+  // The list's KEY column is at most 40 wide (ACTOR_WANTS) at any width, so the terminal cuts a key at 39 characters
+  // and an …: at 80 columns and at 140 alike. Two carts whose keys share their first 20 characters are told apart
+  // before the cut, at both widths; two that share their first 53 are cut inside the shared part at every width, so
+  // no width clears it, and parity must fail, naming both keys.
+  const pair = (owner: (i: number) => string) => [1, 2].map((i) => `arg:${JSON.stringify({ owner: owner(i) })}`)
+  // (long enough that the column cuts them: the near pair differs at its 21st character, the twins at their 54th)
+  const NEAR = pair((i) => `pairs-${i}-and-then-the-same-long-tail-for-both`), TWINS = pair((i) => `parity-owner-with-a-long-shared-prefix-${i}`)
+  let near: Dev, twins: Dev, nearWeb: WebConsole, twinsWeb: WebConsole
+  beforeAll(async () => {
+    ;[near, twins] = await Promise.all([startDev({ seed: { counters: 0, carts: 0 } }), startDev({ seed: { counters: 0, carts: 0 } })])
+    for (const [d, keys] of [[near, NEAR], [twins, TWINS]] as const)
+      for (const key of keys) await d.post(`/cart/${encodeURIComponent(key)}/put`, { sku: "tea", qty: 1 })
+    ;[nearWeb, twinsWeb] = await Promise.all([startWebConsole(near), startWebConsole(twins)])
+  }, 180_000)
+  afterAll(async () => { await nearWeb?.stop(); await twinsWeb?.stop(); await near?.stop(); await twins?.stop() }, 30_000)
+
+  assert.strictEqual(NEAR[0]!.slice(0, 20), NEAR[1]!.slice(0, 20))
+  assert.notStrictEqual(NEAR[0]![20], NEAR[1]![20])
+  assert.isAbove(NEAR[0]!.length, 40)
+  assert.strictEqual(TWINS[0]!.slice(0, 53), TWINS[1]!.slice(0, 53))
+  const DRAWN = /2 actors[\s\S]*connected|connected[\s\S]*2 actors/
+
+  for (const width of [80, 140])
+    it(`two keys sharing their first 20 characters: told apart at ${width} columns`, async () => {
+      const tui = terminal({ path: "/", until: DRAWN, on: near, width })
+      const w = webFacts(await webPage([nearWeb.url], DRAWN))
+      assert.isTrue(Object.keys(tui.facts.rows).every((k) => k.endsWith("…")), `the terminal cuts both keys: ${Object.keys(tui.facts.rows)}`)
+      assert.deepStrictEqual(differences(w, tui.facts), [])
+    }, 120_000)
+
+  for (const width of [80, 140])
+    it(`two keys sharing their first 53 characters: ambiguous at ${width} columns, both named`, async () => {
+      const tui = terminal({ path: "/", until: DRAWN, on: twins, width })
+      const w = webFacts(await webPage([twinsWeb.url], DRAWN))
+      // (both rows are drawn with the same cut key, so the terminal's facts hold it once, with both rows under it)
+      const shown = Object.keys(tui.facts.rows)
+      assert.strictEqual(shown.length, 1, shown.join(", "))
+      assert.strictEqual(tui.facts.rows[shown[0]!]!.length, 2)
+      const rows = rowDifferences(w, tui.facts)
+      assert.strictEqual(rows.length, 1, rows.join("\n"))
+      assert.match(rows[0]!, /ambiguous, the cut key prefixes/)
+      for (const k of TWINS) assert.include(rows[0]!, k)
+    }, 120_000)
+})
+

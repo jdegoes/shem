@@ -7,7 +7,7 @@ area: [console, console-web, console-tui, tests]
 assignee: console-infra
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [746, 750, 784, 915, 916, 929, 930]
+decisions: [746, 750, 784, 915, 916, 929, 930, 931]
 resolution: fixed
 closed_by: null
 ---
@@ -66,3 +66,15 @@ same way, or a host has grown its own copy or logic.
   flat sets: two list rows' turns swapped, and two tail rows' ends
   swapped (on the shop fixture). `frame-facts.test.ts` reads the rows
   from a recorded frame.
+- 2026-12-30: a key the terminal cuts with `…` binds to one actor only
+  (decision 931). `matchKey` binds it when it prefixes exactly one row
+  key and is long enough to tell that key from every other key on the
+  screen; otherwise parity fails, naming the keys. The list's KEY column
+  is at most 40 wide at every width, so no width clears a longer shared
+  prefix. The planted pairs are therefore checked at 80 and at 140
+  columns:
+  - keys sharing their first 20 characters pass;
+  - keys sharing their first 53 fail as ambiguous, both named.
+
+  `frame-facts.test.ts` tests `matchKey`: unique, ambiguous, too short
+  and none.

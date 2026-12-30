@@ -156,3 +156,35 @@ export const ansiOf = (lines: ReadonlyArray<{ readonly spans: ReadonlyArray<Span
     ]
     return codes.length === 0 ? s.text : `\x1b[${codes.join(";")}m${s.text}\x1b[0m`
   }).join("").trimEnd()).join("\n")
+
+/** How a key the terminal shows (cut with … where its column is narrow) is bound to one of a screen's full keys. */
+export type KeyMatch =
+  | { readonly _tag: "Unique"; readonly key: string }
+  | { readonly _tag: "None" }
+  | { readonly _tag: "Ambiguous"; readonly keys: ReadonlyArray<string> }
+  | { readonly _tag: "TooShort"; readonly key: string; readonly needs: number; readonly has: number; readonly against: string }
+
+/**
+ * Binds `shown` to one of `candidates` (the rows' full keys): a whole key matches itself only; a cut one only when it
+ * prefixes exactly one candidate, and is at least as long as the shortest prefix that tells that key apart from every
+ * other key on the screen (`screen`: the candidates and any other key drawn there). Anything else is no binding:
+ * a cut that prefixes more than one candidate is ambiguous, and one too short to tell its key apart from another key
+ * on the screen could bind a row to the wrong actor.
+ */
+export const matchKey = (shown: string, candidates: ReadonlyArray<string>, screen: ReadonlyArray<string> = candidates): KeyMatch => {
+  const cut = shown.endsWith("…")
+  const prefix = cut ? shown.slice(0, -1) : shown
+  const hits = [...new Set(candidates.filter((k) => (cut ? k.startsWith(prefix) : k === shown)))]
+  if (hits.length === 0) return { _tag: "None" }
+  if (hits.length > 1) return { _tag: "Ambiguous", keys: hits }
+  const key = hits[0]!
+  if (!cut) return { _tag: "Unique", key }
+  const common = (a: string, b: string) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i }
+  let needs = 0, against = ""
+  for (const other of new Set([...candidates, ...screen])) {
+    if (other === key) continue
+    const n = Math.min(key.length, common(key, other) + 1)
+    if (n > needs) { needs = n; against = other }
+  }
+  return [...prefix].length < needs ? { _tag: "TooShort", key, needs, has: [...prefix].length, against } : { _tag: "Unique", key }
+}

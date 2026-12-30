@@ -5,7 +5,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { factsOf, misfits, plain } from "../../system/tui/facts.ts"
+import { factsOf, matchKey, misfits, plain } from "../../system/tui/facts.ts"
 
 const recorded = (name: string) => readFileSync(join(import.meta.dirname, "recorded", `${name}.ansi`), "utf8")
 
@@ -92,3 +92,22 @@ describe("the fit rule", () => {
     assert.deepStrictEqual(misfits("┌───┐\n│ab…│\n└───┘", 5), [], "a cut that says so")
   })
 })
+
+describe("binding a cut key to one actor (matchKey)", () => {
+  const a = `arg:{"owner":"pairs-1-tail"}`, b = `arg:{"owner":"pairs-2-tail"}`, c = "create:abc"
+  it("unique: a cut that prefixes one key, past the part it shares with every other", () => {
+    assert.deepStrictEqual(matchKey(`arg:{"owner":"pairs-1…`, [a, b, c]), { _tag: "Unique", key: a })
+    assert.deepStrictEqual(matchKey(c, [a, b, c]), { _tag: "Unique", key: c }, "a whole key matches itself")
+    assert.deepStrictEqual(matchKey("create:ab", [a, b, c]), { _tag: "None" }, "a whole key is never a prefix")
+    assert.deepStrictEqual(matchKey("create:x…", [a, b, c]), { _tag: "None" })
+  })
+  it("ambiguous: a cut that prefixes two keys names both", () => {
+    assert.deepStrictEqual(matchKey(`arg:{"owner":"pairs-…`, [a, b, c]), { _tag: "Ambiguous", keys: [a, b] })
+  })
+  it("too short: a cut that prefixes one row's key but not past another key drawn on the screen", () => {
+    // (b is drawn on the screen, in the breadcrumb, though not as a row)
+    assert.deepStrictEqual(matchKey(`arg:{"owner":"pairs-…`, [a, c], [a, b, c]), { _tag: "TooShort", key: a, needs: 21, has: 20, against: b })
+    assert.deepStrictEqual(matchKey(`arg:{"owner":"pairs-1…`, [a, c], [a, b, c]), { _tag: "Unique", key: a })
+  })
+})
+
