@@ -19,7 +19,7 @@ import { EventTailLogic } from "../core/event-tail.ts"
 import { detailKeys, frameKeys, type HostKeys, keyTable, listKeys, stateKeys, tailKeys } from "../core/keys.ts"
 import { ACTOR_WANTS, columns, EVENT_WANTS, fit, keyBar, line } from "../core/layout.ts"
 import { connectionWord, detailScreen, listScreen, type Table, tailScreen } from "../core/screens.ts"
-import { statuses, terminalIndex, terminalText, type Tone } from "../core/tokens.ts"
+import { keyCap, statuses, terminalIndex, terminalText, type Tone } from "../core/tokens.ts"
 
 /** The terminal's names for the core's keys (OpenTUI's key names). */
 export const tuiKeys: HostKeys = {
@@ -37,6 +37,22 @@ export const toneColour: { readonly [T in Tone]: RGBA } = {
 const CLAY = toneColour.clay, DIM = toneColour.muted
 /** Copy fitted to the width, in the terminal's glyphs. */
 const fitted = (text: string, width: number) => terminalText(fit(text, width))
+
+/**
+ * A row of key hints in the kit's terminal form (the tokens' key cap): each key bold, its label muted, as many as fit
+ * (the same pairs `keyBar` keeps).
+ */
+const keyLine = (h: OpenTui.H<any>, keys: ReadonlyArray<readonly [string, string]>, width: number) => {
+  const joined = (ks: ReadonlyArray<readonly [string, string]>) => ks.map(([k, label]) => `${k} ${label}`).join("   ")
+  let n = 0
+  while (n < keys.length && keyBar(keys.slice(0, n + 1), width - 2) === joined(keys.slice(0, n + 1))) n++
+  const shown = keys.slice(0, n)
+  return h.text.children(" ", ...shown.flatMap(([k, label], i) => [
+    i === 0 ? "" : "   ",
+    h.span.style({ attributes: keyCap.terminal.bold ? TextAttributes.BOLD : TextAttributes.NONE }).children(k),
+    h.span.style({ fg: toneColour[keyCap.terminal.label] }).children(` ${label}`)
+  ]))
+}
 
 /** The body's width: the frame's less its border. */
 const inner = (width: number) => Math.max(10, width - 2)
@@ -119,7 +135,7 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage 
         h.text.style({ attributes: TextAttributes.BOLD }).children(`  ${copy.product}   `),
         h.text.style({ fg: toneColour[statuses[h.reads.connection.state].tone] })
           .children(fitted(connectionWord(h.reads.connection), width - copy.product.length - 5))),
-      h.text.style({ fg: DIM }).children(fit(` ${keyBar([...keys, copy.keys.quit], width - 2)}`, width)),
+      keyLine(h, [...keys, copy.keys.quit], width),
       h.text(fit(` ${crumbOf({ ...model, width: width - 2 }, copy.frame.app)}`, width)),
       h.box.style({ flexDirection: "column", flexGrow: 1, border: true, paddingLeft: 0 }).children(
         TuiActorList(h, { key: "actors", props: { active: screen._tag === "Actors" && model.palette === null, rows, width }, onEmit: onOpen }),

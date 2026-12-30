@@ -60,7 +60,9 @@ export const copy = {
     /** The breadcrumb's first part: the application. */
     app: "app",
     breadcrumb: "breadcrumb",
-    paletteField: "view"
+    paletteField: "view",
+    /** The status bar's list of key hints. */
+    keyHints: "keys"
   },
   /** What `shem console`'s processes print on stderr. */
   process: {

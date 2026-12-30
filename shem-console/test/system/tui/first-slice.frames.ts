@@ -2,7 +2,7 @@
 // OpenTUI's test renderer over a gated `shem dev` this file starts, through the TUI's own client Layer: the list,
 // open, State, Events, back, at 80×24 and at 140 columns; every frame within its width, drawn in the tokens' palette
 // indices and the terminal's glyphs (ticket 194: the cursor in clay, the connection and an ok end in sage, no web-only
-// glyph). Then the real
+// glyph; the key bar's keys bold, their labels muted). Then the real
 // `shem console` under a pseudo-terminal (Bun.spawn's terminal option): it enters the alternate screen, draws the
 // list, and on q leaves it and exits 0. Run by run.mjs; exit 0 when every check holds.
 import assert from "node:assert/strict"
@@ -10,7 +10,9 @@ import { afterAll, beforeAll, test } from "bun:test"
 import * as OpenTuiTest from "@effect/ui-opentui/testing/OpenTuiTest"
 import { Effect } from "effect"
 import { Screen } from "../../../src/core/console.ts"
-import { statuses, terminalIndex, type Tone } from "../../../src/core/tokens.ts"
+import { TextAttributes } from "@opentui/core"
+import { copy } from "../../../src/core/copy.ts"
+import { keyCap, statuses, terminalIndex, type Tone } from "../../../src/core/tokens.ts"
 import { clientLayer } from "../../../src/tui/main.ts"
 import { TuiConsole } from "../../../src/tui/views.ts"
 import { APP, type Dev, NODE, PACKAGE, SHEM_BIN, startDev } from "../../fixture/shem-dev.ts"
@@ -49,6 +51,14 @@ afterAll(async () => { await dev?.stop() }, 30_000)
     assert.match(list, /connected/)
     toned("▸", "clay", "the cursor")
     toned("connected", statuses.connected.tone, "the connection")
+    // the key bar in the kit's terminal form: each key bold, its label muted
+    const spans = app.setup.captureSpans().lines.flatMap((l) => l.spans)
+    for (const [k, label] of copy.keys.list.slice(0, 3)) {
+      const key = spans.find((s) => s.text === k)
+      assert.ok(key !== undefined && (key.attributes & TextAttributes.BOLD) !== 0, `${width}: the key ${k} is bold`)
+      const hint = spans.find((s) => s.text === ` ${label}`)
+      assert.ok(hint !== undefined && hint.fg.slot === terminalIndex[keyCap.terminal.label], `${width}: the label ${label} is muted`)
+    }
     const cursor = (f: string) => f.split("\n").find((l) => l.includes("▸")) ?? ""
     // to a cart, with j
     for (let i = 0; i < 5 && !cursor(yield* app.render).includes(carts()[0]!.slice(0, 16)); i++) {

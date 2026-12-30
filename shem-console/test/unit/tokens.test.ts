@@ -5,7 +5,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { colours, frame, palette, statuses, terminalIndex, terminalText, themes, tones, typeScale } from "../../src/core/tokens.ts"
+import { colours, faceOf, frame, keyCap, palette, statuses, terminalIndex, terminalText, themes, tones, typeScale } from "../../src/core/tokens.ts"
 import { fontFiles, fontLicences, stylesheet } from "../../src/web/style.ts"
 import { toneColour } from "../../src/tui/views.ts"
 
@@ -83,5 +83,32 @@ describe("design tokens", () => {
     const classes = [...views.matchAll(/\.class\(([^)]*)\)/g)].flatMap((m) => [...m[1]!.matchAll(/"([a-z-]+)"/g)].map((c) => c[1]!))
     assert.isAbove(classes.length, 10)
     for (const c of classes) assert.include(stylesheet, `.${c}`, `.${c}`)
+  })
+
+  it("identifiers take the mono token: the serif is for display words only", () => {
+    assert.strictEqual(faceOf.identifier, "mono")
+    assert.strictEqual(faceOf.display, "serif")
+    assert.strictEqual(typeScale.identifier.face, "mono")
+    assert.strictEqual(keyCap.web.face, "mono")
+    assert.include(stylesheet, `--type-identifier: ${typeScale.identifier.weight} ${typeScale.identifier.size}px/${typeScale.identifier.line} var(--mono);`)
+    assert.match(stylesheet, /\.id \{ font: var\(--type-identifier\);[^}]*font-family: var\(--mono\);/)
+    assert.match(stylesheet, /\.title \.type \{ font-family: var\(--serif\); \}/)
+    // the detail's headline: the type's name in the display face, the key in `.id`
+    const views = readFileSync(join(WEB, "views.ts"), "utf8")
+    assert.include(views, `h.span.class("type").children(h.props.type), " ", h.span.class("id").children(h.props.key)`)
+  })
+
+  it("a key hint is the kit's key cap on both hosts, drawn from the tokens", () => {
+    const rule = stylesheet.split("\n").find((l) => l.startsWith("kbd {"))!
+    for (const part of [`var(--mono)`, `${keyCap.web.size}px`, "border-bottom-width: 2px", "var(--radius-key)", "var(--surface-2)", "var(--text-2)", "var(--line-3)"])
+      assert.include(rule, part)
+    assert.include(stylesheet, ".kh { display: inline-flex;")
+    assert.include(stylesheet, "color: var(--muted)")
+    assert.deepStrictEqual(keyCap.terminal, { bold: true, label: "muted" })
+    // muted labels and the cap's ink on its ground stay at AA in both themes
+    for (const theme of themes) {
+      assert.isAtLeast(contrast(palette[theme][keyCap.web.ink], palette[theme][keyCap.web.ground]), 4.5, `${theme}: a key cap`)
+      assert.isAtLeast(contrast(palette[theme][keyCap.web.label], palette[theme].band), 4.5, `${theme}: a key's label on the status bar`)
+    }
   })
 })

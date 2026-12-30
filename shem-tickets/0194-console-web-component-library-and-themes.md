@@ -89,3 +89,15 @@ only, with no `prefers-color-scheme` or `prefers-reduced-motion`.
   glyph subset (the web still names system faces through `local()` for
   `✗ ⑂ ⏸`), the components, the gallery and its visual tests, and #188's
   design pass.
+- 2026-12-30: two fixes after the coordinator's review of that part. The
+  detail's headline sets the type's name in the display serif and the key,
+  an identifier, in mono (`faceOf` and the `identifier` step of the type
+  scale); the terminal has one face, so it keeps the line as it was. The key
+  hints are the kit's key cap (`keyCap` in the tokens): on the web the
+  status bar lists the focused screen's keys as `kbd` chips with muted
+  labels, and the terminal's key bar draws each key bold and its label
+  muted, as the mocks' frames do. Tests: two more in
+  `test/unit/tokens.test.ts` (identifiers on the mono token; the key cap
+  from the tokens, at AA in both themes), the walk checks the headline's
+  faces and the status bar's key caps (axe in both themes), and the TUI
+  frames check the bold keys and muted labels.

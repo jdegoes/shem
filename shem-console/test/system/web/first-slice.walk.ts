@@ -10,6 +10,7 @@ import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 import { fontFiles } from "../../../src/web/style.ts"
 import { palette, themes } from "../../../src/core/tokens.ts"
+import { copy } from "../../../src/core/copy.ts"
 
 let dev: Dev, web: WebConsole, browser: Browser, page: Page
 const requested: Array<string> = []
@@ -52,17 +53,29 @@ describe("shem console --web, keyboard only", () => {
     }
     assert.include(await page.locator('[aria-selected="true"][data-row]').textContent(), target.slice(0, 20))
     // the kit's faces, from the bundle
-    const faces = await page.evaluate(async () => {
+    const loaded = await page.evaluate(async () => {
       await document.fonts.ready
       return ["Inter Variable", "JetBrains Mono Variable", "Instrument Serif"].map((f) => document.fonts.check(`14px "${f}"`))
     })
-    assert.deepStrictEqual(faces, [true, true, true], "the bundled faces load")
+    assert.deepStrictEqual(loaded, [true, true, true], "the bundled faces load")
     assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector("table.grid td")!).fontFamily.includes("JetBrains Mono")), true)
+    // the status bar's key hints are the kit's key caps (axe checks them below, in both themes)
+    const caps = await page.locator("footer .kh kbd").evaluateAll((ks) => ks.map((k) => {
+      const c = getComputedStyle(k)
+      return { key: k.textContent, mono: c.fontFamily.includes("JetBrains Mono"), edge: c.borderBottomWidth, label: k.parentElement!.textContent!.slice(k.textContent!.length) }
+    }))
+    assert.deepStrictEqual(caps.map((c) => [c.key, c.label]), copy.keys.list.map(([k, l]) => [k, l]))
+    for (const c of caps) assert.deepStrictEqual([c.mono, c.edge], [true, "2px"], `the key cap ${c.key}`)
     await accessible("the list")
     await page.keyboard.press("Enter")
     await page.getByRole("heading", { name: new RegExp(`cart ${target}`) }).waitFor()
     assert.strictEqual(await page.getByRole("tab", { name: "1 State" }).getAttribute("aria-selected"), "true")
     assert.isFalse(await page.locator("section[hidden]").isVisible(), "the list it opened from stays mounted, unseen")
+    // the headline: the type's name in the display face, the key, an identifier, in mono
+    const faces = await page.locator("h2.title").evaluate((t) => [".type", ".id"].map((c) => getComputedStyle(t.querySelector(c)!).fontFamily))
+    assert.include(faces[0], "Instrument Serif")
+    assert.include(faces[1], "JetBrains Mono")
+    assert.deepStrictEqual(await page.locator("footer .kh kbd").allTextContents(), copy.keys.detail.map(([k]) => k), "the detail's keys")
     await page.getByText(/"owner": "owner-/).waitFor()
     await accessible("the State tab")
     // (the tab opens the actor's own stream: the turn below is made once its answer has begun)

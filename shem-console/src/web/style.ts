@@ -6,7 +6,7 @@
  * effect/ui/html leaves static CSS to a stylesheet link (`HtmlHead.style` is for CSS a render computes), and the
  * views add only class names (`Element.class`).
  */
-import { type Colour, colours, focus, fonts, frame, palette, radius, space, statuses, type Theme, typeScale } from "../core/tokens.ts"
+import { type Colour, colours, faceOf, focus, fonts, frame, keyCap, palette, radius, space, statuses, type Theme, typeScale } from "../core/tokens.ts"
 
 /** The bundled font files, each beside its licence in `src/web/fonts/`. */
 export const fontFiles = [
@@ -54,7 +54,10 @@ ${glyphs}
 html, body { margin: 0; height: 100%; background: ${v("bg")}; color: ${v("text")}; ${type("body")} -webkit-font-smoothing: antialiased; }
 :focus-visible { outline: none; box-shadow: var(--focus); }
 ::selection { background: color-mix(in srgb, ${v("clay")} 35%, transparent); }
-kbd { font: var(--type-chip); border: 1px solid ${v("line3")}; border-bottom-width: 2px; border-radius: var(--radius-key); padding: 0 var(--space-2); color: ${v("text2")}; background: ${v("surface2")}; }
+kbd { font: 500 ${keyCap.web.size}px/1.5 var(--${keyCap.web.face}); border: 1px solid ${v(keyCap.web.edge)}; border-bottom-width: 2px; border-radius: var(--radius-${keyCap.web.radius}); padding: 0 var(--space-2); color: ${v(keyCap.web.ink)}; background: ${v(keyCap.web.ground)}; white-space: nowrap; }
+.keys { display: flex; gap: var(--space-8); align-items: center; margin: 0; padding: 0; list-style: none; }
+.kh { display: inline-flex; gap: var(--space-3); align-items: center; color: ${v(keyCap.web.label)}; white-space: nowrap; }
+.id { ${type("identifier")} font-family: var(--${faceOf.identifier}); }
 ${statusClasses}
 .frame { display: grid; grid-template-rows: var(--top-h) minmax(0, 1fr) var(--status-h); height: 100vh; }
 .topbar { display: flex; align-items: center; gap: var(--space-7); padding: 0 var(--space-7) 0 var(--space-8); background: ${v("band")}; border-bottom: 1px solid ${v("line2")}; min-width: 0; white-space: nowrap; }
@@ -76,7 +79,8 @@ table.grid tr.cursor td { background: ${v("clayFill")}; }
 table.grid tr.cursor td:first-child { box-shadow: inset 2px 0 0 ${v("clay")}; }
 table.grid tr.s-ok td:last-child { color: ${v("sage")}; } table.grid tr.s-defect td:last-child { color: ${v("rose")}; }
 .detail-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-5); margin: 0; }
-.title { ${type("title")} margin: 0 var(--space-4) 0 0; }
+.title { ${type("title")} margin: 0 var(--space-4) 0 0; display: flex; align-items: baseline; gap: var(--space-5); flex-wrap: wrap; }
+.title .type { font-family: var(--${faceOf.display}); }
 .fact { ${type("chip")} padding: var(--space-2) var(--space-4); border: 1px solid ${v("line2")}; border-radius: var(--radius-pill); color: ${v("text2")}; }
 .fact.s-unreadable { color: ${v("rose")}; background: ${v("roseFill")}; }
 .tabs { display: flex; gap: var(--space-3); border-bottom: 1px solid ${v("line2")}; }

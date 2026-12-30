@@ -61,7 +61,10 @@ export const WebActorDetail = Html.component(ActorDetailLogic).make({
   view: (h, model) => {
     const s = detailScreen(h.props, model, h.queries.detail)
     return h.section.attrs({ "aria-label": s.title }).children(
-      h.div.class("detail-head").children(h.h2.class("title").children(s.title), ...s.facts.map((f) => h.span.class("fact").children(f))),
+      // (the type's name in the display face, the key, an identifier, in mono)
+      h.div.class("detail-head").children(
+        h.h2.class("title").children(h.span.class("type").children(h.props.type), " ", h.span.class("id").children(h.props.key)),
+        ...s.facts.map((f) => h.span.class("fact").children(f))),
       h.div.attrs({ role: "tablist" }).class("tabs").children(s.tabs.map((t) =>
         h.button.attrs({ role: "tab", "aria-selected": t.selected ? "true" : "false", tabindex: t.selected ? "0" : "-1" })
           .on("click", ActorDetailMessage.SelectedTab({ tab: t.tab })).children(t.label))),
@@ -99,7 +102,11 @@ export const WebConsole = Html.component(ConsoleLogic).make({
       ),
       h.footer.class("statusbar").children(
         model.palette === null
-          ? h.p.class("note").children(model.note ?? copy.palette.hint)
+          ? h.div.class("keys").children(
+            model.note === null ? null : h.p.class("note").children(model.note),
+            h.ul.attrs({ "aria-label": copy.frame.keyHints }).class("keys").children(
+              (screen._tag === "Actors" ? copy.keys.list : screen._tag === "Actor" ? copy.keys.detail : copy.keys.tail)
+                .map(([k, label]) => h.li.key(k).class("kh").children(h.kbd(k), label))))
           : h.form.on("submit", ConsoleMessage.SubmittedPalette()).children(
             h.label(copy.palette.prompt,
               h.input.attrs({ "aria-label": copy.frame.paletteField, autofocus: "" }).value(model.palette)

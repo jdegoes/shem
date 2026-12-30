@@ -51,8 +51,29 @@ export const typeScale = {
   body: { face: "sans", size: 13.5, weight: 400, line: 1.5, tracking: "0" },
   heading: { face: "sans", size: 14, weight: 600, line: 1.2, tracking: "-0.005em" },
   brand: { face: "serif", size: 21, weight: 400, line: 1, tracking: "-0.01em" },
-  title: { face: "serif", size: 30, weight: 400, line: 1.05, tracking: "-0.02em" }
+  title: { face: "serif", size: 30, weight: 400, line: 1.05, tracking: "-0.02em" },
+  /** An identifier set large (an actor's key in its detail's headline): mono, as the kit sets every identifier. */
+  identifier: { face: "mono", size: 22, weight: 600, line: 1, tracking: "-0.02em" }
 } as const satisfies Record<string, { readonly face: Face; readonly size: number; readonly weight: number; readonly line: number; readonly tracking: string }>
+
+/**
+ * Which face each kind of text takes: the serif only for display words (the brand, a type's name in a headline),
+ * mono for every identifier (keys, handles, crumbs, table cells, key caps), sans for prose.
+ */
+export const faceOf = { display: "serif", identifier: "mono", key: "mono", prose: "sans" } as const satisfies Record<string, Face>
+
+/**
+ * A key hint (`enter open`) as each host draws it, the kit's key cap: on the web a `kbd` chip (mono, the raised
+ * surface, a heavier bottom edge, the key radius) and the label in muted; in the terminal, which has no chip, the
+ * mocks' form, the key bold in the default colour and the label in muted.
+ */
+export const keyCap = {
+  web: { face: faceOf.key, size: typeScale.chip.size, ground: "surface2", ink: "text2", edge: "line3", radius: "key", label: "muted" },
+  terminal: { bold: true, label: "muted" }
+} as const satisfies {
+  readonly web: { readonly face: Face; readonly size: number; readonly ground: Colour; readonly ink: Colour; readonly edge: Colour; readonly radius: string; readonly label: Colour }
+  readonly terminal: { readonly bold: boolean; readonly label: Tone }
+}
 
 /** The spacing steps, in pixels. */
 export const space = { 0: 0, 1: 2, 2: 4, 3: 6, 4: 8, 5: 10, 6: 12, 7: 14, 8: 16, 9: 24 } as const
