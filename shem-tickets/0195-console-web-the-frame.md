@@ -6,8 +6,8 @@ kind: feature
 area: [console-web]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [784]
+updated: 2026-12-30
+decisions: [784, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -34,13 +34,21 @@ chip (the fixture now derives `F.jobBadge` from `F.jobChip`).
   replaces the history entry, it does not push one.
 - The job chip and the sidebar badge from the same core model, as the fixture's
   `F.jobBadge` and `F.jobChip` are.
+- Built on Effect UI: its Logic, Commands and Queries in the host-free core, its
+  view in `effect/ui/html`, served by `shem console --web`.
 
 ## Plan
 
-- Part of #187 (the umbrella).
+- After #194 and #190; needs #275's core Logic (its terminal half, through
+  #336, does not gate this ticket). Step 2 of the map's "Order to build".
+- Part of #187 (the umbrella). Terminal counterpart: #339 (and #340, its keys
+  and focus).
 - Depends on: #194 (component library and themes), #190 (domain Schemas, the
   Shem client, commands, queries and the copy catalogue), #275 (live data,
-  refresh after writes, and polling budgets).
+  refresh after writes, and polling budgets: its core Logic).
+- Gains with (works without, and adds what it brings when it lands): #266 (the
+  job service): the job chip and the Jobs badge. Until then both are absent and
+  Jobs is marked "not served".
 - Map items: C7, C40 (`research/console-functionality.md`).
 - Guide sections: "The frame"; "Focus and Esc"
   (`research/console-interaction-guide.md`).
@@ -54,7 +62,24 @@ chip (the fixture now derives `F.jobBadge` from `F.jobChip`).
 
 ## Done when
 
-- Walk tests open every link from every list and check no other view's state
-  changed; narrow-width tests at 1024 and 800px.
+- **Unit:** `test/unit/frame.test.ts`: Story tests of the frame's model (the
+  live indicator's three states, the sidebar's counts, the narrow fold, the user
+  menu naming the connection's identity) and (`Story.check`: a short budget
+  under `npm test`, the full one under `npm run properties`) that the job chip
+  and the Jobs badge always agree; a `describe("frame routes")` block in #190's
+  `test/unit/routes.test.ts`: every link keeps the view's state, and a dialog
+  replaces the history entry.
+- **Integration:** `test/integration/frame.test.ts`, against #331's throwaway
+  `shem dev` SQLite app with the sample shop: the frame's counts over the real
+  Shem client and the web backend match `shem actors`; on #331's gated variant
+  the user menu names the identity its token carries. Degraded: with no job
+  service the chip and badge are absent and Jobs says "not served". Gain: a
+  `describe("job chip")` block, landing with #266, has the chip and badge match
+  the job service.
+- **System:** `test/system/web/frame.walk.ts`: Playwright, keyboard only, opens
+  every link from every list and checks no other view's state changed; the
+  narrow layouts at 1024 and 800px; browser back and forward. Parity of the
+  header facts with #339 by #334.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
+- All under `npm test` in `code/shem-console`.

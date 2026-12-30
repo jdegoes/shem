@@ -6,8 +6,8 @@ kind: feature
 area: [console-web]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [784]
+updated: 2026-12-30
+decisions: [784, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -27,15 +27,22 @@ Repair as the fallback. Mock: `tabState`, `treeHtml`, `diffHtml`, `scrubber`,
 - The tab per G-UI §4.1, schema-less (raw JSON) until S7 and without the
   scrubber until S1, saying why.
 - Compare two actors side by side (`d` on two marked rows, C15, `web-20`).
+- Built on Effect UI: its Logic, Commands and Queries in the host-free core, its
+  view in `effect/ui/html`, served by `shem console --web`.
 
 ## Plan
 
-- Part of #187 (the umbrella).
+- After #202 and #193. Step 2 of the map's "Order to build" for the tab; the
+  scrubber, diffs between turns and "which turn wrote this" are gains of step 3
+  (C15), with #240.
+- Degraded state (marked on screen): until #248 the tab is schema-less (raw
+  JSON), and until #240 it has no scrubber; each says why.
+- Part of #187 (the umbrella). Terminal counterpart: #348.
 - Depends on: #202 (actor detail, its header, its trouble and opening on Golem),
-  #193 (render untrusted data safely, and the State renderer sandbox), #240 (a
-  turn journal on `shem dev`).
+  #193 (render untrusted data safely, and the State renderer sandbox).
 - Gains with (works without, and adds what each brings when it lands): #248
-  (serve an implementation's state Schema).
+  (serve an implementation's state Schema), #240 (a turn journal on `shem
+  dev`).
 - Use cases it serves (`research/shem-ui-use-cases.md`), run end to end by #269:
   44.
 - Map items: C13, C15 (`research/console-functionality.md`).
@@ -52,7 +59,25 @@ Repair as the fallback. Mock: `tabState`, `treeHtml`, `diffHtml`, `scrubber`,
 
 ## Done when
 
-- Walk tests: scrub, diff two turns, compare two actors, pin, add as column,
-  open an unreadable actor; a 1 MB state stays responsive.
+- **Unit:** `test/unit/state-tab.test.ts`: Story tests of tree, table and raw
+  views, pins, "add as column", the 2 000-node and 1 MB limits, the comparison
+  of two actors; `test/unit/diff.test.ts`: (`Story.check`: a short budget under
+  `npm test`, the full one under `npm run properties`) that a diff of two states
+  applied to the first gives the second.
+- **Integration:** `test/integration/state-tab.test.ts`, against #331's
+  throwaway `shem dev` SQLite app with the sample shop: the tab's state matches
+  `shem inspect`; two actors compare side by side; an actor whose snapshot no
+  longer decodes (the test changes the Schema between two reloads) shows its
+  raw snapshot. Degraded: raw JSON without a Schema, and no scrubber, each
+  saying why. Gains: `describe("schema")` lands with #248 (typed views, and the
+  fingerprints expected and found on an unreadable actor), and
+  `describe("scrubber")` with #240 (the state at each turn matches the journal;
+  "which turn wrote this").
+- **System:** `test/system/web/state-tab.walk.ts`: Playwright, keyboard only:
+  compare two actors (`d`), pin, add as column, open an unreadable actor, read
+  the degraded notes; a 1 MB state stays under the frame budget (#237). Its
+  `describe("scrubber")` block, landing with #240, scrubs and diffs two turns.
+  Use case 44 is run end to end by #269; parity with #348 by #334.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
+- All under `npm test` in `code/shem-console`.

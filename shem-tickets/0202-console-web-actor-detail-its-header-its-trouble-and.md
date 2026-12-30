@@ -6,8 +6,8 @@ kind: feature
 area: [console-web]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [514, 784]
+updated: 2026-12-30
+decisions: [514, 784, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -27,16 +27,23 @@ C11).
 
 - The header, bands and trouble table per G-UI §4, used by every link; the Golem
   warning before an inspect that would update.
-- The trouble table lives in core, so the TUI opens actors the same way.
+- The trouble table lives in the host-free core, so the TUI (#347) opens actors
+  the same way.
+- Built on Effect UI: its Logic, Commands and Queries in the host-free core, its
+  view in `effect/ui/html`, served by `shem console --web`.
 
 ## Plan
 
-- Part of #187 (the umbrella).
-- Depends on: #195 (the frame), #261 (read an agent's revision and queued update
-  without an inspect).
+- After #195. Step 2 of the map's "Order to build". On Golem the header's
+  revision comes from an inspect until #261 lands (a gain, step 5).
+- Degraded state (marked on screen): without #250 and #258 the header's status
+  and revision come from `inspect` and are marked "as inspected".
+- Part of #187 (the umbrella). Terminal counterpart: #347.
+- Depends on: #195 (the frame).
 - Gains with (works without, and adds what each brings when it lands): #250
   (actor status, with the code revision), #258 (serve each actor's code
-  revision).
+  revision), #261 (read an agent's revision and queued update without an
+  inspect).
 - Use cases it serves (`research/shem-ui-use-cases.md`), run end to end by #269:
   1.
 - Map items: C12 (`research/console-functionality.md`).
@@ -52,7 +59,22 @@ C11).
 
 ## Done when
 
-- Walk tests open an actor from each list at its trouble; the Golem warning in a
-  granted slot.
+- **Unit:** `test/unit/actor-detail.test.ts`: Story tests of the header and
+  bands; (`Story.check`: a short budget under `npm test`, the full one under
+  `npm run properties`) over the trouble table that every kind of trouble opens
+  its tab (History at a defect's attempt, Invocations at a stuck receipt); the
+  attempt shows only when it came after the last stored turn.
+- **Integration:** `test/integration/actor-detail.test.ts`, through the real
+  Shem client and the web backend against #331's throwaway `shem dev` SQLite
+  app with the sample shop: the header matches `shem inspect`. Degraded: status
+  and revision come from `inspect`, marked "as inspected"; on a Golem form,
+  played by #331's capability stub, the warning comes before an inspect that
+  would update (and under `npm run properties` on a throwaway Golem server the
+  test starts through `code/shem-golem`'s harness). Gains: `describe("status")`
+  lands with #250 and #258, and `describe("golem revision")` with #261.
+- **System:** `test/system/web/actor-detail.walk.ts`: Playwright opens an actor
+  from each list at its trouble, sees the "as inspected" mark and backs out
+  with `Esc`. Use case 1 is run end to end by #269; parity with #347 by #334.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
+- All under `npm test` in `code/shem-console`.

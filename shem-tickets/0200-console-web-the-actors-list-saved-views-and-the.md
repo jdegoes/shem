@@ -6,8 +6,8 @@ kind: feature
 area: [console-web]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [502, 514, 757, 784]
+updated: 2026-12-30
+decisions: [502, 514, 757, 784, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -27,17 +27,24 @@ many actors the cost notice says how many requests it makes (C11).
 - The list per G-UI §3, saved views in the sidebar and as links, the cost notice
   and limits for every continuous scan (live counts, S9 status, the check
   exporter, the polling fallback, the agent's tools).
+- Built on Effect UI: its Logic, Commands and Queries in the host-free core, its
+  view in `effect/ui/html`, served by `shem console --web`.
 
 ## Plan
 
-- Part of #187 (the umbrella).
+- After #195 and #199; needs #275's core Logic (its terminal half does not gate
+  this ticket). Step 2 of the map's "Order to build".
+- Degraded state (marked on screen): without #251 "All N matching" is "load
+  all to act"; without #250 status is marked "not served".
+- Part of #187 (the umbrella). Terminal counterpart: #345.
 - Depends on: #195 (the frame), #199 (the query language), #275 (live data,
   refresh after writes, and polling budgets).
 - Gains with (works without, and adds what each brings when it lands): #250
   (actor status, with the code revision), #251 (server-side queries over actors
   and calls).
 - Use cases it serves (`research/shem-ui-use-cases.md`), run end to end by #269:
-  5, 51, 65.
+  5, 45 (compare two actors: `d` on two marked rows, with #203's comparison),
+  51, 65.
 - Map items: C5, C7, C11 (`research/console-functionality.md`).
 - Guide sections: "Actors (§3)"; "3 Actors (C5, C6, C7, C11, C45, C46)"
   (`research/console-interaction-guide.md`).
@@ -53,7 +60,27 @@ many actors the cost notice says how many requests it makes (C11).
 
 ## Done when
 
-- Walk tests: filter, sort, mark, save and open a view; the cost notice on
-  Cloudflare local.
+- **Unit:** `test/unit/actors-list.test.ts`: Story tests of paging, sort, mark,
+  `d` on two marked rows, the focused row's write keys and `c` with no row;
+  (`Story.check`: a short budget under `npm test`, the full one under `npm run
+  properties`) that new rows wait behind "N new · show" while the cursor has
+  moved (decision 757); `test/unit/saved-views.test.ts`: a view round-trips as a
+  link; `test/unit/cost-notice.test.ts`: the notice's count of requests for each
+  continuous scan.
+- **Integration:** `test/integration/actors-list.test.ts`, through the real
+  Shem client and the web backend against #331's throwaway `shem dev` SQLite
+  app with the sample shop: the list matches `shem actors`; a turn made by the
+  test arrives behind "1 new · show"; the cost notice for a Cloudflare-local
+  form, played by #331's capability stub, and under `npm run properties` on a
+  Miniflare the test starts through `code/shem-cloudflare`'s harness.
+  Degraded: "All N matching" reads "load all to act", and status "not served".
+  Gains: `describe("all matching")` lands with #251, `describe("status")` with
+  #250.
+- **System:** `test/system/web/actors-list.walk.ts` (this ticket's file):
+  Playwright, keyboard only: filter, sort, mark, save and open a view, copy a
+  link, the cost notice, and mark two rows and press `d` to compare them (use
+  case 45). Use cases 5, 45, 51 and 65 are run end to end by #269; parity with
+  #345 by #334.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
+- All under `npm test` in `code/shem-console`.

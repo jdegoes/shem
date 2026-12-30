@@ -3,11 +3,11 @@ id: 197
 title: "Console web: Connect, connections, the capability map and the project file (C1 to C3)"
 state: open
 kind: feature
-area: [console-web, console]
+area: [console, console-web, console-tui]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [784]
+updated: 2026-12-30
+decisions: [784, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -30,10 +30,15 @@ notes) while personal settings stay in `~/.config/shem/console.json`.
   provider's name.
 - A read-only token's role shown on Connect (`web-288`); a module loaded in
   memory as a connection kind (C1).
+- Built on Effect UI: its Logic, Commands and Queries in the host-free core, its
+  view in `effect/ui/html`, served by `shem console --web`.
 
 ## Plan
 
-- Part of #187 (the umbrella).
+- After #191 and #195. Step 2 of the map's "Order to build".
+- Degraded state (marked on screen): until #253 lands the capability map is
+  probed from today's routes, and Connect marks it "probed".
+- Part of #187 (the umbrella). Terminal counterpart: #343.
 - Depends on: #191 (`shem console --web`, the local server the browser talks
   to), #195 (the frame).
 - Gains with (works without, and adds what each brings when it lands): #253 (a
@@ -55,7 +60,27 @@ notes) while personal settings stay in `~/.config/shem/console.json`.
 
 ## Done when
 
-- Tests against memory, SQLite, Cluster and Cloudflare local, and Golem in a
-  granted slot; each map matches its provider.
+- **Unit:** `test/unit/connect.test.ts`: Story tests of add, test and switch a
+  connection, pinned notes (C3, `web-51`), and (`Story.check`: a short budget
+  under `npm test`, the full one under `npm run properties`) over the project
+  file's and personal settings' Schemas; `test/unit/no-provider-names.test.ts`:
+  a static check that no file under `src/` branches on a provider's name, so the
+  capability map is the only switch.
+- **Integration:** `test/integration/capabilities.test.ts` (this ticket's file;
+  #262 to #265 each add a `describe` block): the capability map probed through
+  the real Shem client against #331's throwaway `shem dev` SQLite app, and
+  memory, matches what each serves. `test/integration/connect.test.ts`: a
+  read-only token's role on #331's gated variant (`web-288`); the "old Shem"
+  error (`web-216`) against #331's capability stub playing an older Shem; a
+  module loaded in memory as a connection (C1). Under `npm run properties`, the
+  map against Cluster, Cloudflare local and Golem, each test starting its own
+  throwaway server through that provider package's harness. Degraded: Connect
+  marks the map "probed". Gain: a `describe("served map")` block, landing with
+  #253, reads it from the route.
+- **System:** `test/system/web/connect.walk.ts`: Playwright, keyboard only:
+  first run, add a connection, test it, switch, a pinned note (`web-51`), the
+  "probed" mark. Use cases 29 and 38 are run end to end by #269; parity with
+  #343 by #334.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
+- All under `npm test` in `code/shem-console`.

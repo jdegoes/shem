@@ -6,8 +6,8 @@ kind: feature
 area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [714, 720, 780, 784, 822]
+updated: 2026-12-30
+decisions: [509, 714, 720, 780, 784, 818, 822, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -28,6 +28,13 @@ so a retry sends them again. The console guards it with a typed key meanwhile
 ## Plan
 
 - Part of #187 (the umbrella).
+- Test files are proposed names. Each is added to its package's
+  `test/manifest.json` (`test`, a property file there as its `:fast` variant,
+  and `properties`); a Golem check is a `scripts/<name>.mjs` run in
+  `code/shem-golem/test.sh`'s `shared` part, on the throwaway server the suite
+  starts (never an outside server).
+- Step 5 of the map's "Order to build" (with S4, #245, which it does not block).
+- Unblocks (needed by, or a gain for): #209, and on the terminal #353.
 - Map items: S16 (`research/console-functionality.md`).
 - Mock reference: `console/mocks/web/app.js` over `console/mocks/fixture.js`
   (open `console/mocks/web/index.html` from disk; the mock chip opens its screen
@@ -36,8 +43,19 @@ so a retry sends them again. The console guards it with a typed key meanwhile
 ## Done when
 
 - The decision is logged; S4, the Retry dialog and its guard follow it.
-- The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
-  per AGENTS.md.
+- Its tests extend #245's files with a named "keyless attempt" section, not
+  files of their own:
+  - **unit**: the keyless attempt's law in `code/shem/test/retry-attempt.ts`;
+  - **integration**: the same in `code/shem/test/cli-retry.ts` on a real `shem
+    dev` SQLite app and in each provider's `retry-attempt` test;
+  - **property**: the keyless classes of
+    `code/shem/test/properties/retry-attempt.ts`.
+- If the console keeps its guard, the Retry dialog's tests (#209 on the web,
+  #353 in the terminal) assert the typed key.
+- **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
+  its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
+  has its example and its laws, and the website's `npm test` (build and link
+  check) passes.
 
 ## Log
 

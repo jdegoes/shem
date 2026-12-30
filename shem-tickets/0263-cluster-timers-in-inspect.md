@@ -6,8 +6,8 @@ kind: feature
 area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [391, 784]
+updated: 2026-12-30
+decisions: [391, 784, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -26,6 +26,14 @@ The map's "What each provider gives without new capabilities" marks it a gap
 ## Plan
 
 - Part of #187 (the umbrella).
+- Test files are proposed names. Each is added to its package's
+  `test/manifest.json` (`test`, a property file there as its `:fast` variant,
+  and `properties`); a Golem check is a `scripts/<name>.mjs` run in
+  `code/shem-golem/test.sh`'s `shared` part, on the throwaway server the suite
+  starts (never an outside server).
+- Not a numbered step of the map's "Order to build": a gain for step 2's Timers
+  tab, empty on Cluster without it.
+- Unblocks (needed by, or a gain for): #207, and on the terminal #351.
 - Guide sections: "States every screen handles"
   (`research/console-interaction-guide.md`).
 - Mock reference: `console/mocks/web/app.js` over `console/mocks/fixture.js`
@@ -34,7 +42,20 @@ The map's "What each provider gives without new capabilities" marks it a gap
 
 ## Done when
 
-- A test on the provider; the console's unsupported state for it removed or kept
-  as inherent.
-- The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
-  per AGENTS.md.
+- **Unit** (`code/shem-cluster/test/ticket66.ts`, Cluster's `inspect` test,
+  extended with a "timers" section): `inspect` carries each pending timer with
+  its due time, as memory's does.
+- **Integration:** `code/shem-cluster/test/inspect-timers.ts`: a throwaway
+  Cluster app the test starts, with timers set, answers them in `shem inspect
+  --url`.
+- **Property** (`code/shem-cluster/test/properties-inspect-timers.ts`):
+  generated timer sets (set, fired, cancelled, rescheduled): `inspect`'s timers
+  equal the model's pending set, with coverage over each kind.
+- **The console's capability:** a `describe("Cluster timers (#263)")` block in
+  #197's `code/shem-console/test/integration/capabilities.test.ts`, landing
+  once #197 exists, run under the console's `npm test`: the Timers tab's
+  unsupported state is gone, or kept as inherent and documented.
+- **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
+  its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
+  has its example and its laws, and the website's `npm test` (build and link
+  check) passes.

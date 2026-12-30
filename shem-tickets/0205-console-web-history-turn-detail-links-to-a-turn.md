@@ -6,8 +6,8 @@ kind: feature
 area: [console-web, console]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [784]
+updated: 2026-12-30
+decisions: [784, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -26,10 +26,15 @@ one.
 ## Expected
 
 - History and turn detail per G-UI §4.2 from S1, the observed tape without it.
+- Built on Effect UI: its Logic, Commands and Queries in the host-free core, its
+  view in `effect/ui/html`, served by `shem console --web`.
 
 ## Plan
 
-- Part of #187 (the umbrella).
+- After #202 and #191; needs #240. Step 3 of the map's "Order to build".
+- Degraded state (marked on screen): without a journal the tab shows the
+  observed tape, marked as such, and Golem's oplog.
+- Part of #187 (the umbrella). Terminal counterpart: #349.
 - Depends on: #202 (actor detail, its header, its trouble and opening on Golem),
   #240 (a turn journal on `shem dev`), #191 (`shem console --web`, the local
   server the browser talks to).
@@ -53,7 +58,23 @@ one.
 
 ## Done when
 
-- Walk tests; the exported test of `o-48213` fails as production did and passes
-  on the fix.
+- **Unit:** `test/unit/history.test.ts`: Story tests of the list (`42✗2`,
+  refusals in place, the removal variant, a defected timer) and a turn's
+  detail; `test/unit/turn-link.test.ts`: "Copy link to this turn" round-trips.
+- **Integration:** `test/integration/history.test.ts`, against #331's
+  throwaway `shem dev` SQLite app with the sample shop: History matches the
+  journal; Export as test writes `o-48213`'s journal as a Shem test that fails
+  as production did and passes on the fix; `shem console history import` loads
+  it back. Degraded: on a connection without a journal, played by #331's
+  capability stub, the observed tape, marked as such; Golem's oplog for a Golem
+  form, and under `npm run properties` on a throwaway Golem server the test
+  starts through `code/shem-golem`'s harness. Gains: `describe("typed turn")`
+  lands with #248, `describe("every provider")` with #241, and
+  `describe("what-if from a turn")` with #214.
+- **System:** `test/system/web/history.walk.ts`: Playwright, keyboard only:
+  open History, a turn, `[` and `]`, copy link, export as test, and the
+  observed-tape mark. Use cases 21, 44 and 73 are run end to end by #269; parity
+  with #349 by #334.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
+- All under `npm test` in `code/shem-console`.

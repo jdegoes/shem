@@ -6,8 +6,8 @@ kind: feature
 area: [console-web]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [784]
+updated: 2026-12-30
+decisions: [784, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -27,14 +27,21 @@ its spend and any running tool call. Mock: `tabModes`, `tabTimers`, `tabOutbox`,
 
 - Each tab per G-UI; a tab a provider cannot fill says why (Cluster's timers in
   `inspect` are a gap).
+- Built on Effect UI: its Logic, Commands and Queries in the host-free core, its
+  view in `effect/ui/html`, served by `shem console --web`.
 
 ## Plan
 
-- Part of #187 (the umbrella).
-- Depends on: #202 (actor detail, its header, its trouble and opening on Golem),
-  #216 (Cancel, interrupt and restart), #240 (a turn journal on `shem dev`).
-- Gains with (works without, and adds what each brings when it lands): #249
-  (richer events), #263 (timers in `inspect`).
+- After #202. Step 2 of the map's "Order to build" for
+  Timers and Outbox, step 8 for Modes, Graph and Agent (C16, C18, C19).
+- Degraded state (marked on screen): a tab a provider cannot fill says why
+  (Cluster's timers until #263).
+- Part of #187 (the umbrella). Terminal counterpart: #351.
+- Depends on: #202 (actor detail, its header, its trouble and opening on Golem).
+- Gains with (works without, and adds what each brings when it lands): #216
+  (Cancel, interrupt and restart: a timer's cancel), #240 (a turn journal on
+  `shem dev`: the modes path from history), #249 (richer events), #263 (timers
+  in `inspect`).
 - Use cases it serves (`research/shem-ui-use-cases.md`), run end to end by #269:
   24, 25, 27, 37, 55, 56.
 - Map items: C16, C18, C19 (`research/console-functionality.md`).
@@ -50,6 +57,23 @@ its spend and any running tool call. Mock: `tabModes`, `tabTimers`, `tabOutbox`,
 
 ## Done when
 
-- Walk tests per tab; the modes list read by a screen reader.
+- **Unit:** `test/unit/actor-tabs.test.ts`: Story tests of each tab: modes and
+  transitions from the definition with the path as a list (`v`); a
+  `Timer.Sleep` without Cancel; the Outbox's wires; the Graph's neighbours; the
+  Agent tab's transcript and the interrupt dialog naming prompt, spend and
+  running tool call.
+- **Integration:** `test/integration/actor-tabs.test.ts`, against #331's
+  throwaway `shem dev` SQLite app with the sample shop (its `support` harness
+  actor included): each tab matches `shem inspect` and `shem timers`.
+  Degraded: a Cluster form, played by #331's capability stub, says why its
+  timers are missing (and under `npm run properties` on a Cluster the test
+  starts through `code/shem-cluster`'s harness); a timer's Cancel is disabled
+  with its reason. Gains: `describe("timer cancel")` lands with #216,
+  `describe("modes path")` with #240, `describe("cluster timers")` with #263.
+- **System:** `test/system/web/actor-tabs.walk.ts`: Playwright through every
+  tab, the disabled Cancel's reason, and the modes list read through the
+  accessibility tree as a screen reader would. Use cases 24, 25, 27, 37, 55
+  and 56 are run end to end by #269; parity with #351 by #334.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
+- All under `npm test` in `code/shem-console`.

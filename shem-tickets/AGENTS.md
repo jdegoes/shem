@@ -33,8 +33,8 @@ Fields:
 - `area`: a list from `core`, `harness`, `claude-agent`, `http`,
   `provider-memory`, `provider-sqlite`, `provider-cluster`,
   `provider-cloudflare`, `provider-golem`, `website`, `docs`, `tests`,
-  `console` (Shem Console's core, backend, job service and commands) and
-  `console-web` (its web host).
+  `console` (Shem Console's core, backend, job service and commands),
+  `console-web` (its web host) and `console-tui` (its terminal host).
 - `assignee`: who works on it (a person, or an agent session's name), or
   `unassigned`.
 - `created`, `updated`: `YYYY-MM-DD`; set `updated` on every change.

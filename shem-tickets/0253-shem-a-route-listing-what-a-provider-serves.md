@@ -6,8 +6,8 @@ kind: feature
 area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [784]
+updated: 2026-12-30
+decisions: [784, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -19,11 +19,24 @@ route for it.
 
 ## Expected
 
-- S12, its entries the map's per-provider limits.
+- **A route** (S12), with its CLI command and MCP tool, listing what the
+  provider serves: each route or capability of the console's map, served or not,
+  with its limits (the map's "What each provider gives without new
+  capabilities": for example Cluster's `events` unsupported, with its
+  `instead`), and Shem's version.
+- **True by construction:** each provider's answer comes from what its router
+  serves, not a hand-kept table.
 
 ## Plan
 
 - Part of #187 (the umbrella).
+- Test files are proposed names. Each is added to its package's
+  `test/manifest.json` (`test`, a property file there as its `:fast` variant,
+  and `properties`); a Golem check is a `scripts/<name>.mjs` run in
+  `code/shem-golem/test.sh`'s `shared` part, on the throwaway server the suite
+  starts (never an outside server).
+- Step 5 of the map's "Order to build" (with S7, after S2 to S6).
+- Unblocks (needed by, or a gain for): #197, and on the terminal #343.
 - Map items: S12 (`research/console-functionality.md`).
 - Mock reference: `console/mocks/web/app.js` over `console/mocks/fixture.js`
   (open `console/mocks/web/index.html` from disk; the mock chip opens its screen
@@ -31,9 +44,24 @@ route for it.
 
 ## Done when
 
-- Laws tested on every provider: each provider's answer matches what its routes
-  serve.
-- The Shem guide and the website document it, with its route, CLI and MCP tool.
+- **Unit** (`code/shem/test/capabilities.ts`): memory's answer matches what its
+  routes serve (each listed route answers; each unlisted one answers 501).
+- **Integration:** `code/shem/test/cli-capabilities.ts`, on a real `shem dev`
+  SQLite app the test starts; per provider,
+  `code/shem-cluster/test/capabilities.ts`,
+  `code/shem-cloudflare/test/capabilities.mjs` and `scripts/capabilities.mjs` in
+  `code/shem-golem/test.sh`'s `shared` part, each starting its own throwaway
+  server.
+- **Property**, one part per package, since the core package runs only memory
+  and SQLite: `code/shem/test/properties/capabilities.ts` (memory and SQLite),
+  `code/shem-cluster/test/properties-capabilities.ts` and
+  `code/shem-cloudflare/test/properties-capabilities.mjs`: every route in the
+  union is probed and agrees with the listing, the enumeration checked complete
+  against the route union; Golem's in `scripts/capabilities.mjs`.
+- **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
+  its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
+  has its example and its laws, and the website's `npm test` (build and link
+  check) passes.
 
 ## Log
 

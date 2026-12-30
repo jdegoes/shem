@@ -3,11 +3,11 @@ id: 199
 title: "Console core: the query language (C6)"
 state: open
 kind: feature
-area: [console]
+area: [console, console-tui]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [784]
+updated: 2026-12-30
+decisions: [784, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -26,9 +26,14 @@ and `completion`.
   at the token; evaluated by the provider where S10 serves the filter, otherwise
   over one page, saying which.
 - A runner field, so Runners can open a runner's actors.
+- Host-free, in the core: both Effect UI hosts use the same parser, completion
+  and canonical text.
 
 ## Plan
 
+- After #190; #200 and every list need it. Step 2 of the map's "Order to build".
+- Degraded state (marked on screen): where S10 (#251) is missing it evaluates
+  over one page and says so.
 - Part of #187 (the umbrella).
 - Depends on: #190 (domain Schemas, the Shem client, commands, queries and the
   copy catalogue).
@@ -44,6 +49,20 @@ and `completion`.
 
 ## Done when
 
-- Unit and property tests over every form G-UI and the use cases quote.
+- **Unit:** `test/unit/query.test.ts`: parse, print and complete every form G-UI
+  and the use cases quote; errors point at the token;
+  `test/unit/query.properties.test.ts` (`Story.check`: a short budget under `npm
+  test`, the full one under `npm run properties`): over generated ASTs print
+  then parse is the identity, and the canonical text is stable.
+- **Integration:** `test/integration/query.test.ts`: each query evaluated over
+  a page from #331's throwaway `shem dev` SQLite app with the sample shop equals
+  the same filter applied to `shem actors`. Degraded: without S10 it runs over
+  one page and says so. Gain: a `describe("served filter")` block, landing with
+  #251, has the provider's filtered page equal the client-side one.
+- **System:** `test/system/web/core-query.walk.ts` and
+  `test/system/tui/core-query.frames.ts`, on #330's harness (`test/harness/`):
+  type, complete and fix a query on each host, the error pointing at its token
+  and the one-page note shown; #334 adds the pair as a parity scenario.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
+- All under `npm test` in `code/shem-console`.

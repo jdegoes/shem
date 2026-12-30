@@ -6,8 +6,8 @@ kind: feature
 area: [console-web]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [784]
+updated: 2026-12-30
+decisions: [784, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -23,19 +23,22 @@ only, with no `prefers-color-scheme` or `prefers-reduced-motion`.
 
 ## Expected
 
-- The design ticket's components on the chosen framework: status chip (glyph and
+- The design ticket's components on Effect UI: status chip (glyph and
   word), key cap, buttons, copy-as-command block, dialog shell (two widths),
   typed-confirmation field, virtualised table with cursor, sparkline,
   breadcrumb, toast, skeleton, error, unsupported and empty states.
 - Both themes, following the system's colour scheme and reduced motion; fonts
   and a glyph subset bundled.
 - A gallery page of every component and state, the base of the visual tests.
+- The web host's components, on Effect UI's `effect/ui/html` and, where it fits,
+  its headless `effect/ui/kit`; the terminal's set is #338.
 
 ## Plan
 
-- Part of #187 (the umbrella).
-- Depends on: #189 (spike Effect UI with the actor list, actor detail and live
-  tail), #188 (a design pass that makes the UI better than the mocks).
+- After #189 and #188. Step 2 of the map's "Order to build".
+- Part of #187 (the umbrella). Terminal counterpart: #338.
+- Depends on: #189 (the package on Effect UI and the first slice on both hosts),
+  #188 (a design pass that makes the UI better than the mocks).
 - Map items: C41 (`research/console-functionality.md`).
 - Guide sections: "The frame"; "Status and glyphs (both hosts, C41)"; "Focus and
   Esc" (`research/console-interaction-guide.md`).
@@ -47,7 +50,20 @@ only, with no `prefers-color-scheme` or `prefers-reduced-motion`.
 
 ## Done when
 
-- Visual tests of the gallery against the design's baselines in both themes; axe
-  clean.
+- **Unit:** `test/unit/components.test.ts`: Play tests of each component's
+  update and view (the table's cursor, the typed-confirmation field, the toast's
+  hold), and (`Story.check`: a short budget under `npm test`, the full one under
+  `npm run properties`) that each status renders glyph and word.
+- **Integration:** `test/integration/gallery.test.ts` (this ticket's file; #188
+  adds its `describe("design baselines")`): the gallery, served by the web
+  backend over #331's throwaway `shem dev` SQLite app, renders every component
+  and state; the fonts and the glyph subset come from the bundle, and no
+  request leaves loopback.
+- **System:** `test/system/web/gallery.walk.ts`: Playwright visual tests of the
+  gallery against the design's baselines in both themes, with
+  `prefers-color-scheme` and `prefers-reduced-motion` emulated (no animation
+  under reduced motion); keyboard focus reaches every component in order; an
+  axe pass (`@axe-core/playwright`) with no violation.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
+- All under `npm test` in `code/shem-console`.

@@ -6,8 +6,8 @@ kind: feature
 area: [console-web]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [741, 758, 784]
+updated: 2026-12-30
+decisions: [741, 758, 784, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -21,14 +21,25 @@ row (decision 741, never automatic); bulk hold and resume run over marked rows
 
 ## Expected
 
-- The dialog per G-UI §4.14, bulk hold and resume.
+- The dialog per G-UI §4.14 for one actor; bulk hold and resume with #222.
+- Built on Effect UI: the view in `src/web/` (`effect/ui/html`, served by `shem
+  console --web`); its Logic, Commands and Queries in the host-free core
+  (`src/core/`), shared with the terminal's #361.
 
 ## Plan
 
+- After #189; needs #208 and #254 (S13). Hold is that write (C32 "rests on
+  S13"), so the dialog ships only with it. Step 7 of the map's "Order to build"
+  (writes: C32, after C24 to C27 and C30).
+- Degraded state: on a connection whose Shem does not serve S13 (#331's
+  capability stub), Hold and Resume are shown disabled with their reason
+  ("unsupported" on the connection), the marked degraded state.
+- Bulk hold and resume land with #222, as `describe("hold")` and
+  `describe("resume")` in #222's files; this ticket does not wait for it.
+- Terminal counterpart: #361.
 - Part of #187 (the umbrella).
 - Depends on: #208 (the dialog frame, confirmation, refusals, stale guard and
-  copy as command), #254 (hold and resume an actor), #222 (the bulk dialog and
-  creating a job).
+  copy as command), #254 (hold and resume an actor).
 - Use cases it serves (`research/shem-ui-use-cases.md`), run end to end by #269:
   18, 40.
 - Map items: C32 (`research/console-functionality.md`).
@@ -46,6 +57,21 @@ row (decision 741, never automatic); bulk hold and resume run over marked rows
 
 ## Done when
 
-- Walk tests over one actor and an outage's set.
+- **Unit** (`test/unit/`): `hold.test.ts` (Story: the dialog names the
+  provider's bound on a caller's first wait; a check's proposed hold after N
+  failures in a row is only proposed, never run, decision 741; a hold and a
+  resume store no turn and do not move the actor in the list, decision 758;
+  disabled with its reason without S13).
+- **Integration** (`test/integration/`, the real Shem client through the core
+  and the web backend, against #331's throwaway `shem dev` SQLite app with the
+  sample shop): `hold.test.ts`: a held actor's inputs stay undelivered, Resume
+  delivers them in order, an operator turn passes the hold; on #331's capability
+  stub (`test/fixture/capability-stub.ts`) without S13, Hold is disabled and no
+  route is called.
+- **System** (`test/system/web/`, Playwright over the real `shem console --web`,
+  keyboard only): `hold.walk.ts`: hold and resume one actor, and the disabled
+  state on the stub connection. Use cases 18 and 40 run end to end in #269; a
+  held row is a parity scenario in #334.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
+- All under `npm test` in `code/shem-console`.

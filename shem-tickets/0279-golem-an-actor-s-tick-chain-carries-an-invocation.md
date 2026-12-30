@@ -91,15 +91,14 @@ hop's invocation is bounded and does not grow with the chain's length.
     its status is the one word left. The lease is the second exact
     end: fenced or stale once the router stops polling. So the watch
     needs no end condition of its own.
-  - **The context's growth is Golem's.** Each trigger hop inherits
-    every earlier hop's spans: +3,475 bytes a hop in IB-G1's actor
-    (43,831 to 123,756 bytes). Repro without Shem: G75,
+  - **The context's growth is Golem's.** Each trigger hop inherits every earlier
+    hop's spans: +3,475 bytes a hop in IB-G1's actor (43,831 to 123,756 bytes).
+    Repro without Shem: G75,
     `~/Documents/golem-bug-reports-2026-12-16/G75-invocation-context-grows-per-hop.md`.
-    Its trigger chain grows 1,635 bytes and 3 inherited spans a hop.
-    The same chain made with `schedule-invocation` stays flat at 892
-    bytes. It is with John; TODO ticket 282. No workaround: a
-    scheduled hop would be emulation, and slower (about 2 s a hop,
-    against the waker's paced wakes).
+    Its trigger chain grows 1,635 bytes and 3 inherited spans a hop. The same
+    chain made with `schedule-invocation` stays flat at 892 bytes. It is with
+    John; TODO ticket 282. No workaround: a scheduled hop would be emulation,
+    and slower (about 2 s a hop, against the waker's paced wakes).
 - 2026-12-27: Shem's fault was IB-G1. It took a body cut by Golem for
   the end of the call, and so waited 300 s each run. It now reads
   until all 10 echoes have arrived (`ECHOED_BY`, the same terms as

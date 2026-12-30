@@ -1,0 +1,50 @@
+---
+id: 334
+title: "Console tests: cross-host parity on the real UI"
+state: open
+kind: test
+area: [console, console-web, console-tui, tests]
+assignee: unassigned
+created: 2026-12-30
+updated: 2026-12-30
+decisions: [746, 750, 784, 915, 916]
+resolution: null
+closed_by: null
+---
+
+## Problem
+
+The mock's `console/mocks/parity.mjs` compares each web screen with the TUI
+frame that shows the same scenario: the connection, job ids, versions, turn
+numbers and tallies, the job chip, the Jobs badge, a dialog's rows and each
+action's command. With one core (decision 915) the real hosts must agree the
+same way, or a host has grown its own copy or logic.
+
+## Expected
+
+- `test/system/parity.test.ts` in `code/shem-console`: for each scenario, the
+  same fixture state is opened in the real web UI (Playwright, as #332) and the
+  real TUI (frames on Bun, as #333), and the facts each shows are extracted and
+  compared; a fact on one host and not the other fails unless the guide marks it
+  host-only.
+- The scenario list grows with the screens: each UI ticket that has both hosts
+  adds its scenarios.
+
+## Plan
+
+- After #332 and #333; needs #331 (the fixture). Step 1 of the map's "Order to
+  build": it starts with #189's first slice and #330's harness views on both
+  hosts, and each later ticket with both hosts adds its scenarios here, in a
+  named `describe` block.
+- Folds in the parity part of #268 (the mock's `parity.mjs`).
+- Part of #187 (the umbrella).
+- Guide sections: "Conventions"; "Status and glyphs (both hosts, C41)"
+  (`research/console-interaction-guide.md`).
+- Mock reference: `console/mocks/parity.mjs`.
+
+## Done when
+
+- `test/system/parity.test.ts` passes on every scenario the shipped screens
+  have, and fails on a planted mismatch (a tally drawn differently on one
+  host).
+- Under `npm test` in `code/shem-console`.

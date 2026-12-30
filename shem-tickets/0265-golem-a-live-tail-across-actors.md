@@ -6,8 +6,8 @@ kind: feature
 area: [provider-golem]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [391, 784]
+updated: 2026-12-30
+decisions: [391, 784, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -26,6 +26,14 @@ The map's "What each provider gives without new capabilities" marks it a gap
 ## Plan
 
 - Part of #187 (the umbrella).
+- Test files are proposed names. Each is added to its package's
+  `test/manifest.json` (`test`, a property file there as its `:fast` variant,
+  and `properties`); a Golem check is a `scripts/<name>.mjs` run in
+  `code/shem-golem/test.sh`'s `shared` part, on the throwaway server the suite
+  starts (never an outside server).
+- Not a numbered step of the map's "Order to build": a gain for step 2's live
+  tail, per actor on Golem without it.
+- Unblocks (needed by, or a gain for): #221, and on the terminal #365.
 - Guide sections: "States every screen handles"
   (`research/console-interaction-guide.md`).
 - Mock reference: `console/mocks/web/app.js` over `console/mocks/fixture.js`
@@ -34,7 +42,18 @@ The map's "What each provider gives without new capabilities" marks it a gap
 
 ## Done when
 
-- A test on the provider; the console's unsupported state for it removed or kept
-  as inherent.
-- The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
-  per AGENTS.md.
+- **Integration:** `scripts/events-across.mjs` in `code/shem-golem/test.sh`'s
+  `shared` part, against the throwaway Golem server the suite starts: `shem
+  events` with no actor streams the turns of several agents, each event with its
+  actor.
+- **Property:** the same script over a bounded generated set of turns across
+  agents: each event arrives once, in order per actor, with coverage over
+  interleavings.
+- **The console's capability:** a `describe("Golem tail (#265)")` block in
+  #197's `code/shem-console/test/integration/capabilities.test.ts`, landing
+  once #197 exists: the per-actor state is gone, or kept as inherent and
+  documented.
+- **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
+  its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
+  has its example and its laws, and the website's `npm test` (build and link
+  check) passes.

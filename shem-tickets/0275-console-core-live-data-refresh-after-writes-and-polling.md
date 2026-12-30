@@ -3,11 +3,11 @@ id: 275
 title: "Console core: live data, refresh after writes, and polling budgets (C40, C11)"
 state: open
 kind: feature
-area: [console]
+area: [console, console-tui]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-27
-decisions: [502, 514, 784]
+updated: 2026-12-30
+decisions: [502, 514, 784, 915, 916]
 resolution: null
 closed_by: null
 ---
@@ -29,7 +29,10 @@ No ticket owns this data layer.
 - Part of #187 (the umbrella).
 - Depends on: #190 (domain Schemas, the Shem client, commands, queries and the
   copy catalogue), #191 (`shem console --web`, the local server the browser
-  talks to).
+  talks to). #336 (the terminal host) comes after it and plugs its client Layer
+  into this ticket's Logic, so no web ticket waits on the terminal.
+- After #189 (whose live tail is its first form); before the read-only screens
+  of step 2 of the map's "Order to build".
 - Gains with (works without, and adds what each brings when it lands): #249
   (richer events).
 - Map items: C40, C11 (`research/console-functionality.md`).
@@ -41,7 +44,22 @@ No ticket owns this data layer.
 
 ## Done when
 
-- Tests: a write updates every view showing it; polling stops on Golem; a budget
-  refuses a scan past it.
+All in `code/shem-console`, run by its `npm test`; file names proposed.
+`Story.check` and `Story.explore` run a short budget under `npm test` and the
+full one under `npm run properties`.
+
+- **Unit** (`test/unit/`, #330): `live-data.test.ts`: Story tests that a write
+  invalidates every query showing it (header, band, open tab, sidebar and Checks
+  counts); the cursor holds while new rows wait; `Story.explore` over write and
+  stream orderings finds no stale view; a scan past its budget is refused before
+  it starts.
+- **Integration** (`test/integration/`, against #331's throwaway `shem dev`
+  SQLite app): `live-data.test.ts`: on the throwaway app a write made through
+  the core updates each open view; where no stream exists polling `inspect`
+  stays within its budget; with the connection set to Golem's capabilities
+  (#331's capability stub) polling is off.
+- **System**: `test/system/web/live-data.walk.ts` and
+  `test/system/tui/live-data.frames.ts`: a write made from the CLI during the
+  walk reaches the open view on each host.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
