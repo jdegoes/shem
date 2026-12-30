@@ -701,7 +701,11 @@ once, or interruption, and that an end its caller took is not kept.
 `test/trigger-at-first.mjs` checks that a bad `Trigger-At` is 400 first
 on every `POST` (a `/fn/` request while the Layer builds or after it
 failed, `/call`, every route) and that `/call` triggers a call as a
-method's route does. `test/abort-during-begin.mjs` checks that a caller
+method's route does; a refusal while the Layer builds is bounded by
+controls in the same run that need no Layer, and
+`test/trigger-at-first-mutants.mjs` requires that bound to catch a
+refusal made after the Layer's wait (ticket 326).
+`test/abort-during-begin.mjs` checks that a caller
 gone at any moment (while its call is kept or looked up, or before the
 object began) interrupts it. `test/element-count-refused.mjs` checks
 that a turn the storage refuses, applied again, numbers its element from

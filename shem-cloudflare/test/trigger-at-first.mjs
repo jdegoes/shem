@@ -6,6 +6,12 @@
 // time echoed; 400 for a method that streams), and `Prefer: respond-async` alone triggers it now. (A `/fn/` request with `Trigger-At: soon` waited 30 s for a Layer still building and was answered 503, or
 // 500 for a Layer that failed; `POST /call` never read the header, and ran a call with `Trigger-At` now.)
 //
+// TAF-CF1's bound is derived from its claim, that the refusal did not wait on the Layer: the slowest of the controls
+// before it in the same run (POST /call refused for the same header, which needs no Layer) plus their spread (ticket
+// 326; a fixed 3 s stood for it, and a refusal answered in 3154 ms on a loaded machine failed it). Its mutant
+// (`trigger-at-first-mutants.mjs`, `refusal-after-layer`): a /fn/ request's Trigger-At refused only after the Layer's
+// wait; TAF-CF1 says "it waited on the functions Layer".
+//
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
@@ -16,6 +22,9 @@ import { Miniflare } from "./miniflare-temp.mjs"
 import { tempDir } from "./temp.mjs"
 
 const dir = tempDir(join(tmpdir(), "shem-cf-taf-"))
+// (`SHEM_TAF_SRC`: the provider's source folder to bundle, test/trigger-at-first-mutants.mjs's copies; else ../src)
+const src = process.env.SHEM_TAF_SRC ?? new URL("../src", import.meta.url).pathname
+console.log(`# bundled from ${src}`)
 const worker = async (which) => {
   const source = `
 import { Effect, Layer, Schema } from "effect"
@@ -50,7 +59,7 @@ export default worker
 `
   const out = join(dir, `${which}.mjs`)
   await build({
-    stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
+    stdin: { contents: source, resolveDir: src, loader: "ts" },
     bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
     outfile: out, external: ["cloudflare:*"], logLevel: "error"
   })
@@ -80,13 +89,30 @@ try {
   await check("TAF-CF1 a /fn/ request with a bad Trigger-At while the functions Layer is still building: 400 at once, not 503 after 30 s", async () => {
     const mf = await worker("never")
     try {
-      const got = await post(mf, "/fn/usetaf", "1", { "trigger-at": "soon", prefer: "respond-async" }, 5000)
-      assert.equal(got.status, 400, JSON.stringify(got))
-      assert.equal(got.text, BAD)
-      assert.ok(got.took < 3000, `answered after ${got.took} ms`)
-      // (and with no Prefer: the header alone is checked first)
-      const alone = await post(mf, "/fn/usetaf", "1", { "trigger-at": "1" }, 5000)
-      assert.equal(alone.status, 400, JSON.stringify(alone))
+      // (its bound derived from what it claims, ticket 326: a refusal that does not wait on the functions Layer takes as
+      // long as a request in the same run that needs no Layer. Each is allowed the slowest of the controls sent before
+      // it, POST /call refused for the same header, plus their spread; one that waited on the Layer takes the Layer's
+      // wait, 30 s (FUNCTIONS_WAIT), and is cut off at the bound. The first control pays the Worker's start, so the
+      // bound holds it too; no constant stands for it)
+      const controls = []
+      const control = async () => {
+        const c = await post(mf, "/call", "not json", { "trigger-at": "soon" }, 60_000)
+        assert.ok(c.status === 400 && c.text === BAD, `the control: POST /call with a bad Trigger-At, which needs no Layer: ${JSON.stringify(c)}`)
+        controls.push(c.took)
+      }
+      await control()
+      // (with Prefer, and with no Prefer: the header alone is checked first)
+      for (const headers of [{ "trigger-at": "soon", prefer: "respond-async" }, { "trigger-at": "1" }]) {
+        await control()
+        const slowest = Math.max(...controls), bound = slowest + (slowest - Math.min(...controls))
+        const said = `${bound} ms, the slowest of ${controls.length} controls that need no Layer (${controls.join(", ")} ms) plus their spread: it waited on the functions Layer`
+        const got = await post(mf, "/fn/usetaf", "1", headers, bound)
+        assert.ok(got.timedOut !== true, `${JSON.stringify(headers)}: not answered within ${said}`)
+        assert.equal(got.status, 400, JSON.stringify(got))
+        assert.equal(got.text, BAD)
+        assert.ok(got.took <= bound, `${JSON.stringify(headers)}: answered after ${got.took} ms, past ${said}`)
+        console.log(`# TAF-CF1 ${JSON.stringify(headers)}: answered in ${got.took} ms, within ${bound} ms (controls ${controls.join(", ")} ms)`)
+      }
     } finally { await mf.dispose() }
   })
   await check("TAF-CF2 a /fn/ request with a bad Trigger-At whose functions Layer failed to build: 400, not 500", async () => {
