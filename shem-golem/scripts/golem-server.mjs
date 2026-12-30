@@ -428,7 +428,8 @@ const run = (cmd, args, env, opts = {}) => new Promise((done) => {
     say(`the server's last log lines:\n${existsSync(log) ? (serverEvents(tailOf(log, 400_000), 30) || "# | (none)") : "# | (none)"}`)
     done(1)
   }, 1_000)
-  child.once("exit", (code, sig) => { clearInterval(watch); if (!hung) { longestSilence = Math.max(longestSilence, Date.now() - last); done(code ?? (sig === null ? 1 : 128)) } })
+  // (on "close", once its output is read to its end: at "exit" its last lines may still be in the pipe, ticket 303)
+  child.once("close", (code, sig) => { clearInterval(watch); if (!hung) { longestSilence = Math.max(longestSilence, Date.now() - last); done(code ?? (sig === null ? 1 : 128)) } })
 })
 
 /** The built-in artifacts in a directory (`SHEM_GOLEM_ARTIFACTS`'s, or a data directory's). */

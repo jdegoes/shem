@@ -82,8 +82,11 @@ export const started = (module: string, tmp: string, n: number, flags: ReadonlyA
     const info = JSON.parse(readFileSync(ports, "utf8")) as Record<string, unknown>
     resume(Effect.succeed({ child, url: info.url as string, info, exited, stopped: false }))
   }, 25)
-  void exited.then((code) => {
+  // (its failure before serving, which says its first `shem:` line, on "close", once its output is read to its end: at
+  // "exit" its last lines may still be in the pipe, ticket 303)
+  child.on("close", (code, signal) => {
     if (existsSync(ports)) return
+    code = code ?? (signal === null ? -1 : 128)
     clearInterval(timer)
     resume(Effect.fail(said ?? `the application exited with code ${code} before it served`))
   })

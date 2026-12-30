@@ -45,10 +45,14 @@ const startServer = async () => {
     "--mcp-port", "0", "--ports-file", ports, "--clean", "-Y"], { cwd: dir, stdio: ["ignore", "ignore", "pipe"], detached: true })
   let said = ""
   server.stderr.on("data", (b) => { said = (said + b).slice(-20_000) })
-  const ended = new Promise((done) => server.once("exit", (code, signal) => done(code ?? signal)))
+  // (on "close", once its stderr is read to its end, said with a failure to start, ticket 303: the server leads its
+  // group, killed whole at its exit, below, so no process of it is left holding the pipe and its close comes at once)
+  const ended = new Promise((done) => server.once("close", (code, signal) => done(code ?? signal)))
   let exited
   void ended.then((e) => { exited = e })
   const kill = (signal) => { try { process.kill(-server.pid, signal) } catch { /* (gone) */ } }
+  // (its group killed at its exit: what it left running goes with it, so its close comes; nothing is judged here)
+  server.once("exit", () => kill("SIGKILL"))
   // (the command killed: the server with it)
   const onExit = () => kill("SIGKILL")
   process.once("exit", onExit)

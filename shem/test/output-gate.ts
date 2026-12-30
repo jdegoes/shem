@@ -400,7 +400,8 @@ for (let i = 0; i < checks.length; i++) {
     child.stdout.on("data", (d) => { text += String(d) })
     child.stderr.on("data", (d) => { text += String(d) })
     const kill = setTimeout(() => { killed = true; child.kill("SIGKILL") }, LIMIT_MS + 2_000)
-    child.once("exit", (code) => { clearTimeout(kill); if (code !== 0 && !killed && !text.includes("not ok")) text += `not ok - ${checks[i]![0]}\n  exited ${code}\n`; resolve({ text, killed }) })
+    // (on "close", once its output is read to its end: at "exit" its last lines may still be in the pipe, ticket 303)
+    child.once("close", (code) => { clearTimeout(kill); if (code !== 0 && !killed && !text.includes("not ok")) text += `not ok - ${checks[i]![0]}\n  exited ${code}\n`; resolve({ text, killed }) })
   })
   if (out.killed) { failed = true; console.log(`not ok - ${checks[i]![0]}\n  did not end within ${LIMIT_MS / 1000} s (killed)`) }
   else { if (out.text.includes("not ok")) failed = true; process.stdout.write(out.text) }

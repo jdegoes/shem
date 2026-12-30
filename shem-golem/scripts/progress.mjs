@@ -122,7 +122,8 @@ const watch = setInterval(() => {
 }, 1_000)
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => { stopGroup(); process.exitCode = 130 })
 child.once("error", (e) => { console.log(`not ok - ${name}: ${e.message}`); process.exit(1) })
-child.once("exit", async (code, sig) => {
+// (on "close", once its output is read to its end: at "exit" its last lines may still be in the pipe, ticket 303)
+child.once("close", async (code, sig) => {
   clearInterval(watch)
   longest = Math.max(longest, Date.now() - last)
   const exit = hung ? 124 : process.exitCode ?? code ?? 1

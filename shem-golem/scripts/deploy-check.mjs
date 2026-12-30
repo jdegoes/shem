@@ -121,6 +121,26 @@ const unexpected = (e) => {
 }
 process.on("uncaughtException", unexpected)
 process.on("unhandledRejection", unexpected)
+// (each deploy run detached, the leader of a process group of its own, and killed whole, as ticket 178's group-run
+// does: at its end what it left running goes with it, so no grandchild holds its pipe and its "close", which its
+// output is judged on, always comes, ticket 303. Out of this check's group, each is killed with it too: when it exits,
+// and when it is signalled, progress.mjs's hang stop included, golem.yaml put back)
+const deployGroups = new Set()
+const killGroup = (pid, signal = "SIGKILL") => { try { process.kill(-pid, signal) } catch { /* (the group is gone) */ } }
+const spawnGroup = (cmd, args, opts = {}) => {
+  const c = spawn(cmd, args, { ...opts, detached: true })
+  if (c.pid !== undefined) {
+    deployGroups.add(c.pid)
+    c.once("exit", () => { killGroup(c.pid); deployGroups.delete(c.pid) })
+  }
+  return c
+}
+process.on("exit", () => { for (const g of deployGroups) killGroup(g) })
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {
+  for (const g of deployGroups) killGroup(g)
+  try { writeYaml(yaml) } catch { /* not read yet */ }
+  process.exit(130)
+})
 
 const http = need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")
 const base = `${http}/shem`
@@ -383,8 +403,8 @@ const deployStarted = Date.now()
 console.log(`# deploy-check: streams under way (${results.length} requests sent), deploying`)
 try {
   const child = process.env.PLAIN
-    ? spawn("golem", ["deploy", "-Y", ...where])
-    : spawn("node", [process.env.DEPLOY ?? "scripts/deploy.mjs", ...where])
+    ? spawnGroup("golem", ["deploy", "-Y", ...where])
+    : spawnGroup("node", [process.env.DEPLOY ?? "scripts/deploy.mjs", ...where])
   // (each step the deploy says it has done is said here as it comes, a progress line: a deploy that stalls is seen in
   // the step it stalled in, and one that goes on, each step within scripts/deploy.mjs's own bounds, is not taken for a
   // hang. With four servers each running test.sh on the machine, 2026-12-14, one deploy took over 4 minutes, said
@@ -402,7 +422,8 @@ try {
   child.stderr.on("data", (d) => { err += d })
   // (and its time every 30 s, its last step with it: a step that takes minutes is not taken for a hang, said-progress.mjs)
   const stop = sayEvery("deploy-check", "the deploy", () => out.split("\n").filter((l) => l.startsWith("shem-golem deploy: ")).at(-1))
-  code = await new Promise((resolve) => child.on("exit", (c) => resolve(c ?? 1)))
+  // (on "close", once its output is read to its end: at "exit" its last lines may still be in the pipe, ticket 303)
+  code = await new Promise((resolve) => child.on("close", (c) => resolve(c ?? 1)))
   stop()
 }
 finally { writeYaml(yaml) }
@@ -937,7 +958,7 @@ const deployOnce = async (env, onLine = () => {}, limit = 300_000) => {
   const t = Date.now()
   let text = "", rest = "", signalled, made
   try {
-    const child = spawn("node", ["scripts/deploy.mjs", ...where], { env: { ...process.env, ...env } })
+    const child = spawnGroup("node", ["scripts/deploy.mjs", ...where], { env: { ...process.env, ...env } })
     const kill = (signal) => { signalled ??= Date.now(); child.kill(signal) }
     killDeploy = kill
     child.stderr.on("data", (d) => { text += d })
@@ -951,9 +972,11 @@ const deployOnce = async (env, onLine = () => {}, limit = 300_000) => {
         onLine(l, kill)
       }
     })
-    const killer = setTimeout(() => child.kill("SIGKILL"), limit)
+    // (a hung deploy killed whole, its group: a grandchild left would hold the pipe, ticket 303)
+    const killer = setTimeout(() => killGroup(child.pid), limit)
     const stop = sayEvery("deploy-check", "a forward deploy", () => text.split("\n").map((l) => l.trim()).filter(Boolean).at(-1))
-    const code = await new Promise((resolve) => child.on("exit", (c, s) => resolve(c ?? s)))
+    // (on "close", once its output is read to its end: at "exit" its last lines may still be in the pipe, ticket 303)
+    const code = await new Promise((resolve) => child.on("close", (c, s) => resolve(c ?? s)))
     stop()
     const ended = Date.now()
     clearTimeout(killer)
