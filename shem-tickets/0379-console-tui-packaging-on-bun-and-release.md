@@ -32,8 +32,8 @@ are supported. The package's Effect version and the web bundle are #273's.
 - Supported platforms named and tested: macOS and Linux, arm64 and x64, with
   OpenTUI's native binary for each pulled in by the package's dependencies;
   others refused with a message, not a crash. Each is tested by a CI job of
-  #335's workflow, one per platform: macOS arm64 (`macos-14`), macOS x64
-  (`macos-13`), Linux x64 (`ubuntu-24.04`) and Linux arm64
+  #335's workflow, one per platform: macOS arm64 (`macos-15`), macOS x64
+  (`macos-15-intel`), Linux x64 (`ubuntu-24.04`) and Linux arm64
   (`ubuntu-24.04-arm`).
 - Node 26.4+ with `--experimental-ffi` left as a later option, documented, not
   required.
@@ -67,7 +67,7 @@ are supported. The package's Effect version and the web bundle are #273's.
   install of the packed package (`npm pack`) into a temporary folder runs `shem
   console` against a throwaway app and draws Overview's first frame at 80×24.
 - **CI:** #335's workflow runs this ticket's three files on each of the four
-  platform jobs (`macos-14`, `macos-13`, `ubuntu-24.04`, `ubuntu-24.04-arm`),
+  platform jobs (`macos-15`, `macos-15-intel`, `ubuntu-24.04`, `ubuntu-24.04-arm`),
   and the ticket closes when all four pass.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document the
   Bun requirement and the platforms, per AGENTS.md.

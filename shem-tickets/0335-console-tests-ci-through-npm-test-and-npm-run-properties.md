@@ -34,7 +34,7 @@ machine.
   own PIDs and their descendants).
 - A workflow in `code/.github/workflows/console.yml` installs Node, Bun 1.3.14
   or later and Playwright's browsers (`npx playwright install`) and runs both
-  scripts, on a matrix of `macos-14` (arm64), `macos-13` (x64), `ubuntu-24.04`
+  scripts, on a matrix of `macos-15` (arm64), `macos-15-intel` (x64), `ubuntu-24.04`
   (x64) and `ubuntu-24.04-arm` (arm64), #379's platforms; `code/test-all.mjs`
   includes the package.
 - `code/README.md` lists the package and how to run its tests.
@@ -86,3 +86,14 @@ machine.
   2. dispatch it again with the `plant` input naming a tier, which sets
      `SHEM_CONSOLE_PLANT`, and check it is red;
   3. close this ticket.
+- 2026-12-30: the matrix's macOS labels were retired: GitHub's runner list
+  (docs.github.com, Actions reference, GitHub-hosted runners, read
+  2026-12-30) offers `macos-15` and `macos-15-intel`, not `macos-14` or
+  `macos-13`, so a job asking for those would never start. The matrix is
+  now `macos-15` (arm64), `macos-15-intel`, `ubuntu-24.04` and
+  `ubuntu-24.04-arm`.
+- 2026-12-30: the Console run the sync started (52826960427) has sat
+  queued since about 18:11Z, with every other Actions run on jdegoes/shem,
+  Pages included, during GitHub's open incident "Run start delays for
+  Actions runners" (Actions: degraded performance). Still blocked; the
+  steps above run once runners start.
