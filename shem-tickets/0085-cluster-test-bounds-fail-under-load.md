@@ -90,3 +90,7 @@ change keeps its mutant.
   repeat runs loaded the machine. A bare interrupt is no verdict: the
   timeout is to fail naming what it waited on and what it last saw, as
   DR-10 does, and its 120 s bound is to be derived. Not listed.
+- 2026-12-30: TOC2's step (its timeout and interrupt failing in words
+  naming what it waited on and what it last saw, its bound derived)
+  moved to ticket 387, filed after TOC2's second bare interrupt
+  (t315-land9), the coordinator.
