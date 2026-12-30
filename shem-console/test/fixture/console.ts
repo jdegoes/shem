@@ -7,12 +7,14 @@ import type { Dev } from "./shem-dev.ts"
 export interface WebConsole {
   readonly url: string
   readonly origin: string
+  readonly pid: number
   readonly log: () => string
   readonly stop: () => Promise<void>
 }
 
-/** `shem console --web --json` over `dev`: once it prints its URL. */
-export const startWebConsole = async (dev: Dev): Promise<WebConsole> => {
+/** `shem console --web --json` over `dev` (or anything with a URL and a token: the capability stub in front of one),
+ *  once it prints its URL. */
+export const startWebConsole = async (dev: Pick<Dev, "url" | "token">): Promise<WebConsole> => {
   const args = [SHEM_BIN, "console", "--web", "--json", "--app", APP, "--url", dev.url,
     ...(dev.token === undefined ? [] : ["-H", `Authorization: Bearer ${dev.token}`])]
   const child: ChildProcess = spawn(NODE, args, {
@@ -29,5 +31,5 @@ export const startWebConsole = async (dev: Dev): Promise<WebConsole> => {
       if (line !== undefined) { clearTimeout(timer); resolve(JSON.parse(line) as { url: string; origin: string }) }
     })
   })
-  return { ...opened, log: () => `${out}\n${err}`, stop: () => stopTree(child) }
+  return { ...opened, pid: child.pid!, log: () => `${out}\n${err}`, stop: () => stopTree(child) }
 }

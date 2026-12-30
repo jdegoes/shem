@@ -1,14 +1,14 @@
 ---
 id: 331
 title: "Console tests: the integration fixture, a throwaway shem dev SQLite app with the sample shop and its incident"
-state: open
+state: closed
 kind: test
 area: [console, tests]
-assignee: unassigned
+assignee: console-infra
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [496, 736, 784, 915, 916]
-resolution: null
+decisions: [496, 736, 784, 915, 916, 926]
+resolution: fixed
 closed_by: null
 ---
 
@@ -78,3 +78,18 @@ application and its incident"). Nothing starts one for the console today.
   `test/system/tui/fixture.frames.ts`): each host opens on the open variant and
   on the gated one, and on the stub playing an older Shem.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-30: built (decision 926). Unit:
+  `test/unit/capability-stub.test.ts`. Integration:
+  `test/integration/fixture.test.ts` (side by side, a planted failure
+  that still stops its tree and removes its folder, the gated variant,
+  the shop's laws) and `test/integration/commands.test.ts` (each screen's
+  printed command run by a shell, with a quoted key). System:
+  `test/system/web/fixture.walk.ts` and
+  `test/system/tui/fixture.frames.ts` (open, gated, and the stub as a Shem
+  without events). The shop seed is the fixture's own until #270 lands its
+  sample app. A failing vitest test prints its server's log
+  (`test/fixture/vitest-log.ts`). The walk found that the web palette's
+  field never took the focus, and that is fixed.

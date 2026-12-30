@@ -1,0 +1,130 @@
+// The capability stub (ticket 331, decision 916): a recorded table of what a given Shem version or provider serves
+// (its routes, capabilities and version), served in front of the real SQLite fixture, so a test shows an older Shem or
+// a provider's own form (Golem, Cluster, Cloudflare) without that provider. A route the table records as `forward`
+// goes to the real app; one it records with an answer gets that answer; any other is refused as that version would.
+//
+// Where each table comes from:
+// - `shem-sqlite`: what `shem dev` on SQLite serves today (code/shem/src/shem/Http.ts), forwarded as it is;
+// - `shem-cluster`, `shem-cloudflare`: the same routes, with `GET /<actor>/<key>/history` answered by the 501 body
+//   each provider's router gives (Http.ts's `historyOne`, copied);
+// - `shem-golem`: the same routes, the history answered in Golem's page form, `{"turns", "next"}` (an empty page;
+//   the shape is `historyPageFrom`'s in shem/src/shem/internal/inspection.ts);
+// - `shem-before-events`: an older Shem, before the events stream: `GET /?events` and the history route are not
+//   routes, so they answer Shem's 404 (`{"error": "no route ..."}`). Inferred from the history of Http.ts, not
+//   recorded from a build of that version.
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+import type { AddressInfo } from "node:net"
+import { Readable } from "node:stream"
+import { Schema } from "effect"
+
+export const Answer = Schema.Union([
+  Schema.Literal("forward"),
+  Schema.Struct({ status: Schema.Number, body: Schema.Json })
+])
+export type Answer = typeof Answer.Type
+
+export const Route = Schema.Struct({
+  /** A route's name, as tests and the console's capabilities name it. */
+  name: Schema.String,
+  method: Schema.Literals(["GET", "POST"]),
+  /** The path and query it matches, as a regular expression over `pathname + search`. */
+  match: Schema.String,
+  answer: Answer
+})
+export type Route = typeof Route.Type
+
+export const Table = Schema.Struct({
+  id: Schema.String,
+  version: Schema.String,
+  provider: Schema.Literals(["sqlite", "memory", "golem", "effect-cluster", "cloudflare"]),
+  capabilities: Schema.Array(Schema.String),
+  routes: Schema.Array(Route),
+  /** How it refuses a route it does not have. */
+  refuse: Schema.Struct({ status: Schema.Number, body: Schema.Json })
+})
+export type Table = typeof Table.Type
+
+const LIST = { name: "list", method: "GET", match: "^/[^/?]+(\\?(?!events).*)?$", answer: "forward" } as const
+const INSPECT = { name: "inspect", method: "GET", match: "^/[^/?]+/[^/?]+$", answer: "forward" } as const
+const EVENTS = { name: "events", method: "GET", match: "^/\\?events(&.*)?$", answer: "forward" } as const
+const CALL = { name: "call", method: "POST", match: "^/[^/?]+/[^/?]+/[^/?]+$", answer: "forward" } as const
+const history = (answer: Answer) => ({ name: "history", method: "GET", match: "^/[^/?]+/[^/?]+/history(\\?.*)?$", answer }) as const
+const unsupported = (error: string) => ({ status: 501, body: { error, unsupported: "history", instead: "shem inspect" } })
+const NOT_A_ROUTE = { status: 404, body: { error: "no route for this path" } }
+const CAPABILITIES = ["list", "inspect", "events", "call"]
+
+export const TABLES: ReadonlyArray<Table> = [
+  {
+    id: "shem-sqlite", version: "0.1.0", provider: "sqlite", capabilities: CAPABILITIES,
+    routes: [LIST, INSPECT, EVENTS, CALL, history("forward")], refuse: NOT_A_ROUTE
+  },
+  {
+    id: "shem-cluster", version: "0.1.0", provider: "effect-cluster", capabilities: CAPABILITIES,
+    routes: [LIST, INSPECT, EVENTS, CALL, history(unsupported("the Effect Cluster provider keeps no history of an actor's turns: its message storage holds an actor's inputs only until Shem's collector deletes them (RETENTION, an hour), and none of its states"))],
+    refuse: NOT_A_ROUTE
+  },
+  {
+    id: "shem-cloudflare", version: "0.1.0", provider: "cloudflare", capabilities: CAPABILITIES,
+    routes: [LIST, INSPECT, EVENTS, CALL, history(unsupported("a Cloudflare Durable Object keeps no history of an actor's turns, only its latest snapshot"))],
+    refuse: NOT_A_ROUTE
+  },
+  {
+    id: "shem-golem", version: "0.1.0", provider: "golem", capabilities: [...CAPABILITIES, "history"],
+    routes: [LIST, INSPECT, EVENTS, CALL, history({ status: 200, body: { turns: [], next: null } })], refuse: NOT_A_ROUTE
+  },
+  {
+    id: "shem-before-events", version: "0.0.9", provider: "sqlite", capabilities: ["list", "inspect", "call"],
+    routes: [LIST, INSPECT, CALL], refuse: NOT_A_ROUTE
+  }
+]
+
+export const tableOf = (id: string): Table => {
+  const t = TABLES.find((x) => x.id === id)
+  if (t === undefined) throw new Error(`no recorded table "${id}": ${TABLES.map((x) => x.id).join(", ")}`)
+  return t
+}
+
+/** What `table` does with a request: the route it matches and its answer, or its refusal. */
+export const answerOf = (table: Table, method: string, pathAndQuery: string): { readonly route: string | null; readonly answer: Answer } => {
+  for (const r of table.routes) if (r.method === method && new RegExp(r.match).test(pathAndQuery)) return { route: r.name, answer: r.answer }
+  return { route: null, answer: table.refuse }
+}
+
+export interface Stub { readonly url: string; readonly table: Table; readonly close: () => Promise<void> }
+
+/** `table` served on loopback in front of `upstream` (the real app), every forwarded request with `headers`. */
+export const startStub = async (table: Table, upstream: string, headers: Readonly<Record<string, string>> = {}): Promise<Stub> => {
+  const send = (res: ServerResponse, status: number, body: unknown) => {
+    res.writeHead(status, { "content-type": "application/json", "x-shem-stub": table.id })
+    res.end(JSON.stringify(body))
+  }
+  const forward = async (req: IncomingMessage, res: ServerResponse, path: string) => {
+    const controller = new AbortController()
+    res.on("close", () => controller.abort())
+    const chunks: Array<Buffer> = []
+    for await (const c of req) chunks.push(c as Buffer)
+    let r: Response
+    try {
+      r = await fetch(`${upstream}${path}`, {
+        method: req.method!, signal: controller.signal,
+        headers: { ...(req.headers["content-type"] === undefined ? {} : { "content-type": req.headers["content-type"] }), accept: req.headers.accept ?? "application/json", ...headers, ...(req.headers.authorization === undefined ? {} : { authorization: req.headers.authorization }) },
+        ...(chunks.length === 0 ? {} : { body: Buffer.concat(chunks) })
+      })
+    } catch (e) { return send(res, 502, { error: String(e) }) }
+    res.writeHead(r.status, { "content-type": r.headers.get("content-type") ?? "application/json", "x-shem-stub": table.id })
+    if (r.body === null) return res.end()
+    res.flushHeaders()
+    Readable.fromWeb(r.body as never).on("error", () => res.destroy()).pipe(res)
+  }
+  const server = createServer((req, res) => {
+    const path = req.url ?? "/"
+    const { answer } = answerOf(table, req.method ?? "GET", path)
+    if (answer === "forward") return void forward(req, res, path)
+    send(res, answer.status, answer.body)
+  })
+  await new Promise<void>((go) => server.listen(0, "127.0.0.1", () => go()))
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, table,
+    close: () => new Promise((go) => { server.closeAllConnections(); server.close(() => go()) })
+  }
+}

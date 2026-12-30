@@ -1,0 +1,71 @@
+// Ticket 331, integration: every command the core prints (copy as command, C37) runs against the fixture, as a
+// shell runs the printed line, and does what its screen said; untrusted keys are shell-quoted (the shop's keys hold
+// quotes and braces). Other tickets extend this file with a named `describe` block (decision 916).
+import { afterAll, assert, beforeAll, describe, it } from "vitest"
+import { execFileSync, spawn } from "node:child_process"
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { actorEventsCommand, commandsFor, shellQuote } from "../../src/core/commands.ts"
+import { Screen } from "../../src/core/console.ts"
+import { type Dev, NODE, orderKey, PACKAGE, SHEM_BIN, startDev, stopTree } from "../fixture/shem-dev.ts"
+import { printLogOnFailure } from "../fixture/vitest-log.ts"
+
+let dev: Dev, bin: string
+beforeAll(async () => {
+  dev = await startDev({ seed: "shop" })
+  // (`shem` on the PATH, as a person has it: the package's own CLI)
+  bin = mkdtempSync(join(tmpdir(), "shem-console-bin-"))
+  writeFileSync(join(bin, "shem"), `#!/bin/sh\nexec ${shellQuote(NODE)} ${shellQuote(SHEM_BIN)} "$@"\n`)
+  chmodSync(join(bin, "shem"), 0o755)
+}, 180_000)
+afterAll(async () => { await dev?.stop(); rmSync(bin, { recursive: true, force: true }) }, 30_000)
+printLogOnFailure(() => [dev])
+
+/** The printed line, run by a shell. */
+const sh = (line: string) => execFileSync("/bin/sh", ["-c", line], { cwd: PACKAGE, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+const connection = () => ({ url: dev.url, types: dev.types })
+
+describe("copy as command: the screens' commands", () => {
+  it("shellQuote keeps a safe word bare and makes any other one word", () => {
+    assert.strictEqual(shellQuote("create:abc-1"), "create:abc-1")
+    for (const v of [`arg:{"id":"o-1"}`, "it's", "a b", "$HOME", "", "`x`", "a\nb"])
+      assert.strictEqual(execFileSync("/bin/sh", ["-c", `printf %s ${shellQuote(v)}`], { encoding: "utf8" }), v, v)
+  })
+
+  it("the list's commands list each type's actors, as the list shows them", () => {
+    const lines = commandsFor(Screen.Actors(), connection())
+    assert.strictEqual(lines.length, dev.types.length)
+    for (const [i, type] of dev.types.entries()) {
+      const out = JSON.parse(sh(`${lines[i]} --json`)) as { actors: ReadonlyArray<{ key: string }> }
+      const page = (JSON.parse(dev.shem(["actors", type, "--json"])) as { actors: ReadonlyArray<{ key: string }> })
+      assert.deepStrictEqual(out.actors.map((a) => a.key), page.actors.map((a) => a.key), type)
+    }
+  })
+
+  it("the detail's command, with a key holding quotes and braces, inspects that actor", () => {
+    const key = orderKey("o-48213")
+    const [line] = commandsFor(Screen.Actor({ type: "order", key }), connection())
+    assert.include(line, `'arg:{"id":"o-48213"}'`, "the key is quoted")
+    const d = JSON.parse(sh(`${line} --json`)) as { key: string; state: { id: string } }
+    assert.strictEqual(d.key, key)
+    assert.strictEqual(d.state.id, "o-48213")
+  })
+
+  it("the tail's commands follow the events: a call made meanwhile is printed", async () => {
+    const key = orderKey("o-51000")
+    for (const line of [commandsFor(Screen.Events(), connection())[0]!, actorEventsCommand("order", key, connection())]) {
+      const child = spawn("/bin/sh", ["-c", `${line} --limit 2`], { cwd: PACKAGE, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+      let out = ""
+      child.stdout.on("data", (b) => { out += b })
+      try {
+        await new Promise((go) => setTimeout(go, 1500))
+        await dev.post(`/order/${encodeURIComponent(key)}/add`, { sku: "tea", qty: 1, price: "1.50" })
+        const code = await new Promise<number | null>((go) => child.on("exit", go))
+        assert.strictEqual(code, 0, `${line}: ${out}`)
+        const events = out.trim().split("\n").map((l) => JSON.parse(l) as { actor: string; key: string; method?: string })
+        assert.isTrue(events.some((e) => e.actor === "order" && e.key === key && e.method === "add"), `${line}: ${out}`)
+      } finally { await stopTree(child) }
+    }
+  }, 60_000)
+})

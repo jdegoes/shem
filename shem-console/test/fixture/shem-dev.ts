@@ -9,13 +9,15 @@
 // Runs under Node (vitest) and Bun (the TUI's frames). The server's log is kept and given to a failing test.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 export const PACKAGE = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
 export const APP = join(PACKAGE, "test", "fixture", "app", "app.ts")
+/** The sample shop (the second seed): test/fixture/shop/app.ts. */
+export const SHOP_APP = join(PACKAGE, "test", "fixture", "shop", "app.ts")
 export const SHEM_BIN = join(PACKAGE, "node_modules", "shem", "bin", "shem.mjs")
 /** The Node that runs `shem` (under Bun, `process.execPath` is Bun's). */
 export const NODE = process.env.SHEM_CONSOLE_NODE ?? (process.versions.bun === undefined ? process.execPath : "node")
@@ -27,7 +29,14 @@ export interface Dev {
   readonly token: string | undefined
   readonly headers: Readonly<Record<string, string>>
   readonly dir: string
+  /** The module it serves. */
+  readonly app: string
+  /** The actor types of that module. */
+  readonly types: ReadonlyArray<string>
+  /** The shop seed's record (the shop only). */
+  readonly shop: ShopSeed | undefined
   readonly log: () => string
+  readonly pid: number
   /** A call through the app's HTTP surface, as `shem call` sends it. */
   readonly post: (path: string, body: unknown) => Promise<unknown>
   /** `shem <args>` against this server, its stdout. */
@@ -66,17 +75,47 @@ export const stopTree = async (child: ChildProcess, graceMs = 5000) => {
 
 export interface StartOptions {
   readonly gated?: boolean
-  /** Counters and carts to create before handing the server over. */
-  readonly seed?: { readonly counters: number; readonly carts: number }
+  /** The two-type app's counters and carts to create before handing the server over (default 3 and 2), or the sample
+   *  shop with its incident. */
+  readonly seed?: { readonly counters: number; readonly carts: number } | "shop"
 }
+
+/** What the shop seed did, by order id. */
+export interface ShopSeed {
+  readonly orders: ReadonlyArray<string>
+  readonly defectsOnV14: ReadonlyArray<string>
+  readonly paidOnV14: ReadonlyArray<string>
+  readonly fixedOnV15: ReadonlyArray<string>
+  readonly defectsOnV15: ReadonlyArray<string>
+}
+
+/** An order's key as Shem prints it: the constructor's argument. */
+export const orderKey = (id: string) => `arg:${JSON.stringify({ id })}`
+
+/** The shop's orders: 23 that v13 wrote (two of them with a total of ""), and 7 that v14 wrote. */
+export const SHOP = (() => {
+  const legacy = ["o-48213", "o-50117", "o-49917", ...Array.from({ length: 20 }, (_, i) => `o-${48300 + i * 7}`)]
+  const fresh = Array.from({ length: 7 }, (_, i) => `o-${51000 + i}`)
+  return { legacy, empty: ["o-50117", "o-49917"], fresh }
+})()
 
 export const startDev = async (options: StartOptions = {}): Promise<Dev> => {
   const dir = mkdtempSync(join(tmpdir(), "shem-console-dev-"))
   const ports = join(dir, "ports.json")
+  const shop = options.seed === "shop"
+  const app = shop ? SHOP_APP : APP
+  // (the shop's version file, alone in a folder dev watches: writing it reloads the module, a deploy of new code)
+  const versions = join(dir, "version")
+  const versionFile = join(versions, "version")
+  if (shop) { mkdirSync(versions); writeFileSync(versionFile, "v13\n") }
   const token = options.gated === true ? randomBytes(18).toString("base64url") : undefined
-  const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? dir, ...(token === undefined ? {} : { SHEM_CONSOLE_TEST_TOKEN: token }) }
-  const args = [SHEM_BIN, "dev", "--app", APP, "--store", join(dir, "store.db"), "--port", "0", "--ports-file", ports,
-    "--watch", dirname(APP), ...(options.gated === true ? ["--host", "0.0.0.0"] : [])]
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? dir,
+    ...(token === undefined ? {} : { SHEM_CONSOLE_TEST_TOKEN: token }),
+    ...(shop ? { SHEM_CONSOLE_SHOP_VERSION: versionFile } : {})
+  }
+  const args = [SHEM_BIN, "dev", "--app", app, "--store", join(dir, "store.db"), "--port", "0", "--ports-file", ports,
+    "--watch", shop ? versions : dirname(APP), ...(options.gated === true ? ["--host", "0.0.0.0"] : [])]
   const child = spawn(NODE, args, { cwd: PACKAGE, env, stdio: ["ignore", "pipe", "pipe"] })
   let log = ""
   child.stdout!.on("data", (b) => { log += b })
@@ -92,35 +131,94 @@ export const startDev = async (options: StartOptions = {}): Promise<Dev> => {
     const headers: Record<string, string> = token === undefined ? {} : { authorization: `Bearer ${token}` }
     // (the module loads in a serve of its own behind dev's port: wait until a listing answers)
     for (const until = Date.now() + 60_000; ; await sleep(50)) {
-      const r = await fetch(`${url}/counter?limit=1`, { headers }).catch(() => undefined)
+      const r = await fetch(`${url}/${shop ? "order" : "counter"}?limit=1`, { headers }).catch(() => undefined)
       if (r !== undefined && r.status === 200) break
       if (exited || Date.now() > until) throw new Error(`shem dev did not answer: ${r?.status}\n${log}`)
     }
     if (token !== undefined) {
-      const bare = await fetch(`${url}/counter?limit=1`)
+      const bare = await fetch(`${url}/${shop ? "order" : "counter"}?limit=1`)
       if (bare.status !== 401 && bare.status !== 403) throw new Error(`the gated variant answered ${bare.status} without its token`)
     }
     const post = async (path: string, body: unknown) => {
-      const r = await fetch(`${url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+      const r = await fetch(`${url}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) })
       const text = await r.text()
       if (r.status !== 200) throw new Error(`POST ${path} answered ${r.status}: ${text}`)
       return JSON.parse(text) as unknown
     }
     const seed = options.seed ?? { counters: 3, carts: 2 }
-    for (let i = 0; i < seed.counters; i++) {
+    const shopSeed = seed === "shop" ? await seedShop(url, headers, post, versionFile, () => log, () => exited) : undefined
+    if (seed !== "shop") for (let i = 0; i < seed.counters; i++) {
       const { key } = await post("/counter", { start: i * 10 }) as { key: string }
       await post(`/counter/${encodeURIComponent(key)}/add`, { by: 1 })
     }
-    for (let i = 0; i < seed.carts; i++) {
+    if (seed !== "shop") for (let i = 0; i < seed.carts; i++) {
       const { key } = await post("/cart", { owner: `owner-${i}` }) as { key: string }
       await post(`/cart/${encodeURIComponent(key)}/put`, { sku: `sku-${i}`, qty: i + 1 })
     }
     const shem = (more: ReadonlyArray<string>) =>
       execFileSync(NODE, [SHEM_BIN, ...more, "--url", url, ...(token === undefined ? [] : ["-H", `Authorization: Bearer ${token}`])],
         { cwd: PACKAGE, env, encoding: "utf8" })
-    return { url, token, headers, dir, log: () => log, post, shem, stop }
+    return {
+      url, token, headers, dir, app, types: shop ? ["order", "payment", "inventory", "shipment"] : ["counter", "cart"], shop: shopSeed,
+      log: () => log, pid: child.pid!, post, shem, stop
+    }
   } catch (e) {
     await stop()
     throw e
   }
+}
+
+/** `fn` over a fresh `shem dev`, stopped (its PID and descendants) and its folder removed however `fn` ends. */
+export const withDev = async <A>(options: StartOptions, fn: (dev: Dev) => Promise<A>): Promise<A> => {
+  const dev = await startDev(options)
+  try { return await fn(dev) } finally { await dev.stop() }
+}
+
+/** A call that may be a defect: its HTTP answer, unread. */
+const attempt = async (url: string, path: string, headers: Readonly<Record<string, string>>, body: unknown) => {
+  const r = await fetch(`${url}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) })
+  return { status: r.status, body: await r.text() }
+}
+
+/** The shop's incident, made by real calls: v13 writes 23 orders' totals as strings (two as ""), v14 writes 7 as
+ *  cents and pays all 30 (the 23 are defects), v15 retries the 23 (21 pay; the two "" are defects again). Each order
+ *  paid gets a payment charged and a shipment packed; each line reserves stock in the inventory. */
+const seedShop = async (
+  url: string, headers: Readonly<Record<string, string>>, post: (path: string, body: unknown) => Promise<unknown>,
+  versionFile: string, log: () => string, exited: () => boolean
+): Promise<ShopSeed> => {
+  const path = (type: string, key: string, method: string) => `/${type}/${encodeURIComponent(key)}/${method}`
+  const reloadTo = async (version: string) => {
+    const before = (log().match(/reloaded in/g) ?? []).length
+    writeFileSync(versionFile, `${version}\n`)
+    for (const until = Date.now() + 60_000; (log().match(/reloaded in/g) ?? []).length <= before; await sleep(25))
+      if (exited() || Date.now() > until) throw new Error(`shem dev did not reload to ${version}:\n${log()}`)
+  }
+  const line = (id: string, i: number) => ({ sku: `sku-${i % 5}`, qty: 1 + (i % 3), price: SHOP.empty.includes(id) ? "" : `${19 + (i % 7)}.99` })
+  const add = async (ids: ReadonlyArray<string>) => {
+    for (const [i, id] of ids.entries()) {
+      const l = line(id, i)
+      await post(path("order", orderKey(id), "add"), l)
+      await post(path("inventory", "arg:", "reserve"), { sku: l.sku, qty: l.qty })
+    }
+  }
+  const pay = async (ids: ReadonlyArray<string>) => {
+    const ok: Array<string> = [], defect: Array<string> = []
+    for (const id of ids) {
+      const r = await attempt(url, path("order", orderKey(id), "pay"), headers, {})
+      if (r.status === 200) {
+        ok.push(id)
+        await post(path("payment", `arg:${JSON.stringify({ order: id })}`, "charge"), { amount: JSON.parse(r.body) as number })
+        await post(path("shipment", `arg:${JSON.stringify({ order: id })}`, "pack"), {})
+      } else defect.push(id)
+    }
+    return { ok, defect }
+  }
+  await add(SHOP.legacy)
+  await reloadTo("v14")
+  await add(SHOP.fresh)
+  const v14 = await pay([...SHOP.legacy, ...SHOP.fresh])
+  await reloadTo("v15")
+  const v15 = await pay(v14.defect)
+  return { orders: [...SHOP.legacy, ...SHOP.fresh], defectsOnV14: v14.defect, paidOnV14: v14.ok, fixedOnV15: v15.ok, defectsOnV15: v15.defect }
 }

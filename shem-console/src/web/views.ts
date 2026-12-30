@@ -3,10 +3,11 @@
  * Everything shown comes from the core's screens and copy; these place it in the page and add the browser's keys.
  * The look is the tokens' stylesheet (`style.ts`); a view adds only its class names, a status's as `s-<status>`.
  */
-import { Html, HtmlSubscription } from "effect/ui/html"
+import { UiSchema } from "effect/ui"
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
 import { ActorDetailLogic, ActorDetailMessage } from "../core/actor-detail.ts"
 import { ActorListLogic } from "../core/actor-list.ts"
-import { ConsoleLogic, ConsoleMessage, crumbOf, top } from "../core/console.ts"
+import { ConsoleLogic, ConsoleMessage, crumbOf, reduce, top } from "../core/console.ts"
 import { copy } from "../core/copy.ts"
 import { EventTailLogic } from "../core/event-tail.ts"
 import { detailKeys, frameKeys, type HostKeys, keyTable, listKeys, stateKeys, tailKeys } from "../core/keys.ts"
@@ -78,8 +79,19 @@ export const WebActorDetail = Html.component(ActorDetailLogic).make({
   }
 })
 
-export const WebConsole = Html.component(ConsoleLogic).make({
-  subscriptions: () => [HtmlSubscription.shortcuts(keyTable(frameKeys, webKeys))],
+/** The palette's field: `:` opens the palette and focuses it (a field added after load does not take `autofocus`). */
+const PaletteField = Html.ref("PaletteField", "input")
+const WebMessage = UiSchema.TaggedEnum({ PressedPalette: {}, FocusedPalette: {} })
+
+export const WebConsole = Html.component(ConsoleLogic, { message: WebMessage }).make({
+  update: {
+    PressedPalette: ($) => $.set(reduce($.model, ConsoleMessage.OpenedPalette())).run(HtmlCommand.focus(PaletteField, () => WebMessage.FocusedPalette())),
+    FocusedPalette: ($) => $.model
+  },
+  subscriptions: () => [HtmlSubscription.shortcuts([
+    ...keyTable(frameKeys.filter((k) => k.key !== ":"), webKeys),
+    { key: webKeys[":"].key, message: WebMessage.PressedPalette() }
+  ])],
   view: (h, model) => {
     const screen = top(model)
     const rows = Math.max(5, model.height - 8)
@@ -109,7 +121,7 @@ export const WebConsole = Html.component(ConsoleLogic).make({
                 .map(([k, label]) => h.li.key(k).class("kh").children(h.kbd(k), label))))
           : h.form.on("submit", ConsoleMessage.SubmittedPalette()).children(
             h.label(copy.palette.prompt,
-              h.input.attrs({ "aria-label": copy.frame.paletteField, autofocus: "" }).value(model.palette)
+              h.input.ref(PaletteField).attrs({ "aria-label": copy.frame.paletteField }).value(model.palette)
                 .on("input", ({ value }) => ConsoleMessage.ChangedPalette({ text: value }))))
       )
     )
