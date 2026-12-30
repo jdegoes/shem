@@ -7,7 +7,7 @@ area: [console, console-web, console-tui]
 assignee: unassigned
 created: 2026-12-27
 updated: 2026-12-30
-decisions: [381, 784, 915, 916]
+decisions: [381, 784, 915, 916, 923]
 resolution: null
 closed_by: null
 ---
@@ -56,3 +56,7 @@ File names proposed, in `code/shem-console`, under `npm test`.
 - **System** (`test/system/web/offline.walk.ts`): Playwright with every
   non-loopback request blocked walks the first slice in that offline install.
 - `code/README.md` and `scripts/push-shem.sh` cover the package.
+- **Platforms** (open from #189, decision 923): the terminal host runs and
+  meets #189's timing budgets on Linux (Bun) and on Node 26.4+ (macOS and
+  Linux), measured in CI or on a machine that has them, with the numbers
+  added to `research/console-ui-architecture.md`.
