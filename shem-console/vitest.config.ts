@@ -19,7 +19,9 @@ export default defineConfig({
         }
       },
       // parity between the hosts (ticket 334): the web in Playwright, the terminal on Bun (test/system/parity-tui.ts)
-      { test: { name: "parity", include: ["test/system/parity.test.ts"], testTimeout: 180_000, hookTimeout: 180_000, fileParallelism: false } }
+      { test: { name: "parity", include: ["test/system/parity.test.ts", "test/system/planted-parity.test.ts"], testTimeout: 180_000, hookTimeout: 180_000, fileParallelism: false } },
+      // the acceptance tests that are ready (#269, #380): none yet, beside the tier's planted failure (ticket 335)
+      { test: { name: "acceptance", include: ["test/acceptance/**/*.test.ts"], testTimeout: 600_000, hookTimeout: 180_000, fileParallelism: false } }
     ]
   }
 })

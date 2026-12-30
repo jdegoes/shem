@@ -1,0 +1,64 @@
+# Shem Console's tests (code/shem-console): `npm test` (unit, integration, the web walks in Chromium, the terminal's
+# frames on Bun, parity, acceptance) and `npm run properties` (the full budgets, the timing budgets, the walks on
+# Firefox and WebKit), on #379's platforms. Ticket 335.
+name: Console
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "shem/**"
+      - "shem-console/**"
+      - ".github/workflows/console.yml"
+  pull_request:
+    paths:
+      - "shem/**"
+      - "shem-console/**"
+      - ".github/workflows/console.yml"
+  workflow_dispatch:
+    inputs:
+      plant:
+        description: "A tier to plant a failure in (unit, integration, web, tui, parity, acceptance), to see the run go red"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-13, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      SHEM_CONSOLE_PLANT: ${{ inputs.plant }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            shem/package-lock.json
+            shem-console/package-lock.json
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+      - name: Shem, built (the console copies it)
+        working-directory: shem
+        run: npm ci && npm run build
+      - name: The console's dependencies
+        working-directory: shem-console
+        run: npm ci
+      - name: Playwright's browsers
+        working-directory: shem-console
+        run: npx playwright install --with-deps chromium firefox webkit
+      - name: npm test
+        working-directory: shem-console
+        run: npm test
+      - name: npm run properties
+        working-directory: shem-console
+        run: npm run properties

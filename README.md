@@ -39,9 +39,16 @@ install every package before running tests:
 Every package runs the same way: `npm test` runs its tests, and
 `npm run properties` its property suites (the core, Cluster, Cloudflare,
 Golem and the console have them; the console's are its full property
-budgets and its timing budgets). The console's terminal tests need Bun
-1.3.14 or later, and its web tests Playwright's Chromium (`npx playwright
-install chromium-headless-shell` there):
+budgets, its timing budgets and its web walks on Firefox and WebKit).
+The console's terminal tests need Bun 1.3.14 or later, and its web tests
+Playwright's browsers: `npx playwright install chromium firefox webkit`
+there. Its `npm test` runs its tiers in order, waiting for the
+package's test lock while another run holds it. The order is unit,
+integration, the web walks, the terminal's frames on Bun, parity, then
+the acceptance tests that are ready. A failing tier stops the run with
+its name (`test/run.mjs`, `test/tiers.mjs`). The `Console` workflow
+(`.github/workflows/console.yml`) runs both scripts on macOS 14 and 13
+and on Ubuntu 24.04 (x64 and arm64):
 
 ```sh
 for p in shem shem-cluster shem-cloudflare shem-golem shem-console \

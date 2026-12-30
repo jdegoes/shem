@@ -1,0 +1,55 @@
+// Ticket 335, unit: the package's `test` and `properties` scripts run the tier runner (test/run.mjs), whose tiers
+// (test/tiers.mjs) are in the order the ticket gives; every tier has its planted file; and the TUI tier's runner lists
+// every `*.frames.ts` file under test/system/tui/.
+import { assert, describe, it } from "@effect/vitest"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+// @ts-expect-error (a plain .mjs module, no types)
+import { framesFiles } from "../system/tui/run.mjs"
+// @ts-expect-error (a plain .mjs module, no types)
+import { BUILD, PROPERTIES, TEST } from "../tiers.mjs"
+
+const PACKAGE = join(import.meta.dirname, "..", "..")
+const scripts = (JSON.parse(readFileSync(join(PACKAGE, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts
+type Tier = { name: string; command: string; planted: string }
+
+describe("the test scripts", () => {
+  it("npm test and npm run properties run the tier runner", () => {
+    assert.strictEqual(scripts.test, "node test/run.mjs")
+    assert.strictEqual(scripts.properties, "node test/run.mjs --properties")
+  })
+
+  it("npm test's tiers, in order: unit, integration, web, TUI on Bun, parity, acceptance; after the build", () => {
+    assert.deepStrictEqual((TEST as Array<Tier>).map((t) => t.name), ["unit", "integration", "web", "tui", "parity", "acceptance"])
+    assert.match(BUILD.command, /npm run reinstall && tsc -p \./)
+    assert.match((TEST as Array<Tier>)[3]!.command, /^node test\/system\/tui\/run\.mjs$/)
+  })
+
+  it("npm run properties' tiers: the full budgets, the timing budgets, Firefox and WebKit", () => {
+    const tiers = PROPERTIES as Array<Tier>
+    assert.deepStrictEqual(tiers.map((t) => t.name), ["unit (full budgets)", "web timing", "web on Firefox", "web on WebKit", "tui timing"])
+    assert.match(tiers[0]!.command, /SHEM_CONSOLE_FULL=1 vitest run --project unit/)
+    assert.match(tiers[2]!.command, /SHEM_CONSOLE_BROWSER=firefox/)
+    assert.match(tiers[3]!.command, /SHEM_CONSOLE_BROWSER=webkit/)
+    assert.match(tiers[4]!.command, /run\.mjs --timing/)
+  })
+
+  it("every tier has its planted file", () => {
+    for (const t of [...TEST, ...PROPERTIES] as Array<Tier>) {
+      const file = t.planted.startsWith("--only ") ? join("test", "system", "tui", t.planted.slice(7)) : t.planted
+      assert.isTrue(existsSync(join(PACKAGE, file)), `${t.name}: ${file}`)
+    }
+  })
+
+  it("the TUI runner lists every *.frames.ts under test/system/tui/", () => {
+    const all = readdirSync(join(PACKAGE, "test", "system", "tui")).filter((f) => f.endsWith(".frames.ts")).sort()
+    assert.deepStrictEqual([...framesFiles(false), ...framesFiles(true)].sort(), all)
+    assert.isTrue(framesFiles(true).every((f: string) => f.includes("-timing")))
+    assert.isAbove(framesFiles(false).length, 5)
+  })
+
+  it("code/test-all.mjs runs the console's npm test", () => {
+    const all = readFileSync(join(PACKAGE, "..", "test-all.mjs"), "utf8")
+    assert.match(all, /const PLAIN = \{.*"shem-console": \{/)
+  })
+})

@@ -1,13 +1,13 @@
 ---
 id: 335
 title: "Console tests: CI through npm test and npm run properties"
-state: open
+state: blocked
 kind: test
 area: [console, console-web, console-tui, tests]
-assignee: unassigned
+assignee: console-infra
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [915, 916]
+decisions: [915, 916, 932]
 resolution: null
 closed_by: null
 ---
@@ -58,3 +58,31 @@ machine.
   (synced by `scripts/push-shem.sh`) on every runner of its matrix, and red
   with a planted failure; `code/test-all.mjs` runs the console package's `npm
   test`.
+
+## Log
+
+- 2026-12-30: built (decision 932).
+  - Unit: `test/unit/test-scripts.test.ts` checks the scripts, the tiers'
+    order, each tier's planted file, the TUI runner's list of every
+    `*.frames.ts`, and that `code/test-all.mjs` runs the console.
+    `test/unit/conflict-markers.test.ts` is the conflict-marker gate:
+    none in the tracked tree, a planted one named by file and line, and
+    the quoted prose forms quiet.
+  - Integration: `test/integration/test-run.test.ts`:
+    - a planted failure in each tier in turn stops the run there, names
+      the tier and starts no later tier;
+    - the run holds the lock, and a second run waits for it;
+    - a run stopped mid-tier, in integration and in tui, leaves none of
+      its PIDs or their descendants;
+    - a process beside the run is left alone.
+  - The workflow is `code/.github/workflows/console.yml`.
+
+  Blocked on the system tier. It needs the workflow to run green on a
+  clean checkout of jdegoes/shem on every runner of its matrix, and red
+  with a planted failure. That repository is only ever synced from main
+  by `scripts/push-shem.sh`, and this branch cannot run it. Once main
+  holds this commit and the sync has run, the remaining steps are:
+  1. dispatch the `Console` workflow there and check it is green;
+  2. dispatch it again with the `plant` input naming a tier, which sets
+     `SHEM_CONSOLE_PLANT`, and check it is red;
+  3. close this ticket.
