@@ -10,6 +10,7 @@ import { InspectActor } from "../core/actor-detail.ts"
 import { LoadActors } from "../core/actor-list.ts"
 import * as ShemClient from "../core/client.ts"
 import { parse } from "../core/console.ts"
+import { copy } from "../core/copy.ts"
 import { parseOptions, UsageError } from "../core/options.ts"
 import { TuiConsole } from "./views.ts"
 
@@ -23,7 +24,7 @@ export const clientLayer = (options: { readonly url: string; readonly types: Rea
 if (import.meta.main) {
   let options
   try { options = parseOptions(process.argv.slice(2), process.env) } catch (e) {
-    if (e instanceof UsageError) { console.error(`shem console: ${e.message}`); process.exit(2) }
+    if (e instanceof UsageError) { console.error(copy.process.usage(e.message)); process.exit(2) }
     throw e
   }
   const [first, ...rest] = parse(options.path)
@@ -33,7 +34,7 @@ if (import.meta.main) {
     height: process.stdout.rows ?? 24
   }).pipe(Effect.provide(clientLayer(options)))
   Effect.runPromise(program).then(() => process.exit(0), (e) => {
-    console.error(`shem console: ${String(e)}`)
+    console.error(copy.process.failed(String(e)))
     process.exit(1)
   })
 }

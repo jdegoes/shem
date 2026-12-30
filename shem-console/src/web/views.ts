@@ -85,7 +85,7 @@ export const WebConsole = Html.component(ConsoleLogic).make({
       h.header.class("topbar").children(
         h.strong.class("brand").children(copy.product),
         h.span.class("connection", `s-${h.reads.connection.state}`).children(connectionWord(h.reads.connection)),
-        h.nav.attr("aria-label", "breadcrumb").class("crumbs").children(crumbOf(model, "app"))
+        h.nav.attr("aria-label", copy.frame.breadcrumb).class("crumbs").children(crumbOf(model, copy.frame.app))
       ),
       h.main(
         // (the list stays mounted under what it opened, so Back finds its cursor where it was)
@@ -102,7 +102,7 @@ export const WebConsole = Html.component(ConsoleLogic).make({
           ? h.p.class("note").children(model.note ?? copy.palette.hint)
           : h.form.on("submit", ConsoleMessage.SubmittedPalette()).children(
             h.label(copy.palette.prompt,
-              h.input.attrs({ "aria-label": "view", autofocus: "" }).value(model.palette)
+              h.input.attrs({ "aria-label": copy.frame.paletteField, autofocus: "" }).value(model.palette)
                 .on("input", ({ value }) => ConsoleMessage.ChangedPalette({ text: value }))))
       )
     )

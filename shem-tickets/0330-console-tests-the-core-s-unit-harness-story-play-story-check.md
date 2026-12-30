@@ -1,14 +1,14 @@
 ---
 id: 330
 title: "Console tests: the core's unit harness (Story, Play, Story.check)"
-state: open
+state: closed
 kind: test
 area: [console, tests]
-assignee: unassigned
+assignee: console-infra
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [784, 915, 916]
-resolution: null
+decisions: [784, 915, 916, 925]
+resolution: fixed
 closed_by: null
 ---
 
@@ -95,3 +95,20 @@ before the screens that use it exist (decision 916).
   view, keyboard only.
 - All under `npm test`; the full `Story.check` and `Story.explore` runs under
   `npm run properties`.
+
+## Log
+
+- 2026-12-30: built (decision 925). Unit: `test/unit/harness.test.ts`,
+  `test/unit/generators.test.ts` (each generator's classes and a mutant of
+  each; the outcome generator's eight classes through `Story.check`),
+  `test/unit/explore.test.ts` (`Story.explore` over the list and the
+  tail), `test/unit/literals.test.ts`, `test/unit/tui/harness.play.ts`
+  and `test/unit/tui/layout-base.test.ts`. Integration:
+  `test/integration/harness.test.ts`. System:
+  `test/system/web/harness.walk.ts` and
+  `test/system/tui/harness.frames.ts`. `Story.explore` found a page
+  naming an actor twice shown twice; the list now keeps it once. The
+  generators for query ASTs and the dialogs' models come with the tickets
+  that add those Schemas. The Plan's fold-in of the pure counts of
+  `invariants.mjs` waits for #270's canon copy, which owns
+  `test/fixture/canon/`.

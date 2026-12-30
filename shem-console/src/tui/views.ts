@@ -120,7 +120,7 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage 
         h.text.style({ fg: toneColour[statuses[h.reads.connection.state].tone] })
           .children(fitted(connectionWord(h.reads.connection), width - copy.product.length - 5))),
       h.text.style({ fg: DIM }).children(fit(` ${keyBar([...keys, copy.keys.quit], width - 2)}`, width)),
-      h.text(fit(` ${crumbOf({ ...model, width: width - 2 }, "app")}`, width)),
+      h.text(fit(` ${crumbOf({ ...model, width: width - 2 }, copy.frame.app)}`, width)),
       h.box.style({ flexDirection: "column", flexGrow: 1, border: true, paddingLeft: 0 }).children(
         TuiActorList(h, { key: "actors", props: { active: screen._tag === "Actors" && model.palette === null, rows, width }, onEmit: onOpen }),
         ...(screen._tag === "Actor"

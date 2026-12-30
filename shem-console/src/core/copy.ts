@@ -55,5 +55,29 @@ export const copy = {
     never: "—"
   },
   tooSmall: "The terminal is smaller than 80×24: make it bigger.",
-  failed: (message: string) => `${statuses.error.web} ${message}`
+  failed: (message: string) => `${statuses.error.web} ${message}`,
+  frame: {
+    /** The breadcrumb's first part: the application. */
+    app: "app",
+    breadcrumb: "breadcrumb",
+    paletteField: "view"
+  },
+  /** What `shem console`'s processes print on stderr. */
+  process: {
+    usage: (message: string) => `shem console: ${message}`,
+    couldNotListen: (message: string) => `shem console: could not listen: ${message}`,
+    serving: (url: string) => `shem console: serving the web console for ${url} on loopback (Ctrl-C stops)`,
+    opened: (url: string) => `shem console: ${url}`,
+    failed: (message: string) => `shem console: ${message}`
+  },
+  /** The web backend's refusals (`{"error": ...}`), which a person reads in a browser or from curl. */
+  backend: {
+    loopbackOnly: "this server answers only on loopback (Host)",
+    otherOrigin: "a request from another origin",
+    crossSite: "a cross-site request",
+    getOnly: "GET only",
+    wrongSecret: "not this session's secret",
+    noSession: "no session: open the URL shem console printed",
+    didNotAnswer: (url: string, why: string) => `${url} did not answer: ${why}`
+  }
 } as const

@@ -1,13 +1,30 @@
-// The unit tier's harness (ticket 330's first cut): a `ShemClient` test Layer fed from data, so a test states its
-// world as pages, actors and an event source, and the core's Logic runs over it under `TestHost`. Generators for
-// the domain enumerate their classes (decision 916: not random-uniform), with a coverage check.
+// The unit tier's harness (ticket 330): a `ShemClient` test Layer fed from data, so a test states its world as pages,
+// actors and an event source, and the core's Logic runs over it under `TestHost`. Every call the core makes is
+// recorded (`World.calls`), and each call's outcome (an answer, each typed failure, an interruption, a slow answer)
+// can be drawn from the enumerated outcome generator (generators.ts) through `World.outcome`.
+//
+// `mount` puts a core Logic on TestHost in the bare web view of the harness app (test/harness/), so a test reads
+// what it renders, sends it Messages and sees its Commands reach this Layer.
 import { Effect, Layer, Queue, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
+import { HtmlPlay } from "effect/ui/html/testing"
+import { type Play, TestHost } from "effect/ui/testing"
 import { InspectActor } from "../../src/core/actor-detail.ts"
 import { LoadActors } from "../../src/core/actor-list.ts"
 import { ShemClient, type ShemClientShape } from "../../src/core/client.ts"
 import type { ActorDetail, ActorRow, ShemEvent } from "../../src/core/domain.ts"
 import { ShemError } from "../../src/core/domain.ts"
+import { entryOf, type LogicName } from "../harness/logics.ts"
+import { bareWeb } from "../harness/web.ts"
+import { failureOf, type Outcome } from "./generators.ts"
+
+export { PAGE_CLASSES, type PageClass, pageOf, row } from "./generators.ts"
+
+/** One call the core made to Shem, as the test Layer saw it. */
+export type Call =
+  | { readonly op: "actors"; readonly type: string; readonly limit: number; readonly after: string | null }
+  | { readonly op: "inspect"; readonly type: string; readonly key: string }
+  | { readonly op: "events"; readonly actor: string | undefined; readonly key: string | undefined }
 
 export interface World {
   readonly types: ReadonlyArray<string>
@@ -15,26 +32,45 @@ export interface World {
   readonly details?: ReadonlyArray<ActorDetail>
   /** The events stream: what `events` serves (a test's queue, or a stream). */
   readonly events?: Stream.Stream<ShemEvent>
+  /** Each call's outcome (default: success). */
+  readonly outcome?: ((call: Call) => Outcome) | undefined
+  /** How long a slow answer takes (default 200 ms). */
+  readonly slowMs?: number | undefined
+  /** Where the calls are recorded: give an array to read them. */
+  readonly calls?: Array<Call> | undefined
+}
+
+/** An Effect answered as `outcome` says: the answer, a typed failure, an interruption, or the answer late. */
+const answered = <A>(world: World, call: Call, answer: Effect.Effect<A, ShemError>): Effect.Effect<A, ShemError> => {
+  world.calls?.push(call)
+  const outcome = world.outcome?.(call) ?? "success"
+  const failure = failureOf(outcome)
+  if (failure !== undefined) return Effect.fail(failure)
+  if (outcome === "interrupted") return Effect.interrupt
+  if (outcome === "slow") return Effect.andThen(Effect.sleep(world.slowMs ?? 200), answer)
+  return answer
 }
 
 export const clientOf = (world: World): ShemClientShape => ({
   connection: { url: "http://test.invalid", types: world.types },
-  actors: (type, { limit, after }) => {
+  actors: (type, { limit, after }) => answered(world, { op: "actors", type, limit, after }, Effect.sync(() => {
     const all = (world.rows ?? []).filter((r) => r.type === type).sort((a, b) => (a.key < b.key ? -1 : 1))
     const from = after === null ? 0 : all.findIndex((r) => r.key > after)
     const page = from < 0 ? [] : all.slice(from, from + limit)
     const next = from >= 0 && from + limit < all.length ? page[page.length - 1]!.key : null
-    return Effect.succeed({ actor: type, actors: page.map(({ type: _, ...rest }) => rest), next })
-  },
-  inspect: (type, key) => {
+    return { actor: type, actors: page.map(({ type: _, ...rest }) => rest), next }
+  })),
+  inspect: (type, key) => answered(world, { op: "inspect", type, key }, Effect.suspend(() => {
     const d = (world.details ?? []).find((x) => x.actor === type && x.key === key)
     return d === undefined
       ? Effect.fail(new ShemError({ kind: "not-found", status: 404, message: `no actor "${type}" with key "${key}"` }))
       : Effect.succeed(d)
-  },
-  events: (scope) => (world.events ?? Stream.never).pipe(
-    Stream.filter((e) => (scope.actor === undefined || e.actor === scope.actor) && (scope.key === undefined || e.key === scope.key))
-  )
+  })),
+  events: (scope) => Stream.unwrap(answered(world, { op: "events", actor: scope.actor, key: scope.key }, Effect.succeed(
+    (world.events ?? Stream.never).pipe(
+      Stream.filter((e) => (scope.actor === undefined || e.actor === scope.actor) && (scope.key === undefined || e.key === scope.key))
+    )
+  )))
 })
 
 /** The core's Commands and Queries over the world, with an Atom registry. */
@@ -44,6 +80,17 @@ export const worldLayer = (world: World) =>
     Layer.provideMerge(AtomRegistry.layer)
   )
 
+/** `self` over the world, on TestHost, scoped. */
+export const inWorld = (world: World) => <A, E, R>(self: Effect.Effect<A, E, R>) =>
+  self.pipe(Effect.provide(worldLayer(world).pipe(Layer.provideMerge(TestHost.layer()))), Effect.scoped)
+
+/** A core Logic, by its harness name, mounted in its bare web view (test/harness/web.ts) with `params`. */
+export const mount = (name: LogicName, params: Readonly<Record<string, string>> = {}) => {
+  const entry = entryOf(name)
+  // (the bare view's Requirements are the world Layer's, which `inWorld` provides)
+  return HtmlPlay.make(bareWeb(entry) as any, entry.props(params) as any) as unknown as Effect.Effect<Play.Play<any, any, any, any>, Play.StepError>
+}
+
 /** An event source a test feeds: `offer` a batch, and the stream emits it. */
 export const eventSource = Effect.gen(function*() {
   const queue = yield* Queue.unbounded<ShemEvent>()
@@ -51,9 +98,6 @@ export const eventSource = Effect.gen(function*() {
 })
 
 // ---------------------------------------------------------------- data
-
-export const row = (type: string, key: string, active?: string, turn?: number): ActorRow =>
-  ({ type, key, ...(active === undefined ? {} : { active }), ...(turn === undefined ? {} : { turn }) })
 
 export const event = (n: number, over: Partial<ShemEvent> = {}): ShemEvent => ({
   at: new Date(Date.UTC(2026, 11, 30, 10, 0, 0, n)).toISOString(),
@@ -65,25 +109,7 @@ export const detail = (type: string, key: string, state: Schema.Json, turn = 1):
 
 /** `n` rows of `types`, last activity spread over a day, newest first by index. */
 export const rows = (n: number, types: ReadonlyArray<string> = ["counter", "cart"]): ReadonlyArray<ActorRow> =>
-  Array.from({ length: n }, (_, i) =>
-    row(types[i % types.length]!, `create:${String(i).padStart(6, "0")}`, new Date(Date.UTC(2026, 11, 30) - i * 60_000).toISOString(), i % 50))
-
-// ---------------------------------------------------------------- generators, by class
-
-/** The classes of an actor page a list can be given: none, one, a page, and pages with ties and repeats. */
-export const PAGE_CLASSES = ["empty", "one", "many", "same-activity", "no-activity", "repeats-shown"] as const
-export type PageClass = typeof PAGE_CLASSES[number]
-
-/** A page of each class from a seed: deterministic, bounded (at most 12 rows), every class reachable. */
-export const pageOf = (cls: PageClass, seed: number): ReadonlyArray<ActorRow> => {
-  const k = (i: number) => `create:${String((seed * 7 + i) % 40).padStart(3, "0")}`
-  const t = (i: number) => new Date(Date.UTC(2026, 11, 30, 0, (seed + i) % 60)).toISOString()
-  switch (cls) {
-    case "empty": return []
-    case "one": return [row("counter", k(0), t(0), 1)]
-    case "many": return Array.from({ length: 2 + (seed % 10) }, (_, i) => row(i % 2 === 0 ? "counter" : "cart", k(i), t(i), i))
-    case "same-activity": return Array.from({ length: 3 }, (_, i) => row("counter", k(i), t(0), i))
-    case "no-activity": return Array.from({ length: 3 }, (_, i) => row("cart", k(i)))
-    case "repeats-shown": return [row("counter", "create:000", t(0)), row("counter", "create:000", t(1))]
-  }
-}
+  Array.from({ length: n }, (_, i) => ({
+    type: types[i % types.length]!, key: `create:${String(i).padStart(6, "0")}`,
+    active: new Date(Date.UTC(2026, 11, 30) - i * 60_000).toISOString(), turn: i % 50
+  }))

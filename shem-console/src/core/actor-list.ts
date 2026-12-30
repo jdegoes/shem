@@ -75,6 +75,17 @@ export const ordered = (rows: ReadonlyArray<ActorRow>): ReadonlyArray<ActorRow> 
     return x !== y ? (x < y ? 1 : -1) : a.type !== b.type ? (a.type < b.type ? -1 : 1) : a.key < b.key ? -1 : a.key > b.key ? 1 : 0
   })
 
+/** `rows` with each actor once: its newest row kept (a page read while the actor moved can name it twice). */
+export const unique = (rows: ReadonlyArray<ActorRow>): ReadonlyArray<ActorRow> => {
+  const seen = new Set<string>()
+  return ordered(rows).filter((r) => {
+    const id = `${r.type}\u0000${r.key}`
+    if (seen.has(id)) return false
+    seen.add(id)
+    return true
+  })
+}
+
 /** The cursor's index in `rows`: 0 when it has none, or when its row has gone. */
 export const cursorIndex = (model: ActorListModel): number => {
   const c = model.cursor
@@ -113,17 +124,18 @@ export const reduce = (model: ActorListModel, message: ActorListMessage): ActorL
   switch (message._tag) {
     case "LoadedActors": {
       if (!model.loaded) {
-        const rows = ordered(message.rows)
+        const rows = unique(message.rows)
         // (arrivals heard before the first page are pending only if the page does not have them)
         const shown = new Set(rows.map((r) => `${r.type}\u0000${r.key}`))
         const pending = model.pending.filter((r) => !shown.has(`${r.type}\u0000${r.key}`))
         return { ...model, rows, pending, loaded: true, error: null, cursor: at(rows, 0) }
       }
       // (a reload: rows already shown are updated where they are; new ones wait)
-      const byId = new Map(message.rows.map((r) => [`${r.type}\u0000${r.key}`, r]))
+      const page = unique(message.rows)
+      const byId = new Map(page.map((r) => [`${r.type}\u0000${r.key}`, r]))
       const rows = model.rows.map((r) => byId.get(`${r.type}\u0000${r.key}`) ?? r)
       const known = new Set([...model.rows, ...model.pending].map((r) => `${r.type}\u0000${r.key}`))
-      const fresh = message.rows.filter((r) => !known.has(`${r.type}\u0000${r.key}`))
+      const fresh = page.filter((r) => !known.has(`${r.type}\u0000${r.key}`))
       return { ...model, rows, pending: [...model.pending, ...fresh], error: null }
     }
     case "FailedLoad":

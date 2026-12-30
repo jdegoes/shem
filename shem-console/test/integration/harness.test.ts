@@ -1,0 +1,48 @@
+// Ticket 330, integration: the harness app (test/harness/) mounts a core Logic by name over #331's real fixture (a
+// throwaway `shem dev` on SQLite) through the real Shem client, on both hosts' views (rendered on TestHost, so under
+// Node): the bare view's model holds what `shem actors` lists.
+import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
+import * as OpenTuiPlay from "@effect/ui-opentui/testing/OpenTuiPlay"
+import { Effect, Layer, type Scope } from "effect"
+import { AtomRegistry } from "effect/reactivity"
+import { HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
+import { InspectActor } from "../../src/core/actor-detail.ts"
+import { LoadActors } from "../../src/core/actor-list.ts"
+import * as ShemClient from "../../src/core/client.ts"
+import { HarnessTui } from "../harness/tui.ts"
+import { HarnessWeb } from "../harness/web.ts"
+import { type Dev, startDev } from "../fixture/shem-dev.ts"
+
+let dev: Dev
+const TYPES = ["counter", "cart"]
+beforeAll(async () => { dev = await startDev() }, 90_000)
+afterAll(async () => { await dev?.stop() }, 30_000)
+
+const layer = () =>
+  Layer.mergeAll(LoadActors.layer, InspectActor.layer).pipe(
+    Layer.provideMerge(ShemClient.httpTracked({ connection: { url: dev.url, types: TYPES }, base: dev.url, headers: dev.headers })),
+    Layer.provideMerge(AtomRegistry.layer),
+    Layer.provideMerge(TestHost.layer())
+  )
+/** (the harness's views are typed loosely, over any Logic: their Requirements are the Layer above's) */
+const typed = <A>(self: Effect.Effect<A, any, any>) => self as Effect.Effect<A, any, Scope.Scope>
+const keysOf = (type: string) => (JSON.parse(dev.shem(["actors", type, "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key)
+
+describe("the harness app over shem dev", () => {
+  it.live("the web view mounts ActorList by name, and its model holds every actor shem actors lists", () =>
+    Effect.gen(function*() {
+      const play = yield* typed(HtmlPlay.make(HarnessWeb as any, { open: "ActorList", params: {} } as any))
+      yield* play.expect(Locator.text(/"loaded": true/)).toExist()
+      const model = JSON.parse(Locator.textOf(play.root.query(Locator.attr("data-model"))!)) as { rows: ReadonlyArray<{ key: string }> }
+      assert.deepStrictEqual(model.rows.map((r) => r.key).sort(), [...keysOf("counter"), ...keysOf("cart")].sort())
+    }).pipe(Effect.provide(layer()), Effect.scoped))
+
+  it.live("the terminal view mounts ActorDetail by name with its parameters, and its query reads the actor", () =>
+    Effect.gen(function*() {
+      const [key] = keysOf("cart")
+      const play = yield* typed(OpenTuiPlay.make(HarnessTui as any, { open: "ActorDetail", params: { type: "cart", key: key! } } as any))
+      yield* play.expect(Locator.text(/"_tag":"Success"/)).toExist()
+      assert.match(play.root.text(), /"_tag":"Success","value":\{"actor":"cart"/)
+    }).pipe(Effect.provide(layer()), Effect.scoped))
+})
