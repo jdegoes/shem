@@ -2,7 +2,11 @@
 
 Shem's tickets: one Markdown file per ticket in this folder, named
 `NNNN-short-kebab-title.md`, where `NNNN` is the ticket's number, zero
-padded, one more than the highest in use. Numbers are never reused.
+padded, one more than the highest on main. Numbers are never reused.
+A number is reserved only by its file on main: land the file (at least
+its title, a scope line and its rank), tickets-only, before work under
+it goes on; a reservation anywhere else reserves nothing (decision
+917).
 
 ## Format
 
