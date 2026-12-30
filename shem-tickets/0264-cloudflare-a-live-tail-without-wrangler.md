@@ -54,6 +54,12 @@ The map's "What each provider gives without new capabilities" marks it a gap
   #197's `code/shem-console/test/integration/capabilities.test.ts`, landing
   once #197 exists: the unsupported or sampled state is gone, or kept as
   inherent and documented.
+- **System:** the console end to end over the real stack, on a throwaway local
+  Cloudflare app: a `describe("Cloudflare tail (#264)")` block in #221's
+  `code/shem-console/test/system/web/events.walk.ts` (Playwright over `shem
+  console --web`) and in #365's
+  `code/shem-console/test/system/tui/events.frames.ts` (Bun under a pty),
+  landing with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

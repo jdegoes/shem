@@ -56,6 +56,12 @@ and an audit record of every write route.
   sequences leave audit records one to one, with coverage over routes and
   roles.
 - **Stay green:** the inspection gate's tests (`inspection-gate`).
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("roles and audit (#252)")` block in #224's
+  `code/shem-console/test/system/web/audit.walk.ts` (Playwright over `shem
+  console --web`) and in #368's
+  `code/shem-console/test/system/tui/audit.frames.ts` (Bun under a pty), landing
+  with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

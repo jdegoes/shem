@@ -58,6 +58,10 @@ commands are the CLI ticket's.
 - **Property** (`code/shem/test/properties/mcp-tools.ts`): generated arguments
   for each tool: the tool's answer equals the CLI's `--json` answer, with
   coverage over each tool's argument classes.
+- **System:** the console does not call these tools, so a `shem` CLI end to end:
+  `code/shem/test/e2e-mcp-tools.ts` starts a throwaway `shem dev` SQLite app and
+  `shem mcp`, drives each new tool from an MCP client over stdio, and checks its
+  effect with `shem history`, `shem inspect` and `shem timers`.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

@@ -78,6 +78,14 @@ decision 496 point the map raises.
 - **Stay green:** `properties/delivery`, `properties/consistency`,
   `properties/retention` and each provider's delivery and consistency
   properties.
+- **System:** the console end to end over the real stack, on each provider the
+  ticket names (a throwaway `shem dev` SQLite app, and Cluster's, Cloudflare's
+  and Golem's throwaway servers in their own suites): a `describe("journal
+  format (#241)")` block in #205's
+  `code/shem-console/test/system/web/history.walk.ts` (Playwright over `shem
+  console --web`) and in #349's
+  `code/shem-console/test/system/tui/history.frames.ts` (Bun under a pty),
+  landing with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

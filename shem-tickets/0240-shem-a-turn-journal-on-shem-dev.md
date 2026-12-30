@@ -86,6 +86,12 @@ format provisional (step 3).
   `properties/crashes` and `properties/receipts`.
 - **Gains:** the revision in each entry is tested by #258's `revision.ts`
   ("journal" section) when it lands.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("turn journal (#240)")` block in #205's
+  `code/shem-console/test/system/web/history.walk.ts` (Playwright over `shem
+  console --web`) and in #349's
+  `code/shem-console/test/system/tui/history.frames.ts` (Bun under a pty),
+  landing with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

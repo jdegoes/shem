@@ -77,6 +77,12 @@ Schemas, which must decode strictly first.
   candidate nodes: accepted exactly when the bytes match and the node decodes
   strictly with its machinery equal, with coverage over both.
 - **Stay green:** `properties/consistency` and `properties/crashes`.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("repair (#243)")` block in #213's
+  `code/shem-console/test/system/web/repair.walk.ts` (Playwright over `shem
+  console --web`) and in #357's
+  `code/shem-console/test/system/tui/repair.frames.ts` (Bun under a pty),
+  landing with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

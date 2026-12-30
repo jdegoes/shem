@@ -76,6 +76,12 @@ first wait (decisions 739, 747, 749).
   or delivered twice, and on a provider with a bound a dropped input is never
   delivered and its caller is answered, with coverage over interleaving shapes.
 - **Stay green:** `properties/arrivals` and `properties/stream-order`.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("hold and resume (#254)")` block in #217's
+  `code/shem-console/test/system/web/hold.walk.ts` (Playwright over `shem
+  console --web`) and in #361's
+  `code/shem-console/test/system/tui/hold.frames.ts` (Bun under a pty), landing
+  with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

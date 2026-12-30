@@ -89,6 +89,12 @@ turn (decision 758), answered from the journal when run again (decision 762).
   check over state shapes and rerun timings.
 - **Stay green:** `properties/delivery`, `properties/consistency`,
   `properties/receipts` and `properties/providers`.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("set state (#242)")` block in #212's
+  `code/shem-console/test/system/web/edit-state.walk.ts` (Playwright over `shem
+  console --web`) and in #356's
+  `code/shem-console/test/system/tui/edit.frames.ts` (Bun under a pty), landing
+  with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

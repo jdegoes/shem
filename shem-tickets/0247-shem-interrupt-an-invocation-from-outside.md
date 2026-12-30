@@ -61,6 +61,12 @@ interrupt inside does. Ticket 70 covers a submitted call's receipt only.
   call trees and interrupt points: an interrupt from outside and one from inside
   give the same answers and cascades, with coverage over tree shapes.
 - **Stay green:** `properties/interrupts`.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("interrupt from outside (#247)")` block in #216's
+  `code/shem-console/test/system/web/cancel.walk.ts` (Playwright over `shem
+  console --web`) and in #360's
+  `code/shem-console/test/system/tui/cancel.frames.ts` (Bun under a pty),
+  landing with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

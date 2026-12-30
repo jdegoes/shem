@@ -47,3 +47,7 @@ core.
   core suites Golem's run refreshes (`npm test`, each `npm run properties`
   suite in `code/shem`) still pass.
 - `code/README.md` and the Golem package's README name the new versions.
+- **System:** the console does not use Golem's packages, so a `shem` CLI end to
+  end on the new versions: `code/shem-golem/test.sh`'s CLI runs (`shem deploy`,
+  a call, `shem inspect`, `shem events --golem`) against the suite's throwaway
+  Golem server pass unchanged.

@@ -72,6 +72,13 @@ and the map has no S-number for it.
   start, stop, kill and stall schedules of runners on one file: the listing
   equals decision 819's judgement over the same schedule, with coverage over
   schedule shapes.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app and a throwaway two-runner Cluster app over one SQLite file: a
+  `describe("runners (#259)")` block in #234's
+  `code/shem-console/test/system/web/runners.walk.ts` (Playwright over `shem
+  console --web`) and in #376's
+  `code/shem-console/test/system/tui/runners.frames.ts` (Bun under a pty),
+  landing with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

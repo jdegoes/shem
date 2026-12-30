@@ -52,6 +52,12 @@ can set a path to its derived value; Shem has no annotation that declares one.
 - **Property** (`code/shem/test/properties/derived-annotation.ts`): generated
   states: evaluating the served derivation equals the annotated function, with
   coverage over derivation kinds.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("derived values (#260)")` block in #212's
+  `code/shem-console/test/system/web/edit-state.walk.ts` (Playwright over `shem
+  console --web`) and in #356's
+  `code/shem-console/test/system/tui/edit.frames.ts` (Bun under a pty), landing
+  with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

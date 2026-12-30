@@ -69,6 +69,12 @@ label, recorded with each stored turn, and a host-level running revision.
   and edits (a handler's body, a Schema, an unrelated change): the digest
   differs exactly when a handler or Schema does, with coverage over edit kinds.
 - **Stay green:** `properties/deploys`.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("code revision (#258)")` block in #225's
+  `code/shem-console/test/system/web/deploys.walk.ts` (Playwright over `shem
+  console --web`) and in #369's
+  `code/shem-console/test/system/tui/deploys.frames.ts` (Bun under a pty),
+  landing with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

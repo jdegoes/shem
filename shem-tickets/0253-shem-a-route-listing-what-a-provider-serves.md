@@ -58,6 +58,12 @@ route for it.
   `code/shem-cloudflare/test/properties-capabilities.mjs`: every route in the
   union is probed and agrees with the listing, the enumeration checked complete
   against the route union; Golem's in `scripts/capabilities.mjs`.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("capabilities (#253)")` block in #197's
+  `code/shem-console/test/system/web/connect.walk.ts` (Playwright over `shem
+  console --web`) and in #343's
+  `code/shem-console/test/system/tui/connect.frames.ts` (Bun under a pty),
+  landing with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

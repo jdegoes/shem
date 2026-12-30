@@ -35,7 +35,14 @@ cannot reach the mocks or the guide.
 
 ## Done when
 
-- Each ticket's references resolve from jdegoes/shem: a link check (proposed
-  `code/shem-console/test/unit/canon-links.test.ts`, under `npm test`) reads
-  every `research/` and `console/mocks/` path the tickets cite and fails on one
-  that does not resolve where it is published.
+- **Unit:** each ticket's references resolve from jdegoes/shem: a link check
+  (proposed `code/shem-console/test/unit/canon-links.test.ts`, under `npm
+  test`) reads every `research/` and `console/mocks/` path the tickets cite and
+  fails on one that does not resolve where it is published.
+- **Integration:** the same check over the tree `scripts/push-shem.sh` publishes
+  (`git archive` of `code/` without `code/tool-composition/`, unpacked to a
+  temporary folder): every cited path resolves there.
+- **System:** the console does not use the canon at runtime, so an end to end
+  over that published tree: in its temporary folder, `npm ci` and `npm test` in
+  `code/shem-console` pass, including the canon-copy check and `shem dev` with
+  `shem console --web`, with no path reaching outside `code/`.

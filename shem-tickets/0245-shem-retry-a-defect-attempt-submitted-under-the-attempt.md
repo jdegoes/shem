@@ -110,6 +110,12 @@ kept end with the retry's needs a change to `record`, which keeps the first end
   same key after its end ... nothing runs again") gains its one exception, the
   operator's retry, and `properties/call-table`, `properties/function-table`
   and `properties/receipts` are amended to it and stay green.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("retry an attempt (#245)")` block in #209's
+  `code/shem-console/test/system/web/retry.walk.ts` (Playwright over `shem
+  console --web`) and in #353's
+  `code/shem-console/test/system/tui/retry.frames.ts` (Bun under a pty), landing
+  with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

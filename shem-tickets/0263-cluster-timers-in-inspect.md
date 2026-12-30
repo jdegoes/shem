@@ -55,6 +55,12 @@ The map's "What each provider gives without new capabilities" marks it a gap
   #197's `code/shem-console/test/integration/capabilities.test.ts`, landing
   once #197 exists, run under the console's `npm test`: the Timers tab's
   unsupported state is gone, or kept as inherent and documented.
+- **System:** the console end to end over the real stack, on a throwaway Cluster
+  app: a `describe("Cluster timers (#263)")` block in #207's
+  `code/shem-console/test/system/web/actor-tabs.walk.ts` (Playwright over `shem
+  console --web`) and in #351's
+  `code/shem-console/test/system/tui/tabs.frames.ts` (Bun under a pty), landing
+  with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

@@ -64,6 +64,12 @@ and history is kept; on Golem the targets are per snapshot inside an invocation
   coverage over history shapes.
 - **Stay green:** `properties/delivery`, `properties/consistency`,
   `properties/receipts` and `properties/providers`.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("rewind (#244)")` block in #210's
+  `code/shem-console/test/system/web/rewind.walk.ts` (Playwright over `shem
+  console --web`) and in #354's
+  `code/shem-console/test/system/tui/rewind.frames.ts` (Bun under a pty),
+  landing with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

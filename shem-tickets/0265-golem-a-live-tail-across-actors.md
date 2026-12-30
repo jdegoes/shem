@@ -42,6 +42,10 @@ The map's "What each provider gives without new capabilities" marks it a gap
 
 ## Done when
 
+- **Unit** (the setup part, no server: `code/shem-golem/test.sh`'s
+  `setup`): `scripts/events-across-parse.mjs` checks the provider's merge of
+  recorded per-agent streams: each event once, its actor named, in order
+  per actor.
 - **Integration:** `scripts/events-across.mjs` in `code/shem-golem/test.sh`'s
   `shared` part, against the throwaway Golem server the suite starts: `shem
   events` with no actor streams the turns of several agents, each event with its
@@ -53,6 +57,13 @@ The map's "What each provider gives without new capabilities" marks it a gap
   #197's `code/shem-console/test/integration/capabilities.test.ts`, landing
   once #197 exists: the per-actor state is gone, or kept as inherent and
   documented.
+- **System:** the console end to end over the real stack, on the Golem suite's
+  throwaway server (`code/shem-golem/test.sh`'s `shared` part): a
+  `describe("Golem tail (#265)")` block in #221's
+  `code/shem-console/test/system/web/events.walk.ts` (Playwright over `shem
+  console --web`) and in #365's
+  `code/shem-console/test/system/tui/events.frames.ts` (Bun under a pty),
+  landing with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

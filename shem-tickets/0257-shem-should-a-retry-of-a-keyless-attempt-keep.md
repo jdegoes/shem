@@ -52,6 +52,12 @@ so a retry sends them again. The console guards it with a typed key meanwhile
     `code/shem/test/properties/retry-attempt.ts`.
 - If the console keeps its guard, the Retry dialog's tests (#209 on the web,
   #353 in the terminal) assert the typed key.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("keyless attempt (#257)")` block in #209's
+  `code/shem-console/test/system/web/retry.walk.ts` (Playwright over `shem
+  console --web`) and in #353's
+  `code/shem-console/test/system/tui/retry.frames.ts` (Bun under a pty), landing
+  with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

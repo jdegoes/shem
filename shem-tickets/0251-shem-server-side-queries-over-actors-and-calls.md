@@ -58,6 +58,12 @@ listing stays an admin path (decision 502).
   (status, mode, version, state paths and their combinations) over generated
   populations: the pages concatenated equal the filter of the full list, with
   coverage over filter shapes.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("server-side query (#251)")` block in #200's
+  `code/shem-console/test/system/web/actors-list.walk.ts` (Playwright over `shem
+  console --web`) and in #345's
+  `code/shem-console/test/system/tui/actors.frames.ts` (Bun under a pty),
+  landing with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

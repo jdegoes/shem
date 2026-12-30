@@ -47,7 +47,8 @@ Ticket 93 reads a component's current deployment revision from a host call
 
 ## Done when
 
-- **Setup part** (no server: `code/shem-golem/test.sh`'s `setup`):
+- **Unit** (the setup part, no server: `code/shem-golem/test.sh`'s
+  `setup`):
   `scripts/revision-read-parse.mjs` checks the provider's reading of recorded
   metadata answers (a revision, a queued update, none) and that it issues no
   inspect.
@@ -59,6 +60,13 @@ Ticket 93 reads a component's current deployment revision from a host call
   revision, a queued update or none): the read never changes the agent's
   revision, with coverage over both classes.
 - Golem's answer confirmed there, or the Golem bug packaged for John.
+- **System:** the console end to end over the real stack, on the Golem suite's
+  throwaway server (`code/shem-golem/test.sh`'s `shared` part): a
+  `describe("Golem revision (#261)")` block in #202's
+  `code/shem-console/test/system/web/actor-detail.walk.ts` (Playwright over
+  `shem console --web`) and in #347's
+  `code/shem-console/test/system/tui/detail.frames.ts` (Bun under a pty),
+  landing with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

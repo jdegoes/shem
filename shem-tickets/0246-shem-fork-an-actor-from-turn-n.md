@@ -69,6 +69,12 @@ isolation from its source's peers is still to decide.
   machines, open calls, timers, outbox) and turns N: the fork holds none of the
   machinery and its state equals turn N's, with coverage over source shapes.
 - **Stay green:** `properties/lifetimes` and `properties/consistency`.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("fork (#246)")` block in #211's
+  `code/shem-console/test/system/web/fork.walk.ts` (Playwright over `shem
+  console --web`) and in #355's
+  `code/shem-console/test/system/tui/fork.frames.ts` (Bun under a pty), landing
+  with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

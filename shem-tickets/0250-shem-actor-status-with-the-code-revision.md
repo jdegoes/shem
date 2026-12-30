@@ -74,6 +74,12 @@ confirms a job's canary.
   read, with coverage over every combination.
 - **Gains:** the revision fields are tested in #258's `revision.ts` ("status"
   section) when it lands.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("status (#250)")` block in #202's
+  `code/shem-console/test/system/web/actor-detail.walk.ts` (Playwright over
+  `shem console --web`) and in #347's
+  `code/shem-console/test/system/tui/detail.frames.ts` (Bun under a pty),
+  landing with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

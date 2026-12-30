@@ -59,6 +59,12 @@ annotations (handles marked) and its fingerprint.
   depth) and edits that change them or not: the fingerprint differs exactly
   when the Schema does, with coverage over Schema shapes.
 - **Stay green:** `properties/schemas`.
+- **System:** the console end to end over the real stack, on a throwaway `shem
+  dev` SQLite app: a `describe("state Schema (#248)")` block in #203's
+  `code/shem-console/test/system/web/state-tab.walk.ts` (Playwright over `shem
+  console --web`) and in #348's
+  `code/shem-console/test/system/tui/state.frames.ts` (Bun under a pty), landing
+  with this ticket or with the console ticket, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link
