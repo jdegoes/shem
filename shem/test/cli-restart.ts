@@ -11,7 +11,6 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
-import { DatabaseSync } from "node:sqlite"
 import { join, resolve } from "node:path"
 import { Effect } from "effect"
 import * as Http from "../src/shem/Http.js"
@@ -20,6 +19,7 @@ import { golemAgentId } from "../src/shem/cli/restart.js"
 import { runWithChildren, type Spawn, spawnChild } from "./children.js"
 import { capturedPromise as run, type Captured } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
+import { ledgerRows, ledgerSettled } from "./ledger.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const root = resolve(".")
@@ -35,14 +35,11 @@ const count = (file: string, line: string) => existsSync(file) ? lines(readFileS
 const starts = () => count(`${db}.starts`, "started")
 const released = () => count(`${db}.released`, "released")
 /** The ledger's rows for an id: its side effect, once per idempotency key. */
-const marks = (id: string) => {
-  if (!existsSync(`${db}.ledger`)) return []
-  // (read-only, waiting out the application's write: a read during it failed "database is locked", ticket 110)
-  const l = new DatabaseSync(`${db}.ledger`, { readOnly: true, timeout: 5_000 })
-  const rows = l.prepare("SELECT key FROM marks WHERE id = ?").all(id) as Array<{ key: string }>
-  l.close()
-  return rows.map((r) => r.key)
-}
+// (read only once the application has made it, on a read-only connection with no busy timeout, a read refused while
+// the application commits looked at again: a read during its write failed "database is locked", ticket 110, and the
+// 5 s busy timeout that answered it blocked the event loop; a read at its load can fail the load, ticket 323)
+const marksNow = (id: string) => ledgerRows<{ key: string }>(`${db}.ledger`, "SELECT key FROM marks WHERE id = ?", id)?.map((r) => r.key)
+const marks = (id: string) => ledgerSettled(`nap ${id}'s marks`, () => marksNow(id))
 
 /** bin/shem.mjs in a process of its own, to its end. */
 const shem = (args: ReadonlyArray<string>, more: Record<string, string> = {}) => new Promise<Captured>((done) => {
@@ -98,7 +95,8 @@ const main = async (spawn: Spawn) => {
   restarted(await shem(["restart", "--crash", "--url", a.url]), true, "restart --crash")
   assert.equal(starts(), before + 1, "a new application started")
   expect(await shem(["attach", receipt.out[0]!, "--url", a.url]), { code: 0, out: ['"marked a"'] }, "the receipt attaches to the call's end after the crash")
-  assert.equal(marks("a").length, 1, `the side effect once per idempotency key: ${JSON.stringify(marks("a"))}`)
+  const marked = await marks("a")
+  assert.equal(marked.length, 1, `the side effect once per idempotency key: ${JSON.stringify(marked)}`)
   ok("RESTART1 serve on sqlite, a submitted call sleeping on a timer: restart --crash exits 0 printing {\"restarted\":true,\"crash\":true,\"ms\":...}; the receipt then attaches to the call's result, its side effect once per idempotency key")
 
   // ---------------------------------------------------------------- RESTART2 a call in flight is cut, its work done after
@@ -120,7 +118,7 @@ const main = async (spawn: Spawn) => {
   const cut = await inFlight
   assert.equal(cut.code, 3, `the call in flight: exit 3 (stderr ${JSON.stringify(cut.err)})`)
   assert.match(cut.err.join("\n"), /shem: to retry it as the same call: --idempotency-key \S+$/, "its key on stderr")
-  await waitFor("the cut call's work done after the restart", () => marks("b").length === 1)
+  await waitFor("the cut call's work done after the restart", () => marksNow("b")?.length === 1)
   ok("RESTART2 a shem call in flight during restart --crash exits 3 with its idempotency key on stderr; its work completes after the restart")
 
   // ---------------------------------------------------------------- RESTART3 finalizers: graceful yes, crash no

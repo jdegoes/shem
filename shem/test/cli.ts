@@ -21,6 +21,7 @@ import { capturedPromise as run, checked, type Captured, type CaptureOptions } f
 import { tempDir } from "./temp.js"
 import { Validator } from "@seriousme/openapi-schema-validator"
 import { guardUnfinished } from "./unfinished.js"
+import { ledgerRows, ledgerSettled } from "./ledger.js"
 
 // (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
 guardUnfinished("cli")
@@ -311,7 +312,9 @@ const main = async () => {
   // a call cut off (SIGINT, as Ctrl-C) on a persistent SQLite application prints its key; the retry with it gets one charge
   const db = join(dir, "app.db")
   const sqliteApp = join(root, "dist", "test", "cli-app-sqlite.js")
-  const ledger = () => { const l = new DatabaseSync(`${db}.ledger`); try { return l.prepare("SELECT key, n FROM charges ORDER BY n").all() as Array<{ key: string; n: number }> } finally { l.close() } }
+  // (read only once the application has made it, never across its load, and a read refused while it commits looked at
+  // again: a read at the instant of its CREATE failed its load, ticket 323)
+  const ledger = () => ledgerRows<{ key: string; n: number }>(`${db}.ledger`, "SELECT key, n FROM charges ORDER BY n")
   const cut = await new Promise<Captured>((done) => {
     const child = spawn(process.execPath, [bin, "call", "fn/charge", "cents:=100", "--app", sqliteApp], { cwd: root, env: { PATH: process.env.PATH ?? "", SHEM_CLI_DB: db } })
     let out = "", err = ""
@@ -319,15 +322,39 @@ const main = async () => {
     child.stderr.on("data", (b) => { err += b })
     child.on("close", (code) => done({ code: code ?? -1, out: lines(out), err: lines(err) }))
     // (cut off once the charge is kept: the card network is slow)
-    const poll = setInterval(() => { try { if (ledger().length > 0) { clearInterval(poll); child.kill("SIGINT") } } catch { /* not made yet */ } }, 25)
+    const poll = setInterval(() => { if ((ledger()?.length ?? 0) > 0) { clearInterval(poll); child.kill("SIGINT") } }, 25)
   })
   assert.equal(cut.code, 130, `a call cut off by SIGINT exits 130 (stderr ${JSON.stringify(cut.err)})`)
   assert.deepEqual(cut.out, [])
   const key = /^shem: cut off; to retry it as the same call: --idempotency-key (\S+)$/.exec(cut.err.at(-1) ?? "")?.[1]
   assert.ok(key !== undefined, `the cut-off call printed its key: ${JSON.stringify(cut.err)}`)
   expect(await shem(["call", "fn/charge", "cents:=100", "--app", sqliteApp, "--idempotency-key", key], { env: { SHEM_CLI_DB: db } }), { code: 0, out: ['"charge-1"'], err: [] }, "the retry with the printed key")
-  assert.deepEqual(ledger().map((c) => [c.key, c.n]), [[key, 1]], "one charge")
+  assert.deepEqual((await ledgerSettled("CLI12's charges", ledger)).map((c) => [c.key, c.n]), [[key, 1]], "one charge")
   ok("CLI12 --idempotency-key sends the call's key (a fresh one each call without it); a call cut off prints its key, and the retry with it on a persistent SQLite application charges once")
+
+  // ---------------------------------------------------------------- CLI20 a read held across the application's load
+  // (ticket 323: a read of the ledger at the instant the application made its table failed its load, "database is
+  // locked", exit 2, in s314n. Held here on purpose, from before the application starts until its first write has
+  // waited for it, then let go: the call answers, its application having waited in a pause, not failed)
+  {
+    const held = join(dir, "held.db"), file = `${held}.ledger`
+    const reader = new DatabaseSync(file)
+    reader.exec("BEGIN")
+    reader.prepare("SELECT count(*) AS n FROM sqlite_master").get()
+    const child = spawn(process.execPath, [bin, "call", "fn/charge", "cents:=1", "--app", sqliteApp], { cwd: root, env: { PATH: process.env.PATH ?? "", SHEM_CLI_DB: held } })
+    let out = "", err = ""
+    child.stdout.on("data", (b) => { out += b })
+    child.stderr.on("data", (b) => { err += b })
+    let exited = false
+    const ended = new Promise<Captured>((done) => child.on("close", (code) => { exited = true; done({ code: code ?? -1, out: lines(out), err: lines(err) }) }))
+    for (const until = Date.now() + 30_000; !existsSync(`${file}.busy`) && !exited; await new Promise((go) => setTimeout(go, 10)))
+      if (Date.now() > until) throw new Error("CLI20: the application neither waited for the held read nor ended within 30 s")
+    reader.exec("COMMIT")
+    reader.close()
+    expect(await ended, { code: 0, out: ['"charge-1"'], err: [] }, "a call whose application loads while a read holds its ledger")
+    assert.ok(existsSync(`${file}.busy`), "the application's first write waited for the held read")
+    ok("CLI20 an application whose ledger is held by a read as it loads waits for the read in a pause (no busy timeout), then answers: a read during its load does not fail it (ticket 323)")
+  }
 
   // ---------------------------------------------------------------- CLI13 a TypeScript module (ticket 53)
   const ts = tempDir(join(root, ".cli-ts-"))
