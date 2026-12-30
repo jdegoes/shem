@@ -6,7 +6,7 @@ kind: bug
 area: [core, harness, tests]
 assignee: unassigned
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-30
 decisions: [391]
 resolution: null
 closed_by: null
@@ -66,3 +66,17 @@ point, leaves the workspace as it was before or as it is after, never part.
   interrupts the upload at the point that left part (not only the property
   under load).
 - `npm run properties` in `code/shem` passes, run alone and under load.
+- 2026-12-30: a second shape, at ticket 146's landing run f146l (core's
+  `npm test`, `properties/interrupts:fast`, under the suite lock):
+  "WorkspaceLocal through the Workspace actor: edit interrupted at last
+  step, starting empty (texts of 2000000)", why (c): the state changed
+  after the interruption was acknowledged and settled, `{ 'e.txt': 'OLD' }`
+  then `{ 'e.txt': 'n1:xxxxxxxxx... (2000003)' }`. An edit kept running
+  after its interruption. Log:
+  `/Users/john/.tmp/t127/f146l-core-failures/properties_interrupts_fast.log`.
+  146 changes nothing in core's workspaces.
+- 2026-12-30: ranked next after ticket 384 (the coordinator): this shape
+  is a real safety fault, state changed after an interrupt settled. Accepted
+  at ticket 146's landing by its exact words ("edit interrupted at last
+  step") while open (146's provisional decision), since 146 changes
+  nothing in core's workspaces.
