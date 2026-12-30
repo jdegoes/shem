@@ -61,10 +61,17 @@ describe("copy as command: the screens' commands", () => {
       const child = spawn("/bin/sh", ["-c", `${line} --limit 2`], { cwd: PACKAGE, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
       let out = ""
       child.stdout.on("data", (b) => { out += b })
+      const exited = new Promise<number | null>((go) => child.on("exit", go))
       try {
-        await new Promise((go) => setTimeout(go, 1500))
-        await dev.post(`/order/${encodeURIComponent(key)}/add`, { sku: "tea", qty: 1, price: "1.50" })
-        const code = await new Promise<number | null>((go) => child.on("exit", go))
+        // (a call each half second until the tail has printed its two lines and exited: the CLI's start and its
+        // subscription give no signal, and a call made before it listens is not one it prints, ticket 396. A
+        // fixed 1.5 s was shorter than the CLI's start on CI's Intel runner, which then waited for a call forever)
+        let code: number | null | undefined
+        for (let i = 0; code === undefined; i++) {
+          if (i === 90) assert.fail(`${line}: printed nothing for 90 calls: ${out}`)
+          await dev.post(`/order/${encodeURIComponent(key)}/add`, { sku: "tea", qty: 1, price: "1.50" })
+          code = await Promise.race([exited, new Promise<undefined>((go) => setTimeout(go, 500))])
+        }
         assert.strictEqual(code, 0, `${line}: ${out}`)
         const events = out.trim().split("\n").map((l) => JSON.parse(l) as { actor: string; key: string; method?: string })
         assert.isTrue(events.some((e) => e.actor === "order" && e.key === key && e.method === "add"), `${line}: ${out}`)

@@ -54,9 +54,12 @@ describe("shem console --web, keyboard only", () => {
     }
     assert.include(await page.locator('[aria-selected="true"][data-row]').textContent(), target.slice(0, 20))
     // the kit's faces, from the bundle
+    // (each face loaded, and waited for, by name: `document.fonts.ready` waits only for loads already started, and
+    // resolved before Inter's had under load on this Mac, ticket 396)
     const loaded = await page.evaluate(async () => {
-      await document.fonts.ready
-      return ["Inter Variable", "JetBrains Mono Variable", "Instrument Serif"].map((f) => document.fonts.check(`14px "${f}"`))
+      const families = ["Inter Variable", "JetBrains Mono Variable", "Instrument Serif"]
+      const faces = await Promise.all(families.map((f) => document.fonts.load(`14px "${f}"`)))
+      return families.map((f, i) => faces[i]!.some((face) => face.status === "loaded") && document.fonts.check(`14px "${f}"`))
     })
     assert.deepStrictEqual(loaded, [true, true, true], "the bundled faces load")
     assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector("table.grid td")!).fontFamily.includes("JetBrains Mono")), true)

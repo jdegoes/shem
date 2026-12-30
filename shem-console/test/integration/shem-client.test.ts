@@ -18,7 +18,20 @@ printLogOnFailure(() => [dev])
 
 const client = () => ShemClient.make({ connection: { url: dev.url, types: TYPES }, base: dev.url, headers: dev.headers })
 const provided = <A, E>(effect: Effect.Effect<A, E, ShemClient.ShemClient>) => Effect.provide(effect, Layer.succeed(ShemClient.ShemClient, client()))
-const keysOf = (type: string) => (JSON.parse(dev.shem(["actors", type, "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key)
+/** `shem <args>`, its JSON, without blocking the loop: a CLI run blocking it past the server's keep-alive timeout
+ *  leaves the client's pooled connection closed under it, and its next request is reset (ticket 396). */
+const cli = (args: ReadonlyArray<string>) => Effect.promise(() => dev.shemAsync(args)).pipe(Effect.map((out) => JSON.parse(out) as unknown))
+const keysOf = (type: string) => Effect.map(cli(["actors", type, "--json"]), (o) => (o as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key))
+/** A call to `key` each half second until `tail` ends: a tail's subscription gives no signal that it is listening,
+ *  and a call made before it is not one it sees (ticket 396). */
+const callUntil = <A, E>(tail: Fiber.Fiber<A, E>, key: string) => Effect.gen(function*() {
+  for (let i = 0; i < 60; i++) {
+    yield* Effect.promise(() => dev.post(`/counter/${encodeURIComponent(key)}/add`, { by: 1 }))
+    const done = yield* Fiber.join(tail).pipe(Effect.timeoutOption("500 millis"))
+    if (done._tag === "Some") return done.value
+  }
+  return yield* Effect.die(new Error("the tail saw none of 60 calls"))
+})
 const is = <S extends Schema.Top>(schema: S, value: unknown) => Schema.decodeUnknownSync(schema as any)(Schema.encodeSync(schema as any)(value))
 
 describe("the Shem client over shem dev: reads", () => {
@@ -35,28 +48,29 @@ describe("the Shem client over shem dev: reads", () => {
           after = page.next
           pages++
         } while (after !== null && pages < 50)
-        assert.deepStrictEqual(keys, keysOf(type), type)
+        assert.deepStrictEqual(keys, yield* keysOf(type), type)
         assert.isAbove(pages, 1, `${type}: more than one page`)
       }
     }))
 
   it.live("GET /<actor>/<key> decodes as an ActorDetail, as shem inspect prints it", () =>
     Effect.gen(function*() {
-      for (const type of TYPES) for (const key of keysOf(type)) {
+      for (const type of TYPES) for (const key of yield* keysOf(type)) {
         const d = yield* client().inspect(type, key)
         is(ActorDetail, d)
-        assert.deepStrictEqual({ ...d }, JSON.parse(dev.shem(["inspect", type, key, "--json"])), `${type} ${key}`)
+        assert.deepStrictEqual({ ...d }, yield* cli(["inspect", type, key, "--json"]), `${type} ${key}`)
       }
     }))
 
   it.live("GET /?events, scoped and not, decodes each line as a ShemEvent, in order", () =>
     Effect.gen(function*() {
-      const [key] = keysOf("counter")
+      const [key] = yield* keysOf("counter")
       for (const scope of [{}, { actor: "counter" }, { actor: "counter", key: key! }]) {
-        const tail = yield* client().events(scope).pipe(Stream.takeUntil((e) => e.wire === "end" && e.key === key), Stream.runCollect, Effect.forkChild)
-        yield* Effect.sleep("300 millis")
-        yield* Effect.promise(() => dev.post(`/counter/${encodeURIComponent(key!)}/add`, { by: 1 }))
-        const events = yield* Fiber.join(tail).pipe(Effect.timeout("10 seconds"))
+        const tail = yield* client().events(scope).pipe(
+          // (from a call's invoke: the tail may start listening in the middle of one of callUntil's calls)
+          Stream.dropWhile((e) => !(e.wire === "invoke" && e.key === key)),
+          Stream.takeUntil((e) => e.wire === "end" && e.key === key), Stream.runCollect, Effect.forkChild)
+        const events = yield* callUntil(tail, key!)
         for (const e of events) is(ShemEvent, e)
         assert.isTrue(events.some((e) => e.wire === "invoke" && e.method === "add" && e.key === key), JSON.stringify(scope))
         assert.deepStrictEqual(events.at(-1)!.wire, "end")
@@ -81,7 +95,7 @@ describe("the Shem client over shem dev: writes", () => {
     Effect.gen(function*() {
       const created = (yield* provided(runWrite(Write.Create({ type: "counter", argument: { start: 40 } })))) as Created
       is(Created, created)
-      assert.include(keysOf("counter"), created.key)
+      assert.include(yield* keysOf("counter"), created.key)
       const result = yield* provided(runWrite(Write.Call({ type: "counter", key: created.key, method: "add", argument: { by: 2 } })))
       assert.strictEqual(result, 42)
       const receipt = (yield* provided(runWrite(Write.Submit({ type: "counter", key: created.key, method: "add", argument: { by: 3 } })))) as Receipt
@@ -102,13 +116,13 @@ describe("the Shem client over shem dev: writes", () => {
       is(Cancelled, answer)
       assert.deepStrictEqual(answer, { cancelled: false, end: { result: 7 } })
       // (as `shem cancel` answers it)
-      assert.deepStrictEqual(JSON.parse(dev.shem(["cancel", JSON.stringify(receipt), "--yes"])), answer)
+      assert.deepStrictEqual(yield* cli(["cancel", JSON.stringify(receipt), "--yes"]), answer)
     }))
 
   it.live("cancelTimer: a pending timer is dropped once; the second time it is not pending", () =>
     Effect.gen(function*() {
       const { key } = yield* client().create("counter", { start: 0 })
-      const timer = Schema.decodeUnknownSync(TimerRef)(JSON.parse(dev.shem(["trigger", "counter", key, "add", `{"by":1}`, "--at", "2099-01-01T00:00:00Z"])))
+      const timer = Schema.decodeUnknownSync(TimerRef)(yield* cli(["trigger", "counter", key, "add", `{"by":1}`, "--at", "2099-01-01T00:00:00Z"]))
       const first = (yield* provided(runWrite(Write.CancelTimer({ timer })))) as TimerCancelled
       is(TimerCancelled, first)
       assert.deepStrictEqual(first, { cancelled: true })

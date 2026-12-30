@@ -7,7 +7,7 @@ area: [console, console-web, console-tui, tests]
 assignee: console-infra
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [915, 916, 932]
+decisions: [915, 916, 932, 935]
 resolution: null
 closed_by: null
 ---
@@ -97,3 +97,25 @@ machine.
   Pages included, during GitHub's open incident "Run start delays for
   Actions runners" (Actions: degraded performance). Still blocked; the
   steps above run once runners start.
+- 2026-12-30: the first real Console run (52852606054) failed on all four
+  runners, for causes found on machines slower than this Mac (decision
+  935). Each is fixed at its cause, and no timeout was raised:
+  - macos-15, macos-15-intel and ubuntu-24.04-arm stopped at the
+    integration tier, which is ticket 396. A Play step's settle returned
+    before the fixture's fetch had answered. Two tails waited a fixed
+    time before their only call. On Intel, a blocking `shem` CLI run
+    beside a pooled connection caused the `ECONNRESET`.
+  - ubuntu-24.04 stopped at the tui tier, which is ticket 395. The pty
+    helper read `ICANON` at macOS's bit, so on Linux the planted
+    raw-mode crash was not named as raw mode. The console restores the
+    terminal on Linux.
+  - Linux runs on this machine in Docker:
+    `code/shem-console/scripts/linux-test.sh test` (ubuntu:24.04, arm64).
+  Local results, every run at nice 19 with its exit code checked:
+  - macOS: `npm test` passed alone, and again beside a second
+    integration run and a Docker run. `npm run properties` passed.
+  - ubuntu:24.04 arm64 in Docker: `npm test` and `npm run properties`
+    passed.
+
+  Still blocked on the system tier: a green run and a planted red run on
+  jdegoes/shem after the sync.

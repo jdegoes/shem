@@ -7,7 +7,7 @@
 //   without it is checked to be refused before the server is handed over.
 //
 // Runs under Node (vitest) and Bun (the TUI's frames). The server's log is kept and given to a failing test.
-import { type ChildProcess, execFileSync, spawn } from "node:child_process"
+import { type ChildProcess, execFile, execFileSync, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -39,8 +39,13 @@ export interface Dev {
   readonly pid: number
   /** A call through the app's HTTP surface, as `shem call` sends it. */
   readonly post: (path: string, body: unknown) => Promise<unknown>
-  /** `shem <args>` against this server, its stdout. */
+  /** `shem <args>` against this server, its stdout. It blocks the event loop while the CLI runs (seconds on a slow
+   *  machine): where this process holds a pooled HTTP connection it will reuse, use `shemAsync` (ticket 396). */
   readonly shem: (args: ReadonlyArray<string>) => string
+  /** `shem <args>` against this server, its stdout, without blocking the event loop. A connection a fetch pooled
+   *  stays watched: blocked past the server's keep-alive timeout (5 s), the loop reads no close, and the next fetch
+   *  is sent on a socket the server has closed, an ECONNRESET (ticket 396). */
+  readonly shemAsync: (args: ReadonlyArray<string>) => Promise<string>
   readonly stop: () => Promise<void>
 }
 
@@ -155,12 +160,14 @@ export const startDev = async (options: StartOptions = {}): Promise<Dev> => {
       const { key } = await post("/cart", { owner: `owner-${i}` }) as { key: string }
       await post(`/cart/${encodeURIComponent(key)}/put`, { sku: `sku-${i}`, qty: i + 1 })
     }
-    const shem = (more: ReadonlyArray<string>) =>
-      execFileSync(NODE, [SHEM_BIN, ...more, "--url", url, ...(token === undefined ? [] : ["-H", `Authorization: Bearer ${token}`])],
-        { cwd: PACKAGE, env, encoding: "utf8" })
+    const argv = (more: ReadonlyArray<string>) => [SHEM_BIN, ...more, "--url", url, ...(token === undefined ? [] : ["-H", `Authorization: Bearer ${token}`])]
+    const shem = (more: ReadonlyArray<string>) => execFileSync(NODE, argv(more), { cwd: PACKAGE, env, encoding: "utf8" })
+    const shemAsync = (more: ReadonlyArray<string>) => new Promise<string>((go, fail) =>
+      execFile(NODE, argv(more), { cwd: PACKAGE, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }, (e, out, err) =>
+        e === null ? go(out) : fail(new Error(`shem ${more.join(" ")}: ${e.message}\n${err}`))))
     return {
       url, token, headers, dir, app, types: shop ? ["order", "payment", "inventory", "shipment"] : ["counter", "cart"], shop: shopSeed,
-      log: () => log, pid: child.pid!, post, shem, stop
+      log: () => log, pid: child.pid!, post, shem, shemAsync, stop
     }
   } catch (e) {
     await stop()

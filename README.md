@@ -47,8 +47,11 @@ package's test lock while another run holds it. The order is unit,
 integration, the web walks, the terminal's frames on Bun, parity, then
 the acceptance tests that are ready. A failing tier stops the run with
 its name (`test/run.mjs`, `test/tiers.mjs`). The `Console` workflow
-(`.github/workflows/console.yml`) runs both scripts on macOS 14 and 13
-and on Ubuntu 24.04 (x64 and arm64):
+(`.github/workflows/console.yml`) runs both scripts on macOS 15 (arm64
+and Intel) and on Ubuntu 24.04 (x64 and arm64). On a machine with
+Docker, `scripts/linux-test.sh` in `shem-console` runs its `npm test`
+(or, given `properties`, `npm run properties`) in an Ubuntu 24.04
+container:
 
 ```sh
 for p in shem shem-cluster shem-cloudflare shem-golem shem-console \

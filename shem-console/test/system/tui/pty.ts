@@ -8,8 +8,10 @@
 // SIGWINCH to the child and its descendants, as the kernel sends it to a terminal's foreground group (decision 928).
 import { descendants, NODE, PACKAGE, SHEM_BIN } from "../../fixture/shem-dev.ts"
 
-/** The pty's local mode bits (termios c_lflag) that raw mode clears. */
-const ECHO = 0x8, ICANON = 0x100
+/** The pty's local mode bits (termios c_lflag) that raw mode clears. ECHO is 0x8 on both; ICANON is 0x100 on macOS
+ *  and the BSDs (<sys/termios.h>) but 0x2 on Linux (<asm-generic/termbits.h>), where 0x100 is TOSTOP, off on a fresh
+ *  pty: read at macOS's bit, a Linux terminal left in raw mode looked restored (ticket 395). */
+const ECHO = 0x8, ICANON = process.platform === "linux" ? 0x2 : 0x100
 
 export interface Pty {
   readonly pid: number

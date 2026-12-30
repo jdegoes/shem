@@ -12,6 +12,7 @@ import { LoadActors } from "../../src/core/actor-list.ts"
 import * as ShemClient from "../../src/core/client.ts"
 import { HarnessTui } from "../harness/tui.ts"
 import { HarnessWeb } from "../harness/web.ts"
+import { settledIo } from "../fixture/settled.ts"
 import { type Dev, startDev } from "../fixture/shem-dev.ts"
 
 let dev: Dev
@@ -27,21 +28,25 @@ const layer = () =>
   )
 /** (the harness's views are typed loosely, over any Logic: their Requirements are the Layer above's) */
 const typed = <A>(self: Effect.Effect<A, any, any>) => self as Effect.Effect<A, any, Scope.Scope>
-const keysOf = (type: string) => (JSON.parse(dev.shem(["actors", type, "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key)
+/** (the CLI run without blocking the loop, beside the client's pooled connections: ticket 396) */
+const keysOf = (type: string) => Effect.promise(() => dev.shemAsync(["actors", type, "--json"])).pipe(
+  Effect.map((out) => (JSON.parse(out) as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key)))
 
 describe("the harness app over shem dev", () => {
   it.live("the web view mounts ActorList by name, and its model holds every actor shem actors lists", () =>
     Effect.gen(function*() {
       const play = yield* typed(HtmlPlay.make(HarnessWeb as any, { open: "ActorList", params: {} } as any))
+      yield* settledIo()
       yield* play.expect(Locator.text(/"loaded": true/)).toExist()
       const model = JSON.parse(Locator.textOf(play.root.query(Locator.attr("data-model"))!)) as { rows: ReadonlyArray<{ key: string }> }
-      assert.deepStrictEqual(model.rows.map((r) => r.key).sort(), [...keysOf("counter"), ...keysOf("cart")].sort())
+      assert.deepStrictEqual(model.rows.map((r) => r.key).sort(), [...yield* keysOf("counter"), ...yield* keysOf("cart")].sort())
     }).pipe(Effect.provide(layer()), Effect.scoped))
 
   it.live("the terminal view mounts ActorDetail by name with its parameters, and its query reads the actor", () =>
     Effect.gen(function*() {
-      const [key] = keysOf("cart")
+      const [key] = yield* keysOf("cart")
       const play = yield* typed(OpenTuiPlay.make(HarnessTui as any, { open: "ActorDetail", params: { type: "cart", key: key! } } as any))
+      yield* settledIo()
       yield* play.expect(Locator.text(/"_tag":"Success"/)).toExist()
       assert.match(play.root.text(), /"_tag":"Success","value":\{"actor":"cart"/)
     }).pipe(Effect.provide(layer()), Effect.scoped))
