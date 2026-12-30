@@ -81,3 +81,28 @@ worker's stop to the check's end. Do not rerun to clear it.
   (line 9645). Until this ticket closes, a landing accepts DR-10 in
   these exact words as this ticket's, and nothing else (decision 874,
   provisional). Assigned to ae3e45, ahead of 146's landing.
+- 2026-12-29: cause found in both runs' kept server logs. The touch did
+  run after the hold: f318c's pool inbox `pool-3-6` ran its `take` 5 ms
+  after the hold ended (15:03:55.439, then 15:03:55.444, the waiter's call
+  queued at 15:03:47.759), and f146d's `pool-3-2` ran its take 7 ms after
+  its hold (07:52:24.634, then 07:52:24.641). The fault is on the check's
+  side. `takeAfterHold` read the inbox's oplog by count (`from += 100`)
+  and stopped at the first page shorter than 100. Golem cuts a page by
+  size too (its 8 MiB response budget, `src/oplog-page.ts`), so a pool
+  inbox's long oplog could end the read before the
+  hold, and every poll then said "no take after it". `invoked` had the
+  same fault. Both now read by cursor (`oplogFrom`). A timeout now names
+  what the last read found: entries read, the last hold's place, and the
+  takes after it. That tells a read that never reached the hold apart
+  from a touch not run, or from the REST oplog's lag (2026-12-16). The
+  ticket stays open (decision 874's exception with it) until a full run's
+  DR-10 passes on the fix. Other scripts with the same reader go to
+  ticket 321.
+- 2026-12-29: the reader moved into one shared function, `oplogEntries`
+  in `scripts/oplog-cursor.mjs`, which DR-10's `oplogFrom` calls. Its
+  offline check, `scripts/oplog-cursor-check.mjs` (setup part), reads a
+  stand-in oplog of 250 entries whose pages its 8 MiB budget cuts at
+  about 40. The reader must read all of them, the last one included.
+  Mutant `count-paged` (step by 100, stop at a short page, DR-10's
+  reader before the fix) reads 40 and misses the last (the coordinator,
+  2026-12-29).

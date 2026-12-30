@@ -147,6 +147,9 @@ if part setup; then
   # and never throws (P4; ticket 32's first server run, `client-api`: the `omitted-entry-thrown` mutant and others),
   # an agent not there reads as gone (G44), and no inbox is let go bare
   node scripts/oplog-page-check.mjs --mutants || exit 1
+  # the scripts' one oplog reader reads every page by its cursor, against a stand-in oplog that cuts its pages by
+  # budget short of their count; the count-stepping reader, its mutant `count-paged`, misses the last entry (ticket 287)
+  node scripts/oplog-cursor-check.mjs --mutants || exit 1
   # a pool claim's Exhausted only once every claim agent was heard holding every slot, no round started that cannot
   # fit before the bound (src/claim-step.ts, decision 666), over every class, with its mutants
   node scripts/claim-step-check.mjs --mutants || exit 1

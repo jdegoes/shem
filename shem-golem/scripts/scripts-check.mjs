@@ -383,10 +383,11 @@ if (process.argv.includes("--mutants")) {
   if (ro === undefined || raw === sources.get(ro)) { failed = true; console.log("not ok - oplog-items mutant items-dropped: it does not apply (rerun-once.mjs changed)") }
   else if (unnormalised(new Map([...sources, [ro, raw]])).some((x) => x.startsWith("rerun-once.mjs:"))) console.log("ok - oplog-items mutant items-dropped caught: rerun-once.mjs")
   else { failed = true; console.log("not ok - oplog-items mutant items-dropped: not caught") }
-  // (deletion-replay.mjs's `invoked` as DR-7 ran it at 9205c85b: its page read raw in a file that imports items())
+  // (deletion-replay.mjs's `invoked` as DR-7 ran it at 9205c85b, its page read raw in a file that imports items():
+  // since ticket 287 those pages are read by oplog-cursor.mjs, so the mutant reads `inboxesReached`'s raw)
   {
     const dr = [...sources.keys()].find((f) => f.endsWith("/deletion-replay.mjs"))
-    const raw = dr === undefined ? "" : sources.get(dr).replace("const entries = items((await r.json()).entries)\n    if (entries.some", "const entries = (await r.json()).entries ?? []\n    if (entries.some")
+    const raw = dr === undefined ? "" : sources.get(dr).replace("const entries = items(j.entries)\n    for (const e of entries)", "const entries = j.entries ?? []\n    for (const e of entries)")
     if (dr === undefined || raw === sources.get(dr)) { failed = true; console.log("not ok - oplog-items mutant invoked-raw: it does not apply (deletion-replay.mjs changed)") }
     else if (unnormalised(new Map([...sources, [dr, raw]])).some((x) => x.startsWith("deletion-replay.mjs:"))) console.log(`ok - oplog-items mutant invoked-raw caught: ${unnormalised(new Map([...sources, [dr, raw]]))[0]}`)
     else { failed = true; console.log("not ok - oplog-items mutant invoked-raw: not caught") }

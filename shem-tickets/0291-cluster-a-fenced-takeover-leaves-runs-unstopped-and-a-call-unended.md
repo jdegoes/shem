@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster]
 assignee: ae3e45c1ff0b4a32a
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 decisions: [799, 837, 867]
 resolution: null
 closed_by: null
@@ -95,3 +95,28 @@ single-node SQLite must be solid).
   fixed, by their words only (decision 867): ticket31's "neither ended
   nor stopped", its kept store keys and its hang. Any other failure of
   those files holds a verdict.
+- 2026-12-29: the bounded loop of ticket31 itself (t31loop2 and
+  t31loop3, tstall-7 3634f62b0, with the stall trace and fsync load in
+  turn 3) ran 38 runs. 34 passed, none failed or hung, and 4 gave no
+  verdict (runs 8, 20, 26 and 27, each liveness's "probe too sparse").
+  It was stopped at run 38, by its own PID, at the coordinator's word
+  (30 or more runs with no new way), to free the lock for landings.
+  The hang was not reproduced, so the ticket stays open. The
+  no-verdicts are logs `/Users/john/.tmp/t127/t31loop2-nv-8` and
+  `t31loop3-nv-20`, `-26` and `-27`.
+- 2026-12-29, the next step (the coordinator asked: close, or name the
+  one experiment left). Not closed: nothing found a cause of the hang, so
+  no fix covers one. `stall-fenced` and `stall-lost` are clean, but
+  they are still on tstall-7, not on main. One factor of the record is
+  untried: its storage stall at the start ("Shard lock storage is
+  unhealthy" 1.4 s after r0 listened, a 9150 ms commit, "database is
+  locked"). The fsync load only reached 302 ms, under the 1 s shard-lock
+  timeout. The one experiment left: ticket31 on current main (ticket
+  118's function table now in it), with its SQLite file's writes held
+  by the test hook past the 1 s shard-lock timeout right after r0
+  listens, so r0 marks its shard-lock storage unhealthy and then
+  recovers with calls in flight. Judged by state: every call ends, every
+  run is stopped, nothing is left unprocessed. If it hangs, the trace
+  names the cause. If 10 runs are clean, 291 closes on that and the 38
+  runs, and lands `stall-fenced` and `stall-lost` as its regression
+  checks.

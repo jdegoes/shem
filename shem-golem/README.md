@@ -4657,6 +4657,14 @@ response budget (8 MiB), giving fewer entries and a `next` cursor: the reader
 reads on to the last index it asked for (`pageRest`). Before, the read threw on
 an omitted entry, so a function worker's input agent and its call's inbox failed
 at their first call (`client-api` answered "failed").
+The scripts read an agent's REST oplog the same way, by one shared reader,
+`oplogEntries` in `scripts/oplog-cursor.mjs`, which follows each page's `next`
+cursor and never takes a short page for the last (ticket 287: DR-10 stepped by
+count, stopped at a page the budget cut, and missed a touch that had run).
+`scripts/oplog-cursor-check.mjs` (setup part) reads a stand-in oplog whose
+pages the budget cuts at about 40 entries. The reader must read all 250, the
+last included, and its mutant `count-paged` (the count-stepping reader) must
+miss the last. Ticket 321 moves three more scripts onto it.
 `scripts/oplog-page-check.mjs` (setup part) checks this without a server; its
 mutants: `omitted-entry-thrown`, `omitted-branch-dropped`, `page-next-ignored`,
 `page-rest-unread`, `page-unbodied`, `raw-page-read`, `history-raw-items`, and

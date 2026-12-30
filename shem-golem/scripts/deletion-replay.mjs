@@ -40,6 +40,7 @@
 import { need } from "./env.mjs"
 import { notFailed } from "./agent-state.mjs"
 import { items } from "./oplog-items.mjs"
+import { oplogEntries } from "./oplog-cursor.mjs"
 import { deleting, WAITS_ON_DELETION } from "./deletion.mjs"
 import { heldAt, heldIn, workerSlot } from "./pool-slots.mjs"
 import { apartCall, otherCallsOf, releaseLineOf, steadyRunOf } from "./call-judges.mjs"
@@ -165,19 +166,24 @@ const releaseDirect = async (name, id) => {
 /** DR-10's hold of a call's pool inbox: under the 10 s lease (`CALLER_LEASE`) of the other calls whose slots are in it,
  *  so that none of them is fenced by it (their lease is judged when the look queued behind it runs). */
 const DR10_HOLD = 8_000
+/** An agent's oplog entries from `from` on, every page read by its cursor (oplog-cursor.mjs, ticket 287: DR-10 read its
+ *  pool inbox's pages by count and took a page cut by size for the last, so it could never reach the hold, though the
+ *  server log shows the touch run 5 ms after the hold ended, f318c). */
+const oplogFrom = (agent, from = 1) => oplogEntries(async (at) => {
+  const r = await fetch(`${api}/v1/components/${mainComponent}/workers/${encodeURIComponent(agent)}/oplog?from=${at}&count=100`, { headers: { authorization: `Bearer ${token}` } })
+  if (r.status !== 200) throw new Error(`the oplog of ${agent} from ${at}: ${r.status} ${(await r.text()).slice(0, 200)}`)
+  return r.json()
+}, from)
+const startedOf = (entries) => entries.filter((e) => (e.entry ?? { type: e.entryType }).type === "AgentInvocationStarted")
 /** Whether a pool inbox ran a `take` for the call after its last `hold` began (its oplog, the take's slot naming the
- *  call): the touch under way at the waiter's stop, run once the hold was over. */
+ *  call): the touch under way at the waiter's stop, run once the hold was over. `seen` says what the read found, for a
+ *  failure to name: the entries read, the last hold's place among the invocations, and the takes after it. */
 const takeAfterHold = async (agent, handle) => {
-  const started = []
-  for (let from = 1; ; from += 100) {
-    const r = await fetch(`${api}/v1/components/${mainComponent}/workers/${encodeURIComponent(agent)}/oplog?from=${from}&count=100`, { headers: { authorization: `Bearer ${token}` } })
-    if (r.status !== 200) throw new Error(`the oplog of ${agent}: ${r.status} ${(await r.text()).slice(0, 200)}`)
-    const entries = items((await r.json()).entries)
-    started.push(...entries.filter((e) => (e.entry ?? { type: e.entryType }).type === "AgentInvocationStarted"))
-    if (entries.length < 100) break
-  }
+  const entries = await oplogFrom(agent), started = startedOf(entries)
   const hold = started.findLastIndex((e) => JSON.stringify(e.entry).includes('"hold"'))
-  return hold >= 0 && started.slice(hold + 1).some((e) => JSON.stringify(e.entry).includes('"take"') && JSON.stringify(e.entry).includes(handle))
+  const takes = hold < 0 ? [] : started.slice(hold + 1).filter((e) => JSON.stringify(e.entry).includes('"take"'))
+  const mine = takes.filter((e) => JSON.stringify(e.entry).includes(handle)).length
+  return { ok: mine > 0, seen: `${entries.length} entries read, ${started.length} invocations, the last hold ${hold < 0 ? "not among them" : `invocation ${hold + 1}`}, ${takes.length} takes after it, ${mine} naming the call` }
 }
 /** The REST API's count of an agent's invocations waiting behind the one it runs. */
 const pendingAt = async (agent) => {
@@ -347,16 +353,8 @@ await check("DR-5 a send its agent's presence cache answered is replayed from a 
 /** Whether an agent's oplog has an invocation of `fn` started, at or after `since` (its index; the whole oplog by
  *  default). */
 // (`about`: only an invocation whose entry names it, a call's slot of a pool inbox shared with other calls)
-const invoked = async (agent, fn, about, since = 1) => {
-  for (let from = since; ; from += 100) {
-    const r = await fetch(`${api}/v1/components/${mainComponent}/workers/${encodeURIComponent(agent)}/oplog?from=${from}&count=100`, { headers: { authorization: `Bearer ${token}` } })
-    // (a read that fails is a failure, named, never "not yet": the wait would poll to its bound and say nothing)
-    if (r.status !== 200) throw new Error(`the oplog of ${agent} from ${from}: ${r.status} ${(await r.text()).slice(0, 200)}`)
-    const entries = items((await r.json()).entries)
-    if (entries.some((e) => (e.entry ?? { type: e.entryType }).type === "AgentInvocationStarted" && JSON.stringify(e.entry).includes(`"${fn}"`) && (about === undefined || JSON.stringify(e.entry).includes(about)))) return true
-    if (entries.length < 100) return false
-  }
-}
+const invoked = async (agent, fn, about, since = 1) =>
+  startedOf(await oplogFrom(agent, since)).some((e) => JSON.stringify(e.entry).includes(`"${fn}"`) && (about === undefined || JSON.stringify(e.entry).includes(about)))
 /** A call's input slot, found in its pool inbox while the call is held on its latch, and that inbox's last oplog index
  *  then (`since`): the slot's close and release, which only the call's end brings, come after it, so they are looked
  *  for from there. A pool inbox is shared, and its history is all its calls' (ticket 111's verdict: pool-3-1's oplog was
@@ -631,7 +629,11 @@ await check("DR-10 a worker stopped with a read of its call's inbox under way, t
     await until("the hold over", () => events.text().includes("FINISHED hold") ? true : undefined, 60_000)
     holding = undefined
     assert.deepEqual(breaches, [], "router calls while the hold was live")
-    await until("the touch under way at the stop, run after the hold", async () => (await takeAfterHold(inbox, handle)) ? true : undefined, 30_000)
+    // (what the last read found said on a failure: a read that never reached the hold is told from a touch not run)
+    let look
+    try {
+      await until("the touch under way at the stop, run after the hold", async () => (look = await takeAfterHold(inbox, handle)).ok ? true : undefined, 30_000)
+    } catch (e) { throw new Error(`${e.message}; its oplog's last read: ${look?.seen ?? "none"}`) }
     // (the call fenced and interrupted by its writer: the hangs actor has no call open)
     const hangsOpen = () => routed(`${mainBase}/hangs/${encodeURIComponent(`arg:{"run":${hangs}}`)}/open`, { method: "POST", signal: AbortSignal.timeout(60_000) }).then((r) => r.text()).then(Number, () => -1)
     await until("the call fenced, and interrupted by the hangs actor", async () => (await hangsOpen()) === 0 ? true : undefined, 120_000)
