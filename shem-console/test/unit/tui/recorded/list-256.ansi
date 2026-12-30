@@ -1,0 +1,24 @@
+[1m  shem console   [0m[38;5;2m● connected[0m
+ [1mj k[0m[38;5;8m move[0m   [1menter[0m[38;5;8m open[0m   [1mg G[0m[38;5;8m first, last[0m   [1mn[0m[38;5;8m show new[0m   [1m:[0m[38;5;8m view[0m   [1mq[0m[38;5;8m quit[0m
+ app › Actors
+┌──────────────────────────────────────────────────────────────────────────────┐
+│[38;5;8m5 actors[0m                                                                      │
+│[38;5;8m  TYPE         KEY                                      TURN   LAST ACTIVITY[0m  │
+│[1;38;5;173m▸ cart         create:982e0894-de3c-53ae-d54d-05a85995… 2      just now[0m       │
+│  cart         create:8ca51afb-a3bc-533d-79c6-20df40c4… 2      just now       │
+│  counter      create:31ae85e5-772e-5deb-698d-c941de57… 2      just now       │
+│  counter      create:83aa0683-31a9-5949-b08c-461f33d6… 2      just now       │
+│  counter      create:75924bc7-26e5-5975-d760-c8bbee8a… 2      just now       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+[38;5;8mactors · events · enter go · esc cancel[0m

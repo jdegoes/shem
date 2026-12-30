@@ -11,7 +11,22 @@
  *     [path]                the first screen: /, /events, /actors/<type>/<key>
  *
  * `$SHEM_CONSOLE_HEADERS`, a JSON object, adds headers (the shem CLI's `-H`), as the token does.
+ *
+ * The terminal's colours (`colour`): none with `--no-color` or `$NO_COLOR` set (no-color.org); else
+ * `$SHEM_CONSOLE_COLORS` (`256`, `16` or `none`) when set; else 256 when `$COLORTERM` or `$TERM` says so
+ * (`truecolor`, `24bit`, `*-256color`), none for `TERM=dumb`, and 16 otherwise.
  */
+export type ColourMode = "256" | "16" | "none"
+
+export const colourModeOf = (env: Readonly<Record<string, string | undefined>>, noColor = false): ColourMode => {
+  if (noColor || (env.NO_COLOR ?? "") !== "") return "none"
+  const asked = env.SHEM_CONSOLE_COLORS
+  if (asked === "256" || asked === "16" || asked === "none") return asked
+  if (/truecolor|24bit/i.test(env.COLORTERM ?? "") || /256col|direct|truecolor/i.test(env.TERM ?? "")) return "256"
+  if (env.TERM === "dumb") return "none"
+  return "16"
+}
+
 export interface Options {
   readonly url: string
   readonly types: ReadonlyArray<string>
@@ -19,13 +34,14 @@ export interface Options {
   readonly port: number
   readonly json: boolean
   readonly path: string | undefined
+  readonly colour: ColourMode
 }
 
 export class UsageError extends Error {}
 
 export const parseOptions = (argv: ReadonlyArray<string>, env: Readonly<Record<string, string | undefined>>): Options => {
   let url: string | undefined, types: Array<string> = [], tokenEnv: string | undefined, port = 0, json = false
-  let path: string | undefined
+  let path: string | undefined, noColor = false
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     const value = () => {
@@ -40,6 +56,7 @@ export const parseOptions = (argv: ReadonlyArray<string>, env: Readonly<Record<s
       port = Number(value())
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw new UsageError(`--port ${argv[i]} is no port`)
     } else if (a === "--json") json = true
+    else if (a === "--no-color") noColor = true
     else if (a.startsWith("-")) throw new UsageError(`unknown flag ${a}`)
     else if (path === undefined) path = a
     else throw new UsageError(`one path at most (got ${path} and ${a})`)
@@ -58,5 +75,5 @@ export const parseOptions = (argv: ReadonlyArray<string>, env: Readonly<Record<s
     if (token === undefined || token === "") throw new UsageError(`--token-env ${tokenEnv}: $${tokenEnv} is not set`)
     headers.authorization = `Bearer ${token}`
   }
-  return { url: url.replace(/\/+$/, ""), types, headers, port, json, path }
+  return { url: url.replace(/\/+$/, ""), types, headers, port, json, path, colour: colourModeOf(env, noColor) }
 }

@@ -1,14 +1,14 @@
 ---
 id: 333
 title: "Console TUI tests: frames and Play of the real TUI on Bun"
-state: open
+state: closed
 kind: test
 area: [console-tui, tests]
-assignee: unassigned
+assignee: console-infra
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [784, 915, 916]
-resolution: null
+decisions: [784, 915, 916, 928]
+resolution: fixed
 closed_by: null
 ---
 
@@ -74,3 +74,26 @@ process also needs a pseudo-terminal.
   on fails the restore check); `test/system/tui/fit.frames.ts`: every screen at
   80×24, 120 and 140 columns, in 256 colours, 16 colours and `NO_COLOR`.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-30: built (decision 928).
+  - Unit: `test/unit/tui/frame-facts.test.ts`, over the recorded frames
+    in `test/unit/tui/recorded/`, and `test/unit/tui/colour.test.ts`.
+  - Integration: `test/integration/tui/frames-start.test.ts` and
+    `test/integration/tui/run-bun.test.ts`.
+  - System, all three run by `run.mjs` under `npm test`:
+    - `test/system/tui/frames.frames.ts`: a frame past its size fails,
+      and an unhandled key is reported;
+    - `test/system/tui/pty.frames.ts`: the child sees 80×24, a resize
+      reaches it, `q` and SIGINT restore the terminal, and a planted
+      raw-mode crash fails the check;
+    - `test/system/tui/fit.frames.ts`: three screens at three sizes in
+      three colour modes, with layout snapshots at 80×24 and 140.
+
+  The TUI gained its colour modes (`src/tui/colour.ts`). Two things found
+  along the way:
+  - Bun's pty raises no SIGWINCH on a resize. The helper sends it.
+  - OpenTUI draws unstyled text in RGB white rather than the terminal's
+    default colour, even under NO_COLOR. That is the host's default, and
+    it is out of scope here; reported to be filed as its own ticket.

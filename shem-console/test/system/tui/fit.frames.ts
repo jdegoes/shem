@@ -1,0 +1,71 @@
+// Ticket 333, system (on Bun): every screen the TUI has (the core router's `Screen` cases), at 80×24, 120×30 and
+// 140×40, in 256 colours, 16 colours and NO_COLOR, through the frames helper (each frame kept to the fit rule as it
+// is captured), asserted on its facts and its colours: 256 draws by palette index with clay for focus; 16 uses no
+// index past 15 and draws focus in reverse video; NO_COLOR draws no palette colour at all, its focus in reverse video,
+// its statuses by glyph and word. The layout at 80×24 and 140 columns is kept as a snapshot (the data masked), to be
+// reviewed when it changes.
+import assert from "node:assert/strict"
+import { afterAll, beforeAll, expect, test } from "bun:test"
+import { Effect } from "effect"
+import { Screen } from "../../../src/core/console.ts"
+import type { ColourMode } from "../../../src/core/options.ts"
+import { INVERSE } from "./facts.ts"
+import { mountFrames, startTuiFixture, type TuiFixture } from "./frames.ts"
+
+let fx: TuiFixture, cart: string
+beforeAll(async () => {
+  fx = await startTuiFixture()
+  cart = (JSON.parse(fx.dev.shem(["actors", "cart", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors[0]!.key
+}, 90_000)
+afterAll(async () => { await fx?.stop() }, 30_000)
+
+const SIZES = [[80, 24], [120, 30], [140, 40]] as const
+const MODES: ReadonlyArray<ColourMode> = ["256", "16", "none"]
+
+/** Each screen: how to start on it, and the frame that says it is drawn. */
+const SCREENS: Record<Screen["_tag"], { readonly start: () => Screen; readonly drawn: RegExp }> = {
+  Actors: { start: () => Screen.Actors(), drawn: /5 actors/ },
+  Actor: { start: () => Screen.Actor({ type: "cart", key: cart }), drawn: /turn \d+[\s\S]*owner-/ },
+  Events: { start: () => Screen.Events(), drawn: /Waiting for the first event/ }
+}
+
+/** The layout without its data: keys, owners, times and digits masked, each mask as wide as what it hides. */
+const layout = (frame: string) => {
+  const same = (m: string, by: string) => by.padEnd(m.length, by.at(-1)!).slice(0, m.length)
+  return frame
+    .replace(/(?:create|arg):[^\s│]*/g, (m) => same(m, "#"))
+    .replace(/owner-[\w-]+/g, (m) => same(m, "#"))
+    .replace(/(?:just now|\d+[smhd] ago)/g, (m) => same(m, "~"))
+    .replace(/\d/g, "0")
+}
+
+test("the screens covered are the router's", () => {
+  assert.deepEqual(Object.keys(SCREENS).sort(), Object.keys(Screen.cases).sort())
+})
+
+for (const [width, height] of SIZES)
+  for (const mode of MODES)
+    for (const [name, screen] of Object.entries(SCREENS))
+      test(`${name} at ${width}×${height} in ${mode === "none" ? "NO_COLOR" : `${mode} colours`}`, async () => {
+        const { frame, facts, spans } = await Effect.runPromise(Effect.gen(function*() {
+          const f = yield* mountFrames({ width, height, colour: mode, start: [screen.start()] })
+          const frame = yield* f.until((s) => screen.drawn.test(s) && s.includes("connected"), `${name} drawn`)
+          return { frame, facts: yield* f.facts, spans: f.app.setup.captureSpans().lines.flatMap((l: any) => l.spans) as ReadonlyArray<any> }
+        }).pipe(Effect.provide(fx.layer), Effect.scoped) as Effect.Effect<{ frame: string; facts: any; spans: ReadonlyArray<any> }>)
+        assert.equal(facts.connection, "connected")
+        if (name === "Actors") assert.equal(facts.tallies.actors, 5)
+        if (name === "Actor") assert.ok(facts.turns.length > 0 && new Set(facts.turns).size === 1 && facts.ids.some((k: string) => cart.startsWith(k.replace(/…$/, ""))), "the actor's key and turn")
+        const indexed = spans.filter((s) => s.fg.intent === "indexed").map((s) => s.fg.slot as number)
+        const cursor = spans.find((s) => s.text.includes("▸"))
+        if (mode === "256") {
+          assert.ok(indexed.includes(2), "the connection in sage, by index")
+          if (cursor !== undefined) assert.equal(cursor.fg.slot, 173, "focus in clay")
+        } else {
+          if (mode === "16") assert.deepEqual(indexed.filter((i) => i > 15), [], "no index past the 16 ANSI colours")
+          else assert.deepEqual(indexed, [], "NO_COLOR: no palette colour")
+          if (cursor !== undefined) assert.ok((cursor.attributes & INVERSE) !== 0, "focus in reverse video")
+          assert.match(frame, /● connected/, "the status carried by its glyph and word")
+        }
+        if (name === "Actors") assert.ok(cursor !== undefined, "the list has its cursor")
+        if (mode === "256" && height !== 30) expect(layout(frame)).toMatchSnapshot()
+      }, 60_000)

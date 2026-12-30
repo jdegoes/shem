@@ -9,6 +9,17 @@ import { fileURLToPath } from "node:url"
 const here = dirname(fileURLToPath(import.meta.url))
 const timing = process.argv.includes("--timing")
 const bun = process.env.SHEM_CONSOLE_BUN ?? "bun"
+// (OpenTUI's FFI and Bun.Terminal need Bun 1.3.14 or later: say so, rather than fail inside a frames file)
+const NEED = [1, 3, 14]
+const version = spawnSync(bun, ["--version"], { encoding: "utf8" })
+const got = version.error === undefined && version.status === 0 ? version.stdout.trim() : null
+const parts = (got ?? "").split(/[.-]/).slice(0, 3).map(Number)
+const cmp = parts.map((p, i) => p - NEED[i]).find((d) => d !== 0) ?? 0
+const older = got === null || parts.length < 3 || parts.some(Number.isNaN) || cmp < 0
+if (older) {
+  console.error(`[tui] the frames need Bun ${NEED.join(".")} or later (${bun}: ${got === null ? `not found${version.error === undefined ? "" : `, ${version.error.message}`}` : got}); install it from https://bun.sh, or name one in $SHEM_CONSOLE_BUN`)
+  process.exit(1)
+}
 const files = readdirSync(here).filter((f) => f.endsWith(".frames.ts") && f.includes("-timing") === timing).sort()
 if (files.length === 0) { console.error("no frames files"); process.exit(1) }
 let failed = 0

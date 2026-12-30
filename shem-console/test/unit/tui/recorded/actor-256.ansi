@@ -1,0 +1,24 @@
+[1m  shem console   [0m[38;5;2m● connected[0m
+ [1m1[0m[38;5;8m State[0m   [1m2[0m[38;5;8m Events[0m   [1mR[0m[38;5;8m refresh[0m   [1mesc[0m[38;5;8m back[0m   [1mq[0m[38;5;8m quit[0m
+ app › cart › create:8ca51afb-a3bc-533d-79c6-20df40c4b5e5
+┌──────────────────────────────────────────────────────────────────────────────┐
+│[1mcart create:8ca51afb-a3bc-533d-79c6-20df40c4b5e5   turn 2   no mode[0m           │
+│[38;5;173m[1 State]   2 Events [0m                                                         │
+│[38;5;8mState after turn 2 · raw[0m                                                      │
+│{                                                                             │
+│  "owner": "owner-0",                                                         │
+│  "lines": [                                                                  │
+│    {                                                                         │
+│      "sku": "sku-0",                                                         │
+│      "qty": 1                                                                │
+│    }                                                                         │
+│  ]                                                                           │
+│}                                                                             │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+[38;5;8mactors · events · enter go · esc cancel[0m

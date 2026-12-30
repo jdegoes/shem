@@ -4,22 +4,15 @@
  * runs the console until `q`, Ctrl-C or a signal, when OpenTUI restores the terminal. Exit 2 for a usage mistake.
  */
 import * as OpenTuiHost from "@effect/ui-opentui/OpenTuiHost"
-import { Effect, Layer } from "effect"
-import { AtomRegistry } from "effect/reactivity"
-import { InspectActor } from "../core/actor-detail.ts"
-import { LoadActors } from "../core/actor-list.ts"
-import * as ShemClient from "../core/client.ts"
+import { Effect } from "effect"
 import { parse } from "../core/console.ts"
 import { copy } from "../core/copy.ts"
 import { parseOptions, UsageError } from "../core/options.ts"
+import { clientLayer } from "./client.ts"
+import { setColourMode } from "./colour.ts"
 import { TuiConsole } from "./views.ts"
 
-/** The terminal's client: Shem itself, with this process's credentials. */
-export const clientLayer = (options: { readonly url: string; readonly types: ReadonlyArray<string>; readonly headers: Readonly<Record<string, string>> }) =>
-  Layer.mergeAll(LoadActors.layer, InspectActor.layer).pipe(
-    Layer.provideMerge(ShemClient.httpTracked({ connection: { url: options.url, types: options.types }, base: options.url, headers: options.headers })),
-    Layer.provideMerge(AtomRegistry.layer)
-  )
+export { clientLayer } from "./client.ts"
 
 if (import.meta.main) {
   let options
@@ -27,6 +20,7 @@ if (import.meta.main) {
     if (e instanceof UsageError) { console.error(copy.process.usage(e.message)); process.exit(2) }
     throw e
   }
+  setColourMode(options.colour)
   const [first, ...rest] = parse(options.path)
   const program = OpenTuiHost.run(TuiConsole, {
     start: [first!, ...rest],

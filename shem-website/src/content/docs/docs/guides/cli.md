@@ -917,7 +917,11 @@ console's process in its environment, never on a command line. With
 console is its own package, `shem-console` (Effect UI); `shem console`
 finds it beside your project (`$SHEM_CONSOLE` names its folder). The
 terminal console runs on Bun 1.3.14 or later, since OpenTUI needs FFI;
-without Bun, use `--web`. Exit 2: no `--url`, no module, `--port`
+without Bun, use `--web`. It draws by palette index, so your terminal's
+theme applies. It reads `$COLORTERM` and `$TERM` for 256 colours or 16,
+`$SHEM_CONSOLE_COLORS=256|16|none` overrides them, and `$NO_COLOR` turns
+colour off. Without 256 colours the cursor is reverse video, and every
+status keeps its glyph and word. Exit 2: no `--url`, no module, `--port`
 without `--web`, or `shem-console` not installed; exit 1 when Bun does
 not start.
 

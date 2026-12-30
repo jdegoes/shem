@@ -2975,6 +2975,11 @@ shem skill --path                              # the skill for coding agents' fo
   and `2` the tabs, `R` reads again, `p` pauses the tail, `n` shows the
   actors arrived since the list loaded, `:` the palette (`actors`,
   `events`), Esc back with the cursor where it was, `q` quits. Read-only.
+  The terminal draws by palette index, so the terminal's theme applies,
+  in 256 colours, 16 or none (ticket 333). It reads `$COLORTERM` and
+  `$TERM`; `$SHEM_CONSOLE_COLORS` (`256`, `16`, `none`) overrides them,
+  and `$NO_COLOR` turns colour off. In 16 colours and none, the cursor
+  is reverse video. Every status keeps its glyph and word.
   Exit 2 no URL, no module, `--port` without `--web`, or shem-console
   not installed; 1 Bun did not start (use `--web`); else the console's
   own exit code.
