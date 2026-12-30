@@ -15,6 +15,7 @@ change.
 | [`shem-cluster/`](shem-cluster/) | the Effect Cluster provider |
 | [`shem-cloudflare/`](shem-cloudflare/) | the Cloudflare provider (Durable Objects, tested on Miniflare) |
 | [`shem-golem/`](shem-golem/) | the Golem provider, as a Golem application |
+| [`shem-console/`](shem-console/) | Shem Console (`shem console`): a terminal and a web UI over one core, on Effect UI |
 | [`shem-website/`](shem-website/) | the website and documentation (Astro and Starlight) |
 | [`shem-machines/`](shem-machines/) | Shem's scenarios rebuilt on effect-machine, for comparison |
 | [`shem-tickets/`](shem-tickets/) | tickets: bugs and work to do, one file each (format in its `AGENTS.md`) |
@@ -36,20 +37,23 @@ of the core's type tests also type-check the providers' sources, so
 install every package before running tests:
 
 Every package runs the same way: `npm test` runs its tests, and
-`npm run properties` its property suites (the core, Cluster, Cloudflare
-and Golem have them):
+`npm run properties` its property suites (the core, Cluster, Cloudflare,
+Golem and the console have them; the console's are its full property
+budgets and its timing budgets). The console's terminal tests need Bun
+1.3.14 or later, and its web tests Playwright's Chromium (`npx playwright
+install chromium-headless-shell` there):
 
 ```sh
-for p in shem shem-cluster shem-cloudflare shem-golem shem-machines \
-  shem-website; do
+for p in shem shem-cluster shem-cloudflare shem-golem shem-console \
+  shem-machines shem-website; do
   (cd "$p" && npm install)
 done
 
-for p in shem shem-cluster shem-cloudflare shem-golem shem-machines \
-  shem-website; do
+for p in shem shem-cluster shem-cloudflare shem-golem shem-console \
+  shem-machines shem-website; do
   (cd "$p" && npm test) || break
 done
-for p in shem shem-cluster shem-cloudflare shem-golem; do
+for p in shem shem-cluster shem-cloudflare shem-golem shem-console; do
   (cd "$p" && npm run properties) || break
 done
 ```
@@ -66,8 +70,9 @@ store each run.
 `node test-all.mjs` (in this folder) runs everything a release needs,
 all at once: the core's, Cluster's and Cloudflare's `npm test` and
 `npm run properties`, Cluster's `npm run e2e`, Golem's
-`npm run test:parallel`, and the machines' and the website's `npm test`.
-It answers whether `code/` is green:
+`npm run test:parallel`, and the machines', the website's and the console's
+`npm test` (the console's needs Bun and Playwright's Chromium). It answers
+whether `code/` is green:
 
 - **Limits first.** Before anything runs it fails unless the machine has
   the cores of the budget, at least 65,536 open files (`ulimit -n`) and

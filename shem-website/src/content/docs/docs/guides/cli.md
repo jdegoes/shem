@@ -864,6 +864,63 @@ exit 5; 404 (an actor never created), exit 2. Exit 2 also for
 agent Golem does not have is exit 2 too. Exit 3 when Golem's CLI is
 missing or fails (its stderr passes through).
 
+## For a person: `shem console`
+
+`actors`, `inspect` and `events` are made for scripts and agents.
+`shem console` shows the same things to a person, on one screen that
+stays up to date: the application's actors, one actor's state, and the
+live tail of calls. It runs in the terminal, or in a browser with `--web`:
+
+```sh
+shem dev &                                    # prints http://127.0.0.1:8787
+shem console --url http://127.0.0.1:8787      # the terminal console (on Bun)
+shem console --web --url http://127.0.0.1:8787
+# shem console: http://127.0.0.1:53114/?secret=3q9...  (open it once)
+```
+
+| Key | Does |
+| --- | --- |
+| `j`, `k`, arrows | move the cursor |
+| `g`, `G` | the first row, the last |
+| Enter | open the actor under the cursor |
+| `1`, `2` | the actor's State tab, its Events tab |
+| `R` | read again: the list, or the actor's state |
+| `p` | pause the tail (what arrives is held and counted); again to resume |
+| `n` | show the actors that arrived since the list loaded |
+| `:` | the palette: `actors`, `events` |
+| Esc | back, with the cursor where it was |
+| `q` | quit (terminal) |
+
+The list holds its cursor on an actor while new ones arrive (they wait
+behind "N new · show"). Moving the cursor in the tail pauses it, so the
+row under it stays put. The State tab shows the state raw, as its Schema
+encodes it, and reads it again after each turn the actor ends.
+
+The console reads the inspection routes only (`GET /<actor>`,
+`GET /<actor>/<key>`, `GET /?events`; see
+[HTTP](/docs/guides/http/#following-events)), so it needs a running
+application (`--url`, a target's url, or `$SHEM_URL`) and its module,
+for the actor types. The headers you give (`-H`, a target's) reach the
+console's process in its environment, never on a command line. With
+`--web` they stay in the console's local server, which:
+
+- listens on 127.0.0.1 only, and checks every request's `Host` and
+  `Origin`;
+- prints its URL once, with a secret for this session; the first load
+  trades the secret for an `HttpOnly` cookie and drops it from the
+  address bar, and any request without that cookie gets 401;
+- adds the token to what it forwards to Shem, so no page, address or
+  answer the browser sees carries it.
+
+`--port n` picks the web console's port (default: a free one), and
+`--json` prints `{"url", "origin", "port"}` instead of the line. The
+console is its own package, `shem-console` (Effect UI); `shem console`
+finds it beside your project (`$SHEM_CONSOLE` names its folder). The
+terminal console runs on Bun 1.3.14 or later, since OpenTUI needs FFI;
+without Bun, use `--web`. Exit 2: no `--url`, no module, `--port`
+without `--web`, or `shem-console` not installed; exit 1 when Bun does
+not start.
+
 ## Describing a target
 
 `describe` shows one target in full: an actor's method
@@ -2753,6 +2810,7 @@ adding optional fields.
 | `calls` | a line per call (text); `--json` `Calls`, each a `KeptCall` |
 | `events` | an `Event` line per event delivered |
 | `history` | text; `--json` `History`; `--raw` `OplogEntry` lines |
+| `console --web` | `shem console: <url>` (text); `--json` `ConsoleOpened` |
 | `list --json` | `Listed`; an actor's `ListedActor`; a `Signature` |
 | `describe --json` | `Described` |
 | `schema --openapi` | `OpenApi` |

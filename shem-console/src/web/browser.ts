@@ -1,0 +1,34 @@
+/**
+ * The page's entry, bundled for the browser by the backend (`server.ts`): it asks the backend where it is connected,
+ * then mounts the console with `BrowserHost`. Its `ShemClient` reaches Shem only through the backend (`/shem/...`,
+ * same origin, the session cookie): the page never holds the token.
+ */
+import { Effect, Layer } from "effect"
+import { AtomRegistry } from "effect/reactivity"
+import { BrowserHost } from "effect/ui/html"
+import { InspectActor } from "../core/actor-detail.ts"
+import { LoadActors } from "../core/actor-list.ts"
+import * as ShemClient from "../core/client.ts"
+import { parse } from "../core/console.ts"
+import { WebConsole } from "./views.ts"
+
+/** A row of the page's tables is this tall, in pixels (styles in `server.ts`). */
+const ROW_PX = 22
+
+const start = async () => {
+  const connection = await (await fetch("/console/connection", { credentials: "same-origin" })).json() as ShemClient.Connection
+  const [first, ...rest] = parse(location.pathname)
+  const client = ShemClient.httpTracked({ connection, base: "/shem", credentials: "same-origin" })
+  BrowserHost.mount(
+    WebConsole,
+    { start: [first!, ...rest], width: Math.floor(innerWidth / 8), height: Math.floor(innerHeight / ROW_PX) },
+    document.getElementById("console")!
+  ).pipe(
+    Layer.provide(Layer.mergeAll(LoadActors.layer, InspectActor.layer).pipe(Layer.provideMerge(client))),
+    Layer.provide(AtomRegistry.layer),
+    Layer.launch,
+    Effect.runFork
+  )
+}
+
+void start()

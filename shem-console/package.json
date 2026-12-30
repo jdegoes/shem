@@ -1,0 +1,30 @@
+{
+  "name": "shem-console",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shem Console: a web UI and a TUI over one host-free core, on Effect UI.",
+  "type": "module",
+  "scripts": {
+    "reinstall": "node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf \"${npm_config_local_prefix:?}/node_modules/shem\" && npm install --silent'",
+    "typecheck": "tsc -p .",
+    "test": "node ../shem/test/lock.mjs hold test -- 'npm run reinstall && tsc -p . && vitest run --project unit --project integration --project web && node test/system/tui/run.mjs'",
+    "properties": "node ../shem/test/lock.mjs hold test -- 'npm run reinstall && SHEM_CONSOLE_FULL=1 vitest run --project unit && SHEM_CONSOLE_FULL=1 vitest run --project web timing && node test/system/tui/run.mjs --timing'"
+  },
+  "dependencies": {
+    "@effect/ui-opentui": "4.2.3",
+    "@opentui/core": "^0.9.9",
+    "effect": "4.2.3",
+    "esbuild": "^0.28.2",
+    "shem": "file:../shem"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@effect/vitest": "4.2.3",
+    "@types/bun": "^1.3.14",
+    "@types/node": "24.10.1",
+    "playwright": "1.66.1",
+    "typescript": "5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "license": "Apache-2.0"
+}

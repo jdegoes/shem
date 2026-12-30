@@ -1,0 +1,97 @@
+// Ticket 189, system (on Bun: OpenTUI's native renderer needs its FFI). The terminal console's frames, rendered by
+// OpenTUI's test renderer over a gated `shem dev` this file starts, through the TUI's own client Layer: the list,
+// open, State, Events, back, at 80×24 and at 140 columns; every frame within its width. Then the real
+// `shem console` under a pseudo-terminal (Bun.spawn's terminal option): it enters the alternate screen, draws the
+// list, and on q leaves it and exits 0. Run by run.mjs; exit 0 when every check holds.
+import assert from "node:assert/strict"
+import { afterAll, beforeAll, test } from "bun:test"
+import * as OpenTuiTest from "@effect/ui-opentui/testing/OpenTuiTest"
+import { Effect } from "effect"
+import { Screen } from "../../../src/core/console.ts"
+import { clientLayer } from "../../../src/tui/main.ts"
+import { TuiConsole } from "../../../src/tui/views.ts"
+import { APP, type Dev, NODE, PACKAGE, SHEM_BIN, startDev } from "../../fixture/shem-dev.ts"
+
+const sleep = (ms: number) => new Promise((go) => setTimeout(go, ms))
+let dev: Dev
+beforeAll(async () => { dev = await startDev({ gated: true }) }, 90_000)
+afterAll(async () => { await dev?.stop() }, 30_000)
+
+{
+  const carts = () => (JSON.parse(dev.shem(["actors", "cart", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key)
+
+  const walk = (width: number, height: number) => Effect.gen(function*() {
+    const app = yield* OpenTuiTest.mount(TuiConsole, { start: [Screen.Actors()], width, height }, { width, height })
+    const until = function*(test: (frame: string) => boolean, what: string) {
+      for (let i = 0; i < 200; i++) {
+        yield* app.settle
+        const frame = yield* app.render
+        if (test(frame)) {
+          for (const l of frame.split("\n")) assert.ok([...l].length <= width, `${width}×${height}: a line wider than the terminal: ${l}`)
+          return frame
+        }
+        yield* Effect.sleep("25 millis")
+      }
+      assert.fail(`${width}×${height}: never ${what}:\n${yield* app.render}`)
+    }
+    const list = yield* until((f) => f.includes("5 actors"), "the list")
+    assert.match(list, /connected/)
+    const cursor = (f: string) => f.split("\n").find((l) => l.includes("▸")) ?? ""
+    // to a cart, with j
+    for (let i = 0; i < 5 && !cursor(yield* app.render).includes(carts()[0]!.slice(0, 16)); i++) {
+      yield* app.pressKey("j")
+      yield* app.settle
+    }
+    assert.ok(cursor(yield* app.render).includes(carts()[0]!.slice(0, 16)), `${width}: the cursor on the cart`)
+    yield* app.pressEnter
+    const detail = yield* until((f) => /turn \d+/.test(f) && f.includes("owner-"), "the detail's State tab")
+    assert.match(detail, /1 State/)
+    yield* app.pressKey("2")
+    yield* until((f) => f.includes("Waiting for the first event") || /invoke|end/.test(f), "the Events tab")
+    yield* app.pressEscape
+    const back = yield* until((f) => f.includes("5 actors") && !/turn \d+ /.test(f), "back to the list")
+    assert.ok(cursor(back).includes(carts()[0]!.slice(0, 16)), `${width}: the cursor where it was`)
+    return { list, detail, back }
+  }).pipe(Effect.provide(clientLayer({ url: dev.url, types: ["counter", "cart"], headers: dev.headers })), Effect.scoped)
+
+  for (const [w, h] of [[80, 24], [140, 40]] as const)
+    test(`frames at ${w}×${h}: list, open, State, Events, back, every line within ${w} columns`, async () => {
+      const frames = await Effect.runPromise(walk(w, h))
+      console.log(`# ${w}×${h}: the list\n${frames.list}`)
+    }, 60_000)
+
+  test("under 80 columns the console asks for a larger terminal", async () => {
+  const small = await Effect.runPromise(Effect.gen(function*() {
+    const app = yield* OpenTuiTest.mount(TuiConsole, { start: [Screen.Actors()], width: 79, height: 24 }, { width: 79, height: 24 })
+    yield* app.settle
+    return yield* app.render
+  }).pipe(Effect.provide(clientLayer({ url: dev.url, types: ["counter", "cart"], headers: dev.headers })), Effect.scoped))
+  assert.match(small, /smaller than 80×24/)
+  }, 30_000)
+
+  // ---------------------------------------------------------------- the real command under a pseudo-terminal
+  test("shem console under a pty: the alternate screen, the list, and q restores the terminal and exits 0", async () => {
+  const keys = ["counter", "cart"].flatMap((t) => (JSON.parse(dev.shem(["actors", t, "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key.slice(0, 24)))
+  let screen = ""
+  const proc = Bun.spawn([NODE, SHEM_BIN, "console", "--app", APP, "--url", dev.url, "-H", `Authorization: Bearer ${dev.token}`], {
+    cwd: PACKAGE,
+    env: { ...process.env, SHEM_CONSOLE: PACKAGE, SHEM_CONSOLE_BUN: process.execPath },
+    terminal: { cols: 100, rows: 30, data: (_t, d) => { screen += new TextDecoder().decode(d) } }
+  })
+  // (OpenTUI writes only the cells that change, so a line's words need not arrive together: the list is drawn
+  // once its header and every actor's key, as far as the column shows it, have been written)
+  const drawn = () => screen.includes("LAST ACTIVITY") && keys.every((k) => screen.includes(k))
+  const started = Date.now()
+  for (const until = Date.now() + 30_000; !drawn() && Date.now() < until;) await sleep(25)
+  const firstFrame = Date.now() - started
+  assert.ok(screen.includes("\x1b[?1049h"), "the console enters the alternate screen")
+  assert.ok(drawn(), `the console draws the list, all ${keys.length} actors:\n${JSON.stringify(screen.slice(-2000))}`)
+  assert.ok(!screen.includes(dev.token!), "the token is never drawn")
+  proc.terminal!.write("q")
+  const code = await Promise.race([proc.exited, sleep(10_000).then(() => "timeout" as const)])
+  if (code === "timeout") { proc.kill("SIGKILL"); assert.fail("q did not quit the console") }
+  assert.equal(code, 0, `shem console exited ${code}`)
+  assert.ok(screen.lastIndexOf("\x1b[?1049l") > screen.lastIndexOf("\x1b[?1049h"), "on q it leaves the alternate screen")
+  console.log(`# shem console's first frame in ${firstFrame} ms`)
+  }, 60_000)
+}

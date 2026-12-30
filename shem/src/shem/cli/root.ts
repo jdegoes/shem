@@ -3,7 +3,7 @@
  * entry and re-exports from here; the modules of `cli/`:
  *
  *     root.ts       this: the command tree, `run`, `main`, the Node layer
- *     call.ts trigger.ts submit.ts attach.ts cancel.ts timers.ts create.ts actors.ts inspect.ts calls.ts events.ts history.ts list.ts describe.ts schema.ts serve.ts dev.ts restart.ts try.ts check.ts init.ts
+ *     call.ts trigger.ts submit.ts attach.ts cancel.ts timers.ts create.ts actors.ts inspect.ts calls.ts events.ts history.ts console.ts list.ts describe.ts schema.ts serve.ts dev.ts restart.ts try.ts check.ts init.ts
  *     doctor.ts mcp.ts output-schema.ts skill.ts
  *                   one command each (call and trigger share `send.ts`; try generates with `shapes.ts`; init writes `templates.ts`;
  *                   check runs another command through `run`, given as `Nested`)
@@ -58,6 +58,7 @@ import { timers } from "./timers.js"
 import { call } from "./call.js"
 import { check, Nested } from "./check.js"
 import { complete, completion, Tree } from "./completion.js"
+import { consoleCommand } from "./console.js"
 import { create } from "./create.js"
 import { deploy } from "./deploy.js"
 import { deployments } from "./deployments.js"
@@ -85,7 +86,7 @@ import { version } from "./version.js"
 import { JSON_MESSAGES } from "./versions.js"
 
 /** The commands, in the order help lists them: one line each. */
-const commands = [call, trigger, submit, attach, cancel, timers, create, actors, inspect, calls, events, history, list, describe, schema, tryCommand, check, targets, serve, dev, restart, deploy, deployments, rollback, init, doctor, mcp, completion, outputSchemaCommand, skill] as const
+const commands = [call, trigger, submit, attach, cancel, timers, create, actors, inspect, calls, events, history, consoleCommand, list, describe, schema, tryCommand, check, targets, serve, dev, restart, deploy, deployments, rollback, init, doctor, mcp, completion, outputSchemaCommand, skill] as const
 /** Every command has its outputs in `OUTPUTS` (outputs.ts): a command without an entry fails here, at compile time. */
 export const commandNames: ReadonlyArray<Named> = commands.map((c) => c.name) satisfies ReadonlyArray<Named>
 

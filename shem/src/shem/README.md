@@ -2467,6 +2467,7 @@ shem deploy cloudflare --yes                   # a Worker; prints its URL
 shem calls --state all                         # what is kept: receipts, timed calls
 shem events counter --for 10s                  # each call as it is delivered
 shem history counter '{"start":0}' --golem     # its turns, from Golem's oplog
+shem console --web                             # the console in a browser
 shem deploy golem -L --yes                     # a Golem component; its URL
 shem deployments cloudflare                    # its deployments, newest first
 shem rollback cloudflare --yes                 # the one before made current
@@ -2486,7 +2487,8 @@ shem skill --path                              # the skill for coding agents' fo
   actor type's live actors, below), `inspect <actor> <key>` (one
   actor, below), `calls` (the calls kept for later, below), `events` (calls as
   they are delivered, below), `history <actor> <key>` (one actor's
-  turns, where kept, below), `list [actor]`,
+  turns, where kept, below), `console [--web]` (the same for a person,
+  below), `list [actor]`,
   `describe <target> [method]`, `try <target>` (below), `check --
   <command...>` (one command on several providers, below), `schema
   --openapi`, `targets [--json]`
@@ -2952,6 +2954,30 @@ shem skill --path                              # the skill for coding agents' fo
   have, `--limit` out of 1 to 1000,
   `--raw` without `--golem`; 3 no application answered, or Golem's CLI
   missing or failing; 4 401 or 403.
+- **`console [--web] [--port n]`** shows a person what `actors`,
+  `inspect` and `events` print (ticket 189): the actor list, one actor's
+  detail (its header, a State tab with the state raw and an Events tab
+  with its own calls) and the live tail, kept up to date. It runs the
+  shem-console package (Effect UI): in the terminal on Bun 1.3.14 or
+  later (OpenTUI's FFI), or with `--web` as a server on 127.0.0.1 that
+  prints the URL to open, with a secret for this session, once
+  (`--json`: `{"url", "origin", "port"}`). The first load trades the
+  secret for an `HttpOnly` cookie and drops it from the address bar.
+  Every request's `Host` and `Origin` are checked. The server adds the
+  headers to what it forwards, so the browser never sees the token. It
+  reads the inspection routes only, so it needs a running application
+  (`--url`, a target's url, or `$SHEM_URL`) and the module, for the actor
+  types. The headers (`-H`, a target's) reach the console's process in
+  `$SHEM_CONSOLE_HEADERS`, never on a command line. The package is found
+  at `$SHEM_CONSOLE`, else as `shem-console` from the working folder,
+  else beside Shem in a checkout; Bun at `$SHEM_CONSOLE_BUN`, else `bun`.
+  Keys: `j`/`k` or the arrows move, `g`/`G` the ends, Enter opens, `1`
+  and `2` the tabs, `R` reads again, `p` pauses the tail, `n` shows the
+  actors arrived since the list loaded, `:` the palette (`actors`,
+  `events`), Esc back with the cursor where it was, `q` quits. Read-only.
+  Exit 2 no URL, no module, `--port` without `--web`, or shem-console
+  not installed; 1 Bun did not start (use `--web`); else the console's
+  own exit code.
 - **`cancel <receipt> [--yes] [--dry-run]`** interrupts a submitted
   call (`POST .../receipts/<handle>/cancel`, the receipt a JSON word,
   `@file` or `@-`), waits for it to end and prints

@@ -149,6 +149,10 @@ one actor). `shem history <actor> <key>` shows an actor's past turns
 (input, wires sent, state after) where its provider keeps a log: on
 Golem, the agent's oplog (`--url`, or `--golem`); memory, SQLite, Cluster and
 Cloudflare keep none, so it exits 5 there (use `shem inspect`).
+`shem console` is the same reading for a person, not an agent: the actors,
+one actor's state and the live tail in the terminal (on Bun), or with
+`--web` in a browser; it needs the shem-console package, and an agent
+reads with the commands above instead.
 `--url` also reaches any deployment; a named
 target (`--target <name>`, `shem targets` lists them from `shem.json`)
 holds its URL and headers.

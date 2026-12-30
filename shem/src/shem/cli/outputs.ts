@@ -106,6 +106,8 @@ const Serving = Schema.Struct({
   url: Schema.String, port: Schema.Number, host: Schema.String, provider: Schema.String,
   store: Schema.NullOr(Schema.String), app: Schema.NullOr(Schema.String), pid: Schema.Number
 }).annotate({ identifier: "Serving", description: "serve's and dev's start line, once listening: where, on which provider and store, the module and the process" })
+const ConsoleOpened = Schema.Struct({ url: Schema.String, origin: Schema.String, port: Schema.Number })
+  .annotate({ identifier: "ConsoleOpened", description: "console --web --json: the URL to open (with the session's secret: open it once, from this machine), the backend's origin and its port" })
 const Restarted = Schema.Struct({
   restarted: Schema.Boolean, crash: Schema.Boolean, ms: Schema.optionalKey(Schema.Number), url: Schema.optionalKey(Schema.String),
   actor: Schema.optionalKey(Schema.String), key: Schema.optionalKey(Schema.String), cut: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
@@ -248,6 +250,8 @@ export const OUTPUTS = {
     Event, Schema.Union([End, Unsupported, Message]), "Wrangler's or Golem's own stderr (--wrangler, --golem)"),
   history: out("--json: a page of one actor's turns (History); a block per turn otherwise (turn, time, input; -> each wire sent; its state after); --golem --raw: Golem's oplog entries (OplogEntry), one per line", "--json",
     Schema.Union([History, OplogEntry]), Schema.Union([End, Unsupported, Message]), "Golem's own stderr (--golem)"),
+  console: out("--web: the URL to open, with the session's secret, once listening (text: shem console: <url>; --json: ConsoleOpened); the terminal console otherwise, on the terminal itself", "--json",
+    Schema.Union([ConsoleOpened, Text("shem console: <url>")]), Message, "the console's own lines on stderr (shem console: ...), and the terminal console's screen"),
   list: out("--json: every actor and function, an actor (with its methods) or a function, each Schema as JSON Schema; text otherwise", "--json",
     Schema.Union([Listed, ListedActor, Signature]), errorOrMessage),
   describe: out("--json: an actor, method or function in full; text otherwise", "--json", Described, errorOrMessage),

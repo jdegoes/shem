@@ -1,0 +1,23 @@
+// The Node tiers as vitest projects (decision 916): unit (no DOM, no FFI), integration (a throwaway `shem dev`) and
+// the web system tier (Playwright's library and Chromium). The TUI's frames run on Bun (test/system/tui/run.mjs).
+// `SHEM_CONSOLE_FULL=1` (npm run properties) gives the full property budgets and adds the timing files.
+import { defineConfig } from "vitest/config"
+
+const full = process.env.SHEM_CONSOLE_FULL === "1"
+
+export default defineConfig({
+  test: {
+    projects: [
+      { test: { name: "unit", include: ["test/unit/**/*.test.ts", "test/unit/tui/**/*.play.ts"], testTimeout: full ? 600_000 : 60_000 } },
+      { test: { name: "integration", include: ["test/integration/**/*.test.ts"], testTimeout: 120_000, hookTimeout: 120_000, fileParallelism: false } },
+      {
+        test: {
+          name: "web",
+          include: ["test/system/web/**/*.walk.ts"],
+          exclude: full ? [] : ["test/system/web/**/*-timing.walk.ts"],
+          testTimeout: 180_000, hookTimeout: 120_000, fileParallelism: false
+        }
+      }
+    ]
+  }
+})

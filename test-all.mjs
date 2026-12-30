@@ -1,6 +1,6 @@
 // Everything a release needs, in one run: is code/ green. The core's, Cluster's and Cloudflare's suites (`npm test`'s,
 // `npm run properties`' and Cluster's `npm run e2e`), Golem's parallel run (`npm run test:parallel` in shem-golem),
-// and shem-machines' and shem-website's `npm test`, all at once under one CPU budget, at nice 19.
+// and shem-machines', shem-website's and shem-console's `npm test`, all at once under one CPU budget, at nice 19.
 //
 //   node test-all.mjs [--budget=<cores>] [--golem=<cores>] [--logs=<dir>] [--only=<part>,...] [--dry-run]
 //
@@ -16,8 +16,8 @@
 //   each server ask ahead of every file (`first`), up to `--golem` cores at once (default: the whole budget), and a
 //   server gives back what it no longer weighs once past its deploy (shem-golem/scripts/parallel.mjs). Every file of
 //   the seven suites of core, Cluster and Cloudflare is granted longest first across all of them, each when its weight
-//   fits in what is left; Cluster's and Cloudflare's builds, and machines' and the website's `npm test`, each ask as
-//   one piece. So what Golem does not hold the suites use, and what they give back as they finish Golem's next server
+//   fits in what is left; Cluster's and Cloudflare's builds, and machines', the website's and the console's `npm test`,
+//   each ask as one piece. So what Golem does not hold the suites use, and what they give back as they finish Golem's next server
 //   gets. A file shards as in its package (test/run-file.mjs), and its records merge the same way. Everything runs at
 //   nice 19, as Golem's servers do, so nothing in the run outranks a server.
 // - **Installed first.** Every package a chosen part runs, and every one its suites type-check against or build with,
@@ -32,7 +32,7 @@
 //   every part (each tears its own down) and then checks the same.
 //
 // --only=<part>,...   only these parts: `shem/test`, `shem/properties`, `shem-cluster/e2e`, ..., `shem-golem`,
-//                     `shem-machines`, `shem-website`; a part
+//                     `shem-machines`, `shem-website`, `shem-console`; a part
 //                     may name its files: `shem/test=launch+park` (node test/run.mjs's file names)
 // --dry-run           check the limits and say what would run, with the budgets; build and run nothing
 // --logs=<dir>        keep each part's whole output in <dir> (made if missing)
@@ -53,8 +53,9 @@ const SUITES = { shem: ["test", "properties"], "shem-cluster": ["test", "propert
 const SCRIPT = { test: "npm test", properties: "npm run properties", e2e: "npm run e2e" }
 /** The packages whose `npm test` runs as one piece (no runner of files), each asking the shared budget for its weight
  *  (its CPU time over its wall time, measured alone) and its wall time (measured 2026-12-15: machines 2.0 s wall, 1.3 s
- *  CPU; the website 2.2 s wall, 5.5 s CPU). */
-const PLAIN = { "shem-machines": { w: 0.65, wall: 2 }, "shem-website": { w: 2.5, wall: 2.2 } }
+ *  CPU; the website 2.2 s wall, 5.5 s CPU; the console, 2026-12-30, 51 s wall, 26 s CPU: its own shem dev servers, Chromium
+ *  and Bun). */
+const PLAIN = { "shem-machines": { w: 0.65, wall: 2 }, "shem-website": { w: 2.5, wall: 2.2 }, "shem-console": { w: 0.55, wall: 51 } }
 const GOLEM = "shem-golem"
 /** A file's start-up charge (shem/test/budget.mjs): at least each step's `w` cores until its `s` seconds. From the manifests'
  *  measures, alone on a quiet machine: the files that do least are their start-up and little more, 0.1 to 0.2 s of CPU
@@ -133,7 +134,8 @@ if (disk < LIMITS.diskGiB) problems.push(`${disk.toFixed(0)} GiB free under /pri
 // package not installed failed deep in a run, a type suite with "Cannot find module", `npm test` with "tsc: command not
 // found"; it is said here, before anything runs)
 const NEEDS = { shem: ["shem", "shem-cluster", "shem-cloudflare", GOLEM], "shem-cluster": ["shem-cluster", "shem"], "shem-cloudflare": ["shem-cloudflare", "shem"],
-  [GOLEM]: [GOLEM, "shem-cloudflare", "shem"], "shem-machines": ["shem-machines"], "shem-website": ["shem-website"] }
+  [GOLEM]: [GOLEM, "shem-cloudflare", "shem"], "shem-machines": ["shem-machines"], "shem-website": ["shem-website"],
+  "shem-console": ["shem-console", "shem"] }
 const uninstalled = (pkg) => {
   try {
     const pj = JSON.parse(readFileSync(join(CODE, pkg, "package.json"), "utf8"))

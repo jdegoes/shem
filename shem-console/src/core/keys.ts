@@ -1,0 +1,75 @@
+/**
+ * The keys, once for both hosts (guide, Keys): each screen's table of `{ key, message }` rows in the core's own key
+ * names, which a host maps to its own (`ArrowDown` in the browser, `down` in the terminal) with `keyTable`, as the
+ * snake example's `keyTable` does. A key in a text field reaches the field unless its row says `whileTyping`.
+ */
+import { ActorDetailMessage } from "./actor-detail.ts"
+import { ActorListMessage } from "./actor-list.ts"
+import { ConsoleMessage } from "./console.ts"
+import { EventTailMessage } from "./event-tail.ts"
+
+/** The core's key names. `G` is Shift-g. */
+export type Key = "down" | "up" | "j" | "k" | "g" | "G" | "enter" | "escape" | "1" | "2" | "p" | "n" | "R" | ":" | "q"
+
+export interface Row<Msg> {
+  readonly key: Key
+  readonly message: Msg
+  readonly whileTyping?: boolean
+}
+
+export const listKeys: ReadonlyArray<Row<ActorListMessage>> = [
+  { key: "down", message: ActorListMessage.MovedCursor({ by: 1 }) },
+  { key: "j", message: ActorListMessage.MovedCursor({ by: 1 }) },
+  { key: "up", message: ActorListMessage.MovedCursor({ by: -1 }) },
+  { key: "k", message: ActorListMessage.MovedCursor({ by: -1 }) },
+  { key: "g", message: ActorListMessage.MovedToEdge({ edge: "first" }) },
+  { key: "G", message: ActorListMessage.MovedToEdge({ edge: "last" }) },
+  { key: "enter", message: ActorListMessage.RequestedOpen() },
+  { key: "n", message: ActorListMessage.RequestedShowNew() },
+  { key: "R", message: ActorListMessage.RequestedLoad() }
+]
+
+export const detailKeys: ReadonlyArray<Row<ActorDetailMessage>> = [
+  { key: "1", message: ActorDetailMessage.SelectedTab({ tab: "state" }) },
+  { key: "2", message: ActorDetailMessage.SelectedTab({ tab: "events" }) },
+  { key: "R", message: ActorDetailMessage.RequestedRefresh() }
+]
+
+/** The State tab's own keys (the Events tab's are the tail's). */
+export const stateKeys: ReadonlyArray<Row<ActorDetailMessage>> = [
+  { key: "down", message: ActorDetailMessage.Scrolled({ by: 1 }) },
+  { key: "j", message: ActorDetailMessage.Scrolled({ by: 1 }) },
+  { key: "up", message: ActorDetailMessage.Scrolled({ by: -1 }) },
+  { key: "k", message: ActorDetailMessage.Scrolled({ by: -1 }) }
+]
+
+export const tailKeys: ReadonlyArray<Row<EventTailMessage>> = [
+  { key: "p", message: EventTailMessage.ToggledPause() },
+  { key: "down", message: EventTailMessage.MovedCursor({ by: 1 }) },
+  { key: "j", message: EventTailMessage.MovedCursor({ by: 1 }) },
+  { key: "up", message: EventTailMessage.MovedCursor({ by: -1 }) },
+  { key: "k", message: EventTailMessage.MovedCursor({ by: -1 }) },
+  { key: "g", message: EventTailMessage.MovedToEdge({ edge: "first" }) },
+  { key: "G", message: EventTailMessage.MovedToEdge({ edge: "last" }) },
+  { key: "enter", message: EventTailMessage.RequestedOpen() }
+]
+
+export const frameKeys: ReadonlyArray<Row<ConsoleMessage>> = [
+  { key: ":", message: ConsoleMessage.OpenedPalette() },
+  { key: "escape", message: ConsoleMessage.RequestedBack(), whileTyping: true }
+]
+
+/** A host's spelling of each key: `name` its key, `shift` when the host reads Shift apart from the key. */
+export type HostKeys = Readonly<Record<Key, { readonly key: string; readonly shift?: boolean }>>
+
+/** A table in a host's key names, for its `shortcuts` Subscription. */
+export const keyTable = <Msg>(rows: ReadonlyArray<Row<Msg>>, names: HostKeys) =>
+  rows.map((row) => {
+    const name = names[row.key]
+    return {
+      key: name.key,
+      message: row.message,
+      ...(name.shift === undefined ? {} : { shift: name.shift }),
+      ...(row.whileTyping === true ? { whileTyping: true } : {})
+    }
+  })

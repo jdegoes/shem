@@ -1,0 +1,90 @@
+/**
+ * The actor detail (guide §4, C12): one actor's header (type, key, turn, mode, whether its snapshot is readable)
+ * and its tabs. This slice has two: **State**, the state as its Schema encodes it, raw (§4.1's raw view), and
+ * **Events**, the live tail of this actor alone. The state comes from `GET /<actor>/<key>` (the `InspectActor`
+ * Query); each turn the actor ends (an `end` wire on its own events stream) reads it again, so the State tab follows
+ * the actor live.
+ */
+import { Effect, Schema, Stream } from "effect"
+import { Component, Query, Subscription, UiSchema } from "effect/ui"
+import { ShemClient } from "./client.ts"
+import { ActorDetail, ShemError } from "./domain.ts"
+
+export class InspectActor extends Query.Service<InspectActor>()("shem-console/InspectActor", {
+  args: { type: Schema.String, key: Schema.String, generation: Schema.Number },
+  success: ActorDetail,
+  error: ShemError,
+  staleTime: "1 second"
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const client = yield* ShemClient
+    return ({ type, key }) => client.inspect(type, key)
+  }))
+}
+
+export const Tab = Schema.Literals(["state", "events"])
+export type Tab = typeof Tab.Type
+/** The tabs, in the order their digit keys select them (`1` State, `2` Events). */
+export const TABS: ReadonlyArray<Tab> = ["state", "events"]
+
+export const ActorDetailMessage = UiSchema.TaggedEnum({
+  SelectedTab: { tab: Tab },
+  RequestedRefresh: {},
+  EndedTurn: {},
+  Scrolled: { by: Schema.Number },
+  ChangedViewport: { rows: Schema.Number }
+})
+export type ActorDetailMessage = typeof ActorDetailMessage.Type
+
+export const ActorDetailModel = Schema.Struct({
+  tab: Tab,
+  /** Bumped by a refresh or a turn: the Query's args change, so it reads the actor again. */
+  generation: Schema.Number,
+  /** The first line of the state shown. */
+  scroll: Schema.Number,
+  viewport: Schema.Number
+})
+export type ActorDetailModel = typeof ActorDetailModel.Type
+
+export const reduce = (model: ActorDetailModel, message: ActorDetailMessage): ActorDetailModel => {
+  switch (message._tag) {
+    case "SelectedTab":
+      return message.tab === model.tab ? model : { ...model, tab: message.tab, scroll: 0 }
+    case "RequestedRefresh":
+    case "EndedTurn":
+      return { ...model, generation: model.generation + 1 }
+    case "Scrolled":
+      return { ...model, scroll: Math.max(0, model.scroll + message.by) }
+    case "ChangedViewport":
+      return { ...model, viewport: Math.max(1, Math.floor(message.rows)) }
+  }
+}
+
+/** This actor's `end` wires: each one a turn it finished, so its state may have changed. */
+export const turnsOf = (type: string, key: string) =>
+  Stream.unwrap(Effect.gen(function*() { return (yield* ShemClient).events({ actor: type, key }) })).pipe(
+    Stream.filter((e) => e.wire === "end" && e.actor === type && e.key === key),
+    Stream.debounce("100 millis"),
+    Stream.map(() => ActorDetailMessage.EndedTurn()),
+    Stream.catch(() => Stream.empty)
+  )
+
+export const ActorDetailLogic = Component.define({
+  name: "ActorDetail",
+  props: Schema.Struct({ type: Schema.String, key: Schema.String, active: Schema.Boolean, rows: Schema.Number, width: Schema.Number }),
+  model: ActorDetailModel,
+  message: ActorDetailMessage,
+  queries: {
+    detail: {
+      query: InspectActor,
+      args: ({ props, model }) => ({ type: props.type, key: props.key, generation: model.generation })
+    }
+  }
+}).logic({
+  init: ($) => ({ tab: "state" as const, generation: 0, scroll: 0, viewport: $.props.rows }),
+  onPropsChange: (props, previous) => props.rows !== previous.rows ? ActorDetailMessage.ChangedViewport({ rows: props.rows }) : undefined,
+  update: ($, message) => reduce($.model, message),
+  subscriptions: ({ props }) => [
+    props.active && Subscription.make("turns", [props.type, props.key], ([type, key]) => turnsOf(type, key))
+  ]
+})

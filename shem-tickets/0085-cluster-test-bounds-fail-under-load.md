@@ -94,3 +94,19 @@ change keeps its mutant.
   naming what it waited on and what it last saw, its bound derived)
   moved to ticket 387, filed after TOC2's second bare interrupt
   (t315-land9), the coordinator.
+- 2026-12-30: Cluster's `npm test` failed three times running alone (beside
+  Golem servers and another session's suites), the same way on ticket 383's
+  tree (`effect` 4.1.2), on 189's bump (4.2.3), and on unmodified main
+  `eb3bc94c8`. The failing files were pre-read (hung), adversarial67
+  ADV67-1, gates-derive GD2/GD6 (GD3 once), shard-move, ticket21, ticket25,
+  ticket27, ticket27-end, ticket28, ticket30, ticket31 and sqlite-one-writer
+  SQ4; on main also store-busy SB-3 and adversarial66. The checks' own
+  readings on main:
+  - ticket30: storage saturated, ρ 0.99, C 2.5 commits/s, Q 3115 ms;
+  - ticket27-end: ρ 1.00, C 2.4 commits/s, E unbounded;
+  - ticket28: missed at ρ 0.97;
+  - ticket31: missed at ρ 0.94, with "Shard lock storage is unhealthy";
+  - ticket27: ρ 0.69, with a storage stall.
+
+  Kept: `~/.shem-test-failures/test-2026-12-30T18-04-21-109Z-rETRIH`
+  (main). Pre-existing under load, not the bump's.

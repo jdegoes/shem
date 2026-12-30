@@ -1,0 +1,62 @@
+/**
+ * The command line both hosts read (`shem console`, which the `shem` CLI hands on): where the application is, its
+ * actor types, the first screen, and the credentials, which come from the environment only, never from argv
+ * (a process's argv is visible to every user of the machine).
+ *
+ *     --url <base>          the application (required)
+ *     --types <a,b,...>     its actor types (the shem CLI reads them from the module)
+ *     --token-env <NAME>    a bearer token in $NAME, sent as `Authorization: Bearer ...`
+ *     --port <n>            the web backend's port (web only; default 0, a free one)
+ *     --json                the web backend's start line as JSON (web only)
+ *     [path]                the first screen: /, /events, /actors/<type>/<key>
+ *
+ * `$SHEM_CONSOLE_HEADERS`, a JSON object, adds headers (the shem CLI's `-H`), as the token does.
+ */
+export interface Options {
+  readonly url: string
+  readonly types: ReadonlyArray<string>
+  readonly headers: Readonly<Record<string, string>>
+  readonly port: number
+  readonly json: boolean
+  readonly path: string | undefined
+}
+
+export class UsageError extends Error {}
+
+export const parseOptions = (argv: ReadonlyArray<string>, env: Readonly<Record<string, string | undefined>>): Options => {
+  let url: string | undefined, types: Array<string> = [], tokenEnv: string | undefined, port = 0, json = false
+  let path: string | undefined
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!
+    const value = () => {
+      const v = argv[++i]
+      if (v === undefined) throw new UsageError(`${a} needs a value`)
+      return v
+    }
+    if (a === "--url") url = value()
+    else if (a === "--types") types = value().split(",").map((t) => t.trim()).filter((t) => t !== "")
+    else if (a === "--token-env") tokenEnv = value()
+    else if (a === "--port") {
+      port = Number(value())
+      if (!Number.isInteger(port) || port < 0 || port > 65535) throw new UsageError(`--port ${argv[i]} is no port`)
+    } else if (a === "--json") json = true
+    else if (a.startsWith("-")) throw new UsageError(`unknown flag ${a}`)
+    else if (path === undefined) path = a
+    else throw new UsageError(`one path at most (got ${path} and ${a})`)
+  }
+  if (url === undefined) throw new UsageError("--url is required: the application's base URL")
+  try { new URL(url) } catch { throw new UsageError(`--url ${url} is no URL`) }
+  const headers: Record<string, string> = {}
+  const extra = env.SHEM_CONSOLE_HEADERS
+  if (extra !== undefined && extra !== "") {
+    let parsed: unknown
+    try { parsed = JSON.parse(extra) } catch { throw new UsageError("$SHEM_CONSOLE_HEADERS is not JSON") }
+    for (const [k, v] of Object.entries(parsed as object)) if (typeof v === "string") headers[k] = v
+  }
+  if (tokenEnv !== undefined) {
+    const token = env[tokenEnv]
+    if (token === undefined || token === "") throw new UsageError(`--token-env ${tokenEnv}: $${tokenEnv} is not set`)
+    headers.authorization = `Bearer ${token}`
+  }
+  return { url: url.replace(/\/+$/, ""), types, headers, port, json, path }
+}

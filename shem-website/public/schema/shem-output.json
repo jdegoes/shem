@@ -92,6 +92,39 @@
       "additionalProperties": true,
       "description": "cancel (and POST /<actor>/<key>/<method>/receipts/<handle>/cancel): whether this cancel ended the call (false: it had already ended, or the handle names no call of the receipt), and its end: {result}, {error}, {interrupted: true} or {defect}. Exit 0 either way"
     },
+    "ConsoleOpened": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "port": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "Infinity",
+                "-Infinity",
+                "NaN"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "url",
+        "origin",
+        "port"
+      ],
+      "additionalProperties": true,
+      "description": "console --web --json: the URL to open (with the session's secret: open it once, from this machine), the backend's origin and its port"
+    },
     "Created": {
       "type": "object",
       "properties": {
@@ -3252,6 +3285,24 @@
         ]
       },
       "passthrough": "Golem's own stderr (--golem)"
+    },
+    "console": {
+      "description": "--web: the URL to open, with the session's secret, once listening (text: shem console: <url>; --json: ConsoleOpened); the terminal console otherwise, on the terminal itself",
+      "stdoutJson": "--json",
+      "stdout": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ConsoleOpened"
+          },
+          {
+            "description": "text, not JSON: shem console: <url>"
+          }
+        ]
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      },
+      "passthrough": "the console's own lines on stderr (shem console: ...), and the terminal console's screen"
     },
     "list": {
       "description": "--json: every actor and function, an actor (with its methods) or a function, each Schema as JSON Schema; text otherwise",

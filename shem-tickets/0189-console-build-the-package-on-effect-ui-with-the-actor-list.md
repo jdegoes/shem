@@ -1,14 +1,14 @@
 ---
 id: 189
 title: "Console: build the package on Effect UI with the actor list, actor detail and live tail, on both hosts"
-state: in-progress
+state: closed
 kind: feature
 area: [console, console-web, console-tui]
 assignee: console-189 (agent)
 created: 2026-12-27
 updated: 2026-12-30
-decisions: [496, 728, 736, 784, 915, 916]
-resolution: null
+decisions: [496, 728, 736, 784, 915, 916, 918, 919, 920, 921, 922]
+resolution: fixed
 closed_by: null
 ---
 
@@ -143,3 +143,28 @@ terminal host runs on Bun.
   wrapper calls a missing `_shem_static`) and `cli` (the unknown-flag line now
   names the whole word). Per this ticket's Plan the console waits for the fix.
 - 2026-12-30: #383 fixed with the bump; back in progress.
+- 2026-12-30: done. The bump landed first (ae21dc84c, after #383 in
+  bc4fdb9e0). `code/shem-console` has the core (`src/core/`: the list,
+  detail and tail Logic, the client, keys, layout, copy), the web host
+  (`src/web/`: views, page, the loopback backend) and the terminal host
+  (`src/tui/`), and `shem console [--web]` in Shem's CLI. Every file this
+  ticket's Done when names exists and passes under `npm test` (vitest: 9
+  files, 30 tests; Bun: 4 frames tests). `npm run properties` passes (5
+  files, 20 tests with the full budgets, the web timing walk, the 2 Bun timing
+  tests). The measurements are in `research/console-ui-architecture.md`.
+  Choices, provisional: decisions 918 (the navigation stack), 919 (the
+  detail's tabs), 920 (the client Layer writes the connection Atom), 921
+  (`shem console` spawns the package's process), 922 (the timing budgets).
+- 2026-12-30: where Effect UI 4.2.3 differed from what the plan assumed,
+  the nearest thing was built (decision 920 and the note's "Effect UI as
+  found"):
+  - An Atom write from a Logic blocks `Story` steps, so the client Layer
+    writes the connection state.
+  - A host can add no props, so the viewport's rows and width are props of
+    the core's Logic.
+  - The OpenTUI index loads FFI, so the terminal's views import its modules
+    by path, and `OpenTuiPlay` runs under Node.
+  - `bun test` keeps the frames files as `test()` blocks, by path (decision
+    916).
+  - The walk's axe check found the page's muted text below AA contrast, and
+    the colours now pass in light and dark.
