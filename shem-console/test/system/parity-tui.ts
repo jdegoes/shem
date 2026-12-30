@@ -1,0 +1,40 @@
+// The parity test's terminal side (ticket 334), on Bun: mounts the real TUI over the given connection, opens the
+// scenario's path (as `shem console [path]` does), waits for its frame, and prints that frame and its facts as one
+// JSON line. Run by test/system/parity.test.ts as `bun test/system/parity-tui.ts '<json>'`.
+import { Effect } from "effect"
+import { parse } from "../../src/core/console.ts"
+import { factsOf } from "./tui/facts.ts"
+import { layerOf, mountFrames } from "./tui/frames.ts"
+
+import * as OpenTuiTest from "@effect/ui-opentui/testing/OpenTuiTest"
+import { HarnessTui } from "../harness/tui.ts"
+
+interface Ask {
+  readonly url: string
+  readonly headers: Readonly<Record<string, string>>
+  readonly types: ReadonlyArray<string>
+  readonly path: string
+  readonly until: string
+  readonly width: number
+  readonly height: number
+  /** A harness view in place of the console: the Logic's name and its params (#330). */
+  readonly harness?: { readonly name: string; readonly params: Readonly<Record<string, string>> }
+}
+
+const ask = JSON.parse(process.argv[2]!) as Ask
+const until = new RegExp(ask.until)
+const harness = (h: NonNullable<Ask["harness"]>) => Effect.gen(function*() {
+  const app: any = yield* (OpenTuiTest.mount as any)(HarnessTui, { open: h.name, params: h.params }, { width: ask.width, height: ask.height })
+  for (const end = Date.now() + 20_000; Date.now() < end; yield* Effect.sleep("25 millis")) {
+    yield* app.settle
+    const frame: string = yield* app.render
+    if (until.test(frame)) return frame
+  }
+  return yield* Effect.die(new Error(`never the harness frame for ${h.name}:\n${yield* app.render}`))
+})
+const text = await Effect.runPromise((ask.harness !== undefined ? harness(ask.harness) : Effect.gen(function*() {
+  const f = yield* mountFrames({ width: ask.width, height: ask.height, start: parse(ask.path) })
+  return yield* f.until((s) => until.test(s), `the frame for ${ask.path}`, 20_000)
+})).pipe(Effect.provide(layerOf(ask)), Effect.scoped) as Effect.Effect<string>)
+process.stdout.write(`${JSON.stringify({ text, facts: factsOf(text) })}\n`)
+process.exit(0)

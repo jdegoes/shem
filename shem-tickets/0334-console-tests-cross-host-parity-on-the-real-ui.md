@@ -1,14 +1,14 @@
 ---
 id: 334
 title: "Console tests: cross-host parity on the real UI"
-state: open
+state: closed
 kind: test
 area: [console, console-web, console-tui, tests]
-assignee: unassigned
+assignee: console-infra
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [746, 750, 784, 915, 916]
-resolution: null
+decisions: [746, 750, 784, 915, 916, 929]
+resolution: fixed
 closed_by: null
 ---
 
@@ -48,3 +48,12 @@ same way, or a host has grown its own copy or logic.
   have, and fails on a planted mismatch (a tally drawn differently on one
   host).
 - Under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-30: built (decision 929). `test/system/parity.test.ts`, its own
+  vitest project `parity`, runs under `npm test` after the TUI tier. Its
+  terminal side is `test/system/parity-tui.ts`, run on Bun. It passes on
+  the first slice's list, State tab and tail, and on the harness's
+  `ActorList` and `EventTail`. It fails on a planted mismatch: the web
+  draws the list's tally as 6.

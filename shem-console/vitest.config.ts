@@ -1,5 +1,5 @@
 // The Node tiers as vitest projects (decision 916): unit (no DOM, no FFI), integration (a throwaway `shem dev`) and
-// the web system tier (Playwright's library and Chromium). The TUI's frames run on Bun (test/system/tui/run.mjs).
+// the web system tier (Playwright's library and Chromium), and parity. The TUI's frames run on Bun (test/system/tui/run.mjs).
 // `SHEM_CONSOLE_FULL=1` (npm run properties) gives the full property budgets and adds the timing files.
 import { defineConfig } from "vitest/config"
 
@@ -17,7 +17,9 @@ export default defineConfig({
           exclude: full ? [] : ["test/system/web/**/*-timing.walk.ts"],
           testTimeout: 180_000, hookTimeout: 120_000, fileParallelism: false
         }
-      }
+      },
+      // parity between the hosts (ticket 334): the web in Playwright, the terminal on Bun (test/system/parity-tui.ts)
+      { test: { name: "parity", include: ["test/system/parity.test.ts"], testTimeout: 180_000, hookTimeout: 180_000, fileParallelism: false } }
     ]
   }
 })

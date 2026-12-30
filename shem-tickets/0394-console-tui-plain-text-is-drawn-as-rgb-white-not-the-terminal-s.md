@@ -33,11 +33,16 @@ it is `RGBA.defaultForeground()` is unverified.
 
 - Ranked next among the console-tui bugs, before #336 builds more screens
   on the host.
-- Set the renderer's default foreground in `src/tui/` to the terminal
-  default, from the API the installed `@opentui/core` offers (read it in
-  the tarball). If OpenTUI has no way to say "terminal default", package
-  the finding for John as an upstream report, and document the limit in
-  the Shem guide's `shem console` section.
+- Fix it in our own host whatever OpenTUI does: `src/tui/` draws unstyled
+  text in the terminal's default foreground, and under `NO_COLOR` emits no
+  colour sequence at all. Use the installed `@opentui/core` API where it
+  offers "terminal default" (read the tarball); otherwise the host
+  post-processes or wraps the renderer's output so no default-white
+  sequence reaches the terminal.
+- Nothing is sent upstream. If the white comes from OpenTUI (or
+  `@effect/ui-opentui`), write a minimal repro and a draft issue into
+  `~/Documents/opentui-bug-reports-2026-12-30/` for John to send, and name
+  the path in the Log.
 
 ## Done when
 
@@ -47,7 +52,7 @@ it is `RGBA.defaultForeground()` is unverified.
   rendered buffer's plain cells carry no explicit foreground.
 - **System** (`test/system/tui/pty.frames.ts`, extended): under a pty, with
   `NO_COLOR=1` the first slice's output has no `38;` sequence, and in the 256
-  and 16 modes plain text carries none of `38;2;255;255;255`.
+  and 16 modes plain text carries no `38;2` sequence.
 - All under `npm test` in `code/shem-console`.
 
 ## Log
