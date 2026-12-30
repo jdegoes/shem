@@ -13,6 +13,7 @@ import { join, resolve } from "node:path"
 import application from "./cli-app.js"
 import { capturedPromise as run } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
+import { staticNamed } from "../src/shem/cli/completion.js"
 import { guardUnfinished } from "./unfinished.js"
 
 // (a check left waiting on what never comes fails by name: test/unfinished.ts, ticket 295)
@@ -164,6 +165,31 @@ const main = async () => {
   assert.deepEqual(await zsh("shem call --id"), ["--idempotency-key"], "zsh: shem call --id")
   assert.deepEqual((await zsh("shem --app ")).sort(), ["app.mjs", "arg.json", "args-2.json"], "zsh: shem --app <Tab>: files")
   ok("COMP3 bash and zsh complete shem ca to call and calls, shem call --id to --idempotency-key, files after --app and after @")
+
+  // ---------------------------------------------------------------- COMP383 Tab works whatever effect/cli names its functions
+  // (ticket 383: effect/cli 4.2.3 names the static script's root function from the executable, `_shem`, the wrapper's
+  // name; 4.1.2 named it from the descriptor. In a real bash, the function the wrapper calls exists and shem <Tab>
+  // gives the commands.)
+  const defined = await exec("bash", ["-c", `source "$1"; type -t _shem_static; type -t _shem`, "x", join(dir, "shem.bash")], { cwd: play })
+  assert.deepEqual([defined.err, lines(defined.out)], ["", ["function", "function"]], "bash: _shem_static and its wrapper _shem are both functions")
+  const top = await bash("shem ")
+  assert.ok(top.includes("call") && top.includes("completion") && top.includes("serve"), `bash: shem <Tab> gives subcommands: ${top.join(" ")}`)
+  // (each shell its own script sourced, shem ca completed: the subcommands come back, wherever the static functions
+  // were named; a shell not installed is skipped, and said)
+  assert.deepEqual((await bash("shem ca")).sort(), ["call", "calls", "cancel"], "bash: shem ca, through the wrapper")
+  assert.deepEqual((await zsh("shem ca")).sort(), ["call", "calls", "cancel"], "zsh: shem ca, through the wrapper")
+  if (!installed("fish")) console.error("(COMP383 fish: fish is not installed, so shem ca was not completed in fish)")
+  else {
+    const f = await exec("fish", ["--no-config", "-c", `source ${join(dir, "shem.fish")}; complete -C 'shem ca'`], { cwd: play, env: { PATH: path } })
+    assert.deepEqual(lines(f.out).map((l) => l.split("\t")[0]!).sort(), ["call", "calls", "cancel"], `fish: shem ca: ${f.out}${f.err}`)
+  }
+  const old = "_shem_static()\n{\n  _shem_static_call\n}\n_shem_static_call()\n{ :; }\ncomplete -F _shem shem\n"
+  assert.equal(staticNamed(old, "complete -F "), old, "a 4.1.2 script, its root already _shem_static: unchanged")
+  const now = "# save as _shem\n_shem--choices()\n{ :; }\n_shem()\n{\n  _shem_call; _shem--choices\n}\n_shem_call()\n{ :; }\ncomplete -F _shem shem\n"
+  assert.equal(staticNamed(now, "complete -F "),
+    "# save as _shem\n_shem_static--choices()\n{ :; }\n_shem_static()\n{\n  _shem_static_call; _shem_static--choices\n}\n_shem_static_call()\n{ :; }\ncomplete -F _shem shem\n",
+    "a 4.2.3 script, its root _shem: its family renamed, the comment and the registration (the wrapper's) left")
+  ok("COMP383 bash defines _shem_static for the wrapper; shem <Tab> and shem ca complete in bash, zsh and fish (where installed); the renaming is a no-op on a 4.1.2 script")
 
   // ---------------------------------------------------------------- COMP4 every command and flag of the help
   const { commands, flags } = await helped()

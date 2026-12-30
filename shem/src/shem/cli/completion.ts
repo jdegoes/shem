@@ -5,7 +5,8 @@
  * The script is effect/cli's (`Completions.generate` over the command tree, so a command added to `commands` in
  * `root.ts` is completed with its flags without more work), with three changes to its descriptor: `--app` completes
  * files, `--help` and `--version` (effect/cli's built-ins, not in the tree) are offered, and the root's functions are
- * renamed `_shem_static...` so Shem's own function, `_shem`, can wrap them. In bash, zsh and fish, `_shem` falls back
+ * renamed `_shem_static...` (`staticNamed`, whichever name effect/cli gave them) so Shem's own function, `_shem`,
+ * can wrap them. In bash, zsh and fish, `_shem` falls back
  * to `@` files (an argument read from a file) and then to `shem __complete <words>` where the static script has
  * nothing: a word in an argument's position. PowerShell's script is effect/cli's alone (commands, flags, `--app`).
  *
@@ -133,10 +134,36 @@ complete -c shem -n '__fish_seen_subcommand_from ${commands.join(" ")}' -f -a '(
 
 `
 
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+/** The static script's own functions all named `_shem_static...`, whatever effect/cli named them, so Shem's `_shem`
+ *  can wrap them (ticket 383). effect/cli 4.1.2 named the root function from the descriptor (`shem_static`, given
+ *  below); 4.2.3 names it from the executable (`_shem`, Shem's wrapper's name). The root is the shortest function the
+ *  script defines (its helpers and subcommands extend its name); every function of its family is renamed where it is
+ *  defined or called, in the code before the script's registration (`tail`, which names the wrapper and stays), and
+ *  never in a comment (zsh's says to save the file as `_shem`). Nothing to rename when the root already is. */
+export const staticNamed = (script: string, tail: string): string => {
+  const at = script.lastIndexOf(tail)
+  if (at < 0) throw new Error(`shem completion: effect/cli's script has no ${JSON.stringify(tail)}`)
+  const head = script.slice(0, at)
+  const defined = [...head.matchAll(/^([A-Za-z_][\w-]*)\(\)/gm)].map((m) => m[1]!)
+  const root = defined.filter((n) => !n.includes("--")).sort((a, b) => a.length - b.length)[0]
+  if (root === undefined) throw new Error("shem completion: effect/cli's script defines no function")
+  if (root === "_shem_static") return script
+  const family = defined.filter((n) => n.startsWith(root)).sort((a, b) => b.length - a.length)
+  const word = new RegExp(`(?<![\\w-])(${family.map(escaped).join("|")})(?![\\w-])`, "g")
+  const renamed = head.split("\n").map((l) => l.trimStart().startsWith("#") ? l : l.replace(word, (n) => `_shem_static${n.slice(root.length)}`)).join("\n")
+  return renamed + script.slice(at)
+}
+
+/** Where each script's registration starts: the wrapper, `_shem`, is what it registers. */
+const TAILS = { bash: "complete -F ", zsh: "# Handle both direct invocation and autoload" } as const
+
 /** The script for `shell`. */
 export const scriptOf = (tree: Command.Command.Any, shell: Shell): string => {
   const d = descriptorOf(tree)
-  const script = Completions.generate("shem", shell, { ...d, name: "shem_static" }).replace("# Static completion script for ", shell === "powershell" ? "# Static completion script for " : "# Completion script for ")
+  const generated = Completions.generate("shem", shell, { ...d, name: "shem_static" })
+  const script = (shell === "bash" || shell === "zsh" ? staticNamed(generated, TAILS[shell]) : generated).replace("# Static completion script for ", shell === "powershell" ? "# Static completion script for " : "# Completion script for ")
     .replaceAll("shem --completions ", "shem completion ")
   switch (shell) {
     case "bash": return insertBefore(script, "###-end-shem-completions-###", bashGlue)

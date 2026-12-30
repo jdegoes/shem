@@ -1,10 +1,10 @@
 ---
 id: 189
 title: "Console: build the package on Effect UI with the actor list, actor detail and live tail, on both hosts"
-state: open
+state: in-progress
 kind: feature
 area: [console, console-web, console-tui]
-assignee: unassigned
+assignee: console-189 (agent)
 created: 2026-12-27
 updated: 2026-12-30
 decisions: [496, 728, 736, 784, 915, 916]
@@ -133,3 +133,13 @@ terminal host runs on Bun.
   properties`); the measurements are in `research/console-ui-architecture.md`;
   the Shem guide (`code/shem/src/shem/README.md`) and the website document
   `shem console`, per AGENTS.md.
+
+## Log
+
+- 2026-12-30: blocked on #383. Step 1, the bump (`effect` and
+  `@effect/platform-node-shared` 4.2.3 in `code/shem`), fails two files of
+  Shem's `npm test` that pass on 4.1.2: `cli-completion` (effect/cli 4.2.3 names
+  the bash script's root function from the executable, so Shem's `_shem`
+  wrapper calls a missing `_shem_static`) and `cli` (the unknown-flag line now
+  names the whole word). Per this ticket's Plan the console waits for the fix.
+- 2026-12-30: #383 fixed with the bump; back in progress.
