@@ -70,8 +70,11 @@ export const clientOf = (world: World): ShemClientShape => ({
     (world.events ?? Stream.never).pipe(
       Stream.filter((e) => (scope.actor === undefined || e.actor === scope.actor) && (scope.key === undefined || e.key === scope.key))
     )
-  )))
+  ))),
+  // (the unit world reads only: its writes are the integration tier's, against shem dev)
+  create: () => noWrites, call: () => noWrites, submit: () => noWrites, cancel: () => noWrites, cancelTimer: () => noWrites
 })
+const noWrites = Effect.fail(new ShemError({ kind: "unsupported", status: null, message: "the unit world takes no writes" }))
 
 /** The core's Commands and Queries over the world, with an Atom registry. */
 export const worldLayer = (world: World) =>

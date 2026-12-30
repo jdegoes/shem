@@ -15,15 +15,18 @@ const main = async () => {
   }
   let running
   try { running = await start(options) } catch (e) {
-    console.error(copy.process.couldNotListen((e as Error).message))
+    console.error(copy.web.process.couldNotListen((e as Error).message))
     process.exit(3)
   }
   if (options.json) console.log(JSON.stringify({ url: running.url, origin: running.origin, port: running.port }))
-  else console.log(copy.process.opened(running.url))
-  console.error(copy.process.serving(options.url))
+  else console.log(copy.web.process.opened(running.url))
+  console.error(copy.web.process.serving(options.url))
   const stop = () => { void running.close().then(() => process.exit(0)) }
   process.once("SIGINT", stop)
   process.once("SIGTERM", stop)
 }
 
-void main()
+main().catch((e) => {
+  console.error(copy.process.failed(String(e)))
+  process.exit(1)
+})

@@ -1,18 +1,23 @@
 /**
  * The console's frame: a stack of screens (Enter in, Esc out, guide "Focus and Esc"), the `:` line that names a
- * view (`:actors`, `:events`, guide §9's aliases), the size the host reports, and the connection's status (an
- * Atom). Navigation lives here, in the core, rather than in a host's router, so Esc means the same on both hosts:
- * the browser's address follows the stack (`hrefOf`), and the terminal's first screen comes from argv (`parse`).
+ * view (`:actors`, `:events`, guide §9's aliases), the size the host reports, the connection it shows (by name), and
+ * the connection's status (an Atom). Navigation lives here, in the core, rather than in a host's router, so Esc means
+ * the same on both hosts; the first screens come from a deep link (`routes.ts`: the browser's address, the
+ * terminal's argv), resolved to its connection by name (C7).
  */
 import { Schema } from "effect"
 import { Component, UiSchema } from "effect/ui"
+import { Tab } from "./actor-detail.ts"
 import { Connection } from "./atoms.ts"
+import { conn } from "./connections.ts"
 import { copy } from "./copy.ts"
+import { ConnectionInfo } from "./domain.ts"
 import { crumb } from "./layout.ts"
 
 export const Screen = UiSchema.TaggedEnum({
   Actors: {},
-  Actor: { type: Schema.String, key: Schema.String },
+  /** One actor, on its `tab` (the State tab when none is named). */
+  Actor: { type: Schema.String, key: Schema.String, tab: Schema.optional(Tab) },
   Events: {}
 })
 export type Screen = typeof Screen.Type
@@ -35,38 +40,20 @@ export const ConsoleModel = Schema.Struct({
   /** The command line's last message (an unknown view), cleared by the next key that does something. */
   note: Schema.NullOr(Schema.String),
   width: Schema.Number,
-  height: Schema.Number
+  height: Schema.Number,
+  /** The connection shown, by its name: the breadcrumb's first part. */
+  connection: Schema.String
 })
 export type ConsoleModel = typeof ConsoleModel.Type
-
-/** A route as a path: `/`, `/actors/<type>/<key>`, `/events`. */
-export const hrefOf = (screen: Screen): string =>
-  Screen.match(screen, {
-    Actors: () => "/",
-    Actor: ({ type, key }) => `/actors/${encodeURIComponent(type)}/${encodeURIComponent(key)}`,
-    Events: () => "/events"
-  })
-
-/** The stack a path opens: the list beneath what it names (so Esc goes back to the list). Unknown: the list. */
-export const parse = (path: string | undefined): ReadonlyArray<Screen> => {
-  const list = Screen.Actors()
-  if (path === undefined) return [list]
-  const parts = path.replace(/^#/, "").split("?")[0]!.split("/").filter((p) => p !== "")
-  try {
-    if (parts.length === 1 && parts[0] === "events") return [list, Screen.Events()]
-    if (parts.length === 3 && parts[0] === "actors") return [list, Screen.Actor({ type: decodeURIComponent(parts[1]!), key: decodeURIComponent(parts[2]!) })]
-  } catch { /* (a part that does not decode: the list) */ }
-  return [list]
-}
 
 export const top = (model: ConsoleModel): Screen => model.stack[model.stack.length - 1]!
 
 /** The breadcrumb of the screen shown, cut to `width`. */
-export const crumbOf = (model: ConsoleModel, app: string, tab?: string): string =>
+export const crumbOf = (model: ConsoleModel, tab?: string): string =>
   crumb(Screen.match(top(model), {
-    Actors: () => [app, copy.screens.actors],
-    Actor: ({ type, key }) => [app, type, key, ...(tab === undefined ? [] : [tab])],
-    Events: () => [app, copy.screens.events]
+    Actors: () => [model.connection, copy.screens.actors],
+    Actor: ({ type, key }) => [model.connection, type, key, ...(tab === undefined ? [] : [tab])],
+    Events: () => [model.connection, copy.screens.events]
   }), model.width)
 
 const push = (model: ConsoleModel, screen: Screen): ConsoleModel =>
@@ -103,11 +90,22 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
 
 export const ConsoleLogic = Component.define({
   name: "Console",
-  props: Schema.Struct({ start: Schema.NonEmptyArray(Screen), width: Schema.Number, height: Schema.Number }),
+  props: Schema.Struct({
+    start: Schema.NonEmptyArray(Screen),
+    width: Schema.Number,
+    height: Schema.Number,
+    /** The connection the link resolved to (`routes.ts`); a local one when none is given. */
+    connection: Schema.optional(ConnectionInfo),
+    /** What the link could not open, shown until the next key (`land`'s note). */
+    note: Schema.optional(Schema.NullOr(Schema.String))
+  }),
   model: ConsoleModel,
   message: ConsoleMessage,
   reads: { connection: Connection }
 }).logic({
-  init: ($) => ({ stack: $.props.start, palette: null, note: null, width: $.props.width, height: $.props.height }),
+  init: ($) => ({
+    stack: $.props.start, palette: null, note: $.props.note ?? null, width: $.props.width, height: $.props.height,
+    connection: ($.props.connection ?? conn({ url: "http://127.0.0.1", types: [] })).name
+  }),
   update: ($, message) => reduce($.model, message)
 })

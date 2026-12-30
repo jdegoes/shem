@@ -9,7 +9,8 @@ import { BrowserHost } from "effect/ui/html"
 import { InspectActor } from "../core/actor-detail.ts"
 import { LoadActors } from "../core/actor-list.ts"
 import * as ShemClient from "../core/client.ts"
-import { parse } from "../core/console.ts"
+import { conn } from "../core/connections.ts"
+import { land } from "../core/routes.ts"
 import { frame } from "../core/tokens.ts"
 import { WebConsole } from "./views.ts"
 
@@ -18,11 +19,12 @@ const ROW_PX = frame.row
 
 const start = async () => {
   const connection = await (await fetch("/console/connection", { credentials: "same-origin" })).json() as ShemClient.Connection
-  const [first, ...rest] = parse(location.pathname)
+  // (the address is a deep link: it opens on the connection it names, the backend's, and on its screen)
+  const landing = land(`${location.pathname}${location.search}`, [conn(connection)])
   const client = ShemClient.httpTracked({ connection, base: "/shem", credentials: "same-origin", cache: "no-store" })
   BrowserHost.mount(
     WebConsole,
-    { start: [first!, ...rest], width: Math.floor(innerWidth / 8), height: Math.floor(innerHeight / ROW_PX) },
+    { start: landing.start, connection: landing.connection, note: landing.note, width: Math.floor(innerWidth / 8), height: Math.floor(innerHeight / ROW_PX) },
     document.getElementById("console")!
   ).pipe(
     Layer.provide(Layer.mergeAll(LoadActors.layer, InspectActor.layer).pipe(Layer.provideMerge(client))),

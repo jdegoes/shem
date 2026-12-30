@@ -5,9 +5,10 @@
  */
 import * as OpenTuiHost from "@effect/ui-opentui/OpenTuiHost"
 import { Effect } from "effect"
-import { parse } from "../core/console.ts"
+import { conn } from "../core/connections.ts"
 import { copy } from "../core/copy.ts"
 import { parseOptions, UsageError } from "../core/options.ts"
+import { land } from "../core/routes.ts"
 import { clientLayer } from "./client.ts"
 import { setColourMode } from "./colour.ts"
 import { TuiConsole } from "./views.ts"
@@ -21,9 +22,11 @@ if (import.meta.main) {
     throw e
   }
   setColourMode(options.colour)
-  const [first, ...rest] = parse(options.path)
+  const landing = land(options.path, [conn(options)])
   const program = OpenTuiHost.run(TuiConsole, {
-    start: [first!, ...rest],
+    start: landing.start,
+    connection: landing.connection,
+    note: landing.note,
     width: process.stdout.columns ?? 80,
     height: process.stdout.rows ?? 24
   }).pipe(Effect.provide(clientLayer(options)))

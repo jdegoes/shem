@@ -100,13 +100,13 @@ export const WebConsole = Html.component(ConsoleLogic, { message: WebMessage }).
       h.header.class("topbar").children(
         h.strong.class("brand").children(copy.product),
         h.span.class("connection", `s-${h.reads.connection.state}`).children(connectionWord(h.reads.connection)),
-        h.nav.attr("aria-label", copy.frame.breadcrumb).class("crumbs").children(crumbOf(model, copy.frame.app))
+        h.nav.attr("aria-label", copy.web.frame.breadcrumb).class("crumbs").children(crumbOf(model))
       ),
       h.main(
         // (the list stays mounted under what it opened, so Back finds its cursor where it was)
         WebActorList(h, { key: "actors", props: { active: screen._tag === "Actors" && model.palette === null, rows, width: model.width }, onEmit: onOpen }),
         screen._tag === "Actor"
-          ? WebActorDetail(h, { key: `actor:${screen.type}:${screen.key}`, props: { type: screen.type, key: screen.key, active: model.palette === null, rows, width: model.width } })
+          ? WebActorDetail(h, { key: `actor:${screen.type}:${screen.key}`, props: { type: screen.type, key: screen.key, tab: screen.tab, active: model.palette === null, rows, width: model.width } })
           : null,
         screen._tag === "Events"
           ? WebEventTail(h, { key: "events", props: { scope: {}, active: model.palette === null, rows, width: model.width }, onEmit: onOpen })
@@ -116,12 +116,12 @@ export const WebConsole = Html.component(ConsoleLogic, { message: WebMessage }).
         model.palette === null
           ? h.div.class("keys").children(
             model.note === null ? null : h.p.class("note").children(model.note),
-            h.ul.attrs({ "aria-label": copy.frame.keyHints }).class("keys").children(
+            h.ul.attrs({ "aria-label": copy.web.frame.keyHints }).class("keys").children(
               (screen._tag === "Actors" ? copy.keys.list : screen._tag === "Actor" ? copy.keys.detail : copy.keys.tail)
                 .map(([k, label]) => h.li.key(k).class("kh").children(h.kbd(k), label))))
           : h.form.on("submit", ConsoleMessage.SubmittedPalette()).children(
             h.label(copy.palette.prompt,
-              h.input.ref(PaletteField).attrs({ "aria-label": copy.frame.paletteField }).value(model.palette)
+              h.input.ref(PaletteField).attrs({ "aria-label": copy.web.frame.paletteField }).value(model.palette)
                 .on("input", ({ value }) => ConsoleMessage.ChangedPalette({ text: value }))))
       )
     )

@@ -95,3 +95,63 @@ export class ShemError extends Schema.TaggedError<ShemError>()("ShemError", {
 /** An actor's identity, as a screen names it. */
 export const ActorId = Schema.Struct({ type: Schema.String, key: Schema.String })
 export type ActorId = typeof ActorId.Type
+
+/** An actor's turn: how many turns it has stored, `0` before its first. */
+export const Turn = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+export type Turn = typeof Turn.Type
+
+/** An actor on a connection, by the connection's name: what a deep link and a job name (C7). */
+export const ActorRef = Schema.Struct({ connection: Schema.String, type: Schema.String, key: Schema.String })
+export type ActorRef = typeof ActorRef.Type
+
+/** How a call ended, as Shem prints its end: exactly one of `result`, `error`, `defect` or `interrupted`. */
+export const End = Schema.Union([
+  Schema.Struct({ result: Schema.Json }),
+  Schema.Struct({ error: Schema.Json }),
+  Schema.Struct({ defect: Schema.Json }),
+  Schema.Struct({ interrupted: Schema.Literal(true) })
+])
+export type End = typeof End.Type
+
+/** The end's tag: a call's status once it has ended. */
+export const EndTag = Schema.Literals(["result", "error", "defect", "interrupted"])
+export type EndTag = typeof EndTag.Type
+
+export const endTagOf = (end: End): EndTag =>
+  "result" in end ? "result" : "error" in end ? "error" : "defect" in end ? "defect" : "interrupted"
+
+/** An actor as Shem's receipts and timers name it. */
+export const Target = Schema.Struct({ actor: Schema.String, key: Schema.String })
+export type Target = typeof Target.Type
+
+/** What `shem submit` prints and `POST /<actor>/<key>/<method>/receipts` answers: the call's receipt. */
+export const Receipt = Schema.Struct({ actor: Target, method: Schema.String, handle: Schema.String })
+export type Receipt = typeof Receipt.Type
+
+/** What `shem trigger --at` prints: a timed call's reference, for `shem timers cancel`. */
+export const TimerRef = Schema.Struct({ actor: Target, method: Schema.String, timer: Schema.String })
+export type TimerRef = typeof TimerRef.Type
+
+/** `POST /<actor>` (`shem create`): the new actor's key. */
+export const Created = Schema.Struct({ key: Schema.String })
+export type Created = typeof Created.Type
+
+/** `POST .../receipts/<handle>/cancel` (`shem cancel`): whether it was interrupted, and how the call ended. */
+export const Cancelled = Schema.Struct({ cancelled: Schema.Boolean, end: Schema.optional(End) })
+export type Cancelled = typeof Cancelled.Type
+
+/** `POST .../timers/<id>/cancel` (`shem timers cancel`): whether the timer was dropped before it fired. */
+export const TimerCancelled = Schema.Struct({ cancelled: Schema.Boolean })
+export type TimerCancelled = typeof TimerCancelled.Type
+
+/**
+ * A connection, as the console names it: its name (which a deep link carries, C7), the application's base URL, its
+ * actor types, and whether it is production (where every write asks for a typed confirmation).
+ */
+export const ConnectionInfo = Schema.Struct({
+  name: Schema.String,
+  url: Schema.String,
+  types: Schema.Array(Schema.String),
+  production: Schema.Boolean
+})
+export type ConnectionInfo = typeof ConnectionInfo.Type

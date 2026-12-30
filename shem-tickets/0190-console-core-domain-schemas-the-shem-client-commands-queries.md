@@ -1,14 +1,14 @@
 ---
 id: 190
 title: "Console core: domain Schemas, the Shem client, commands, queries and the copy catalogue"
-state: open
+state: closed
 kind: feature
 area: [console, console-tui]
-assignee: unassigned
+assignee: console-infra
 created: 2026-12-27
 updated: 2026-12-30
-decisions: [728, 746, 749, 750, 770, 784, 915, 916]
-resolution: null
+decisions: [728, 746, 749, 750, 770, 784, 915, 916, 934]
+resolution: fixed
 closed_by: null
 ---
 
@@ -77,3 +77,41 @@ the route union and the jobs client. In the mock this role is split between
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-30: built (decision 934, provisional).
+  - Unit:
+    - `test/unit/domain.test.ts`: every domain Schema round-trips over
+      every class of its generator, by enumeration and through
+      `Story.check` (300 runs; 4000 under `npm run properties`);
+    - `test/unit/dialogs.test.ts`: guards, confirmations, buttons and
+      printed commands, read back as a shell splits them;
+    - `test/unit/copy.test.ts`: every key used, host-only copy under
+      `web` and `tui`, and `conn` as the one connection accessor;
+    - `test/unit/routes.test.ts`: links round-trip and resolve their
+      connection by name;
+    - `test/unit/host-free.test.ts`: the core's imports and globals;
+    - a `describe("core copy catalogue")` block in
+      `test/unit/literals.test.ts`, which lints the core.
+  - Integration:
+    - `test/integration/shem-client.test.ts`: every read route, paged,
+      plus the five writes and Shem's refusals, against a gated
+      `shem dev`;
+    - a `describe("core commands")` block in
+      `test/integration/commands.test.ts`: each dialog's printed command,
+      run by a shell, answers what its dialog said and does the write.
+  - System: `test/system/web/core-routes.walk.ts` and
+    `test/system/tui/core-routes.frames.ts` open the same three links
+    (`test/system/core-routes.ts`) on the harness and land on the same
+    stack, connection and note. #334 being done, the parity pair is
+    added here too: `describe("parity: deep links (#190)")` in
+    `test/system/parity.test.ts`.
+  - Docs: the Shem guide's `console` entry and the website's CLI guide.
+
+  The breadcrumb now starts with the connection's name, so
+  `fit.frames.ts`'s snapshots read `local ›` in place of `app ›`. The
+  writes are in the core and its client. The web backend still forwards
+  GET only, so a write sent from the browser is refused until #191.
+  `shem console` does not yet pass a link, `--name` or `--production` to
+  the console's process; that is #336's argv work.

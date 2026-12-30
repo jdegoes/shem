@@ -6,11 +6,15 @@
  *
  * It reads three inspection routes (decision 496) and decodes each answer through the domain's Schemas:
  * `GET /<actor>` (a page of live actors), `GET /<actor>/<key>` (one actor) and `GET /?events` (NDJSON, followed).
+ * Its writes are the application's own client routes (Shem's guide, HTTP), each the request the matching `shem`
+ * command sends: `POST /<actor>` (create), `POST /<actor>/<key>/<method>` (call), `.../receipts` (submit),
+ * `.../receipts/<handle>/cancel` (cancel) and `.../timers/<id>/cancel` (a timer's cancel).
  */
 import { Context, Effect, Layer, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { connectionAtom } from "./atoms.ts"
-import { ActorDetail, ActorPage, type EventScope, ShemError, ShemEvent } from "./domain.ts"
+import { copy } from "./copy.ts"
+import { ActorDetail, ActorPage, Cancelled, Created, type EventScope, Receipt, ShemError, ShemEvent, TimerCancelled, type TimerRef } from "./domain.ts"
 
 /** Where the client is connected, as the frame names it. */
 export interface Connection {
@@ -18,6 +22,10 @@ export interface Connection {
   readonly url: string
   /** The actor types the application defines, from its module. */
   readonly types: ReadonlyArray<string>
+  /** The connection's name, which a deep link carries (`--name`; read it through `conn`, connections.ts). */
+  readonly name?: string | undefined
+  /** Whether it is production (`--production`): every write there asks for a typed confirmation. */
+  readonly production?: boolean | undefined
 }
 
 export interface ShemClientShape {
@@ -28,6 +36,16 @@ export interface ShemClientShape {
   readonly inspect: (type: string, key: string) => Effect.Effect<ActorDetail, ShemError>
   /** The wires delivered from now on, in order; ends when the connection does. */
   readonly events: (scope: EventScope) => Stream.Stream<ShemEvent, ShemError>
+  /** A new actor of `type`, made with `argument` (its constructor's): its key. */
+  readonly create: (type: string, argument: Schema.Json) => Effect.Effect<Created, ShemError>
+  /** A method called, waited for: its result as JSON (an error or a defect fails, its message Shem's). */
+  readonly call: (type: string, key: string, method: string, argument: Schema.Json) => Effect.Effect<Schema.Json, ShemError>
+  /** A method called without waiting: its receipt. */
+  readonly submit: (type: string, key: string, method: string, argument: Schema.Json) => Effect.Effect<Receipt, ShemError>
+  /** A submitted call interrupted: whether it was, and how it ended. */
+  readonly cancel: (receipt: Receipt) => Effect.Effect<Cancelled, ShemError>
+  /** A timed call dropped before it fires: whether it was. */
+  readonly cancelTimer: (timer: TimerRef) => Effect.Effect<TimerCancelled, ShemError>
 }
 
 export class ShemClient extends Context.Service<ShemClient, ShemClientShape>()("shem-console/ShemClient") {}
@@ -47,9 +65,10 @@ export interface HttpOptions {
 
 const firstLine = (u: unknown): string => String((u as { message?: unknown })?.message ?? u).split("\n")[0]!.slice(0, 300)
 
-/** The kind of failure a status is. */
+/** The kind of failure a status is: a request Shem would not take (no access, an argument its Schema refuses, a
+ *  conflict) is refused. */
 export const kindOf = (status: number): ShemError["kind"] =>
-  status === 401 || status === 403 ? "refused" : status === 404 ? "not-found" : status === 501 || status === 405 ? "unsupported" : "bad-answer"
+  status === 401 || status === 403 || status === 400 || status === 409 || status === 422 ? "refused" : status === 404 ? "not-found" : status === 501 || status === 405 ? "unsupported" : "bad-answer"
 
 /** A Shem error body's one line: `{"error": "..."}` or `{"error": {...}}`, else the text. */
 const said = (text: string): string => {
@@ -67,27 +86,29 @@ const segment = (s: string) => encodeURIComponent(s)
 export const make = (options: HttpOptions): ShemClientShape => {
   const doFetch = options.fetch ?? globalThis.fetch
   const base = options.base.replace(/\/+$/, "")
-  const init = (accept: string, signal?: AbortSignal): RequestInit => ({
-    method: "GET",
-    headers: { accept, ...options.headers },
+  const init = (accept: string, signal?: AbortSignal, body?: Schema.Json): RequestInit => ({
+    method: body === undefined ? "GET" : "POST",
+    headers: { accept, ...(body === undefined ? {} : { "content-type": "application/json" }), ...options.headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
     ...(options.cache === undefined ? {} : { cache: options.cache }),
     ...(signal === undefined ? {} : { signal })
   })
-  const request = (path: string, accept: string, signal?: AbortSignal) =>
+  const request = (path: string, accept: string, signal?: AbortSignal, body?: Schema.Json) =>
     Effect.tryPromise({
-      try: () => doFetch(`${base}${path}`, init(accept, signal)),
+      try: () => doFetch(`${base}${path}`, init(accept, signal, body)),
       catch: (e) => new ShemError({ kind: "unreachable", status: null, message: `${options.connection.url}: ${firstLine((e as { cause?: unknown }).cause ?? e)}` })
     })
-  const json = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, path: string) =>
+  const json = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, path: string, sent?: Schema.Json) =>
     Effect.gen(function*() {
-      const response = yield* request(path, "application/json")
+      const response = yield* request(path, "application/json", undefined, sent)
       const text = yield* Effect.tryPromise({
         try: () => response.text(),
         catch: (e) => new ShemError({ kind: "unreachable", status: response.status, message: firstLine(e) })
       })
-      if (response.status !== 200) return yield* new ShemError({ kind: kindOf(response.status), status: response.status, message: said(text) })
-      const body = yield* Effect.try({ try: () => JSON.parse(text) as unknown, catch: () => new ShemError({ kind: "bad-answer", status: 200, message: `not JSON: ${text.slice(0, 200)}` }) })
+      // (a submit is answered 202 Accepted: any 2xx is an answer)
+      if (response.status < 200 || response.status > 299) return yield* new ShemError({ kind: kindOf(response.status), status: response.status, message: said(text) })
+      const body = yield* Effect.try({ try: () => JSON.parse(text) as unknown, catch: () => new ShemError({ kind: "bad-answer", status: 200, message: copy.client.notJson(text.slice(0, 200)) }) })
       return yield* Schema.decodeUnknownEffect(schema)(body).pipe(
         Effect.mapError((issue) => new ShemError({ kind: "bad-answer", status: 200, message: firstLine(issue) }))
       )
@@ -115,18 +136,23 @@ export const make = (options: HttpOptions): ShemClientShape => {
         const body = response.body
         return Stream.fromReadableStream({
           evaluate: () => body,
-          onError: (e) => new ShemError({ kind: "unreachable", status: 200, message: `the events stream was lost: ${firstLine(e)}` })
+          onError: (e) => new ShemError({ kind: "unreachable", status: 200, message: copy.client.streamLost(firstLine(e)) })
         }).pipe(
           Stream.decodeText(),
           Stream.splitLines,
           Stream.filter((line) => line.trim() !== ""),
           Stream.mapEffect((line) => Effect.try({
             try: () => decodeEvent(JSON.parse(line)),
-            catch: (e) => new ShemError({ kind: "bad-answer", status: 200, message: `an events line that is no event: ${firstLine(e)}` })
+            catch: (e) => new ShemError({ kind: "bad-answer", status: 200, message: copy.client.notAnEvent(firstLine(e)) })
           }))
         )
       }))
-    }
+    },
+    create: (type, argument) => json(Created, `/${segment(type)}`, argument),
+    call: (type, key, method, argument) => json(Schema.Json, `/${segment(type)}/${segment(key)}/${segment(method)}`, argument),
+    submit: (type, key, method, argument) => json(Receipt, `/${segment(type)}/${segment(key)}/${segment(method)}/receipts`, argument),
+    cancel: (r) => json(Cancelled, `/${segment(r.actor.actor)}/${segment(r.actor.key)}/${segment(r.method)}/receipts/${segment(r.handle)}/cancel`, {}),
+    cancelTimer: (t) => json(TimerCancelled, `/${segment(t.actor.actor)}/${segment(t.actor.key)}/${segment(t.method)}/timers/${segment(t.timer)}/cancel`, {})
   }
 }
 
@@ -143,7 +169,12 @@ export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegi
     connection: client.connection,
     actors: (type, page) => client.actors(type, page).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     inspect: (type, key) => client.inspect(type, key).pipe(Effect.tap(() => ok), Effect.tapError(met)),
-    events: (scope) => client.events(scope).pipe(Stream.tapError(met))
+    events: (scope) => client.events(scope).pipe(Stream.tapError(met)),
+    create: (type, argument) => client.create(type, argument).pipe(Effect.tap(() => ok), Effect.tapError(met)),
+    call: (type, key, method, argument) => client.call(type, key, method, argument).pipe(Effect.tap(() => ok), Effect.tapError(met)),
+    submit: (type, key, method, argument) => client.submit(type, key, method, argument).pipe(Effect.tap(() => ok), Effect.tapError(met)),
+    cancel: (receipt) => client.cancel(receipt).pipe(Effect.tap(() => ok), Effect.tapError(met)),
+    cancelTimer: (timer) => client.cancelTimer(timer).pipe(Effect.tap(() => ok), Effect.tapError(met))
   }
 }
 

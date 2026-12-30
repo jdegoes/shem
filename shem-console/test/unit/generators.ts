@@ -8,7 +8,13 @@
 import { Arbitrary, Effect, Exit, Schema } from "effect"
 import { Component } from "effect/ui"
 import type { ConnectionState } from "../../src/core/atoms.ts"
-import { ActorDetail, ActorId, ActorRow, ShemError, ShemEvent } from "../../src/core/domain.ts"
+import { Screen } from "../../src/core/console.ts"
+import { Write } from "../../src/core/dialogs.ts"
+import {
+  ActorDetail, ActorId, ActorPage, ActorRef, ActorRow, Cancelled, ConnectionInfo, Created, End, EventScope, Receipt, ShemError, ShemEvent,
+  TimerCancelled, TimerRef, Turn
+} from "../../src/core/domain.ts"
+import { Route } from "../../src/core/routes.ts"
 
 export interface Gen<C extends string, A> {
   readonly name: string
@@ -233,3 +239,182 @@ export const commandResults = <M>(run: (outcome: Outcome) => Effect.Effect<M>) =
 /** An Arbitrary of a Command's results by outcome class, recording each outcome drawn in `seen`. */
 export const resultsArbitrary = <M>(results: ReadonlyMap<Outcome, M>, seen: Array<Outcome>) =>
   Arbitrary.map(arbitrary(outcomes, seen), (o) => results.get(o)!)
+
+// ---------------------------------------------------------------- ticket 190: the core's other domain Schemas
+
+const KEYS = (seed: number) => actorRefs.of(ACTOR_REF_CLASSES[seed % ACTOR_REF_CLASSES.length]!, seed).key
+const NAMES = (seed: number) => ["local", "prod", "staging-eu", "a b/c?d#e%f"][seed % 4]!
+
+export const TURN_VALUE_CLASSES = ["zero", "small", "large"] as const
+export const turnValues: Gen<typeof TURN_VALUE_CLASSES[number], number> = {
+  name: "turn values",
+  classes: TURN_VALUE_CLASSES,
+  schema: Turn,
+  of: (cls, seed) => cls === "zero" ? 0 : cls === "small" ? 1 + (seed % 999) : 2 ** 31 + seed,
+  classOf: (t) => t === 0 ? "zero" : t < 1000 ? "small" : "large"
+}
+
+export const REF_CLASSES = ACTOR_REF_CLASSES
+export const refsOn: Gen<typeof REF_CLASSES[number], ActorRef> = {
+  name: "actor refs on a connection",
+  classes: REF_CLASSES,
+  schema: ActorRef,
+  of: (cls, seed) => ({ connection: NAMES(seed), ...actorRefs.of(cls, seed) }),
+  classOf: (r) => actorRefs.classOf(r)
+}
+
+export const END_CLASSES = ["result-number", "result-object", "result-null", "error", "defect", "interrupted"] as const
+export const ends: Gen<typeof END_CLASSES[number], End> = {
+  name: "ends",
+  classes: END_CLASSES,
+  schema: End,
+  of: (cls, seed) =>
+    cls === "result-number" ? { result: seed } : cls === "result-object" ? { result: { lines: seed % 5, owner: `owner-${seed}` } }
+      : cls === "result-null" ? { result: null } : cls === "error" ? { error: { _tag: "OutOfStock", sku: `sku-${seed}` } }
+      : cls === "defect" ? { defect: `Error: boom ${seed}` } : { interrupted: true },
+  classOf: (e) =>
+    "result" in e ? (e.result === null ? "result-null" : typeof e.result === "object" ? "result-object" : "result-number")
+      : "error" in e ? "error" : "defect" in e ? "defect" : "interrupted"
+}
+
+export const RECEIPT_CLASSES = ["create-key", "arg-key", "reserved-key"] as const
+const keyClass = (key: string) => /[/?#% ']/.test(key) ? "reserved-key" as const : key.startsWith("arg:") ? "arg-key" as const : "create-key" as const
+const keyOfClass = (cls: typeof RECEIPT_CLASSES[number], seed: number) =>
+  actorRefs.of(cls === "create-key" ? "create" : cls === "arg-key" ? "arg" : "reserved", seed).key
+export const receipts: Gen<typeof RECEIPT_CLASSES[number], Receipt> = {
+  name: "receipts",
+  classes: RECEIPT_CLASSES,
+  schema: Receipt,
+  of: (cls, seed) => ({ actor: { actor: "counter", key: keyOfClass(cls, seed) }, method: "add", handle: `c-${pad(seed, 8)}-0000` }),
+  classOf: (r) => keyClass(r.actor.key)
+}
+export const timerRefs: Gen<typeof RECEIPT_CLASSES[number], TimerRef> = {
+  name: "timer references",
+  classes: RECEIPT_CLASSES,
+  schema: TimerRef,
+  of: (cls, seed) => ({ actor: { actor: "order", key: keyOfClass(cls, seed) }, method: "pay", timer: `t-${pad(seed, 8)}-0000` }),
+  classOf: (t) => keyClass(t.actor.key)
+}
+
+export const CREATED_CLASSES = ["short", "long"] as const
+export const createds: Gen<typeof CREATED_CLASSES[number], Created> = {
+  name: "created answers",
+  classes: CREATED_CLASSES,
+  schema: Created,
+  of: (cls, seed) => ({ key: cls === "short" ? `create:${pad(seed, 6)}` : `create:${pad(seed, 8)}-1d2e-5f60-7a8b-${"c".repeat(12)}` }),
+  classOf: (c) => c.key.length > 20 ? "long" : "short"
+}
+
+export const CANCELLED_CLASSES = ["interrupted", "ended-result", "ended-error", "bare"] as const
+export const cancelleds: Gen<typeof CANCELLED_CLASSES[number], Cancelled> = {
+  name: "cancel answers",
+  classes: CANCELLED_CLASSES,
+  schema: Cancelled,
+  of: (cls, seed) =>
+    cls === "interrupted" ? { cancelled: true, end: { interrupted: true } } : cls === "ended-result" ? { cancelled: false, end: { result: seed } }
+      : cls === "ended-error" ? { cancelled: false, end: { error: `refused ${seed}` } } : { cancelled: false },
+  classOf: (c) => c.end === undefined ? "bare" : c.cancelled ? "interrupted" : "result" in c.end ? "ended-result" : "ended-error"
+}
+
+export const TIMER_CANCELLED_CLASSES = ["dropped", "not-pending"] as const
+export const timerCancelleds: Gen<typeof TIMER_CANCELLED_CLASSES[number], TimerCancelled> = {
+  name: "timer cancel answers",
+  classes: TIMER_CANCELLED_CLASSES,
+  schema: TimerCancelled,
+  of: (cls) => ({ cancelled: cls === "dropped" }),
+  classOf: (t) => t.cancelled ? "dropped" : "not-pending"
+}
+
+export const CONNECTION_CLASSES = ["local", "named", "production", "no-types", "reserved-name"] as const
+export const connections: Gen<typeof CONNECTION_CLASSES[number], ConnectionInfo> = {
+  name: "connections",
+  classes: CONNECTION_CLASSES,
+  schema: ConnectionInfo,
+  of: (cls, seed) => {
+    const base = { name: "local", url: `http://127.0.0.1:${7400 + seed}`, types: ["counter", "cart", "order"], production: false }
+    switch (cls) {
+      case "local": return base
+      case "named": return { ...base, name: `staging-${seed}`, url: `https://staging-${seed}.example.com` }
+      case "production": return { ...base, name: "prod", url: "https://shop.example.com", production: true }
+      case "no-types": return { ...base, types: [] }
+      case "reserved-name": return { ...base, name: `eu/1 ?#%${seed}` }
+    }
+  },
+  classOf: (c) => c.production ? "production" : c.types.length === 0 ? "no-types" : /[/?#% ]/.test(c.name) ? "reserved-name" : c.name === "local" ? "local" : "named"
+}
+
+export const ROUTE_CLASSES = ["list", "events", "actor-state", "actor-events", "reserved-key", "reserved-connection"] as const
+export const routes: Gen<typeof ROUTE_CLASSES[number], Route> = {
+  name: "routes",
+  classes: ROUTE_CLASSES,
+  schema: Route,
+  of: (cls, seed) => {
+    const connection = ["local", "prod", "staging-eu"][seed % 3]!
+    const type = ["counter", "cart", "order"][seed % 3]!
+    const plainKey = actorRefs.of(seed % 2 === 0 ? "create" : "arg", seed).key
+    switch (cls) {
+      case "list": return { connection, screen: Screen.Actors() }
+      case "events": return { connection, screen: Screen.Events() }
+      case "actor-state": return { connection, screen: Screen.Actor({ type, key: plainKey }) }
+      case "actor-events": return { connection, screen: Screen.Actor({ type, key: plainKey, tab: "events" }) }
+      case "reserved-key": return { connection, screen: Screen.Actor({ type, key: actorRefs.of(seed % 2 === 0 ? "reserved" : "wide", seed).key, ...(seed % 3 === 0 ? { tab: "events" as const } : {}) }) }
+      case "reserved-connection": return { connection: NAMES(3) + seed, screen: seed % 2 === 0 ? Screen.Events() : Screen.Actor({ type, key: plainKey }) }
+    }
+  },
+  classOf: (r) =>
+    /[/?#% ]/.test(r.connection) ? "reserved-connection"
+      : r.screen._tag === "Actors" ? "list" : r.screen._tag === "Events" ? "events"
+      : /[^\u0000-\u007f]|[/?#% ']/.test(r.screen.key) ? "reserved-key"
+      : r.screen.tab === "events" ? "actor-events" : "actor-state"
+}
+
+export const WRITE_CLASSES = ["create", "call", "submit", "cancel", "cancel-timer"] as const
+export const writes: Gen<typeof WRITE_CLASSES[number], Write> = {
+  name: "writes",
+  classes: WRITE_CLASSES,
+  schema: Write as unknown as Schema.Codec<Write, any>,
+  of: (cls, seed) => {
+    const type = ["counter", "cart", "order"][seed % 3]!
+    const key = KEYS(seed)
+    switch (cls) {
+      case "create": return Write.Create({ type, argument: seed % 2 === 0 ? { start: seed } : { owner: `it's ${seed}` } })
+      case "call": return Write.Call({ type, key, method: "add", argument: { by: seed } })
+      case "submit": return Write.Submit({ type, key, method: "put", argument: { sku: `sku $${seed}`, qty: 1 } })
+      case "cancel": return Write.Cancel({ receipt: receipts.of(RECEIPT_CLASSES[seed % 3]!, seed) })
+      case "cancel-timer": return Write.CancelTimer({ timer: timerRefs.of(RECEIPT_CLASSES[seed % 3]!, seed) })
+    }
+  },
+  classOf: (w) => w._tag === "CancelTimer" ? "cancel-timer" : (w._tag.toLowerCase() as typeof WRITE_CLASSES[number])
+}
+
+export const ERROR_CLASSES = ["unreachable", "refused", "unsupported", "not-found", "bad-answer"] as const
+export const errors: Gen<typeof ERROR_CLASSES[number], ShemError> = {
+  name: "Shem errors",
+  classes: ERROR_CLASSES,
+  schema: ShemError as unknown as Schema.Codec<ShemError, any>,
+  of: (cls, seed) => new ShemError({ kind: cls, status: cls === "unreachable" ? null : 400 + (seed % 100), message: `${cls} ${seed}` }),
+  classOf: (e) => e.kind
+}
+
+export const SCOPE_CLASSES = ["all", "type", "actor"] as const
+export const scopes: Gen<typeof SCOPE_CLASSES[number], EventScope> = {
+  name: "event scopes",
+  classes: SCOPE_CLASSES,
+  schema: EventScope,
+  of: (cls, seed) => cls === "all" ? {} : cls === "type" ? { actor: "counter" } : { actor: "cart", key: KEYS(seed) },
+  classOf: (s) => s.key !== undefined ? "actor" : s.actor !== undefined ? "type" : "all"
+}
+
+export const ACTOR_PAGE_CLASSES = ["empty-last", "last", "with-next"] as const
+export const actorPages: Gen<typeof ACTOR_PAGE_CLASSES[number], ActorPage> = {
+  name: "actor pages as Shem answers them",
+  classes: ACTOR_PAGE_CLASSES,
+  schema: ActorPage,
+  of: (cls, seed) => {
+    const rows = cls === "empty-last" ? [] : pages.of("many", seed).map(({ type: _, ...r }) => r)
+    return { actor: "counter", actors: rows, next: cls === "with-next" ? rows[rows.length - 1]!.key : null }
+  },
+  classOf: (p) => p.next !== null ? "with-next" : p.actors.length === 0 ? "empty-last" : "last"
+}
+
+

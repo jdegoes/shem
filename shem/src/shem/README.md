@@ -2980,6 +2980,13 @@ shem skill --path                              # the skill for coding agents' fo
   `$TERM`; `$SHEM_CONSOLE_COLORS` (`256`, `16`, `none`) overrides them,
   and `$NO_COLOR` turns colour off. In 16 colours and none, the cursor
   is reverse video. Every status keeps its glyph and word.
+  The web console's address is a deep link (ticket 190, C7):
+  `/actors/<type>/<key>?tab=events&connection=<name>` opens that actor
+  on its Events tab. `/events` opens the tail and `/` the list, each
+  part URI-encoded. The link opens on the connection it names. The
+  breadcrumb starts with that name: `local` on loopback, else the
+  URL's host. A link that names another connection opens the list with
+  a note saying so, never that connection's actor.
   Exit 2 no URL, no module, `--port` without `--web`, or shem-console
   not installed; 1 Bun did not start (use `--web`); else the console's
   own exit code.

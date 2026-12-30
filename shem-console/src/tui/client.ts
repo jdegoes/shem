@@ -8,8 +8,12 @@ import { InspectActor } from "../core/actor-detail.ts"
 import { LoadActors } from "../core/actor-list.ts"
 import * as ShemClient from "../core/client.ts"
 
-export const clientLayer = (options: { readonly url: string; readonly types: ReadonlyArray<string>; readonly headers: Readonly<Record<string, string>> }) =>
+export const clientLayer = (options: ShemClient.Connection & { readonly headers: Readonly<Record<string, string>> }) =>
   Layer.mergeAll(LoadActors.layer, InspectActor.layer).pipe(
-    Layer.provideMerge(ShemClient.httpTracked({ connection: { url: options.url, types: options.types }, base: options.url, headers: options.headers })),
+    Layer.provideMerge(ShemClient.httpTracked({
+      connection: { url: options.url, types: options.types, name: options.name, production: options.production },
+      base: options.url,
+      headers: options.headers
+    })),
     Layer.provideMerge(AtomRegistry.layer)
   )

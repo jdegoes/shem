@@ -129,7 +129,7 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage 
     const screen = top(model)
     const rows = Math.max(3, model.height - 8)
     const width = model.width
-    if (width < 80 || model.height < 24) return h.box.children(h.text(fit(copy.tooSmall, width)))
+    if (width < 80 || model.height < 24) return h.box.children(h.text(fit(copy.tui.tooSmall, width)))
     const onOpen = { Opened: ({ type, key }: { readonly type: string; readonly key: string }) => ConsoleMessage.OpenedActor({ type, key }) }
     const keys = screen._tag === "Actors" ? copy.keys.list : screen._tag === "Actor" ? copy.keys.detail : copy.keys.tail
     return h.box.style({ flexDirection: "column", width, height: model.height }).children(
@@ -137,18 +137,18 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage 
         h.text.style({ attributes: TextAttributes.BOLD }).children(`  ${copy.product}   `),
         h.text.style({ fg: tone(statuses[h.reads.connection.state].tone) })
           .children(fitted(connectionWord(h.reads.connection), width - copy.product.length - 5))),
-      keyLine(h, [...keys, copy.keys.quit], width),
-      h.text(fit(` ${crumbOf({ ...model, width: width - 2 }, copy.frame.app)}`, width)),
+      keyLine(h, [...keys, copy.tui.quit], width),
+      h.text(fit(` ${crumbOf({ ...model, width: width - 2 })}`, width)),
       h.box.style({ flexDirection: "column", flexGrow: 1, border: true, paddingLeft: 0 }).children(
         TuiActorList(h, { key: "actors", props: { active: screen._tag === "Actors" && model.palette === null, rows, width }, onEmit: onOpen }),
         ...(screen._tag === "Actor"
-          ? [TuiActorDetail(h, { key: `actor:${screen.type}:${screen.key}`, props: { type: screen.type, key: screen.key, active: model.palette === null, rows: rows - 2, width } })]
+          ? [TuiActorDetail(h, { key: `actor:${screen.type}:${screen.key}`, props: { type: screen.type, key: screen.key, tab: screen.tab, active: model.palette === null, rows: rows - 2, width } })]
           : screen._tag === "Events"
           ? [TuiEventTail(h, { key: "events", props: { scope: {}, active: model.palette === null, rows, width }, onEmit: onOpen })]
           : [])
       ),
       model.palette === null
-        ? h.text.style({ fg: DIM() }).children(fitted(model.note ?? copy.palette.hint, width))
+        ? h.text.style({ fg: DIM() }).children(fitted(model.note ?? copy.tui.paletteHint, width))
         : h.box.style({ flexDirection: "row", height: 1 }).children(
           h.text(copy.palette.prompt),
           h.input.style({ width: width - 2 }).value(model.palette).focused(true)

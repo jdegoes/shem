@@ -8,7 +8,11 @@
  *     --token-env <NAME>    a bearer token in $NAME, sent as `Authorization: Bearer ...`
  *     --port <n>            the web backend's port (web only; default 0, a free one)
  *     --json                the web backend's start line as JSON (web only)
- *     [path]                the first screen: /, /events, /actors/<type>/<key>
+ *     --name <name>         the connection's name, which deep links carry (default: local on loopback, else the
+ *                           URL's host)
+ *     --production          the connection is production: each write asks for a typed confirmation
+ *     [link]                the first screen, a deep link (routes.ts): /, /events, /actors/<type>/<key>?tab=events,
+ *                           each with ?connection=<name>
  *
  * `$SHEM_CONSOLE_HEADERS`, a JSON object, adds headers (the shem CLI's `-H`), as the token does.
  *
@@ -16,6 +20,10 @@
  * `$SHEM_CONSOLE_COLORS` (`256`, `16` or `none`) when set; else 256 when `$COLORTERM` or `$TERM` says so
  * (`truecolor`, `24bit`, `*-256color`), none for `TERM=dumb`, and 16 otherwise.
  */
+import { copy } from "./copy.ts"
+
+const U = copy.usage
+
 export type ColourMode = "256" | "16" | "none"
 
 export const colourModeOf = (env: Readonly<Record<string, string | undefined>>, noColor = false): ColourMode => {
@@ -35,18 +43,20 @@ export interface Options {
   readonly json: boolean
   readonly path: string | undefined
   readonly colour: ColourMode
+  readonly name: string | undefined
+  readonly production: boolean
 }
 
 export class UsageError extends Error {}
 
 export const parseOptions = (argv: ReadonlyArray<string>, env: Readonly<Record<string, string | undefined>>): Options => {
   let url: string | undefined, types: Array<string> = [], tokenEnv: string | undefined, port = 0, json = false
-  let path: string | undefined, noColor = false
+  let path: string | undefined, noColor = false, name: string | undefined, production = false
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     const value = () => {
       const v = argv[++i]
-      if (v === undefined) throw new UsageError(`${a} needs a value`)
+      if (v === undefined) throw new UsageError(U.needsValue(a))
       return v
     }
     if (a === "--url") url = value()
@@ -54,26 +64,30 @@ export const parseOptions = (argv: ReadonlyArray<string>, env: Readonly<Record<s
     else if (a === "--token-env") tokenEnv = value()
     else if (a === "--port") {
       port = Number(value())
-      if (!Number.isInteger(port) || port < 0 || port > 65535) throw new UsageError(`--port ${argv[i]} is no port`)
+      if (!Number.isInteger(port) || port < 0 || port > 65535) throw new UsageError(U.noPort(argv[i]!))
     } else if (a === "--json") json = true
     else if (a === "--no-color") noColor = true
-    else if (a.startsWith("-")) throw new UsageError(`unknown flag ${a}`)
+    else if (a === "--name") {
+      name = value()
+      if (name.trim() === "") throw new UsageError(U.noName)
+    } else if (a === "--production") production = true
+    else if (a.startsWith("-")) throw new UsageError(U.unknownFlag(a))
     else if (path === undefined) path = a
-    else throw new UsageError(`one path at most (got ${path} and ${a})`)
+    else throw new UsageError(U.onePath(path, a))
   }
-  if (url === undefined) throw new UsageError("--url is required: the application's base URL")
-  try { new URL(url) } catch { throw new UsageError(`--url ${url} is no URL`) }
+  if (url === undefined) throw new UsageError(U.noUrl)
+  try { new URL(url) } catch { throw new UsageError(U.badUrl(url)) }
   const headers: Record<string, string> = {}
   const extra = env.SHEM_CONSOLE_HEADERS
   if (extra !== undefined && extra !== "") {
     let parsed: unknown
-    try { parsed = JSON.parse(extra) } catch { throw new UsageError("$SHEM_CONSOLE_HEADERS is not JSON") }
+    try { parsed = JSON.parse(extra) } catch { throw new UsageError(U.badHeaders) }
     for (const [k, v] of Object.entries(parsed as object)) if (typeof v === "string") headers[k] = v
   }
   if (tokenEnv !== undefined) {
     const token = env[tokenEnv]
-    if (token === undefined || token === "") throw new UsageError(`--token-env ${tokenEnv}: $${tokenEnv} is not set`)
+    if (token === undefined || token === "") throw new UsageError(U.noToken(tokenEnv))
     headers.authorization = `Bearer ${token}`
   }
-  return { url: url.replace(/\/+$/, ""), types, headers, port, json, path, colour: colourModeOf(env, noColor) }
+  return { url: url.replace(/\/+$/, ""), types, headers, port, json, path, colour: colourModeOf(env, noColor), name, production }
 }

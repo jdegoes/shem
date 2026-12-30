@@ -5,7 +5,7 @@
  * Query); each turn the actor ends (an `end` wire on its own events stream) reads it again, so the State tab follows
  * the actor live.
  */
-import { Effect, Schema, Stream } from "effect"
+import { Duration, Effect, Schema, Stream } from "effect"
 import { Component, Query, Subscription, UiSchema } from "effect/ui"
 import { ShemClient } from "./client.ts"
 import { ActorDetail, ShemError } from "./domain.ts"
@@ -64,14 +64,18 @@ export const reduce = (model: ActorDetailModel, message: ActorDetailMessage): Ac
 export const turnsOf = (type: string, key: string) =>
   Stream.unwrap(Effect.gen(function*() { return (yield* ShemClient).events({ actor: type, key }) })).pipe(
     Stream.filter((e) => e.wire === "end" && e.actor === type && e.key === key),
-    Stream.debounce("100 millis"),
+    Stream.debounce(Duration.millis(100)),
     Stream.map(() => ActorDetailMessage.EndedTurn()),
     Stream.catch(() => Stream.empty)
   )
 
 export const ActorDetailLogic = Component.define({
   name: "ActorDetail",
-  props: Schema.Struct({ type: Schema.String, key: Schema.String, active: Schema.Boolean, rows: Schema.Number, width: Schema.Number }),
+  props: Schema.Struct({
+    type: Schema.String, key: Schema.String, active: Schema.Boolean, rows: Schema.Number, width: Schema.Number,
+    /** The tab it opens on (a deep link's `tab`), the State tab when none is named. */
+    tab: Schema.optional(Tab)
+  }),
   model: ActorDetailModel,
   message: ActorDetailMessage,
   queries: {
@@ -81,7 +85,7 @@ export const ActorDetailLogic = Component.define({
     }
   }
 }).logic({
-  init: ($) => ({ tab: "state" as const, generation: 0, scroll: 0, viewport: $.props.rows }),
+  init: ($) => ({ tab: $.props.tab ?? "state", generation: 0, scroll: 0, viewport: $.props.rows }),
   onPropsChange: (props, previous) => props.rows !== previous.rows ? ActorDetailMessage.ChangedViewport({ rows: props.rows }) : undefined,
   update: ($, message) => reduce($.model, message),
   subscriptions: ({ props }) => [

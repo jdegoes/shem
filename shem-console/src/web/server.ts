@@ -35,6 +35,11 @@ export interface ServerOptions {
   readonly port: number
   /** The page's entry module (default `browser.ts`); the test build's harness page passes its own. */
   readonly entry?: string | undefined
+  /** The connection's name and whether it is production (`--name`, `--production`). */
+  readonly name?: string | undefined
+  readonly production?: boolean | undefined
+  /** The deep link to open (routes.ts): the printed URL opens on it. */
+  readonly path?: string | undefined
 }
 
 export interface Running {
@@ -82,7 +87,7 @@ export const start = async (options: ServerOptions): Promise<Running> => {
   const script = await bundle(options.entry)
   // (the page's faces, bundled in src/web/fonts/ with their licences: the page fetches nothing beyond this server)
   const fontsByPath = new Map<string, Buffer>(fontFiles.map((f) => [`/fonts/${f.file}`, readFileSync(join(HERE, "fonts", f.file))] as const))
-  const connection: Connection = { url: options.url, types: options.types }
+  const connection: Connection = { url: options.url, types: options.types, name: options.name, production: options.production }
   let port = options.port
   const hosts = () => new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`])
   const origins = () => new Set([...hosts()].map((h) => `http://${h}`))
@@ -104,7 +109,7 @@ export const start = async (options: ServerOptions): Promise<Running> => {
         signal: controller.signal
       })
     } catch (e) {
-      return refuse(res, 502, copy.backend.didNotAnswer(options.url, String((e as { cause?: unknown }).cause ?? e).split("\n")[0]!))
+      return refuse(res, 502, copy.web.backend.didNotAnswer(options.url, String((e as { cause?: unknown }).cause ?? e).split("\n")[0]!))
     }
     res.writeHead(upstream.status, {
       "content-type": upstream.headers.get("content-type") ?? "application/octet-stream",
@@ -121,15 +126,15 @@ export const start = async (options: ServerOptions): Promise<Running> => {
 
   const server = createServer((req, res) => {
     const host = req.headers.host ?? ""
-    if (!hosts().has(host)) return refuse(res, 403, copy.backend.loopbackOnly)
+    if (!hosts().has(host)) return refuse(res, 403, copy.web.backend.loopbackOnly)
     const origin = req.headers.origin
-    if (origin !== undefined && !origins().has(origin)) return refuse(res, 403, copy.backend.otherOrigin)
-    if (req.headers["sec-fetch-site"] === "cross-site") return refuse(res, 403, copy.backend.crossSite)
-    if (req.method !== "GET") return refuse(res, 405, copy.backend.getOnly)
+    if (origin !== undefined && !origins().has(origin)) return refuse(res, 403, copy.web.backend.otherOrigin)
+    if (req.headers["sec-fetch-site"] === "cross-site") return refuse(res, 403, copy.web.backend.crossSite)
+    if (req.method !== "GET") return refuse(res, 405, copy.web.backend.getOnly)
     const url = new URL(req.url ?? "/", `http://${host}`)
     const given = url.searchParams.get("secret")
     if (given !== null) {
-      if (!sameSecret(given, secret)) return refuse(res, 401, copy.backend.wrongSecret)
+      if (!sameSecret(given, secret)) return refuse(res, 401, copy.web.backend.wrongSecret)
       url.searchParams.delete("secret")
       res.writeHead(303, {
         location: `${url.pathname}${url.search}`,
@@ -140,7 +145,7 @@ export const start = async (options: ServerOptions): Promise<Running> => {
       return res.end()
     }
     const held = cookieOf(req, cookie)
-    if (held === undefined || !sameSecret(held, secret)) return refuse(res, 401, copy.backend.noSession)
+    if (held === undefined || !sameSecret(held, secret)) return refuse(res, 401, copy.web.backend.noSession)
     if (url.pathname === "/app.js") return send(res, 200, "text/javascript; charset=utf-8", script)
     if (url.pathname === "/console.css") return send(res, 200, "text/css; charset=utf-8", stylesheet)
     const font = fontsByPath.get(url.pathname)
@@ -159,9 +164,16 @@ export const start = async (options: ServerOptions): Promise<Running> => {
   port = (server.address() as AddressInfo).port
   const base = `http://127.0.0.1:${port}`
   return {
-    url: `${base}/?secret=${secret}`,
+    url: withSecret(`${base}${options.path === undefined || !options.path.startsWith("/") ? "/" : options.path}`, secret),
     origin: base,
     port,
     close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()) })
   }
+}
+
+/** `link` with the session's secret added to its query (the backend takes it off on the way in). */
+const withSecret = (link: string, secret: string): string => {
+  const url = new URL(link)
+  url.searchParams.set("secret", secret)
+  return url.toString()
 }

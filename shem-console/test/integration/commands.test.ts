@@ -8,6 +8,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { actorEventsCommand, commandsFor, shellQuote } from "../../src/core/commands.ts"
 import { Screen } from "../../src/core/console.ts"
+import { answerSchemaOf, dialogFor, Write } from "../../src/core/dialogs.ts"
+import type { ConnectionInfo } from "../../src/core/domain.ts"
+import { Schema } from "effect"
 import { type Dev, NODE, orderKey, PACKAGE, SHEM_BIN, startDev, stopTree } from "../fixture/shem-dev.ts"
 import { printLogOnFailure } from "../fixture/vitest-log.ts"
 
@@ -69,3 +72,68 @@ describe("copy as command: the screens' commands", () => {
     }
   }, 60_000)
 })
+
+describe("core commands", () => {
+  // (ticket 190: each write's dialog prints a command; run as a shell runs it, it answers what the dialog said it
+  // answers, decoded with that write's Schema, and does the write)
+  const local = (production = false): ConnectionInfo => ({ name: "local", url: dev.url, types: dev.types, production })
+  const run = (write: Write) => {
+    const d = dialogFor(write, { connection: local() })
+    assert.isNull(d.guard, d.title)
+    const out = sh(d.command)
+    return { d, answer: Schema.decodeUnknownSync(answerSchemaOf(write))(JSON.parse(out)) as any }
+  }
+  const inspect = (type: string, key: string) => JSON.parse(dev.shem(["inspect", type, key, "--json"])) as { turn: number; state: any }
+  const line = { sku: "tea's", qty: 2, price: "1.50" }
+
+  it("create, call and submit: the printed command makes the actor, and each call stores a turn", async () => {
+    const create = run(Write.Create({ type: "order", argument: { id: "o-90190" } }))
+    const key = create.answer.key as string
+    assert.match(key, /^create:/)
+    assert.include((JSON.parse(dev.shem(["actors", "order", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key), key)
+    const before = inspect("order", key).turn
+    const call = run(Write.Call({ type: "order", key, method: "add", argument: line }))
+    assert.include(call.d.rows.map((r) => r.value), "add")
+    assert.strictEqual(inspect("order", key).turn, before + 1, "the call stored a turn")
+    assert.deepStrictEqual(inspect("order", key).state.lines, [line])
+    const submit = run(Write.Submit({ type: "order", key, method: "add", argument: { ...line, sku: "milk" } }))
+    assert.deepStrictEqual(submit.answer.actor, { actor: "order", key })
+    assert.strictEqual(submit.answer.method, "add")
+    for (let i = 0; i < 100 && inspect("order", key).turn < before + 2; i++) await new Promise((go) => setTimeout(go, 50))
+    assert.strictEqual(inspect("order", key).turn, before + 2, "the submitted call stored a turn")
+  }, 60_000)
+
+  it("cancel: the printed command, on a receipt, answers whether it was interrupted and how the call ended", async () => {
+    const { key } = JSON.parse(dev.shem(["create", "order", `{"id":"o-90191"}`])) as { key: string }
+    const receipt = JSON.parse(dev.shem(["submit", "order", key, "add", JSON.stringify(line)]))
+    for (let i = 0; i < 100 && inspect("order", key).turn < 2; i++) await new Promise((go) => setTimeout(go, 50))
+    const { d, answer } = run(Write.Cancel({ receipt }))
+    assert.include(d.command, "--yes")
+    assert.strictEqual(answer.cancelled, false, "it had ended")
+    assert.deepStrictEqual(Object.keys(answer.end), ["result"])
+  }, 60_000)
+
+  it("cancel a timer: the printed command drops it before it fires; run again, it says it was not pending", () => {
+    const [key] = (JSON.parse(dev.shem(["actors", "order", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key)
+    const timer = JSON.parse(dev.shem(["trigger", "order", key!, "add", JSON.stringify(line), "--at", "2099-01-01T00:00:00Z"]))
+    const first = run(Write.CancelTimer({ timer }))
+    assert.deepStrictEqual(first.answer, { cancelled: true })
+    assert.include(first.d.rows.map((r) => r.value), timer.timer)
+    assert.deepStrictEqual(run(Write.CancelTimer({ timer })).answer, { cancelled: false })
+  }, 60_000)
+
+  it("a guarded write's command is one Shem refuses too: the guard says why before it is sent", () => {
+    const d = dialogFor(Write.Create({ type: "invoice", argument: {} }), { connection: local() })
+    assert.isNotNull(d.guard)
+    assert.throws(() => sh(`${d.command} 2>&1`), /invoice/)
+  })
+
+  it("on production the dialog asks for a word, and prints the same command", () => {
+    const write = Write.Create({ type: "order", argument: { id: "o-90192" } })
+    const plain = dialogFor(write, { connection: local() }), prod = dialogFor(write, { connection: local(true) })
+    assert.isNull(plain.confirm)
+    assert.deepStrictEqual(prod.confirm?.word, "order")
+    assert.strictEqual(prod.command, plain.command)
+  })
+})
+

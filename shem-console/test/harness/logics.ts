@@ -9,7 +9,8 @@ import { Schema } from "effect"
 import { Component, UiSchema } from "effect/ui"
 import { ActorDetailLogic } from "../../src/core/actor-detail.ts"
 import { ActorListLogic } from "../../src/core/actor-list.ts"
-import { ConsoleLogic, parse } from "../../src/core/console.ts"
+import { ConsoleLogic } from "../../src/core/console.ts"
+import { land } from "../../src/core/routes.ts"
 import { EventTailLogic } from "../../src/core/event-tail.ts"
 import { detailKeys, frameKeys, listKeys, type Row, stateKeys, tailKeys } from "../../src/core/keys.ts"
 
@@ -37,7 +38,13 @@ export const ENTRIES = [
   },
   {
     name: "Console", logic: ConsoleLogic, keys: frameKeys.filter((k) => k.key !== "escape"),
-    props: (p) => { const [first, ...rest] = parse(p.path); return { start: [first!, ...rest], width: Number(p.width ?? 100), height: Number(p.height ?? 30) } }
+    // (`path` is a deep link; `names` the connections it may name, the first the default: each the same server)
+    props: (p) => {
+      const names = (p.names ?? "local").split(",")
+      const connections = names.map((name) => ({ name, url: "http://127.0.0.1", types: [], production: false }))
+      const { start, connection, note } = land(p.path, connections as [typeof connections[number], ...typeof connections])
+      return { start, connection, note, width: Number(p.width ?? 100), height: Number(p.height ?? 30) }
+    }
   }
 ] as const satisfies ReadonlyArray<Entry>
 

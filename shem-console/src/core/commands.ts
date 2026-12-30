@@ -4,7 +4,7 @@
  * that a shell passes on unchanged. The credentials never print: a command names the URL, and a token stays where
  * the person keeps it (`-H`, a target, `$SHEM_URL`).
  *
- * Ticket 190 adds the writes' printed commands, chosen with their dialogs.
+ * The writes' printed commands are chosen with their dialogs (dialogs.ts, ticket 190).
  */
 import type { Connection } from "./client.ts"
 import type { Screen } from "./console.ts"

@@ -110,7 +110,7 @@ export const detailScreen = (
   if (result._tag === "Initial") return { title, facts: [], tabs, caption: null, lines: [], placeholder: copy.detail.loading }
   if (result._tag === "Failure") {
     const error = result.cause.reasons.find((r) => r._tag === "Fail")
-    const message = error !== undefined && error._tag === "Fail" ? (error.error as ShemError).message : "the read failed"
+    const message = error !== undefined && error._tag === "Fail" ? (error.error as ShemError).message : copy.detail.readFailed
     return { title, facts: [], tabs, caption: null, lines: [], placeholder: copy.failed(message) }
   }
   const d = result.value

@@ -2,12 +2,16 @@
  * The copy catalogue: every word a host shows, in one place (decisions 746 and 750), so both hosts say the same thing
  * and a host writes no user-visible copy of its own. Its statuses come from the token table (`tokens.ts`), with the
  * web's glyphs; the terminal's renderer swaps the few it draws otherwise.
+ *
+ * Copy only one host shows is marked by where it sits: under `web` (the page's labels, the backend's refusals and
+ * the web process's lines) or `tui` (the terminal's own). Everything else both hosts show, or the core puts in a view
+ * model both draw. test/unit/copy.test.ts checks every key is used, and a host-only key only by its host.
  */
 import { mark, statuses } from "./tokens.ts"
 
 export const copy = {
   product: "shem console",
-  screens: { actors: "Actors", actor: "Actor", events: "Events" },
+  screens: { actors: "Actors", events: "Events" },
   tabs: { state: "State", events: "Events" },
   live: { live: mark("live"), paused: mark("tailPaused") },
   connection: { connecting: mark("connecting"), connected: mark("connected"), lost: mark("lost") },
@@ -25,7 +29,8 @@ export const copy = {
     noMode: "no mode",
     unreadable: (reason: string) => `${mark("unreadable")}: ${reason}`,
     stateAfter: (turn: number) => `State after turn ${turn} · raw`,
-    noState: "none"
+    noState: "none",
+    readFailed: "the read failed"
   },
   tail: {
     columns: ["TIME", "ACTOR", "WIRE", "METHOD", "HANDLE", "END"] as const,
@@ -37,12 +42,10 @@ export const copy = {
     list: [["j k", "move"], ["enter", "open"], ["g G", "first, last"], ["n", "show new"], [":", "view"]] as const,
     detail: [["1", "State"], ["2", "Events"], ["R", "refresh"], ["esc", "back"]] as const,
     tail: [["p", "pause"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const,
-    tailPaused: [["p", "resume"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const,
-    quit: ["q", "quit"] as const
+    tailPaused: [["p", "resume"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const
   },
   palette: {
     prompt: ":",
-    hint: "actors · events · enter go · esc cancel",
     unknown: (word: string) => `no view "${word}": actors or events`
   },
   none: "—",
@@ -54,32 +57,95 @@ export const copy = {
     daysAgo: (n: number) => `${n} d ago`,
     never: "—"
   },
-  tooSmall: "The terminal is smaller than 80×24: make it bigger.",
   failed: (message: string) => `${statuses.error.web} ${message}`,
-  frame: {
-    /** The breadcrumb's first part: the application. */
-    app: "app",
-    breadcrumb: "breadcrumb",
-    paletteField: "view",
-    /** The status bar's list of key hints. */
-    keyHints: "keys"
+  /** What a deep link could not open (routes.ts). */
+  routes: {
+    noView: (path: string) => `no view at ${path}: the actor list`,
+    noTab: (tab: string) => `no tab "${tab}": the State tab`,
+    noConnection: (name: string, names: ReadonlyArray<string>) => `no connection named "${name}" here (${names.join(", ")}): its actors are not shown`
   },
-  /** What `shem console`'s processes print on stderr. */
+  /** The write dialogs (dialogs.ts, decision 749). */
+  dialogs: {
+    title: {
+      create: (type: string) => `Create a ${type}`,
+      call: (method: string, type: string, key: string) => `Call ${method} on ${type} ${key}`,
+      submit: (method: string, type: string, key: string) => `Submit ${method} to ${type} ${key}`,
+      cancel: (method: string, type: string, key: string) => `Cancel the call ${method} on ${type} ${key}`,
+      cancelTimer: (method: string, type: string, key: string) => `Cancel the timer ${method} on ${type} ${key}`
+    },
+    rows: { type: "Type", actor: "Actor", method: "Method", argument: "Argument", handle: "Receipt", timer: "Timer", connection: "Connection" },
+    notes: {
+      create: "Creates a new actor with a fresh key, from this argument.",
+      call: "Runs the method now: a real call, which the actor stores as a turn.",
+      submit: "Sends the call and answers its receipt at once, without waiting for it to end.",
+      cancel: "Interrupts the call if it is still running; a call that has ended is left as it ended.",
+      cancelTimer: "Drops the timed call before it fires; one that has fired is left alone.",
+      production: (name: string) => `${name} is production.`
+    },
+    answer: {
+      create: `{"key": "create:…"}: the new actor's key`,
+      call: "the method's result, as JSON",
+      submit: `{"actor", "method", "handle"}: the call's receipt`,
+      cancel: `{"cancelled", "end"}: whether it was interrupted, and how it ended`,
+      cancelTimer: `{"cancelled"}: whether the timer was dropped`
+    },
+    confirm: (word: string) => `Type ${word} to confirm`,
+    guard: {
+      noType: (type: string, connection: string) => `${connection} has no actor type ${type}`,
+      unreadable: (reason: string) => `${mark("unreadable")}: ${reason}`
+    },
+    buttons: { close: "Close", create: "Create", call: "Call", submit: "Submit", cancel: "Cancel the call", cancelTimer: "Cancel the timer" }
+  },
+  /** A command line's mistakes (options.ts), which `process.usage` prints. */
+  usage: {
+    needsValue: (flag: string) => `${flag} needs a value`,
+    noPort: (given: string) => `--port ${given} is no port`,
+    noName: "--name needs a name",
+    unknownFlag: (flag: string) => `unknown flag ${flag}`,
+    onePath: (first: string, second: string) => `one path at most (got ${first} and ${second})`,
+    noUrl: "--url is required: the application's base URL",
+    badUrl: (url: string) => `--url ${url} is no URL`,
+    badHeaders: "$SHEM_CONSOLE_HEADERS is not JSON",
+    noToken: (name: string) => `--token-env ${name}: $${name} is not set`
+  },
+  /** What the client says of an answer it could not read (a screen shows it through `failed`). */
+  client: {
+    notJson: (text: string) => `not JSON: ${text}`,
+    streamLost: (why: string) => `the events stream was lost: ${why}`,
+    notAnEvent: (why: string) => `an events line that is no event: ${why}`
+  },
   process: {
     usage: (message: string) => `shem console: ${message}`,
-    couldNotListen: (message: string) => `shem console: could not listen: ${message}`,
-    serving: (url: string) => `shem console: serving the web console for ${url} on loopback (Ctrl-C stops)`,
-    opened: (url: string) => `shem console: ${url}`,
     failed: (message: string) => `shem console: ${message}`
   },
-  /** The web backend's refusals (`{"error": ...}`), which a person reads in a browser or from curl. */
-  backend: {
-    loopbackOnly: "this server answers only on loopback (Host)",
-    otherOrigin: "a request from another origin",
-    crossSite: "a cross-site request",
-    getOnly: "GET only",
-    wrongSecret: "not this session's secret",
-    noSession: "no session: open the URL shem console printed",
-    didNotAnswer: (url: string, why: string) => `${url} did not answer: ${why}`
+  /** Only the web host's: its page's labels, its process's lines and its backend's refusals. */
+  web: {
+    frame: {
+      breadcrumb: "breadcrumb",
+      paletteField: "view",
+      /** The status bar's list of key hints. */
+      keyHints: "keys"
+    },
+    process: {
+      couldNotListen: (message: string) => `shem console: could not listen: ${message}`,
+      serving: (url: string) => `shem console: serving the web console for ${url} on loopback (Ctrl-C stops)`,
+      opened: (url: string) => `shem console: ${url}`
+    },
+    /** The web backend's refusals (`{"error": ...}`), which a person reads in a browser or from curl. */
+    backend: {
+      loopbackOnly: "this server answers only on loopback (Host)",
+      otherOrigin: "a request from another origin",
+      crossSite: "a cross-site request",
+      getOnly: "GET only",
+      wrongSecret: "not this session's secret",
+      noSession: "no session: open the URL shem console printed",
+      didNotAnswer: (url: string, why: string) => `${url} did not answer: ${why}`
+    }
+  },
+  /** Only the terminal's: what it shows in place of the web's page chrome. */
+  tui: {
+    tooSmall: "The terminal is smaller than 80×24: make it bigger.",
+    quit: ["q", "quit"] as const,
+    paletteHint: "actors · events · enter go · esc cancel"
   }
 } as const

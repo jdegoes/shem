@@ -3,7 +3,8 @@
 // JSON line. Run by test/system/parity.test.ts as `bun test/system/parity-tui.ts '<json>'`.
 import { writeFileSync } from "node:fs"
 import { Effect } from "effect"
-import { parse } from "../../src/core/console.ts"
+import { readLink } from "../../src/core/routes.ts"
+import { Screen } from "../../src/core/console.ts"
 import { factsOf } from "./tui/facts.ts"
 import { layerOf, mountFrames } from "./tui/frames.ts"
 
@@ -36,7 +37,7 @@ const harness = (h: NonNullable<Ask["harness"]>) => Effect.gen(function*() {
   return yield* Effect.die(new Error(`never the harness frame for ${h.name}:\n${yield* app.render}`))
 })
 const text = await Effect.runPromise((ask.harness !== undefined ? harness(ask.harness) : Effect.gen(function*() {
-  const f = yield* mountFrames({ width: ask.width, height: ask.height, start: parse(ask.path) })
+  const f = yield* mountFrames({ width: ask.width, height: ask.height, start: ((s) => s._tag === "Actors" ? [s] : [Screen.Actors(), s])(readLink(ask.path).screen) })
   if (ask.ready !== undefined) {
     const when = new RegExp(ask.ready.when)
     yield* f.until((s) => when.test(s), `the ready frame for ${ask.path}`, 20_000)

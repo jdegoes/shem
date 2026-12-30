@@ -9,7 +9,8 @@ import { tuiKeys } from "../../src/tui/views.ts"
 import { closeKeys, type Entry, entryOf, HarnessLogic, NAMES, pickerKeys, fieldLines, printableQueries } from "./logics.ts"
 
 const cache = new Map<string, any>()
-const WIDTH = 100, HEIGHT = 30
+// (the width harness.frames.ts and core-routes.frames.ts mount at)
+const WIDTH = 120, HEIGHT = 30
 
 /** The bare terminal view of `entry`'s Logic: as many of its model's JSON lines as the screen holds. */
 export const bareTui = (entry: Entry): any => {

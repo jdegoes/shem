@@ -896,6 +896,19 @@ behind "N new · show"). Moving the cursor in the tail pauses it, so the
 row under it stays put. The State tab shows the state raw, as its Schema
 encodes it, and reads it again after each turn the actor ends.
 
+The web console's address is a deep link: copy it, and it opens the
+same view. `/actors/<type>/<key>?tab=events&connection=local` is that
+actor on its Events tab. `/events` is the tail and `/` the list. Each
+part is URI-encoded, so any key works. A link opens on the connection
+it names, whose name starts the breadcrumb: `local` on loopback, else
+the URL's host. A link that names a connection the console is not
+connected to opens the list, with a note saying so. It never shows
+another connection's actor in its place:
+
+```text
+http://127.0.0.1:53114/actors/cart/create%3A6f1d...?tab=events&connection=local
+```
+
 The console reads the inspection routes only (`GET /<actor>`,
 `GET /<actor>/<key>`, `GET /?events`; see
 [HTTP](/docs/guides/http/#following-events)), so it needs a running

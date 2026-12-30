@@ -3,7 +3,7 @@
 exports[`Actors at 80×24 in 256 colours 1`] = `
 "  shem console   ● connected                                                    
  j k move   enter open   g G first, last   n show new   : view   q quit         
- app › Actors                                                                   
+ local › Actors                                                                 
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │0 actors                                                                      │
 │  TYPE         KEY                                      TURN   LAST ACTIVITY  │
@@ -31,7 +31,7 @@ actors · events · enter go · esc cancel
 exports[`Actor at 80×24 in 256 colours 1`] = `
 "  shem console   ● connected                                                    
  0 State   0 Events   R refresh   esc back   q quit                             
- app › cart › ###########################################                       
+ local › cart › ###########################################                     
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │cart ###########################################   turn 0   no mode           │
 │[0 State]   0 Events                                                          │
@@ -59,7 +59,7 @@ actors · events · enter go · esc cancel
 exports[`Events at 80×24 in 256 colours 1`] = `
 "  shem console   ● connected                                                    
  p pause   j k move   enter open actor   g G first, last   esc back   q quit    
- app › Events                                                                   
+ local › Events                                                                 
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │● live   showing 0 of 0                                                       │
 │Waiting for the first event. Each call appears here as it is delivered.       │
@@ -87,7 +87,7 @@ actors · events · enter go · esc cancel
 exports[`Actors at 140×40 in 256 colours 1`] = `
 "  shem console   ● connected                                                                                                                
  j k move   enter open   g G first, last   n show new   : view   q quit                                                                     
- app › Actors                                                                                                                               
+ local › Actors                                                                                                                             
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │0 actors                                                                                                                                  │
 │  TYPE         KEY                                      TURN   LAST ACTIVITY                                                              │
@@ -131,7 +131,7 @@ actors · events · enter go · esc cancel
 exports[`Actor at 140×40 in 256 colours 1`] = `
 "  shem console   ● connected                                                                                                                
  0 State   0 Events   R refresh   esc back   q quit                                                                                         
- app › cart › ###########################################                                                                                   
+ local › cart › ###########################################                                                                                 
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │cart ###########################################   turn 0   no mode                                                                       │
 │[0 State]   0 Events                                                                                                                      │
@@ -175,7 +175,7 @@ actors · events · enter go · esc cancel
 exports[`Events at 140×40 in 256 colours 1`] = `
 "  shem console   ● connected                                                                                                                
  p pause   j k move   enter open actor   g G first, last   esc back   q quit                                                                
- app › Events                                                                                                                               
+ local › Events                                                                                                                             
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │● live   showing 0 of 0                                                                                                                   │
 │Waiting for the first event. Each call appears here as it is delivered.                                                                   │

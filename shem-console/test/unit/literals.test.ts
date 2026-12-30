@@ -179,3 +179,25 @@ describe("the literal lint: no copy or data written in a host", () => {
     for (const src of code) assert.deepStrictEqual(lint("src/web/code.ts", src), [], src)
   })
 })
+
+describe("core copy catalogue", () => {
+  // (ticket 190: what a host draws from the core, its view models, dialogs and notes, and the messages of the
+  // client's failures that a screen shows, comes from the catalogue too; only copy.ts and the token table, whose
+  // status labels the catalogue reads, hold words)
+  const OWN = new Set(["copy.ts", "tokens.ts"])
+  const coreFiles = () => readdirSync(join(PACKAGE, "src/core")).filter((f) => f.endsWith(".ts") && !OWN.has(f)).map((f) => join(PACKAGE, "src/core", f))
+
+  it("no core file writes copy of its own: every visible string comes from the catalogue", () => {
+    const hits = coreFiles().flatMap((f) => lint(relative(PACKAGE, f), readFileSync(f, "utf8")))
+    assert.deepStrictEqual(hits, [])
+    assert.isAbove(coreFiles().length, 12, "it read the core")
+  })
+
+  it("fails on a planted literal in a core view model", () => {
+    for (const src of [
+      `export const placeholder = (m: any) => m.rows.length === 0 ? "Nothing to show yet" : null`,
+      "export const title = (type: string) => `Create the ${type} actor`",
+      `export const fail = () => new ShemError({ kind: "bad-answer", status: 200, message: "not an answer at all" })`
+    ]) assert.isAbove(lint("src/core/planted.ts", src).length, 0, src)
+  })
+})

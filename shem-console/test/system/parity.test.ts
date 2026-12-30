@@ -10,6 +10,8 @@
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import { spawn, spawnSync } from "node:child_process"
 import { join } from "node:path"
+import { Screen } from "../../src/core/console.ts"
+import { linkOf } from "../../src/core/routes.ts"
 import type { Browser } from "playwright"
 import { startHarness } from "../harness/server.ts"
 import type { Running } from "../../src/web/server.ts"
@@ -228,6 +230,22 @@ describe("parity: the first slice (#189)", () => {
     const rows = rowDifferences(w, tui.facts)
     assert.strictEqual(rows.length, 2, rows.join("\n"))
     for (const r of rows) assert.match(r, /^row create:.*"turn":\d.*terminal.*"turn":\d/)
+  }, 120_000)
+})
+
+describe("parity: deep links (#190)", () => {
+  // (the same link on both hosts: the web's address, the terminal's argument; each lands on the actor's Events tab,
+  // on the connection the link names, with the connection's name first in the breadcrumb)
+  const WAITING = /Waiting for the first event[\s\S]*connected|connected[\s\S]*Waiting for the first event/
+  it("an actor's Events tab, by its link: the same facts on both hosts", async () => {
+    const link = linkOf({ connection: "local", screen: Screen.Actor({ type: "cart", key: cart, tab: "events" }) })
+    const tui = terminal({ path: link, until: WAITING })
+    const page = await webPage([web.url, `${web.origin}${link}`], WAITING)
+    assert.deepStrictEqual(differences(webFacts(page), tui.facts), [], `web:\n${page.text}\n\nterminal:\n${tui.text}`)
+    for (const text of [page.text, tui.text]) {
+      assert.match(text, /\blocal\b/, "the connection's name in the breadcrumb")
+      assert.notMatch(text, /owner-/, "the Events tab, not the State tab")
+    }
   }, 120_000)
 })
 
