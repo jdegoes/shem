@@ -1,6 +1,7 @@
 /**
  * The web host's views (`effect/ui/html`): each core Logic finished with `Html.component(logic).make({ view })`.
  * Everything shown comes from the core's screens and copy; these place it in the page and add the browser's keys.
+ * The look is the tokens' stylesheet (`style.ts`); a view adds only its class names, a status's as `s-<status>`.
  */
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { ActorDetailLogic, ActorDetailMessage } from "../core/actor-detail.ts"
@@ -19,13 +20,12 @@ export const webKeys: HostKeys = {
 }
 
 const table = (h: Html.H<any>, t: Table, label: string) =>
-  h.table.attrs({ role: "grid", "aria-label": label, "aria-rowcount": String(t.total) }).children(
+  h.table.attrs({ role: "grid", "aria-label": label, "aria-rowcount": String(t.total) }).class("grid").children(
     h.thead(h.tr(t.columns.map((c) => h.th.attr("scope", "col").children(c)))),
     h.tbody(t.rows.map((r, i) =>
       h.tr.key(r.id).attrs({
-        "data-row": r.id, "aria-rowindex": String(t.start + i + 1), "aria-selected": r.selected ? "true" : "false",
-        class: [r.selected ? "selected" : "", r.tone ?? ""].join(" ").trim()
-      }).children(r.cells.map((c) => h.td(c)))))
+        "data-row": r.id, "aria-rowindex": String(t.start + i + 1), "aria-selected": r.selected ? "true" : "false"
+      }).class(r.selected && "cursor", r.tone !== null && `s-${r.tone}`).children(r.cells.map((c) => h.td(c)))))
   )
 
 export const WebActorList = Html.component(ActorListLogic).make({
@@ -33,9 +33,10 @@ export const WebActorList = Html.component(ActorListLogic).make({
   view: (h, model) => {
     const s = listScreen(model, Date.now())
     return h.section.attrs({ "aria-label": copy.screens.actors, ...(h.props.active ? {} : { hidden: "" }) }).children(
-      s.banner === null ? null : h.p.attrs({ role: "status", class: "banner" }).children(s.banner, h.kbd(" n")),
-      s.placeholder === null ? table(h, s.table, copy.screens.actors) : h.p.attr("role", "status").children(s.placeholder),
-      h.p.attr("class", "count").children(s.count)
+      h.div.class("bar").children(
+        h.p.class("count").children(s.count),
+        s.banner === null ? null : h.p.attrs({ role: "status" }).class("banner").children(s.banner, " ", h.kbd("n"))),
+      s.placeholder === null ? table(h, s.table, copy.screens.actors) : h.p.attr("role", "status").class("placeholder").children(s.placeholder)
     )
   }
 })
@@ -45,9 +46,10 @@ export const WebEventTail = Html.component(EventTailLogic).make({
   view: (h, model) => {
     const s = tailScreen(model)
     return h.section.attrs({ "aria-label": copy.screens.events }).children(
-      h.p.attrs({ role: "status", class: model.paused ? "paused" : "live" }).children(s.live, s.held === null ? "" : ` · ${s.held}`),
-      s.placeholder === null ? table(h, s.table, copy.screens.events) : h.p.attr("role", "status").children(s.placeholder),
-      h.p.attr("class", "count").children(s.count)
+      h.div.class("bar").children(
+        h.p.attrs({ role: "status" }).class("live", model.paused ? "s-tailPaused" : "s-live").children(s.live, s.held === null ? "" : ` · ${s.held}`),
+        h.p.class("count").children(s.count)),
+      s.placeholder === null ? table(h, s.table, copy.screens.events) : h.p.attr("role", "status").class("placeholder").children(s.placeholder)
     )
   }
 })
@@ -59,14 +61,14 @@ export const WebActorDetail = Html.component(ActorDetailLogic).make({
   view: (h, model) => {
     const s = detailScreen(h.props, model, h.queries.detail)
     return h.section.attrs({ "aria-label": s.title }).children(
-      h.h2(s.title, ...s.facts.map((f) => h.span.attr("class", "fact").children(f))),
-      h.div.attrs({ role: "tablist" }).children(s.tabs.map((t) =>
+      h.div.class("detail-head").children(h.h2.class("title").children(s.title), ...s.facts.map((f) => h.span.class("fact").children(f))),
+      h.div.attrs({ role: "tablist" }).class("tabs").children(s.tabs.map((t) =>
         h.button.attrs({ role: "tab", "aria-selected": t.selected ? "true" : "false", tabindex: t.selected ? "0" : "-1" })
           .on("click", ActorDetailMessage.SelectedTab({ tab: t.tab })).children(t.label))),
       model.tab === "state"
         ? h.div.attr("role", "tabpanel").children(
-          s.placeholder !== null ? h.p.attr("role", "status").children(s.placeholder)
-            : h.div(h.p.attr("class", "caption").children(s.caption ?? ""), h.pre.attr("aria-label", copy.tabs.state).children(s.lines.join("\n"))))
+          s.placeholder !== null ? h.p.attr("role", "status").class("placeholder").children(s.placeholder)
+            : h.div(h.p.class("caption").children(s.caption ?? ""), h.pre.attr("aria-label", copy.tabs.state).class("state").children(s.lines.join("\n"))))
         : h.div.attr("role", "tabpanel").children(
           WebEventTail(h, { key: "tail", props: { scope: { actor: h.props.type, key: h.props.key }, active: h.props.active, rows: h.props.rows, width: h.props.width } }))
     )
@@ -79,11 +81,11 @@ export const WebConsole = Html.component(ConsoleLogic).make({
     const screen = top(model)
     const rows = Math.max(5, model.height - 8)
     const onOpen = { Opened: ({ type, key }: { readonly type: string; readonly key: string }) => ConsoleMessage.OpenedActor({ type, key }) }
-    return h.div.attr("class", "frame").children(
-      h.header.children(
-        h.strong(copy.product),
-        h.span.attr("class", "connection").children(connectionWord(h.reads.connection)),
-        h.nav.attr("aria-label", "breadcrumb").children(crumbOf(model, "app"))
+    return h.div.class("frame").children(
+      h.header.class("topbar").children(
+        h.strong.class("brand").children(copy.product),
+        h.span.class("connection", `s-${h.reads.connection.state}`).children(connectionWord(h.reads.connection)),
+        h.nav.attr("aria-label", "breadcrumb").class("crumbs").children(crumbOf(model, "app"))
       ),
       h.main(
         // (the list stays mounted under what it opened, so Back finds its cursor where it was)
@@ -95,9 +97,9 @@ export const WebConsole = Html.component(ConsoleLogic).make({
           ? WebEventTail(h, { key: "events", props: { scope: {}, active: model.palette === null, rows, width: model.width }, onEmit: onOpen })
           : null
       ),
-      h.footer.children(
+      h.footer.class("statusbar").children(
         model.palette === null
-          ? h.p.attr("class", "note").children(model.note ?? copy.palette.hint)
+          ? h.p.class("note").children(model.note ?? copy.palette.hint)
           : h.form.on("submit", ConsoleMessage.SubmittedPalette()).children(
             h.label(copy.palette.prompt,
               h.input.attrs({ "aria-label": "view", autofocus: "" }).value(model.palette)

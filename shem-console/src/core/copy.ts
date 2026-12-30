@@ -1,13 +1,16 @@
 /**
  * The copy catalogue: every word a host shows, in one place (decisions 746 and 750), so both hosts say the same thing
- * and a host writes no user-visible copy of its own.
+ * and a host writes no user-visible copy of its own. Its statuses come from the token table (`tokens.ts`), with the
+ * web's glyphs; the terminal's renderer swaps the few it draws otherwise.
  */
+import { mark, statuses } from "./tokens.ts"
+
 export const copy = {
   product: "shem console",
   screens: { actors: "Actors", actor: "Actor", events: "Events" },
   tabs: { state: "State", events: "Events" },
-  live: { live: "● live", paused: "○ paused" },
-  connection: { connecting: "◌ connecting", connected: "● connected", lost: "✘ lost" },
+  live: { live: mark("live"), paused: mark("tailPaused") },
+  connection: { connecting: mark("connecting"), connected: mark("connected"), lost: mark("lost") },
   list: {
     columns: ["TYPE", "KEY", "TURN", "LAST ACTIVITY"] as const,
     empty: "No live actors yet. Each one appears here once it is created or called.",
@@ -20,7 +23,7 @@ export const copy = {
     turn: (n: number) => `turn ${n}`,
     mode: (name: string) => `mode ${name}`,
     noMode: "no mode",
-    unreadable: (reason: string) => `! unreadable: ${reason}`,
+    unreadable: (reason: string) => `${mark("unreadable")}: ${reason}`,
     stateAfter: (turn: number) => `State after turn ${turn} · raw`,
     noState: "none"
   },
@@ -43,7 +46,7 @@ export const copy = {
     unknown: (word: string) => `no view "${word}": actors or events`
   },
   none: "—",
-  end: (tag: string | undefined) => (tag === undefined ? "—" : tag === "result" ? "✓ ok" : tag === "error" ? "✘ error" : tag === "defect" ? "✘ defect" : tag === "interrupted" ? "■ interrupted" : tag),
+  end: (tag: string | undefined) => (tag === undefined ? "—" : tag === "result" ? mark("ok") : tag === "error" || tag === "defect" || tag === "interrupted" ? mark(tag) : tag),
   time: {
     justNow: "just now",
     minutesAgo: (n: number) => `${n} min ago`,
@@ -52,5 +55,5 @@ export const copy = {
     never: "—"
   },
   tooSmall: "The terminal is smaller than 80×24: make it bigger.",
-  failed: (message: string) => `✘ ${message}`
+  failed: (message: string) => `${statuses.error.web} ${message}`
 } as const

@@ -15,6 +15,7 @@
  *   upstream header.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { dirname, join } from "node:path"
@@ -23,6 +24,7 @@ import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
 import type { Connection } from "../core/client.ts"
 import { copy } from "../core/copy.ts"
+import { fontFiles, stylesheet } from "./style.ts"
 
 export interface ServerOptions {
   /** The application's base URL. */
@@ -52,29 +54,10 @@ export const bundle = async (): Promise<string> => {
   return out.outputFiles[0]!.text
 }
 
-const STYLE = `
-:root { color-scheme: light dark; --clay: light-dark(#97491f, #d0875a); --sage: light-dark(#466b42, #7fae78); --rose: light-dark(#a03a4c, #d06a7a); --muted: light-dark(#595959, #a8a8a8); }
-body { margin: 0; font: 14px/22px ui-monospace, SFMono-Regular, Menlo, monospace; }
-.frame { display: grid; grid-template-rows: auto 1fr auto; min-height: 100vh; }
-header { display: flex; gap: 2ch; padding: 0 1ch; border-bottom: 1px solid var(--muted); align-items: baseline; }
-header nav { color: var(--muted); }
-main { padding: 0 1ch; overflow: hidden; }
-footer { border-top: 1px solid var(--muted); padding: 0 1ch; color: var(--muted); }
-table { border-collapse: collapse; width: 100%; }
-th { text-align: left; color: var(--muted); font-weight: normal; }
-td, th { padding: 0 1ch 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40ch; }
-tr.selected { outline: 2px solid var(--clay); background: color-mix(in srgb, var(--clay) 12%, transparent); }
-tr.ok td:last-child { color: var(--sage); } tr.defect td:last-child { color: var(--rose); }
-.banner { color: var(--clay); } .live { color: var(--clay); } .paused, .count, .caption { color: var(--muted); }
-.fact { margin-left: 2ch; font-size: 14px; color: var(--muted); font-weight: normal; }
-[role=tab][aria-selected=true] { border-bottom: 2px solid var(--clay); }
-[role=tab] { background: none; border: 0; font: inherit; color: inherit; margin-right: 2ch; }
-h2 { font-size: 15px; margin: 4px 0; } pre { margin: 0; }
-`
 
 const page = (title: string) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer"><title>${title}</title><style>${STYLE}</style></head>
+<meta name="referrer" content="no-referrer"><title>${title}</title><link rel="stylesheet" href="/console.css"></head>
 <body><div id="console"></div><script type="module" src="/app.js"></script></body></html>`
 
 const sameSecret = (a: string, b: string) => {
@@ -95,6 +78,8 @@ export const start = async (options: ServerOptions): Promise<Running> => {
   const secret = randomBytes(24).toString("base64url")
   const cookie = `shem_console_${randomBytes(4).toString("hex")}`
   const script = await bundle()
+  // (the page's faces, bundled in src/web/fonts/ with their licences: the page fetches nothing beyond this server)
+  const fontsByPath = new Map<string, Buffer>(fontFiles.map((f) => [`/fonts/${f.file}`, readFileSync(join(HERE, "fonts", f.file))] as const))
   const connection: Connection = { url: options.url, types: options.types }
   let port = options.port
   const hosts = () => new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`])
@@ -152,6 +137,9 @@ export const start = async (options: ServerOptions): Promise<Running> => {
     const held = cookieOf(req, cookie)
     if (held === undefined || !sameSecret(held, secret)) return refuse(res, 401, "no session: open the URL shem console printed")
     if (url.pathname === "/app.js") return send(res, 200, "text/javascript; charset=utf-8", script)
+    if (url.pathname === "/console.css") return send(res, 200, "text/css; charset=utf-8", stylesheet)
+    const font = fontsByPath.get(url.pathname)
+    if (font !== undefined) return send(res, 200, "font/woff2", font)
     if (url.pathname === "/console/connection") return send(res, 200, "application/json", JSON.stringify(connection))
     if (url.pathname === "/shem" || url.pathname.startsWith("/shem/")) {
       void proxy(req, res, `${url.pathname.slice("/shem".length) || "/"}${url.search}`)

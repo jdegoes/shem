@@ -10,10 +10,11 @@ import { InspectActor } from "../core/actor-detail.ts"
 import { LoadActors } from "../core/actor-list.ts"
 import * as ShemClient from "../core/client.ts"
 import { parse } from "../core/console.ts"
+import { frame } from "../core/tokens.ts"
 import { WebConsole } from "./views.ts"
 
-/** A row of the page's tables is this tall, in pixels (styles in `server.ts`). */
-const ROW_PX = 22
+/** A row of the page's tables is this tall, in pixels (the tokens' row height, which `style.ts` sets). */
+const ROW_PX = frame.row
 
 const start = async () => {
   const connection = await (await fetch("/console/connection", { credentials: "same-origin" })).json() as ShemClient.Connection

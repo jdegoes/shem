@@ -1,6 +1,8 @@
 // Ticket 189, system (on Bun: OpenTUI's native renderer needs its FFI). The terminal console's frames, rendered by
 // OpenTUI's test renderer over a gated `shem dev` this file starts, through the TUI's own client Layer: the list,
-// open, State, Events, back, at 80×24 and at 140 columns; every frame within its width. Then the real
+// open, State, Events, back, at 80×24 and at 140 columns; every frame within its width, drawn in the tokens' palette
+// indices and the terminal's glyphs (ticket 194: the cursor in clay, the connection and an ok end in sage, no web-only
+// glyph). Then the real
 // `shem console` under a pseudo-terminal (Bun.spawn's terminal option): it enters the alternate screen, draws the
 // list, and on q leaves it and exits 0. Run by run.mjs; exit 0 when every check holds.
 import assert from "node:assert/strict"
@@ -8,6 +10,7 @@ import { afterAll, beforeAll, test } from "bun:test"
 import * as OpenTuiTest from "@effect/ui-opentui/testing/OpenTuiTest"
 import { Effect } from "effect"
 import { Screen } from "../../../src/core/console.ts"
+import { statuses, terminalIndex, type Tone } from "../../../src/core/tokens.ts"
 import { clientLayer } from "../../../src/tui/main.ts"
 import { TuiConsole } from "../../../src/tui/views.ts"
 import { APP, type Dev, NODE, PACKAGE, SHEM_BIN, startDev } from "../../fixture/shem-dev.ts"
@@ -28,14 +31,24 @@ afterAll(async () => { await dev?.stop() }, 30_000)
         const frame = yield* app.render
         if (test(frame)) {
           for (const l of frame.split("\n")) assert.ok([...l].length <= width, `${width}×${height}: a line wider than the terminal: ${l}`)
+          assert.doesNotMatch(frame, /[✗⑂⏸]/, `${width}×${height}: the terminal draws ✘, ↪ and ‖`)
           return frame
         }
         yield* Effect.sleep("25 millis")
       }
       assert.fail(`${width}×${height}: never ${what}:\n${yield* app.render}`)
     }
+    /** The span drawing `text` is in `tone`'s palette index. */
+    const toned = (text: string, tone: Tone, what: string) => {
+      const span = app.setup.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(text))
+      assert.ok(span !== undefined, `${width}: ${what} is drawn`)
+      assert.equal(span.fg.intent, "indexed", `${width}: ${what} by palette index`)
+      assert.equal(span.fg.slot, terminalIndex[tone], `${width}: ${what} in ${tone}`)
+    }
     const list = yield* until((f) => f.includes("5 actors"), "the list")
     assert.match(list, /connected/)
+    toned("▸", "clay", "the cursor")
+    toned("connected", statuses.connected.tone, "the connection")
     const cursor = (f: string) => f.split("\n").find((l) => l.includes("▸")) ?? ""
     // to a cart, with j
     for (let i = 0; i < 5 && !cursor(yield* app.render).includes(carts()[0]!.slice(0, 16)); i++) {
@@ -48,6 +61,16 @@ afterAll(async () => { await dev?.stop() }, 30_000)
     assert.match(detail, /1 State/)
     yield* app.pressKey("2")
     yield* until((f) => f.includes("Waiting for the first event") || /invoke|end/.test(f), "the Events tab")
+    // a turn's end row, in the tail, in its status's colour, at 80 columns too, where the END column is cut (posted
+    // again until the actor's stream has begun)
+    for (let i = 0; i < 40 && !app.captureFrame().includes(" end "); i++) {
+      if (i % 8 === 0) yield* Effect.promise(() => dev.post(`/cart/${encodeURIComponent(carts()[0]!)}/put`, { sku: "tea", qty: 1 }))
+      yield* Effect.sleep("100 millis")
+      yield* app.settle
+    }
+    const ended = yield* until((f) => f.includes(" end "), "an end in the tail")
+    toned(" end ", statuses.ok.tone, "an ok end's row")
+    if (width >= 140) assert.match(ended, /✓ ok/)
     yield* app.pressEscape
     const back = yield* until((f) => f.includes("5 actors") && !/turn \d+ /.test(f), "back to the list")
     assert.ok(cursor(back).includes(carts()[0]!.slice(0, 16)), `${width}: the cursor where it was`)

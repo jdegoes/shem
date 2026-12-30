@@ -60,7 +60,7 @@ describe("first slice: the actor list", () => {
       const s = yield* Story.make(ActorListLogic, props)
       s.expectExact(LoadActors)
       s.resolve(LoadActors, ActorListMessage.FailedLoad({ message: "http://x: connection refused" }))
-      assert.strictEqual(listScreen(s.model, 0).placeholder, "✘ http://x: connection refused")
+      assert.strictEqual(listScreen(s.model, 0).placeholder, "✗ http://x: connection refused")
     }))
 
   // ---------------------------------------------------------------- Story.check over generated actor pages

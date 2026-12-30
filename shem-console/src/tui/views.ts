@@ -1,12 +1,15 @@
 /**
  * The terminal host's views (`@effect/ui-opentui`): each core Logic finished with `OpenTui.component(logic)`.
  * Everything shown comes from the core's screens, layout and copy; these place it in boxes and lines and add the
- * terminal's keys, `q` to quit and the resize. Imported by module path, never through the package's index, so
- * loading them needs no FFI (the index loads the native host).
+ * terminal's keys, `q` to quit and the resize. Colours and glyphs come from the design tokens (`src/core/tokens.ts`):
+ * each status's tone as its palette index, and the copy's web glyphs swapped for the terminal's (never in an actor's
+ * data). Imported by module path, never through the package's index, so loading them needs no FFI (the index loads
+ * the native host).
  */
 import * as OpenTui from "@effect/ui-opentui/OpenTui"
 import * as OpenTuiCommand from "@effect/ui-opentui/OpenTuiCommand"
 import * as OpenTuiSubscription from "@effect/ui-opentui/OpenTuiSubscription"
+import { RGBA, TextAttributes } from "@opentui/core"
 import { UiSchema } from "effect/ui"
 import { ActorDetailLogic } from "../core/actor-detail.ts"
 import { ActorListLogic } from "../core/actor-list.ts"
@@ -16,6 +19,7 @@ import { EventTailLogic } from "../core/event-tail.ts"
 import { detailKeys, frameKeys, type HostKeys, keyTable, listKeys, stateKeys, tailKeys } from "../core/keys.ts"
 import { ACTOR_WANTS, columns, EVENT_WANTS, fit, keyBar, line } from "../core/layout.ts"
 import { connectionWord, detailScreen, listScreen, type Table, tailScreen } from "../core/screens.ts"
+import { statuses, terminalIndex, terminalText, type Tone } from "../core/tokens.ts"
 
 /** The terminal's names for the core's keys (OpenTUI's key names). */
 export const tuiKeys: HostKeys = {
@@ -25,8 +29,14 @@ export const tuiKeys: HostKeys = {
   R: { key: "r", shift: true }, ":": { key: ":" }, q: { key: "q", shift: false }
 }
 
-/** The palette indices of the frame's colours (guide, The frame: the user's theme applies). */
-const CLAY = "#d0875a", SAGE = "#7fae78", ROSE = "#d06a7a", DIM = "#8a8a8a"
+/** A tone as the terminal draws it: its palette index, so the user's theme applies (guide, The frame). */
+export const toneColour: { readonly [T in Tone]: RGBA } = {
+  clay: RGBA.fromIndex(terminalIndex.clay), sage: RGBA.fromIndex(terminalIndex.sage), rose: RGBA.fromIndex(terminalIndex.rose),
+  gold: RGBA.fromIndex(terminalIndex.gold), muted: RGBA.fromIndex(terminalIndex.muted)
+}
+const CLAY = toneColour.clay, DIM = toneColour.muted
+/** Copy fitted to the width, in the terminal's glyphs. */
+const fitted = (text: string, width: number) => terminalText(fit(text, width))
 
 /** The body's width: the frame's less its border. */
 const inner = (width: number) => Math.max(10, width - 2)
@@ -36,8 +46,10 @@ const tableLines = (h: OpenTui.H<any>, t: Table, wants: ReadonlyArray<number>, w
   return [
     h.text.style({ fg: DIM }).children(`  ${line(t.columns, widths)}`),
     ...t.rows.map((r) =>
-      h.text.key(r.id).style({ fg: r.selected ? CLAY : r.tone === "defect" ? ROSE : r.tone === "ok" ? SAGE : undefined })
-        .children(`${r.selected ? "▸ " : "  "}${line(r.cells, widths)}`))
+      h.text.key(r.id).style({
+        fg: r.selected ? CLAY : r.tone === null ? undefined : toneColour[statuses[r.tone].tone],
+        attributes: r.selected ? TextAttributes.BOLD : TextAttributes.NONE
+      }).children(`${r.selected ? "▸ " : "  "}${line(r.tone === null ? r.cells : r.cells.map((c, i) => (i === r.cells.length - 1 ? terminalText(c) : c)), widths)}`))
   ]
 }
 
@@ -47,8 +59,8 @@ export const TuiActorList = OpenTui.component(ActorListLogic).make({
     const s = listScreen(model, Date.now())
     const width = h.props.width
     return h.box.prop("visible", h.props.active).style({ flexDirection: "column", flexGrow: 1 }).children(
-      h.text.style({ fg: s.banner === null ? DIM : CLAY }).children(fit(s.banner === null ? s.count : `${s.banner} (n)   ${s.count}`, inner(width))),
-      ...(s.placeholder === null ? tableLines(h, s.table, ACTOR_WANTS, width) : [h.text(fit(s.placeholder, inner(width)))])
+      h.text.style({ fg: s.banner === null ? DIM : CLAY }).children(fitted(s.banner === null ? s.count : `${s.banner} (n)   ${s.count}`, inner(width))),
+      ...(s.placeholder === null ? tableLines(h, s.table, ACTOR_WANTS, width) : [h.text(fitted(s.placeholder, inner(width)))])
     )
   }
 })
@@ -59,8 +71,9 @@ export const TuiEventTail = OpenTui.component(EventTailLogic).make({
     const s = tailScreen(model)
     const width = h.props.width
     return h.box.style({ flexDirection: "column", flexGrow: 1 }).children(
-      h.text.style({ fg: model.paused ? DIM : CLAY }).children(fit(`${s.live}${s.held === null ? "" : ` · ${s.held}`}   ${s.count}`, inner(width))),
-      ...(s.placeholder === null ? tableLines(h, s.table, EVENT_WANTS, width) : [h.text(fit(s.placeholder, inner(width)))])
+      h.text.style({ fg: toneColour[statuses[model.paused ? "tailPaused" : "live"].tone] })
+        .children(fitted(`${s.live}${s.held === null ? "" : ` · ${s.held}`}   ${s.count}`, inner(width))),
+      ...(s.placeholder === null ? tableLines(h, s.table, EVENT_WANTS, width) : [h.text(fitted(s.placeholder, inner(width)))])
     )
   }
 })
@@ -73,12 +86,12 @@ export const TuiActorDetail = OpenTui.component(ActorDetailLogic).make({
     const s = detailScreen(h.props, model, h.queries.detail)
     const width = inner(h.props.width)
     return h.box.style({ flexDirection: "column", flexGrow: 1 }).children(
-      h.text(fit([s.title, ...s.facts].join("   "), width)),
-      h.text.style({ fg: CLAY }).children(fit(s.tabs.map((t) => (t.selected ? `[${t.label}]` : ` ${t.label} `)).join("  "), width)),
+      h.text.style({ attributes: TextAttributes.BOLD }).children(fit([s.title, ...s.facts.map(terminalText)].join("   "), width)),
+      h.text.style({ fg: CLAY }).children(fitted(s.tabs.map((t) => (t.selected ? `[${t.label}]` : ` ${t.label} `)).join("  "), width)),
       ...(model.tab === "events"
         ? [TuiEventTail(h, { key: "tail", props: { scope: { actor: h.props.type, key: h.props.key }, active: h.props.active, rows: h.props.rows, width: h.props.width } })]
-        : s.placeholder !== null ? [h.text(fit(s.placeholder, width))]
-        : [h.text.style({ fg: DIM }).children(fit(s.caption ?? "", width)), ...s.lines.map((l, i) => h.text.key(`l${i}`).children(fit(l, width)))])
+        : s.placeholder !== null ? [h.text(fitted(s.placeholder, width))]
+        : [h.text.style({ fg: DIM }).children(fitted(s.caption ?? "", width)), ...s.lines.map((l, i) => h.text.key(`l${i}`).children(fit(l, width)))])
     )
   }
 })
@@ -102,7 +115,10 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage 
     const onOpen = { Opened: ({ type, key }: { readonly type: string; readonly key: string }) => ConsoleMessage.OpenedActor({ type, key }) }
     const keys = screen._tag === "Actors" ? copy.keys.list : screen._tag === "Actor" ? copy.keys.detail : copy.keys.tail
     return h.box.style({ flexDirection: "column", width, height: model.height }).children(
-      h.text(fit(`  ${copy.product}   ${connectionWord(h.reads.connection)}`, width)),
+      h.box.style({ flexDirection: "row", height: 1 }).children(
+        h.text.style({ attributes: TextAttributes.BOLD }).children(`  ${copy.product}   `),
+        h.text.style({ fg: toneColour[statuses[h.reads.connection.state].tone] })
+          .children(fitted(connectionWord(h.reads.connection), width - copy.product.length - 5))),
       h.text.style({ fg: DIM }).children(fit(` ${keyBar([...keys, copy.keys.quit], width - 2)}`, width)),
       h.text(fit(` ${crumbOf({ ...model, width: width - 2 }, "app")}`, width)),
       h.box.style({ flexDirection: "column", flexGrow: 1, border: true, paddingLeft: 0 }).children(
@@ -114,7 +130,7 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage 
           : [])
       ),
       model.palette === null
-        ? h.text.style({ fg: DIM }).children(fit(model.note ?? copy.palette.hint, width))
+        ? h.text.style({ fg: DIM }).children(fitted(model.note ?? copy.palette.hint, width))
         : h.box.style({ flexDirection: "row", height: 1 }).children(
           h.text(copy.palette.prompt),
           h.input.style({ width: width - 2 }).value(model.palette).focused(true)

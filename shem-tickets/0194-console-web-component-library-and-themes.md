@@ -7,7 +7,7 @@ area: [console-web]
 assignee: unassigned
 created: 2026-12-27
 updated: 2026-12-30
-decisions: [784, 915, 916]
+decisions: [784, 915, 916, 922, 924]
 resolution: null
 closed_by: null
 ---
@@ -67,3 +67,25 @@ only, with no `prefers-color-scheme` or `prefers-reduced-motion`.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-30: a first part landed, ahead of #188, so later screens are built
+  on the real look rather than restyled: the design tokens of the mocks' kit
+  (`src/core/tokens.ts`: both themes' colours, the type scale, spacing,
+  radii, the focus ring, and one status table giving each status a word, a
+  glyph on each host and a tone); the web's stylesheet written from them
+  (`src/web/style.ts`, served as `/console.css`, following
+  `prefers-color-scheme` and `prefers-reduced-motion`); the kit's fonts in
+  `src/web/fonts/` with their licences, served by the backend; and the
+  first slice's list, detail and tail styled on both hosts, the terminal
+  drawing each tone by palette index and the web glyphs `✗ ⑂ ⏸` as
+  `✘ ↪ ‖` (decision 924, provisional). Tests: `test/unit/tokens.test.ts`
+  (the table complete for both themes, every status with a glyph and a
+  colour on both hosts, AA contrast of the pairs used, the stylesheet's
+  fonts and classes); the web walk runs axe in dark and light and checks the
+  faces come from the bundle with no request off loopback; the TUI frames
+  check the palette indices and the terminal's glyphs. Still open: the
+  glyph subset (the web still names system faces through `local()` for
+  `✗ ⑂ ⏸`), the components, the gallery and its visual tests, and #188's
+  design pass.
