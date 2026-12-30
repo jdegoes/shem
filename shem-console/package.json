@@ -8,7 +8,7 @@
     "reinstall": "node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf \"${npm_config_local_prefix:?}/node_modules/shem\" && npm install --silent'",
     "typecheck": "tsc -p .",
     "test": "node ../shem/test/lock.mjs hold test -- 'npm run reinstall && tsc -p . && vitest run --project unit --project integration --project web && node test/system/tui/run.mjs'",
-    "properties": "node ../shem/test/lock.mjs hold test -- 'npm run reinstall && SHEM_CONSOLE_FULL=1 vitest run --project unit && SHEM_CONSOLE_FULL=1 vitest run --project web timing && node test/system/tui/run.mjs --timing'"
+    "properties": "node ../shem/test/lock.mjs hold test -- 'npm run reinstall && SHEM_CONSOLE_FULL=1 vitest run --project unit && SHEM_CONSOLE_FULL=1 vitest run --project web timing && SHEM_CONSOLE_BROWSER=firefox vitest run --project web && SHEM_CONSOLE_BROWSER=webkit vitest run --project web && node test/system/tui/run.mjs --timing'"
   },
   "dependencies": {
     "@effect/ui-opentui": "4.2.3",

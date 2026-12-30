@@ -40,6 +40,9 @@ export interface HttpOptions {
   readonly fetch?: typeof globalThis.fetch | undefined
   /** `include` in the browser, so the backend's session cookie goes with each request (same origin only). */
   readonly credentials?: "include" | "same-origin" | "omit" | undefined
+  /** A browser's HTTP cache mode: the web host passes `no-store`, so Firefox does not hold a request behind another
+   *  one to the same URL that is still streaming (decision 927). */
+  readonly cache?: "no-store" | undefined
 }
 
 const firstLine = (u: unknown): string => String((u as { message?: unknown })?.message ?? u).split("\n")[0]!.slice(0, 300)
@@ -68,6 +71,7 @@ export const make = (options: HttpOptions): ShemClientShape => {
     method: "GET",
     headers: { accept, ...options.headers },
     ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
+    ...(options.cache === undefined ? {} : { cache: options.cache }),
     ...(signal === undefined ? {} : { signal })
   })
   const request = (path: string, accept: string, signal?: AbortSignal) =>

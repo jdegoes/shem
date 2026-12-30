@@ -2,7 +2,8 @@
 // the open variant, the gated one (the backend holds its token), and the capability stub playing an older Shem with
 // no events stream, where the list still works and the tail says the route is missing.
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
-import { type Browser, chromium } from "playwright"
+import type { Browser } from "playwright"
+import { launch } from "./walk.ts"
 import { type Stub, startStub, tableOf } from "../../fixture/capability-stub.ts"
 import { startWebConsole } from "../../fixture/console.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
@@ -12,7 +13,7 @@ let open: Dev, gated: Dev, stub: Stub, browser: Browser
 beforeAll(async () => {
   ;[open, gated] = await Promise.all([startDev(), startDev({ gated: true })])
   stub = await startStub(tableOf("shem-before-events"), gated.url, gated.headers)
-  browser = await chromium.launch()
+  browser = await launch()
 }, 180_000)
 afterAll(async () => { await browser?.close(); await stub?.close(); await open?.stop(); await gated?.stop() }, 30_000)
 printLogOnFailure(() => [open, gated])

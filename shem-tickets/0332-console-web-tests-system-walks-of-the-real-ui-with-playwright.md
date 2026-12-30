@@ -1,14 +1,14 @@
 ---
 id: 332
 title: "Console web tests: system walks of the real UI with Playwright"
-state: open
+state: closed
 kind: test
 area: [console-web, tests]
-assignee: unassigned
+assignee: console-infra
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [784, 915, 916]
-resolution: null
+decisions: [784, 915, 916, 927]
+resolution: fixed
 closed_by: null
 ---
 
@@ -65,3 +65,26 @@ application.
   is reached by a key.
 - All under `npm test` in `code/shem-console`, headless; Firefox and WebKit
   under `npm run properties`.
+
+## Log
+
+- 2026-12-30: built (decision 927). Unit:
+  `test/unit/walk-assertions.test.ts`, which judges recorded states
+  through `test/system/web/walk-judge.ts`. Integration:
+  `test/integration/walk-start.test.ts`. System:
+  - `test/system/web/walk.walk.ts`: a clean walk passes; a planted dead
+    control, a page error, an axe violation and a key that writes on its
+    own each fail the walk.
+  - `test/system/web/reach.walk.ts`: every `Screen` case reached by a
+    key, and every Logic of the harness app reached from its picker.
+
+  Every walk runs on Chromium under `npm test`, and on Firefox and WebKit
+  under `npm run properties`. The Firefox run found two bugs in the real
+  console, both fixed:
+  - the detail's Events tab never got an answer (fixed with
+    `cache: "no-store"`);
+  - a stream resolved only at its first event (fixed with a leading blank
+    line).
+
+  The visual tests against #188's baselines are in Expected but not in
+  Done when, so they are not built here; they stay with #188.

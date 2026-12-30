@@ -19,7 +19,7 @@ const ROW_PX = frame.row
 const start = async () => {
   const connection = await (await fetch("/console/connection", { credentials: "same-origin" })).json() as ShemClient.Connection
   const [first, ...rest] = parse(location.pathname)
-  const client = ShemClient.httpTracked({ connection, base: "/shem", credentials: "same-origin" })
+  const client = ShemClient.httpTracked({ connection, base: "/shem", credentials: "same-origin", cache: "no-store" })
   BrowserHost.mount(
     WebConsole,
     { start: [first!, ...rest], width: Math.floor(innerWidth / 8), height: Math.floor(innerHeight / ROW_PX) },

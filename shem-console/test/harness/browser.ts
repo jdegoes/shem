@@ -11,7 +11,7 @@ import { HarnessWeb } from "./web.ts"
 const start = async () => {
   const connection = await (await fetch("/console/connection", { credentials: "same-origin" })).json() as ShemClient.Connection
   const params = Object.fromEntries(new URLSearchParams(location.search))
-  const client = ShemClient.httpTracked({ connection, base: "/shem", credentials: "same-origin" })
+  const client = ShemClient.httpTracked({ connection, base: "/shem", credentials: "same-origin", cache: "no-store" })
   BrowserHost.mount(HarnessWeb as any, { open: params.logic ?? null, params }, document.getElementById("console")!).pipe(
     Layer.provide(Layer.mergeAll(LoadActors.layer, InspectActor.layer).pipe(Layer.provideMerge(client))),
     Layer.provide(AtomRegistry.layer),

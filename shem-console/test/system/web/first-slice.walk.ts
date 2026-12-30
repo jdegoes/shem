@@ -5,7 +5,8 @@
 // in both; ticket 194's tokens), and the page's faces come from the bundle, with no request off loopback.
 import AxeBuilder from "@axe-core/playwright"
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
-import { type Browser, chromium, type Page } from "playwright"
+import type { Browser, Page } from "playwright"
+import { launch } from "./walk.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 import { fontFiles } from "../../../src/web/style.ts"
@@ -17,7 +18,7 @@ const requested: Array<string> = []
 beforeAll(async () => {
   dev = await startDev({ gated: true })
   web = await startWebConsole(dev)
-  browser = await chromium.launch()
+  browser = await launch()
   page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage()
   page.on("request", (r) => { requested.push(r.url()) })
 }, 120_000)

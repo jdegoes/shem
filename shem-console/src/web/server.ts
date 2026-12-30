@@ -113,6 +113,9 @@ export const start = async (options: ServerOptions): Promise<Running> => {
     })
     if (upstream.body === null) return res.end()
     res.flushHeaders()
+    // (a stream starts with a blank line, which the client skips: Firefox holds a fetch's answer until its first byte,
+    // and the events stream has none until the first event; decision 927)
+    if (upstream.status === 200 && (upstream.headers.get("content-type") ?? "").includes("ndjson")) res.write("\n")
     Readable.fromWeb(upstream.body as never).on("error", () => res.destroy()).pipe(res)
   }
 

@@ -3,7 +3,8 @@
 // headless Chromium; each run measures the browser's frames (requestAnimationFrame intervals) for 3 s once the
 // stream is flowing; the median over five runs of each run's 95th-percentile frame is under 50 ms.
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
-import { type Browser, chromium } from "playwright"
+import type { Browser } from "playwright"
+import { launch } from "./walk.ts"
 import { type Firehose, median, startFirehose } from "../../fixture/firehose.ts"
 import { type Running, start } from "../../../src/web/server.ts"
 
@@ -12,7 +13,7 @@ let hose: Firehose, web: Running, browser: Browser
 beforeAll(async () => {
   hose = await startFirehose(1000)
   web = await start({ url: hose.url, types: ["counter", "cart"], headers: {}, port: 0 })
-  browser = await chromium.launch()
+  browser = await launch("chromium") // (the budget is Chromium's frames: decision 922)
 }, 60_000)
 afterAll(async () => { await browser?.close(); await web?.close(); await hose?.close() }, 30_000)
 
