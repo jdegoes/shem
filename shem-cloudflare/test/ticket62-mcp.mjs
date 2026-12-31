@@ -64,7 +64,7 @@ try {
     await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t62", version: "1" } })
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`)
     const tools = (await request("tools/list")).result.tools.map((t) => t.name)
-    assert.deepEqual(tools, ["actors", "inspect", "calls", "events", "call", "trigger", "create", "submit", "attach"], "no module: actors, inspect, calls, events and the write tools, no list or describe")
+    assert.deepEqual(tools, ["actors", "methods", "inspect", "calls", "events", "call", "trigger", "create", "submit", "attach"], "no module: actors, methods, inspect, calls, events and the write tools, no list or describe")
     const added = await call("call", { actor: "counter", key: { start: 0 }, method: "add", argument: { by: 2 } })
     assert.equal(added.isError, false, JSON.stringify(added))
     assert.equal(typeof added.structuredContent.idempotencyKey, "string")

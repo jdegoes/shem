@@ -6570,8 +6570,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
      * makes for ids never created out of the list). `undefined`: not an inspection route.
      */
     /** `GET /<actor>?methods`: the actor type's methods and their Schemas (ticket 459), from its definition alone, as
-     *  Http.handler answers it (`methodsBody`): no agent is asked or made. */
-    const methodsOne = (d: ActorDefinitionBase<any, any, any>) => HttpServerResponse.setHeaders(respond(200, methodsBody(d)) as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
+     *  Http.handler answers it (`methodsBody`): no agent is asked or made. Its status is core's mapping's for a result
+     *  (`answerEnd`), never a literal chosen here (rule 17). */
+    const methodsOne = (d: ActorDefinitionBase<any, any, any>) => HttpServerResponse.setHeaders(answerEnd({ result: methodsBody(d) }) as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
     /**
      * `GET /<actor>/<key>`: one actor, read-only (ticket 66), by its agent's `inspect`, asked only once Golem's metadata
      * says the agent is there (`isThere`, which makes nothing): an id never created, or an argument key never called,
