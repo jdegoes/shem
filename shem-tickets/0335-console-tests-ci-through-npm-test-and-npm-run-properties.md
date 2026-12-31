@@ -7,7 +7,7 @@ area: [console, console-web, console-tui, tests]
 assignee: console-infra
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [915, 916, 932, 935]
+decisions: [915, 916, 932, 935, 936]
 resolution: null
 closed_by: null
 ---
@@ -119,3 +119,18 @@ machine.
 
   Still blocked on the system tier: a green run and a planted red run on
   jdegoes/shem after the sync.
+- 2026-12-30: the confirming run (52862922733, on main at 21a740d9a) had
+  both Ubuntu runners green. Two failures were left, both fixed under
+  decision 936:
+  - macos-15-intel, integration: the fixture's first `post` in
+    `commands.test.ts` was reset (`read ECONNRESET`) on a connection it
+    had pooled before about 21 s of synchronous `shem` runs. This is
+    ticket 398. The fixture no longer pools its own requests, and the
+    console's client now resends a lost read once and never a write.
+  - macos-15, properties: the web timing walk's p95 frame interval was
+    116.6 ms, whole multiples of 16.7 ms. This is ticket 397. The budget
+    is now on each frame's work, and the intervals are logged.
+  Local results, every run at nice 19 with its exit code checked:
+  `npm test` and `npm run properties` passed on macOS and in
+  `scripts/linux-test.sh` (ubuntu:24.04, arm64), the two machines' runs
+  side by side.

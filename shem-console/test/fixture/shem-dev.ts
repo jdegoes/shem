@@ -51,6 +51,12 @@ export interface Dev {
 
 const sleep = (ms: number) => new Promise((go) => setTimeout(go, ms))
 
+/** The fixture's own requests (its start-up, its seed, `post`), each on a connection of its own, closed after it.
+ *  A test that blocks its event loop (`shem`, sync, between tests) past the server's keep-alive would otherwise send
+ *  its next `post` on a pooled connection the server has closed, and a POST is not resent (ticket 398). The console's
+ *  client, the thing under test, pools as it always does. */
+const fetchOnce = (url: string, init: RequestInit = {}) => fetch(url, { ...init, headers: { ...(init.headers as Record<string, string> | undefined), connection: "close" } })
+
 /** Every descendant of `pid`, deepest first (from one `ps` listing). */
 export const descendants = (pid: number): ReadonlyArray<number> => {
   let out = ""
@@ -136,16 +142,16 @@ export const startDev = async (options: StartOptions = {}): Promise<Dev> => {
     const headers: Record<string, string> = token === undefined ? {} : { authorization: `Bearer ${token}` }
     // (the module loads in a serve of its own behind dev's port: wait until a listing answers)
     for (const until = Date.now() + 60_000; ; await sleep(50)) {
-      const r = await fetch(`${url}/${shop ? "order" : "counter"}?limit=1`, { headers }).catch(() => undefined)
+      const r = await fetchOnce(`${url}/${shop ? "order" : "counter"}?limit=1`, { headers }).catch(() => undefined)
       if (r !== undefined && r.status === 200) break
       if (exited || Date.now() > until) throw new Error(`shem dev did not answer: ${r?.status}\n${log}`)
     }
     if (token !== undefined) {
-      const bare = await fetch(`${url}/${shop ? "order" : "counter"}?limit=1`)
+      const bare = await fetchOnce(`${url}/${shop ? "order" : "counter"}?limit=1`)
       if (bare.status !== 401 && bare.status !== 403) throw new Error(`the gated variant answered ${bare.status} without its token`)
     }
     const post = async (path: string, body: unknown) => {
-      const r = await fetch(`${url}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) })
+      const r = await fetchOnce(`${url}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) })
       const text = await r.text()
       if (r.status !== 200) throw new Error(`POST ${path} answered ${r.status}: ${text}`)
       return JSON.parse(text) as unknown
@@ -183,7 +189,7 @@ export const withDev = async <A>(options: StartOptions, fn: (dev: Dev) => Promis
 
 /** A call that may be a defect: its HTTP answer, unread. */
 const attempt = async (url: string, path: string, headers: Readonly<Record<string, string>>, body: unknown) => {
-  const r = await fetch(`${url}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) })
+  const r = await fetchOnce(`${url}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) })
   return { status: r.status, body: await r.text() }
 }
 

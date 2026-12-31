@@ -94,11 +94,25 @@ export const make = (options: HttpOptions): ShemClientShape => {
     ...(options.cache === undefined ? {} : { cache: options.cache }),
     ...(signal === undefined ? {} : { signal })
   })
+  const send = (path: string, accept: string, signal?: AbortSignal, body?: Schema.Json) =>
+    Effect.tryPromise({ try: () => doFetch(`${base}${path}`, init(accept, signal, body)), catch: (e) => e })
+  const why = (e: unknown) => firstLine((e as { cause?: unknown }).cause ?? e)
+  /**
+   * One request. A connection lost before any answer (reset, closed) is most often a pooled one the server had
+   * already closed, idle past its keep-alive while this process could not see the close (its event loop held, the
+   * machine asleep): the request never reached Shem (ticket 398, decision 936).
+   * - A read (GET) is idempotent: sent once more, as browsers and HTTP clients resend one, and only then unreachable.
+   * - A write (POST) is never sent again: it may have reached Shem before the connection went, and create, call,
+   *   submit and cancel each do something again when resent. It fails unreachable, saying the write may or may not
+   *   have been made.
+   */
   const request = (path: string, accept: string, signal?: AbortSignal, body?: Schema.Json) =>
-    Effect.tryPromise({
-      try: () => doFetch(`${base}${path}`, init(accept, signal, body)),
-      catch: (e) => new ShemError({ kind: "unreachable", status: null, message: `${options.connection.url}: ${firstLine((e as { cause?: unknown }).cause ?? e)}` })
-    })
+    body === undefined
+      ? send(path, accept, signal).pipe(
+        Effect.catch((e) => signal?.aborted === true ? Effect.fail(e) : send(path, accept, signal)),
+        Effect.mapError((e) => new ShemError({ kind: "unreachable", status: null, message: `${options.connection.url}: ${why(e)}` })))
+      : send(path, accept, signal, body).pipe(
+        Effect.mapError((e) => new ShemError({ kind: "unreachable", status: null, message: copy.client.writeLost(options.connection.url, why(e)) })))
   const json = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, path: string, sent?: Schema.Json) =>
     Effect.gen(function*() {
       const response = yield* request(path, "application/json", undefined, sent)

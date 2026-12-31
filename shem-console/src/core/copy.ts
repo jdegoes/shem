@@ -112,7 +112,8 @@ export const copy = {
   client: {
     notJson: (text: string) => `not JSON: ${text}`,
     streamLost: (why: string) => `the events stream was lost: ${why}`,
-    notAnEvent: (why: string) => `an events line that is no event: ${why}`
+    notAnEvent: (why: string) => `an events line that is no event: ${why}`,
+    writeLost: (url: string, why: string) => `${url}: the connection was lost before Shem answered (${why}); the write may or may not have been made, so look before sending it again`
   },
   process: {
     usage: (message: string) => `shem console: ${message}`,
