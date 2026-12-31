@@ -124,3 +124,9 @@ fails alone; an empty or unsupported provider says so.
   The workaround: the stop lives in the core model as the optional field
   `stop`, and the terminal passes `{ message }` only.
 - Closed.
+- 2026-12-31: the combined `npm run properties` for tickets 417 and 344
+  on main `bc94e6174` exited 0 on all seven tiers (unit full budgets,
+  web timing, Firefox, WebKit, tui timing, integration full, golem
+  actor detail). The TUI start median was 338 ms (394, 346, 337, 338,
+  338). Its Golem server log is kept in
+  `code/shem-console/evidence/ticket-344/golem-actor-detail-server-bc94e6174.log.gz`.

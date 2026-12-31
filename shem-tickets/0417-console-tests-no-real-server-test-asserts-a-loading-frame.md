@@ -121,3 +121,9 @@ covers both hosts.
   placeholder was planted away. Both web actor cases failed, the
   play's and the walk's, while the terminal's still passed, as it
   draws from `screens.ts`. Reverted.
+- 2026-12-31: the combined `npm run properties` for tickets 417 and 344
+  on main `bc94e6174` exited 0 on all seven tiers (unit full budgets,
+  web timing, Firefox, WebKit, tui timing, integration full, golem
+  actor detail). The TUI start median was 338 ms (394, 346, 337, 338,
+  338). Its Golem server log is kept in
+  `code/shem-console/evidence/ticket-344/golem-actor-detail-server-bc94e6174.log.gz`.
