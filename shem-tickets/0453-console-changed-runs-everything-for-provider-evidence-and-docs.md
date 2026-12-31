@@ -36,7 +36,7 @@ shem-golem's scripts.
 - `--changed` classes `code/<provider>/evidence/` as evidence.
 - A case in `changed.test.ts` covers it, with a planted twin that
   runs everything for it and fails.
-- Unit passes (decision 1126: the runner's selection is test code).
+- The tiers decision 1126 names for a runner change pass.
 
 ## Log
 
