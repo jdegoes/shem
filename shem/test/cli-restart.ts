@@ -1,6 +1,7 @@
 // `shem restart` (ticket 72): the application behind `shem serve` (and `shem dev`) stopped and started again over its
 // SQLite store, on demand (test/cli-app-restart.ts). A crash mid-call: a submitted call sleeping on a timer ends after
-// the restart, its side effect kept once per idempotency key; a call in flight exits 3 with its key, its work done after
+// the restart, its side effect kept once per idempotency key; a call in flight, held on a gate the test opens only once
+// the crash has landed (ticket 300), exits 3 with its key, its work done once after
 // the restart. A graceful restart runs the finalizers, a crash does not. The port, URL and ports file stay. The
 // refusals (no --url, a deployment's router, nothing listening, memory, one actor on SQLite) and a restart whose new
 // application does not start (503 until restarted again). The Golem form's refusals and --dry-run, which run nothing
@@ -112,14 +113,23 @@ const main = async (spawn: Spawn) => {
   await assert.rejects(turnTaken("never", 1_000), /^Error: the call's turn taken \(nap never serves run on its timer\): not within 1000 ms$/,
     "RESTART2-MUTANT the wait for the turn passes without one")
   ok("RESTART2-MUTANT the wait for a call's turn fails by name when no turn is taken")
-  const inFlight = shem(["call", "nap", '{"id":"b"}', "run", "id=b", "millis:=2500", "--url", a.url])
+  // (the call held on its gate, `$SHEM_RESTART_DB.hold-b`, not on a timer's length: a 2500 ms nap ended before the
+  // crash landed on a loaded machine, exit 0, ticket 300. The gate opens only once the crash has landed, judged by
+  // state: the new application started and the call ended, cut)
+  const held = `${db}.hold-b`
+  writeFileSync(held, "")
+  const inFlight = shem(["call", "nap", '{"id":"b"}', "run", "id=b", "millis:=0", "--url", a.url])
   await turnTaken("b")
+  const startsBefore = starts()
   restarted(await shem(["restart", "--crash", "--url", a.url]), true, "restart --crash mid-call")
+  assert.equal(starts(), startsBefore + 1, "the crash landed: a new application started")
   const cut = await inFlight
-  assert.equal(cut.code, 3, `the call in flight: exit 3 (stderr ${JSON.stringify(cut.err)})`)
+  assert.equal(cut.code, 3, `the call in flight: exit ${cut.code} (stderr ${JSON.stringify(cut.err)})`)
   assert.match(cut.err.join("\n"), /shem: to retry it as the same call: --idempotency-key \S+$/, "its key on stderr")
-  await waitFor("the cut call's work done after the restart", () => marksNow("b")?.length === 1)
-  ok("RESTART2 a shem call in flight during restart --crash exits 3 with its idempotency key on stderr; its work completes after the restart")
+  assert.deepEqual(await marks("b"), [], "no work done while the gate is held")
+  rmSync(held)
+  await waitFor("the cut call's work done after the restart, its gate opened", () => marksNow("b")?.length === 1)
+  ok("RESTART2 a shem call in flight during restart --crash exits 3 with its idempotency key on stderr; its work completes once after the restart, its gate opened")
 
   // ---------------------------------------------------------------- RESTART3 finalizers: graceful yes, crash no
   const r0 = released(), s0 = starts()

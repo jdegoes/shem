@@ -1,15 +1,15 @@
 ---
 id: 160
 title: "cli-restart RESTART2: the 2.5 s call can end before restart --crash reaches it on a loaded machine (exit 0, not 3)"
-state: open
+state: closed
 kind: test
 area: [core, tests]
 assignee: unassigned
 created: 2026-12-25
-updated: 2026-12-25
-decisions: []
-resolution: null
-closed_by: null
+updated: 2026-12-28
+decisions: [1032]
+resolution: "Fixed by ticket 300"
+closed_by: "(#300)"
 ---
 
 ## Problem
@@ -34,3 +34,10 @@ opens after `restart --crash` returns), not for a fixed 2.5 s.
 ## Done when
 
 RESTART2 waits on no time, and passes in two full core runs.
+
+## Log
+
+- 2026-12-28: the same failure at another landing verdict. Ticket 300
+  builds this ticket's plan: RESTART2's call is held on a gate the test
+  opens only once the crash has landed, with a mutant batch. Closed as
+  fixed by ticket 300 (decision 1032).
