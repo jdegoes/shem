@@ -66,6 +66,44 @@ within its bound, or the test says why it did not.
 - Fix the cause, and check it by a run of the whole suite at width 28
   under the same kind of load.
 
+### Design (the worker connection)
+
+- **One writer connection, in a worker.** A `worker_threads` worker per
+  open file owns the file's `DatabaseSync` (`openFile`). Its pragmas
+  are unchanged: WAL, `synchronous = full` and `fullfsync` (decisions
+  464 and 479). The main thread sends it ops and it runs them one at a
+  time, in the order sent. Each reply carries the op's result or error
+  (with its `errcode`) and `isTransaction` after it.
+- **Replies are processed in order, on the main thread.** That gives
+  the main thread's mirror of the connection (`isTransaction`, the
+  joined levels, the group commit) the same history the connection
+  had. A decision that depends on whether a transaction is open is made
+  in the worker, at execution time. For example, a store write runs in
+  the open transaction (joined), or alone with no busy timeout (made,
+  or busy).
+- **Ops.**
+  - A statement of the SQL client: sql, params, how, safe integers.
+  - A store write: named statements with a refusal rule (`Fenced` or
+    `NotSwapped` when a statement changed nothing), alone or as a
+    batch in one `BEGIN IMMEDIATE` to `COMMIT`.
+  - A collection.
+  - `exec`.
+  The fence check of a runner's lease (`stillHeld`) stays on the main
+  thread, made as the write is sent and by `sweep`.
+- **Reads.** Core's `SystemStore` reads are synchronous: about 95 call
+  sites, many inside synchronous gate steps (counted for the
+  coordinator). So they go to a read-only second connection on the
+  main thread, through the existing overlay (provisional). A write
+  stays in the overlay until its reply, or until the commit of the
+  transaction it joined. A read connection takes no write lock and
+  makes no flush.
+- **Tests.** A stalled-commit test: the worker's commit held for N s
+  (a test hook in the worker), while the process answers an HTTP
+  request and fires a timer within their bounds. Its mutant runs the
+  connection on the loop again. The hooks that hand tests the
+  connection (`opened`: synchronous.ts, ticket32.ts, sqlite-one-writer)
+  move into the worker, or ask it.
+
 ## Done when
 
 - Cluster's `npm test` passes those 20 files at width 28 on a loaded
