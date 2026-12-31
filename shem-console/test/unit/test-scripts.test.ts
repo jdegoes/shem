@@ -21,7 +21,7 @@ describe("the test scripts", () => {
 
   it("npm test's tiers, in order: unit, integration, web, TUI on Bun, parity, acceptance; after the build", () => {
     assert.deepStrictEqual((TEST as Array<Tier>).map((t) => t.name), ["unit", "integration", "web", "tui", "parity", "acceptance"])
-    assert.match(BUILD.command, /npm run reinstall && tsc -p \./)
+    assert.match(BUILD.command, /node test\/shem-build\.mjs && npm run reinstall && tsc -p \./)
     assert.match((TEST as Array<Tier>)[3]!.command, /^node test\/system\/tui\/run\.mjs$/)
   })
 

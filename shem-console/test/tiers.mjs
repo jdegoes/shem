@@ -5,8 +5,9 @@
 // `$SHEM_CONSOLE_PLANT_HANG`) names the tier; `node test/run.mjs --planted` runs each tier on that file alone, so
 // test/integration/test-run.test.ts proves the runner on the real tiers' commands in seconds.
 
-/** The build before the tiers: the copy of ../shem and the type check. Not run with --planted. */
-export const BUILD = { name: "build", command: "npm run reinstall && tsc -p ." }
+/** The build before the tiers: ../shem rebuilt when stale (test/shem-build.mjs, ticket 409), the copy of it, and the
+ *  type check. Not run with --planted. */
+export const BUILD = { name: "build", command: "node test/shem-build.mjs && npm run reinstall && tsc -p ." }
 
 /** `npm test`'s tiers, in order. */
 export const TEST = [
