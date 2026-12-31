@@ -96,6 +96,8 @@ if part setup; then
   node scripts/golem-version.mjs --mutants || exit 1
   # (a failed run keeps what its checks wrote to SHEM_GOLEM_EVIDENCE, scripts/evidence.mjs; mutant `evidence-not-kept`)
   node scripts/evidence-check.mjs || exit 1
+  # (what a server that stopped answering is doing, captured before it is stopped, ticket 327: its check and mutant)
+  node scripts/server-capture.mjs --check || exit 1
   # (the judges that select a call's own run on a pooled worker, decision 598, with their mutants: an earlier call of
   # another handle taken by the old judgement and refused by the fixed, a duplicate caught, an empty lookup named)
   node scripts/tree-copy-check.mjs --mutants || exit 1

@@ -62,6 +62,7 @@
 // did).
 import { abortLine } from "./server-abort.mjs"
 import { spawn, execFileSync } from "node:child_process"
+import { captureServer } from "./server-capture.mjs"
 import { appendFileSync, closeSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { createReadStream, createWriteStream, statSync } from "node:fs"
@@ -411,6 +412,9 @@ const run = (cmd, args, env, opts = {}) => new Promise((done) => {
       // (counted, as a hang is, decision 703: the checks cut off have no verdict)
       console.log(`not ok - golem-server-unanswering: the server stopped answering requests during check ${stopped.name} (said there): the command stopped, the checks it cut off have no verdict`)
       notOks++
+      // (what the server is doing, captured before the teardown kills it: alive or not, CPU, RSS, connections, a sample of
+      // its threads, scripts/server-capture.mjs, ticket 327; kept with the failed run's evidence)
+      if (server?.pid !== undefined) say(`the server, as it stopped answering: ${captureServer(server.pid, evidence)}`)
       say(`the command's last lines:\n${lastLines(recent, 20) || "# | (none)"}`)
       return done(1)
     }

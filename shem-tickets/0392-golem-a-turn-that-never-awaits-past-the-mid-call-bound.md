@@ -7,7 +7,7 @@ area: [provider-golem, core, tests, docs]
 assignee: agent-a823b6689371f217e
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [517, 802, 874, 917]
+decisions: [517, 802, 874, 917, 939]
 resolution: null
 closed_by: null
 ---
@@ -78,9 +78,8 @@ record).
 ## The exception until then
 
 Until this ticket closes, a landing whose only failure is this line, in
-the long-turn part, is not held on it (`parts-judge-392.py`,
-the shape of decision 874's for ticket 287; its decision is logged with
-ticket 327's landing).
+the long-turn part, is not held on it (decision 939,
+`parts-judge-392.py`, the shape of decision 874's for ticket 287).
 
 ## Log
 

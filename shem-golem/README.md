@@ -2622,7 +2622,16 @@ can still be read. A check writes its own evidence through `scripts/evidence.mjs
 (`writeEvidence(check, name, data)`, into `SHEM_GOLEM_EVIDENCE`, a folder
 of the server's): a failed run keeps it as `evidence/`, and a run that
 passes keeps nothing (`scripts/evidence-check.mjs`, with the
-`evidence-not-kept` mutant). A check that reads a pooled worker's oplog
+`evidence-not-kept` mutant). When a check finds the server answering no
+new request (`golem-server-unanswering`), `golem-server.mjs` captures
+what the server is doing before its teardown kills it, into the failed
+run's `evidence/capture/`: whether it is alive, its state, CPU and RSS
+(`ps.txt`), its open files and connections (`lsof.txt`, counted by TCP
+state), a 10 s `sample` of its threads (`sample.txt`) and the
+machine's memory (`system.txt`: free, swap, the kernel's pressure), so a
+deadlock, a busy loop and a dead process can be told apart
+(`scripts/server-capture.mjs`, its `--check` and `no-sample` mutant in
+the setup part; ticket 327). A check that reads a pooled worker's oplog
 or stream reads only its own call's run, found by its handle or its run
 tag (`scripts/call-slice.mjs`, and the judges in
 `scripts/call-judges.mjs`): a worker is reused by every call (decision
