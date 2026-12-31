@@ -27,6 +27,12 @@ on:
 permissions:
   contents: read
 
+# Decision 1120: a run in progress finishes, and of the runs pushed meanwhile only the newest waits; GitHub cancels
+# the ones between. A landing's CI evidence is the first finished run at or after its commit.
+concurrency:
+  group: console-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   test:
     strategy:

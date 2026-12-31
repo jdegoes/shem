@@ -50,7 +50,9 @@ integration, the web walks, the terminal's frames on Bun, parity, then
 the acceptance tests that are ready. A failing tier stops the run with
 its name (`test/run.mjs`, `test/tiers.mjs`). The `Console` workflow
 (`.github/workflows/console.yml`) runs both scripts on macOS 15 (arm64
-and Intel) and on Ubuntu 24.04 (x64 and arm64). On a machine with
+and Intel) and on Ubuntu 24.04 (x64 and arm64). One run goes at a
+time per branch: a run in progress finishes, and of the pushes made
+meanwhile only the newest runs next. On a machine with
 Docker, `scripts/linux-test.sh` in `shem-console` runs its `npm test`
 (or, given `properties`, `npm run properties`) in an Ubuntu 24.04
 container:
