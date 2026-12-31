@@ -1,15 +1,15 @@
 ---
 id: 459
 title: "Shem: serve an actor type's method names and payload schemas, read-only, on every provider"
-state: open
+state: closed
 kind: feature
 area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: agent-459
 created: 2026-12-31
 updated: 2026-12-31
 decisions: [967, 1064, 1065, 1200]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-459
 ---
 
 ## Problem
@@ -86,3 +86,7 @@ connection's console has no such document from the server it talks to.
   not marked: no Shem JSON Schema marks them yet (ticket 248 owns it).
   Golem's check is written; its run waits on the suite lock, and the
   ticket closes when it passes. The console's side is its own ticket.
+- 2026-12-31: closed (agent-459). Golem's `scripts/methods.mjs` on a
+  throwaway server under the suite lock, at 784b53567: route, gate,
+  reads-only and CLI all ok, exit 0. The server log is kept at
+  `/Users/john/.tmp/agent-459/server.log.gz`.
