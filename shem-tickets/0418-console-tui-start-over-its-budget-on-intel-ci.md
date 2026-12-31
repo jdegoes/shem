@@ -30,8 +30,8 @@ list, must be under `START_BUDGET_MS` (1 500 ms). The other three
 runners passed, and earlier Intel runs passed (for example 52917761484
 on 2475184).
 
-Either the start got slower since (#340's keys, #198's Overview or
-#200's list drawing more before the first frame), or the budget does
+Either the start got slower since (tickets 340's keys, 198's Overview
+or 200's list drawing more before the first frame), or the budget does
 not hold on the slowest runner. A budget that fails on one runner and
 passes on the next is not a flake: one of the two is wrong.
 
