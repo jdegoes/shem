@@ -16,6 +16,11 @@ beforeAll(async () => {
 afterAll(async () => { await browser?.close(); await servers?.stop() }, 60_000)
 
 const LISTS = /\/connections\/local\/shem\/(counter|cart)\?/
+/** How long the walk waits after the page loads before it looks for the frame (ticket 442). */
+const LOOK_AFTER_MS = 1500
+/** Every read whose answer ends "connecting" (src/core/client.ts's `tracked` and `eventsOpened`): the lists, and the
+ *  events stream, whose opening alone says connected (ticket 442). */
+const FIRST_READS = /\/connections\/local\/(shem\/(counter|cart)\?|events(\?|$))/
 /** The page at `path`, opened in a fresh session with the reads `hold` matches held until `release`. */
 const opened = async (path: string, hold: RegExp): Promise<{ readonly page: Page; readonly release: () => void }> => {
   const page = await trackedPage(browser)
@@ -33,6 +38,9 @@ const keyOf = (type: string) => (JSON.parse(servers.dev.shem(["actors", type, "-
 const frame = async (path: string, hold: RegExp, words: string, busy: string, answered: string | RegExp) => {
   const { page, release } = await opened(path, hold)
   try {
+    // (the walk looks only after a wait, ticket 442: a frame still drawn then is held by the hold, not one that
+    //  passed before an unheld read answered, which a fast look would catch only by luck)
+    await new Promise((go) => setTimeout(go, LOOK_AFTER_MS))
     await page.getByText(words, { exact: false }).first().waitFor({ timeout: 10_000 })
     await page.locator(`${busy}[aria-busy="true"]`).first().waitFor({ timeout: 10_000 })
     release()
@@ -49,7 +57,7 @@ describe("the web's loading frames in a browser (#417)", () => {
   }, 60_000)
 
   it("the first reads held: ◌ connecting; then ● live", async () => {
-    await frame("/?connection=local", LISTS, copy.frame.live.connecting, "section", copy.frame.live.live)
+    await frame("/?connection=local", FIRST_READS, copy.frame.live.connecting, "section", copy.frame.live.live)
   }, 60_000)
 
   it("the counts held: the sidebar's entries counting, the sidebar busy; then the counts", async () => {

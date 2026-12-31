@@ -1,0 +1,11 @@
+[run] build: started (pid 78480)
+[shem-build] /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem: dist/ is current
+
+> shem-console@0.1.0 reinstall
+> node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf "${npm_config_local_prefix:?}/node_modules/shem" && npm install --silent'
+
+[run] build: passed in 6 s
+[run] web: started (pid 79118)
+[run] web 1 of 1: passed in 486 s, /private/tmp/claude-501/s/742072574082/scratchpad/t442/web/run-1.log
+[run] repeat: 1 of 1 passed
+web exit 0
