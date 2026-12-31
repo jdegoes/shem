@@ -1,4 +1,4 @@
-// Decisions 951, 953 and 954, unit: DECISIONS.md's numbers stay unique, and the blocks reserved for the console's
+// Decisions 951, 953, 954 and 974, unit: DECISIONS.md's numbers stay unique, and the blocks reserved for the console's
 // parallel build branches hold. Beside the conflict-marker gate, so a collision fails at merge instead of reaching
 // main. Each `## N. ...` heading's number appears once, and an entry in a reserved block names one of that block's
 // tickets (a branch's decisions are about the tickets it builds). Decision 693 left 509 to 516 doubled (main's, then
@@ -9,10 +9,11 @@ import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
-/** The reserved blocks (decisions 951, 953 and 954): the numbers, the branch, and the tickets its entries are about. */
+/** The reserved blocks (decisions 951, 953, 954 and 974): the numbers, the branch, and the tickets its entries are about. */
 export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number; readonly branch: string; readonly tickets: ReadonlyArray<number> }> = [
   { from: 960, to: 969, branch: "console-tui-host", tickets: [336, 337, 338, 339, 340, 394] },
   { from: 970, to: 971, branch: "console-web-frame", tickets: [195, 198] },
+  { from: 974, to: 979, branch: "console-tui-list", tickets: [345] },
   { from: 980, to: 989, branch: "console-web-connect", tickets: [197] },
   { from: 990, to: 999, branch: "console-core-live", tickets: [275] },
   { from: 1000, to: 1009, branch: "shem-404", tickets: [404] },
@@ -58,7 +59,10 @@ describe("decision numbers (decision 951)", () => {
       ["decision 985: in console-web-connect's block (980 to 989) but names none of its tickets (197)"])
     assert.deepStrictEqual(decisionProblems(entry(1001, "#404: init on create.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1012, "ticket 200's saved views.")), [])
-    assert.deepStrictEqual(decisionProblems(entry(972, "tickets 407 and 408.")), [], "972 to 979 are no block since decision 954")
+    assert.deepStrictEqual(decisionProblems(entry(972, "tickets 407 and 408.")), [], "972 and 973 are no block since decision 954")
+    assert.deepStrictEqual(decisionProblems(entry(975, "#345's query bar.")), [])
+    assert.deepStrictEqual(decisionProblems(entry(976, "tickets 407 and 408.")),
+      ["decision 976: in console-tui-list's block (974 to 979) but names none of its tickets (345)"])
     assert.deepStrictEqual(decisionProblems(entry(1021, "ticket 336.")),
       ["decision 1021: in console-web-frame's block (1020 to 1029) but names none of its tickets (195, 198)"])
     assert.deepStrictEqual(decisionProblems([entry(509, "a."), entry(509, "b.")].join("\n")), [], "decision 693's doubling")
