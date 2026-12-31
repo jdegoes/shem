@@ -2610,7 +2610,11 @@ that needs the full log (envload, g34sig): `-vvv` with sqlx at DEBUG,
 about 600 MB a run. The runner also records the machine's load every 10
 s (`load.log`, the 1, 5 and 15 minute averages), keeps it with a failed
 run's evidence, and sums it up after the summary line (`load: … samples,
-… to …, mean …`). Set `SHEM_GOLEM_KEEP_LOG` to a path to keep that log.
+… to …, mean …`). Set `SHEM_GOLEM_KEEP_LOG` to a file path to keep that log:
+an absolute path whose folder exists outside the repository (symlinks
+and `..` resolved), naming no directory. Any other value is refused
+before the server starts, quoting it (ticket 403, decision 1034;
+`scripts/keep-log-check.mjs`).
 A run that fails keeps its evidence without being asked, whatever that
 says, in a folder of its own under
 `/private/tmp/shem-golem-failed/<time>-<pid>/`: before the server's

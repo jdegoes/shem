@@ -152,6 +152,9 @@ if part setup; then
   # the scripts' one oplog reader reads every page by its cursor, against a stand-in oplog that cuts its pages by
   # budget short of their count; the count-stepping reader, its mutant `count-paged`, misses the last entry (ticket 287)
   node scripts/oplog-cursor-check.mjs --mutants || exit 1
+  # SHEM_GOLEM_KEEP_LOG refused unless an absolute file outside the repository, before golem-server.mjs starts a
+  # server (ticket 403); its mutant `check-removed`, which starts one, runs in the landing's verdict
+  node scripts/keep-log-check.mjs || exit 1
   # a pool claim's Exhausted only once every claim agent was heard holding every slot, no round started that cannot
   # fit before the bound (src/claim-step.ts, decision 666), over every class, with its mutants
   node scripts/claim-step-check.mjs --mutants || exit 1

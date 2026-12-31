@@ -30,7 +30,8 @@
 // command's process group is stopped (SIGTERM, then SIGKILL after STOP_BOUND), then the server's (SIGTERM, then
 // SIGKILL after SERVER_STOP_BOUND), and only once the server has exited is its directory deleted. The exit code is the command's, or 1 if the server could not be
 // started, the deploy failed, or anything was left behind (the server still listening, its directory still there).
-// SHEM_GOLEM_KEEP_LOG=<file> keeps a copy of the server's log there first. A run that fails (see `finish`: one that
+// SHEM_GOLEM_KEEP_LOG=<file> keeps a copy of the server's log there first (an absolute file outside the repository,
+// its folder there already: anything else is refused at startup, keep-log.mjs). A run that fails (see `finish`: one that
 // said `not ok`, or whose command exited non-zero, or that a signal stopped) keeps its evidence first, whatever
 // SHEM_GOLEM_KEEP_LOG says, in a folder of its own, /private/tmp/shem-golem-failed/<time>-<pid>: the server's log,
 // gzipped (`server.log.gz`), the checks' progress records (`progress.log`), the machine's load (`load.log`), the server's
@@ -85,6 +86,7 @@ import { START_BOUND } from "./restart-server.mjs"
 import { depsAfter } from "./deps-gate.mjs"
 import { SCRATCH_ENV } from "./scratch-app.mjs"
 import { rssByCheck, rssByCheckLine } from "./rss-curve.mjs"
+import { keepLogRefusal } from "./keep-log.mjs"
 /** The targets the checks read at DEBUG, the rest at the verbosity's level (`-vv`; G49's workaround). */
 const SERVER_LOG_FILTER = ["golem_worker_service::custom_api::request_handler", "golem_worker_executor::worker::invocation_loop",
   "golem_worker_executor::durable_host::recovery", "golem_worker_executor::worker::lifecycle::stop", "golem_worker_executor::services::rpc::direct",
@@ -122,6 +124,12 @@ const dash = argv.indexOf("--")
 const flags = new Set(dash < 0 ? argv : argv.slice(0, dash))
 const command = dash < 0 ? [] : argv.slice(dash + 1)
 if (command.length === 0) { console.error("usage: golem-server.mjs [--deploy | --prebuilt] [--ordering | --ordering-from=<dir>] -- <command> [args...]"); process.exit(2) }
+// (ticket 403, decision 1034: SHEM_GOLEM_KEEP_LOG is an absolute file path outside the repository, judged before
+// anything starts; refused, nothing is made or written)
+if (process.env.SHEM_GOLEM_KEEP_LOG !== undefined) {
+  const refused = keepLogRefusal(process.env.SHEM_GOLEM_KEEP_LOG)
+  if (refused !== undefined) { console.error(`golem-server.mjs: ${refused}`); process.exit(2) }
+}
 
 // (the Golem the repository declares, and no other: its binary first on PATH as `golem`, for this script's server and
 // CLI calls and every command's; decision 515)
