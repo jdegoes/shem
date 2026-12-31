@@ -29,8 +29,8 @@ const SCREENS: Record<Screen["_tag"], { readonly start: () => Screen; readonly d
   ActorsOfType: { start: () => Screen.ActorsOfType({ type: "cart" }), drawn: /2 actors/ },
   Actor: { start: () => Screen.Actor({ type: "cart", key: cart }), drawn: /turn \d+[\s\S]*owner-/ },
   Events: { start: () => Screen.Events(), drawn: /Waiting for the first event/ },
-  // (the terminal's Overview is #344's: until then it says so, and the frame around it must fit)
-  Overview: { start: () => Screen.Overview(), drawn: /Overview is not drawn in the terminal yet/ }
+  // (the terminal's Overview, ticket 344: its headline once the counts are read)
+  Overview: { start: () => Screen.Overview(), drawn: /5 actors on local/ }
 }
 
 /** The layout without its data: keys, owners, times, dates and the state's values masked, each mask as wide as what it hides. Counts and
@@ -44,6 +44,8 @@ const layout = (frame: string) => {
     .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z?/g, (m) => same(m, "~"))
     .replace(/\d\d:\d\d:\d\d(?:\.\d+)?/g, (m) => same(m, "~"))
     .replace(/(?:just now|\d+ ?(?:s|min|h|d) ago|\d+[smhd] ago)/g, (m) => same(m, "~"))
+    // (the fixture's port, which each run picks: ticket 344's Overview shows the connection's URL)
+    .replace(/127\.0\.0\.1:\d+/g, (m) => `127.0.0.1:${same(m.slice(10), "#")}`)
     // (the state's values: which cart is first, and so what it holds, is not fixed by the seed)
     .replace(/(": )("[^"\n]*"|[^,\s│]+)/g, (_, colon: string, v: string) => colon + same(v, "~"))
 }
@@ -60,7 +62,9 @@ for (const [width, height] of SIZES)
     for (const [name, screen] of Object.entries(SCREENS))
       test(`${name} at ${width}×${height} in ${mode === "none" ? "NO_COLOR" : `${mode} colours`}`, async () => {
         const { frame, facts, spans } = await Effect.runPromise(Effect.gen(function*() {
-          const f = yield* mountFrames({ width, height, colour: mode, start: [screen.start()] })
+          // (Overview reads the connection's URL and types, as the host's start gives them: ticket 344)
+          const connection = name === "Overview" ? { connection: { name: "local", url: fx.dev.url, types: [...fx.dev.types], production: false } } : {}
+          const f = yield* mountFrames({ width, height, colour: mode, start: [screen.start()], ...connection })
           const frame = yield* f.until((s) => screen.drawn.test(s) && s.includes("connected"), `${name} drawn`)
           return { frame, facts: yield* f.facts, spans: f.app.setup.captureSpans().lines.flatMap((l: any) => l.spans) as ReadonlyArray<any> }
         }).pipe(Effect.provide(fx.layer), Effect.scoped) as Effect.Effect<{ frame: string; facts: any; spans: ReadonlyArray<any> }>)

@@ -519,7 +519,8 @@ export const WebConsole = Html.component(ConsoleLogic, {
             : null,
           screen._tag === "Overview"
             ? WebOverview(h, { key: `overview:${model.connection}`, props: { connection: model.connection, url: info.url, types: info.types, active: model.palette === null, rows, width: model.width },
-              onEmit: { ...onOpen, OpenedType: ({ type }: { readonly type: string }) => ConsoleMessage.RequestedView({ view: "actors", type }) } })
+              // (the web binds no write key on a recent defect: RequestedWrite is the terminal's, ticket 344)
+              onEmit: { ...onOpen, OpenedType: ({ type }: { readonly type: string }) => ConsoleMessage.RequestedView({ view: "actors", type }), RequestedWrite: () => undefined } })
             : null,
           screen._tag === "Events"
             ? WebEventTail(h, { key: "events", props: { scope: {}, active: model.palette === null, rows, width: model.width }, onEmit: { ...onOpen, ...onPause } })

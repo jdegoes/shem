@@ -351,6 +351,29 @@ describe("parity: the command line's facts (#340)", () => {
   }, 120_000)
 })
 
+describe("parity: Overview (#198, #344)", () => {
+  // (the terminal's Overview and the web's, at the same link, from the one core screen: the headline, each type's
+  // count and each card's note the same words on both hosts)
+  it("the headline, By type and the degraded cards: the same on both hosts", async () => {
+    const link = linkOf({ connection: "local", screen: Screen.Overview() })
+    const drawn = /\d+ actors on local/
+    const tui = terminal({ path: link, until: /\d+ actors on local[\s\S]*connected|connected[\s\S]*\d+ actors on local/, width: 140 })
+    const page = await webPage([web.url, `${web.origin}${link}`], drawn)
+    const flat = (text: string) => text.replace(/[│┌┐└┘─▸]/g, " ").replace(/\s+/g, " ")
+    const t = flat(tui.text), w = flat(page.text)
+    assert.strictEqual(drawn.exec(t)?.[0], drawn.exec(w)?.[0], "the headline")
+    for (const type of dev.types) {
+      const count = (text: string) => new RegExp(`\\b${type} ?(\\d+|${copy.none})\\b`).exec(text)?.[1]
+      assert.isDefined(count(t), `${type} on the terminal:\n${tui.text}`)
+      assert.strictEqual(count(t), count(w), type)
+    }
+    for (const note of [copy.overview.status.notServed, copy.overview.checks.notServed, copy.overview.version.notServed]) {
+      assert.include(t, note, "the terminal")
+      assert.include(w, note, "the web")
+    }
+  }, 120_000)
+})
+
 describe("parity: untrusted text (#337)", () => {
   // (an order whose id carries a C1 CSI, a bidi override and an OSC title, on both hosts at its State tab: the same
   // facts once the web's are read through the terminal's escape, and nothing raw in the terminal's frame; the web's

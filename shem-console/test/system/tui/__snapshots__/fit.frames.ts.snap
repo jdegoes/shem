@@ -113,30 +113,30 @@ exports[`Events at 80×24 in 256 colours 1`] = `
 `;
 
 exports[`Overview at 80×24 in 256 colours 1`] = `
-"  shem console   local   ● live   ● connected                                   
- : view   a agent   q quit                                                      
+"  shem console   local · http://127.0.0.1:#####   ● live   ● connected          
+ j k move   enter open   R refresh   esc back   : view   a agent   q quit       
  local › Overview                                                               
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ Overview is not drawn in the terminal yet (ticket 344): the web console has …│
+│ 5 actors on local                                                            │
 │                                                                              │
+│ ─ By type ─────────────────────────────────────────────────────────────────  │
+│▸ counter   3                                                                 │
+│  cart      2                                                                 │
 │                                                                              │
+│ ─ Status ──────────────────────────────────────────────────────────────────  │
+│  Status is not served here yet: Shem reports no actor status, so these are   │
+│  today's counts only.                                                        │
 │                                                                              │
+│ ─ Checks firing ───────────────────────────────────────────────────────────  │
+│  Checks are not served here: no checks engine runs on this connection yet.   │
 │                                                                              │
+│ ─ Recent defects ──────────────────────────────────────────────────────────  │
+│  No defect since Overview opened. Shem keeps no journal here, so earlier     │
+│  ones are not shown.                                                         │
 │                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
+│ ─ Version ─────────────────────────────────────────────────────────────────  │
 └──────────────────────────────────────────────────────────────────────────────┘
-            local · events … · journal not served · writes on · updated ~~~~~~~~
+           local · events on · journal not served · writes on · updated ~~~~~~~~
 "
 `;
 
@@ -317,32 +317,32 @@ exports[`Events at 140×40 in 256 colours 1`] = `
 `;
 
 exports[`Overview at 140×40 in 256 colours 1`] = `
-"  shem console   local   ● live   ● connected                                                                                               
- : view   a agent   q quit                                                                                                                  
+"  shem console   local · http://127.0.0.1:#####   ● live   ● connected                                                                      
+ j k move   enter open   R refresh   esc back   : view   a agent   q quit                                                                   
  local › Overview                                                                                                                           
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ Overview is not drawn in the terminal yet (ticket 344): the web console has it.                                                          │
+│ 5 actors on local                                                                                                                        │
 │                                                                                                                                          │
+│ ─ By type ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  │
+│▸ counter   3                                                                                                                             │
+│  cart      2                                                                                                                             │
 │                                                                                                                                          │
+│ ─ Status ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  │
+│  Status is not served here yet: Shem reports no actor status, so these are today's counts only.                                          │
 │                                                                                                                                          │
+│ ─ Checks firing ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  │
+│  Checks are not served here: no checks engine runs on this connection yet.                                                               │
 │                                                                                                                                          │
+│ ─ Recent defects ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  │
+│  No defect since Overview opened. Shem keeps no journal here, so earlier ones are not shown.                                             │
 │                                                                                                                                          │
+│ ─ Version ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  │
+│  The version is not served here yet: Shem does not report the code revision each actor ran.                                              │
 │                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
+│ ─ Restart ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  │
+│  Stop the application behind shem serve or dev and start it again over what it kept.                                                     │
+│  $ shem restart --url http://127.0.0.1:#####                                                                                             │
+│  enter restart                                                                                                                           │
 │                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
@@ -356,6 +356,6 @@ exports[`Overview at 140×40 in 256 colours 1`] = `
 │                                                                                                                                          │
 │                                                                                                                                          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-                                                                        local · events … · journal not served · writes on · updated ~~~~~~~~
+                                                                       local · events on · journal not served · writes on · updated ~~~~~~~~
 "
 `;

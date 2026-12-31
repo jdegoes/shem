@@ -1,8 +1,8 @@
 // Ticket 339, system (the real TUI on Bun, per #333): the terminal's frame over #331's fixture, each frame kept to
 // the fit rule as it is captured (frames.ts). Actors and an actor's State at 80×24, 120×30 and 140×40; the list and
 // the detail side by side at 140 and never below; the breadcrumb after a three-level drill-down (Actors, a type, an
-// actor) and back; a resize from 140 to 100 and back, the split leaving and returning. (Overview is a screen no
-// ticket has built yet: it joins here with its screen.)
+// actor) and back; a resize from 140 to 100 and back, the split leaving and returning; Overview (ticket 344) in the
+// frame's rows at each size, one panel, its keys in the header.
 import assert from "node:assert/strict"
 import { afterAll, beforeAll, test } from "bun:test"
 import { Effect } from "effect"
@@ -44,6 +44,20 @@ for (const [width, height] of [[80, 24], [120, 30], [140, 40]] as const) {
     assert.ok(!split(list), "the list alone")
     assert.equal(split(state), width >= 140, `side by side only at 140 or more:\n${state}`)
     assert.ok(lines(state)[1]!.includes("1 State"), "the header's keys are the detail's")
+  }, 60_000)
+}
+
+for (const [width, height] of [[80, 24], [120, 30], [140, 40]] as const) {
+  test(`at ${width}×${height}: Overview in the frame's rows, one panel, its keys in the header`, async () => {
+    const frame = await run(Effect.gen(function*() {
+      const f = yield* mountFrames({ width, height, start: [Screen.Actors({}), Screen.Overview()], connection: { name: "local", url: fx.dev.url, types: [...fx.dev.types], production: false } })
+      return yield* f.until((s) => s.includes("5 actors on local") && s.includes("connected"), "Overview")
+    }))
+    assert.equal(lines(frame).filter((l) => l.includes(quit)).length, 1, `one key line:\n${frame}`)
+    assert.ok(lines(frame)[1]!.includes("j k move") && lines(frame)[1]!.includes("enter open"), "the header's keys are Overview's")
+    assert.match(crumbLine(frame), /local › Overview\s*$/)
+    assert.ok(/[┌]/.test(lines(frame)[3]!), "the body under the breadcrumb")
+    assert.ok(!split(frame), "one panel")
   }, 60_000)
 }
 

@@ -20,6 +20,7 @@
  */
 import { Effect, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
+import { WriteAction } from "./actor-list.ts"
 import { ShemClient } from "./client.ts"
 import { commandLine } from "./commands.ts"
 import { copy } from "./copy.ts"
@@ -67,7 +68,10 @@ export type OverviewMessage = typeof OverviewMessage.Type
 export const OverviewEvents = UiSchema.TaggedEnum({
   Opened: { type: Schema.String, key: Schema.String },
   /** A type's row followed: that type's list. */
-  OpenedType: { type: Schema.String }
+  OpenedType: { type: Schema.String },
+  /** A write key on a recent defect (ticket 344, the terminal's): the frame opens its dialog or says why, as for a
+   *  list's row (`ConsoleMessage.RequestedWrite`); `actors` is empty where no defect has the focus. */
+  RequestedWrite: { action: WriteAction, actors: Schema.Array(Schema.Struct({ type: Schema.String, key: Schema.String })) }
 })
 
 export const OverviewModel = Schema.Struct({
@@ -77,7 +81,10 @@ export const OverviewModel = Schema.Struct({
   /** `null` while the events stream is heard; else why it is not. */
   eventsLost: Schema.NullOr(Schema.String),
   cursor: Schema.Number,
-  restart: RestartState
+  restart: RestartState,
+  /** The focus stop, in a host whose rows are its focus stops (the terminal's: its types, its defects and Restart,
+   *  ticket 344); the first while absent. `cursor` stays the defect's, so `RequestedOpen` opens the defect shown. */
+  stop: Schema.optional(Schema.Number)
 })
 export type OverviewModel = typeof OverviewModel.Type
 
@@ -158,7 +165,9 @@ export const OverviewLogic = Component.define({
     types: Schema.Array(Schema.String),
     active: Schema.Boolean,
     rows: Schema.Number,
-    width: Schema.Number
+    width: Schema.Number,
+    /** Settings' remap of single keys (C39; keys.ts's `KeyMap`), which Overview's keys follow like the frame's. */
+    keymap: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.String)))
   }),
   model: OverviewModel,
   message: OverviewMessage,

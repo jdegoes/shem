@@ -22,6 +22,9 @@ export const roleTone: { readonly [R in Role]: Tone | null } = {
 /** A tone's role: the role a status of that tone is drawn in. */
 const toneRole: { readonly [T in Tone]: Role } = { clay: "live", sage: "ok", rose: "defect", gold: "caution", muted: "dim" }
 
+/** The role a core screen's tone is drawn in (a card's note, ticket 344), as a status of that tone is. */
+export const roleOfTone = (t: Tone): Role => toneRole[t]
+
 /**
  * Each role's palette index in a depth, or `"default"` for the terminal's own foreground: in 256 colours every tone's
  * index (clay 173); in 16 the ANSI ones, clay having none (focus is reverse video there); with no colour, none.

@@ -30,6 +30,7 @@ import { terminalText } from "../core/tokens.ts"
 import { paper, plain } from "./colour.ts"
 import { capsLine, dialogBox } from "./components.ts"
 import { tuiKeys } from "./keys.ts"
+import { TuiOverview } from "./overview.ts"
 import { cursor, ink, statusInk } from "./theme.ts"
 
 /** The terminal's names for the core's keys (src/tui/keys.ts). */
@@ -154,11 +155,11 @@ export const tuiBindings = (model: ConsoleModel, keymap?: KeyMap) => {
   ]
 }
 
-/** Whether the Actors list has the keys: the stack's floor is a list, shown in the panel with the focus (the tail and
- *  Overview, ticket 198, take the list's place while they are shown). */
+/** Whether the Actors list, or Overview in its place, has the keys: the panel with the focus shows it (the tail takes
+ *  the list's place too, and binds no write key). Each binds the write keys a row of actors takes (ticket 200; 344). */
 const listHasKeys = (model: ConsoleModel): boolean => {
   const shown = top(model)._tag
-  return isFloor(model.stack[0]!) && shown !== "Events" && shown !== "Overview" && focusOf(model, layoutOf(model)) === "list"
+  return focusOf(model, layoutOf(model)) === "list" && (shown === "Overview" || (isFloor(model.stack[0]!) && shown !== "Events"))
 }
 
 /** The focused view's entry in the core's key table (src/core/copy.ts's `keys`). */
@@ -167,8 +168,7 @@ const entryOf = (model: ConsoleModel, focus: Panel): ReadonlyArray<readonly [str
   if (model.dialog !== null) return copy.tui.frame.dialogKeys(model.dialog.guard === null ? (model.dialog.buttons.find((b) => b.focused)?.label ?? "") : null)
   if (focus === "agent") return copy.tui.frame.agentKeys
   if (focus === "detail") return [...copy.keys.detail, copy.components.copyKey]
-  // (Overview draws only its pending line here, #344: no key of its own, so none of the hidden list's)
-  if (screen._tag === "Overview") return []
+  if (screen._tag === "Overview") return copy.tui.overview.keys
   return screen._tag === "Events" ? (model.paused ? copy.keys.tailPaused : copy.keys.tail) : copy.keys.list
 }
 
@@ -324,7 +324,13 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
               ? [TuiEventTail(h, { key: "events", props: { scope: {}, active: !typing && focus === "list", rows, width: list.width },
                   onEmit: { ...onOpen, Paused: ({ paused }: { readonly paused: boolean }) => ConsoleMessage.ChangedPause({ paused }) } })]
               : screen._tag === "Overview"
-              ? [plainText(h, fitted(` ${copy.tui.overviewPending}`, list.width - 2))]
+              ? [TuiOverview(h, { key: `overview:${model.connection}`, props: { connection: model.connection, url: model.info.url, types: model.info.types,
+                  active: !typing && focus === "list", rows: Math.max(3, list.height - 2), width: inner(list.width),
+                  ...(h.props.keymap === undefined ? {} : { keymap: h.props.keymap }) },
+                  // (a type's row opens its list, a defect its actor, and the write keys on a defect are the frame's writes)
+                  onEmit: { ...onOpen, OpenedType: ({ type }: { readonly type: string }) => ConsoleMessage.RequestedView({ view: "actors", type }),
+                    RequestedWrite: ({ action, actors }: { readonly action: ListWriteAction; readonly actors: ReadonlyArray<unknown> }) =>
+                      ConsoleMessage.RequestedWrite({ action, n: actors.length }) } })]
               : [])
           ),
           ...(screen._tag === "Actor" && detail !== null

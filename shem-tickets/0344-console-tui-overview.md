@@ -1,14 +1,14 @@
 ---
 id: 344
 title: "Console TUI: Overview (C4)"
-state: open
+state: closed
 kind: feature
 area: [console-tui]
-assignee: unassigned
+assignee: agent-console-tui-host
 created: 2026-12-30
 updated: 2026-12-31
-decisions: [784, 915, 916]
-resolution: null
+decisions: [784, 915, 916, 1110, 1111]
+resolution: fixed
 closed_by: null
 ---
 
@@ -85,3 +85,42 @@ fails alone; an empty or unsupported provider says so.
 
 - 2026-12-31: Overview joins ticket 339's `test/system/tui/frame.frames.ts` (its
   Done when's deferral).
+- 2026-12-31: built (decision 1111). `src/tui/overview.ts` draws #198's core
+  screen as one scrolling view in the list's panel. Its focus stops are its
+  rows: types, recent defects, Restart. The core gains, additively, the event
+  `OverviewEvents.RequestedWrite`, the prop `keymap` and the optional model
+  field `stop`; the web's Overview ignores the event. The check cards' query
+  lines join the stops with #277. Tests:
+  - unit: `test/unit/tui/overview.play.ts` (9): the focus order, `Enter` on
+    each stop, the write keys on a defect, each card's loading, empty, failed
+    and unsupported state, Golem's form off loopback, the scroll at 80×24;
+  - integration: `test/integration/tui/overview.test.ts` (4, and 2 todo
+    `describe` blocks for #240 with #258, and #277): the degraded form
+    against `shem dev`, a failing listing through a stub table, Golem past
+    10 000 and Cluster through the capability stub;
+  - system: `test/system/tui/overview.frames.ts` (6), plus Overview in
+    `frame.frames.ts` at three sizes and in `fit.frames.ts`;
+  - parity: "parity: Overview (#198, #344)".
+- 2026-12-31: an Effect UI typing gap, unisolated.
+  `OpenTui.component(OverviewLogic, { model })` gives `subscriptions` a target
+  type of `readonly (false | null | undefined)[]`, so even
+  `[props.active && OpenTuiSubscription.shortcuts(keyTable(overviewKeys,
+  tuiKeys))]` fails to typecheck. The same Logic with `{ message }` alone, or
+  with no extras, typechecks. `TuiConsole` passes `{ message, model }` over
+  `ConsoleLogic` and typechecks. OverviewLogic differs from ConsoleLogic in
+  having `events`, a query whose `args` read the model, and a keyed
+  `Subscription.make`; which of these triggers it is not known. The smallest
+  repro, in a file in `code/shem-console/src/tui/`:
+
+  ```ts
+  const S = Schema.Struct({ stop: Schema.Number })
+  export const P = OpenTui.component(OverviewLogic, { model: S }).make({
+    subscriptions: ({ props }) => [props.active &&
+      OpenTuiSubscription.shortcuts(keyTable(overviewKeys, tuiKeys))],
+    view: (h) => h.box.children()
+  })
+  ```
+
+  The workaround: the stop lives in the core model as the optional field
+  `stop`, and the terminal passes `{ message }` only.
+- Closed.

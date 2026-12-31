@@ -3141,6 +3141,16 @@ shem skill --path                              # the skill for coding agents' fo
   sends `POST /.shem/restart`, as `shem restart` does; an answer
   without the route's `shem-restart` header is said not to be a serve
   or dev. The server forwards that header.
+  The terminal draws the same Overview (ticket 344) as one scrolling
+  view in the list's panel, at 80×24 and wider, from the same core
+  screen. Its rows are its focus stops, in order: each type (`Enter`
+  opens that type's list), each recent defect (`Enter` opens the
+  actor, and the write keys act on it as on a list's row: `c` invokes
+  a method, which Shem lists none of yet), then Restart (`Enter` asks,
+  `Enter` again restarts, `j` or `k` away cancels). `j` and `k` walk
+  the stops and the view scrolls to keep the focused one shown. A check
+  card's query line joins the stops when the checks engine serves
+  cards (ticket 277).
   The web console's server (ticket 191) also:
   - **holds more connections**, from `$SHEM_CONSOLE_CONNECTIONS`, a
     JSON list of `{"name", "url", "types", "production", "headers",

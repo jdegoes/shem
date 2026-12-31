@@ -64,9 +64,3 @@ leaves it open.
   on main with `npm test` exit 0 on its merge with `a2b19c375`
   (`a5810f5a9`); the combined `npm run properties` with ticket 416 on
   main's tip follows.
-- 2026-12-31: the combined `npm run properties` for tickets 415, 416
-  and 202 on main `72aeda789` exited 0 on all seven tiers: unit (full
-  budgets), web timing, web on Firefox, web on WebKit, tui timing,
-  integration (full) and golem actor detail. Its throwaway Golem
-  server's log is kept in
-  `code/shem-console/evidence/ticket-202/golem-actor-detail-server-72aeda789.log.gz`.

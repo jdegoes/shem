@@ -1233,6 +1233,37 @@ palette, like `:`) act while a field has the focus.
 Settings can remap a single key or turn it off. A remapped key acts at
 once, and its old key does nothing.
 
+### Overview in the terminal
+
+`:overview` opens Overview in the terminal too. It has the same cards
+as the web's, drawn as one view that scrolls, at 80×24 and wider:
+
+```text
+ 5 actors on local
+
+ ─ By type ───────────────────────────────────────────────────
+▸ counter   3
+  cart      2
+
+ ─ Status ────────────────────────────────────────────────────
+  Status is not served here yet: Shem reports no actor status,
+  so these are today's counts only.
+```
+
+`j` and `k` move between the rows you can act on, in this order:
+
+| Row | `Enter` | Write keys |
+| --- | --- | --- |
+| a type | opens that type's list | say why nothing opens |
+| a recent defect | opens the actor | act on that actor, as on a list's row |
+| Restart | asks, then restarts on a second `Enter` | say why nothing opens |
+
+Moving off Restart cancels its question. `R` reads the counts again,
+and `Esc` goes back. Each card says on its own when it is loading,
+empty, failed or not served by the provider, such as Golem past
+10 000 agents. When a checks engine serves check cards, each card's
+query line becomes a row too.
+
 ### Untrusted text in the terminal
 
 Actor data, keys, server error bodies and connection names are data,

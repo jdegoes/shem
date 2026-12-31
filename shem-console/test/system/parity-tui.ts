@@ -60,7 +60,10 @@ const gallery = (g: NonNullable<Ask["gallery"]>) => Effect.gen(function*() {
 }).pipe(Effect.provide(layerOf(ask)), Effect.scoped)
 const text = ask.gallery !== undefined ? await Effect.runPromise(gallery(ask.gallery) as Effect.Effect<string>)
   : ask.argv !== undefined ? await Effect.runPromise(host(ask.argv) as Effect.Effect<string>) : await Effect.runPromise((ask.harness !== undefined ? harness(ask.harness) : Effect.gen(function*() {
-  const f = yield* mountFrames({ width: ask.width, height: ask.height, start: ((s) => s._tag === "Actors" ? [s] : [Screen.Actors({}), s])(readLink(ask.path).screen) })
+  const screen = readLink(ask.path).screen
+  // (Overview reads the connection's URL and types, as the host's start gives them: ticket 344)
+  const connection = screen._tag === "Overview" ? { connection: { name: "local", url: ask.url, types: [...ask.types], production: false } } : {}
+  const f = yield* mountFrames({ width: ask.width, height: ask.height, start: screen._tag === "Actors" ? [screen] : [Screen.Actors({}), screen], ...connection })
   if (ask.ready !== undefined) {
     const when = new RegExp(ask.ready.when)
     yield* f.until((s) => when.test(s), `the ready frame for ${ask.path}`, 20_000)

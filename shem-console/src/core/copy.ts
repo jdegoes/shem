@@ -570,6 +570,11 @@ export const copy = {
       several: (n: number) => `${n} are saved and none was opened last: give one with --connection <name>.`,
       noConnection: (name: string) => `No saved connection is named "${name}", so the link is not opened.`
     },
-    overviewPending: "Overview is not drawn in the terminal yet (ticket 344): the web console has it."
+    /** The terminal's Overview (ticket 344): one scrolling view of #198's cards, its rows the focus stops. */
+    overview: {
+      keys: [["j k", "move"], ["enter", "open"], ["R", "refresh"], ["esc", "back"]] as const,
+      restartKey: "enter restart",
+      restartConfirmKey: "enter restart now · j k cancel"
+    }
   }
 } as const

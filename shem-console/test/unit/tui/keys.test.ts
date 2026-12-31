@@ -32,11 +32,14 @@ describe("the terminal's key table (#340)", () => {
       ...keyTable(consoleKeys.frame, tuiKeys, { host: "terminal" }),
       ...keyTable([...consoleKeys.chrome.filter((r) => r.key !== "sidebar"), ...consoleKeys.write.filter((r) => !own.has(r.key)), ...consoleKeys.host], tuiKeys, { host: "terminal" })
     ])
-    // (off the list, on an actor, the tail or Overview, which take the list's place, every write key is the frame's)
-    for (const shown of [Screen.Actor({ type: "order", key: "o-1" }), Screen.Events(), Screen.Overview()]) {
+    // (off the list, on an actor or the tail, which binds none, every write key is the frame's)
+    for (const shown of [Screen.Actor({ type: "order", key: "o-1" }), Screen.Events()]) {
       const bound = tuiBindings(at([Screen.Actors({}), shown]))
       for (const r of keyTable(consoleKeys.write, tuiKeys, { host: "terminal" })) assert.deepInclude(bound, r, shown._tag)
     }
+    // (Overview binds the ones a recent defect takes, ticket 344, as the list does: the rest stay the frame's)
+    const overview = tuiBindings(at([Screen.Actors({}), Screen.Overview()]))
+    assert.deepStrictEqual(overview, list, "Overview leaves the frame the same keys as the list")
     assert.include(keysOf(list), "q")
     assert.notInclude(list.map((r) => JSON.stringify(r.message)), JSON.stringify(ConsoleMessage.FocusedToast()), "no F6 row")
     // (every row the terminal has, in every view, has a terminal name: none is dropped for want of one)
