@@ -1,4 +1,4 @@
-// Decisions 951, 953, 954, 974, 1100, 1110, 1120, 1130, 1140, 1150 and 1160, unit: DECISIONS.md's numbers stay unique, and the blocks reserved for the console's
+// Decisions 951, 953, 954, 974, 1100, 1110, 1120, 1130, 1140, 1150, 1160 and 1201, unit: DECISIONS.md's numbers stay unique, and the blocks reserved for the console's
 // parallel build branches hold. Beside the conflict-marker gate, so a collision fails at merge instead of reaching
 // main. Each `## N. ...` heading's number appears once, and an entry in a reserved block names one of that block's
 // tickets (a branch's decisions are about the tickets it builds). A number may head a second entry only when a
@@ -10,8 +10,9 @@ import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
-/** The reserved blocks (decisions 951, 953, 954, 974, 1100, 1110, 1120, 1130, 1140, 1150 and 1160): the numbers, the branch, and the tickets its entries are about. */
-export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number; readonly branch: string; readonly tickets: ReadonlyArray<number> }> = [
+/** The reserved blocks (decisions 951, 953, 954, 974, 1100, 1110, 1120, 1130, 1140, 1150, 1160 and 1201): the numbers, the
+ *  branch, and the tickets its entries are about; `null` for the lead's open block, whose entries may name any ticket. */
+export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number; readonly branch: string; readonly tickets: ReadonlyArray<number> | null }> = [
   { from: 960, to: 969, branch: "console-tui-host", tickets: [336, 337, 338, 339, 340, 394] },
   { from: 970, to: 971, branch: "console-web-frame", tickets: [195, 198] },
   { from: 974, to: 979, branch: "console-tui-list", tickets: [345] },
@@ -30,7 +31,12 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   { from: 1130, to: 1139, branch: "console-web-events", tickets: [221, 432] },
   { from: 1140, to: 1149, branch: "console-web-deploys", tickets: [225, 428] },
   { from: 1150, to: 1159, branch: "console-web-dialogs", tickets: [208] },
-  { from: 1160, to: 1169, branch: "console-run-changed", tickets: [437] }
+  { from: 1160, to: 1169, branch: "console-run-changed", tickets: [437] },
+  // (decision 1201: 1170 to 1189 are the Shem builds', 1171 renumbering into 1172 and up; the console resumes at 1190)
+  { from: 1190, to: 1199, branch: "console-status-events", tickets: [451] },
+  // (decision 1201: 1200 and up are the console lead's, who hands out each new console block from them; a block given
+  //  out is listed here before this row, and BLOCKS.find takes the first match)
+  { from: 1200, to: Number.POSITIVE_INFINITY, branch: "the console's lead", tickets: null }
 ]
 
 /** A renumbering entry's line (decision 1171): the second entry headed `from` is cited as `to` from now on. */
@@ -55,9 +61,8 @@ export const decisionProblems = (text: string): ReadonlyArray<string> => {
     if (count > 1) out.push(`decision ${to}: the new number of ${count} renumbered entries`)
   }
   for (const e of entries) {
-    if (e.n < 960 || e.n > 1169) continue
     const block = BLOCKS.find((b) => e.n >= b.from && e.n <= b.to)
-    if (block === undefined) continue
+    if (block === undefined || block.tickets === null) continue
     const names = block.tickets.some((t) => new RegExp(`(?:#|\\b)${t}\\b`).test(e.body.replace(/^## \d+\. /, "")))
     if (!names) out.push(`decision ${e.n}: in ${block.branch}'s block (${block.from} to ${block.to}) but names none of its tickets (${block.tickets.join(", ")})`)
   }
@@ -111,6 +116,14 @@ describe("decision numbers (decision 951)", () => {
     assert.deepStrictEqual(decisionProblems(entry(1161, "ticket 437's spawners.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1162, "ticket 208's frame.")),
       ["decision 1162: in console-run-changed's block (1160 to 1169) but names none of its tickets (437)"])
+    assert.deepStrictEqual(decisionProblems(entry(1191, "ticket 451's status line.")), [])
+    assert.deepStrictEqual(decisionProblems(entry(1192, "ticket 453's evidence.")),
+      ["decision 1192: in console-status-events's block (1190 to 1199) but names none of its tickets (451)"])
+    assert.deepStrictEqual(decisionProblems(entry(1200, "ticket 459's method list.")), [], "the lead's open block takes any ticket")
+    assert.deepStrictEqual(decisionProblems(entry(1999, "no ticket at all.")), [])
+    assert.deepStrictEqual(decisionProblems(entry(1180, "Cluster's ticket 443.")), [], "1170 to 1189, the Shem builds': duplicates only")
+    assert.deepStrictEqual(decisionProblems([entry(1200, "a."), entry(1200, "b.")].join("\n")),
+      ["decision 1200: 2 headings share the number"], "the open block still holds numbers unique")
     assert.deepStrictEqual(decisionProblems(entry(1021, "ticket 336.")),
       ["decision 1021: in console-web-frame's block (1020 to 1029) but names none of its tickets (195, 198, 418)"])
     assert.deepStrictEqual(decisionProblems(entry(1022, "ticket 418's Intel budget.")), [])
