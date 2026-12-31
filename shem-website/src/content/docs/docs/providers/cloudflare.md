@@ -238,6 +238,18 @@ Miniflare, writes `wrangler.jsonc` if there is none, and runs `wrangler
 deploy`, printing the Worker's URL. Install `shem-cloudflare` and
 `wrangler` in the project first.
 
+`hostApp`'s `inspection` option says who may use the inspection routes,
+by `shem serve`'s mode: `"open"` (anyone), `"module"` (what the
+module's verifier, `Cli.app`'s `inspection`, accepts; 403 without one)
+or `"off"` (403). The generated entry leaves it out, so a deployed
+Worker's inspection routes answer 403; `--provider cloudflare-local`
+gives `serve`'s mode (open bound to loopback).
+
+```ts
+// cloudflare-local's entry under `shem serve --host 0.0.0.0`
+const { ShemActor, worker } = hostApp(application, { inspection: "module" })
+```
+
 ```sh
 shem deploy cloudflare --yes   # https://counter-app.<subdomain>.workers.dev
 ```

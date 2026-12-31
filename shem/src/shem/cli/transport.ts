@@ -9,7 +9,7 @@ import { reattaching } from "../internal/reattach.js"
 import { type App, appKey } from "./app.js"
 import { type Located, locatedApplicationOf, nearestPackage, NO_MODULE } from "./module.js"
 import { Done, firstLine, mistake, say, prettyCause } from "./errors.js"
-import { choiceOf, frontOf, type LocalRun, open, type ProviderName, type Run } from "./provider.js"
+import { choiceOf, frontOf, type LocalOptions, type LocalRun, open,type ProviderName, type Run } from "./provider.js"
 import { expand, type NamedTarget, selectedTarget, warnLiterals } from "./targets.js"
 import { version } from "./version.js"
 
@@ -170,8 +170,9 @@ export interface Started {
  *  `Http.handler`; or a provider package's launcher's run (cloudflare-local, golem-local). Not starting is exit 3,
  *  said. `options` as `provider.ts`'s `open` takes them. */
 // (`inspection`: the inspection routes' verifier (decision 496). In process the command and the application are one
-// process, so it lets every request through (`openInspection`); `serve` gives its own, by where it listens.)
-export const started = (app: App, run: Run, options?: { readonly refusal?: string; readonly hold?: (store: string) => Effect.Effect<void, Done, Scope.Scope>; readonly inspection?: Http.Verifier }): Effect.Effect<Started, Done, Scope.Scope> => Effect.gen(function* () {
+// process, so it lets every request through (`openInspection`); `serve` gives its own, by where it listens. A
+// launcher's run, whose router is not in this process, is given `inspectionMode` instead, `open` by default, ticket 413.)
+export const started = (app: App, run: Run, options?: { readonly refusal?: string; readonly hold?: (store: string) => Effect.Effect<void, Done, Scope.Scope>; readonly inspection?: Http.Verifier; readonly inspectionMode?: LocalOptions["inspection"] }): Effect.Effect<Started, Done, Scope.Scope> => Effect.gen(function* () {
   const a = app[appKey]
   const opened = yield* open(a.layer as never, run, options)
   if (opened._tag === "There")

@@ -2758,7 +2758,8 @@ shem skill --path                              # the skill for coding agents' fo
   module a Worker lacks stops the bundle, exit 3 naming the import; the
   runtime's diagnostics, workerd's warnings, go to
   `.shem/cloudflare-runtime.log`, and its other stderr lines arrive as note
-  lines, `shem: workerd: ...`),
+  lines, `shem: workerd: ...`; the Worker's inspection routes are open to a
+  command in process and, under `serve`, follow `serve`'s rule, below),
   `golem-local` (the module generated as a Golem component, as `shem deploy
   golem` generates it, into `.shem/local/golem/`, standalone, the app
   `<name>-local`, deployed with Shem's Golem deploy to a local server, requests

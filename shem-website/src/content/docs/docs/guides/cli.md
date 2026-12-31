@@ -211,7 +211,11 @@ not change them.
   implementation's `console.error`, a failure) arrives as `shem`'s own
   note lines, `shem: workerd: <line>` (with `--json`,
   `{"shem":"workerd: <line>","kind":"note"}`), so stderr holds only the
-  shapes the [Output reference](#output-reference) lists.
+  shapes the [Output reference](#output-reference) lists. The Worker's
+  inspection routes (`shem inspect`, `shem actors`) are open to a command
+  in process, and under `shem serve --provider cloudflare-local` follow
+  `serve`'s rule: open bound to loopback, 403 with `--no-inspect`, and
+  beyond loopback only through the module's `inspection` verifier.
 - **golem-local**: the module is generated as a Golem component, as
   `shem deploy golem` generates it, into `.shem/local/golem/` (its own
   standalone `golem.yaml`, the app `<name>-local`, apart from the

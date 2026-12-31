@@ -1,15 +1,15 @@
 ---
 id: 413
 title: "shem serve --provider cloudflare-local: the inspection routes answer 403 on loopback"
-state: open
+state: closed
 kind: bug
 area: [cloudflare, serve]
-assignee: unassigned
+assignee: cf-413 agent
 created: 2026-12-31
 updated: 2026-12-31
-decisions: []
-resolution: null
-closed_by: null
+decisions: [496]
+resolution: fixed
+closed_by: "Ticket 413: cloudflare-local's Worker gets serve's inspection mode and the module's verifier"
 ---
 
 ## Problem
@@ -54,3 +54,37 @@ Under `--provider cloudflare-local`, as under memory and SQLite:
 ## Log
 
 - 2026-12-31: filed from the 197 agent's finding.
+- 2026-12-31: reproduced with a new test,
+  `code/shem-cloudflare/test/ticket413-serve-inspection.mjs` (in the
+  `test` suite). It runs the installed `shem serve --provider
+  cloudflare-local` and asks `GET /counter/<key>` and `GET /?calls`.
+  Beyond loopback is exercised locally: `--host 0.0.0.0`, reached at
+  127.0.0.1, as core's ACT13 does, so no hostApp-level stand-in was
+  needed. The module with a verifier is
+  `test/cli-app-inspection.ts`, `Cli.app(..., { inspection:
+  Http.bearer({ token }) })`. Before the fix (the fix stashed, the
+  test alone): exit 1. T413-1 got 403 on both routes bound to
+  loopback, and T413-2 got 403, not 401, with the module's verifier.
+- 2026-12-31: the fix. `hostApp(application, { inspection: mode })`
+  (`src/app-host.ts`) gives `host` a verifier for the mode: `open`
+  accepts every request, `module` uses the module's verifier
+  (`Cli.app`'s `inspection`, none: 403), and `off` uses none (403).
+  Left out, as in `deploy cloudflare`'s entry, nothing changes.
+  cloudflare-local's launcher (`src/local.mjs`) takes `inspection`
+  in its start options and writes it into the entry. Core passes the
+  mode to a launcher (`LocalOptions.inspection`): `serve` gives its
+  own (`module` while it is not yet known, which never opens by
+  mistake), and a command in process gives `open`, as memory's
+  `openInspection` does. Past the gate, `GET /?calls` answers its own
+  501 on Miniflare (listing calls needs the account REST API), and the
+  test expects that. The guide's `--provider` bullet, the website's CLI
+  guide and Cloudflare page, and shem-cloudflare's README describe it.
+- 2026-12-31: runs. `node test/run.mjs test
+  ticket413-serve-inspection.mjs` exit 0 (2 oks). shem-cloudflare
+  `npm test` exit 0 (384 passed, 111 files). shem `npm test` exit 0
+  (1379 passed, plus ticket 115's known TODO). Its first run exited 1
+  on three type-oracle steps (types-requirements:fast, options,
+  types-grammar), which typecheck shem-cluster and shem-golem: those
+  packages had no `node_modules` in this fresh worktree. After `npm
+  ci` there, the rerun passed. shem-website `npm test` exit 0 (0
+  broken links). `markdownlint .` exit 0.

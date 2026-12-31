@@ -162,6 +162,9 @@ export interface LocalOptions {
   readonly golemServer?: string
   /** The actor implementations the module's Layer hosts (golem-local derives its agents' permission cards from them). */
   readonly actors?: ReadonlyArray<unknown>
+  /** Who may use the inspection routes (decision 496, ticket 413): `serve`'s mode (`open` bound to loopback, `module`
+   *  the module's verifier beyond it, `off` with `--no-inspect`), else `open` (a command in process). */
+  readonly inspection?: "open" | "module" | "off"
   /** A `shem: note:` line on stderr. */
   readonly note: (line: string) => void
 }
@@ -270,7 +273,7 @@ const didNotStart = (cause: Cause.Cause<unknown>) =>
  * `target`) is refused (exit 2, `refusal` the line); a default someone set is ignored with a note. `store` says
  * `hold`: how the caller (`serve`) holds a sqlite store before it is opened; otherwise one a `serve` holds is refused.
  */
-export const open = (layer: Layer.Layer<never, unknown, never>, run: Run, options: { readonly refusal?: string; readonly hold?: (store: string) => Effect.Effect<void, Done, Scope.Scope> } = {}) =>
+export const open = (layer: Layer.Layer<never, unknown, never>, run: Run, options: { readonly refusal?: string; readonly hold?: (store: string) => Effect.Effect<void, Done, Scope.Scope>; readonly inspectionMode?: LocalOptions["inspection"] } = {}) =>
   Effect.gen(function* () {
     const given = yield* Preopened
     if (given !== undefined) return given
@@ -295,7 +298,7 @@ export const open = (layer: Layer.Layer<never, unknown, never>, run: Run, option
       const actors = choice.name === "golem-local" ? yield* actorsOf(layer as never) : []
       const started = yield* Effect.tryPromise({
         try: async () => (await find(choice.name as "cloudflare-local" | "golem-local", dirname(module))).start({
-          module, home: run.home, note: (line) => { notes.push(line) }, actors,
+          module, home: run.home, note: (line) => { notes.push(line) }, actors, inspection: options.inspectionMode ?? "open",
           ...(Option.isSome(run.golemServer) ? { golemServer: run.golemServer.value } : {})
         }),
         catch: (e) => e

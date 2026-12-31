@@ -550,7 +550,15 @@ every case.
 module without its provider, `Cli.app(definitions, implementations)`,
 and gives `host`'s `{ ShemActor, worker }`: it collects the actor
 implementations from the module's Layer and gives the whole Layer as
-`functions`, its actors' hosting left to `host`. `shem --provider
+`functions`, its actors' hosting left to `host`.
+`hostApp(application, { inspection: mode })` sets who may use the
+inspection routes, by `shem serve`'s mode: `"open"`, anyone; `"module"`,
+what the module's verifier (`Cli.app`'s `inspection`) accepts, 403
+without one; `"off"`, no one (403). Left out, as in the entry `deploy
+cloudflare` generates, they answer 403. cloudflare-local's entry gives
+`serve`'s mode (open bound to loopback, `module` beyond it, `off` with
+`--no-inspect`), and `open` to a command in process (ticket 413,
+`test/ticket413-serve-inspection.mjs`). `shem --provider
 cloudflare-local` (`src/local.mjs`, exported as
 `shem-cloudflare/local`) bundles the module with it as a Worker
 (refusing a Node module a Worker lacks, naming the import) and runs it

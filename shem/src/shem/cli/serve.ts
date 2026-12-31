@@ -245,7 +245,8 @@ export const serve = Command.make("serve", {
     // (the first finalizer to run, on a stop: a second signal while stopping exits 130 at once)
     const arm = yield* secondSignalExits
     yield* hangupStops
-    const application = yield* started(app, run, { ...(refusal === undefined ? {} : { refusal }), hold: (file) => Effect.map(holdStore(file), (h) => { held = h }), inspection: inspection.verifier })
+    // (a launcher's Worker or agents are given the mode, `module` while it is not yet known: never open by mistake)
+    const application = yield* started(app, run, { ...(refusal === undefined ? {} : { refusal }), hold: (file) => Effect.map(holdStore(file), (h) => { held = h }), inspection: inspection.verifier, inspectionMode: inspectionMode ?? "module" })
     // (a version answers its front's eviction of one actor (shem restart <actor> <key>), where its provider can: an
     // object evicted (cloudflare-local), or an agent restarted (golem-local, given its agent id: 200 with whether a turn
     // was cut)

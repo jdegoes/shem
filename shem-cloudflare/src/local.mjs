@@ -207,7 +207,10 @@ export const make = (imports = { esbuild: () => import("esbuild"), miniflare: ()
     if (home !== undefined) checkStore(home)
     return "shem-cloudflare, esbuild and Miniflare installed (the Worker is bundled and started by each command, its Durable Objects SQLite-backed)"
   },
-  start: async ({ module, home }) => {
+  // (`inspection`: who may use the inspection routes, `serve`'s mode, or `open` for a command in process (decision 496,
+  // ticket 413), given to the Worker's `hostApp`; left out, the module's verifier alone)
+  start: async ({ module, home, inspection = "module" }) => {
+    if (!["open", "module", "off"].includes(inspection)) throw new Error(`cloudflare-local: inspection ${JSON.stringify(inspection)} is not "open", "module" or "off"`)
     const { esbuild, Miniflare } = await tools()
     checkStore(home)
     const work = mkdtempSync(join(tmpdir(), "shem-cloudflare-local-"))
@@ -216,7 +219,7 @@ export const make = (imports = { esbuild: () => import("esbuild"), miniflare: ()
     writeFileSync(entry, [
       `import application from ${JSON.stringify(module)}`,
       `import { hostApp } from ${JSON.stringify(APP_HOST)}`,
-      "const hosted = hostApp(application)",
+      `const hosted = hostApp(application, { inspection: ${JSON.stringify(inspection)} })`,
       evictionEntry({ base: "hosted.ShemActor", worker: "hosted.worker" }), ""].join("\n"))
     const out = join(work, "worker.mjs")
     try { await bundle(esbuild, entry, out, module) } catch (e) { done(); throw e }
