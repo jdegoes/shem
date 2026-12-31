@@ -680,7 +680,7 @@ export const report = (name: string, safety: ReadonlyArray<string>, exit: Exit.E
   // (a plain miss says the storage stall the run logged inside the probe's window, if any, ticket 324)
   const why = withStall(gauge.why(), gauge.began())
   if (Exit.isSuccess(exit) && !live) console.log(`not ok - ${name}: liveness (${why}; ${gauge.own()})`)
-  else if (live) console.log(`ok - ${name}: liveness, within gates of base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms (${gauge.state()}; ${gauge.own()})`)
+  else if (live) console.log(`ok - ${name}: liveness within gates of base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms (${gauge.state()}; ${gauge.own()})`)
   else if (!Exit.isSuccess(exit)) console.log(`not ok - ${name}: liveness or a control (gates: base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms; ${why}; ${gauge.own()})\n  ${Cause.pretty(exit.cause).split("\n").slice(0, 40).join("\n  ")}`)
   return safety.length > 0 || !live
 }

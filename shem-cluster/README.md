@@ -448,7 +448,14 @@ delivers it to the runner that holds the actor's shard.
   free within the lease. An acquire takes no shard released since it
   was asked, releases again one released while it ran, and is answered
   with what it took within half a second, or by the next acquire if
-  later, but never with a shard released after it was asked. The
+  later, but never with a shard released after it was asked. An
+  acquire's transaction also clears what the shard's last holder read
+  and had not processed, so the new holder reads it again (ticket 456,
+  decision 1061, provisional). Effect Cluster's own reset of those
+  reads runs after the take, under a timeout of the lock interval with
+  its failure ignored, and on a busy file it was lost: a call whose
+  `Run` a killed runner had read went unanswered for ten minutes
+  (`test/reset-missed.ts`). The
   liveness probe succeeds while a heartbeat ended within the lease less
   3 s; before the runner's first heartbeat or registration has ended, it
   succeeds until that bound has passed since the first was asked

@@ -1,14 +1,14 @@
 ---
 id: 456
 title: "Cluster: ticket28's sender call is not answered within its deadline on a disk that is not saturated"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster, tests]
-assignee: unassigned
+assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-31
 updated: 2026-12-31
-decisions: []
-resolution: null
+decisions: [1061]
+resolution: fixed
 closed_by: null
 ---
 
@@ -63,3 +63,24 @@ order, not passed over while later ones are served.
 - 2026-12-31: filed at ticket 443's close. Ranked high (the
   coordinator): a liveness bug on an unsaturated disk, predating the
   worker.
+- 2026-12-31: cause, from the kept log and the code. The `Input`
+  carrying w1 was the call's first (smallest id). It and the `Run` were
+  last read at 20:23:12 and 20:23:13, by r1 just before its SIGKILL, and
+  never again. w2 to w8 and "." were never read by r1, and r2 processed
+  them from 20:23:28. Effect Cluster reads only a message whose
+  `last_read` is unset or ten minutes old. On taking a shard, `Sharding`
+  clears it (`resetShards`) under `Effect.ignore` and a timeout of the
+  lock interval, 1 s here, and takes the shard either way (effect
+  4.1.2, Sharding.ts, about line 657). On a file at about 2.8 s a commit
+  the reset was cut off, so the call was never run again.
+- 2026-12-31: fixed (decision 1061, provisional). Shem's acquire
+  transaction clears the taken shards' unprocessed reads with the lock.
+  `test/reset-missed.ts` RM-1 kills a child runner holding calls it
+  read, with Effect's reset made to miss its timeout
+  (`resetMissedForTesting`). Every call is answered by the runner that
+  took the shards. Without the fix (mutant `reset-not-with-take`,
+  `test/reset-missed-mutants.mjs`), the calls the child read (k0, k8)
+  were cut off at their 90 s gate on an idle disk (ρ 0.03), and the
+  other ten were answered. The Effect bug is noted for John as E01 in
+  `~/Documents/golem-bug-reports-2026-12-16`, not sent. Ticket 314
+  (w1 missed by a run again) likely shares the cause, and stays open.

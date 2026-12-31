@@ -5173,7 +5173,10 @@ const leaseTesting = (): { blockLocks?: () => boolean; blockRenew?: () => boolea
   fnUnended?: (entity: string, leftAt: number, due: number, at: number) => void
   /** A call one per key heard its own caller go (for tests: CFT12 waits for it before the run may end). */
   fnFirstGone?: (entity: string) => void
-  fnRecorded?: (entity: string) => Promise<void> | undefined } | undefined => (globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] as never
+  fnRecorded?: (entity: string) => Promise<void> | undefined
+  /** While true, Effect Cluster's reset of a taken shard's reads (`resetShards`) never ends, so its timeout cuts it off
+   *  and the reset is lost, as on a file too busy for it (`resetMissedForTesting`, ticket 456). */
+  resetMissed?: () => boolean } | undefined => (globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] as never
 const traced = (runner: string, what: string, asked: ReadonlyArray<unknown>, answered?: ReadonlyArray<unknown>): void => {
   const trace = leaseTesting()?.trace
   if (trace === undefined) return
@@ -5401,6 +5404,13 @@ const leased = (runner: string, lease: number, interval: number, life = true): L
           yield* sql.unsafe(`insert or ignore into shem_fence (shard, taker, gen) values ${took.map((s) => `(${quoted([s])}, ${quoted([runner])}, 1)`).join(",")}`)
           const gens = yield* sql.unsafe<{ readonly shard: string; readonly gen: number | bigint }>(`select shard, gen from shem_fence where shard in (${quoted(took)})`)
           generations = new Map(gens.map((g) => [g.shard, Number(g.gen)]))
+          // (what the shard's last holder read and had not processed is read again here: its reads cleared with the
+          // take, in this transaction, as Effect Cluster's `resetShards` clears them after it. That reset runs under a
+          // timeout of the lock interval with its failure ignored (effect 4.1.2, Sharding.ts), so on a busy file it was
+          // dropped, the shard taken anyway, and every message read by a runner that died stayed unread for ten
+          // minutes: ticket 28's Run and first Input, ticket 456; `test/reset-missed.ts`)
+          const messages = yield* sql.unsafe("select 1 from sqlite_master where type = 'table' and name = 'cluster_messages'")
+          if (messages.length > 0) yield* sql.unsafe(`update cluster_messages set last_read = null where processed = 0 and last_read is not null and shard_id in (${quoted(took)})`)
           return rows
         })
       })).pipe(tracedEnd(runner, "acquire", asked, start, (rows) => rows.map((r) => r.shard_id)), Effect.flatMap((rows) => {
@@ -5578,6 +5588,12 @@ export const leasedForTesting = (runner: string, lease: number, interval: number
  *  does (`test/lock-ops.ts`). */
 /** For tests: how long a statement of the SQL client waits for another process's lock (`run`). */
 export const busyTimeoutForTesting = BUSY_TIMEOUT
+/** For tests: while `missed()` is true, Effect Cluster's reset of the reads of each shard this process's runners take
+ *  never ends, so its timeout drops it, as a file too busy for it does (ticket 456). Never set outside a test. */
+export const resetMissedForTesting = (missed: () => boolean): void => {
+  const hooks = ((globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] ??= {}) as { resetMissed?: () => boolean }
+  hooks.resetMissed = missed
+}
 /** For tests: a connection of their own to a store's file, as a writer to it: its busy timeout 0, so a write that
  *  meets the file's lock waits by `whenFreeForTesting`, never in SQLite's busy handler on the event loop. */
 export const writerForTesting = (path: string): import("node:sqlite").DatabaseSync => {
@@ -5999,6 +6015,8 @@ const messageStorage = Layer.effect(MessageStorage.MessageStorage, Effect.gen(fu
 })).pipe(Layer.provide(Snowflake.layerGenerator), Layer.provide(SqlMessageStorage.layerMigrations({})))
 const preReading = (encoded: MessageStorage.Encoded, sql: SqlClient.SqlClient, self: object = {}): MessageStorage.Encoded => ({
   ...encoded,
+  // (the test hook only: a reset that never ends, cut off by Effect Cluster's timeout, ticket 456)
+  resetShards: (shardIds) => Effect.suspend(() => leaseTesting()?.resetMissed?.() === true ? Effect.never : encoded.resetShards(shardIds)),
   unprocessedMessages: (shardIds, now, options) => {
     const loop = leaseTesting()?.loop
     // (the test hook's account of each read of the loop: when it began, when its pre-read ended, when it ended, and

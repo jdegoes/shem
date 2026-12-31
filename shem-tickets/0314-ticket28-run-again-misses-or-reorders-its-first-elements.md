@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-31
 decisions: [867]
 resolution: null
 closed_by: null
@@ -46,3 +46,10 @@ lost or moved.
 
 - 2026-12-28: filed with Cluster's converted known-fail list (decision
   867), which lists each of its ways by its words until it is fixed.
+- 2026-12-31: ticket 456 found a likely cause (inference, not shown for
+  this ticket's runs). When Effect Cluster's reset of a taken shard's
+  reads is lost, each message the killed runner had read stays unread
+  for ten minutes. In 456 those were the `Run` and w1, and the call was
+  never answered. If w1 alone had been read, the run again starts at w2,
+  as here. The take now clears those reads (decision 1061). This ticket
+  stays open until ticket28's safety holds across full runs.
