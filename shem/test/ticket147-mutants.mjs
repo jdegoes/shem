@@ -17,7 +17,7 @@ const local = "dist/src/shem/internal/local.js"
 const test = "dist/test/ticket147.js"
 const targets = { held: { test, check: "T147-1", style: "tap" } }
 const mutants = [
-  { name: "port-forgotten", target: "held", file: local, edits: [["        port.interrupt(() => { if (this.functionPorts.get(handle) === port)\n            this.functionPorts.delete(handle); });", "        port.interrupt();\n        this.functionPorts.delete(handle);"]], expect: "the call still running is held by the system" },
+  { name: "port-forgotten", target: "held", file: local, edits: [["        port.interrupt(() => { report(); if (this.functionPorts.get(handle) === port)\n            this.functionPorts.delete(handle); ended?.(); });", "        port.interrupt();\n        report();\n        this.functionPorts.delete(handle);\n        ended?.();"]], expect: "the call still running is held by the system" },
   { name: "self-test-wrong-target", target: "held", file: local, edits: [["            this.defect(`no implementation for function ${wire.name}`);", "            void wire;"]], expect: "never", selfTest: true }
 ]
 // (each mutant's exact set of failing checks, as a run of this batch printed it: test/mutant-run.mjs, ticket 171)

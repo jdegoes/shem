@@ -2755,6 +2755,25 @@
                 "chain"
               ],
               "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "RunUnended"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "detail"
+              ],
+              "additionalProperties": true
             }
           ]
         },

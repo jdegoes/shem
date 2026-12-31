@@ -331,7 +331,14 @@ writes the shard to the shared store before it answers:
 - The end is recorded in the shard before it is sent to anyone. A record
   the store refuses is not kept: every caller hears `Unconfirmed`, and
   the key runs again later. A run every caller left is interrupted and
-  records nothing.
+  records nothing, once it has ended: until then its key stays held
+  ([A run asked to stop](/docs/providers/#a-run-asked-to-stop)). A
+  call of the key in that time ends `Unavailable` with reason
+  `RunUnended`, having run nothing, once the run has gone the mid-call
+  bound unended since it was left, as its runner counts it; the
+  run is logged at each bound until it ends. The provider's stop waits
+  for its runs' ends the same way (ticket 425; checks
+  `test/ticket425.ts`).
 
 ```ts
 const Charge = Fn.define("charge", {

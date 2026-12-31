@@ -4942,6 +4942,12 @@ uninterruptibly, and must say, traced, that it "waits for the end of its
 interrupted call", the callee's claim slot still holding the call while
 it runs (the
 `release-on-cancel` mutant, the port's wait left out, never says it).
+Its latch is held past `MID_CALL_BOUND`: the owner keeps waiting, its
+input slot held, and says at each bound that the call has not ended
+and its input slot stays held (ticket 425; the
+`slot-released-past-bound` mutant, the slot let go past `FIRST_START`
+as before, never says it). The owner's own caller may take it as lost
+past the bound (decision 719) meanwhile, so DR-8 takes either end.
 DR-9 (the judge's check 2): a caller's inbox is not let go while its
 writer may still write to it: a router's call of `fnlatch`, its caller
 gone, so the writer's watch interrupts the call; the call's slot is

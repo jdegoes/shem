@@ -71,7 +71,12 @@ A function's implementation may trigger another function at a time
 call is kept in the function object's storage, and its alarm set for its
 time, as SQLite keeps it in its store: it runs at its time after an
 eviction or a restart, then stays kept until it has ended, so one cut off
-mid-run runs again (at least once, with its idempotency key). While the
+mid-run runs again (at least once, with its idempotency key). A run
+stopped by its caller, or lost mid-answer, holds its call until it has
+ended, its uninterruptible part included, and is logged at each
+mid-call bound until then
+([A run asked to stop](/docs/providers/#a-run-asked-to-stop)); a lost
+one runs again only after that. While the
 object lives it runs through the implementation its caller saw (an
 intercepted one too); after, through the one the `functions` Layer builds
 under its name.

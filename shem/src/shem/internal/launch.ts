@@ -533,6 +533,24 @@ export const RefusedTurnWait = Context.Reference<Duration.Input | undefined>("sh
  * Cluster's actor entities. Read as the provider's Layer is built.
  */
 export const IdleTime = Context.Reference<Duration.Input>("shem/IdleTime", { defaultValue: () => "5 minutes" })
+/**
+ * How long a function run of a memory or SQLite provider that was asked to stop (its caller interrupted it, every
+ * caller of its key left, or the provider is closing) may take to end before it is reported unended (ticket 425): the
+ * provider logs it at each bound until it ends, by name, and a caller that needs what it holds (a new call of its key)
+ * ends `Unavailable` (`RunUnended`) within one bound. Nothing the run holds is freed before it has ended, so an
+ * uninterruptible part (a WorkspaceLocal write) never overlaps what comes after; and no such wait is silent. The same
+ * law holds on every provider, each with its own mid-call bound (Cluster's `midCallBoundOf`, Golem's and Cloudflare's
+ * `MID_CALL_BOUND`). 30 seconds by default: chosen, not measured (a run in this process cannot lose its end, so only a
+ * part of user code that does not end is reported, and an ordinary write ends well within it). Read as the provider's
+ * Layer is built.
+ */
+export const MidCallBound = Context.Reference<Duration.Input>("shem/MidCallBound", { defaultValue: () => "30 seconds" })
+/** A `MidCallBound` in milliseconds; one that is not a finite duration above zero is refused, naming it. */
+export const midCallBoundOf = (given: Duration.Input): number => {
+  const d = Duration.fromInput(given)
+  if (Option.isNone(d) || !Duration.isFinite(d.value) || Duration.toMillis(d.value) <= 0) throw new Error(`ShemProvider.MidCallBound ${shown(given)} is not a finite duration above zero`)
+  return Duration.toMillis(d.value)
+}
 /** An `IdleTime` in milliseconds; one that is not a finite duration of zero or more is refused, naming it. */
 export const idleTimeOf = (given: Duration.Input): number => {
   const d = Duration.fromInput(given)
@@ -748,10 +766,11 @@ const logging = Effect.map(Effect.all([Effect.service(Logger.CurrentLoggers), Ef
   ([loggers, toStderr, least]) => <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(
     Effect.provideService(Logger.CurrentLoggers, loggers), Effect.provideService(Logger.LogToStderr, toStderr), Effect.provideService(References.MinimumLogLevel, least)))
 type Logging = Effect.Success<typeof logging>
-const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTION, maxRetention: number = MAX_RECEIPT_RETENTION, refusedTurnWait = refusedTurnWaitOf(undefined), logged?: Logging, idleTime = idleTimeOf("5 minutes"), tableBounds: TableBounds = DEFAULT_TABLE_BOUNDS): Provider => {
+const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTION, maxRetention: number = MAX_RECEIPT_RETENTION, refusedTurnWait = refusedTurnWaitOf(undefined), logged?: Logging, idleTime = idleTimeOf("5 minutes"), tableBounds: TableBounds = DEFAULT_TABLE_BOUNDS, midCallBound = midCallBoundOf("30 seconds")): Provider => {
   checkRetentions("ShemProvider", retention, maxRetention)
   const core = coreFunctions()
   const sys = new LocalSystem(store, retention, idleTime)
+  sys.midCallBound = midCallBound
   sys.tableBounds = checkTableBounds(tableBounds)
   if (logged !== undefined) sys.fork = (effect) => Effect.runFork(logged(effect))
   sys.refusedTurnWait = refusedTurnWait
@@ -807,7 +826,7 @@ const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTIO
     }
     return streams(m) ? channelCall(port) : effectCall(port)
   }
-  const provider: Provider & { readonly stop: () => void } = {
+  const provider: Provider & { readonly stop: () => Promise<void> | undefined } = {
     stop: () => sys.stop(),
     platform: "memory",
     // (what this system hosts and created, or its store holds: ticket 65)
@@ -911,22 +930,30 @@ const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTIO
   Object.defineProperty(provider, SYSTEM, { value: sys, enumerable: false })
   return provider
 }
+/** A memory or SQLite provider stopped as its Layer goes: once every function run it holds has ended (ticket 425: a
+ *  run's uninterruptible part never outlives the provider's scope, and one that does not end is reported at each
+ *  mid-call bound, `MidCallBound`, never waited on in silence). */
+const stopped = (p: Provider): Effect.Effect<void> => Effect.suspend(() => {
+  const ending = (p as { readonly stop?: () => Promise<void> | undefined }).stop?.()
+  // (nothing running: over at once, synchronously, so a Layer released inside Effect.runSync still is)
+  return ending === undefined ? Effect.void : Effect.promise(() => ending)
+})
 /** The key under which a memory or SQLite provider keeps its in-process system (tests only, not API). */
 export const SYSTEM: unique symbol = Symbol.for("shem/internal/system") as never
 /** The in-memory provider: one process, actor hosts over a queue. */
 export const memory: Layer.Layer<ShemProvider> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(ReceiptRetention), Effect.service(MaxReceiptRetention), Effect.service(CallTableBounds)]), ([retention, max, bounds]) =>
   // when the provider goes, so do its timers
-  Effect.acquireRelease(Effect.flatMap(Effect.all([Effect.service(RefusedTurnWait), logging, Effect.service(IdleTime)]), ([wait, logged, idle]) => Effect.sync(() => makeProvider(undefined, receiptRetentionMillis(retention), receiptRetentionMillis(max), refusedTurnWaitOf(wait), logged, idleTimeOf(idle), bounds))), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.()))))
+  Effect.acquireRelease(Effect.flatMap(Effect.all([Effect.service(RefusedTurnWait), logging, Effect.service(IdleTime), Effect.service(MidCallBound)]), ([wait, logged, idle, bound]) => Effect.sync(() => makeProvider(undefined, receiptRetentionMillis(retention), receiptRetentionMillis(max), refusedTurnWaitOf(wait), logged, idleTimeOf(idle), bounds, midCallBoundOf(bound)))), (p) => stopped(p))))
 /** The in-memory runtime with actor state in a `Store` (memory or SQLite):
  *  actors survive a restart of the provider, and their pending work resumes. */
-export const persistent: Layer.Layer<ShemProvider, never, Store> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(Store), Effect.service(ReceiptRetention), Effect.service(MaxReceiptRetention), Effect.service(RefusedTurnWait), logging, Effect.service(IdleTime), Effect.service(CallTableBounds)]), ([store, retention, max, wait, logged, idle, bounds]) =>
+export const persistent: Layer.Layer<ShemProvider, never, Store> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(Store), Effect.service(ReceiptRetention), Effect.service(MaxReceiptRetention), Effect.service(RefusedTurnWait), logging, Effect.service(IdleTime), Effect.service(CallTableBounds), Effect.service(MidCallBound)]), ([store, retention, max, wait, logged, idle, bounds, bound]) =>
   // when the provider goes (a restart), its timers stop here; the store keeps them for the next one
   // (once what it writes as it starts is made: refused, at once or later, the Layer fails, the provider stopped)
   Effect.acquireRelease(Effect.suspend(() => {
-    const p = makeProvider(store, receiptRetentionMillis(retention), receiptRetentionMillis(max), refusedTurnWaitOf(wait), logged, idleTimeOf(idle), bounds)
-    const stop = Effect.sync(() => (p as { readonly stop?: () => void }).stop?.())
+    const p = makeProvider(store, receiptRetentionMillis(retention), receiptRetentionMillis(max), refusedTurnWaitOf(wait), logged, idleTimeOf(idle), bounds, midCallBoundOf(bound))
+    const stop = stopped(p)
     return Effect.as(Effect.onError((p as unknown as { readonly [SYSTEM]: LocalSystem })[SYSTEM].opened, () => stop), p)
-  }), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.()))))
+  }), (p) => stopped(p))))
 
 /** The first actor type named twice among implementations (never if none is). */
 type TwiceNamed<Is extends ReadonlyArray<unknown>, Seen extends ReadonlyArray<unknown> = []> =

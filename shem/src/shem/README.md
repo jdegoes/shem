@@ -1105,6 +1105,53 @@ const env = app.pipe(Layer.provideMerge(ShemProvider.persistent),
 - **A timer wakes it.** A sleep or timed trigger stays with the
   provider, and restores the actor when it falls due.
 
+### A run asked to stop
+
+A function run asked to stop keeps what it holds until it has ended,
+on every provider (ticket 425). It is asked to stop when its caller is
+interrupted, when every caller of its key has left, or when its
+provider closes. What it holds is its call, its key's mark (a call one
+per key) and, on Golem, its input slot. Its uninterruptible part, such
+as a `WorkspaceLocal` write, runs to its end before any of that is
+freed. So a next call of the key never runs beside it, and nothing
+waits on it in silence:
+
+- **Held until it ends.** Nothing the run holds is freed on the
+  assumption that it ended. A provider closing waits for its runs'
+  ends, as an Effect scope waits for its finalizers.
+- **Reported at each mid-call bound.** A run asked to stop that has not
+  ended within the provider's mid-call bound is logged at that bound,
+  and at each one after it, until it ends: `shem: function <name>'s
+  call <handle>, asked to stop <n> s ago, has not ended (still running,
+  or its end lost): its key stays held`.
+- **A caller that needs it does not hang.** A next call of the key
+  waits for the end. If the end has not come one mid-call bound after
+  the run was asked to stop, the call ends `Unavailable` with reason
+  `RunUnended` and the same words; a call that comes later than that
+  ends so at once. The bound is counted where the run is held, from
+  when it was asked to stop, not from the call: the time the call
+  takes to reach the run, and its answer to come back, is the
+  machine's. It ran nothing (`ran: false`), so making it again later
+  is safe.
+
+On memory and SQLite the bound is `ShemProvider.MidCallBound`, a
+`Context.Reference` read when the provider is built, 30 seconds by
+default:
+
+```ts
+const env = app.pipe(Layer.provideMerge(ShemProvider.memory),
+  Layer.provide(Layer.succeed(ShemProvider.MidCallBound, "10 seconds")))
+```
+
+Effect Cluster's is `midCallBoundOf` its sharding configuration (or
+the runner's `midCallBound`): a call one per key whose every caller
+left keeps its key in the function's table until its run has ended,
+and the provider's stop waits for its runs. Golem's and Cloudflare's
+are their `MID_CALL_BOUND` (Cloudflare's `host` takes `midCallBound`):
+on Golem an owner that interrupted a call keeps the call's input slot
+until its end is in, and on Cloudflare a run lost mid-answer runs again
+only once it has ended.
+
 ### Receipts and their retention
 
 A receipt's record is kept while its invocation runs and for the
@@ -1420,6 +1467,7 @@ tagged union, `UnavailableReason`:
 | `ProtocolRefused` | its callee speaks another Shem protocol (`detail`) |
 | `Exhausted` | the provider's pool is all in use (`resource`, `limit`) |
 | `Deploying` | a deploy across Shem's protocol (`retryAfter`, seconds) |
+| `RunUnended` | a run asked to stop still holds what it needs (`detail`) |
 
 Its `ran` says whether the call had begun. It is `false` only where the
 code proves the callee did nothing of the call, because it was refused

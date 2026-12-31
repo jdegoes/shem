@@ -76,7 +76,13 @@ export const UnavailableReason = Schema.Union([
    *  cycle: the request whose stream it waited on ends so for its caller, and its callee is let go. `chain`: the
    *  parties in order, from the one whose wait closed it, back to it. A function run counts as waiting only when it
    *  took none of its input across the provider's check (the guide's law). Always `ran: true`. */
-  tagged("BackpressureCycle", { chain: Schema.Array(Schema.String) })
+  tagged("BackpressureCycle", { chain: Schema.Array(Schema.String) }),
+  /** What the call needs (a key's run, a function call's input slot) is still held by a run that was asked to stop and
+   *  has not ended within the provider's mid-call bound (ticket 425): its uninterruptible part
+   *  still runs, or its end was lost, and nothing is freed on the assumption that it ended (`detail`: that run, by its
+   *  call's handle, and how long since it was asked to stop). Nothing of this call ran: `ran: false`, so making it
+   *  again later is safe. */
+  tagged("RunUnended", { detail: Schema.String })
 ])
 export type UnavailableReason = typeof UnavailableReason.Type
 /** The seconds a 503 answering `Exhausted` asks its caller to wait (`Retry-After`, decision 591): a slot or worker
@@ -146,6 +152,7 @@ export const reasonText = (r: UnavailableReason): string => {
     case "Exhausted": return `every one of its provider's ${r.limit} ${r.resource === "inbox" ? "inboxes" : "function workers"} is in use; try again later`
     case "BackpressureCycle": return `a cycle of parties each waiting for room on the next one's stream: ${r.chain.join(" -> ")}`
     case "Deploying": return `its provider is deploying a change of Shem's protocol; try again in ${Math.max(1, Math.ceil(r.retryAfter))} s`
+    case "RunUnended": return r.detail
   }
 }
 
@@ -171,6 +178,13 @@ export const unavailableExit = (kind: UnavailableKind, name: string, reason: Fre
 export const notStartedExit = (kind: UnavailableKind, name: string, detail: string): UnavailableExit => ({ _tag: "Unavailable", ...notStartedFields(kind, name, detail) })
 /** An `Unconfirmed` end: `ran: true`. */
 export const unconfirmedExit = (kind: UnavailableKind, name: string, detail: string): UnavailableExit => ({ _tag: "Unavailable", ...unconfirmedFields(kind, name, detail) })
+/**
+ * The words for a function run asked to stop that has not ended within the provider's mid-call bound (ticket 425): in
+ * the provider's log, at each bound until it ends, and as a waiting caller's `RunUnended` detail. `held`: what it
+ * holds (`its key`, `its port`, `its input slot`, `its call`).
+ */
+export const runUnendedWords = (name: string, handle: string, sinceMs: number, held: string): string =>
+  `shem: function ${name}'s call ${handle}, asked to stop ${Math.round(sinceMs / 1000)} s ago, has not ended (still running, or its end lost): ${held} stays held`
 /** A passed-on end (`passedOn`): `via: "callee"`, `ran: true`. */
 export const passedOnExit = (u: UnavailableFields): UnavailableExit => ({ _tag: "Unavailable", ...passedOn(u) })
 /** The fields of an `Unavailable` (or of its wire end), for a wire of one's own. */

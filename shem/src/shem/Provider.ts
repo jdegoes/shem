@@ -38,7 +38,7 @@
  *   whether fields keep the laws.
  */
 export { ActorHost, SnapshotUndecodable, mapExit, methodOf } from "./internal/host.js"
-export { EXHAUSTED_RETRY_AFTER, retryAfterOf, Unavailable, UnavailableFields, UnavailableReason, isExhausted, isUnavailableExit, lawful, notStartedExit, notStartedFields, passedOn, passedOnExit, reasonText, unavailableExit, unavailableFields, unavailableIn, unavailableOf, unconfirmedExit, unconfirmedFields } from "./internal/unavailable.js"
+export { EXHAUSTED_RETRY_AFTER, retryAfterOf, Unavailable, UnavailableFields, UnavailableReason, isExhausted, isUnavailableExit, lawful, notStartedExit, notStartedFields, passedOn, passedOnExit, reasonText, runUnendedWords, unavailableExit, unavailableFields, unavailableIn, unavailableOf, unconfirmedExit, unconfirmedFields } from "./internal/unavailable.js"
 export type { FreeReason, LawfulFields, UnavailableExit } from "./internal/unavailable.js"
 export { mayBeLeftOut, takesNothingOf } from "./internal/tools.js"
 export type { Address, HostSnapshot, Transport, Wire } from "./internal/host.js"

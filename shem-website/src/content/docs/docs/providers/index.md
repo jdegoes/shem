@@ -169,6 +169,36 @@ app.pipe(Layer.provideMerge(ShemProvider.memory),
   Layer.provide(Layer.succeed(ShemProvider.IdleTime, "1 minute")))
 ```
 
+### A run asked to stop
+
+A function run asked to stop keeps what it holds until it has ended,
+on every provider. It is asked to stop when its caller is interrupted,
+when every caller of its key has left, or when its provider closes.
+Its uninterruptible part, such as a `WorkspaceLocal` write, always
+runs to its end first. The laws:
+
+- **Nothing is freed before the end.** A next call of the key never
+  runs beside the run, and a provider closing waits for it.
+- **An end that does not come is reported.** At the provider's
+  mid-call bound, and at each one after it, the provider logs `shem:
+  function <name>'s call <handle>, asked to stop <n> s ago, has not
+  ended (still running, or its end lost): its key stays held`.
+- **No caller hangs on it.** A next call of the key ends `Unavailable`
+  with reason `RunUnended` and the same words once the run has gone
+  one mid-call bound unended, counted where the run is held from when
+  it was asked to stop (a call that comes later ends so at once). It
+  ran nothing, `ran: false`, so it is safe to make again later.
+
+```ts
+// memory and SQLite: report an unended run every 10 seconds
+app.pipe(Layer.provideMerge(ShemProvider.memory),
+  Layer.provide(Layer.succeed(ShemProvider.MidCallBound, "10 seconds")))
+```
+
+On memory and SQLite the bound is `ShemProvider.MidCallBound` (30
+seconds by default); on the others it is each provider's own mid-call
+bound.
+
 ## What runs where
 
 Effect programs (clients, `create`, `trigger`, `submit`, receiving

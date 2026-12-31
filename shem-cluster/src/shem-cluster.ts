@@ -117,7 +117,7 @@ import { keptCall, submittedCall, type ListedCall } from "shem/provider"
 import { cancelledOf, endJsonOf, NOT_SUBMITTED, type Cancelled } from "shem/provider"
 import { freshTimerId, TIMER_CANCELLED, TIMER_NOT_PENDING, type TimerCancelled } from "shem/provider"
 import type { Leave } from "shem/provider"
-import { ActorHost, SnapshotUndecodable, unavailableExit, unavailableOf, unconfirmedExit, notStartedExit, CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, callInput, callJson, executeCall, fingerprint, fromJson, hasInputRoom, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, refusedTurnWaitOf, runAhead, sizeOf, sleepUntil, toJson, AttachFound, AttachLeave, ReceiptNotFound, receiptRetentionMillis, retentionFor, checkRetentions } from "shem/provider"
+import { ActorHost, SnapshotUndecodable, runUnendedWords, unavailableExit, unavailableOf, unconfirmedExit, notStartedExit, CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, callInput, callJson, executeCall, fingerprint, fromJson, hasInputRoom, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, refusedTurnWaitOf, runAhead, sizeOf, sleepUntil, toJson, AttachFound, AttachLeave, ReceiptNotFound, receiptRetentionMillis, retentionFor, checkRetentions } from "shem/provider"
 import type {
   ActorDefinitionBase, ActorId, ActorImpl, ActorsRequired, ActorTypesCalled, Address, AnyActorImpl, AnyMessage, CallInput, DeclaredRequirements,
   Definition, Exit as WireExit, FunctionService, HostSnapshot, Relabelled, HostedTogether, TwiceHosted, HostOptions, Signature, Transport, Wire
@@ -1035,6 +1035,17 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   // and what it runs (function calls, timers) is interrupted, as on memory (decision 220; the finalizer is added
   // last, below, so it runs before the entities' own: a function call ends before its entity waits on it)
   const fibers = new Set<Fiber.Fiber<unknown, unknown>>()
+  /** The function runs going here, by fiber, with what names them (ticket 425: a stop that waits on them reports them). */
+  const fnRunsGoing = new Map<Fiber.Fiber<unknown, unknown>, { readonly name: string; readonly handle: string }>()
+  /** `wait`, reporting each run `who()` names at each mid-call bound until it ends (ticket 425's law: nothing a run
+   *  asked to stop holds is freed before its end, its uninterruptible part included, and an end that does not come is
+   *  said, never waited on in silence). */
+  const reportingUntil = <A>(wait: Effect.Effect<A>, who: () => ReadonlyArray<{ readonly name: string; readonly handle: string }>, held: string): Effect.Effect<void> => Effect.suspend(() => {
+    const since = Date.now()
+    const tick = Effect.andThen(Effect.sleep(Duration.millis(testing.midCallBound)),
+      Effect.suspend(() => Effect.forEach(who(), (r) => Effect.logWarning(runUnendedWords(r.name, r.handle, Date.now() - since, held)), { discard: true })))
+    return Effect.raceFirst(Effect.asVoid(wait), Effect.forever(tick))
+  })
   const services = yield* Effect.context<never>()
   const run = <A, E>(e: Effect.Effect<A, E, never>) => {
     const f = Effect.runForkWith(services)(e)
@@ -1882,6 +1893,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       count++
     }
     let fiber: Fiber.Fiber<void> | undefined
+    /** Its function's name (for the words a run asked to stop is reported in), and when its every caller left. */
+    let fnName = ""
+    let leftAt = 0
     /** The run's answers (`ordered`): one given up, the rest are abandoned, and its `Run` left unanswered. */
     let chain = { gaveUp: false }
     let started = false
@@ -1934,9 +1948,14 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     const leave = (): void => {
       if (phase !== "running" || myKeyed === undefined) return
       phase = "leaving"
+      leftAt = Date.now()
       const k = myKeyed
-      if (fiber) run(Fiber.interrupt(fiber))
-      run(Effect.andThen(askTable(k.shard, "Ended", `left:${entity}#r${runNo}`, { rk: k.rk, at: k.at, entity }), Effect.sync(() => { Deferred.doneUnsafe(tableDone, Effect.void) })))
+      const f = fiber
+      if (f) run(Fiber.interrupt(f))
+      // (its table told only once its run has ended, its uninterruptible part included: until then its key stays held,
+      // a call of it waiting at most a mid-call bound (`Attach`), and the run is reported at each bound, ticket 425)
+      const ended = f === undefined ? Effect.void : reportingUntil(Fiber.await(f), () => [{ name: fnName, handle: callHandle }], "its key")
+      run(Effect.andThen(ended, Effect.andThen(askTable(k.shard, "Ended", `left:${entity}#r${runNo}`, { rk: k.rk, at: k.at, entity }), Effect.sync(() => { Deferred.doneUnsafe(tableDone, Effect.void) }))))
     }
     /** An attached call's caller went away: the run it is attached to is told (it hears nothing more). */
     const detach = (): void => {
@@ -1952,6 +1971,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     // calls attached to it too, decision 868)
     const begin = (wire: Extract<Wire, { t: "call" }>, f: FunctionService | undefined, numbered: boolean, told: (w: Wire) => void = () => {}, keyed?: Keyed): Fiber.Fiber<void> => {
       started = true
+      fnName = wire.name
       soFar = []
       let r = 0
       // (each element carries its index in the run, and the end their count, from `executeCall`: decision 462)
@@ -2055,6 +2075,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         }))
       }), defect, input))
       fiber = f0
+      fnRunsGoing.set(f0 as Fiber.Fiber<unknown, unknown>, { name: wire.name, handle: callHandle })
+      f0.addObserver(() => { fnRunsGoing.delete(f0 as Fiber.Fiber<unknown, unknown>) })
       return f0
     }
     /** Keep an element of the call's input (saved, then offered to its run). */
@@ -2084,6 +2106,14 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         if (!firstGone && wire.replyTo.kind !== "void") dispatch({ id: `${entity}#r${run}#${at + 1}`, to: wire.replyTo, wire: { ...w, run } as Wire }, entity, undefined, false, false, answers, gate)
         for (const l of listeners) toListener(l, w, run, at + 1, answers)
       })
+    })
+    /** A call one per key whose key's run, asked to stop, has not ended within a mid-call bound: `RunUnended` to its
+     *  caller and each call attached to it, `ran: false` (ticket 425). */
+    const answerUnended = (wire: Extract<Wire, { t: "call" }>, detail: string): Effect.Effect<void> => Effect.sync(() => {
+      const answers = chain = { gaveUp: false }
+      const w: Extract<Wire, { t: "end" }> = { t: "end", handle: wire.handle, exit: unavailableExit("function", wire.name, { _tag: "RunUnended", detail }, false), toCaller: true, count: 0 }
+      if (!firstGone && wire.replyTo.kind !== "void") dispatch({ id: `${entity}#r1#1`, to: wire.replyTo, wire: { ...w, run: 1 } as Wire }, entity, undefined, false, false, answers)
+      for (const l of listeners) toListener(l, w, 1, 1, answers)
     })
     /**
      * A call one per key (decision 868, ticket 118 F2; `scope` its caller's: the calling actor's id, or "" for a key its
@@ -2143,6 +2173,13 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
             const attach = fnClient(a.at).Attach(new Envelope({ p: PROTOCOL, id: `attach:${entity}>${a.at}`, wire: JSON.stringify(me) })) as Effect.Effect<string, unknown>
             return Effect.flatMap(Effect.catchCause(retrying(attach), () => Effect.never), (said) => {
               attaching = false
+              // (the run it found, asked to stop, has not ended within a mid-call bound: its key stays held, and this
+              // call ends Unavailable RunUnended, having run nothing, ticket 425)
+              if (said.startsWith("unended:")) {
+                attachedTo = undefined
+                if (store.remove) gate.issue(store.remove(relayKey))
+                return Effect.andThen(answerUnended(wire, said.slice("unended:".length)), finish)
+              }
               if (said === "gone") {
                 attachedTo = undefined
                 if (store.remove) gate.issue(store.remove(relayKey))
@@ -2240,7 +2277,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           }
           if (started) {
             close()
-            if (fiber) run(Fiber.interrupt(fiber))
+            // (its `Run` answered only once the run has ended; reported at each mid-call bound until then, ticket 425)
+            const f = fiber
+            if (f) run(reportingUntil(Fiber.interrupt(f), () => [{ name: fnName, handle: callHandle }], "its call"))
             return Effect.void
           }
           // (not begun here: over only if its `Run` is still to come, which then finds the tombstone)
@@ -2257,7 +2296,19 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       Attach: ({ payload }: { payload: Envelope }) => {
         const l = JSON.parse(payload.wire) as FnListener
         if (over || phase === "done") return Effect.succeed("gone")
-        if (phase === "ending" || phase === "leaving") return Rpc.fork(Effect.as(Deferred.await(tableDone), "gone"))
+        if (phase === "ending") return Rpc.fork(Effect.as(Deferred.await(tableDone), "gone"))
+        // (its every caller gone, its run asked to stop: "gone" once it has ended and its table is told, or, past a
+        // mid-call bound, the words of a run that has not ended, ticket 425)
+        // (counted from its leaving, not from this Attach: the run has been known unended since then, so a call that
+        // came later is answered at leftAt + the bound, or at once past it)
+        if (phase === "leaving") return Rpc.fork(Effect.suspend(() => {
+          const due = Math.max(Date.now(), leftAt + testing.midCallBound)
+          return Effect.map(Effect.timeoutOption(Deferred.await(tableDone), Duration.millis(due - Date.now())), (o) => {
+            if (Option.isSome(o)) return "gone"
+            leaseTesting()?.fnUnended?.(entity, leftAt, due, Date.now())
+            return `unended:${runUnendedWords(fnName, callHandle, Date.now() - leftAt, "its key")}`
+          })
+        }))
         const add = (): string => {
           if (!listeners.some((x) => x.entity === l.entity)) { listeners.push(l); saveListeners() }
           for (const w of soFar) toListener(l, w, runNo, (w.i ?? 0) + 1, chain)
@@ -3530,7 +3581,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       leaseTesting()?.closeLeft?.(said)
     }))
   })
-  yield* Effect.addFinalizer(() => Effect.andThen(Effect.andThen(Effect.andThen(Effect.sync(() => { leaseTesting()?.closeStep?.("provider begin"); startClose(closeCell, "provider") }), left), release), Effect.suspend(() => { stopped = true; triggeredWith.clear(); for (const t of refusedCalls.values()) if (t !== "told") clearTimeout(t); refusedCalls.clear(); return Effect.andThen(Fiber.interruptAll([...fibers, watching, sweeping, renewing]), Effect.sync(() => { leaseTesting()?.closeStep?.("provider fibers interrupted") })) })))
+  yield* Effect.addFinalizer(() => Effect.andThen(Effect.andThen(Effect.andThen(Effect.sync(() => { leaseTesting()?.closeStep?.("provider begin"); startClose(closeCell, "provider") }), left), release), Effect.suspend(() => { stopped = true; triggeredWith.clear(); for (const t of refusedCalls.values()) if (t !== "told") clearTimeout(t); refusedCalls.clear(); return Effect.andThen(reportingUntil(Fiber.interruptAll([...fibers, watching, sweeping, renewing]), () => [...fnRunsGoing.values()], "the provider's stop"), Effect.sync(() => { leaseTesting()?.closeStep?.("provider fibers interrupted") })) })))
   // (what it keeps in memory, for the bookkeeping property, pass 109: not API)
   Object.defineProperty(provider, Symbol.for("shem/internal/system"), { value: { tails, fibers, createdHere, timerFibers, waitingCalls, testing }, enumerable: false })
   return provider
@@ -4810,6 +4861,10 @@ const leaseTesting = (): { blockLocks?: () => boolean; blockRenew?: () => boolea
    *  (every caller gone); and a run's end recorded in its function's table, its sends held while the promise given is
    *  pending (none: at once). */
   fnAttached?: (at: string, listener: string) => void; fnKeyed?: (entity: string, how: string) => void
+  /** Ticket 425's check: a run every caller left (`entity`'s) answering an attaching call `RunUnended`, with when it
+   *  was left, when its answer was due, and when it answered (at or after `due`, by the event loop's lateness), all on
+   *  its runner's clock. */
+  fnUnended?: (entity: string, leftAt: number, due: number, at: number) => void
   /** A call one per key heard its own caller go (for tests: CFT12 waits for it before the run may end). */
   fnFirstGone?: (entity: string) => void
   fnRecorded?: (entity: string) => Promise<void> | undefined } | undefined => (globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] as never

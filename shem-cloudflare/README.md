@@ -55,9 +55,10 @@ and its elements until the call's end is delivered to the caller (by
 holds any, and re-runs from the start, fed the stored elements, a call an
 eviction lost. A call its caller interrupts is held until its run has
 ended, an uninterruptible part included, and only then forgotten (ticket
-147, `test/ticket147.mjs`). A restored actor asks again for the calls it
-waits on: the
-function object ignores one it still runs. The asks go with the first
+147, `test/ticket147.mjs`). Until it has ended it is logged at each
+mid-call bound, by name (ticket 425). A restored actor asks again for
+the calls it waits on: the function object ignores one it still runs.
+The asks go with the first
 turn the restored actor stores, so a turn undone (one waiting for room
 for a caller's elements, below) asks again as it is applied (audit 6,
 finding 13: the turn undone dropped them, and a call whose function
@@ -685,7 +686,9 @@ new one, a submission is kept there, a call triggered at a time is a
 timer there), calls another function (`ShemProvider.remote`) through the
 implementation the `functions` Layer built or registered, and runs the
 function call again, with its key, when an object one of its operations
-reached is lost mid-answer. `test/ticket17-implementation.mjs` checks an
+reached is lost mid-answer, once the lost run has ended, its
+uninterruptible part included, said at each mid-call bound until then
+(ticket 425, `test/ticket425.mjs`). `test/ticket17-implementation.mjs` checks an
 implementation that calls an actor (the one awaiting it too), creates
 one, calls another function, submits and attaches a receipt, streams,
 sends elements, triggers calls and interrupts one, each answer compared

@@ -215,8 +215,13 @@ See [HTTP](/docs/guides/http/) and [Command line](/docs/guides/cli/).
 
 A provider lives as long as its Layer's scope. When the scope ends, its
 running calls are interrupted and it writes nothing more to its store; a
-new provider over the same store takes over. Keep the Layer for as long
-as its clients, or an `Http.handler` built from it, are used.
+new provider over the same store takes over. The scope's end waits for
+each interrupted function run to end, its uninterruptible part
+included, and logs one that has not at each `ShemProvider.MidCallBound`
+(30 seconds by default; see
+[A run asked to stop](/docs/providers/#a-run-asked-to-stop)). Keep the
+Layer for as long as its clients, or an `Http.handler` built from it,
+are used.
 
 ## Limits
 

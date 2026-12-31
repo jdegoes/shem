@@ -45,7 +45,7 @@
 import { Cause, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Http, Idempotency, ShemProvider } from "shem"
-import { CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, refusedTurnWaitOf, HELD_CHARS, HELD_ELEMENTS, hasInputRoom, hasRoom, sizeOf, ActorHost, SnapshotUndecodable, Unavailable, unavailableExit, unconfirmedExit, unconfirmedFields, notStartedFields, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, issuesOf, keyIssuesOf, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson, receiptNotFound, receiptRetentionOption, maxReceiptRetentionOption, retentionFor, checkRetentions } from "shem/provider"
+import { CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, refusedTurnWaitOf, runUnendedWords, HELD_CHARS, HELD_ELEMENTS, hasInputRoom, hasRoom, sizeOf, ActorHost, SnapshotUndecodable, Unavailable, unavailableExit, unconfirmedExit, unconfirmedFields, notStartedFields, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, issuesOf, keyIssuesOf, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson, receiptNotFound, receiptRetentionOption, maxReceiptRetentionOption, retentionFor, checkRetentions } from "shem/provider"
 import { channelCall, effectCall } from "shem/internal/forms"
 import { endStatus, unavailableEnd, type EndJson } from "shem/internal/end-status"
 import { arrive, heardAll } from "shem/internal/heard"
@@ -351,7 +351,7 @@ const acknowledged = (r: Replay, n: number): void => {
  *  that end. */
 // (\`run\`: its number among the call's runs, counted in storage, \`fnRunKey\`: what its answers to an actor carry)
 // (`replyTo`: its caller, told of each element its run takes that an actor sent, `reportTook`)
-type Run = { readonly feed: CallInput; fiber?: Fiber.Fiber<void>; readonly seen: Set<number>; readonly id: string; readonly run: number; readonly replay: Replay; ended?: Forgetting; readonly replyTo: Address }
+type Run = { readonly feed: CallInput; fiber?: Fiber.Fiber<void>; readonly seen: Set<number>; readonly id: string; readonly run: number; readonly replay: Replay; ended?: Forgetting; readonly replyTo: Address; readonly name: string }
 /** A run's call being forgotten (`fnForget`): the end its caller over a request waits on, if any, with the run's elements
  *  the caller has not acknowledged, as writes of bounded size (`FORGET_CHARS`, `MAX_KEYS`; an element's parts before
  *  it), and how many of them are stored so far (`written`), so a write the storage refuses is tried again from there;
@@ -704,6 +704,14 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   }
   /** The mid-call bound of this Worker's callers (`MID_CALL_BOUND`). */
   const midCallBound = midCallBoundOption(options.midCallBound)
+  /** `f` asked to stop, waited for until it has ended, its uninterruptible part included, and said at each mid-call
+   *  bound until then, by name (ticket 425: nothing a run asked to stop holds is freed before its end, and an end that
+   *  does not come is said, never waited on in silence). */
+  const stopReported = (f: Fiber.Fiber<unknown, unknown>, name: string, handle: string): Effect.Effect<void> => Effect.suspend(() => {
+    const since = Date.now()
+    const tick = Effect.andThen(Effect.sleep(Duration.millis(midCallBound)), Effect.sync(() => { console.warn(runUnendedWords(name, handle, Date.now() - since, "its call")) }))
+    return Effect.raceFirst(Effect.asVoid(Fiber.interrupt(f)), Effect.forever(tick))
+  })
   if (!Array.isArray(options.actors)) throw new Error(`host: actors ${shown(options.actors)} is not a list of implementations`)
   for (const a of options.actors as ReadonlyArray<unknown>) if (!isImplementation(a as never)) throw new Error(`host: actors holds ${(a as { definition?: { name?: string }; name?: string } | null)?.definition?.name ?? (a as { name?: string } | null)?.name ?? shown(a)}, which is not an implementation Actor.implement made of the definition it names`)
   if (options.functions != null && !Layer.isLayer(options.functions)) throw new Error(`host: functions ${shown(options.functions)} is not a Layer (Fn.implement's, merged)`)
@@ -2163,7 +2171,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
                 if (!this.alarming) this.armAtMost(Date.now() + TRIGGER_RETRY)
               }
             }).catch((e) => { console.error(e) })
-            Effect.runFork(Effect.ensuring(Fiber.interrupt(fiber), Effect.promise(forget)))
+            Effect.runFork(Effect.ensuring(stopReported(fiber, run.name, handle), Effect.promise(forget)))
             return
           }
           this.runs.delete(wire.handle)
@@ -2204,7 +2212,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       // and its call is run again as one cut off is, from the alarm or as it is next asked for)
       const run = ((await this.state.storage.get<number>(fnRunKey(handle))) ?? 0) + 1
       await this.state.storage.put(fnRunKey(handle), run)
-      const entry: Run = { feed: callInput(), seen: new Set(), id: Idempotency.fresh(), run, replay: { next: 0, from: 0, items: [], sizes: [], chars: 0, off: false, wake: [] }, replyTo: wire.replyTo }
+      const entry: Run = { feed: callInput(), seen: new Set(), id: Idempotency.fresh(), run, replay: { next: 0, from: 0, items: [], sizes: [], chars: 0, off: false, wake: [] }, replyTo: wire.replyTo, name: wire.name }
       for (const [k, v] of await this.state.storage.list<StoredWire<{ readonly wire: Wire }>>({ prefix: fnElPrefix(handle) })) {
         const el = (await this.withWire<{ readonly wire: Wire }>(k, v)).wire
         if (el.t !== "element") continue
@@ -2238,13 +2246,19 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       // (a provider operation of the implementation's whose object was lost mid-answer: this run stops, answering
       // nothing, and the call runs again from what is kept, with its key, after a pause that grows while it recurs,
       // ticket 17)
+      // (run again only once this run has ended, its uninterruptible part included: until then the call is \`ending\`,
+      // so neither the alarm nor a caller asking for it starts another, and the wait is said at each mid-call bound,
+      // ticket 425. Before, the next run began after its pause whether or not this one had ended.)
       const lost = () => {
         if (!current()) return
         this.runs.delete(wire.handle)
-        if (entry.fiber) Effect.runFork(Fiber.interrupt(entry.fiber))
         const tries = (this.lostTries.get(wire.handle) ?? 0) + 1
         this.lostTries.set(wire.handle, tries)
-        setTimeout(() => { void this.serial(async () => { if (!this.runs.has(wire.handle)) await this.fnStart(wire.handle) }).catch((e) => console.error(e)) }, Math.min(5000, 50 * 2 ** Math.min(tries, 7)))
+        const again = () => { setTimeout(() => { void this.serial(async () => { if (!this.runs.has(wire.handle)) await this.fnStart(wire.handle) }).catch((e) => console.error(e)) }, Math.min(5000, 50 * 2 ** Math.min(tries, 7))) }
+        const f = entry.fiber
+        if (f === undefined) { again(); return }
+        this.ending.add(wire.handle)
+        Effect.runFork(Effect.ensuring(stopReported(f, wire.name, wire.handle), Effect.sync(() => { this.ending.delete(wire.handle); again() })))
       }
       // (to a caller waiting over a request: each element numbered from this run's start and kept for a caller attaching
       // mid-run; its end, with their count, kept as the call is forgotten, for one cut off)

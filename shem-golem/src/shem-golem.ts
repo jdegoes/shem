@@ -116,7 +116,7 @@ import { defineAgent, defineConfig, Http, HttpRouter, method, Oplog, Principal, 
 import { Agents, hostStep, Reflection, TurnBeat } from "./turn-beat.js"
 import { HttpRouter as Routes, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Budget, Http as ShemHttp, Idempotency, ShemProvider, Timer } from "shem"
-import { ATTACH_BOUND, CALLER_LEASE, CALLER_RENEW, END_KEPT, ActorHost, SnapshotUndecodable, unavailableExit, notStartedExit, unconfirmedExit, unavailableOf, unavailableFields, notStartedFields, unconfirmedFields, type UnavailableFields, callInput, canonicalId, canonicalKey, executeCall, fingerprint, fnKey, fromJson as decodeJson, hasRoom, issuesOf, keyIssuesOf, isImplementation, keyOfSegment, makeRegistry, mapExit, otherFunctions, respelled, mayBeLeftOut, methodOf, takesNothingOf, toJson as encodeJson, receiptNotFound, receiptRetentionOption, checkTableBounds, DEFAULT_TABLE_BOUNDS, type TableBounds, maxReceiptRetentionOption, retentionFor, checkRetentions } from "shem/provider"
+import { ATTACH_BOUND, CALLER_LEASE, CALLER_RENEW, END_KEPT, ActorHost, SnapshotUndecodable, runUnendedWords, unavailableExit, notStartedExit, unconfirmedExit, unavailableOf, unavailableFields, notStartedFields, unconfirmedFields, type UnavailableFields, callInput, canonicalId, canonicalKey, executeCall, fingerprint, fnKey, fromJson as decodeJson, hasRoom, issuesOf, keyIssuesOf, isImplementation, keyOfSegment, makeRegistry, mapExit, otherFunctions, respelled, mayBeLeftOut, methodOf, takesNothingOf, toJson as encodeJson, receiptNotFound, receiptRetentionOption, checkTableBounds, DEFAULT_TABLE_BOUNDS, type TableBounds, maxReceiptRetentionOption, retentionFor, checkRetentions } from "shem/provider"
 import { channelCall, effectCall } from "shem/internal/forms"
 import { endStatus, unavailableEnd, type EndJson } from "shem/internal/end-status"
 import type { InvocationPort } from "shem/internal/forms"
@@ -1360,9 +1360,6 @@ if (WAITER_POLL > Math.min(EPHEMERAL_WAIT, CALLER_LEASE) / 4) throw new Error("W
  * its request's `REQUEST_BUDGET` (40 s), comes first, below the measured start: a routed call can end on a slow first
  * start that a durable caller would wait out (the request's budget, not a race).
  * A router's own wait ends sooner if its request's deadline (`REQUEST_BUDGET` from its start) comes first.
- * Also how long an owner that interrupts a function call waits for the call's interrupted end before it releases the
- * call's input agent all the same (DR-8): the bound a sent wire had to be acted on, chosen, not measured (no bound for
- * "an interrupt is heard" exists, the research note's phase 2).
  */
 const FIRST_START = 60_000
 /** The longest agent start measured (46.4 s, an agent of a just-deployed revision waiting for its load, Golem 1.6.4):
@@ -3992,17 +3989,27 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         // (this worker holds the call's worker and input slot, Invariant Q: the run carries it as its holder, and it
         // releases the input slot once the call's end is in, after every send of its to it still under way, from any
         // fiber, has ended, `releaseInput`. A call it interrupts answers it the interrupted end too, which it waits for,
-        // at most `FIRST_START`, a sent wire's bound: past it, it releases the input slot all the same and says so, as
-        // the callee may still run. A call that could not be opened releases it as unsent: freed at once, and a run Golem
+        // its input slot held until then, however long: the call may still be in an uninterruptible part, so the slot is
+        // never released on the assumption that it ended, and a wait past each mid-call bound is said (ticket 425;
+        // before, past `FIRST_START` it released the slot all the same, the callee perhaps still running). A call that could not be opened releases it as unsent: freed at once, and a run Golem
         // queued all the same is refused there, its slot stale)
         let end: Effect.Effect<string> | undefined
         // (the call's inbox and input slot, once claimed: slots of pool inboxes, decision 591)
         let inbox: string | undefined, input: string | undefined
         const ip = port(run, runPromise, {
-          interrupted: Effect.suspend(() => end === undefined ? Effect.void : Effect.asVoid(Effect.timeoutOrElse(Effect.andThen(traced() ? Effect.log(`shem-golem: waits for the end of its interrupted call ${handle}`) : Effect.void, end), {
-            duration: Duration.millis(FIRST_START),
-            orElse: () => Effect.logWarning(`shem-golem: ${name}'s call ${handle}, interrupted, sent no end within ${FIRST_START} ms: its input slot is released all the same`)
-          }))),
+          interrupted: Effect.suspend(() => {
+            if (end === undefined) return Effect.void
+            // (the end waited for, its input slot held until it is in, reported at each mid-call bound: ticket 425)
+            const since = Date.now()
+            // (in 5 s sleeps, as `stall`'s: Golem traps an ephemeral agent's one sleep past 60 s)
+            let bounds = 0
+            const said = Effect.forever(Effect.andThen(Effect.sleep(Duration.millis(5_000)), Effect.suspend(() => {
+              if (Date.now() - since < (bounds + 1) * MID_CALL_BOUND) return Effect.void
+              bounds++
+              return Effect.logWarning(runUnendedWords(name, handle, Date.now() - since, "its input slot"))
+            })))
+            return Effect.asVoid(Effect.raceFirst(Effect.andThen(traced() ? Effect.log(`shem-golem: waits for the end of its interrupted call ${handle}`) : Effect.void, end), said))
+          }),
           // (a call that could not be opened released at once: its `done` never runs)
           open: (k) => Effect.andThen(Effect.sync(() => { owns.open.add(handle) }),
             Effect.onError(Effect.andThen(

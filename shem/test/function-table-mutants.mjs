@@ -57,8 +57,8 @@ const mutants = [
   m("interrupted-end-unrecorded", "ft10", "this.keepShard(r.shard, record(this.fnShard(r.shard), bounds, r.rk, r.sent, k), r.name, (ok) => {",
     "this.keepShard(r.shard, ended.exit._tag === \"Interrupt\" ? this.fnShard(r.shard) : record(this.fnShard(r.shard), bounds, r.rk, r.sent, k), r.name, (ok) => {",
     "one run: the duplicate was answered from the table"),
-  m("caller-left-recorded", "ft11", "        r.done = true;\n        if (this.fnRuns.get(r.rk) === r)\n            this.fnRuns.delete(r.rk);\n        this.fnRunOf.delete(r.handle);\n        for (const id of r.keptIds)\n            this.release(id);\n    }",
-    "        this.fnEnded(r, { t: \"end\", handle: r.handle, exit: { _tag: \"Interrupt\" }, toCaller: true, count: r.elements.length });\n    }",
+  m("caller-left-recorded", "ft11", "        r.done = true;\n        r.leaving = Date.now();\n        this.fnRunOf.delete(r.handle);\n        this.cutCall(r.handle, () => {",
+    "        this.fnEnded(r, { t: \"end\", handle: r.handle, exit: { _tag: \"Interrupt\" }, toCaller: true, count: r.elements.length });\n        this.cutCall(r.handle, () => {",
     "a run whose caller went away did not end"),
   m("self-test-refused-start", "ft4", "            this.fnShards.set(shard, before);\n            r.done = true;\n", "            r.done = true;\n",
     "an unsafe function's call cut by a crash is Unconfirmed", true)

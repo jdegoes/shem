@@ -315,7 +315,8 @@ const REASONS: ReadonlyArray<UnavailableReason> = [
   { _tag: "Unconfirmed", detail: "its run's fence was not answered by its deadline" }, { _tag: "StoreRefused", detail: "the store refused the turn" },
   { _tag: "ProtocolRefused", detail: "called at another protocol" }, { _tag: "Exhausted", resource: "worker", limit: 64 },
   { _tag: "Deploying", retryAfter: 30 },
-  { _tag: "BackpressureCycle", chain: ["actor upump/a (call h1)", "actor uecho/b (call h1)", "actor upump/a (call h1)"] }
+  { _tag: "BackpressureCycle", chain: ["actor upump/a (call h1)", "actor uecho/b (call h1)", "actor upump/a (call h1)"] },
+  { _tag: "RunUnended", detail: "shem: function ureasoned's call h1, asked to stop 5 s ago, has not ended (still running, or its end lost): its key stays held" }
 ]
 const REASON_TAGS = (UnavailableReason as unknown as { readonly members: ReadonlyArray<{ readonly fields: { readonly _tag: { readonly literal: string } } }> }).members.map((m) => m.fields._tag.literal)
 // (a callee met by the provider itself, its reason the argument's index into REASONS; and a function that calls it,

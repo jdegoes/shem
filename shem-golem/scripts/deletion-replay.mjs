@@ -97,6 +97,8 @@ const notStartedUnrun = (status, text) => {
   const cases = [[503, body(false, "NotStarted"), true], [503, body(true, "NotStarted"), false], [503, body(false, "Overloaded"), false], [500, body(false, "NotStarted"), false], [503, "not json", false]]
   for (const [status, text, want] of cases) if (notStartedUnrun(status, text) !== want) { console.log(`not ok - deletion-replay: notStartedUnrun(${status}, ${text}) is not ${want}`); process.exit(1) }
 }
+/** Golem's mid-call bound (src/shem-golem.ts's \`MID_CALL_BOUND\`, \`FIRST_START\` + \`IN_RUN_CAP\`): 68 s. */
+const MID_CALL_BOUND = 68_000
 const until = async (what, f, ms = 60_000) => {
   for (const by = Date.now() + ms; ; await new Promise((r) => setTimeout(r, 250))) {
     const v = await f()
@@ -493,11 +495,13 @@ await check("DR-7 a starter's release waits for its calls to the input slot stil
   assert.ok(!/"status":"Failed"/.test(meta), `the owner failed: ${meta.slice(0, 300)}`)
 })
 
-await check("DR-8 a call its owner interrupts deletes its agents only once its run has ended, and its owner waits for that end", async () => {
+await check("DR-8 a call its owner interrupts deletes its agents only once its run has ended, and its owner waits for that end, its input slot held past a mid-call bound and said", async () => {
   // (`fnowner` interrupts its call of `fnlatchin`, which holds its latch uninterruptibly, so that it ends only once
   // the check releases it; the owner says, traced, that it "waits for the end of its interrupted call" before it
   // releases the input agent, and the callee is there while it runs (its run is its closing invocation); then both
-  // reach their closing gates (deleted there, with deletion on). Mutant: `release-on-cancel` (the port's wait for the interrupted
+  // reach their closing gates (deleted there, with deletion on). Held past the mid-call bound, the owner keeps the
+  // call's input slot and says so in ticket 425's words, "its input slot stays held" (`slot-released-past-bound`, the
+  // release at `FIRST_START` put back, says instead that it releases it). Mutant: `release-on-cancel` (the port's wait for the interrupted
   // end left out) never says it waits)
   const note = `dr8-${run}`
   const answered = routed(`${mainBase}/fn/fnowner`, { method: "POST", body: JSON.stringify({ note, interrupt: true }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(180_000) })
@@ -514,11 +518,19 @@ await check("DR-8 a call its owner interrupts deletes its agents only once its r
     await until("the owner, its call interrupted, saying it waits for the end", () => events.text().includes(`waits for the end of its interrupted call ${handle}`) ? true : undefined)
       .catch((e) => { throw new Error(`${e.message}: looked for "waits for the end of its interrupted call ${handle}" on ${owner}'s stream; its lines naming an interrupted call: ${events.text().split("\n").filter((l) => l.includes("interrupted call")).join(" | ").slice(0, 600) || "none"}`) })
     assert.equal((await workerSlot(callee))?.call?.handle, handle, "the callee's claim slot freed while it ran")
+    // (ticket 425: past the mid-call bound, 68 s, the owner still waits, the input slot held, and says so at its first
+    // 5 s step past the bound; the bound for seeing that line: the bound, a step, and the 60 s \`until\` gives a line)
+    const words = new RegExp(`shem: function fnlatchin's call ${handle}, asked to stop \\d+ s ago, has not ended \\(still running, or its end lost\\): its input slot stays held`)
+    await until("the owner, past the mid-call bound, saying the call has not ended and its input slot stays held", () => words.test(events.text()) ? true : undefined, MID_CALL_BOUND + 5_000 + 60_000)
+      .catch((e) => { throw new Error(`${e.message}: its lines naming the call: ${events.text().split("\n").filter((l) => l.includes(handle)).slice(-4).join(" | ").slice(0, 600)}`) })
+    assert.equal((await workerSlot(callee))?.call?.handle, handle, "the callee's claim slot freed while it ran, past the mid-call bound")
+    assert.equal((await inputSlot(handle)).pool, slot.pool, "the call's input slot released while it ran, past the mid-call bound")
     await releaseLatch(`${note}-in-latch`)
   } finally { events.stop() }
+  // (the owner was silent past the mid-call bound while it waited: its own caller, the router, may have taken it as
+  // lost by then (decision 719, "gave no sign of life"), or heard its interrupted end; either is lawful, ticket 425)
   const heard = await answered
-  assert.equal(heard.status, 200, heard.text)
-  assert.equal(JSON.parse(heard.text), "interrupted")
+  assert.ok(heard.status === 200 ? JSON.parse(heard.text) === "interrupted" : /no sign of life|past the mid-call bound/.test(heard.text), `the owner's call: ${heard.status} ${heard.text.slice(0, 300)}`)
   await closingGates(callee, handle, slot)
 })
 

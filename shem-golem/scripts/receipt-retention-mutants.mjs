@@ -18,6 +18,8 @@
 //   decision 690).
 // - `turn-not-begun`: no handler empties the turn-scoped caches (`inTurn`), as before ticket 32's fix 1
 //   (deletion-replay.mjs's DR-5: the replay from a snapshot diverges, said by Golem or by no snapshot loaded);
+// - `slot-released-past-bound`: an owner that interrupted a call releases its input slot past \`FIRST_START\` all
+//   the same, as before ticket 425 (deletion-replay.mjs's DR-8: no "stays held" line past the mid-call bound);
 // - `release-unsettled`: a starter's release of its input slot sent without waiting for its calls under way
 //   (deletion-replay.mjs's DR-7: no "waits" line).
 // - `watch-not-pulled`: a new call watched leaves the look already armed where it was, as before decision 681
@@ -386,6 +388,7 @@ const MUTANTS = {
   "turn-not-begun": ["  beginTurn(TURN)\n  return steadyResult(handler, f(...a))\n", "  return steadyResult(handler, f(...a))\n"],
   "watch-not-pulled": ["        if (fresh) yield* pullWatch\n", "        if (fresh) yield* Effect.void\n"],
   "router-in-hold": ["    await releaseDirect(`${note}-go`, goId)", "    await releaseLatch(`${note}-go`)", "./deletion-replay.mjs"],
+  "slot-released-past-bound": ["            return Effect.asVoid(Effect.raceFirst(Effect.andThen(traced() ? Effect.log(`shem-golem: waits for the end of its interrupted call ${handle}`) : Effect.void, end), said))\n", "            return Effect.asVoid(Effect.timeoutOrElse(Effect.andThen(traced() ? Effect.log(`shem-golem: waits for the end of its interrupted call ${handle}`) : Effect.void, end), { duration: Duration.millis(FIRST_START), orElse: () => Effect.logWarning(`shem-golem: ${name}'s call ${handle}, interrupted, sent no end within ${FIRST_START} ms: its input slot is released all the same`) }))\n"],
   "release-unsettled": ["    return Effect.andThen(settled(id), Effect.flatMap(selfHolder, (h) => owned(id, Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, input), (c: any) =>\n      c.inRelease", "    return Effect.andThen(Effect.void, Effect.flatMap(selfHolder, (h) => owned(id, Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, input), (c: any) =>\n      c.inRelease"],
   "empty-record-kept": ["          yield* recordClosing\n          yield* emptyClosing\n", "          yield* recordClosing\n"],
   "empty-delete-on-first-leave": ["        if (x.kept || (x.lookers ?? []).length === 0) return\n",
@@ -557,6 +560,7 @@ const JUDGED = {
   "turn-not-begun": { check: "DR-5", expect: ["the replay from a snapshot diverged:", "not recovered from a snapshot:"], exact: null },
   "watch-not-pulled": { check: "watch-new-call", expect: ["the look armed for the long call was not pulled forward"], exact: ["await-watch", "watch-new-call"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-watch-not-pulled-live.log" },
   "router-in-hold": { check: "DR-7", expect: ["a router call while a hold of"], exact: ["DR-10 a worker stopped with a read of its call's inbox under way, the call fenced and its time up meanwhile, hears interruption", "DR-13 a turn's host calls do not depend on its operations", "DR-7 a starter's release waits for its calls to the input slot still under way, from any fiber", "end-parity", "fn-cut-once-interrupt", "golem-calls-in-agent", "golem-calls-in-agent-fired", "input-read-failed", "router-fn-trigger-at-routes"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-router-in-hold-1.log" },
+  "slot-released-past-bound": { check: "DR-8", expect: ["saying the call has not ended and its input slot stays held: not within"], exact: ["DR-8 a call its owner interrupts deletes its agents only once its run has ended, and its owner waits for that end, its input slot held past a mid-call bound and said"], recorded: "/Users/john/.tmp/agent-a823-logs/t425/g425b/mutant.log" },
   "release-unsettled": { check: "DR-7", expect: ["the owner's release saying it waits for its send: not within"], exact: null },
   "empty-record-kept": { check: "receipt-retention-empty-record", expect: ["record(s) still kept after"], exact: null },
   "empty-delete-on-first-leave": { check: "receipt-retention-empty-record", expect: ["deleted on its first looker's leave"], exact: null },

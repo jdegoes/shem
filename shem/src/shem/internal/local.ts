@@ -19,7 +19,7 @@ import { channelCall, effectCall } from "./forms.js"
 import type { AnyDef } from "./node.js"
 import type { Address, HostSnapshot, InOrder, Transport, Wire } from "./host.js"
 import { ActorHost, arrive, heardAll, keptKey, mapExit, methodOf, SnapshotUndecodable } from "./host.js"
-import { unavailableExit, unconfirmedExit, type FreeReason } from "./unavailable.js"
+import { runUnendedWords, unavailableExit, unconfirmedExit, type FreeReason } from "./unavailable.js"
 import { endOf, keptCall, listed, storeActors, submittedCall, type CallEnd, type ListedActor, type ListedCall, type Stamps } from "./inspection.js"
 import { inspectedOf, type Inspected } from "./inspect.js"
 import { cancelledOf, endJsonOf, NOT_SUBMITTED, type Cancelled } from "./cancel.js"
@@ -226,6 +226,10 @@ interface FnRun {
   first: boolean
   /** its end recorded (or its start refused): nothing more of it is recorded or sent */
   done?: boolean
+  /** every caller left and it was asked to stop, at this time (ms): its key held until it has ended (ticket 425) */
+  leaving?: number
+  /** the calls of its key that came while it was ending: run once it has ended, or `RunUnended` within one bound */
+  waiting?: Array<{ readonly wire: Extract<Wire, { t: "call" }>; readonly kept: string | undefined; timer?: ReturnType<typeof setTimeout> }>
 }
 /** The run an actor caller hears a function call's answers as (ticket 27: `run`, none the first); none for any other. */
 const runOfCaller = (replyTo: Address, run: number | undefined): number | undefined => replyTo.kind === "actor" ? run ?? 1 : undefined
@@ -277,15 +281,32 @@ export class LocalSystem {
   private readonly queue: Array<readonly [Address, Wire, string?]> = []
   private readonly clients = new Map<string, ClientRecord>()
   private readonly listeners = new Map<string, Events>()
-  private readonly functionPorts = new Map<string, { readonly send: (v: unknown, taken?: () => void) => void; readonly interrupt: (ended?: () => void) => void }>()
+  private readonly functionPorts = new Map<string, { readonly send: (v: unknown, taken?: () => void) => void; readonly interrupt: (ended?: () => void) => void; readonly name?: string }>()
+  /** How long a run asked to stop may take to end before it is reported unended (`ShemProvider.MidCallBound`, ticket
+   *  425). */
+  midCallBound = 30_000
+  /** For tests (not API): each `RunUnended` a waiting call is answered, with when its key's run was asked to stop
+   *  (`left`), when the call came (`came`), when its answer was due (`due`), and when it was decided (`at`: at or
+   *  after `due`, by the event loop's lateness), all on this provider's clock (ticket 425). */
+  unendedAnswered: ((left: number, came: number, due: number, at: number) => void) | undefined = undefined
+  /** A run asked to stop (`name`'s call `handle`) reported at each mid-call bound until it has ended, by name, with what
+   *  it holds (ticket 425: nothing is freed before its end, and no such wait is silent). Ends the report. */
+  private unended(name: string, handle: string, held: string): () => void {
+    const since = Date.now()
+    const timer = setInterval(() => { this.fork(Effect.logWarning(runUnendedWords(name, handle, Date.now() - since, held))) }, this.midCallBound)
+    ;(timer as { unref?: () => void }).unref?.()
+    return () => { clearInterval(timer) }
+  }
   /** A function call cut by its caller (its end toward the function): interrupted, and held until its run has ended
    *  (ticket 147). Forgotten at once, as before, an uninterruptible part (a WorkspaceLocal upload's or edit's write)
    *  ran on after the system held nothing about it, so the interrupts property, waiting for the system to hold nothing,
    *  read an upload part-way and an edit before it landed. */
-  private cutCall(handle: string): void {
+  private cutCall(handle: string, ended?: () => void): void {
     const port = this.functionPorts.get(handle)
-    if (port === undefined) return
-    port.interrupt(() => { if (this.functionPorts.get(handle) === port) this.functionPorts.delete(handle) })
+    if (port === undefined) { ended?.(); return }
+    // (reported at each mid-call bound until it has ended, ticket 425)
+    const report = this.unended(port.name ?? "?", handle, ended === undefined ? "its port" : "its key")
+    port.interrupt(() => { report(); if (this.functionPorts.get(handle) === port) this.functionPorts.delete(handle); ended?.() })
   }
   /** The functions' tables of calls by key, by shard (`fnShardOf`), as loaded from the store or kept here (decision
    *  815); the calls one per key running here, by their key in the table (`keptKey`), and by each caller's handle. */
@@ -602,7 +623,7 @@ export class LocalSystem {
   /** Stop this system: its timers in memory (the store keeps them), its running function calls,
    *  and every delivery and store write from now on (a provider that went must not overwrite
    *  the store a new one is using). */
-  stop(): void {
+  stop(): Promise<void> | undefined {
     this.stopped = true
     for (const h of this.handles.values()) clearTimeout(h); this.handles.clear(); this.timers.clear(); this.firing.clear(); this.triggered.clear()
     if (this.dropRetry !== undefined) { clearTimeout(this.dropRetry); this.dropRetry = undefined }
@@ -616,9 +637,15 @@ export class LocalSystem {
     this.roomWaits.clear()
     this.unread.clear()
     this.parkedCalls.length = 0
-    for (const port of this.functionPorts.values()) port.interrupt()
+    // (each running call interrupted, and waited for: the stop is over once every one has ended, its uninterruptible part
+    // included, each reported at each mid-call bound until then, never freed on the assumption that it ended; ticket 425)
+    const ends = [...this.functionPorts].map(([handle, port]) => new Promise<void>((resolve) => {
+      const report = this.unended(port.name ?? "?", handle, "the provider's stop")
+      port.interrupt(() => { report(); resolve() })
+    }))
     this.functionPorts.clear()
     // (a run one per key cut by the stop is no end: nothing of it is recorded, and its callers here hear interruption)
+    for (const r of this.fnRuns.values()) for (const w of r.waiting ?? []) if (w.timer !== undefined) clearTimeout(w.timer)
     this.fnRuns.clear(); this.fnRunOf.clear()
     const callers = [...this.fnCallers.values()]
     this.fnCallers.clear()
@@ -628,6 +655,9 @@ export class LocalSystem {
     const open = [...this.listeners.values()]
     this.listeners.clear()
     for (const l of open) l.end({ _tag: "Interrupt" })
+    // (nothing running: the stop is over now, in the same step, so a Layer built and released with Effect.runSync, as
+    // Cloudflare's startup check builds the functions' Layer, still runs synchronously; ticket 425's review)
+    return ends.length === 0 ? undefined : Promise.all(ends).then(() => undefined)
   }
   private stopped = false
   /** Without a store: what is kept of each actor let go idle (ticket 33), its snapshot as a store would hold it, until
@@ -1820,7 +1850,7 @@ export class LocalSystem {
       if (r !== undefined) this.fnEnded(r, { t: "end", handle: wire.handle, exit: { _tag: "Interrupt" }, toCaller: true, count: 0 })
       return false
     }
-    if (!over) this.functionPorts.set(wire.handle, port)
+    if (!over) this.functionPorts.set(wire.handle, { send: port.send, interrupt: port.interrupt, name: wire.name })
     return kept !== undefined
   }
   /** A function's shard of its table (`fnShardOf`): as kept here, else as the store holds it (none: empty). */
@@ -1860,6 +1890,30 @@ export class LocalSystem {
     const rk = keptKey(wire.name, wire.key, scope), shard = fnShardOf(wire.name, scope)
     const run = runOfCaller(wire.replyTo, wire.run)
     const running = this.fnRuns.get(rk)
+    // (its key's run was left by every caller and is ending: this call waits for that end, and runs then; past one
+    // mid-call bound without it, a caller hears `RunUnended`, never a second run beside the first, ticket 425)
+    if (running !== undefined && running.leaving !== undefined) {
+      const w: { readonly wire: Extract<Wire, { t: "call" }>; readonly kept: string | undefined; timer?: ReturnType<typeof setTimeout> } = { wire, kept }
+      ;(running.waiting ??= []).push(w)
+      // (each such caller is answered one bound after the run was asked to stop, as counted here, where the run is
+      // held, not from its own call: the run has been known unended since then; one arriving later, at once)
+      if (wire.replyTo.kind !== "void") {
+        const left = running.leaving
+        const came = Date.now()
+        const due = Math.max(came, left + this.midCallBound)
+        w.timer = setTimeout(() => {
+          const at = running.waiting?.indexOf(w) ?? -1
+          if (at < 0) return
+          running.waiting!.splice(at, 1)
+          if (kept !== undefined) this.release(kept)
+          const detail = runUnendedWords(wire.name, running.handle, Date.now() - left, "its key")
+          this.unendedAnswered?.(left, came, due, Date.now())
+          this.queue.push([wire.replyTo, { t: "end", handle: wire.handle, exit: unavailableExit("function", wire.name, { _tag: "RunUnended", detail }, false), toCaller: true, count: 0, ...(run !== undefined ? { run } : {}) }])
+          this.run()
+        }, due - Date.now())
+      }
+      return kept !== undefined
+    }
     if (running !== undefined) {
       if (kept !== undefined) running.keptIds.push(kept)
       // (a caller already hearing it, sent again: it hears the run already)
@@ -1948,11 +2002,20 @@ export class LocalSystem {
       this.fnRunOf.delete(handle)
     }
     if (r.first || r.attached.length > 0) return
-    this.cutCall(r.handle)
+    // (its key held until the run has ended, its uninterruptible part included: before, its mark went at once, and a
+    // next call of the key ran beside the part still running, ticket 425; the calls that came meanwhile run then)
     r.done = true
-    if (this.fnRuns.get(r.rk) === r) this.fnRuns.delete(r.rk)
+    r.leaving = Date.now()
     this.fnRunOf.delete(r.handle)
-    for (const id of r.keptIds) this.release(id)
+    this.cutCall(r.handle, () => {
+      if (this.fnRuns.get(r.rk) === r) this.fnRuns.delete(r.rk)
+      for (const id of r.keptIds) this.release(id)
+      const waiting = r.waiting ?? []
+      r.waiting = []
+      if (this.stopped) return
+      for (const w of waiting) { if (w.timer !== undefined) clearTimeout(w.timer); if (!this.callOncePerKey(w.wire, w.kept) && w.kept !== undefined) this.release(w.kept) }
+      this.run()
+    })
   }
   /** An answer to an Effect caller's call of a function with a key it gave (`callOnce`): its elements in order, each
    *  once, then its end once they are in (decision 462). */
