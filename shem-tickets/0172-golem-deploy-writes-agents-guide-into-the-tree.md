@@ -1,15 +1,15 @@
 ---
 id: 172
 title: "Golem's part shared fails tree-unwritten on a fresh tree: the prebuilt deploy runs golem in the tree, which writes its agent guide there"
-state: open
+state: closed
 kind: bug
 area: [provider-golem, tests]
 assignee: aaa7914e7a311b36e (after ticket 118's F1)
 created: 2026-12-26
-updated: 2026-12-26
-decisions: []
-resolution: null
-closed_by: null
+updated: 2026-12-31
+decisions: [873]
+resolution: "Fixed by ticket 318"
+closed_by: "5dca518 (#318)"
 ---
 
 ## Problem
@@ -80,3 +80,18 @@ ignored file in the tree is still writing the tree.
 - A mutant that deploys in the tree again fails `tree-unwritten`, naming
   the guide's files.
 - The workaround is no longer needed, and landings stop warming.
+
+## Log
+
+- 2026-12-31: closed as fixed by ticket 318 (5dca518, decision 873),
+  which met the same failure at ticket 303's landing and took this
+  ticket's first plan. `scripts/golem-server.mjs` sets
+  `SHEM_GOLEM_SCRATCH_APP`, and `scripts/deploy.mjs` deploys from a copy
+  outside `code/` (`scripts/scratch-app.mjs`), so Golem's check writes
+  its guide there. `scripts/tree-copy-check.mjs --snap` deletes
+  `AGENTS.md`, `.agents` and `.claude` first, so every run is the
+  fresh-tree case. `scripts/deploy-place-gate.mjs` refuses a script that
+  runs the check in the package, and the live mutant `deploy-in-package`
+  is caught by `tree-unwritten`. f318c passed tree-unwritten for the
+  shared and deploy parts on a fresh tree. Each Done-when item is met
+  there, and no landing warms its tree any more.
