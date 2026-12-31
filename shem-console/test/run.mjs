@@ -6,7 +6,8 @@
 // --planted: each tier on its planted file only, no build (test/integration/test-run.test.ts).
 // --repeat <tier> <n> [--logs <dir>]: a repeat batch, one tier n times after the build (below).
 // --changed <base>: only the tiers and test files the change since <base> reaches (ticket 437, test/changed.mjs).
-// $SHEM_CONSOLE_LOCK_DIR: the folder whose lock to take (default: this package), so a test's runs lock apart.
+// $SHEM_CONSOLE_LOCK_DIR: the folder whose lock to take (default: one for the whole machine, test/lock-dir.mjs, so
+// runs from every worktree queue; ticket 446), so a test's runs lock apart.
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -14,12 +15,13 @@ import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { acquire, holder } from "../../shem/test/lock.mjs"
 import { choose, describeChoice, relatedInputs } from "./changed.mjs"
+import { lockDir as lockDirOf } from "./lock-dir.mjs"
 import { relatedFiles } from "./related.mjs"
 import { BUILD, PROPERTIES, TEST } from "./tiers.mjs"
 
 const PACKAGE = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const properties = process.argv.includes("--properties"), planted = process.argv.includes("--planted")
-const lockDir = process.env.SHEM_CONSOLE_LOCK_DIR ?? PACKAGE
+const lockDir = lockDirOf(PACKAGE)
 const say = (line) => console.log(`[run] ${line}`)
 
 /** Every descendant of `pid`, by the process table's parent links. */

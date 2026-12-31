@@ -1,14 +1,14 @@
 ---
 id: 446
 title: "Console: the test lock is per worktree, so batches never queue against runs elsewhere"
-state: open
+state: closed
 kind: test
 area: [console, tests]
 assignee: console lead
 created: 2026-12-31
 updated: 2026-12-31
 decisions: [1169]
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -53,3 +53,8 @@ own nested runs.
   from the train's Firefox failure. Until this lands, every console
   agent sets `SHEM_CONSOLE_LOCK_DIR` to one shared folder by hand.
 - 2026-12-31: the unit file passes, 3 of 3.
+- 2026-12-31: every tier once on the branch (merged with main
+  985319802). `npm test` exited 0. Its first try had stopped in unit,
+  where 435's temp-path scan caught a "/tmp" literal in this ticket's
+  own test, since fixed. `npm run properties` exited 0, all eight tiers.
+  Closed. Ticket 449 makes the lock first come, first served.
