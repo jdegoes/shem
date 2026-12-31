@@ -80,3 +80,29 @@ export const shardsShared = (sqlite: string, runners: ReadonlyArray<string>, ms:
     await new Promise((r) => setTimeout(r, 100))
   }
 })
+
+/** What the file says of the runners and their shards, sampled every `every` ms until `stop()`, kept only where it
+ *  changed: each runner's `healthy` flag (`cluster_runners`) and the shards it holds (`cluster_locks`), ms after the
+ *  start, with the heartbeats' ages. A check prints it when its placement was not what it waited for, so its failure
+ *  says whether a runner left (marked unhealthy, or its row gone) and when its shards moved (ticket 465). */
+export const placementTimeline = (sqlite: string, every = 250): { readonly stop: () => ReadonlyArray<string> } => {
+  const start = Date.now()
+  const lines: Array<string> = []
+  let last = ""
+  const sample = () => {
+    let now: string
+    let ages = ""
+    const db = new DatabaseSync(sqlite)
+    try {
+      db.exec("pragma busy_timeout = 1000")
+      const runners = db.prepare("select address, healthy, strftime('%s', CURRENT_TIMESTAMP) - strftime('%s', last_heartbeat) as age from cluster_runners order by address").all() as Array<{ address: string; healthy: number; age: number }>
+      const locks = db.prepare("select address, count(*) as n from cluster_locks group by address order by address").all() as Array<{ address: string; n: number }>
+      now = `runners ${runners.map((r) => `${r.address} ${Number(r.healthy) ? "healthy" : "UNHEALTHY"}`).join(", ") || "none"}; shards ${locks.map((l) => `${l.address} ${Number(l.n)}`).join(", ") || "none"}`
+      ages = ` (heartbeat ages ${runners.map((r) => `${Number(r.age)} s`).join(", ")})`
+    } catch (e) { now = `not read: ${e instanceof Error ? e.message : String(e)}` } finally { db.close() }
+    if (now !== last) { lines.push(`+${Date.now() - start} ms: ${now}${ages}`); last = now }
+  }
+  const timer = setInterval(sample, every)
+  timer.unref()
+  return { stop: () => { clearInterval(timer); sample(); return lines } }
+}

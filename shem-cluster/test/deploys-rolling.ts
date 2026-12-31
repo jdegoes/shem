@@ -14,6 +14,9 @@
  * open before the push", never as a lost element later. Mutant `SHEM_ROLLING_MUTANT=push-before-open` (the stream
  * started 1500 ms late, the push after the old sleep) is caught by the push's count.
  *
+ * A failure prints the runners and their shards as the file said them from the start (`placementTimeline`): the
+ * control once found every actor on this process's runner under load though `shardsShared` had held (ticket 465).
+ *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
@@ -28,7 +31,7 @@ import { Actor, Invocation } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { Counter, counter, describe, scaleOf, type Version } from "./deploys-app.js"
 import { portBlock } from "./ports.js"
-import { shardsHeld, shardsShared } from "./shards.js"
+import { placementTimeline, shardsHeld, shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
 
 const ACTORS = 12
@@ -60,6 +63,8 @@ const attached = (receipt: Receipt) => Effect.gen(function* () {
 // (when the old runner went, when the new one held every shard, and when each stream ended, in ms after the kill:
 // printed when the check fails, so a lost element or an interrupted stream comes with its times)
 const timing: { kill?: number; moved?: number; streams: Array<string> } = { streams: [] }
+// (the runners and their shards as the file says, from the start: printed when the check fails, ticket 465)
+const placement = placementTimeline(sqlite)
 const sinceKill = () => timing.kill === undefined ? "before the kill" : `kill + ${Date.now() - timing.kill} ms`
 
 const body = Effect.gen(function* () {
@@ -140,6 +145,7 @@ if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
 else {
   console.log(`not ok - ${name}\n  ${Cause.pretty(exit.cause).split("\n").slice(0, 30).join("\n  ")}`)
   console.log(`# times: the old runner killed at ${timing.kill === undefined ? "(not yet)" : new Date(timing.kill).toISOString()}; the new runner held every shard ${timing.moved === undefined ? "(not yet)" : `at kill + ${timing.moved} ms`}${timing.streams.map((l) => `\n#   ${l}`).join("")}`)
+  console.log(`# the runners and their shards, as the file said:${placement.stop().map((l) => `\n#   ${l}`).join("")}`)
   try { console.log(`# r1's log:\n${readFileSync(log, "utf8").split("\n").slice(-15).map((l) => `#   ${l}`).join("\n")}`) } catch { /* none */ }
 }
 process.exit(Exit.isSuccess(exit) ? 0 : 1)

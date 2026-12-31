@@ -53,3 +53,28 @@ the assignment and checks where each one ran.
 - 2026-12-31: split from ticket 454 (agent-459). The wait 454 asked
   for, `shardsShared`, was already there, so this half needs its cause
   found first.
+- 2026-12-31: cause looked for (agent-459), not settled.
+  - **The kept logs:** the file ran 102 s, with a 96.7 s silence after
+    the runner in this process listened. Neither runner logged
+    Effect Cluster's "Shard lock storage is unhealthy", so neither
+    runner's own refreshes failed past their bound. Nothing in them
+    says where the shards were when the actors were placed.
+  - **The code (inference, unverified):** the twelve answers need the
+    runner in this process to host the v1 runner's shards, so the v1
+    runner left that runner's ring after `shardsShared` held. Effect
+    Cluster's Sharding drops a runner from every ring, its own too,
+    when its row is marked unhealthy (`setRunnerHealth`, by the health
+    check's `isAlive`) or when `getRunners` stops returning it. In
+    Shem's `leased` storage, `getRunners` keeps a live runner judged by
+    its process (ticket 123). Two paths could still drop one on a
+    saturated file. First, a runner judges by time until its identity
+    row is written (`shem_runner`, retried in the background), so a
+    late heartbeat drops it. Second, `lifeHealth` falls back to a ping
+    whenever its read of the file fails.
+  - **A repro:** 24 runs (8 copies at once, 3 rounds, under Cluster's
+    lock, at a machine load near 15) all passed.
+  - **Landed:** `placementTimeline` (`test/shards.ts`), which the
+    check prints when it fails: each runner's `healthy` flag, the
+    shards it holds and the heartbeats' ages, from the file's start,
+    at each change. The next failure names which path it was. This
+    ticket stays open for that failure, then the fix and its mutant.
