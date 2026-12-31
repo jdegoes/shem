@@ -5,6 +5,7 @@
  *     /?connection=<name>                              the actor list
  *     /actors/<type>?connection=<name>                 the actors of one type
  *     /events?connection=<name>                        the events tail
+ *     /connect?connection=<name>                       Connect (C1 to C3)
  *     /actors/<type>/<key>?tab=events&connection=<name>  an actor, on a tab (none: State; ticket 202: any of the
  *                                                       guide's, history, modes, invocations, timers, outbox, graph,
  *                                                       agent, which the screen holds as `at`)
@@ -39,6 +40,7 @@ export const pathOf = (screen: Screen): string =>
     ActorsOfType: ({ type }) => `/actors/${encodeURIComponent(type)}`,
     Actor: ({ type, key }) => `/actors/${encodeURIComponent(type)}/${encodeURIComponent(key)}`,
     Events: () => "/events",
+    Connect: () => "/connect",
     Overview: () => "/overview"
   })
 
@@ -80,6 +82,7 @@ export const readLink = (link: string | undefined): Link => {
   try {
     if (parts.length === 0) screen = withView(Screen.Actors({}), viewIn(query, problems))
     else if (parts.length === 1 && parts[0] === "events") screen = Screen.Events()
+    else if (parts.length === 1 && parts[0] === "connect") screen = Screen.Connect()
     else if (parts.length === 1 && parts[0] === "overview") screen = Screen.Overview()
     else if (parts.length === 2 && parts[0] === "actors") screen = withView(Screen.ActorsOfType({ type: decodeURIComponent(parts[1]!) }), viewIn(query, problems))
     else if (parts.length === 3 && parts[0] === "actors") {

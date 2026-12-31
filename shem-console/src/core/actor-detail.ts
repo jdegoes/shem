@@ -24,6 +24,8 @@ import { ShemClient } from "./client.ts"
 import { commandLine } from "./commands.ts"
 import { ActorDetail, ShemError } from "./domain.ts"
 import { actorKey, invalidations, Provider } from "./live.ts"
+import { LoadSaved } from "./settings.ts"
+import { traitsOf } from "./cost.ts"
 import { CopyText } from "./saved-views.ts"
 import { copy } from "./copy.ts"
 import { ActorStatus, AnyTab, DetailTab, opensAt, Tab, tabPair, troubleOf, troublesOf } from "./trouble.ts"
@@ -165,6 +167,8 @@ export const ActorDetailLogic = Component.define({
     type: Schema.String, key: Schema.String, active: Schema.Boolean, rows: Schema.Number, width: Schema.Number,
     /** The tab it opens on (a deep link's `tab`), the State tab when none is named. */
     tab: Schema.optional(Tab),
+    /** Why the Events tab is not served here (the capability map, C2), when it is not. */
+    eventsOff: Schema.optional(Schema.NullOr(Schema.String)),
     // (ticket 202: what the web passes; the terminal, until #347, none of these)
     /** One of the guide's other tabs it opens on (a deep link's `tab`, held as `at`). */
     at: Schema.optional(DetailTab),
@@ -184,7 +188,9 @@ export const ActorDetailLogic = Component.define({
       // (Golem: no inspect until it is accepted, since it may apply a queued update)
       args: ({ props, model }) => model.gate === "ask" ? undefined : ({ type: props.type, key: props.key, generation: model.generation }),
       onChange: (result) => result._tag === "Success" ? ActorDetailMessage.ReadDetail({ detail: result.value, now: Date.now() }) : undefined
-    }
+    },
+    /** The project file's notes (C3, `web-51`): those on this actor and its type are shown in its header. */
+    notes: { query: LoadSaved, args: () => ({ generation: 0 }) }
   }
 }).logic({
   init: ($) => {
@@ -193,7 +199,8 @@ export const ActorDetailLogic = Component.define({
       tab: $.props.at !== undefined ? "state" : $.props.tab ?? "state", generation: 0, scroll: 0, viewport: $.props.rows,
       ...($.props.at === undefined ? {} : { at: $.props.at }),
       ...(named ? { named: true } : {}),
-      ...($.props.provider === "golem" ? { gate: "ask" as const } : {})
+      // (a provider whose inspect applies queued work asks first: its trait, never its name, decision 984)
+      ...(traitsOf($.props.provider).inspectAsks ? { gate: "ask" as const } : {})
     }
   },
   onPropsChange: (props, previous) =>
@@ -225,7 +232,7 @@ export const ActorDetailLogic = Component.define({
   subscriptions: ({ props, model }) => {
     const live = props.active && model.gate !== "ask"
     return [
-      live && Subscription.make("turns", [props.type, props.key], ([type, key]) => turnsOf(type, key)),
+      live && (props.eventsOff ?? null) === null && Subscription.make("turns", [props.type, props.key], ([type, key]) => turnsOf(type, key)),
       // (a write through the core to this actor, or a poll that saw its turn move, live.ts: read it again)
       live && Subscription.make("written", [props.type, props.key], ([type, key]) =>
         invalidations([actorKey({ type, key })]).pipe(Stream.debounce(Duration.millis(100)), Stream.map(() => ActorDetailMessage.EndedTurn())))

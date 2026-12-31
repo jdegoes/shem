@@ -1,12 +1,14 @@
 /**
- * The terminal's saved connections on disk (src/core/saved.ts has their Schemas and rules):
+ * The saved connections on disk, for both hosts' processes (the terminal's, and the web backend's Connect, ticket
+ * 197; src/core/saved.ts has their Schemas and rules):
  *
  * - the project's, `.shem/console.json` in the working folder, read and never written;
  * - the user's, `$SHEM_CONSOLE_HOME/console.json`, else `$XDG_CONFIG_HOME/shem/console.json`, else
  *   `~/.config/shem/console.json`: written when a connection is opened, its folder mode 700 and the file mode 600,
  *   through a temporary file renamed over it, so a reader never sees half a file and no other user reads it.
  *
- * A file that is missing reads as empty; one that is not a saved-connections file is a usage mistake naming it.
+ * A file that is missing reads as empty; one that is not a saved-connections file, or that holds a token, is a usage
+ * mistake naming it.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -14,6 +16,7 @@ import { dirname, join } from "node:path"
 import { Schema } from "effect"
 import { copy } from "../core/copy.ts"
 import { UsageError } from "../core/options.ts"
+import { holdsToken } from "../core/project.ts"
 import { type Saved, SavedFile } from "../core/saved.ts"
 
 type Env = Readonly<Record<string, string | undefined>>
@@ -33,7 +36,11 @@ const decode = Schema.decodeUnknownSync(SavedFile)
 /** A saved-connections file, or `{}` when there is none. */
 export const readFile = (path: string): SavedFile => {
   if (!existsSync(path)) return {}
-  try { return decode(JSON.parse(readFileSync(path, "utf8"))) } catch { throw new UsageError(copy.tui.store.unreadable(path)) }
+  let json: unknown
+  try { json = JSON.parse(readFileSync(path, "utf8")) } catch { throw new UsageError(copy.settings.unreadable(path)) }
+  // (a file with a token in it is refused, never read: a connection names its token's variable; ticket 197)
+  if (holdsToken(json)) throw new UsageError(copy.settings.tokenInFile(path))
+  try { return decode(json) } catch { throw new UsageError(copy.settings.unreadable(path)) }
 }
 
 /** Both files. */

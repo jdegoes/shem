@@ -44,7 +44,7 @@ describe("frame: the live indicator", () => {
   it.effect("p pauses the list shown and a change of screen resumes; the tail's own pause is mirrored; the clock ticks", () =>
     Effect.gen(function*() {
       const s = yield* Story.make(ConsoleLogic, props)
-      s.keepPending("counts")
+      s.keepPending("counts").keepPending("capabilities")
       s.resolve(LoadViews, ViewsMessage.LoadedViews({ views: [] }))
       assert.isFalse(s.model.paused)
       s.send(ConsoleMessage.ToggledPause())
@@ -123,7 +123,7 @@ describe("frame: the narrow fold and the pane", () => {
   it.effect("a resize folds and unfolds; ⋯ opens the folded menu; Esc closes a menu, then the agent panel, then the screen", () =>
     Effect.gen(function*() {
       const s = yield* Story.make(ConsoleLogic, props)
-      s.keepPending("counts")
+      s.keepPending("counts").keepPending("capabilities")
       s.resolve(LoadViews, ViewsMessage.LoadedViews({ views: [] }))
       s.send(ConsoleMessage.Resized({ width: 1024 / 8, height: 40 }))
       assert.isTrue(foldOf(s.model.width).narrow)
@@ -142,7 +142,7 @@ describe("frame: the narrow fold and the pane", () => {
   it.effect("o toggles the detail full width; the separator resizes the pane within its bounds; Ctrl-\\ the sidebar", () =>
     Effect.gen(function*() {
       const s = yield* Story.make(ConsoleLogic, props)
-      s.keepPending("counts")
+      s.keepPending("counts").keepPending("capabilities")
       s.resolve(LoadViews, ViewsMessage.LoadedViews({ views: [] }))
       s.send(ConsoleMessage.ToggledFull())
       assert.isTrue(s.model.full)

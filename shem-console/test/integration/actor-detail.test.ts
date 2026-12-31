@@ -25,6 +25,7 @@ import type { ConnectionInfo } from "../../src/core/domain.ts"
 import type { Provider } from "../../src/core/live.ts"
 import { coreLayer } from "../../src/core/services.ts"
 import { type Running, start } from "../../src/web/server.ts"
+import { settingsLayerAt } from "../../src/web/settings-client.ts"
 import { WebActorDetail } from "../../src/web/views.ts"
 import { startStub, type Stub, type Table, tableOf } from "../fixture/capability-stub.ts"
 import { type Dev, orderKey, SHOP, startDev } from "../fixture/shem-dev.ts"
@@ -79,6 +80,8 @@ const layerThrough = (on: Running, seen: Array<string> = []) => Layer.unwrap(Eff
   }) as typeof globalThis.fetch
   return coreLayer.pipe(
     Layer.provideMerge(ShemClient.httpTracked({ connection, base: `${on.origin}/connections/${encodeURIComponent(connection.name)}/shem`, headers: { cookie }, fetch })),
+    // (the project file's pinned notes the header shows, ticket 197: the backend's Connect routes)
+    Layer.provideMerge(settingsLayerAt({ base: on.origin, headers: { cookie } })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())
   )

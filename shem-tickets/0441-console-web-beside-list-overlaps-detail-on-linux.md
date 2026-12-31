@@ -7,7 +7,7 @@ area: [console-web, console, ci]
 assignee: console lead
 created: 2026-12-31
 updated: 2026-12-31
-decisions: [1014, 1016]
+decisions: [1014, 1016, 1129]
 resolution: null
 closed_by: null
 ---
@@ -78,3 +78,31 @@ assumed.
 - 2026-12-31: filed by the console's lead from CI run 52975614113, which
   the coordinator reported red. 435 and 418 stay open until a Console run
   is green on all four runners.
+- 2026-12-31: reproduced first in the Linux container on main
+  30c9e39fd: the walk's 1120px and 1121px cases failed with the same 39
+  overlaps as CI, `{"x":196,"y":245,"w":466,"h":215.5} under
+  {"x":653,"y":64,"w":451,"h":708}`. A measuring walk, run once and
+  not kept, showed why. The bundled JetBrains Mono at 12.5px is 8px a
+  `ch` on Linux and 7.5px on macOS. Beside the detail nothing was
+  fitted, so at 1120px the fixed columns came to 466px in a 451px card
+  on Linux, and on macOS they left the key 6.5px. The Inference above
+  is confirmed, with one correction: the face is the same, and it is
+  its rounding that differs.
+- 2026-12-31: fixed on console-beside-fit (decision 1129): `fitCard` in
+  the core, the card and `ch` measured by `HtmlMount.Size`, beside the
+  detail fitted too. Unit `test/unit/fit-card.test.ts` covers the laws
+  over every bounded shape of heads, and its planted 8px twin fails at
+  a `ch` of 8.4px. The walk's "beside the detail" cases pass in the Linux container
+  (all 8; the file's other 3 were left out by `-t`). The whole file
+  passes on macOS, 11 of 11.
+- 2026-12-31: landed in one train with tickets 444 and #197, on main as
+  of aae668530. On that tree, `npm test` exited 0 on macOS and in the
+  Linux container. `npm run properties` failed once, in "web on
+  Firefox": a 30 s `page.goto` timeout in `connect.walk.ts`, while
+  another worktree's repeat batches loaded the machine (ticket 446).
+  Under the shared lock, that file then passed 9 of 9 on Firefox. Each
+  properties tier then ran once through the runner, and all exited 0:
+  Firefox, WebKit, tui timing, full integration, Golem actor detail
+  (server log in `evidence/train-441-444-197/`), and web on Cluster.
+  The ticket stays open until a Console run is green on all four
+  runners.

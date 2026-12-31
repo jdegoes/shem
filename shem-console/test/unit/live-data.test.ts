@@ -187,10 +187,11 @@ describe("polling within C11's budget", () => {
   })
 
   /** The feed over a world whose events stream answers as `events` says. */
-  const feedOver = (watched: ReadonlyArray<typeof order>, events: ShemError["kind"], provider?: "golem" | "sqlite", take = 1) => {
+  // (`pollable: false`: a connection whose every inspect wakes the actor, as Golem's)
+  const feedOver = (watched: ReadonlyArray<typeof order>, events: ShemError["kind"], pollable?: boolean, take = 1) => {
     const calls: Array<Call> = []
     const world = { types: ["order"], details: watched.map((a) => detail(a.type, a.key, { total: 1 })), calls, outcome: (c: Call) => c.op === "events" ? events as never : "success" as const }
-    return feed(watched, { provider, budget: { readsPerMinute: 600, everyMs: 1000, longestMs: 2000 } }).pipe(
+    return feed(watched, { pollable, budget: { readsPerMinute: 600, everyMs: 1000, longestMs: 2000 } }).pipe(
       Stream.take(take), Stream.runCollect,
       Effect.map((signals): { signals: ReadonlyArray<FeedSignal>; calls: ReadonlyArray<Call> } => ({ signals: [...signals], calls })),
       Effect.provide(Layer.merge(Reactivity.layer, Layer.succeed(ShemClient, clientOf(world)))))
@@ -199,7 +200,7 @@ describe("polling within C11's budget", () => {
   it.effect("a scan past its budget is refused before it starts: no inspect is sent", () =>
     Effect.gen(function*() {
       const many = Array.from({ length: 30 }, (_, i) => ({ type: "order", key: `create:${i}` }))
-      const { signals, calls } = yield* feedOver(many, "unsupported", "sqlite", 2)
+      const { signals, calls } = yield* feedOver(many, "unsupported", true, 2)
       assert.deepStrictEqual(signals.map((s) => s._tag === "Mode" ? s.mode._tag : s._tag), ["Streaming", "Refused"])
       assert.deepStrictEqual(calls.filter((c) => c.op === "inspect"), [], "not one read")
       const refused = signals[1]!
@@ -208,13 +209,13 @@ describe("polling within C11's budget", () => {
 
   it.effect("no stream: it polls inspect; on Golem it does not poll at all", () =>
     Effect.gen(function*() {
-      const polled = yield* feedOver([order], "unsupported", "sqlite", 2)
+      const polled = yield* feedOver([order], "unsupported", true, 2)
       assert.deepStrictEqual(polled.signals.map((s) => s._tag === "Mode" ? s.mode._tag : s._tag), ["Streaming", "Polling"])
-      const golem = yield* feedOver([order], "unsupported", "golem", 2)
+      const golem = yield* feedOver([order], "unsupported", false, 2)
       assert.deepStrictEqual(golem.signals.map((s) => s._tag === "Mode" ? s.mode._tag : s._tag), ["Streaming", "Manual"])
       assert.deepStrictEqual(golem.calls.filter((c) => c.op === "inspect"), [])
       // (an older Shem answers 404 for the stream: no stream there either)
-      const older = yield* feedOver([order], "not-found", "sqlite", 2)
+      const older = yield* feedOver([order], "not-found", true, 2)
       assert.strictEqual(older.signals[1]!._tag === "Mode" && older.signals[1]!.mode._tag, "Polling")
     }))
 

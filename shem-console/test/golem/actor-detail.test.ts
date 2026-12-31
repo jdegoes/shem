@@ -18,6 +18,7 @@ import { Locator, TestHost } from "effect/ui/testing"
 import * as ShemClient from "../../src/core/client.ts"
 import { copy } from "../../src/core/copy.ts"
 import { coreLayer } from "../../src/core/services.ts"
+import * as Settings from "../../src/core/settings.ts"
 import { WebActorDetail } from "../../src/web/views.ts"
 import { overIo } from "../fixture/settled.ts"
 
@@ -68,6 +69,8 @@ describe("the actor detail on a Golem server", () => {
       assert.isAtLeast(seen.filter((p) => p === path).length, 1, "the inspect, once opened")
     }).pipe(Effect.provide(Layer.suspend(() => coreLayer.pipe(
       Layer.provideMerge(ShemClient.httpTracked({ connection: { url: base, types, name: "golem" }, base, headers, fetch: fetchSeen })),
+      // (the header's pinned notes, ticket 197: this host holds its one connection and reads no files)
+      Layer.provideMerge(Settings.direct({ name: "golem", url: base, headers, types })),
       Layer.provideMerge(AtomRegistry.layer),
       Layer.provideMerge(TestHost.layer())))), Effect.scoped), 600_000)
 })

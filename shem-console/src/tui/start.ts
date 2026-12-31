@@ -1,6 +1,6 @@
 /**
  * How the terminal starts (ticket 336, guide 1 Connect's TUI line): what `shem console`'s words and the saved
- * connections (src/core/saved.ts) open. Pure: the files are read and written by main.ts (src/tui/store.ts), so a unit
+ * connections (src/core/saved.ts) open. Pure: the files are read and written by main.ts (src/shared/store.ts), so a unit
  * test runs every case without a terminal or a disk.
  *
  * 1. `--url`: that connection, named by `--name` (else `local` on loopback, else its host), its token from

@@ -69,6 +69,10 @@ const problems = (pick: Choose): ReadonlyArray<string> => {
     law("a src/web change runs parity (decision 1161's superset) and not tui", ran(c).includes("parity") && !ran(c).includes("tui"))
   }
   {
+    const c = pick({ changed: [`${P}src/shared/store.ts`], related: { unit: ["test/unit/u.test.ts"] }, tiers: TEST })
+    law("a src/shared change runs tui and parity: both hosts import it", ran(c).includes("tui") && ran(c).includes("parity"))
+  }
+  {
     const c = pick({ changed: [`${P}test/system/tui/frames.ts`], related: {}, tiers: TEST })
     law("a change to the TUI's tests runs tui", ran(c).includes("tui"))
   }
@@ -102,6 +106,8 @@ describe("--changed: the tiers a change reaches (ticket 437)", () => {
   it("the spawners' fixture joins vitest's inputs when the web console's process changed, and only then (decision 1160)", () => {
     assert.include(relatedInputs([`${P}src/core/actor-list.ts`]), SPAWNER)
     assert.include(relatedInputs([`${P}src/web/views.ts`]), SPAWNER)
+    // (#197's src/shared, the store both hosts' processes import)
+    assert.include(relatedInputs([`${P}src/shared/store.ts`]), SPAWNER)
     assert.notInclude(relatedInputs([`${P}src/tui/layout.ts`]), SPAWNER, "the web console's process runs no TUI")
     assert.notInclude(relatedInputs([`${P}test/unit/x.test.ts`, "README.md"]), SPAWNER)
     assert.deepStrictEqual(relatedInputs(["README.md", "code/shem/src/x.ts"]), [], "docs and other packages are not the console's files")
@@ -117,8 +123,8 @@ describe("--changed: the tiers a change reaches (ticket 437)", () => {
     assert.deepStrictEqual(unspawned(dirs), [])
   })
 
-  it("planted twin: a src listing with an added shared folder fails the guard", () => {
-    assert.deepStrictEqual(unspawned([...srcDirs(), "shared"]), ["shared"])
+  it("planted twin: a src listing with an added folder fails the guard", () => {
+    assert.deepStrictEqual(unspawned([...srcDirs(), "planted"]), ["planted"])
   })
 
   it("it says why: a line for the change, for each tier run and each skipped", () => {

@@ -17,8 +17,10 @@
 import { Clock, Effect, Schedule, Schema, Stream } from "effect"
 import type { Reactivity } from "effect/reactivity"
 import { Component, Subscription, UiSchema } from "effect/ui"
+import { measured } from "./actor-list.ts"
 import { ShemClient } from "./client.ts"
 import { copy } from "./copy.ts"
+import { pollsForEvents, traitsOf } from "./cost.ts"
 import { type ActorId, ShemEvent, type ShemError } from "./domain.ts"
 import { BATCH_MAX, BATCH_MS, EventTailEvents, EventTailMessage, eventTailInit, EventTailModel, reduce as reduceTail } from "./event-tail.ts"
 import { countsFollower } from "./counts-follow.ts"
@@ -94,6 +96,8 @@ export const EventsMessage = UiSchema.TaggedEnum({
   MovedToEdge: { edge: Schema.Literals(["first", "last"]) },
   RequestedOpen: {},
   ChangedViewport: { rows: Schema.Number },
+  /** The web's card, as the browser measured it (ticket 441): its width, or the cells' `ch`, in CSS pixels. */
+  MeasuredCard: { width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number) },
   // (the screen's)
   ChangedFilter: { text: Schema.String },
   Followed: { follow: Follow },
@@ -121,7 +125,9 @@ export const EventsModel = Schema.Struct({
   filter: Schema.String,
   follow: Schema.NullOr(Follow),
   /** Changes a poll saw, newest first. */
-  changes: Schema.Array(Change)
+  changes: Schema.Array(Change),
+  /** The web's card as measured (ticket 441), what `fitCard` fits the columns to; absent in the terminal. */
+  card: Schema.optional(Schema.Struct({ width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number) }))
 })
 export type EventsModel = typeof EventsModel.Type
 
@@ -162,6 +168,8 @@ export const reduce = (model: EventsModel, message: EventsMessage, types?: Reado
       const tail = capped(reduceTail(model.tail, message))
       return { ...model, tail, sincePause: tail.paused ? model.sincePause : 0 }
     }
+    case "MeasuredCard":
+      return { ...model, card: measured(model.card, message) }
     case "LostStream": case "RequestedOpen": case "ChangedViewport":
       return { ...model, tail: reduceTail(model.tail, message) }
     case "ChangedFilter": {
@@ -238,7 +246,8 @@ export const pollTurns = (watched: ReadonlyArray<ActorId>, everyMs: number): Str
 export const follow = (provider: Provider, budget: Budget = BUDGET): Stream.Stream<EventsMessage, never, ShemClient | Reactivity.Reactivity> => {
   const fallback = (e: ShemError): Stream.Stream<EventsMessage, never, ShemClient> => {
     const missing = e.kind === "not-found" ? e.message : null
-    if (provider === "golem" || provider === "cloudflare") return Stream.make(EventsMessage.Followed({ follow: Follow.Unsupported({ provider }) }))
+    // (no poll where its reads would wake every object or apply queued work: the provider's traits, decision 984)
+    if (!pollsForEvents(provider)) return Stream.make(EventsMessage.Followed({ follow: Follow.Unsupported({ provider }) }))
     return Stream.unwrap(Effect.gen(function*() {
       const { watched, more } = yield* watchList
       const plan = pollPlan(watched.length, budget)
@@ -317,7 +326,9 @@ export const eventsScreen = (model: EventsModel, types?: ReadonlyArray<string>):
   const filtered = model.filter.trim() !== ""
   const f = model.follow
   if (f !== null && f._tag === "Unsupported") {
-    const notice = f.provider === "golem"
+    // (the words for a provider whose inspect applies queued work, else for one whose listing wakes every object: its
+    //  traits, never its name, decision 984)
+    const notice = traitsOf(f.provider).inspectAsks
       ? { title: copy.events.unsupported.golem.title, text: copy.events.unsupported.golem.text, unsupported: true }
       : { title: copy.events.unsupported.cloudflare.title, text: copy.events.unsupported.cloudflare.text, unsupported: true }
     return {

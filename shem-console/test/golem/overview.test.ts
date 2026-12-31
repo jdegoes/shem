@@ -16,6 +16,7 @@ import * as ShemClient from "../../src/core/client.ts"
 import { Screen } from "../../src/core/console.ts"
 import { copy } from "../../src/core/copy.ts"
 import { coreLayer } from "../../src/core/services.ts"
+import { direct } from "../../src/core/settings.ts"
 import { WebConsole } from "../../src/web/views.ts"
 import { overIo, settledIo } from "../fixture/settled.ts"
 
@@ -81,6 +82,8 @@ describe("Overview on a Golem server past 10 000 agents", () => {
       progress("Overview says the 501 and its instead")
     }).pipe(Effect.provide(Layer.suspend(() => coreLayer.pipe(
       Layer.provideMerge(ShemClient.httpTracked({ connection: { url: base, types, name: "golem" }, base, headers })),
+      // (Connect's settings, ticket 197: this one connection, held here)
+      Layer.provideMerge(direct({ url: base, headers, types, name: "golem" })),
       Layer.provideMerge(AtomRegistry.layer),
       Layer.provideMerge(TestHost.layer())))), Effect.scoped), 3_600_000)
 })

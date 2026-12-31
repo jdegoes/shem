@@ -16,7 +16,7 @@ import { Screen } from "../../src/core/console.ts"
 import { copy } from "../../src/core/copy.ts"
 import { ShemError, type ShemEvent } from "../../src/core/domain.ts"
 import { EVENTS_CAP, EventsLogic, EventsMessage, eventsScreen, follow, rateOf, reduce, eventsInit, WATCH_MAX } from "../../src/core/events.ts"
-import { countsFollowStream, listingTraits } from "../../src/core/cost.ts"
+import { countsFollowStream, traitsOf } from "../../src/core/cost.ts"
 import { COUNTS_FOLLOW_MS, countsFollower } from "../../src/core/counts-follow.ts"
 import { sidebarOf } from "../../src/core/frame.ts"
 import { BUDGET, COUNTS, invalidations, type Provider } from "../../src/core/live.ts"
@@ -25,7 +25,8 @@ import { parse } from "../../src/core/query.ts"
 import { fitHeads, type Head, HEAD_PAD, hiddenNote } from "../../src/core/screens.ts"
 import { WebConsole } from "../../src/web/views.ts"
 import { arbitrary, coverage, enumerate, events as eventGen, type Gen } from "./generators.ts"
-import { type Call, clientOf, detail, event, worldLayer, type World } from "./harness.ts"
+import { Settings } from "../../src/core/settings.ts"
+import { type Call, clientOf, detail, event, settingsOf, worldLayer, type World } from "./harness.ts"
 
 const FULL = process.env.SHEM_CONSOLE_FULL === "1"
 const runs = FULL ? 2000 : 100
@@ -191,14 +192,15 @@ describe("Events when narrow, and the counts it keeps current (ticket 432)", () 
   it.effect("decision 1136, by the listing's traits: where a listing wakes every object or is capped, the stream reads no counts", () =>
     Effect.gen(function*() {
       for (const provider of PROVIDERS) {
-        const t = listingTraits(provider)
-        const cheap = !t.wakesEvery && t.cap === null
+        // (the listing's traits from the one table, `traitsOf`: decisions 984 and 1136)
+        const t = traitsOf(provider)
+        const cheap = !t.listWakesEach && t.listingCap === null
         assert.strictEqual(countsFollowStream(provider), cheap, provider)
         const { reads } = yield* readsWhile(provider, (tap) => Effect.gen(function*() {
           yield* tap([init(1)])
           yield* TestClock.adjust("10 millis")
         }))
-        assert.strictEqual(reads(), cheap ? 1 : 0, `${provider}: wakes every object ${t.wakesEvery}, cap ${t.cap}`)
+        assert.strictEqual(reads(), cheap ? 1 : 0, `${provider}: wakes every object ${t.listWakesEach}, cap ${t.listingCap}`)
       }
       // (both paths are reached by the providers there are)
       assert.isTrue(PROVIDERS.some((p) => countsFollowStream(p)) && PROVIDERS.some((p) => !countsFollowStream(p)))
@@ -234,7 +236,8 @@ const noStream = (world: World, provider: "effect-cluster" | "golem" | "cloudfla
 
 /** The core's services over `client` (the harness's worldLayer, with a client of the test's own). */
 const layerOf = (client: ShemClientShape) =>
-  coreLayer.pipe(Layer.provideMerge(Layer.succeed(ShemClient, client)), Layer.provideMerge(AtomRegistry.layer))
+  // (Connect's settings, ticket 197: the frame's capability map, every capability on)
+  coreLayer.pipe(Layer.provideMerge(Layer.succeed(ShemClient, client)), Layer.provideMerge(Layer.succeed(Settings, settingsOf())), Layer.provideMerge(AtomRegistry.layer))
 
 const shop = (n: number) => Array.from({ length: n }, (_, i) => ({ type: "counter", key: `create:${String(i).padStart(4, "0")}`, turn: 1 }))
 

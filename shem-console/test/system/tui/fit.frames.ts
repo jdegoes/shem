@@ -29,6 +29,7 @@ const SCREENS: Record<Screen["_tag"], { readonly start: () => Screen; readonly d
   ActorsOfType: { start: () => Screen.ActorsOfType({ type: "cart" }), drawn: /2 actors/ },
   Actor: { start: () => Screen.Actor({ type: "cart", key: cart }), drawn: /turn \d+[\s\S]*owner-/ },
   Events: { start: () => Screen.Events(), drawn: /Waiting for the first event/ },
+  Connect: { start: () => Screen.Connect(), drawn: /Connections are on the web console/ },
   // (the terminal's Overview, ticket 344: its headline once the counts are read)
   Overview: { start: () => Screen.Overview(), drawn: /5 actors on local/ }
 }

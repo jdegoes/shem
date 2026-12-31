@@ -1,7 +1,7 @@
 /**
  * `shem console`'s process, on Bun (OpenTUI's FFI needs Bun 1.3.14+ or Node 26.4+; decision 915): reads the options
  * (src/core/options.ts), the headers `shem console` hands over on a pipe (`--headers-fd`), and the saved connections
- * (src/tui/store.ts); works out what to open (src/tui/start.ts); remembers the connection it opens as the last one;
+ * (src/shared/store.ts); works out what to open (src/tui/start.ts); remembers the connection it opens as the last one;
  * and runs the console, its `ShemClient` straight to Shem with the credentials held in this process, until `q`,
  * Ctrl-C or a signal (src/tui/host.ts restores the terminal, also on a crash). With nothing to open it runs the
  * first-run screen. With `$SHEM_CONSOLE_GALLERY=1` (a developer's flag, ticket 338) it runs the component gallery on
@@ -17,7 +17,7 @@ import { TuiFirstRun } from "./first-run.ts"
 import { TuiGallery } from "./gallery.ts"
 import { runHost } from "./host.ts"
 import { type Start, startOf } from "./start.ts"
-import { readSaved, writeUser } from "./store.ts"
+import { readSaved, writeUser } from "../shared/store.ts"
 import { TuiConsole } from "./views.ts"
 
 export { clientLayer } from "./client.ts"

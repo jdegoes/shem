@@ -55,6 +55,8 @@ export const invalidations = (keys: ReadonlyArray<string>): Stream.Stream<void, 
 
 // ---------------------------------------------------------------- how a view follows its data
 
+/** The provider a connection names (decision 1013, until Shem reports it: ticket 253). Only cost.ts's table reads
+ *  it, as what each provider does (decision 984); no screen branches on it (decision 981). */
 export const Provider = Schema.Literals(["memory", "sqlite", "effect-cluster", "cloudflare", "golem", "unknown"])
 export type Provider = typeof Provider.Type
 
@@ -118,7 +120,9 @@ const polled = (watched: ReadonlyArray<ActorId>, plan: Extract<Plan, { _tag: "Po
   }))
 
 export interface FeedOptions {
-  readonly provider?: Provider | undefined
+  /** Whether the connection may be polled (default yes): no where each `inspect` wakes the actor, as on Golem. A
+   *  capability, never the provider's name (ticket 197, test/unit/no-provider-names.test.ts). */
+  readonly pollable?: boolean | undefined
   readonly budget?: Budget | undefined
 }
 
@@ -130,7 +134,7 @@ export interface FeedOptions {
 export const feed = (watched: ReadonlyArray<ActorId>, options: FeedOptions = {}): Stream.Stream<FeedSignal, never, ShemClient | Reactivity.Reactivity> => {
   const budget = options.budget ?? BUDGET
   const fallback = (): Stream.Stream<FeedSignal, never, ShemClient | Reactivity.Reactivity> => {
-    if (options.provider === "golem") return Stream.make({ _tag: "Mode", mode: Mode.Manual() })
+    if (options.pollable === false) return Stream.make({ _tag: "Mode", mode: Mode.Manual() })
     const plan = pollPlan(watched.length, budget)
     if (plan._tag === "Refused") return Stream.make({ _tag: "Mode", mode: Mode.Refused({ readsPerMinute: plan.readsPerMinute, budget: plan.budget }) })
     return Stream.concat(Stream.make({ _tag: "Mode", mode: Mode.Polling({ everyMs: plan.everyMs }) } as FeedSignal), polled(watched, plan))

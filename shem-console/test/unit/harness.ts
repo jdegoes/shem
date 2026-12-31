@@ -9,7 +9,10 @@ import { Effect, Layer, Queue, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { type Play, TestHost } from "effect/ui/testing"
+import { CAPABILITY_NAMES, type CapabilityMap, ProbeResult } from "../../src/core/capabilities.ts"
 import { ShemClient, type ShemClientShape } from "../../src/core/client.ts"
+import type { Listing } from "../../src/core/project.ts"
+import { Settings, type SettingsShape } from "../../src/core/settings.ts"
 import type { ActorDetail, ActorRow, ShemEvent } from "../../src/core/domain.ts"
 import { ShemError } from "../../src/core/domain.ts"
 import { entryOf, type LogicName } from "../harness/logics.ts"
@@ -37,9 +40,34 @@ export interface World {
   readonly slowMs?: number | undefined
   /** Where the calls are recorded: give an array to read them. */
   readonly calls?: Array<Call> | undefined
+  /** Connect's world (`Settings`): default, one given connection, `local`, serving everything. */
+  readonly settings?: SettingsShape | undefined
   /** Where the writes asked for are recorded (each refused: the unit world takes none), as `create <type>` etc. */
   readonly writes?: Array<string> | undefined
 }
+
+/** A map with every capability on, as a Shem of today on SQLite serves it but its history. */
+export const servedMap = (over: Partial<Record<CapabilityMap["capabilities"][number]["name"], "on" | "off" | "absent" | "unknown">> = {}): CapabilityMap => ({
+  source: "probed",
+  capabilities: CAPABILITY_NAMES.map((name) => ({ name, state: over[name] ?? "on", said: over[name] === "off" ? `no ${name} here` : null, instead: null }))
+})
+
+/** A listing: one given connection, `local`, and nothing saved but what `over` adds. */
+export const savedOf = (over: Partial<Listing> = {}): Listing => ({
+  connections: [{
+    name: "local", kind: "local", url: "http://127.0.0.1:7400", module: null, types: ["counter", "cart"], production: false,
+    writes: true, colour: "clay", tokenEnv: null, lastUsed: null, source: "given"
+  }],
+  notes: [], firstRun: false, userPath: "/home/.config/shem/console.json", projectPath: "/project/.shem/console.json", ...over
+})
+
+/** A `Settings` over data: what it lists and the map each probe answers. */
+export const settingsOf = (saved: Listing = savedOf(), map: CapabilityMap = servedMap()): SettingsShape => ({
+  saved: Effect.succeed(saved),
+  probe: () => Effect.succeed(ProbeResult.Probed({ map })),
+  test: () => Effect.succeed(ProbeResult.Probed({ map })),
+  add: () => Effect.succeed(saved)
+})
 
 /** An Effect answered as `outcome` says: the answer, a typed failure, an interruption, or the answer late. */
 const answered = <A>(world: World, call: Call, answer: Effect.Effect<A, ShemError>): Effect.Effect<A, ShemError> => {
@@ -84,6 +112,7 @@ const noWrites = Effect.fail(new ShemError({ kind: "unsupported", status: null, 
 export const worldLayer = (world: World) =>
   coreLayer.pipe(
     Layer.provideMerge(Layer.succeed(ShemClient, clientOf(world))),
+    Layer.provideMerge(Layer.succeed(Settings, world.settings ?? settingsOf())),
     Layer.provideMerge(AtomRegistry.layer)
   )
 

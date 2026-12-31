@@ -142,7 +142,9 @@ Layer.launch(host({
 
 Start as many runners as you like on one SQLite file, each on its own
 ports (`src/main.ts` runs the sample application:
-`node dist/src/main.js --sqlite cluster.db --port 34431 --http 8431`).
+`node dist/src/main.js --sqlite cluster.db --port 34431 --http 8431`;
+with `SHEM_CLUSTER_INSPECT_TOKEN` set, its inspection routes answer
+behind `Http.bearer` of that token, and 403 without it).
 They share the actors: whichever runner a request reaches, the cluster
 delivers it to the runner that holds the actor's shard.
 

@@ -33,6 +33,21 @@ describe("the test scripts", () => {
     assert.notMatch(text, /SHEM_CONSOLE_START_BUDGET_MS: "?\d/, "never a fixed value for every job")
   })
 
+  it("CI runs npm test and npm run properties as jobs of their own; only the Intel properties job gets 150 min (decision 1023)", () => {
+    const text = readFileSync(join(PACKAGE, "..", ".github", "workflows", "console.yml"), "utf8")
+    assert.match(text, /^\s*suite: \[test, properties\]$/m)
+    assert.match(text, /^\s*timeout-minutes: \$\{\{ matrix\.timeout \|\| 90 \}\}$/m)
+    const timeouts = [...text.matchAll(/^\s*- os: (\S+)\n\s*suite: (\S+)\n\s*timeout: (\d+)$/gm)].map((m) => [m[1], m[2], m[3]])
+    assert.deepStrictEqual(timeouts, [["macos-15-intel", "properties", "150"]])
+    // (each script's step, and properties' own dependencies, run in their own job only)
+    const gated = (step: string) => new RegExp(`- name: ${step}\\n\\s*if: matrix\\.suite == '(\\w+)'`).exec(text)?.[1]
+    assert.strictEqual(gated("npm test"), "test")
+    assert.strictEqual(gated("npm run properties"), "properties")
+    assert.strictEqual(gated("shem-cloudflare's dependencies \\(Miniflare\\)"), "properties")
+    assert.strictEqual(gated("shem-cluster's dependencies"), "properties")
+    assert.strictEqual(text.match(/run: npm (test|run properties)$/gm)!.length, 2, "each script run once")
+  })
+
   it("npm test and npm run properties run the tier runner", () => {
     assert.strictEqual(scripts.test, "node test/run.mjs")
     assert.strictEqual(scripts.properties, "node test/run.mjs --properties")

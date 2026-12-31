@@ -55,7 +55,9 @@ if (!planted) {
 }
 const [cmd, args] = planted
   ? [process.execPath, [join(PACKAGE, "test", "golem", "hog.mjs")]]
-  : [process.execPath, [join(PACKAGE, "..", "shem-golem", "scripts", "golem-server.mjs"), "--deploy", "--", "node", "../shem-console/test/golem/vitest.mjs"]]
+  // (files named after the flags run alone, `npm run golem -- test/golem/capabilities.test.ts`: ticket 197)
+  : [process.execPath, [join(PACKAGE, "..", "shem-golem", "scripts", "golem-server.mjs"), "--deploy", "--", "node", "../shem-console/test/golem/vitest.mjs",
+    ...process.argv.slice(2).filter((a) => !a.startsWith("--"))]]
 const child = spawn(cmd, args, { cwd: PACKAGE, stdio: "inherit", env: { ...process.env, PATH: `${join(PACKAGE, "node_modules", ".bin")}:${process.env.PATH}` } })
 say(`started (pid ${child.pid}); its tree is stopped past ${limitGb} GiB of RSS`)
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { try { child.kill(s) } catch { /* (gone) */ } })

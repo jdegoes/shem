@@ -312,8 +312,8 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
       h.box.key("body").style({ flexDirection: frame.agent !== null && width >= SPLIT_COLUMNS ? "row" : "column", width, height: frame.body.height }).children(
         h.box.key("main").style({ flexDirection: "row", flexGrow: 1 }).children(
           panel(h, "list", frame.list, focus === "list").children(
-            h.box.prop("visible", screen._tag !== "Events" && screen._tag !== "Overview").style({ flexDirection: "column", flexGrow: 1 }).children(
-              TuiActorList(h, { key: listed === undefined ? "actors" : `actors:${listed}`, props: { active: !typing && focus === "list" && screen._tag !== "Events" && screen._tag !== "Overview", rows, width: list.width, ...(listed === undefined ? {} : { type: listed }),
+            h.box.prop("visible", screen._tag !== "Events" && screen._tag !== "Overview" && screen._tag !== "Connect").style({ flexDirection: "column", flexGrow: 1 }).children(
+              TuiActorList(h, { key: listed === undefined ? "actors" : `actors:${listed}`, props: { active: !typing && focus === "list" && screen._tag !== "Events" && screen._tag !== "Overview" && screen._tag !== "Connect", rows, width: list.width, ...(listed === undefined ? {} : { type: listed }),
                 ...(h.props.keymap === undefined ? {} : { keymap: h.props.keymap }) },
                 // (the Actors screen's comparison and views are the web's until #345; its write keys are the frame's
                 // writes, ticket 340, as on the web)
@@ -323,6 +323,9 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
             ...(screen._tag === "Events"
               ? [TuiEventTail(h, { key: "events", props: { scope: {}, active: !typing && focus === "list", rows, width: list.width },
                   onEmit: { ...onOpen, Paused: ({ paused }: { readonly paused: boolean }) => ConsoleMessage.ChangedPause({ paused }) } })]
+              // (Connect in the terminal is #343's, over the same core Logic)
+              : screen._tag === "Connect"
+              ? [plainText(h, cell(` ${copy.tui.connectLater}`, list.width))]
               : screen._tag === "Overview"
               ? [TuiOverview(h, { key: `overview:${model.connection}`, props: { connection: model.connection, url: model.info.url, types: model.info.types,
                   active: !typing && focus === "list", rows: Math.max(3, list.height - 2), width: inner(list.width),

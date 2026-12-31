@@ -16,6 +16,7 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { InspectActor } from "../../src/core/actor-detail.ts"
 import { LoadActors } from "../../src/core/actor-list.ts"
 import { ActorCounts } from "../../src/core/frame.ts"
+import * as Settings from "../../src/core/settings.ts"
 import * as ShemClient from "../../src/core/client.ts"
 import { Screen } from "../../src/core/console.ts"
 import { clientLayer } from "../../src/tui/client.ts"
@@ -33,6 +34,7 @@ const late = ((input: RequestInfo | URL, init?: RequestInit) =>
   new Promise((go) => setTimeout(go, 400)).then(() => globalThis.fetch(input, init))) as typeof globalThis.fetch
 const layer = () =>
   coreLayer.pipe(
+    Layer.provideMerge(Settings.direct({ name: "local", url: dev.url, headers: dev.headers, types: ["counter", "cart"] })),
     Layer.provideMerge(ShemClient.httpTracked({ connection: { url: dev.url, types: ["counter", "cart"] }, base: dev.url, headers: dev.headers, fetch: late })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())

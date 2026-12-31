@@ -12,6 +12,7 @@ import * as ShemClient from "../core/client.ts"
 import type { ConnectionInfo } from "../core/domain.ts"
 import { frame } from "../core/tokens.ts"
 import { tabSession } from "./sessions.ts"
+import { settingsLayer } from "./settings-client.ts"
 import { sseEvents } from "./sse.ts"
 import { WebConsole } from "./views.ts"
 import { coreLayer } from "../core/services.ts"
@@ -56,7 +57,7 @@ const start = async () => {
     { start: session.start, connection: session.connection, connections, note: session.note, now: Date.now(), width: Math.floor(innerWidth / 8), height: Math.floor(innerHeight / ROW_PX) },
     document.getElementById("console")!
   ).pipe(
-    Layer.provide(coreLayer.pipe(Layer.provideMerge(client), Layer.provide(hostLayer))),
+    Layer.provide(coreLayer.pipe(Layer.provideMerge(Layer.merge(client, settingsLayer)), Layer.provide(hostLayer))),
     Layer.provide(AtomRegistry.layer),
     Layer.launch,
     Effect.runFork

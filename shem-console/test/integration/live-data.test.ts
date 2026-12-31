@@ -13,6 +13,7 @@ import { copy } from "../../src/core/copy.ts"
 import { Write } from "../../src/core/dialogs.ts"
 import { liveWrite } from "../../src/core/live.ts"
 import { coreLayer } from "../../src/core/services.ts"
+import * as Settings from "../../src/core/settings.ts"
 import { startStub, type Stub, tableOf } from "../fixture/capability-stub.ts"
 import { type Dev, startDev } from "../fixture/shem-dev.ts"
 import { settledIo } from "../fixture/settled.ts"
@@ -35,6 +36,7 @@ const layerAt = (url: string, seen: Array<string> = []) => {
   }) as typeof globalThis.fetch
   return coreLayer.pipe(
     Layer.provideMerge(ShemClient.httpTracked({ connection: { url, types: TYPES }, base: url, headers: dev.headers, fetch })),
+    Layer.provideMerge(Settings.direct({ name: "local", url, headers: dev.headers, types: TYPES })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())
   )
@@ -156,7 +158,7 @@ describe("with Golem's capabilities, polling is off", () => {
       const seen: Array<string> = []
       const key = yield* Effect.promise(() => keyOf("counter"))
       return yield* Effect.gen(function*() {
-        const live = yield* mount("LiveView", { type: "counter", key, provider: "golem", every: "500" })
+        const live = yield* mount("LiveView", { type: "counter", key, pollable: "false", every: "500" })
         yield* until(live, (r) => r.model.mode?._tag === "Manual" && r.queries.detail?._tag === "Success", "manual")
         assert.strictEqual(read(live).screen.indicator, copy.liveData.manual)
         assert.strictEqual(read(live).screen.note, copy.liveData.golem)

@@ -65,18 +65,40 @@ export interface Cost {
   readonly note: string
 }
 
-/** What a provider's listing does, from Shem's code above: whether each request wakes every object, and the most
- *  actors it answers before refusing (`null`: no cap). The one table each scan's cost, and what may list on its own,
- *  reads. */
-export const listingTraits = (p: Provider): { readonly wakesEvery: boolean; readonly cap: number | null } =>
-  ({ wakesEvery: p === "cloudflare", cap: p === "golem" ? GOLEM_LISTING_CAP : null })
-/** Whether the counts may read again each time a stream says an actor was created (decision 1136): only where a
- *  listing wakes nothing and has no cap; elsewhere they keep their refresh, and say their age. */
-export const countsFollowStream = (p: Provider): boolean => {
-  const t = listingTraits(p)
-  return !t.wakesEvery && t.cap === null
+/** What a provider does that a scan's cost turns on (decision 984): the one table keyed by a provider's name, read
+ *  through `traitsOf`, so no screen branches on the name (decision 981). #253's served map replaces it. */
+export interface Traits {
+  /** A listing request wakes every object of the namespace (Cloudflare's account API, then each object). */
+  readonly listWakesEach: boolean
+  /** The most actors a listing answers before it is refused (Golem's 501 past 10 000), else `null`. */
+  readonly listingCap: number | null
+  /** An `inspect` wakes the actor. */
+  readonly inspectWakes: boolean
+  /** An `inspect` applies queued work (Golem's update, decision 514), so it is asked first and never polled. */
+  readonly inspectAsks: boolean
 }
-const wakesEach = (p: Provider) => listingTraits(p).wakesEvery
+const STORE: Traits = { listWakesEach: false, listingCap: null, inspectWakes: false, inspectAsks: false }
+export const TRAITS: Readonly<Record<Provider, Traits>> = {
+  memory: STORE, sqlite: STORE, "effect-cluster": STORE, unknown: STORE,
+  cloudflare: { listWakesEach: true, listingCap: null, inspectWakes: true, inspectAsks: false },
+  golem: { listWakesEach: false, listingCap: GOLEM_LISTING_CAP, inspectWakes: true, inspectAsks: true }
+}
+/** The traits of `provider` (unnamed: a store that wakes nothing, decision 1013). */
+export const traitsOf = (provider: Provider | undefined): Traits => TRAITS[provider ?? "unknown"]
+/** Whether the Events screen may follow a connection with no event stream by polling inspect of its listed actors
+ *  (ticket 221): not where a listing wakes every object, nor where an inspect applies queued work (decision 984). */
+export const pollsForEvents = (provider: Provider | undefined): boolean => {
+  const t = traitsOf(provider)
+  return !t.listWakesEach && !t.inspectAsks
+}
+/** Whether the counts may read again each time a stream says an actor was created (decision 1136): only where a
+ *  listing wakes nothing and has no cap; elsewhere they keep their refresh, and say their age. Ticket 432's
+ *  `listingTraits` is folded into `traitsOf` here (decisions 984 and 1136): one table. */
+export const countsFollowStream = (p: Provider | undefined): boolean => {
+  const t = traitsOf(p)
+  return !t.listWakesEach && t.listingCap === null
+}
+const wakesEach = (p: Provider) => traitsOf(p).listWakesEach
 const pagesOf = (counts: ReadonlyArray<number> | undefined, types: number): number | null =>
   counts === undefined ? null : counts.reduce((a, n) => a + Math.max(1, Math.ceil(n / PAGE_LIMIT)), 0) + Math.max(0, types - counts.length)
 const sum = (xs: ReadonlyArray<number> | undefined) => xs === undefined ? null : xs.reduce((a, b) => a + b, 0)
@@ -87,7 +109,7 @@ const listing = (c: CostContext): { readonly requests: number | null; readonly w
   const total = sum(c.actors)
   const requests = pages ?? (c.types === 0 ? 0 : null)
   if (wakesEach(c.provider)) return { requests, wakes: requests === null || total === null ? null : requests * total, capped: false }
-  const cap = listingTraits(c.provider).cap
+  const cap = traitsOf(c.provider).listingCap
   return { requests, wakes: 0, capped: cap !== null && total !== null && total > cap }
 }
 
@@ -126,14 +148,14 @@ export const costOf = (scan: Scan, context: CostContext): Cost => {
     }
     case "polling": {
       const n = context.watched ?? sum(context.actors) ?? 0
-      if (p === "golem") return { ...base, requests: 0, wakes: 0, perMinute: 0, continuous: false, refused: true, note: copy.liveData.golem }
+      if (traitsOf(p).inspectAsks) return { ...base, requests: 0, wakes: 0, perMinute: 0, continuous: false, refused: true, note: copy.liveData.golem }
       const plan = pollPlan(n, context.budget ?? BUDGET)
       if (plan._tag === "Refused") return { ...base, requests: n, wakes: wakesEach(p) ? n : 0, perMinute: 0, continuous: false, refused: true, note: copy.liveData.refused(plan.readsPerMinute, plan.budget) }
       return { ...base, requests: n, wakes: wakesEach(p) ? n : 0, perMinute: plan.readsPerMinute, note: copy.liveData.polling(plan.everyMs / 1000) }
     }
     case "agent": {
       if (context.tool === "inspect")
-        return { ...base, requests: 1, wakes: p === "cloudflare" || p === "golem" ? 1 : 0, perMinute: 0, ask: p === "golem", continuous: false, note: p === "golem" ? C.agent.golemInspect : C.agent.inspect }
+        return { ...base, requests: 1, wakes: traitsOf(p).inspectWakes ? 1 : 0, perMinute: 0, ask: traitsOf(p).inspectAsks, continuous: false, note: traitsOf(p).inspectAsks ? C.agent.golemInspect : C.agent.inspect }
       const l = listing(context)
       return { ...base, ...l, perMinute: 0, ask: wakesEach(p), continuous: false, refused: l.capped, note: l.capped ? C.golemCapped(GOLEM_LISTING_CAP) : C.agent.list(l.requests) }
     }

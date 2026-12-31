@@ -38,6 +38,8 @@ export const Screen = UiSchema.TaggedEnum({
    *  host that reads only `tab` shows State: build one with `actorScreen`, never both by hand. */
   Actor: { type: Schema.String, key: Schema.String, tab: Schema.optional(Tab), at: Schema.optional(DetailTab), compare: Schema.optional(Schema.String) },
   Events: {},
+  /** Connect (guide §1): the connections, the capability map, the form. */
+  Connect: {},
   /** The connection at a glance (C4, ticket 198). */
   Overview: {}
 })

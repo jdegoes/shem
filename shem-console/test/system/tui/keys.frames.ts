@@ -12,6 +12,11 @@ import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
 import { join } from "node:path"
 import { Effect, Layer } from "effect"
+import { AtomRegistry } from "effect/reactivity"
+import { NO_TIME } from "../../../src/core/capabilities.ts"
+import * as ShemClient from "../../../src/core/client.ts"
+import { coreLayer } from "../../../src/core/services.ts"
+import * as Settings from "../../../src/core/settings.ts"
 import { Screen } from "../../../src/core/console.ts"
 import { copy } from "../../../src/core/copy.ts"
 import type { ConnectionInfo } from "../../../src/core/domain.ts"
@@ -26,12 +31,27 @@ beforeAll(async () => { fx = await startTuiFixture({ gated: true, seed: { counte
 afterAll(async () => { await fx?.stop() }, 30_000)
 
 const sent: Array<string> = []
-const counting = ((input: string | URL | Request, init?: RequestInit) => {
+/** Every request's path and query, GETs too: the read-only case waits on the probe's last GET. */
+const asked: Array<string> = []
+// (a read-write connection's capability map, ticket 197, sends one non-GET unasked, its writes probe: a `POST /` with
+// a `Trigger-At` that is no time, which every router refuses with 400 before it writes anything; on a read-write
+// layer that one is not counted, and any other request still is. A read-only layer counts every non-GET: it sends
+// none, the probe included, decision 985)
+const probing = (input: string | URL | Request, init?: RequestInit) =>
+  new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get("trigger-at") === NO_TIME
+const counting = (readOnly: boolean) => ((input: string | URL | Request, init?: RequestInit) => {
   const method = init?.method ?? (input instanceof Request ? input.method : "GET")
-  if (method !== "GET") sent.push(`${method} ${new URL(String(input instanceof Request ? input.url : input)).pathname}`)
+  const url = new URL(String(input instanceof Request ? input.url : input))
+  asked.push(`${method} ${url.pathname}${url.search}`)
+  if (method !== "GET" && (readOnly || !probing(input, init))) sent.push(`${method} ${url.pathname}`)
   return globalThis.fetch(input, init)
 }) as typeof globalThis.fetch
-const layerFor = (readOnly: boolean) => clientLayer({ url: fx.dev.url, types: fx.dev.types, headers: fx.dev.headers, readOnly, fetch: counting })
+const layerFor = (readOnly: boolean) => clientLayer({ url: fx.dev.url, types: fx.dev.types, headers: fx.dev.headers, readOnly, fetch: counting(readOnly) })
+/** Planted (decision 985): a read-only client whose map still sends the writes probe, as before the fix. */
+const plantedLayer = () => coreLayer.pipe(
+  Layer.provideMerge(ShemClient.httpTracked({ connection: { url: fx.dev.url, types: fx.dev.types, name: "local", readOnly: true }, base: fx.dev.url, headers: fx.dev.headers, fetch: counting(true) })),
+  Layer.provideMerge(Settings.direct({ name: "local", url: fx.dev.url, headers: fx.dev.headers, types: fx.dev.types, fetch: counting(true), writes: false })),
+  Layer.provideMerge(AtomRegistry.layer))
 const run = <A>(readOnly: boolean, body: Effect.Effect<A, any, any>) =>
   Effect.runPromise(body.pipe(Effect.provide(layerFor(readOnly) as Layer.Layer<any>), Effect.scoped) as Effect.Effect<A>)
 const local = (writes: boolean): ConnectionInfo => ({ name: "local", url: fx.dev.url, types: [...fx.dev.types], production: false, ...(writes ? {} : { writes: false }) })
@@ -121,6 +141,34 @@ for (const writes of [true, false]) {
     assert.deepStrictEqual(actors(), before, "no new actor")
   }, 120_000)
 }
+
+/** A read-only frame mounted over `layer`, left until its capability map's last GET (`/?events`, asked after
+ *  `/?calls`) has gone and a writes probe would have followed; the non-GETs it sent. */
+const readOnlyFrame = async (layer: Layer.Layer<any>) => {
+  sent.length = 0
+  asked.length = 0
+  await Effect.runPromise(Effect.gen(function*() {
+    const f = yield* mountFrames({ width: 120, height: 30, start: [Screen.ActorsOfType({ type: "counter" })], connection: local(false) })
+    yield* f.until((s) => s.includes("connected"), "the screen")
+    const probed = () => {
+      const calls = asked.findIndex((a) => a.startsWith("GET /?calls"))
+      return calls >= 0 && asked.slice(calls).some((a) => a.startsWith("GET /?events"))
+    }
+    for (let i = 0; i < 300 && !probed(); i++) yield* Effect.sleep("50 millis")
+    assert.ok(probed(), `the map was probed: ${asked.join(", ")}`)
+    // (the writes probe, where it is sent, follows the events GET at once)
+    yield* Effect.sleep("1 second")
+  }).pipe(Effect.provide(layer), Effect.scoped) as Effect.Effect<void>)
+  return [...sent]
+}
+
+test("a read-only frame sends no request but GETs, its capability map's included (decision 985)", async () => {
+  assert.deepStrictEqual(await readOnlyFrame(layerFor(true) as Layer.Layer<any>), [], "no non-GET from a read-only console")
+}, 60_000)
+
+test("planted: a read-only frame whose map still probes writes is caught (decision 985)", async () => {
+  assert.deepStrictEqual(await readOnlyFrame(plantedLayer() as Layer.Layer<any>), ["POST /"], "the check sees the probe's POST")
+}, 60_000)
 
 // (the mock's flows: each key they press is the terminal's today, typed text, a palette word, or named here with the
 // ticket that brings the view it acts in)

@@ -957,6 +957,50 @@ Esc brings the list back with its cursor. Below 1 200 px wide the
 breadcrumb and search fold behind `⋯`, and the agent panel opens over
 the content.
 
+### Connect: your connections, and what each serves
+
+`:connect` (or the switcher's Connections link, or `/connect`) opens
+Connect in the web console. It lists the connection you started on,
+the modules it hosts, and your saved connections and the project's
+(`.shem/console.json`), yours first, each name once. `j` and `k` move;
+Enter shows what a connection serves, and Enter again opens it in this
+tab; `n` adds one; `R` asks again.
+
+```json
+{
+  "connections": [
+    { "name": "staging", "url": "https://staging.shop.example",
+      "types": ["order"], "tokenEnv": "SHOP_STAGING_TOKEN" }
+  ],
+  "notes": [
+    { "target": { "type": "order" }, "text": "over $500 waits for review" }
+  ]
+}
+```
+
+A connection names its token's environment variable, never the token,
+and a file that holds a token is refused. Adding one from Connect asks
+it first (Test), then saves it in your file; a module served in memory
+is held for this run only. Writes stay off until you turn them on.
+
+What a connection serves is its capability map: the list, one actor,
+its history, calls, events and writes, each on, off (in Shem's own
+words, with what to use instead), or not a route in this Shem, which
+Connect names before you open an older Shem. Each screen decides what
+to show from the map, never from the provider's name. Until Shem lists
+what it serves, Connect asks each route once and marks the map
+"probed". A token whose writes are refused shows as a reader's. A
+read-only connection (`--read-only`, or saved with writes off) sends
+nothing but GETs: its writes are not asked, and show as off
+(read-only). On Golem, where an inspect applies an agent's queued
+update first, the map inspects no actor, so its inspect and history
+are not asked. A connection that cannot connect says why, and which
+request met it.
+
+The project file's `notes` pin a note on an actor type, or one actor
+(`"key"`): it shows in that actor's header. The console never writes
+the project file; a team pins a note by committing it.
+
 ### The actor detail: its header, its trouble, and Golem
 
 An actor's detail starts with a header: its status, its id (with a

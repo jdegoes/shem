@@ -42,6 +42,7 @@ import { RESTART_HEADER } from "../core/domain.ts"
 import type { Provider } from "../core/live.ts"
 import { FEED_DEFAULTS, type FeedOptions, feeds } from "./feeds.ts"
 import { host, type Hosted, type HostedSpec } from "./hosted.ts"
+import { connectBackend, type SettingsPlace } from "./connect-backend.ts"
 import { duplicateNames, type Held, heldFor, identityAt, infosOf, redact, secretsOf, targetOf } from "./sessions.ts"
 import { fontFiles, stylesheet } from "./style.ts"
 import { readViews, viewsOf, writeViews } from "./views-file.ts"
@@ -74,6 +75,9 @@ export interface ServerOptions {
   readonly viewsFile?: string | undefined
   /** The live views' bounds (feeds.ts); tests shrink them. */
   readonly feeds?: Partial<FeedOptions> | undefined
+  /** Where Connect reads the user's and the project's files and writes the user's (connect-backend.ts): `shem
+   *  console --web` passes its environment and working folder; without it (a test's backend) none is touched. */
+  readonly settings?: SettingsPlace | undefined
 }
 
 export interface Running {
@@ -131,11 +135,13 @@ export const start = async (options: ServerOptions): Promise<Running> => {
     ...(options.connections ?? [])
   ]
   // (every secret the backend holds: kept out of what it hosts, and redacted from what the model sees and says)
-  const secrets = secretsOf(given, options.model?.key)
+  const secrets = [...secretsOf(given, options.model?.key)]
+  // (and, later, those Connect hosts for a module added from its form: all stopped with the backend)
   const hosted: Array<Hosted> = []
   const stopHosted = () => Promise.all(hosted.map((h) => h.stop()))
   try { for (const spec of options.hosted ?? []) hosted.push(await host(spec, secrets)) } catch (e) { await stopHosted(); throw e }
-  const held: readonly [Held, ...Array<Held>] = [...given, ...hosted.filter((h) => h.spec.role !== "whatif").map((h) => h.held)]
+  // (Connect appends to it: a connection added from its form, a saved one the first time a tab names it)
+  const held: [Held, ...Array<Held>] = [...given, ...hosted.filter((h) => h.spec.role !== "whatif").map((h) => h.held)]
   const twice = duplicateNames(held)
   if (twice.length > 0) { await stopHosted(); throw new Error(copy.web.backend.sameName(twice)) }
   const roles = new Map(hosted.map((h) => [h.spec.name, h.spec.role ?? "connection"] as const))
@@ -144,6 +150,10 @@ export const start = async (options: ServerOptions): Promise<Running> => {
   const listed = await Promise.all(infosOf(held).map(async (c, i) =>
     ({ ...c, role: roles.get(c.name) ?? "connection", ...(await identityAt(held[i]!.headers, user)) })))
   const whatIf = hosted.find((h) => h.spec.role === "whatif")
+  const connect = connectBackend({
+    held, given: held.length, hosted, secrets,
+    sources: new Map(hosted.filter((h) => h.spec.role === undefined || h.spec.role === "connection").map((h) => [h.spec.name, "hosted"] as const))
+  }, options.settings)
   const live = feeds({ ...FEED_DEFAULTS, ...options.feeds })
   let port = options.port
   const hosts = () => new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`])
@@ -288,6 +298,8 @@ export const start = async (options: ServerOptions): Promise<Running> => {
     const session = cookieOf(req, cookie)
     if (session === undefined || !sameSecret(session, secret)) return refuse(res, 401, copy.web.backend.noSession)
     const target = targetOf(url.pathname, url.search)
+    if (url.pathname === "/console/settings" || url.pathname.startsWith("/console/settings/"))
+      return void connect.route(req, res, url, () => bodyOf(req)).then((done) => { if (!done) refuse(res, 404, copy.web.backend.connect.noRoute) })
     if (url.pathname === "/console/views") return void views(req, res)
     if (req.method === "POST") {
       if (url.pathname === "/console/model") return void model(req, res)
@@ -298,15 +310,18 @@ export const start = async (options: ServerOptions): Promise<Running> => {
     if (url.pathname === "/console.css") return send(res, 200, "text/css; charset=utf-8", stylesheet)
     const font = fontsByPath.get(url.pathname)
     if (font !== undefined) return send(res, 200, "font/woff2", font)
-    if (url.pathname === "/console/connections") return send(res, 200, "application/json", JSON.stringify(listed))
+    if (url.pathname === "/console/connections") return send(res, 200, "application/json", JSON.stringify(connect.infos(listed)))
     if (url.pathname === "/console/connection") {
-      const named = heldFor(held, url.searchParams.get("connection") ?? undefined)
-      return named === undefined ? refuse(res, 404, copy.web.backend.noConnection(url.searchParams.get("connection")!))
+      const name = url.searchParams.get("connection") ?? undefined
+      const named = connect.resolve(name)
+      if (named === null) return refuse(res, 401, copy.web.backend.connect.noToken(connect.tokenEnvOf(name!) ?? ""))
+      return named === undefined ? refuse(res, 404, copy.web.backend.noConnection(name!))
         : send(res, 200, "application/json", JSON.stringify(listed.find((c) => c.name === conn(named).name) ?? conn(named)))
     }
     if (url.pathname === "/console/jobs" || url.pathname.startsWith("/console/jobs/")) return refuse(res, 501, copy.web.backend.notServed(copy.web.backend.served.jobs))
     if (target !== undefined) {
-      const to = heldFor(held, target.connection)
+      const to = connect.resolve(target.connection)
+      if (to === null) return refuse(res, 401, copy.web.backend.connect.noToken(connect.tokenEnvOf(target.connection!) ?? ""))
       if (to === undefined) return refuse(res, 404, copy.web.backend.noConnection(target.connection!))
       if (target.kind === "events") return live.follow(req, res, to, conn(to).name, target.query)
       return void proxy(req, res, to, target.route)

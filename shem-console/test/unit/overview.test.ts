@@ -186,7 +186,7 @@ describe("Overview: defects from the events stream, and its keys", () => {
   it.effect("the frame: :overview and the sidebar's Overview open it, marked current there", () =>
     Effect.gen(function*() {
       const s = yield* Story.make(ConsoleLogic, { start: [Screen.Actors({})] as const, width: 180, height: 40 })
-      s.keepPending("counts")
+      s.keepPending("counts").keepPending("capabilities")
       s.resolve(LoadViews, ViewsMessage.LoadedViews({ views: [] }))
       s.send(ConsoleMessage.OpenedPalette()).send(ConsoleMessage.ChangedPalette({ text: "overview" })).send(ConsoleMessage.SubmittedPalette())
       assert.strictEqual(top(s.model)._tag, "Overview")

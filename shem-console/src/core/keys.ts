@@ -7,6 +7,7 @@ import { ActorDetailMessage } from "./actor-detail.ts"
 import { ActorListMessage } from "./actor-list.ts"
 import { CompareMessage } from "./compare.ts"
 import { GalleryMessage, TableMessage, TreeMessage } from "./components.ts"
+import { ConnectMessage } from "./connect.ts"
 import { ConsoleMessage } from "./console.ts"
 import { EventTailMessage } from "./event-tail.ts"
 import { LiveViewMessage } from "./live-view.ts"
@@ -120,6 +121,17 @@ export const tailKeys: ReadonlyArray<Row<EventTailMessage>> = [
   { key: "g", message: EventTailMessage.MovedToEdge({ edge: "first" }) },
   { key: "G", message: EventTailMessage.MovedToEdge({ edge: "last" }) },
   { key: "enter", message: EventTailMessage.RequestedOpen() }
+]
+
+/** Connect's keys (guide §1): `n` opens the form (Connect only), Enter shows a connection's map and then opens it. */
+export const connectKeys: ReadonlyArray<Row<ConnectMessage>> = [
+  { key: "down", message: ConnectMessage.MovedCursor({ by: 1 }) },
+  { key: "j", message: ConnectMessage.MovedCursor({ by: 1 }) },
+  { key: "up", message: ConnectMessage.MovedCursor({ by: -1 }) },
+  { key: "k", message: ConnectMessage.MovedCursor({ by: -1 }) },
+  { key: "enter", message: ConnectMessage.RequestedOpen() },
+  { key: "n", message: ConnectMessage.RequestedNew() },
+  { key: "R", message: ConnectMessage.RequestedRefresh() }
 ]
 
 /** The query bar's keys: they act while its field has the focus (every other key is typed into it). */

@@ -18,14 +18,30 @@ export interface WebConsole {
 }
 
 /** `shem console --web --json` over `dev` (or anything with a URL and a token: the capability stub in front of one),
- *  once it prints its URL; `more.env` adds to its environment (`$SHEM_CONSOLE_CONNECTIONS`, ticket 191). Its module
- *  is the one `dev` serves (`dev.app`: the shop's over a shop seed, ticket 414), else the test app. */
-export const startWebConsole = async (dev: Pick<Dev, "url" | "token"> & { readonly app?: string | undefined }, more: { readonly env?: Readonly<Record<string, string>> } = {}): Promise<WebConsole> => {
+ *  once it prints its URL; `more.env` adds to its environment (`$SHEM_CONSOLE_CONNECTIONS`, ticket 191), `more.cwd`
+ *  is the folder it runs in (whose `.shem/console.json` is the project file Connect reads, ticket 197). Its user's
+ *  file is in a folder of its own (`$SHEM_CONSOLE_HOME`, removed at stop), never the user's own, unless `more.env`
+ *  names one. Its module is the one `dev` serves (`dev.app`: the shop's over a shop seed, ticket 414), else the test
+ *  app. */
+export const startWebConsole = async (
+  dev: Pick<Dev, "url" | "token"> & { readonly app?: string | undefined },
+  more: { readonly env?: Readonly<Record<string, string>>; readonly cwd?: string } = {}
+): Promise<WebConsole> => {
   const args = [SHEM_BIN, "console", "--web", "--json", "--app", dev.app ?? APP, "--url", dev.url,
     ...(dev.token === undefined ? [] : ["-H", `Authorization: Bearer ${dev.token}`])]
-  // (its saved views in a folder of its own, removed when it stops: a test never writes the user's file, ticket 200)
+  // (its connections and saved views in folders of its own, removed when it stops: a test never writes the user's
+  //  files, tickets 197 and 200)
+  const home = more.env?.SHEM_CONSOLE_HOME === undefined ? mkdtempSync(join(tmpdir(), "shem-console-home-")) : undefined
   const views = mkdtempSync(join(tmpdir(), "shem-console-views-"))
-  const tethered = spawnTethered(args, { cwd: PACKAGE, env: { ...process.env, SHEM_CONSOLE: PACKAGE, SHEM_CONSOLE_VIEWS: join(views, "console-views.json"), ...more.env } })
+  const tethered = spawnTethered(args, {
+    cwd: more.cwd ?? PACKAGE, ...(home === undefined ? {} : { dir: home }),
+    env: { ...process.env, SHEM_CONSOLE: PACKAGE, ...(home === undefined ? {} : { SHEM_CONSOLE_HOME: home }), SHEM_CONSOLE_VIEWS: join(views, "console-views.json"), ...more.env }
+  })
+  const stop = async () => {
+    await tethered.stop()
+    if (home !== undefined) rmSync(home, { recursive: true, force: true })
+    rmSync(views, { recursive: true, force: true })
+  }
   const child = tethered.child
   let out = "", err = ""
   child.stdout!.on("data", (b) => { out += b })
@@ -38,6 +54,6 @@ export const startWebConsole = async (dev: Pick<Dev, "url" | "token"> & { readon
       if (line !== undefined) { clearTimeout(timer); resolve(JSON.parse(line) as { url: string; origin: string }) }
     })
   })
-  return { ...opened, pid: child.pid!, log: () => `${out}\n${err}`, stop: async () => { await tethered.stop(); rmSync(views, { recursive: true, force: true }) },
+  return { ...opened, pid: child.pid!, log: () => `${out}\n${err}`, stop,
     recorded: () => ({ console: tethered.server, backend: descendants(child.pid!).map(procOf) }) }
 }

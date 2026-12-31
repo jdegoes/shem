@@ -9,7 +9,7 @@ import { conn, defaultName } from "../../src/core/connections.ts"
 import { copy } from "../../src/core/copy.ts"
 
 const PACKAGE = join(import.meta.dirname, "..", "..")
-const DIRS = ["src/core", "src/web", "src/tui"] as const
+const DIRS = ["src/core", "src/web", "src/tui", "src/shared"] as const
 const sources = DIRS.flatMap((dir) =>
   readdirSync(join(PACKAGE, dir)).filter((f) => f.endsWith(".ts") && f !== "copy.ts").map((f) => {
     let text = readFileSync(join(PACKAGE, dir, f), "utf8")
@@ -57,7 +57,8 @@ describe("the copy catalogue", () => {
   it("and every other key is the core's, or both hosts': none is one host's without the mark", () => {
     const unmarked = ALL.filter((p) => p[0] !== "web" && p[0] !== "tui").filter((p) => {
       const dirs = new Set(usersOf(p).map((u) => u.dir))
-      return !dirs.has("src/core") && !(dirs.has("src/web") && dirs.has("src/tui"))
+      // (src/shared is both hosts' processes': the files on disk, ticket 197)
+      return !dirs.has("src/core") && !dirs.has("src/shared") && !(dirs.has("src/web") && dirs.has("src/tui"))
     }).map((p) => `${p.join(".")} (${usersOf(p).map((u) => u.file).join(", ")})`)
     assert.deepStrictEqual(unmarked, [])
   })

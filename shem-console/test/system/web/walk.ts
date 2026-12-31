@@ -306,3 +306,4 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
     close: async () => { await browser.close(); if (options.servers === undefined) await servers.stop() }
   }
 }
+

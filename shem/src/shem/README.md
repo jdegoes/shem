@@ -3295,6 +3295,50 @@ shem skill --path                              # the skill for coding agents' fo
     until the job service exists;
   - exits when the `shem console` that started it is gone, even killed.
 
+  The web console's Connect (ticket 197, C1 to C3; `:connect`, the
+  switcher's Connections link, or `/connect`) lists every connection:
+  the one it was started on and `$SHEM_CONSOLE_CONNECTIONS`', the
+  modules it hosts, then the saved ones, yours before the project's,
+  each name once. Each card shows where it is, where it is saved, when
+  it was last used and whether its writes are on. `j`/`k` move, Enter
+  shows a connection's capability map and Enter again opens it in the
+  tab, `n` opens the form, `R` asks again. A first run (nothing saved)
+  offers the Shem found on this machine and opens the form:
+  - **add a connection:** a URL, a local `shem dev`, or a module served
+    in memory for this run (never saved). A URL names its actor types,
+    its token's environment variable (never the token; the server reads
+    it), a colour band, writes (off until turned on) and production (on
+    for any URL off this machine). Test asks it first; Add saves it in
+    your file. A file that holds a token is refused, never read;
+  - **the capability map (C2):** what the connection serves, asked once
+    per route (`list`, `inspect`, `history`, `calls`, `events`,
+    `writes`): on, off in Shem's own words with what to use instead
+    (a 501), not a route in this Shem (an older one: Connect names what
+    it lacks before you open it), or not asked. Until Shem lists what it
+    serves (ticket 253) the map is probed from today's routes and marked
+    "probed". Every screen decides what to show from the map, never from
+    the provider's name. A token whose writes Shem refuses (401, 403) is
+    shown as a reader's: writes cannot be turned on. A read-only
+    connection (`--read-only`, or saved with writes off) sends nothing
+    but GETs, so its writes are not asked and show as off (read-only).
+    On Golem, where an inspect applies an agent's queued update first,
+    the map inspects no actor: its inspect and history are not asked;
+  - **a connection that cannot connect** says why, with the request that
+    met it: no answer, the token refused, inspection off, or not a Shem
+    answer;
+  - **pinned notes (C3):** the project file's `notes`, `[{"target":
+    {"type", "key"}, "text", "by", "at"}]`, show in the header of the
+    actor they name, or of every actor of a type. The console reads the
+    project file and never writes it: a team pins a note by committing
+    it.
+
+  The server answers Connect at `GET /console/settings` (the listing),
+  `GET /console/settings/probe?connection=<name>` (a map), and `POST
+  /console/settings/test` and `/console/settings/add` with `{"spec":
+  {"name", "kind", "url", "module", "types", "tokenEnv", "colour",
+  "writes", "production"}}`. A saved connection is held, its token read
+  from its variable, the first time a tab names it.
+
   The console's lists filter with one query language (ticket 199, C6),
   parsed, printed, completed and evaluated in its core, so both hosts
   read a query alike; its canonical text is what saved views, job ids

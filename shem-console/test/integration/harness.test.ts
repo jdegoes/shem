@@ -10,6 +10,7 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { InspectActor } from "../../src/core/actor-detail.ts"
 import { LoadActors } from "../../src/core/actor-list.ts"
 import { ActorCounts } from "../../src/core/frame.ts"
+import * as Settings from "../../src/core/settings.ts"
 import * as ShemClient from "../../src/core/client.ts"
 import { HarnessTui } from "../harness/tui.ts"
 import { HarnessWeb } from "../harness/web.ts"
@@ -25,6 +26,7 @@ afterAll(async () => { await dev?.stop() }, 30_000)
 
 const layer = () =>
   coreLayer.pipe(
+    Layer.provideMerge(Settings.direct({ name: "local", url: dev.url, headers: dev.headers, types: ["counter", "cart"] })),
     Layer.provideMerge(ShemClient.httpTracked({ connection: { url: dev.url, types: TYPES }, base: dev.url, headers: dev.headers })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())

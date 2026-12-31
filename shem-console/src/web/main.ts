@@ -22,7 +22,7 @@ const main = async () => {
     throw e
   }
   let running
-  try { running = await start({ ...options, ...web, viewsFile: viewsFile(process.env) }) } catch (e) {
+  try { running = await start({ ...options, ...web, viewsFile: viewsFile(process.env), settings: { env: process.env, cwd: process.cwd() } }) } catch (e) {
     console.error(copy.web.process.couldNotListen((e as Error).message))
     process.exit(3)
   }

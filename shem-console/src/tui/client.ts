@@ -6,7 +6,9 @@
 import { Layer } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import * as ShemClient from "../core/client.ts"
+import { conn } from "../core/connections.ts"
 import { coreLayer } from "../core/services.ts"
+import * as Settings from "../core/settings.ts"
 
 export const clientLayer = (options: ShemClient.Connection & { readonly headers: Readonly<Record<string, string>>; readonly fetch?: typeof globalThis.fetch | undefined }) =>
   coreLayer.pipe(
@@ -15,6 +17,12 @@ export const clientLayer = (options: ShemClient.Connection & { readonly headers:
       base: options.url,
       headers: options.headers,
       fetch: options.fetch
+    })),
+    // (the terminal holds its one connection: it probes that one itself, and keeps no files until #343)
+    // (read-only: its probe sends only GETs, decision 985)
+    Layer.provideMerge(Settings.direct({
+      name: conn(options).name, url: options.url, headers: options.headers, types: options.types, fetch: options.fetch,
+      readOnly: options.readOnly, writes: options.readOnly === true ? false : undefined, provider: options.provider
     })),
     Layer.provideMerge(AtomRegistry.layer)
   )

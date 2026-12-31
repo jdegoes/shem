@@ -16,6 +16,7 @@ import { copy } from "../../src/core/copy.ts"
 import type { ConnectionInfo } from "../../src/core/domain.ts"
 import { ActorCounts, fingerprint } from "../../src/core/frame.ts"
 import { type Running, start } from "../../src/web/server.ts"
+import { settingsLayerAt } from "../../src/web/settings-client.ts"
 import { WebConsole } from "../../src/web/views.ts"
 import { type Dev, startDev } from "../fixture/shem-dev.ts"
 import { overIo, settledIo } from "../fixture/settled.ts"
@@ -46,6 +47,7 @@ const session = async (web: Running) => {
 const layerThrough = (web: Running, cookie: string, connection: ConnectionInfo) =>
   coreLayer.pipe(
     Layer.provideMerge(ShemClient.httpTracked({ connection, base: `${web.origin}/connections/${encodeURIComponent(connection.name)}/shem`, headers: { cookie } })),
+    Layer.provideMerge(settingsLayerAt({ base: web.origin, headers: { cookie } })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())
   )

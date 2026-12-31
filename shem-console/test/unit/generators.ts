@@ -346,7 +346,7 @@ export const connections: Gen<typeof CONNECTION_CLASSES[number], ConnectionInfo>
   classOf: (c) => c.production ? "production" : c.types.length === 0 ? "no-types" : /[/?#% ]/.test(c.name) ? "reserved-name" : c.name === "local" ? "local" : "named"
 }
 
-export const ROUTE_CLASSES = ["list", "type-list", "events", "overview", "actor-state", "actor-events", "reserved-key", "reserved-connection"] as const
+export const ROUTE_CLASSES = ["list", "type-list", "events", "overview", "connect", "actor-state", "actor-events", "reserved-key", "reserved-connection"] as const
 export const routes: Gen<typeof ROUTE_CLASSES[number], Route> = {
   name: "routes",
   classes: ROUTE_CLASSES,
@@ -359,6 +359,7 @@ export const routes: Gen<typeof ROUTE_CLASSES[number], Route> = {
       case "list": return { connection, screen: Screen.Actors({}) }
       case "type-list": return { connection, screen: Screen.ActorsOfType({ type: seed % 2 === 0 ? type : `odd/type ?#%${seed}` }) }
       case "events": return { connection, screen: Screen.Events() }
+      case "connect": return { connection, screen: Screen.Connect() }
       case "overview": return { connection, screen: Screen.Overview() }
       case "actor-state": return { connection, screen: Screen.Actor({ type, key: plainKey }) }
       case "actor-events": return { connection, screen: Screen.Actor({ type, key: plainKey, tab: "events" }) }
@@ -369,6 +370,7 @@ export const routes: Gen<typeof ROUTE_CLASSES[number], Route> = {
   classOf: (r) =>
     /[/?#% ]/.test(r.connection) ? "reserved-connection"
       : r.screen._tag === "Actors" ? "list" : r.screen._tag === "ActorsOfType" ? "type-list" : r.screen._tag === "Events" ? "events" : r.screen._tag === "Overview" ? "overview"
+      : r.screen._tag === "Connect" ? "connect"
       : /[^\u0000-\u007f]|[/?#% ']/.test(r.screen.key) ? "reserved-key"
       : r.screen.tab === "events" ? "actor-events" : "actor-state"
 }

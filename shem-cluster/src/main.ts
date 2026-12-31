@@ -7,10 +7,13 @@
  * Start as many as you like on one SQLite file (each with its own ports):
  * they share the actors. `--admin` adds a port the end-to-end test asks
  * which runner holds an entity (`GET /owner/<entity type>/<entity id>`).
+ * `$SHEM_CLUSTER_INSPECT_TOKEN` turns the inspection routes on behind that
+ * bearer token (decision 496); without it they answer 403.
  */
 import { createServer } from "node:http"
 import { guardKeepAlive } from "shem/internal/keep-alive"
 import { Effect, Layer } from "effect"
+import { Http } from "shem"
 import { Sharding } from "effect/cluster"
 import { NodeRuntime } from "@effect/platform-node"
 import { host } from "./shem-cluster.js"
@@ -25,9 +28,12 @@ const port = Number(arg("port") ?? 34431)
 const httpPort = Number(arg("http") ?? 8431)
 const admin = arg("admin")
 
+// (`$SHEM_CLUSTER_INSPECT_TOKEN`: the inspection routes behind `Http.bearer` of that token, decision 496; without
+//  it they answer 403, as `Http.handler`'s without a verifier)
+const inspectToken = process.env.SHEM_CLUSTER_INSPECT_TOKEN ?? ""
 const runner = host({
   actors, functions: Layer.mergeAll(price, upper, work),
-  sqlite, runner: { port }, http: { port: httpPort }
+  sqlite, runner: { port }, http: { port: httpPort, ...(inspectToken === "" ? {} : { inspection: Http.bearer({ token: inspectToken }) }) }
 })
 /** `GET /owner/<type>/<id>`: whether this runner holds that entity's shard now. */
 const adminPort = admin === undefined ? Layer.empty : Layer.effectDiscard(Effect.gen(function* () {

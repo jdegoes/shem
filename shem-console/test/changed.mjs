@@ -7,9 +7,9 @@
 //   (code/shem, its providers' packages), outside their docs, runs everything;
 // - a change to docs, tickets, DECISIONS or evidence only, or to nothing of the console's, runs no tier;
 // - the vitest projects (unit, integration, web, acceptance) run the test files vitest's `related` gives, which take
-//   the changed test files too; a change under src/core or src/web also reaches every test that spawns the real
+//   the changed test files too; a change under src/core, src/shared or src/web also reaches every test that spawns the real
 //   console (test/fixture/console.ts), which the import graph cannot see (decision 1160);
-// - the TUI's frames on Bun run when src/tui, src/core, the TUI's tests, the fixture or the harness changed; parity
+// - the TUI's frames on Bun run when src/tui, src/core, src/shared, the TUI's tests, the fixture or the harness changed; parity
 //   when any of src/ or those changed, or its own files (decision 1161);
 // - a properties tier runs only where the plain tier it extends runs, on the same files.
 
@@ -41,11 +41,11 @@ export const inPackage = (path) => path.slice(PACKAGE_PREFIX.length)
 
 const under = (rel, dirs) => dirs.some((d) => rel.startsWith(d))
 /** What the TUI's frames on Bun read: the hosts' core and the TUI, the TUI's tests, the fixture and the harness. */
-export const TUI_REACH = ["src/tui/", "src/core/", "test/system/tui/", "test/unit/tui/", "test/fixture/", "test/harness/"]
+export const TUI_REACH = ["src/tui/", "src/core/", "src/shared/", "test/system/tui/", "test/unit/tui/", "test/fixture/", "test/harness/"]
 /** What parity compares: both hosts, so every source, beside the TUI's reach and its own files. */
 export const PARITY_REACH = ["src/", ...TUI_REACH, "test/system/parity", "test/system/planted-parity", "test/system/core-"]
 /** Where the web console's process runs (src/web/main.ts and what it imports): its change reaches the spawners. */
-export const SPAWN_REACH = ["src/core/", "src/web/"]
+export const SPAWN_REACH = ["src/core/", "src/shared/", "src/web/"]
 
 /** The files to ask vitest's `related` about: the package's changed files, and the spawners' fixture when the web
  *  console's process changed (decision 1160). */

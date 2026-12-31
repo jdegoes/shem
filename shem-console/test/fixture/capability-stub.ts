@@ -18,6 +18,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net"
 import { Readable } from "node:stream"
 import { Schema } from "effect"
+import { PROBE_HEADER } from "../../src/core/capabilities.ts"
 
 export const Answer = Schema.Union([
   Schema.Literal("forward"),
@@ -113,7 +114,8 @@ export interface Stub {
   readonly url: string
   readonly table: Table
   /** Every request so far, as `<route name or null> <method> <path>` (ticket 221: the polls counted). */
-  readonly requests: ReadonlyArray<{ readonly route: string | null; readonly method: string; readonly path: string; readonly at: number }>
+  /** Each request served; `probe` marks the capability map's own (its header, ticket 197), not a screen's. */
+  readonly requests: ReadonlyArray<{ readonly route: string | null; readonly method: string; readonly path: string; readonly at: number; readonly probe: boolean }>
   readonly close: () => Promise<void>
 }
 
@@ -145,7 +147,7 @@ export const startStub = async (table: Table, upstream: string, headers: Readonl
   const server = createServer((req, res) => {
     const path = req.url ?? "/"
     const { route, answer } = answerOf(table, req.method ?? "GET", path)
-    requests.push({ route, method: req.method ?? "GET", path, at: Date.now() })
+    requests.push({ route, method: req.method ?? "GET", path, at: Date.now(), probe: req.headers[PROBE_HEADER] !== undefined })
     if (answer === "forward") return void forward(req, res, path)
     send(res, answer.status, answer.body)
   })

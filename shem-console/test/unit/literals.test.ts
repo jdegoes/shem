@@ -15,7 +15,8 @@ import { readdirSync, readFileSync } from "node:fs"
 import { join, relative } from "node:path"
 
 const PACKAGE = join(import.meta.dirname, "..", "..")
-const HOSTS = ["src/web", "src/tui"]
+// (src/shared: what both hosts' Node processes share, the files on disk; ticket 197)
+const HOSTS = ["src/web", "src/tui", "src/shared"]
 
 export interface Literal {
   readonly line: number

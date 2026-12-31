@@ -25,7 +25,7 @@ import { Duration, Effect, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { ShemClient } from "./client.ts"
 import { copy } from "./copy.ts"
-import { costOf } from "./cost.ts"
+import { costOf, traitsOf } from "./cost.ts"
 import { countsFollower } from "./counts-follow.ts"
 import { ActorId, ActorRow, type ActorPage, type ShemError } from "./domain.ts"
 import { lastActivity } from "./layout.ts"
@@ -54,6 +54,8 @@ export const ActorListMessage = UiSchema.TaggedEnum({
   RequestedShowNew: {},
   RequestedOpen: {},
   ChangedViewport: { rows: Schema.Number },
+  /** The web's card, as the browser measured it (ticket 441): its width, or the cells' `ch`, in CSS pixels. */
+  MeasuredCard: { width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number) },
   // (ticket 200)
   ChangedQuery: { text: Schema.String },
   SortedBy: { by: SortColumn },
@@ -121,7 +123,9 @@ export const ActorListModel = Schema.Struct({
   /** The name typed for Save view while its field is open, else absent. */
   saving: Schema.optional(Schema.NullOr(Schema.String)),
   /** The list's last word (a key that could not act, a view saved), cleared by the next key that acts. */
-  note: Schema.optional(Schema.NullOr(Schema.String))
+  note: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The web's card as measured (ticket 441), what `fitCard` fits the columns to; absent in the terminal. */
+  card: Schema.optional(Schema.Struct({ width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number) }))
 })
 export type ActorListModel = typeof ActorListModel.Type
 
@@ -222,7 +226,7 @@ export const needsDetail = (model: ActorListModel): boolean =>
 
 /** Whether this provider's list may inspect its rows: not where an inspect wakes the actor (C11: on Golem it also
  *  applies its queued update; on Cloudflare each wakes its object). */
-export const inspectsHere = (model: ActorListModel): boolean => model.provider !== "golem" && model.provider !== "cloudflare"
+export const inspectsHere = (model: ActorListModel): boolean => !traitsOf(model.provider).inspectWakes
 
 /** The rows shown: the rows loaded that match the query, in the view's sort. */
 export const visible = (model: ActorListModel): ReadonlyArray<ActorRow> => {
@@ -325,12 +329,19 @@ const shownOf = (model: ActorListModel, rows: ReadonlyArray<ActorRow>): Readonly
 const toggled = (marked: ReadonlyArray<ActorId>, a: ActorId): ReadonlyArray<ActorId> =>
   marked.some((m) => same(m, a)) ? marked.filter((m) => !same(m, a)) : [...marked, { type: a.type, key: a.key }]
 
+/** A card's measures with a new one (ticket 441): a size of 0 (a hidden card) keeps the last. */
+export const measured = (card: { readonly width?: number | undefined; readonly ch?: number | undefined } | undefined, m: { readonly width?: number | undefined; readonly ch?: number | undefined }) => ({
+  ...card,
+  ...(m.width !== undefined && m.width > 0 ? { width: m.width } : {}),
+  ...(m.ch !== undefined && m.ch > 0 ? { ch: m.ch } : {})
+})
+
 /** The list's rules, host-free: the same transitions on the web and in the terminal. */
 export const reduce = (model: ActorListModel, message: ActorListMessage): ActorListModel => {
   if ((message._tag === "LoadedActors" || message._tag === "ArrivedActors") && model.only !== undefined)
     message = { ...message, rows: shownOf(model, message.rows) }
   // (a key that acts clears the list's last word)
-  const m: ActorListModel = message._tag === "LoadedActors" || message._tag === "ArrivedActors" || message._tag === "LoadedDetails" || message._tag === "ChangedViewport" ? model : { ...model, note: null }
+  const m: ActorListModel = message._tag === "LoadedActors" || message._tag === "ArrivedActors" || message._tag === "LoadedDetails" || message._tag === "ChangedViewport" || message._tag === "MeasuredCard" ? model : { ...model, note: null }
   switch (message._tag) {
     case "LoadedActors": {
       if (!m.loaded) {
@@ -373,6 +384,8 @@ export const reduce = (model: ActorListModel, message: ActorListMessage): ActorL
     }
     case "ChangedViewport":
       return { ...m, viewport: Math.max(1, Math.floor(message.rows)) }
+    case "MeasuredCard":
+      return { ...m, card: measured(m.card, message) }
     case "ChangedQuery":
       return kept({ ...m, query: message.text })
     case "SortedBy": {

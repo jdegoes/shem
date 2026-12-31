@@ -1,4 +1,4 @@
-// Ticket 336, unit: the saved connections (src/core/saved.ts, the rules) and their files (src/tui/store.ts). The
+// Ticket 336, unit: the saved connections (src/core/saved.ts, the rules) and their files (src/shared/store.ts). The
 // user's file wins a name both files use; the last one opened is remembered; the user's file is written mode 600 in a
 // folder of mode 700, keeping the fields it had (Settings' keys); a file that is not one is a usage mistake naming it.
 import { assert, describe, it } from "@effect/vitest"
@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { UsageError } from "../../../src/core/options.ts"
 import { lastConnection, remember, savedConnections } from "../../../src/core/saved.ts"
-import { projectFile, readFile, readSaved, userFile, writeUser } from "../../../src/tui/store.ts"
+import { projectFile, readFile, readSaved, userFile, writeUser } from "../../../src/shared/store.ts"
 
 const a = { name: "a", url: "http://127.0.0.1:1", types: ["x"] }
 const b = { name: "b", url: "http://127.0.0.1:2", types: ["y"] }

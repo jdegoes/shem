@@ -137,6 +137,9 @@ main > section { display: flex; flex-direction: column; gap: var(--space-5); min
 .card .actions button.primary { border-color: ${v("clay")}; }
 .card .actions button[disabled] { color: ${v("muted")}; cursor: default; }
 .placeholder { color: ${v("text2")}; margin: 0; padding: var(--space-8); background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-lg); }
+/* (ticket 441: the cells' face, measured: an unseen run of zeros, out of the flow, in the table's font) */
+.cellprobe { position: absolute; visibility: hidden; pointer-events: none; white-space: pre; font: 400 12.5px/1 var(--mono); }
+.cellprobe::before { content: attr(data-probe); }
 table.grid { width: 100%; border-collapse: separate; border-spacing: 0; background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); overflow: hidden; font: 400 12.5px/1 var(--mono); }
 table.grid th { text-align: left; ${type("label")} text-transform: uppercase; color: ${v("muted")}; padding: 11px var(--space-6); border-bottom: 1px solid ${v("line2")}; white-space: nowrap; }
 table.grid td { padding: 0 var(--space-6); height: var(--row-h); border-bottom: 1px solid ${v("line1")}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40ch; color: ${v("text")}; }
@@ -158,6 +161,62 @@ table.grid tr.s-ok td:last-child { color: ${v("sage")}; } table.grid tr.s-defect
 .tabs [role=tab] { white-space: nowrap; background: none; border: 0; border-bottom: 2px solid transparent; padding: var(--space-4) var(--space-5); font: 500 13px/1 var(--sans); color: ${v("muted")}; cursor: pointer; }
 .tabs [role=tab][aria-selected=true] { color: ${v("text")}; border-bottom-color: ${v("clay")}; }
 .state { margin: 0; padding: var(--space-6) var(--space-8); font: 400 12.5px/1.6 var(--mono); background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); overflow: hidden; }
+/* (Connect, ticket 197: the cards and the pane side by side, the pane below them under the narrow fold; the screen
+   scrolls, and every card and cell wraps or is cut inside its own column, never under the other) */
+.switcher a.to-connect { color: ${v("text2")}; }
+main > section.connect { overflow: auto; padding-bottom: var(--space-8); }
+.connect-head h1 { font: 500 26px/1.2 var(--${faceOf.display}); margin: var(--space-2) 0 var(--space-3); }
+.connect .eyebrow { ${type("label")} text-transform: uppercase; color: ${v("muted")}; margin: 0; }
+.connect .lede, .connect .hint { color: ${v("text2")}; margin: 0; overflow-wrap: anywhere; }
+.connect .hint { ${type("chip")} color: ${v("muted")}; }
+.connect-body { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: var(--space-8); align-items: start; }
+.narrow .connect-body { grid-template-columns: minmax(0, 1fr); }
+.connect-list, .connect-pane { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
+.connect .card { background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-lg); padding: var(--space-6) var(--space-7); min-width: 0; overflow: hidden; }
+.connect .found { display: flex; flex-wrap: wrap; gap: var(--space-5); align-items: center; justify-content: space-between; border-color: ${v("sage")}; }
+.connect .found p { margin: 0; overflow-wrap: anywhere; min-width: 0; }
+.pane-failed { border-color: ${v("rose")}; } .pane-older { border-color: ${v("gold")}; } .pane-map, .pane-form, .pane-wait { border-color: ${v("line2")}; }
+.conns { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.conn-card { display: grid; grid-template-columns: 4px minmax(0, 1fr) auto; column-gap: var(--space-5); row-gap: var(--space-2); align-items: baseline; }
+.conn-card .band { grid-row: span 3; align-self: stretch; border-radius: 2px; background: ${v("clay")}; }
+${["clay", "claySoft", "sage", "gold", "muted"].map((c) => `.band-${c} .band { background: ${v(c as never)}; }`).join(" ")}
+.conn-card .name { font: 500 14px/1.3 var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conn-card .badge { ${type("chip")} color: ${v("muted")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-pill); padding: 0 var(--space-4); white-space: nowrap; }
+.conn-card .badge.current { grid-column: 3; }
+.conn-card .detail, .conn-card .meta { grid-column: 2 / span 2; font: 400 12px/1.4 var(--mono); color: ${v("text2")}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conn-card .meta { color: ${v("muted")}; }
+.conn-card.new { grid-template-columns: minmax(0, 1fr); border-style: dashed; }
+.conn-card.new .detail { grid-column: 1; }
+.conn-card.cursor { border-color: ${v("clay")}; background: ${v("clayFill")}; }
+.connect .card h2 { ${type("heading")} margin: 0 0 var(--space-4); display: flex; gap: var(--space-5); align-items: baseline; flex-wrap: wrap; min-width: 0; }
+.connect .card h2 .id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 100%; color: ${v("text2")}; }
+.connect .card h3 { ${type("label")} text-transform: uppercase; color: ${v("muted")}; margin: var(--space-6) 0 var(--space-3); }
+.connect .mark { color: ${v("gold")}; text-transform: none; }
+.caps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.cap { display: grid; grid-template-columns: 1.5ch minmax(8ch, 12ch) minmax(0, 1fr); gap: var(--space-4); align-items: baseline; font: 400 12.5px/1.5 var(--sans); min-width: 0; }
+.writes .cap { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.cap.reader { color: ${v("gold")}; }
+.cap .g { color: ${v("muted")}; } .cap.t-on .g { color: ${v("sage")}; }
+.cap .val { min-width: 0; overflow-wrap: anywhere; color: ${v("text2")}; }
+.cap .val .sub { display: block; color: ${v("muted")}; ${type("chip")} }
+.connect .details { margin: var(--space-4) 0; padding: var(--space-5); font: 400 12px/1.5 var(--mono); background: ${v("band")}; border-radius: var(--radius-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.connect .row-flex { display: flex; flex-wrap: wrap; gap: var(--space-5); align-items: center; margin-top: var(--space-6); }
+.connect .btn { font: 500 13px/1 var(--sans); padding: var(--space-4) var(--space-6); border-radius: var(--radius-key); border: 1px solid ${v("line2")}; background: ${v("band")}; color: ${v("text")}; cursor: pointer; }
+.connect .btn.primary { background: ${v("clay")}; border-color: ${v("clay")}; color: ${v("bg")}; }
+.connect .field { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-5); min-width: 0; }
+.connect .field .label, .connect .choice .label { ${type("label")} text-transform: uppercase; color: ${v("muted")}; }
+.connect .field input { font: 400 13px/1 var(--mono); color: ${v("text")}; background: ${v("band")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-key); padding: var(--space-4); min-width: 0; width: 100%; }
+.connect .choice { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin-top: var(--space-5); }
+.connect .choice .label { flex-basis: 100%; }
+.connect .opt, .connect .switch { font: 500 12.5px/1 var(--sans); padding: var(--space-3) var(--space-5); border-radius: var(--radius-pill); border: 1px solid ${v("line2")}; background: none; color: ${v("text2")}; cursor: pointer; }
+.connect .opt[aria-pressed=true], .connect .switch[aria-checked=true] { border-color: ${v("clay")}; color: ${v("text")}; background: ${v("clayFill")}; }
+.connect .toggle { flex-direction: row; align-items: center; gap: var(--space-5); flex-wrap: wrap; }
+.connect .error { color: ${v("rose")}; margin: var(--space-5) 0 0; overflow-wrap: anywhere; }
+.connect .busy, .connect .tested { color: ${v("text2")}; margin: var(--space-5) 0 0; }
+.note-pin { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: baseline; padding: var(--space-4) var(--space-6); border-left: 2px solid ${v("gold")}; background: ${v("band")}; border-radius: var(--radius-sm); min-width: 0; }
+.note-pin .label { ${type("label")} text-transform: uppercase; color: ${v("gold")}; }
+.note-pin .text { overflow-wrap: anywhere; min-width: 0; }
+.note-pin .meta { ${type("chip")} color: ${v("muted")}; }
 /* (the status bar drops what does not fit, whole and by priority, never cut: each part is one line of the bar's
    height, and a part that does not fit wraps to a second line the bar hides. Its facts come first, then "? keys",
    and the key hints, which go first, one at a time from the last) */

@@ -68,9 +68,10 @@ prints how many runs passed. `npm test -- --changed <base>` (and
 files the change since `<base>` reaches, and prints which and why; CI
 runs everything. The `Console` workflow
 (`.github/workflows/console.yml`) runs both scripts on macOS 15 (arm64
-and Intel) and on Ubuntu 24.04 (x64 and arm64). One run goes at a
-time per branch: a run in progress finishes, and of the pushes made
-meanwhile only the newest runs next. On a machine with
+and Intel) and on Ubuntu 24.04 (x64 and arm64), each script a job of
+its own: 90 min each, but 150 for the Intel runner's `properties`.
+One run goes at a time per branch: a run in progress finishes, and of
+the pushes made meanwhile only the newest runs next. On a machine with
 Docker, `scripts/linux-test.sh` in `shem-console` runs its `npm test`
 (or, given `properties`, `npm run properties`) in an Ubuntu 24.04
 container:

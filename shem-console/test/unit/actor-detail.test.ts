@@ -31,7 +31,8 @@ const defect = (turn = 42): ActorStatus => ({
 })
 /** The detail with its inspect read already (`given`: no `onChange`), so a test sends the `ReadDetail` it means. */
 const opened = (over: Partial<typeof props> & Record<string, unknown> = {}, d = order()) =>
-  Effect.map(Story.make(ActorDetailLogic, { ...props, ...over } as typeof props), (s) => s.given((m) => m, { detail: d }))
+  // (the header's pinned notes, ticket 197, are no part of these cases: kept pending)
+  Effect.map(Story.make(ActorDetailLogic, { ...props, ...over } as typeof props), (s) => s.given((m) => m, { detail: d }).keepPending("notes"))
 const screenOf = (model: ActorDetailModel, d: ActorDetail, over: Record<string, unknown> = {}) =>
   actorScreenOf({ type: props.type, key: props.key, px: 1400, ...over }, model, AsyncResult.success(d), NOW)
 
@@ -119,7 +120,7 @@ describe("the actor detail: the header (guide §4)", () => {
 describe("the actor detail: opening on Golem (C12, decision 514)", () => {
   it.effect("asks before its first inspect; Enter opens and reads it; Back is the frame's", () =>
     Effect.gen(function*() {
-      const s = yield* Story.make(ActorDetailLogic, { ...props, provider: "golem" })
+      const s = (yield* Story.make(ActorDetailLogic, { ...props, provider: "golem" })).keepPending("notes")
       assert.strictEqual(s.model.gate, "ask")
       assert.deepStrictEqual(s.queryInfo.filter((q) => q.name === "detail").map((q) => q.args), [undefined], "no inspect while it asks: the query is off")
       const ask = actorScreenOf({ type: props.type, key: props.key, provider: "golem", url: "http://golem.invalid/shem" }, s.model, undefined, NOW).ask!
@@ -135,7 +136,7 @@ describe("the actor detail: opening on Golem (C12, decision 514)", () => {
 
   it.effect("elsewhere it reads at once", () =>
     Effect.gen(function*() {
-      const s = yield* Story.make(ActorDetailLogic, { ...props, provider: "sqlite" })
+      const s = (yield* Story.make(ActorDetailLogic, { ...props, provider: "sqlite" })).keepPending("notes")
       assert.isUndefined(s.model.gate)
       assert.lengthOf(s.queryInfo.filter((q) => q.name === "detail"), 1)
       s.loaded("detail", order())

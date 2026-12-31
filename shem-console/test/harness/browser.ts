@@ -4,6 +4,7 @@ import { Effect, Layer } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { BrowserHost } from "effect/ui/html"
 import * as ShemClient from "../../src/core/client.ts"
+import { settingsLayer } from "../../src/web/settings-client.ts"
 import { HarnessWeb } from "./web.ts"
 import { coreLayer } from "../../src/core/services.ts"
 
@@ -12,7 +13,7 @@ const start = async () => {
   const params = Object.fromEntries(new URLSearchParams(location.search))
   const client = ShemClient.httpTracked({ connection, base: "/shem", credentials: "same-origin", cache: "no-store" })
   BrowserHost.mount(HarnessWeb as any, { open: params.logic ?? null, params }, document.getElementById("console")!).pipe(
-    Layer.provide(coreLayer.pipe(Layer.provideMerge(client))),
+    Layer.provide(coreLayer.pipe(Layer.provideMerge(Layer.merge(client, settingsLayer)))),
     Layer.provide(AtomRegistry.layer),
     Layer.launch,
     (e: any) => Effect.runFork(e)

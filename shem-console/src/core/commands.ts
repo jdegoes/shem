@@ -25,6 +25,7 @@ export const commandsFor = (screen: Screen, connection: Connection): ReadonlyArr
     case "ActorsOfType": return [commandLine(["shem", "actors", screen.type, ...url])]
     case "Actor": return [commandLine(["shem", "inspect", screen.type, screen.key, ...url])]
     case "Events": return [commandLine(["shem", "events", ...url])]
+    case "Connect": return [commandLine(["shem", "console", "--web", ...url])]
     // (Overview's counts are `shem actors`' for each type)
     case "Overview": return connection.types.map((type) => commandLine(["shem", "actors", type, ...url]))
   }

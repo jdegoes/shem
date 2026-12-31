@@ -11,9 +11,31 @@ import { parse, runnable, needs, whereNote } from "./query.ts"
 import { DEFAULT_SORT, type SortColumn } from "./screen.ts"
 import type { ActorDetailModel, Tab } from "./actor-detail.ts"
 import { copy } from "./copy.ts"
+import { space } from "./tokens.ts"
 import type { ActorDetail, ShemError } from "./domain.ts"
 import type { EventTailModel } from "./event-tail.ts"
 import { actorCells, eventCells, modeWords, stateLines, windowOf } from "./layout.ts"
+import type { Listing, SettingsError } from "./project.ts"
+import { type Note, notesFor } from "./saved.ts"
+
+/** A note pinned on the actor or its type, as its header shows it (C3, `web-51`). */
+export interface NoteLine {
+  readonly label: string
+  readonly text: string
+  /** Who and when, and `on every <type>` for a type's note. */
+  readonly meta: string
+  /** Where it is kept: edited in the project file, never here (decision 980). */
+  readonly kept: string
+  readonly note: Note
+}
+
+/** The notes an actor's header shows: its own, then its type's. None while the project file is read or unreadable. */
+export const noteLines = (result: AsyncResult.AsyncResult<Listing, SettingsError> | undefined, type: string, key: string): ReadonlyArray<NoteLine> =>
+  result === undefined || result._tag !== "Success" ? []
+    : notesFor(result.value.notes, type, key).map((n) => ({
+      label: copy.notes.label, text: n.text, note: n, kept: copy.notes.kept,
+      meta: copy.notes.meta(n.by ?? null, n.at ?? null, n.target.key === undefined ? n.target.type : null)
+    }))
 
 export interface Row {
   /** Stable across renders: a host keys the row's element by it. */
@@ -101,8 +123,8 @@ export const HEAD_PAD = 3
  * Laws: what it keeps fits `room`, or is the columns that always stay; a wider room keeps every column a narrower one
  * kept; the sort column is always kept.
  */
-export const fitHeads = (heads: ReadonlyArray<Head>, room: number): ReadonlyArray<Head> => {
-  const width = (hs: ReadonlyArray<Head>) => hs.reduce((a, h) => a + h.want + HEAD_PAD, 0)
+export const fitHeads = (heads: ReadonlyArray<Head>, room: number, pad: number = HEAD_PAD): ReadonlyArray<Head> => {
+  const width = (hs: ReadonlyArray<Head>) => hs.reduce((a, h) => a + h.want + pad, 0)
   const order = heads.filter((h) => h.drop !== null).sort((a, b) => a.drop! - b.drop!)
   const dropped = new Set<string>()
   for (const h of order) {
@@ -110,6 +132,28 @@ export const fitHeads = (heads: ReadonlyArray<Head>, room: number): ReadonlyArra
     dropped.add(h.id)
   }
   return heads.filter((h) => !dropped.has(h.id))
+}
+
+/** A table's card as the browser measured it (ticket 441): its content width and the cells' `ch`, in CSS pixels. */
+export interface Card {
+  readonly width: number
+  readonly ch: number
+}
+
+/** A web table's border, both sides, and each column's padding (`2 * --space-6`), in CSS pixels (`style.ts`). */
+export const CARD_BORDER_PX = 2
+export const COLUMN_PAD_PX = 2 * space[6]
+
+/**
+ * The columns that fit a measured card (ticket 441): `fitHeads` in cells of the card's own `ch`, each column's
+ * padding counted in those cells, so the fit follows the face as the platform draws it (8px a cell on Linux,
+ * 7.5px on macOS), not an assumed 8px. Until both are measured, `room` (the host's estimate) stands.
+ * Laws: what it keeps beyond the columns that always stay spans at most the card (`want * ch + COLUMN_PAD_PX` a
+ * column); a wider card keeps every column a narrower one kept.
+ */
+export const fitCard = (heads: ReadonlyArray<Head>, card: { readonly width?: number | undefined; readonly ch?: number | undefined } | null | undefined, room: number): ReadonlyArray<Head> => {
+  const ch = card?.ch ?? 0, width = card?.width ?? 0
+  return ch > 0 && width > 0 ? fitHeads(heads, (width - CARD_BORDER_PX) / ch, COLUMN_PAD_PX / ch) : fitHeads(heads, room)
 }
 
 /** Beside an actor's detail the list keeps its compact columns (decision 1014): these go, but the sort column. */

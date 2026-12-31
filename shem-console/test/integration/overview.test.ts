@@ -15,7 +15,9 @@ import { Screen } from "../../src/core/console.ts"
 import { copy } from "../../src/core/copy.ts"
 import type { ConnectionInfo } from "../../src/core/domain.ts"
 import { coreLayer } from "../../src/core/services.ts"
+import { direct } from "../../src/core/settings.ts"
 import { type Running, start } from "../../src/web/server.ts"
+import { settingsLayerAt } from "../../src/web/settings-client.ts"
 import { WebConsole } from "../../src/web/views.ts"
 import { startStub, type Stub, tableOf } from "../fixture/capability-stub.ts"
 import { type Dev, orderKey, startDev } from "../fixture/shem-dev.ts"
@@ -44,6 +46,8 @@ const through = Layer.unwrap(Effect.promise(async () => {
   const { cookie, connection } = await session()
   return coreLayer.pipe(
     Layer.provideMerge(ShemClient.httpTracked({ connection, base: `${web.origin}/connections/${encodeURIComponent(connection.name)}/shem`, headers: { cookie } })),
+    // (Connect's settings, ticket 197: the core's layer holds its Commands too)
+    Layer.provideMerge(settingsLayerAt({ base: web.origin, headers: { cookie } })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer()))
 }))
@@ -130,6 +134,8 @@ describe("Overview over shem dev and the web backend", () => {
       assert.include(cardText(play.root, "types")!, "instead: golem agent list")
     }).pipe(Effect.provide(Layer.suspend(() => coreLayer.pipe(
       Layer.provideMerge(ShemClient.httpTracked({ connection: { url: golem.url, types: shop.types, name: "golem" }, base: golem.url, headers: shop.headers })),
+      // (Connect's settings, ticket 197: this one connection, held here)
+      Layer.provideMerge(direct({ url: golem.url, headers: shop.headers, types: shop.types, name: "golem" })),
       Layer.provideMerge(AtomRegistry.layer),
       Layer.provideMerge(TestHost.layer())))), Effect.scoped), 120_000)
 })

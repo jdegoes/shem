@@ -8,7 +8,7 @@ import { Locator, Story, TestHost } from "effect/ui/testing"
 import { ActorDetailLogic, ActorDetailMessage } from "../../src/core/actor-detail.ts"
 import { Screen } from "../../src/core/console.ts"
 import { WebConsole } from "../../src/web/views.ts"
-import { detail, row, worldLayer } from "./harness.ts"
+import { detail, row, savedOf, worldLayer } from "./harness.ts"
 
 const t = (m: number) => new Date(Date.UTC(2026, 11, 30, 10, m)).toISOString()
 const world = {
@@ -57,6 +57,8 @@ describe("first slice: the actor detail", () => {
     Effect.gen(function*() {
       const s = yield* Story.make(ActorDetailLogic, { type: "counter", key: "create:a", active: false, rows: 10, width: 100 })
       s.loaded("detail", detail("counter", "create:a", 1))
+      // (the project file's notes, read for the header: ticket 197)
+      s.loaded("notes", savedOf())
       s.send(ActorDetailMessage.Scrolled({ by: 3 }))
       assert.strictEqual(s.model.scroll, 3)
       s.send(ActorDetailMessage.SelectedTab({ tab: "events" }))

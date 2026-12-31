@@ -14,7 +14,7 @@ const grouped = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ")
 
 export const copy = {
   product: "shem console",
-  screens: { actors: "Actors", events: "Events", overview: "Overview", ofType: (type: string) => `Actors: ${type}` },
+  screens: { actors: "Actors", events: "Events", overview: "Overview", ofType: (type: string) => `Actors: ${type}`, connect: "Connections" },
   tabs: {
     state: "State", events: "Events",
     // (ticket 202: the guide's other tabs)
@@ -135,6 +135,7 @@ export const copy = {
     gallery: [["]", "next page"], ["[", "previous"], ["tab", "table or tree"]] as const,
     tail: [["p", "pause"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const,
     tailPaused: [["p", "resume"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const,
+    connect: [["j k", "move"], ["enter", "map, then open"], ["n", "new connection"], ["R", "ask again"], ["esc", "back"]] as const,
     overview: [["j k", "move"], ["enter", "open defect"], ["R", "refresh"], ["esc", "back"]] as const
   },
   overview: {
@@ -171,7 +172,7 @@ export const copy = {
   },
   palette: {
     prompt: ":",
-    unknown: (word: string) => `no view "${word}": overview, actors, actors <type> or events`
+    unknown: (word: string) => `no view "${word}": overview, actors, actors <type>, events or connect`
   },
   none: "—",
   end: (tag: string | undefined) => (tag === undefined ? "—" : tag === "result" ? mark("ok") : tag === "error" || tag === "defect" || tag === "interrupted" ? mark(tag) : tag),
@@ -385,6 +386,125 @@ export const copy = {
     refused: (reads: number, budget: number) => `not polled: ${reads} reads a minute would pass the budget of ${budget}`,
     golem: "polling is off on Golem: each inspect wakes the agent"
   },
+  /** Connect (guide §1, connect.ts and connect-screen.ts). */
+  connect: {
+    eyebrow: "Shem Console",
+    title: "Connect to an application",
+    lede: "Pick a connection, or add one. Writes stay off until you turn them on, per connection.",
+    firstRun: "No connection is saved yet. Connect to the one found, or add one below.",
+    found: (name: string, where: string) => `Found ${name} on ${where}`,
+    saved: "Saved connections",
+    current: "this tab",
+    newConnection: "New connection",
+    newHint: "a URL, a local shem dev, or a module in memory",
+    badge: { production: "production", local: "local", remote: "remote", memory: "memory" },
+    source: { given: "shem console", hosted: "in memory", project: "project file", user: "yours" },
+    writesOn: "writes on",
+    writesOff: "writes off",
+    neverUsed: "not used yet",
+    loading: "Reading the saved connections…",
+    probing: (name: string) => `Asking ${name} what it serves…`,
+    connected: "Connected",
+    serves: "What this provider serves",
+    probed: "probed from today's routes",
+    served: "served by Shem",
+    probedWhy: "Shem does not list what it serves yet, so each route was asked once. A route listing it will replace this.",
+    open: "Open actors",
+    openHint: "or press Enter again",
+    writes: "Writes",
+    writesAreOff: "Writes are off for this connection",
+    writesAreOn: "Writes are on for this connection",
+    reader: "Token role: reader · writes cannot be turned on here: this token reads only. Ask for a token with the operator role.",
+    production: "Production: every write asks you to type its key",
+    capability: { list: "Actors", inspect: "Inspect", history: "History", calls: "Calls", events: "Events", writes: "Writes" },
+    state: {
+      on: "on",
+      off: (said: string | null) => said === null ? "not on this provider" : `not here: ${said}`,
+      absent: "not a route in this Shem",
+      unknown: (said: string | null) => said === null ? "not asked: no live actor to read" : `could not tell: ${said}`,
+      writesOn: "reach Shem",
+      writesOff: "refused for this token",
+      writesReadOnly: "off (read-only)"
+    },
+    instead: (what: string) => `instead: ${what}`,
+    failed: {
+      head: (name: string) => `Connection failed · ${name}`,
+      unreachable: { title: (name: string) => `Cannot reach ${name}`, hint: "Check that the server runs and the URL is right, then try again or edit the connection." },
+      "token-refused": { title: "The token was refused", hint: "Set the token's environment variable to a valid token, or edit the connection's token." },
+      "inspection-off": {
+        title: "Inspection is not enabled on this server",
+        hint: "The application passes a verifier, Cli.app(definitions, layer, { inspection: Http.bearer({ token }) }), or serves on loopback without --no-inspect. Edit the connection once it does, or copy the details for whoever runs it."
+      },
+      "bad-answer": { title: "That is not a Shem answer", hint: "Check that the URL is the application's base URL, not a page in front of it." },
+      answered: (route: string, status: number | null, message: string) => `${route} → ${status === null ? "no answer" : status}\n${message}`
+    },
+    older: {
+      title: "An older Shem answered",
+      what: (missing: ReadonlyArray<string>) => `This Shem does not have ${missing.join(", ")}: those screens say so. Everything else works.`,
+      hint: "Upgrade the server's Shem; until then the console shows what this one serves.",
+      anyway: "Connect anyway"
+    },
+    buttons: { retry: "Try again", test: "Test", save: "Add", cancel: "Cancel", refresh: "Ask again" },
+    form: {
+      title: "Add a connection",
+      kind: "Kind",
+      kinds: { url: "URL", local: "Local shem dev", memory: "Module in memory" },
+      url: "URL",
+      module: "Module",
+      moduleHint: "the application module's path, served in memory by this console: each start begins empty",
+      tokenEnv: "Token variable",
+      tokenHint: "the environment variable shem console reads the bearer token from; the token itself is never saved",
+      name: "Name",
+      nameHint: (name: string) => `default: ${name}`,
+      colour: "Colour",
+      colours: { clay: "clay", claySoft: "soft clay", sage: "sage", gold: "gold", muted: "muted" },
+      writes: "Writes",
+      writesHint: "off by default: turn on to allow writes from this console",
+      production: "Production",
+      productionHint: "on for any URL off this machine: every write asks you to type its key",
+      types: "Actor types",
+      typesHint: "the application's actor types, comma separated: what the console lists",
+      saved: (path: string | null) => path === null ? "held for this run" : `saved in ${path}`,
+      testing: "Testing…",
+      saving: "Saving…",
+      answers: (n: number) => `It answers: ${n} of its routes served`,
+      needsUrl: "Give the application's URL, starting with http:// or https://.",
+      needsModule: "Give the application module's path.",
+      needsEnvName: "A token variable is a name such as SHEM_TOKEN: letters, digits and _."
+    }
+  },
+  /** The capability map in brief: the status bar's line (C2). */
+  capabilities: {
+    brief: (parts: ReadonlyArray<string>, probed: boolean) => `${parts.join(" · ")}${probed ? " · probed" : ""}`,
+    part: (label: string, state: string) => `${label.toLowerCase()} ${state}`,
+    probing: "asking what it serves…",
+    noAnswer: (base: string, ms: number) => `${base}: no answer in ${ms} ms`,
+    refused: (base: string, why: string) => `${base}: ${why}`,
+    readOnly: "this connection is read-only, so its writes were not asked",
+    inspectApplies: "an inspect here applies the actor's queued work first, so it was not asked",
+    unsupported: {
+      eyebrow: "Not on this provider",
+      title: (what: string) => `${what} is not served here`,
+      absent: "This Shem does not have the route.",
+      instead: (what: string) => `Use ${what} instead.`
+    }
+  },
+  /** The project file and personal settings (project.ts, the backend's settings.ts). */
+  settings: {
+    tokenInFile: (path: string) => `${path} holds a token: a connection names the environment variable that holds its token (tokenEnv), never the token`,
+    noFiles: "this console saves no connections: add one from shem console --web",
+    noHost: "a module in memory is served by shem console --web",
+    /** A file that is not one (src/shared/store.ts, both hosts' processes). */
+    unreadable: (path: string) => `${path} is not a saved-connections file (JSON with a "connections" list)`,
+    noConnection: (name: string) => `no connection named "${name}" here`
+  },
+  /** Notes pinned on actors and types (C3, web-51). */
+  notes: {
+    label: "Note",
+    meta: (by: string | null, at: string | null, type: string | null) =>
+      [by, at, type === null ? null : `on every ${type}`].filter((p) => p !== null).join(" · "),
+    kept: "pinned in .shem/console.json: edit it there"
+  },
   /** The Events screen (events.ts, ticket 221, guide §5.3): its cap, rate and filter, and where no stream is served. */
   events: {
     rate: (n: number) => `${grouped(n)} wires/s`,
@@ -490,6 +610,13 @@ export const copy = {
     },
     /** The web backend's refusals (`{"error": ...}`), which a person reads in a browser or from curl. */
     backend: {
+      /** Connect's routes (connect-backend.ts, ticket 197). */
+      connect: {
+        noToken: (name: string) => `$${name} is not set where shem console runs`,
+        sameName: (name: string) => `a connection named "${name}" is already held here`,
+        noRoute: "no such Connect route: /console/settings, /console/settings/probe, /console/settings/test, /console/settings/add",
+        notSpec: "the body is not a connection: {spec: {name, kind, url, module, types, tokenEnv, colour, writes, production}}"
+      },
       viewsUnreadable: (path: string) => `${path} is not a list of saved views: move it aside, and the console starts a new one`,
       notViews: "the body is not a list of saved views",
       loopbackOnly: "this server answers only on loopback (Host)",
@@ -580,6 +707,8 @@ export const copy = {
     }
   },
   tui: {
+    /** Connect in the terminal is #343's: until then it points at the web's. */
+    connectLater: "Connections are on the web console for now (shem console --web). Esc goes back.",
     tooSmall: "The terminal is smaller than 80×24: make it bigger.",
     quit: ["q", "quit"] as const,
     /** The frame's own key hints (ticket 339): after the focused view's five, the palette, the agent and quit; the
@@ -597,9 +726,6 @@ export const copy = {
       noSaved: (name: string, names: ReadonlyArray<string>) =>
         `no saved connection is named "${name}" (${names.length === 0 ? "none is saved yet" : `saved: ${names.join(", ")}`})`,
       savedToken: (name: string, variable: string) => `the saved connection ${name} reads its token from $${variable}, which is not set`
-    },
-    store: {
-      unreadable: (path: string) => `${path} is not a saved-connections file (JSON with a "connections" list)`
     },
     /** The first run: no connection to open (src/tui/first-run.ts, the mock's 32-first-run). */
     firstRun: {

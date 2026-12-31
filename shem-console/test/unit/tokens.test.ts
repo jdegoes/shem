@@ -78,7 +78,8 @@ describe("design tokens", () => {
   })
 
   it("every class the web views add is one the stylesheet styles", () => {
-    const views = readFileSync(join(WEB, "views.ts"), "utf8")
+    // (the frame's views and Connect's, ticket 197)
+    const views = ["views.ts", "connect-view.ts"].map((f) => readFileSync(join(WEB, f), "utf8")).join("\n")
     const classes = [...views.matchAll(/\.class\(([^)]*)\)/g)].flatMap((m) => [...m[1]!.matchAll(/"([a-z-]+)"/g)].map((c) => c[1]!))
     assert.isAbove(classes.length, 10)
     for (const c of classes) assert.include(stylesheet, `.${c}`, `.${c}`)

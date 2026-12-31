@@ -33,7 +33,8 @@ export const PROPERTIES = [
   { name: "web on Firefox", command: "SHEM_CONSOLE_BROWSER=firefox vitest run --project web", planted: "test/system/web/planted.walk.ts", extends: "web" },
   { name: "web on WebKit", command: "SHEM_CONSOLE_BROWSER=webkit vitest run --project web", planted: "test/system/web/planted.walk.ts", extends: "web" },
   { name: "tui timing", command: "node test/system/tui/run.mjs --timing", planted: "--only planted.frames.ts", extends: "tui" },
-  // (ticket 200: the integration tier's full cases, the cost notice on a Miniflare through shem-cloudflare's harness)
+  // (ticket 200: the integration tier's full cases, the cost notice on a Miniflare through shem-cloudflare's harness;
+  //  ticket 197: the capability map against each provider's own throwaway server, capabilities-providers.test.ts)
   { name: "integration (full)", command: "SHEM_CONSOLE_FULL=1 vitest run --project integration", planted: "test/integration/planted.test.ts", extends: "integration" },
   // (ticket 202: the actor detail's Golem ask on a real Golem server, a throwaway one of shem-golem's harness, its
   //  log kept gzipped; test/golem/detail.mjs)

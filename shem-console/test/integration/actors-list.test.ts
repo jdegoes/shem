@@ -18,6 +18,7 @@ import { Screen } from "../../src/core/screen.ts"
 import { actorsScreen } from "../../src/core/screens.ts"
 import { coreLayer } from "../../src/core/services.ts"
 import { type Running, start } from "../../src/web/server.ts"
+import { settingsLayerAt } from "../../src/web/settings-client.ts"
 import { WebActorList } from "../../src/web/views.ts"
 import { startStub, type Stub, tableOf } from "../fixture/capability-stub.ts"
 import { type MiniflareApp, startMiniflare } from "../fixture/miniflare.ts"
@@ -53,6 +54,8 @@ const layerThrough = (on: Running, seen: Array<string> = []) => Layer.unwrap(Eff
   }) as typeof globalThis.fetch
   return coreLayer.pipe(
     Layer.provideMerge(ShemClient.httpTracked({ connection, base: `${on.origin}/connections/${encodeURIComponent(connection.name)}/shem`, headers: { cookie }, fetch })),
+    // (Connect's settings, ticket 197: the core's layer holds its Commands too)
+    Layer.provideMerge(settingsLayerAt({ base: on.origin, headers: { cookie } })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())
   )

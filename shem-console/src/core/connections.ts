@@ -8,6 +8,14 @@ import type { ConnectionInfo } from "./domain.ts"
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"])
 
+/** Whether a URL is on this machine (loopback); a URL that does not parse is not. */
+export const isLoopback = (url: string): boolean => {
+  try {
+    const host = new URL(url).hostname
+    return LOOPBACK.has(host) || host.startsWith("127.")
+  } catch { return false }
+}
+
 /** A connection's name when none is given (`--name`): `local` on loopback, else the URL's host name. */
 export const defaultName = (url: string): string => {
   try {

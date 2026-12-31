@@ -249,7 +249,8 @@ export const sidebarOf = (input: {
   readonly types: ReadonlyArray<string>
   readonly counts: Counts | "loading" | "failed"
   readonly jobs: JobsState
-  readonly current: { readonly view: "overview" | "actors" | "events" | "actor"; readonly type?: string | undefined }
+  /** (`connect`: Connect, which is no entry of the sidebar, so none is marked) */
+  readonly current: { readonly view: "overview" | "actors" | "events" | "actor" | "connect"; readonly type?: string | undefined }
   /** The counts' age in ms, where no stream keeps them current while Events is shown (decision 1136): said
    *  under Actors. */
   readonly countsAge?: number | null | undefined

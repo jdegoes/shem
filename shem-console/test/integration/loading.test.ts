@@ -28,11 +28,14 @@ import * as ShemClient from "../../src/core/client.ts"
 import { Screen } from "../../src/core/console.ts"
 import { copy } from "../../src/core/copy.ts"
 import type { ConnectionInfo } from "../../src/core/domain.ts"
+import { conn } from "../../src/core/connections.ts"
 import { coreLayer } from "../../src/core/services.ts"
+import * as Settings from "../../src/core/settings.ts"
 import { clientLayer } from "../../src/tui/client.ts"
 import { TuiGallery } from "../../src/tui/gallery.ts"
 import { TuiConsole } from "../../src/tui/views.ts"
 import { type Running, start } from "../../src/web/server.ts"
+import { settingsLayerAt } from "../../src/web/settings-client.ts"
 import { WebConsole } from "../../src/web/views.ts"
 import { HarnessTui } from "../harness/tui.ts"
 import { HarnessWeb } from "../harness/web.ts"
@@ -72,6 +75,8 @@ const session = async () => {
 const page = (cookie: string, connection: ConnectionInfo, fetch: typeof globalThis.fetch) =>
   coreLayer.pipe(
     Layer.provideMerge(ShemClient.httpTracked({ connection, base: `${web.origin}/connections/${encodeURIComponent(connection.name)}/shem`, headers: { cookie }, fetch })),
+    // (Connect's settings, ticket 197: the frame's capability map and the detail's notes, through the backend)
+    Layer.provideMerge(settingsLayerAt({ base: web.origin, headers: { cookie } })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())
   )
@@ -79,6 +84,8 @@ const page = (cookie: string, connection: ConnectionInfo, fetch: typeof globalTh
 const harness = (fetch: typeof globalThis.fetch) =>
   coreLayer.pipe(
     Layer.provideMerge(ShemClient.httpTracked({ connection: { url: dev.url, types: dev.types }, base: dev.url, headers: dev.headers, fetch })),
+    // (the one connection held, as the terminal holds it: ticket 197's settings, no files)
+    Layer.provideMerge(Settings.direct({ name: conn({ url: dev.url, types: dev.types }).name, url: dev.url, headers: dev.headers, types: dev.types, fetch })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())
   )

@@ -2,7 +2,7 @@
  * The console's frame: a stack of screens (Enter in, Esc out, guide "Focus and Esc"), the `:` line that names a
  * view (`:actors`, `:events`, guide §9's aliases), the size the host reports, the connection it shows (by name), and
  * the connection's status (an Atom). Navigation lives here, in the core, rather than in a host's router, so Esc means
- * the same on both hosts; the first screens come from a deep link (`routes.ts`: the browser's address, the
+ * the same on both hosts (Connect among them, `:connect`); the first screens come from a deep link (`routes.ts`: the browser's address, the
  * terminal's argv), resolved to its connection by name (C7).
  *
  * Ticket 195 adds the frame's own state, both hosts': the sidebar (`Ctrl-\` collapses it), the agent panel (`a`), the
@@ -24,12 +24,13 @@ import { crumb } from "./layout.ts"
 import { LiveWrite } from "./live.ts"
 import { readLink } from "./routes.ts"
 import { actorScreen, isFloor, ListView, Screen, tabOfScreen, withView } from "./screen.ts"
+import { ProbeConnection } from "./settings.ts"
 import { LoadViews, SavedViews, savedViewsAtom } from "./saved-views.ts"
 import { WriteAction as ListWriteAction } from "./actor-list.ts"
 
 export { isFloor, Screen } from "./screen.ts"
 
-export const View = Schema.Literals(["actors", "events", "overview"])
+export const View = Schema.Literals(["actors", "events", "overview", "connect"])
 export type View = typeof View.Type
 
 export const Menu = Schema.Literals(["user", "more"])
@@ -89,6 +90,8 @@ export const ConsoleMessage = UiSchema.TaggedEnum({
   ChangedTab: { tab: AnyTab },
   /** The connection's jobs as the job service reports them (the `Jobs` Atom, which #266 writes). */
   HeardJobs: { jobs: JobsState },
+  /** Connect switched this tab to another connection (C1): the host opens it (`switchTo`). */
+  SwitchedConnection: { name: Schema.String },
   // (ticket 200)
   /** The list shown changed its view (query, columns, sort): its address carries it. */
   ChangedListView: { view: Schema.optional(ListView) },
@@ -136,6 +139,9 @@ export const ConsoleModel = Schema.Struct({
   previous: Schema.NullOr(Schema.NonEmptyArray(Screen)),
   /** The panel the keys go to (ticket 339): the list, the detail, or the agent's pane; `Tab` walks them. */
   focus: Panel,
+  /** The connection Connect switched to, which the host opens (the web loads its link in the tab; the terminal,
+   *  #343, rebuilds its client): a tab's session is its connection, so the frame does not change it in place. */
+  switchTo: Schema.NullOr(Schema.String),
   /** The connection shown, whole: whether writes are on, whether it is production, its types (ticket 340). */
   info: ConnectionInfo,
   /** The open dialog (ticket 340): while it is open it has the keys, and every other key does nothing. */
@@ -156,6 +162,7 @@ export const screenLabelOf = (screen: Screen): string =>
     ActorsOfType: ({ type }) => copy.screens.ofType(type),
     Actor: ({ type, key, compare }) => compare === undefined ? `${type} ${key}` : copy.compare.title(type, key, compare),
     Events: () => copy.screens.events,
+    Connect: () => copy.screens.connect,
     Overview: () => copy.screens.overview
   })
 
@@ -166,6 +173,7 @@ export const crumbsOf = (model: ConsoleModel, tab?: string): ReadonlyArray<strin
     ActorsOfType: ({ type }) => [model.connection, copy.screens.actors, type],
     Actor: ({ type, key, compare }) => [model.connection, type, key, ...(compare === undefined ? [] : [copy.compare.with(compare)]), ...(tab === undefined ? [] : [tab])],
     Events: () => [model.connection, copy.screens.events],
+    Connect: () => [model.connection, copy.screens.connect],
     Overview: () => [model.connection, copy.screens.overview]
   })
 
@@ -256,9 +264,8 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
         if (same && model.stack.length === 1) return { ...model, palette: null, note: null, menu: null }
         return moved(model, [same ? model.stack[0]! : floor], "push")
       }
-      if (message.view === "overview")
-        return top(model)._tag === "Overview" ? { ...model, palette: null, note: null, menu: null } : push(model, Screen.Overview())
-      return top(model)._tag === "Events" ? { ...model, palette: null, note: null, menu: null } : push(model, Screen.Events())
+      const screen = message.view === "connect" ? Screen.Connect() : message.view === "overview" ? Screen.Overview() : Screen.Events()
+      return top(model)._tag === screen._tag ? { ...model, palette: null, note: null, menu: null } : push(model, screen)
     }
     case "RequestedBack":
       // (one Esc does one thing, in the guide's order: the palette (a field: Esc leaves it first), a dialog, a menu,
@@ -276,9 +283,9 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
     case "SubmittedPalette": {
       if (model.palette === null) return model
       const [word = "", type, ...rest] = model.palette.trim().replace(/^:/, "").split(/\s+/)
-      if ((word === "events" || word === "overview") && type === undefined) return reduce(model, ConsoleMessage.RequestedView({ view: word }))
+      if ((word === "events" || word === "overview" || word === "connect") && type === undefined) return reduce(model, ConsoleMessage.RequestedView({ view: word }))
       if (word === "actors" && rest.length === 0) return reduce(model, ConsoleMessage.RequestedView(type === undefined ? { view: word } : { view: word, type }))
-      if (word === "actors" || word === "events" || word === "overview") return { ...model, palette: null, note: copy.palette.unknown(model.palette.trim()) }
+      if (word === "actors" || word === "events" || word === "overview" || word === "connect") return { ...model, palette: null, note: copy.palette.unknown(model.palette.trim()) }
       return { ...model, palette: null, note: copy.palette.unknown(word) }
     }
     case "Resized":
@@ -312,6 +319,8 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
     }
     case "HeardJobs":
       return { ...model, jobs: message.jobs }
+    case "SwitchedConnection":
+      return { ...model, switchTo: message.name }
     case "ChangedListView": {
       const floor = model.stack[0]!
       if (!isFloor(floor)) return model
@@ -351,8 +360,12 @@ export const ConsoleLogic = Component.define({
   model: ConsoleModel,
   message: ConsoleMessage,
   reads: { connection: Connection },
-  // (the actors' counts the sidebar shows: one read, which Overview shares, polled while the frame is shown)
-  queries: { counts: { query: ActorCounts, args: () => ({ generation: 0 }) } }
+  queries: {
+    // (the actors' counts the sidebar shows: one read, which Overview shares, polled while the frame is shown)
+    counts: { query: ActorCounts, args: () => ({ generation: 0 }) },
+    // (the connection's capability map, C2: the frame's status line, and the screens that need a capability it lacks)
+    capabilities: { query: ProbeConnection, args: ({ model }) => ({ name: model.connection, generation: 0 }) }
+  }
 }).logic({
   init: ($) => $.set(initOf($.props)).run(Command.map(LoadViews.make(), (r) => ConsoleMessage.HeardViews({ views: r._tag === "LoadedViews" ? r.views : [] }))),
   // (the dialog's second step sends its write, the one request a write key leads to: `LiveWrite`, ticket 340)
@@ -387,5 +400,5 @@ export const initOf = (props: {
   connection: (props.connection ?? conn({ url: "http://127.0.0.1", types: [] })).name,
   info: props.connection ?? conn({ url: "http://127.0.0.1", types: [] }), dialog: null, sending: null,
   sidebar: true, agent: false, full: false, pane: PANE.initial, paused: false, menu: null, now: props.now ?? 0, history: "replace",
-  jobs: { served: false }, previous: null, focus: homeOf(props.start), views: []
+  jobs: { served: false }, previous: null, focus: homeOf(props.start), switchTo: null, views: []
 })

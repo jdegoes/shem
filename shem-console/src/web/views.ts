@@ -4,8 +4,8 @@
  * The look is the tokens' stylesheet (`style.ts`); a view adds only its class names, a status's as `s-<status>`.
  */
 import { Effect, Queue, Schema, Stream } from "effect"
-import { Subscription, UiSchema } from "effect/ui"
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
+import { Mount, Subscription, UiSchema } from "effect/ui"
+import { Html, HtmlCommand, HtmlMount, HtmlSubscription } from "effect/ui/html"
 import { ActorDetailLogic, ActorDetailMessage, type DetailAction, tabOf } from "../core/actor-detail.ts"
 import { actorScreenOf, detailHints } from "../core/actor-screen.ts"
 import { tabOfScreen } from "../core/screen.ts"
@@ -24,22 +24,14 @@ import { countsFollowStream } from "../core/cost.ts"
 import { listViewOf, type ListView } from "../core/screen.ts"
 import { viewLink, viewsOn } from "../core/saved-views.ts"
 import type { WriteAction } from "../core/actor-list.ts"
-import { actorKeys, askKeys, chromeKeys, compareKeys, frameKeys, type HostKeys, keyTable, listKeys, overviewKeys, pauseKeys, stateKeys, tailKeys } from "../core/keys.ts"
+import { actorKeys, askKeys, chromeKeys, compareKeys, frameKeys, keyTable, listKeys, overviewKeys, pauseKeys, stateKeys, tailKeys } from "../core/keys.ts"
+import { WebConnect } from "./connect-view.ts"
+import { webKeys } from "./keys.ts"
 import { frame } from "../core/tokens.ts"
-import { actorsScreen, besideHeads, connectionWord, fitHeads, hiddenNote, type Table, tailScreen, WANT_MAX } from "../core/screens.ts"
+import { actorsScreen, besideHeads, connectionWord, fitCard, hiddenNote, noteLines, type Table, tailScreen, WANT_MAX } from "../core/screens.ts"
 
-/** The browser's names for the core's keys (`KeyboardEvent.key`). */
-export const webKeys: HostKeys = {
-  down: { key: "ArrowDown" }, up: { key: "ArrowUp" }, j: { key: "j" }, k: { key: "k" }, g: { key: "g" }, G: { key: "G" },
-  enter: { key: "Enter" }, escape: { key: "Escape" }, "1": { key: "1" }, "2": { key: "2" }, p: { key: "p" }, n: { key: "n" },
-  R: { key: "R" }, ":": { key: ":" }, q: { key: "q" }, tab: { key: "Tab" }, o: { key: "o" }, a: { key: "a" }, sidebar: { key: "\\", ctrl: true },
-  space: { key: " " }, h: { key: "h" }, l: { key: "l" }, "]": { key: "]" }, "[": { key: "[" }, y: { key: "y" }, "-": { key: "-" },
-  d: { key: "d" }, r: { key: "r" }, b: { key: "b" }, e: { key: "e" }, f: { key: "f" }, H: { key: "H" }, x: { key: "x" },
-  c: { key: "c" }, "/": { key: "/" }, "*": { key: "*" }, u: { key: "u" },
-  ctrlK: { key: "k", ctrl: true }, F6: { key: "F6" },
-  // (ticket 202: the detail's digits past 2)
-  "3": { key: "3" }, "4": { key: "4" }, "5": { key: "5" }, "6": { key: "6" }, "7": { key: "7" }, "8": { key: "8" }, "9": { key: "9" }
-}
+// (the browser's names for the core's keys: keys.ts, shared with Connect's view)
+export { webKeys }
 
 const table = (h: Html.H<any>, t: Table, label: string) =>
   h.table.attrs({ role: "grid", "aria-label": label, "aria-rowcount": String(t.total) }).class("grid").children(
@@ -57,6 +49,16 @@ const ColumnField = Html.ref("ColumnField", "input")
 /** The cursor's row, scrolled into view as the cursor moves (ticket 415: the rows past the fold scroll). */
 const CursorRow = Html.ref("CursorRow", "tr")
 const WebListMessage = UiSchema.TaggedEnum({ PressedSlash: {}, Focused: {}, LeftField: {}, LeftColumn: {}, MovedCursor: {} })
+
+/** A table's card, measured (ticket 441): its content box's width, as the browser lays it out, for `fitCard`. */
+export const cardWidth = <M>(message: (m: { readonly width: number }) => M) =>
+  HtmlMount.Size().pipe(Mount.map(({ width }: { readonly width: number }) => message({ width })))
+/** The cells' `ch`, measured (ticket 441): an unseen run of `PROBE_CHARS` zeros in the cells' face (`.cellprobe`, drawn
+ *  from its `data-probe` by CSS, so no text of it is the page's), its width over their count. */
+export const PROBE_CHARS = 10
+export const cellProbe = <M>(h: Html.H<any>, message: (m: { readonly ch: number }) => M) =>
+  h.span.attrs({ "aria-hidden": "true", "data-probe": "0".repeat(PROBE_CHARS) }).class("cellprobe")
+    .onMount(HtmlMount.Size().pipe(Mount.map(({ width }: { readonly width: number }) => message({ ch: width / PROBE_CHARS }))))
 
 /** The Actors screen (ticket 200): its query bar, its columns, marks and bulk bar, the cost notice and saved views,
  *  all from the core's `actorsScreen`. */
@@ -94,8 +96,10 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
           h.div.class("row").children(
             btn(ActorListMessage.AcceptedCost()).class("btn", "primary").children(s.ask.accept),
             btn(ActorListMessage.DeclinedCost()).class("btn").children(s.ask.decline))))
-    // (ticket 422: the columns that fit the card, by the core's `fitHeads`; each row's cells follow them)
-    const heads = h.props.beside === true ? besideHeads(s.heads) : fitHeads(s.heads, h.props.width)
+    // (ticket 422: the columns that fit the card, by the core's `fitHeads`; each row's cells follow them; beside the
+    //  detail, its compact columns fitted the same way (decision 1016); ticket 441: to the card and the `ch` the
+    //  browser measured, `cardMeasures`, not to an assumed 8px a cell)
+    const heads = fitCard(h.props.beside === true ? besideHeads(s.heads) : s.heads, model.card, h.props.width)
     const keep = heads.map((hd) => s.heads.indexOf(hd))
     const hiddenCols = hiddenNote(s.heads, heads)
     const cls = (i: number) => [`c-${heads[i]!.path === null ? heads[i]!.id : "state"}`, heads[i]!.order !== "none" && "sorted"] as const
@@ -116,7 +120,8 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
     const q = s.query
     // (aria-busy while the first read is out: the page says it is still loading, which the walks wait on, ticket 411)
     const busy = model.loaded ? {} : { "aria-busy": "true" as const }
-    return h.section.attrs({ "aria-label": label, ...busy, ...hidden }).class("actors").children(
+    return h.section.attrs({ "aria-label": label, ...busy, ...hidden }).class("actors").onMount(cardWidth(ActorListMessage.MeasuredCard)).children(
+      cellProbe(h, ActorListMessage.MeasuredCard),
       h.div.class("qbar").children(
         h.form.attrs({ role: "search" }).class("qbox", q.error !== null && "err").on("submit", WebListMessage.LeftField()).children(
           h.label.class("slash").children(h.kbd("/"), h.span.class("sr").children(L.queryField)),
@@ -275,6 +280,11 @@ export const WebActorDetail = Html.component(ActorDetailLogic).make({
         s.inspectedNote === null ? null : h.p.class("caption", "inspected-note").children(s.inspectedNote),
         s.band === null ? null : h.div.attrs({ role: "status", "data-trouble": s.band.kind }).class("band", `t-${s.band.tone}`).children(s.band.text),
         s.note === null ? null : h.p.attr("role", "status").class("note").children(s.note)),
+      // (the notes the project file pins on this actor and its type: C3, web-51)
+      ...noteLines(h.queries.notes, h.props.type, h.props.key).map((n, i) =>
+        h.aside.key(`note${i}`).attrs({ "aria-label": n.label, title: n.kept }).class("note-pin").children(
+          h.span.class("label").children(n.label), h.span.class("text").children(n.text),
+          n.meta === "" ? null : h.span.class("meta").children(n.meta))),
       h.div.attrs({ role: "tablist" }).class("tabs").children(s.tabs.map((t) =>
         h.button.key(t.tab).attrs({ role: "tab", "aria-selected": t.selected ? "true" : "false", tabindex: t.selected ? "0" : "-1", "data-tab": t.tab })
           .on("click", ActorDetailMessage.SelectedAnyTab({ tab: t.tab })).children(t.label, t.count === null ? null : h.span.class("cnt").children(t.count)))),
@@ -352,6 +362,13 @@ const popped = Subscription.make("popstate", !inBrowser ? Stream.empty : Stream.
   }),
   (f) => Effect.sync(() => removeEventListener("popstate", f)))))
 
+/** Connect switched the tab to `name` (C1): a tab's session is its connection, so the page loads that connection's
+ *  actors in its place (the backend holds its token), and Back comes back here. */
+const switching = (name: string) =>
+  Subscription.make("switch", [name], ([to]) => !inBrowser ? Stream.empty : Stream.fromEffectDrain(Effect.sync(() => {
+    location.assign(linkOf({ connection: to, screen: Screen.Actors({}) }))
+  })))
+
 /** The clock the live indicator and the last update read, each second. */
 const clock = Subscription.make("clock", !inBrowser ? Stream.empty : Stream.tick("1 second").pipe(Stream.map(() => WebMessage.Ticked({ now: Date.now() }))))
 
@@ -387,7 +404,8 @@ export const WebConsole = Html.component(ConsoleLogic, {
       HtmlSubscription.onWindow("resize", ({ width, height }) => ConsoleMessage.Resized({ width: Math.floor(width / 8), height: Math.floor(height / ROW_PX) })),
       popped,
       clock,
-      historyWrite(linkOf({ connection: model.connection, screen }), model.history)
+      historyWrite(linkOf({ connection: model.connection, screen }), model.history),
+      model.switchTo !== null && switching(model.switchTo)
     ]
   },
   view: (h, model) => {
@@ -443,7 +461,8 @@ export const WebConsole = Html.component(ConsoleLogic, {
       counts: countsOf(h.queries.counts),
       jobs: model.jobs,
       current: screen._tag === "Actors" ? { view: "actors" } : screen._tag === "ActorsOfType" ? { view: "actors", type: screen.type }
-        : screen._tag === "Actor" ? { view: "actor", type: screen.type } : screen._tag === "Overview" ? { view: "overview" } : { view: "events" },
+        : screen._tag === "Actor" ? { view: "actor", type: screen.type } : screen._tag === "Overview" ? { view: "overview" }
+        : screen._tag === "Connect" ? { view: "connect" } : { view: "events" },
       // (decision 1136: while Events is shown where the provider's listing is costly, the stream reads no counts,
       //  so the sidebar says how old they are)
       countsAge: (() => {
@@ -453,7 +472,8 @@ export const WebConsole = Html.component(ConsoleLogic, {
     })
 
     const split = screen._tag === "Actor" && layoutOf({ width: model.width, full: model.full }) === "split"
-    const keys = screen._tag === "Actor" ? detailHints(true) : screen._tag === "Events" ? copy.keys.tail : screen._tag === "Overview" ? overviewHints : copy.keys.list
+    const keys = screen._tag === "Actor" ? detailHints(true) : screen._tag === "Events" ? copy.keys.tail : screen._tag === "Overview" ? overviewHints
+      : screen._tag === "Connect" ? copy.keys.connect : copy.keys.list
     const shareClass = `pane-${Math.round(model.pane * 100)}`
 
     return h.div.class("frame", fold.narrow && "narrow", !model.sidebar && "nosidebar", model.agent && "agent-open").children(
@@ -465,7 +485,10 @@ export const WebConsole = Html.component(ConsoleLogic, {
             h.span.class("name").children(chipOfConn.name),
             chipOfConn.production === null ? null : h.span.class("prod").children(chipOfConn.production),
             chipOfConn.lock === null ? null : h.span.class("lock").children(chipOfConn.lock)),
-          ...others.map((c) => h.a.key(c.name).attr("href", linkOf({ connection: c.name, screen })).class("other").children(c.name))),
+          ...others.map((c) => h.a.key(c.name).attr("href", linkOf({ connection: c.name, screen })).class("other").children(c.name)),
+          // (Connect: every connection, their maps, and a new one; `:connect` too)
+          screen._tag === "Connect" ? null
+            : link(h, to(Screen.Connect()), ConsoleMessage.RequestedView({ view: "connect" })).attr("data-entry", "connect").class("other", "to-connect").children(copy.screens.connect)),
         h.span.class("connection", `s-${h.reads.connection.state}`).children(connectionWord(h.reads.connection)),
         fold.narrow ? null : crumbs,
         h.span.class("grow"),
@@ -499,7 +522,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
           //  when split, hidden under it at full width)
           // (the list of every type stays mounted whichever list is the floor, so coming back to it finds its cursor)
           ...[undefined, ...(listed === undefined ? [] : [listed])].map((type) => {
-            const floorShown = type === listed && screen._tag !== "Events" && !(screen._tag === "Actor" && !split)
+            const floorShown = type === listed && screen._tag !== "Events" && screen._tag !== "Connect" && !(screen._tag === "Actor" && !split)
             // (the floor's view goes to the list that is the floor: its address names it)
             const view = type === listed ? listViewOf(floor) : undefined
             return WebActorList(h, {
@@ -549,6 +572,12 @@ export const WebConsole = Html.component(ConsoleLogic, {
           screen._tag === "Events"
             // (ticket 221: the Events screen; the detail's Events tab keeps the tail alone, WebEventTail)
             ? WebEvents(h, { key: `events:${model.connection}`, props: { provider: info.provider ?? "unknown", types: info.types, live: true, active: model.palette === null, rows, width: listRoom(model, fold) }, onEmit: { ...onOpen, ...onPause } })
+            : null,
+          screen._tag === "Connect"
+            ? WebConnect(h, {
+              key: "connect", props: { current: model.connection, active: model.palette === null, rows, width: model.width },
+              onEmit: { Switched: ({ name }: { readonly name: string }) => ConsoleMessage.SwitchedConnection({ name }) }
+            })
             : null
         ),
         model.agent
@@ -599,6 +628,7 @@ const crumbTargets = (screen: Screen): ReadonlyArray<Screen | null> => {
     case "ActorsOfType": return [all, all, null]
     case "Actor": return [all, Screen.ActorsOfType({ type: screen.type }), null, null]
     case "Events": return [all, null]
+    case "Connect": return [all, null]
     case "Overview": return [all, null]
   }
 }

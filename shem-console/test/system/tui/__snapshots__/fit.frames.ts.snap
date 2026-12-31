@@ -359,3 +359,75 @@ exports[`Overview at 140×40 in 256 colours 1`] = `
                                                                        local · events on · journal not served · writes on · updated ~~~~~~~~
 "
 `;
+
+exports[`Connect at 80×24 in 256 colours 1`] = `
+"  shem console   local   ● live   ● connected                                   
+ j k move   enter open   g G first, last   : view   a agent   q quit            
+ local › Connections                                                            
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ Connections are on the web console for now (shem console --web). Esc goes    │
+│back.                                                                         │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+            local · events … · journal not served · writes on · updated ~~~~~~~~
+"
+`;
+
+exports[`Connect at 140×40 in 256 colours 1`] = `
+"  shem console   local   ● live   ● connected                                                                                               
+ j k move   enter open   g G first, last   n show new   : view   a agent   q quit                                                           
+ local › Connections                                                                                                                        
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Connections are on the web console for now (shem console --web). Esc goes back.                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                                                        local · events … · journal not served · writes on · updated ~~~~~~~~
+"
+`;

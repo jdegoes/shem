@@ -61,11 +61,12 @@ export const ENTRIES = [
     }
   },
   {
-    // (ticket 275: one actor followed live; `provider` the connection's, `every` a poll's interval in ms)
+    // (ticket 275: one actor followed live; `pollable` whether the connection may be polled ("false" where each
+    //  inspect wakes the actor, as on Golem: a capability, ticket 197), `every` a poll's interval in ms)
     name: "LiveView", logic: LiveViewLogic, keys: liveKeys, queries: ["detail", "counts"],
     props: (p) => ({
       type: p.type ?? "counter", key: p.key ?? "", active: true, ...size(p),
-      ...(p.provider === undefined ? {} : { provider: p.provider }),
+      ...(p.pollable === undefined ? {} : { pollable: p.pollable !== "false" }),
       ...(p.every === undefined ? {} : { budget: { readsPerMinute: 600, everyMs: Number(p.every), longestMs: 60_000 } })
     }),
     // (compact: the indicator, the detail's turn and the counts, each a terminal line whole)

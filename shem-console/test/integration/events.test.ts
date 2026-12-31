@@ -17,6 +17,7 @@ import type { ConnectionInfo } from "../../src/core/domain.ts"
 import { BUDGET, pollPlan } from "../../src/core/live.ts"
 import { coreLayer } from "../../src/core/services.ts"
 import { type Running, start } from "../../src/web/server.ts"
+import { settingsLayerAt } from "../../src/web/settings-client.ts"
 import { sseEvents } from "../../src/web/sse.ts"
 import { WebConsole } from "../../src/web/views.ts"
 import { type Stub, startStub, tableOf } from "../fixture/capability-stub.ts"
@@ -41,6 +42,8 @@ const layerOf = (b: Behind) => {
   const http = ShemClient.make({ connection: { url: b.info.url, types: b.info.types, provider: b.info.provider }, base: `${at}/shem`, headers: { cookie: b.cookie } })
   return coreLayer.pipe(
     Layer.provideMerge(Layer.succeed(ShemClient.ShemClient, { ...http, events: sseEvents(`${at}/events`) })),
+    // (Connect's settings, ticket 197: the frame's capability map, through the backend)
+    Layer.provideMerge(settingsLayerAt({ base: b.web.origin, headers: { cookie: b.cookie } })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())
   )
@@ -139,6 +142,9 @@ describe("Events over shem dev with the sample shop, through the backend", () =>
     }).pipe(Effect.provide(layerOf(b)), Effect.scoped), 90_000)
 })
 
+/** The requests a stub served for the screens, less the capability map's own probe (its header, ticket 197). */
+const screens = (stub: Stub) => stub.requests.filter((r) => !r.probe)
+
 describe("Events where no stream is served (#331's capability stub)", () => {
   let cluster: Stub, golem: Stub
   let onCluster: Behind, onGolem: Behind
@@ -167,11 +173,11 @@ describe("Events where no stream is served (#331's capability stub)", () => {
         () => rowsOf(play).some((r) => r.actor === `counter ${counter}` && r.wire === "polled" && /^turn \d+ → \d+$/.test(r.end)), "a polled change", 40)
       const elapsed = Date.now() - t0
       // (every actor watched once a pass, the first pass at once, a pass each interval: none more)
-      const inspects = cluster.requests.filter((r) => r.route === "inspect")
-      const passes = 1 + Math.ceil((Date.now() - cluster.requests.find((r) => r.route === "inspect")!.at) / plan.everyMs)
+      const inspects = screens(cluster).filter((r) => r.route === "inspect")
+      const passes = 1 + Math.ceil((Date.now() - inspects[0]!.at) / plan.everyMs)
       assert.isAtMost(inspects.length, watched * passes, `${inspects.length} inspects over ${watched} actors in ${elapsed} ms, every ${plan.everyMs} ms`)
       assert.isAtLeast(inspects.length, 2 * watched, "two passes at least: the baseline and the change")
-      assert.strictEqual(cluster.requests.filter((r) => r.route === "events").length, 1, "the stream was asked once")
+      assert.strictEqual(screens(cluster).filter((r) => r.route === "events").length, 1, "the stream was asked once")
     }).pipe(Effect.provide(layerOf(onCluster)), Effect.scoped), 120_000)
 
   it.live("Golem: the unsupported state, and nothing polled", () =>
@@ -183,9 +189,10 @@ describe("Events where no stream is served (#331's capability stub)", () => {
       const at = golem.requests.length
       yield* sleep(3000)
       yield* settledIo()
+      // (no inspect at all, the capability map's included: on Golem it inspects no actor, decision 986)
       assert.deepStrictEqual(golem.requests.filter((r) => r.route === "inspect"), [], "no inspect")
       assert.deepStrictEqual(golem.requests.slice(at).filter((r) => r.route === "events" || r.route === "inspect"), [], "nothing asked after")
-      assert.strictEqual(golem.requests.filter((r) => r.route === "events").length, 1)
+      assert.strictEqual(screens(golem).filter((r) => r.route === "events").length, 1)
     }).pipe(Effect.provide(layerOf(onGolem)), Effect.scoped), 60_000)
 })
 

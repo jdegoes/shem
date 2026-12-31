@@ -12,6 +12,7 @@ import { copy } from "../../src/core/copy.ts"
 import { type queryBarScreen, readPage, type Subject } from "../../src/core/query-bar.ts"
 import { evaluate, needs, parse, type Query, typesOf } from "../../src/core/query.ts"
 import { coreLayer } from "../../src/core/services.ts"
+import * as Settings from "../../src/core/settings.ts"
 import { type Dev, startDev } from "../fixture/shem-dev.ts"
 import { settledIo } from "../fixture/settled.ts"
 import { printLogOnFailure } from "../fixture/vitest-log.ts"
@@ -24,7 +25,8 @@ afterAll(async () => { await dev?.stop() }, 30_000)
 printLogOnFailure(() => [dev])
 
 const connection = () => ({ url: dev.url, types: dev.types })
-const clientLayer = () => Layer.succeed(ShemClient.ShemClient, ShemClient.make({ connection: connection(), base: dev.url, headers: dev.headers }))
+const clientLayer = () => Layer.succeed(ShemClient.ShemClient, ShemClient.make({ connection: connection(), base: dev.url, headers: dev.headers })).pipe(
+  Layer.merge(Settings.direct({ name: "local", url: dev.url, headers: dev.headers, types: connection().types })))
 
 /** An actor as the CLI prints it: `shem actors <type> --json` (the first `limit`), and `shem inspect` when asked. */
 interface Printed { readonly type: string; readonly key: string; readonly turn?: number; readonly active?: string; readonly created?: string; readonly state?: any; readonly mode?: string | null }

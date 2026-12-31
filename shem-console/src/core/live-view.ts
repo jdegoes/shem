@@ -11,7 +11,7 @@ import { InspectActor } from "./actor-detail.ts"
 import { copy } from "./copy.ts"
 import { Write } from "./dialogs.ts"
 import { ActorCounts } from "./frame.ts"
-import { actorKey, Budget, COUNTS, created, feed, invalidations, LiveWrite, Mode, Provider } from "./live.ts"
+import { actorKey, Budget, COUNTS, created, feed, invalidations, LiveWrite, Mode } from "./live.ts"
 
 export const LiveViewMessage = UiSchema.TaggedEnum({
   /** How the view follows its data now (the feed's word). */
@@ -46,8 +46,8 @@ export const LiveViewProps = Schema.Struct({
   active: Schema.Boolean,
   rows: Schema.Number,
   width: Schema.Number,
-  /** The connection's provider, where known: polling stays off on Golem. */
-  provider: Schema.optional(Provider),
+  /** Whether the connection may be polled (live.ts): off where each inspect wakes the actor, as on Golem. */
+  pollable: Schema.optional(Schema.Boolean),
   budget: Schema.optional(Budget)
 })
 export type LiveViewProps = typeof LiveViewProps.Type
@@ -92,8 +92,8 @@ export const LiveViewLogic = Component.define({
   subscriptions: ({ props }) => {
     const actor = { type: props.type, key: props.key }
     return [
-      props.active && Subscription.make("feed", [props.type, props.key, props.provider ?? "unknown"], () =>
-        feed([actor], { provider: props.provider, budget: props.budget }).pipe(
+      props.active && Subscription.make("feed", [props.type, props.key, String(props.pollable ?? true)], () =>
+        feed([actor], { pollable: props.pollable, budget: props.budget }).pipe(
           Stream.filter((s) => s._tag === "Mode"),
           Stream.map((s) => LiveViewMessage.Followed({ mode: (s as Extract<typeof s, { _tag: "Mode" }>).mode })))),
       props.active && Subscription.make("actor", [actorKey(actor)], ([key]) =>
