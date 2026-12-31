@@ -23,7 +23,7 @@ export const webKeys: HostKeys = {
   down: { key: "ArrowDown" }, up: { key: "ArrowUp" }, j: { key: "j" }, k: { key: "k" }, g: { key: "g" }, G: { key: "G" },
   enter: { key: "Enter" }, escape: { key: "Escape" }, "1": { key: "1" }, "2": { key: "2" }, p: { key: "p" }, n: { key: "n" },
   R: { key: "R" }, ":": { key: ":" }, q: { key: "q" }, tab: { key: "Tab" }, o: { key: "o" }, a: { key: "a" }, sidebar: { key: "\\", ctrl: true },
-  space: { key: " " }, h: { key: "h" }, l: { key: "l" }, "]": { key: "]" }, "[": { key: "[" }, y: { key: "y" }
+  space: { key: " " }, h: { key: "h" }, l: { key: "l" }, "]": { key: "]" }, "[": { key: "[" }, y: { key: "y" }, "-": { key: "-" }
 }
 
 const table = (h: Html.H<any>, t: Table, label: string) =>

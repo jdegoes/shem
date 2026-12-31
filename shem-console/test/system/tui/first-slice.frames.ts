@@ -80,7 +80,12 @@ afterAll(async () => { await dev?.stop() }, 30_000)
     }
     const ended = yield* until((f) => f.includes(" end "), "an end in the tail")
     toned(" end ", statuses.ok.tone, "an ok end's row")
-    if (width >= 140) assert.match(ended, /✓ ok/)
+    // (at 140 the detail stands beside the list, too narrow for END: `o` gives it the full width, ticket 339)
+    if (width >= 140) {
+      assert.ok(ended.includes("││"), `${width}: the list and the detail side by side`)
+      yield* app.pressKey("o")
+      assert.match(yield* until((f) => !f.includes("││"), "the detail at full width"), /✓ ok/)
+    }
     yield* app.pressEscape
     const back = yield* until((f) => f.includes("5 actors") && !/turn \d+ /.test(f), "back to the list")
     assert.ok(cursor(back).includes(carts()[0]!.slice(0, 16)), `${width}: the cursor where it was`)

@@ -1,14 +1,14 @@
 ---
 id: 339
 title: "Console TUI: the frame (header, breadcrumb, drill-down stack, command line, split)"
-state: open
+state: closed
 kind: feature
 area: [console-tui]
-assignee: unassigned
+assignee: agent-console-tui-host
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [784, 915, 916]
-resolution: null
+decisions: [784, 915, 916, 964]
+resolution: fixed
 closed_by: null
 ---
 
@@ -57,6 +57,12 @@ third at 140 columns or more.
   `#frame/<id>` opens one frame, `?mode=` picks the colour mode); they are the
   reference for behaviour, not final pixels (decision 784).
 
+- Gains with (works without, and adds what each brings when it lands):
+  #253 (its route names the provider) and #258 (the running revision, the
+  code version) in the header; #277's failing checks; #250's status for
+  the defect count; #266's job progress (the slot is drawn from
+  `jobChip` once a job service answers); #371 fills the agent's pane.
+
 ## Done when
 
 - **Unit:**
@@ -84,3 +90,28 @@ third at 140 columns or more.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document the
   terminal's frame (header, breadcrumb, stack, command line), per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-30: built (decision 964). The layout is `src/tui/layout.ts`'s
+  `frameOf`, with `panelsOf`, `nextPanel`, `headerKeys` and
+  `headerKeyLine`. The core gains `focus` and `previous`, with
+  `Focused`, `RequestedPrevious` and the `-` key. `TuiConsole` draws
+  the two header rows, the breadcrumb, the list, the detail and the
+  agent's pane as bordered panels, and the command line. The first
+  slice's stale bottom hint is gone. The fit snapshots now mask only
+  data.
+- Tests: unit `test/unit/tui/layout.test.ts` (the split, the agent's
+  slot, the panels' tiling and the header keys at every width from 80 to
+  200) and `test/unit/tui/frame.play.ts` (`Enter`, `Esc`, `-`, `o`,
+  `Tab`, the agent's pane); integration
+  `test/integration/tui/frame.test.ts` (the connection's name and URL,
+  the lock and the live word, live and then stale; the slots #277, #266
+  and #250 fill are absent; the provider and version are a todo for #253
+  and #258); system `test/system/tui/frame.frames.ts` (Actors and State
+  at 80×24, 120×30 and 140×40, the split only at 140, the breadcrumb
+  after a three-level drill-down and back, a resize from 140 to 100 and
+  back); and the parity scenario "the frame (#339)". The fit test
+  asserts one key line per frame. There is no Overview screen yet: it
+  joins the system test with its own ticket. The header's defect count
+  waits for #250, because Shem's rows carry no status. Closed.

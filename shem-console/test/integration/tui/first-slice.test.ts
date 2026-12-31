@@ -29,7 +29,8 @@ const foregrounds = (root: TestNode) => {
       else if (intent(fg) === "default") plain++
     }
     if (n.tag === "span" && intent(fg) === "rgb") rgb.push(`${label}: an RGB foreground`)
-    if (n.tag === "box" && n.props.border === true && intent(n.props.borderColor) !== "default") rgb.push(`${label}: its border not in the default foreground`)
+    // (a border is the default foreground, or a theme role's palette index: the focused panel's is clay, ticket 339)
+    if (n.tag === "box" && n.props.border === true && intent(n.props.borderColor) !== "default" && intent(n.props.borderColor) !== "indexed") rgb.push(`${label}: its border neither the default foreground nor a palette index`)
     if (n.tag === "input") inputs++
     if (n.tag === "input" && (intent(n.props.textColor) !== "default" || intent(n.props.focusedTextColor) !== "default")) rgb.push(`${label}: its text not in the default foreground`)
     n.children.forEach(walk)

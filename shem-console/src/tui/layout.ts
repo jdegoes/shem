@@ -8,7 +8,10 @@
  * - `budget`: a width budget shared out among columns that each want a width, the last taking what is left;
  * - `dropLeft`: parts joined, dropped from the left (behind `…`) until they fit;
  * - `cell` and `cellLine`: untrusted text (ticket 337) escaped by the core's one function (src/core/untrusted.ts), then
- *   truncated to its field, measured on the escaped form: what every text the terminal draws goes through.
+ *   truncated to its field, measured on the escaped form: what every text the terminal draws goes through;
+ * - `frameOf` (ticket 339): where the frame's rows and panels go at a size: the header's two rows, the breadcrumb,
+ *   the body (the list, the detail beside it at 140 columns or more, the agent's pane as the bottom third or the right
+ *   third), the command line; `panelsOf`, the panels `Tab` walks; `headerKeys`, the header's five keys.
  */
 import { escapeUntrusted } from "../core/untrusted.ts"
 
@@ -87,3 +90,77 @@ export const cell = (text: string, width: number, pad = false): string => trunca
 /** One line of untrusted cells in their columns, one space apart: each but the last padded to its width. */
 export const cellLine = (cells: ReadonlyArray<string>, widths: ReadonlyArray<number>): string =>
   widths.map((w, i) => cell(cells[i] ?? "", w, i < widths.length - 1)).join(" ")
+
+/** The width at which the list and the detail stand side by side, and the agent's pane docks right (guide, The
+ *  frame, TUI). */
+export const SPLIT_COLUMNS = 140
+
+/** A panel's place: its first column and row, and its size. */
+export interface Rect { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+
+/** The frame at `width` × `height`: the header's two rows (0 and 1), the breadcrumb (2), the body from row 3 to the
+ *  row above the command line (the last). In the body: the list, the detail and the agent's pane, each `null` when
+ *  it is not shown. At 140 columns or more a detail stands beside the list (its share of the main area `pane`) unless
+ *  `full`; below, the detail takes the body alone. The agent's pane, when open, is the body's right third at 140 or
+ *  more, else its bottom third. */
+export const frameOf = (input: {
+  readonly width: number
+  readonly height: number
+  readonly detail: boolean
+  readonly agent: boolean
+  readonly full: boolean
+  readonly pane: number
+}): {
+  readonly split: boolean
+  readonly body: Rect
+  readonly list: Rect | null
+  readonly detail: Rect | null
+  readonly agent: Rect | null
+  readonly command: number
+} => {
+  const { width, height } = input
+  const wide = width >= SPLIT_COLUMNS
+  const body: Rect = { x: 0, y: 3, width, height: Math.max(1, height - 4) }
+  const agent: Rect | null = !input.agent ? null
+    : wide ? { x: width - Math.floor(width / 3), y: body.y, width: Math.floor(width / 3), height: body.height }
+    : { x: 0, y: body.y + body.height - Math.floor(body.height / 3), width, height: Math.floor(body.height / 3) }
+  const main: Rect = agent === null ? body
+    : wide ? { ...body, width: width - agent.width }
+    : { ...body, height: body.height - agent.height }
+  const split = wide && input.detail && !input.full
+  if (!input.detail) return { split, body, list: main, detail: null, agent, command: height - 1 }
+  if (!split) return { split, body, list: null, detail: main, agent, command: height - 1 }
+  const detailWidth = Math.round(main.width * input.pane)
+  return {
+    split, body, agent, command: height - 1,
+    list: { ...main, width: main.width - detailWidth },
+    detail: { ...main, x: main.x + main.width - detailWidth, width: detailWidth }
+  }
+}
+
+/** The panels shown, in the order `Tab` walks them: the list, the detail, the agent's pane. */
+export const panelsOf = (frame: ReturnType<typeof frameOf>): ReadonlyArray<"list" | "detail" | "agent"> =>
+  [frame.list === null ? [] : ["list" as const], frame.detail === null ? [] : ["detail" as const], frame.agent === null ? [] : ["agent" as const]].flat()
+
+/** The panel after `focus` among those shown (the first when `focus` is not shown). */
+export const nextPanel = (frame: ReturnType<typeof frameOf>, focus: "list" | "detail" | "agent"): "list" | "detail" | "agent" => {
+  const shown = panelsOf(frame)
+  const at = shown.indexOf(focus)
+  return shown[(at + 1) % shown.length] ?? "list"
+}
+
+/** The header's keys: the five most useful of the focused view's entry in the core's key table (src/core/copy.ts's
+ *  `keys`), in its order. */
+export const headerKeys = <K extends readonly [string, string]>(entry: ReadonlyArray<K>): ReadonlyArray<K> => entry.slice(0, 5)
+
+/** The header's key row in `width` columns: the view's keys, then the frame's own (a key the view already names is
+ *  not named twice). When narrow the view's keys drop first, from the last, so the frame's own (quit among them)
+ *  stay (guide, The frame, TUI: "the header's keys drop first"). */
+export const headerKeyLine = (own: ReadonlyArray<readonly [string, string]>, frame: ReadonlyArray<readonly [string, string]>, width: number): ReadonlyArray<readonly [string, string]> => {
+  const fits = (ks: ReadonlyArray<readonly [string, string]>) => displayWidth(` ${ks.map(([k, l]) => `${k} ${l}`).join("   ")}`) <= width - 1
+  for (let n = own.length; n >= 0; n--) {
+    const line = [...own.slice(0, n), ...frame.filter(([k]) => !own.slice(0, n).some(([o]) => o === k))]
+    if (fits(line)) return line
+  }
+  return frame.slice(-1)
+}

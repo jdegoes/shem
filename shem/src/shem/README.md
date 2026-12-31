@@ -3050,6 +3050,22 @@ shem skill --path                              # the skill for coding agents' fo
   copies the `shem inspect` command its State tab prints, escaped, and
   nothing else. The terminal runs no app renderer: State is drawn as
   JSON, and C13's renderers arrive with ticket 193.
+  The terminal's frame (ticket 339) has two header rows. The first holds
+  the connection's name and URL, `writes off` when writes are off, the
+  live word (`● live`, `○ paused`, `◐ stale`), a job's progress where a
+  job service answers, and the connection's state. The second holds the
+  focused view's five keys from the core's key table, then `: view`,
+  `a agent` and `q quit`. When narrow, the view's keys drop first. Below
+  them are the breadcrumb (`local › cart › <key>`), the body and the
+  command line on the bottom row (`:`, and messages). The body is a
+  stack: `Enter` opens, `Esc` goes back, `-` returns to the view shown
+  before. At 140 columns or more an actor opened from the list stands
+  beside it, and `o` gives it the full width or splits it again. `a`
+  opens the agent's pane, the right third at 140 or more and the bottom
+  third below. `Tab` moves the keys to the next panel (list, detail,
+  agent) while no field has them, and the focused panel's border is in
+  clay. The provider and version join the header with tickets 253 and
+  258, the failing checks with 277, and the defect count with 250.
   The web console's address is a deep link (ticket 190, C7):
   `/actors/<type>/<key>?tab=events&connection=<name>` opens that actor
   on its Events tab. `/events` opens the tail and `/` the list, each

@@ -31,8 +31,16 @@ export type View = typeof View.Type
 export const Menu = Schema.Literals(["user", "more"])
 export type Menu = typeof Menu.Type
 
+/** The frame's panels, which `Tab` walks in a host that shows more than one at once (the terminal's split). */
+export const Panel = Schema.Literals(["list", "detail", "agent"])
+export type Panel = typeof Panel.Type
+
 export const ConsoleMessage = UiSchema.TaggedEnum({
   OpenedActor: { type: Schema.String, key: Schema.String },
+  /** `-`: back to the stack shown before the last change of screen (and `-` again returns). */
+  RequestedPrevious: {},
+  /** The keys given to a panel (`Tab`, in the terminal). */
+  Focused: { panel: Panel },
   /** A view named (the palette, the sidebar): `type` narrows the actors to one type. */
   RequestedView: { view: View, type: Schema.optional(Schema.String) },
   RequestedBack: {},
@@ -88,7 +96,11 @@ export const ConsoleModel = Schema.Struct({
   /** How the last change of screen is recorded in a browser's history. */
   history: Schema.Literals(["push", "replace"]),
   /** The connection's jobs: the one model the job chip and the Jobs badge both read (frame.ts). */
-  jobs: JobsState
+  jobs: JobsState,
+  /** The stack shown before the last change of screen, for `-` (ticket 339, guide "Focus and Esc"), else `null`. */
+  previous: Schema.NullOr(Schema.NonEmptyArray(Screen)),
+  /** The panel the keys go to (ticket 339): the list, the detail, or the agent's pane; `Tab` walks them. */
+  focus: Panel
 })
 export type ConsoleModel = typeof ConsoleModel.Type
 
@@ -117,7 +129,10 @@ export const crumbOf = (model: ConsoleModel, tab?: string): string => crumb(crum
 
 /** A change of screen: the palette and the note closed, the new screen live, recorded as `history` says. */
 const moved = (model: ConsoleModel, stack: ConsoleModel["stack"], history: "push" | "replace"): ConsoleModel =>
-  ({ ...model, stack, palette: null, note: null, paused: false, menu: null, history })
+  ({ ...model, stack, palette: null, note: null, paused: false, menu: null, history, previous: model.stack, focus: homeOf(stack) })
+
+/** The panel a stack's keys go to: the detail when it shows one, else the list. */
+const homeOf = (stack: ConsoleModel["stack"]): Panel => (stack[stack.length - 1]!._tag === "Actor" ? "detail" : "list")
 
 const push = (model: ConsoleModel, screen: Screen): ConsoleModel => moved(model, [...model.stack, screen], "push")
 
@@ -129,6 +144,10 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
   switch (message._tag) {
     case "OpenedActor":
       return push(model, Screen.Actor({ type: message.type, key: message.key }))
+    case "RequestedPrevious":
+      return model.previous === null || model.palette !== null ? model : moved(model, model.previous, "push")
+    case "Focused":
+      return { ...model, focus: message.panel }
     case "RequestedView": {
       if (message.view === "actors") {
         // (a list is the stack's floor: naming the one shown goes back to it; another replaces it)
@@ -144,7 +163,7 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
       if (model.palette !== null) return { ...model, palette: null }
       if (model.menu !== null) return { ...model, menu: null }
       if (model.note !== null) return { ...model, note: null }
-      if (model.agent) return { ...model, agent: false }
+      if (model.agent) return { ...model, agent: false, focus: model.focus === "agent" ? homeOf(model.stack) : model.focus }
       return model.stack.length > 1 ? moved(model, model.stack.slice(0, -1) as unknown as ConsoleModel["stack"], "replace") : model
     case "OpenedPalette":
       return { ...model, palette: "", note: null, menu: null }
@@ -168,7 +187,7 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
     case "ToggledSidebar":
       return { ...model, sidebar: !model.sidebar }
     case "ToggledAgent":
-      return { ...model, agent: !model.agent, menu: null }
+      return { ...model, agent: !model.agent, menu: null, focus: model.agent ? (model.focus === "agent" ? homeOf(model.stack) : model.focus) : "agent" }
     case "ToggledFull":
       return { ...model, full: !model.full }
     case "ResizedPane":
@@ -235,5 +254,5 @@ export const initOf = (props: {
   stack: props.start, palette: null, note: props.note ?? null, width: props.width, height: props.height,
   connection: (props.connection ?? conn({ url: "http://127.0.0.1", types: [] })).name,
   sidebar: true, agent: false, full: false, pane: PANE.initial, paused: false, menu: null, now: props.now ?? 0, history: "replace",
-  jobs: { served: false }
+  jobs: { served: false }, previous: null, focus: homeOf(props.start)
 })

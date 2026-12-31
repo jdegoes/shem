@@ -333,9 +333,13 @@ export const copy = {
   tui: {
     tooSmall: "The terminal is smaller than 80×24: make it bigger.",
     quit: ["q", "quit"] as const,
-    paletteHint: "actors · events · enter go · esc cancel",
-    /** The header's lock when the connection's writes are off (`--read-only`). */
-    writesOff: "writes off",
+    /** The frame's own key hints (ticket 339): after the focused view's five, the palette, the agent and quit; the
+     *  agent's pane's keys while it has them. */
+    frame: {
+      palette: [":", "view"] as const,
+      agent: ["a", "agent"] as const,
+      agentKeys: [["tab", "next panel"], ["esc", "close"]] as const
+    },
     /** What `shem console`'s words and the saved connections could not open (src/tui/start.ts). */
     start: {
       noSaved: (name: string, names: ReadonlyArray<string>) =>

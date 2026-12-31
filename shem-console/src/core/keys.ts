@@ -13,7 +13,7 @@ import { QueryBarMessage } from "./query-bar.ts"
 
 /** The core's key names. `G` is Shift-g. */
 export type Key = "down" | "up" | "j" | "k" | "g" | "G" | "enter" | "escape" | "1" | "2" | "p" | "n" | "R" | ":" | "q" | "tab" | "o" | "a" | "sidebar"
-  | "space" | "h" | "l" | "]" | "[" | "y"
+  | "space" | "h" | "l" | "]" | "[" | "y" | "-"
 
 export interface Row<Msg> {
   readonly key: Key
@@ -67,7 +67,8 @@ export const queryKeys: ReadonlyArray<Row<QueryBarMessage>> = [
 
 export const frameKeys: ReadonlyArray<Row<ConsoleMessage>> = [
   { key: ":", message: ConsoleMessage.OpenedPalette() },
-  { key: "escape", message: ConsoleMessage.RequestedBack(), whileTyping: true }
+  { key: "escape", message: ConsoleMessage.RequestedBack(), whileTyping: true },
+  { key: "-", message: ConsoleMessage.RequestedPrevious() }
 ]
 
 /** The table's keys (ticket 338): move, the ends, and `Space` to mark the row under the cursor. */

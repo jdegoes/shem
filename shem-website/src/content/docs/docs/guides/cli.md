@@ -1044,6 +1044,35 @@ view of every component, drawn with that connection's live rows:
 the tree, `R` reads the rows again, and `q` quits. The gallery writes
 nothing.
 
+### The terminal's frame
+
+The terminal console draws one frame around every view:
+
+- **Header, first row:** the connection's name and URL, `writes off`
+  when its writes are off, the live word (`● live`, `○ paused` or
+  `◐ stale`), a job's progress when a job service answers, and the
+  connection's state.
+- **Header, second row:** the focused view's five most useful keys,
+  then `: view`, `a agent` and `q quit`. On a narrow terminal the view's
+  keys drop first.
+- **Breadcrumb:** where you are, for example `local › cart › <key>`.
+- **Body:** one view at a time, as a stack. `Enter` opens what the
+  cursor is on, `Esc` goes back, and `-` returns to the view you saw
+  before (press it again to come back).
+- **Command line:** the bottom row, for `:` and for messages.
+
+At 140 columns or more, an actor you open stands beside the list. `o`
+gives it the full width, and `o` again splits it. `a` opens the agent's
+pane: the right third at 140 columns or more, the bottom third below.
+`Tab` moves the keys to the next panel (the list, the detail, the
+agent's pane) while no field has them. The panel with the keys has a
+clay border.
+
+The header shows the provider and the code version once Shem serves
+them (tickets 253 and 258). It shows the failing checks once the checks
+engine lands (ticket 277), and the defect count once actors carry a
+status (ticket 250).
+
 ### Untrusted text in the terminal
 
 Actor data, keys, server error bodies and connection names are data,

@@ -1,17 +1,17 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`Actors at 80×24 in 256 colours 1`] = `
-"  shem console   ● connected                                                    
- j k move   enter open   g G first, last   n show new   : view   q quit         
+"  shem console   local   ● live   ● connected                                   
+ j k move   enter open   g G first, last   : view   a agent   q quit            
  local › Actors                                                                 
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│0 actors                                                                      │
+│5 actors                                                                      │
 │  TYPE         KEY                                      TURN   LAST ACTIVITY  │
-│▸ cart         ######################################## 0      ~~~~~~~~       │
-│  cart         ######################################## 0      ~~~~~~~~       │
-│  counter      ######################################## 0      ~~~~~~~~       │
-│  counter      ######################################## 0      ~~~~~~~~       │
-│  counter      ######################################## 0      ~~~~~~~~       │
+│▸ cart         ######################################## 2      ~~~~~~~~       │
+│  cart         ######################################## 2      ~~~~~~~~       │
+│  counter      ######################################## 2      ~~~~~~~~       │
+│  counter      ######################################## 2      ~~~~~~~~       │
+│  counter      ######################################## 2      ~~~~~~~~       │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -24,24 +24,52 @@ exports[`Actors at 80×24 in 256 colours 1`] = `
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
-actors · events · enter go · esc cancel                                         
+                                                                                
+"
+`;
+
+exports[`ActorsOfType at 80×24 in 256 colours 1`] = `
+"  shem console   local   ● live   ● connected                                   
+ j k move   enter open   g G first, last   : view   a agent   q quit            
+ local › Actors › cart                                                          
+┌──────────────────────────────────────────────────────────────────────────────┐
+│2 actors                                                                      │
+│  TYPE         KEY                                      TURN   LAST ACTIVITY  │
+│▸ cart         ######################################## 2      ~~~~~~~~       │
+│  cart         ######################################## 2      ~~~~~~~~       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+                                                                                
 "
 `;
 
 exports[`Actor at 80×24 in 256 colours 1`] = `
-"  shem console   ● connected                                                    
- 0 State   0 Events   R refresh   esc back   y copy as command   q quit         
+"  shem console   local   ● live   ● connected                                   
+ 1 State   2 Events   R refresh   esc back   : view   a agent   q quit          
  local › cart › ###########################################                     
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│cart ###########################################   turn 0   no mode           │
-│[0 State]   0 Events                                                          │
-│State after turn 0 · raw                                                      │
+│cart ###########################################   turn 2   no mode           │
+│[1 State]   2 Events                                                          │
+│State after turn 2 · raw                                                      │
 │{                                                                             │
-│  "owner": "#######",                                                         │
-│  "lines": [                                                                  │
+│  "owner": ~~~~~~~~~,                                                         │
+│  "lines": ~                                                                  │
 │    {                                                                         │
-│      "sku": "sku-0",                                                         │
-│      "qty": 0                                                                │
+│      "sku": ~~~~~~~,                                                         │
+│      "qty": ~                                                                │
 │    }                                                                         │
 │  ]                                                                           │
 │}                                                                             │
@@ -52,13 +80,13 @@ exports[`Actor at 80×24 in 256 colours 1`] = `
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
-actors · events · enter go · esc cancel                                         
+                                                                                
 "
 `;
 
 exports[`Events at 80×24 in 256 colours 1`] = `
-"  shem console   ● connected                                                    
- p pause   j k move   enter open actor   g G first, last   esc back   q quit    
+"  shem console   local   ● live   ● connected                                   
+ p pause   j k move   enter open actor   : view   a agent   q quit              
  local › Events                                                                 
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │● live   showing 0 of 0                                                       │
@@ -80,22 +108,22 @@ exports[`Events at 80×24 in 256 colours 1`] = `
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
-actors · events · enter go · esc cancel                                         
+                                                                                
 "
 `;
 
 exports[`Actors at 140×40 in 256 colours 1`] = `
-"  shem console   ● connected                                                                                                                
- j k move   enter open   g G first, last   n show new   : view   q quit                                                                     
+"  shem console   local   ● live   ● connected                                                                                               
+ j k move   enter open   g G first, last   n show new   : view   a agent   q quit                                                           
  local › Actors                                                                                                                             
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│0 actors                                                                                                                                  │
+│5 actors                                                                                                                                  │
 │  TYPE         KEY                                      TURN   LAST ACTIVITY                                                              │
-│▸ cart         ######################################## 0      ~~~~~~~~                                                                   │
-│  cart         ######################################## 0      ~~~~~~~~                                                                   │
-│  counter      ######################################## 0      ~~~~~~~~                                                                   │
-│  counter      ######################################## 0      ~~~~~~~~                                                                   │
-│  counter      ######################################## 0      ~~~~~~~~                                                                   │
+│▸ cart         ######################################## 2      ~~~~~~~~                                                                   │
+│  cart         ######################################## 2      ~~~~~~~~                                                                   │
+│  counter      ######################################## 2      ~~~~~~~~                                                                   │
+│  counter      ######################################## 2      ~~~~~~~~                                                                   │
+│  counter      ######################################## 2      ~~~~~~~~                                                                   │
 │                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
@@ -124,57 +152,101 @@ exports[`Actors at 140×40 in 256 colours 1`] = `
 │                                                                                                                                          │
 │                                                                                                                                          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-actors · events · enter go · esc cancel                                                                                                     
+                                                                                                                                            
+"
+`;
+
+exports[`ActorsOfType at 140×40 in 256 colours 1`] = `
+"  shem console   local   ● live   ● connected                                                                                               
+ j k move   enter open   g G first, last   n show new   : view   a agent   q quit                                                           
+ local › Actors › cart                                                                                                                      
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│2 actors                                                                                                                                  │
+│  TYPE         KEY                                      TURN   LAST ACTIVITY                                                              │
+│▸ cart         ######################################## 2      ~~~~~~~~                                                                   │
+│  cart         ######################################## 2      ~~~~~~~~                                                                   │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                                                                                                                            
 "
 `;
 
 exports[`Actor at 140×40 in 256 colours 1`] = `
-"  shem console   ● connected                                                                                                                
- 0 State   0 Events   R refresh   esc back   y copy as command   q quit                                                                     
+"  shem console   local   ● live   ● connected                                                                                               
+ 1 State   2 Events   R refresh   esc back   y copy as command   : view   a agent   q quit                                                  
  local › cart › ###########################################                                                                                 
-┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│cart ###########################################   turn 0   no mode                                                                       │
-│[0 State]   0 Events                                                                                                                      │
-│State after turn 0 · raw                                                                                                                  │
-│{                                                                                                                                         │
-│  "owner": "#######",                                                                                                                     │
-│  "lines": [                                                                                                                              │
-│    {                                                                                                                                     │
-│      "sku": "sku-0",                                                                                                                     │
-│      "qty": 0                                                                                                                            │
-│    }                                                                                                                                     │
-│  ]                                                                                                                                       │
-│}                                                                                                                                         │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-actors · events · enter go · esc cancel                                                                                                     
+┌────────────────────────────────────────────────────────────────────┐┌────────────────────────────────────────────────────────────────────┐
+│5 actors                                                            ││cart ###########################################   turn 2   no mode │
+│  TYPE         KEY                                      TURN   LAST…││[1 State]   2 Events                                                │
+│▸ cart         ######################################## 2      just…││State after turn 2 · raw                                            │
+│  cart         ######################################## 2      just…││{                                                                   │
+│  counter      ######################################## 2      just…││  "owner": ~~~~~~~~~,                                               │
+│  counter      ######################################## 2      just…││  "lines": ~                                                        │
+│  counter      ######################################## 2      just…││    {                                                               │
+│                                                                    ││      "sku": ~~~~~~~,                                               │
+│                                                                    ││      "qty": ~                                                      │
+│                                                                    ││    }                                                               │
+│                                                                    ││  ]                                                                 │
+│                                                                    ││}                                                                   │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+│                                                                    ││                                                                    │
+└────────────────────────────────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────┘
+                                                                                                                                            
 "
 `;
 
 exports[`Events at 140×40 in 256 colours 1`] = `
-"  shem console   ● connected                                                                                                                
- p pause   j k move   enter open actor   g G first, last   esc back   q quit                                                                
+"  shem console   local   ● live   ● connected                                                                                               
+ p pause   j k move   enter open actor   g G first, last   esc back   : view   a agent   q quit                                             
  local › Events                                                                                                                             
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │● live   showing 0 of 0                                                                                                                   │
@@ -212,78 +284,6 @@ exports[`Events at 140×40 in 256 colours 1`] = `
 │                                                                                                                                          │
 │                                                                                                                                          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-actors · events · enter go · esc cancel                                                                                                     
-"
-`;
-
-exports[`ActorsOfType at 80×24 in 256 colours 1`] = `
-"  shem console   ● connected                                                    
- j k move   enter open   g G first, last   n show new   : view   q quit         
- local › Actors › cart                                                          
-┌──────────────────────────────────────────────────────────────────────────────┐
-│0 actors                                                                      │
-│  TYPE         KEY                                      TURN   LAST ACTIVITY  │
-│▸ cart         ######################################## 0      ~~~~~~~~       │
-│  cart         ######################################## 0      ~~~~~~~~       │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-└──────────────────────────────────────────────────────────────────────────────┘
-actors · events · enter go · esc cancel                                         
-"
-`;
-
-exports[`ActorsOfType at 140×40 in 256 colours 1`] = `
-"  shem console   ● connected                                                                                                                
- j k move   enter open   g G first, last   n show new   : view   q quit                                                                     
- local › Actors › cart                                                                                                                      
-┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│0 actors                                                                                                                                  │
-│  TYPE         KEY                                      TURN   LAST ACTIVITY                                                              │
-│▸ cart         ######################################## 0      ~~~~~~~~                                                                   │
-│  cart         ######################################## 0      ~~~~~~~~                                                                   │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-actors · events · enter go · esc cancel                                                                                                     
+                                                                                                                                            
 "
 `;

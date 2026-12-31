@@ -8,6 +8,7 @@ import assert from "node:assert/strict"
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { Screen } from "../../../src/core/console.ts"
+import { copy } from "../../../src/core/copy.ts"
 import type { ColourMode } from "../../../src/core/options.ts"
 import { INVERSE } from "./facts.ts"
 import { mountFrames, startTuiFixture, type TuiFixture } from "./frames.ts"
@@ -30,15 +31,23 @@ const SCREENS: Record<Screen["_tag"], { readonly start: () => Screen; readonly d
   Events: { start: () => Screen.Events(), drawn: /Waiting for the first event/ }
 }
 
-/** The layout without its data: keys, owners, times and digits masked, each mask as wide as what it hides. */
+/** The layout without its data: keys, owners, times, dates and the state's values masked, each mask as wide as what it hides. Counts and
+ *  the keys' digits stay (the seed makes them the same each run), so a wrong count or tab key changes the snapshot
+ *  (ticket 339). */
 const layout = (frame: string) => {
   const same = (m: string, by: string) => by.padEnd(m.length, by.at(-1)!).slice(0, m.length)
   return frame
     .replace(/(?:create|arg):[^\s│]*/g, (m) => same(m, "#"))
     .replace(/owner-[\w-]+/g, (m) => same(m, "#"))
-    .replace(/(?:just now|\d+[smhd] ago)/g, (m) => same(m, "~"))
-    .replace(/\d/g, "0")
+    .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z?/g, (m) => same(m, "~"))
+    .replace(/\d\d:\d\d:\d\d(?:\.\d+)?/g, (m) => same(m, "~"))
+    .replace(/(?:just now|\d+ ?(?:s|min|h|d) ago|\d+[smhd] ago)/g, (m) => same(m, "~"))
+    // (the state's values: which cart is first, and so what it holds, is not fixed by the seed)
+    .replace(/(": )("[^"\n]*"|[^,\s│]+)/g, (_, colon: string, v: string) => colon + same(v, "~"))
 }
+
+/** The frame's key lines: those holding the quit key's hint. A frame has exactly one (ticket 339). */
+const keyLines = (frame: string) => frame.split("\n").filter((l) => l.includes(`${copy.tui.quit[0]} ${copy.tui.quit[1]}`))
 
 test("the screens covered are the router's", () => {
   assert.deepEqual(Object.keys(SCREENS).sort(), Object.keys(Screen.cases).sort())
@@ -68,5 +77,7 @@ for (const [width, height] of SIZES)
           assert.match(frame, /● connected/, "the status carried by its glyph and word")
         }
         if (name === "Actors") assert.ok(cursor !== undefined, "the list has its cursor")
+        assert.equal(keyLines(frame).length, 1, `one key line:\n${frame}`)
+        assert.ok(!frame.includes("esc cancel"), "no second, stale key line")
         if (mode === "256" && height !== 30) expect(layout(frame)).toMatchSnapshot()
       }, 60_000)

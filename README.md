@@ -15,7 +15,7 @@ change.
 | [`shem-cluster/`](shem-cluster/) | the Effect Cluster provider |
 | [`shem-cloudflare/`](shem-cloudflare/) | the Cloudflare provider (Durable Objects, tested on Miniflare) |
 | [`shem-golem/`](shem-golem/) | the Golem provider, as a Golem application |
-| [`shem-console/`](shem-console/) | Shem Console (`shem console`): a terminal and a web UI over one core, on Effect UI (the core holds the lists' query language and live data); the terminal UI on Bun with its saved connections and deep links, its token handed over on a pipe, its component set in palette-index theme roles, and untrusted text drawn only escaped; the web UI in one frame (top bar, sidebar with counts, split pane, status bar) behind a loopback server that holds the tokens, its connections, live views and hosted modules |
+| [`shem-console/`](shem-console/) | Shem Console (`shem console`): a terminal and a web UI over one core, on Effect UI (the core holds the lists' query language and live data); the terminal UI on Bun with its saved connections and deep links, its token handed over on a pipe, its component set in palette-index theme roles, untrusted text drawn only escaped, and a split frame at 140 columns; the web UI in one frame (top bar, sidebar with counts, split pane, status bar) behind a loopback server that holds the tokens, its connections, live views and hosted modules |
 | [`shem-website/`](shem-website/) | the website and documentation (Astro and Starlight) |
 | [`shem-machines/`](shem-machines/) | Shem's scenarios rebuilt on effect-machine, for comparison |
 | [`shem-tickets/`](shem-tickets/) | tickets: bugs and work to do, one file each (format in its `AGENTS.md`) |

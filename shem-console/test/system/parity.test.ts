@@ -212,6 +212,10 @@ const swapPlant = (column: string, ready: number) => `
   }
   new MutationObserver(swap).observe(document, { subtree: true, childList: true, characterData: true })`
 
+/** The terminal's width for an actor's facts beside the web's: below 140 it shows the actor alone, as the web's page
+ *  shows it at a deep link; at 140 the list stands beside it (ticket 339), whose facts the web does not draw there. */
+const ONE_VIEW = 120
+
 const SCENARIOS: ReadonlyArray<Scenario> = [
   { name: "the actor list", path: () => "/", drawn: /5 actors[\s\S]*connected|connected[\s\S]*5 actors/ },
   { name: "an actor's State tab", path: () => `/actors/cart/${encodeURIComponent(cart)}`, drawn: /owner-[\s\S]*connected|connected[\s\S]*owner-/ },
@@ -221,7 +225,7 @@ const SCENARIOS: ReadonlyArray<Scenario> = [
 describe("parity: the first slice (#189)", () => {
   for (const s of SCENARIOS)
     it(`${s.name}: the same facts on both hosts`, async () => {
-      const tui = terminal({ path: s.path(), until: s.drawn })
+      const tui = terminal({ path: s.path(), until: s.drawn, ...(s.path().startsWith("/actors/") ? { width: ONE_VIEW } : {}) })
       const page = await webPage([web.url, `${web.origin}${s.path()}`], s.drawn)
       const w = webFacts(page)
       assert.deepStrictEqual(differences(w, tui.facts), [], `web:\n${page.text}\n\nterminal:\n${tui.text}`)
@@ -258,7 +262,7 @@ describe("parity: deep links (#190)", () => {
   const WAITING = /Waiting for the first event[\s\S]*connected|connected[\s\S]*Waiting for the first event/
   it("an actor's Events tab, by its link: the same facts on both hosts", async () => {
     const link = linkOf({ connection: "local", screen: Screen.Actor({ type: "cart", key: cart, tab: "events" }) })
-    const tui = terminal({ path: link, until: WAITING })
+    const tui = terminal({ path: link, until: WAITING, width: ONE_VIEW })
     const page = await webPage([web.url, `${web.origin}${link}`], WAITING)
     assert.deepStrictEqual(differences(webFacts(page), tui.facts), [], `web:\n${page.text}\n\nterminal:\n${tui.text}`)
     for (const text of [page.text, tui.text]) {
@@ -278,7 +282,7 @@ describe("parity: the terminal host's start (#336)", () => {
       const token = /^Bearer (.+)$/.exec(dev.headers.authorization ?? "")?.[1]
       const words = ["--url", dev.url, "--types", dev.types.join(","), "--name", "fixture", ...(token === undefined ? [] : ["--token-env", "SHEM_TOKEN"]), link]
       const drawn = /owner-[\s\S]*connected|connected[\s\S]*owner-/
-      const tui = terminal({ path: link, until: drawn, argv: { words, env: token === undefined ? {} : { SHEM_TOKEN: token }, home } })
+      const tui = terminal({ path: link, until: drawn, width: ONE_VIEW, argv: { words, env: token === undefined ? {} : { SHEM_TOKEN: token }, home } })
       const page = await webPage([web.url, `${web.origin}${linkOf({ connection: "local", screen: Screen.Actor({ type: "cart", key: cart }) })}`], drawn)
       assert.deepStrictEqual(differences(webFacts(page), tui.facts), [], `web:\n${page.text}\n\nterminal:\n${tui.text}`)
       assert.match(tui.text, /\bfixture\b/, "the terminal on the connection its --name gave")
@@ -306,6 +310,24 @@ describe("parity: the component gallery (#338)", () => {
   }, 120_000)
 })
 
+describe("parity: the frame (#339)", () => {
+  // (the terminal at 140 columns, its list and the detail side by side, against the web's frame at the same link:
+  // the same facts, and the breadcrumb's parts, the connection's name first, on both)
+  it("an actor opened beside the list: the same facts and breadcrumb on both hosts", async () => {
+    const link = linkOf({ connection: "local", screen: Screen.Actor({ type: "cart", key: cart }) })
+    const drawn = /owner-[\s\S]*connected|connected[\s\S]*owner-/
+    const tui = terminal({ path: link, until: drawn, width: 140 })
+    const page = await webPage([web.url, `${web.origin}${link}`], drawn)
+    assert.include(tui.text, "││", `the terminal's split:\n${tui.text}`)
+    // (the terminal's frame holds the web's actor and the list beside it: the web's facts are a part of its)
+    const w = webFacts(page), t = tui.facts
+    assert.strictEqual(t.connection, w.connection)
+    for (const id of w.ids) assert.isTrue(t.ids.some((k) => [k, id].map((x) => x.replace(/…$/, "")).every((x, _, [a, b]) => a!.startsWith(b!) || b!.startsWith(a!))), `${id} on the terminal:\n${tui.text}`)
+    for (const turn of w.turns) assert.include(t.turns, turn)
+    for (const text of [page.text, tui.text]) for (const part of ["local", "cart", cart.slice(0, 12)]) assert.include(text, part)
+  }, 120_000)
+})
+
 describe("parity: untrusted text (#337)", () => {
   // (an order whose id carries a C1 CSI, a bidi override and an OSC title, on both hosts at its State tab: the same
   // facts once the web's are read through the terminal's escape, and nothing raw in the terminal's frame; the web's
@@ -316,7 +338,7 @@ describe("parity: untrusted text (#337)", () => {
     await shop.post(`/order/${encodeURIComponent(key)}/add`, { sku: "tea", qty: 1, price: "1.50" })
     const link = linkOf({ connection: "local", screen: Screen.Actor({ type: "order", key }) })
     const drawn = /State after turn[\s\S]*connected|connected[\s\S]*State after turn/
-    const tui = terminal({ path: link, until: drawn, on: shop })
+    const tui = terminal({ path: link, until: drawn, on: shop, width: ONE_VIEW })
     const page = await webPage([shopWeb.url, `${shopWeb.origin}${link}`], drawn)
     const escaped = JSON.parse(JSON.stringify(webFacts(page)), (_, v) => (typeof v === "string" ? escapeUntrusted(v) : v)) as Facts
     assert.deepStrictEqual(differences(escaped, tui.facts), [], `web:\n${page.text}\n\nterminal:\n${tui.text}`)
