@@ -30,12 +30,15 @@ export const startCluster = async (counters = 3): Promise<ClusterApp> => {
   execFileSync("npm", ["run", "reinstall", "--silent"], { cwd: CLUSTER, stdio: "pipe" })
   const dir = mkdtempSync(join(tmpdir(), "shem-console-cluster-"))
   const out = join(dir, "console-runner.mjs")
-  await build({
-    entryPoints: [join(CLUSTER, "test", "console-runner.ts")], absWorkingDir: CLUSTER,
-    bundle: true, format: "esm", platform: "node", target: "node22", outfile: out, logLevel: "error",
-    // (a bundle of ESM that `require`s Node's builtins: give it a require)
+  // (a bundle of ESM that `require`s Node's builtins: give it a require)
+  const common = {
+    absWorkingDir: CLUSTER, bundle: true, format: "esm", platform: "node", target: "node22", logLevel: "error",
     banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" }
-  })
+  } as const
+  await build({ ...common, entryPoints: [join(CLUSTER, "test", "console-runner.ts")], outfile: out })
+  // (ticket 463: Cluster makes its SQLite commits in a worker it starts from `./sqlite-worker.js` beside its own
+  //  module, decision 1054, so the bundle carries the worker beside the runner)
+  await build({ ...common, entryPoints: [join(CLUSTER, "src", "sqlite-worker.ts")], outfile: join(dir, "sqlite-worker.js") })
   const token = "console-cluster-token"
   const { child, stop: stopTree } = spawnTethered([out], {
     cwd: dir, dir, env: { ...process.env, CONSOLE_TOKEN: token, CONSOLE_COUNTERS: String(counters) }

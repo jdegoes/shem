@@ -1,14 +1,14 @@
 ---
 id: 463
 title: "Console: the web on Cluster tier's bundled runner exits 13, since its bundle lacks Cluster's SQLite worker"
-state: open
+state: closed
 kind: bug
 area: [console, tests]
 assignee: console lead
 created: 2026-12-31
 updated: 2026-12-31
 decisions: []
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -48,3 +48,12 @@ is bundled beside the runner, as `sqlite-worker.js`.
 ## Log
 
 - 2026-12-31: filed by the console lead from CI run 53044610930.
+- 2026-12-31: fixed in `test/fixture/cluster.ts`, which now bundles
+  `src/sqlite-worker.ts` to `sqlite-worker.js` beside the runner. Before
+  the fix, on main 11607af7c,
+  `SHEM_CONSOLE_CLUSTER=1 vitest run --project web events.walk` failed
+  (exit 1, "Cannot find module '.../sqlite-worker.js'"). With it the
+  file passes 3 of 3 (exit 0). `tsc --noEmit` exits 0 and unit passes
+  675 of 675 (exit 0). main-18 is making the worker need no sibling
+  file. When that lands, this fixture returns to a plain single-file
+  bundle, with a check that one starts. Closed.
