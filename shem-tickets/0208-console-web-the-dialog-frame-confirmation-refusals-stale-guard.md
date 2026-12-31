@@ -4,10 +4,10 @@ title: "Console web: the dialog frame, confirmation, refusals, stale guard and c
 state: open
 kind: feature
 area: [console-web, console]
-assignee: unassigned
+assignee: console-web-dialogs
 created: 2026-12-27
-updated: 2026-12-30
-decisions: [750, 753, 755, 758, 762, 784, 915, 916]
+updated: 2026-12-31
+decisions: [750, 753, 755, 758, 762, 784, 915, 916, 1150]
 resolution: null
 closed_by: null
 ---
@@ -83,3 +83,11 @@ action on that connection. Mock: `dialogFor`, `dlg`, `dlgFields`,
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-31: assigned to the console-web-dialogs branch (ticket
+  221's agent), which numbers its decisions 1150 to 1159, each citing
+  208 (decision 1150). It builds the dialog shell and the
+  typed-confirmation field itself, on the tokens of ticket 194's first
+  part (decision 924), and logs which of 194's components it took.
