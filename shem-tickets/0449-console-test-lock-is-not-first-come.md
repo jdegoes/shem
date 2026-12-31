@@ -1,14 +1,14 @@
 ---
 id: 449
 title: "Console: the test lock is not first come, first served, so a queued run can starve"
-state: open
+state: closed
 kind: test
 area: [console, tests]
 assignee: console lead
 created: 2026-12-31
 updated: 2026-12-31
 decisions: []
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -59,3 +59,18 @@ run that releases and asks again goes to the back of the queue.
   run is waiting.
 - 2026-12-31: the coordinator added dead-head skipping, by PID and start
   time, with its unit case.
+- 2026-12-31: built on console-fair-lock, from 446's branch:
+  `test/lock-queue.mjs`, which the runner joins before it waits. Unit
+  `test/unit/lock-queue.test.ts` passes 4 of 4. Its planted newest-first
+  twin hands the lock to the re-asker. A dead head and a reused-PID
+  head are passed in one look, and a real waiter, once killed, no longer
+  blocks the queue.
+- 2026-12-31: one full run on console-fair-lock at ca35502a5, the train of
+  tickets 449 and 450 (decision 1126: a runner change runs everything). `npm
+  test` exited 0 on every tier (unit, integration, web, tui, parity,
+  acceptance), the tui tier with ticket 450's wait. `npm run properties`
+  exited 0 on all eight tiers. The golem actor detail server log is in
+  `code/shem-console/evidence/train-449-450/`. The properties step lost the
+  lock three times at a release to runners from before this ticket, which poll
+  rather than queue; the other agents then held their waiting runs so it could
+  start. Closed. Branches gain the queue when they merge main.

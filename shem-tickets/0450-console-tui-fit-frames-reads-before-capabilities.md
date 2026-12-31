@@ -1,14 +1,14 @@
 ---
 id: 450
 title: "Console terminal: fit.frames snapshots the Events frame before the capability probe answers"
-state: open
+state: closed
 kind: test
 area: [console-tui, tests]
 assignee: console lead
 created: 2026-12-31
 updated: 2026-12-31
 decisions: []
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -57,3 +57,19 @@ is known, so the snapshot never depends on how fast the probe answers.
 ## Log
 
 - 2026-12-31: filed from CI run 53014666984. Found by the console lead.
+- 2026-12-31: the first try waited on every screen, and all twelve
+  Connect cases timed out at 10 s with `events …` (its steady state);
+  the three 140×40 list snapshots then failed on their age column
+  ("1 mi…" for "just…"), since the run took minutes longer. With Connect
+  exempt, `fit.frames.ts` passes 56 of 56 (exit 0), `tsc --noEmit`
+  exits 0 and unit passes 635 of 635 (exit 0). The whole tui tier runs
+  with ticket 449's full run, in the same train.
+- 2026-12-31: one full run on console-fair-lock at ca35502a5, the train of
+  tickets 449 and 450 (decision 1126: a runner change runs everything). `npm
+  test` exited 0 on every tier (unit, integration, web, tui, parity,
+  acceptance), the tui tier with ticket 450's wait. `npm run properties`
+  exited 0 on all eight tiers. The golem actor detail server log is in
+  `code/shem-console/evidence/train-449-450/`. The properties step lost the
+  lock three times at a release to runners from before this ticket, which poll
+  rather than queue; the other agents then held their waiting runs so it could
+  start. Closed. Ticket 451 removes the Connect exemption.

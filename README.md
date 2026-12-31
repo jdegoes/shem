@@ -59,7 +59,8 @@ Playwright's browsers: `npx playwright install chromium firefox webkit`
 there. Its `npm test` runs its tiers in order, waiting for the
 console's test lock while another run holds it. That lock is one for
 the whole machine, under the OS's temporary directory, so runs from
-every worktree queue (`SHEM_CONSOLE_LOCK_DIR` overrides it). The order is unit,
+every worktree queue (`SHEM_CONSOLE_LOCK_DIR` overrides it), first come,
+first served: a dead or killed waiter is skipped. The order is unit,
 integration, the web walks, the terminal's frames on Bun, parity, then
 the acceptance tests that are ready. A failing tier stops the run with
 its name (`test/run.mjs`, `test/tiers.mjs`). `node test/run.mjs

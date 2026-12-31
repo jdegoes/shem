@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url"
 import { acquire, holder } from "../../shem/test/lock.mjs"
 import { choose, describeChoice, relatedInputs } from "./changed.mjs"
 import { lockDir as lockDirOf } from "./lock-dir.mjs"
+import { dequeue, enqueue, headOf } from "./lock-queue.mjs"
 import { relatedFiles } from "./related.mjs"
 import { BUILD, PROPERTIES, TEST } from "./tiers.mjs"
 
@@ -63,14 +64,19 @@ if (changedAt >= 0) {
   if (choice.mode === "none") { say("no tier to run"); process.exit(0) }
 }
 
-// (the lock: wait while another run holds it, saying who once)
+// (the lock: wait while another run holds it, saying who once; first come, first served, ticket 449: the run joins
+//  the lock's queue and asks only when it is the queue's head, so a chain that asks again goes to the back)
 let release, waited = false
+const queued = enqueue(lockDir)
+process.on("exit", () => dequeue(lockDir, queued))
 for (;;) {
-  try { release = acquire(lockDir, "test", `${properties ? "properties" : "test"} of shem-console`); break } catch (e) {
-    if (!/is locked/.test(e.message)) { console.error(`[run] ${e.message}`); process.exit(1) }
-    if (!waited) { const h = holder(lockDir); say(`waiting for the test lock: pid ${h?.pid ?? "?"} holds it (${h?.what ?? h?.phase ?? "?"})`); waited = true }
-    spawnSync("sleep", ["1"])
+  if (headOf(lockDir) === queued) {
+    try { release = acquire(lockDir, "test", `${properties ? "properties" : "test"} of shem-console`); dequeue(lockDir, queued); break } catch (e) {
+      if (!/is locked/.test(e.message)) { console.error(`[run] ${e.message}`); process.exit(1) }
+    }
   }
+  if (!waited) { const h = holder(lockDir); say(`waiting for the test lock: pid ${h?.pid ?? "?"} holds it (${h?.what ?? h?.phase ?? "?"}), queued first come, first served`); waited = true }
+  spawnSync("sleep", ["1"])
 }
 
 let running, stopping = false
