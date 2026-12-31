@@ -1,14 +1,14 @@
 ---
 id: 287
 title: "Golem: DR-10's touch under way at a worker's stop did not run within 30 s after the hold, at ticket 146's landing"
-state: open
+state: closed
 kind: bug
 area: [provider-golem]
 assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-28
-updated: 2026-12-29
+updated: 2026-12-31
 decisions: [874]
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -106,3 +106,22 @@ worker's stop to the check's end. Do not rerun to clear it.
   Mutant `count-paged` (step by 100, stop at a short page, DR-10's
   reader before the fix) reads 40 and misses the last (the coordinator,
   2026-12-29).
+- 2026-12-30: DR-10 passed in ticket 146's full run f146m (Golem's full
+  suite on 287's fix, main eb3bc94c8): "ok - DR-10 a worker stopped with
+  a read of its call's inbox under way, the call fenced and its time up
+  meanwhile, hears interruption", "# DR-10: the waiter answered 2171 ms
+  after the resume (Interrupted before it)"
+  (`/Users/john/.tmp/t127/f146m.log`). The coordinator: one pass is thin
+  for an intermittent fault; 287 closes, and decision 874's exception
+  ends, when DR-10 passes again in 146's rerun, two full runs in a row.
+- 2026-12-31: DR-10 passed again in ticket 146's full run f146p (Golem's
+  full suite on 287's fix, main 500d28767): "ok - DR-10 a worker stopped
+  with a read of its call's inbox under way, the call fenced and its
+  time up meanwhile, hears interruption", "# DR-10: the waiter answered
+  1561 ms after the resume (Interrupted before it)"
+  (`/Users/john/.tmp/t127/f146p.log`). The two runs between them, f146n
+  and f146o, held before Golem's suite and never reached DR-10, so they
+  do not break the run of passes (the coordinator). f146p itself held on
+  other parts; DR-10 was not among them. Closed as fixed: the cause was
+  the check's reader, fixed in b10fd015d. Decision 874's exception for
+  DR-10 ends with this close, so any DR-10 failure now holds a landing.
