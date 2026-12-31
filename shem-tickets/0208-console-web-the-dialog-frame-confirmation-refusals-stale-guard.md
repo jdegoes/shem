@@ -149,3 +149,19 @@ action on that connection. Mock: `dialogFor`, `dlg`, `dlgFields`,
   and WebKit, tui timing, integration (full), golem actor detail and
   web on Cluster: exit 0. The website's `npm test` exit 0; markdownlint
   exit 0.
+- 2026-12-31: where the dialog opens, now and later. Today only New
+  actor opens it, on an empty type (`c`), which the walk covers. `c` on
+  a non-empty list explains there is no method list (decision 967), and
+  `H` and `x` explain that a running call must be picked first. These
+  keys open it once their tickets land, per their blocked-by lists as
+  filed:
+  - `r`: Retry, #209 (after #245);
+  - `b`: Rewind, #210;
+  - `f`: Fork, #211;
+  - `e`: Edit state, #212 (after #242 and #248);
+  - `x`: Cancel, #216 (after #247 and #269, with a call picked in the
+    Invocations tab, #206);
+  - `H`: Hold, #217 (after #254 and #269).
+
+  `c` on an existing actor opens it once Shem serves a method list.
+  Unverified: which ticket serves that list.
