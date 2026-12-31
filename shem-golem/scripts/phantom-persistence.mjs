@@ -14,7 +14,7 @@
 import { need } from "./env.mjs"
 import { execFile } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { items } from "./oplog-items.mjs"
+import { oplogEntries } from "./oplog-cursor.mjs"
 
 const run = Number(process.argv[2] ?? Math.floor(Date.now() / 1000) % 1_000_000)
 const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
@@ -31,13 +31,13 @@ const at = (name) => `${api}/v1/components/${component}/workers/${encodeURICompo
 /** Every string in an agent's oplog that matches `re` (its JSON, unescaped once). */
 const named = async (name, re) => {
   const got = new Set()
-  for (let from = 1; ; from += 200) {
+  // (read by cursor, ticket 321: a page Golem cut by size is not the last; a page not read ends the read)
+  const entries = await oplogEntries(async (from) => {
     const r = await fetch(`${at(name)}/oplog?from=${from}&count=200`, { headers, signal: AbortSignal.timeout(30_000) })
-    if (r.status !== 200) return got
-    const entries = items((await r.json()).entries)
-    for (const m of JSON.stringify(entries).replace(/\\"/g, '"').matchAll(re)) got.add(m[0])
-    if (entries.length < 200) return got
-  }
+    return r.status !== 200 ? { entries: [], next: null } : r.json()
+  })
+  for (const m of JSON.stringify(entries).replace(/\\"/g, '"').matchAll(re)) got.add(m[0])
+  return got
 }
 const look = async (name) => {
   const r = await fetch(at(name), { headers, signal: AbortSignal.timeout(30_000) })

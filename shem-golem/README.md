@@ -4682,7 +4682,13 @@ count, stopped at a page the budget cut, and missed a touch that had run).
 `scripts/oplog-cursor-check.mjs` (setup part) reads a stand-in oplog whose
 pages the budget cuts at about 40 entries. The reader must read all 250, the
 last included, and its mutant `count-paged` (the count-stepping reader) must
-miss the last. Ticket 321 moves three more scripts onto it.
+miss the last. Every script reads through it (ticket 321:
+`receipt-retention.mjs`, `deliver-stall.mjs`, `sender-replay.mjs` and
+`phantom-persistence.mjs` stepped by count too). The same check's static
+gate refuses any script that steps `from` by a count, or that stops on a
+page shorter than the `count` it asked for. Its mutant `from-stepped`
+puts `sender-replay.mjs`'s old reader back, and the gate must refuse
+both its lines.
 `scripts/oplog-page-check.mjs` (setup part) checks this without a server; its
 mutants: `omitted-entry-thrown`, `omitted-branch-dropped`, `page-next-ignored`,
 `page-rest-unread`, `page-unbodied`, `raw-page-read`, `history-raw-items`, and

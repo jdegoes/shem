@@ -28,7 +28,7 @@ import { bound } from "./src-bounds.mjs"
 import { envelope } from "./envelope.mjs"
 import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"
-import { items } from "./oplog-items.mjs"
+import { oplogEntries } from "./oplog-cursor.mjs"
 
 const run = Number(process.argv[2])
 const only = process.argv[3]
@@ -37,15 +37,8 @@ const auth = { authorization: `Bearer ${process.env.SHEM_GOLEM_API_TOKEN ?? "5c8
 const golem = (...args) => execFileSync("golem", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 90_000 })
 const main = (() => { const out = golem("component", "get", "-L", "shemgolem:effect-main", "--format", "json"); return JSON.parse(out.slice(out.indexOf("{"))).componentId })()
 const worker = (name) => `${api}/v1/components/${main}/workers/${encodeURIComponent(name)}`
-const oplog = async (name) => {
-  const entries = []
-  for (let from = 1; ; from += 100) {
-    const got = items((await (await fetch(`${worker(name)}/oplog?from=${from}&count=100`, { headers: auth, signal: AbortSignal.timeout(10_000) })).json())?.entries)
-    entries.push(...got)
-    if (got.length < 100) break
-  }
-  return entries
-}
+// (read by cursor, ticket 321: a page Golem cut by size is not the last)
+const oplog = async (name) => oplogEntries(async (from) => (await fetch(`${worker(name)}/oplog?from=${from}&count=100`, { headers: auth, signal: AbortSignal.timeout(10_000) })).json())
 const status = async (name) => (await (await fetch(worker(name), { headers: auth, signal: AbortSignal.timeout(10_000) })).json())?.status
 const said = (e) => String(e.stderr ?? e.message).split("\n").filter((l) => l.trim() !== "").slice(0, 6).join(" | ")
 

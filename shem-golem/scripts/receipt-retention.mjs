@@ -27,6 +27,7 @@ import * as Ch from "effect/Channel"
 import { Actor, Http, Invocation, ShemProvider } from "shem"
 import { agentGone } from "../src/oplog-page.ts"
 import { items } from "./oplog-items.mjs"
+import { oplogEntries } from "./oplog-cursor.mjs"
 
 const run = Number(process.argv[2])
 const component = process.argv[3]
@@ -78,22 +79,24 @@ const attach = (r) => Effect.exit(Effect.flatMap(Invocation.attach(OTick)(r), (c
  *  agent. */
 const looksIn = async (comp, agent, fn) => {
   const path = `${api}/v1/components/${comp}/workers/${encodeURIComponent(agent)}`
-  const out = []
-  for (let from = 1; ; from += 100) {
+  let known = true
+  // (read by cursor, ticket 321: a page Golem cut by size is not the last)
+  const entries = await oplogEntries(async (from) => {
     const r = await fetch(`${path}/oplog?from=${from}&count=100`, { headers: { authorization: `Bearer ${token}` } })
-    // (an agent Golem does not know: 404, or, for its oplog, 400 "… does not exist", G44)
+    // (an agent Golem does not know: 404, or, for its oplog, 400 "… does not exist", G44; what was read stands)
     if (r.status !== 200) {
       const text = await r.text()
-      if (agentGone(r.status, text)) return { known: false, looks: out }
+      if (agentGone(r.status, text)) { known = false; return { entries: [], next: null } }
       throw new Error(`the oplog of ${agent}: ${r.status} ${text.slice(0, 200)}`)
     }
-    const entries = items((await r.json()).entries)
-    for (const e of entries) {
-      const x = e.entry ?? { type: e.entryType, timestamp: e.timestamp }
-      if (x.type === "AgentInvocationStarted" && JSON.stringify(x.invocation ?? x).includes(`"${fn}"`)) out.push(Date.parse(x.timestamp))
-    }
-    if (entries.length < 100) return { known: true, looks: out }
+    return r.json()
+  })
+  const out = []
+  for (const e of entries) {
+    const x = e.entry ?? { type: e.entryType, timestamp: e.timestamp }
+    if (x.type === "AgentInvocationStarted" && JSON.stringify(x.invocation ?? x).includes(`"${fn}"`)) out.push(Date.parse(x.timestamp))
   }
+  return { known, looks: out }
 }
 /** A record's deadline (ms), once it has one: its end's `finish` (which stamps it, `keptUntil`) plus its retention;
  *  undefined before. Read from Golem's own record of `finish`, the record's oplog, not a clock of this script's. */
@@ -178,18 +181,19 @@ await check("receipt-retention-not-found", async () => {
  *  API, a page of 100 at a time. */
 const invocations = async (name, since, to) => {
   const path = `${api}/v1/components/${component}/workers/${encodeURIComponent(name)}`
-  let n = 0
-  for (let from = 1; ; from += 100) {
+  // (read by cursor, ticket 321)
+  const entries = await oplogEntries(async (from) => {
     const r = await fetch(`${path}/oplog?from=${from}&count=100`, { headers: { authorization: `Bearer ${token}` } })
     if (r.status !== 200) throw new Error(`the oplog of ${name}: ${r.status} ${(await r.text()).slice(0, 200)}`)
-    const entries = items((await r.json()).entries)
-    for (const e of entries) {
-      const x = e.entry ?? { type: e.entryType, timestamp: e.timestamp }
-      const at = Date.parse(x.timestamp)
-      if (x.type === "AgentInvocationStarted" && at >= since && at <= to) n++
-    }
-    if (entries.length < 100) return n
+    return r.json()
+  })
+  let n = 0
+  for (const e of entries) {
+    const x = e.entry ?? { type: e.entryType, timestamp: e.timestamp }
+    const at = Date.parse(x.timestamp)
+    if (x.type === "AgentInvocationStarted" && at >= since && at <= to) n++
   }
+  return n
 }
 
 /** A record's deadline waker (Invariant Q, step 2d), in the other component. */
@@ -521,13 +525,12 @@ await check("receipt-retention-empty-record", async () => {
   }
   /** Whether its oplog has a `leave` invocation started. */
   const leaveStarted = async (name) => {
-    for (let from = 1; ; from += 100) {
+    // (read by cursor, ticket 321; a page not read, its status not 200, ends the read with what was read)
+    const entries = await oplogEntries(async (from) => {
       const r = await rest(`components/${component}/workers/${encodeURIComponent(name)}/oplog?from=${from}&count=100`)
-      if (r.status !== 200) return false
-      const entries = items(JSON.parse(r.text).entries)
-      if (entries.some((e) => (e.entry ?? { type: e.entryType }).type === "AgentInvocationStarted" && JSON.stringify(e.entry ?? {}).includes('"leave"'))) return true
-      if (entries.length < 100) return false
-    }
+      return r.status !== 200 ? { entries: [], next: null } : JSON.parse(r.text)
+    })
+    return entries.some((e) => (e.entry ?? { type: e.entryType }).type === "AgentInvocationStarted" && JSON.stringify(e.entry ?? {}).includes('"leave"'))
   }
   for (const n of [2, 6]) {
     const handle = `rc-empty-${run}-${n}`, record = recordOf(handle)

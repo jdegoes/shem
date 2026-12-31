@@ -17,6 +17,7 @@
 //   call or deploy could get past): once the element is in the echoer's oplog, a new call is answered.
 // Run by test.sh: node scripts/deliver-stall.mjs <run> [<name>: that check alone]. Prints `ok - <name>` or `not ok - <name>: ...` for each.
 import { need } from "./env.mjs"
+import { oplogEntries } from "./oplog-cursor.mjs"
 import { bound } from "./src-bounds.mjs"
 import { execFileSync } from "node:child_process"
 
@@ -78,12 +79,8 @@ await check("router-deliver-late-invoke", async () => {
   // first appear; the invocation's wire names its method, `hold`, its interrupt's says `toCaller` and no method)
   const path = `${api}/v1/components/${mainId()}/workers/${encodeURIComponent(`ShemGate(${JSON.stringify(key)})`)}/oplog`
   const order = async () => {
-    const entries = []
-    for (let from = 1; ; from += 100) {
-      const got = (await (await fetch(`${path}?from=${from}&count=100`, { headers: auth, signal: AbortSignal.timeout(10_000) })).json())?.entries ?? []
-      entries.push(...got)
-      if (got.length < 100) break
-    }
+    // (read by cursor, ticket 321: a page Golem cut by size is not the last)
+    const entries = await oplogEntries(async (from) => (await fetch(`${path}?from=${from}&count=100`, { headers: auth, signal: AbortSignal.timeout(10_000) })).json())
     const first = (p) => entries.find((e) => { const j = JSON.stringify(e); return j.includes(handle) && p(j) })?.oplogIndex
     return { invoke: first((j) => j.includes("hold")), end: first((j) => j.includes("toCaller") && !j.includes("hold")) }
   }
@@ -115,13 +112,10 @@ await check("router-deliver-late-element", async () => {
   console.log(`# the call: ${r.status} ${lines.join("|").slice(0, 200)} in ${ms} ms`)
   // (the held element, sent late by its sender: in the echoer's agent's oplog, as Golem keeps it, then a new call)
   const path = `${api}/v1/components/${mainId()}/workers/${encodeURIComponent(`ShemEchoer(${JSON.stringify(`arg:${JSON.stringify({ run })}`)})`)}/oplog`
-  const arrived = async () => {
-    for (let from = 1; ; from += 100) {
-      const got = (await (await fetch(`${path}?from=${from}&count=100`, { headers: auth, signal: AbortSignal.timeout(10_000) })).json())?.entries ?? []
-      if (got.some((e) => JSON.stringify(e).includes("x-shem-test-late-deliver"))) return true
-      if (got.length < 100) return false
-    }
-  }
+  const arrived = async () =>
+    // (read by cursor, ticket 321)
+    (await oplogEntries(async (from) => (await fetch(`${path}?from=${from}&count=100`, { headers: auth, signal: AbortSignal.timeout(10_000) })).json()))
+      .some((e) => JSON.stringify(e).includes("x-shem-test-late-deliver"))
   for (const until = t + LATE + 30_000; !(await arrived());) {
     if (Date.now() > until) throw new Error(`the held element was not in the echoer's oplog ${Date.now() - t} ms after it was sent`)
     await new Promise((res) => setTimeout(res, 1000))

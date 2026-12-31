@@ -1,14 +1,14 @@
 ---
 id: 321
 title: "Golem: three checks read an agent's oplog by count and take a short page for the last"
-state: open
+state: closed
 kind: bug
 area: [provider-golem]
 assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-31
 decisions: []
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -59,3 +59,19 @@ with a mutant that brings back `from += 100`, to the setup part of
 ## Log
 
 - 2026-12-29: filed by ticket 287 with the list above.
+- 2026-12-31: all six readers now read through `oplogEntries`, one
+  page function each. Each keeps its own handling of a page that fails:
+  `looksIn` answers `known: false` with what it read, `leaveStarted`
+  and phantom-persistence's `named` end the read there, and the others
+  throw. The gate found a fourth file, outside the list:
+  `scripts/phantom-persistence.mjs` stepped `from += 200` with
+  `count=200`. It now reads by cursor too. The static gate is in
+  `scripts/oplog-cursor-check.mjs` (setup part). It refuses any script
+  that steps `from` by a count, or that stops on `.length < <n>` where
+  `<n>` is the `count` of its oplog reads. Its mutant `from-stepped`
+  puts sender-replay.mjs's old reader back and is caught on both lines
+  (offline: `node scripts/oplog-cursor-check.mjs --mutants`, every
+  line ok; `scripts-check.mjs --mutants`, 44 ok). It lands with its
+  own locked verdict.
+- 2026-12-31: closed by its landing (agent ae3e45), whose full suite
+  must pass the setup part with the gate's own `ok` line.

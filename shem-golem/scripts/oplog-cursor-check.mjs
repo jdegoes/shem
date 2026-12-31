@@ -2,9 +2,10 @@
 // 287): 250 entries whose sizes make a page of 100 overrun the budget, so pages end short of 100 well before the
 // last entry. The reader must answer every entry, in order, the last one (the one a check looks for) included.
 // Mutant `count-paged`: the reader that steps `from` by 100 and stops at the first page shorter than 100 (DR-10's
-// before 287) must miss it. No Golem server.
+// before 287) must miss it. Then the static gate that no script reads an oplog by count (ticket 321), with its mutant
+// `from-stepped`. No Golem server.
 //   node scripts/oplog-cursor-check.mjs [--mutants]
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -45,6 +46,26 @@ const load = async (text) => {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 let failed = false
+// The static gate (ticket 321): no script reads an oplog by count. No script steps `from += <n>`, and a script that
+// asks for `/oplog?` pages with `count=<n>` does not stop on `.length < <n>` (a page short of its count); each reads
+// through oplogEntries. This file is the one exception: its mutant's text holds the old reader. Mutant `from-stepped`
+// puts sender-replay.mjs's count-stepping reader back, which the gate must refuse on both its lines.
+const countReads = (files) => {
+  const out = []
+  for (const [f, text] of files) {
+    if (f === "oplog-cursor-check.mjs") continue
+    const counts = new Set([...text.matchAll(/oplog\?[^`"']*count=(\d+)/g)].map((m) => m[1]))
+    text.split("\n").forEach((l, i) => {
+      if (/\bfrom\s*\+=\s*\d+/.test(l)) out.push(`${f}:${i + 1}: steps from by a count: ${l.trim().slice(0, 100)}`)
+      for (const n of counts) if (new RegExp(`\\.length\\s*<\\s*${n}\\b`).test(l)) out.push(`${f}:${i + 1}: stops on a page shorter than its count ${n}: ${l.trim().slice(0, 100)}`)
+    })
+  }
+  return out
+}
+const scripts = new Map(readdirSync(here).filter((f) => f.endsWith(".mjs")).map((f) => [f, readFileSync(join(here, f), "utf8")]))
+const found = countReads(scripts)
+console.log(found.length === 0 ? `ok - oplog-cursor gate: none of ${scripts.size} scripts reads an oplog by count` : `not ok - oplog-cursor gate: ${found.join("; ")}`)
+failed ||= found.length > 0
 // (the stand-in's own premise: its first page is cut short of COUNT by the budget, with entries past it)
 const first = await page(1)
 if (!(first.entries.length < COUNT && first.next !== undefined)) { failed = true; console.log(`not ok - oplog-cursor: the stand-in does not cut its first page by budget (${first.entries.length} entries)`) }
@@ -61,6 +82,17 @@ if (process.argv.includes("--mutants")) {
     if (m.ok) { failed = true; console.log(`not ok - oplog-cursor mutant count-paged: not caught (${m.said})`) }
     else if (!/the wanted one \(index \d+\) missed/.test(m.said)) { failed = true; console.log(`not ok - oplog-cursor mutant count-paged: caught, but the wanted entry was not missed (${m.said})`) }
     else console.log(`ok - oplog-cursor mutant count-paged caught: ${m.said}`)
+  }
+}
+if (process.argv.includes("--mutants")) {
+  const sr = scripts.get("sender-replay.mjs") ?? ""
+  const CURSOR = "const oplog = async (name) => oplogEntries(async (from) => (await fetch(`${worker(name)}/oplog?from=${from}&count=100`, { headers: auth, signal: AbortSignal.timeout(10_000) })).json())"
+  const STEPPED = "const oplog = async (name) => {\n  const entries = []\n  for (let from = 1; ; from += 100) {\n    const got = items((await (await fetch(`${worker(name)}/oplog?from=${from}&count=100`, { headers: auth, signal: AbortSignal.timeout(10_000) })).json())?.entries)\n    entries.push(...got)\n    if (got.length < 100) break\n  }\n  return entries\n}"
+  if (!sr.includes(CURSOR)) { failed = true; console.log("not ok - oplog-cursor gate mutant from-stepped: it does not apply (sender-replay.mjs changed)") }
+  else {
+    const caught = countReads(new Map([...scripts, ["sender-replay.mjs", sr.replace(CURSOR, STEPPED)]])).filter((x) => x.startsWith("sender-replay.mjs:"))
+    if (caught.length < 2) { failed = true; console.log(`not ok - oplog-cursor gate mutant from-stepped: not caught on both lines (${caught.join("; ") || "nothing"})`) }
+    else console.log(`ok - oplog-cursor gate mutant from-stepped caught: ${caught.join("; ")}`)
   }
 }
 process.exit(failed ? 1 : 0)
