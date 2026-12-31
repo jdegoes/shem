@@ -331,6 +331,24 @@ describe("parity: the frame (#339)", () => {
   }, 120_000)
 })
 
+describe("parity: the command line's facts (#340)", () => {
+  // (the terminal's last row carries the web status bar's facts, from the same model, `statusBarOf`: the connection
+  // and what it serves, and the last update)
+  it("the connection and what it serves, and the last update: the same words on both hosts", async () => {
+    const link = linkOf({ connection: "local", screen: Screen.ActorsOfType({ type: "cart" }) })
+    const drawn = /owner-|create:[\s\S]*connected|connected[\s\S]*create:/
+    const tui = terminal({ path: link, until: /events on[\s\S]*updated/, width: 140 })
+    const page = await webPage([web.url, `${web.origin}${link}`], drawn)
+    const facts = /local · events \w+ · journal [^·\n]+? · writes \w+/
+    const t = facts.exec(tui.text.split("\n").filter((l) => l.trim() !== "").at(-1) ?? "")
+    const w = facts.exec(page.text)
+    assert.isNotNull(t, `the terminal's last row:\n${tui.text}`)
+    assert.isNotNull(w, `the web's status bar:\n${page.text}`)
+    assert.strictEqual(t![0].trim(), w![0].trim())
+    for (const text of [page.text, tui.text]) assert.match(text, /updated /)
+  }, 120_000)
+})
+
 describe("parity: untrusted text (#337)", () => {
   // (an order whose id carries a C1 CSI, a bidi override and an OSC title, on both hosts at its State tab: the same
   // facts once the web's are read through the terminal's escape, and nothing raw in the terminal's frame; the web's

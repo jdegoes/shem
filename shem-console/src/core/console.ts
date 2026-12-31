@@ -16,14 +16,16 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Connection } from "./atoms.ts"
 import { conn } from "./connections.ts"
 import { copy } from "./copy.ts"
+import { Dialog, dialogFor, Write } from "./dialogs.ts"
 import { ConnectionInfo } from "./domain.ts"
 import { ActorCounts, jobsAtom, JobsState, PANE, paneOf } from "./frame.ts"
 import { Tab } from "./actor-detail.ts"
 import { crumb } from "./layout.ts"
+import { LiveWrite } from "./live.ts"
 import { readLink } from "./routes.ts"
 import { isFloor, ListView, Screen, withView } from "./screen.ts"
 import { LoadViews, SavedViews, savedViewsAtom } from "./saved-views.ts"
-import { WriteAction } from "./actor-list.ts"
+import { WriteAction as ListWriteAction } from "./actor-list.ts"
 
 export { isFloor, Screen } from "./screen.ts"
 
@@ -37,7 +39,26 @@ export type Menu = typeof Menu.Type
 export const Panel = Schema.Literals(["list", "detail", "agent"])
 export type Panel = typeof Panel.Type
 
+/** What a write key asks for (guide, Keys; ticket 340): each opens its dialog, never writes on its own. */
+export const WriteAction = Schema.Literals(["invoke", "retry", "rewind", "edit", "fork", "cancel", "hold", "undo"])
+export type WriteAction = typeof WriteAction.Type
+
 export const ConsoleMessage = UiSchema.TaggedEnum({
+  /** A write key: its dialog opened, or why it cannot open on the command line (`writeOf`). */
+  PressedWrite: { action: WriteAction },
+  /** The open dialog's focused button (`Enter`), or its typed confirmation matched (`typed`, the word typed). */
+  ConfirmedDialog: { typed: Schema.optional(Schema.String) },
+  /** The write the dialog sent answered (the `LiveWrite` Command's messages). */
+  Wrote: {},
+  WriteFailed: { message: Schema.String, maybe: Schema.Boolean },
+  /** `Tab` while no field has the keys: the next panel shown (the terminal's, whose host knows the panels shown). */
+  RequestedNextPanel: {},
+  /** `y`: the screen's printed command copied (the terminal's OSC 52, #337; the web's with #208). */
+  RequestedCopy: {},
+  /** `q`: the terminal quits (its host runs it; the web has no such key). */
+  RequestedQuit: {},
+  /** `F6`: the latest toast takes the focus (the web's; toasts are #342's and the web's, and until then it does nothing). */
+  FocusedToast: {},
   OpenedActor: { type: Schema.String, key: Schema.String },
   /** `-`: back to the stack shown before the last change of screen (and `-` again returns). */
   RequestedPrevious: {},
@@ -73,8 +94,9 @@ export const ConsoleMessage = UiSchema.TaggedEnum({
   ChangedListView: { view: Schema.optional(ListView) },
   /** `d` on two marked rows: the first actor beside the other. */
   Compared: { type: Schema.String, key: Schema.String, other: Schema.String },
-  /** A write key on the list: its dialog, for `n` actors (none: New actor). */
-  RequestedWrite: { action: WriteAction, n: Schema.Number },
+  /** A write key on the list, which owns them (ticket 200): for its `n` marked or focused actors (none: New actor),
+   *  as `PressedWrite` decides (`writeOf`, ticket 340). */
+  RequestedWrite: { action: ListWriteAction, n: Schema.Number },
   /** A link followed (a saved view in the sidebar): its screen, as a view opened. */
   OpenedLink: { link: Schema.String },
   /** The saved views, as the store holds them. */
@@ -114,6 +136,12 @@ export const ConsoleModel = Schema.Struct({
   previous: Schema.NullOr(Schema.NonEmptyArray(Screen)),
   /** The panel the keys go to (ticket 339): the list, the detail, or the agent's pane; `Tab` walks them. */
   focus: Panel,
+  /** The connection shown, whole: whether writes are on, whether it is production, its types (ticket 340). */
+  info: ConnectionInfo,
+  /** The open dialog (ticket 340): while it is open it has the keys, and every other key does nothing. */
+  dialog: Schema.NullOr(Dialog),
+  /** The title of the write sent and not yet answered, for the command line. */
+  sending: Schema.NullOr(Schema.String),
   /** The saved views (saved-views.ts): the sidebar lists the connection's. */
   views: Schema.optional(SavedViews)
 })
@@ -157,8 +185,63 @@ const push = (model: ConsoleModel, screen: Screen): ConsoleModel => moved(model,
 export const stackFor = (model: ConsoleModel, screen: Screen): ConsoleModel["stack"] =>
   isFloor(screen) ? [screen] : [model.stack[0]!, screen]
 
+/**
+ * What a write key opens on the screen shown (ticket 340): its write, for its dialog, or why nothing opens. Writes
+ * off on the connection come first. Then what Shem serves: create, call, submit and the cancels are its writes today;
+ * retry, rewind, edit, fork, hold and undo have no route yet. `c` on a list of one type is New actor; the method an
+ * Invoke calls, and the call `x` cancels, are picked in views no ticket has built yet (#359, #350). From the list
+ * (ticket 200's `RequestedWrite`), `n` is how many actors the key acts on: none is New actor.
+ */
+export const writeOf = (model: ConsoleModel, action: WriteAction, n?: number): { readonly write: Write } | { readonly reason: string } => {
+  const W = copy.writes, label = W.labels[action]
+  if (model.info.writes === false) return { reason: W.off(model.connection, label) }
+  if (action !== "invoke" && action !== "cancel") return { reason: W.unserved(label) }
+  if (action === "cancel") return { reason: W.noCall }
+  const shown = top(model)
+  if (n !== undefined && n > 0) return { reason: W.noMethodsOn(n) }
+  if (shown._tag === "Actor") return { reason: W.noMethods(shown.type) }
+  if (shown._tag === "Events" || shown._tag === "Overview") return { reason: W.noActor }
+  const type = shown._tag === "ActorsOfType" ? shown.type : model.info.types.length === 1 ? model.info.types[0]! : undefined
+  return type === undefined ? { reason: W.noType } : { write: Write.Create({ type, argument: {} }) }
+}
+
+/** The write `message` sends from `model`'s open dialog: its run button, or its typed word once it matches. */
+export const sentBy = (model: ConsoleModel, message: ConsoleMessage): Write | null => {
+  const d = model.dialog
+  if (message._tag !== "ConfirmedDialog" || d === null || d.guard !== null) return null
+  return d.confirm === null || message.typed === d.confirm.word ? d.write : null
+}
+
+/** The messages a key sends that an open dialog keeps from the frame (it traps the focus: guide, Focus and Esc). */
+const TRAPPED: ReadonlySet<ConsoleMessage["_tag"]> = new Set([
+  "OpenedActor", "RequestedPrevious", "Focused", "RequestedView", "OpenedPalette", "ChangedPalette", "SubmittedPalette",
+  "ToggledSidebar", "ToggledAgent", "ToggledFull", "ResizedPane", "ToggledPause", "ToggledMenu", "PressedWrite", "RequestedWrite", "ChangedTab", "FocusedToast", "RequestedNextPanel", "RequestedCopy"
+])
+
 export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleModel => {
+  if (model.dialog !== null && TRAPPED.has(message._tag)) return model
   switch (message._tag) {
+    case "PressedWrite":
+    case "RequestedWrite": {
+      const w = writeOf(model, message.action, message._tag === "RequestedWrite" ? message.n : undefined)
+      return "reason" in w ? { ...model, note: w.reason, menu: null } : { ...model, dialog: dialogFor(w.write, { connection: model.info }), note: null, menu: null }
+    }
+    case "ConfirmedDialog": {
+      if (model.dialog === null) return model
+      const write = sentBy(model, message)
+      if (write !== null) return { ...model, dialog: null, sending: model.dialog.title, note: copy.writes.sending(model.dialog.title) }
+      // (a guarded dialog's focused button is Close; a word not yet typed leaves the dialog open)
+      return model.dialog.guard !== null ? { ...model, dialog: null } : model
+    }
+    case "Wrote":
+      return { ...model, sending: null, note: copy.writes.done(model.sending ?? "") }
+    case "WriteFailed":
+      return { ...model, sending: null, note: copy.writes.failed(model.sending ?? "", message.message, message.maybe) }
+    case "RequestedQuit":
+    case "FocusedToast":
+    case "RequestedNextPanel":
+    case "RequestedCopy":
+      return model
     case "OpenedActor":
       return push(model, Screen.Actor({ type: message.type, key: message.key }))
     case "RequestedPrevious":
@@ -178,8 +261,10 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
       return top(model)._tag === "Events" ? { ...model, palette: null, note: null, menu: null } : push(model, Screen.Events())
     }
     case "RequestedBack":
-      // (one Esc does one thing, in the guide's order: the palette, a menu, the note, the agent panel, the screen)
+      // (one Esc does one thing, in the guide's order: the palette (a field: Esc leaves it first), a dialog, a menu,
+      // the note, the agent panel, the screen; a watched step and a mode come first once a screen has them)
       if (model.palette !== null) return { ...model, palette: null }
+      if (model.dialog !== null) return { ...model, dialog: null }
       if (model.menu !== null) return { ...model, menu: null }
       if (model.note !== null) return { ...model, note: null }
       if (model.agent) return { ...model, agent: false, focus: model.focus === "agent" ? homeOf(model.stack) : model.focus }
@@ -237,11 +322,6 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
     }
     case "Compared":
       return push(model, Screen.Actor({ type: message.type, key: message.key, compare: message.other }))
-    case "RequestedWrite": {
-      const W = copy.list.write
-      const label = message.n === 0 && message.action === "invoke" ? W.newActor : W[message.action]
-      return { ...model, note: copy.list.writeNotHere(label, message.n) }
-    }
     case "OpenedLink": {
       const stack = stackFor(model, readLink(message.link).screen)
       return JSON.stringify(stack) === JSON.stringify(model.stack) ? model : moved(model, stack, "push")
@@ -264,7 +344,9 @@ export const ConsoleLogic = Component.define({
     /** The clock at mount (ms since the epoch); the host ticks it on. */
     now: Schema.optional(Schema.Number),
     /** Every connection this console holds, the shown one among them: the switcher links to the same screen on each. */
-    connections: Schema.optional(Schema.Array(ConnectionInfo))
+    connections: Schema.optional(Schema.Array(ConnectionInfo)),
+    /** Settings' remap of single keys (C39; src/core/keys.ts's `KeyMap`): a key given another, or `null` for off. */
+    keymap: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.String)))
   }),
   model: ConsoleModel,
   message: ConsoleMessage,
@@ -273,7 +355,12 @@ export const ConsoleLogic = Component.define({
   queries: { counts: { query: ActorCounts, args: () => ({ generation: 0 }) } }
 }).logic({
   init: ($) => $.set(initOf($.props)).run(Command.map(LoadViews.make(), (r) => ConsoleMessage.HeardViews({ views: r._tag === "LoadedViews" ? r.views : [] }))),
-  update: ($, message) => reduce($.model, message),
+  // (the dialog's second step sends its write, the one request a write key leads to: `LiveWrite`, ticket 340)
+  update: ($, message) => {
+    const next = reduce($.model, message)
+    const write = sentBy($.model, message)
+    return write === null ? next : $.set(next).run(LiveWrite.make({ write }))
+  },
   subscriptions: () => [Subscription.make("jobs", jobsFeed), Subscription.make("views", viewsFeed)]
 })
 
@@ -298,6 +385,7 @@ export const initOf = (props: {
 }): ConsoleModel => ({
   stack: props.start, palette: null, note: props.note ?? null, width: props.width, height: props.height,
   connection: (props.connection ?? conn({ url: "http://127.0.0.1", types: [] })).name,
+  info: props.connection ?? conn({ url: "http://127.0.0.1", types: [] }), dialog: null, sending: null,
   sidebar: true, agent: false, full: false, pane: PANE.initial, paused: false, menu: null, now: props.now ?? 0, history: "replace",
   jobs: { served: false }, previous: null, focus: homeOf(props.start), views: []
 })

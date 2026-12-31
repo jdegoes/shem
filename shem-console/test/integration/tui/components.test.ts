@@ -57,6 +57,8 @@ describe("the component gallery over the sample shop (#338)", () => {
     try {
       await Effect.runPromise(Effect.gen(function*() {
         const play = yield* OpenTuiPlay.make(TuiGallery, { width: 100, height: 30, connection: "shop" })
+        // (the refusal arrives when Shem answers, which a loaded machine may take past one settle: ticket 396's wait)
+        yield* settledIo()
         yield* play.expect(Locator.text(new RegExp(`${statuses.error.terminal} error`))).toExist()
         yield* play.expect(Locator.text(new RegExp(copy.components.states.retry[1]))).toExist()
         yield* play.expect(Locator.text(/Status chips/)).toBeAbsent()

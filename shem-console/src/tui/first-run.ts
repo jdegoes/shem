@@ -23,7 +23,7 @@ const F = copy.tui.firstRun
 export const TuiFirstRun = OpenTui.component(FirstRunLogic, { message: FirstRunTuiMessage }).make({
   update: { PressedQuit: ($) => $.run(OpenTuiCommand.quit()) },
   subscriptions: () => [
-    OpenTuiSubscription.shortcuts([{ key: tuiKeys.q.key, shift: false, message: FirstRunTuiMessage.PressedQuit() }]),
+    OpenTuiSubscription.shortcuts([{ key: tuiKeys.q!.key, shift: false, message: FirstRunTuiMessage.PressedQuit() }]),
     OpenTuiSubscription.onResize(({ width, height }) => FirstRunMessage.Resized({ width, height }))
   ],
   view: (h, model) => {

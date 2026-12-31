@@ -62,7 +62,7 @@ describe("untrusted text in the terminal's views (#337)", () => {
       yield* play.pressKey("y")
       const host = yield* TestOpenTuiEvents.TestOpenTuiHost
       const copied = [...host.clipboard.values()]
-      assert.strictEqual(copied.length, 1, JSON.stringify(host.actions))
+      assert.strictEqual(copied.length, 1, host.actions.map((a) => a._tag).join(", "))
       assert.isFalse(unsafe(copied[0]!), JSON.stringify(copied[0]))
       assert.include(copied[0]!, escapeUntrusted(HOSTILE).slice(0, 12))
       assert.match(copied[0]!, /^shem inspect order '/)

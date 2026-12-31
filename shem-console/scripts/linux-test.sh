@@ -30,7 +30,12 @@ files=$(mktemp)
 (cd "$code" && git ls-files --cached --others --exclude-standard -- . ':!tool-composition') > "$files"
 rm_container() { [ "$keep" = "--keep" ] || docker rm -f "$name" >/dev/null 2>&1 || true; rm -f "$files"; }
 trap rm_container EXIT INT TERM
-docker run --name "$name" -v "$code:/src:ro" -v "$files:/files:ro" -v shem-console-linux-npm:/root/.npm -v shem-console-linux-pw:/root/.cache/ms-playwright \
+# (the console's mocks sit beside code/ in this repository, never in jdegoes/shem: mounted where the frames tests find
+# them, /console/mocks, so the mock's flows are checked here as on macOS; ticket 340)
+mocks=""
+[ -d "$code/../console/mocks" ] && mocks="-v $(cd "$code/../console/mocks" && pwd):/console/mocks:ro"
+# shellcheck disable=SC2086
+docker run --name "$name" -v "$code:/src:ro" -v "$files:/files:ro" $mocks -v shem-console-linux-npm:/root/.npm -v shem-console-linux-pw:/root/.cache/ms-playwright \
   shem-console-linux sh -c "
     set -e
     rsync -a --files-from=/files /src/ /work/

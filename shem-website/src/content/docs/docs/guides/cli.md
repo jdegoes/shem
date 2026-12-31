@@ -1136,6 +1136,69 @@ them (tickets 253 and 258). It shows the failing checks once the checks
 engine lands (ticket 277), and the defect count once actors carry a
 status (ticket 250).
 
+The command line's right side shows what the web console's status bar
+shows, from the same model: the connection, what it serves, and the
+last update, for example
+`local · events on · journal not served · writes on · updated just now`.
+A message, when there is one, takes the left.
+
+### Keys, focus and Esc in the terminal
+
+The terminal console and the web console share one key table. A key
+that only one of them has is marked in the table: `q` (quit) and `Tab`
+(next panel) are the terminal's, and `F6` (the latest toast) is the
+web's.
+
+No key writes on its own. A write key opens its dialog, and the
+dialog's button, or on production its typed confirmation, is the second
+step:
+
+| Key | Opens |
+| --- | --- |
+| `c` | invoke a method; on a list with no row, New actor |
+| `r` | retry |
+| `b` | rewind |
+| `e` | edit state |
+| `f` | fork |
+| `x` | cancel or interrupt |
+| `H` | hold or resume |
+| `u` | undo |
+
+When a write key cannot open its dialog, the command line says why and
+nothing is sent. Either writes are off for the connection
+(`shem console --read-only`), or Shem serves no such write yet. For
+example, with writes off:
+
+```text
+ writes are off for local: retry opens nothing
+```
+
+On a list, the write keys act on the marked rows, or else on the
+focused row. With no row, `c` opens New actor, and its argument field
+arrives with the Invoke dialog. On a row, `c` invokes a method, and the
+command line says Shem lists no methods yet. A write key on an empty
+list says so on the list's top line. The other dialogs arrive with their own
+tickets. The write keys work in the terminal for now. The web console
+binds them when its dialogs land (ticket 208).
+
+While a dialog is open it has the focus, and every key outside it does
+nothing until it closes. `Esc` undoes one thing per press, in this
+order:
+
+1. the palette's field;
+2. a dialog;
+3. a menu;
+4. the message on the command line;
+5. the agent's pane;
+6. the view.
+
+A field with the focus takes every printable key: typing `c` into the
+palette never opens a dialog. Only `Esc`, `Enter` and `Ctrl-K` (the
+palette, like `:`) act while a field has the focus.
+
+Settings can remap a single key or turn it off. A remapped key acts at
+once, and its old key does nothing.
+
 ### Untrusted text in the terminal
 
 Actor data, keys, server error bodies and connection names are data,

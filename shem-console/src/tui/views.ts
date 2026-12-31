@@ -10,23 +10,25 @@ import * as OpenTui from "@effect/ui-opentui/OpenTui"
 import * as OpenTuiCommand from "@effect/ui-opentui/OpenTuiCommand"
 import * as OpenTuiSubscription from "@effect/ui-opentui/OpenTuiSubscription"
 import { TextAttributes } from "@opentui/core"
+import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { ActorDetailLogic } from "../core/actor-detail.ts"
 import { ActorListLogic } from "../core/actor-list.ts"
-import { ConsoleLogic, ConsoleMessage, type ConsoleModel, crumbOf, type Panel, reduce, top } from "../core/console.ts"
+import { ConsoleLogic, ConsoleMessage, type ConsoleModel, crumbOf, initOf, isFloor, type Panel, reduce, top } from "../core/console.ts"
+import type { WriteAction as ListWriteAction } from "../core/actor-list.ts"
 import { copiedCommand } from "../core/commands.ts"
 import { copy } from "../core/copy.ts"
 import type { ConnectionInfo } from "../core/domain.ts"
 import { EventTailLogic } from "../core/event-tail.ts"
-import { chromeKeys, detailKeys, frameKeys, keyTable, listKeys, stateKeys, tailKeys } from "../core/keys.ts"
-import { agentPanelOf, jobChip, liveOf } from "../core/frame.ts"
+import { chromeKeys, detailKeys, dialogKeys, frameKeys, hostKeys, type KeyMap, keyTable, listKeys, remapped, stateKeys, tailKeys, writeKeys } from "../core/keys.ts"
+import { agentPanelOf, jobChip, liveOf, statusBarOf } from "../core/frame.ts"
 import { ACTOR_WANTS, columns, EVENT_WANTS } from "../core/layout.ts"
 import { cell, cellLine, displayWidth, frameOf, headerKeyLine, headerKeys, nextPanel, panelsOf, type Rect, SPLIT_COLUMNS } from "./layout.ts"
 import { connectionWord, detailScreen, listScreen, type Table, tailScreen } from "../core/screens.ts"
-import { caps } from "../core/components.ts"
+import { caps, confirmation } from "../core/components.ts"
 import { terminalText } from "../core/tokens.ts"
-import { plain } from "./colour.ts"
-import { capsLine } from "./components.ts"
+import { paper, plain } from "./colour.ts"
+import { capsLine, dialogBox } from "./components.ts"
 import { tuiKeys } from "./keys.ts"
 import { cursor, ink, statusInk } from "./theme.ts"
 
@@ -59,13 +61,15 @@ const tableLines = (h: OpenTui.H<any>, t: Table, wants: ReadonlyArray<number>, w
 }
 
 export const TuiActorList = OpenTui.component(ActorListLogic).make({
-  subscriptions: ({ props }) => [props.active && OpenTuiSubscription.shortcuts(keyTable(listKeys, tuiKeys))],
+  subscriptions: ({ props }) => [props.active && OpenTuiSubscription.shortcuts(keyTable(listKeys, tuiKeys, props.keymap === undefined ? {} : { map: props.keymap as KeyMap }))],
   view: (h, model) => {
     const s = listScreen(model, Date.now())
     const width = h.props.width
+    // (the list's own note, a write key's on no row among them, leads its top line: ticket 340, every key says why)
+    const note = model.note ?? null
     return h.box.style({ flexDirection: "column", flexGrow: 1 }).children(
-      h.text.style({ fg: s.stale !== null ? ink("caution") : s.banner === null ? DIM() : LIVE() })
-        .children(fitted(s.stale !== null ? `${s.stale}   ${s.count}` : s.banner === null ? s.count : `${s.banner} (n)   ${s.count}`, inner(width))),
+      h.text.style({ fg: note !== null || s.stale !== null ? ink("caution") : s.banner === null ? DIM() : LIVE() })
+        .children(fitted(note !== null ? `${terminalText(note)}   ${s.count}` : s.stale !== null ? `${s.stale}   ${s.count}` : s.banner === null ? s.count : `${s.banner} (n)   ${s.count}`, inner(width))),
       ...(s.placeholder === null ? tableLines(h, s.table, ACTOR_WANTS, width) : [plainText(h, fitted(s.placeholder, inner(width)))])
     )
   }
@@ -102,7 +106,11 @@ export const TuiActorDetail = OpenTui.component(ActorDetailLogic).make({
   }
 })
 
-const TuiMessage = UiSchema.TaggedEnum({ PressedQuit: {}, PressedCopy: {}, Copied: {}, PressedTab: {} })
+const TuiMessage = UiSchema.TaggedEnum({ Copied: {}, FocusMoved: {}, TypedConfirm: { text: Schema.String } })
+
+/** The terminal's own model: what the focus was last given to (`OpenTuiCommand.focus`), and the word typed into an
+ *  open dialog's confirmation. */
+const TuiModel = Schema.Struct({ shown: Schema.String, typed: Schema.String })
 
 /** The connection the frame shows, for the printed command (`y`): a local one when none is given. */
 const shownConnection = (connection: ConnectionInfo | undefined) => connection ?? { url: "http://127.0.0.1", types: [] }
@@ -115,9 +123,48 @@ const layoutOf = (model: ConsoleModel) =>
 const focusOf = (model: ConsoleModel, frame: ReturnType<typeof frameOf>): Panel =>
   panelsOf(frame).includes(model.focus) ? model.focus : frame.detail !== null ? "detail" : "list"
 
+/** What has the focus (ticket 340): an open dialog (its confirmation field, when a word must be typed), else the
+ *  palette's field while it is open, else the panel the keys go to. */
+export const focusTargetOf = (model: ConsoleModel): string =>
+  model.dialog !== null ? (model.dialog.confirm === null ? "dialog" : "confirm") : model.palette !== null ? "palette" : focusOf(model, layoutOf(model))
+
+const REFS = {
+  list: OpenTui.ref("panel-list", "box"), detail: OpenTui.ref("panel-detail", "box"), agent: OpenTui.ref("panel-agent", "box"),
+  dialog: OpenTui.ref("dialog", "box"), confirm: OpenTui.ref("confirm", "input"), palette: OpenTui.ref("palette", "input")
+} as const
+
+/**
+ * The keys the terminal binds for `model` (ticket 340): the core's table (src/core/keys.ts) for the terminal, under
+ * Settings' remap. An open dialog traps the focus: its keys alone (its Enter left to the confirmation field's own
+ * Enter where a word must be typed). Else the frame's keys, and, while the palette's field is closed, the frame's
+ * own, the write keys and the host's (`q`, `Tab`, `y`). A view's own keys are bound by the view with the focus: the
+ * list binds the write keys it has itself (ticket 200), for its marked or focused rows, so while it has the keys the
+ * frame's rows for those keys step aside.
+ */
+export const tuiBindings = (model: ConsoleModel, keymap?: KeyMap) => {
+  const options = { host: "terminal" as const, ...(keymap === undefined ? {} : { map: keymap }) }
+  if (model.dialog !== null) return keyTable(model.dialog.confirm === null ? dialogKeys : dialogKeys.filter((k) => k.key !== "enter"), tuiKeys, options)
+  // (the keys the list binds, after the remap, which its own rows follow too)
+  const listed = new Set<string>(listHasKeys(model) ? remapped(listKeys, keymap).map((k) => k.key) : [])
+  const global = remapped([...chromeKeys.filter((k) => k.key !== "sidebar"), ...writeKeys, ...hostKeys], keymap)
+    .filter((k) => !(k.message._tag === "PressedWrite" && listed.has(k.key)))
+  return [
+    ...keyTable(frameKeys, tuiKeys, options),
+    ...(model.palette === null ? keyTable(global, tuiKeys, { host: "terminal" }) : [])
+  ]
+}
+
+/** Whether the Actors list has the keys: the stack's floor is a list, shown in the panel with the focus (the tail and
+ *  Overview, ticket 198, take the list's place while they are shown). */
+const listHasKeys = (model: ConsoleModel): boolean => {
+  const shown = top(model)._tag
+  return isFloor(model.stack[0]!) && shown !== "Events" && shown !== "Overview" && focusOf(model, layoutOf(model)) === "list"
+}
+
 /** The focused view's entry in the core's key table (src/core/copy.ts's `keys`). */
 const entryOf = (model: ConsoleModel, focus: Panel): ReadonlyArray<readonly [string, string]> => {
   const screen = top(model)
+  if (model.dialog !== null) return copy.tui.frame.dialogKeys(model.dialog.guard === null ? (model.dialog.buttons.find((b) => b.focused)?.label ?? "") : null)
   if (focus === "agent") return copy.tui.frame.agentKeys
   if (focus === "detail") return [...copy.keys.detail, copy.components.copyKey]
   // (Overview draws only its pending line here, #344: no key of its own, so none of the hidden list's)
@@ -126,37 +173,98 @@ const entryOf = (model: ConsoleModel, focus: Panel): ReadonlyArray<readonly [str
 }
 
 /** A bordered panel at its place, its border in focus's role while it has the keys. */
-const panel = (h: OpenTui.H<any>, key: string, rect: Rect | null, focused: boolean) =>
-  h.box.key(key).prop("id", `panel-${key}`).prop("visible", rect !== null).style({
+const panel = (h: OpenTui.H<any>, key: "list" | "detail" | "agent", rect: Rect | null, focused: boolean) =>
+  h.box.key(key).ref(REFS[key]).prop("id", `panel-${key}`).prop("visible", rect !== null).style({
     flexDirection: "column", width: rect?.width ?? 0, height: rect?.height ?? 0, border: true,
     borderColor: focused ? ink("focus") : plain(), paddingLeft: 0
   })
 
-export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage }).make({
+/** `OpenTuiCommand.focus` on what `target` names: a panel's box, the dialog's, or a field. */
+const focusOn = (target: string) =>
+  target === "confirm" || target === "palette"
+    ? OpenTuiCommand.focus(REFS[target], () => TuiMessage.FocusMoved())
+    : OpenTuiCommand.focus(REFS[target as "list" | "detail" | "agent" | "dialog"], () => TuiMessage.FocusMoved())
+
+/** The focus given to what now has it, when that changed: `OpenTuiCommand.focus` on its renderable. (Typed as the
+ *  Model it sets, so the Command, which needs no service, adds no requirement to the component's type.) */
+type Hosted = ConsoleModel & { readonly shown: string; readonly typed: string }
+const refocus = ($: { readonly model: Hosted; readonly set: (model: Hosted) => any }, moved?: Hosted): Hosted => {
+  const model = moved ?? $.model
+  const target = focusTargetOf(model)
+  const typed = model.dialog === null ? "" : model.typed
+  if (target === model.shown) return typed === model.typed ? model : { ...model, typed }
+  return $.set({ ...model, shown: target, typed: target === "confirm" && model.shown === "confirm" ? typed : target === "confirm" ? "" : typed })
+    .run(focusOn(target))
+}
+
+/**
+ * The command line (the bottom row, guide "The frame", TUI): the last message on the left, and on the right the
+ * facts the web's status bar shows, from the same model (`statusBarOf`): the connection and what it serves, and the
+ * last update. The message comes first; the facts take what is left, or step aside.
+ */
+const commandRow = (h: OpenTui.H<any>, note: string | null, bar: ReturnType<typeof statusBarOf>, width: number) => {
+  const facts = terminalText(`${bar.connection} · ${bar.updated}`)
+  const message = note === null ? "" : terminalText(cell(` ${note}`, width))
+  const room = width - displayWidth(message) - 2
+  const right = room >= displayWidth(facts) ? facts : ""
+  return h.box.key("command").style({ flexDirection: "row", height: 1, width }).children(
+    h.text.key("message").style({ fg: plain() }).children(message),
+    h.text.key("facts").style({ fg: bar.stale ? ink("caution") : DIM() }).children(cell(right === "" ? "" : `${" ".repeat(Math.max(0, width - displayWidth(message) - displayWidth(right) - 1))}${right} `, Math.max(0, width - displayWidth(message)))))
+}
+
+/** The open dialog (ticket 340; its frame grows with #352): the core's dialog model in the dialog shell, the
+ *  confirmation field where a word must be typed, its keys on its last row. */
+const dialogView = (h: OpenTui.H<any>, model: ConsoleModel & { readonly typed: string }, width: number) => {
+  const d = model.dialog!
+  const w = Math.min(width - 4, 96)
+  const shell = { title: d.title, rows: d.rows, actions: caps(copy.tui.frame.dialogKeys(d.guard === null ? (d.buttons.find((b) => b.focused)?.label ?? "") : null)) }
+  const c = d.confirm === null ? null : confirmation(d.confirm.word, model.typed)
+  return h.box.key("dialog-layer").style({ position: "absolute", top: 3, left: Math.max(0, Math.floor((width - w) / 2)), width: w, zIndex: 10 }).children(
+    h.box.ref(REFS.dialog).prop("id", "dialog").style({ flexDirection: "column", width: w, backgroundColor: paper() }).children(dialogBox(h, "dialog-box", shell, w, [
+      ...d.notes.map((n, i) => h.text.key(`note${i}`).style({ fg: DIM() }).children(cell(n, w - 4))),
+      ...(d.guard === null ? [] : [h.text.key("guard").style({ fg: ink("caution") }).children(cell(terminalText(d.guard), w - 4))]),
+      h.text.key("command").style({ fg: DIM() }).children(cell(`$ ${d.command}`, w - 4)),
+      ...(c === null ? [] : [
+        h.text.key("prompt").style({ fg: ink("caution") }).children(cell(c.prompt, w - 4)),
+        h.box.key("field").style({ flexDirection: "row", height: 1 }).children(
+          plainText(h, copy.palette.prompt),
+          h.input.ref(REFS.confirm).style({ width: Math.max(4, w - 6), textColor: plain(), focusedTextColor: plain(), cursorColor: plain() }).value(model.typed).focused(true)
+            .on("input", ({ value }: { readonly value: string }) => TuiMessage.TypedConfirm({ text: value }))
+            .on("enter", ConsoleMessage.ConfirmedDialog({ typed: model.typed }))),
+        h.text.key("matches").style({ fg: c.matches ? ink("ok") : DIM() }).children(cell(c.note, w - 4))
+      ])
+    ])))
+}
+
+export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage, model: TuiModel }).make({
+  // (the focus starts on what has it: the stack's panel)
+  init: ($) => {
+    const target = focusTargetOf(initOf($.props))
+    return $.set({ shown: target, typed: "" }).run(focusOn(target))
+  },
   update: {
-    PressedQuit: ($) => $.run(OpenTuiCommand.quit()),
+    RequestedQuit: ($) => $.run(OpenTuiCommand.quit()),
     // (`y` copies the printed command, escaped, and nothing else: OSC 52 never carries a raw byte of the data; #337)
-    PressedCopy: ($) => {
+    RequestedCopy: ($) => {
       const text = copiedCommand(top($.model), shownConnection($.props.connection))
       return text === undefined ? $.model : $.run(OpenTuiCommand.writeClipboardText(text, () => TuiMessage.Copied()))
     },
     Copied: ($) => $.model,
+    FocusMoved: ($) => $.model,
+    TypedConfirm: ($, { text }) => ({ ...$.model, typed: text }),
     // (`Tab` walks the panels shown, the agent's pane included, when no field has the keys: guide, The frame, TUI)
-    PressedTab: ($) => {
+    RequestedNextPanel: ($) => {
       const frame = layoutOf($.model)
-      return reduce($.model, ConsoleMessage.Focused({ panel: nextPanel(frame, focusOf($.model, frame)) }))
-    }
+      return refocus($, reduce($.model, ConsoleMessage.Focused({ panel: nextPanel(frame, focusOf($.model, frame)) })) as typeof $.model)
+    },
+    // (each message that can move the focus gives it to what now has it: OpenTuiCommand.focus, ticket 340)
+    Focused: ($) => refocus($), ToggledAgent: ($) => refocus($), RequestedBack: ($) => refocus($), OpenedActor: ($) => refocus($),
+    RequestedPrevious: ($) => refocus($), RequestedView: ($) => refocus($), OpenedPalette: ($) => refocus($),
+    SubmittedPalette: ($) => refocus($), Navigated: ($) => refocus($), PressedWrite: ($) => refocus($),
+    RequestedWrite: ($) => refocus($), ConfirmedDialog: ($) => refocus($), Resized: ($) => refocus($), ToggledFull: ($) => refocus($)
   },
-  subscriptions: ({ model }) => [
-    OpenTuiSubscription.shortcuts([
-      ...keyTable(frameKeys, tuiKeys),
-      ...(model.palette === null ? [
-        ...keyTable(chromeKeys.filter((k) => k.key !== "sidebar"), tuiKeys),
-        { key: tuiKeys.q.key, shift: false, message: TuiMessage.PressedQuit() },
-        ...keyTable([{ key: "tab", message: TuiMessage.PressedTab() }], tuiKeys),
-        ...(top(model)._tag === "Actor" ? keyTable([{ key: "y", message: TuiMessage.PressedCopy() }], tuiKeys) : [])
-      ] : [])
-    ]),
+  subscriptions: ({ model, props }) => [
+    OpenTuiSubscription.shortcuts(tuiBindings(model, props.keymap as KeyMap | undefined)),
     OpenTuiSubscription.onResize(({ width, height }) => ConsoleMessage.Resized({ width, height }))
   ],
   view: (h, model) => {
@@ -165,7 +273,8 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage 
     if (width < 80 || model.height < 24) return h.box.children(plainText(h, cell(copy.tui.tooSmall, width)))
     const frame = layoutOf(model)
     const focus = focusOf(model, frame)
-    const typing = model.palette !== null
+    // (a view's keys reach it only while no field and no dialog has them)
+    const typing = model.palette !== null || model.dialog !== null
     const onOpen = { Opened: ({ type, key }: { readonly type: string; readonly key: string }) => ConsoleMessage.OpenedActor({ type, key }) }
     const floor = model.stack[0]!
     const listed = floor._tag === "ActorsOfType" ? floor.type : undefined
@@ -204,9 +313,13 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage 
         h.box.key("main").style({ flexDirection: "row", flexGrow: 1 }).children(
           panel(h, "list", frame.list, focus === "list").children(
             h.box.prop("visible", screen._tag !== "Events" && screen._tag !== "Overview").style({ flexDirection: "column", flexGrow: 1 }).children(
-              TuiActorList(h, { key: listed === undefined ? "actors" : `actors:${listed}`, props: { active: !typing && focus === "list" && screen._tag !== "Events" && screen._tag !== "Overview", rows, width: list.width, ...(listed === undefined ? {} : { type: listed }) },
-                // (the Actors screen's own events, marks and views, are the web's until #345)
-                onEmit: { ...onOpen, Compared: () => undefined, ChangedView: () => undefined, RequestedWrite: () => undefined } })),
+              TuiActorList(h, { key: listed === undefined ? "actors" : `actors:${listed}`, props: { active: !typing && focus === "list" && screen._tag !== "Events" && screen._tag !== "Overview", rows, width: list.width, ...(listed === undefined ? {} : { type: listed }),
+                ...(h.props.keymap === undefined ? {} : { keymap: h.props.keymap }) },
+                // (the Actors screen's comparison and views are the web's until #345; its write keys are the frame's
+                // writes, ticket 340, as on the web)
+                onEmit: { ...onOpen, Compared: () => undefined, ChangedView: () => undefined,
+                  RequestedWrite: ({ action, actors }: { readonly action: ListWriteAction; readonly actors: ReadonlyArray<unknown> }) =>
+                    ConsoleMessage.RequestedWrite({ action, n: actors.length }) } })),
             ...(screen._tag === "Events"
               ? [TuiEventTail(h, { key: "events", props: { scope: {}, active: !typing && focus === "list", rows, width: list.width },
                   onEmit: { ...onOpen, Paused: ({ paused }: { readonly paused: boolean }) => ConsoleMessage.ChangedPause({ paused }) } })]
@@ -223,13 +336,15 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage 
           h.text.key("agent-title").style({ fg: plain(), attributes: TextAttributes.BOLD }).children(cell(` ${agentPanelOf().title}`, frame.agent.width - 2)),
           h.text.key("agent-note").style({ fg: DIM() }).children(cell(` ${agentPanelOf().note}`, frame.agent.width - 2))
         ]))),
-      typing
+      model.palette !== null
         ? h.box.key("command").style({ flexDirection: "row", height: 1 }).children(
           plainText(h, copy.palette.prompt),
-          h.input.style({ width: width - 2, textColor: plain(), focusedTextColor: plain(), cursorColor: plain() }).value(model.palette ?? "").focused(true)
+          h.input.ref(REFS.palette).style({ width: width - 2, textColor: plain(), focusedTextColor: plain(), cursorColor: plain() }).value(model.palette ?? "").focused(true)
             .on("input", ({ value }) => ConsoleMessage.ChangedPalette({ text: value }))
             .on("enter", ConsoleMessage.SubmittedPalette()))
-        : h.text.key("command").style({ fg: DIM() }).children(fitted(model.note ?? "", width))
+        : commandRow(h, model.note, statusBarOf({ connection: model.connection, state: h.reads.connection, writes: info?.writes !== false, jobs: model.jobs, live }), width),
+      // (the dialog's elements carry no requirement: typed as a line so the shell's `any` helpers add none)
+      ...(model.dialog === null ? [] : [dialogView(h, model, width) as unknown as ReturnType<typeof plainText>])
     )
   }
 })

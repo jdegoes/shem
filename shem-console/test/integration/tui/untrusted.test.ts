@@ -62,6 +62,7 @@ describe("untrusted text over the real client (#337)", () => {
         yield* settledIo()
         // (the key and the state come as JSON, which writes C0 as `\u001b`; C1 and bidi it leaves raw, and the
         // terminal's escape draws them as `\u009b` and `\u202e`)
+        yield* settledIo()
         yield* play.expect(Locator.text(/\\u001b\]0;pwned\\u0007/)).toExist()
         yield* play.expect(Locator.text(/\\u009b2J/)).toExist()
         yield* play.expect(Locator.text(/\\u202eexe\\u202c/)).toExist()

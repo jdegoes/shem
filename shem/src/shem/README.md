@@ -3068,6 +3068,34 @@ shem skill --path                              # the skill for coding agents' fo
   agent) while no field has them, and the focused panel's border is in
   clay. The provider and version join the header with tickets 253 and
   258, the failing checks with 277, and the defect count with 250.
+  The terminal's keys (ticket 340) are the core's key table
+  (`src/core/keys.ts`'s `consoleKeys`), one table for both hosts. A row
+  that only one host has is marked there: `q` quits and `Tab` walks the
+  panels in the terminal, and `F6` (the latest toast) is the web's, a
+  key the terminal leaves out. No key writes on its own. Each write key
+  (`c` invoke, `r` retry, `b` rewind, `e` edit, `f` fork, `x` cancel,
+  `H` hold, `u` undo) opens its dialog, or says on the command line why
+  nothing opens: writes are off on the connection, or Shem serves no
+  such write yet. On a list the write keys are the list's own (ticket
+  200) and act on its marked rows, else the focused one: there `c` with
+  no row opens New actor, whose argument field comes with ticket 359,
+  and `c` on a row invokes a method, which Shem lists none of yet. A
+  write key on a list with no row says so on the list's top line. The
+  list's keys follow Settings' remap like the frame's. The web binds
+  the write keys with its dialogs (ticket 208). The dialog's button, or on
+  production its typed word, is the second step, and only then does the
+  request leave. An open dialog traps the focus: the keys outside it do
+  nothing until it closes. `Esc` undoes one thing per press, in this
+  order: the palette's field, a dialog, a menu, the message, the agent's
+  pane, then the view. A focused field takes every printable key. Only
+  `Esc`, `Enter` and `Ctrl-K` (the palette, like `:`) act while one has
+  it. Each focus move gives the focus to its renderable with
+  `OpenTuiCommand.focus`. Settings' remap of single keys (C39) is data,
+  `KeyMap`, given as the console's `keymap`. A remapped key acts at
+  once, its old key does nothing, and a key mapped to `null` is off. The
+  bottom row shows the last message and, on the right, the web status
+  bar's facts from the same model: `local · events on · journal not
+  served · writes on · updated just now`.
   The web console's address is a deep link (ticket 190, C7):
   `/actors/<type>/<key>?tab=events&connection=<name>` opens that actor
   on its Events tab. `/events` opens the tail and `/` the list, each

@@ -30,7 +30,8 @@ export const webKeys: HostKeys = {
   R: { key: "R" }, ":": { key: ":" }, q: { key: "q" }, tab: { key: "Tab" }, o: { key: "o" }, a: { key: "a" }, sidebar: { key: "\\", ctrl: true },
   space: { key: " " }, h: { key: "h" }, l: { key: "l" }, "]": { key: "]" }, "[": { key: "[" }, y: { key: "y" }, "-": { key: "-" },
   d: { key: "d" }, r: { key: "r" }, b: { key: "b" }, e: { key: "e" }, f: { key: "f" }, H: { key: "H" }, x: { key: "x" },
-  c: { key: "c" }, "/": { key: "/" }, "*": { key: "*" }
+  c: { key: "c" }, "/": { key: "/" }, "*": { key: "*" }, u: { key: "u" },
+  ctrlK: { key: "k", ctrl: true }, F6: { key: "F6" }
 }
 
 const table = (h: Html.H<any>, t: Table, label: string) =>
@@ -60,7 +61,7 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
   },
   subscriptions: ({ props, model }) => [props.active && model.saving === null && HtmlSubscription.shortcuts([
     ...keyTable(listKeys, webKeys),
-    { key: webKeys["/"].key, message: WebListMessage.PressedSlash() }
+    { key: webKeys["/"]!.key, message: WebListMessage.PressedSlash() }
   ])],
   view: (h, model) => {
     const s = actorsScreen(model, Date.now())
@@ -297,8 +298,9 @@ export const WebConsole = Html.component(ConsoleLogic, {
     const list = screen._tag === "Actors" || screen._tag === "ActorsOfType"
     return [
       HtmlSubscription.shortcuts([
-        ...keyTable(frameKeys.filter((k) => k.key !== ":"), webKeys),
-        { key: webKeys[":"].key, message: WebMessage.PressedPalette() },
+        ...keyTable(frameKeys.filter((k) => k.key !== ":" && k.key !== "ctrlK"), webKeys),
+        { key: webKeys[":"]!.key, message: WebMessage.PressedPalette() },
+        { key: webKeys.ctrlK!.key, ctrl: true, whileTyping: true, message: WebMessage.PressedPalette() },
         ...(model.palette === null ? keyTable(chromeKeys, webKeys) : []),
         ...(model.palette === null && list ? keyTable(pauseKeys, webKeys) : [])
       ]),

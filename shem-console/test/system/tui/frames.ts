@@ -90,7 +90,11 @@ export const mountFrames = (options: FramesOptions): Effect.Effect<Frames, never
     : yield* (OpenTuiTest.mount as any)(TuiConsole, { start: options.start ?? [Screen.Actors({})], width, height, ...(options.connection === undefined ? {} : { connection: options.connection }) }, { width, height, ...rendererOptions })
   const unhandled: Array<string> = []
   const checked = (text: string) => {
-    const bad = misfits(text, width)
+    // (ticket 340: the console's last row is the command line, never blank: its message, or the status bar's facts)
+    const rows = text.split("\n")
+    const last = rows.length >= height ? rows[height - 1] ?? "" : ""
+    const blankLast = options.root !== "gallery" && width >= 80 && height >= 24 && last.trim() === "" && !text.includes("The terminal is smaller")
+    const bad = [...misfits(text, width), ...(blankLast ? [`the last row (${height}) is blank`] : [])]
     if (bad.length > 0) throw new Error(`${width}×${height}: the frame breaks the fit rule:\n${bad.join("\n")}\n${text}`)
     return text
   }

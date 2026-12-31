@@ -30,6 +30,10 @@ const PLAIN = RGBA.defaultForeground()
 /** The terminal's own foreground (OpenTUI's "default" intent, drawn as `ESC[39m`): what plain text is drawn in. */
 export const plain = (): RGBA => PLAIN
 
+const PAPER = RGBA.defaultBackground()
+/** The terminal's own background (`ESC[49m`): what a box drawn over others (a dialog) fills, so nothing shows through. */
+export const paper = (): RGBA => PAPER
+
 const indexed = Object.fromEntries(Object.entries(terminalIndex).map(([t, i]) => [t, RGBA.fromIndex(i)])) as { readonly [T in Tone]: RGBA }
 
 /** A tone's colour in the current mode: its palette index, or the terminal's own (`plain`) where the mode has none. */

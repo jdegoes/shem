@@ -30,7 +30,7 @@ export const TuiGallery = OpenTui.component(GalleryLogic, { message: GalleryTuiM
   subscriptions: () => [
     OpenTuiSubscription.shortcuts([
       ...keyTable(galleryKeys, tuiKeys),
-      { key: tuiKeys.q.key, shift: false, message: GalleryTuiMessage.PressedQuit() }
+      { key: tuiKeys.q!.key, shift: false, message: GalleryTuiMessage.PressedQuit() }
     ]),
     OpenTuiSubscription.onResize(({ width, height }) => GalleryMessage.Resized({ width, height }))
   ],

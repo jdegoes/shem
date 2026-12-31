@@ -41,10 +41,11 @@ test("a key the frame does not handle is reported; one it handles is not", async
     const f = yield* mountFrames({ width: 80, height: 24 })
     yield* f.until((s) => s.includes("5 actors"), "the list")
     yield* f.press("j")
-    yield* f.press("x")
+    // (`x` is a write key since ticket 340: `w` and `z` are bound nowhere)
+    yield* f.press("w")
     yield* f.press("G", { shift: true })
     yield* f.press("z")
     return [...f.unhandled]
   }))
-  assert.deepEqual(unhandled, ["x", "z"])
+  assert.deepEqual(unhandled, ["w", "z"])
 })

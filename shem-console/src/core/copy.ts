@@ -39,11 +39,6 @@ export const copy = {
     compareOneType: "d compares two actors of one type",
     noRow: "no row is focused here",
     notAPath: (path: string) => `${path} is no state path: write state.<path>`,
-    write: {
-      retry: "Retry", rewind: "Rewind", edit: "Edit state", fork: "Fork", hold: "Hold", cancel: "Cancel", invoke: "Invoke", newActor: "New actor"
-    },
-    /** A write key's dialog, until its ticket builds it on this host. */
-    writeNotHere: (action: string, n: number) => `${action}${n > 1 ? ` on ${n} actors` : ""}: this console does not open that dialog yet`,
     byHand: "reads again by hand here: R"
   },
   detail: {
@@ -239,6 +234,24 @@ export const copy = {
       unreadable: (reason: string) => `${mark("unreadable")}: ${reason}`
     },
     buttons: { close: "Close", create: "Create", call: "Call", submit: "Submit", cancel: "Cancel the call", cancelTimer: "Cancel the timer" }
+  },
+  /** What a write key says on the command line when it opens nothing, and what its write answered (ticket 340). */
+  writes: {
+    /** The guide's labels of the write keys' actions (Keys). */
+    labels: {
+      invoke: "invoke a method", retry: "retry", rewind: "rewind", edit: "edit state", fork: "fork", cancel: "cancel or interrupt",
+      hold: "hold or resume", undo: "undo"
+    },
+    off: (connection: string, action: string) => `writes are off for ${connection}: ${action} opens nothing`,
+    unserved: (action: string) => `${action}: Shem serves no such write yet, so it opens nothing`,
+    noCall: "cancel or interrupt: pick a running call first (the Invocations tab and Calls show them)",
+    noMethods: (type: string) => `invoke a method: Shem serves no list of ${type}'s methods yet; shem call does it`,
+    noMethodsOn: (n: number) => `invoke a method on ${n === 1 ? "this actor" : `${n} actors`}: Shem serves no list of their methods yet; shem call does it`,
+    noActor: "invoke a method: open an actor, or a list of one type for a new actor",
+    noType: "a new actor: name its type first (:actors <type>)",
+    sending: (title: string) => `${title}…`,
+    done: (title: string) => `${title}: done`,
+    failed: (title: string, message: string, maybe: boolean) => `${title}: ${maybe ? "may have been made, the connection was lost" : "failed"}: ${message}`
   },
   /** The query language (query.ts, C6): its fields' descriptions, its errors, and where a query ran. */
   query: {
@@ -463,7 +476,10 @@ export const copy = {
     frame: {
       palette: [":", "view"] as const,
       agent: ["a", "agent"] as const,
-      agentKeys: [["tab", "next panel"], ["esc", "close"]] as const
+      agentKeys: [["tab", "next panel"], ["esc", "close"]] as const,
+      /** An open dialog's keys (ticket 340): Enter runs its focused button (`null`: it has only Close), Esc closes. */
+      dialogKeys: (run: string | null): ReadonlyArray<readonly [string, string]> =>
+        run === null ? [["enter", "close"], ["esc", "close"]] : [["enter", run.toLowerCase()], ["esc", "close"]]
     },
     /** What `shem console`'s words and the saved connections could not open (src/tui/start.ts). */
     start: {

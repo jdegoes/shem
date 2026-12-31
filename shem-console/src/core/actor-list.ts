@@ -295,7 +295,9 @@ export const ActorListDef = {
     connection: Schema.optional(Schema.String),
     types: Schema.optional(Schema.Array(Schema.String)),
     /** Where a copied link points (the web page's origin); a bare path when absent (`shem console <link>`). */
-    origin: Schema.optional(Schema.String)
+    origin: Schema.optional(Schema.String),
+    /** Settings' remap of single keys (C39; keys.ts's `KeyMap`), which the list's own keys follow like the frame's. */
+    keymap: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.String)))
   }),
   model: ActorListModel,
   message: ActorListMessage,

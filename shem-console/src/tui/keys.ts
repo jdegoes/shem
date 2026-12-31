@@ -15,5 +15,8 @@ export const tuiKeys: HostKeys = {
   "-": { key: "-" },
   d: { key: "d", shift: false }, r: { key: "r", shift: false }, b: { key: "b", shift: false },
   e: { key: "e", shift: false }, f: { key: "f", shift: false }, H: { key: "h", shift: true }, x: { key: "x", shift: false },
-  c: { key: "c", shift: false }, "/": { key: "/" }, "*": { key: "*" }
+  c: { key: "c", shift: false }, "/": { key: "/" }, "*": { key: "*" }, u: { key: "u", shift: false },
+  ctrlK: { key: "k", ctrl: true },
+  // (a terminal does not see F6 apart from its other keys everywhere, so the web's toast key is not the terminal's)
+  F6: null
 }

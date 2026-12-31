@@ -37,6 +37,8 @@ export interface World {
   readonly slowMs?: number | undefined
   /** Where the calls are recorded: give an array to read them. */
   readonly calls?: Array<Call> | undefined
+  /** Where the writes asked for are recorded (each refused: the unit world takes none), as `create <type>` etc. */
+  readonly writes?: Array<string> | undefined
 }
 
 /** An Effect answered as `outcome` says: the answer, a typed failure, an interruption, or the answer late. */
@@ -71,8 +73,11 @@ export const clientOf = (world: World): ShemClientShape => ({
     )
   ))),
   // (the unit world reads only: its writes are the integration tier's, against shem dev)
-  create: () => noWrites, call: () => noWrites, submit: () => noWrites, cancel: () => noWrites, cancelTimer: () => noWrites, restart: () => noWrites
+  create: (type) => wrote(world, `create ${type}`), call: (type, key, method) => wrote(world, `call ${type} ${key} ${method}`),
+  submit: (type, key, method) => wrote(world, `submit ${type} ${key} ${method}`), cancel: () => wrote(world, "cancel"),
+  cancelTimer: () => wrote(world, "cancelTimer"), restart: () => wrote(world, "restart")
 })
+const wrote = (world: World, what: string) => Effect.suspend(() => { world.writes?.push(what); return noWrites })
 const noWrites = Effect.fail(new ShemError({ kind: "unsupported", status: null, message: "the unit world takes no writes" }))
 
 /** The core's Commands and Queries over the world, with an Atom registry. */

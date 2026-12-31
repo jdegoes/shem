@@ -13,16 +13,21 @@ import { LiveViewMessage } from "./live-view.ts"
 import { OverviewMessage } from "./overview.ts"
 import { QueryBarMessage } from "./query-bar.ts"
 
-/** The core's key names. `G` is Shift-g. */
+/** The core's key names. `G` is Shift-g, `H` Shift-h, `ctrlK` Control-k. */
 export type Key = "down" | "up" | "j" | "k" | "g" | "G" | "enter" | "escape" | "1" | "2" | "p" | "n" | "R" | ":" | "q" | "tab" | "o" | "a" | "sidebar"
   | "space" | "h" | "l" | "]" | "[" | "y" | "-"
-  // (ticket 200: the Actors screen's)
-  | "d" | "r" | "b" | "e" | "f" | "H" | "x" | "c" | "/" | "*"
+  // (ticket 200: the Actors screen's; ticket 340: the writes', `u` among them, the palette's Ctrl-K and the web's F6)
+  | "d" | "r" | "b" | "e" | "f" | "H" | "x" | "c" | "/" | "*" | "u" | "ctrlK" | "F6"
+
+/** The host a row belongs to when only one has it (guide, Keys): `q` quits only a terminal, `F6` (the latest toast)
+ *  is the web's, a key a terminal does not see. A row with no `host` is both hosts'. */
+export type KeyHost = "terminal" | "web"
 
 export interface Row<Msg> {
   readonly key: Key
   readonly message: Msg
   readonly whileTyping?: boolean
+  readonly host?: KeyHost
 }
 
 export const listKeys: ReadonlyArray<Row<ActorListMessage>> = [
@@ -101,8 +106,42 @@ export const queryKeys: ReadonlyArray<Row<QueryBarMessage>> = [
 
 export const frameKeys: ReadonlyArray<Row<ConsoleMessage>> = [
   { key: ":", message: ConsoleMessage.OpenedPalette() },
+  { key: "ctrlK", message: ConsoleMessage.OpenedPalette(), whileTyping: true },
   { key: "escape", message: ConsoleMessage.RequestedBack(), whileTyping: true },
   { key: "-", message: ConsoleMessage.RequestedPrevious() }
+]
+
+/**
+ * The write keys (ticket 340, guide "Keys"): none writes on its own. Each asks the frame for its write
+ * (`PressedWrite`), which opens its dialog, or, when writes are off or Shem cannot do it, says why on the command
+ * line and opens nothing. The dialog's button or typed confirmation is the second step.
+ */
+export const writeKeys: ReadonlyArray<Row<ConsoleMessage>> = [
+  { key: "c", message: ConsoleMessage.PressedWrite({ action: "invoke" }) },
+  { key: "r", message: ConsoleMessage.PressedWrite({ action: "retry" }) },
+  { key: "b", message: ConsoleMessage.PressedWrite({ action: "rewind" }) },
+  { key: "e", message: ConsoleMessage.PressedWrite({ action: "edit" }) },
+  { key: "f", message: ConsoleMessage.PressedWrite({ action: "fork" }) },
+  { key: "x", message: ConsoleMessage.PressedWrite({ action: "cancel" }) },
+  { key: "H", message: ConsoleMessage.PressedWrite({ action: "hold" }) },
+  { key: "u", message: ConsoleMessage.PressedWrite({ action: "undo" }) }
+]
+
+/** An open dialog's keys, the only ones bound while it is open (it traps focus): `Esc` closes it, `Enter` runs its
+ *  focused button (where a word must be typed, the field's own Enter does). */
+export const dialogKeys: ReadonlyArray<Row<ConsoleMessage>> = [
+  { key: "escape", message: ConsoleMessage.RequestedBack(), whileTyping: true },
+  { key: "enter", message: ConsoleMessage.ConfirmedDialog({}), whileTyping: true }
+]
+
+/** The host's own keys: `q` quits a terminal and `Tab` walks its panels; `y` copies the screen's command; `F6`
+ *  focuses the latest toast on the web, a key a terminal does not see. */
+export const hostKeys: ReadonlyArray<Row<ConsoleMessage>> = [
+  { key: "q", message: ConsoleMessage.RequestedQuit(), host: "terminal" },
+  // (the terminal's Tab walks its panels; the web's Tab is the browser's, from one control to the next)
+  { key: "tab", message: ConsoleMessage.RequestedNextPanel(), host: "terminal" },
+  { key: "y", message: ConsoleMessage.RequestedCopy() },
+  { key: "F6", message: ConsoleMessage.FocusedToast(), host: "web" }
 ]
 
 /** The table's keys (ticket 338): move, the ends, and `Space` to mark the row under the cursor. */
@@ -147,13 +186,32 @@ export const chromeKeys: ReadonlyArray<Row<ConsoleMessage>> = [
 export const pauseKeys: ReadonlyArray<Row<ConsoleMessage>> = [{ key: "p", message: ConsoleMessage.ToggledPause() }]
 
 /** A host's spelling of each key: `name` its key, `shift` when the host reads Shift apart from the key, `ctrl` when
- *  it is pressed with Control. */
-export type HostKeys = Readonly<Record<Key, { readonly key: string; readonly shift?: boolean; readonly ctrl?: boolean }>>
+ *  it is pressed with Control; `null` for a key the host does not see. */
+export type HostKeys = Readonly<Record<Key, { readonly key: string; readonly shift?: boolean; readonly ctrl?: boolean } | null>>
 
-/** A table in a host's key names, for its `shortcuts` Subscription. */
-export const keyTable = <Msg>(rows: ReadonlyArray<Row<Msg>>, names: HostKeys) =>
-  rows.map((row) => {
-    const name = names[row.key]
+/**
+ * Settings' remap of single keys (C39, use case 69), as data: a key given another key, or `null` to turn it off.
+ * Remapping one key never moves another: a key taken by a remap no longer does what it did.
+ */
+export type KeyMap = Readonly<Partial<Record<Key, Key | null>>>
+
+/** `rows` under `map`: each remapped row on its new key, each turned-off row gone, and any row whose key another
+ *  row was remapped to gone too (a key does one thing). */
+export const remapped = <Msg>(rows: ReadonlyArray<Row<Msg>>, map: KeyMap = {}): ReadonlyArray<Row<Msg>> => {
+  const taken = new Set(Object.entries(map).filter(([from, to]) => to !== null && to !== undefined && to !== from).map(([, to]) => to as Key))
+  return rows.flatMap((row) => {
+    const to = map[row.key]
+    if (to === null) return []
+    if (to !== undefined) return [{ ...row, key: to }]
+    return taken.has(row.key) ? [] : [row]
+  })
+}
+
+/** A table in a host's key names, for its `shortcuts` Subscription: the rows `host` has (another host's own rows and
+ *  the keys it does not see left out), under the remap `map`. */
+export const keyTable = <Msg>(rows: ReadonlyArray<Row<Msg>>, names: HostKeys, options: { readonly host?: KeyHost; readonly map?: KeyMap } = {}) =>
+  remapped(rows, options.map).filter((row) => (row.host === undefined || row.host === options.host) && names[row.key] !== null).map((row) => {
+    const name = names[row.key]!
     return {
       key: name.key,
       message: row.message,
@@ -165,3 +223,18 @@ export const keyTable = <Msg>(rows: ReadonlyArray<Row<Msg>>, names: HostKeys) =>
 
 /** A live view's own key (ticket 275): R reads again by hand, as on Golem, where nothing is polled. */
 export const liveKeys: ReadonlyArray<Row<LiveViewMessage>> = [{ key: "R", message: LiveViewMessage.RequestedRefresh() }]
+
+/**
+ * The key table, once for both hosts (guide, Keys; ticket 340): each view's rows by the view that binds them. A host
+ * binds the rows it has (`keyTable` with its `host`): the terminal every row but the web's own, the web every row
+ * but the terminal's. A view's keys reach it only while it has the focus; the frame's, the writes' and the host's
+ * reach every view while no dialog is open, and an open dialog's are the only ones bound. The list binds the write
+ * keys itself (ticket 200), for its marked or focused rows, so while it has the focus the frame's write rows are not
+ * bound: the same key, the same action, one binding.
+ */
+export const consoleKeys = {
+  frame: frameKeys, chrome: chromeKeys, pause: pauseKeys, write: writeKeys, dialog: dialogKeys, host: hostKeys,
+  list: listKeys, compare: compareKeys, overview: overviewKeys, detail: detailKeys, state: stateKeys, tail: tailKeys, live: liveKeys,
+  query: queryKeys, table: tableKeys, tree: treeKeys, gallery: galleryKeys
+} as const
+export type KeyView = keyof typeof consoleKeys
