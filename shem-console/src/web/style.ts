@@ -121,7 +121,10 @@ table.grid tr.cursor td { background: ${v("clayFill")}; }
 table.grid tr.cursor td:first-child { box-shadow: inset 2px 0 0 ${v("clay")}; }
 table.grid tr.s-ok td:last-child { color: ${v("sage")}; } table.grid tr.s-defect td:last-child { color: ${v("rose")}; }
 .detail-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-5); margin: 0; }
-.title { ${type("title")} margin: 0 var(--space-4) 0 0; display: flex; align-items: baseline; gap: var(--space-5); flex-wrap: wrap; }
+.title { ${type("title")} margin: 0 var(--space-4) 0 0; display: flex; align-items: baseline; gap: var(--space-5); flex-wrap: nowrap; min-width: 0; max-width: 100%; }
+/* (a long key is cut with …, on one line; the heading's title and its text keep the whole key) */
+.title .id { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title .type { flex: none; }
 .title .type { font-family: var(--${faceOf.display}); }
 .fact { ${type("chip")} padding: var(--space-2) var(--space-4); border: 1px solid ${v("line2")}; border-radius: var(--radius-pill); color: ${v("text2")}; }
 .fact.s-unreadable { color: ${v("rose")}; background: ${v("roseFill")}; }
@@ -129,10 +132,17 @@ table.grid tr.s-ok td:last-child { color: ${v("sage")}; } table.grid tr.s-defect
 .tabs [role=tab] { background: none; border: 0; border-bottom: 2px solid transparent; padding: var(--space-4) var(--space-5); font: 500 13px/1 var(--sans); color: ${v("muted")}; cursor: pointer; }
 .tabs [role=tab][aria-selected=true] { color: ${v("text")}; border-bottom-color: ${v("clay")}; }
 .state { margin: 0; padding: var(--space-6) var(--space-8); font: 400 12.5px/1.6 var(--mono); background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); overflow: hidden; }
-.statusbar .keys { flex: 1; min-width: 0; }
-.statusbar .hints { overflow: hidden; }
+/* (the status bar drops what does not fit, whole and by priority, never cut: each part is one line of the bar's
+   height, and a part that does not fit wraps to a second line the bar hides. Its facts come first, then "? keys",
+   and the key hints, which go first, one at a time from the last) */
+.statusbar { display: flex; align-items: center; height: 28px; padding: 0 var(--space-7); border-top: 1px solid ${v("line1")}; background: ${v("band")}; ${type("chip")} color: ${v("muted")}; white-space: nowrap; overflow: hidden; }
+.statusbar .sb { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-content: flex-start; column-gap: var(--space-8); row-gap: 0; height: 28px; overflow: hidden; }
+.statusbar .sb > * { height: 28px; display: flex; align-items: center; flex: none; margin: 0; }
+.statusbar .kq { order: 3; }
+.statusbar .sb > .note { flex: 0 1 auto; min-width: 0; display: block; line-height: 28px; }
+.statusbar .hints { order: 2; flex: 1 1 0; min-width: 0; flex-wrap: wrap; align-content: flex-start; row-gap: 0; overflow: hidden; }
+.statusbar .hints .kh { height: 28px; }
 .statusbar .job, .statusbar .sb-conn, .statusbar .updated, .statusbar .kq { white-space: nowrap; }
-.statusbar { display: flex; align-items: center; gap: var(--space-8); padding: 0 var(--space-7); border-top: 1px solid ${v("line1")}; background: ${v("band")}; ${type("chip")} color: ${v("muted")}; white-space: nowrap; overflow: hidden; }
 .statusbar p { margin: 0; }
 .note { overflow: hidden; text-overflow: ellipsis; }
 .statusbar form { flex: 1; display: flex; }

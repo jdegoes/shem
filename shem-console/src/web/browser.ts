@@ -25,7 +25,8 @@ const start = async () => {
   const session = tabSession(`${location.pathname}${location.search}`, connections)
   const http = ShemClient.make({ connection: session.connection, base: session.base, credentials: "same-origin", cache: "no-store" })
   const client = Layer.effect(ShemClient.ShemClient, Effect.gen(function*() {
-    return ShemClient.tracked({ ...http, events: sseEvents(session.events) }, yield* AtomRegistry.AtomRegistry)
+    const registry = yield* AtomRegistry.AtomRegistry
+    return ShemClient.tracked({ ...http, events: sseEvents(session.events, ShemClient.eventsOpened(registry)) }, registry)
   }))
   BrowserHost.mount(
     WebConsole,

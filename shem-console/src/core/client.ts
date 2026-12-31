@@ -61,6 +61,9 @@ export interface HttpOptions {
   /** A browser's HTTP cache mode: the web host passes `no-store`, so Firefox does not hold a request behind another
    *  one to the same URL that is still streaming (decision 927). */
   readonly cache?: "no-store" | undefined
+  /** Told when an events stream is answered (200), before its first event: the stream is served here even while the
+   *  application is quiet (ticket 195's `events on`). */
+  readonly opened?: (() => void) | undefined
 }
 
 const firstLine = (u: unknown): string => String((u as { message?: unknown })?.message ?? u).split("\n")[0]!.slice(0, 300)
@@ -148,6 +151,7 @@ export const make = (options: HttpOptions): ShemClientShape => {
           return yield* new ShemError({ kind: kindOf(response.status), status: response.status, message: said(text) })
         }
         const body = response.body
+        options.opened?.()
         return Stream.fromReadableStream({
           evaluate: () => body,
           onError: (e) => new ShemError({ kind: "unreachable", status: 200, message: copy.client.streamLost(firstLine(e)) })
@@ -208,5 +212,14 @@ export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegi
 }
 
 /** `http`, tracked: the Layer both hosts provide (with an `AtomRegistry`). */
+/** What an events stream answered tells the connection Atom: connected, and its events served, though nothing has
+ *  arrived on it yet (a quiet application's stream is still `events on`, ticket 195). */
+export const eventsOpened = (registry: AtomRegistry.AtomRegistry, now: () => number = Date.now) => () =>
+  registry.set(connectionAtom, { ...registry.get(connectionAtom), state: "connected", message: null, at: now(), events: true })
+
 export const httpTracked = (options: HttpOptions): Layer.Layer<ShemClient, never, AtomRegistry.AtomRegistry> =>
-  Layer.effect(ShemClient, Effect.gen(function*() { return tracked(make(options), yield* AtomRegistry.AtomRegistry) }))
+  Layer.effect(ShemClient, Effect.gen(function*() {
+    const registry = yield* AtomRegistry.AtomRegistry
+    const opened = eventsOpened(registry)
+    return tracked(make({ ...options, opened: () => { options.opened?.(); opened() } }), registry)
+  }))

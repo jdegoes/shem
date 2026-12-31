@@ -7,6 +7,7 @@
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Locator } from "playwright"
 import { copy } from "../../../src/core/copy.ts"
+import { SPLIT_COLUMNS } from "../../../src/core/frame.ts"
 import { type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
 let servers: Servers
@@ -150,11 +151,70 @@ describe("the frame, keyboard only", () => {
       assert.strictEqual(await sidebar(walk).count(), 0, "Ctrl-\\ collapses the sidebar")
       await walk.press("Control+\\")
       assert.strictEqual(await sidebar(walk).count(), 1)
+      // (a quiet application's events stream is answered, and so on, before any event arrives)
+      await walk.page.waitForFunction(() => document.querySelector("footer")?.textContent?.includes("events on") === true, null, { timeout: 5_000 })
       const bar = await walk.page.locator("footer").textContent()
-      assert.include(bar, "local · events")
+      assert.include(bar, "local · events on")
       assert.include(bar, "journal not served")
       assert.include(bar, "updated")
       assert.notInclude(bar, copy.frame.jobs.none, "no job service: no chip, and no claim of none")
+    } finally { await walk.close() }
+  }, 240_000)
+
+  // (the two-pane breakpoint is 140 columns of 8px: 1 120px; at 760 and just below it the detail replaces the list)
+  const BREAK = SPLIT_COLUMNS * 8
+  for (const width of [760, BREAK - 1, BREAK, BREAK + 1]) it(`at ${width}px: an actor opened never overlaps its list, the status bar drops whole hints, the user menu is named`, async () => {
+    const walk = await startWalk({ servers })
+    try {
+      await walk.page.setViewportSize({ width, height: 800 })
+      await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
+      await settle(walk)
+      await walk.press("j")
+      const kept = await cursor(walk)
+      await walk.press("Enter")
+      await walk.page.getByRole("heading", { level: 2 }).waitFor()
+      const visible = async (selector: string) => walk.page.locator(selector).evaluateAll((ns) => ns
+        .filter((n) => (n as HTMLElement).offsetParent !== null && n.closest("[hidden]") === null)
+        .map((n) => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })
+        .filter((r) => r.w > 0 && r.h > 0))
+      const lists = await visible('main section[aria-label^="Actors"]')
+      const details = await visible("main section:has(> .detail-head)")
+      assert.strictEqual(details.length, 1, "the detail is shown")
+      const split = width >= BREAK
+      assert.strictEqual(lists.length, split ? 1 : 0, split ? "beside its list" : "in place of its list (drill-down)")
+      for (const l of lists) for (const d of details)
+        assert.isTrue(l.x + l.w <= d.x + 0.5 || d.x + d.w <= l.x + 0.5 || l.y + l.h <= d.y + 0.5 || d.y + d.h <= l.y + 0.5, `the list ${JSON.stringify(l)} and the detail ${JSON.stringify(d)} do not intersect`)
+      // the key, however long, on one line: cut with …, the whole key in the heading's title
+      const title = walk.page.locator("main h2.title")
+      const [box, line] = await title.evaluate((n) => [n.getBoundingClientRect().height, parseFloat(getComputedStyle(n).lineHeight) || 24])
+      assert.isAtMost(box!, line! * 1.5, "one line")
+      assert.match(await title.getAttribute("title") ?? "", /^\S+ (create|arg):/)
+      // the status bar: each part wholly inside the bar, or wholly dropped (wrapped out of it), never cut
+      const cut = await walk.page.evaluate(() => {
+        const bar = document.querySelector("footer.statusbar")!
+        const b = bar.getBoundingClientRect()
+        const parts = [...bar.querySelectorAll(".sb > *:not(.hints), .hints > li")]
+        return {
+          over: bar.scrollWidth > bar.clientWidth,
+          cut: parts.map((p) => ({ t: p.textContent, r: p.getBoundingClientRect() }))
+            .filter(({ r }) => r.width > 0 && !(r.left >= b.left - 0.5 && r.right <= b.right + 0.5 && r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5)
+              && !(r.top >= b.bottom - 0.5 || r.left >= b.right - 0.5))
+            .map(({ t }) => t),
+          shown: parts.filter((p) => { const r = p.getBoundingClientRect(); return r.width > 0 && r.top < b.bottom - 0.5 }).map((p) => p.textContent)
+        }
+      })
+      assert.isFalse(cut.over, "nothing runs past the bar")
+      assert.deepStrictEqual(cut.cut, [], "no part of the status bar is cut")
+      assert.isTrue(cut.shown.some((t) => t?.includes("? keys")), `? keys stays: ${JSON.stringify(cut.shown)}`)
+      // the user menu's button has a name and a tooltip, from the copy
+      const user = walk.page.locator("header button.avatar")
+      assert.match(await user.getAttribute("aria-label") ?? "", /^signed in as /)
+      assert.strictEqual(await user.getAttribute("title"), await user.getAttribute("aria-label"))
+      assert.strictEqual(await walk.page.getByRole("button", { name: /^signed in as / }).count(), 1)
+      // Esc: back to the list, its cursor kept
+      await walk.press("Escape")
+      assert.strictEqual(path(walk), "/?connection=local")
+      assert.strictEqual(await cursor(walk), kept)
     } finally { await walk.close() }
   }, 240_000)
 })

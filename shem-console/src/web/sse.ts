@@ -21,12 +21,14 @@ export const eventsUrl = (path: string, scope: EventScope): string => {
 }
 
 /** `events` over `EventSource` at `path` (the tab's session's `events`). */
-export const sseEvents = (path: string) => (scope: EventScope): Stream.Stream<ShemEvent, ShemError> =>
+export const sseEvents = (path: string, opened?: () => void) => (scope: EventScope): Stream.Stream<ShemEvent, ShemError> =>
   Stream.callback<ShemEvent, ShemError>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         const source = new EventSource(eventsUrl(path, scope))
         const fail = (e: ShemError) => { source.close(); Queue.failCauseUnsafe(queue, Cause.fail(e)) }
+        // (answered: the stream is served here, though nothing has arrived on it yet, ticket 195)
+        source.onopen = () => opened?.()
         source.onmessage = (m: MessageEvent<string>) => {
           try { Queue.offerUnsafe(queue, decode(JSON.parse(m.data))) } catch (e) {
             fail(new ShemError({ kind: "bad-answer", status: 200, message: copy.client.notAnEvent(String(e).split("\n")[0]!) }))

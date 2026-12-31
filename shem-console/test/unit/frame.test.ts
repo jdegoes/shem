@@ -3,13 +3,15 @@
 // `Story.check` (a short budget under npm test, the full one under npm run properties) that the job chip and the
 // Jobs badge always agree, over every class of the connection's jobs (generators.ts, coverage checked).
 import { assert, describe, it } from "@effect/vitest"
-import { Arbitrary, Effect, Schema } from "effect"
+import { Arbitrary, Effect, Fiber, Schema, Stream } from "effect"
+import { AtomRegistry } from "effect/reactivity"
+import * as ShemClient from "../../src/core/client.ts"
 import { Story } from "effect/ui/testing"
-import type { ConnectionState } from "../../src/core/atoms.ts"
+import { connectionAtom, type ConnectionState } from "../../src/core/atoms.ts"
 import { ConsoleLogic, ConsoleMessage, isFloor, Screen, top } from "../../src/core/console.ts"
 import { copy } from "../../src/core/copy.ts"
 import {
-  agentPanelOf, type Counts, connectionChipOf, fingerprint, focusJob, foldOf, identityOf, jobBadge, jobChip, liveOf, NARROW_COLUMNS, PANE,
+  agentPanelOf, capabilitiesOf, type Counts, layoutOf, SPLIT_COLUMNS, connectionChipOf, fingerprint, focusJob, foldOf, identityOf, jobBadge, jobChip, liveOf, NARROW_COLUMNS, PANE,
   sidebarOf, statusBarOf, userMenuOf
 } from "../../src/core/frame.ts"
 import { coverage, enumerate, JOBS_CLASSES, jobsStates } from "./generators.ts"
@@ -48,6 +50,23 @@ describe("frame: the live indicator", () => {
     }))
 })
 
+describe("frame: the capabilities in brief", () => {
+  it.effect("an events stream answered is events on before anything arrives on it; unknown until then", () =>
+    Effect.gen(function*() {
+      const registry = yield* AtomRegistry.AtomRegistry
+      const at = () => registry.get(connectionAtom)
+      assert.strictEqual(capabilitiesOf({ events: at().events, writes: true }), "events … · journal not served · writes on")
+      // (a quiet application: the stream is answered 200, and no event comes)
+      const quiet = (async () => new Response(new ReadableStream({ start: () => {} }), { status: 200, headers: { "content-type": "application/x-ndjson" } })) as unknown as typeof fetch
+      const client = ShemClient.make({ connection: { url: "http://shem.test", types: [] }, base: "http://shem.test", fetch: quiet, opened: ShemClient.eventsOpened(registry) })
+      const fiber = yield* client.events({}).pipe(Stream.runDrain, Effect.forkChild)
+      yield* Effect.promise(() => new Promise((go) => setTimeout(go, 20)))
+      assert.strictEqual(at().events, true)
+      assert.strictEqual(capabilitiesOf({ events: at().events, writes: true }), "events on · journal not served · writes on")
+      yield* Fiber.interrupt(fiber)
+    }).pipe(Effect.provide(AtomRegistry.layer)))
+})
+
 describe("frame: the sidebar", () => {
   const counts = (byType: Record<string, number>, over: Partial<Counts> = {}): Counts => ({ byType, capped: false, unsupported: null, ...over })
   const types = ["order", "payment"]
@@ -81,6 +100,15 @@ describe("frame: the narrow fold and the pane", () => {
     assert.deepStrictEqual(foldOf(NARROW_COLUMNS - 1), { narrow: true, agentOverlays: true })
     assert.deepStrictEqual(foldOf(1024 / 8), { narrow: true, agentOverlays: true })
     assert.deepStrictEqual(foldOf(800 / 8), { narrow: true, agentOverlays: true })
+  })
+
+  it("an actor opens beside its list at the two-pane breakpoint or wider; below it, it replaces the list (drill-down)", () => {
+    assert.strictEqual(SPLIT_COLUMNS, 140, "the guide's 140 columns, 1 120px at 8px a column")
+    assert.strictEqual(layoutOf({ width: SPLIT_COLUMNS - 1, full: false }), "detail")
+    assert.strictEqual(layoutOf({ width: SPLIT_COLUMNS, full: false }), "split")
+    assert.strictEqual(layoutOf({ width: SPLIT_COLUMNS + 1, full: false }), "split")
+    assert.strictEqual(layoutOf({ width: 760 / 8, full: false }), "detail")
+    for (const width of [80, SPLIT_COLUMNS - 1, SPLIT_COLUMNS, 200]) assert.strictEqual(layoutOf({ width, full: true }), "detail", "o: full width, at any width")
   })
 
   it.effect("a resize folds and unfolds; ⋯ opens the folded menu; Esc closes a menu, then the agent panel, then the screen", () =>

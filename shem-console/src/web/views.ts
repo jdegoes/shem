@@ -10,7 +10,7 @@ import { ActorDetailLogic, ActorDetailMessage } from "../core/actor-detail.ts"
 import { ActorListLogic } from "../core/actor-list.ts"
 import { ConsoleLogic, ConsoleMessage, crumbsOf, reduce, Screen, screenLabelOf, top } from "../core/console.ts"
 import type { ConnectionInfo } from "../core/domain.ts"
-import { agentPanelOf, connectionChipOf, foldOf, liveOf, PANE, type SidebarEntry, sidebarOf, statusBarOf, userMenuOf } from "../core/frame.ts"
+import { agentPanelOf, connectionChipOf, foldOf, layoutOf, liveOf, PANE, type SidebarEntry, sidebarOf, statusBarOf, userMenuOf } from "../core/frame.ts"
 import { historyOp, linkOf } from "../core/routes.ts"
 import { copy } from "../core/copy.ts"
 import { EventTailLogic } from "../core/event-tail.ts"
@@ -70,7 +70,7 @@ export const WebActorDetail = Html.component(ActorDetailLogic).make({
     return h.section.attrs({ "aria-label": s.title }).children(
       // (the type's name in the display face, the key, an identifier, in mono)
       h.div.class("detail-head").children(
-        h.h2.class("title").children(h.span.class("type").children(h.props.type), " ", h.span.class("id").children(h.props.key)),
+        h.h2.attr("title", `${h.props.type} ${h.props.key}`).class("title").children(h.span.class("type").children(h.props.type), " ", h.span.class("id").children(h.props.key)),
         ...s.facts.map((f) => h.span.class("fact").children(f))),
       h.div.attrs({ role: "tablist" }).class("tabs").children(s.tabs.map((t) =>
         h.button.attrs({ role: "tab", "aria-selected": t.selected ? "true" : "false", tabindex: t.selected ? "0" : "-1" })
@@ -192,8 +192,8 @@ export const WebConsole = Html.component(ConsoleLogic, {
     const search = button(h, WebMessage.PressedPalette()).class("search").children(F.search, " ", h.kbd(":"))
     const agentButton = button(h, ConsoleMessage.ToggledAgent()).attrs({ "aria-pressed": model.agent ? "true" : "false" }).class("agent-btn").children(agent.button, " ", h.kbd("a"))
     const userMenu = h.div.class("menuwrap").children(
-      button(h, ConsoleMessage.ToggledMenu({ menu: "user" })).attrs({ "aria-label": F.userMenu(user.label), "aria-expanded": model.menu === "user" ? "true" : "false", title: user.label })
-        .class("avatar").children(user.initials),
+      button(h, ConsoleMessage.ToggledMenu({ menu: "user" })).attrs({ "aria-label": F.userMenu(user.label), "aria-expanded": model.menu === "user" ? "true" : "false", title: F.userMenu(user.label) })
+        .class("avatar").children(h.span.attr("aria-hidden", "true").children(user.initials)),
       model.menu === "user" ? h.div.attrs({ role: "dialog", "aria-label": F.userMenuLabel }).class("menu").children(user.lines.map((l, i) => h.p.key(`${i}`).children(l))) : null)
 
     const sidebar = sidebarOf({
@@ -204,7 +204,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
         : screen._tag === "Actor" ? { view: "actor", type: screen.type } : { view: "events" }
     }).filter((e) => e.section !== "overview")
 
-    const split = screen._tag === "Actor" && !model.full
+    const split = screen._tag === "Actor" && layoutOf({ width: model.width, full: model.full }) === "split"
     const keys = screen._tag === "Actor" ? copy.keys.detail : screen._tag === "Events" ? copy.keys.tail : copy.keys.list
     const shareClass = `pane-${Math.round(model.pane * 100)}`
 
@@ -239,7 +239,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
           //  when split, hidden under it at full width)
           // (the list of every type stays mounted whichever list is the floor, so coming back to it finds its cursor)
           ...[undefined, ...(listed === undefined ? [] : [listed])].map((type) => {
-            const floorShown = type === listed && screen._tag !== "Events" && !(screen._tag === "Actor" && model.full)
+            const floorShown = type === listed && screen._tag !== "Events" && !(screen._tag === "Actor" && !split)
             return WebActorList(h, {
               key: type === undefined ? "actors" : `actors:${type}`,
               props: {
@@ -271,11 +271,11 @@ export const WebConsole = Html.component(ConsoleLogic, {
       ),
       h.footer.class("statusbar").children(
         model.palette === null
-          ? h.div.class("keys").children(
+          ? h.div.class("sb").children(
             h.span.class("sb-conn").children(bar.connection),
             bar.job === null ? null : h.span.class("job", `t-${bar.job.tone}`).children(bar.job.text, bar.job.cont === null ? "" : ` · ${bar.job.cont}`),
             h.span.class("updated", bar.stale && "t-gold").children(bar.updated),
-            model.note === null ? null : h.p.class("note").children(model.note),
+            model.note === null ? null : h.p.attr("title", model.note).class("note").children(model.note),
             h.ul.attrs({ "aria-label": F.keyHints }).class("keys", "hints").children(
               keys.map(([k, label]) => h.li.key(k).class("kh").children(h.kbd(k), label))),
             h.span.class("kq").children(bar.more))

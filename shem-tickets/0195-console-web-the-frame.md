@@ -7,7 +7,7 @@ area: [console-web]
 assignee: console-web-frame
 created: 2026-12-27
 updated: 2026-12-30
-decisions: [784, 915, 916, 950]
+decisions: [784, 915, 916, 950, 970]
 resolution: fixed
 closed_by: null
 ---
@@ -108,3 +108,11 @@ chip (the fixture now derives `F.jobBadge` from `F.jobChip`).
 - 2026-12-30: #334's parity reads the actor's pane only where the web
   splits it beside the list, and not the header's live indicator: both
   are frame facts whose parity comes with the terminal's frame, #339.
+- 2026-12-30: Follow-up after the coordinator's review at 760 px
+  (decision 970): below 1 120 px (140 columns) the detail replaces the
+  list instead of overlapping it; a long key is cut with `…` on one
+  line; the status bar drops hints whole; `events on` once the stream is
+  answered (it stayed `events …` on a quiet application: the frame
+  marked it served only on a first event); the user menu's tooltip is
+  its name. `frame.walk.ts` checks each at 760 px and at 1 119, 1 120
+  and 1 121 px.

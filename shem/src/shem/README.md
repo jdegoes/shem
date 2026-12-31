@@ -3003,8 +3003,12 @@ shem skill --path                              # the skill for coding agents' fo
   sample's. `/actors/<type>` is one type's list (palette:
   `actors <type>`). Opening a view adds a history entry; Esc, the
   browser's back and forward, and a dialog over a view replace it, so
-  back returns to the view before with its cursor. An actor opens
-  beside the list, split by a separator the arrow keys move; `o`
+  back returns to the view before with its cursor. At 1 120 px (140
+  columns) or wider an actor opens beside the list, split by a
+  separator the arrow keys move; narrower, it replaces the list, and
+  Esc returns to it with its cursor kept. A long key is cut with `…`,
+  the whole key in the heading's tooltip. The status bar drops key
+  hints whole, the last first, rather than cut one. `o`
   toggles full width, `a` the agent panel (not served yet), Ctrl-`\`
   the sidebar, and `p` pauses the list. Below 1 200 px the header folds
   behind `⋯` and the agent panel overlays the content.

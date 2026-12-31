@@ -933,7 +933,9 @@ its own. Past 10 000 actors a count shows `—`, never a guess.
 
 Opening a view adds a browser history entry. Esc, the browser's back
 and forward, and a dialog over a view replace it, so back returns to
-the view you left, with its cursor where it was. Below 1 200 px wide the
+the view you left, with its cursor where it was. At 1 120 px or wider
+an actor opens beside the list; narrower, it takes the list's place, and
+Esc brings the list back with its cursor. Below 1 200 px wide the
 breadcrumb and search fold behind `⋯`, and the agent panel opens over
 the content.
 

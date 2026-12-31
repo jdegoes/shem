@@ -310,6 +310,16 @@ export const NARROW_COLUMNS = 150
 export const foldOf = (width: number): { readonly narrow: boolean; readonly agentOverlays: boolean } =>
   ({ narrow: width < NARROW_COLUMNS, agentOverlays: width < NARROW_COLUMNS })
 
+/** The two-pane breakpoint, in columns: the guide's (the terminal's "at 140 columns or more, list and detail side by
+ *  side"), on the web at 8px a column, 1 120px. Below it the body is a drill-down: the detail replaces the list. */
+export const SPLIT_COLUMNS = 140
+
+/** How the main area holds an actor opened from a list: `split`, the list beside the detail (at the breakpoint or
+ *  wider, `o` not pressed); `detail`, the detail alone (full width by `o`, or narrower than the breakpoint, where the
+ *  list stays mounted under it, hidden, so Esc finds its cursor). */
+export const layoutOf = (input: { readonly width: number; readonly full: boolean }): "split" | "detail" =>
+  !input.full && input.width >= SPLIT_COLUMNS ? "split" : "detail"
+
 /** The detail pane's share of the main area, from the list's right edge: the bounds a resize keeps to. */
 export const PANE = { min: 0.3, max: 0.75, initial: 0.5, step: 0.05 } as const
 export const paneOf = (share: number): number => Math.min(PANE.max, Math.max(PANE.min, Math.round(share * 100) / 100))
