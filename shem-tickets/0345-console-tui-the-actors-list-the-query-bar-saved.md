@@ -4,9 +4,9 @@ title: "Console TUI: the Actors list, the query bar, saved views and the cost no
 state: open
 kind: feature
 area: [console-tui]
-assignee: unassigned
+assignee: console-tui-list
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [502, 514, 757, 784, 915, 916]
 resolution: null
 closed_by: null
@@ -90,3 +90,9 @@ query bar at the top of the list.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document the
   terminal's Actors list, query bar, compare and saved views, per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-31: assigned to the console-tui-list branch, ticket 426's
+  agent (the terminal host's), which numbers its decisions 974 to 979,
+  each citing 345 (decision 974).
