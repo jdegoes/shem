@@ -6,7 +6,7 @@ kind: feature
 area: [console, console-web, console-tui]
 assignee: console-189 (agent)
 created: 2026-12-27
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [496, 728, 736, 784, 915, 916, 918, 919, 920, 921, 922]
 resolution: fixed
 closed_by: null
@@ -168,3 +168,14 @@ terminal host runs on Bun.
     916).
   - The walk's axe check found the page's muted text below AA contrast, and
     the colours now pass in light and dark.
+- 2026-12-31: the audit of closed console tickets found no record of the runs
+  this ticket's "Shem after the bump" item names. Shem's `npm test` and `npm run
+  properties` passed after the bump (exit 0, 1379 checks, on e233ea872, ticket
+  404's Log), and Cloudflare's `npm test` passed (382, ticket 404's run).
+  Cluster's `npm test` on main at 683993d8d exited 1: 96 files passed and 17
+  failed (ticket71, adversarial67, shard-move, gates-derive, ticket21, ticket25,
+  ticket30, sqlite-one-writer, ticket27-end, store-busy, ticket27, ticket31,
+  adversarial66, start-bound, ticket28, audit4-end-kill, held-bound-http) at a
+  load average of 60 to 96, all in the load families of tickets 85, 310 and 325.
+  That run is no verdict. The Cluster item stays owed until a Cluster verdict on
+  a tree at or after dbbf8cd3f is recorded here.
