@@ -1,0 +1,36 @@
+shem: the call had already ended; nothing was cancelled
+shem: the timer was not pending (it fired, was cancelled before, or never existed); nothing was cancelled
+ ❯ |integration| test/integration/tui/components.test.ts (2 tests | 1 failed) 7258ms
+   ❯ the component gallery over the sample shop (#338) (2)
+     × a connection that refuses the token draws the error state, with its next step, not an empty gallery 1889ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |integration| test/integration/tui/components.test.ts > the component gallery over the sample shop (#338) > a connection that refuses the token draws the error state, with its next step, not an empty gallery
+Error: OpenTuiPlay.expect(text /✘ error/).toExist(): nothing matches; elements:
+  <box>shem console component gallery shop ] ne…
+  <box>shem console component gallery shop
+  <text>shem console
+  <text>component gallery shop
+  <text>] next page [ previous tab table or tree…
+  <span>]
+  <span>next page
+  <span>[
+  <span>previous
+  <span>tab
+  <span>table or tree
+  <span>q
+  <span>quit
+  <text>Gallery › Status and states (1 of 4)
+  <box>◌ loading Waiting for the actors.
+  <text>◌ loading Waiting for the actors.
+  <span>◌ loading
+  <span>
+  <text>a developer's view: SHEM_CONSOLE_GALLERY…
+ ❯ test/integration/tui/components.test.ts:60:90
+     58|       await Effect.runPromise(Effect.gen(function*() {
+     59|         const play = yield* OpenTuiPlay.make(TuiGallery, { width: 100,…
+     60|         yield* play.expect(Locator.text(new RegExp(`${statuses.error.t…
+       |                                                                                          ^
+     61|         yield* play.expect(Locator.text(new RegExp(copy.components.sta…
+     62|         yield* play.expect(Locator.text(/Status chips/)).toBeAbsent()
