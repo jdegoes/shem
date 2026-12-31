@@ -326,7 +326,8 @@ export const runBatch = (options) => {
       const i = c.okLines.findIndex((l) => l === t.check || l.startsWith(`${t.check} `))
       before.set(id, i > 0 ? c.okLines[i - 1] : undefined)
       say(`ok - ${title} control: ${t.check} passes unmutated (loaded from the copy: ${c.loaded.join(", ")})`)
-    } else { controlOk = false; say(`not ok - ${title} control: ${t.check} ${c.status === "not-ok" ? `failed unmutated: ${c.cause.slice(0, 400)}` : `harness error: ${c.what}`}`) }
+    // (a control's cause in full, never cut: its log may go with its TMPDIR, and this line is then its one record, ticket 288)
+    } else { controlOk = false; say(`not ok - ${title} control: ${t.check} ${c.status === "not-ok" ? `failed unmutated: ${c.cause}` : `harness error: ${c.what}`}`) }
   }
   const finish = (code) => {
     for (const [file, text] of sharedBefore) if (readFileSync(join(root, file), "utf8") !== text) { say(`not ok - ${title}: the shared ${file} changed`); code = Math.max(code, 1) }
