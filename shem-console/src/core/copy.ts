@@ -20,7 +20,31 @@ export const copy = {
     empty: "No live actors yet. Each one appears here once it is created or called.",
     loading: "Loading actors…",
     newRows: (n: number) => `${n} new · show`,
-    count: (shown: number, total: number) => (shown === total ? `${total} actors` : `showing ${shown} of ${total} actors`)
+    count: (shown: number, total: number) => (shown === total ? `${total} actors` : `showing ${shown} of ${total} actors`),
+    /** The Actors screen's own (ticket 200): its columns, its marks, its bulk bar and its notes. */
+    heads: { mark: "MARK", status: "STATUS", type: "TYPE", key: "KEY", mode: "MODE", turn: "TURN", version: "VERSION", activity: "LAST ACTIVITY", open: "OPEN" },
+    marked: "✓",
+    notServed: "status, version and open receipts: not served by this connection yet",
+    sortedBy: (column: string, desc: boolean) => `sorted by ${column}, ${desc ? "newest or largest first" : "oldest or smallest first"}`,
+    more: (n: number) => `Load ${n} more`,
+    loadedOf: (loaded: number) => `${loaded} loaded; more are not read yet`,
+    bulk: {
+      marked: (n: number) => `${n} marked`,
+      actions: { retry: "Retry", cancel: "Cancel", rewind: "Rewind", hold: "Hold", edit: "Patch", fork: "Fork" },
+      clear: "Clear"
+    },
+    /** "All N matching" needs the provider to run the query (S10, #251): until then a bulk acts on the marked rows. */
+    loadAllToAct: "load all to act: all matching needs the provider to run the query, so a bulk acts on the marked rows",
+    compareTwo: "d compares two marked rows: mark two with Space",
+    compareOneType: "d compares two actors of one type",
+    noRow: "no row is focused here",
+    notAPath: (path: string) => `${path} is no state path: write state.<path>`,
+    write: {
+      retry: "Retry", rewind: "Rewind", edit: "Edit state", fork: "Fork", hold: "Hold", cancel: "Cancel", invoke: "Invoke", newActor: "New actor"
+    },
+    /** A write key's dialog, until its ticket builds it on this host. */
+    writeNotHere: (action: string, n: number) => `${action}${n > 1 ? ` on ${n} actors` : ""}: this console does not open that dialog yet`,
+    byHand: "reads again by hand here: R"
   },
   detail: {
     loading: "Loading the actor…",
@@ -61,7 +85,7 @@ export const copy = {
   failed: (message: string) => `${statuses.error.web} ${message}`,
   /** The frame's words, both hosts' (frame.ts, ticket 195). */
   frame: {
-    live: { live: mark("live"), paused: mark("tailPaused"), stale: mark("stale") },
+    live: { live: mark("live"), paused: mark("tailPaused"), stale: mark("stale"), connecting: mark("connecting") },
     updated: (ago: string) => `updated ${ago}`,
     updatedNever: "not updated yet",
     secondsAgo: (n: number) => `${n} s ago`,
@@ -103,7 +127,53 @@ export const copy = {
   routes: {
     noView: (path: string) => `no view at ${path}: the actor list`,
     noTab: (tab: string) => `no tab "${tab}": the State tab`,
-    noConnection: (name: string, names: ReadonlyArray<string>) => `no connection named "${name}" here (${names.join(", ")}): its actors are not shown`
+    noConnection: (name: string, names: ReadonlyArray<string>) => `no connection named "${name}" here (${names.join(", ")}): its actors are not shown`,
+    noSort: (sort: string) => `no sort "${sort}": last activity first`
+  },
+  /** Two actors of a type side by side (compare.ts): `d` on two marked rows. */
+  compare: {
+    title: (type: string, key: string, other: string) => `${type} ${key} and ${other}`,
+    with: (other: string) => `and ${other}`,
+    caption: "State, raw: the paths that differ are marked",
+    differ: (n: number) => (n === 0 ? "no path differs" : `${n} ${n === 1 ? "path differs" : "paths differ"}`),
+    side: (key: string, turn: number) => `${key} · turn ${turn}`,
+    mark: "≠",
+    path: "PATH"
+  },
+  /** Saved views (saved-views.ts, C7). */
+  views: {
+    noName: "a view needs a name",
+    tooLong: "a view's name is at most 60 characters",
+    oneLine: "a view's name is one line",
+    saved: (name: string) => `saved the view ${name}`,
+    failed: (why: string) => `the view was not saved: ${why}`,
+    copied: "copied the link",
+    copyFailed: (why: string) => `the link was not copied: ${why}`
+  },
+  /** The cost notice (cost.ts, C11): what a scan costs, before it runs where it wakes actors. */
+  cost: {
+    eyebrow: "Before listing",
+    head: "Listing wakes every object",
+    list: {
+      cloudflare: (types: number, requests: number | null, actors: number | null) =>
+        `On Cloudflare each actor is its own Durable Object, and Shem lists a type by asking every object of the namespace which actor it holds. Listing ${types} ${types === 1 ? "type" : "types"} sends ${requests === null ? `at least ${types}` : requests} ${requests === 1 ? "request" : "requests"}, and each wakes every object${actors === null ? "" : ` (${actors} now: about ${requests === null ? actors * types : requests * actors} wake-ups)`}. After that the list reads again only by hand (R).`,
+      store: (types: number, requests: number | null) => `listing reads the store: ${requests === null ? `at least ${types}` : requests} requests, nothing woken`
+    },
+    accept: "List them",
+    decline: "Not now",
+    held: "Not listed: on Cloudflare a listing wakes every object.",
+    counts: {
+      byHand: "not counted on its own here: each count wakes every object (Cloudflare)",
+      polled: (seconds: number, requests: number | null) => `counted every ${seconds} s: ${requests === null ? "a request a type" : `${requests} requests`} each time`
+    },
+    status: { notServed: "status is not served by this connection yet (S9)" },
+    exporter: { notServed: "the check exporter is not served by this connection yet" },
+    agent: {
+      list: (requests: number | null) => `a listing: ${requests === null ? "a request a type" : `${requests} requests`}`,
+      inspect: "one inspect: one request",
+      golemInspect: "one inspect wakes the agent and applies its queued update: the console asks first"
+    },
+    golemCapped: (cap: number) => `past ${cap} agents Golem's listing answers 501: list with golem agent list`
   },
   /** The write dialogs (dialogs.ts, decision 749). */
   dialogs: {
@@ -208,7 +278,8 @@ export const copy = {
     noToken: (name: string) => `--token-env ${name}: $${name} is not set`,
     noFd: (given: string) => `--headers-fd ${given} is not a descriptor past stderr (3 or more)`,
     urlOrConnection: "--url and --connection each name the connection to open: give one of them",
-    tokenWithoutUrl: "--token-env goes with --url: a saved connection names its own token"
+    tokenWithoutUrl: "--token-env goes with --url: a saved connection names its own token",
+    noProvider: (given: string, known: ReadonlyArray<string>) => `--provider ${given} is no provider: one of ${known.join(", ")}`
   },
   /** What the client says of an answer it could not read (a screen shows it through `failed`). */
   client: {
@@ -224,6 +295,23 @@ export const copy = {
   },
   /** Only the web host's: its page's labels, its process's lines and its backend's refusals. */
   web: {
+    /** The Actors screen's controls (ticket 200), the web's until #345 gives the terminal its own. */
+    list: {
+      sortBy: (column: string) => `sort by ${column}`,
+      removeColumn: (path: string) => `Remove the column ${path}`,
+      addColumn: "Add a state column",
+      columnField: "state path",
+      columnExample: "state.total",
+      queryField: "query"
+    },
+    /** Saved views' controls (C7). */
+    views: {
+      section: "Saved views",
+      save: "Save view",
+      copyLink: "Copy link",
+      name: "view name",
+      close: "Close"
+    },
     frame: {
       breadcrumb: "breadcrumb",
       paletteField: "view",
@@ -244,6 +332,8 @@ export const copy = {
     },
     /** The web backend's refusals (`{"error": ...}`), which a person reads in a browser or from curl. */
     backend: {
+      viewsUnreadable: (path: string) => `${path} is not a list of saved views: move it aside, and the console starts a new one`,
+      notViews: "the body is not a list of saved views",
       loopbackOnly: "this server answers only on loopback (Host)",
       otherOrigin: "a request from another origin",
       crossSite: "a cross-site request",
@@ -282,6 +372,7 @@ export const copy = {
         list: "a list of strings",
         flag: "true or false",
         headers: "an object of strings",
+        provider: (known: ReadonlyArray<string>) => `one of ${known.join(", ")}`,
         role: "connection, preview or whatif"
       }
     }

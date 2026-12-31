@@ -68,6 +68,27 @@ const isLive = async (page: Page, i: number) => {
   return mutated || requested || page.url() !== before
 }
 
+/** A box on the page, in CSS pixels. */
+export interface Box { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
+
+/** The boxes of every element `selector` matches that is shown: laid out, not under `[hidden]`, and not empty. */
+export const boxesOf = (page: Page, selector: string): Promise<ReadonlyArray<Box>> => page.locator(selector).evaluateAll((ns) => ns
+  .filter((n) => (n as HTMLElement).offsetParent !== null && n.closest("[hidden]") === null)
+  .map((n) => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })
+  .filter((r) => r.w > 0 && r.h > 0))
+
+/** Whether two boxes overlap by more than half a pixel. */
+export const meets = (a: Box, b: Box): boolean =>
+  !(a.x + a.w <= b.x + 0.5 || b.x + b.w <= a.x + 0.5 || a.y + a.h <= b.y + 0.5 || b.y + b.h <= a.y + 0.5)
+
+/** Every pair of `list` and `other` that overlaps, written for an assertion's message. */
+export const overlapsOf = (list: ReadonlyArray<Box>, other: ReadonlyArray<Box>): ReadonlyArray<string> =>
+  list.flatMap((l) => other.filter((d) => meets(l, d)).map((d) => `${JSON.stringify(l)} under ${JSON.stringify(d)}`))
+
+/** The boxes of `inner` that run past `outer` on either side (clipped, or drawn out of it). */
+export const pastOf = (inner: ReadonlyArray<Box>, outer: Box): ReadonlyArray<Box> =>
+  inner.filter((c) => c.x < outer.x - 0.5 || c.x + c.w > outer.x + outer.w + 0.5)
+
 export interface Walk {
   readonly servers: Servers
   readonly browser: Browser

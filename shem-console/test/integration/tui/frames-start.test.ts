@@ -22,7 +22,7 @@ describe("the frames helper's start-up", () => {
       const shown = await Effect.runPromise(Effect.gen(function*() {
         const client = yield* ShemClient
         const page = yield* client.actors("cart", { limit: 10, after: null })
-        const play = yield* OpenTuiPlay.make(TuiConsole as any, { start: [Screen.Actors()], width: 100, height: 30 })
+        const play = yield* OpenTuiPlay.make(TuiConsole as any, { start: [Screen.Actors({})], width: 100, height: 30 })
         yield* settledIo()
         yield* play.expect(Locator.text(/5 actors/)).toExist()
         return { carts: page.actors.length, text: play.root.text() as string }

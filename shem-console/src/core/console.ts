@@ -12,7 +12,7 @@
  */
 import { Effect, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
-import { Component, Subscription, UiSchema } from "effect/ui"
+import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Connection } from "./atoms.ts"
 import { conn } from "./connections.ts"
 import { copy } from "./copy.ts"
@@ -21,7 +21,9 @@ import { ActorCounts, jobsAtom, JobsState, PANE, paneOf } from "./frame.ts"
 import { Tab } from "./actor-detail.ts"
 import { crumb } from "./layout.ts"
 import { readLink } from "./routes.ts"
-import { isFloor, Screen } from "./screen.ts"
+import { isFloor, ListView, Screen, withView } from "./screen.ts"
+import { LoadViews, SavedViews, savedViewsAtom } from "./saved-views.ts"
+import { WriteAction } from "./actor-list.ts"
 
 export { isFloor, Screen } from "./screen.ts"
 
@@ -65,7 +67,18 @@ export const ConsoleMessage = UiSchema.TaggedEnum({
   /** The actor shown moved to another tab: the frame's link names it. */
   ChangedTab: { tab: Tab },
   /** The connection's jobs as the job service reports them (the `Jobs` Atom, which #266 writes). */
-  HeardJobs: { jobs: JobsState }
+  HeardJobs: { jobs: JobsState },
+  // (ticket 200)
+  /** The list shown changed its view (query, columns, sort): its address carries it. */
+  ChangedListView: { view: Schema.optional(ListView) },
+  /** `d` on two marked rows: the first actor beside the other. */
+  Compared: { type: Schema.String, key: Schema.String, other: Schema.String },
+  /** A write key on the list: its dialog, for `n` actors (none: New actor). */
+  RequestedWrite: { action: WriteAction, n: Schema.Number },
+  /** A link followed (a saved view in the sidebar): its screen, as a view opened. */
+  OpenedLink: { link: Schema.String },
+  /** The saved views, as the store holds them. */
+  HeardViews: { views: SavedViews }
 })
 export type ConsoleMessage = typeof ConsoleMessage.Type
 
@@ -100,7 +113,9 @@ export const ConsoleModel = Schema.Struct({
   /** The stack shown before the last change of screen, for `-` (ticket 339, guide "Focus and Esc"), else `null`. */
   previous: Schema.NullOr(Schema.NonEmptyArray(Screen)),
   /** The panel the keys go to (ticket 339): the list, the detail, or the agent's pane; `Tab` walks them. */
-  focus: Panel
+  focus: Panel,
+  /** The saved views (saved-views.ts): the sidebar lists the connection's. */
+  views: Schema.optional(SavedViews)
 })
 export type ConsoleModel = typeof ConsoleModel.Type
 
@@ -111,7 +126,7 @@ export const screenLabelOf = (screen: Screen): string =>
   Screen.match(screen, {
     Actors: () => copy.screens.actors,
     ActorsOfType: ({ type }) => copy.screens.ofType(type),
-    Actor: ({ type, key }) => `${type} ${key}`,
+    Actor: ({ type, key, compare }) => compare === undefined ? `${type} ${key}` : copy.compare.title(type, key, compare),
     Events: () => copy.screens.events
   })
 
@@ -120,7 +135,7 @@ export const crumbsOf = (model: ConsoleModel, tab?: string): ReadonlyArray<strin
   Screen.match(top(model), {
     Actors: () => [model.connection, copy.screens.actors],
     ActorsOfType: ({ type }) => [model.connection, copy.screens.actors, type],
-    Actor: ({ type, key }) => [model.connection, type, key, ...(tab === undefined ? [] : [tab])],
+    Actor: ({ type, key, compare }) => [model.connection, type, key, ...(compare === undefined ? [] : [copy.compare.with(compare)]), ...(tab === undefined ? [] : [tab])],
     Events: () => [model.connection, copy.screens.events]
   })
 
@@ -151,7 +166,7 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
     case "RequestedView": {
       if (message.view === "actors") {
         // (a list is the stack's floor: naming the one shown goes back to it; another replaces it)
-        const floor = message.type === undefined ? Screen.Actors() : Screen.ActorsOfType({ type: message.type })
+        const floor = message.type === undefined ? Screen.Actors({}) : Screen.ActorsOfType({ type: message.type })
         const same = JSON.stringify(model.stack[0]) === JSON.stringify(floor)
         if (same && model.stack.length === 1) return { ...model, palette: null, note: null, menu: null }
         return moved(model, [same ? model.stack[0]! : floor], "push")
@@ -208,6 +223,27 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
     }
     case "HeardJobs":
       return { ...model, jobs: message.jobs }
+    case "ChangedListView": {
+      const floor = model.stack[0]!
+      if (!isFloor(floor)) return model
+      const next = withView(floor, message.view)
+      if (JSON.stringify(next) === JSON.stringify(floor)) return model
+      // (typing a query replaces the address, never adds to the history)
+      return { ...model, stack: [next, ...model.stack.slice(1)] as unknown as ConsoleModel["stack"], history: "replace" }
+    }
+    case "Compared":
+      return push(model, Screen.Actor({ type: message.type, key: message.key, compare: message.other }))
+    case "RequestedWrite": {
+      const W = copy.list.write
+      const label = message.n === 0 && message.action === "invoke" ? W.newActor : W[message.action]
+      return { ...model, note: copy.list.writeNotHere(label, message.n) }
+    }
+    case "OpenedLink": {
+      const stack = stackFor(model, readLink(message.link).screen)
+      return JSON.stringify(stack) === JSON.stringify(model.stack) ? model : moved(model, stack, "push")
+    }
+    case "HeardViews":
+      return { ...model, views: message.views }
   }
 }
 
@@ -232,15 +268,20 @@ export const ConsoleLogic = Component.define({
   // (the actors' counts the sidebar shows: one read, which Overview shares, polled while the frame is shown)
   queries: { counts: { query: ActorCounts, args: () => ({ generation: 0 }) } }
 }).logic({
-  init: ($) => initOf($.props),
+  init: ($) => $.set(initOf($.props)).run(Command.map(LoadViews.make(), (r) => ConsoleMessage.HeardViews({ views: r._tag === "LoadedViews" ? r.views : [] }))),
   update: ($, message) => reduce($.model, message),
-  subscriptions: () => [Subscription.make("jobs", jobsFeed)]
+  subscriptions: () => [Subscription.make("jobs", jobsFeed), Subscription.make("views", viewsFeed)]
 })
 
 /** The jobs Atom's value, and each change of it, as messages. */
 const jobsFeed = Stream.unwrap(Effect.gen(function*() {
   return AtomRegistry.toStream(yield* AtomRegistry.AtomRegistry, jobsAtom)
 })).pipe(Stream.map((jobs) => ConsoleMessage.HeardJobs({ jobs })))
+
+/** The saved views' Atom, and each change of it, as messages. */
+const viewsFeed = Stream.unwrap(Effect.gen(function*() {
+  return AtomRegistry.toStream(yield* AtomRegistry.AtomRegistry, savedViewsAtom)
+})).pipe(Stream.map((views) => ConsoleMessage.HeardViews({ views })))
 
 /** The frame's first model, from its props. */
 export const initOf = (props: {
@@ -254,5 +295,5 @@ export const initOf = (props: {
   stack: props.start, palette: null, note: props.note ?? null, width: props.width, height: props.height,
   connection: (props.connection ?? conn({ url: "http://127.0.0.1", types: [] })).name,
   sidebar: true, agent: false, full: false, pane: PANE.initial, paused: false, menu: null, now: props.now ?? 0, history: "replace",
-  jobs: { served: false }, previous: null, focus: homeOf(props.start)
+  jobs: { served: false }, previous: null, focus: homeOf(props.start), views: []
 })

@@ -15,7 +15,7 @@ change.
 | [`shem-cluster/`](shem-cluster/) | the Effect Cluster provider |
 | [`shem-cloudflare/`](shem-cloudflare/) | the Cloudflare provider (Durable Objects, tested on Miniflare) |
 | [`shem-golem/`](shem-golem/) | the Golem provider, as a Golem application |
-| [`shem-console/`](shem-console/) | Shem Console (`shem console`): a terminal and a web UI over one core, on Effect UI (the core holds the lists' query language and live data); the terminal UI on Bun with its saved connections and deep links, its token handed over on a pipe, its component set in palette-index theme roles, untrusted text drawn only escaped, and a split frame at 140 columns; the web UI in one frame (top bar, sidebar with counts, split pane, status bar) behind a loopback server that holds the tokens, its connections, live views and hosted modules |
+| [`shem-console/`](shem-console/) | Shem Console (`shem console`): a terminal and a web UI over one core, on Effect UI (the core holds the lists' query language and live data); the terminal UI on Bun with its saved connections and deep links, its token handed over on a pipe, its component set in palette-index theme roles, untrusted text drawn only escaped, and a split frame at 140 columns; the web UI in one frame (top bar, sidebar with counts and saved views, split pane, status bar), its Actors list (sort, state columns, marks, compare, saved views as links, the cost notice before a listing that wakes every object) behind a loopback server that holds the tokens, its connections, live views and hosted modules |
 | [`shem-website/`](shem-website/) | the website and documentation (Astro and Starlight) |
 | [`shem-machines/`](shem-machines/) | Shem's scenarios rebuilt on effect-machine, for comparison |
 | [`shem-tickets/`](shem-tickets/) | tickets: bugs and work to do, one file each (format in its `AGENTS.md`) |
@@ -39,7 +39,9 @@ install every package before running tests:
 Every package runs the same way: `npm test` runs its tests, and
 `npm run properties` its property suites (the core, Cluster, Cloudflare,
 Golem and the console have them; the console's are its full property
-budgets, its timing budgets and its web walks on Firefox and WebKit).
+budgets, its timing budgets, its web walks on Firefox and WebKit, and
+its full integration tests, whose cost notice runs on a Miniflare
+through `shem-cloudflare`, so install that package too).
 The console's terminal tests need Bun 1.3.14 or later, and its web tests
 Playwright's browsers: `npx playwright install chromium firefox webkit`
 there. Its `npm test` runs its tiers in order, waiting for the

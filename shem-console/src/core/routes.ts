@@ -6,6 +6,11 @@
  *     /actors/<type>?connection=<name>                 the actors of one type
  *     /events?connection=<name>                        the events tail
  *     /actors/<type>/<key>?tab=events&connection=<name>  an actor, on a tab (none: State)
+ *     /?q=<query>&cols=<path>,<path>&sort=<column>&connection=<name>   a list's view (ticket 200)
+ *     /actors/<type>/<key>?compare=<other>&connection=<name>         two actors of a type, compared
+ *
+ * A list's view (`ListView`) is its query, its state columns and its sort (`-` before the column: newest or largest
+ * first; last activity, newest first, is the default and is left out), so a link, and a saved view, carry it whole.
  *
  * Each part is URI-encoded, so any type, key or name (slashes, `?`, `#`, `%`, quotes, spaces) round-trips. A link
  * opens on the connection it names, never on another: one that names no connection the console has opens its own
@@ -18,7 +23,7 @@
  */
 import { Schema } from "effect"
 import { type Tab, TABS } from "./actor-detail.ts"
-import { isFloor, Screen } from "./screen.ts"
+import { isFloor, type ListView, Screen, SortColumn, viewOf, withView } from "./screen.ts"
 import { copy } from "./copy.ts"
 import { ConnectionInfo } from "./domain.ts"
 
@@ -38,6 +43,11 @@ export const pathOf = (screen: Screen): string =>
 export const linkOf = (route: Route): string => {
   const query = new URLSearchParams()
   if (route.screen._tag === "Actor" && route.screen.tab !== undefined && route.screen.tab !== "state") query.set("tab", route.screen.tab)
+  if (route.screen._tag === "Actor" && route.screen.compare !== undefined) query.set("compare", route.screen.compare)
+  const view = route.screen._tag === "Actors" || route.screen._tag === "ActorsOfType" ? viewOf(route.screen.view) : undefined
+  if (view?.q !== undefined) query.set("q", view.q)
+  if (view?.cols !== undefined) query.set("cols", view.cols.map(encodeURIComponent).join(","))
+  if (view?.sort !== undefined) query.set("sort", `${view.sort.desc ? "-" : ""}${view.sort.by}`)
   query.set("connection", route.connection)
   return `${pathOf(route.screen)}?${query}`
 }
@@ -51,7 +61,7 @@ export interface Link {
 
 /** A link read back: `linkOf`'s inverse. A path it does not know opens the list; a tab it does not know, State. */
 export const readLink = (link: string | undefined): Link => {
-  if (link === undefined || link === "") return { connection: undefined, screen: Screen.Actors(), problems: [] }
+  if (link === undefined || link === "") return { connection: undefined, screen: Screen.Actors({}), problems: [] }
   const bare = link.replace(/^#/, "").split("#")[0]!
   const at = bare.indexOf("?")
   const path = at < 0 ? bare : bare.slice(0, at)
@@ -59,24 +69,40 @@ export const readLink = (link: string | undefined): Link => {
   const problems: Array<string> = []
   const connection = query.get("connection") ?? undefined
   const parts = path.split("/").filter((p) => p !== "")
-  let screen: Screen = Screen.Actors()
+  let screen: Screen = Screen.Actors({})
   try {
-    if (parts.length === 0) screen = Screen.Actors()
+    if (parts.length === 0) screen = withView(Screen.Actors({}), viewIn(query, problems))
     else if (parts.length === 1 && parts[0] === "events") screen = Screen.Events()
-    else if (parts.length === 2 && parts[0] === "actors") screen = Screen.ActorsOfType({ type: decodeURIComponent(parts[1]!) })
+    else if (parts.length === 2 && parts[0] === "actors") screen = withView(Screen.ActorsOfType({ type: decodeURIComponent(parts[1]!) }), viewIn(query, problems))
     else if (parts.length === 3 && parts[0] === "actors") {
       const tab = query.get("tab")
       const known = tab !== null && (TABS as ReadonlyArray<string>).includes(tab)
       if (tab !== null && !known) problems.push(copy.routes.noTab(tab))
       const type = decodeURIComponent(parts[1]!), key = decodeURIComponent(parts[2]!)
-      screen = known && tab !== "state" ? Screen.Actor({ type, key, tab: tab as Tab }) : Screen.Actor({ type, key })
+      const compare = query.get("compare") ?? undefined
+      screen = Screen.Actor({ type, key, ...(known && tab !== "state" ? { tab: tab as Tab } : {}), ...(compare === undefined || compare === "" ? {} : { compare }) })
     } else problems.push(copy.routes.noView(path))
   } catch {
     // (a part that does not decode: the list)
-    screen = Screen.Actors()
+    screen = Screen.Actors({})
     problems.push(copy.routes.noView(path))
   }
   return { connection, screen, problems }
+}
+
+/** A list's view from a link's query: `q`, `cols` (comma-separated, each part URI-encoded) and `sort`; a sort it does
+ *  not know is said, and the default kept. */
+const viewIn = (query: URLSearchParams, problems: Array<string>): ListView | undefined => {
+  const q = query.get("q") ?? undefined
+  const cols = query.get("cols")?.split(",").filter((c) => c !== "").map(decodeURIComponent)
+  const sortText = query.get("sort") ?? undefined
+  let sort: ListView["sort"]
+  if (sortText !== undefined) {
+    const desc = sortText.startsWith("-"), by = desc ? sortText.slice(1) : sortText
+    if ((SortColumn.literals as ReadonlyArray<string>).includes(by)) sort = { by: by as typeof SortColumn.Type, desc }
+    else problems.push(copy.routes.noSort(sortText))
+  }
+  return viewOf({ ...(q === undefined ? {} : { q }), ...(cols === undefined ? {} : { cols }), ...(sort === undefined ? {} : { sort }) })
 }
 
 /** Where a link lands: on its connection, its stack (the list beneath what it names, so Esc goes back to the list),
@@ -93,7 +119,7 @@ export const land = (link: string | undefined, connections: readonly [Connection
   if (read.connection !== undefined) {
     const named = connections.find((c) => c.name === read.connection)
     if (named === undefined)
-      return { connection: connections[0], start: [Screen.Actors()], note: copy.routes.noConnection(read.connection, connections.map((c) => c.name)) }
+      return { connection: connections[0], start: [Screen.Actors({})], note: copy.routes.noConnection(read.connection, connections.map((c) => c.name)) }
     return landed(named, read)
   }
   return landed(connections[0], read)
@@ -101,7 +127,7 @@ export const land = (link: string | undefined, connections: readonly [Connection
 
 const landed = (connection: ConnectionInfo, read: Link): Landing => ({
   connection,
-  start: isFloor(read.screen) ? [read.screen] : [Screen.Actors(), read.screen],
+  start: isFloor(read.screen) ? [read.screen] : [Screen.Actors({}), read.screen],
   note: read.problems[0] ?? null
 })
 

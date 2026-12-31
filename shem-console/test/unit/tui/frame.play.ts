@@ -39,7 +39,7 @@ const crumb = (play: Rooted) => lines(play).find((l) => l.includes(" › ")) ?? 
 describe("the terminal's frame (#339)", () => {
   it.effect("Enter pushes and Esc pops the stack; - goes to the previous view and back; one key line throughout", () =>
     provided(Effect.gen(function*() {
-      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors()], width: 100, height: 30 })
+      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({})], width: 100, height: 30 })
       yield* play.expect(Locator.text(/2 actors/)).toExist()
       assert.deepStrictEqual(shown(play), ["list"])
       assert.include(crumb(play), "Actors")
@@ -61,7 +61,7 @@ describe("the terminal's frame (#339)", () => {
 
   it.effect("at 140 columns or more the list and the detail stand side by side; o toggles full width", () =>
     provided(Effect.gen(function*() {
-      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors()], width: 160, height: 40 })
+      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({})], width: 160, height: 40 })
       yield* play.expect(Locator.text(/2 actors/)).toExist()
       yield* play.pressKey("return")
       yield* play.expect(Locator.text(/State after turn/)).toExist()
@@ -75,7 +75,7 @@ describe("the terminal's frame (#339)", () => {
 
   it.effect("Tab walks the panels shown, the agent's pane included; Esc closes the pane first", () =>
     provided(Effect.gen(function*() {
-      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors(), Screen.Actor({ type: "order", key: "o-1" })], width: 160, height: 40 })
+      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({}), Screen.Actor({ type: "order", key: "o-1" })], width: 160, height: 40 })
       yield* play.expect(Locator.text(/State after turn/)).toExist()
       yield* play.pressKey("a")
       assert.deepStrictEqual(shown(play), ["list", "detail", "agent"])
@@ -99,7 +99,7 @@ describe("the terminal's frame (#339)", () => {
 
   it.effect("the agent's pane is the bottom third below 140", () =>
     provided(Effect.gen(function*() {
-      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors()], width: 100, height: 30 })
+      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({})], width: 100, height: 30 })
       yield* play.expect(Locator.text(/2 actors/)).toExist()
       yield* play.pressKey("a")
       const agent = play.root.all(Locator.tag("box")).find((n) => n.props?.id === "panel-agent")! as { readonly props: Record<string, unknown> }

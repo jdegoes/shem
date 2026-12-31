@@ -87,7 +87,7 @@ export const mountFrames = (options: FramesOptions): Effect.Effect<Frames, never
   let width = options.width, height = options.height
   const app: any = options.root === "gallery"
     ? yield* (OpenTuiTest.mount as any)(TuiGallery, { width, height, connection: options.connection?.name ?? "local" }, { width, height, ...rendererOptions })
-    : yield* (OpenTuiTest.mount as any)(TuiConsole, { start: options.start ?? [Screen.Actors()], width, height, ...(options.connection === undefined ? {} : { connection: options.connection }) }, { width, height, ...rendererOptions })
+    : yield* (OpenTuiTest.mount as any)(TuiConsole, { start: options.start ?? [Screen.Actors({})], width, height, ...(options.connection === undefined ? {} : { connection: options.connection }) }, { width, height, ...rendererOptions })
   const unhandled: Array<string> = []
   const checked = (text: string) => {
     const bad = misfits(text, width)

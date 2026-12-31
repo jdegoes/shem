@@ -7,23 +7,29 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
 import { ActorDetailLogic, ActorDetailMessage } from "../core/actor-detail.ts"
-import { ActorListLogic } from "../core/actor-list.ts"
+import { ActorListLogic, ActorListMessage } from "../core/actor-list.ts"
 import { ConsoleLogic, ConsoleMessage, crumbsOf, reduce, Screen, screenLabelOf, top } from "../core/console.ts"
 import type { ConnectionInfo } from "../core/domain.ts"
 import { agentPanelOf, connectionChipOf, foldOf, layoutOf, liveOf, PANE, type SidebarEntry, sidebarOf, statusBarOf, userMenuOf } from "../core/frame.ts"
 import { historyOp, linkOf } from "../core/routes.ts"
 import { copy } from "../core/copy.ts"
 import { EventTailLogic } from "../core/event-tail.ts"
-import { chromeKeys, detailKeys, frameKeys, type HostKeys, keyTable, listKeys, pauseKeys, stateKeys, tailKeys } from "../core/keys.ts"
+import { CompareLogic, compareScreen } from "../core/compare.ts"
+import { listViewOf, type ListView } from "../core/screen.ts"
+import { viewLink, viewsOn } from "../core/saved-views.ts"
+import type { WriteAction } from "../core/actor-list.ts"
+import { chromeKeys, compareKeys, detailKeys, frameKeys, type HostKeys, keyTable, listKeys, pauseKeys, stateKeys, tailKeys } from "../core/keys.ts"
 import { frame } from "../core/tokens.ts"
-import { connectionWord, detailScreen, listScreen, type Table, tailScreen } from "../core/screens.ts"
+import { actorsScreen, connectionWord, detailScreen, type Table, tailScreen } from "../core/screens.ts"
 
 /** The browser's names for the core's keys (`KeyboardEvent.key`). */
 export const webKeys: HostKeys = {
   down: { key: "ArrowDown" }, up: { key: "ArrowUp" }, j: { key: "j" }, k: { key: "k" }, g: { key: "g" }, G: { key: "G" },
   enter: { key: "Enter" }, escape: { key: "Escape" }, "1": { key: "1" }, "2": { key: "2" }, p: { key: "p" }, n: { key: "n" },
   R: { key: "R" }, ":": { key: ":" }, q: { key: "q" }, tab: { key: "Tab" }, o: { key: "o" }, a: { key: "a" }, sidebar: { key: "\\", ctrl: true },
-  space: { key: " " }, h: { key: "h" }, l: { key: "l" }, "]": { key: "]" }, "[": { key: "[" }, y: { key: "y" }, "-": { key: "-" }
+  space: { key: " " }, h: { key: "h" }, l: { key: "l" }, "]": { key: "]" }, "[": { key: "[" }, y: { key: "y" }, "-": { key: "-" },
+  d: { key: "d" }, r: { key: "r" }, b: { key: "b" }, e: { key: "e" }, f: { key: "f" }, H: { key: "H" }, x: { key: "x" },
+  c: { key: "c" }, "/": { key: "/" }, "*": { key: "*" }
 }
 
 const table = (h: Html.H<any>, t: Table, label: string) =>
@@ -35,17 +41,97 @@ const table = (h: Html.H<any>, t: Table, label: string) =>
       }).class(r.selected && "cursor", r.tone !== null && `s-${r.tone}`).children(r.cells.map((c) => h.td(c)))))
   )
 
-export const WebActorList = Html.component(ActorListLogic).make({
-  subscriptions: ({ props }) => [props.active && HtmlSubscription.shortcuts(keyTable(listKeys, webKeys))],
+/** The Actors screen's fields: the query (`/` focuses it), a saved view's name, a state column's path. */
+const QueryField = Html.ref("QueryField", "input")
+const SaveField = Html.ref("SaveField", "input")
+const ColumnField = Html.ref("ColumnField", "input")
+const WebListMessage = UiSchema.TaggedEnum({ PressedSlash: {}, Focused: {}, LeftField: {}, LeftColumn: {} })
+
+/** The Actors screen (ticket 200): its query bar, its columns, marks and bulk bar, the cost notice and saved views,
+ *  all from the core's `actorsScreen`. */
+export const WebActorList = Html.component(ActorListLogic, { message: WebListMessage }).make({
+  update: {
+    PressedSlash: ($) => $.run(HtmlCommand.focus(QueryField, () => WebListMessage.Focused())),
+    Focused: ($) => $.model,
+    LeftField: ($) => $.run(HtmlCommand.blur(QueryField, () => WebListMessage.Focused())),
+    // (Esc in the column field gives the keys back to the list, as in the query)
+    LeftColumn: ($) => $.run(HtmlCommand.blur(ColumnField, () => WebListMessage.Focused()))
+  },
+  subscriptions: ({ props, model }) => [props.active && model.saving === null && HtmlSubscription.shortcuts([
+    ...keyTable(listKeys, webKeys),
+    { key: webKeys["/"].key, message: WebListMessage.PressedSlash() }
+  ])],
   view: (h, model) => {
-    const s = listScreen(model, Date.now())
-    const label = screenLabelOf(h.props.type === undefined ? Screen.Actors() : Screen.ActorsOfType({ type: h.props.type }))
-    return h.section.attrs({ "aria-label": label, ...((h.props.shown ?? h.props.active) ? {} : { hidden: "" }) }).children(
+    const s = actorsScreen(model, Date.now())
+    const label = screenLabelOf(h.props.type === undefined ? Screen.Actors({}) : Screen.ActorsOfType({ type: h.props.type }))
+    const L = copy.web.list
+    const V = copy.web.views
+    // (Enter on a focused button is the button's, never also the list's open: `onEnter`, below)
+    const btn = (message: unknown) => h.button.attr("type", "button").on("click", () => message as never).on("keydown", onEnter(message), { preventDefault: true })
+    const hidden = (h.props.shown ?? h.props.active) ? {} : { hidden: "" }
+    if (s.ask !== null)
+      return h.section.attrs({ "aria-label": label, ...hidden }).class("actors").children(
+        h.div.attrs({ role: "region", "aria-label": s.ask.eyebrow }).class("costask").children(
+          h.p.class("eyebrow", "t-gold").children(s.ask.eyebrow),
+          h.h2.class("sec").children(s.ask.head),
+          h.p.class("dim").children(s.ask.text),
+          h.div.class("row").children(
+            btn(ActorListMessage.AcceptedCost()).class("btn", "primary").children(s.ask.accept),
+            btn(ActorListMessage.DeclinedCost()).class("btn").children(s.ask.decline))))
+    const heads = s.heads
+    const cls = (i: number) => `c-${heads[i]!.path === null ? heads[i]!.id : "state"}`
+    const grid = h.table.attrs({ role: "grid", "aria-label": label, "aria-rowcount": String(s.table.total), "aria-multiselectable": "true" }).class("grid", "actgrid").children(
+      h.thead(h.tr(heads.map((hd, i) => h.th.key(hd.id).attrs({ scope: "col", ...(hd.sort === null ? {} : { "aria-sort": hd.order }) }).class(cls(i)).children(
+        hd.sort !== null ? btn(ActorListMessage.SortedBy({ by: hd.sort })).attrs({ title: L.sortBy(hd.label.toLowerCase()) }).class("sorter").children(hd.label, hd.order === "none" ? "" : hd.order === "descending" ? " ↓" : " ↑")
+          : hd.path !== null ? h.span.class("statecol").children(hd.label, " ", btn(ActorListMessage.RemovedColumn({ path: hd.path })).attrs({ "aria-label": L.removeColumn(hd.path), title: L.removeColumn(hd.path) }).class("x").children("×"))
+          : hd.id === "mark" ? h.span.class("sr").children(hd.label) : hd.label)))),
+      h.tbody(s.table.rows.map((r, i) =>
+        h.tr.key(r.id).attrs({
+          "data-row": r.id, "aria-rowindex": String(s.table.start + i + 1), "aria-selected": r.selected ? "true" : "false", "data-marked": r.marked === true ? "true" : "false"
+        }).class(r.selected && "cursor", r.marked === true && "marked").children(r.cells.map((c, j) => {
+          const title = r.titles?.[j] ?? null
+          return h.td.attrs(title === null ? {} : { title }).class(cls(j)).children(c)
+        })))))
+    const q = s.query
+    return h.section.attrs({ "aria-label": label, ...hidden }).class("actors").children(
+      h.div.class("qbar").children(
+        h.form.attrs({ role: "search" }).class("qbox", q.error !== null && "err").on("submit", WebListMessage.LeftField()).children(
+          h.label.class("slash").children(h.kbd("/"), h.span.class("sr").children(L.queryField)),
+          h.input.ref(QueryField).attrs({ "aria-label": L.queryField, spellcheck: "false", autocomplete: "off" }).value(q.text)
+            .on("input", ({ value }) => ActorListMessage.ChangedQuery({ text: value }))
+            .on("keydown", ({ key }) => key === "Escape" ? WebListMessage.LeftField() : undefined)),
+        q.count === null ? null : h.span.class("count").children(q.count),
+        model.saving === null || model.saving === undefined
+          ? btn(ActorListMessage.OpenedSave()).class("btn", "sm").children(V.save)
+          : h.form.attrs({ "aria-label": V.save }).class("saveform").on("submit", ActorListMessage.SubmittedSave()).children(
+            h.input.ref(SaveField).attrs({ "aria-label": V.name, autocomplete: "off" }).value(model.saving)
+              .on("input", ({ value }) => ActorListMessage.ChangedSaveName({ text: value })),
+            h.button.attr("type", "submit").class("btn", "sm", "primary").children(V.save),
+            btn(ActorListMessage.ClosedSave()).class("btn", "sm").children(V.close)),
+        btn(ActorListMessage.RequestedCopyLink()).class("btn", "sm").children(V.copyLink)),
+      q.error === null ? null : h.div.attrs({ role: "alert" }).class("qerr").children(h.pre.class("caret").children(q.error.caret), h.p.children(q.error.line)),
+      q.where === null ? null : h.p.class("where", q.gold && "t-gold").children(q.where),
+      q.unserved === null ? null : h.p.class("where", "t-gold").children(q.unserved),
       h.div.class("bar").children(
         h.p.class("count").children(s.count),
         s.banner === null ? null : h.p.attrs({ role: "status" }).class("banner").children(s.banner, " ", h.kbd("n")),
+        h.p.class("sortedby").children(s.sortedBy),
+        s.byHand === null ? null : h.p.class("byhand").children(s.byHand),
         s.stale === null ? null : h.p.attrs({ role: "status" }).class("stale").children(s.stale)),
-      s.placeholder === null ? table(h, s.table, label) : h.p.attr("role", "status").class("placeholder").children(s.placeholder)
+      h.p.class("notserved").children(s.notServed),
+      s.held !== null ? h.div.class("placeholder").children(h.p.children(s.held.text), btn(ActorListMessage.AcceptedCost()).class("btn", "primary").children(s.held.accept))
+        : s.placeholder === null ? grid : h.p.attr("role", "status").class("placeholder").children(s.placeholder),
+      h.form.attrs({ "aria-label": L.addColumn }).class("colform").on("submit", ({ fields }) => ActorListMessage.AddedColumn({ path: fields.path ?? "" })).children(
+        h.input.ref(ColumnField).attrs({ "aria-label": L.columnField, name: "path", autocomplete: "off", placeholder: L.columnExample })
+          .on("keydown", ({ key }) => key === "Escape" ? WebListMessage.LeftColumn() : undefined),
+        h.button.attr("type", "submit").class("btn", "sm").children(L.addColumn)),
+      s.more === null ? null : h.div.class("more").children(h.p.class("count").children(s.more.note), btn(ActorListMessage.RequestedMore()).class("btn", "sm").children(s.more.label)),
+      s.bulk === null ? null : h.div.attrs({ role: "toolbar", "aria-label": s.bulk.count }).class("bulk").children(
+        h.span.class("n").children(s.bulk.count),
+        ...s.bulk.actions.map((a) => btn(ActorListMessage.RequestedWrite({ action: a.action })).key(a.action).class("btn", "sm").children(a.label)),
+        h.span.class("all").children(s.bulk.all),
+        btn(ActorListMessage.ClearedMarks()).class("btn", "sm", "quiet").children(s.bulk.clear)),
+      s.note === null ? null : h.p.attrs({ role: "status" }).class("listnote").children(s.note)
     )
   }
 })
@@ -84,6 +170,22 @@ export const WebActorDetail = Html.component(ActorDetailLogic).make({
         : h.div.attr("role", "tabpanel").children(
           WebEventTail(h, { key: "tail", props: { scope: { actor: h.props.type, key: h.props.key }, active: h.props.active, rows: h.props.rows, width: h.props.width } }))
     )
+  }
+})
+
+export const WebCompare = Html.component(CompareLogic).make({
+  subscriptions: ({ props }) => [props.active && HtmlSubscription.shortcuts(keyTable(compareKeys, webKeys))],
+  view: (h, model) => {
+    const s = compareScreen(h.props, model, h.queries.a, h.queries.b)
+    return h.section.attrs({ "aria-label": s.title }).class("compare").children(
+      h.div.class("detail-head").children(h.h2.attr("title", s.title).class("title").children(h.span.class("type").children(h.props.type), " ", h.span.class("id").children(`${h.props.key} · ${h.props.other}`)),
+        s.differ === null ? null : h.span.class("fact").children(s.differ)),
+      h.p.class("caption").children(s.caption),
+      s.placeholder !== null ? h.p.attr("role", "status").class("placeholder").children(s.placeholder)
+        : h.table.attrs({ "aria-label": s.title }).class("grid", "cmpgrid").children(
+          h.thead(h.tr(s.heads!.map((c, i) => h.th.key(`${i}`).attr("scope", "col").children(c)))),
+          h.tbody(s.rows.map((r) => h.tr.key(r.path).attr("data-path", r.path).class(r.differs && "differs").children(
+            h.td.children(r.mark), h.td.attr("title", r.path).children(r.path), h.td.attr("title", r.a).children(r.a), h.td.attr("title", r.b).children(r.b))))))
   }
 })
 
@@ -173,6 +275,12 @@ export const WebConsole = Html.component(ConsoleLogic, {
     const bar = statusBarOf({ connection: model.connection, state: h.reads.connection, writes, jobs: model.jobs, live })
     const rows = Math.max(5, model.height - 8)
     const onOpen = { Opened: ({ type, key }: { readonly type: string; readonly key: string }) => ConsoleMessage.OpenedActor({ type, key }) }
+    const onList = {
+      ...onOpen,
+      Compared: ({ type, key, other }: { readonly type: string; readonly key: string; readonly other: string }) => ConsoleMessage.Compared({ type, key, other }),
+      ChangedView: ({ view }: { readonly view?: ListView | undefined }) => ConsoleMessage.ChangedListView(view === undefined ? {} : { view }),
+      RequestedWrite: ({ action, actors }: { readonly action: WriteAction; readonly actors: ReadonlyArray<unknown> }) => ConsoleMessage.RequestedWrite({ action, n: actors.length })
+    }
     const onPause = { Paused: ({ paused }: { readonly paused: boolean }) => ConsoleMessage.ChangedPause({ paused }) }
     const to = (s: Screen) => linkOf({ connection: model.connection, screen: s })
     const F = copy.web.frame
@@ -234,7 +342,19 @@ export const WebConsole = Html.component(ConsoleLogic, {
       ),
       h.div.class("body").children(
         model.sidebar
-          ? h.aside.attr("aria-label", F.sidebar).class("sidebar").children(h.nav(h.ul(sidebar.map((e) => entry(h, e, to)))))
+          ? h.aside.attr("aria-label", F.sidebar).class("sidebar").children(
+            h.nav(h.ul(sidebar.map((e) => entry(h, e, to)))),
+            // (the connection's saved views, each a link to its list: C7)
+            h.nav.attr("aria-label", copy.web.views.section).class("views").children(
+              h.p.class("navlabel").children(copy.web.views.section),
+              h.ul(viewsOn(model.views ?? [], model.connection).map((v) => {
+                const link = viewLink(v)
+                const current = JSON.stringify(v.screen) === JSON.stringify(screen)
+                return h.li.key(v.name).attr("data-view", v.name).children(current
+                  ? h.span.attr("aria-current", "page").class("nav", "on").children(h.span.class("label").children(v.name))
+                  : h.a.attr("href", link).class("nav").on("click", () => ConsoleMessage.OpenedLink({ link }) as never, { preventDefault: true })
+                    .on("keydown", onEnter(ConsoleMessage.OpenedLink({ link })), { preventDefault: true }).children(h.span.class("label").children(v.name)))
+              }))))
           : null,
         h.main.class(split && "split", split && shareClass).children(
           // (the list stays mounted under what it opened, so Back finds its cursor where it was; beside the detail
@@ -242,13 +362,18 @@ export const WebConsole = Html.component(ConsoleLogic, {
           // (the list of every type stays mounted whichever list is the floor, so coming back to it finds its cursor)
           ...[undefined, ...(listed === undefined ? [] : [listed])].map((type) => {
             const floorShown = type === listed && screen._tag !== "Events" && !(screen._tag === "Actor" && !split)
+            // (the floor's view goes to the list that is the floor: its address names it)
+            const view = type === listed ? listViewOf(floor) : undefined
             return WebActorList(h, {
               key: type === undefined ? "actors" : `actors:${type}`,
               props: {
                 active: floorShown && screen._tag !== "Actor" && model.palette === null && !model.paused,
-                shown: floorShown, rows, width: model.width, ...(type === undefined ? {} : { type })
+                // (the Actors screen's query bar, notes and column field take about five rows of the list's height)
+                shown: floorShown, rows: Math.max(5, rows - 5), width: model.width, ...(type === undefined ? {} : { type }),
+                ...(view === undefined ? {} : { view }), ...(info.provider === undefined ? {} : { provider: info.provider }),
+                connection: model.connection, types: info.types, ...(inBrowser ? { origin: location.origin } : {})
               },
-              onEmit: onOpen
+              onEmit: onList
             })
           }),
           split ? h.div.attrs({ role: "separator", "aria-orientation": "vertical", "aria-label": F.paneSeparator, tabindex: "0",
@@ -256,7 +381,11 @@ export const WebConsole = Html.component(ConsoleLogic, {
             .class("sep")
             .on("keydown", ({ key }) => key === "ArrowLeft" ? ConsoleMessage.ResizedPane({ by: PANE.step }) : key === "ArrowRight" ? ConsoleMessage.ResizedPane({ by: -PANE.step }) : undefined, { preventDefault: true })
             : null,
-          screen._tag === "Actor"
+          screen._tag === "Actor" && screen.compare !== undefined
+            ? h.div.class("pane").children(WebCompare(h, {
+              key: `compare:${screen.type}:${screen.key}:${screen.compare}`, props: { type: screen.type, key: screen.key, other: screen.compare, active: model.palette === null, rows }
+            }))
+            : screen._tag === "Actor"
             ? h.div.class("pane").children(WebActorDetail(h, {
               key: `actor:${screen.type}:${screen.key}`, props: { type: screen.type, key: screen.key, tab: screen.tab, active: model.palette === null, rows, width: model.width },
               onEmit: { ChangedTab: ({ tab }: { readonly tab: "state" | "events" }) => ConsoleMessage.ChangedTab({ tab }) }
@@ -295,7 +424,7 @@ const entry = (h: Html.H<any>, e: SidebarEntry, to: (s: Screen) => string) => {
   const body = [h.span.class("label").children(e.label), e.badge === null ? null : h.span.class("count", e.tone !== null && `t-${e.tone}`).children(e.badge)]
   if (e.target === null)
     return h.li.key(e.id).attr("data-entry", e.id).children(h.span.attrs({ "aria-disabled": "true", title: e.note ?? "" }).class("nav", "off").children(...body))
-  const screen: Screen = e.target.view === "events" ? Screen.Events() : e.target.type === undefined ? Screen.Actors() : Screen.ActorsOfType({ type: e.target.type })
+  const screen: Screen = e.target.view === "events" ? Screen.Events() : e.target.type === undefined ? Screen.Actors({}) : Screen.ActorsOfType({ type: e.target.type })
   const message = e.target.view === "events" ? ConsoleMessage.RequestedView({ view: "events" })
     : e.target.type === undefined ? ConsoleMessage.RequestedView({ view: "actors" }) : ConsoleMessage.RequestedView({ view: "actors", type: e.target.type })
   // (the entry of the screen shown is marked, and no link: following it would change nothing)
@@ -305,7 +434,7 @@ const entry = (h: Html.H<any>, e: SidebarEntry, to: (s: Screen) => string) => {
 
 /** What each breadcrumb part links to: the connection's and Actors' parts to the list, a type to its list. */
 const crumbTargets = (screen: Screen): ReadonlyArray<Screen | null> => {
-  const all = Screen.Actors()
+  const all = Screen.Actors({})
   switch (screen._tag) {
     case "Actors": return [all, null]
     case "ActorsOfType": return [all, all, null]

@@ -8,7 +8,7 @@ import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Locator } from "playwright"
 import { copy } from "../../../src/core/copy.ts"
 import { SPLIT_COLUMNS } from "../../../src/core/frame.ts"
-import { type Servers, startServers, startWalk, type Walk } from "./walk.ts"
+import { boxesOf, overlapsOf, pastOf, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
 let servers: Servers
 beforeAll(async () => { servers = await startServers() }, 120_000)
@@ -173,27 +173,21 @@ describe("the frame, keyboard only", () => {
       const kept = await cursor(walk)
       await walk.press("Enter")
       await walk.page.getByRole("heading", { level: 2 }).waitFor()
-      const visible = async (selector: string) => walk.page.locator(selector).evaluateAll((ns) => ns
-        .filter((n) => (n as HTMLElement).offsetParent !== null && n.closest("[hidden]") === null)
-        .map((n) => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })
-        .filter((r) => r.w > 0 && r.h > 0))
       // (every box of the list, its card, its table and each cell, against every box of the detail, its pane and each
       //  part: the panes' containers alone keep apart while a table runs out of its own under the other)
       const listSel = 'main section[aria-label^="Actors"]'
-      const lists = await visible(listSel)
-      const details = await visible("main section:has(> .detail-head)")
+      const lists = await boxesOf(walk.page, listSel)
+      const details = await boxesOf(walk.page, "main section:has(> .detail-head)")
       assert.strictEqual(details.length, 1, "the detail is shown")
       const split = width >= BREAK
       assert.strictEqual(lists.length, split ? 1 : 0, split ? "beside its list" : "in place of its list (drill-down)")
-      const listParts = await visible(`${listSel}, ${listSel} table, ${listSel} th, ${listSel} td`)
-      const detailParts = await visible("main .pane, main section:has(> .detail-head), main section:has(> .detail-head) *")
-      const meets = (l: { x: number; y: number; w: number; h: number }, d: typeof l) =>
-        !(l.x + l.w <= d.x + 0.5 || d.x + d.w <= l.x + 0.5 || l.y + l.h <= d.y + 0.5 || d.y + d.h <= l.y + 0.5)
-      const overlaps = listParts.flatMap((l) => detailParts.filter((d) => meets(l, d)).map((d) => `${JSON.stringify(l)} under ${JSON.stringify(d)}`))
+      const listParts = await boxesOf(walk.page, `${listSel}, ${listSel} table, ${listSel} th, ${listSel} td`)
+      const detailParts = await boxesOf(walk.page, "main .pane, main section:has(> .detail-head), main section:has(> .detail-head) *")
+      const overlaps = overlapsOf(listParts, detailParts)
       assert.deepStrictEqual(overlaps.slice(0, 3), [], `at ${width}px: ${overlaps.length} overlaps of the list's boxes and the detail's`)
       // (and the list's cells inside its own card: nothing runs past it)
       const [card] = lists
-      if (card !== undefined) for (const c of listParts) assert.isAtMost(c.x + c.w, card.x + card.w + 0.5, `a cell ${JSON.stringify(c)} past the list's card ${JSON.stringify(card)}`)
+      if (card !== undefined) assert.deepStrictEqual(pastOf(listParts, card), [], `cells past the list's card ${JSON.stringify(card)}`)
       // the key, however long, on one line: cut with …, the whole key in the heading's title
       const title = walk.page.locator("main h2.title")
       const [box, line] = await title.evaluate((n) => [n.getBoundingClientRect().height, parseFloat(getComputedStyle(n).lineHeight) || 24])

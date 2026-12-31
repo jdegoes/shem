@@ -48,27 +48,27 @@ describe("deep links", () => {
       const landing = land(linkOf(route), CONNECTIONS)
       assert.strictEqual(landing.connection.name, route.connection)
       assert.strictEqual(landing.note, null)
-      assert.deepStrictEqual(landing.start, isFloor(route.screen) ? [route.screen] : [Screen.Actors(), route.screen])
+      assert.deepStrictEqual(landing.start, isFloor(route.screen) ? [route.screen] : [Screen.Actors({}), route.screen])
     }
   })
 
   it("a link naming no connection here opens nothing of it: the first connection's list, with a note", () => {
     const link = linkOf({ connection: "prod-us", screen: Screen.Actor({ type: "counter", key: "create:1" }) })
     const landing = land(link, CONNECTIONS)
-    assert.deepStrictEqual(landing.start, [Screen.Actors()])
+    assert.deepStrictEqual(landing.start, [Screen.Actors({})])
     assert.strictEqual(landing.connection.name, "local")
     assert.strictEqual(landing.note, copy.routes.noConnection("prod-us", ["local", "prod", "staging-eu"]))
   })
 
   it("a link naming no connection opens on the first; the bare forms still open", () => {
     assert.strictEqual(land("/events", CONNECTIONS).connection.name, "local")
-    assert.deepStrictEqual(land("/events", CONNECTIONS).start, [Screen.Actors(), Screen.Events()])
-    for (const bare of [undefined, "", "/", "#/", "/?connection=local"]) assert.deepStrictEqual(land(bare, CONNECTIONS).start, [Screen.Actors()], String(bare))
-    assert.deepStrictEqual(land("/actors/counter/create%3A1", CONNECTIONS).start, [Screen.Actors(), Screen.Actor({ type: "counter", key: "create:1" })])
+    assert.deepStrictEqual(land("/events", CONNECTIONS).start, [Screen.Actors({}), Screen.Events()])
+    for (const bare of [undefined, "", "/", "#/", "/?connection=local"]) assert.deepStrictEqual(land(bare, CONNECTIONS).start, [Screen.Actors({})], String(bare))
+    assert.deepStrictEqual(land("/actors/counter/create%3A1", CONNECTIONS).start, [Screen.Actors({}), Screen.Actor({ type: "counter", key: "create:1" })])
   })
 
   it("what a link cannot open, it says: an unknown view, an unknown tab, a part that does not decode", () => {
-    assert.deepStrictEqual(readLink("/nowhere?connection=local"), { connection: "local", screen: Screen.Actors(), problems: [copy.routes.noView("/nowhere")] })
+    assert.deepStrictEqual(readLink("/nowhere?connection=local"), { connection: "local", screen: Screen.Actors({}), problems: [copy.routes.noView("/nowhere")] })
     assert.deepStrictEqual(readLink("/actors/counter/create%3A1?tab=journal").problems, [copy.routes.noTab("journal")])
     assert.deepStrictEqual(readLink("/actors/counter/create%3A1?tab=journal").screen, Screen.Actor({ type: "counter", key: "create:1" }))
     assert.deepStrictEqual(readLink("/actors/counter/%E0%A4%A").problems, [copy.routes.noView("/actors/counter/%E0%A4%A")])
@@ -120,13 +120,13 @@ describe("frame routes", () => {
   })
 
   it("a view opened is pushed; Esc and the browser's back and forward replace", () => {
-    const list = linkOf({ connection: "local", screen: Screen.Actors() })
+    const list = linkOf({ connection: "local", screen: Screen.Actors({}) })
     const actor = linkOf({ connection: "local", screen: Screen.Actor({ type: "order", key: "o-1" }) })
     const tab = linkOf({ connection: "local", screen: Screen.Actor({ type: "order", key: "o-1", tab: "events" }) })
     assert.strictEqual(historyOp(list, actor, "push"), "push")
     assert.strictEqual(historyOp(actor, tab, "push"), "push", "another tab is another view")
     assert.strictEqual(historyOp(actor, list, "replace"), "replace")
-    let m = initOf({ start: [Screen.Actors()], width: 160, height: 40 })
+    let m = initOf({ start: [Screen.Actors({})], width: 160, height: 40 })
     assert.strictEqual(m.history, "replace", "the first address is replaced by its link, never pushed")
     m = reduce(m, ConsoleMessage.OpenedActor({ type: "order", key: "o-1" }))
     assert.strictEqual(m.history, "push")
@@ -135,9 +135,9 @@ describe("frame routes", () => {
     m = reduce(m, ConsoleMessage.RequestedView({ view: "events" }))
     assert.strictEqual(m.history, "push")
     m = reduce(m, ConsoleMessage.Navigated({ link: list }))
-    assert.deepStrictEqual([m.stack, m.history], [[Screen.Actors()], "replace"], "the browser's back shows its address, and adds no entry")
+    assert.deepStrictEqual([m.stack, m.history], [[Screen.Actors({})], "replace"], "the browser's back shows its address, and adds no entry")
     m = reduce(m, ConsoleMessage.Navigated({ link: actor }))
-    assert.deepStrictEqual(m.stack, [Screen.Actors(), Screen.Actor({ type: "order", key: "o-1" })], "forward again, over the list")
+    assert.deepStrictEqual(m.stack, [Screen.Actors({}), Screen.Actor({ type: "order", key: "o-1" })], "forward again, over the list")
   })
 
   it("going back to a view keeps the list beneath it: the floor is not remounted", () => {

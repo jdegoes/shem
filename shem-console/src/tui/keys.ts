@@ -12,5 +12,8 @@ export const tuiKeys: HostKeys = {
   space: { key: "space" }, h: { key: "h", shift: false }, l: { key: "l", shift: false }, tab: { key: "tab", shift: false },
   "]": { key: "]" }, "[": { key: "[" }, y: { key: "y", shift: false },
   o: { key: "o", shift: false }, a: { key: "a", shift: false }, sidebar: { key: "\\", ctrl: true },
-  "-": { key: "-" }
+  "-": { key: "-" },
+  d: { key: "d", shift: false }, r: { key: "r", shift: false }, b: { key: "b", shift: false },
+  e: { key: "e", shift: false }, f: { key: "f", shift: false }, H: { key: "h", shift: true }, x: { key: "x", shift: false },
+  c: { key: "c", shift: false }, "/": { key: "/" }, "*": { key: "*" }
 }

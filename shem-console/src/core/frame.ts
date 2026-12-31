@@ -2,7 +2,8 @@
  * The frame's models (ticket 195, guide "The frame"): what the top bar, the sidebar and the status bar show, as pure
  * functions of the core's state, so both hosts draw the same facts (the TUI's header, #339, reads these too).
  *
- * - the live indicator's three states (`● live`, `○ paused`, `◐ stale`), always with their word (C40);
+ * - the live indicator's states (`● live`, `○ paused`, `◐ stale`, and `◌ connecting` before Shem first answers),
+ *   always with their word (C40);
  * - the signed-in identity the user menu names: what the connection's credential carries (`identityOf`);
  * - the connection's jobs, one model (`Jobs`, an Atom the job service writes once #266 lands), read by both the
  *   status bar's job chip and the sidebar's Jobs badge through one choice of job (`focusJob`), so the two always
@@ -20,6 +21,7 @@ import { ShemClient } from "./client.ts"
 import { copy } from "./copy.ts"
 import type { ActorPage, ShemError } from "./domain.ts"
 import { statuses, type Tone } from "./tokens.ts"
+import { costOf } from "./cost.ts"
 import { COUNTS } from "./live.ts"
 
 // ---------------------------------------------------------------- identity
@@ -84,11 +86,12 @@ export const userMenuOf = (identity: Identity | undefined, connection: string): 
 
 // ---------------------------------------------------------------- the live indicator (C40)
 
-export const LiveState = Schema.Literals(["live", "paused", "stale"])
+export const LiveState = Schema.Literals(["live", "paused", "stale", "connecting"])
 export type LiveState = typeof LiveState.Type
 
-/** The live indicator: paused when the view is paused; stale while Shem has not answered (connecting, or the
- *  connection lost), saying when it last did; live otherwise. Always with its word. */
+/** The live indicator: paused when the view is paused; connecting until Shem first answers (there is no data yet to
+ *  be stale, ticket 410); stale once the connection is lost, saying when Shem last answered; live otherwise. Always
+ *  with its word. */
 export const liveOf = (input: { readonly paused: boolean; readonly connection: ConnectionState; readonly now: number }): {
   readonly state: LiveState
   readonly word: string
@@ -97,6 +100,7 @@ export const liveOf = (input: { readonly paused: boolean; readonly connection: C
   const at = input.connection.at ?? null
   const updated = at === null ? copy.frame.updatedNever : copy.frame.updated(agoOf(at, input.now))
   if (input.paused) return { state: "paused", word: copy.frame.live.paused, updated }
+  if (input.connection.state === "connecting") return { state: "connecting", word: copy.frame.live.connecting, updated }
   if (input.connection.state !== "connected") return { state: "stale", word: copy.frame.live.stale, updated }
   return { state: "live", word: copy.frame.live.live, updated }
 }
@@ -185,7 +189,9 @@ export class ActorCounts extends Query.Service<ActorCounts>()("shem-console/Acto
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const client = yield* ShemClient
-    return () => Effect.gen(function*() {
+    // (where each count wakes every object, C11: none is read on its own, and the sidebar says "—" with why)
+    const cost = costOf("counts", { provider: client.connection.provider ?? "unknown", types: client.connection.types.length })
+    return () => cost.ask ? Effect.succeed({ byType: {}, capped: false, unsupported: cost.note }) : Effect.gen(function*() {
       const byType: Record<string, number> = {}
       let total = 0, capped = false
       for (const type of client.connection.types) {

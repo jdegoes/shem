@@ -20,7 +20,7 @@ beforeAll(async () => {
 afterAll(async () => { await stub?.close(); await open?.stop(); await gated?.stop() }, 30_000)
 
 const walk = (url: string, headers: Readonly<Record<string, string>>, events: RegExp) => Effect.runPromise(Effect.gen(function*() {
-  const app = yield* OpenTuiTest.mount(TuiConsole, { start: [Screen.Actors()], width: 120, height: 30 }, { width: 120, height: 30 })
+  const app = yield* OpenTuiTest.mount(TuiConsole, { start: [Screen.Actors({})], width: 120, height: 30 }, { width: 120, height: 30 })
   const until = function*(test: (f: string) => boolean, what: string) {
     for (let i = 0; i < 300; i++) {
       yield* app.settle

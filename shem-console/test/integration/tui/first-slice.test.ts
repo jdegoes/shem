@@ -55,7 +55,7 @@ describe("the terminal console through its client Layer", () => {
   it.live("lists the actors, opens one, shows its state, and comes back", () =>
     Effect.gen(function*() {
       const carts = (JSON.parse(yield* Effect.promise(() => dev.shemAsync(["actors", "cart", "--json"]))) as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key)
-      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors()], width: 160, height: 40 })
+      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({})], width: 160, height: 40 })
       // (each step's I/O waited for: a real fetch outlasts a bare settle on a slow runner, ticket 396)
       yield* settledIo()
       yield* play.expect(Locator.text(/5 actors/)).toExist()

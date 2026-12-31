@@ -1,14 +1,14 @@
 ---
 id: 200
 title: "Console web: the Actors list, saved views and the cost notice (C5, C7, C11)"
-state: open
+state: closed
 kind: feature
 area: [console-web]
-assignee: unassigned
+assignee: console-web-list
 created: 2026-12-27
-updated: 2026-12-30
-decisions: [502, 514, 757, 784, 915, 916]
-resolution: null
+updated: 2026-12-31
+decisions: [502, 514, 757, 784, 915, 916, 1010, 1011, 1012, 1013, 1014]
+resolution: fixed
 closed_by: null
 ---
 

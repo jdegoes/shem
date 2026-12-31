@@ -38,10 +38,13 @@ import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
 import { conn } from "../core/connections.ts"
 import { copy } from "../core/copy.ts"
+import type { Provider } from "../core/live.ts"
 import { FEED_DEFAULTS, type FeedOptions, feeds } from "./feeds.ts"
 import { host, type Hosted, type HostedSpec } from "./hosted.ts"
 import { duplicateNames, type Held, heldFor, identityAt, infosOf, redact, secretsOf, targetOf } from "./sessions.ts"
 import { fontFiles, stylesheet } from "./style.ts"
+import { readViews, viewsOf, writeViews } from "./views-file.ts"
+import type { SavedViews } from "../core/saved-views.ts"
 
 export interface ServerOptions {
   /** The application's base URL. */
@@ -55,6 +58,8 @@ export interface ServerOptions {
   /** The connection's name and whether it is production (`--name`, `--production`). */
   readonly name?: string | undefined
   readonly production?: boolean | undefined
+  /** Its provider (`--provider`): the cost notice (C11, ticket 200). */
+  readonly provider?: Provider | undefined
   /** The deep link to open (routes.ts): the printed URL opens on it. */
   readonly path?: string | undefined
   /** More connections, after the first (`$SHEM_CONSOLE_CONNECTIONS`), each with its own headers. */
@@ -63,6 +68,9 @@ export interface ServerOptions {
   readonly hosted?: ReadonlyArray<HostedSpec> | undefined
   /** The model the agent talks to (`$SHEM_CONSOLE_MODEL_URL`, `$SHEM_CONSOLE_MODEL_KEY`), its key held here. */
   readonly model?: { readonly url: string; readonly key: string } | undefined
+  /** Where the saved views are kept (views-file.ts, `viewsFile`): main.ts names the user's file; absent, they are
+   *  kept in memory for the server's life (a test's backend writes nothing to the user's folder). */
+  readonly viewsFile?: string | undefined
   /** The live views' bounds (feeds.ts); tests shrink them. */
   readonly feeds?: Partial<FeedOptions> | undefined
 }
@@ -117,7 +125,8 @@ export const start = async (options: ServerOptions): Promise<Running> => {
   // (the page's faces, bundled in src/web/fonts/ with their licences: the page fetches nothing beyond this server)
   const fontsByPath = new Map<string, Buffer>(fontFiles.map((f) => [`/fonts/${f.file}`, readFileSync(join(HERE, "fonts", f.file))] as const))
   const given: readonly [Held, ...Array<Held>] = [
-    { url: options.url, types: options.types, name: options.name, production: options.production, headers: options.headers },
+    { url: options.url, types: options.types, name: options.name, production: options.production, headers: options.headers,
+      ...(options.provider === undefined ? {} : { provider: options.provider }) },
     ...(options.connections ?? [])
   ]
   // (every secret the backend holds: kept out of what it hosts, and redacted from what the model sees and says)
@@ -234,6 +243,24 @@ export const start = async (options: ServerOptions): Promise<Running> => {
     }
   }
 
+  /** The saved views (C7): `GET` the list, `POST` the whole list in its place. */
+  let inMemory: SavedViews = []
+  const views = async (req: IncomingMessage, res: ServerResponse) => {
+    const file = options.viewsFile
+    try {
+      if (req.method === "GET") return send(res, 200, "application/json", JSON.stringify(file === undefined ? inMemory : readViews(file)))
+      const body = await bodyOf(req)
+      if (body === undefined) return refuse(res, 413, copy.web.backend.tooLarge)
+      const next = viewsOf(body)
+      if (next === undefined) return refuse(res, 400, copy.web.backend.notViews)
+      if (file === undefined) inMemory = next
+      else writeViews(file, next)
+      send(res, 200, "application/json", JSON.stringify(next))
+    } catch (e) {
+      refuse(res, 500, (e as Error).message)
+    }
+  }
+
   const server = createServer((req, res) => {
     const host = req.headers.host ?? ""
     if (!hosts().has(host)) return refuse(res, 403, copy.web.backend.loopbackOnly)
@@ -258,6 +285,7 @@ export const start = async (options: ServerOptions): Promise<Running> => {
     const session = cookieOf(req, cookie)
     if (session === undefined || !sameSecret(session, secret)) return refuse(res, 401, copy.web.backend.noSession)
     const target = targetOf(url.pathname, url.search)
+    if (url.pathname === "/console/views") return void views(req, res)
     if (req.method === "POST") {
       if (url.pathname === "/console/model") return void model(req, res)
       if (url.pathname === "/console/whatif") return void whatIfTurn(req, res)

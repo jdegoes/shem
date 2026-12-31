@@ -1,14 +1,14 @@
 ---
 id: 410
 title: "Console TUI: the untrusted-text integration test sits on \"Loading actors…\" on CI"
-state: open
+state: closed
 kind: bug
 area: [console-tui, tests]
-assignee: unassigned
+assignee: agent
 created: 2026-12-31
 updated: 2026-12-31
 decisions: []
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -59,3 +59,45 @@ and passes under load.
 - A test, or a planted case, shows the uncovered path waited on.
 - The console's `npm test` and `npm run properties` pass, and so does
   a Console CI run on all four runners.
+
+## Log
+
+- 2026-12-31: more hits, all with the same frame. Run 52905950683
+  (072bde7, macos-15-intel) failed it in `untrusted.test.ts` and in
+  `tui/frame.test.ts` ("slots other tickets fill"). A local `npm test`
+  on macOS, at about 00:35, failed `tui/frame.test.ts` ("the
+  connection's name and URL…"). Its frame showed `◐ stale`,
+  `◌ connecting` and "0 actors / Loading actors…".
+- 2026-12-31: reproduced. The command was the one test,
+  `nice -n 19 npx vitest run --project integration <file> -t "project's
+  file"`, in a loop on an untouched copy of the file. Beside it ran four
+  loops of the whole integration tier (`vitest run --project
+  integration`, nice 19) and 64 `yes` burners at nice 19. It failed
+  1 of 16, then 1 of 40, each with the CI frame. With a throttled
+  Chromium run also on the machine, the untouched copy and the fixed
+  file ran side by side, 100 repeats each. The copy failed 22 of 100;
+  the fixed file failed 0 of 100.
+- 2026-12-31: the cause. The two files that failed were the only
+  integration files whose expects ran with no `settledIo`. Their first
+  `expect` read the frame drawn before the first list read answered.
+  That read goes through the host's start, the project file's
+  connection and the TUI's client Layer, and it outlasts a step's
+  settle. The frame is the one before the answer, not a failed load. A
+  failed first read sets the connection `lost` and draws the failure
+  in place of "Loading actors…". The list then keeps that failure until
+  `R`, while the counts refetch every 30 s.
+- 2026-12-31: fixed. `untrusted.test.ts` and `tui/frame.test.ts` wait
+  with `settledIo` before every read that follows real IO: the first
+  list read, Escape back to the list, `R` after the server stops.
+  `test/integration/settled.test.ts` gains a planted case for this
+  path. A connection from the project's `.shem/console.json`, on the
+  gated variant, is opened through `startFrom`, with every answer held
+  400 ms. After a bare settle the first list read is still in flight
+  and the frame says "Loading actors…"; `settledIo` waits for it, and
+  the list shows 5 actors.
+- 2026-12-31: the same frame showed a wrong word. Before Shem first
+  answers, the live indicator said `◐ stale`, but nothing is stale
+  when there is no data yet. `liveOf` now gives `◌ connecting` for the
+  initial connection state, on both hosts. In the TUI's header it is
+  plain, not a caution. `test/unit/frame.test.ts` checks the initial
+  atom. The guide and the website's CLI page name the word.

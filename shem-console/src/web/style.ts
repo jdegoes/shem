@@ -107,9 +107,6 @@ ${Array.from({ length: 10 }, (_, i) => 30 + i * 5).map((p) => `main.split.pane-$
 main.split > section { min-width: 0; }
 main.split table.grid { table-layout: fixed; }
 main.split table.grid th, main.split table.grid td { overflow: hidden; text-overflow: ellipsis; max-width: none; }
-main.split section[aria-label^="Actors"] table.grid th:nth-child(1) { width: calc(11ch + 2 * var(--space-6)); }
-main.split section[aria-label^="Actors"] table.grid th:nth-child(3) { width: calc(6ch + 2 * var(--space-6)); }
-main.split section[aria-label^="Actors"] table.grid th:nth-child(4) { width: calc(16ch + 2 * var(--space-6)); }
 .narrow .body { grid-template-columns: 180px minmax(0, 1fr) 0; }
 .narrow.nosidebar .body { grid-template-columns: 0 minmax(0, 1fr) 0; }
 .narrow .topbar { gap: var(--space-4); }
@@ -154,6 +151,62 @@ table.grid tr.s-ok td:last-child { color: ${v("sage")}; } table.grid tr.s-defect
 .statusbar .job, .statusbar .sb-conn, .statusbar .updated, .statusbar .kq { white-space: nowrap; }
 .statusbar p { margin: 0; }
 .note { overflow: hidden; text-overflow: ellipsis; }
+/* (the Actors screen, ticket 200: the query bar, saved views and copy link, the columns, marks, the bulk bar and the
+   cost notice; each part keeps to the list's column, beside the detail too) */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.btn { font: 500 12.5px/1 var(--sans); color: ${v("text2")}; background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-key); height: 30px; padding: 0 var(--space-6); cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: var(--space-3); flex: none; }
+.btn:hover { border-color: ${v("line3")}; color: ${v("text")}; }
+.btn.sm { height: 26px; padding: 0 var(--space-5); font-size: 12px; }
+.btn.primary { background: ${v("clay")}; border-color: ${v("clay")}; color: ${v("bg")}; }
+.btn.quiet { background: transparent; border-color: transparent; color: ${v("text2")}; }
+.qbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); min-width: 0; }
+.qbox { flex: 1 1 16ch; min-width: 0; display: flex; align-items: center; gap: var(--space-4); height: 36px; padding: 0 var(--space-4) 0 var(--space-5); background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); margin: 0; }
+.qbox:focus-within { border-color: color-mix(in srgb, ${v("clay")} 55%, transparent); }
+.qbox.err { border-color: color-mix(in srgb, ${v("rose")} 55%, transparent); }
+.qbox .slash { display: inline-flex; color: ${v("clay")}; }
+.qbox input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: ${v("text")}; font: 500 13px/1 var(--mono); text-overflow: ellipsis; }
+.qbox input:focus-visible { box-shadow: none; }
+.saveform, .colform { display: flex; align-items: center; gap: var(--space-3); min-width: 0; margin: 0; }
+.saveform input, .colform input { min-width: 0; width: 18ch; height: 26px; font: 500 12px/1 var(--mono); color: ${v("text")}; background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-key); padding: 0 var(--space-4); }
+.qerr { margin: 0; color: ${v("rose")}; ${type("chip")} }
+.qerr .caret { margin: 0; font: 500 13px/1 var(--mono); color: ${v("rose")}; overflow: hidden; }
+.qerr p, .where, .notserved, .listnote, .sortedby, .byhand { margin: 0; ${type("chip")} color: ${v("muted")}; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.where.t-gold { color: ${v("gold")}; }
+.listnote { color: ${v("text2")}; }
+.bar { flex-wrap: wrap; min-width: 0; }
+.sortedby { margin-left: auto; }
+table.actgrid th .sorter { all: unset; cursor: pointer; }
+table.actgrid th .sorter:focus-visible { box-shadow: var(--focus); }
+table.actgrid th .statecol { display: inline-flex; gap: var(--space-2); align-items: center; text-transform: none; }
+table.actgrid th .x { all: unset; cursor: pointer; color: ${v("muted")}; padding: 0 var(--space-1); }
+table.grid tr.marked td { background: ${v("clayFill")}; }
+table.grid tr.marked td.c-mark { color: ${v("clay")}; }
+table.actgrid td.c-mark, table.actgrid th.c-mark { width: calc(2ch + 2 * var(--space-6)); }
+.more { display: flex; align-items: center; gap: var(--space-5); }
+.bulk { align-self: center; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-6); border-radius: var(--radius-pill); background: ${v("surface2")}; border: 1px solid ${v("line3")}; max-width: 100%; }
+.bulk .n { font: 600 12.5px/1 var(--mono); color: ${v("claySoft")}; margin-right: var(--space-4); }
+.bulk .all { ${type("chip")} color: ${v("gold")}; margin: 0 var(--space-4); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bulk .btn { background: transparent; border-color: transparent; }
+.costask { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-8); background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-lg); max-width: 72ch; }
+.costask .eyebrow { margin: 0; ${type("label")} text-transform: uppercase; }
+.costask .sec { margin: 0; ${type("heading")} }
+.costask .dim { margin: 0; color: ${v("text2")}; }
+.costask .row { display: flex; gap: var(--space-4); }
+.compare { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
+table.cmpgrid { table-layout: fixed; }
+table.cmpgrid th:first-child, table.cmpgrid td:first-child { width: calc(2ch + 2 * var(--space-6)); }
+table.cmpgrid tr.differs td { color: ${v("gold")}; }
+.sidebar .views { margin-top: var(--space-8); }
+.sidebar .navlabel { margin: 0 0 var(--space-3); padding: 0 var(--space-5); ${type("label")} text-transform: uppercase; color: ${v("muted")}; }
+/* (beside the detail, the Actors table keeps the mark, type, key, turn and the state columns: the columns no
+   connection serves yet, the mode and last activity wait for full width; the key takes the rest, cut with …) */
+main.split table.actgrid :is(.c-status, .c-mode, .c-version, .c-activity, .c-open) { display: none; }
+main.split table.actgrid th.c-mark { width: calc(2ch + 2 * var(--space-6)); }
+main.split table.actgrid th.c-type { width: calc(9ch + 2 * var(--space-6)); }
+main.split table.actgrid th.c-turn { width: calc(5ch + 2 * var(--space-6)); }
+main.split table.actgrid th.c-state { width: calc(10ch + 2 * var(--space-6)); }
+main.split table.actgrid th.c-key { width: auto; }
+main > section.actors { overflow-y: auto; overflow-x: hidden; }
 .statusbar form { flex: 1; display: flex; }
 .statusbar label { flex: 1; display: flex; gap: var(--space-4); align-items: center; color: ${v("text")}; }
 .statusbar input { flex: 1; height: 20px; font: 500 12px/1 var(--mono); color: ${v("text")}; background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-key); padding: 0 var(--space-4); }

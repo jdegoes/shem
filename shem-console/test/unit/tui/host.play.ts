@@ -33,19 +33,19 @@ describe("the terminal's start: what shem console's words open", () => {
     const s = opened(start(["--url", URL_, "--types", "order,cart"]))
     assert.strictEqual(s.opened.name, "local")
     assert.deepStrictEqual(s.opened.types, ["order", "cart"])
-    assert.deepStrictEqual(s.landing.start, [Screen.Actors()])
+    assert.deepStrictEqual(s.landing.start, [Screen.Actors({})])
     assert.strictEqual(s.landing.note, null)
     assert.isFalse(s.opened.readOnly)
   })
 
   it("a route from argv opens at its view, with the list beneath it (Esc goes back to it)", () => {
     const s = opened(start(["--url", URL_, "--types", "order", "/actors/order/o-48213?tab=events"]))
-    assert.deepStrictEqual(s.landing.start, [Screen.Actors(), Screen.Actor({ type: "order", key: "o-48213", tab: "events" })])
-    assert.deepStrictEqual(opened(start(["--url", URL_, "/events"])).landing.start, [Screen.Actors(), Screen.Events()])
+    assert.deepStrictEqual(s.landing.start, [Screen.Actors({}), Screen.Actor({ type: "order", key: "o-48213", tab: "events" })])
+    assert.deepStrictEqual(opened(start(["--url", URL_, "/events"])).landing.start, [Screen.Actors({}), Screen.Events()])
   })
 
   it("a deep link from argv is the same route the web's link names", () => {
-    for (const screen of [Screen.Actors(), Screen.Events(), Screen.Actor({ type: "order", key: "a b/c?d#e%f'g" }), Screen.Actor({ type: "order", key: "k", tab: "events" })]) {
+    for (const screen of [Screen.Actors({}), Screen.Events(), Screen.Actor({ type: "order", key: "a b/c?d#e%f'g" }), Screen.Actor({ type: "order", key: "k", tab: "events" })]) {
       const link = linkOf({ connection: "local", screen })
       const tui = opened(start(["--url", URL_, "--types", "order", link])).landing
       const web = land(link, [{ name: "local", url: URL_, types: ["order"], production: false }])
@@ -93,7 +93,7 @@ describe("the terminal's start: what shem console's words open", () => {
     const local = { name: "local", url: URL_, types: ["cart"] }
     const s = opened(start(["/actors/order/o-1?connection=prod"], savedWith(local, prod), { PROD_TOKEN: "p" }))
     assert.strictEqual(s.opened.name, "prod")
-    assert.deepStrictEqual(s.landing.start, [Screen.Actors(), Screen.Actor({ type: "order", key: "o-1" })])
+    assert.deepStrictEqual(s.landing.start, [Screen.Actors({}), Screen.Actor({ type: "order", key: "o-1" })])
     const none = start(["/actors/order/o-1?connection=staging"], savedWith(local))
     assert.strictEqual(none._tag, "FirstRun")
     assert.match((none as { note: string }).note, /staging/)
@@ -125,7 +125,7 @@ const recorded = <A, E, R>(self: Effect.Effect<A, E, R>) =>
 describe("q dispatches the quit Command", () => {
   it.effect("on the console", () =>
     recorded(Effect.gen(function*() {
-      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors()], width: 100, height: 30 })
+      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({})], width: 100, height: 30 })
       yield* play.expect(Locator.text(/create:a/)).toExist()
       const host = yield* TestOpenTuiEvents.TestOpenTuiHost
       assert.deepStrictEqual(host.actions.filter((a) => a._tag === "Quit"), [])
@@ -146,7 +146,7 @@ describe("q dispatches the quit Command", () => {
 
   it.effect("but not while the palette's field has the key", () =>
     recorded(Effect.gen(function*() {
-      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors()], width: 100, height: 30 })
+      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({})], width: 100, height: 30 })
       yield* play.expect(Locator.text(/create:a/)).toExist()
       yield* play.pressKey(":")
       yield* play.type("q")

@@ -38,5 +38,6 @@ docker run --name "$name" -v "$code:/src:ro" -v "$files:/files:ro" -v shem-conso
     cd /work && git init -q && git add -A
     cd /work/shem && npm ci --silent && npm run build >/dev/null
     cd /work/shem-console && npm ci --silent && npx playwright install chromium firefox webkit >/dev/null
-    if [ '$script' = properties ]; then npm run properties; else npm test; fi
+    # (properties' full integration runs the cost notice on a Miniflare through shem-cloudflare: ticket 200)
+    if [ '$script' = properties ]; then (cd /work/shem-cloudflare && npm ci --silent) && npm run properties; else npm test; fi
   "

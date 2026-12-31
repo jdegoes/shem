@@ -39,7 +39,7 @@ const skeleton = (frame: string) =>
 for (const [width, height] of [[80, 24], [140, 40]] as const) {
   test(`at ${width}×${height}, the hostile order's frame keeps its twin's frame, cell for cell outside the value`, async () => {
     const frameOf = (id: string) => Effect.runPromise(Effect.gen(function*() {
-      const f = yield* mountFrames({ width, height, start: [Screen.Actors(), Screen.Actor({ type: "order", key: orderKey(id), tab: "state" })] })
+      const f = yield* mountFrames({ width, height, start: [Screen.Actors({}), Screen.Actor({ type: "order", key: orderKey(id), tab: "state" })] })
       return yield* f.until((s) => s.includes("State after turn"), "the State tab")
     }).pipe(Effect.provide(layerOf(dev)), Effect.scoped) as Effect.Effect<string>)
     const hostile = await frameOf(HOSTILE), twin = await frameOf(TWIN)

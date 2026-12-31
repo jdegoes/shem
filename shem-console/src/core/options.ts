@@ -11,6 +11,8 @@
  *     --name <name>         the connection's name, which deep links carry (default: local on loopback, else the
  *                           URL's host)
  *     --production          the connection is production: each write asks for a typed confirmation
+ *     --provider <name>     its provider (memory, sqlite, effect-cluster, cloudflare, golem), for the cost notice
+ *                           and what the list may read (C11, ticket 200); unknown when absent, until #253
  *     [link]                the first screen, a deep link (routes.ts): /, /events, /actors/<type>/<key>?tab=events,
  *                           each with ?connection=<name>
  *
@@ -30,6 +32,10 @@
  * (`truecolor`, `24bit`, `*-256color`), none for `TERM=dumb`, and 16 otherwise.
  */
 import { copy } from "./copy.ts"
+import type { Provider } from "./live.ts"
+
+/** The providers `--provider` names. */
+export const PROVIDERS: ReadonlyArray<Provider> = ["memory", "sqlite", "effect-cluster", "cloudflare", "golem"]
 
 const U = copy.usage
 
@@ -54,6 +60,7 @@ export interface Options {
   readonly colour: ColourMode
   readonly name: string | undefined
   readonly production: boolean
+  readonly provider: Provider | undefined
 }
 
 /** The terminal's options: `--url` may be absent, and it has its own flags. */
@@ -72,7 +79,7 @@ export class UsageError extends Error {}
 export const parseOptions = (argv: ReadonlyArray<string>, env: Readonly<Record<string, string | undefined>>): Options => {
   const o = parse(argv, env, false)
   if (o.url === undefined) throw new UsageError(U.noUrl)
-  return { url: o.url, types: o.types, headers: o.headers, port: o.port, json: o.json, path: o.path, colour: o.colour, name: o.name, production: o.production }
+  return { url: o.url, types: o.types, headers: o.headers, port: o.port, json: o.json, path: o.path, colour: o.colour, name: o.name, production: o.production, provider: o.provider }
 }
 
 /** The terminal's command line (src/tui/main.ts): the same words, `--url` optional, and the terminal's own flags. */
@@ -82,7 +89,7 @@ export const parseTerminalOptions = (argv: ReadonlyArray<string>, env: Readonly<
 const parse = (argv: ReadonlyArray<string>, env: Readonly<Record<string, string | undefined>>, terminal: boolean): TerminalOptions => {
   let url: string | undefined, types: Array<string> = [], tokenEnv: string | undefined, port = 0, json = false
   let path: string | undefined, noColor = false, name: string | undefined, production = false
-  let connection: string | undefined, readOnly = false, headersFd: number | undefined
+  let connection: string | undefined, readOnly = false, headersFd: number | undefined, provider: Provider | undefined
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     const value = () => {
@@ -102,6 +109,11 @@ const parse = (argv: ReadonlyArray<string>, env: Readonly<Record<string, string 
       name = value()
       if (name.trim() === "") throw new UsageError(U.noName)
     } else if (a === "--production") production = true
+    else if (a === "--provider") {
+      const v = value()
+      if (!(PROVIDERS as ReadonlyArray<string>).includes(v)) throw new UsageError(U.noProvider(v, PROVIDERS))
+      provider = v as Provider
+    }
     else if (terminal && a === "--connection") {
       connection = value()
       if (connection.trim() === "") throw new UsageError(U.noName)
@@ -130,7 +142,7 @@ const parse = (argv: ReadonlyArray<string>, env: Readonly<Record<string, string 
     headers.authorization = `Bearer ${token}`
   }
   return {
-    url: url?.replace(/\/+$/, ""), types, headers, port, json, path, colour: colourModeOf(env, noColor), name, production,
+    url: url?.replace(/\/+$/, ""), types, headers, port, json, path, colour: colourModeOf(env, noColor), name, production, provider,
     connection, readOnly, tokenEnv, headersFd
   }
 }

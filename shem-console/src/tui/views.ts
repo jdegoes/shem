@@ -175,7 +175,7 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage 
     const facts = [
       { text: info === undefined ? model.connection : `${info.name} · ${info.url}`, role: "plain" as const },
       ...(info?.writes === false ? [{ text: copy.frame.writesOff, role: "caution" as const }] : []),
-      { text: live.word, role: live.state === "live" ? "live" as const : "caution" as const },
+      { text: live.word, role: live.state === "live" ? "live" as const : live.state === "connecting" ? "plain" as const : "caution" as const },
       ...(job === undefined || job === null ? [] : [{ text: job.text, role: "live" as const }])
     ]
     // (the facts first, in order, each cut to what is left; the connection's status word takes the rest)
@@ -202,7 +202,9 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage 
         h.box.key("main").style({ flexDirection: "row", flexGrow: 1 }).children(
           panel(h, "list", frame.list, focus === "list").children(
             h.box.prop("visible", screen._tag !== "Events").style({ flexDirection: "column", flexGrow: 1 }).children(
-              TuiActorList(h, { key: listed === undefined ? "actors" : `actors:${listed}`, props: { active: !typing && focus === "list" && screen._tag !== "Events", rows, width: list.width, ...(listed === undefined ? {} : { type: listed }) }, onEmit: onOpen })),
+              TuiActorList(h, { key: listed === undefined ? "actors" : `actors:${listed}`, props: { active: !typing && focus === "list" && screen._tag !== "Events", rows, width: list.width, ...(listed === undefined ? {} : { type: listed }) },
+                // (the Actors screen's own events, marks and views, are the web's until #345)
+                onEmit: { ...onOpen, Compared: () => undefined, ChangedView: () => undefined, RequestedWrite: () => undefined } })),
             ...(screen._tag === "Events"
               ? [TuiEventTail(h, { key: "events", props: { scope: {}, active: !typing && focus === "list", rows, width: list.width },
                   onEmit: { ...onOpen, Paused: ({ paused }: { readonly paused: boolean }) => ConsoleMessage.ChangedPause({ paused }) } })]

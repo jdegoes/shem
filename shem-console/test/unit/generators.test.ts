@@ -39,7 +39,7 @@ describe("the domain generators", () => {
     Effect.gen(function*() {
       // (each outcome's result, from the real LoadActors over a client answering with that outcome)
       const run = (outcome: Outcome) =>
-        Effect.gen(function*() { return yield* ((yield* LoadActors) as any)() as Effect.Effect<ActorListMessage> }).pipe(
+        Effect.gen(function*() { return yield* ((yield* LoadActors) as any)({}) as Effect.Effect<ActorListMessage> }).pipe(
           Effect.provide(worldLayer({ types: ["counter", "cart"], rows: rows(4), outcome: () => outcome, slowMs: 5 })), Effect.scoped) as Effect.Effect<ActorListMessage>
       const results = yield* commandResults(run)
       const tag = (o: Outcome) => (results.get(o) as { _tag?: string } | undefined)?._tag

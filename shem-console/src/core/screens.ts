@@ -5,7 +5,10 @@
  */
 import type { AsyncResult } from "effect/reactivity"
 import type { ConnectionState } from "./atoms.ts"
-import { cursorIndex, type ActorListModel } from "./actor-list.ts"
+import { cursorIndex, type ActorListModel, idOf, listViewOf, visible, inspectsHere, needsDetail, WriteAction } from "./actor-list.ts"
+import { costOf } from "./cost.ts"
+import { parse, runnable, needs, whereNote } from "./query.ts"
+import { DEFAULT_SORT, type SortColumn } from "./screen.ts"
 import type { ActorDetailModel, Tab } from "./actor-detail.ts"
 import { copy } from "./copy.ts"
 import type { ActorDetail, ShemError } from "./domain.ts"
@@ -19,6 +22,10 @@ export interface Row {
   readonly selected: boolean
   /** The row's status, for its colour: `ok`, `defect` (an error or defect end), or none. */
   readonly tone: "ok" | "defect" | null
+  /** Marked (Space), on the Actors screen. */
+  readonly marked?: boolean
+  /** A cell's whole text, where the host may cut it (an actor's key). */
+  readonly titles?: ReadonlyArray<string | null>
 }
 
 export interface Table {
@@ -43,8 +50,9 @@ export interface ListScreen {
 
 export const listScreen = (model: ActorListModel, now: number): ListScreen => {
   const cursor = cursorIndex(model)
-  const { start, end } = windowOf(model.rows.length, cursor, model.viewport)
-  const rows = model.rows.slice(start, end).map((r, i): Row => ({
+  const shown = visible(model)
+  const { start, end } = windowOf(shown.length, cursor, model.viewport)
+  const rows = shown.slice(start, end).map((r, i): Row => ({
     id: `${r.type}\u0000${r.key}`,
     cells: actorCells(r, now),
     selected: start + i === cursor,
@@ -57,13 +65,143 @@ export const listScreen = (model: ActorListModel, now: number): ListScreen => {
     : model.rows.length === 0 ? copy.list.empty
     : null
   return {
-    table: { columns: copy.list.columns, rows, start, total: model.rows.length },
+    table: { columns: copy.list.columns, rows, start, total: shown.length },
     banner: model.pending.length === 0 ? null : copy.list.newRows(model.pending.length),
     stale: stale ? copy.failed(model.error!) : null,
     placeholder,
-    count: copy.list.count(rows.length, model.rows.length)
+    count: copy.list.count(rows.length, shown.length)
   }
 }
+
+// ---------------------------------------------------------------- the Actors screen (ticket 200)
+
+/** A column of the Actors screen: its label, the sort it takes (if any) and its order now, or the state path it
+ *  shows (which a person can remove). */
+export interface Head {
+  readonly id: string
+  readonly label: string
+  readonly sort: SortColumn | null
+  readonly order: "ascending" | "descending" | "none"
+  readonly path: string | null
+}
+
+export interface ActorsScreen {
+  /** The cost notice, in place of the list, before a read that wakes actors (C11). */
+  readonly ask: { readonly eyebrow: string; readonly head: string; readonly text: string; readonly accept: string; readonly decline: string } | null
+  /** Told "not now": what it says in place of the list, and the button that lists. */
+  readonly held: { readonly text: string; readonly accept: string } | null
+  readonly query: {
+    readonly text: string
+    readonly error: { readonly line: string; readonly caret: string } | null
+    readonly count: string | null
+    /** Where the query ran (gold while on the page only), and what it could not filter on. */
+    readonly where: string | null
+    readonly gold: boolean
+    readonly unserved: string | null
+  }
+  readonly heads: ReadonlyArray<Head>
+  readonly table: Table
+  readonly banner: string | null
+  readonly placeholder: string | null
+  /** A reload that failed while rows were shown (ticket 336). */
+  readonly stale: string | null
+  readonly count: string
+  /** What no connection serves yet (status, version, open receipts), said once over the table. */
+  readonly notServed: string
+  readonly sortedBy: string
+  /** "Load N more", while the types hold more than were read. */
+  readonly more: { readonly label: string; readonly note: string } | null
+  /** The bulk bar, while rows are marked: its count, its actions, and that all matching is not served here. */
+  readonly bulk: { readonly count: string; readonly all: string; readonly actions: ReadonlyArray<{ readonly action: WriteAction; readonly label: string }>; readonly clear: string } | null
+  readonly note: string | null
+  /** How the list reads again here (by hand on Cloudflare). */
+  readonly byHand: string | null
+}
+
+const brief = (v: unknown): string =>
+  v === undefined || v === null ? copy.none : typeof v === "string" ? (v === "" ? `""` : v) : typeof v === "number" || typeof v === "boolean" ? String(v) : JSON.stringify(v)
+
+const valueAt = (state: unknown, path: string): unknown => {
+  let here = state
+  for (const p of path.split(".").slice(1)) {
+    if (here === null || typeof here !== "object") return undefined
+    here = (here as Record<string, unknown>)[p]
+  }
+  return here
+}
+
+const SORTS: ReadonlyArray<readonly [keyof typeof copy.list.heads, SortColumn | null]> = [
+  ["mark", null], ["status", null], ["type", "type"], ["key", "key"], ["mode", null], ["turn", "turn"], ["version", null], ["activity", "activity"], ["open", null]
+]
+const BULK: ReadonlyArray<WriteAction> = ["retry", "cancel", "rewind", "hold", "edit", "fork"]
+
+export const actorsScreen = (model: ActorListModel, now: number): ActorsScreen => {
+  const base = listScreen(model, now)
+  const sort = model.sort ?? DEFAULT_SORT
+  const cols = model.columns ?? []
+  const H = copy.list.heads
+  const heads: ReadonlyArray<Head> = [
+    ...SORTS.map(([id, by]): Head => ({ id, label: H[id], sort: by, order: by !== null && sort.by === by ? (sort.desc ? "descending" : "ascending") : "none", path: null })),
+    ...cols.map((path): Head => ({ id: `state:${path}`, label: path, sort: null, order: "none", path }))
+  ]
+  const marked = new Set((model.marked ?? []).map(idOf))
+  const shown = visible(model)
+  const cursor = cursorIndex(model)
+  const { start, end } = windowOf(shown.length, cursor, model.viewport)
+  const details = model.details ?? {}
+  const rows = shown.slice(start, end).map((r, i): Row => {
+    const d = details[idOf(r)]
+    const cells = [
+      marked.has(idOf(r)) ? copy.list.marked : "", copy.none, r.type, r.key, d?.mode ?? copy.none,
+      r.turn === undefined ? copy.none : String(r.turn), copy.none, actorCells(r, now)[3]!, copy.none,
+      ...cols.map((c) => d === undefined ? copy.none : brief(valueAt(d.state, c)))
+    ]
+    return { id: idOf(r), cells, selected: start + i === cursor, tone: null, marked: marked.has(idOf(r)), titles: cells.map((c, j) => j === 3 ? c : null) }
+  })
+  const parsed = parse(model.query ?? "")
+  const q = runnable(parsed)
+  const ran = q.terms.length > 0 && model.loaded
+  const unservedFields = needs(q).unserved
+  const detailUnread = needsDetail(model) && !inspectsHere(model)
+  const gate = model.gate ?? "open"
+  const notice = costOf("list", { provider: model.provider ?? "unknown", types: model.types ?? 1 })
+  const C = copy.cost
+  const nMarked = (model.marked ?? []).length
+  return {
+    ask: gate === "ask" ? { eyebrow: C.eyebrow, head: C.head, text: notice.note, accept: C.accept, decline: C.decline } : null,
+    held: gate === "held" ? { text: C.held, accept: C.accept } : null,
+    query: {
+      text: model.query ?? "",
+      error: parsed._tag !== "Invalid" ? null : {
+        line: copy.query.error.at(parsed.error.at + 1, parsed.error.message),
+        caret: `${" ".repeat(parsed.error.at)}${"^".repeat(parsed.error.length)}`
+      },
+      count: !ran ? null : parsed._tag === "Invalid" ? copy.query.lastValid : copy.query.count(shown.length),
+      where: !ran ? null : whereNote({ _tag: "Page", loaded: model.rows.length, more: model.more === true }),
+      gold: ran && model.more === true,
+      unserved: unservedFields.length === 0 && !detailUnread ? null
+        : copy.query.unserved([...unservedFields, ...(detailUnread ? [copy.liveData.golem] : [])])
+    },
+    heads,
+    table: { columns: heads.map((h) => h.label), rows, start, total: shown.length },
+    banner: base.banner,
+    placeholder: gate !== "open" ? null : base.placeholder ?? (shown.length === 0 && base.stale === null ? copy.query.empty : null),
+    stale: gate !== "open" ? null : base.stale,
+    count: base.count,
+    notServed: copy.list.notServed,
+    sortedBy: copy.list.sortedBy(H[sort.by === "activity" ? "activity" : sort.by].toLowerCase(), sort.desc),
+    more: model.more === true && gate === "open" ? { label: copy.list.more(Math.min(1000, 10_000 - model.rows.length)), note: copy.list.loadedOf(model.rows.length) } : null,
+    bulk: nMarked === 0 ? null : {
+      count: copy.list.bulk.marked(nMarked), all: copy.list.loadAllToAct,
+      actions: BULK.map((action) => ({ action, label: copy.list.bulk.actions[action as keyof typeof copy.list.bulk.actions] })), clear: copy.list.bulk.clear
+    },
+    note: model.note ?? null,
+    byHand: notice.continuous ? null : copy.list.byHand
+  }
+}
+
+/** The view a list shows, as its link's part: for the frame and the saved views. */
+export const listViewText = (model: ActorListModel) => listViewOf(model)
 
 export interface TailScreen {
   readonly table: Table

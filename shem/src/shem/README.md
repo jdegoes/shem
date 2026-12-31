@@ -3052,7 +3052,8 @@ shem skill --path                              # the skill for coding agents' fo
   JSON, and C13's renderers arrive with ticket 193.
   The terminal's frame (ticket 339) has two header rows. The first holds
   the connection's name and URL, `writes off` when writes are off, the
-  live word (`● live`, `○ paused`, `◐ stale`), a job's progress where a
+  live word (`● live`, `○ paused`, `◐ stale`, or `◌ connecting` before
+  Shem first answers), a job's progress where a
   job service answers, and the connection's state. The second holds the
   focused view's five keys from the core's key table, then `: view`,
   `a agent` and `q quit`. When narrow, the view's keys drop first. Below
@@ -3076,7 +3077,8 @@ shem skill --path                              # the skill for coding agents' fo
   The web console's frame (ticket 195) holds every screen: a top bar
   (the connection's switcher, its production band and a lock when its
   writes are off; the breadcrumb, each part a link; the live indicator,
-  `● live`, `○ paused` or `◐ stale` with when it last heard Shem; the
+  `● live`, `○ paused` or `◐ stale` (`◌ connecting` before Shem first
+  answers) with when it last heard Shem; the
   user menu), a sidebar (Actors and each type with its count, Events,
   and Checks and Jobs marked not served until they exist) and a status
   bar (the connection with what it serves, the job chip once a job
@@ -3099,7 +3101,8 @@ shem skill --path                              # the skill for coding agents' fo
   behind `⋯` and the agent panel overlays the content.
   The web console's server (ticket 191) also:
   - **holds more connections**, from `$SHEM_CONSOLE_CONNECTIONS`, a
-    JSON list of `{"name", "url", "types", "production", "headers"}`.
+    JSON list of `{"name", "url", "types", "production", "headers",
+    "provider"}`.
     Each browser tab is its own session, on the connection its address
     names, and reaches it as `/connections/<name>/shem/<route>`. The
     server adds that connection's headers, and two tabs on two
@@ -3154,6 +3157,42 @@ shem skill --path                              # the skill for coding agents' fo
   page only"); fields whose data Shem does not serve yet (status,
   versions, attempts, checks, jobs, runners) are named as not
   filtered.
+
+  The web console's Actors list (ticket 200, C5, C7, C11) reads a page
+  of 1 000 actors a type, 10 000 at most, newest activity first; a
+  header's button sorts by its column (`?sort=key` in the address,
+  `-key` descending). `/` focuses the query (`?q=`). The column field
+  adds a `state.<path>` column (`?cols=`), as does "add as column" on
+  State. Space marks the focused row, `x` clears the marks and `*`
+  marks every row loaded; with marks, "All N matching" reads "load all
+  to act" until a provider filters (ticket 251), and status, version
+  and open receipts read "not served" until Shem serves them (ticket
+  250). `d` on two marked rows of one type compares their states side
+  by side, each path that differs marked (`?compare=`). `c` with no row
+  is New actor, and the focused row takes the write keys (`r`, `b`,
+  `e`, `f`, `H`); their dialogs arrive with tickets 208 to 217, and
+  until then the list names the write and sends nothing. Beside an
+  open actor the list keeps mark, type, key, turn and the state
+  columns. "Save view" names the list's query, columns and sort; the
+  sidebar lists the views saved on the connection, and each opens its
+  list. A view is its link, `/?q=type%3Acart&sort=key&connection=local`,
+  which "Copy link" copies. The server keeps views in
+  `console-views.json` beside the saved connections, or the file
+  `$SHEM_CONSOLE_VIEWS` names, mode 600, through `GET` and `POST
+  /console/views` (the whole list, checked; 400 otherwise).
+
+  The cost notice (C11): before a scan that wakes many actors, the
+  console says what it costs. On Cloudflare each listing request wakes
+  every Durable Object of the namespace, so the list asks first ("List
+  them", "Not now") with its count of requests and wake-ups, then reads
+  again only by hand (`R`), and the sidebar's counts read nothing on
+  their own. On Golem a listing wakes no agent, past 10 000 agents it
+  answers 501, and the list never inspects rows, since `inspect` wakes
+  the agent. Memory, SQLite and Cluster wake nothing, and nothing asks.
+  Until Shem reports its provider (ticket 253), a connection names it:
+  `"provider"` in a `$SHEM_CONSOLE_CONNECTIONS` entry (`memory`,
+  `sqlite`, `effect-cluster`, `cloudflare`, `golem`), or shem-console's
+  `--provider`. Unnamed, it is a store that wakes nothing.
 
   Its views stay live (ticket 275, C40, C11). A write the console
   makes invalidates every view that shows what it wrote: the actor's

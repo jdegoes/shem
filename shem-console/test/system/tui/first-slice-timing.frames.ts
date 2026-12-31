@@ -26,7 +26,7 @@ test(`the tail at 1 000 events a second: the median p95 frame is under ${BUDGET_
   const p95s: Array<number> = [], maxes: Array<number> = [], counts: Array<string> = []
   for (let run = 0; run < RUNS; run++) {
     const r = await Effect.runPromise(Effect.gen(function*() {
-      const app = yield* OpenTuiTest.mount(TuiConsole, { start: [Screen.Actors(), Screen.Events()], width: 140, height: 40 }, { width: 140, height: 40 })
+      const app = yield* OpenTuiTest.mount(TuiConsole, { start: [Screen.Actors({}), Screen.Events()], width: 140, height: 40 }, { width: 140, height: 40 })
       for (let i = 0; i < 400 && !/showing \d+ of \d+/.test(yield* app.render); i++) yield* Effect.sleep("10 millis")
       yield* Effect.sleep("1 second")
       const times: Array<number> = []

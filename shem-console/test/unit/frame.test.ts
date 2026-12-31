@@ -10,6 +10,7 @@ import { Story } from "effect/ui/testing"
 import { connectionAtom, type ConnectionState } from "../../src/core/atoms.ts"
 import { ConsoleLogic, ConsoleMessage, isFloor, Screen, top } from "../../src/core/console.ts"
 import { copy } from "../../src/core/copy.ts"
+import { LoadViews, ViewsMessage } from "../../src/core/saved-views.ts"
 import {
   agentPanelOf, capabilitiesOf, type Counts, layoutOf, SPLIT_COLUMNS, connectionChipOf, fingerprint, focusJob, foldOf, identityOf, jobBadge, jobChip, liveOf, NARROW_COLUMNS, PANE,
   sidebarOf, statusBarOf, userMenuOf
@@ -17,7 +18,7 @@ import {
 import { coverage, enumerate, JOBS_CLASSES, jobsStates } from "./generators.ts"
 
 const FULL = process.env.SHEM_CONSOLE_FULL === "1"
-const props = { start: [Screen.Actors()] as const, width: 180, height: 40, now: 1_000_000 }
+const props = { start: [Screen.Actors({})] as const, width: 180, height: 40, now: 1_000_000 }
 const connected = (at: number): ConnectionState => ({ state: "connected", message: null, at })
 
 describe("frame: the live indicator", () => {
@@ -29,14 +30,22 @@ describe("frame: the live indicator", () => {
     assert.deepStrictEqual([paused.state, paused.word, paused.updated], ["paused", "○ paused", "updated 30 s ago"])
     const stale = liveOf({ paused: false, connection: { state: "lost", message: "refused", at: now - 3 * 60_000 }, now })
     assert.deepStrictEqual([stale.state, stale.word, stale.updated], ["stale", "◐ stale", "updated 3 min ago"])
-    const never = liveOf({ paused: false, connection: { state: "connecting", message: null }, now })
-    assert.deepStrictEqual([never.state, never.updated], ["stale", copy.frame.updatedNever])
+  })
+
+  it("before Shem first answers (the initial connection atom): connecting, never stale, as there is no data to be old (#410)", () => {
+    const now = 10 * 60_000
+    const never = liveOf({ paused: false, connection: AtomRegistry.make().get(connectionAtom), now })
+    assert.deepStrictEqual([never.state, never.word, never.updated], ["connecting", "◌ connecting", copy.frame.updatedNever])
+    assert.notStrictEqual(never.word, copy.frame.live.stale)
+    const paused = liveOf({ paused: true, connection: { state: "connecting", message: null }, now })
+    assert.strictEqual(paused.state, "paused")
   })
 
   it.effect("p pauses the list shown and a change of screen resumes; the tail's own pause is mirrored; the clock ticks", () =>
     Effect.gen(function*() {
       const s = yield* Story.make(ConsoleLogic, props)
       s.keepPending("counts")
+      s.resolve(LoadViews, ViewsMessage.LoadedViews({ views: [] }))
       assert.isFalse(s.model.paused)
       s.send(ConsoleMessage.ToggledPause())
       assert.isTrue(s.model.paused)
@@ -115,6 +124,7 @@ describe("frame: the narrow fold and the pane", () => {
     Effect.gen(function*() {
       const s = yield* Story.make(ConsoleLogic, props)
       s.keepPending("counts")
+      s.resolve(LoadViews, ViewsMessage.LoadedViews({ views: [] }))
       s.send(ConsoleMessage.Resized({ width: 1024 / 8, height: 40 }))
       assert.isTrue(foldOf(s.model.width).narrow)
       s.send(ConsoleMessage.OpenedActor({ type: "order", key: "o-1" })).send(ConsoleMessage.ToggledAgent()).send(ConsoleMessage.ToggledMenu({ menu: "more" }))
@@ -133,6 +143,7 @@ describe("frame: the narrow fold and the pane", () => {
     Effect.gen(function*() {
       const s = yield* Story.make(ConsoleLogic, props)
       s.keepPending("counts")
+      s.resolve(LoadViews, ViewsMessage.LoadedViews({ views: [] }))
       s.send(ConsoleMessage.ToggledFull())
       assert.isTrue(s.model.full)
       s.send(ConsoleMessage.ResizedPane({ by: PANE.step }))

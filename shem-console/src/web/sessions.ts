@@ -21,6 +21,8 @@ import type { ConnectionInfo } from "../core/domain.ts"
 import { type Identity, identityOf } from "../core/frame.ts"
 import { land, type Landing } from "../core/routes.ts"
 import type { Connection } from "../core/client.ts"
+import type { Provider } from "../core/live.ts"
+import { PROVIDERS } from "../core/options.ts"
 
 /** A connection as the backend holds it: what the page may know, and the headers (the token) only it sends. */
 export interface Held extends Connection {
@@ -195,7 +197,7 @@ const strings = (name: string, at: number, o: Record<string, unknown>, field: st
   return v as Record<string, string>
 }
 
-/** `$SHEM_CONSOLE_CONNECTIONS` (a list of `{name, url, types, production?, headers?}`), `$SHEM_CONSOLE_HOSTED` (a
+/** `$SHEM_CONSOLE_CONNECTIONS` (a list of `{name, url, types, production?, headers?, provider?}`), `$SHEM_CONSOLE_HOSTED` (a
  *  list of `{name, app, role?, env?}`) and `$SHEM_CONSOLE_MODEL_URL` with `$SHEM_CONSOLE_MODEL_KEY`, each checked. */
 export const webOptionsOf = (env: Env): WebEnv => {
   const C = "SHEM_CONSOLE_CONNECTIONS", H = "SHEM_CONSOLE_HOSTED"
@@ -205,7 +207,11 @@ export const webOptionsOf = (env: Env): WebEnv => {
     const types = o.types
     if (!Array.isArray(types) || types.some((t) => typeof t !== "string")) throw new EnvError(copy.web.env.field(C, at, "types", W.list))
     if (o.production !== undefined && typeof o.production !== "boolean") throw new EnvError(copy.web.env.field(C, at, "production", W.flag))
-    return { name, url: url.replace(/\/+$/, ""), types: types as ReadonlyArray<string>, production: o.production === true, headers: strings(C, at, o, "headers", W.headers) }
+    if (o.provider !== undefined && !(PROVIDERS as ReadonlyArray<unknown>).includes(o.provider)) throw new EnvError(copy.web.env.field(C, at, "provider", W.provider(PROVIDERS)))
+    return {
+      name, url: url.replace(/\/+$/, ""), types: types as ReadonlyArray<string>, production: o.production === true, headers: strings(C, at, o, "headers", W.headers),
+      ...(o.provider === undefined ? {} : { provider: o.provider as Provider })
+    }
   })
   const hosted = listOf(env, H).map((o, at): HostedSpec => {
     const role = o.role

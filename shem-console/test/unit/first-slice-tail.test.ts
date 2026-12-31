@@ -64,7 +64,7 @@ describe("first slice: the live tail", () => {
     Effect.gen(function*() {
       const source = yield* eventSource
       yield* Effect.gen(function*() {
-        const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors(), Screen.Events()], width: 120, height: 30 })
+        const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors({}), Screen.Events()], width: 120, height: 30 })
         yield* play.expect(Locator.text(/Waiting for the first event/)).toExist()
         yield* source.offer(Array.from({ length: 1000 }, (_, i) => event(i)))
         yield* TestClock.adjust("200 millis")

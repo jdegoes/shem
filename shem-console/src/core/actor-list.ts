@@ -2,32 +2,97 @@
  * The actor list (guide §3, C5): every live actor of every type the application defines, by last activity, newest
  * first. Its rows come from `GET /<actor>` (the `LoadActors` Command); actors created while it is shown arrive from
  * the events stream (a Subscription the core owns) and wait behind "N new · show", so the cursor holds on its row
- * (guide, Focus and Esc: "a list keeps its order while the cursor has moved; new rows wait").
+ * (guide, Focus and Esc: "a list keeps its order while the cursor has moved; new rows wait"; decision 757).
  *
  * The cursor is kept by identity (`type` and `key`), never only by index, so rows shown above it never move it off
  * its actor.
+ *
+ * Ticket 200 makes it the Actors screen's list:
+ *
+ * - **Its view** (`ListView`, screen.ts): a query (C6, query.ts) run here over the rows loaded, saying where it ran;
+ *   state paths added as columns; a sort by a column (last activity, newest first, by default). A change of view is
+ *   told to the frame (`ChangedView`), so the address, a link and a saved view carry it.
+ * - **Paging:** `limit` rows at most are read (`PAGE_ROWS` at a time, `RequestedMore` for the next), up to `MAX_ROWS`.
+ * - **Marks:** `Space` marks the focused row; a write key acts on the marked rows, else on the focused one, else
+ *   (`c` with no row) opens New actor, each told to the frame (`RequestedWrite`), which opens its dialog; `d` on two
+ *   marked rows of one type compares them (`Compared`). "All N matching" needs the provider to run the query (S10,
+ *   #251): until then the list says "load all to act".
+ * - **The cost notice** (C11, cost.ts): where a listing wakes actors (Cloudflare) the list asks before its first read,
+ *   saying how many requests it makes, and reads again only by hand.
+ * - **Saved views** (C7, saved-views.ts): `Save view` names the list's view and keeps it; `Copy link` copies its link.
  */
 import { Duration, Effect, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { ShemClient } from "./client.ts"
-import { ActorRow, type ActorPage, type ShemError } from "./domain.ts"
+import { copy } from "./copy.ts"
+import { costOf } from "./cost.ts"
+import { ActorId, ActorRow, type ActorPage, type ShemError } from "./domain.ts"
 import { lastActivity } from "./layout.ts"
-import { invalidations, typeKey } from "./live.ts"
+import { invalidations, Provider, typeKey } from "./live.ts"
+import { evaluate, isStatePath, needs, parse, runnable, type Subject } from "./query.ts"
+import { linkOf } from "./routes.ts"
+import { CopyText, nameProblem, SaveView } from "./saved-views.ts"
+import { DEFAULT_SORT, ListView, Screen, Sort, SortColumn, viewOf, withView } from "./screen.ts"
+
+/** What a write key asks for: each opens its dialog (#208 to #217), on the marked rows, else the focused one;
+ *  `invoke` with no row is New actor. */
+export const WriteAction = Schema.Literals(["retry", "rewind", "edit", "fork", "hold", "cancel", "invoke"])
+export type WriteAction = typeof WriteAction.Type
+
+/** An actor's state and mode, read with `inspect` for a query's state terms and the state columns. */
+export const Detail = Schema.Struct({ state: Schema.Json, mode: Schema.NullOr(Schema.String) })
+export type Detail = typeof Detail.Type
 
 export const ActorListMessage = UiSchema.TaggedEnum({
   RequestedLoad: {},
-  LoadedActors: { rows: Schema.Array(ActorRow) },
+  LoadedActors: { rows: Schema.Array(ActorRow), more: Schema.optional(Schema.Boolean) },
   FailedLoad: { message: Schema.String },
   ArrivedActors: { rows: Schema.Array(ActorRow) },
   MovedCursor: { by: Schema.Number },
   MovedToEdge: { edge: Schema.Literals(["first", "last"]) },
   RequestedShowNew: {},
   RequestedOpen: {},
-  ChangedViewport: { rows: Schema.Number }
+  ChangedViewport: { rows: Schema.Number },
+  // (ticket 200)
+  ChangedQuery: { text: Schema.String },
+  SortedBy: { by: SortColumn },
+  AddedColumn: { path: Schema.String },
+  RemovedColumn: { path: Schema.String },
+  AppliedView: { view: Schema.optional(ListView) },
+  ToggledMark: {},
+  ClearedMarks: {},
+  RequestedCompare: {},
+  RequestedWrite: { action: WriteAction },
+  RequestedAll: {},
+  RequestedMore: {},
+  LoadedDetails: { details: Schema.Record(Schema.String, Detail) },
+  AcceptedCost: {},
+  DeclinedCost: {},
+  OpenedSave: {},
+  ChangedSaveName: { text: Schema.String },
+  SubmittedSave: {},
+  ClosedSave: {},
+  SavedView: { name: Schema.String },
+  FailedSave: { message: Schema.String },
+  RequestedCopyLink: {},
+  CopiedLink: {},
+  FailedCopy: { message: Schema.String }
 })
 export type ActorListMessage = typeof ActorListMessage.Type
 
-export const ActorListEvents = UiSchema.TaggedEnum({ Opened: { type: Schema.String, key: Schema.String } })
+export const ActorListEvents = UiSchema.TaggedEnum({
+  Opened: { type: Schema.String, key: Schema.String },
+  /** `d` on two marked rows of one type: the frame shows them side by side. */
+  Compared: { type: Schema.String, key: Schema.String, other: Schema.String },
+  /** The list's view changed: the frame's address carries it. */
+  ChangedView: { view: Schema.optional(ListView) },
+  /** A write key: its dialog, for these actors (none: New actor). */
+  RequestedWrite: { action: WriteAction, actors: Schema.Array(ActorId) }
+})
+
+/** Whether the list read, asks before it reads (the cost notice), or was told not now. */
+export const Gate = Schema.Literals(["open", "ask", "held"])
+export type Gate = typeof Gate.Type
 
 export const ActorListModel = Schema.Struct({
   rows: Schema.Array(ActorRow),
@@ -38,68 +103,163 @@ export const ActorListModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   viewport: Schema.Number,
   /** The one type shown (the sidebar's type beneath Actors), else every type. */
-  only: Schema.optional(Schema.String)
+  only: Schema.optional(Schema.String),
+  // (ticket 200: absent in a model from before it, each with its default)
+  query: Schema.optional(Schema.String),
+  columns: Schema.optional(Schema.Array(Schema.String)),
+  sort: Schema.optional(Sort),
+  marked: Schema.optional(Schema.Array(ActorId)),
+  details: Schema.optional(Schema.Record(Schema.String, Detail)),
+  /** The most rows read; `more` when the types hold more. */
+  limit: Schema.optional(Schema.Number),
+  more: Schema.optional(Schema.Boolean),
+  gate: Schema.optional(Gate),
+  provider: Schema.optional(Provider),
+  /** How many types it reads (the cost notice counts a request a type at least). */
+  types: Schema.optional(Schema.Number),
+  /** The name typed for Save view while its field is open, else absent. */
+  saving: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The list's last word (a key that could not act, a view saved), cleared by the next key that acts. */
+  note: Schema.optional(Schema.NullOr(Schema.String))
 })
 export type ActorListModel = typeof ActorListModel.Type
 
 /** Every type's actors, a page of `PAGE` at a time, up to `MAX_ROWS` in all. */
 export const PAGE = 1000
 export const MAX_ROWS = 10_000
+/** The rows read at first, and how many more each `RequestedMore` reads. */
+export const PAGE_ROWS = 1000
+/** The most actors inspected for a query's state terms or the state columns. */
+export const DETAIL_ROWS = 200
 
 export class LoadActors extends Command.Service<LoadActors>()("shem-console/LoadActors", {
+  args: { limit: Schema.optional(Schema.Number) },
   success: ActorListMessage
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const client = yield* ShemClient
-    return () =>
+    return ({ limit }) =>
       Effect.gen(function*() {
+        const most = Math.min(MAX_ROWS, limit ?? MAX_ROWS)
         const rows: Array<ActorRow> = []
+        let more = false
         for (const type of client.connection.types) {
+          if (rows.length >= most) { more = true; break }
           let after: string | null = null
           do {
-            const page: ActorPage = yield* client.actors(type, { limit: PAGE, after })
+            const page: ActorPage = yield* client.actors(type, { limit: Math.min(PAGE, most - rows.length), after })
             for (const a of page.actors) rows.push({ type, ...a })
             after = page.next
-          } while (after !== null && rows.length < MAX_ROWS)
-          if (rows.length >= MAX_ROWS) break
+          } while (after !== null && rows.length < most)
+          if (after !== null) more = true
         }
-        return ActorListMessage.LoadedActors({ rows })
+        return ActorListMessage.LoadedActors({ rows, more })
       }).pipe(Effect.catch((e: ShemError) => Effect.succeed(ActorListMessage.FailedLoad({ message: e.message }))))
+  }))
+}
+
+/** The state and mode of `actors`, a few at a time; an actor that cannot be read is left out. */
+export class InspectRows extends Command.Service<InspectRows>()("shem-console/InspectRows", {
+  args: { actors: Schema.Array(ActorId) },
+  success: ActorListMessage
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const client = yield* ShemClient
+    return ({ actors }) => Effect.forEach(actors, (a) =>
+      client.inspect(a.type, a.key).pipe(
+        Effect.map((d) => [idOf(a), { state: d.state, mode: d.mode?.name ?? null }] as const),
+        Effect.catch(() => Effect.succeed(undefined))), { concurrency: 8 }).pipe(
+      Effect.map((got) => ActorListMessage.LoadedDetails({ details: Object.fromEntries(got.filter((x) => x !== undefined)) })))
   }))
 }
 
 const same = (a: { readonly type: string; readonly key: string }, b: { readonly type: string; readonly key: string }) =>
   a.type === b.type && a.key === b.key
+export const idOf = (a: { readonly type: string; readonly key: string }) => `${a.type}\u0000${a.key}`
 
-/** Last activity first, then type, then key: the order the list shows. */
+/** Last activity first, then type, then key: the order the list loads in. */
 export const ordered = (rows: ReadonlyArray<ActorRow>): ReadonlyArray<ActorRow> =>
   [...rows].sort((a, b) => {
     const x = lastActivity(a) ?? "", y = lastActivity(b) ?? ""
     return x !== y ? (x < y ? 1 : -1) : a.type !== b.type ? (a.type < b.type ? -1 : 1) : a.key < b.key ? -1 : a.key > b.key ? 1 : 0
   })
 
+/** `rows` sorted as `sort` says, ties by the load's order (last activity, then type, then key). */
+export const sorted = (rows: ReadonlyArray<ActorRow>, sort: Sort = DEFAULT_SORT): ReadonlyArray<ActorRow> => {
+  const base = ordered(rows)
+  if (sort.by === "activity" && sort.desc) return base
+  const rank = new Map(base.map((r, i) => [idOf(r), i]))
+  const value = (r: ActorRow): string | number => sort.by === "activity" ? lastActivity(r) ?? "" : sort.by === "turn" ? r.turn ?? 0 : r[sort.by]
+  return [...base].sort((a, b) => {
+    const x = value(a), y = value(b)
+    const c = x === y ? 0 : x < y ? -1 : 1
+    return c !== 0 ? (sort.desc ? -c : c) : rank.get(idOf(a))! - rank.get(idOf(b))!
+  })
+}
+
 /** `rows` with each actor once: its newest row kept (a page read while the actor moved can name it twice). */
 export const unique = (rows: ReadonlyArray<ActorRow>): ReadonlyArray<ActorRow> => {
   const seen = new Set<string>()
   return ordered(rows).filter((r) => {
-    const id = `${r.type}\u0000${r.key}`
+    const id = idOf(r)
     if (seen.has(id)) return false
     seen.add(id)
     return true
   })
 }
 
-/** The cursor's index in `rows`: 0 when it has none, or when its row has gone. */
+/** The list's view as its model holds it, its defaults left out. */
+export const listViewOf = (model: ActorListModel): ListView | undefined =>
+  viewOf({ q: model.query ?? "", cols: model.columns ?? [], sort: model.sort ?? DEFAULT_SORT })
+
+/** The query as it runs: the text up to an error, as the query bar shows it (C6). */
+const queryOf = (model: ActorListModel) => runnable(parse(model.query ?? ""))
+
+/** Whether the list reads its actors' state: a query's state or mode term, or a state column. */
+export const needsDetail = (model: ActorListModel): boolean =>
+  needs(queryOf(model)).detail || (model.columns ?? []).length > 0
+
+/** Whether this provider's list may inspect its rows: not where an inspect wakes the actor (C11: on Golem it also
+ *  applies its queued update; on Cloudflare each wakes its object). */
+export const inspectsHere = (model: ActorListModel): boolean => model.provider !== "golem" && model.provider !== "cloudflare"
+
+/** The rows shown: the rows loaded that match the query, in the view's sort. */
+export const visible = (model: ActorListModel): ReadonlyArray<ActorRow> => {
+  const q = queryOf(model)
+  const rows = q.terms.length === 0 ? model.rows : (() => {
+    const details = model.details ?? {}
+    const subjects: ReadonlyArray<Subject & { readonly row: ActorRow }> = model.rows.map((r) => {
+      const d = details[idOf(r)]
+      return { type: r.type, key: r.key, turn: r.turn, active: r.active, created: r.created, ...(d === undefined ? {} : { detail: d }), row: r }
+    })
+    return evaluate(q, subjects, Date.now()).rows.map((s) => (s as typeof subjects[number]).row)
+  })()
+  return sorted(rows, model.sort ?? DEFAULT_SORT)
+}
+
+/** The cursor's index in the rows shown: 0 when it has none, or when its row is not shown. */
 export const cursorIndex = (model: ActorListModel): number => {
   const c = model.cursor
   if (c === null) return 0
-  const i = model.rows.findIndex((r) => same(r, c))
+  const i = visible(model).findIndex((r) => same(r, c))
   return i < 0 ? 0 : i
 }
 
 const at = (rows: ReadonlyArray<ActorRow>, i: number) => {
   const r = rows[Math.min(Math.max(0, i), rows.length - 1)]
   return r === undefined ? null : { type: r.type, key: r.key }
+}
+
+/** The cursor kept on its actor if it is still shown, else on the first row shown. */
+const kept = (model: ActorListModel): ActorListModel => {
+  const rows = visible(model), c = model.cursor
+  return { ...model, cursor: c !== null && rows.some((r) => same(r, c)) ? c : at(rows, 0) }
+}
+
+/** The row the cursor is on, if any row is shown. */
+export const focused = (model: ActorListModel): ActorRow | undefined => {
+  const rows = visible(model), c = model.cursor
+  return c === null ? undefined : rows.find((r) => same(r, c))
 }
 
 /** The events stream's `init` wires, as rows: the actors created while the list is shown, a batch at a time. */
@@ -126,86 +286,237 @@ export const ActorListDef = {
     /** The one type it shows (else every type). */
     type: Schema.optional(Schema.String),
     /** Whether a host shows it (else it stays mounted, hidden, under what it opened); `active` when absent. */
-    shown: Schema.optional(Schema.Boolean)
+    shown: Schema.optional(Schema.Boolean),
+    /** The view it opens with, and each one a link moves it to (ticket 200). */
+    view: Schema.optional(ListView),
+    /** The connection's provider, where known: the cost notice and what the list may read (C11). */
+    provider: Schema.optional(Provider),
+    /** The connection's name and its actor types, for a saved view, a link and the cost notice. */
+    connection: Schema.optional(Schema.String),
+    types: Schema.optional(Schema.Array(Schema.String)),
+    /** Where a copied link points (the web page's origin); a bare path when absent (`shem console <link>`). */
+    origin: Schema.optional(Schema.String)
   }),
   model: ActorListModel,
   message: ActorListMessage,
   events: ActorListEvents
 } as const
 
-export const actorListInit = (viewport = 20, only?: string): ActorListModel =>
-  ({ rows: [], pending: [], cursor: null, loaded: false, error: null, viewport, ...(only === undefined ? {} : { only }) })
+export const actorListInit = (viewport = 20, only?: string, view?: ListView, provider?: Provider, types = 1): ActorListModel => ({
+  rows: [], pending: [], cursor: null, loaded: false, error: null, viewport, ...(only === undefined ? {} : { only }),
+  query: view?.q ?? "", columns: [...(view?.cols ?? [])], sort: view?.sort ?? DEFAULT_SORT, marked: [], details: {},
+  limit: PAGE_ROWS, more: false, gate: costOf("list", { provider: provider ?? "unknown", types: only === undefined ? types : 1 }).ask ? "ask" : "open",
+  ...(provider === undefined ? {} : { provider }), types: only === undefined ? Math.max(1, types) : 1, saving: null, note: null
+})
 
 /** `rows` of the type the list shows (all, when it shows every type). */
 const shownOf = (model: ActorListModel, rows: ReadonlyArray<ActorRow>): ReadonlyArray<ActorRow> =>
   model.only === undefined ? rows : rows.filter((r) => r.type === model.only)
 
+const toggled = (marked: ReadonlyArray<ActorId>, a: ActorId): ReadonlyArray<ActorId> =>
+  marked.some((m) => same(m, a)) ? marked.filter((m) => !same(m, a)) : [...marked, { type: a.type, key: a.key }]
+
 /** The list's rules, host-free: the same transitions on the web and in the terminal. */
 export const reduce = (model: ActorListModel, message: ActorListMessage): ActorListModel => {
   if ((message._tag === "LoadedActors" || message._tag === "ArrivedActors") && model.only !== undefined)
     message = { ...message, rows: shownOf(model, message.rows) }
+  // (a key that acts clears the list's last word)
+  const m: ActorListModel = message._tag === "LoadedActors" || message._tag === "ArrivedActors" || message._tag === "LoadedDetails" || message._tag === "ChangedViewport" ? model : { ...model, note: null }
   switch (message._tag) {
     case "LoadedActors": {
-      if (!model.loaded) {
+      if (!m.loaded) {
         const rows = unique(message.rows)
         // (arrivals heard before the first page are pending only if the page does not have them)
-        const shown = new Set(rows.map((r) => `${r.type}\u0000${r.key}`))
-        const pending = model.pending.filter((r) => !shown.has(`${r.type}\u0000${r.key}`))
-        return { ...model, rows, pending, loaded: true, error: null, cursor: at(rows, 0) }
+        const shown = new Set(rows.map(idOf))
+        const pending = m.pending.filter((r) => !shown.has(idOf(r)))
+        return kept({ ...m, rows, pending, loaded: true, error: null, more: message.more ?? false })
       }
       // (a reload: rows already shown are updated where they are; new ones wait)
       const page = unique(message.rows)
-      const byId = new Map(page.map((r) => [`${r.type}\u0000${r.key}`, r]))
-      const rows = model.rows.map((r) => byId.get(`${r.type}\u0000${r.key}`) ?? r)
-      const known = new Set([...model.rows, ...model.pending].map((r) => `${r.type}\u0000${r.key}`))
-      const fresh = page.filter((r) => !known.has(`${r.type}\u0000${r.key}`))
-      return { ...model, rows, pending: [...model.pending, ...fresh], error: null }
+      const byId = new Map(page.map((r) => [idOf(r), r]))
+      const rows = m.rows.map((r) => byId.get(idOf(r)) ?? r)
+      const known = new Set([...m.rows, ...m.pending].map(idOf))
+      const fresh = page.filter((r) => !known.has(idOf(r)))
+      return kept({ ...m, rows, pending: [...m.pending, ...fresh], error: null, more: message.more ?? false })
     }
     case "FailedLoad":
-      return { ...model, loaded: true, error: message.message }
+      return { ...m, loaded: true, error: message.message }
     case "ArrivedActors": {
-      const known = new Set([...model.rows, ...model.pending].map((r) => `${r.type}\u0000${r.key}`))
+      const known = new Set([...m.rows, ...m.pending].map(idOf))
       const fresh: Array<ActorRow> = []
       for (const r of message.rows) {
-        const id = `${r.type}\u0000${r.key}`
+        const id = idOf(r)
         if (!known.has(id)) { known.add(id); fresh.push(r) }
       }
-      return fresh.length === 0 ? model : { ...model, pending: [...model.pending, ...fresh] }
+      return fresh.length === 0 ? m : { ...m, pending: [...m.pending, ...fresh] }
     }
-    case "MovedCursor":
-      return model.rows.length === 0 ? model : { ...model, cursor: at(model.rows, cursorIndex(model) + message.by) }
-    case "MovedToEdge":
-      return model.rows.length === 0 ? model : { ...model, cursor: at(model.rows, message.edge === "first" ? 0 : model.rows.length - 1) }
+    case "MovedCursor": {
+      const rows = visible(m)
+      return rows.length === 0 ? m : { ...m, cursor: at(rows, cursorIndex(m) + message.by) }
+    }
+    case "MovedToEdge": {
+      const rows = visible(m)
+      return rows.length === 0 ? m : { ...m, cursor: at(rows, message.edge === "first" ? 0 : rows.length - 1) }
+    }
     case "RequestedShowNew": {
-      if (model.pending.length === 0) return model
-      const rows = ordered([...model.rows, ...model.pending])
-      return { ...model, rows, pending: [], cursor: model.cursor ?? at(rows, 0) }
+      if (m.pending.length === 0) return m
+      return kept({ ...m, rows: ordered([...m.rows, ...m.pending]), pending: [] })
     }
     case "ChangedViewport":
-      return { ...model, viewport: Math.max(1, Math.floor(message.rows)) }
+      return { ...m, viewport: Math.max(1, Math.floor(message.rows)) }
+    case "ChangedQuery":
+      return kept({ ...m, query: message.text })
+    case "SortedBy": {
+      const s = m.sort ?? DEFAULT_SORT
+      // (a column chosen again turns its order; a new one starts as its natural order: activity and turn largest first)
+      const sort = s.by === message.by ? { by: s.by, desc: !s.desc } : { by: message.by, desc: message.by === "activity" || message.by === "turn" }
+      return kept({ ...m, sort })
+    }
+    case "AddedColumn": {
+      const path = message.path.trim()
+      if (!isStatePath(path)) return { ...m, note: copy.list.notAPath(path) }
+      return (m.columns ?? []).includes(path) ? m : { ...m, columns: [...(m.columns ?? []), path] }
+    }
+    case "RemovedColumn":
+      return { ...m, columns: (m.columns ?? []).filter((c) => c !== message.path) }
+    case "AppliedView":
+      return kept({ ...m, query: message.view?.q ?? "", columns: [...(message.view?.cols ?? [])], sort: message.view?.sort ?? DEFAULT_SORT })
+    case "ToggledMark": {
+      const f = focused(m)
+      return f === undefined ? m : { ...m, marked: toggled(m.marked ?? [], f) }
+    }
+    case "ClearedMarks":
+      return { ...m, marked: [] }
+    case "RequestedCompare": {
+      const marked = m.marked ?? []
+      if (marked.length !== 2) return { ...m, note: copy.list.compareTwo }
+      if (marked[0]!.type !== marked[1]!.type) return { ...m, note: copy.list.compareOneType }
+      return m
+    }
+    case "RequestedWrite":
+      return (m.marked ?? []).length === 0 && focused(m) === undefined && message.action !== "invoke" ? { ...m, note: copy.list.noRow } : m
+    case "RequestedAll":
+      // (the provider runs no query yet, S10 #251: the bulk targets only what is loaded and marked)
+      return { ...m, note: copy.list.loadAllToAct }
+    case "RequestedMore":
+      return m.more === true ? { ...m, limit: Math.min(MAX_ROWS, (m.limit ?? PAGE_ROWS) + PAGE_ROWS) } : m
+    case "LoadedDetails":
+      return kept({ ...m, details: { ...(m.details ?? {}), ...message.details } })
+    case "AcceptedCost":
+      return { ...m, gate: "open" }
+    case "DeclinedCost":
+      return { ...m, gate: "held" }
+    case "OpenedSave":
+      return { ...m, saving: m.saving ?? "" }
+    case "ChangedSaveName":
+      return m.saving === null || m.saving === undefined ? m : { ...m, saving: message.text }
+    case "SubmittedSave": {
+      if (m.saving === null || m.saving === undefined) return m
+      const problem = nameProblem(m.saving)
+      return problem === null ? m : { ...m, note: problem }
+    }
+    case "ClosedSave":
+      return { ...m, saving: null }
+    case "SavedView":
+      return { ...m, saving: null, note: copy.views.saved(message.name) }
+    case "FailedSave":
+      return { ...m, note: copy.views.failed(message.message) }
+    case "CopiedLink":
+      return { ...m, note: copy.views.copied }
+    case "FailedCopy":
+      return { ...m, note: copy.views.copyFailed(message.message) }
     case "RequestedLoad":
     case "RequestedOpen":
-      return model
+    case "RequestedCopyLink":
+      return m
   }
 }
+
+/** The list screen this list is, with its view: what a saved view and a link name. */
+export const screenOf = (model: ActorListModel): Screen =>
+  withView(model.only === undefined ? Screen.Actors({}) : Screen.ActorsOfType({ type: model.only }), listViewOf(model))
+
+/** The actors still to inspect for the view: the first `DETAIL_ROWS` loaded, less those read. */
+export const toInspect = (model: ActorListModel): ReadonlyArray<ActorId> => {
+  if (!needsDetail(model) || !inspectsHere(model)) return []
+  const have = model.details ?? {}
+  return model.rows.slice(0, DETAIL_ROWS).filter((r) => have[idOf(r)] === undefined).map((r) => ({ type: r.type, key: r.key }))
+}
+
+const VIEW_CHANGES = new Set(["ChangedQuery", "SortedBy", "AddedColumn", "RemovedColumn"])
 
 /** The actor list as a host-free `Logic`: a host adds its view (`Html.component(ActorListLogic)`,
  *  `OpenTui.component(ActorListLogic)`). Live arrivals run only while the list is the screen shown (`active`). */
 export const ActorListLogic = Component.define(ActorListDef).logic({
-  init: ($) => $.set(actorListInit($.props.rows, $.props.type)).run(LoadActors.make()),
-  onPropsChange: (props, previous) => props.rows !== previous.rows ? ActorListMessage.ChangedViewport({ rows: props.rows }) : undefined,
+  init: ($) => {
+    const model = actorListInit($.props.rows, $.props.type, $.props.view, $.props.provider, $.props.types?.length ?? 1)
+    return model.gate === "open" ? $.set(model).run(LoadActors.make({ limit: model.limit })) : model
+  },
+  onPropsChange: (props, previous) =>
+    JSON.stringify(viewOf(props.view)) !== JSON.stringify(viewOf(previous.view)) ? ActorListMessage.AppliedView(props.view === undefined ? {} : { view: props.view })
+      : props.rows !== previous.rows ? ActorListMessage.ChangedViewport({ rows: props.rows }) : undefined,
   update: ($, message) => {
-    const next = reduce($.model, message)
+    const before = $.model
+    const next = reduce(before, message)
+    // (the state the view needs, read once the rows are there)
+    const inspect = (m: ActorListModel) => {
+      const want = m.loaded ? toInspect(m) : []
+      return want.length === 0 ? null : InspectRows.make({ actors: want })
+    }
+    const viewChanged = VIEW_CHANGES.has(message._tag) && JSON.stringify(listViewOf(next)) !== JSON.stringify(listViewOf(before))
+    const told = (m: ActorListModel) => {
+      const v = listViewOf(m)
+      return ActorListEvents.ChangedView(v === undefined ? {} : { view: v })
+    }
     switch (message._tag) {
       case "RequestedLoad":
-        return $.set(next).run(LoadActors.make())
-      case "RequestedOpen": {
-        const c = $.model.cursor
-        return c === null || $.model.rows.length === 0 ? next : $.set(next).emit(ActorListEvents.Opened(c))
+        // (R reads by hand: where the list asks first, R is the answer)
+        return $.set({ ...next, gate: "open" }).run(LoadActors.make({ limit: next.limit }))
+      case "AcceptedCost":
+        return $.set(next).run(LoadActors.make({ limit: next.limit }))
+      case "RequestedMore":
+        return next.limit === before.limit ? next : $.set(next).run(LoadActors.make({ limit: next.limit }))
+      case "LoadedActors": {
+        const c = inspect(next)
+        return c === null ? next : $.set(next).run(c)
       }
-      default:
-        return next
+      case "RequestedOpen": {
+        const c = focused(before)
+        return c === undefined ? next : $.set(next).emit(ActorListEvents.Opened({ type: c.type, key: c.key }))
+      }
+      case "RequestedCompare": {
+        const marked = before.marked ?? []
+        return next.note === null && marked.length === 2
+          ? $.set(next).emit(ActorListEvents.Compared({ type: marked[0]!.type, key: marked[0]!.key, other: marked[1]!.key }))
+          : next
+      }
+      case "RequestedWrite": {
+        const marked = before.marked ?? [], f = focused(before)
+        const actors = marked.length > 0 ? marked : f === undefined ? [] : [{ type: f.type, key: f.key }]
+        return next.note !== null ? next : $.set(next).emit(ActorListEvents.RequestedWrite({ action: message.action, actors }))
+      }
+      case "SubmittedSave": {
+        if (next.note !== null || before.saving === null || before.saving === undefined) return next
+        const view = { name: before.saving.trim(), connection: $.props.connection ?? "local", screen: screenOf(before) }
+        return $.set(next).run(Command.map(SaveView.make({ view }), (r) =>
+          r._tag === "FailedViews" ? ActorListMessage.FailedSave({ message: r.message }) : ActorListMessage.SavedView({ name: view.name })))
+      }
+      case "RequestedCopyLink": {
+        const link = linkOf({ connection: $.props.connection ?? "local", screen: screenOf(before) })
+        return $.set(next).run(Command.map(CopyText.make({ text: `${$.props.origin ?? ""}${link}` }), (r) =>
+          r._tag === "Copied" ? ActorListMessage.CopiedLink() : ActorListMessage.FailedCopy({ message: r.message })))
+      }
+      default: {
+        const c = VIEW_CHANGES.has(message._tag) || message._tag === "AppliedView" ? inspect(next) : null
+        const withRead = c === null ? $.set(next) : $.set(next).run(c)
+        return viewChanged ? withRead.emit(told(next)) : c === null ? next : withRead
+      }
     }
   },
-  subscriptions: ({ props }) => [props.active && Subscription.make("arrivals", arrivals), props.active && Subscription.make("written", written)]
+  subscriptions: ({ props, model }) => {
+    // (where a listing wakes actors, the list reads again only by hand, C11)
+    const live = props.active && model.gate !== "ask" && model.gate !== "held"
+    const byHand = costOf("list", { provider: model.provider ?? "unknown", types: 1 }).continuous === false
+    return [live && Subscription.make("arrivals", arrivals), live && !byHand && Subscription.make("written", written)]
+  }
 })

@@ -23,7 +23,7 @@ const cursorLine = (text: string) => text.split("\n").filter((l) => l.includes("
 describe("first slice: the terminal console (OpenTuiPlay)", () => {
   it.effect("j, k, Return, Escape: open an actor and come back to it", () =>
     provided(Effect.gen(function*() {
-      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors()], width: 120, height: 30 })
+      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({})], width: 120, height: 30 })
       yield* play.expect(Locator.text(/create:a/)).toExist()
       assert.match(cursorLine(play.root.text()).join(""), /create:a/)
       yield* play.pressKey("j")
@@ -42,7 +42,7 @@ describe("first slice: the terminal console (OpenTuiPlay)", () => {
 
   it.effect("under 80×24 the console asks for a larger terminal", () =>
     provided(Effect.gen(function*() {
-      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors()], width: 120, height: 30 })
+      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({})], width: 120, height: 30 })
       yield* play.resize(70, 20)
       yield* play.expect(Locator.text(/smaller than 80×24/)).toExist()
       yield* play.resize(100, 30)

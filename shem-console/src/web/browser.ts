@@ -15,6 +15,29 @@ import { tabSession } from "./sessions.ts"
 import { sseEvents } from "./sse.ts"
 import { WebConsole } from "./views.ts"
 import { coreLayer } from "../core/services.ts"
+import { Clipboard, SavedViews, ViewStore } from "../core/saved-views.ts"
+import { Schema } from "effect"
+
+/** The saved views through the backend (`/console/views`, views-file.ts), and the browser's clipboard (C7). */
+const decodeViews = Schema.decodeUnknownEffect(SavedViews)
+const viewsAt = (init?: RequestInit) => Effect.tryPromise({
+  try: async () => {
+    const r = await fetch("/console/views", { credentials: "same-origin", cache: "no-store", ...init })
+    const text = await r.text()
+    if (!r.ok) throw new Error(text)
+    return JSON.parse(text) as unknown
+  },
+  catch: (e) => String((e as Error).message ?? e)
+}).pipe(Effect.flatMap((json) => decodeViews(json).pipe(Effect.mapError(String))))
+const hostLayer = Layer.mergeAll(
+  Layer.succeed(ViewStore, {
+    load: viewsAt(),
+    save: (views) => Effect.asVoid(viewsAt({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(views) }))
+  }),
+  Layer.succeed(Clipboard, {
+    write: (text) => Effect.tryPromise({ try: () => navigator.clipboard.writeText(text), catch: (e) => String((e as Error).message ?? e) })
+  })
+)
 
 /** A row of the page's tables is this tall, in pixels (the tokens' row height, which `style.ts` sets). */
 const ROW_PX = frame.row
@@ -33,7 +56,7 @@ const start = async () => {
     { start: session.start, connection: session.connection, connections, note: session.note, now: Date.now(), width: Math.floor(innerWidth / 8), height: Math.floor(innerHeight / ROW_PX) },
     document.getElementById("console")!
   ).pipe(
-    Layer.provide(coreLayer.pipe(Layer.provideMerge(client))),
+    Layer.provide(coreLayer.pipe(Layer.provideMerge(client), Layer.provide(hostLayer))),
     Layer.provide(AtomRegistry.layer),
     Layer.launch,
     Effect.runFork

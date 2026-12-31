@@ -23,7 +23,7 @@ const world = {
 describe("first slice: the actor detail", () => {
   it.effect("open, tab, back", () =>
     Effect.gen(function*() {
-      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors()], width: 120, height: 30 })
+      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors({})], width: 120, height: 30 })
       yield* play.expect(HtmlLocator.role("grid", { name: "Actors" })).toExist()
       // open: the second row (j, then Enter)
       yield* play.press("j")
@@ -49,7 +49,7 @@ describe("first slice: the actor detail", () => {
 
   it.effect("a key never created says so in place of the state", () =>
     Effect.gen(function*() {
-      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors(), Screen.Actor({ type: "counter", key: "create:gone" })], width: 120, height: 30 })
+      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors({}), Screen.Actor({ type: "counter", key: "create:gone" })], width: 120, height: 30 })
       yield* play.expect(Locator.text(/no actor "counter" with key "create:gone"/)).toExist()
     }).pipe(Effect.provide(worldLayer(world).pipe(Layer.provideMerge(TestHost.layer()))), Effect.scoped))
 

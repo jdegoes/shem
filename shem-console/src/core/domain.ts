@@ -157,6 +157,8 @@ export const ConnectionInfo = Schema.Struct({
    *  it (ticket 195). */
   identity: Schema.optional(Schema.Struct({ kind: Schema.Literals(["subject", "token", "user"]), name: Schema.String })),
   /** Whether this console may write here: absent means it may (writes still ask, and on production, a typed word). */
-  writes: Schema.optional(Schema.Boolean)
+  writes: Schema.optional(Schema.Boolean),
+  /** Its provider, where given (ticket 200): the cost notice (C11). Unknown when absent, until Shem reports it (#253). */
+  provider: Schema.optional(Schema.Literals(["memory", "sqlite", "effect-cluster", "cloudflare", "golem"]))
 })
 export type ConnectionInfo = typeof ConnectionInfo.Type

@@ -1,0 +1,132 @@
+/**
+ * The cost notice (C11, ticket 200): before a scan that wakes many actors, the console says how many requests it
+ * makes, and every continuous scan keeps to the provider's limits. One pure function, `costOf`, counts a scan on a
+ * provider, so the list's notice, the counts' refresh, the polling fallback and (as they land) S9's status, the check
+ * exporter and the agent's tools all say the same numbers.
+ *
+ * What each provider does (Shem's own code, read for this note):
+ *
+ * - **Cloudflare.** `GET /<actor>` lists the namespace's objects through the account REST API (one request per
+ *   10 000 objects) and then asks every object which actor it holds (`/name`), whatever its type and whatever the
+ *   page's size (`listActors` in `code/shem-cloudflare/src/shem-cloudflare.ts`). So each listing request wakes every
+ *   object of the namespace: a first page wakes as many as a whole listing does. An `inspect` wakes its one object.
+ * - **Golem.** A listing is one REST `workers/find` per page and wakes no agent (decision 502), past 10 000 agents it
+ *   answers 501 (the limit); an `inspect` wakes the agent and applies its queued update (decision 514), so polling
+ *   stays off there.
+ * - **Memory, SQLite, Cluster.** A listing reads the store, a page at a time; nothing wakes.
+ *
+ * The console reads every type it shows, a page of `PAGE` at a time: a listing is at least one request per type.
+ */
+import { copy } from "./copy.ts"
+import { BUDGET, type Budget, pollPlan, type Provider } from "./live.ts"
+
+/** The scans a connection runs, each continuous but the list's first read. */
+export const SCANS = ["list", "counts", "status", "exporter", "polling", "agent"] as const
+export type Scan = typeof SCANS[number]
+
+/** A listing's page, as the console asks for it (`GET /<actor>?limit=`). */
+export const PAGE_LIMIT = 1000
+/** How often the sidebar's counts read again (frame.ts's `ActorCounts`). */
+export const COUNTS_EVERY_MS = 30_000
+/** The most agents Golem's listing answers before it answers 501 (G:2035-2037). */
+export const GOLEM_LISTING_CAP = 10_000
+
+export interface CostContext {
+  readonly provider: Provider
+  /** The actor types the console reads. */
+  readonly types: number
+  /** The actors of each type, where known (a listing's or the counts' last answer); unknown otherwise. */
+  readonly actors?: ReadonlyArray<number> | undefined
+  /** The actors a scan reads one by one (S9's status, a poll's watched actors); the actors known, when not given. */
+  readonly watched?: number | undefined
+  /** The check exporter's checks, each a listing per run (C44). */
+  readonly checks?: number | undefined
+  /** The agent's tool: a listing, or one actor's inspect. */
+  readonly tool?: "list" | "inspect" | undefined
+  /** The polling fallback's budget (live.ts). */
+  readonly budget?: Budget | undefined
+}
+
+export interface Cost {
+  readonly scan: Scan
+  /** The requests one run sends; `null` where it cannot be counted before the actors are known. */
+  readonly requests: number | null
+  /** The actors (objects, agents) one run wakes; `null` where unknown ("every object"). */
+  readonly wakes: number | null
+  /** The requests a minute it sends while it runs on its own; `0` when it runs only by hand. */
+  readonly perMinute: number | null
+  /** Whether the console asks before it runs (it wakes actors). */
+  readonly ask: boolean
+  /** Whether it runs on its own here (else only by hand, R). */
+  readonly continuous: boolean
+  /** Whether it is refused here (past a limit, or a capability not served). */
+  readonly refused: boolean
+  /** What the notice says. */
+  readonly note: string
+}
+
+const wakesEach = (p: Provider) => p === "cloudflare"
+const pagesOf = (counts: ReadonlyArray<number> | undefined, types: number): number | null =>
+  counts === undefined ? null : counts.reduce((a, n) => a + Math.max(1, Math.ceil(n / PAGE_LIMIT)), 0) + Math.max(0, types - counts.length)
+const sum = (xs: ReadonlyArray<number> | undefined) => xs === undefined ? null : xs.reduce((a, b) => a + b, 0)
+
+/** One listing of every type: its requests, and on Cloudflare its wake-ups (each request wakes every object). */
+const listing = (c: CostContext): { readonly requests: number | null; readonly wakes: number | null; readonly capped: boolean } => {
+  const pages = pagesOf(c.actors, c.types)
+  const total = sum(c.actors)
+  const requests = pages ?? (c.types === 0 ? 0 : null)
+  if (wakesEach(c.provider)) return { requests, wakes: requests === null || total === null ? null : requests * total, capped: false }
+  return { requests, wakes: 0, capped: c.provider === "golem" && total !== null && total > GOLEM_LISTING_CAP }
+}
+
+/** What `scan` costs on `context`'s provider. */
+export const costOf = (scan: Scan, context: CostContext): Cost => {
+  const C = copy.cost
+  const p = context.provider
+  const base = { scan, ask: false, continuous: true, refused: false }
+  switch (scan) {
+    case "list": {
+      const l = listing(context)
+      if (l.capped) return { ...base, ...l, perMinute: 0, continuous: false, refused: true, note: C.golemCapped(GOLEM_LISTING_CAP) }
+      // (the list reads again after a write; on Cloudflare only by hand, each read waking every object)
+      return wakesEach(p)
+        ? { ...base, ...l, perMinute: 0, ask: true, continuous: false, note: C.list.cloudflare(context.types, l.requests, sum(context.actors)) }
+        : { ...base, ...l, perMinute: null, note: C.list.store(context.types, l.requests) }
+    }
+    case "counts": {
+      const l = listing(context)
+      if (l.capped) return { ...base, ...l, perMinute: 0, continuous: false, refused: true, note: C.golemCapped(GOLEM_LISTING_CAP) }
+      if (wakesEach(p)) return { ...base, ...l, perMinute: 0, ask: true, continuous: false, note: C.counts.byHand }
+      return { ...base, ...l, perMinute: l.requests === null ? null : l.requests * (60_000 / COUNTS_EVERY_MS), note: C.counts.polled(COUNTS_EVERY_MS / 1000, l.requests) }
+    }
+    case "status": {
+      // (S9, ticket 250: one read per actor; not served by any provider yet)
+      const n = context.watched ?? sum(context.actors)
+      return { ...base, requests: n, wakes: wakesEach(p) ? n : 0, perMinute: 0, ask: wakesEach(p), continuous: false, refused: true, note: C.status.notServed }
+    }
+    case "exporter": {
+      // (C44, ticket 227: each check a listing per run; not served yet)
+      const l = listing(context), checks = context.checks ?? 0
+      return {
+        ...base, requests: l.requests === null ? null : l.requests * checks, wakes: l.wakes === null ? null : l.wakes * checks,
+        perMinute: 0, ask: wakesEach(p), continuous: false, refused: true, note: C.exporter.notServed
+      }
+    }
+    case "polling": {
+      const n = context.watched ?? sum(context.actors) ?? 0
+      if (p === "golem") return { ...base, requests: 0, wakes: 0, perMinute: 0, continuous: false, refused: true, note: copy.liveData.golem }
+      const plan = pollPlan(n, context.budget ?? BUDGET)
+      if (plan._tag === "Refused") return { ...base, requests: n, wakes: wakesEach(p) ? n : 0, perMinute: 0, continuous: false, refused: true, note: copy.liveData.refused(plan.readsPerMinute, plan.budget) }
+      return { ...base, requests: n, wakes: wakesEach(p) ? n : 0, perMinute: plan.readsPerMinute, note: copy.liveData.polling(plan.everyMs / 1000) }
+    }
+    case "agent": {
+      if (context.tool === "inspect")
+        return { ...base, requests: 1, wakes: p === "cloudflare" || p === "golem" ? 1 : 0, perMinute: 0, ask: p === "golem", continuous: false, note: p === "golem" ? C.agent.golemInspect : C.agent.inspect }
+      const l = listing(context)
+      return { ...base, ...l, perMinute: 0, ask: wakesEach(p), continuous: false, refused: l.capped, note: l.capped ? C.golemCapped(GOLEM_LISTING_CAP) : C.agent.list(l.requests) }
+    }
+  }
+}
+
+/** Whether the list asks before its first read here: where its listing wakes actors. */
+export const asksBeforeListing = (provider: Provider | undefined): boolean => provider !== undefined && wakesEach(provider)

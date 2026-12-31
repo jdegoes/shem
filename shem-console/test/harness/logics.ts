@@ -34,7 +34,12 @@ export interface Entry {
 const size = (params: Readonly<Record<string, string>>) => ({ rows: Number(params.rows ?? 12), width: Number(params.width ?? 100) })
 
 export const ENTRIES = [
-  { name: "ActorList", logic: ActorListLogic, keys: listKeys, props: (p) => ({ active: true, ...size(p) }) },
+  {
+    // (ticket 200: `provider` the connection's, for the cost notice; no screen, so its model alone is printed, the
+    //  same fields on both hosts for parity)
+    name: "ActorList", logic: ActorListLogic, keys: listKeys,
+    props: (p) => ({ active: true, connection: "local", ...(p.provider === undefined ? {} : { provider: p.provider }), ...size(p) })
+  },
   {
     name: "ActorDetail", logic: ActorDetailLogic, keys: [...detailKeys, ...stateKeys], queries: ["detail"],
     props: (p) => ({ type: p.type ?? "counter", key: p.key ?? "", active: true, ...size(p) })

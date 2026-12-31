@@ -1,6 +1,9 @@
 // The system tier's `shem console`: the real command (node_modules/shem's bin, the CLI as a user runs it) over a
 // `shem dev` this fixture's caller started, with this package as the console ($SHEM_CONSOLE). Like dev, it is tied to
 // its owner (ticket 402; shem-dev.ts's `spawnTethered`): its process group holds the backend.
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { APP, descendants, PACKAGE, type Proc, procOf, SHEM_BIN, spawnTethered } from "./shem-dev.ts"
 import type { Dev } from "./shem-dev.ts"
 
@@ -19,7 +22,9 @@ export interface WebConsole {
 export const startWebConsole = async (dev: Pick<Dev, "url" | "token">, more: { readonly env?: Readonly<Record<string, string>> } = {}): Promise<WebConsole> => {
   const args = [SHEM_BIN, "console", "--web", "--json", "--app", APP, "--url", dev.url,
     ...(dev.token === undefined ? [] : ["-H", `Authorization: Bearer ${dev.token}`])]
-  const tethered = spawnTethered(args, { cwd: PACKAGE, env: { ...process.env, SHEM_CONSOLE: PACKAGE, ...more.env } })
+  // (its saved views in a folder of its own, removed when it stops: a test never writes the user's file, ticket 200)
+  const views = mkdtempSync(join(tmpdir(), "shem-console-views-"))
+  const tethered = spawnTethered(args, { cwd: PACKAGE, env: { ...process.env, SHEM_CONSOLE: PACKAGE, SHEM_CONSOLE_VIEWS: join(views, "console-views.json"), ...more.env } })
   const child = tethered.child
   let out = "", err = ""
   child.stdout!.on("data", (b) => { out += b })
@@ -32,6 +37,6 @@ export const startWebConsole = async (dev: Pick<Dev, "url" | "token">, more: { r
       if (line !== undefined) { clearTimeout(timer); resolve(JSON.parse(line) as { url: string; origin: string }) }
     })
   })
-  return { ...opened, pid: child.pid!, log: () => `${out}\n${err}`, stop: tethered.stop,
+  return { ...opened, pid: child.pid!, log: () => `${out}\n${err}`, stop: async () => { await tethered.stop(); rmSync(views, { recursive: true, force: true }) },
     recorded: () => ({ console: tethered.server, backend: descendants(child.pid!).map(procOf) }) }
 }

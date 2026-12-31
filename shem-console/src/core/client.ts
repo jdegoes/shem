@@ -15,6 +15,7 @@ import { AtomRegistry } from "effect/reactivity"
 import { connectionAtom, type ConnectionState } from "./atoms.ts"
 import { copy } from "./copy.ts"
 import { ActorDetail, ActorPage, Cancelled, Created, type EventScope, Receipt, ShemError, ShemEvent, TimerCancelled, type TimerRef } from "./domain.ts"
+import type { Provider } from "./live.ts"
 
 /** Where the client is connected, as the frame names it. */
 export interface Connection {
@@ -28,6 +29,9 @@ export interface Connection {
   readonly production?: boolean | undefined
   /** Whether its writes are off (the terminal's `--read-only`): `readOnly` refuses each without sending it. */
   readonly readOnly?: boolean | undefined
+  /** Its provider, as given (`--provider`, a connection's `provider`): the cost notice and what the list may read
+   *  (C11, ticket 200). Unknown when absent, until Shem reports it (#253). */
+  readonly provider?: Provider | undefined
 }
 
 export interface ShemClientShape {

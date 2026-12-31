@@ -29,7 +29,7 @@ const run = <A>(body: Effect.Effect<A, any, any>) => Effect.runPromise(body.pipe
 for (const [width, height] of [[80, 24], [120, 30], [140, 40]] as const) {
   test(`at ${width}×${height}: Actors, then an actor's State, in the frame's rows; split only at 140`, async () => {
     const { list, state } = await run(Effect.gen(function*() {
-      const f = yield* mountFrames({ width, height, start: [Screen.Actors()] })
+      const f = yield* mountFrames({ width, height, start: [Screen.Actors({})] })
       const list = yield* f.until((s) => s.includes("5 actors") && s.includes("connected"), "the list")
       yield* enter(f)
       const state = yield* f.until((s) => s.includes("State after turn"), "the State tab")
@@ -49,7 +49,7 @@ for (const [width, height] of [[80, 24], [120, 30], [140, 40]] as const) {
 
 test("the breadcrumb after a three-level drill-down, and back", async () => {
   const crumbs = await run(Effect.gen(function*() {
-    const f = yield* mountFrames({ width: 140, height: 40, start: [Screen.Actors()] })
+    const f = yield* mountFrames({ width: 140, height: 40, start: [Screen.Actors({})] })
     const out: Array<string> = []
     out.push(crumbLine(yield* f.until((s) => s.includes("5 actors"), "the list")))
     yield* f.press(":")
@@ -71,7 +71,7 @@ test("the breadcrumb after a three-level drill-down, and back", async () => {
 
 test("a resize from 140 to 100 and back: the split leaves and returns, each frame within the fit rule", async () => {
   const frames = await run(Effect.gen(function*() {
-    const f = yield* mountFrames({ width: 140, height: 40, start: [Screen.Actors(), Screen.Actor({ type: "cart", key: cart })] })
+    const f = yield* mountFrames({ width: 140, height: 40, start: [Screen.Actors({}), Screen.Actor({ type: "cart", key: cart })] })
     const wide = yield* f.until((s) => s.includes("State after turn") && s.includes("5 actors"), "the split")
     yield* f.resize(100, 40)
     const narrow = yield* f.until((s) => s.includes("State after turn") && !s.includes("5 actors"), "the detail alone")

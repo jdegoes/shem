@@ -25,7 +25,7 @@ const MODES: ReadonlyArray<ColourMode> = ["256", "16", "none"]
 
 /** Each screen: how to start on it, and the frame that says it is drawn. */
 const SCREENS: Record<Screen["_tag"], { readonly start: () => Screen; readonly drawn: RegExp }> = {
-  Actors: { start: () => Screen.Actors(), drawn: /5 actors/ },
+  Actors: { start: () => Screen.Actors({}), drawn: /5 actors/ },
   ActorsOfType: { start: () => Screen.ActorsOfType({ type: "cart" }), drawn: /2 actors/ },
   Actor: { start: () => Screen.Actor({ type: "cart", key: cart }), drawn: /turn \d+[\s\S]*owner-/ },
   Events: { start: () => Screen.Events(), drawn: /Waiting for the first event/ }

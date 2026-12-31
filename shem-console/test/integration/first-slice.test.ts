@@ -41,7 +41,7 @@ describe("first slice over shem dev", () => {
         assert.deepStrictEqual(page.actors.map((a) => a.key), yield* keysOf(type), type)
       }
       // and the console's list shows them all, newest activity first
-      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors()], width: 140, height: 40 })
+      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors({})], width: 140, height: 40 })
       yield* settledIo()
       yield* play.expect(HtmlLocator.role("grid", { name: "Actors" })).toHaveAttribute("aria-rowcount", "5")
       const all = [...yield* keysOf("counter"), ...yield* keysOf("cart")]
@@ -55,7 +55,7 @@ describe("first slice over shem dev", () => {
       const ours = yield* client().inspect("cart", key!)
       const theirs = JSON.parse(yield* Effect.promise(() => dev.shemAsync(["inspect", "cart", key!, "--json"]))) as Record<string, unknown>
       assert.deepStrictEqual({ ...ours }, theirs)
-      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors(), Screen.Actor({ type: "cart", key: key! })], width: 140, height: 40 })
+      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors({}), Screen.Actor({ type: "cart", key: key! })], width: 140, height: 40 })
       yield* settledIo()
       yield* play.expect(HtmlLocator.role("heading")).toHaveText(new RegExp(`cart ${key}`))
       yield* play.expect(Locator.text(/"owner": "owner-/)).toExist()

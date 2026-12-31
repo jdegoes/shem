@@ -26,5 +26,7 @@ export const PROPERTIES = [
   { name: "web timing", command: "SHEM_CONSOLE_FULL=1 vitest run --project web timing --silent=false", planted: "test/system/web/planted.walk.ts" },
   { name: "web on Firefox", command: "SHEM_CONSOLE_BROWSER=firefox vitest run --project web", planted: "test/system/web/planted.walk.ts" },
   { name: "web on WebKit", command: "SHEM_CONSOLE_BROWSER=webkit vitest run --project web", planted: "test/system/web/planted.walk.ts" },
-  { name: "tui timing", command: "node test/system/tui/run.mjs --timing", planted: "--only planted.frames.ts" }
+  { name: "tui timing", command: "node test/system/tui/run.mjs --timing", planted: "--only planted.frames.ts" },
+  // (ticket 200: the integration tier's full cases, the cost notice on a Miniflare through shem-cloudflare's harness)
+  { name: "integration (full)", command: "SHEM_CONSOLE_FULL=1 vitest run --project integration", planted: "test/integration/planted.test.ts" }
 ]

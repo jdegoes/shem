@@ -5,6 +5,7 @@
  */
 import { ActorDetailMessage } from "./actor-detail.ts"
 import { ActorListMessage } from "./actor-list.ts"
+import { CompareMessage } from "./compare.ts"
 import { GalleryMessage, TableMessage, TreeMessage } from "./components.ts"
 import { ConsoleMessage } from "./console.ts"
 import { EventTailMessage } from "./event-tail.ts"
@@ -14,6 +15,8 @@ import { QueryBarMessage } from "./query-bar.ts"
 /** The core's key names. `G` is Shift-g. */
 export type Key = "down" | "up" | "j" | "k" | "g" | "G" | "enter" | "escape" | "1" | "2" | "p" | "n" | "R" | ":" | "q" | "tab" | "o" | "a" | "sidebar"
   | "space" | "h" | "l" | "]" | "[" | "y" | "-"
+  // (ticket 200: the Actors screen's)
+  | "d" | "r" | "b" | "e" | "f" | "H" | "x" | "c" | "/" | "*"
 
 export interface Row<Msg> {
   readonly key: Key
@@ -30,7 +33,27 @@ export const listKeys: ReadonlyArray<Row<ActorListMessage>> = [
   { key: "G", message: ActorListMessage.MovedToEdge({ edge: "last" }) },
   { key: "enter", message: ActorListMessage.RequestedOpen() },
   { key: "n", message: ActorListMessage.RequestedShowNew() },
-  { key: "R", message: ActorListMessage.RequestedLoad() }
+  { key: "R", message: ActorListMessage.RequestedLoad() },
+  // (ticket 200: marks, the comparison, the write keys on the marked rows or the focused one, and all matching)
+  { key: "space", message: ActorListMessage.ToggledMark() },
+  { key: "d", message: ActorListMessage.RequestedCompare() },
+  { key: "r", message: ActorListMessage.RequestedWrite({ action: "retry" }) },
+  { key: "b", message: ActorListMessage.RequestedWrite({ action: "rewind" }) },
+  { key: "e", message: ActorListMessage.RequestedWrite({ action: "edit" }) },
+  { key: "f", message: ActorListMessage.RequestedWrite({ action: "fork" }) },
+  { key: "H", message: ActorListMessage.RequestedWrite({ action: "hold" }) },
+  { key: "x", message: ActorListMessage.RequestedWrite({ action: "cancel" }) },
+  { key: "c", message: ActorListMessage.RequestedWrite({ action: "invoke" }) },
+  { key: "*", message: ActorListMessage.RequestedAll() }
+]
+
+/** The comparison's keys: its rows scroll. */
+export const compareKeys: ReadonlyArray<Row<CompareMessage>> = [
+  { key: "down", message: CompareMessage.Scrolled({ by: 1 }) },
+  { key: "j", message: CompareMessage.Scrolled({ by: 1 }) },
+  { key: "up", message: CompareMessage.Scrolled({ by: -1 }) },
+  { key: "k", message: CompareMessage.Scrolled({ by: -1 }) },
+  { key: "R", message: CompareMessage.Refreshed() }
 ]
 
 export const detailKeys: ReadonlyArray<Row<ActorDetailMessage>> = [

@@ -913,7 +913,8 @@ Every screen sits in one frame. The top bar holds the connection (with
 a production band, and a lock when its writes are off), the breadcrumb,
 whose parts are links, the live indicator and the user menu. The live
 indicator says `● live`, `○ paused` or `◐ stale` (Shem stopped
-answering), and when the console last heard from Shem. The sidebar lists
+answering), or `◌ connecting` before Shem first answers, and when the
+console last heard from Shem. The sidebar lists
 Actors and each type with its count, and Events. Checks and Jobs are
 listed as not served until Shem has them. The status bar names the
 connection and what it serves, when the view last updated, and the
@@ -938,6 +939,50 @@ an actor opens beside the list; narrower, it takes the list's place, and
 Esc brings the list back with its cursor. Below 1 200 px wide the
 breadcrumb and search fold behind `⋯`, and the agent panel opens over
 the content.
+
+### The Actors list, saved views and the cost notice
+
+The web console's list reads a page of 1 000 actors a type, newest
+activity first, and holds 10 000 at most. A header's button sorts by
+its column, and the column field adds a `state.<path>` column:
+
+| Key | Does (web list) |
+| --- | --- |
+| `/` | the query field (`type:cart turn>3`); Enter applies it |
+| Space | mark the row under the cursor |
+| `x`, `*` | clear the marks, mark every row loaded |
+| `d` | compare the two marked rows (one type), path by path |
+| `c` | New actor, when no row is focused |
+| `r`, `b`, `e`, `f`, `H` | retry, rewind, edit, fork, hold the row |
+
+The write dialogs are not in the console yet: those keys name the write
+and send nothing. With rows marked, "All N matching" reads "load all to
+act" until Shem filters a listing, and status, version and open
+receipts read "not served" until Shem serves them. Beside an open
+actor, the list keeps the mark, type, key, turn and state columns.
+
+A view is the list's query, columns and sort, and its link says all
+three. "Save view" names it, and the sidebar lists the views saved on
+the connection, each opening its list. "Copy link" copies the address:
+
+```text
+http://127.0.0.1:53114/?q=type%3Acart&cols=state.owner&sort=key&connection=local
+```
+
+The console's server keeps the views in `console-views.json` beside
+the saved connections (`~/.config/shem`), or the file
+`$SHEM_CONSOLE_VIEWS` names, readable by you alone.
+
+Before a scan that wakes many actors, the console says what it costs.
+On Cloudflare every listing request wakes each Durable Object of the
+namespace, so the list asks first ("List them" or "Not now", with the
+count of requests and wake-ups), then reads again only when you press
+`R`. The sidebar's counts don't refresh on their own there. On Golem a
+listing wakes no agent, but stops at 10 000 agents, and the list never
+inspects a row, since that wakes the agent. Memory, SQLite and Cluster
+wake nothing, so nothing asks. Until Shem reports its provider, name
+it on the connection: `"provider": "cloudflare"` in a
+`$SHEM_CONSOLE_CONNECTIONS` entry.
 
 The console reads the inspection routes only (`GET /<actor>`,
 `GET /<actor>/<key>`, `GET /?events`; see
@@ -1049,8 +1094,9 @@ nothing.
 The terminal console draws one frame around every view:
 
 - **Header, first row:** the connection's name and URL, `writes off`
-  when its writes are off, the live word (`● live`, `○ paused` or
-  `◐ stale`), a job's progress when a job service answers, and the
+  when its writes are off, the live word (`● live`, `○ paused`,
+  `◐ stale`, or `◌ connecting` before Shem first answers), a job's
+  progress when a job service answers, and the
   connection's state.
 - **Header, second row:** the focused view's five most useful keys,
   then `: view`, `a agent` and `q quit`. On a narrow terminal the view's

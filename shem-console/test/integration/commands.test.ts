@@ -37,7 +37,7 @@ describe("copy as command: the screens' commands", () => {
   })
 
   it("the list's commands list each type's actors, as the list shows them", () => {
-    const lines = commandsFor(Screen.Actors(), connection())
+    const lines = commandsFor(Screen.Actors({}), connection())
     assert.strictEqual(lines.length, dev.types.length)
     for (const [i, type] of dev.types.entries()) {
       const out = JSON.parse(sh(`${lines[i]} --json`)) as { actors: ReadonlyArray<{ key: string }> }

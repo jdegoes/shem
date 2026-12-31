@@ -10,6 +10,7 @@ import { copy } from "../core/copy.ts"
 import { parseOptions, UsageError } from "../core/options.ts"
 import { start } from "./server.ts"
 import { EnvError, webOptionsOf } from "./sessions.ts"
+import { viewsFile } from "./views-file.ts"
 
 const main = async () => {
   let options, web
@@ -21,7 +22,7 @@ const main = async () => {
     throw e
   }
   let running
-  try { running = await start({ ...options, ...web }) } catch (e) {
+  try { running = await start({ ...options, ...web, viewsFile: viewsFile(process.env) }) } catch (e) {
     console.error(copy.web.process.couldNotListen((e as Error).message))
     process.exit(3)
   }

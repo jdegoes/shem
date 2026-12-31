@@ -26,7 +26,7 @@ afterAll(async () => { await dev?.stop() }, 30_000)
   const carts = () => (JSON.parse(dev.shem(["actors", "cart", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key)
 
   const walk = (width: number, height: number) => Effect.gen(function*() {
-    const app = yield* OpenTuiTest.mount(TuiConsole, { start: [Screen.Actors()], width, height }, { width, height })
+    const app = yield* OpenTuiTest.mount(TuiConsole, { start: [Screen.Actors({})], width, height }, { width, height })
     const until = function*(test: (frame: string) => boolean, what: string) {
       for (let i = 0; i < 200; i++) {
         yield* app.settle
@@ -100,7 +100,7 @@ afterAll(async () => { await dev?.stop() }, 30_000)
 
   test("under 80 columns the console asks for a larger terminal", async () => {
   const small = await Effect.runPromise(Effect.gen(function*() {
-    const app = yield* OpenTuiTest.mount(TuiConsole, { start: [Screen.Actors()], width: 79, height: 24 }, { width: 79, height: 24 })
+    const app = yield* OpenTuiTest.mount(TuiConsole, { start: [Screen.Actors({})], width: 79, height: 24 }, { width: 79, height: 24 })
     yield* app.settle
     return yield* app.render
   }).pipe(Effect.provide(clientLayer({ url: dev.url, types: ["counter", "cart"], headers: dev.headers })), Effect.scoped))

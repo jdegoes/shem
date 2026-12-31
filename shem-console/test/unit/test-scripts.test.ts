@@ -25,9 +25,10 @@ describe("the test scripts", () => {
     assert.match((TEST as Array<Tier>)[3]!.command, /^node test\/system\/tui\/run\.mjs$/)
   })
 
-  it("npm run properties' tiers: the full budgets, the timing budgets, Firefox and WebKit", () => {
+  it("npm run properties' tiers: the full budgets, the timing budgets, Firefox and WebKit, the full integration", () => {
     const tiers = PROPERTIES as Array<Tier>
-    assert.deepStrictEqual(tiers.map((t) => t.name), ["unit (full budgets)", "web timing", "web on Firefox", "web on WebKit", "tui timing"])
+    assert.deepStrictEqual(tiers.map((t) => t.name), ["unit (full budgets)", "web timing", "web on Firefox", "web on WebKit", "tui timing", "integration (full)"])
+    assert.match(tiers[5]!.command, /SHEM_CONSOLE_FULL=1 vitest run --project integration/)
     assert.match(tiers[0]!.command, /SHEM_CONSOLE_FULL=1 vitest run --project unit/)
     assert.match(tiers[2]!.command, /SHEM_CONSOLE_BROWSER=firefox/)
     assert.match(tiers[3]!.command, /SHEM_CONSOLE_BROWSER=webkit/)

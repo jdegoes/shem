@@ -36,7 +36,7 @@ describe("untrusted text in the terminal's views (#337)", () => {
   it.effect("the list, the State tab, the Events tab and the tail draw the escaped form, never the raw one", () =>
     provided(Effect.gen(function*() {
       const play = yield* OpenTuiPlay.make(TuiConsole, {
-        start: [Screen.Actors()], width: 140, height: 40,
+        start: [Screen.Actors({})], width: 140, height: 40,
         connection: { name: `prod\x1b]0;x\x07\u202e`, url: "http://127.0.0.1:1", types: ["order"], production: true }
       })
       yield* play.expect(Locator.text(/o-1\\x1b\]0;pwned\\x07/)).toExist()
@@ -57,7 +57,7 @@ describe("untrusted text in the terminal's views (#337)", () => {
 
   it.effect("y copies the command the State tab prints, escaped: no raw byte of the data reaches the clipboard", () =>
     provided(Effect.gen(function*() {
-      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors(), Screen.Actor({ type: "order", key: HOSTILE, tab: "state" })], width: 140, height: 40 })
+      const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({}), Screen.Actor({ type: "order", key: HOSTILE, tab: "state" })], width: 140, height: 40 })
       yield* play.expect(Locator.text(/State after turn|turn 3/)).toExist()
       yield* play.pressKey("y")
       const host = yield* TestOpenTuiEvents.TestOpenTuiHost

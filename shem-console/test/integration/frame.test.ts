@@ -65,7 +65,7 @@ describe("the frame over shem dev and the web backend", () => {
       const { cookie, listed } = yield* Effect.promise(() => session(shopWeb))
       const connection = listed[0]!
       assert.deepStrictEqual(connection.types, shop.types)
-      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors()], connection, width: 180, height: 40 })
+      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors({})], connection, width: 180, height: 40 })
       yield* settledIo()
       let total = 0
       for (const type of shop.types) {
@@ -87,7 +87,7 @@ describe("the frame over shem dev and the web backend", () => {
       const want = copy.frame.identity.token(yield* Effect.promise(() => fingerprint(gated.token!)))
       assert.deepStrictEqual(connection.identity, { kind: "token", name: want })
       assert.notInclude(JSON.stringify(listed), gated.token!)
-      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors()], connection, width: 180, height: 40 })
+      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors({})], connection, width: 180, height: 40 })
       yield* settledIo()
       yield* play.expect(HtmlLocator.role("button", { name: copy.web.frame.userMenu(want) })).toExist()
       yield* play.click(HtmlLocator.role("button", { name: copy.web.frame.userMenu(want) }))
@@ -105,7 +105,7 @@ describe("the frame over shem dev and the web backend", () => {
       const { cookie, listed } = yield* Effect.promise(() => session(shopWeb))
       const jobs = yield* Effect.promise(() => fetch(`${shopWeb.origin}/console/jobs`, { headers: { cookie } }))
       assert.strictEqual(jobs.status, 501, "the backend serves no jobs")
-      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors()], connection: listed[0]!, width: 180, height: 40 })
+      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors({})], connection: listed[0]!, width: 180, height: 40 })
       yield* settledIo()
       assert.strictEqual(entryText(play, "jobs"), `${copy.frame.sidebar.jobs}${copy.frame.sidebar.notServed}`)
       assert.strictEqual(play.root.all(Locator.className("job")).length, 0, "no job chip")

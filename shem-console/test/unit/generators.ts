@@ -356,7 +356,7 @@ export const routes: Gen<typeof ROUTE_CLASSES[number], Route> = {
     const type = ["counter", "cart", "order"][seed % 3]!
     const plainKey = actorRefs.of(seed % 2 === 0 ? "create" : "arg", seed).key
     switch (cls) {
-      case "list": return { connection, screen: Screen.Actors() }
+      case "list": return { connection, screen: Screen.Actors({}) }
       case "type-list": return { connection, screen: Screen.ActorsOfType({ type: seed % 2 === 0 ? type : `odd/type ?#%${seed}` }) }
       case "events": return { connection, screen: Screen.Events() }
       case "actor-state": return { connection, screen: Screen.Actor({ type, key: plainKey }) }
