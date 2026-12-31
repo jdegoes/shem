@@ -12,11 +12,10 @@
 // passing and be reported not caught.
 // Run after `npm run build`: node test/compose-order-mutants.mjs [--check] [log dir]. Exits 1 when one is not caught
 // or does not apply, 2 when the control fails.
-import { readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { runBatch } from "./mutant-run.mjs"
+import { checkEdits, runBatch } from "./mutant-run.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const test = "dist/test/compose-more.js"
@@ -36,12 +35,8 @@ const mutants = [
   { name: "self-test-map", target: "C2", file: test, edits: [["assert.equal(yield* shown({ item: \"tea\" }), \"$3\");", "assert.equal(yield* shown({ item: \"tea\" }), \"$4\");"]], expect: "C2 caviar: near fails last, its error", selfTest: true }
 ]
 const args = process.argv.slice(2)
-if (args.includes("--check")) {
-  const stale = mutants.filter((m) => m.edits.some(([from]) => readFileSync(join(root, m.file), "utf8").split(from).length !== 2)).map((m) => m.name)
-  if (stale.length > 0) { console.log(`not ok - compose-order mutants: not found once (the code changed): ${stale.join(", ")}`); process.exit(1) }
-  console.log(`ok - compose-order mutants: each of ${mutants.length} applies once`)
-  process.exit(0)
-}
+// (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
+if (args.includes("--check")) process.exit(checkEdits({ title: "compose-order mutants", root, mutants }))
 const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `compose-order-mutants-${process.pid}`)
 // (each mutant's exact set of failing checks, as a locked run of this batch prints it: test/mutant-run.mjs, ticket
 // 171)

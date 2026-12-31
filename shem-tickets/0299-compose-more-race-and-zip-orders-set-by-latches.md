@@ -93,3 +93,8 @@ No exact sets are on record: the landing verdict records them.
   margins of the same shape: none. `test/compose-actors.ts` line 54
   sleeps 20 ms as "the call has started" before interrupting it, a
   different shape, proposed as a ticket of its own.
+- 2026-12-31 (on main, after af40273d5): core's `mutant-check.mjs`
+  failed on `test/compose-order-mutants.mjs`, whose `--check` counted
+  its edits itself (`.split(from)`). It now answers `--check` through
+  the core's `checkEdits` (ticket 315's rule, as 147's follow-up
+  2fc6f3872 did); its runs were already `runBatch`'s.
