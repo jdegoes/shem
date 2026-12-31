@@ -53,6 +53,7 @@
     "cli-deploy-golem": {"oks": 14, "wall": 4, "cpu": 3, "kind": "cpu", "deadline": 204},
     "cli-rollback": {"oks": 8, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 204},
     "cli-doctor": {"oks": 11, "wall": 5, "cpu": 5, "kind": "cpu", "deadline": 204},
+    "cli-console": {"oks": 2, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 60},
     "cli-output": {"oks": 8, "wall": 3, "cpu": 3, "kind": "cpu", "deadline": 204},
     "cli-skill": {"oks": 5, "wall": 10, "cpu": 6, "kind": "cpu", "deadline": 204},
     "cli-defect-log": {"oks": 3, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 204},

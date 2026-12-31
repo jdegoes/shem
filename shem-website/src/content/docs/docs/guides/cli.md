@@ -1113,7 +1113,9 @@ console's local server, which:
 `--port n` picks the web console's port (default: a free one), and
 `--json` prints `{"url", "origin", "port"}` instead of the line. The
 console is its own package, `shem-console` (Effect UI); `shem console`
-finds it beside your project (`$SHEM_CONSOLE` names its folder). The
+finds it beside your project (`$SHEM_CONSOLE` names its folder; set
+to a folder with no package in it, the command fails and names that
+folder, with no other place tried). The
 terminal console runs on Bun 1.3.14 or later, since OpenTUI needs FFI;
 without Bun, use `--web`. It draws by palette index, so your terminal's
 theme applies. It reads `$COLORTERM` and `$TERM` for 256 colours or 16,

@@ -39,6 +39,15 @@ const productionFlag = Flag.Boolean("production").pipe(Flag.withDescription("the
 const noColorFlag = Flag.Boolean("no-color").pipe(Flag.withDescription("the terminal console: no colour (as $NO_COLOR)"), Flag.withoutNegation, Flag.withDefault(false))
 const linkArg = Argument.String("link").pipe(Argument.withDescription("the view to open, a deep link: /, /events, /actors/<type>/<key>?tab=events, each with ?connection=<name>"), Argument.optional)
 
+/** Why no shem-console package was found (ticket 400): `$SHEM_CONSOLE` set names the folder it was given and the file
+ *  it looked for, quoted, so a wrong `$SHEM_CONSOLE` is told from a missing install; unset or empty, how to install it.
+ *  A folder given is the only place looked in: there is no fallback. */
+export const consoleMissing = (env: Readonly<Record<string, string | undefined>>): string => {
+  const given = env.SHEM_CONSOLE
+  if (given === undefined || given === "") return "shem-console is not installed: npm install shem-console (or give its folder in $SHEM_CONSOLE)"
+  return `$SHEM_CONSOLE names ${JSON.stringify(resolve(given))}, which holds no shem-console package (no ${JSON.stringify(join(resolve(given), "package.json"))})`
+}
+
 /** The shem-console package's folder, or undefined. */
 export const consolePackage = (env: Readonly<Record<string, string | undefined>>, cwd: string): string | undefined => {
   const given = env.SHEM_CONSOLE
@@ -76,7 +85,7 @@ export const consoleCommand = Command.make("console", {
   if (web && readOnly) return yield* mistake("--read-only is the terminal console's for now: the web console's writes follow its connection")
   const pkg = consolePackage(process.env, process.cwd())
   if (pkg === undefined)
-    return yield* mistake("shem-console is not installed: npm install shem-console (or give its folder in $SHEM_CONSOLE)")
+    return yield* mistake(consoleMissing(process.env))
   // (the terminal console with nowhere named to go opens a saved connection: no module or URL is needed)
   const shemUrl = yield* Config.option(Config.String("SHEM_URL")).pipe(Effect.orElseSucceed(() => Option.none<string>()))
   const saved = !web && Option.isNone(shared.url) && Option.isNone(shared.target) && Option.isNone(shemUrl)

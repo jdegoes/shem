@@ -2978,6 +2978,9 @@ shem skill --path                              # the skill for coding agents' fo
   in `$SHEM_CONSOLE_HEADERS`, never on a command line. The package is found
   at `$SHEM_CONSOLE`, else as `shem-console` from the working folder,
   else beside Shem in a checkout; Bun at `$SHEM_CONSOLE_BUN`, else `bun`.
+  A `$SHEM_CONSOLE` folder with no `package.json` is the only place
+  looked in: the command fails (exit 2), naming the variable, the
+  folder and the file it looked for, quoted (ticket 400).
   Keys: `j`/`k` or the arrows move, `g`/`G` the ends, Enter opens, `1`
   and `2` the tabs, `R` reads again, `p` pauses the tail, `n` shows the
   actors arrived since the list loaded, `:` the palette (`actors`,
