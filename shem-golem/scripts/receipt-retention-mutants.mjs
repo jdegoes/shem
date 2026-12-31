@@ -1,5 +1,6 @@
-// The server mutants of scripts/receipt-retention.mjs's ticket 32 checks, each applied to src/shem-golem.ts in place
-// (by hand, before a build and deploy; `git checkout src/shem-golem.ts` puts the source back). Each must fail its check:
+// The server mutants of scripts/receipt-retention.mjs's ticket 32 checks, each applied to src/shem-golem.ts (or the
+// file it names) in a private copy of the package, where the caller's command (a build, a deploy and the check) runs;
+// the package's own source is never edited (ticket 329: core's runOnCopy). Each must fail its check:
 // - `lapsed-no-leave`: a reader's port told its record is gone sends no `leave` (receipt-retention-reader-lapsed: no
 //   leave in the record's oplog, or with deletion on the record kept);
 // - `router-lost-interrupted`: a router told so mid-stream ends `{"interrupted":true}` (receipt-retention-router-lapsed:
@@ -268,8 +269,11 @@
 //   Each leaves the other component's table at the defaults, so it fails exactly the checks that read the bounds
 //   (`exact`): same-key.mjs's GSK4 (the window of 2 not kept, the evicted key heard again), GSK9 both ways (an end
 //   of more than 256 bytes kept, not "ran") and GSK10 (an actor's request first sent below the watermark run).
-//   node scripts/receipt-retention-mutants.mjs <mutant>
+//   node scripts/receipt-retention-mutants.mjs <mutant> -- <command ...>   runs the command in a copy with it applied
 import { readFileSync, writeFileSync } from "node:fs"
+import { dirname, join, relative } from "node:path"
+import { fileURLToPath } from "node:url"
+import { applied, checkEdits, runOnCopy } from "../../shem/test/mutant-run.mjs"
 
 const MUTANTS = {
   "inbox-moved-empty": ["    snapshot: Snapshot.ref<InboxState>()", "    snapshot: Snapshot.strategy({ save: (r: any) => Ref.get(r), restore: (x: any) => Ref.make({ ...x, elements: [], end: undefined, kept: undefined, keptUntil: undefined } as InboxState) }) as never"],
@@ -593,14 +597,11 @@ const name = process.argv[2]
 // (`--check`: every mutant's line is found exactly once in its file, so none fails to apply mid-suite as
 // one did when the function it named gained an argument: run in test.sh's setup part, without a server)
 if (name === "--check") {
-  // (a mutant's edits, its first and any more it lists fourth, each found once in turn)
-  const applies = ([from, to, at, more]) => {
-    let src = readFileSync(new URL(at ?? "../src/shem-golem.ts", import.meta.url), "utf8")
-    for (const [f, t] of [[from, to], ...(more ?? [])]) { if (src.split(f).length !== 2) return false; src = src.replace(f, t) }
-    return true
-  }
-  const stale = Object.entries(MUTANTS).filter(([, m]) => !applies(m)).map(([n]) => n)
-  if (stale.length > 0) { console.log(`not ok - receipt-retention-mutants: not found once (the source changed): ${stale.join(", ")}`); process.exit(1) }
+  // (a mutant's edits, its first and any more it lists fourth, each found once in turn, in the file it names relative
+  // to this script, as it is applied below: the core's shared check, `checkEdits`, ticket 315)
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..")
+  const asMutant = ([n, [from, to, at, more]]) => ({ name: n, file: relative(root, fileURLToPath(new URL(at ?? "../src/shem-golem.ts", import.meta.url))), edits: [[from, to], ...(more ?? [])] })
+  if (checkEdits({ title: "receipt-retention-mutants", root, mutants: Object.entries(MUTANTS).map(asMutant) }) !== 0) process.exit(1)
   const inexact = Object.keys(JUDGED).filter((n) => !Object.hasOwn(JUDGED[n], "exact"))
   if (inexact.length > 0) { console.log(`not ok - receipt-retention-mutants: no exact set (an array, or null while no run is recorded): ${inexact.join(", ")}`); process.exit(1) }
   const unjudged = Object.keys(MUTANTS).filter((n) => JUDGED[n] === undefined)
@@ -661,9 +662,13 @@ if (m === undefined) { console.error(`a mutant: ${Object.keys(MUTANTS).join(", "
 const file = new URL(m[2] ?? "../src/shem-golem.ts", import.meta.url)
 const source = readFileSync(file, "utf8")
 let mutated = source
-for (const [from, to] of [[m[0], m[1]], ...(m[3] ?? [])]) {
-  if (mutated.split(from).length !== 2) { console.error(`${name}: its line is not found once (the source changed)`); process.exit(1) }
-  mutated = mutated.replace(from, to)
+{
+  const made = applied(mutated, [[m[0], m[1]], ...(m[3] ?? [])])
+  if (made.why !== undefined) { console.error(`${name}: its line is ${made.why} (the source changed)`); process.exit(1) }
+  mutated = made.text
 }
-writeFileSync(file, mutated)
-console.log(`applied ${name}`)
+// (never in place, ticket 329: the command runs in a private copy of the package holding the edit)
+const at = process.argv.indexOf("--")
+if (at === -1 || at === process.argv.length - 1) { console.error(`usage: node scripts/receipt-retention-mutants.mjs ${name} -- <command ...>: the command runs in a private copy of the package with ${name} applied; a mutant is never applied in place (ticket 329)`); process.exit(2) }
+const pkg = join(dirname(fileURLToPath(import.meta.url)), "..")
+process.exit(runOnCopy(pkg, `golem-${name}`, new Map([[relative(pkg, fileURLToPath(file)), mutated]]), process.argv.slice(at + 1)))

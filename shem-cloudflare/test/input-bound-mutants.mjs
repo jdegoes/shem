@@ -1,5 +1,5 @@
 // The mutants of Cloudflare's input bound (ticket 111), each judged by test/input-bound.mjs run on a private copy of
-// this package's `src` (`.mut-input-bound/<label>/src`; `node_modules` resolved from the package above it;
+// this package's `src` (core's `privateCopy`, under the temp folder, ticket 329; the package's `node_modules` linked in;
 // SHEM_INPUT_BOUND_SRC), which goes after its run, the folder with the last:
 // - port-not-applies: the Worker's port does not say it tells each element applied, so its caller sends as its input
 //   comes (IBCF1: the caller takes past the bound).
@@ -20,6 +20,7 @@ import { spawnSync } from "node:child_process"
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { applied, checkEdits, privateCopy } from "../../shem/test/mutant-run.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const HOST = "src/shem-cloudflare.ts"
@@ -34,21 +35,22 @@ const mutants = [
   { name: "fn-input-applied-stored", check: "IBCF3", expect: past, edits: [[HOST,
     "if (stream !== undefined && !stream.startsWith(\"~fin/\")) this.streamApplied(stream, o.seq!)", "if (stream !== undefined) this.streamApplied(stream, o.seq!)"]] }
 ]
+// (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
+if (process.argv.includes("--check")) process.exit(checkEdits({ title: "cloudflare input-bound mutants", root, mutants }))
 
 let wrong = false, harness = false
 const say = (line) => console.log(line)
 const runOn = (label, edits, only) => {
-  const copy = join(root, ".mut-input-bound", label)
-  rmSync(copy, { recursive: true, force: true })
-  mkdirSync(copy, { recursive: true })
+  // (a copy of its own under the temp folder, removed alone: ticket 329)
+  const own = privateCopy(root, `input-bound-${label}`, ["src"])
+  const copy = own.copy
   try {
-    cpSync(join(root, "src"), join(copy, "src"), { recursive: true })
+    // (each file's edits in order, the core's `applied`, as `--check` checks them: ticket 315)
     const files = new Map()
-    for (const [file, from, to] of edits) {
-      const text = files.get(file) ?? readFileSync(join(copy, file), "utf8")
-      const at = text.indexOf(from)
-      if (at < 0 || text.indexOf(from, at + 1) >= 0) return { harness: `the edit of ${file} does not apply once: ${JSON.stringify(from)}` }
-      files.set(file, text.replace(from, to))
+    for (const file of new Set(edits.map(([f]) => f))) {
+      const made = applied(readFileSync(join(copy, file), "utf8"), edits.filter(([f]) => f === file).map(([, from, to]) => [from, to]))
+      if (made.why !== undefined) return { harness: `the edit of ${file} does not apply once: ${made.why}` }
+      files.set(file, made.text)
     }
     for (const f of edits.length === 0 ? [HOST] : [...files.keys()]) {
       const text = files.get(f) ?? readFileSync(join(copy, f), "utf8")
@@ -61,7 +63,7 @@ const runOn = (label, edits, only) => {
     if (r.error !== undefined) return { harness: r.error.message }
     if (!out.includes(`shem-mutant-mark ${label}`)) return { harness: "its edited source was not loaded (no mark)" }
     return { out }
-  } finally { rmSync(copy, { recursive: true, force: true }) }
+  } finally { own.remove() }
 }
 /** The `not ok` block of check `name` (its line and the indented lines under it), or undefined when it passed. */
 const failure = (out, name) => {
@@ -85,5 +87,4 @@ for (const m of mutants) {
   else if (!m.expect.test(f)) { say(`not ok - input-bound-mutant ${m.name}: ${m.check} failed, not in its own words:\n${f}`); wrong = true }
   else say(`ok - input-bound-mutant ${m.name}: caught by ${m.check}`)
 }
-rmSync(join(root, ".mut-input-bound"), { recursive: true, force: true })
 process.exit(harness ? 2 : wrong ? 1 : 0)

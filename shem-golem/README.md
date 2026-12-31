@@ -4888,6 +4888,13 @@ promise's wait, its element flusher) end within its run.
 `scripts/receipt-retention-mutants.mjs` has two server mutants for
 DR-5: `turn-not-begun` and `checked-in-memory`.
 
+A server mutant is never applied to the package in place (ticket 329).
+`node scripts/receipt-retention-mutants.mjs <mutant> -- <command>`
+(and the same for `scripts/input-bound-mutants.mjs`) runs the command,
+such as a deploy and a check, in a private copy of the package under the
+system's temp folder that holds the edit (core's `runOnCopy`). A run
+killed midway leaves the package's source as it was.
+
 DR-6 to DR-12 check the closing gates. A function call's worker is
 pooled and never deleted (decision 598): DR-6 to DR-9 read the call's
 handle from the worker's claim slot while it runs and check that slot

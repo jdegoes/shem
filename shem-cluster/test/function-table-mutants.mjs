@@ -90,12 +90,7 @@ const exact = {
   "direct-bare-report": ["CFT10 a result its Schema refuses is a crash"],
 }
 const args = process.argv.slice(2)
-if (args.includes("--check")) {
-  const stale = mutants.filter((m) => m.edits.some(([from]) => readFileSync(join(root, m.file), "utf8").split(from).length !== 2)).map((m) => m.name)
-  if (stale.length > 0) { console.log(`not ok - function-table mutants: not found once (the code changed): ${stale.join(", ")}`); process.exit(1) }
-  console.log(`ok - function-table mutants: each of ${mutants.length} applies once`)
-  process.exit(0)
-}
+// (`--check`: runBatch checks each mutant's edits as a run applies them, ticket 315)
 const given = args.find((a) => !a.startsWith("--"))
 const logDir = given ?? join(tmpdir(), `cluster-function-table-mutants-${process.pid}`)
 const code = runBatch({ title: "cluster function-table", root, logDir, folders: ["dist", "test", "node_modules/shem"], targets, mutants, exact, timeout: 300_000 })

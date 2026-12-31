@@ -1,9 +1,13 @@
 // The mutant runners' one judge (ticket 32's audit): each mutant applied to a private copy of the built package, its
 // target check run there, and a verdict only from that check's own words.
-// - A copy: `<package>/.mut/<label>/` holds the package's package.json and the folders named (`dist`, `bin`, `test`),
-//   so the test's relative imports, its `root` and any CLI it spawns are the copy's; `node_modules` resolves from the
-//   package above it. Nothing a mutant writes is a file another process loads, and no lock is taken. The copy goes
-//   after its run.
+// - A copy (`privateCopy`, below; ticket 329): a folder of its own under the system's temp folder,
+//   `<tmp>/shem-mut-<label>-XXXXXX/code/<package>/`, beside links to its sibling packages (so `../shem/...` resolves
+//   from the copy as from the package), holds the package's package.json and the folders named (`dist`, `bin`,
+//   `test`), so the test's relative imports, its `root` and any CLI it spawns are the copy's; each entry of the
+//   package's `node_modules` is linked into the copy's own wherever it has none. Nothing a mutant writes is a file another
+//   process loads, and no lock is taken. Each run removes its own copy's folder after it, and nothing else: no batch
+//   removes a folder another batch's copy may be in (before, runBatch's end removed `<package>/.mut/` whole, and a
+//   batch beside it lost its copy mid-run, ticket 329). A batch with a runner of its own takes its copies here too.
 // - Resolution, recorded: each edited file of the copy gets a first line that appends its path and process id to a
 //   mark file. A run in which an edited file of the copy was not loaded is a harness error; the log says which
 //   copied files each run loaded, in which processes.
@@ -22,6 +26,11 @@
 //   not count a pass as a catch.
 // - A tap mutant's `expect` is the words past its check's name: one beginning with the name, or with a TAP mark, is a
 //   harness error at the batch's start, and under `--check` or `--check-expect`, which run nothing else (ticket 143).
+// - `--check` (ticket 315) also checks each mutant's edits as a run applies them (`applied`, below, the one function
+//   both use): in its file, read as the run reads it (`file`, in the package; a `dist` file once the package is built),
+//   each edit's text is found exactly once, the edits before it made. A failure names the mutant, the file and "not
+//   found", "found N times" or "no such file". A batch with a runner of its own checks its edits the same way through
+//   `checkEdits`, so no batch counts its edits by code of its own, and no tool outside the batches re-parses them.
 // - A check is named by its first words (`check`), followed on its line by a space, a colon or nothing (a colon:
 //   `ok - output-gate hang guard: CU was never silent ...`, which a space alone never matched, so Cluster's guard
 //   target was a harness error in every run, ticket 143's s143j and s143l, 2026-12-28).
@@ -40,9 +49,66 @@
 //   group and was still alive at the end is a survivor: killed by pid, and a harness error that names it.
 // Every child's stdout and stderr are kept in `<logDir>/<label>.out`, and the verdicts in `<logDir>/verdicts.txt`.
 import { spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+
+/** `from`'s entries linked into `to` wherever `to` lacks them (a scope folder, `@x`, merged one level down). `to` is a
+ *  real folder, made when missing, so an install run in a copy (Golem's `npm run reinstall`) replaces the copy's links
+ *  and never writes into the package's own `node_modules` through a link to it. */
+const linkModules = (from, to) => {
+  if (!existsSync(from)) return
+  if (!existsSync(to)) mkdirSync(to)
+  for (const e of readdirSync(from)) {
+    const f = join(from, e), t = join(to, e)
+    if (e.startsWith("@") && lstatSync(f).isDirectory() && (!existsSync(t) || (lstatSync(t).isDirectory() && !lstatSync(t).isSymbolicLink()))) linkModules(f, t)
+    else if (!existsSync(t)) symlinkSync(f, t)
+  }
+}
+
+/** A private copy of package `root` for one run (ticket 329): a fresh folder of its own under the system's temp folder
+ *  (`mkdtempSync`), `<tmp>/shem-mut-<label>-XXXXXX/<parent>/<package name>/` beside links to the package's siblings,
+ *  holding each of `entries` (paths in the package,
+ *  `package.json`, `src`, `node_modules/shem`, ...) that exists, then the package's `node_modules` linked in wherever
+ *  the copy has none. `remove()` removes that folder, the run's own, and nothing else; a link inside it is removed as a
+ *  link (`rmSync` does not follow one). The copy is never inside the package, so nothing that packs or scans the
+ *  package meets it, and no batch's end can take another batch's copy. */
+export const privateCopy = (root, label, entries) => {
+  const base = mkdtempSync(join(tmpdir(), `shem-mut-${String(label).replace(/[^\w.-]/g, "_").slice(0, 60)}-`))
+  const remove = () => rmSync(base, { recursive: true, force: true })
+  try {
+    // (the copy keeps its place among its siblings: `<base>/<code>/<package>`, each other entry of the package's parent
+    // a link to the real one, so `../shem/...` and `../../shem/...` resolve from the copy as from the package; a copy
+    // without them failed its first live Golem mutant, `npm run reinstall` not finding ../shem/test/lock.mjs)
+    const parent = dirname(root), mirror = join(base, basename(parent))
+    mkdirSync(mirror)
+    for (const e of readdirSync(parent)) if (e !== basename(root)) symlinkSync(join(parent, e), join(mirror, e))
+    const copy = join(mirror, basename(root))
+    mkdirSync(copy)
+    for (const e of entries) if (existsSync(join(root, e))) cpSync(join(root, e), join(copy, e), { recursive: true })
+    linkModules(join(root, "node_modules"), join(copy, "node_modules"))
+    return { copy, remove }
+  } catch (e) { remove(); throw e }
+}
+
+/** A command run in a private copy of package `root` holding a mutant's edits (ticket 329; Golem's live mutants, which
+ *  edited the package's source in place): every entry of the package but `node_modules` and build state (`.golem`,
+ *  `golem-temp`, `target`, `.mut*`) copied by `privateCopy`, `texts` (a path in the package to its edited text)
+ *  written in the copy, and `command` run with the copy as its working folder. The package's own files are never
+ *  edited, so a run killed midway leaves no edit behind (at most its copy under the temp folder), and nothing reading
+ *  the package meanwhile meets one. Returns the command's exit status (2 when it could not start). */
+export const runOnCopy = (root, label, texts, command) => {
+  const skip = new Set(["node_modules", ".golem", "golem-temp", "target", ".git"])
+  const own = privateCopy(root, label, readdirSync(root).filter((e) => !skip.has(e) && !e.startsWith(".mut")))
+  try {
+    for (const [rel, text] of texts) writeFileSync(join(own.copy, rel), text)
+    console.log(`# ${label}: run in its copy ${own.copy}`)
+    const r = spawnSync(command[0], command.slice(1), { cwd: own.copy, stdio: "inherit" })
+    if (r.error !== undefined) { console.error(`${label}: ${command[0]} did not start: ${r.error.message}`); return 2 }
+    return r.status ?? 1
+  } finally { own.remove() }
+}
 
 /** The group runner each control and mutant runs under (ticket 178). */
 const GROUP_RUN = fileURLToPath(new URL("./group-run.mjs", import.meta.url))
@@ -111,6 +177,52 @@ const failedSet = (controlOut, runOut) => {
 }
 const pasteLine = (name, set, logDir, title) => `# ${title === undefined ? "" : `${title} mutant `}${name}: paste into its batch's exact: ${JSON.stringify(name)}: ${JSON.stringify(set)}, (from ${logDir})`
 
+/** `edits` (`[from, to]` each) made to `text` in order, as a run makes them: `{ text }`, or `{ why }` for the first that
+ *  is not found exactly once ("not found", or "found N times", with its text's start). */
+export const applied = (text, edits) => {
+  for (const [from, to] of edits) {
+    const n = text.split(from).length - 1
+    if (n !== 1) return { why: `${n === 0 ? "not found" : `found ${n} times`}: ${JSON.stringify(from.slice(0, 80))}` }
+    // (`to` as it is: a function's result is not read for `$&`, `$1` or `$$` patterns, review of ticket 315)
+    text = text.replace(from, () => to)
+  }
+  return { text }
+}
+/** A mutant's edits by file, in order: `[from, to]` edits are in `file` (the mutant's `file`, else the batch's), and
+ *  `[file, from, to]` edits name their own. */
+const editsByFile = (m, file) => {
+  const by = new Map()
+  for (const e of m.edits ?? []) {
+    const [f, from, to] = e.length === 3 ? e : [m.file ?? file, e[0], e[1]]
+    by.set(f, [...(by.get(f) ?? []), [from, to]])
+  }
+  return by
+}
+/** Each mutant's edits checked as a run applies them, its files read in the package `root`: the failures, as lines
+ *  (`mutant <name>: <file>: <why>`); none when every edit applies once. `file`: the batch's one file, for mutants
+ *  that name none. */
+export const editFailures = (root, mutants, file) => {
+  const out = []
+  for (const m of mutants) {
+    if ((m.edits ?? []).length === 0) { out.push(`mutant ${m.name}: no edits`); continue }
+    for (const [f, edits] of editsByFile(m, file)) {
+      if (f === undefined) { out.push(`mutant ${m.name}: its edits name no file`); continue }
+      if (!existsSync(join(root, f))) { out.push(`mutant ${m.name}: ${f}: no such file${f.startsWith("dist/") ? " (is the package built?)" : ""}`); continue }
+      const r = applied(readFileSync(join(root, f), "utf8"), edits)
+      if (r.why !== undefined) out.push(`mutant ${m.name}: ${f}: ${r.why}`)
+    }
+  }
+  return out
+}
+/** `--check` for a batch with a runner of its own: each mutant's edits, as `editFailures` checks them, said; the exit
+ *  code (0 every edit applies once, 1 not). */
+export const checkEdits = ({ title, root, mutants, file }) => {
+  const bad = editFailures(root, mutants, file)
+  for (const b of bad) console.log(`not ok - ${title}: ${b}`)
+  if (bad.length === 0) console.log(`ok - ${title}: each of ${mutants.length} mutants' edits applies once`)
+  return bad.length === 0 ? 0 : 1
+}
+
 const marked = (text, rel, markFile) => {
   const line = `import { appendFileSync as __shemMutantMark } from "node:fs"; __shemMutantMark(${JSON.stringify(markFile)}, ${JSON.stringify(rel)} + " " + process.pid + "\\n");\n`
   return text.startsWith("#!") ? text.replace(/^(#![^\n]*\n)/, `$1${line}`) : line + text
@@ -138,31 +250,30 @@ export const runBatch = (options) => {
   // (--check or --check-expect: only these checks, nothing copied or run)
   if (process.argv.includes("--check") || process.argv.includes("--check-expect")) {
     console.log(`ok - ${title}: the check-name matcher keeps its cases, and each of ${mutants.length} mutants' expectations can match its check's judged words`)
-    return 0
+    // (--check: each mutant's edits too, as a run applies them, ticket 315)
+    if (process.argv.includes("--check-expect")) return 0
+    return checkEdits({ title, root, mutants })
   }
   for (const name of Object.keys(options.exact ?? {})) if (!mutants.some((m) => m.name === name)) { console.log(`not ok - ${title}: HARNESS ERROR, exact names ${name}, no mutant of the batch`); return 2 }
   const timeout = options.timeout ?? 300_000
   mkdirSync(logDir, { recursive: true })
   const verdicts = []
   const say = (line) => { console.log(line); verdicts.push(line) }
-  const sharedBefore = new Map(mutants.map((m) => [m.file, readFileSync(join(root, m.file), "utf8")]))
+  // (each mutant's files as `editsByFile` names them, the one reading the run and `--check` share: a `[file, from, to]`
+  // edit names its own, review of ticket 315)
+  const filesOf = (m) => [...editsByFile(m).keys()]
+  const sharedBefore = new Map(mutants.flatMap(filesOf).map((f) => [f, readFileSync(join(root, f), "utf8")]))
   /** One run of target `t` on a fresh copy, `edits` (file -> edits) applied, `files` marked. */
   const runOn = (label, t, files, edits) => {
-    const copy = join(root, ".mut", label)
-    rmSync(copy, { recursive: true, force: true })
-    mkdirSync(copy, { recursive: true })
+    const own = privateCopy(root, label, ["package.json", ...folders])
+    const copy = own.copy
     try {
-      cpSync(join(root, "package.json"), join(copy, "package.json"))
-      for (const f of folders) if (existsSync(join(root, f))) cpSync(join(root, f), join(copy, f), { recursive: true })
       const markFile = join(logDir, `${label}.loaded`)
       rmSync(markFile, { force: true })
       for (const rel of files) {
-        let text = readFileSync(join(copy, rel), "utf8")
-        for (const [from, to] of edits.get(rel) ?? []) {
-          if (text.split(from).length !== 2) return { status: "does-not-apply", what: `${rel}: not found once: ${from.slice(0, 80)}` }
-          text = text.replace(from, to)
-        }
-        writeFileSync(join(copy, rel), marked(text, rel, markFile))
+        const r = applied(readFileSync(join(copy, rel), "utf8"), edits.get(rel) ?? [])
+        if (r.why !== undefined) return { status: "does-not-apply", what: `${rel}: ${r.why}` }
+        writeFileSync(join(copy, rel), marked(r.text, rel, markFile))
       }
       const t0 = Date.now()
       // (in a group of its own, killed whole at its timeout and its end, group-run.mjs: its result says how it ended)
@@ -200,15 +311,15 @@ export const runBatch = (options) => {
       if (passed) return { ...base, status: "ok" }
       if (r.status === 0) return { ...base, status: "harness", what: `${t.check} printed no ok, yet the file exited 0: ${what}` }
       return { ...base, status: "not-ok", cause: stderr.replace(/\s+/g, " ").slice(0, 4000) }
-    } finally { rmSync(copy, { recursive: true, force: true }) }
+    } finally { own.remove() }
   }
-  const editsOf = (m) => new Map([[m.file, m.edits]])
+  const editsOf = (m) => editsByFile(m)
   // (the control: each target unmutated, every file its mutants edit marked)
   const before = new Map()
   const controlOut = new Map()
   let controlOk = true
   for (const [id, t] of Object.entries(targets)) {
-    const files = [...new Set(mutants.filter((m) => m.target === id).map((m) => m.file))]
+    const files = [...new Set(mutants.filter((m) => m.target === id).flatMap(filesOf))]
     const c = runOn(`control-${id}`, t, files, new Map())
     if (c.status === "ok") {
       controlOut.set(id, c.stdout)
@@ -219,7 +330,6 @@ export const runBatch = (options) => {
   }
   const finish = (code) => {
     for (const [file, text] of sharedBefore) if (readFileSync(join(root, file), "utf8") !== text) { say(`not ok - ${title}: the shared ${file} changed`); code = Math.max(code, 1) }
-    rmSync(join(root, ".mut"), { recursive: true, force: true })
     writeFileSync(join(logDir, "verdicts.txt"), verdicts.join("\n") + "\n")
     return code
   }
@@ -227,7 +337,7 @@ export const runBatch = (options) => {
   let code = 0
   for (const m of mutants) {
     const t = targets[m.target]
-    const r = runOn(m.name, t, [m.file], editsOf(m))
+    const r = runOn(m.name, t, filesOf(m), editsOf(m))
     if (r.status === "does-not-apply") { code = 1; say(`not ok - ${title} mutant ${m.name}: does not apply (${r.what})`); continue }
     if (r.status === "harness") { code = 1; say(`not ok - ${title} mutant ${m.name}: HARNESS ERROR, no verdict: ${r.what}`); continue }
     if (m.selfTest) {

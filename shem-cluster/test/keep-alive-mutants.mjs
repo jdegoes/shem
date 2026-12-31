@@ -18,12 +18,7 @@ const mutants = [
   { name: "port-unguarded", target: "KAC1", file: SRC, edits: [["    guardKeepAlive(server);\n", "\n"]], expect: "not an answer" }
 ]
 const args = process.argv.slice(2)
-if (args.includes("--check")) {
-  const stale = mutants.filter((m) => m.edits.some(([from]) => readFileSync(join(root, m.file), "utf8").split(from).length !== 2)).map((m) => m.name)
-  if (stale.length > 0) { console.log(`not ok - keep-alive mutants: not found once (the code changed): ${stale.join(", ")}`); process.exit(1) }
-  console.log(`ok - keep-alive mutants: each of ${mutants.length} applies once`)
-  process.exit(0)
-}
+// (`--check`: runBatch checks each mutant's edits as a run applies them, ticket 315)
 const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `cluster-keep-alive-mutants-${process.pid}`)
 // (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
 const EXACT = {

@@ -30,12 +30,6 @@ const mutants = [
   { name: "self-test-wrong-target", target: "PB2", file: JS, edits: [P_REQUIRED], expect: "each working record of the earlier protocol is dropped", selfTest: true }
 ]
 const args = process.argv.slice(2)
-if (args.includes("--check")) {
-  const original = readFileSync(join(root, JS), "utf8")
-  const stale = mutants.filter((m) => m.edits.some(([from]) => original.split(from).length !== 2)).map((m) => m.name)
-  if (stale.length > 0) { console.log(`not ok - protocol-boundary mutants: not found once (the source changed): ${stale.join(", ")}`); process.exit(1) }
-  console.log(`ok - protocol-boundary mutants: each of ${mutants.length} applies once`)
-  process.exit(0)
-}
+// (`--check`: runBatch checks each mutant's edits as a run applies them, ticket 315)
 const logDir = args[0] ?? join(tmpdir(), `protocol-boundary-mutants-${process.pid}`)
 process.exit(runBatch({ title: "protocol-boundary", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

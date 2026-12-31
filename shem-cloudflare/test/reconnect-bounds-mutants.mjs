@@ -29,12 +29,7 @@ const mutants = [
     expect: "not past the minute" }
 ]
 const args = process.argv.slice(2)
-if (args.includes("--check")) {
-  const stale = mutants.filter((m) => m.edits.some(([from]) => readFileSync(join(root, m.file), "utf8").split(from).length !== 2)).map((m) => m.name)
-  if (stale.length > 0) { console.log(`not ok - reconnect-bounds mutants: not found once (the test changed): ${stale.join(", ")}`); process.exit(1) }
-  console.log(`ok - reconnect-bounds mutants: each of ${mutants.length} applies once`)
-  process.exit(0)
-}
+// (`--check`: runBatch's, by the core's one check, ticket 315)
 const given = args.find((a) => !a.startsWith("--"))
 const logDir = given ?? join(tmpdir(), `reconnect-bounds-mutants-${process.pid}`)
 // (each mutant's exact set of failing checks, as a locked run of this batch prints it: test/mutant-run.mjs, ticket 171)

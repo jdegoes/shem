@@ -58,13 +58,7 @@ const mutants = [
   { name: "ahead-overtakes-by-count", target: "LO25", file: SRC, edits: [["if (queue[j].ahead || (by !== undefined && by !== read))", "if (queue[j].ahead || queue[j].overtaken.size >= 2)"], ["queue[j].overtaken.set(runner, read);", "queue[j].overtaken.set({}, read);"]], expect: "reads of one runner's read loop" }
 ]
 const args = process.argv.slice(2)
-if (args.includes("--check")) {
-  const original = readFileSync(join(root, SRC), "utf8")
-  const stale = mutants.filter((m) => m.edits.some(([from]) => original.split(from).length !== 2)).map((m) => m.name)
-  if (stale.length > 0) { console.log(`not ok - store-law mutants: not found once (the provider changed): ${stale.join(", ")}`); process.exit(1) }
-  console.log(`ok - store-law mutants: each of ${mutants.length} applies once`)
-  process.exit(0)
-}
+// (`--check`: runBatch checks each mutant's edits as a run applies them, ticket 315)
 const logDir = args[0] ?? join(tmpdir(), `store-law-mutants-${process.pid}`)
 // (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
 const EXACT = {

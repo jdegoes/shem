@@ -1,0 +1,279 @@
+// Ticket 315: every mutant batch checks its own edits through `--check`, by the core's one check (test/mutant-run.mjs:
+// `applied`, which a run applies edits with, `editFailures` and `checkEdits`), and no batch counts its edits by code of
+// its own. Run after `npm run build` (core's batches edit `dist`):
+//   - fixtures: in a scratch package, an edit not found, an edit found twice and a file that does not exist are each
+//     refused in their words, naming the mutant and the file; a `dist` file missing says to build; an edit that
+//     applies only after the one before it is made applies; a batch's own file (`file`) and `[file, from, to]` edits
+//     are read where they name; `to` goes in as it is (no `$&`, `$1` or `$$` pattern read);
+//   - a runBatch batch in a scratch package: a `[file, from, to]` mutant and a `$&` in `to`, checked by `--check` and
+//     made by its run alike, each caught by its words;
+//   - every batch file in `code/` (`<package>/test/*-mutants.mjs`, `shem-golem/scripts/*-mutants.mjs`) answers
+//     `--check` through the shared check (`runBatch` or `checkEdits`), and none counts an edit itself (`.split(from)`
+//     or `.indexOf(from`); the scan's own plants (a batch with neither, one that counts) are flagged;
+//   - each of the core's batches, run with `--check`, says each of its mutants' edits applies once.
+//   - two batches side by side in one package (ticket 329): a runBatch batch that ends first leaves a batch beside it
+//     (its own runner, `privateCopy`) its copy; mutant "finish removes the shared root" (the pre-329 runner) is caught.
+//   - a copy keeps its place among its siblings: `../../shem/...` resolves from it, its node_modules its own folder of
+//     links; mutant "no siblings" is caught;
+//   - a live mutant's command (`runOnCopy`, Golem's batches) runs in a private copy holding its edit, the package's
+//     file never edited; mutant "edits in place" is caught.
+// Prints `ok - <name>` or `not ok - <name>`; exits 1 on any failure.
+import { spawn, spawnSync } from "node:child_process"
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { applied, editFailures, runBatch } from "./mutant-run.mjs"
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..")
+const code = join(root, "..")
+let bad = false
+const check = (name, ok, detail = "") => { if (!ok) bad = true; console.log(`${ok ? "ok" : "not ok"} - ${name}${!ok && detail ? `\n  ${detail}` : ""}`) }
+
+// ---- fixtures
+const pkg = mkdtempSync(join(tmpdir(), "shem-mutant-check-"))
+try {
+  mkdirSync(join(pkg, "src"))
+  writeFileSync(join(pkg, "src", "a.ts"), "const one = 1\nconst two = 2\nconst two2 = 2\n")
+  writeFileSync(join(pkg, "src", "b.ts"), "const b = 1\n")
+  const failures = (mutants, file) => editFailures(pkg, mutants, file)
+  const f1 = failures([{ name: "stale", file: "src/a.ts", edits: [["const three", "x"]] }])
+  check("an edit not found is refused, naming the mutant and the file", f1.length === 1 && f1[0].startsWith("mutant stale: src/a.ts: not found: "), JSON.stringify(f1))
+  const f2 = failures([{ name: "twice", file: "src/a.ts", edits: [["= 2", "= 3"]] }])
+  check("an edit found twice is refused, saying how many times", f2.length === 1 && f2[0].startsWith("mutant twice: src/a.ts: found 2 times: "), JSON.stringify(f2))
+  const f3 = failures([{ name: "gone", file: "src/c.ts", edits: [["x", "y"]] }])
+  check("a file that does not exist is refused, naming it", f3.length === 1 && f3[0] === "mutant gone: src/c.ts: no such file", JSON.stringify(f3))
+  const f4 = failures([{ name: "unbuilt", file: "dist/src/a.js", edits: [["x", "y"]] }])
+  check("a dist file missing says to build the package", f4.length === 1 && f4[0] === "mutant unbuilt: dist/src/a.js: no such file (is the package built?)", JSON.stringify(f4))
+  const f5 = failures([{ name: "in-turn", file: "src/a.ts", edits: [["const one = 1", "const one = 11"], ["one = 11", "one = 12"]] }])
+  check("an edit that applies only once the one before it is made applies", f5.length === 0, JSON.stringify(f5))
+  const f6 = failures([{ name: "batch-file", edits: [["const b = 1", "const b = 2"]] }, { name: "triples", edits: [["src/a.ts", "const one", "const uno"], ["src/b.ts", "const b", "const c"]] }], "src/b.ts")
+  check("a batch's own file, and edits naming their files, are read where they name", f6.length === 0, JSON.stringify(f6))
+  const f7 = failures([{ name: "no-file", edits: [["const b = 1", "x"]] }])
+  check("edits that name no file are refused", f7.length === 1 && f7[0] === "mutant no-file: its edits name no file", JSON.stringify(f7))
+  const r = applied("a b a", [["b", "c"]])
+  check("applied makes the edit, as a run does", r.text === "a c a" && r.why === undefined, JSON.stringify(r))
+  const d = applied("x = 1", [["1", "'$&' + '$1' + '$$'"]])
+  check("applied puts `to` in as it is: no `$&`, `$1` or `$$` read as a pattern", d.text === "x = '$&' + '$1' + '$$'", JSON.stringify(d))
+} finally { rmSync(pkg, { recursive: true, force: true }) }
+
+// ---- a runBatch batch: its [file, from, to] edits and a `to` with `$` patterns, checked by --check and made by its
+// run alike (review of ticket 315: the run read a [file, from, to] edit as [from, to], and a `$&` in `to` was the match)
+{
+  const p = mkdtempSync(join(tmpdir(), "shem-mutant-check-run-"))
+  try {
+    mkdirSync(join(p, "src")); mkdirSync(join(p, "test"))
+    writeFileSync(join(p, "package.json"), JSON.stringify({ type: "module" }))
+    writeFileSync(join(p, "src", "a.mjs"), "export const v = 1\n")
+    writeFileSync(join(p, "src", "b.mjs"), "export const w = 1\n")
+    writeFileSync(join(p, "test", "t.mjs"), 'import { v } from "../src/a.mjs"\nimport { w } from "../src/b.mjs"\nconsole.log(v === 1 && w === 1 ? "ok - T1 values" : `not ok - T1 values: v is ${v}, w is ${w}`)\n')
+    const mutants = [
+      { name: "triple", target: "t", edits: [["src/a.mjs", "export const v = 1", "export const v = 2"], ["src/b.mjs", "export const w = 1", "export const w = 3"]], expect: "v is 2, w is 3" },
+      { name: "dollar", target: "t", file: "src/a.mjs", edits: [["export const v = 1", 'export const v = "$&"']], expect: "v is $&, w is 1" }
+    ]
+    const f = editFailures(p, mutants)
+    check("--check reads a runBatch batch's [file, from, to] edits where they name, and a `$&` in `to` as it is", f.length === 0, JSON.stringify(f))
+    const logs = join(p, "logs")
+    const lines = []
+    const log = console.log
+    console.log = (l) => { lines.push(String(l)) }
+    let code
+    try { code = runBatch({ title: "fixture", root: p, logDir: logs, folders: ["src", "test"], timeout: 60_000, targets: { t: { test: "test/t.mjs", check: "T1 values", style: "tap" } }, mutants, exact: { triple: ["T1 values"], dollar: ["T1 values"] } }) }
+    finally { console.log = log }
+    check("its run makes them alike: each edit of the [file, from, to] mutant in its own file, the `$&` put in as it is, each caught by its words",
+      code === 0 && lines.some((l) => l.startsWith("ok - fixture mutant triple caught by T1 values")) && lines.some((l) => l.startsWith("ok - fixture mutant dollar caught by T1 values")), lines.join("\n  "))
+  } finally { rmSync(p, { recursive: true, force: true }) }
+}
+
+// ---- two batches side by side in one package (ticket 329): a runBatch batch that finishes first must not touch the
+// copy of a batch with a runner of its own still running beside it. In a scratch package, B (its own runner, by
+// `privateCopy`) starts its run and waits; A (runBatch) runs its control and a mutant, each waiting for B's start, and
+// ends; then B looks for its own copy's files. Run on the core's runner, both pass and B finds its copy. Run on a copy
+// of the runner with mutant "finish removes the shared root" (the copies in `<package>/.mut/<label>/` and runBatch's
+// end removing `<package>/.mut/` whole, as before ticket 329), B says its copy was removed under it.
+{
+  const here = dirname(fileURLToPath(import.meta.url))
+  const sideBySide = async (runnerDir) => {
+    const S = mkdtempSync(join(tmpdir(), "shem-mutant-side-"))
+    const p = join(S, "pkg")
+    try {
+      mkdirSync(join(p, "src"), { recursive: true }); mkdirSync(join(p, "test"))
+      writeFileSync(join(p, "package.json"), JSON.stringify({ type: "module" }))
+      writeFileSync(join(p, "src", "a.mjs"), "export const v = 1\n")
+      writeFileSync(join(p, "test", "t.mjs"), [
+        'import { existsSync, writeFileSync } from "node:fs"',
+        'import { fileURLToPath } from "node:url"',
+        'import { v } from "../src/a.mjs"',
+        "const sleep = (ms) => new Promise((r) => setTimeout(r, ms))",
+        "const { ROLE, STARTED, GATE } = process.env",
+        'if (ROLE === "B") { writeFileSync(STARTED, ""); while (!existsSync(GATE)) await sleep(10) }',
+        "else while (!existsSync(STARTED)) await sleep(10)",
+        'const own = existsSync(fileURLToPath(new URL("../src/a.mjs", import.meta.url)))',
+        'console.log(!own ? "not ok - T1 values: its copy was removed under it" : v === 1 ? "ok - T1 values" : `not ok - T1 values: v is ${v}`)',
+        ""].join("\n"))
+      writeFileSync(join(p, "batch-a.mjs"), [
+        'import { dirname } from "node:path"',
+        'import { fileURLToPath } from "node:url"',
+        "const { runBatch } = await import(process.env.RUNNER)",
+        "const root = dirname(fileURLToPath(import.meta.url))",
+        "const env = { ROLE: \"A\", STARTED: process.env.STARTED, GATE: process.env.GATE }",
+        'process.exit(runBatch({ title: "side-a", root, logDir: process.env.LOGS, folders: ["src", "test"], timeout: 60_000,',
+        '  targets: { t: { test: "test/t.mjs", check: "T1 values", style: "tap", env } },',
+        '  mutants: [{ name: "v2", target: "t", file: "src/a.mjs", edits: [["export const v = 1", "export const v = 2"]], expect: "v is 2" }],',
+        '  exact: { v2: ["T1 values"] } }))',
+        ""].join("\n"))
+      writeFileSync(join(p, "batch-b.mjs"), [
+        'import { spawnSync } from "node:child_process"',
+        'import { dirname, join } from "node:path"',
+        'import { fileURLToPath } from "node:url"',
+        "const { privateCopy } = await import(process.env.RUNNER)",
+        "const root = dirname(fileURLToPath(import.meta.url))",
+        'const own = privateCopy(root, "side-b", ["src", "test"])',
+        "try {",
+        '  const r = spawnSync(process.execPath, [join(own.copy, "test", "t.mjs")], { cwd: own.copy, encoding: "utf8", timeout: 60_000, env: { ...process.env, ROLE: "B" } })',
+        "  process.stdout.write(r.stdout ?? \"\"); process.stderr.write(r.stderr ?? \"\")",
+        "  process.exitCode = r.status === 0 && /^ok - T1 values$/m.test(r.stdout) ? 0 : 1",
+        "} finally { own.remove() }",
+        ""].join("\n"))
+      const env = { ...process.env, RUNNER: pathToFileURL(join(runnerDir, "mutant-run.mjs")).href, STARTED: join(S, "started"), GATE: join(S, "gate"), LOGS: join(S, "logs") }
+      const run = (f) => new Promise((done) => {
+        const c = spawn(process.execPath, [join(p, f)], { cwd: p, env })
+        let out = ""
+        c.stdout.on("data", (d) => { out += d }); c.stderr.on("data", (d) => { out += d })
+        c.on("close", (code) => done({ code, out }))
+      })
+      const b = run("batch-b.mjs")
+      const a = await run("batch-a.mjs")
+      writeFileSync(env.GATE, "")
+      return { a, b: await b }
+    } finally { rmSync(S, { recursive: true, force: true }) }
+  }
+  const real = await sideBySide(here)
+  check("two batches side by side in one package: the runBatch batch ends first, and the other's copy is untouched",
+    real.a.code === 0 && real.b.code === 0 && /^ok - T1 values$/m.test(real.b.out),
+    `A exit ${real.a.code}, B exit ${real.b.code}: ${real.b.out.trim().split("\n").slice(-2).join(" | ")}`)
+  // (mutant "finish removes the shared root": the runner as it was before ticket 329, in a copy beside group-run.mjs)
+  const M = mkdtempSync(join(tmpdir(), "shem-mutant-side-runner-"))
+  try {
+    const made = applied(readFileSync(join(here, "mutant-run.mjs"), "utf8"), [
+      ["  const base = mkdtempSync(join(tmpdir(), `shem-mut-${String(label).replace(/[^\\w.-]/g, \"_\").slice(0, 60)}-`))",
+        "  const base = join(root, \".mut\", String(label)); mkdirSync(base, { recursive: true })"],
+      ["    writeFileSync(join(logDir, \"verdicts.txt\")", "    rmSync(join(root, \".mut\"), { recursive: true, force: true })\n    writeFileSync(join(logDir, \"verdicts.txt\")"]])
+    if (made.why !== undefined) check("mutant finish-removes-shared-root applies", false, made.why)
+    else {
+      writeFileSync(join(M, "mutant-run.mjs"), made.text)
+      writeFileSync(join(M, "group-run.mjs"), readFileSync(join(here, "group-run.mjs"), "utf8"))
+      const mut = await sideBySide(M)
+      check("mutant finish-removes-shared-root caught: the other batch's copy was removed under it",
+        mut.b.code !== 0 && /its copy was removed under it/.test(mut.b.out), `A exit ${mut.a.code}, B exit ${mut.b.code}: ${mut.b.out.trim().split("\n").slice(-2).join(" | ")}`)
+    }
+  } finally { rmSync(M, { recursive: true, force: true }) }
+}
+
+// ---- a copy keeps its place among its siblings (ticket 329): from `<tmp>/code/<package>`, `../shem/...` resolves as
+// from the package (Golem's scripts import ../shem/test/lock.mjs: the first live Golem mutant from a copy without its
+// siblings failed in `npm run reinstall`), and the copy's node_modules is a folder of its own whose entries link to
+// the package's, so an install in the copy never writes into the package's. Mutant "no siblings" must be caught.
+{
+  const here = dirname(fileURLToPath(import.meta.url))
+  const siblings = async (runnerDir) => {
+    const S = mkdtempSync(join(tmpdir(), "shem-mutant-siblings-"))
+    try {
+      const code = join(S, "code"), p = join(code, "pkg")
+      mkdirSync(join(code, "shem", "test"), { recursive: true })
+      writeFileSync(join(code, "shem", "test", "lock.mjs"), "export const found = 42\n")
+      mkdirSync(join(p, "scripts"), { recursive: true }); mkdirSync(join(p, "node_modules", "dep"), { recursive: true })
+      writeFileSync(join(p, "node_modules", "dep", "index.js"), "module.exports = 1\n")
+      writeFileSync(join(p, "scripts", "uses.mjs"), 'import { found } from "../../shem/test/lock.mjs"\nconsole.log(`found ${found}`)\n')
+      const { privateCopy } = await import(pathToFileURL(join(runnerDir, "mutant-run.mjs")).href)
+      const own = privateCopy(p, "siblings", ["scripts"])
+      try {
+        const r = spawnSync(process.execPath, [join(own.copy, "scripts", "uses.mjs")], { cwd: own.copy, encoding: "utf8" })
+        const nm = join(own.copy, "node_modules")
+        return { resolves: r.status === 0 && /found 42/.test(r.stdout), out: `${r.stdout}${r.stderr}`.split("\n").filter((l) => /found|Cannot find module/.test(l)).join(" | "),
+          ownModules: existsSync(nm) && !lstatSync(nm).isSymbolicLink() && lstatSync(join(nm, "dep")).isSymbolicLink() }
+      } finally { own.remove() }
+    } finally { rmSync(S, { recursive: true, force: true }) }
+  }
+  const real = await siblings(here)
+  check("a copy keeps its place among its siblings: ../../shem/test/lock.mjs resolves from it, and its node_modules is its own folder of links",
+    real.resolves && real.ownModules, JSON.stringify(real))
+  const M = mkdtempSync(join(tmpdir(), "shem-mutant-siblings-runner-"))
+  try {
+    const made = applied(readFileSync(join(here, "mutant-run.mjs"), "utf8"),
+      [["    for (const e of readdirSync(parent)) if (e !== basename(root)) symlinkSync(join(parent, e), join(mirror, e))\n", ""]])
+    if (made.why !== undefined) check("mutant no-siblings applies", false, made.why)
+    else {
+      writeFileSync(join(M, "mutant-run.mjs"), made.text)
+      writeFileSync(join(M, "group-run.mjs"), readFileSync(join(here, "group-run.mjs"), "utf8"))
+      const mut = await siblings(M)
+      check("mutant no-siblings caught: ../../shem/test/lock.mjs not found from the copy", !mut.resolves && /Cannot find module/.test(mut.out), JSON.stringify(mut))
+    }
+  } finally { rmSync(M, { recursive: true, force: true }) }
+}
+
+// ---- a live mutant's command runs in a private copy holding its edit (ticket 329, Golem's batches): the command sees
+// the edit, the package's own file is never edited, and the command's status is returned. Mutant "edits in place"
+// (the text written into the package rather than the copy, as Golem's batches did) must be caught.
+{
+  const here = dirname(fileURLToPath(import.meta.url))
+  const onCopy = async (runnerDir) => {
+    const S = mkdtempSync(join(tmpdir(), "shem-mutant-oncopy-"))
+    const p = join(S, "pkg")
+    try {
+      mkdirSync(join(p, "src"), { recursive: true })
+      writeFileSync(join(p, "src", "a.mjs"), "export const v = 1\n")
+      const { runOnCopy } = await import(pathToFileURL(join(runnerDir, "mutant-run.mjs")).href)
+      const probe = 'const fs = require("fs"); process.exit(fs.readFileSync("src/a.mjs", "utf8") === "export const v = 2\\n" ? 7 : 1)'
+      const log = console.log
+      console.log = () => {}
+      let status
+      try { status = runOnCopy(p, "oncopy", new Map([["src/a.mjs", "export const v = 2\n"]]), [process.execPath, "-e", probe]) }
+      finally { console.log = log }
+      return { status, kept: readFileSync(join(p, "src", "a.mjs"), "utf8") === "export const v = 1\n" }
+    } finally { rmSync(S, { recursive: true, force: true }) }
+  }
+  const real = await onCopy(here)
+  check("a live mutant's command runs in a private copy holding its edit, the package's file never edited, its status returned",
+    real.status === 7 && real.kept, JSON.stringify(real))
+  const M = mkdtempSync(join(tmpdir(), "shem-mutant-oncopy-runner-"))
+  try {
+    const made = applied(readFileSync(join(here, "mutant-run.mjs"), "utf8"),
+      [["    for (const [rel, text] of texts) writeFileSync(join(own.copy, rel), text)", "    for (const [rel, text] of texts) writeFileSync(join(root, rel), text)"]])
+    if (made.why !== undefined) check("mutant edits-in-place applies", false, made.why)
+    else {
+      writeFileSync(join(M, "mutant-run.mjs"), made.text)
+      writeFileSync(join(M, "group-run.mjs"), readFileSync(join(here, "group-run.mjs"), "utf8"))
+      const mut = await onCopy(M)
+      check("mutant edits-in-place caught: the package's own file was edited", !mut.kept, JSON.stringify(mut))
+    }
+  } finally { rmSync(M, { recursive: true, force: true }) }
+}
+
+// ---- every batch in code/ answers --check through the shared check, and counts no edit itself
+const batches = []
+for (const p of readdirSync(code)) {
+  for (const dir of ["test", "scripts"]) {
+    const d = join(code, p, dir)
+    if (!existsSync(d)) continue
+    for (const f of readdirSync(d)) if (f.endsWith("-mutants.mjs")) batches.push(join(p, dir, f))
+  }
+}
+/** A batch's findings: empty when it answers `--check` through the shared check and counts no edit itself. */
+const findings = (text) => [
+  ...(/\brunBatch\(/.test(text) || /\bcheckEdits\(/.test(text) ? [] : ["it answers --check through neither runBatch nor checkEdits"]),
+  ...(/\.split\(from\)|\.indexOf\(from[,)]/.test(text) ? ["it counts an edit itself (.split(from) or .indexOf(from)"] : [])
+]
+const scanned = batches.map((b) => [b, findings(readFileSync(join(code, b), "utf8"))])
+check(`every mutant batch in code/ (${batches.length}) answers --check through the shared check and counts no edit itself`, batches.length > 0 && scanned.every(([, f]) => f.length === 0),
+  scanned.filter(([, f]) => f.length > 0).map(([b, f]) => `${b}: ${f.join("; ")}`).join("\n  "))
+check("the scan flags a batch with neither runBatch nor checkEdits", findings("const mutants = []\n").length === 1)
+check("the scan flags a batch that counts an edit itself", findings("runBatch(x)\nif (text.split(from).length !== 2) bad()\n").length === 1)
+
+// ---- each of the core's batches, with --check
+for (const b of batches.filter((b) => b.startsWith(`shem${"/"}test/`))) {
+  const r = spawnSync(process.execPath, [join(code, b), "--check"], { cwd: root, encoding: "utf8" })
+  const out = `${r.stdout}${r.stderr}`
+  check(`${b} --check: each of its mutants' edits applies once`, r.status === 0 && /^ok - .*: each of \d+ mutants' edits applies once$/m.test(out), out.trim().split("\n").slice(-3).join(" | "))
+}
+process.exit(bad ? 1 : 0)

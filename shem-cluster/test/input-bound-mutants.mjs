@@ -39,12 +39,7 @@ const mutants = [
   { name: "self-test-fn-output", target: "IBC1", file: SRC, edits: fnOutput, expect, selfTest: true }
 ]
 const args = process.argv.slice(2)
-if (args.includes("--check")) {
-  const stale = mutants.filter((m) => m.edits.some(([from]) => readFileSync(join(root, m.file), "utf8").split(from).length !== 2)).map((m) => m.name)
-  if (stale.length > 0) { console.log(`not ok - input-bound mutants: not found once (the code changed): ${stale.join(", ")}`); process.exit(1) }
-  console.log(`ok - input-bound mutants: each of ${mutants.length} applies once`)
-  process.exit(0)
-}
+// (`--check`: runBatch checks each mutant's edits as a run applies them, ticket 315)
 const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `cluster-input-bound-mutants-${process.pid}`)
 // (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
 const EXACT = {

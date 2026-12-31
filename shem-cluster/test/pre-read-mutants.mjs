@@ -29,13 +29,7 @@ const mutants = [
   { name: "self-test-wrong-target", target: "PR1", file: JS, edits: [ON_DISK], expect: "its tables are on disk", selfTest: true }
 ]
 const args = process.argv.slice(2)
-if (args.includes("--check")) {
-  const original = readFileSync(join(root, JS), "utf8")
-  const stale = mutants.filter((m) => m.edits.some(([from]) => original.split(from).length !== 2)).map((m) => m.name)
-  if (stale.length > 0) { console.log(`not ok - pre-read mutants: not found once (the test changed): ${stale.join(", ")}`); process.exit(1) }
-  console.log(`ok - pre-read mutants: each of ${mutants.length} applies once`)
-  process.exit(0)
-}
+// (`--check`: runBatch checks each mutant's edits as a run applies them, ticket 315)
 const logDir = args[0] ?? join(tmpdir(), `pre-read-mutants-${process.pid}`)
 // (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
 const EXACT = {

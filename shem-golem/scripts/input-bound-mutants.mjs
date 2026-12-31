@@ -1,6 +1,6 @@
-// The server mutants of scripts/input-bound.mjs (ticket 111, the input bound), each applied to src/shem-golem.ts in
-// place (by hand, before a build and deploy; `git checkout src/shem-golem.ts` puts the source back). Each must fail
-// its check:
+// The server mutants of scripts/input-bound.mjs (ticket 111, the input bound), each applied to src/shem-golem.ts in a
+// private copy of the package, where the caller's command (a build, a deploy and the check) runs; the package's own
+// source is never edited (ticket 329: core's runOnCopy). Each must fail its check:
 // - `router-unbounded`: a router sends an actor each element as the body gives it (IB-G1: it held past 7 of the suspended
 //   actor's input, and never asked);
 // - `port-not-applies`: the port does not apply, so core sends as its input comes (IB-G2: the sender pulled past 16;
@@ -13,7 +13,7 @@
 //   held past 7 untaken, or the router read past 9 from the body);
 // - `watch-blind`: an actor's watch reads none of its readers (IB-G1, ticket 279: its client gone, the call is never
 //   over at the actor, which serves it and arms its watch for good).
-//   node scripts/input-bound-mutants.mjs <mutant>    applies it
+//   node scripts/input-bound-mutants.mjs <mutant> -- <command ...>   runs the command in a copy with it applied
 //   node scripts/input-bound-mutants.mjs --check     each mutant's line found once (test.sh's setup part)
 //   node scripts/input-bound-mutants.mjs --judge <mutant> <log>   the verdict on a run of input-bound.mjs with it
 // Judged as receipt-retention-mutants.mjs judges (ticket 171): caught only when its check fails in its words
@@ -22,6 +22,9 @@
 // failed printed, which the landing that ran it writes in, in the same commit. Exits 0 caught, 1 not, 2 a harness
 // error (no result line for its check).
 import { readFileSync, writeFileSync } from "node:fs"
+import { dirname, join, relative } from "node:path"
+import { fileURLToPath } from "node:url"
+import { applied, checkEdits, runOnCopy } from "../../shem/test/mutant-run.mjs"
 // (a check's name: what precedes its line's first ": ", as receipt-retention-mutants.mjs's judge names one; the shared
 // ok-names.mjs went with ticket 174)
 const okName = (text) => text.split(": ")[0].trimEnd()
@@ -46,11 +49,9 @@ const file = new URL("../src/shem-golem.ts", import.meta.url)
 const source = readFileSync(file, "utf8")
 const name = process.argv[2]
 if (name === "--check") {
-  let failed = false
-  for (const [m, [from]] of Object.entries(MUTANTS)) {
-    if (source.split(from).length === 2) console.log(`ok - input-bound mutant ${m}: its line is found once`)
-    else { failed = true; console.log(`not ok - input-bound mutant ${m}: its line is not found once (the source changed)`) }
-  }
+  // (each mutant's edit as it is applied below, `applied`: the core's shared check, ticket 315)
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..")
+  let failed = checkEdits({ title: "input-bound mutants", root, file: relative(root, fileURLToPath(file)), mutants: Object.entries(MUTANTS).map(([n, [from, to]]) => ({ name: n, edits: [[from, to]] })) }) !== 0
   for (const n of Object.keys(MUTANTS)) if (JUDGED[n] === undefined || !Object.hasOwn(JUDGED[n], "exact")) { failed = true; console.log(`not ok - input-bound mutant ${n}: no JUDGED entry with an exact key`) }
   process.exit(failed ? 1 : 0)
 }
@@ -78,6 +79,10 @@ if (name === "--judge") {
 }
 const m = MUTANTS[name]
 if (m === undefined) { console.error(`a mutant, or --check: ${Object.keys(MUTANTS).join(", ")}`); process.exit(2) }
-if (source.split(m[0]).length !== 2) { console.error(`${name}: its line is not found once (the source changed)`); process.exit(1) }
-writeFileSync(file, source.replace(m[0], m[1]))
-console.log(`applied ${name}`)
+const made = applied(source, [[m[0], m[1]]])
+if (made.why !== undefined) { console.error(`${name}: its line is ${made.why} (the source changed)`); process.exit(1) }
+// (never in place, ticket 329: the command runs in a private copy of the package holding the edit)
+const at = process.argv.indexOf("--")
+if (at === -1 || at === process.argv.length - 1) { console.error(`usage: node scripts/input-bound-mutants.mjs ${name} -- <command ...>: the command runs in a private copy of the package with ${name} applied; a mutant is never applied in place (ticket 329)`); process.exit(2) }
+const pkg = join(dirname(fileURLToPath(import.meta.url)), "..")
+process.exit(runOnCopy(pkg, `golem-${name}`, new Map([[relative(pkg, fileURLToPath(file)), made.text]]), process.argv.slice(at + 1)))

@@ -10,7 +10,7 @@
 //   messages beside the answer, the shape this replaced (a `/detach` sent before the abort, which the runtime
 //   reordered as a stream's answer ended). The call through Http.provider ends interrupted.
 // T32-CF13 bundles the Worker from `src` (esbuild, no type check), so each mutant edits a private copy of this
-// package's `src` and `test` (`.mut/<label>/`, `node_modules` resolved from the package above it), which goes after its
+// package's `src` and `test` (core's `privateCopy`, under the temp folder, ticket 329; the package's `node_modules` linked in), which goes after its
 // run. Resolution, recorded: the edited file of each copy, the control's too, gets a first line that logs a mark from
 // inside the Worker (`shem-mutant-mark <label>`); a run without its mark is a harness error, as are a crash, a timeout
 // and no verdict line. A control first (CF13 unmutated must pass), then each mutant, caught only when CF13 fails in its
@@ -22,6 +22,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { applied, checkEdits, privateCopy } from "../../shem/test/mutant-run.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const given = process.argv[2]
@@ -33,25 +34,22 @@ const mutants = [
   { name: "leave-interrupts", edits: [["over = true; leftQuietly = true; forget()", "over = true; forget(); this.stopPersistently(() => this.interrupt(name, handle))"]], expect: "the call through Http.provider, past its bound" },
   { name: "leave-beside-the-end", edits: [["const atBound = ops.appliesBound === true ? events.atBound : undefined", "const atBound = undefined"]], expect: "the call through Http.provider, past its bound" }
 ]
+// (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
+if (process.argv.includes("--check")) process.exit(checkEdits({ title: "cloudflare attach-bound mutants", root, mutants, file: FILE }))
 
 mkdirSync(logDir, { recursive: true })
 const verdicts = []
 const say = (line) => { console.log(line); verdicts.push(line) }
 /** One run of CF13 on a fresh copy with `edits` applied: its output, or why it is a harness error. */
 const runOn = (label, edits) => {
-  const copy = join(root, ".mut", label)
-  rmSync(copy, { recursive: true, force: true })
-  mkdirSync(copy, { recursive: true })
+  // (a copy of its own under the temp folder, removed alone: ticket 329)
+  const own = privateCopy(root, label, ["package.json", "src", "test"])
+  const copy = own.copy
   try {
-    cpSync(join(root, "package.json"), join(copy, "package.json"))
-    for (const f of ["src", "test"]) cpSync(join(root, f), join(copy, f), { recursive: true })
-    let text = readFileSync(join(copy, FILE), "utf8")
-    for (const [from, to] of edits) {
-      const at = text.indexOf(from)
-      if (at < 0 || text.indexOf(from, at + 1) >= 0) return { harness: `the edit does not apply once: ${JSON.stringify(from)}` }
-      text = text.replace(from, to)
-    }
-    writeFileSync(join(copy, FILE), `console.log("shem-mutant-mark ${label}");\n${text}`)
+    // (the core's `applied`, as `--check` checks it: ticket 315)
+    const made = applied(readFileSync(join(copy, FILE), "utf8"), edits)
+    if (made.why !== undefined) return { harness: `the edit does not apply once: ${made.why}` }
+    writeFileSync(join(copy, FILE), `console.log("shem-mutant-mark ${label}");\n${made.text}`)
     const r = spawnSync(process.execPath, [join(copy, "test/ticket32-retention.mjs")], { cwd: copy, encoding: "utf8", env: { ...process.env, SHEM_T32_CF_ONLY: CHECK }, timeout: 600_000, maxBuffer: 256 * 1024 * 1024 })
     const out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`
     writeFileSync(join(logDir, `${label}.out`), out)
@@ -63,7 +61,7 @@ const runOn = (label, edits) => {
     if (lines[i].startsWith("ok - ")) return { passed: true }
     const cause = [lines[i], ...lines.slice(i + 1).filter((l) => l.startsWith("  "))].join("\n")
     return { passed: false, cause }
-  } finally { rmSync(copy, { recursive: true, force: true }) }
+  } finally { own.remove() }
 }
 
 let code = 0
