@@ -1,14 +1,14 @@
 ---
 id: 414
 title: "Console tests: the web walks never run the console over the shop seed"
-state: open
+state: closed
 kind: bug
 area: [console, tests]
-assignee: unassigned
+assignee: console-web-list
 created: 2026-12-31
 updated: 2026-12-31
 decisions: []
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -48,3 +48,14 @@ shop seed and checks the shop's types and counts in the list. Ticket
 ## Log
 
 - 2026-12-31: filed from the coordinator's browser drive of ticket 200.
+- 2026-12-31: fixed. `startWebConsole` passes `dev.app` (the dev fixture
+  already recorded its module), else the test app for a stub.
+  `test/system/web/shop.walk.ts` checks the sidebar's order, payment,
+  inventory and shipment entries against `shem actors`' counts, and the
+  order list's rows against the seed's orders. Its planted case gives a
+  console the test app over the same dev and sees "no sidebar entry for
+  order". With the shop listed, parity's swap plant took the first
+  `table`, the Actors list kept hidden behind the tail; it now takes the
+  table shown. Runs: `shop.walk.ts` 2 passed; the first `npm test`
+  stopped at parity (that plant); then `npm test` exit 0 (all six
+  tiers) and `npm run properties` exit 0 (all six tiers).

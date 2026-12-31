@@ -203,7 +203,8 @@ const webText = async (urls: ReadonlyArray<string>, drawn: RegExp, plant?: strin
  *  cells differ), once. */
 const swapPlant = (column: string, ready: number) => `
   const swap = () => {
-    const t = document.querySelector("table"); if (t === null || t.dataset.planted === "1") return
+    // (the table shown: a list kept hidden behind the view, as the Actors list behind the tail, is not drawn)
+    const t = [...document.querySelectorAll("table")].find((x) => x.offsetParent !== null) ?? null; if (t === null || t.dataset.planted === "1") return
     const i = [...t.querySelectorAll("thead th")].findIndex((th) => th.innerText.trim() === ${JSON.stringify(column)})
     const rows = [...t.querySelectorAll("tbody tr")].filter((tr) => /\\S/.test(tr.children[i]?.innerText ?? "") && tr.children[i].innerText.trim() !== "—")
     if (i < 0 || rows.length < ${ready}) return
