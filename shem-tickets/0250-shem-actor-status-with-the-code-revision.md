@@ -80,6 +80,12 @@ confirms a job's canary.
   `shem console --web`) and in #347's
   `code/shem-console/test/system/tui/detail.frames.ts` (Bun under a pty),
   landing with this ticket or with the console ticket, whichever comes second.
+- **Console, the split's columns:** once status is served, the Actors list
+  beside the detail keeps STATUS ahead of TURN. Decision 1014's four split
+  columns lack it today, while decision 1016 keeps status in the full list.
+  A web walk at 1440 beside the detail shows STATUS, and the hidden-columns
+  note no longer names it. It lands with this ticket or with the console
+  ticket that renders status, whichever comes second.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link
@@ -91,3 +97,7 @@ confirms a job's canary.
   capabilities": each needs its semantics decided with John before its shape).
 - 2026-12-31: the TUI header's defect count matching the actor list joins ticket
   339's `test/integration/tui/frame.test.ts`.
+- 2026-12-31: the coordinator, driving ticket 424 on main fb6f057bf at
+  1440, saw the split's note "4 columns hidden at this width: status,
+  mode, version, open". That is harmless while status is not served; the
+  split's STATUS check joins Done when.
