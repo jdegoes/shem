@@ -3295,15 +3295,21 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    * its record opened, a poll still unanswered at the bound tries to save the call's tombstone where its `Open` makes
    * the record, if absent (`Store.swap`, as the `Open` makes it). Saved, the call never opens (an `Open` delivered
    * later finds the tombstone), and it ends `Unavailable`, not started, not run, its caller told; refused, the record is
-   * there, the call started, and the poll goes on. A receipt's caller (no `own`) waits as before.
+   * there, the call started, and the poll goes on, now under the mid-call bound counted from `since` (the send of its
+   * first poll, as `poll` counts it): the loss is answered when that bound passes, at once if it has, not when the poll
+   * then in flight gives up, up to `POLL_GIVE_UP` later (ticket 386: a call whose start its caller had not heard, its
+   * polls sent unbounded). A receipt's caller (no `own`) waits as before.
    */
-  const startBound = (own: OwnCall | undefined, handle: string, callee: Address | undefined, p: Effect.Effect<Polled>): Effect.Effect<Polled> => Effect.suspend(() => {
+  const startBound = (own: OwnCall | undefined, handle: string, callee: Address | undefined, from: number, since: number, p: Effect.Effect<Polled>): Effect.Effect<Polled> => Effect.suspend(() => {
     const swap = store.swap
     if (own === undefined || own.started || own.by === undefined || swap === undefined || callee === undefined || callee.kind !== "actor") return p
     const by = own.by
     const tomb: CallHead = { count: 0, seen: [], closed: true }
     const fenced: Effect.Effect<Polled> = Effect.andThen(realSleep(Math.max(0, by - Date.now())), Effect.flatMap(Effect.exit(Effect.suspend(() => own.started || stopped ? Effect.succeed(false) : swap(`~call/${handle}`, undefined, JSON.stringify(tomb)))), (x) => {
-      if (x._tag === "Failure" || !x.value) { own.started = true; return Effect.never }
+      if (x._tag === "Failure" || !x.value) {
+        own.started = true
+        return Effect.andThen(realSleep(Math.max(0, since + testing.midCallBound - Date.now())), Effect.sync(() => unreached(handle, from, callee, since)))
+      }
       const waited = Math.round((Date.now() - by + testing.startBound) / 1000)
       const end = { t: "end", handle, toCaller: true, exit: notStartedExit("actor", callee.actor, `no runner opened the call in ${waited} s, its first-call bound (${Math.round(testing.startBound / 100) / 10} s): no runner holds its shard, so the actor was never asked`) } as unknown as Extract<Wire, { t: "end" }>
       return Effect.succeed({ elements: [], end })
@@ -3388,7 +3394,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     // interrupting the caller interrupts the invocation (re-attached by receipt too, decision 249)
     const polled = (from: number) => {
       // (the mid-call bound once the call has started: a receipt's caller's call, or one whose record opened)
-      const p = Effect.tap(startBound(own, handle, callee, poll(handle, from, { callee, started: () => own === undefined || own.started === true })), (r) => Effect.sync(() => { if (r.open && own) own.started = true; if (r.end) { ended = true; if (own) tell(own, "ended") } }))
+      const since = Date.now()
+      const p = Effect.tap(startBound(own, handle, callee, from, since, poll(handle, from, { callee, started: () => own === undefined || own.started === true }, since)), (r) => Effect.sync(() => { if (r.open && own) own.started = true; if (r.end) { ended = true; if (own) tell(own, "ended") } }))
       return Effect.onInterrupt(p, () => Effect.sync(goneAway))
     }
     const exitOf = (end: Extract<Wire, { t: "end" }>) => mapExit(end.exit ?? { _tag: "Interrupt" }, m.schemas, decode) as WireExit

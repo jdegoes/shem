@@ -1458,7 +1458,12 @@ for ever. A cycle through a function run waits on every provider.
   the previous release ignore the flag, and their polls carry none, so
   the protocol version is unchanged. With the bound removed MCB1 and MCB2
   wait for ever, and with the elements rule removed MCB1 hears
-  `Unconfirmed`.
+  `Unconfirmed`. A call whose start its caller has not heard is taken
+  as started at its first-call bound, once the fence there is refused
+  (its record is there): its mid-call bound, counted from its first
+  poll's send, ends it when it passes, at once if it has, not when the
+  poll then in flight gives up, up to 15 s later (ticket 386,
+  `test/ticket386.ts`, every poll held so the start is never heard).
 - A method that receives, over HTTP, streams its request's body while
   the answer streams back: a client needs a `fetch` that sends a body as
   it is made (Node's does; a browser's does not over HTTP/1.1).
