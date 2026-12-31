@@ -131,11 +131,12 @@ const hookExit = () => {
   if (hooked) return
   hooked = true
   // (an owner that exits stops its servers' groups as it goes: SIGTERM, which each one's dev and console answer, and
-  // removes their folders; the tether, finding its owner gone, kills what has not stopped)
+  // removes their folders; the tether, finding its owner gone, kills what has not stopped. A server still stopping
+  // can write its folder again, and can fail this removal: its tether removes the folder as it exits, ticket 412)
   process.once("exit", () => {
     for (const [pid, dir] of live) {
       try { process.kill(-pid, "SIGTERM") } catch { /* gone */ }
-      if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
+      if (dir !== undefined) try { rmSync(dir, { recursive: true, force: true }) } catch { /* the tether's, as it exits */ }
     }
   })
 }

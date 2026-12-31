@@ -1,14 +1,14 @@
 ---
 id: 412
 title: "Console tests: the fixture-leak check finds a shem dev folder still present under load"
-state: open
+state: closed
 kind: bug
 area: [console, tests]
-assignee: unassigned
+assignee: agent
 created: 2026-12-31
 updated: 2026-12-31
 decisions: [944]
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -51,3 +51,37 @@ on time.
 - The failure reproduces locally, recorded in the Log; after the fix it
   does not, over the same number of repeats.
 - The console's `npm test` and `npm run properties` pass.
+
+## Log
+
+- 2026-12-31: the SIGINT case alone, `nice -n 19 npx vitest run
+  --project integration test/integration/fixture-leak.test.ts -t "SIGINT
+  to the runner"`, in a loop. Beside a full `npm test` it failed 0 of
+  40. Under 64 `yes` burners at nice 19, two loops of the integration
+  tier and a WebKit walk loop, it failed 0 of 40. Under 32 `yes`
+  burners at nice 0, so that they outrank the test, it failed 1 of 40,
+  with the reported "folder …/shem-console-dev-…" left behind.
+- 2026-12-31: the cause. Two places remove a server's folder: the
+  owner's exit hook (`hookExit` in `test/fixture/shem-dev.ts`) and the
+  server's tether (`src/web/tether.mjs`). On SIGINT the owner's exit
+  sends SIGTERM to the server's group and removes the folder at once,
+  while the server is still stopping. A watched `shem dev` changes its
+  folder for tens of milliseconds after SIGTERM, and a `shem serve`
+  makes its store's folder whenever it takes the store (`holdStore`'s
+  `mkdir -p`). A write after that removal can fail it with ENOTEMPTY,
+  which also skips the rest of the hook, or can make the folder again.
+  The tether removed the folder at exit only when the owner was gone
+  by then. A server that finished stopping while its owner was still
+  exiting left the folder for no one.
+- 2026-12-31: fixed. The tether removes its folder on every exit,
+  however the server was stopped: it is the last to write there. The
+  owner's exit hook still stops every server, and its removal is now
+  best-effort for each. A planted case in `fixture-leak.test.ts` uses
+  `test/fixture/late-writer.mjs`, a tethered server that, on SIGTERM,
+  waits for its folder to be removed and then makes it again. The test
+  sends it SIGTERM and removes the folder, as an owner's exit does, and
+  waits for its exit. On the old tether the folder outlives it every
+  time; on the new one it is gone. That planted case is the fix's
+  test. The natural counts only support it: under the nice-0 load the
+  fixed code failed 0 of 40 against the old code's 1 of 40, which by
+  chance alone would happen about a third of the time.

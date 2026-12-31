@@ -7,11 +7,11 @@
 // recorded PID and start time (a PID the system reused is not it); nothing is matched by name. A last case stops the
 // dev so it cannot watch its owner, kills the owner, and checks that the next start's sweep finds and stops it.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
-import { descendants, PACKAGE, type Proc, type Recorded as DevRecorded, running, sweepOrphans } from "../fixture/shem-dev.ts"
+import { descendants, PACKAGE, type Proc, type Recorded as DevRecorded, running, spawnTethered, sweepOrphans } from "../fixture/shem-dev.ts"
 
 interface Recorded extends DevRecorded {
   readonly worker: number
@@ -91,6 +91,23 @@ describe("a fixture's shem dev dies with its owner (ticket 402)", () => {
         await nothingLeft(r, run.out)
       } finally { stopRun(run) }
     }, 180_000)
+
+  it("a folder its server writes again as it stops, after its owner removed it, is gone once the server exits (#412)", async () => {
+    // (the owner's exit stops its server and removes its folder at once; the server, still stopping, makes it again)
+    const dir = mkdtempSync(join(tmpdir(), "shem-console-dev-"))
+    const server = spawnTethered([join(PACKAGE, "test", "fixture", "late-writer.mjs")], { cwd: PACKAGE, dir })
+    try {
+      await new Promise<void>((go, fail) => {
+        server.child.stdout!.on("data", (b) => { if (String(b).includes("ready")) go() })
+        server.child.once("exit", (code) => fail(new Error(`the late writer exited ${code} before it was ready`)))
+      })
+      const exited = new Promise<void>((go) => server.child.once("exit", () => go()))
+      kill([server.child.pid!], "SIGTERM")
+      rmSync(dir, { recursive: true, force: true })
+      await exited
+      assert.isFalse(existsSync(dir), `the folder outlived its server: ${existsSync(dir) ? JSON.stringify(readdirSync(dir, { recursive: true })) : ""}`)
+    } finally { await server.stop(); rmSync(dir, { recursive: true, force: true }) }
+  }, 60_000)
 
   it("a dev that could not watch its owner is stopped by the next start's sweep", async () => {
     const record = join(scratch, `sweep-${Math.random().toString(36).slice(2)}.json`)
