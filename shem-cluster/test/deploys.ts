@@ -8,7 +8,9 @@
  * - C3 a field removed without a transform, C4 a field's type changed: the actor is not hosted (every call, and the
  *   receipts of its open invocations, die with `Unavailable`), and its snapshot is left for a deploy that reads it.
  * - C5 a method removed: its open invocation's receipt dies with `Unavailable`, and so does a new call of it over the
- *   runner's HTTP routes from a caller with the earlier definition; the rest of the actor goes on.
+ *   runner's HTTP routes from a caller with the earlier definition; the rest of the actor goes on. The deploy comes
+ *   once an actor's request of `hold` has begun (`holdBegunAfter`, a latch, ticket 454; a 300 ms sleep stood for it
+ *   and lost under load). Mutant batch: `ticket454-mutants.mjs`.
  * - C6 a pending function call whose argument the new Schema does not read ends `Unavailable`, which its actor hears.
  * - C7 the protocol guard: a runner refuses to start beside a live runner of another Shem protocol, naming both and
  *   the fix (stop every runner, then start the new version).
@@ -35,7 +37,7 @@ import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, Shardin
 import * as Ch from "effect/Channel"
 import { Actor, Http, Idempotency, Invocation, ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
-import { Caller, caller, Counter, CounterLess, counter, describe, f1, f1Started, f2, Holder, holder, type Version } from "./deploys-app.js"
+import { Caller, caller, Counter, CounterLess, counter, describe, f1, f1Started, f2, Holder, holdBegun, holdBegunAfter, holder, type Version } from "./deploys-app.js"
 import { portBlock } from "./ports.js"
 import { tempDir } from "./temp.js"
 
@@ -143,8 +145,12 @@ const removedMethod = Effect.gen(function* () {
   // (and an actor's request of hold, open across the deploy: its caller hears the end as a response)
   const { hold, watch, viaHold } = yield* deployed([counter("v1"), holder], sqlite, Effect.gen(function* () {
     const r = yield* v1Work
+    const begun = holdBegun.n
     const viaHold = yield* Actor.client(Holder)().viaHold.submit()
-    yield* Effect.sleep(300)
+    // (the deploy comes once the holder's request of hold has begun on "h": the latch its start sets, then a call of
+    // "h" answered after the turn that opened it, never a sleep, which under load let the deploy come first, ticket 454)
+    yield* Effect.timeoutOrElse(holdBegunAfter(begun), { duration: "30 seconds", orElse: () => Effect.die(new Error("the holder's request of hold had not begun on \"h\" in 30 s")) })
+    yield* Actor.client(Counter)({ id: "h" }).get()
     return { ...r, viaHold }
   }))
   yield* deployed([counter("removed"), holder], sqlite, Effect.gen(function* () {

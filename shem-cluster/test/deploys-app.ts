@@ -69,6 +69,21 @@ const lenses: Record<Exclude<Version, "removed">, Lens<any>> = {
   incompatible: lens<{ n: string; note: string }>({ state: Incompatible, init: { n: "0", note: "i" }, read: (s) => Number(s.n), write: (s, n) => ({ ...s, n: String(n) }) })
 }
 
+/** The latch of `hold`'s starts in this process: `n` counts the invocations of `hold` every version but `removed` has
+ *  begun to serve, and `holdBegunAfter(n)` waits, on no clock, until one more has. A test waits on it for a request of
+ *  `hold` that another actor makes to have begun before a deploy, never on a sleep (ticket 454). */
+export const holdBegun = { n: 0, waiting: [] as Array<{ readonly after: number; readonly resume: () => void }> }
+const beginHold = () => {
+  holdBegun.n++
+  const ready = holdBegun.waiting.filter((w) => holdBegun.n > w.after)
+  holdBegun.waiting = holdBegun.waiting.filter((w) => holdBegun.n <= w.after)
+  for (const w of ready) w.resume()
+}
+export const holdBegunAfter = (after: number): Effect.Effect<void> => Effect.callback<void>((resume) => {
+  if (holdBegun.n > after) resume(Effect.void)
+  else holdBegun.waiting.push({ after, resume: () => resume(Effect.void) })
+})
+
 /** The `dpl` implementation of a version. */
 export const counter = (v: Version) => {
   const scale = scaleOf(v)
@@ -97,7 +112,7 @@ export const counter = (v: Version) => {
       add: ({ state, argument, succeed }) => { const n = l.read(state) + argument.by; return { state: l.write(state, n), do: [succeed(n)] } },
       get: ({ state, succeed }) => [succeed(l.read(state))],
       version: ({ succeed }) => [succeed(v)],
-      hold: Method.implement(Counter.methods.hold)({}),
+      hold: Method.implement(Counter.methods.hold)({ on: { start: () => { beginHold(); return [] } } }),
       release: ({ state, argument, serving, succeedFor }) => Object.values(serving.hold).map((h) => succeedFor(h, (l.read(state) + argument.x) * scale)),
       watch: Method.implement(Counter.methods.watch)({}),
       push: ({ argument, serving, emitFor, succeed }) => { const hs = Object.values(serving.watch); return [...hs.map((h) => emitFor(h, argument.x * scale)), succeed(hs.length)] },

@@ -1,15 +1,15 @@
 ---
 id: 454
 title: "Cluster: deploys' C5 and deploys-rolling's control wait on a sleep or on placement for a call to start, and fail under load"
-state: open
+state: closed
 kind: test
 area: [provider-cluster, tests]
-assignee: unassigned
+assignee: agent-459
 created: 2026-12-31
 updated: 2026-12-31
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-459
 ---
 
 ## Problem
@@ -60,3 +60,18 @@ their shards as assigned (`shardsShared`) before the actors are placed.
 - 2026-12-31: filed from ticket 443's run full443-f1, ranked right
   after ticket 443 (the agent): both fail Cluster's suite at width 28
   under load.
+- 2026-12-31: closed (agent-459) for C5; deploys-rolling's control
+  split to ticket 465. C5's 300 ms sleep is gone: the deploy comes once
+  the holder's request of `hold` has begun on "h", a latch `hold`'s
+  start sets (`holdBegun`, `holdBegunAfter` in `test/deploys-app.ts`,
+  on no clock, within a 30 s bound that fails by name), then a call of
+  "h" answered after the turn that opened it. Mutant batch
+  `test/ticket454-mutants.mjs` (in `npm test`): `wait-removed` (the
+  latch and that call removed) is caught by C5, failing exactly it,
+  "an actor's open request of it"; its self-test on C1 is not caught.
+  deploys-rolling already waited on `shardsShared` before placing its
+  actors, so its failure needs its cause found first: ticket 465.
+  Tests: `deploys`, `deploys-rolling` and `protocol-boundary` through
+  Cluster's runner (20 oks), `properties-deploys` (2), the batch with
+  `--check`, core's `mutant-check.mjs`, `exit-output-gate.mjs` and
+  `conflict-gate.mjs` with `--mutants`.
