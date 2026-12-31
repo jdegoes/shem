@@ -1030,8 +1030,9 @@ wide as its widest cell, a long method or handle is cut with … (hover
 for the full text), and the actor takes the rest. Where the columns
 still do not fit, the handle goes first, then the method, then the end,
 and a note names them: `1 column hidden at this width: handle`. TIME,
-ACTOR and WIRE always stay. While Events streams, an actor created
-anywhere updates the sidebar's count for its type within 2 seconds.
+ACTOR and WIRE always stay. While Events streams, or the Actors list
+is open, an actor created anywhere updates the sidebar's count for its
+type within 2 seconds.
 Where listing actors is costly (on Cloudflare every listing wakes every
 object, and Golem's listing stops at 10 000 agents), the sidebar
 instead says how old its counts are: `counted 40 s ago`.

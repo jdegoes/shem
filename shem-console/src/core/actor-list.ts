@@ -26,6 +26,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { ShemClient } from "./client.ts"
 import { copy } from "./copy.ts"
 import { costOf } from "./cost.ts"
+import { countsFollower } from "./counts-follow.ts"
 import { ActorId, ActorRow, type ActorPage, type ShemError } from "./domain.ts"
 import { lastActivity } from "./layout.ts"
 import { invalidations, Provider, typeKey } from "./live.ts"
@@ -262,11 +263,15 @@ export const focused = (model: ActorListModel): ActorRow | undefined => {
   return c === null ? undefined : rows.find((r) => same(r, c))
 }
 
-/** The events stream's `init` wires, as rows: the actors created while the list is shown, a batch at a time. */
-export const arrivals = Stream.unwrap(Effect.gen(function*() { return (yield* ShemClient).events({}) })).pipe(
-  Stream.filter((e) => e.wire === "init"),
-  Stream.map((e): ActorRow => ({ type: e.actor, key: e.key, active: e.at })),
-  Stream.groupedWithin(256, "50 millis"),
+/** The events stream's `init` wires, as rows: the actors created while the list is shown, a batch at a time. Each
+ *  batch also goes to Events' counts follower (ticket 433, decision 1136's, from 432): where `provider`'s listing is
+ *  cheap, a create has the counts read again, so the sidebar's follow the stream the list reads, no second one. */
+export const arrivals = (provider: Provider) => Stream.unwrap(Effect.gen(function*() {
+  const counted = yield* countsFollower(provider)
+  return (yield* ShemClient).events({}).pipe(Stream.groupedWithin(256, "50 millis"), Stream.tap(counted))
+})).pipe(
+  Stream.map((events) => events.filter((e) => e.wire === "init").map((e): ActorRow => ({ type: e.actor, key: e.key, active: e.at }))),
+  Stream.filter((rows) => rows.length > 0),
   Stream.map((rows) => ActorListMessage.ArrivedActors({ rows })),
   // (a lost stream says nothing more here: the list keeps what it has, and the tail says the stream was lost)
   Stream.catch(() => Stream.empty)
@@ -521,6 +526,7 @@ export const ActorListLogic = Component.define(ActorListDef).logic({
     // (where a listing wakes actors, the list reads again only by hand, C11)
     const live = props.active && model.gate !== "ask" && model.gate !== "held"
     const byHand = costOf("list", { provider: model.provider ?? "unknown", types: 1 }).continuous === false
-    return [live && Subscription.make("arrivals", arrivals), live && !byHand && Subscription.make("written", written)]
+    const provider = model.provider ?? "unknown"
+    return [live && Subscription.make(`arrivals:${provider}`, arrivals(provider)), live && !byHand && Subscription.make("written", written)]
   }
 })

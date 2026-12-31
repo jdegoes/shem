@@ -3184,8 +3184,10 @@ shem skill --path                              # the skill for coding agents' fo
   (`1 column hidden at this width: handle`). TIME, ACTOR and WIRE always stay. While
   Events streams, an actor created on it has the sidebar's counts read
   again (decision 1136), at most once in 2 s, not on their 30 s
-  refresh. Where a provider's listing wakes every object or has a cap,
-  the stream reads no counts: the sidebar says their age under Actors
+  refresh. The live Actors list does the same from the stream its
+  arrivals already read, with no second connection (ticket 433).
+  Where a provider's listing wakes every object or has a cap, the
+  stream reads no counts: the sidebar says their age under Actors
   (`counted 40 s ago`).
   The web console's server (ticket 191) also:
   - **holds more connections**, from `$SHEM_CONSOLE_CONNECTIONS`, a
