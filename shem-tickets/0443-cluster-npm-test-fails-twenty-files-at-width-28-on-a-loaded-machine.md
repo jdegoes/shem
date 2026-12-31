@@ -1,7 +1,7 @@
 ---
 id: 443
 title: "Cluster: npm test fails the same 20 files at width 28 on a loaded machine, runner HTTP calls timing out"
-state: open
+state: in-progress
 kind: bug
 area: [provider-cluster, tests]
 assignee: agent-ae3e45c1ff0b4a32a
@@ -75,3 +75,28 @@ within its bound, or the test says why it did not.
 
 - 2026-12-31: filed at top priority, taken after agent ae3e45's
   landings and before ticket 421 (the coordinator).
+- 2026-12-31: cause found. Cluster's store connection is `node:sqlite`,
+  which is synchronous, with `synchronous = full` and `fullfsync = 1`
+  (decision 479). So each commit's IO runs on the process's event loop.
+  The evidence comes from scratch scripts: a loop-stall recorder
+  preloaded into every node process, beside 16 processes committing in
+  a loop with `F_FULLFSYNC` that use almost no CPU.
+  - On that build, adversarial67 (ADV67-1) and ticket21 failed. The
+    test process's loop stalled 3.2, 1.4, 6.2 and 4.7 s on 1.2 s of CPU
+    in all: the "timeout after 3000 ms, 0 bytes in 6892 ms".
+  - With fsync off (a diagnostic build, reverted), both passed beside
+    the same load.
+  - With no load, both passed.
+  - The width only adds flushes: it is not the cause.
+  - An async fsync is not enough. With `synchronous = normal` and the
+    WAL flushed off the loop, the loop still stalled up to 424 ms,
+    because the WAL `write()` blocks behind other processes' flushes.
+- 2026-12-31: plan, approved by the coordinator. A worker thread owns
+  the connection, so the loop never waits for the file's IO. This
+  lands in stages, each on main once its tests pass:
+  1. the worker connection and the SQL client;
+  2. the store's writes;
+  3. the store's synchronous reads, on a read-only second connection,
+     through the existing overlay (provisional).
+
+  Core's store has the same shape (ticket 447).
