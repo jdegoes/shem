@@ -39,10 +39,16 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm]
+        # (the TUI's start budget: 1 500 ms, but 2 500 ms on the Intel runner, whose VM scatters from 966 to
+        # 1 704 ms with no step; decision 1022, ticket 418)
+        include:
+          - os: macos-15-intel
+            start_budget_ms: "2500"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
       SHEM_CONSOLE_PLANT: ${{ inputs.plant }}
+      SHEM_CONSOLE_START_BUDGET_MS: ${{ matrix.start_budget_ms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

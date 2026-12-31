@@ -39,7 +39,9 @@ install every package before running tests:
 Every package runs the same way: `npm test` runs its tests, and
 `npm run properties` its property suites (the core, Cluster, Cloudflare,
 Golem and the console have them; the console's are its full property
-budgets, its timing budgets, its web walks on Firefox and WebKit, and
+budgets, its timing budgets (the TUI's start within 1 500 ms, or the
+`SHEM_CONSOLE_START_BUDGET_MS` a CI job sets: 2 500 on macos-15-intel),
+its web walks on Firefox and WebKit, and
 its full integration tests, whose cost notice runs on a Miniflare
 through `shem-cloudflare`, so install that package too).
 The console's terminal tests need Bun 1.3.14 or later, and its web tests

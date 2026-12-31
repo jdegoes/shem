@@ -18,7 +18,8 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   { from: 990, to: 999, branch: "console-core-live", tickets: [275] },
   { from: 1000, to: 1009, branch: "shem-404", tickets: [404] },
   { from: 1010, to: 1019, branch: "console-web-list", tickets: [200] },
-  { from: 1020, to: 1029, branch: "console-web-frame", tickets: [195, 198] },
+  // (418, the Intel runner's start budget, came to this block's agent: decision 1022)
+  { from: 1020, to: 1029, branch: "console-web-frame", tickets: [195, 198, 418] },
   { from: 1100, to: 1109, branch: "console-web-detail", tickets: [202] },
   { from: 1110, to: 1119, branch: "console-tui-host", tickets: [344] },
   { from: 1120, to: 1129, branch: "the console's lead (CI and process)", tickets: [335] }
@@ -77,7 +78,8 @@ describe("decision numbers (decision 951)", () => {
     assert.deepStrictEqual(decisionProblems(entry(1122, "ticket 344's frame.")),
       ["decision 1122: in the console's lead (CI and process)'s block (1120 to 1129) but names none of its tickets (335)"])
     assert.deepStrictEqual(decisionProblems(entry(1021, "ticket 336.")),
-      ["decision 1021: in console-web-frame's block (1020 to 1029) but names none of its tickets (195, 198)"])
+      ["decision 1021: in console-web-frame's block (1020 to 1029) but names none of its tickets (195, 198, 418)"])
+    assert.deepStrictEqual(decisionProblems(entry(1022, "ticket 418's Intel budget.")), [])
     assert.deepStrictEqual(decisionProblems([entry(509, "a."), entry(509, "b.")].join("\n")), [], "decision 693's doubling")
     assert.deepStrictEqual(decisionProblems([entry(509, "a."), entry(509, "b."), entry(509, "c.")].join("\n")),
       ["decision 509: 3 headings share the number"])

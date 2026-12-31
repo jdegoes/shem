@@ -9,12 +9,29 @@ import { join } from "node:path"
 import { framesFiles } from "../system/tui/run.mjs"
 // @ts-expect-error (a plain .mjs module, no types)
 import { BUILD, PROPERTIES, TEST } from "../tiers.mjs"
+import { START_BUDGET_MS, startBudgetOf } from "../system/tui/start-budget.ts"
 
 const PACKAGE = join(import.meta.dirname, "..", "..")
 const scripts = (JSON.parse(readFileSync(join(PACKAGE, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts
 type Tier = { name: string; command: string; planted: string }
 
 describe("the test scripts", () => {
+  it("the TUI's start budget is 1 500 ms; CI overrides it to 2 500 on macos-15-intel only (decision 1022)", () => {
+    assert.strictEqual(START_BUDGET_MS, 1500)
+    assert.strictEqual(startBudgetOf({}), 1500)
+    assert.strictEqual(startBudgetOf({ SHEM_CONSOLE_START_BUDGET_MS: "" }), 1500, "a job with no override")
+    assert.strictEqual(startBudgetOf({ SHEM_CONSOLE_START_BUDGET_MS: "2500" }), 2500)
+    assert.throws(() => startBudgetOf({ SHEM_CONSOLE_START_BUDGET_MS: "fast" }), /not a positive whole number/)
+    // (the workflow: one matrix include sets it, for macos-15-intel, and the job's env passes the matrix's value)
+    const yml = join(PACKAGE, "..", ".github", "workflows", "console.yml")
+    const text = readFileSync(yml, "utf8")
+    const includes = [...text.matchAll(/^\s*- os: (\S+)\n\s*start_budget_ms: "(\d+)"$/gm)].map((m) => [m[1], m[2]])
+    assert.deepStrictEqual(includes, [["macos-15-intel", "2500"]])
+    assert.strictEqual(text.match(/start_budget_ms/g)!.length, 2, "set once, read once")
+    assert.match(text, /^\s*SHEM_CONSOLE_START_BUDGET_MS: \$\{\{ matrix\.start_budget_ms \}\}$/m)
+    assert.notMatch(text, /SHEM_CONSOLE_START_BUDGET_MS: "?\d/, "never a fixed value for every job")
+  })
+
   it("npm test and npm run properties run the tier runner", () => {
     assert.strictEqual(scripts.test, "node test/run.mjs")
     assert.strictEqual(scripts.properties, "node test/run.mjs --properties")

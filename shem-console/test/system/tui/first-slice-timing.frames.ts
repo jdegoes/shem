@@ -14,8 +14,10 @@ import { clientLayer } from "../../../src/tui/main.ts"
 import { TuiConsole } from "../../../src/tui/views.ts"
 import { type Firehose, median, percentile, startFirehose } from "../../fixture/firehose.ts"
 import { PACKAGE } from "../../fixture/shem-dev.ts"
+import { startBudgetOf } from "./start-budget.ts"
 
-const BUDGET_MS = 50, START_BUDGET_MS = 1500, RUNS = 5
+// (the start budget: 1 500 ms, or the CI job's explicit override; decision 1022)
+const BUDGET_MS = 50, START_BUDGET_MS = startBudgetOf(process.env), RUNS = 5
 const sleep = (ms: number) => new Promise((go) => setTimeout(go, ms))
 let hose: Firehose
 beforeAll(async () => { hose = await startFirehose(1000) })

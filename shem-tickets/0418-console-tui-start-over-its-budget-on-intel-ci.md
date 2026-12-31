@@ -7,7 +7,7 @@ area: [console, tests, console-tui]
 assignee: the TUI host agent (console-tui-host)
 created: 2026-12-31
 updated: 2026-12-31
-decisions: [916]
+decisions: [916, 1022]
 resolution: null
 closed_by: null
 ---
@@ -59,3 +59,45 @@ where it holds and why.
 ## Log
 
 - 2026-12-31: filed from CI run 52922244571 (macos-15-intel).
+- 2026-12-31: no regression; the Intel runner scatters. The numbers
+  below are the median of five starts, in ms, from each Console run's
+  `[timing] tui start` line (`gh run view --log` on jdegoes/shem),
+  oldest first. A dash means the run printed none on that runner: it
+  stopped earlier, or the job was cut.
+
+  | Run | Main | Intel | macos-15 | ubuntu | ubuntu-arm |
+  | --- | --- | --- | --- | --- | --- |
+  | 52873521398 | 5c0c4b1 | 966 | - | 604 | 516 |
+  | 52878687826 | daa34e0 | 1297 | 534 | 615 | 517 |
+  | 52886666938 | b593413 | 1170 | 457 | 451 | 504 |
+  | 52889418890 | 71457e4 | **1606** | 396 | 437 | 500 |
+  | 52891522540 | fa765e8 | 1045 | 569 | 609 | 344 |
+  | 52893463473 | f30cb23 | 1328 | 457 | 647 | 342 |
+  | 52894737411 | b920736 | **1640** | 518 | 632 | 526 |
+  | 52897093164 | b02161d | 1419 | 431 | 666 | 533 |
+  | 52901396621 | 09fe231 | 1216 | 548 | 463 | 334 |
+  | 52902814117 | 0f2b832 | 1091 | - | 556 | 570 |
+  | 52905047948 | b742159 | 1006 | 555 | 457 | 558 |
+  | 52916446916 | 3f4d861 | 1022 | - | 512 | 535 |
+  | 52917761484 | 580345b (#200) | 1311 | 696 | 679 | 565 |
+  | 52922244571 | b3983fb | **1704** | 688 | 508 | 559 |
+
+  Bold marks a median over the 1 500 ms budget. Intel ranges from 966
+  to 1 704 ms with no step at any commit. It was over the budget twice
+  before #198, #200 and #340 landed (1 606 and 1 640 ms at 71457e4 and
+  b920736), and back at 1 006 to 1 311 ms between those runs and the
+  failing one. Within one run, Intel's five starts spread by up to
+  about 300 ms (52889418890: 1 436 to 1 666). The other three runners
+  hold 330 to 720 ms throughout, and theirs did not move in the failing
+  run either (688, 508 and 559). So the start did not regress; the
+  budget does not hold on macos-15-intel's VM. No code is changed.
+  The budget for that runner goes to a decision with these numbers.
+  Local phase timing was not needed, as no step was found.
+- 2026-12-31: decision 1022 (provisional). The budget is 1 500 ms
+  everywhere except the macos-15-intel CI job, which sets
+  `SHEM_CONSOLE_START_BUDGET_MS=2500` (a matrix include in
+  `code/.github/workflows/console.yml`).
+  `test/system/tui/start-budget.ts` reads that variable, and the test
+  never sniffs the runner. `test/unit/test-scripts.test.ts` checks
+  the default and that only that job sets the override. Waiting on a
+  CI run green on all four runners.
