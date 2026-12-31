@@ -5,13 +5,16 @@
 //
 // --planted: each tier on its planted file only, no build (test/integration/test-run.test.ts).
 // --repeat <tier> <n> [--logs <dir>]: a repeat batch, one tier n times after the build (below).
+// --changed <base>: only the tiers and test files the change since <base> reaches (ticket 437, test/changed.mjs).
 // $SHEM_CONSOLE_LOCK_DIR: the folder whose lock to take (default: this package), so a test's runs lock apart.
 import { spawn, spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { acquire, holder } from "../../shem/test/lock.mjs"
+import { choose, describeChoice, relatedInputs } from "./changed.mjs"
+import { relatedFiles } from "./related.mjs"
 import { BUILD, PROPERTIES, TEST } from "./tiers.mjs"
 
 const PACKAGE = resolve(dirname(fileURLToPath(import.meta.url)), "..")
@@ -30,6 +33,32 @@ const descendants = (pid) => {
   const out = [], walk = (p) => { for (const c of children.get(p) ?? []) { out.push(c); walk(c) } }
   walk(pid)
   return out
+}
+
+// (--changed <base>, ticket 437: only the tiers and files the change since <base> reaches, test/changed.mjs's choice,
+//  said before anything runs; none: it says so and exits 0, with no build. The change is `git diff --name-only <base>`
+//  and the untracked files, or, planted, `$SHEM_CONSOLE_CHANGED`'s paths from the repository's root)
+const changedAt = process.argv.indexOf("--changed")
+let choice
+if (changedAt >= 0) {
+  const base = process.argv[changedAt + 1]
+  if (base === undefined || base.startsWith("--")) { console.error("[run] --changed <base>: name the commit to compare with"); process.exit(2) }
+  const git = (args) => {
+    const r = spawnSync("git", args, { cwd: PACKAGE, encoding: "utf8" })
+    if (r.status !== 0) { console.error(`[run] git ${args.join(" ")}: ${r.stderr.trim()}`); process.exit(2) }
+    return r.stdout.split("\n").filter((l) => l !== "")
+  }
+  const plantedChange = process.env.SHEM_CONSOLE_CHANGED
+  const changed = plantedChange !== undefined ? plantedChange.split(/[\n,]/).map((p) => p.trim()).filter((p) => p !== "")
+    : [...new Set([...git(["diff", "--name-only", base]), ...git(["ls-files", "--others", "--exclude-standard", "--full-name"])])]
+  // (the projects' files as the tiers' config gives them: the full budgets add the timing walks)
+  if (properties) process.env.SHEM_CONSOLE_FULL = "1"
+  const related = await relatedFiles(PACKAGE, relatedInputs(changed).filter((f) => existsSync(join(PACKAGE, f))))
+  if (properties) delete process.env.SHEM_CONSOLE_FULL
+  choice = choose({ changed, related, tiers: properties ? PROPERTIES : TEST })
+  say(`changed since ${base}: ${changed.length} file${changed.length === 1 ? "" : "s"}`)
+  for (const line of describeChoice(choice)) say(line)
+  if (choice.mode === "none") { say("no tier to run"); process.exit(0) }
 }
 
 // (the lock: wait while another run holds it, saying who once)
@@ -96,9 +125,11 @@ if (repeatAt >= 0) {
   process.exit(failed.length === 0 ? 0 : 1)
 }
 
-const tiers = properties ? PROPERTIES : TEST
+const all = properties ? PROPERTIES : TEST
+// (with --changed, the tiers chosen, each on its files; planted, each chosen tier on its planted file)
+const tiers = choice === undefined ? all : choice.run.map((r) => ({ ...all.find((t) => t.name === r.name), chosen: r.command }))
 for (const tier of [...(planted ? [] : [BUILD]), ...tiers]) {
-  const { code, seconds } = await run(tier, planted && tier.planted !== undefined ? `${tier.command} ${tier.planted}` : tier.command)
+  const { code, seconds } = await run(tier, planted && tier.planted !== undefined ? `${tier.command} ${tier.planted}` : tier.chosen ?? tier.command)
   // (stopped by a signal: the handler releases the lock and exits, once the tier's processes are gone)
   if (stopping) await new Promise(() => {})
   if (code !== 0) {
@@ -108,5 +139,5 @@ for (const tier of [...(planted ? [] : [BUILD]), ...tiers]) {
   }
   say(`${tier.name}: passed in ${seconds} s`)
 }
-say(`every tier passed: ${tiers.map((t) => t.name).join(", ")}`)
+say(`${choice === undefined || choice.mode === "everything" ? "every tier" : "every tier chosen"} passed: ${tiers.map((t) => t.name).join(", ")}`)
 release()

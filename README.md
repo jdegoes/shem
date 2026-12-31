@@ -58,7 +58,10 @@ the acceptance tests that are ready. A failing tier stops the run with
 its name (`test/run.mjs`, `test/tiers.mjs`). `node test/run.mjs
 --repeat "<tier>" <n> [--logs <dir>]` runs one tier n times in a row
 under the same lock, after the build. It keeps each run's log, and
-prints how many runs passed. The `Console` workflow
+prints how many runs passed. `npm test -- --changed <base>` (and
+`npm run properties -- --changed <base>`) runs only the tiers and test
+files the change since `<base>` reaches, and prints which and why; CI
+runs everything. The `Console` workflow
 (`.github/workflows/console.yml`) runs both scripts on macOS 15 (arm64
 and Intel) and on Ubuntu 24.04 (x64 and arm64). One run goes at a
 time per branch: a run in progress finishes, and of the pushes made

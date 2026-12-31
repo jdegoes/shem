@@ -4,6 +4,10 @@
 // `planted`: the tier's planted file, which fails (or hangs) only when `$SHEM_CONSOLE_PLANT` (or
 // `$SHEM_CONSOLE_PLANT_HANG`) names the tier; `node test/run.mjs --planted` runs each tier on that file alone, so
 // test/integration/test-run.test.ts proves the runner on the real tiers' commands in seconds.
+//
+// For `--changed <base>` (ticket 437, test/changed.mjs): `extends`, the plain tier a properties tier runs beside
+// (it runs only where that one does, on its files); `filter`, the command's own file filter, which the chosen files
+// must match.
 
 /** The build before the tiers: ../shem rebuilt when stale (test/shem-build.mjs, ticket 409), the copy of it, and the
  *  type check. Not run with --planted. */
@@ -24,17 +28,17 @@ export const TEST = [
  *  server (ticket 202), and the Events screen on a throwaway Cluster server (ticket 221). (Overview on a Golem server past 10 000 agents is `npm run golem`,
  *  test/golem/run.mjs: not a tier, as it is expected to fail until tickets 106 and 109; decision 1021.) */
 export const PROPERTIES = [
-  { name: "unit (full budgets)", command: "SHEM_CONSOLE_FULL=1 vitest run --project unit", planted: "test/unit/planted.test.ts" },
-  { name: "web timing", command: "SHEM_CONSOLE_FULL=1 vitest run --project web timing --silent=false", planted: "test/system/web/planted.walk.ts" },
-  { name: "web on Firefox", command: "SHEM_CONSOLE_BROWSER=firefox vitest run --project web", planted: "test/system/web/planted.walk.ts" },
-  { name: "web on WebKit", command: "SHEM_CONSOLE_BROWSER=webkit vitest run --project web", planted: "test/system/web/planted.walk.ts" },
-  { name: "tui timing", command: "node test/system/tui/run.mjs --timing", planted: "--only planted.frames.ts" },
+  { name: "unit (full budgets)", command: "SHEM_CONSOLE_FULL=1 vitest run --project unit", planted: "test/unit/planted.test.ts", extends: "unit" },
+  { name: "web timing", command: "SHEM_CONSOLE_FULL=1 vitest run --project web timing --silent=false", planted: "test/system/web/planted.walk.ts", extends: "web", filter: "timing" },
+  { name: "web on Firefox", command: "SHEM_CONSOLE_BROWSER=firefox vitest run --project web", planted: "test/system/web/planted.walk.ts", extends: "web" },
+  { name: "web on WebKit", command: "SHEM_CONSOLE_BROWSER=webkit vitest run --project web", planted: "test/system/web/planted.walk.ts", extends: "web" },
+  { name: "tui timing", command: "node test/system/tui/run.mjs --timing", planted: "--only planted.frames.ts", extends: "tui" },
   // (ticket 200: the integration tier's full cases, the cost notice on a Miniflare through shem-cloudflare's harness)
-  { name: "integration (full)", command: "SHEM_CONSOLE_FULL=1 vitest run --project integration", planted: "test/integration/planted.test.ts" },
+  { name: "integration (full)", command: "SHEM_CONSOLE_FULL=1 vitest run --project integration", planted: "test/integration/planted.test.ts", extends: "integration" },
   // (ticket 202: the actor detail's Golem ask on a real Golem server, a throwaway one of shem-golem's harness, its
   //  log kept gzipped; test/golem/detail.mjs)
-  { name: "golem actor detail", command: "node test/golem/detail.mjs", planted: "test/golem/planted.test.ts" },
+  { name: "golem actor detail", command: "node test/golem/detail.mjs", planted: "test/golem/planted.test.ts", extends: "golem" },
   // (ticket 221: the Events screen's polling fallback on a throwaway Cluster server of shem-cluster's harness,
   //  test/fixture/cluster.ts; the events walk only)
-  { name: "web on Cluster", command: "SHEM_CONSOLE_CLUSTER=1 vitest run --project web events.walk", planted: "test/system/web/planted.walk.ts" }
+  { name: "web on Cluster", command: "SHEM_CONSOLE_CLUSTER=1 vitest run --project web events.walk", planted: "test/system/web/planted.walk.ts", extends: "web", filter: "events.walk" }
 ]

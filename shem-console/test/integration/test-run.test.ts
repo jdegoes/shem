@@ -91,6 +91,30 @@ describe("the tier runner", () => {
       assert.isFalse(existsSync(join(dir, ".test-lock")), "the lock is released")
     }, 180_000)
 
+  // (ticket 437: --changed on a planted change, `$SHEM_CONSOLE_CHANGED`, each chosen tier on its planted file)
+  const changedRun = (changed: string) =>
+    collect(spawn(process.execPath, [join(PACKAGE, "test", "run.mjs"), "--planted", "--changed", "HEAD"], { cwd: PACKAGE, env: env({ SHEM_CONSOLE_CHANGED: changed }) }))
+
+  it("--changed on a change only the TUI's side reaches (src/tui) runs the tui tier and skips web", async () => {
+    const run = changedRun("code/shem-console/src/tui/layout.ts")
+    assert.strictEqual(await run.exited, 0, run.out())
+    const said = lines(run.out())
+    assert.include(said, "[run] changed: 1 file of the console changed: src/tui/layout.ts", run.out())
+    assert.isTrue(said.some((l) => l.startsWith("[run] tui: passed in")), run.out())
+    assert.isTrue(said.some((l) => l.startsWith("[run] changed: skips web:")), run.out())
+    assert.isFalse(said.some((l) => l.startsWith("[run] web:")), "the web tier never started")
+    assert.isFalse(existsSync(join(dir, ".test-lock")), "the lock is released")
+  }, 180_000)
+
+  it("--changed on a docs-only change runs no tier, says so, and exits 0", async () => {
+    const run = changedRun("README.md,code/shem-tickets/0437-console-run-only-the-tests-a-change-reaches.md,DECISIONS.md")
+    assert.strictEqual(await run.exited, 0, run.out())
+    const said = lines(run.out())
+    assert.include(said, "[run] no tier to run", run.out())
+    assert.isTrue(said.some((l) => /no tier runs/.test(l)), run.out())
+    assert.isFalse(said.some((l) => /: started/.test(l)), "no tier and no build started")
+  }, 180_000)
+
   it("stops nothing it did not start: a process beside it lives on", () => {
     const beside = spawnSync("/bin/sh", ["-c", "sleep 30 >/dev/null 2>&1 & echo $!"], { encoding: "utf8" })
     const pid = Number(beside.stdout.trim())

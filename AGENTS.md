@@ -46,6 +46,10 @@ npm test             # the package's tests (website: build, then link check)
 npm run properties   # its property suites (shem, Cluster, Cloudflare, Golem)
 ```
 
+`shem-console` also takes `--changed <base>` on both scripts (`npm test
+-- --changed origin/main`): it runs only the tiers and test files the
+change since `<base>` reaches, and prints which and why (ticket 437).
+
 `shem` also has `npm run build` (to `dist/`). After changing the core,
 run its tests and each property suite, then reinstall and test the
 providers, then the website. The loops in [README.md](README.md) do all
