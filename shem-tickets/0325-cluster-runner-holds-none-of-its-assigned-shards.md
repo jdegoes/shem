@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-30
 decisions: [867]
 resolution: null
 closed_by: null
@@ -58,3 +58,5 @@ gate derived for the storage, or the failure names why it did not.
   under this ticket for audit4-end-kill, t314-outbox-kill, ticket27,
   ticket27-end, ticket28, ticket30 and ticket31, by its words only: any
   other failure of these files holds.
+- 2026-12-30: a related way, filed as ticket 407: ticket27's control found
+  no call ran on a child runner under saturated storage (t315-land16).
