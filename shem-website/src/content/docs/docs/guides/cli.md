@@ -1025,6 +1025,17 @@ older Shem, which answers 404), it lists the first 60 actors instead and
 polls their `inspect`, at most 60 reads a minute. Each change of turn a
 poll sees becomes a row, `turn 3 → 5`.
 
+In a narrow window the table stays inside its card. Each column is as
+wide as its widest cell, a long method or handle is cut with … (hover
+for the full text), and the actor takes the rest. Where the columns
+still do not fit, the handle goes first, then the method, then the end,
+and a note names them: `1 column hidden at this width: handle`. TIME,
+ACTOR and WIRE always stay. While Events streams, an actor created
+anywhere updates the sidebar's count for its type within 2 seconds.
+Where listing actors is costly (on Cloudflare every listing wakes every
+object, and Golem's listing stops at 10 000 agents), the sidebar
+instead says how old its counts are: `counted 40 s ago`.
+
 ### The Actors list, saved views and the cost notice
 
 The web console's list reads a page of 1 000 actors a type, newest

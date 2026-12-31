@@ -15,6 +15,7 @@ import { coreLayer } from "../../src/core/services.ts"
 import { type Dev, startDev } from "../fixture/shem-dev.ts"
 import { settledIo } from "../fixture/settled.ts"
 import { printLogOnFailure } from "../fixture/vitest-log.ts"
+import { readFull } from "../harness/read.ts"
 import { mount } from "../unit/harness.ts"
 
 let dev: Dev
@@ -105,7 +106,8 @@ describe("degraded: no provider serves the filter (S10), so it runs over one pag
     Effect.gen(function*() {
       const play = yield* mount("QueryBar", { q: "type:order", types: dev.types.join(","), limit: "10" })
       yield* settledIo()
-      const screen = () => JSON.parse(Locator.textOf(play.root.query(Locator.attr("data-screen"))!)) as ReturnType<typeof queryBarScreen>
+      // (the screen whole, not the printed text cut at 20 rows, ticket 431)
+      const screen = () => readFull(play, "screen") as ReturnType<typeof queryBarScreen>
       assert.strictEqual(screen().where, copy.query.pageOnly(10))
       assert.isTrue(screen().gold)
       assert.strictEqual(screen().count, copy.query.count(10))

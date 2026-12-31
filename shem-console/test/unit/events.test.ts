@@ -5,8 +5,8 @@
 // an empty table. `Story.check` over generated deliveries (by class): the shown count never passes the cap. A short
 // budget under npm test; the full one under npm run properties (SHEM_CONSOLE_FULL=1).
 import { assert, describe, it } from "@effect/vitest"
-import { Arbitrary, Effect, Fiber, Layer, Stream } from "effect"
-import { AtomRegistry } from "effect/reactivity"
+import { Arbitrary, Effect, Fiber, Layer, Queue, Stream } from "effect"
+import { AtomRegistry, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, Story, TestHost } from "effect/ui/testing"
@@ -16,8 +16,13 @@ import { Screen } from "../../src/core/console.ts"
 import { copy } from "../../src/core/copy.ts"
 import { ShemError, type ShemEvent } from "../../src/core/domain.ts"
 import { EVENTS_CAP, EventsLogic, EventsMessage, eventsScreen, follow, rateOf, reduce, eventsInit, WATCH_MAX } from "../../src/core/events.ts"
-import { BUDGET } from "../../src/core/live.ts"
+import { countsFollowStream, listingTraits } from "../../src/core/cost.ts"
+import { COUNTS_FOLLOW_MS, countsFollower } from "../../src/core/counts-follow.ts"
+import { sidebarOf } from "../../src/core/frame.ts"
+import { BUDGET, COUNTS, invalidations, type Provider } from "../../src/core/live.ts"
+import { PROVIDERS } from "../../src/core/options.ts"
 import { parse } from "../../src/core/query.ts"
+import { fitHeads, type Head, HEAD_PAD, hiddenNote } from "../../src/core/screens.ts"
 import { WebConsole } from "../../src/web/views.ts"
 import { arbitrary, coverage, enumerate, events as eventGen, type Gen } from "./generators.ts"
 import { type Call, clientOf, detail, event, worldLayer, type World } from "./harness.ts"
@@ -125,6 +130,90 @@ describe("Events: the tail with its cap, rate and filter", () => {
   })
 })
 
+describe("Events when narrow, and the counts it keeps current (ticket 432)", () => {
+  const width = (hs: ReadonlyArray<Head>) => hs.reduce((a, h) => a + h.want + HEAD_PAD, 0)
+  const ids = (hs: ReadonlyArray<Head>) => hs.map((h) => h.id)
+  it("fitHeads over the Events heads keeps TIME, ACTOR and WIRE at every room; the handle goes first, then the method, then the end; the note names them", () => {
+    // (each want the widest of its head and its cells, at most its cap: the handle cut at 16, the end's longest)
+    const shown = reduce(eventsInit(10), EventsMessage.ReceivedEvents({
+      events: [event(1), event(2, { wire: "end", end: "interrupted" }), event(3, { wire: "element", handle: "c-a-handle-longer-than-its-cap" })]
+    }))
+    const heads = eventsScreen(shown).heads
+    assert.deepStrictEqual(heads.map((h) => h.label), [...copy.tail.columns])
+    assert.deepStrictEqual(heads.map((h) => h.want), [12, "counter create:0001".length, 7, 6, 16, 13])
+    assert.deepStrictEqual(eventsScreen(eventsInit(10)).heads.map((h) => h.want), copy.tail.columns.map((c) => c.length), "no rows: each head's own width")
+    let before: ReadonlyArray<string> = []
+    for (let room = 0; room <= width(heads) + 5; room++) {
+      const kept = fitHeads(heads, room)
+      for (const id of ["time", "actor", "wire"]) assert.include(ids(kept), id, `${id} at ${room}`)
+      assert.isTrue(width(kept) <= room || kept.length === 3, `what it keeps fits ${room}, or is what always stays`)
+      for (const id of before) assert.include(ids(kept), id, `${id} kept at ${room - 1}, not at ${room}`)
+      before = ids(kept)
+    }
+    assert.deepStrictEqual(ids(fitHeads(heads, width(heads) - 1)), ["time", "actor", "wire", "method", "end"])
+    assert.deepStrictEqual(ids(fitHeads(heads, width(heads) - 1 - (16 + HEAD_PAD))), ["time", "actor", "wire", "end"])
+    assert.strictEqual(hiddenNote(heads, fitHeads(heads, 0)), copy.list.hiddenColumns(["method", "handle", "end"]))
+    assert.isNull(hiddenNote(heads, fitHeads(heads, width(heads))))
+  })
+
+  const init = (n: number) => event(n, { actor: "order", wire: "init", method: undefined, handle: undefined })
+  /** The count reads (`COUNTS` invalidations) heard while `body` runs, with a follower for `provider`. */
+  const readsWhile = <A>(provider: Provider, body: (tap: (events: ReadonlyArray<ShemEvent>) => Effect.Effect<void>, reads: () => number) => Effect.Effect<A>) =>
+    Effect.gen(function*() {
+      let n = 0
+      const reads = () => n
+      yield* invalidations([COUNTS]).pipe(Stream.runForEach(() => Effect.sync(() => { n++ })), Effect.forkScoped)
+      yield* Effect.yieldNow
+      const tap = yield* countsFollower(provider)
+      const out = yield* body(tap, reads)
+      return { out, reads }
+    })
+
+  it.effect("decision 1136: 500 creates in a second cause at most one count read; the last is read at the window's end; other wires none", () =>
+    Effect.gen(function*() {
+      const { reads } = yield* readsWhile("sqlite", (tap, reads) => Effect.gen(function*() {
+        yield* tap([event(1), event(2, { wire: "end", end: "result" })])
+        yield* TestClock.adjust("10 millis")
+        assert.strictEqual(reads(), 0, "no actor created: nothing read")
+        for (let i = 0; i < 500; i++) {
+          yield* tap([init(i)])
+          yield* TestClock.adjust("2 millis")
+        }
+        assert.strictEqual(reads(), 1, "500 creates in a second: one read")
+        yield* TestClock.adjust(`${COUNTS_FOLLOW_MS} millis`)
+        assert.strictEqual(reads(), 2, "the creates after the first read are counted at the window's end")
+        yield* TestClock.adjust(`${10 * COUNTS_FOLLOW_MS} millis`)
+        assert.strictEqual(reads(), 2, "nothing more without a create")
+      }))
+      assert.strictEqual(reads(), 2)
+    }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
+
+  it.effect("decision 1136, by the listing's traits: where a listing wakes every object or is capped, the stream reads no counts", () =>
+    Effect.gen(function*() {
+      for (const provider of PROVIDERS) {
+        const t = listingTraits(provider)
+        const cheap = !t.wakesEvery && t.cap === null
+        assert.strictEqual(countsFollowStream(provider), cheap, provider)
+        const { reads } = yield* readsWhile(provider, (tap) => Effect.gen(function*() {
+          yield* tap([init(1)])
+          yield* TestClock.adjust("10 millis")
+        }))
+        assert.strictEqual(reads(), cheap ? 1 : 0, `${provider}: wakes every object ${t.wakesEvery}, cap ${t.cap}`)
+      }
+      // (both paths are reached by the providers there are)
+      assert.isTrue(PROVIDERS.some((p) => countsFollowStream(p)) && PROVIDERS.some((p) => !countsFollowStream(p)))
+    }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
+
+  it("decision 1136: where the stream reads no counts, the sidebar says their age under Actors; elsewhere nothing", () => {
+    const counts = { byType: { order: 30 }, capped: false, unsupported: null, countedAt: 0 }
+    const actorsOf = (countsAge: number | null) =>
+      sidebarOf({ types: ["order"], counts, jobs: { served: false }, current: { view: "events" }, countsAge }).find((e) => e.id === "actors")!
+    assert.strictEqual(actorsOf(40_500).note, copy.frame.countedAgo(40))
+    assert.strictEqual(actorsOf(40_500).note, "counted 40 s ago")
+    assert.isNull(actorsOf(null).note)
+  })
+})
+
 /** A client whose events stream answers `status` (501 or 404), with `world`'s listing and an inspect each call reads
  *  the turn `turnOf` gives. */
 const noStream = (world: World, provider: "effect-cluster" | "golem" | "cloudflare" | "sqlite", status: number, turnOf: (key: string, n: number) => number): ShemClientShape => {
@@ -156,7 +245,7 @@ describe("Events where no stream is served", () => {
       const world: World = { types: ["counter"], rows: shop(3), calls }
       // (create:0001 moves on its second read; the others stay)
       const client = noStream(world, "effect-cluster", 501, (key, n) => key === "create:0001" && n > 1 ? 4 : 1)
-      const fiber = yield* follow("effect-cluster").pipe(Stream.take(3), Stream.runCollect, Effect.provideService(ShemClient, client), Effect.forkChild)
+      const fiber = yield* follow("effect-cluster").pipe(Stream.take(3), Stream.runCollect, Effect.provideService(ShemClient, client), Effect.provide(Reactivity.layer), Effect.forkChild)
       yield* TestClock.adjust(BUDGET.everyMs)
       const got = yield* Fiber.join(fiber)
       const [followed, first, second] = got
@@ -179,7 +268,7 @@ describe("Events where no stream is served", () => {
     Effect.gen(function*() {
       const world: World = { types: ["counter"], rows: shop(WATCH_MAX + 5) }
       const client = noStream(world, "effect-cluster", 501, () => 1)
-      const [followed] = yield* follow("effect-cluster").pipe(Stream.take(1), Stream.runCollect, Effect.provideService(ShemClient, client))
+      const [followed] = yield* follow("effect-cluster").pipe(Stream.take(1), Stream.runCollect, Effect.provideService(ShemClient, client), Effect.provide(Reactivity.layer))
       assert.deepStrictEqual(followed, EventsMessage.Followed({ follow: { _tag: "Polling", provider: "effect-cluster", everyMs: 60_000, watched: WATCH_MAX, more: true, missing: null } }))
       assert.isAtMost((WATCH_MAX * 60_000) / 60_000, BUDGET.readsPerMinute, "60 reads a minute")
     }))
@@ -187,7 +276,7 @@ describe("Events where no stream is served", () => {
   it.effect("an older Shem (404) polls as Cluster does, and its notice names the missing route in its words", () =>
     Effect.gen(function*() {
       const client = noStream({ types: ["counter"], rows: shop(1) }, "sqlite", 404, () => 1)
-      const [followed] = yield* follow("sqlite").pipe(Stream.take(1), Stream.runCollect, Effect.provideService(ShemClient, client))
+      const [followed] = yield* follow("sqlite").pipe(Stream.take(1), Stream.runCollect, Effect.provideService(ShemClient, client), Effect.provide(Reactivity.layer))
       assert.deepStrictEqual(followed, EventsMessage.Followed({ follow: { _tag: "Polling", provider: "sqlite", everyMs: BUDGET.everyMs, watched: 1, more: false, missing: "no events here" } }))
       const notice = eventsScreen(reduce(eventsInit(10), followed!)).notice!
       assert.strictEqual(notice.title, "This Shem has no events route")
@@ -199,7 +288,7 @@ describe("Events where no stream is served", () => {
       Effect.gen(function*() {
         const calls: Array<Call> = []
         const client = noStream({ types: ["counter"], rows: shop(3), calls }, provider, 501, () => 1)
-        const fiber = yield* follow(provider).pipe(Stream.runCollect, Effect.provideService(ShemClient, client), Effect.forkChild)
+        const fiber = yield* follow(provider).pipe(Stream.runCollect, Effect.provideService(ShemClient, client), Effect.provide(Reactivity.layer), Effect.forkChild)
         yield* TestClock.adjust("10 minutes")
         const got = yield* Fiber.join(fiber)
         assert.deepStrictEqual(got, [EventsMessage.Followed({ follow: { _tag: "Unsupported", provider } })], "the stream ends there")

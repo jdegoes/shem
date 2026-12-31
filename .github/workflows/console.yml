@@ -87,6 +87,8 @@ jobs:
       - name: shem-cluster's dependencies
         working-directory: shem-cluster
         run: npm ci
+      # (its "golem actor detail" tier needs a Golem server these runners lack: with CI=true and no declared Golem
+      #  binary it says so and skips; off CI a missing binary is a failure. Decision 1125, ticket 435)
       - name: npm run properties
         working-directory: shem-console
         run: npm run properties

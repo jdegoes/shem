@@ -13,7 +13,7 @@
  *
  * Host-free: no file here imports a host (test/unit/package-boundary.test.ts).
  */
-import { Effect, Schema } from "effect"
+import { Clock, Effect, Schema } from "effect"
 import { Atom } from "effect/reactivity"
 import { Query } from "effect/ui"
 import type { ConnectionState } from "./atoms.ts"
@@ -171,7 +171,10 @@ export const jobBadge = (jobs: JobsState): { readonly n: number; readonly state:
 export const Counts = Schema.Struct({
   byType: Schema.Record(Schema.String, Schema.Int),
   capped: Schema.Boolean,
-  unsupported: Schema.NullOr(Schema.String)
+  unsupported: Schema.NullOr(Schema.String),
+  /** When they were read, in ms since the epoch: the age the sidebar says where no stream keeps them current
+   *  (ticket 432, decision 1136). */
+  countedAt: Schema.optional(Schema.Number)
 })
 export type Counts = typeof Counts.Type
 
@@ -205,7 +208,7 @@ export class ActorCounts extends Query.Service<ActorCounts>()("shem-console/Acto
         total += n
         if (after !== null) { capped = true; break }
       }
-      return { byType, capped, unsupported: null }
+      return { byType, capped, unsupported: null, countedAt: yield* Clock.currentTimeMillis }
     }).pipe(Effect.catch((e: ShemError) =>
       e.kind === "unsupported" ? Effect.succeed({ byType: {}, capped: false, unsupported: e.message }) : Effect.fail(e.message)))
   }))
@@ -247,13 +250,17 @@ export const sidebarOf = (input: {
   readonly counts: Counts | "loading" | "failed"
   readonly jobs: JobsState
   readonly current: { readonly view: "overview" | "actors" | "events" | "actor"; readonly type?: string | undefined }
+  /** The counts' age in ms, where no stream keeps them current while Events is shown (decision 1136): said
+   *  under Actors. */
+  readonly countsAge?: number | null | undefined
 }): ReadonlyArray<SidebarEntry> => {
   const S = copy.frame.sidebar
   const badge = jobBadge(input.jobs)
   const cur = input.current
   const all: Array<SidebarEntry> = [
     { id: "overview", section: "overview", label: S.overview, badge: null, tone: null, sub: false, note: null, target: { view: "overview" }, current: cur.view === "overview" },
-    { id: "actors", section: "actors", label: S.actors, badge: countWord(input.counts, null), tone: null, sub: false, note: null, target: { view: "actors" }, current: (cur.view === "actors" && cur.type === undefined) },
+    { id: "actors", section: "actors", label: S.actors, badge: countWord(input.counts, null), tone: null, sub: false,
+      note: input.countsAge === null || input.countsAge === undefined ? null : copy.frame.countedAgo(Math.max(0, Math.floor(input.countsAge / 1000))), target: { view: "actors" }, current: (cur.view === "actors" && cur.type === undefined) },
     ...input.types.map((type): SidebarEntry => ({
       id: `type:${type}`, section: "actors", label: type, badge: countWord(input.counts, type), tone: null, sub: true, note: null,
       target: { view: "actors", type }, current: cur.view === "actors" && cur.type === type

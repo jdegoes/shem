@@ -10,6 +10,7 @@ import { launch } from "./walk.ts"
 import type { Running } from "../../../src/web/server.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 import { startHarness } from "../../harness/server.ts"
+import { readFullIn } from "../../harness/read.ts"
 import { LINKS } from "../core-routes.ts"
 
 let dev: Dev, web: Running, browser: Browser, page: Page
@@ -26,7 +27,8 @@ describe("deep links on the web", () => {
     it(`the link ${link.name} lands on its view state and connection`, async () => {
       await page.goto(`${web.url}&logic=Console&names=${encodeURIComponent(link.names)}&path=${encodeURIComponent(link.link)}`)
       await page.locator('[data-logic="Console"]').waitFor()
-      const model = JSON.parse(await page.locator("[data-model]").textContent() ?? "null") as Record<string, unknown>
+      // (the model whole, not the printed text cut at 20 entries a list, ticket 431)
+      const model = await readFullIn(page, "model") as Record<string, unknown>
       for (const [field, value] of Object.entries(link.expect)) assert.deepStrictEqual(model[field], value, `${link.name}: ${field}`)
       const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze()
       assert.deepStrictEqual(violations.map((v) => `${v.id}: ${v.help}`), [], `${link.name}: axe`)

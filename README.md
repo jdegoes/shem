@@ -15,7 +15,7 @@ change.
 | [`shem-cluster/`](shem-cluster/) | the Effect Cluster provider |
 | [`shem-cloudflare/`](shem-cloudflare/) | the Cloudflare provider (Durable Objects, tested on Miniflare) |
 | [`shem-golem/`](shem-golem/) | the Golem provider, as a Golem application |
-| [`shem-console/`](shem-console/) | Shem Console (`shem console`): a terminal and a web UI over one core, on Effect UI (the core holds the lists' query language and live data); the terminal UI on Bun with its saved connections and deep links, its token handed over on a pipe, its component set in palette-index theme roles, untrusted text drawn only escaped, a split frame at 140 columns, one key table with write keys that open a dialog or say why not, and Overview as one scrolling view; the web UI in one frame (top bar, sidebar with counts and saved views, split pane, status bar), its Actors list (sort, state columns, marks, compare, saved views as links, the cost notice before a listing that wakes every object), its actor detail (a header as inspected, a band naming the actor's trouble, links opening at it, an ask before an inspect on Golem), its Events tail (a cap of 1 000 with the last minute's count and rate, pause, a filter, and on a provider with no stream an unsupported state or a budgeted poll) and an Overview, behind a loopback server that holds the tokens, its connections, live views and hosted modules |
+| [`shem-console/`](shem-console/) | Shem Console (`shem console`): a terminal and a web UI over one core, on Effect UI (the core holds the lists' query language and live data); the terminal UI on Bun with its saved connections and deep links, its token handed over on a pipe, its component set in palette-index theme roles, untrusted text drawn only escaped, a split frame at 140 columns, one key table with write keys that open a dialog or say why not, and Overview as one scrolling view; the web UI in one frame (top bar, sidebar with counts and saved views, split pane, status bar), its Actors list (sort, state columns, marks, compare, saved views as links, the cost notice before a listing that wakes every object), its actor detail (a header as inspected, a band naming the actor's trouble, links opening at it, an ask before an inspect on Golem), its Events tail (a cap of 1 000 with the last minute's count and rate, pause, a filter, its columns fitted to the card, the sidebar's counts kept current from its stream or aged where a listing is costly, and on a provider with no stream an unsupported state or a budgeted poll) and an Overview, behind a loopback server that holds the tokens, its connections, live views and hosted modules |
 | [`shem-website/`](shem-website/) | the website and documentation (Astro and Starlight) |
 | [`shem-machines/`](shem-machines/) | Shem's scenarios rebuilt on effect-machine, for comparison |
 | [`shem-tickets/`](shem-tickets/) | tickets: bugs and work to do, one file each (format in its `AGENTS.md`) |
@@ -44,7 +44,11 @@ budgets, its timing budgets (the TUI's start within 1 500 ms, or the
 its web walks on Firefox and WebKit, and
 its full integration tests, whose cost notice runs on a Miniflare
 through `shem-cloudflare`, and its Events walk on a throwaway Cluster
-server of `shem-cluster`'s harness, so install those two packages too).
+server of `shem-cluster`'s harness, so install those two packages too,
+and its actor detail on a throwaway Golem server of `shem-golem`'s
+harness, which needs the declared Golem binary. On CI, where the
+runners have none, that tier says so and skips; elsewhere a missing
+binary fails it).
 The console's terminal tests need Bun 1.3.14 or later, and its web tests
 Playwright's browsers: `npx playwright install chromium firefox webkit`
 there. Its `npm test` runs its tiers in order, waiting for the

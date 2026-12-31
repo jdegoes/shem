@@ -3175,7 +3175,18 @@ shem skill --path                              # the skill for coding agents' fo
   minute, every 5 s, stretched to 60 s at most). Each change of turn it
   sees is a row (`polled`, `turn 3 → 5`), under a note saying so (on
   an older Shem, "This Shem has no events route" and its answer). An
-  actor created after the screen opened is not polled.
+  actor created after the screen opened is not polled. When narrow
+  (ticket 432) the table keeps its columns inside the card, as the
+  Actors list does: each column is as wide as its widest cell drawn
+  (a long method or handle is cut with …, its full text in the title),
+  the actor takes the rest, and where they still do not fit the handle
+  goes first, then the method, then the end, named by a note
+  (`1 column hidden at this width: handle`). TIME, ACTOR and WIRE always stay. While
+  Events streams, an actor created on it has the sidebar's counts read
+  again (decision 1136), at most once in 2 s, not on their 30 s
+  refresh. Where a provider's listing wakes every object or has a cap,
+  the stream reads no counts: the sidebar says their age under Actors
+  (`counted 40 s ago`).
   The web console's server (ticket 191) also:
   - **holds more connections**, from `$SHEM_CONSOLE_CONNECTIONS`, a
     JSON list of `{"name", "url", "types", "production", "headers",

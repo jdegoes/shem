@@ -17,6 +17,7 @@ import { startStub, type Stub, tableOf } from "../fixture/capability-stub.ts"
 import { type Dev, startDev } from "../fixture/shem-dev.ts"
 import { settledIo } from "../fixture/settled.ts"
 import { printLogOnFailure } from "../fixture/vitest-log.ts"
+import { readFull } from "../harness/read.ts"
 import { mount } from "../unit/harness.ts"
 
 let dev: Dev
@@ -41,11 +42,11 @@ const layerAt = (url: string, seen: Array<string> = []) => {
 const keyOf = async (type: string, i = 0) => (JSON.parse(await dev.shemAsync(["actors", type, "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors[i]!.key
 const turnOf = async (type: string, key: string) => (JSON.parse(await dev.shemAsync(["inspect", type, key, "--json"])) as { turn: number }).turn
 
-/** The bare view's model and queries, as it prints them. */
+/** The bare view's model, queries and screen, whole (not the printed text cut at 20 entries a list, ticket 431). */
 const read = (play: any) => ({
-  model: JSON.parse(Locator.textOf(play.root.query(Locator.attr("data-model"))!)),
-  queries: (() => { const q = play.root.query(Locator.attr("data-queries")); return q === undefined || q === null ? {} : JSON.parse(Locator.textOf(q)) })(),
-  screen: (() => { const q = play.root.query(Locator.attr("data-screen")); return q === undefined || q === null ? {} : JSON.parse(Locator.textOf(q)) })()
+  model: readFull(play, "model"),
+  queries: readFull(play, "queries") ?? {},
+  screen: readFull(play, "screen") ?? {}
 })
 /** Settles until `ok` holds of the view, or dies after 30 s naming what it last read. */
 const until = (play: any, ok: (r: ReturnType<typeof read>) => boolean, what: string) => Effect.gen(function*() {

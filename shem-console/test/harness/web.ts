@@ -4,6 +4,7 @@ import { Html, HtmlSubscription } from "effect/ui/html"
 import { keyTable } from "../../src/core/keys.ts"
 import { webKeys } from "../../src/web/views.ts"
 import { closeKeys, ENTRIES, type Entry, entryOf, HarnessLogic, NAMES, pickerKeys, printable, printableQueries } from "./logics.ts"
+import { FULL, fullJson } from "./read.ts"
 
 const cache = new Map<string, any>()
 
@@ -20,9 +21,11 @@ export const bareWeb = (entry: Entry): any => {
         entry.input === undefined ? null
           : h.input.attrs({ "aria-label": entry.input.label, "data-input": "", spellcheck: "false", autocomplete: "off" }).value(entry.input.value(model))
             .on("input", ({ value }: { value: string }) => entry.input!.message(value)),
-        entry.screen === undefined ? null : h.pre.attrs({ "data-screen": "", "aria-label": "screen" }).children(printable(entry.screen(model, h.props, queries))),
-        h.pre.attrs({ "data-model": "", "aria-label": "model" }).children(printable(model)),
-        Object.keys(queries).length === 0 ? null : h.pre.attrs({ "data-queries": "", "aria-label": "queries" }).children(printable(queries))
+        // (each printed for a person, its lists cut at 20, and whole in `data-json` for a test to read: ticket 431)
+        ...(entry.screen === undefined ? [] : [entry.screen(model, h.props, queries)]).map((screen) =>
+          h.pre.attrs({ "data-screen": "", [FULL]: fullJson(screen), "aria-label": "screen" }).children(printable(screen))),
+        h.pre.attrs({ "data-model": "", [FULL]: fullJson(model), "aria-label": "model" }).children(printable(model)),
+        Object.keys(queries).length === 0 ? null : h.pre.attrs({ "data-queries": "", [FULL]: fullJson(queries), "aria-label": "queries" }).children(printable(queries))
       )
     }
   } as any)

@@ -15,15 +15,17 @@
  *   their `inspect` within C11's budget (`pollPlan`), each change of turn a row (decision 1133).
  */
 import { Clock, Effect, Schedule, Schema, Stream } from "effect"
+import type { Reactivity } from "effect/reactivity"
 import { Component, Subscription, UiSchema } from "effect/ui"
 import { ShemClient } from "./client.ts"
 import { copy } from "./copy.ts"
 import { type ActorId, ShemEvent, type ShemError } from "./domain.ts"
 import { BATCH_MAX, BATCH_MS, EventTailEvents, EventTailMessage, eventTailInit, EventTailModel, reduce as reduceTail } from "./event-tail.ts"
+import { countsFollower } from "./counts-follow.ts"
 import { BUDGET, type Budget, pollPlan, Provider } from "./live.ts"
 import { timeOf, windowOf } from "./layout.ts"
 import { type Field, parse, type Query, runnable, type Term, type Value } from "./query.ts"
-import { type Table, tailScreen } from "./screens.ts"
+import { type Head, type Table, tailScreen } from "./screens.ts"
 
 /** The newest wires kept and shown. */
 export const EVENTS_CAP = 1_000
@@ -233,7 +235,7 @@ export const pollTurns = (watched: ReadonlyArray<ActorId>, everyMs: number): Str
  * not served (501, or 404 on an older Shem), the unsupported state on Golem and Cloudflare, and elsewhere a poll of
  * the actors listed within `budget`.
  */
-export const follow = (provider: Provider, budget: Budget = BUDGET): Stream.Stream<EventsMessage, never, ShemClient> => {
+export const follow = (provider: Provider, budget: Budget = BUDGET): Stream.Stream<EventsMessage, never, ShemClient | Reactivity.Reactivity> => {
   const fallback = (e: ShemError): Stream.Stream<EventsMessage, never, ShemClient> => {
     const missing = e.kind === "not-found" ? e.message : null
     if (provider === "golem" || provider === "cloudflare") return Stream.make(EventsMessage.Followed({ follow: Follow.Unsupported({ provider }) }))
@@ -247,8 +249,12 @@ export const follow = (provider: Provider, budget: Budget = BUDGET): Stream.Stre
         watched.length === 0 ? Stream.empty : pollTurns(watched, plan.everyMs))
     }))
   }
-  return Stream.unwrap(Effect.gen(function*() { return (yield* ShemClient).events({}) })).pipe(
-    Stream.groupedWithin(BATCH_MAX, `${BATCH_MS} millis`),
+  return Stream.unwrap(Effect.gen(function*() {
+    // (ticket 432, decision 1136: an actor created, an `init` wire, has the counts read again, at most once in 2 s,
+    //  where the provider's listing is cheap; so the sidebar's counts follow this stream while Events is live)
+    const counted = yield* countsFollower(provider)
+    return (yield* ShemClient).events({}).pipe(Stream.groupedWithin(BATCH_MAX, `${BATCH_MS} millis`), Stream.tap(counted))
+  })).pipe(
     Stream.map((events): EventsMessage => EventsMessage.ReceivedEvents({ events })),
     Stream.catch((e: ShemError) => e.kind === "unsupported" || e.kind === "not-found" ? fallback(e) : Stream.make(EventsMessage.LostStream({ message: e.message })))
   )
@@ -256,9 +262,32 @@ export const follow = (provider: Provider, budget: Budget = BUDGET): Stream.Stre
 
 // ---------------------------------------------------------------- the screen
 
+const EVENT_IDS = ["time", "actor", "wire", "method", "handle", "end"] as const
+/** The most cells each column takes: the time `12:34:56.789`, the wire `element`, an end `✗ interrupted`; the actor
+ *  takes the rest of the card, and fitting counts it at no more than 24; a longer method or handle is cut with …. */
+export const EVENT_WANT_MAX: Readonly<Record<typeof EVENT_IDS[number], number>> = { time: 12, actor: 24, wire: 7, method: 16, handle: 16, end: 13 }
+
+/**
+ * The tail's columns as heads (ticket 432), for a host that fits them to its room with 422's `fitHeads` and names
+ * what went with `hiddenNote`: the time, the actor and the wire always stay (the actor takes the rest, cut with …);
+ * when narrow the handle goes first, then the method, then the end. Each `want` is the widest of its head and the
+ * cells drawn, in characters, at most `EVENT_WANT_MAX`, so no column keeps room another needs.
+ */
+export const eventHeads = (rows: ReadonlyArray<{ readonly cells: ReadonlyArray<string> }>): ReadonlyArray<Head> =>
+  EVENT_IDS.map((id, i): Head => {
+    const label = copy.tail.columns[i]!
+    const widest = rows.reduce((w, r) => Math.max(w, [...(r.cells[i] ?? "")].length), label.length)
+    return {
+      id, label, sort: null, order: "none", path: null, want: Math.min(EVENT_WANT_MAX[id], widest),
+      drop: ({ time: null, actor: null, wire: null, method: 2, handle: 1, end: 3 })[id]
+    }
+  })
+
 export interface EventsScreen {
   /** The tail's table (`tailScreen`'s), or the changes polled. */
   readonly table: Table
+  /** The table's columns, which a host fits to its room (`fitHeads`); a row's cells follow them. */
+  readonly heads: ReadonlyArray<Head>
   readonly paused: boolean
   /** "● live" or "○ paused"; none where nothing streams. */
   readonly live: string | null
@@ -292,7 +321,7 @@ export const eventsScreen = (model: EventsModel, types?: ReadonlyArray<string>):
       ? { title: copy.events.unsupported.golem.title, text: copy.events.unsupported.golem.text, unsupported: true }
       : { title: copy.events.unsupported.cloudflare.title, text: copy.events.unsupported.cloudflare.text, unsupported: true }
     return {
-      table: { columns: copy.tail.columns, rows: [], start: 0, total: 0 }, paused: false, live: null, rate: null, held: null, count: null, match: null,
+      table: { columns: copy.tail.columns, rows: [], start: 0, total: 0 }, heads: eventHeads([]), paused: false, live: null, rate: null, held: null, count: null, match: null,
       filterError, notice, placeholder: null, keys: [["esc", "back"]]
     }
   }
@@ -301,12 +330,10 @@ export const eventsScreen = (model: EventsModel, types?: ReadonlyArray<string>):
     const shown = model.changes.filter((c) => matchesEvent(q, c))
     const { start, end } = windowOf(shown.length, 0, model.tail.viewport)
     const name = copy.events.providers[f.provider]
+    const rows = shown.slice(start, end).map((c, i) => ({ id: `${c.at}/${c.actor}/${c.key}/${c.to}/${start + i}`, cells: changeCells(c), selected: false, tone: null }))
     return {
-      table: {
-        columns: copy.tail.columns, start, total: shown.length,
-        rows: shown.slice(start, end).map((c, i) => ({ id: `${c.at}/${c.actor}/${c.key}/${c.to}/${start + i}`, cells: changeCells(c), selected: false, tone: null }))
-      },
-      paused: false, live: null, rate: null, held: null, count: null, match: filtered ? copy.events.match(shown.length) : null, filterError,
+      table: { columns: copy.tail.columns, start, total: shown.length, rows },
+      heads: eventHeads(rows), paused: false, live: null, rate: null, held: null, count: null, match: filtered ? copy.events.match(shown.length) : null, filterError,
       // (an older Shem's 404 says the route is missing, in its own words; a provider's 501, that it serves no stream)
       notice: f.missing !== null
         ? { title: copy.events.polling.noRoute, text: copy.events.polling.noRouteText(f.missing, f.watched, Math.round(f.everyMs / 1000), f.more), unsupported: false }
@@ -319,7 +346,7 @@ export const eventsScreen = (model: EventsModel, types?: ReadonlyArray<string>):
   const { inWindow, perSecond } = rateOf(model)
   const paused = model.tail.paused
   return {
-    table: tail.table, paused, live: tail.live,
+    table: tail.table, heads: eventHeads(tail.table.rows), paused, live: tail.live,
     rate: model.first === null ? null : copy.events.rate(perSecond),
     held: paused && model.tail.held.length > 0 ? copy.events.newSince(model.tail.held.length) : null,
     // (drawn from the start, `showing 0 of 0` before the first wire, as the terminal's tail draws its count)

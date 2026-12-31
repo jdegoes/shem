@@ -20,6 +20,7 @@ import { EventTailLogic } from "../core/event-tail.ts"
 import { WebEvents } from "./events-view.ts"
 import { overviewHints, OverviewLogic, OverviewMessage, overviewScreen } from "../core/overview.ts"
 import { CompareLogic, compareScreen } from "../core/compare.ts"
+import { countsFollowStream } from "../core/cost.ts"
 import { listViewOf, type ListView } from "../core/screen.ts"
 import { viewLink, viewsOn } from "../core/saved-views.ts"
 import type { WriteAction } from "../core/actor-list.ts"
@@ -317,7 +318,7 @@ const WebMessage = UiSchema.TaggedEnum({ PressedPalette: {}, FocusedPalette: {},
 /** A row of the page's tables is this tall, in pixels (the tokens' row height, which `style.ts` sets). */
 const ROW_PX = frame.row
 
-/** The Actors list card's room, in cells of 8px (ticket 422): the window's width less the sidebar, the agent panel
+/** The Actors list card's room, and the Events table's (ticket 432), in cells of 8px (ticket 422): the window's width less the sidebar, the agent panel
  *  where it takes a column, main's padding (16px a side, `--space-8`) and the card's scrollbar (16px). */
 const listRoom = (model: { readonly width: number; readonly sidebar: boolean; readonly agent: boolean }, fold: { readonly narrow: boolean; readonly agentOverlays: boolean }) => {
   const sidebar = !model.sidebar ? 0 : fold.narrow ? frame.sidebarNarrow : frame.sidebar
@@ -442,7 +443,13 @@ export const WebConsole = Html.component(ConsoleLogic, {
       counts: countsOf(h.queries.counts),
       jobs: model.jobs,
       current: screen._tag === "Actors" ? { view: "actors" } : screen._tag === "ActorsOfType" ? { view: "actors", type: screen.type }
-        : screen._tag === "Actor" ? { view: "actor", type: screen.type } : screen._tag === "Overview" ? { view: "overview" } : { view: "events" }
+        : screen._tag === "Actor" ? { view: "actor", type: screen.type } : screen._tag === "Overview" ? { view: "overview" } : { view: "events" },
+      // (decision 1136: while Events is shown where the provider's listing is costly, the stream reads no counts,
+      //  so the sidebar says how old they are)
+      countsAge: (() => {
+        const c = countsOf(h.queries.counts)
+        return screen._tag !== "Events" || countsFollowStream(info.provider ?? "unknown") || typeof c !== "object" || c.countedAt === undefined ? null : model.now - c.countedAt
+      })()
     })
 
     const split = screen._tag === "Actor" && layoutOf({ width: model.width, full: model.full }) === "split"
@@ -541,7 +548,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
             : null,
           screen._tag === "Events"
             // (ticket 221: the Events screen; the detail's Events tab keeps the tail alone, WebEventTail)
-            ? WebEvents(h, { key: `events:${model.connection}`, props: { provider: info.provider ?? "unknown", types: info.types, live: true, active: model.palette === null, rows, width: model.width }, onEmit: { ...onOpen, ...onPause } })
+            ? WebEvents(h, { key: `events:${model.connection}`, props: { provider: info.provider ?? "unknown", types: info.types, live: true, active: model.palette === null, rows, width: listRoom(model, fold) }, onEmit: { ...onOpen, ...onPause } })
             : null
         ),
         model.agent
@@ -571,6 +578,9 @@ export const WebConsole = Html.component(ConsoleLogic, {
 /** A sidebar entry: a link to its screen, or, for one not served here, its label and its mark, not a link. */
 const entry = (h: Html.H<any>, e: SidebarEntry, to: (s: Screen) => string) => {
   const body = [h.span.class("label").children(e.label), e.badge === null ? null : h.span.class("count", e.tone !== null && `t-${e.tone}`).children(e.badge)]
+  // (a linked entry's note, the counts' age (decision 1136), is said beneath its label)
+  const note = e.target !== null && e.note !== null ? h.span.class("age").children(e.note) : null
+  if (note !== null) body.push(note)
   if (e.target === null)
     return h.li.key(e.id).attr("data-entry", e.id).children(h.span.attrs({ "aria-disabled": "true", title: e.note ?? "" }).class("nav", "off").children(...body))
   const screen: Screen = e.target.view === "overview" ? Screen.Overview() : e.target.view === "events" ? Screen.Events() : e.target.type === undefined ? Screen.Actors({}) : Screen.ActorsOfType({ type: e.target.type })

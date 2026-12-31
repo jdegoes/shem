@@ -65,7 +65,18 @@ export interface Cost {
   readonly note: string
 }
 
-const wakesEach = (p: Provider) => p === "cloudflare"
+/** What a provider's listing does, from Shem's code above: whether each request wakes every object, and the most
+ *  actors it answers before refusing (`null`: no cap). The one table each scan's cost, and what may list on its own,
+ *  reads. */
+export const listingTraits = (p: Provider): { readonly wakesEvery: boolean; readonly cap: number | null } =>
+  ({ wakesEvery: p === "cloudflare", cap: p === "golem" ? GOLEM_LISTING_CAP : null })
+/** Whether the counts may read again each time a stream says an actor was created (decision 1136): only where a
+ *  listing wakes nothing and has no cap; elsewhere they keep their refresh, and say their age. */
+export const countsFollowStream = (p: Provider): boolean => {
+  const t = listingTraits(p)
+  return !t.wakesEvery && t.cap === null
+}
+const wakesEach = (p: Provider) => listingTraits(p).wakesEvery
 const pagesOf = (counts: ReadonlyArray<number> | undefined, types: number): number | null =>
   counts === undefined ? null : counts.reduce((a, n) => a + Math.max(1, Math.ceil(n / PAGE_LIMIT)), 0) + Math.max(0, types - counts.length)
 const sum = (xs: ReadonlyArray<number> | undefined) => xs === undefined ? null : xs.reduce((a, b) => a + b, 0)
@@ -76,7 +87,8 @@ const listing = (c: CostContext): { readonly requests: number | null; readonly w
   const total = sum(c.actors)
   const requests = pages ?? (c.types === 0 ? 0 : null)
   if (wakesEach(c.provider)) return { requests, wakes: requests === null || total === null ? null : requests * total, capped: false }
-  return { requests, wakes: 0, capped: c.provider === "golem" && total !== null && total > GOLEM_LISTING_CAP }
+  const cap = listingTraits(c.provider).cap
+  return { requests, wakes: 0, capped: cap !== null && total !== null && total > cap }
 }
 
 /** What `scan` costs on `context`'s provider. */

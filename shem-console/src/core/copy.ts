@@ -190,6 +190,8 @@ export const copy = {
     updatedNever: "not updated yet",
     secondsAgo: (n: number) => `${n} s ago`,
     counting: "…",
+    /** Where no stream keeps the counts current (decision 1136): their age, under Actors. */
+    countedAgo: (s: number) => `counted ${s} s ago`,
     identity: {
       token: (fingerprint: string) => `token ${fingerprint}`,
       nobody: "no identity",

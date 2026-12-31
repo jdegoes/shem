@@ -6,10 +6,12 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Locator } from "effect/ui/testing"
 import { ActorListMessage } from "../../src/core/actor-list.ts"
+import { readFull, readPrinted } from "../harness/read.ts"
 import { type Call, detail, inWorld, mount, row } from "./harness.ts"
 
 const t = (m: number) => new Date(Date.UTC(2026, 11, 30, 10, m)).toISOString()
-const model = (play: { root: { query: (l: any) => any } }) => JSON.parse(Locator.textOf(play.root.query(Locator.attr("data-model"))!)) as any
+/** The model, whole, as a test reads it (ticket 431): not the printed text, whose lists are cut at 20. */
+const model = (play: { root: { query: (l: any) => any } }) => readFull(play, "model")
 
 describe("the unit harness", () => {
   it.live("a Logic mounted over a world in data renders it; a Message updates it; its Command reaches the Layer", () => {
@@ -43,4 +45,23 @@ describe("the unit harness", () => {
       yield* Effect.sleep("400 millis")
       yield* play.expect(Locator.text(/"owner": "ana"/)).toExist()
     })))
+
+  // (ticket 431, planted: 25 rows, the 25th read back. The printed text cuts its lists at 20 for a person, so the
+  //  old path, reading the text, meets "… 5 more" where the 25th row is; the full path reads it)
+  it.effect("a test reads a model's 25th row whole; the printed text still cuts at 20", () => {
+    const keys = Array.from({ length: 25 }, (_, i) => `create:${String(i).padStart(2, "0")}`)
+    // (newest first: the key with the oldest activity, create:00, is the 25th row)
+    const world = { types: ["counter"], rows: keys.map((k, i) => row("counter", k, t(i))) }
+    return inWorld(world)(Effect.gen(function*() {
+      const play = yield* mount("ActorList")
+      yield* play.expect(Locator.text(/create:24/)).toExist()
+      const twentyFifth = (m: any) => m?.rows?.[24]?.key
+      assert.strictEqual(model(play).rows.length, 25, "the full path: every row")
+      assert.strictEqual(twentyFifth(model(play)), "create:00", "the full path reads the 25th row")
+      const printed = readPrinted(play, "model")
+      assert.notStrictEqual(twentyFifth(printed), "create:00", "the old cut path does not")
+      assert.strictEqual(printed.rows.length, 21, "the printed text: 20 rows and the cut")
+      assert.strictEqual(printed.rows[20], "… 5 more", "the printed text still cuts at 20")
+    }))
+  })
 })

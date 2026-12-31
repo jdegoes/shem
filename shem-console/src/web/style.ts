@@ -6,6 +6,7 @@
  * effect/ui/html leaves static CSS to a stylesheet link (`HtmlHead.style` is for CSS a render computes), and the
  * views add only class names (`Element.class`).
  */
+import { EVENT_WANT_MAX } from "../core/events.ts"
 import { WANT_MAX } from "../core/screens.ts"
 import { type Colour, colours, faceOf, focus, fonts, frame, keyCap, palette, radius, space, statuses, type Theme, typeScale } from "../core/tokens.ts"
 
@@ -94,6 +95,9 @@ button.avatar { border-radius: var(--radius-pill); width: 30px; height: 30px; ju
 .sidebar .nav.off { color: ${v("muted")}; }
 .sidebar .label { flex: 1; }
 .sidebar .count { ${type("chip")} color: ${v("muted")}; }
+/* (decision 1136: the counts' age, beneath Actors, where no stream keeps them current) */
+.sidebar .nav:has(.age) { flex-wrap: wrap; }
+.sidebar .nav .age { flex-basis: 100%; ${type("chip")} color: ${v("muted")}; }
 .t-clay { color: ${v("clay")}; } .t-sage { color: ${v("sage")}; } .t-rose { color: ${v("rose")}; } .t-gold { color: ${v("gold")}; } .t-muted { color: ${v("muted")}; }
 .agentpanel { width: ${frame.agent}px; border-left: 1px solid ${v("line2")}; background: ${v("surface")}; padding: var(--space-8); overflow: auto; }
 .agentpanel h2 { ${type("heading")} margin: 0 0 var(--space-6); }
@@ -227,6 +231,13 @@ table.actgrid th, table.actgrid td { overflow: hidden; text-overflow: ellipsis; 
    longest value, the key taking the rest: one rule, the core's) */
 ${Array.from({ length: WANT_MAX }, (_, i) => i + 1).map((n) => `table.actgrid col.w-${n} { width: calc(${n}ch + 2 * var(--space-6)); }`).join("\n")}
 table.actgrid col.c-key { width: auto; }
+/* (ticket 432: the Events table as the Actors list's, the columns the core's fitHeads kept for the card's room, each
+   at the width it was counted at, set on its col by the view, the actor taking the rest, cut with …; and the rate
+   apart from Pause) */
+.evlive { display: flex; align-items: center; gap: var(--space-5); }
+table.evgrid { table-layout: fixed; }
+table.evgrid th, table.evgrid td { overflow: hidden; text-overflow: ellipsis; max-width: none; }
+${Array.from({ length: Math.max(...Object.values(EVENT_WANT_MAX)) }, (_, i) => `table.evgrid col.w-${i + 1} { width: calc(${i + 1}ch + 2 * var(--space-6)); }`).join("\n")}
 /* (ticket 415: the list's card takes the height main has, and its rows past the fold scroll inside it; main's own
    flex column gives it that height, and the split's one row the same beside the detail) */
 main:not(.split) { display: flex; flex-direction: column; }

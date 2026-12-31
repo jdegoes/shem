@@ -11,6 +11,7 @@ import { copy } from "../../../src/core/copy.ts"
 import type { Running } from "../../../src/web/server.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 import { startHarness } from "../../harness/server.ts"
+import { readFullIn } from "../../harness/read.ts"
 import { type BarFacts, QUERY_WALK } from "../core-query.ts"
 
 let dev: Dev, web: Running, browser: Browser, page: Page
@@ -26,7 +27,8 @@ const accessible = async (where: string) => {
   const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze()
   assert.deepStrictEqual(violations.map((v) => `${v.id}: ${v.help}`), [], `${where}: axe`)
 }
-const screen = async () => JSON.parse(await page.locator("[data-screen]").textContent() ?? "null") as BarFacts
+/** The bar's screen whole (its `data-json`), not the printed text cut at 20 rows (ticket 431). */
+const screen = async () => await readFullIn(page, "screen") as BarFacts
 const until = async (test: (s: BarFacts) => boolean, what: string) => {
   for (const end = Date.now() + 20_000; Date.now() < end; await page.waitForTimeout(25)) if (test(await screen())) return screen()
   return assert.fail(`never ${what}: ${JSON.stringify(await screen())}`)

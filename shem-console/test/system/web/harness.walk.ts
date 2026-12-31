@@ -8,6 +8,7 @@ import { launch, quiet, trackedPage } from "./walk.ts"
 import type { Running } from "../../../src/web/server.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 import { startHarness } from "../../harness/server.ts"
+import { readFullIn } from "../../harness/read.ts"
 
 let dev: Dev, web: Running, browser: Browser, page: Page
 beforeAll(async () => {
@@ -22,7 +23,8 @@ const accessible = async (where: string) => {
   const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze()
   assert.deepStrictEqual(violations.map((v) => `${v.id}: ${v.help}`), [], `${where}: axe`)
 }
-const model = async () => JSON.parse(await page.locator("[data-model]").textContent() ?? "null")
+/** The model whole (its `data-json`), not the printed text cut at 20 entries a list (ticket 431). */
+const model = () => readFullIn(page, "model")
 
 describe("the harness app on the web, keyboard only", () => {
   it("opens a core Logic by name, drives it with its keys, closes it, and opens another", async () => {
@@ -32,12 +34,12 @@ describe("the harness app on the web, keyboard only", () => {
     await accessible("the picker")
     await page.keyboard.press("Enter")
     await page.locator('[data-logic="ActorList"]').waitFor()
-    await page.waitForFunction(() => document.querySelector("[data-model]")?.textContent?.includes('"loaded": true'))
+    await page.waitForFunction(() => JSON.parse(document.querySelector("[data-model]")?.getAttribute("data-json") ?? "null")?.loaded === true)
     const loaded = await model()
     assert.strictEqual(loaded.rows.length, 5)
     await accessible("ActorList's bare view")
     await page.keyboard.press("j")
-    await page.waitForFunction((k) => JSON.parse(document.querySelector("[data-model]")!.textContent!).cursor.key === k, loaded.rows[1].key)
+    await page.waitForFunction((k) => JSON.parse(document.querySelector("[data-model]")!.getAttribute("data-json")!).cursor.key === k, loaded.rows[1].key)
     await page.keyboard.press("Escape")
     await page.getByRole("listbox", { name: "logics" }).waitFor()
     await page.keyboard.press("j")
@@ -46,17 +48,17 @@ describe("the harness app on the web, keyboard only", () => {
     await page.keyboard.press("Enter")
     await page.locator('[data-logic="EventTail"]').waitFor()
     await page.keyboard.press("p")
-    await page.waitForFunction(() => JSON.parse(document.querySelector("[data-model]")!.textContent!).paused === true)
+    await page.waitForFunction(() => JSON.parse(document.querySelector("[data-model]")!.getAttribute("data-json")!).paused === true)
   })
 
   it("opens a Logic named in the address, with its parameters", async () => {
     const key = (JSON.parse(dev.shem(["actors", "cart", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors[0]!.key
     await page.goto(`${web.url}&logic=ActorDetail&type=cart&key=${encodeURIComponent(key)}`)
     await page.locator('[data-logic="ActorDetail"]').waitFor()
-    await page.waitForFunction(() => document.querySelector("[data-queries]")?.textContent?.includes("Success"))
-    assert.include(await page.locator("[data-queries]").textContent(), "owner-")
+    await page.waitForFunction(() => document.querySelector("[data-queries]")?.getAttribute("data-json")?.includes('"_tag":"Success"') === true)
+    assert.include(JSON.stringify(await readFullIn(page, "queries")), "owner-")
     await page.keyboard.press("2")
-    await page.waitForFunction(() => JSON.parse(document.querySelector("[data-model]")!.textContent!).tab === "events")
+    await page.waitForFunction(() => JSON.parse(document.querySelector("[data-model]")!.getAttribute("data-json")!).tab === "events")
     // (the page's own reads and streams done first: the token's absence is read from the settled page, ticket 416)
     await quiet(page, "[data-logic]")
     assert.notInclude(await page.content(), dev.token!)

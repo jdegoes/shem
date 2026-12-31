@@ -11,6 +11,7 @@ import { copy } from "../../../src/core/copy.ts"
 import type { Running } from "../../../src/web/server.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 import { startHarness } from "../../harness/server.ts"
+import { type Printed, readFullIn } from "../../harness/read.ts"
 
 let dev: Dev, web: Running, browser: Browser, page: Page
 beforeAll(async () => {
@@ -21,7 +22,8 @@ beforeAll(async () => {
 }, 120_000)
 afterAll(async () => { await browser?.close(); await web?.close(); await dev?.stop() }, 30_000)
 
-const json = async (sel: string) => JSON.parse(await page.locator(sel).textContent() ?? "null")
+/** A printed element's value whole (its `data-json`), not its text cut at 20 entries a list (ticket 431). */
+const json = (which: Printed) => readFullIn(page, which)
 const until = async (ok: () => Promise<boolean>, what: string) => {
   for (const end = Date.now() + 30_000; Date.now() < end; await page.waitForTimeout(50)) if (await ok().catch(() => false)) return
   assert.fail(`never ${what}: ${await page.locator("[data-logic]").textContent()}`)
@@ -33,7 +35,7 @@ describe("live data on the web", () => {
     const turn = (JSON.parse(dev.shem(["inspect", "counter", key, "--json"])) as { turn: number }).turn
     await page.goto(`${web.url}&logic=LiveView&type=counter&key=${encodeURIComponent(key)}`)
     await page.locator('[data-logic="LiveView"]').waitFor()
-    const screen = () => json("[data-screen]")
+    const screen = () => json("screen")
     await until(async () => (await screen()).turn === turn, "the detail read")
     await until(async () => (await screen()).indicator === copy.liveData.streaming, "following the stream")
     await until(async () => (await screen()).counts !== null, "the counts")

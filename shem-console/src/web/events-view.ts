@@ -10,6 +10,7 @@ import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
 import { copy } from "../core/copy.ts"
 import { EventsLogic, EventsMessage, eventsScreen } from "../core/events.ts"
 import { keyTable, tailKeys } from "../core/keys.ts"
+import { fitHeads, hiddenNote } from "../core/screens.ts"
 import { webKeys } from "./views.ts"
 
 const FilterField = Html.ref("EventsFilter", "input")
@@ -43,6 +44,12 @@ export const WebEvents = Html.component(EventsLogic, { message: WebEventsMessage
         h.div.attrs({ role: "region", "aria-label": s.notice.title }).class("costask", "unsupported").children(
           h.h2.class("sec").children(s.notice.title), h.p.class("dim").children(s.notice.text)))
     const t = s.table
+    // (ticket 432: the columns that fit the card, by 422's `fitHeads`; each row's cells follow them, and the note names
+    //  what went; the actor's and the handle's full text in their title, where they are cut with …)
+    const heads = fitHeads(s.heads, h.props.width)
+    const keep = heads.map((hd) => s.heads.indexOf(hd))
+    const hiddenCols = hiddenNote(s.heads, heads)
+    const titled = (id: string) => id === "actor" || id === "handle"
     return h.section.attrs({ "aria-label": copy.screens.events }).class("events").children(head,
       h.div.class("qbar").children(
         h.form.attrs({ role: "search" }).class("qbox", s.filterError !== null && "err").on("submit", WebEventsMessage.LeftField()).children(
@@ -55,14 +62,20 @@ export const WebEvents = Html.component(EventsLogic, { message: WebEventsMessage
       s.notice === null ? null : h.div.attrs({ role: "note", "aria-label": s.notice.title }).class("where", "t-gold").children(h.strong(s.notice.title), " ", s.notice.text),
       h.div.class("bar").children(
         s.count === null ? null : h.p.class("count").children(s.count),
+        hiddenCols === null || s.placeholder !== null ? null : h.p.attrs({ role: "note" }).class("hiddencols").children(hiddenCols),
         s.held === null ? null : h.p.attrs({ role: "status" }).class("banner").children(s.held)),
       s.placeholder !== null ? h.p.attr("role", "status").class("placeholder").children(s.placeholder)
-        : h.table.attrs({ role: "grid", "aria-label": copy.screens.events, "aria-rowcount": String(t.total), "data-received": String(model.arrived) }).class("grid").children(
-          h.thead(h.tr(t.columns.map((c) => h.th.attr("scope", "col").children(c)))),
+        : h.table.attrs({ role: "grid", "aria-label": copy.screens.events, "aria-rowcount": String(t.total), "data-received": String(model.arrived) }).class("grid", "evgrid").children(
+          // (each column's width on its col, in the cells' own font: a head's label font is smaller, ticket 432)
+          h.colgroup(heads.map((hd) => h.col.key(hd.id).class(`c-${hd.id}`, hd.id !== "actor" && `w-${hd.want}`))),
+          h.thead(h.tr(heads.map((hd) => h.th.key(hd.id).attr("scope", "col").class(`c-${hd.id}`).children(hd.label)))),
           h.tbody(t.rows.map((r, i) =>
             (r.selected ? h.tr.ref(CursorRow) : h.tr).key(r.id).attrs({
               "data-row": r.id, "aria-rowindex": String(t.start + i + 1), "aria-selected": r.selected ? "true" : "false"
-            }).class(r.selected && "cursor", r.tone !== null && `s-${r.tone}`).children(r.cells.map((c) => h.td(c))))))
+            }).class(r.selected && "cursor", r.tone !== null && `s-${r.tone}`).children(keep.map((at, j) => {
+              const c = r.cells[at]!
+              return h.td.attrs(titled(heads[j]!.id) ? { title: c } : {}).class(`c-${heads[j]!.id}`).children(c)
+            })))))
     )
   }
 })
