@@ -2068,7 +2068,9 @@ export class LocalSystem {
     this.pendingInit.set(keyOf(id), encoded) // as an init wire carries it
     if (!this.store) this.stamp(keyOf(id))
     this.whenOpen(() => {
-      const start = () => { this.host(id, () => { this.run(); done(id) }) } // (and what its start sent)
+      // (a creation from Effect code, HTTP or the CLI carries no init wire, so it is observed here, once recorded, as
+      // `deliverToActor` observes an actor's: without it the events stream had no line for it, ticket 404)
+      const start = () => { this.observer?.({ actor: keyOf(id), wire: "init" }); this.host(id, () => { this.run(); done(id) }) } // (and what its start sent)
       // recorded in the store as an actor's creation is (`send`), so a restart knows it was created
       // (not by a stopped system: a provider that went must not write to the store a new one uses)
       const store = this.store

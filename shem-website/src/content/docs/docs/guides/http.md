@@ -661,6 +661,11 @@ request:
   `end` (with `end`, its tag: `result`, `error`, `interrupted` or
   `defect`). Values stay out: an event says what happened, not with
   what.
+- `init` marks a new actor: each creation puts exactly one, before the
+  actor's first turn, whoever creates it (an actor's request, Effect
+  code's `Actor.create`, `POST /<actor>`, `shem create`). An argument
+  actor (`arg:...`) is not created: its first line is the first wire
+  delivered to it.
 - Elements and ends answered to a caller that is no actor (an HTTP or
   in-process client) are reported under the actor serving the call, so
   a call's invoke, elements and end share its actor and handle. In
@@ -671,10 +676,12 @@ The query: `actor` (one type) or `actor` and `key` (one actor). A
 query it cannot read is 400 (`fn`, a key without its actor, a key that
 does not decode), an unknown actor 404. It is `ShemProvider.events`
 (below), so memory and SQLite stream it. The rest answer 501 with what
-to use instead: a Cloudflare Worker's objects and a Golem actor's agent
-each write every event to their log as a line `shem-event {...}`, which
-`shem events --wrangler` and `shem events --golem` read back; Effect
-Cluster has no stream of its events yet.
+to use instead: a Cloudflare Worker's objects write every event to
+their log as a line `shem-event {...}`, which `shem events --wrangler`
+reads back; a Golem actor's agent's oplog records each wire delivered
+to it, which `shem events <actor> <key> --golem` follows (one agent,
+from when the follow begins, so not a creation: its key is new);
+Effect Cluster has no stream of its events yet.
 
 The laws: every line is a wire delivered after the request began, in
 the order each actor received it, and following changes nothing it

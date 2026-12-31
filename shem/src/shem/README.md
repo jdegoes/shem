@@ -2355,9 +2355,14 @@ no-store`, one line per wire delivered after the request, `{"at",
 "actor", "key", "wire", "method"?, "handle"?, "end"?}`: `wire` `init`,
 `invoke` (with its `method`), `call`, `element` or `end` (with `end`,
 its tag: `result`, `error`, `interrupted`, `defect`); values stay out.
-Elements and ends answered to a caller that is no actor (an HTTP or
-in-process client) are reported under the actor that serves the call
-(in `ShemProvider.events`, marked `toCaller: true`).
+`init` marks a new actor: each creation puts exactly one, before the
+actor's first turn, whoever creates it (an actor's request, Effect
+code's `Actor.create`, `POST /<actor>`, `shem create`; ticket 404). An
+argument actor (`arg:...`) is not created: its first line is the first
+wire delivered to it. Elements and ends answered to a caller that is
+no actor (an HTTP or in-process client) are reported under the actor
+that serves the call (in `ShemProvider.events`, marked `toCaller:
+true`).
 `actor` scopes to a type, `actor` and `key` to one
 actor; a query it cannot read is 400 (`fn`, a key without its actor, a
 key that does not decode), an unknown actor 404. It is
@@ -2367,9 +2372,10 @@ event to their log as a line `shem-event {...}`, which `shem events
 --wrangler <worker>` reads back (through `wrangler tail --format json`,
 which may sample under load); a Golem actor's agent's oplog records each
 wire delivered to it, which `shem events <actor> <key> --golem` follows
-(through `golem agent oplog` on that actor's agent; no log line is
-written per call, decision 502); Effect Cluster has no stream of its
-events yet.
+(through `golem agent oplog` on that actor's agent, from when the
+follow begins, so never a creation, whose key is new: ticket 265; no
+log line is written per call, decision 502); Effect Cluster has no
+stream of its events yet (ticket 262).
 
 `GET /<actor>/<key>/history` is one actor's turns (`shem history`,
 below), behind the same gate, where the provider keeps a log of them.

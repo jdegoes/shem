@@ -6,7 +6,7 @@ kind: feature
 area: [console, console-tui]
 assignee: agent (console-core-live)
 created: 2026-12-27
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [502, 514, 784, 915, 916, 949]
 resolution: fixed
 closed_by: null
@@ -80,3 +80,6 @@ full one under `npm run properties`.
   `test/system/tui/core-live-data.frames.ts`, named `core-<topic>` per
   decision 916. Found: a create made outside the console puts no `init` on
   the events stream (ticket 404), so the walks press R after their CLI create.
+- 2026-12-31: ticket 404 closed the gap above: the walks no longer press
+  R after their CLI create, and their todos and the integration file's
+  are checks that a create made from the CLI arrives live.

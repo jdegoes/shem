@@ -93,9 +93,21 @@ describe("a write made through the core updates each open view", () => {
 /** The inspects of `key` among the requests seen. */
 const inspects = (seen: ReadonlyArray<string>, key: string) => seen.filter((p) => p === `/counter/${encodeURIComponent(key)}`).length
 
-// #404: a create made outside the console puts no `init` on the events stream, so the counts and the list's
-// "N new" do not hear it until they read again; this is that gap's check, a todo until 404 lands
-it.todo("#404: a create made from the CLI reaches the live view's counts and the list's N new with no read by hand")
+describe("a create made outside the console arrives live (ticket 404)", () => {
+  it.live("a create from the CLI: the live view's counts and the list's N new hear its init, with no read by hand", () =>
+    Effect.gen(function*() {
+      const list = yield* mount("ActorList")
+      const key = yield* Effect.promise(() => keyOf("cart"))
+      const live = yield* mount("LiveView", { type: "cart", key })
+      const loaded = yield* until(list, (r) => r.model.loaded === true, "the list loaded")
+      const counts = (yield* until(live, (r) => r.queries.counts?.value?.byType?.cart !== undefined && r.screen.indicator === copy.liveData.streaming, "the counts, following the stream")).queries.counts.value.byType.cart as number
+      const made = JSON.parse(yield* Effect.promise(() => dev.shemAsync(["create", "cart", "owner=owner-cli"]))) as { key: string }
+      assert.match(made.key, /^create:/)
+      yield* until(live, (r) => r.queries.counts?.value?.byType?.cart === counts + 1, "the counts with the CLI's cart")
+      const after = yield* until(list, (r) => r.model.pending.length > loaded.model.pending.length, "the CLI's cart waiting behind N new")
+      assert.deepStrictEqual(after.model.cursor, loaded.model.cursor, "the cursor holds")
+    }).pipe(Effect.provide(layerAt(dev.url)), Effect.scoped), 90_000)
+})
 
 describe("no stream: polling inspect stays within its budget", () => {
   let stub: Stub

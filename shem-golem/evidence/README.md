@@ -251,6 +251,10 @@ replaced by `<token>` and local paths by `<app>/`, `<scratch>/` or
   cannot prevent this. `server-log-23-03-33.9-to-end.log.gz` holds the
   server log from 23:03:33.9 to the panic. `S1-output.txt.gz` is that
   server's output.
+- `create-init/`: `scripts/create-init.mjs` (ticket 404) run alone on a
+  throwaway Golem 1.6.5 server, 2026-12-31 (1 ok): a create over HTTP,
+  its `init` in the agent's oplog. `server-1798687761.log.gz` is that
+  server's log (`SHEM_GOLEM_KEEP_LOG`).
 
 ## Figures and their scripts
 

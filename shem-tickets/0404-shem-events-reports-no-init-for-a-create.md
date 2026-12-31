@@ -1,14 +1,14 @@
 ---
 id: 404
 title: "`shem events` reports no `init` for an actor created over HTTP"
-state: open
+state: closed
 kind: bug
-area: [shem, console]
-assignee: unassigned
+area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem, console, docs]
+assignee: agent (branch shem-404)
 created: 2026-12-30
-updated: 2026-12-30
-decisions: [949]
-resolution: null
+updated: 2026-12-31
+decisions: [949, 1000]
+resolution: fixed
 closed_by: null
 ---
 
@@ -51,3 +51,73 @@ again. A create made through the console invalidates the counts itself.
   provider that serves events.
 - `code/shem-console`'s live-data system walks (on web and on TUI)
   see a CLI create in the counts without pressing R.
+
+## By provider
+
+| Provider | Serves events | A create's `init` | Gap |
+| --- | --- | --- | --- |
+| memory | yes | one (fixed) | none |
+| SQLite | yes | one (fixed) | none |
+| Cluster | no (501) | no stream | #262 |
+| Cloudflare | log lines | one (already) | none |
+| Golem | one agent's oplog | in the oplog | #265 |
+
+Checked by: memory, `code/shem/test/ticket404-init.ts` T404-1; SQLite,
+T404-2 (in process), T404-3 (`shem dev`, a create over HTTP) and T404-4
+(`shem dev`, `shem create`); Cloudflare on Miniflare,
+`code/shem-cloudflare/test/ticket68-events.mjs` T404-CF1 (the objects'
+`shem-event` log lines, which `--wrangler` reads); Golem,
+`code/shem-golem/scripts/create-init.mjs` (the created agent's oplog,
+mapped as `--golem` maps it). Cluster's `GET /?events` is 501, so there
+is no line to carry an `init` until ticket 262. On Golem no live follow
+can see a create (`--golem` starts at the oplog's end, and a created key
+is new) until ticket 265's stream across actors.
+
+## Log
+
+- 2026-12-31: cause. `LocalSystem.create` (`internal/local.ts`), the
+  path of every creation that is not an actor's (Effect code's
+  `Actor.create`, `POST /<actor>`, so `shem create`), records the
+  creation and starts the actor directly, with no `init` wire; only
+  `deliverToActor`, which an actor's creation goes through, reported
+  `init` to the observer behind `ShemProvider.events`. So memory and
+  SQLite, the providers that serve events, showed an actor created by
+  an actor and not one created from outside.
+- 2026-12-31: fix. `create` reports `init` once the creation is
+  recorded, before the actor starts, as `deliverToActor` does; an
+  actor's creation still reports one (no double). Decision 1000.
+- 2026-12-31: tests, each failing before the fix (the `shem create`
+  one run with T404-3 skipped, as each stops the file): T404-1 memory
+  and T404-2 SQLite in process (one `init` for a creation from Effect
+  code and one for an actor's); T404-3 and T404-4 over a throwaway
+  `shem dev` on SQLite following `GET /?events`, a create over HTTP and
+  one through `shem create`, each its key's `init` within 10 s. dev
+  watches an empty folder of its own: its default, the package folder,
+  reloaded on the test's own store writes and cut the stream.
+- 2026-12-31: other providers. Cloudflare's objects already logged an
+  `init` for a create (it is a delivered `init` wire there): T404-CF1
+  checks it beside memory's. Golem's create sends an `init` wire to the
+  actor's agent, so its oplog holds it: `scripts/create-init.mjs`, in
+  test.sh's shared part, run alone through `scripts/golem-server.mjs
+  --deploy` and `scripts/progress.mjs` on a throwaway server (1 ok, 0
+  not ok), its server log kept as
+  `code/shem-golem/evidence/create-init/server-1798687761.log.gz`. But
+  `--golem` follows one agent from the oplog's end when it begins, and
+  a created key is new, so no live follow sees a create on Golem: that
+  is ticket 265's stream across actors. Cluster has no stream (ticket
+  262). Those two, and 264, now say in their Log that their stream
+  must carry it.
+- 2026-12-31: the contract, in the guide's and the HTTP page's events
+  sections: `init` marks a new actor, one per creation, whoever creates
+  it; an argument actor (`arg:...`) is not created, so its first line is
+  the first wire delivered to it, and the console's arrivals, which hear
+  only `init`, do not count it.
+- 2026-12-31: the console's stopgaps, with ticket 275 on main: the R
+  presses after a CLI create are gone from
+  `test/system/web/core-live-data.walk.ts` and
+  `test/system/tui/core-live-data.frames.ts`, whose counts now move with
+  no R, and the three todos are checks: the walks' and
+  `test/integration/live-data.test.ts`'s "a create made outside the
+  console arrives live" (the counts, and the list's N new with its
+  cursor held). The integration check fails on a Shem without the fix
+  (the list's N new never comes).

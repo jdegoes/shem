@@ -1,7 +1,7 @@
 // Ticket 275, system: live data on the web, over ticket 330's harness (`test/harness/`, the core's LiveView Logic in
 // a bare page) served by the console's own backend over a gated `shem dev`, in Chromium: a write made from the CLI
-// during the walk reaches the open view (its detail's turn), which says it follows the stream, and R reads the
-// counts again by hand after a create made elsewhere. The
+// during the walk reaches the open view (its detail's turn), which says it follows the stream, and a create made
+// from the CLI reaches its counts with no R (its `init` on the stream, ticket 404). The
 // same walk runs on the terminal (test/system/tui/core-live-data.frames.ts). Checked with axe.
 import AxeBuilder from "@axe-core/playwright"
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
@@ -42,12 +42,9 @@ describe("live data on the web", () => {
     assert.deepStrictEqual(violations.map((v) => `${v.id}: ${v.help}`), [], "axe")
     await dev.shemAsync(["call", "counter", key, "add", "by:=5"])
     await until(async () => (await screen()).turn === turn + 1, "the detail at the CLI's turn")
-    // #404: a create made elsewhere puts no `init` on the stream (decision 949), so R reads again by hand; drop the
-    // press when 404 lands, and the todo below becomes this walk's check
+    // (a create made from the CLI: its `init` on the stream moves the counts, no R pressed, ticket 404)
     await dev.shemAsync(["create", "counter", "start:=7"])
-    await page.keyboard.press("Shift+R")
-    await until(async () => (await screen()).counts?.counter === counters + 1, "the counts with the CLI's new counter")
+    await until(async () => (await screen()).counts?.counter === counters + 1, "the counts with the CLI's new counter, no R")
     assert.notInclude(await page.content(), dev.token!)
   })
-  it.todo("#404: a create made from the CLI reaches the open view's counts with no R")
 })

@@ -6,7 +6,7 @@ kind: feature
 area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [391, 784, 915, 916]
 resolution: null
 closed_by: null
@@ -72,3 +72,9 @@ The map's "What each provider gives without new capabilities" marks it a gap
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link
   check) passes.
+
+## Log
+
+- 2026-12-31: ticket 404: the stream carries one `init` for each
+  creation, whoever makes it (memory and SQLite now do, decision 1000);
+  a check of it joins this ticket's integration test.

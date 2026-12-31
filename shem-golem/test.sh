@@ -636,6 +636,10 @@ echo "$cl"
 # shem events --url exits 5; shem events counter <key> --golem reads one agent's event log lines (golem agent stream)
 ev=$(checked events 2 node scripts/events.mjs "$run" 2>&1) || fail=1
 echo "$ev"
+# a create over HTTP puts its init where Golem's events come from (ticket 404): the created counter's agent's oplog,
+# mapped as shem events --golem maps it, holds one init for the key the create answered, before the call after it
+ci=$(checked create-init 2 node scripts/create-init.mjs "$run" 2>&1) || fail=1
+echo "$ci"
 # an actor's history (ticket 69): the router's GET /<actor>/<key>/history reads the agent's oplog (host API) behind its gate;
 # shem history --url prints it; shem history counter <key> --golem maps the same oplog (golem agent oplog)
 hi=$(checked history 2 node scripts/history.mjs "$run" 2>&1) || fail=1

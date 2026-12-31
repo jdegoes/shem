@@ -131,6 +131,30 @@ try {
     const ticker = await shem(["events", "ticker", "--wrangler", "app", "--limit", "4"], { PATH })
     assert.deepEqual(ticker.out.map((l) => JSON.parse(l)), workerLines.filter((e) => e.actor === "ticker"))
   })
+  await check("T404-CF1 a create over HTTP (POST /counter) logs one init line for the key it answers, as GET /?events gives one on memory (ticket 404)", async () => {
+    const create = async (fetch) => {
+      const r = await fetch("/counter", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ start: 7 }) })
+      const body = await r.text()
+      assert.equal(r.status, 200, body)
+      const { key } = JSON.parse(body)
+      assert.match(key, /^create:/)
+      return key
+    }
+    logged = ""
+    const key = await create((path, init) => mf.dispatchFetch(`http://shem${path}`, init))
+    const inits = () => eventsIn(logged).filter((e) => e.wire === "init" && e.actor === "counter" && e.key === key)
+    for (const until = Date.now() + 10_000; inits().length === 0 && Date.now() < until;) await new Promise((go) => setTimeout(go, 50))
+    assert.equal(inits().length, 1, `the Worker's log: ${logged}`)
+    const { start } = await import(memory)
+    const handle = await start()
+    const followed = await handle(new Request("http://shem/?events"))
+    const reader = followed.body.pipeThrough(new TextDecoderStream()).getReader()
+    const onMemory = await create((path, init) => handle(new Request(`http://shem${path}`, init)))
+    let text = ""
+    while (!text.includes("\n")) text += (await reader.read()).value
+    await reader.cancel()
+    assert.deepEqual(text.split("\n").filter((l) => l !== "").map((l) => shape(JSON.parse(l))), [["counter", onMemory, "init", null, null]])
+  })
   await mf.dispose()
   mf = new Miniflare(options({}))
   await check("T68-CF4 without a verifier, the Worker's GET /?events is 403 (inspection is not enabled)", async () => {
