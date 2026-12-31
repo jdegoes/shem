@@ -85,6 +85,10 @@ export const radius = { key: 6, sm: 10, lg: 16, pill: 999 } as const
  *  and narrow, and the agent panel's, which the web's Actors list counts off its room (ticket 422). */
 export const frame = { top: 48, status: 28, row: 36, sidebar: 220, sidebarNarrow: 180, agent: 400 } as const
 
+/** The dialog shell's two widths, in pixels (ticket 208; ticket 194's "dialog shell (two widths)"): a write's dialog,
+ *  and the wide form for one with a long preview. */
+export const dialogWidth = { normal: 560, wide: 760 } as const
+
 /** The focus ring: a gap of the ground, then the ring in clay (the kit's `--focus`). */
 export const focus = { gap: 2, width: 2, colour: "clay", opacity: 0.7 } as const satisfies { readonly colour: Colour } & Record<string, unknown>
 

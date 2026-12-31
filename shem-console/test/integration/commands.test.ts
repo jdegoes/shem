@@ -3,11 +3,12 @@
 // quotes and braces). Other tickets extend this file with a named `describe` block (decision 916).
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import { execFileSync, spawn } from "node:child_process"
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { actorEventsCommand, commandsFor, shellQuote } from "../../src/core/commands.ts"
 import { Screen } from "../../src/core/console.ts"
+import { frameOf } from "../../src/core/dialog-frame.ts"
 import { answerSchemaOf, dialogFor, Write } from "../../src/core/dialogs.ts"
 import type { ConnectionInfo } from "../../src/core/domain.ts"
 import { Schema } from "effect"
@@ -142,5 +143,29 @@ describe("core commands", () => {
     assert.deepStrictEqual(prod.confirm?.word, "order")
     assert.strictEqual(prod.command, plain.command)
   })
+})
+
+describe("dialog frame", () => {
+  // (ticket 208: the frame's printed command, run as is by a shell, on a key full of shell metacharacters, does the
+  // same write the frame would send, and nothing the shell would make of the key runs)
+  it("the printed command on a key with $(…), backticks, quotes and ; does the same write, and runs nothing else", () => {
+    const sentinel = join(bin, "pwned")
+    const id = `o-208 $(touch ${sentinel}) \`touch ${sentinel}\` it's "q"; touch ${sentinel}`
+    const key = orderKey(id)
+    const inspect = () => JSON.parse(dev.shem(["inspect", "order", key, "--json"])) as { turn: number; state: { lines: ReadonlyArray<unknown> } }
+    const line = { sku: "$(id) `id` 'x'", qty: 1, price: "2.00" }
+    const write = Write.Call({ type: "order", key, method: "add", argument: line })
+    const frame = frameOf({ write, connection: { name: "local", url: dev.url, types: dev.types, production: false }, readAt: null, now: Date.now() })
+    assert.strictEqual(frame.dialog.command, dialogFor(write, { connection: { name: "local", url: dev.url, types: dev.types, production: false } }).command)
+    const out = sh(frame.dialog.command)
+    // (add answers the order's total: a decimal string or cents, by the seed's version)
+    assert.oneOf(typeof JSON.parse(out), ["string", "number"], out)
+    const after = inspect()
+    assert.deepStrictEqual(after.state.lines, [line], "the write the frame names: the line, as given")
+    assert.isFalse(existsSync(sentinel), "nothing in the key or the argument ran")
+    // (run again, it is the same write: a second line, a second turn)
+    sh(frame.dialog.command)
+    assert.strictEqual(inspect().turn, after.turn + 1)
+  }, 60_000)
 })
 

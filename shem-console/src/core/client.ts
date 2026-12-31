@@ -10,11 +10,11 @@
  * command sends: `POST /<actor>` (create), `POST /<actor>/<key>/<method>` (call), `.../receipts` (submit),
  * `.../receipts/<handle>/cancel` (cancel) and `.../timers/<id>/cancel` (a timer's cancel).
  */
-import { Context, Effect, Layer, Schema, Stream } from "effect"
+import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { connectionAtom, type ConnectionState } from "./atoms.ts"
 import { copy } from "./copy.ts"
-import { ActorDetail, ActorPage, Cancelled, Created, type EventScope, Receipt, RESTART_HEADER, RESTART_PATH, Restarted, ShemError, ShemEvent, TimerCancelled, type TimerRef } from "./domain.ts"
+import { ActorDetail, ActorPage, Cancelled, Created, type EventScope, Receipt, Refusal, RESTART_HEADER, RESTART_PATH, Restarted, ShemError, ShemEvent, TimerCancelled, type TimerRef } from "./domain.ts"
 import type { Provider } from "./live.ts"
 
 /** Where the client is connected, as the frame names it. */
@@ -90,6 +90,17 @@ const said = (text: string): string => {
   } catch { return text.slice(0, 300) }
 }
 
+const decodeRefusal = Schema.decodeUnknownOption(Refusal)
+/** What an error body says beyond its line (ticket 208): a refusal's reason (`{"refused": {...}}`, decision 1151),
+ *  and a 501's `instead`. A body that is not one of these adds nothing. */
+const detailsOf = (text: string): { refusal?: Refusal; instead?: string } => {
+  try {
+    const body = JSON.parse(text) as { refused?: unknown; instead?: unknown }
+    const refusal = body.refused === undefined ? undefined : Option.getOrUndefined(decodeRefusal(body.refused))
+    return { ...(refusal === undefined ? {} : { refusal }), ...(typeof body.instead === "string" ? { instead: body.instead } : {}) }
+  } catch { return {} }
+}
+
 /** The key as a path segment: Shem reads it URI-encoded (`arg:...`, `create:...`). */
 const segment = (s: string) => encodeURIComponent(s)
 
@@ -132,7 +143,7 @@ export const make = (options: HttpOptions): ShemClientShape => {
         catch: (e) => new ShemError({ kind: "unreachable", status: response.status, message: firstLine(e) })
       })
       // (a submit is answered 202 Accepted: any 2xx is an answer)
-      if (response.status < 200 || response.status > 299) return yield* new ShemError({ kind: kindOf(response.status), status: response.status, message: said(text) })
+      if (response.status < 200 || response.status > 299) return yield* new ShemError({ kind: kindOf(response.status), status: response.status, message: said(text), ...detailsOf(text) })
       const body = yield* Effect.try({ try: () => JSON.parse(text) as unknown, catch: () => new ShemError({ kind: "bad-answer", status: 200, message: copy.client.notJson(text.slice(0, 200)) }) })
       return yield* Schema.decodeUnknownEffect(schema)(body).pipe(
         Effect.mapError((issue) => new ShemError({ kind: "bad-answer", status: 200, message: firstLine(issue) }))

@@ -19,16 +19,16 @@ export interface WebConsole {
 
 /** `shem console --web --json` over `dev` (or anything with a URL and a token: the capability stub in front of one),
  *  once it prints its URL; `more.env` adds to its environment (`$SHEM_CONSOLE_CONNECTIONS`, ticket 191), `more.cwd`
- *  is the folder it runs in (whose `.shem/console.json` is the project file Connect reads, ticket 197). Its user's
- *  file is in a folder of its own (`$SHEM_CONSOLE_HOME`, removed at stop), never the user's own, unless `more.env`
- *  names one. Its module is the one `dev` serves (`dev.app`: the shop's over a shop seed, ticket 414), else the test
- *  app. */
+ *  is the folder it runs in (whose `.shem/console.json` is the project file Connect reads, ticket 197), and
+ *  `more.args` adds to its command line (`--name`, `--production`: ticket 208). Its user's file is in a folder of its
+ *  own (`$SHEM_CONSOLE_HOME`, removed at stop), never the user's own, unless `more.env` names one. Its module is the
+ *  one `dev` serves (`dev.app`: the shop's over a shop seed, ticket 414), else the test app. */
 export const startWebConsole = async (
   dev: Pick<Dev, "url" | "token"> & { readonly app?: string | undefined },
-  more: { readonly env?: Readonly<Record<string, string>>; readonly cwd?: string } = {}
+  more: { readonly env?: Readonly<Record<string, string>>; readonly cwd?: string; readonly args?: ReadonlyArray<string> } = {}
 ): Promise<WebConsole> => {
   const args = [SHEM_BIN, "console", "--web", "--json", "--app", dev.app ?? APP, "--url", dev.url,
-    ...(dev.token === undefined ? [] : ["-H", `Authorization: Bearer ${dev.token}`])]
+    ...(dev.token === undefined ? [] : ["-H", `Authorization: Bearer ${dev.token}`]), ...(more.args ?? [])]
   // (its connections and saved views in folders of its own, removed when it stops: a test never writes the user's
   //  files, tickets 197 and 200)
   const home = more.env?.SHEM_CONSOLE_HOME === undefined ? mkdtempSync(join(tmpdir(), "shem-console-home-")) : undefined

@@ -1,14 +1,14 @@
 ---
 id: 208
 title: "Console web: the dialog frame, confirmation, refusals, stale guard and copy as command (C37)"
-state: open
+state: closed
 kind: feature
 area: [console-web, console]
 assignee: console-web-dialogs
 created: 2026-12-27
 updated: 2026-12-31
-decisions: [750, 753, 755, 758, 762, 784, 915, 916, 1150]
-resolution: null
+decisions: [750, 753, 755, 758, 762, 784, 915, 916, 1150, 1151, 1152, 1153, 1154, 1155, 1156]
+resolution: fixed
 closed_by: null
 ---
 
@@ -69,10 +69,18 @@ action on that connection. Mock: `dialogFor`, `dlg`, `dlgFields`,
   properties`) over hostile keys (spaces, quotes, `$(…)`, backticks, newlines, a
   leading `-`), each printed command shell-quotes every value, so `sh -c` gets
   exactly the intended argv. Degraded: the MCP call is marked "not served".
+  Decision 1151: for every action kind and connection where the
+  expected-turn guard is not served, the confirm step carries the sentence
+  that the write runs even if the actor has changed since the view, with the
+  view's age; a planted twin that hides the sentence makes the case fail.
 - **Integration:** `test/integration/dialog-frame.test.ts`, against #331's
-  throwaway `shem dev` SQLite app, with today's write (an invoke): a write with
-  a wrong expected turn comes back as a refusal with its next action (decision
-  762); a `describe("dialog frame")` block in #331's
+  throwaway `shem dev` SQLite app, with today's write (an invoke): behind
+  #331's capability stub, a write answered with a refusal body comes back as
+  its refusal with its next actions (Open turn N, Preview again; decision 762)
+  and is sent once; a 501 comes back unsupported, not refused. A wrong
+  expected turn on a real Shem is an `it.todo` naming #242, whose operator
+  writes carry the turn they expect (decision 1151). A
+  `describe("dialog frame")` block in #331's
   `test/integration/commands.test.ts` runs the printed command as is, on a key
   with shell metacharacters, and it does the same write. Gains:
   `describe("mcp call")` lands with #256 and #267.
@@ -93,3 +101,51 @@ action on that connection. Mock: `dialogFor`, `dlg`, `dlgFields`,
   part (decision 924), and logs which of 194's components it took.
 - 2026-12-31: the agent takes ticket 432 (221's findings) first, then
   208 (decision 1124).
+- 2026-12-31: built. The core's `src/core/dialog-frame.ts`: G-UI's
+  Confirmation table (`confirmationOf`, an unknown reach counting as
+  reaching a function, decision 1152), the guard a write sends and,
+  while Shem serves none (`GUARD_SERVED` empty until #242), the
+  sentence that it runs even if the actor changed since the view, with
+  the view's age (decision 1151, option (b); the client-side
+  check-then-act guard passed over); the stale note and `R`
+  (`FrameRead`, keeping what was typed; the view's age from Shem's last
+  answer when the dialog opened, decision 1156); Reason (audit), which
+  fills the argument's `reason` (decision 1154); copy as command
+  (`CopyText`); the answer, sent once (`FrameWrite`): a refusal read
+  from a `409 {"refused": …}` body (`Refusal` in domain.ts, provisional
+  until #242) with Open turn N and Preview again, or a 501, unsupported,
+  which turns the action off on its connection
+  (`unsupportedWritesAtom`); and `frameScreen`, the text both hosts
+  draw. A printed command puts `--` before a positional that starts
+  with `-` (decision 1153, checked against the real CLI). The web's
+  `src/web/dialog-view.ts` draws it as a modal `dialog`, with sentinels
+  that keep `Tab` inside it, `Esc` its close, `Enter` its run, `R` and
+  `y` while modal. Open turn N opens the actor's History, where turn N
+  is listed (`ConsoleMessage.OpenedTurn`); the History tab cannot pin a
+  turn yet.
+- 2026-12-31: of 194's first part (decision 924) the frame takes the
+  tokens (both themes' colours, the type scale, spacing, radii, the
+  focus ring), the key cap (`kbd`), the stylesheet's `.btn`, `.sr` and
+  status classes, and the fills the tokens test holds at AA. It builds
+  the dialog shell (two widths, `dialogWidth` in the tokens) and the
+  typed-confirmation field (`promptOf`, `.dlg-confirm`) itself, in
+  style.ts; the tokens test adds the primary button's ground on clay
+  and rose. The walk runs the button and the typed key; the typed count
+  and version have no write the web opens yet (decision 1155).
+- 2026-12-31: closed. The walk sends New actor with `{}` until #359's
+  argument field, which the counter's constructor refuses, so it checks
+  that Shem's answer is said and the write sent once. Tiers, decisions
+  1126 and 1127: the change since main touches the core (domain.ts,
+  client.ts, console.ts, keys.ts, services.ts), src/web and the web
+  console's fixture, so everything it reaches ran. After the merge of
+  main at 985319802: `npm test`, every tier, exit 0. Its `npm run
+  properties` failed at its first tier on this ticket's own property:
+  `printed-command.test.ts` handed `sh -c` 12 000 commands as one
+  argument (E2BIG); the script now goes on stdin. After the merge of
+  main at 385c3439a, `node test/run.mjs --changed origin/main` (27
+  files) chose unit (44 files), integration (30), web (20 walks), tui
+  and parity, skipping acceptance: exit 0. `--properties --changed
+  origin/main` chose unit (full budgets), web timing, web on Firefox
+  and WebKit, tui timing, integration (full), golem actor detail and
+  web on Cluster: exit 0. The website's `npm test` exit 0; markdownlint
+  exit 0.

@@ -12,7 +12,7 @@
 import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { ShemClient } from "./client.ts"
-import { commandLine } from "./commands.ts"
+import { cliLine } from "./commands.ts"
 import { copy } from "./copy.ts"
 import { type ActorDetail, Cancelled, ConnectionInfo, Created, Receipt, type ShemError, TimerCancelled, TimerRef } from "./domain.ts"
 
@@ -82,13 +82,14 @@ const json = (value: unknown) => JSON.stringify(value)
 /** The `shem` command that does `write` on `connection`. */
 export const commandOf = (write: Write, connection: ConnectionInfo): string => {
   const url = ["--url", connection.url]
-  return commandLine(Write.match(write, {
-    Create: ({ type, argument }) => ["shem", "create", type, json(argument), ...url],
-    Call: ({ type, key, method, argument }) => ["shem", "call", type, key, method, json(argument), ...url],
-    Submit: ({ type, key, method, argument }) => ["shem", "submit", type, key, method, json(argument), ...url],
-    Cancel: ({ receipt }) => ["shem", "cancel", json(receipt), "--yes", ...url],
-    CancelTimer: ({ timer }) => ["shem", "timers", "cancel", json(timer), "--yes", ...url]
-  }))
+  // (ticket 208: a positional that starts with `-` follows `--`, so the CLI never reads it as a flag)
+  return Write.match(write, {
+    Create: ({ type, argument }) => cliLine(["shem", "create"], [type, json(argument)], url),
+    Call: ({ type, key, method, argument }) => cliLine(["shem", "call"], [type, key, method, json(argument)], url),
+    Submit: ({ type, key, method, argument }) => cliLine(["shem", "submit"], [type, key, method, json(argument)], url),
+    Cancel: ({ receipt }) => cliLine(["shem", "cancel"], [json(receipt)], ["--yes", ...url]),
+    CancelTimer: ({ timer }) => cliLine(["shem", "timers", "cancel"], [json(timer)], ["--yes", ...url])
+  })
 }
 
 /** The Schema of what `write` answers (its command's stdout, its route's body). */

@@ -85,11 +85,31 @@ export const EventScope = Schema.Struct({
 })
 export type EventScope = typeof EventScope.Type
 
-/** A failure of the Shem client, as a view shows it: its kind and one line. */
+/**
+ * A write refused because what it expected no longer holds (decisions 758, 762): the actor is at another turn than
+ * the one the write was previewed at. Shem serves no such guard yet; it comes with the operator writes, from ticket
+ * 242, whose input carries the turn it expects. This is the body the console reads then, `409 {"refused": {...}}`,
+ * provisional until 242 fixes it (decision 1151).
+ */
+export const Refusal = Schema.TaggedUnion({
+  ExpectedTurn: {
+    actor: Schema.Struct({ actor: Schema.String, key: Schema.String }),
+    expected: Schema.Int,
+    turn: Schema.Int,
+    /** The turn that moved it, where Shem names it: its method and when it was stored. */
+    by: Schema.optional(Schema.Struct({ method: Schema.String, at: Schema.String }))
+  }
+})
+export type Refusal = typeof Refusal.Type
+
+/** A failure of the Shem client, as a view shows it: its kind and one line; a refusal's reason where Shem gave one,
+ *  and a 501's `instead` (what to use where the provider serves no such write). */
 export class ShemError extends Schema.TaggedError<ShemError>()("ShemError", {
   kind: Schema.Literals(["unreachable", "refused", "unsupported", "not-found", "bad-answer"]),
   status: Schema.NullOr(Schema.Number),
-  message: Schema.String
+  message: Schema.String,
+  refusal: Schema.optional(Refusal),
+  instead: Schema.optional(Schema.String)
 }) {}
 
 /** An actor's identity, as a screen names it. */

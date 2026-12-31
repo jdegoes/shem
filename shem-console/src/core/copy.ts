@@ -328,6 +328,54 @@ export const copy = {
     done: (title: string) => `${title}: done`,
     failed: (title: string, message: string, maybe: boolean) => `${title}: ${maybe ? "may have been made, the connection was lost" : "failed"}: ${message}`
   },
+  /** The dialog frame every write's dialog is drawn in (dialog-frame.ts, ticket 208; G-UI "Dialogs", "Refusals"). */
+  dialogFrame: {
+    /** A view's age, as the frame says it: seconds, then minutes, then hours. */
+    age: (ms: number) => {
+      const s = Math.floor(Math.max(0, ms) / 1000)
+      return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`
+    },
+    /** Decision 1151: where no expected-turn guard is served, the write runs whatever the actor's turn. */
+    unguarded: (target: string, age: string | null) =>
+      `This runs even if ${target} has changed since this view${age === null ? "" : ` (${age} old)`}`,
+    expects: (turn: number) => `expects turn ${turn}`,
+    notServed: (turn: number | null) =>
+      `${turn === null ? "" : `the view read turn ${turn}; `}an expected-turn guard is not served by this connection yet`,
+    stale: (age: string) => `${statuses.note.web} as of ${age} ago`,
+    refresh: "refresh",
+    readFailed: (message: string) => `could not read again: ${message}`,
+    reason: { plain: "Reason", audit: "Reason (audit)" },
+    /** Decision 1154: where the argument has no `reason`, Shem keeps no reason for the write. */
+    reasonNotSent: "not sent: Shem records no reason for this write",
+    held: mark("held"),
+    job: (job: string) => `part of job ${job}`,
+    confirm: {
+      label: "Confirmation",
+      key: (word: string) => `Type ${word} to confirm`,
+      count: (count: number, canaryFirst: boolean) =>
+        canaryFirst ? `Type ${count} to confirm: the canary runs first, then the rest` : `Type ${count} to confirm`,
+      version: (word: string) => `Type ${word} to confirm the version`
+    },
+    command: "Command",
+    copyCommand: "Copy as command",
+    copied: "copied",
+    copyFailed: (message: string) => `not copied: ${message}`,
+    mcp: "MCP call: not served by this connection yet",
+    /** Decision 1152: no preview, so no reach; a write is confirmed as if it reached a function. */
+    preview: "Preview and reach: not served by this connection yet",
+    running: "Sending…",
+    done: (answer: string) => `${mark("ok")}: ${answer}`,
+    refused: (target: string, expected: number, turn: number, by: string | null) =>
+      `Refused: nothing was written. ${target} is at turn ${turn}, not turn ${expected}${by === null ? "" : `: ${by} moved it`}`,
+    next: { openTurn: (turn: number) => `Open turn ${turn}`, previewAgain: "Preview again" },
+    unsupported: (message: string) => `${mark("unsupported")}: ${message}`,
+    instead: (command: string) => `instead: ${command}`,
+    disabled: "This connection's provider does not support this write: it stays off here",
+    failed: (message: string, maybe: boolean) =>
+      maybe ? `May have been made: the connection was lost before the answer. ${message}` : `${mark("error")}: ${message}`,
+    close: "Close",
+    keys: [["esc", "close"], ["R", "refresh"], ["y", "copy as command"]] as const
+  },
   /** The query language (query.ts, C6): its fields' descriptions, its errors, and where a query ran. */
   query: {
     fields: {

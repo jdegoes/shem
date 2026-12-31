@@ -59,6 +59,9 @@ describe("design tokens", () => {
         assert.isAtLeast(contrast(p[fg], p.clayFill), 4.5, `${theme}: ${fg} on clayFill`)
       for (const [fg, fill] of [["sage", "sageFill"], ["rose", "roseFill"], ["gold", "goldFill"]] as const)
         assert.isAtLeast(contrast(p[fg], p[fill]), 4.5, `${theme}: ${fg} on ${fill}`)
+      // (ticket 208: a primary button's ground on its fill, clay, and on production rose)
+      for (const fill of ["clay", "rose"] as const)
+        assert.isAtLeast(contrast(p.bg, p[fill]), 4.5, `${theme}: bg on ${fill}`)
     }
   })
 

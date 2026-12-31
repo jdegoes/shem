@@ -17,6 +17,15 @@ export const shellQuote = (value: string): string =>
 /** A command line from its words, each quoted. */
 export const commandLine = (words: ReadonlyArray<string>): string => words.map(shellQuote).join(" ")
 
+/**
+ * A `shem` command line from its command words, its positional arguments and its flags (ticket 208). The shell gets
+ * each word whole (`shellQuote`); the CLI, a positional that starts with `-` as a flag (`Unrecognized flag: -x`),
+ * so where one does, the flags go first and `--` ends them, which `shem` reads as "the rest are arguments" (checked
+ * against the CLI: `shem call --url … -- order -x add {}` takes `-x` as the key).
+ */
+export const cliLine = (command: ReadonlyArray<string>, positionals: ReadonlyArray<string>, flags: ReadonlyArray<string>): string =>
+  commandLine(positionals.some((p) => p.startsWith("-")) ? [...command, ...flags, "--", ...positionals] : [...command, ...positionals, ...flags])
+
 /** The commands that print what `screen` shows on `connection`: one per actor type on the list. */
 export const commandsFor = (screen: Screen, connection: Connection): ReadonlyArray<string> => {
   const url = ["--url", connection.url]

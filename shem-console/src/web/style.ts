@@ -8,7 +8,7 @@
  */
 import { EVENT_WANT_MAX } from "../core/events.ts"
 import { WANT_MAX } from "../core/screens.ts"
-import { type Colour, colours, faceOf, focus, fonts, frame, keyCap, palette, radius, space, statuses, type Theme, typeScale } from "../core/tokens.ts"
+import { type Colour, colours, dialogWidth, faceOf, focus, fonts, frame, keyCap, palette, radius, space, statuses, type Theme, typeScale } from "../core/tokens.ts"
 
 /** The bundled font files, each beside its licence in `src/web/fonts/`. */
 export const fontFiles = [
@@ -327,5 +327,37 @@ section.actor { display: flex; flex-direction: column; gap: var(--space-5); min-
 .ask .acts { display: flex; gap: var(--space-4); }
 .statusbar form { flex: 1; display: flex; }
 .statusbar label { flex: 1; display: flex; gap: var(--space-4); align-items: center; color: ${v("text")}; }
+/* (ticket 208: the dialog frame, a modal dialog on the tokens: the shell at two widths (the frame's dialog and its
+   wide form), the rows, the guard's lines, the typed-confirmation field, the answer, the command and the actions) */
+dialog.dlg { width: min(${dialogWidth.normal}px, calc(100vw - 2 * var(--space-9))); max-height: calc(100vh - 2 * var(--space-9)); overflow: auto; padding: 0; color: ${v("text")}; background: ${v("surface")}; border: 1px solid ${v("line3")}; border-radius: var(--radius-lg); box-shadow: 0 24px 64px rgb(0 0 0 / 45%); }
+dialog.dlg.wide { width: min(${dialogWidth.wide}px, calc(100vw - 2 * var(--space-9))); }
+dialog.dlg.production { border-top: 3px solid ${v("rose")}; }
+dialog.dlg::backdrop { background: rgb(0 0 0 / 55%); }
+.dlg-form { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-8); margin: 0; }
+.dlg-head { display: flex; flex-direction: column; gap: var(--space-2); }
+.dlg-title { ${type("heading")} font-size: 16px; margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: baseline; }
+.dlg-title .chip { ${type("chip")} padding: var(--space-1) var(--space-4); border: 1px solid ${v("line2")}; border-radius: var(--radius-pill); }
+.dlg-job, .dlg-hint, .dlg-expects { margin: 0; ${type("chip")} color: ${v("muted")}; }
+.dlg-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2) var(--space-6); margin: 0; }
+.dlg-row { display: contents; }
+.dlg-rows dt { ${type("label")} text-transform: uppercase; color: ${v("muted")}; align-self: center; }
+.dlg-rows dd { margin: 0; font: 500 12.5px/1.5 var(--mono); overflow-wrap: anywhere; }
+.dlg-notes p { margin: 0; color: ${v("text2")}; }
+.dlg-guard, .dlg-unguarded, .dlg-error, .dlg-disabled { margin: 0; }
+.dlg-field { display: flex; flex-direction: column; gap: var(--space-2); }
+.dlg-label { ${type("label")} text-transform: uppercase; color: ${v("muted")}; }
+.dlg-field input { height: 32px; font: 500 13px/1 var(--mono); color: ${v("text")}; background: ${v("surface2")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-key); padding: 0 var(--space-5); }
+.dlg-confirm input { border-color: color-mix(in srgb, ${v("clay")} 55%, transparent); }
+.dlg-confirm input.mismatch { border-color: color-mix(in srgb, ${v("rose")} 55%, transparent); }
+.dlg-answer { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-5) var(--space-6); border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); }
+.dlg-answer p { margin: 0; }
+.dlg-answer.t-gold { background: ${v("goldFill")}; } .dlg-answer.t-rose { background: ${v("roseFill")}; } .dlg-answer.t-sage { background: ${v("sageFill")}; }
+.dlg-next, .dlg-copy { display: flex; gap: var(--space-4); align-items: center; }
+.dlg-command { display: flex; flex-direction: column; gap: var(--space-3); }
+.dlg-command pre.code { margin: 0; padding: var(--space-5) var(--space-6); ${type("code")} background: ${v("band")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); white-space: pre-wrap; overflow-wrap: anywhere; color: ${v("text")}; }
+.dlg-acts { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
+.dlg-acts .keys { gap: var(--space-6); ${type("chip")} }
+.btn[disabled] { color: ${v("muted")}; cursor: default; opacity: 0.7; }
+.btn.primary.danger { background: ${v("rose")}; border-color: ${v("rose")}; color: ${v("bg")}; }
 .statusbar input { flex: 1; height: 20px; font: 500 12px/1 var(--mono); color: ${v("text")}; background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-key); padding: 0 var(--space-4); }
 `

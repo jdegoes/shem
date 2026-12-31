@@ -103,7 +103,10 @@ export const ConsoleMessage = UiSchema.TaggedEnum({
   /** A link followed (a saved view in the sidebar): its screen, as a view opened. */
   OpenedLink: { link: Schema.String },
   /** The saved views, as the store holds them. */
-  HeardViews: { views: SavedViews }
+  HeardViews: { views: SavedViews },
+  /** A refusal's Open turn N, in the dialog frame (ticket 208): the dialog closed, the actor opened on its History,
+   *  where turn N is listed. */
+  OpenedTurn: { type: Schema.String, key: Schema.String, turn: Schema.Number }
 })
 export type ConsoleMessage = typeof ConsoleMessage.Type
 
@@ -337,6 +340,8 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
     }
     case "HeardViews":
       return { ...model, views: message.views }
+    case "OpenedTurn":
+      return push({ ...model, dialog: null }, actorScreen(message.type, message.key, "history"))
   }
 }
 

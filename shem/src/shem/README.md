@@ -3204,8 +3204,22 @@ shem skill --path                              # the skill for coding agents' fo
   no row opens New actor, whose argument field comes with ticket 359,
   and `c` on a row invokes a method, which Shem lists none of yet. A
   write key on a list with no row says so on the list's top line. The
-  list's keys follow Settings' remap like the frame's. The web binds
-  the write keys with its dialogs (ticket 208). The dialog's button, or on
+  list's keys follow Settings' remap like the frame's. On the web every
+  write's dialog is drawn in the dialog frame (ticket 208,
+  `src/core/dialog-frame.ts`, drawn by `src/web/dialog-view.ts` as a
+  modal `dialog`, so the browser traps the focus): G-UI's Confirmation
+  table per action and connection (`confirmationOf`; an unknown reach
+  counts as reaching a function, decision 1152); the guard it sends,
+  and while Shem serves none (`GUARD_SERVED` is empty until ticket 242)
+  the sentence that it runs even if the actor changed since the view,
+  with the view's age (decision 1151); the stale note and `R`, which
+  reads again (`FrameRead`) and keeps what was typed; Reason, or Reason
+  (audit), which fills the argument's `reason` (decision 1154); the
+  printed command, copied by `y`, and the MCP call marked not served;
+  and the answer, sent once (`FrameWrite`): done, a refusal with Open
+  turn N and Preview again (decision 762), or a 501, unsupported, which
+  turns the action off on that connection (`unsupportedWritesAtom`).
+  The dialog's button, or on
   production its typed word, is the second step, and only then does the
   request leave. An open dialog traps the focus: the keys outside it do
   nothing until it closes. `Esc` undoes one thing per press, in this

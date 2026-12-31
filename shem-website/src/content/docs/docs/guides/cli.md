@@ -1316,8 +1316,36 @@ focused row. With no row, `c` opens New actor, and its argument field
 arrives with the Invoke dialog. On a row, `c` invokes a method, and the
 command line says Shem lists no methods yet. A write key on an empty
 list says so on the list's top line. The other dialogs arrive with their own
-tickets. The write keys work in the terminal for now. The web console
-binds them when its dialogs land (ticket 208).
+tickets.
+
+In the web console every write's dialog is drawn in one frame, so the
+confirmation, a refusal and a stale view look the same in each:
+
+- What the write acts on, the command that does the same write (`y`
+  copies it), and the MCP call, marked not served yet.
+- The guard the write would send: the turn it expects. Shem serves no
+  such guard yet, so the frame says so in plain words, with the view's
+  age:
+
+  ```text
+  This runs even if counter create:… has changed since this view (12 s old)
+  ```
+
+- `⚠ as of 31 s ago` once the view is older than 30 seconds. `R` reads
+  again and keeps what you typed.
+- Reason, or Reason (audit) where the method's argument has a `reason`,
+  which the field fills. Elsewhere Shem records no reason, and the field
+  says so.
+- The confirmation: the button on a local connection; on production the
+  key's last five characters typed (a new actor's type), and the run
+  button stays off until they match.
+- The answer, sent once and never again: done; a refusal in gold with
+  Open turn N and Preview again; or, where the provider does not serve
+  the write (a 501), its words and what to use instead, and the write
+  stays off on that connection.
+
+The dialog is modal: `Tab` stays inside it, `Esc` closes it and `Enter`
+runs it.
 
 While a dialog is open it has the focus, and every key outside it does
 nothing until it closes. `Esc` undoes one thing per press, in this

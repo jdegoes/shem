@@ -18,6 +18,7 @@ import { historyOp, linkOf } from "../core/routes.ts"
 import { copy } from "../core/copy.ts"
 import { EventTailLogic } from "../core/event-tail.ts"
 import { WebEvents } from "./events-view.ts"
+import { WebDialogFrame } from "./dialog-view.ts"
 import { overviewHints, OverviewLogic, OverviewMessage, overviewScreen } from "../core/overview.ts"
 import { CompareLogic, compareScreen } from "../core/compare.ts"
 import { countsFollowStream } from "../core/cost.ts"
@@ -599,7 +600,16 @@ export const WebConsole = Html.component(ConsoleLogic, {
             h.label(copy.palette.prompt,
               h.input.ref(PaletteField).attrs({ "aria-label": F.paletteField }).value(model.palette)
                 .on("input", ({ value }) => ConsoleMessage.ChangedPalette({ text: value }))))
-      )
+      ),
+      // (ticket 208: the open write's dialog, in the dialog frame; its view's age from when Shem last answered)
+      model.dialog === null ? null : WebDialogFrame(h, {
+        key: `dialog:${JSON.stringify(model.dialog.write)}`,
+        props: { connection: info, write: model.dialog.write, readAt: h.reads.connection.at ?? null, now: model.now },
+        onEmit: {
+          Closed: () => ConsoleMessage.RequestedBack(),
+          OpenedTurn: ({ type, key, turn }: { readonly type: string; readonly key: string; readonly turn: number }) => ConsoleMessage.OpenedTurn({ type, key, turn })
+        }
+      })
     )
   }
 })

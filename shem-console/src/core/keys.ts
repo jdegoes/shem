@@ -9,6 +9,7 @@ import { CompareMessage } from "./compare.ts"
 import { GalleryMessage, TableMessage, TreeMessage } from "./components.ts"
 import { ConnectMessage } from "./connect.ts"
 import { ConsoleMessage } from "./console.ts"
+import { FrameMessage } from "./dialog-frame.ts"
 import { EventTailMessage } from "./event-tail.ts"
 import { LiveViewMessage } from "./live-view.ts"
 import { OverviewMessage } from "./overview.ts"
@@ -260,6 +261,13 @@ export const keyTable = <Msg>(rows: ReadonlyArray<Row<Msg>>, names: HostKeys, op
       ...(row.whileTyping === true ? { whileTyping: true } : {})
     }]
   })
+
+/** The dialog frame's own keys (ticket 208), beside Esc (its close) and Enter (its run): `R` reads again, keeping what
+ *  was typed; `y` copies the printed command. Neither while typing, so a field takes the letters. */
+export const frameDialogKeys: ReadonlyArray<Row<FrameMessage>> = [
+  { key: "R", message: FrameMessage.RequestedRefresh() },
+  { key: "y", message: FrameMessage.RequestedCopy() }
+]
 
 /** A live view's own key (ticket 275): R reads again by hand, as on Golem, where nothing is polled. */
 export const liveKeys: ReadonlyArray<Row<LiveViewMessage>> = [{ key: "R", message: LiveViewMessage.RequestedRefresh() }]
