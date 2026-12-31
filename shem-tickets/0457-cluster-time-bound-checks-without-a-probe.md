@@ -1,0 +1,59 @@
+---
+id: 457
+title: "Cluster: eight test files judge time bounds with no storage probe, so a slow disk reads as a bug"
+state: open
+kind: test
+area: [provider-cluster, tests]
+assignee: unassigned
+created: 2026-12-31
+updated: 2026-12-31
+decisions: [430]
+resolution: null
+closed_by: null
+---
+
+## Problem
+
+In full443-f2 (2026-12-31, width 28), these checks failed on fixed time
+bounds. Their files measure nothing of the storage, so the log cannot
+tell a saturated disk from a liveness bug:
+
+- adversarial66 ADV66-1 and adversarial67 ADV67-1: an HTTP call with a
+  fixed 3 s wait, 0 bytes heard;
+- held-bound-http HB-CH1: a fixed 2 min timeout;
+- shard-move: its control's fixed 15 s for a first element (24 of 24
+  calls had none);
+- sqlite-one-writer SQ4: "took 23146 ms" against a fixed bound;
+- store-busy SB-4: the control's acquire answered `[]`, late;
+- ticket32 T32-15: a retry after the call's end found
+  `ReceiptNotFound` with a 1 s retention, so the retry came over 1 s
+  after the end;
+- ticket31: silent for 204 s, the runner's deadline. It has a probe,
+  but printed nothing.
+
+The log is `/Users/john/.tmp/t127/rows/full443-f2-test.log`.
+
+## Expected
+
+Each of these files runs the gates' probe and takes its time bounds
+from it (`gauge.gate(base, k)`, `within`), as ticket27-end does. A miss
+then says whether the storage was saturated (no verdict, decision 430)
+or not (a liveness failure).
+
+## Plan
+
+- Give each file a `probe` and gate-derived bounds, each step's `k` and
+  `hops` counted where the step is defined. ticket32's retention check
+  measures the retry's lateness against the retention, not the wall
+  clock.
+- ticket31: find what it waited on silently past its gates.
+
+## Done when
+
+- All eight take their bounds from the probe and report through
+  `report` or its rule. No bound is widened by hand.
+
+## Log
+
+- 2026-12-31: filed at ticket 443's close (the coordinator). Ranked
+  after ticket 455 (the agent).
