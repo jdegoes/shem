@@ -5,7 +5,11 @@
 // repository, a path through a symlink into the repository, a path out of a temporary folder back into the
 // repository by `..`, a missing parent folder, and a directory. An absolute file in a temporary folder is accepted
 // (`keepLogRefusal` gives nothing; the full suite's runs keep their logs that way).
-// --mutants: `check-removed`, golem-server.mjs without the check (a copy beside it, removed after), run with `1`:
+// One log per part (ticket 466): per-part.mjs --keep-logs, for the parts setup,shared,deploy and an accepted path,
+// gives shared and deploy each a path of its own, the part's name before the extension; for latency alone, the path
+// as given; and per-part.mjs starts each server part with that environment (`partEnv(part)`).
+// --mutants: `one-path-for-all`, per-part.mjs giving every part the path as given (a copy beside it, removed after):
+// its parts share one path, which the check names. `check-removed`, golem-server.mjs without the check (a copy beside it, removed after), run with `1`:
 // its server starts and its log is copied to `1` in the tree, which the check names; the file is then removed.
 //   node scripts/keep-log-check.mjs [--mutants]
 // Prints `ok - keep-log ...` or `not ok - keep-log ...`; exits 1 on a failure.
@@ -53,7 +57,45 @@ try {
   if (said === undefined) ok("keep-log accepts an absolute file in a folder outside the repository")
   else notOk("keep-log accepts an absolute file in a folder outside the repository", said)
 
+  // (one log per part: what per-part.mjs at `file` gives each server part of `parts`, from its `part path` lines)
+  const PER_PART = join(HERE, "per-part.mjs")
+  const keptOfParts = (file, parts) => {
+    const r = spawnSync(process.execPath, [file, "--keep-logs"], { cwd: PKG, env: { ...process.env, SHEM_GOLEM_PARTS: parts, SHEM_GOLEM_KEEP_LOG: good }, encoding: "utf8", timeout: 60_000 })
+    return { r, kept: new Map((r.stdout ?? "").split("\n").filter((l) => /^[a-z-]+ \//.test(l)).map((l) => l.split(" "))) }
+  }
+  const perPartName = "keep-log one per part: a run of several server parts keeps each part's server log apart"
+  const judgeParts = (file) => {
+    const { r, kept } = keptOfParts(file, "setup,shared,deploy")
+    const want = [["shared", join(tmp, "server-shared.log")], ["deploy", join(tmp, "server-deploy.log")]]
+    const wrong = want.filter(([p, path]) => kept.get(p) !== path)
+    return wrong.length === 0 ? undefined : `${wrong.map(([p, path]) => `${p}: ${kept.get(p) ?? "none"}, not ${path}`).join("; ")} (exit ${r.status}${r.stderr ? `: ${r.stderr.trim().slice(0, 160)}` : ""})`
+  }
+  // (a per-part.mjs without --keep-logs would run the parts themselves: such a one is refused from its source first)
+  const perPartSrc = readFileSync(PER_PART, "utf8")
+  if (!perPartSrc.includes(`process.argv.includes("--keep-logs")`)) notOk(perPartName, "per-part.mjs has no --keep-logs: every part is given the one path")
+  else {
+    const why = judgeParts(PER_PART)
+    if (why !== undefined) notOk(perPartName, why)
+    else if (!perPartSrc.includes(`"--", "bash", "test.sh"], partEnv(part))`)) notOk(perPartName, "per-part.mjs does not start its server parts with partEnv(part)")
+    else ok(`${perPartName}: shared and deploy each their own, the part named before .log`)
+    const one = keptOfParts(PER_PART, "latency").kept.get("latency")
+    if (one === good) ok("keep-log one part alone: a run of one server part keeps the path as given")
+    else notOk("keep-log one part alone: a run of one server part keeps the path as given", `latency: ${one ?? "none"}, not ${good}`)
+  }
+
   if (process.argv.includes("--mutants")) {
+    {
+      const name = "keep-log mutant one-path-for-all"
+      const copy = join(HERE, `per-part.mutant-${process.pid}.mjs`)
+      const from = "keepLogOfPart(keep, part, serverParts.length > 1)"
+      if (perPartSrc.split(from).length !== 2) notOk(name, "it does not apply (per-part.mjs changed)")
+      else try {
+        writeFileSync(copy, perPartSrc.replace(from, "keep"))
+        const why = judgeParts(copy)
+        if (why !== undefined) ok(`${name} caught: ${why.slice(0, 200)}`)
+        else notOk(name, "not caught: each part was given a path of its own")
+      } finally { rmSync(copy, { force: true }) }
+    }
     const name = "keep-log mutant check-removed"
     const copy = join(HERE, `golem-server.mutant-${process.pid}.mjs`)
     const kept = join(PKG, "1")

@@ -10,7 +10,9 @@
 //   build (`--prebuilt`; the old part deploys its own earlier revision, then this one), runs
 //   `SHEM_GOLEM_PARTS=<part> bash test.sh` (the pool part's server started with --restartable: worker-pool.mjs restarts it), and stops it, keeping a failed part's server log as before.
 // A failed part does not stop the rest. The exit code is 1 if any part failed. SHEM_GOLEM_PARTS (a comma-separated list
-// of test.sh's parts) runs only those, setup first if named. (Its own Golem CLI call, the build, names no server:
+// of test.sh's parts) runs only those, setup first if named. SHEM_GOLEM_KEEP_LOG, in a run of several server parts,
+// keeps one log per part, the part's name before its extension (keep-log.mjs's keepLogOfPart, ticket 466); in a run of
+// one, the path as given. `--keep-logs` prints each server part's path and runs nothing. (Its own Golem CLI call, the build, names no server:
 // env.mjs gives it none, never the main local server's.)
 //   node scripts/per-part.mjs
 import { spawn } from "node:child_process"
@@ -18,6 +20,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import "./env.mjs"
 import { pinnedGolem } from "./golem-version.mjs"
+import { keepLogOfPart } from "./keep-log.mjs"
 
 const D = join(dirname(fileURLToPath(import.meta.url)), "..")
 const ALL = ["setup", "old", "shared", "held-bound", "throughput", "latency", "watch-held", "deploy", "guard", "deploys", "pool", "pool-deleted", "soak", "poll-bounded", "long-turn"]
@@ -25,6 +28,16 @@ const asked = process.env.SHEM_GOLEM_PARTS ? process.env.SHEM_GOLEM_PARTS.split(
 for (const p of asked) if (!ALL.includes(p)) { console.log(`not ok - per-part: no part ${p} (the parts: ${ALL.join(",")})`); process.exit(2) }
 const parts = ALL.filter((p) => asked.includes(p))
 const say = (s) => console.log(`# per-part: ${s}`)
+const serverParts = parts.filter((p) => p !== "setup")
+/** A server part's environment: its part, and its own kept log when SHEM_GOLEM_KEEP_LOG is set (ticket 466). */
+const partEnv = (part) => {
+  const keep = process.env.SHEM_GOLEM_KEEP_LOG
+  return { SHEM_GOLEM_PARTS: part, ...(keep === undefined ? {} : { SHEM_GOLEM_KEEP_LOG: keepLogOfPart(keep, part, serverParts.length > 1) }) }
+}
+if (process.argv.includes("--keep-logs")) {
+  for (const p of serverParts) console.log(`${p} ${partEnv(p).SHEM_GOLEM_KEEP_LOG ?? "-"}`)
+  process.exit(0)
+}
 
 const pin = pinnedGolem()
 if (pin.refusal) { console.log(`not ok - golem-version: ${pin.refusal}`); process.exit(1) }
@@ -57,7 +70,7 @@ for (const part of parts) {
     // window8's guard part rewrote the tree's golem.yaml unseen, as only the deploy parts were snapshotted, ticket 32)
     const snap = join(process.env.TMPDIR ?? "/tmp", `tree-snap-${part}-${process.pid}.json`)
     const snapped = await run("node", ["scripts/tree-copy-check.mjs", "--snap", snap])
-    code = await run("node", ["scripts/golem-server.mjs", ...(part === "old" ? [] : ["--prebuilt"]), ...(part === "pool" ? ["--restartable"] : []), "--", "bash", "test.sh"], { SHEM_GOLEM_PARTS: part })
+    code = await run("node", ["scripts/golem-server.mjs", ...(part === "old" ? [] : ["--prebuilt"]), ...(part === "pool" ? ["--restartable"] : []), "--", "bash", "test.sh"], partEnv(part))
     const same = snapped === 0 ? await run("node", ["scripts/tree-copy-check.mjs", "--same", snap, `part ${part}`]) : snapped
     if (same !== 0 && code === 0) code = 1
   }

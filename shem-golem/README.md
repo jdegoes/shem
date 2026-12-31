@@ -2617,7 +2617,12 @@ run's evidence, and sums it up after the summary line (`load: … samples,
 an absolute path whose folder exists outside the repository (symlinks
 and `..` resolved), naming no directory. Any other value is refused
 before the server starts, quoting it (ticket 403, decision 1034;
-`scripts/keep-log-check.mjs`).
+`scripts/keep-log-check.mjs`). In a run of several server parts
+(`npm test`, `scripts/per-part.mjs`), each part keeps its own log, the
+part's name before the extension: `golem-server.log` is kept as
+`golem-server-shared.log`, `golem-server-deploy.log` and so on. A run of
+one part keeps the path as given. `node scripts/per-part.mjs
+--keep-logs` prints each part's path (ticket 466, decision 1067).
 A run that fails keeps its evidence without being asked, whatever that
 says, in a folder of its own under
 `/private/tmp/shem-golem-failed/<time>-<pid>/`: before the server's

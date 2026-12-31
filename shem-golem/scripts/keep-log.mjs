@@ -5,7 +5,7 @@
 //   import { keepLogRefusal } from "./keep-log.mjs"
 import { execFileSync } from "node:child_process"
 import { existsSync, realpathSync, statSync } from "node:fs"
-import { dirname, isAbsolute, resolve, sep, basename } from "node:path"
+import { dirname, extname, isAbsolute, resolve, sep, basename } from "node:path"
 import { fileURLToPath } from "node:url"
 
 /** The real git top level of this script's own checkout (symlinks resolved). */
@@ -30,4 +30,14 @@ export const keepLogRefusal = (value, top = repoTop()) => {
     if (real.startsWith(realTop + sep)) return `SHEM_GOLEM_KEEP_LOG=${q}: leads inside the repository (${JSON.stringify(real)})`
   }
   return undefined
+}
+
+/** The kept log of `part` in a run of server parts (per-part.mjs, ticket 466): with several, the part's name goes
+ *  before the file's extension (`golem-server.log`: `golem-server-shared.log`), so each part's server keeps its own;
+ *  one path for all had each part's copy written over the last's, losing the shared part's hang in ticket 289's run.
+ *  A run of one server part keeps `value` as given. */
+export const keepLogOfPart = (value, part, many) => {
+  if (!many) return value
+  const ext = extname(value)
+  return `${value.slice(0, value.length - ext.length)}-${part}${ext}`
 }
