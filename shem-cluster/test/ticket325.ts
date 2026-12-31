@@ -43,7 +43,8 @@ const child = (file: string, port: number) => {
   const out = { text: "", exit: undefined as string | undefined }
   proc.stdout!.on("data", (d) => { out.text += d })
   proc.stderr!.on("data", (d) => { out.text += d })
-  const ended = new Promise<string>((resolve) => proc.on("exit", (code, signal) => { out.exit = `${code}/${signal}`; resolve(out.exit) }))
+  // (its end once its output is read to the end, `close`: at `exit` a last line could still be in the pipe, ticket 303)
+  const ended = new Promise<string>((resolve) => proc.on("close", (code, signal) => { out.exit = `${code}/${signal}`; resolve(out.exit) }))
   return { proc, out, ended }
 }
 const within = <A>(p: Promise<A>, ms: number, what: string) =>
