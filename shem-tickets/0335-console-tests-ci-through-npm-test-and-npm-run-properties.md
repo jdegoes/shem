@@ -1,15 +1,15 @@
 ---
 id: 335
 title: "Console tests: CI through npm test and npm run properties"
-state: blocked
+state: closed
 kind: test
 area: [console, console-web, console-tui, tests]
 assignee: console-infra
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [915, 916, 932, 935, 936, 937]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: daa34e06f
 ---
 
 ## Problem
@@ -157,3 +157,9 @@ machine.
   slightly more updates than frames while each is still one a batch. The
   frame rate is no bound: the check is one update a batch (at most 22 a
   second), with the frames drawn logged beside it.
+- 2026-12-31: the system tier holds. Console run 52878687826 on
+  jdegoes/shem (synced from main daa34e06f) is green on all four runners:
+  `macos-15`, `macos-15-intel`, `ubuntu-24.04` and `ubuntu-24.04-arm`,
+  `npm test` and `npm run properties` both. The dispatched run 52881658892
+  with `plant=unit` is red on all four, stopped at the unit tier by
+  `test/unit/planted.test.ts` ("the unit tier's planted failure"). Closed.
