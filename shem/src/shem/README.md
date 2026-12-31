@@ -2954,7 +2954,7 @@ shem skill --path                              # the skill for coding agents' fo
   have, `--limit` out of 1 to 1000,
   `--raw` without `--golem`; 3 no application answered, or Golem's CLI
   missing or failing; 4 401 or 403.
-- **`console [--web] [--port n]`** shows a person what `actors`,
+- **`console [--web] [--port n] [link]`** shows a person what `actors`,
   `inspect` and `events` print (ticket 189): the actor list, one actor's
   detail (its header, a State tab with the state raw and an Events tab
   with its own calls) and the live tail, kept up to date. It runs the
@@ -2967,8 +2967,8 @@ shem skill --path                              # the skill for coding agents' fo
   headers to what it forwards, so the browser never sees the token. It
   reads the inspection routes only, so it needs a running application
   (`--url`, a target's url, or `$SHEM_URL`) and the module, for the actor
-  types. The headers (`-H`, a target's) reach the console's process in
-  `$SHEM_CONSOLE_HEADERS`, never on a command line. The package is found
+  types. The web console's headers (`-H`, a target's) reach its process
+  in `$SHEM_CONSOLE_HEADERS`, never on a command line. The package is found
   at `$SHEM_CONSOLE`, else as `shem-console` from the working folder,
   else beside Shem in a checkout; Bun at `$SHEM_CONSOLE_BUN`, else `bun`.
   Keys: `j`/`k` or the arrows move, `g`/`G` the ends, Enter opens, `1`
@@ -2980,7 +2980,70 @@ shem skill --path                              # the skill for coding agents' fo
   in 256 colours, 16 or none (ticket 333). It reads `$COLORTERM` and
   `$TERM`; `$SHEM_CONSOLE_COLORS` (`256`, `16`, `none`) overrides them,
   and `$NO_COLOR` turns colour off. In 16 colours and none, the cursor
-  is reverse video. Every status keeps its glyph and word.
+  is reverse video. Every status keeps its glyph and word. Plain text is
+  the terminal's own foreground in every mode, never a fixed white
+  (ticket 394).
+  The terminal console (ticket 336):
+  - **connects with a token you never type:** `shem console --url
+    https://shop.example --token-env SHEM_TOKEN` reads the token from
+    `$SHEM_TOKEN` and sends it as `Authorization: Bearer`. `shem console`
+    hands the headers (the token, `-H`, a target's) to the console's
+    process on a pipe, its descriptor 3, and takes the token's variable
+    out of its environment, so `ps` shows the token in no process of the
+    console's;
+  - **remembers its connections:** each one opened is saved in
+    `~/.config/shem/console.json` (`$XDG_CONFIG_HOME/shem`, or
+    `$SHEM_CONSOLE_HOME`), mode 600 in a folder of mode 700, with its
+    name, URL, types, production and read-only flags and the name of its
+    token's variable, never the token. `.shem/console.json` in the
+    working folder holds the project's, which the console reads and
+    never writes. With no `--url` (nor a target or `$SHEM_URL`), `shem
+    console` opens the connection used last, `--connection <name>` a
+    saved one by name, and a link naming a connection
+    (`?connection=prod`) the saved one of that name. With none to open it
+    shows its first run: how to connect, and where connections are saved;
+  - **opens a link** given as its argument, the same route the web
+    console's address names: `shem console
+    '/actors/order/o-1?tab=events&connection=prod'`;
+  - takes `--name` (the connection's name), `--production`, `--no-color`
+    and `--read-only`, which turns every write off: the header says
+    "writes off", and the client refuses a write without sending it;
+  - keeps a list it has shown when a reload fails: the rows stay, stale,
+    under the failure, and the header says the connection is lost until
+    `R` reads again;
+  - restores the terminal (the alternate screen left, the cursor shown,
+    raw mode off) when it quits with `q`, on `SIGINT`, and when it
+    crashes, which also prints one line saying what failed and exits 1.
+
+  Without Bun on the `PATH` (or in `$SHEM_CONSOLE_BUN`), `shem console`
+  prints one line naming Bun 1.3.14 and `shem console --web`, and exits 1.
+  The terminal's colours are theme roles (ticket 338), each a palette
+  index: focus and live in clay (256-colour 173), ok in sage (2), defect
+  in rose (1), caution in gold (3), dim in muted (8), and plain text in
+  the terminal's own foreground. In 16 colours clay has no index, so focus
+  is reverse video; with no colour every role is the terminal's own. A
+  marked row is underlined and carries `•`. `SHEM_CONSOLE_GALLERY=1 shem
+  console` opens the component gallery on the connection in place of
+  the console, a developer's view of every component on live rows: the
+  status chips and the four states (loading, error, unsupported, empty),
+  key caps, breadcrumb, tabs, copy-as-command, sparkline, toast and job
+  row, the table (`j`/`k`, `g`/`G`, `Space` marks) and the tree (`l`
+  opens, `h` closes), and a dialog with its typed confirmation (the key's
+  last five characters). `]` and `[` page, `Tab` gives the keys to the
+  table or the tree, `R` reads again.
+  The terminal never draws data raw (ticket 337). Actor keys, state and
+  events, server error bodies and connection names pass through one
+  escape before they are drawn. Controls and escape sequences show as
+  `\x1b` or `\x07`. C1 controls, bidi overrides and isolates, and
+  zero-width characters show as `\u009b` or `\u202e`. A tab is two
+  spaces. A newline is `\n` on a line. Width is measured on the escaped
+  form, wide characters included, and a long value is cut to its field
+  with `…`. So data cannot move the cursor, clear the frame, set the
+  window title or colours, write the clipboard (OSC 52) or hide a link
+  (OSC 8): only the host sets the title and colours. `y` on an actor
+  copies the `shem inspect` command its State tab prints, escaped, and
+  nothing else. The terminal runs no app renderer: State is drawn as
+  JSON, and C13's renderers arrive with ticket 193.
   The web console's address is a deep link (ticket 190, C7):
   `/actors/<type>/<key>?tab=events&connection=<name>` opens that actor
   on its Events tab. `/events` opens the tail and `/` the list, each
@@ -3085,7 +3148,10 @@ shem skill --path                              # the skill for coding agents' fo
   lands is shown by every view showing it, and by no other actor's
   view. A view never reads less than every change it has heard.
 
-  Exit 2 no URL, no module, `--port` without `--web`, a malformed
+  Exit 2 no URL or module for `--web`, `--port` without `--web`,
+  `--connection` or `--read-only` with `--web`, `--token-env` naming an
+  unset variable or given with no `--url`, an unknown saved connection, a
+  saved-connections file that is not one, a malformed
   `$SHEM_CONSOLE_CONNECTIONS` or `$SHEM_CONSOLE_HOSTED`, half of the
   model's pair, or shem-console not installed; 1 Bun did not start
   (use `--web`); else the console's own exit code.

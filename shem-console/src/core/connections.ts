@@ -21,5 +21,6 @@ export const conn = (c: Connection): ConnectionInfo => ({
   name: c.name === undefined || c.name === "" ? defaultName(c.url) : c.name,
   url: c.url,
   types: [...c.types],
-  production: c.production ?? false
+  production: c.production ?? false,
+  ...(c.readOnly === true ? { writes: false } : {})
 })

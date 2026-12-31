@@ -1,5 +1,6 @@
 /**
- * The terminal's client: Shem itself, with this process's credentials, and the core's Commands over it. Apart from
+ * The terminal's client: Shem itself, with this process's credentials, and the core's Commands over it; with the
+ * connection's writes off (`--read-only`), every write is refused before it is sent (`ShemClient.readOnly`). Apart from
  * main.ts, so loading it needs no FFI (the frames helper's Node side, test/system/tui/frames.ts, uses it).
  */
 import { Layer } from "effect"
@@ -7,12 +8,13 @@ import { AtomRegistry } from "effect/reactivity"
 import * as ShemClient from "../core/client.ts"
 import { coreLayer } from "../core/services.ts"
 
-export const clientLayer = (options: ShemClient.Connection & { readonly headers: Readonly<Record<string, string>> }) =>
+export const clientLayer = (options: ShemClient.Connection & { readonly headers: Readonly<Record<string, string>>; readonly fetch?: typeof globalThis.fetch | undefined }) =>
   coreLayer.pipe(
     Layer.provideMerge(ShemClient.httpTracked({
-      connection: { url: options.url, types: options.types, name: options.name, production: options.production },
+      connection: { url: options.url, types: options.types, name: options.name, production: options.production, readOnly: options.readOnly },
       base: options.url,
-      headers: options.headers
+      headers: options.headers,
+      fetch: options.fetch
     })),
     Layer.provideMerge(AtomRegistry.layer)
   )

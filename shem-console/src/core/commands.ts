@@ -8,6 +8,7 @@
  */
 import type { Connection } from "./client.ts"
 import type { Screen } from "./console.ts"
+import { escapeUntrusted } from "./untrusted.ts"
 
 /** `value` as one shell word: bare when it holds only safe characters, else single-quoted. */
 export const shellQuote = (value: string): string =>
@@ -25,6 +26,14 @@ export const commandsFor = (screen: Screen, connection: Connection): ReadonlyArr
     case "Actor": return [commandLine(["shem", "inspect", screen.type, screen.key, ...url])]
     case "Events": return [commandLine(["shem", "events", ...url])]
   }
+}
+
+/** What `y` copies (ticket 337): the commands that print what `screen` shows, one to a line, each escaped
+ *  (src/core/untrusted.ts) as the terminal draws it, so the clipboard gets the printed command and never a raw byte
+ *  of the data; `undefined` where the screen prints none. */
+export const copiedCommand = (screen: Screen, connection: Connection): string | undefined => {
+  const lines = commandsFor(screen, connection)
+  return lines.length === 0 ? undefined : lines.map((c) => escapeUntrusted(c)).join("\n")
 }
 
 /** The command that follows one actor's events (its Events tab). */

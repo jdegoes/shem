@@ -36,6 +36,8 @@ export interface ListScreen {
   readonly banner: string | null
   /** The empty, loading or failed state, in place of the table. */
   readonly placeholder: string | null
+  /** A reload that failed while rows were shown: what failed, above the rows kept (stale). */
+  readonly stale: string | null
   readonly count: string
 }
 
@@ -48,13 +50,16 @@ export const listScreen = (model: ActorListModel, now: number): ListScreen => {
     selected: start + i === cursor,
     tone: null
   }))
-  const placeholder = model.error !== null ? copy.failed(model.error)
+  // (a reload that failed keeps the rows it had, stale, with the failure in the banner: ticket 336)
+  const stale = model.error !== null && model.rows.length > 0
+  const placeholder = model.error !== null && !stale ? copy.failed(model.error)
     : !model.loaded ? copy.list.loading
     : model.rows.length === 0 ? copy.list.empty
     : null
   return {
     table: { columns: copy.list.columns, rows, start, total: model.rows.length },
     banner: model.pending.length === 0 ? null : copy.list.newRows(model.pending.length),
+    stale: stale ? copy.failed(model.error!) : null,
     placeholder,
     count: copy.list.count(rows.length, model.rows.length)
   }

@@ -111,6 +111,7 @@ main { overflow: hidden; padding: var(--space-8) var(--space-8) 0; }
 main > section { display: flex; flex-direction: column; gap: var(--space-5); min-height: 0; }
 .bar { display: flex; align-items: center; gap: var(--space-6); ${type("chip")} color: ${v("muted")}; min-height: 22px; }
 .banner { ${type("chip")} color: ${v("claySoft")}; background: ${v("clayFill")}; border: 1px solid color-mix(in srgb, ${v("clay")} 35%, transparent); border-radius: var(--radius-pill); padding: var(--space-2) var(--space-5); margin: 0; }
+.stale { ${type("chip")} color: ${v("gold")}; margin: 0; }
 .count, .caption { ${type("chip")} color: ${v("muted")}; margin: 0; }
 .placeholder { color: ${v("text2")}; margin: 0; padding: var(--space-8); background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-lg); }
 table.grid { width: 100%; border-collapse: separate; border-spacing: 0; background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); overflow: hidden; font: 400 12.5px/1 var(--mono); }

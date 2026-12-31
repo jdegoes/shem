@@ -30,7 +30,7 @@ actors · events · enter go · esc cancel
 
 exports[`Actor at 80×24 in 256 colours 1`] = `
 "  shem console   ● connected                                                    
- 0 State   0 Events   R refresh   esc back   q quit                             
+ 0 State   0 Events   R refresh   esc back   y copy as command   q quit         
  local › cart › ###########################################                     
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │cart ###########################################   turn 0   no mode           │
@@ -130,7 +130,7 @@ actors · events · enter go · esc cancel
 
 exports[`Actor at 140×40 in 256 colours 1`] = `
 "  shem console   ● connected                                                                                                                
- 0 State   0 Events   R refresh   esc back   q quit                                                                                         
+ 0 State   0 Events   R refresh   esc back   y copy as command   q quit                                                                     
  local › cart › ###########################################                                                                                 
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │cart ###########################################   turn 0   no mode                                                                       │

@@ -1,0 +1,15 @@
+/**
+ * The terminal's names for the core's keys (OpenTUI's key names; src/core/keys.ts's `HostKeys`). Apart from views.ts
+ * so the component set (components.ts) and the views share them without importing each other.
+ */
+import type { HostKeys } from "../core/keys.ts"
+
+export const tuiKeys: HostKeys = {
+  down: { key: "down" }, up: { key: "up" }, j: { key: "j", shift: false }, k: { key: "k", shift: false },
+  g: { key: "g", shift: false }, G: { key: "g", shift: true }, enter: { key: "return" }, escape: { key: "escape" },
+  "1": { key: "1" }, "2": { key: "2" }, p: { key: "p", shift: false }, n: { key: "n", shift: false },
+  R: { key: "r", shift: true }, ":": { key: ":" }, q: { key: "q", shift: false },
+  space: { key: "space" }, h: { key: "h", shift: false }, l: { key: "l", shift: false }, tab: { key: "tab", shift: false },
+  "]": { key: "]" }, "[": { key: "[" }, y: { key: "y", shift: false },
+  o: { key: "o", shift: false }, a: { key: "a", shift: false }, sidebar: { key: "\\", ctrl: true }
+}

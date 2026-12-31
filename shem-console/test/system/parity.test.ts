@@ -10,8 +10,12 @@
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import { spawn, spawnSync } from "node:child_process"
 import { join } from "node:path"
+import { stateKinds, stateView } from "../../src/core/components.ts"
 import { Screen } from "../../src/core/console.ts"
+import { copy } from "../../src/core/copy.ts"
+import { statuses } from "../../src/core/tokens.ts"
 import { linkOf } from "../../src/core/routes.ts"
+import { escapeUntrusted, unsafe } from "../../src/core/untrusted.ts"
 import type { Browser } from "playwright"
 import { startHarness } from "../harness/server.ts"
 import type { Running } from "../../src/web/server.ts"
@@ -117,13 +121,17 @@ interface Ask {
   readonly on?: Dev
   readonly width?: number
   readonly ready?: { readonly file: string; readonly when: RegExp }
+  readonly argv?: { readonly words: ReadonlyArray<string>; readonly env: Readonly<Record<string, string>>; readonly home: string }
+  readonly gallery?: { readonly page: string }
 }
 const argsOf = (ask: Ask) => {
   const d = ask.on ?? dev
   return [join(PACKAGE, "test", "system", "parity-tui.ts"), JSON.stringify({
     url: d.url, headers: d.headers, types: d.types, path: ask.path, until: ask.until.source, width: ask.width ?? 140, height: ask.width === 80 ? 24 : 40,
     ...(ask.harness === undefined ? {} : { harness: ask.harness }),
-    ...(ask.ready === undefined ? {} : { ready: { file: ask.ready.file, when: ask.ready.when.source } })
+    ...(ask.ready === undefined ? {} : { ready: { file: ask.ready.file, when: ask.ready.when.source } }),
+    ...(ask.argv === undefined ? {} : { argv: ask.argv }),
+    ...(ask.gallery === undefined ? {} : { gallery: ask.gallery })
   })]
 }
 const parsed = (status: number | null, stdout: string, stderr: string) => {
@@ -257,6 +265,63 @@ describe("parity: deep links (#190)", () => {
       assert.match(text, /\blocal\b/, "the connection's name in the breadcrumb")
       assert.notMatch(text, /owner-/, "the Events tab, not the State tab")
     }
+  }, 120_000)
+})
+
+describe("parity: the terminal host's start (#336)", () => {
+  // (the terminal opened as `shem console` opens it: its words through the host's own start, src/tui/main.ts's
+  // startFrom, with the token named by --token-env; the web at the same link)
+  it("a deep link from argv, with --token-env: the same facts as the web's address", async () => {
+    const home = mkdtempSync(join(tmpdir(), "shem-console-parity-host-"))
+    try {
+      const link = linkOf({ connection: "fixture", screen: Screen.Actor({ type: "cart", key: cart }) })
+      const token = /^Bearer (.+)$/.exec(dev.headers.authorization ?? "")?.[1]
+      const words = ["--url", dev.url, "--types", dev.types.join(","), "--name", "fixture", ...(token === undefined ? [] : ["--token-env", "SHEM_TOKEN"]), link]
+      const drawn = /owner-[\s\S]*connected|connected[\s\S]*owner-/
+      const tui = terminal({ path: link, until: drawn, argv: { words, env: token === undefined ? {} : { SHEM_TOKEN: token }, home } })
+      const page = await webPage([web.url, `${web.origin}${linkOf({ connection: "local", screen: Screen.Actor({ type: "cart", key: cart }) })}`], drawn)
+      assert.deepStrictEqual(differences(webFacts(page), tui.facts), [], `web:\n${page.text}\n\nterminal:\n${tui.text}`)
+      assert.match(tui.text, /\bfixture\b/, "the terminal on the connection its --name gave")
+      if (token !== undefined) assert.notInclude(tui.text, token)
+    } finally { rmSync(home, { recursive: true, force: true }) }
+  }, 120_000)
+})
+
+describe("parity: the component gallery (#338)", () => {
+  // (the terminal's gallery draws its table from the component's model over the same live rows the web's list
+  // shows: each actor's row facts, its turn and its status words, are the same on both; the web's own gallery is
+  // #194's, and joins here when it lands)
+  it("the gallery's table: every actor's row the same as the web list's", async () => {
+    const tui = terminal({ path: "/", until: /create:/, gallery: { page: copy.components.gallery.pages.data } })
+    const page = await webPage([web.url], /5 actors[\s\S]*connected|connected[\s\S]*5 actors/)
+    const w = webFacts(page)
+    assert.strictEqual(Object.keys(tui.facts.rows).length, 5, `every row read, by its key:\n${tui.text}`)
+    assert.deepStrictEqual(rowDifferences(w, tui.facts), [], `web:\n${page.text}\n\nterminal:\n${tui.text}`)
+  }, 120_000)
+
+  it("the gallery's chips and states: each status's glyph and word, as the core's model gives them", () => {
+    const tui = terminal({ path: "/", until: /Status chips/, gallery: { page: copy.components.gallery.pages.status } })
+    for (const s of Object.values(statuses)) assert.include(tui.text, `${s.terminal} ${s.word}`)
+    for (const k of stateKinds) assert.include(tui.text, stateView(k, copy.components.gallery.stateDetail[k]).text.slice(0, 20), k)
+  }, 120_000)
+})
+
+describe("parity: untrusted text (#337)", () => {
+  // (an order whose id carries a C1 CSI, a bidi override and an OSC title, on both hosts at its State tab: the same
+  // facts once the web's are read through the terminal's escape, and nothing raw in the terminal's frame; the web's
+  // own rule for drawing such text is #193's, and its assertions join here when it lands)
+  const HOSTILE = "o-7\u009b2J\u202eexe\u202c\x1b]0;t\x07"
+  it("a hostile order's State tab: the web's facts, escaped, are the terminal's", async () => {
+    const key = orderKey(HOSTILE)
+    await shop.post(`/order/${encodeURIComponent(key)}/add`, { sku: "tea", qty: 1, price: "1.50" })
+    const link = linkOf({ connection: "local", screen: Screen.Actor({ type: "order", key }) })
+    const drawn = /State after turn[\s\S]*connected|connected[\s\S]*State after turn/
+    const tui = terminal({ path: link, until: drawn, on: shop })
+    const page = await webPage([shopWeb.url, `${shopWeb.origin}${link}`], drawn)
+    const escaped = JSON.parse(JSON.stringify(webFacts(page)), (_, v) => (typeof v === "string" ? escapeUntrusted(v) : v)) as Facts
+    assert.deepStrictEqual(differences(escaped, tui.facts), [], `web:\n${page.text}\n\nterminal:\n${tui.text}`)
+    assert.isFalse(unsafe(tui.text), "nothing raw in the terminal's frame")
+    assert.include(tui.text, escapeUntrusted("\u009b2J\u202eexe"), "the value drawn escaped")
   }, 120_000)
 })
 

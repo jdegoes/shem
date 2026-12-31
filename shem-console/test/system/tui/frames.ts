@@ -8,6 +8,7 @@
 // only (the *.frames.ts files), and imports it when called.
 import { Effect, type Layer, type Scope } from "effect"
 import type { Screen } from "../../../src/core/console.ts"
+import type { ConnectionInfo } from "../../../src/core/domain.ts"
 import type { ColourMode } from "../../../src/core/options.ts"
 import { clientLayer } from "../../../src/tui/client.ts"
 import { colourMode, rendererOptions, setColourMode } from "../../../src/tui/colour.ts"
@@ -39,6 +40,11 @@ export interface FramesOptions {
   readonly height: number
   readonly colour?: ColourMode
   readonly start?: ReadonlyArray<Screen>
+  /** What to mount: the console (the default) or the component gallery (ticket 338), on the connection named
+   *  `connection.name` (else `local`). */
+  readonly root?: "console" | "gallery"
+  /** The connection the console shows (its name in the breadcrumb, its lock): the host's start's, ticket 336. */
+  readonly connection?: ConnectionInfo
 }
 
 export interface Frames {
@@ -73,12 +79,15 @@ const barKeys = (lines: ReadonlyArray<{ readonly spans: ReadonlyArray<SpanLike> 
 export const mountFrames = (options: FramesOptions): Effect.Effect<Frames, never, Scope.Scope | Services> => (Effect.gen(function*() {
   const OpenTuiTest = yield* Effect.promise(() => import("@effect/ui-opentui/testing/OpenTuiTest"))
   const { TuiConsole } = yield* Effect.promise(() => import("../../../src/tui/views.ts"))
+  const { TuiGallery } = yield* Effect.promise(() => import("../../../src/tui/gallery.ts"))
   const { Screen } = yield* Effect.promise(() => import("../../../src/core/console.ts"))
   const before = colourMode()
   setColourMode(options.colour ?? "256")
   yield* Effect.addFinalizer(() => Effect.sync(() => setColourMode(before)))
   let width = options.width, height = options.height
-  const app: any = yield* (OpenTuiTest.mount as any)(TuiConsole, { start: options.start ?? [Screen.Actors()], width, height }, { width, height, ...rendererOptions })
+  const app: any = options.root === "gallery"
+    ? yield* (OpenTuiTest.mount as any)(TuiGallery, { width, height, connection: options.connection?.name ?? "local" }, { width, height, ...rendererOptions })
+    : yield* (OpenTuiTest.mount as any)(TuiConsole, { start: options.start ?? [Screen.Actors()], width, height, ...(options.connection === undefined ? {} : { connection: options.connection }) }, { width, height, ...rendererOptions })
   const unhandled: Array<string> = []
   const checked = (text: string) => {
     const bad = misfits(text, width)

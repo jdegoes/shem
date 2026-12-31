@@ -75,11 +75,12 @@ describe("one accessor per connection", () => {
   })
 
   it("each host's entry resolves its connection through conn, and its first screens through land", () => {
-    // (the web page lands each tab through its session, sessions.ts's tabSession, ticket 191)
-    for (const [file, through] of [["src/web/browser.ts", "src/web/sessions.ts"], ["src/tui/main.ts", "src/tui/main.ts"]] as const) {
+    // (the web page lands each tab through its session, sessions.ts's tabSession, ticket 191; the terminal its start
+    // through start.ts's startOf, ticket 336)
+    for (const [file, through, call] of [["src/web/browser.ts", "src/web/sessions.ts", /\btabSession\(/], ["src/tui/main.ts", "src/tui/start.ts", /\bstartOf\(/]] as const) {
       const { text } = sources.find((s) => s.file === file)!
       const resolving = sources.find((s) => s.file === through)!.text
-      if (through !== file) assert.match(text, /\btabSession\(/, file)
+      assert.match(text, call, file)
       assert.match(resolving, /\bland\(/, through)
       assert.match(resolving, /\bconn\(/, through)
     }

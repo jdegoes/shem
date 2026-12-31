@@ -1,14 +1,14 @@
 ---
 id: 338
 title: "Console TUI: the component set and palette-index themes"
-state: open
+state: closed
 kind: feature
 area: [console-tui]
-assignee: unassigned
+assignee: agent-console-tui-host
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [784, 915, 916]
-resolution: null
+decisions: [784, 915, 916, 962]
+resolution: fixed
 closed_by: null
 ---
 
@@ -75,3 +75,26 @@ build. Colour must come from palette indices so the user's theme applies
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document the
   terminal's component gallery and theme roles, per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-30: built (decision 962). The component models are in
+  `src/core/components.ts`, written here because #194's are not built
+  yet, for the web to draw too. The terminal's set is in
+  `src/tui/components.ts`, its theme roles in `src/tui/theme.ts`, and the
+  gallery in `src/tui/gallery.ts` (`SHEM_CONSOLE_GALLERY=1`). Three
+  statuses join the table for the states: loading, unsupported and
+  empty. `views.ts` and `first-run.ts` now name roles, not colours.
+- Tests: unit `test/unit/tui/components.play.ts` (the table's `j`, `k`,
+  `g`, `G` and `Space`, with only the window's rows mounted; the tree's
+  `h` and `l`; the typed field) and `test/unit/tui/theme.test.ts` (every
+  role in each depth; the colour scan, which fails on planted literals);
+  integration `test/integration/tui/components.test.ts` (the gallery over
+  the sample shop's live rows, every page within the fit rule; a refused
+  token draws the error state); system
+  `test/system/tui/components.frames.ts` (80×24 and 140×40 in 256, 16
+  and `NO_COLOR`: every chip and state keeps its glyph and word, with no
+  RGB, no index past 15 in 16 colours, and no colour at all in none);
+  and two parity scenarios, "the component gallery (#338)". The web's
+  gallery is #194's and joins parity when it lands. #188's baselines feed
+  the frame snapshots when that ticket lands. Closed.

@@ -117,7 +117,12 @@ export const statuses = {
   stale: { word: "stale", web: "◐", terminal: "◐", tone: "gold" },
   connecting: { word: "connecting", web: "◌", terminal: "◌", tone: "muted" },
   connected: { word: "connected", web: "●", terminal: "●", tone: "sage" },
-  lost: { word: "lost", web: "✗", terminal: "✘", tone: "rose" }
+  lost: { word: "lost", web: "✗", terminal: "✘", tone: "rose" },
+  /** The states every screen handles (ticket 338; guide, States every screen handles): loading, unsupported, empty
+   *  (an error is `error`). */
+  loading: { word: "loading", web: "◌", terminal: "◌", tone: "muted" },
+  unsupported: { word: "unsupported", web: "⊘", terminal: "⊘", tone: "gold" },
+  empty: { word: "empty", web: "∅", terminal: "∅", tone: "muted" }
 } as const satisfies Record<string, { readonly word: string; readonly web: string; readonly terminal: string; readonly tone: Tone }>
 export type Status = keyof typeof statuses
 

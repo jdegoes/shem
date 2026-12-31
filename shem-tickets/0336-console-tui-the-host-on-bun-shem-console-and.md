@@ -1,14 +1,14 @@
 ---
 id: 336
 title: "Console TUI: the host on Bun, shem console and its Shem client"
-state: open
+state: closed
 kind: feature
 area: [console, console-tui]
-assignee: unassigned
+assignee: agent-console-tui-host
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [728, 736, 784, 915, 916]
-resolution: null
+decisions: [728, 736, 784, 915, 916, 960, 961]
+resolution: fixed
 closed_by: null
 ---
 
@@ -108,3 +108,22 @@ first screen.
   terminal's `shem console` (the terminal host, its runtime and its flags), per
   AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-30: built (decisions 960 and 961). `shem console` takes
+  `--token-env`, `--name`, `--connection`, `--read-only`,
+  `--production`, `--no-color` and a link, and hands the terminal its
+  headers on descriptor 3. `src/tui/main.ts` reads them and the saved
+  connections (`src/tui/store.ts`), `src/tui/start.ts` decides what opens
+  (the first run when nothing does), and `src/tui/host.ts` runs it,
+  restoring the terminal on a crash too. The drill-down stack stays the
+  core's rather than `RouterStack` (decision 961). A job being watched at
+  quit comes with #266: `q` quits with nothing to say about jobs.
+- Tests: unit `test/unit/tui/host.play.ts` and `saved.test.ts`;
+  integration `test/integration/tui/host.test.ts`; system
+  `test/system/tui/host.frames.ts` (with `crash-host.ts`, the planted
+  crash) at 80×24 and 140 columns; a parity scenario, "the terminal host's
+  start (#336)", in `test/system/parity.test.ts`. Raw mode is read from
+  the pty's termios local flags (ICANON, ECHO), which is what `stty -a`
+  prints. Closed.

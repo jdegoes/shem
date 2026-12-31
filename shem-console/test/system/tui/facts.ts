@@ -7,6 +7,7 @@
 // nothing past the width, a box's right border on each of its lines, and no word cut at the edge without `…`.
 import { copy } from "../../../src/core/copy.ts"
 import { statuses } from "../../../src/core/tokens.ts"
+import { codePointWidth } from "../../../src/tui/layout.ts"
 
 /** `text` without its SGR escapes (colour and attributes). */
 export const plain = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, "")
@@ -112,21 +113,26 @@ export const factsOf = (frame: string): Facts => {
 const BOX = /[│┃║]/
 const LETTER = /[\p{L}\p{N}]/u
 
+/** A line's cells, by column: a wide character takes two, the second an empty filler (as the terminal draws it, so a
+ *  border after a wide character is found in its column; ticket 337). */
+const columnsOf = (line: string): ReadonlyArray<string> =>
+  [...line].flatMap((c) => (codePointWidth(c.codePointAt(0)!) === 2 ? [c, ""] : [c]))
+
 /** What breaks the fit rule in a frame drawn at `width` columns; empty when it fits. */
 export const misfits = (frame: string, width: number): ReadonlyArray<string> => {
   const lines = plain(frame).split("\n")
   const out: Array<string> = []
   for (const [y, l] of lines.entries()) {
-    const cells = [...l]
+    const cells = columnsOf(l)
     if (cells.length > width) out.push(`line ${y}: ${cells.length} columns, past the width ${width}: ${l}`)
   }
   // a box: a line starting ┌ ... ┐; each line down to its └ has its right border in the ┐'s column
   for (const [y, l] of lines.entries()) {
-    const cells = [...l]
+    const cells = columnsOf(l)
     const left = cells.indexOf("┌"), right = cells.lastIndexOf("┐")
     if (left < 0 || right < 0) continue
     for (let b = y + 1; b < lines.length; b++) {
-      const row = [...lines[b]!]
+      const row = columnsOf(lines[b]!)
       if (row[left] === "└") break
       if (!BOX.test(row[right] ?? "")) { out.push(`line ${b}: no right border at ${right} (the box at ${left},${y})`); break }
       // a word cut at the box's edge: a letter against the border with a letter before it (fit() ends a cut with …)

@@ -6,8 +6,11 @@
  * - `displayWidth`: the columns a text takes;
  * - `truncate`: a text in at most `width` columns, cut with `…`, never through a wide glyph;
  * - `budget`: a width budget shared out among columns that each want a width, the last taking what is left;
- * - `dropLeft`: parts joined, dropped from the left (behind `…`) until they fit.
+ * - `dropLeft`: parts joined, dropped from the left (behind `…`) until they fit;
+ * - `cell` and `cellLine`: untrusted text (ticket 337) escaped by the core's one function (src/core/untrusted.ts), then
+ *   truncated to its field, measured on the escaped form: what every text the terminal draws goes through.
  */
+import { escapeUntrusted } from "../core/untrusted.ts"
 
 /** The columns one code point takes: 0 for combining marks and zero-width characters, 2 for wide ones. */
 export const codePointWidth = (cp: number): 0 | 1 | 2 => {
@@ -76,3 +79,11 @@ export const dropLeft = (parts: ReadonlyArray<string>, width: number, sep = " �
   }
   return truncate(parts[parts.length - 1] ?? "", width)
 }
+
+/** Untrusted `text` as the terminal draws it in a field of `width` columns: escaped, then cut with `…` (padded to
+ *  exactly `width` when `pad`). Its width is measured on the escaped form, so the field holds what is drawn. */
+export const cell = (text: string, width: number, pad = false): string => truncate(escapeUntrusted(text), width, pad)
+
+/** One line of untrusted cells in their columns, one space apart: each but the last padded to its width. */
+export const cellLine = (cells: ReadonlyArray<string>, widths: ReadonlyArray<number>): string =>
+  widths.map((w, i) => cell(cells[i] ?? "", w, i < widths.length - 1)).join(" ")

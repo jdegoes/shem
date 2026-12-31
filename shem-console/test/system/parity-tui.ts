@@ -3,10 +3,13 @@
 // JSON line. Run by test/system/parity.test.ts as `bun test/system/parity-tui.ts '<json>'`.
 import { writeFileSync } from "node:fs"
 import { Effect } from "effect"
+import { copy } from "../../src/core/copy.ts"
 import { readLink } from "../../src/core/routes.ts"
 import { Screen } from "../../src/core/console.ts"
 import { factsOf } from "./tui/facts.ts"
 import { layerOf, mountFrames } from "./tui/frames.ts"
+import { clientLayer } from "../../src/tui/client.ts"
+import { startFrom } from "../../src/tui/main.ts"
 
 import * as OpenTuiTest from "@effect/ui-opentui/testing/OpenTuiTest"
 import { HarnessTui } from "../harness/tui.ts"
@@ -23,6 +26,11 @@ interface Ask {
   readonly harness?: { readonly name: string; readonly params: Readonly<Record<string, string>> }
   /** Written (empty) once a frame matches `ready.when`: the test then makes the calls the scenario waits for. */
   readonly ready?: { readonly file: string; readonly when: string }
+  /** `shem console`'s words for the terminal's own start (src/tui/main.ts's `startFrom`, ticket 336), in place of
+   *  `path` and the given connection: what the host opens is what is drawn. Its saved file goes in `home`. */
+  readonly argv?: { readonly words: ReadonlyArray<string>; readonly env: Readonly<Record<string, string>>; readonly home: string }
+  /** The component gallery (ticket 338) in place of the console, paged (`]`) to the page of this title. */
+  readonly gallery?: { readonly page: string }
 }
 
 const ask = JSON.parse(process.argv[2]!) as Ask
@@ -36,7 +44,22 @@ const harness = (h: NonNullable<Ask["harness"]>) => Effect.gen(function*() {
   }
   return yield* Effect.die(new Error(`never the harness frame for ${h.name}:\n${yield* app.render}`))
 })
-const text = await Effect.runPromise((ask.harness !== undefined ? harness(ask.harness) : Effect.gen(function*() {
+const host = (a: NonNullable<Ask["argv"]>) => {
+  const { start } = startFrom(a.words, { ...a.env, SHEM_CONSOLE_HOME: a.home }, a.home)
+  if (start._tag !== "Open") throw new Error(`the start opened no connection: ${JSON.stringify(start)}`)
+  return Effect.gen(function*() {
+    const f = yield* mountFrames({ width: ask.width, height: ask.height, start: start.landing.start, connection: start.landing.connection })
+    return yield* f.until((s) => until.test(s), `the frame for ${a.words.join(" ")}`, 20_000)
+  }).pipe(Effect.provide(clientLayer(start.opened)), Effect.scoped)
+}
+const gallery = (g: NonNullable<Ask["gallery"]>) => Effect.gen(function*() {
+  const f = yield* mountFrames({ width: ask.width, height: ask.height, root: "gallery" })
+  yield* f.until((s) => s.includes(copy.components.gallery.headings.chips), "the gallery's rows", 20_000)
+  for (let n = 0; n < 8 && !(yield* f.frame).includes(g.page); n++) yield* f.press("]")
+  return yield* f.until((s) => s.includes(g.page) && until.test(s), `the gallery's ${g.page}`, 20_000)
+}).pipe(Effect.provide(layerOf(ask)), Effect.scoped)
+const text = ask.gallery !== undefined ? await Effect.runPromise(gallery(ask.gallery) as Effect.Effect<string>)
+  : ask.argv !== undefined ? await Effect.runPromise(host(ask.argv) as Effect.Effect<string>) : await Effect.runPromise((ask.harness !== undefined ? harness(ask.harness) : Effect.gen(function*() {
   const f = yield* mountFrames({ width: ask.width, height: ask.height, start: ((s) => s._tag === "Actors" ? [s] : [Screen.Actors(), s])(readLink(ask.path).screen) })
   if (ask.ready !== undefined) {
     const when = new RegExp(ask.ready.when)

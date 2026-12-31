@@ -1,14 +1,14 @@
 ---
 id: 337
 title: "Console TUI: render untrusted data safely in the terminal"
-state: open
+state: closed
 kind: feature
 area: [console-tui]
-assignee: unassigned
+assignee: agent-console-tui-host
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [784, 915, 916]
-resolution: null
+decisions: [784, 915, 916, 963]
+resolution: fixed
 closed_by: null
 ---
 
@@ -91,3 +91,30 @@ as on the web (`research/console-functionality.md`, C13).
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document the
   terminal's handling of untrusted text and of app renderers, per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-30: built (decision 963). `src/core/untrusted.ts`'s
+  `escapeUntrusted` escapes every control, escape, C1, bidi and format
+  character. `src/tui/layout.ts`'s `cell` and `cellLine` escape a text
+  and then fit it in display columns. Every text the terminal's views,
+  components, gallery and first run draw goes through them. `y` on an
+  actor copies its escaped `shem inspect` command (`copiedCommand`). The
+  frames helper's fit rule now counts a wide character as two columns.
+- Tests: unit `test/unit/tui/untrusted.test.ts` (a corpus of each class:
+  CSI, OSC title, OSC 52, OSC 8, DCS, BEL, a lone ESC, C1 0x9B and 0x9D,
+  bidi, wide and zero-width characters, a 100 000-character value; the
+  coverage check fails on a missing class) and `untrusted.play.ts` (the
+  list, State, Events, the tail, the connection's name and the gallery
+  draw nothing raw; `y` copies only the escaped command); integration
+  `test/integration/tui/untrusted.test.ts` (a hostile order in the list,
+  State, Events and the tail; a hostile connection name from the
+  project's file through the host's start; a server's hostile error
+  body); system `test/system/tui/untrusted.frames.ts` (at 80×24 and
+  140×40 the frame keeps its clean twin's borders; under a pty `shem
+  console` writes no OSC 8, OSC 52 or title); and the parity scenario
+  "untrusted text (#337)".
+- Not yet testable here: the History tab (#349), pinned notes (#343),
+  agent answers (#371) and app renderers with their fallback (C13,
+  #193). None of them exists yet. Each joins these tests when it lands,
+  and the terminal runs no renderer until #193. Closed.

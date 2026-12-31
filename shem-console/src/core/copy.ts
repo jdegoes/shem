@@ -41,6 +41,7 @@ export const copy = {
   keys: {
     list: [["j k", "move"], ["enter", "open"], ["g G", "first, last"], ["n", "show new"], [":", "view"]] as const,
     detail: [["1", "State"], ["2", "Events"], ["R", "refresh"], ["esc", "back"]] as const,
+    gallery: [["]", "next page"], ["[", "previous"], ["tab", "table or tree"]] as const,
     tail: [["p", "pause"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const,
     tailPaused: [["p", "resume"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const
   },
@@ -204,13 +205,17 @@ export const copy = {
     noUrl: "--url is required: the application's base URL",
     badUrl: (url: string) => `--url ${url} is no URL`,
     badHeaders: "$SHEM_CONSOLE_HEADERS is not JSON",
-    noToken: (name: string) => `--token-env ${name}: $${name} is not set`
+    noToken: (name: string) => `--token-env ${name}: $${name} is not set`,
+    noFd: (given: string) => `--headers-fd ${given} is not a descriptor past stderr (3 or more)`,
+    urlOrConnection: "--url and --connection each name the connection to open: give one of them",
+    tokenWithoutUrl: "--token-env goes with --url: a saved connection names its own token"
   },
   /** What the client says of an answer it could not read (a screen shows it through `failed`). */
   client: {
     notJson: (text: string) => `not JSON: ${text}`,
     streamLost: (why: string) => `the events stream was lost: ${why}`,
     notAnEvent: (why: string) => `an events line that is no event: ${why}`,
+    writesOff: (url: string) => `${url} is read-only here (--read-only): writes are off, and none is sent`,
     writeLost: (url: string, why: string) => `${url}: the connection was lost before Shem answered (${why}); the write may or may not have been made, so look before sending it again`
   },
   process: {
@@ -282,9 +287,76 @@ export const copy = {
     }
   },
   /** Only the terminal's: what it shows in place of the web's page chrome. */
+  /** The component set's words (ticket 338, src/core/components.ts): both hosts' components and the gallery. */
+  components: {
+    prompt: "$",
+    copyKey: ["y", "copy as command"] as const,
+    typeToConfirm: (expected: string) => `Type ${expected} to confirm.`,
+    matches: `${mark("ok")}: it matches; enter confirms`,
+    noMatch: (expected: string) => `${statuses.error.web} That is not ${expected}.`,
+    tableCount: (at: number, total: number, marked: number) => `${at} of ${total}${marked === 0 ? "" : ` · ${marked} marked`}`,
+    items: (n: number, list: boolean) => `${n} ${list ? (n === 1 ? "item" : "items") : n === 1 ? "field" : "fields"}`,
+    root: "value",
+    states: {
+      loading: (what: string) => `Waiting for ${what}.`,
+      error: (message: string) => message,
+      unsupported: (what: string) => what,
+      empty: (what: string) => what,
+      retry: ["R", "read again"] as const
+    },
+    job: { text: "j-0043 retry order on v15 · 12 of 23 · paused by you", done: [1, 2, 2, 4, 6, 7, 9, 12] },
+    gallery: {
+      name: "component gallery",
+      title: (page: string, n: number, of: number) => `Gallery › ${page} (${n} of ${of})`,
+      pages: { status: "Status and states", parts: "Parts", data: "Table and tree", dialog: "Dialog" },
+      headings: {
+        chips: "Status chips", states: "States", caps: "Key caps", crumb: "Breadcrumb", tabs: "Tabs",
+        command: "Copy as command", spark: "Sparkline: turns by actor", toast: "Toast", job: "Job row",
+        table: "Table: j k move, g G ends, space marks", tree: "Tree: j k move, l opens, h closes"
+      },
+      focused: "◂ keys here",
+      stateDetail: {
+        loading: "the actors",
+        error: "GET /order answered 503: the application is starting",
+        unsupported: "Listing is not served past 10 000 agents: use golem agent list",
+        empty: "No actors yet: call a method to create one"
+      },
+      command: (type: string, key: string) => `shem inspect ${type} ${key}`,
+      toast: (key: string) => `Retried ${key}`,
+      toastNext: ["v", "view"] as const,
+      dialogTitle: (type: string, key: string) => `Edit state of ${type} ${key}`,
+      dialogActions: [["esc", "close"], ["enter", "confirm"]] as const,
+      confirmed: "Confirmed: the gallery writes nothing.",
+      hint: "a developer's view: SHEM_CONSOLE_GALLERY=1"
+    }
+  },
   tui: {
     tooSmall: "The terminal is smaller than 80×24: make it bigger.",
     quit: ["q", "quit"] as const,
-    paletteHint: "actors · events · enter go · esc cancel"
+    paletteHint: "actors · events · enter go · esc cancel",
+    /** The header's lock when the connection's writes are off (`--read-only`). */
+    writesOff: "writes off",
+    /** What `shem console`'s words and the saved connections could not open (src/tui/start.ts). */
+    start: {
+      noSaved: (name: string, names: ReadonlyArray<string>) =>
+        `no saved connection is named "${name}" (${names.length === 0 ? "none is saved yet" : `saved: ${names.join(", ")}`})`,
+      savedToken: (name: string, variable: string) => `the saved connection ${name} reads its token from $${variable}, which is not set`
+    },
+    store: {
+      unreadable: (path: string) => `${path} is not a saved-connections file (JSON with a "connections" list)`
+    },
+    /** The first run: no connection to open (src/tui/first-run.ts, the mock's 32-first-run). */
+    firstRun: {
+      notConnected: "not connected",
+      crumb: "Connections",
+      heading: "No connection yet.",
+      start: "Start one, naming where the application runs and the variable that holds its token:",
+      command: "shem console --url http://localhost:7400 --token-env SHEM_TOKEN",
+      web: "or in a browser: shem console --web --url http://localhost:7400",
+      savedIn: "Saved connections go in .shem/console.json (the project) and ~/.config/shem/console.json (yours).",
+      none: "Neither has a connection yet; the first you open is saved there, its token never.",
+      several: (n: number) => `${n} are saved and none was opened last: give one with --connection <name>.`,
+      noConnection: (name: string) => `No saved connection is named "${name}", so the link is not opened.`
+    }
   }
 } as const

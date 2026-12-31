@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { colours, faceOf, frame, keyCap, palette, statuses, terminalIndex, terminalText, themes, tones, typeScale } from "../../src/core/tokens.ts"
 import { fontFiles, fontLicences, stylesheet } from "../../src/web/style.ts"
-import { toneColour } from "../../src/tui/views.ts"
+import { paletteOf, statusRole } from "../../src/tui/theme.ts"
 
 const WEB = join(import.meta.dirname, "..", "..", "src", "web")
 
@@ -38,8 +38,7 @@ describe("design tokens", () => {
       assert.include(tones, s.tone, `${name}: a tone`)
       for (const theme of themes) assert.match(palette[theme][s.tone], /^#/, `${name}: a web colour in ${theme}`)
       assert.isTrue(Number.isInteger(terminalIndex[s.tone]) && terminalIndex[s.tone] >= 0 && terminalIndex[s.tone] < 256, `${name}: a palette index`)
-      assert.strictEqual(toneColour[s.tone].intent, "indexed", `${name}: the terminal draws it by index`)
-      assert.strictEqual(toneColour[s.tone].slot, terminalIndex[s.tone])
+      assert.strictEqual(paletteOf("256")[statusRole(name as keyof typeof statuses)], terminalIndex[s.tone], `${name}: the terminal draws it by index`)
     }
   })
 

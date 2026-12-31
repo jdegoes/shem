@@ -943,9 +943,10 @@ The console reads the inspection routes only (`GET /<actor>`,
 `GET /<actor>/<key>`, `GET /?events`; see
 [HTTP](/docs/guides/http/#following-events)), so it needs a running
 application (`--url`, a target's url, or `$SHEM_URL`) and its module,
-for the actor types. The headers you give (`-H`, a target's) reach the
-console's process in its environment, never on a command line. With
-`--web` they stay in the console's local server, which:
+for the actor types. The headers you give (`-H`, a target's) never go
+on a command line: the terminal console gets them on a pipe, and the web
+console's process in its environment. With `--web` they stay in the
+console's local server, which:
 
 - listens on 127.0.0.1 only, and checks every request's `Host` and
   `Origin`;
@@ -964,10 +965,114 @@ without Bun, use `--web`. It draws by palette index, so your terminal's
 theme applies. It reads `$COLORTERM` and `$TERM` for 256 colours or 16,
 `$SHEM_CONSOLE_COLORS=256|16|none` overrides them, and `$NO_COLOR` turns
 colour off. Without 256 colours the cursor is reverse video, and every
-status keeps its glyph and word. Exit 2: no `--url`, no module, `--port`
-without `--web`, a malformed `$SHEM_CONSOLE_CONNECTIONS` or
+status keeps its glyph and word. Plain text is your terminal's own
+foreground in every mode. Exit 2: no `--url` or module for `--web`,
+`--port` without `--web`, `--token-env` naming an unset variable, an
+unknown saved connection, a malformed `$SHEM_CONSOLE_CONNECTIONS` or
 `$SHEM_CONSOLE_HOSTED`, half of the model's pair, or `shem-console` not
 installed; exit 1 when Bun does not start.
+
+### The terminal console: connections, links, a token
+
+Give the token by the name of the variable that holds it, never the
+token itself, and the terminal console sends it as a bearer token:
+
+```sh
+export SHEM_TOKEN=...                                   # however you keep it
+shem console --url https://shop.example --token-env SHEM_TOKEN --name prod
+shem console                                            # the one used last
+shem console --connection prod                          # a saved one, by name
+shem console '/actors/order/o-48213?tab=events&connection=prod'
+shem console --url http://127.0.0.1:8787 --read-only    # every write off
+```
+
+- `shem console` hands the token to the console's process on a pipe and
+  takes `$SHEM_TOKEN` out of its environment, so neither its command
+  line nor its environment holds the token (`ps` shows neither).
+- Each connection you open is saved in `~/.config/shem/console.json`
+  (or `$XDG_CONFIG_HOME/shem/console.json`), readable by you alone
+  (mode 600), with its name, URL, actor types, flags and the name of
+  its token's variable. The token is never written. A project can keep
+  shared ones in `.shem/console.json`, which the console only reads.
+- With no `--url`, `shem console` opens the connection you used last.
+  `--connection <name>` opens a saved one, and a link's `connection=`
+  opens the saved one of that name. With nothing to open, the console
+  says how to connect and where connections are saved.
+- A link is the same route the web console's address names, so a link
+  copied from either opens the same view in both.
+- `--read-only` turns every write off on that connection: the header
+  says "writes off" and no write is sent. `--production` marks it
+  production, and `--no-color` is `$NO_COLOR`.
+- When a reload fails, the list keeps its rows, stale, under the
+  failure, and the header says the connection is lost; `R` reads again.
+- `q`, Ctrl-C and a crash all leave your terminal as it was: the
+  alternate screen left, the cursor shown, raw mode off. A crash also
+  prints one line saying what failed, and exits 1.
+
+### The terminal's colours and its component gallery
+
+The terminal console colours text by role, and each role is a palette
+index, so your terminal's theme decides the actual colours:
+
+| Role | Used for | 256 colours | 16 colours | No colour |
+| --- | --- | --- | --- | --- |
+| plain | text | your foreground | your foreground | your foreground |
+| focus | the cursor | 173 (clay), bold | reverse video | reverse video |
+| live | live, the tab shown | 173 (clay) | your foreground | your foreground |
+| ok | `✓ ok`, connected | 2 | 2 | your foreground |
+| defect | `✘ defect`, `✘ error`, lost | 1 | 1 | your foreground |
+| caution | `◆`, held, stale, writes off | 3 | 3 | your foreground |
+| dim | idle, labels, hints | 8 | 8 | your foreground |
+
+Every status keeps its glyph and word, so nothing depends on colour, and
+a marked row is underlined and carries `•`.
+
+`SHEM_CONSOLE_GALLERY=1 shem console` opens the component gallery in
+place of the console, on the connection you give. It is a developer's
+view of every component, drawn with that connection's live rows:
+
+- the status chips and the four states: loading, error, unsupported and
+  empty;
+- key caps, the breadcrumb, tabs, a copy-as-command block, a sparkline,
+  a toast and a job row;
+- the table, where `j`/`k` and `g`/`G` move and `Space` marks a row, and
+  the tree, where `l` opens a node and `h` closes it;
+- a dialog with its typed confirmation: type the key's last five
+  characters.
+
+`]` and `[` change the page, `Tab` moves the keys between the table and
+the tree, `R` reads the rows again, and `q` quits. The gallery writes
+nothing.
+
+### Untrusted text in the terminal
+
+Actor data, keys, server error bodies and connection names are data,
+and the terminal console never draws them raw. Each one goes through a
+single escape first:
+
+- a control character or escape sequence is drawn as its escaped form,
+  for example `\x1b[2J` or `\x07`;
+- C1 controls (such as `\u009b`, CSI), bidi overrides and isolates
+  (`\u202e`, `\u2066`), and zero-width and other format characters are
+  drawn as `\uNNNN`;
+- a tab becomes two spaces, and a newline inside a value becomes `\n`.
+
+The width of a value is measured on its escaped form, wide characters
+included, and a long value is cut to its field with `…`. So a value
+cannot move the cursor, clear or shift the frame, set the window title
+or colours, write your clipboard (OSC 52) or hide a link's target
+(OSC 8). Only the console sets the title and colours.
+
+On an actor, `y` copies the `shem inspect` command for it, escaped. It
+copies nothing else, and never a raw byte of the data.
+
+For example, an order whose id holds `ESC ] 0 ; pwned BEL` shows that id
+as `\u001b]0;pwned\u0007` (the key is JSON), and the window title does
+not change.
+
+The terminal runs no app renderer yet. State is drawn as JSON. App
+renderers (C13) arrive with ticket 193. They will run as trusted
+application code, and one that fails will fall back to the default view.
 
 ### More connections, hosted modules, the model
 

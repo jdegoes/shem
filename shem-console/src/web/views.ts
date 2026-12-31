@@ -22,7 +22,8 @@ import { connectionWord, detailScreen, listScreen, type Table, tailScreen } from
 export const webKeys: HostKeys = {
   down: { key: "ArrowDown" }, up: { key: "ArrowUp" }, j: { key: "j" }, k: { key: "k" }, g: { key: "g" }, G: { key: "G" },
   enter: { key: "Enter" }, escape: { key: "Escape" }, "1": { key: "1" }, "2": { key: "2" }, p: { key: "p" }, n: { key: "n" },
-  R: { key: "R" }, ":": { key: ":" }, q: { key: "q" }, tab: { key: "Tab" }, o: { key: "o" }, a: { key: "a" }, sidebar: { key: "\\", ctrl: true }
+  R: { key: "R" }, ":": { key: ":" }, q: { key: "q" }, tab: { key: "Tab" }, o: { key: "o" }, a: { key: "a" }, sidebar: { key: "\\", ctrl: true },
+  space: { key: " " }, h: { key: "h" }, l: { key: "l" }, "]": { key: "]" }, "[": { key: "[" }, y: { key: "y" }
 }
 
 const table = (h: Html.H<any>, t: Table, label: string) =>
@@ -42,7 +43,8 @@ export const WebActorList = Html.component(ActorListLogic).make({
     return h.section.attrs({ "aria-label": label, ...((h.props.shown ?? h.props.active) ? {} : { hidden: "" }) }).children(
       h.div.class("bar").children(
         h.p.class("count").children(s.count),
-        s.banner === null ? null : h.p.attrs({ role: "status" }).class("banner").children(s.banner, " ", h.kbd("n"))),
+        s.banner === null ? null : h.p.attrs({ role: "status" }).class("banner").children(s.banner, " ", h.kbd("n")),
+        s.stale === null ? null : h.p.attrs({ role: "status" }).class("stale").children(s.stale)),
       s.placeholder === null ? table(h, s.table, label) : h.p.attr("role", "status").class("placeholder").children(s.placeholder)
     )
   }

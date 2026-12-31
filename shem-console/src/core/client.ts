@@ -26,6 +26,8 @@ export interface Connection {
   readonly name?: string | undefined
   /** Whether it is production (`--production`): every write there asks for a typed confirmation. */
   readonly production?: boolean | undefined
+  /** Whether its writes are off (the terminal's `--read-only`): `readOnly` refuses each without sending it. */
+  readonly readOnly?: boolean | undefined
 }
 
 export interface ShemClientShape {
@@ -211,6 +213,13 @@ export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegi
   }
 }
 
+/** `client` with its writes off (`--read-only`, ticket 336): create, call, submit and both cancels fail refused, saying
+ *  so, and no request is sent. The reads are the client's own. */
+export const readOnly = (client: ShemClientShape): ShemClientShape => {
+  const off = () => Effect.fail(new ShemError({ kind: "refused", status: null, message: copy.client.writesOff(client.connection.url) }))
+  return { ...client, create: off, call: off, submit: off, cancel: off, cancelTimer: off }
+}
+
 /** `http`, tracked: the Layer both hosts provide (with an `AtomRegistry`). */
 /** What an events stream answered tells the connection Atom: connected, and its events served, though nothing has
  *  arrived on it yet (a quiet application's stream is still `events on`, ticket 195). */
@@ -221,5 +230,6 @@ export const httpTracked = (options: HttpOptions): Layer.Layer<ShemClient, never
   Layer.effect(ShemClient, Effect.gen(function*() {
     const registry = yield* AtomRegistry.AtomRegistry
     const opened = eventsOpened(registry)
-    return tracked(make({ ...options, opened: () => { options.opened?.(); opened() } }), registry)
+    const client = tracked(make({ ...options, opened: () => { options.opened?.(); opened() } }), registry)
+    return options.connection.readOnly === true ? readOnly(client) : client
   }))

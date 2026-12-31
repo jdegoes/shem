@@ -5,6 +5,7 @@
  */
 import { ActorDetailMessage } from "./actor-detail.ts"
 import { ActorListMessage } from "./actor-list.ts"
+import { GalleryMessage, TableMessage, TreeMessage } from "./components.ts"
 import { ConsoleMessage } from "./console.ts"
 import { EventTailMessage } from "./event-tail.ts"
 import { LiveViewMessage } from "./live-view.ts"
@@ -12,6 +13,7 @@ import { QueryBarMessage } from "./query-bar.ts"
 
 /** The core's key names. `G` is Shift-g. */
 export type Key = "down" | "up" | "j" | "k" | "g" | "G" | "enter" | "escape" | "1" | "2" | "p" | "n" | "R" | ":" | "q" | "tab" | "o" | "a" | "sidebar"
+  | "space" | "h" | "l" | "]" | "[" | "y"
 
 export interface Row<Msg> {
   readonly key: Key
@@ -66,6 +68,35 @@ export const queryKeys: ReadonlyArray<Row<QueryBarMessage>> = [
 export const frameKeys: ReadonlyArray<Row<ConsoleMessage>> = [
   { key: ":", message: ConsoleMessage.OpenedPalette() },
   { key: "escape", message: ConsoleMessage.RequestedBack(), whileTyping: true }
+]
+
+/** The table's keys (ticket 338): move, the ends, and `Space` to mark the row under the cursor. */
+export const tableKeys: ReadonlyArray<Row<TableMessage>> = [
+  { key: "down", message: TableMessage.MovedCursor({ by: 1 }) },
+  { key: "j", message: TableMessage.MovedCursor({ by: 1 }) },
+  { key: "up", message: TableMessage.MovedCursor({ by: -1 }) },
+  { key: "k", message: TableMessage.MovedCursor({ by: -1 }) },
+  { key: "g", message: TableMessage.MovedToEdge({ edge: "first" }) },
+  { key: "G", message: TableMessage.MovedToEdge({ edge: "last" }) },
+  { key: "space", message: TableMessage.ToggledMark() }
+]
+
+/** The tree's keys: move, `l` open (or step in), `h` close (or step out). */
+export const treeKeys: ReadonlyArray<Row<TreeMessage>> = [
+  { key: "down", message: TreeMessage.MovedCursor({ by: 1 }) },
+  { key: "j", message: TreeMessage.MovedCursor({ by: 1 }) },
+  { key: "up", message: TreeMessage.MovedCursor({ by: -1 }) },
+  { key: "k", message: TreeMessage.MovedCursor({ by: -1 }) },
+  { key: "l", message: TreeMessage.Opened() },
+  { key: "h", message: TreeMessage.Closed() }
+]
+
+/** The gallery's keys: `]` and `[` page, `Tab` gives the data page's keys to the table or the tree, `R` reads again. */
+export const galleryKeys: ReadonlyArray<Row<GalleryMessage>> = [
+  { key: "]", message: GalleryMessage.Paged({ by: 1 }) },
+  { key: "[", message: GalleryMessage.Paged({ by: -1 }) },
+  { key: "tab", message: GalleryMessage.Focused() },
+  { key: "R", message: GalleryMessage.RequestedLoad() }
 ]
 
 /**
