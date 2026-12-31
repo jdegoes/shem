@@ -287,6 +287,8 @@ export const ActorListDef = {
     type: Schema.optional(Schema.String),
     /** Whether a host shows it (else it stays mounted, hidden, under what it opened); `active` when absent. */
     shown: Schema.optional(Schema.Boolean),
+    /** Whether it stands beside an actor's detail, where it keeps its compact columns (decisions 1014, 1016). */
+    beside: Schema.optional(Schema.Boolean),
     /** The view it opens with, and each one a link moves it to (ticket 200). */
     view: Schema.optional(ListView),
     /** The connection's provider, where known: the cost notice and what the list may read (C11). */

@@ -81,8 +81,9 @@ export const space = { 0: 0, 1: 2, 2: 4, 3: 6, 4: 8, 5: 10, 6: 12, 7: 14, 8: 16,
 /** Corner radii, in pixels. */
 export const radius = { key: 6, sm: 10, lg: 16, pill: 999 } as const
 
-/** The frame's fixed sizes, in pixels (guide, The frame: a 48px top bar, a 28px status bar). */
-export const frame = { top: 48, status: 28, row: 36 } as const
+/** The frame's fixed sizes, in pixels (guide, The frame: a 48px top bar, a 28px status bar); the sidebar's width,
+ *  and narrow, and the agent panel's, which the web's Actors list counts off its room (ticket 422). */
+export const frame = { top: 48, status: 28, row: 36, sidebar: 220, sidebarNarrow: 180, agent: 400 } as const
 
 /** The focus ring: a gap of the ground, then the ring in clay (the kit's `--focus`). */
 export const focus = { gap: 2, width: 2, colour: "clay", opacity: 0.7 } as const satisfies { readonly colour: Colour } & Record<string, unknown>

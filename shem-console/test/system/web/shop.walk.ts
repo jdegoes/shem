@@ -4,6 +4,7 @@
 // one type's list holds its rows. Planted: the same check over a console given the test app (counter and cart)
 // finds the shop missing, so the check would see the fixture pass the wrong app.
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
+import { copy } from "../../../src/core/copy.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { APP, type Dev, orderKey, SHOP, startDev } from "../../fixture/shem-dev.ts"
 import { type Servers, startWalk, type Walk } from "./walk.ts"
@@ -99,6 +100,57 @@ describe("the Actors list fills the viewport over the shop seed (ticket 415)", (
       await walk.press("G")
       await walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 300))))
       assert.isTrue((await fitOf(walk)).cursorShown, "the cursor's row, the last, is scrolled into view")
+    } finally { await walk.close() }
+  }, 240_000)
+})
+
+describe("the Actors list's columns fit its card over the shop seed (ticket 422)", () => {
+  /** Each header drawn (not `display: none`), with its box, and the card's box. */
+  const headsOf = (walk: Walk) => walk.page.evaluate(() => {
+    const section = document.querySelector('main section[aria-label^="Actors"]:not([hidden])')!
+    const card = section.getBoundingClientRect()
+    const heads = [...section.querySelectorAll("thead th")].filter((th) => getComputedStyle(th).display !== "none").map((th) => {
+      const b = th.getBoundingClientRect()
+      return { text: (th as HTMLElement).innerText.trim(), left: b.left, right: b.right, sorted: (th.getAttribute("aria-sort") ?? "none") !== "none" }
+    })
+    return { card: { left: card.left, right: card.right }, heads }
+  })
+  for (const width of [760, 1119]) it(`at ${width}x900: every header drawn lies wholly inside the card, and the sort column is shown`, async () => {
+    const walk = await startWalk({ servers: serversOf(web) })
+    try {
+      await walk.page.setViewportSize({ width, height: 900 })
+      const all = String(Object.values(counts()).reduce((a, b) => a + b, 0))
+      await walk.page.waitForFunction((n) => document.querySelector('main section:not([hidden]) [role="grid"]')?.getAttribute("aria-rowcount") === n, all)
+      await walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 300))))
+      const { card, heads } = await headsOf(walk)
+      const out = heads.filter((h) => h.left < card.left - 0.5 || h.right > card.right + 0.5)
+      assert.deepStrictEqual(out.map((h) => `${h.text} [${Math.round(h.left)}, ${Math.round(h.right)}]`), [], `at ${width}px: headers past the card [${Math.round(card.left)}, ${Math.round(card.right)}]`)
+      assert.isTrue(heads.some((h) => h.sorted), `at ${width}px: the sort column is shown (${heads.map((h) => h.text).join(", ")})`)
+      for (const keep of [copy.list.heads.status, copy.list.heads.type, copy.list.heads.key])
+        assert.isTrue(heads.some((h) => h.text.startsWith(keep)), `${keep} is kept`)
+      // the columns dropped are named by the count, never gone silently
+      const drawn = new Set(heads.map((h) => h.text.replace(/ [↑↓]$/, "").toLowerCase()))
+      const gone = ["mode", "turn", "version", "last activity", "open"].filter((c) => !drawn.has(c))
+      const note = walk.page.locator('main section:not([hidden]) [role="note"].hiddencols')
+      if (gone.length === 0) assert.strictEqual(await note.count(), 0)
+      else assert.strictEqual(await note.textContent(), copy.list.hiddenColumns(gone), `at ${width}px`)
+      // a state column a person adds goes last: every built-in column that may go goes first; where even then it
+      // cannot fit (760 px, beside the columns that always stay), the note names it
+      await walk.page.getByRole("textbox", { name: copy.web.list.columnField }).focus()
+      await walk.page.keyboard.type("state.total")
+      await walk.press("Enter")
+      await walk.page.waitForFunction(() => new URL(location.href).searchParams.get("cols") === "state.total")
+      await walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 300))))
+      const after = await headsOf(walk)
+      const shownState = after.heads.some((h) => h.text.startsWith("state.total"))
+      const afterGone = ["mode", "turn", "version", "last activity", "open"].filter((c) => !after.heads.some((h) => h.text.replace(/ [↑↓]$/, "").toLowerCase() === c))
+      if (shownState) assert.isTrue(afterGone.length >= gone.length, "the state column took a built-in's room, never kept one over it")
+      else {
+        assert.deepStrictEqual(afterGone, ["mode", "turn", "version", "open"], `at ${width}px: the state column goes only once every built-in that may go has`)
+        assert.strictEqual(await note.textContent(), copy.list.hiddenColumns([...afterGone, "state.total"]))
+      }
+      assert.deepStrictEqual(after.heads.filter((h) => h.left < after.card.left - 0.5 || h.right > after.card.right + 0.5).map((h) => h.text), [], `at ${width}px, with a state column`)
+      assert.isTrue(after.heads.some((h) => h.sorted), "the sort column is still shown")
     } finally { await walk.close() }
   }, 240_000)
 })

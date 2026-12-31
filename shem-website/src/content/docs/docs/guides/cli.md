@@ -1010,7 +1010,15 @@ The write dialogs are not in the console yet: those keys name the write
 and send nothing. With rows marked, "All N matching" reads "load all to
 act" until Shem filters a listing, and status, version and open
 receipts read "not served" until Shem serves them. Beside an open
-actor, the list keeps the mark, type, key, turn and state columns.
+actor, the list keeps the mark, type, key, turn and state columns, and
+the column it is sorted by.
+
+In a narrow window the list never scrolls sideways. It drops columns
+until the rest fit: open receipts, version, mode, last activity and
+turn first, then the state columns you added, the last one first.
+Status, type, key and the column the list is sorted by always stay,
+and a note by the count names what went, such as "3 columns hidden at
+this width: mode, version, open".
 
 A view is the list's query, columns and sort, and its link says all
 three. "Save view" names it, and the sidebar lists the views saved on

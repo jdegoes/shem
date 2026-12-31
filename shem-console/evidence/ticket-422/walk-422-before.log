@@ -1,0 +1,33 @@
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/console-web-list/code/shem-console
+
+ ❯ |web| test/system/web/shop.walk.ts (7 tests | 1 failed | 5 skipped) 15006ms
+   ❯ the Actors list's columns fit its card over the shop seed (ticket 422) (2)
+     × at 760x900: every header drawn lies wholly inside the card, and the sort column is shown 5038ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |web| test/system/web/shop.walk.ts > the Actors list's columns fit its card over the shop seed (ticket 422) > at 760x900: every header drawn lies wholly inside the card, and the sort column is shown
+AssertionError: at 760px: headers past the card [196, 744]: expected [ 'VERSION [679, 756]', …(2) ] to deeply equal []
+
+- Expected
++ Received
+
+- []
++ [
++   "VERSION [679, 756]",
++   "LAST ACTIVITY ↓ [756, 894]",
++   "OPEN [894, 948]",
++ ]
+
+ ❯ test/system/web/shop.walk.ts:127:14
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 1 passed | 5 skipped (7)
+   Start at  04:46:37
+   Duration  15.39s (tests 98%, import 1%)
+

@@ -13,7 +13,7 @@ import { copy } from "../../src/core/copy.ts"
 import { linkOf } from "../../src/core/routes.ts"
 import { CopyMessage, CopyText, SaveView, ViewsMessage } from "../../src/core/saved-views.ts"
 import { Screen } from "../../src/core/screen.ts"
-import { actorsScreen } from "../../src/core/screens.ts"
+import { actorsScreen, besideHeads, fitHeads, HEAD_PAD, hiddenNote } from "../../src/core/screens.ts"
 import { PAGE_CLASSES, pageOf, row } from "./harness.ts"
 import { worldLayer } from "./harness.ts"
 
@@ -64,6 +64,48 @@ describe("the Actors list: paging", () => {
       const some = yield* run(3)
       assert.strictEqual(some.rows.length, 3)
       assert.isTrue(some.more, "the types hold more than the limit")
+    }))
+})
+
+describe("the Actors list: the columns that fit (ticket 422)", () => {
+  const width = (hs: ReadonlyArray<{ readonly want: number }>) => hs.reduce((a, h) => a + h.want + HEAD_PAD, 0)
+  const ids = (hs: ReadonlyArray<{ readonly id: string }>) => hs.map((h) => h.id)
+  const ALWAYS = ["mark", "status", "type", "key"]
+  it.effect("narrower, it drops open, version, mode, then activity, turn and the state columns, the last added first", () =>
+    Effect.gen(function*() {
+      const s = yield* loaded(three, { view: { cols: ["state.a", "state.b"] } })
+      s.resolve(InspectRows, ActorListMessage.LoadedDetails({ details: {} }))
+      const heads = actorsScreen(s.model, NOW).heads
+      assert.deepStrictEqual(ids(fitHeads(heads, 1000)), ids(heads), "room for all: all")
+      const steps = Array.from({ length: width(heads) + 1 }, (_, room) => ids(fitHeads(heads, room)))
+      const dropped = [...new Set(steps.reverse().flatMap((kept) => ids(heads).filter((id) => !kept.includes(id))))]
+      // (the default sort is last activity: it stays, so its rank is passed over)
+      assert.deepStrictEqual(dropped, ["open", "version", "mode", "turn", "state:state.b", "state:state.a"])
+      assert.deepStrictEqual(ids(fitHeads(heads, 0)), [...ALWAYS.slice(0, 4), "activity"].sort((a, b) => ids(heads).indexOf(a) - ids(heads).indexOf(b)))
+      // what went is named, in the list's order; nothing gone, no note
+      assert.strictEqual(hiddenNote(heads, fitHeads(heads, 0)), copy.list.hiddenColumns(["mode", "turn", "version", "open", "state.a", "state.b"]))
+      assert.isNull(hiddenNote(heads, fitHeads(heads, 1000)))
+      // beside the detail: the compact columns, and the sort column with them
+      assert.deepStrictEqual(ids(besideHeads(heads)), ["mark", "type", "key", "turn", "activity", "state:state.a", "state:state.b"])
+    }))
+
+  it.effect("laws: what it keeps fits, or is what always stays; a wider room keeps all a narrower kept; the sort column stays", () =>
+    Effect.gen(function*() {
+      for (const by of ["activity", "turn", "key", "type"] as const) {
+        const s = yield* loaded(three, { view: { cols: ["state.x"], sort: { by, desc: true } } })
+        s.resolve(InspectRows, ActorListMessage.LoadedDetails({ details: {} }))
+        const heads = actorsScreen(s.model, NOW).heads
+        const always = heads.filter((h) => h.drop === null)
+        let before: ReadonlyArray<string> = []
+        for (let room = 0; room <= width(heads) + 5; room++) {
+          const kept = fitHeads(heads, room)
+          assert.isTrue(width(kept) <= room || ids(kept).join() === ids(always).join(), `${by} at ${room}`)
+          for (const id of before) assert.include(ids(kept), id, `${by}: ${id} kept at ${room - 1}, not at ${room}`)
+          assert.include(ids(kept), by, `${by}: the sort column at ${room}`)
+          for (const id of ALWAYS) assert.include(ids(kept), id)
+          before = ids(kept)
+        }
+      }
     }))
 })
 

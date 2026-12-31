@@ -3226,10 +3226,14 @@ shem skill --path                              # the skill for coding agents' fo
   is New actor, and the focused row takes the write keys (`r`, `b`,
   `e`, `f`, `H`); their dialogs arrive with tickets 208 to 217, and
   until then the list names the write and sends nothing. Beside an
-  open actor the list keeps mark, type, key, turn and the state
-  columns. "Save view" names the list's query, columns and sort; the
-  sidebar lists the views saved on the connection, and each opens its
-  list. A view is its link, `/?q=type%3Acart&sort=key&connection=local`,
+  open actor the list keeps mark, type, key, turn, the state columns
+  and the sort column. A narrow list never scrolls sideways: it drops
+  the built-in columns first (open receipts, version, mode, last
+  activity, turn), then the state columns added, the last first,
+  always keeping status, type, key and the sort column, and a note by
+  the count names what went (ticket 422). "Save view" names the
+  list's query, columns and sort; the sidebar lists the views saved
+  on the connection, and each opens its list. A view is its link, `/?q=type%3Acart&sort=key&connection=local`,
   which "Copy link" copies. The server keeps views in
   `console-views.json` beside the saved connections, or the file
   `$SHEM_CONSOLE_VIEWS` names, mode 600, through `GET` and `POST

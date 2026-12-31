@@ -6,6 +6,7 @@
  * effect/ui/html leaves static CSS to a stylesheet link (`HtmlHead.style` is for CSS a render computes), and the
  * views add only class names (`Element.class`).
  */
+import { HEAD_WANTS, STATE_WANT } from "../core/screens.ts"
 import { type Colour, colours, faceOf, focus, fonts, frame, keyCap, palette, radius, space, statuses, type Theme, typeScale } from "../core/tokens.ts"
 
 /** The bundled font files, each beside its licence in `src/web/fonts/`. */
@@ -83,7 +84,7 @@ button.avatar { border-radius: var(--radius-pill); width: 30px; height: 30px; ju
 .menuwrap { position: relative; }
 .menu { position: absolute; right: 0; top: 36px; z-index: 20; min-width: 240px; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-6); background: ${v("surface2")}; border: 1px solid ${v("line3")}; border-radius: var(--radius-sm); white-space: normal; }
 .menu p { margin: 0; color: ${v("text2")}; } .menu p:first-child { color: ${v("text")}; font-weight: 600; }
-.body { display: grid; grid-template-columns: 220px minmax(0, 1fr) auto; min-height: 0; position: relative; }
+.body { display: grid; grid-template-columns: ${frame.sidebar}px minmax(0, 1fr) auto; min-height: 0; position: relative; }
 .nosidebar .body { grid-template-columns: 0 minmax(0, 1fr) auto; }
 .sidebar { border-right: 1px solid ${v("line1")}; background: ${v("band")}; overflow: auto; padding: var(--space-6) var(--space-4); }
 .sidebar ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
@@ -94,7 +95,7 @@ button.avatar { border-radius: var(--radius-pill); width: 30px; height: 30px; ju
 .sidebar .label { flex: 1; }
 .sidebar .count { ${type("chip")} color: ${v("muted")}; }
 .t-clay { color: ${v("clay")}; } .t-sage { color: ${v("sage")}; } .t-rose { color: ${v("rose")}; } .t-gold { color: ${v("gold")}; } .t-muted { color: ${v("muted")}; }
-.agentpanel { width: 400px; border-left: 1px solid ${v("line2")}; background: ${v("surface")}; padding: var(--space-8); overflow: auto; }
+.agentpanel { width: ${frame.agent}px; border-left: 1px solid ${v("line2")}; background: ${v("surface")}; padding: var(--space-8); overflow: auto; }
 .agentpanel h2 { ${type("heading")} margin: 0 0 var(--space-6); }
 .agentpanel.overlay { position: absolute; right: 0; top: 0; bottom: 0; z-index: 10; box-shadow: -8px 0 24px rgb(0 0 0 / 35%); }
 main.split { display: grid; gap: 0; grid-template-rows: minmax(0, 1fr); }
@@ -107,7 +108,7 @@ ${Array.from({ length: 10 }, (_, i) => 30 + i * 5).map((p) => `main.split.pane-$
 main.split > section { min-width: 0; }
 main.split table.grid { table-layout: fixed; }
 main.split table.grid th, main.split table.grid td { overflow: hidden; text-overflow: ellipsis; max-width: none; }
-.narrow .body { grid-template-columns: 180px minmax(0, 1fr) 0; }
+.narrow .body { grid-template-columns: ${frame.sidebarNarrow}px minmax(0, 1fr) 0; }
 .narrow.nosidebar .body { grid-template-columns: 0 minmax(0, 1fr) 0; }
 .narrow .topbar { gap: var(--space-4); }
 .narrow .menu .crumbs { white-space: normal; }
@@ -183,7 +184,7 @@ table.grid tr.s-ok td:last-child { color: ${v("sage")}; } table.grid tr.s-defect
 .saveform input, .colform input { min-width: 0; width: 18ch; height: 26px; font: 500 12px/1 var(--mono); color: ${v("text")}; background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-key); padding: 0 var(--space-4); }
 .qerr { margin: 0; color: ${v("rose")}; ${type("chip")} }
 .qerr .caret { margin: 0; font: 500 13px/1 var(--mono); color: ${v("rose")}; overflow: hidden; }
-.qerr p, .where, .notserved, .listnote, .sortedby, .byhand { margin: 0; ${type("chip")} color: ${v("muted")}; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.qerr p, .where, .notserved, .listnote, .sortedby, .byhand, .hiddencols { margin: 0; ${type("chip")} color: ${v("muted")}; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .where.t-gold { color: ${v("gold")}; }
 .listnote { color: ${v("text2")}; }
 .bar { flex-wrap: wrap; min-width: 0; }
@@ -211,9 +212,17 @@ table.cmpgrid th:first-child, table.cmpgrid td:first-child { width: calc(2ch + 2
 table.cmpgrid tr.differs td { color: ${v("gold")}; }
 .sidebar .views { margin-top: var(--space-8); }
 .sidebar .navlabel { margin: 0 0 var(--space-3); padding: 0 var(--space-5); ${type("label")} text-transform: uppercase; color: ${v("muted")}; }
-/* (beside the detail, the Actors table keeps the mark, type, key, turn and the state columns: the columns no
-   connection serves yet, the mode and last activity wait for full width; the key takes the rest, cut with …) */
-main.split table.actgrid :is(.c-status, .c-mode, .c-version, .c-activity, .c-open) { display: none; }
+/* (beside the detail, the Actors table keeps the mark, type, key, turn, the state columns and the sort column (the
+   core's besideHeads, decisions 1014 and 1016): the columns no connection serves yet, the mode and last activity
+   wait for full width; the key takes the rest, cut with …) */
+table.actgrid th.sorted { color: ${v("text2")}; }
+/* (ticket 422: full width, a fixed table of the columns the core's fitHeads kept for the card's room, each at the
+   width it was counted at, the key taking the rest, cut with …; so no header runs past the card) */
+table.actgrid { table-layout: fixed; }
+table.actgrid th, table.actgrid td { overflow: hidden; text-overflow: ellipsis; max-width: none; }
+${Object.entries(HEAD_WANTS).filter(([id]) => id !== "key").map(([id, want]) => `table.actgrid th.c-${id} { width: calc(${want}ch + 2 * var(--space-6)); }`).join("\n")}
+table.actgrid th.c-state { width: calc(${STATE_WANT}ch + 2 * var(--space-6)); }
+table.actgrid th.c-key { width: auto; }
 main.split table.actgrid th.c-mark { width: calc(2ch + 2 * var(--space-6)); }
 main.split table.actgrid th.c-type { width: calc(9ch + 2 * var(--space-6)); }
 main.split table.actgrid th.c-turn { width: calc(5ch + 2 * var(--space-6)); }

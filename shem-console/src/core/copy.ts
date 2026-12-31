@@ -89,6 +89,8 @@ export const copy = {
     heads: { mark: "MARK", status: "STATUS", type: "TYPE", key: "KEY", mode: "MODE", turn: "TURN", version: "VERSION", activity: "LAST ACTIVITY", open: "OPEN" },
     marked: "✓",
     notServed: "status, version and open receipts: not served by this connection yet",
+    /** The columns a narrow list dropped (ticket 422), named. */
+    hiddenColumns: (names: ReadonlyArray<string>) => `${names.length} ${names.length === 1 ? "column" : "columns"} hidden at this width: ${names.join(", ")}`,
     sortedBy: (column: string, desc: boolean) => `sorted by ${column}, ${desc ? "newest or largest first" : "oldest or smallest first"}`,
     more: (n: number) => `Load ${n} more`,
     loadedOf: (loaded: number) => `${loaded} loaded; more are not read yet`,

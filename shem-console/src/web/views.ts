@@ -24,7 +24,7 @@ import { viewLink, viewsOn } from "../core/saved-views.ts"
 import type { WriteAction } from "../core/actor-list.ts"
 import { actorKeys, askKeys, chromeKeys, compareKeys, frameKeys, type HostKeys, keyTable, listKeys, overviewKeys, pauseKeys, stateKeys, tailKeys } from "../core/keys.ts"
 import { frame } from "../core/tokens.ts"
-import { actorsScreen, connectionWord, type Table, tailScreen } from "../core/screens.ts"
+import { actorsScreen, besideHeads, connectionWord, fitHeads, hiddenNote, type Table, tailScreen } from "../core/screens.ts"
 
 /** The browser's names for the core's keys (`KeyboardEvent.key`). */
 export const webKeys: HostKeys = {
@@ -92,19 +92,22 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
           h.div.class("row").children(
             btn(ActorListMessage.AcceptedCost()).class("btn", "primary").children(s.ask.accept),
             btn(ActorListMessage.DeclinedCost()).class("btn").children(s.ask.decline))))
-    const heads = s.heads
-    const cls = (i: number) => `c-${heads[i]!.path === null ? heads[i]!.id : "state"}`
+    // (ticket 422: the columns that fit the card, by the core's `fitHeads`; each row's cells follow them)
+    const heads = h.props.beside === true ? besideHeads(s.heads) : fitHeads(s.heads, h.props.width)
+    const keep = heads.map((hd) => s.heads.indexOf(hd))
+    const hiddenCols = hiddenNote(s.heads, heads)
+    const cls = (i: number) => [`c-${heads[i]!.path === null ? heads[i]!.id : "state"}`, heads[i]!.order !== "none" && "sorted"] as const
     const grid = h.table.attrs({ role: "grid", "aria-label": label, "aria-rowcount": String(s.table.total), "aria-multiselectable": "true" }).class("grid", "actgrid").children(
-      h.thead(h.tr(heads.map((hd, i) => h.th.key(hd.id).attrs({ scope: "col", ...(hd.sort === null ? {} : { "aria-sort": hd.order }) }).class(cls(i)).children(
+      h.thead(h.tr(heads.map((hd, i) => h.th.key(hd.id).attrs({ scope: "col", ...(hd.sort === null ? {} : { "aria-sort": hd.order }) }).class(...cls(i)).children(
         hd.sort !== null ? btn(ActorListMessage.SortedBy({ by: hd.sort })).attrs({ title: L.sortBy(hd.label.toLowerCase()) }).class("sorter").children(hd.label, hd.order === "none" ? "" : hd.order === "descending" ? " ↓" : " ↑")
           : hd.path !== null ? h.span.class("statecol").children(hd.label, " ", btn(ActorListMessage.RemovedColumn({ path: hd.path })).attrs({ "aria-label": L.removeColumn(hd.path), title: L.removeColumn(hd.path) }).class("x").children("×"))
           : hd.id === "mark" ? h.span.class("sr").children(hd.label) : hd.label)))),
       h.tbody(s.table.rows.map((r, i) =>
         (r.selected ? h.tr.ref(CursorRow) : h.tr).key(r.id).attrs({
           "data-row": r.id, "aria-rowindex": String(s.table.start + i + 1), "aria-selected": r.selected ? "true" : "false", "data-marked": r.marked === true ? "true" : "false"
-        }).class(r.selected && "cursor", r.marked === true && "marked").children(r.cells.map((c, j) => {
-          const title = r.titles?.[j] ?? null
-          return h.td.attrs(title === null ? {} : { title }).class(cls(j)).children(c)
+        }).class(r.selected && "cursor", r.marked === true && "marked").children(keep.map((at, j) => {
+          const title = r.titles?.[at] ?? null
+          return h.td.attrs(title === null ? {} : { title }).class(...cls(j)).children(r.cells[at]!)
         })))))
     const q = s.query
     // (aria-busy while the first read is out: the page says it is still loading, which the walks wait on, ticket 411)
@@ -130,6 +133,7 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
       q.unserved === null ? null : h.p.class("where", "t-gold").children(q.unserved),
       h.div.class("bar").children(
         h.p.class("count").children(s.count),
+        hiddenCols === null ? null : h.p.attrs({ role: "note" }).class("hiddencols").children(hiddenCols),
         s.banner === null ? null : h.p.attrs({ role: "status" }).class("banner").children(s.banner, " ", h.kbd("n")),
         h.p.class("sortedby").children(s.sortedBy),
         s.byHand === null ? null : h.p.class("byhand").children(s.byHand),
@@ -310,6 +314,14 @@ const WebMessage = UiSchema.TaggedEnum({ PressedPalette: {}, FocusedPalette: {},
 /** A row of the page's tables is this tall, in pixels (the tokens' row height, which `style.ts` sets). */
 const ROW_PX = frame.row
 
+/** The Actors list card's room, in cells of 8px (ticket 422): the window's width less the sidebar, the agent panel
+ *  where it takes a column, main's padding (16px a side, `--space-8`) and the card's scrollbar (16px). */
+const listRoom = (model: { readonly width: number; readonly sidebar: boolean; readonly agent: boolean }, fold: { readonly narrow: boolean; readonly agentOverlays: boolean }) => {
+  const sidebar = !model.sidebar ? 0 : fold.narrow ? frame.sidebarNarrow : frame.sidebar
+  const agent = model.agent && !fold.agentOverlays ? frame.agent + 2 * 16 + 1 : 0
+  return Math.max(0, Math.floor((model.width * 8 - sidebar - agent - 2 * 16 - 16) / 8))
+}
+
 /** The browser's address, as a link (its path and query). */
 const here = () => `${location.pathname}${location.search}`
 
@@ -486,7 +498,9 @@ export const WebConsole = Html.component(ConsoleLogic, {
                 active: floorShown && screen._tag !== "Actor" && model.palette === null && !model.paused,
                 // (ticket 415: a window of the viewport's whole height in rows, at least the rows that fit below the
                 //  list's bars, so they fill the card down to the status bar; those past the fold scroll in it)
-                shown: floorShown, rows: Math.max(5, model.height), width: model.width, ...(type === undefined ? {} : { type }),
+                // (ticket 422: `width` the list card's room in cells of 8px, which its columns are fitted to; beside the
+                //  detail it keeps its compact columns and the sort, decision 1016)
+                shown: floorShown, rows: Math.max(5, model.height), width: listRoom(model, fold), beside: split, ...(type === undefined ? {} : { type }),
                 ...(view === undefined ? {} : { view }), ...(info.provider === undefined ? {} : { provider: info.provider }),
                 connection: model.connection, types: info.types, ...(inBrowser ? { origin: location.origin } : {})
               },

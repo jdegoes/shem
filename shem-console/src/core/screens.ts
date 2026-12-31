@@ -83,6 +83,45 @@ export interface Head {
   readonly sort: SortColumn | null
   readonly order: "ascending" | "descending" | "none"
   readonly path: string | null
+  /** The width it takes, in character cells, its padding aside (ticket 422); the key's is its least, cut with …. */
+  readonly want: number
+  /** When the list is narrow, the order it is dropped in, lowest first; `null`: always shown (the mark, status,
+   *  type, key and the sort column, ticket 422). */
+  readonly drop: number | null
+}
+
+/** Each column's padding, in character cells (the cell's two sides). */
+export const HEAD_PAD = 3
+
+/**
+ * The columns that fit `room` character cells (ticket 422): the list drops its low-value columns first, by `drop`
+ * (the built-in ones first: open receipts, version, mode, last activity, turn; then the state columns a person added,
+ * the last added first), until the rest fit; the mark, status, type, key and the sort column always stay, and
+ * `hiddenNote` names what went. Host-free, so either host can fit its list.
+ * Laws: what it keeps fits `room`, or is the columns that always stay; a wider room keeps every column a narrower one
+ * kept; the sort column is always kept.
+ */
+export const fitHeads = (heads: ReadonlyArray<Head>, room: number): ReadonlyArray<Head> => {
+  const width = (hs: ReadonlyArray<Head>) => hs.reduce((a, h) => a + h.want + HEAD_PAD, 0)
+  const order = heads.filter((h) => h.drop !== null).sort((a, b) => a.drop! - b.drop!)
+  const dropped = new Set<string>()
+  for (const h of order) {
+    if (width(heads.filter((x) => !dropped.has(x.id))) <= room) break
+    dropped.add(h.id)
+  }
+  return heads.filter((h) => !dropped.has(h.id))
+}
+
+/** Beside an actor's detail the list keeps its compact columns (decision 1014): these go, but the sort column. */
+export const BESIDE_DROPS: ReadonlyArray<string> = ["status", "mode", "version", "activity", "open"]
+/** The columns a list beside the detail keeps, then fitted to its room (decision 1016). */
+export const besideHeads = (heads: ReadonlyArray<Head>): ReadonlyArray<Head> =>
+  heads.filter((h) => h.order !== "none" || !BESIDE_DROPS.includes(h.id))
+
+/** What a narrow list says of the columns `fitHeads` dropped, by name in the list's order; `null` when none were. */
+export const hiddenNote = (heads: ReadonlyArray<Head>, kept: ReadonlyArray<Head>): string | null => {
+  const gone = heads.filter((h) => !kept.includes(h))
+  return gone.length === 0 ? null : copy.list.hiddenColumns(gone.map((h) => h.path ?? h.label.toLowerCase()))
 }
 
 export interface ActorsScreen {
@@ -130,9 +169,15 @@ const valueAt = (state: unknown, path: string): unknown => {
   return here
 }
 
-const SORTS: ReadonlyArray<readonly [keyof typeof copy.list.heads, SortColumn | null]> = [
-  ["mark", null], ["status", null], ["type", "type"], ["key", "key"], ["mode", null], ["turn", "turn"], ["version", null], ["activity", "activity"], ["open", null]
+/** Each column: its head, the sort it sets, its width in cells (ticket 422), and its rank to drop when narrow. */
+const SORTS: ReadonlyArray<readonly [keyof typeof copy.list.heads, SortColumn | null, number, number | null]> = [
+  ["mark", null, 2, null], ["status", null, 9, null], ["type", "type", 10, null], ["key", "key", 16, null], ["mode", null, 8, 3],
+  ["turn", "turn", 6, 5], ["version", null, 9, 2], ["activity", "activity", 16, 4], ["open", null, 6, 1]
 ]
+/** A state column's width in cells; state columns drop after the built-in ones, the last added first. */
+export const STATE_WANT = 12
+/** Each built-in column's width in cells, for a host that sets its columns' widths (the web's fixed table). */
+export const HEAD_WANTS: Readonly<Record<string, number>> = Object.fromEntries(SORTS.map(([id, , want]) => [id, want]))
 const BULK: ReadonlyArray<WriteAction> = ["retry", "cancel", "rewind", "hold", "edit", "fork"]
 
 export const actorsScreen = (model: ActorListModel, now: number): ActorsScreen => {
@@ -141,8 +186,11 @@ export const actorsScreen = (model: ActorListModel, now: number): ActorsScreen =
   const cols = model.columns ?? []
   const H = copy.list.heads
   const heads: ReadonlyArray<Head> = [
-    ...SORTS.map(([id, by]): Head => ({ id, label: H[id], sort: by, order: by !== null && sort.by === by ? (sort.desc ? "descending" : "ascending") : "none", path: null })),
-    ...cols.map((path): Head => ({ id: `state:${path}`, label: path, sort: null, order: "none", path }))
+    ...SORTS.map(([id, by, want, drop]): Head => {
+      const sorted = by !== null && sort.by === by
+      return { id, label: H[id], sort: by, order: sorted ? (sort.desc ? "descending" : "ascending") : "none", path: null, want, drop: sorted ? null : drop }
+    }),
+    ...cols.map((path, i): Head => ({ id: `state:${path}`, label: path, sort: null, order: "none", path, want: STATE_WANT, drop: 100 + cols.length - i }))
   ]
   const marked = new Set((model.marked ?? []).map(idOf))
   const shown = visible(model)

@@ -1,14 +1,14 @@
 ---
 id: 422
 title: "Console web: the Actors list cuts off its right-hand columns at narrow widths, the sort column included"
-state: open
+state: closed
 kind: bug
 area: [console-web]
 assignee: console-web-list
 created: 2026-12-31
 updated: 2026-12-31
-decisions: []
-resolution: null
+decisions: [1016]
+resolution: fixed
 closed_by: null
 ---
 
@@ -57,3 +57,30 @@ If the guide leaves the choice open, record it as a decision.
 
 - 2026-12-31: filed from the coordinator's drive of ticket 415 on
   main 686c912bf; assigned to the #200 agent.
+- 2026-12-31: the guide gave no column order, so decision 1016 sets
+  one: drop rather than scroll sideways. Built-in columns go first
+  (open, version, mode, last activity, turn), then the state columns
+  added, the last first. Mark, status, type, key and the sort column
+  always stay, and a note by the count names what went. The order was
+  revised after the coordinator's review so a state column just asked
+  for goes last. Core: `fitHeads`, `hiddenNote` and `besideHeads` in
+  `src/core/screens.ts`, with unit tests of the order and the laws.
+  Web: a fixed table fitted to the card's room. Beside the detail the
+  sort column now stays too. The terminal's list draws its own four
+  columns, which shrink and never drop.
+- 2026-12-31: the walk in `test/system/web/shop.walk.ts`, at 760 and
+  1119 by 900, failed before the fix at 760: "headers past the card
+  [196, 744]: expected [ 'VERSION [679, 756]', 'LAST ACTIVITY ↓
+  [756, 894]', …(2) ] to deeply equal []". 1119 passed then. After the
+  fix it passes 2/2. It also adds `state.total`: at 1119 the column is
+  drawn, and at 760 it cannot fit beside the columns that always stay,
+  so the note names it. The actors-list walk's beside-the-detail test
+  now accepts the note at 760 (11/11).
+- 2026-12-31: the first `npm test` failed at the web tier on that
+  walk (fixed as above). The website's `npm test` passed: 42 pages,
+  0 broken links.
+- 2026-12-31: merged main 72aeda789 (ticket 202). On the merged tree
+  `npm test` exits 0 with every tier passed, and `npm run properties`
+  exits 0 with every tier passed, golem actor detail included.
+- 2026-12-31: the before-fix walk's output is kept in
+  `code/shem-console/evidence/ticket-422/walk-422-before.log`.
