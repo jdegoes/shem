@@ -835,6 +835,33 @@ its gates were met or missed, and is never a silently wide gate
 (GD7). At ρ 0.93, 20 s of samples put the bound anywhere from 1.6 to
 10 s a commit, while 4 minutes (about 1,200 samples) hold it within
 a factor of 2.
+
+So a probe too sparse for a verdict densifies as it runs (ticket
+313). Once a slot it halves its slot while too sparse, and doubles it
+back, up to 200 ms, once it is not. It samples until its estimate is
+tight enough to judge the bound, rather than a fixed count, the run's
+hang deadline its only outer limit. Each sample weighs its slot's
+length, so ρ stays unbiased over slots of unequal length, its band
+taken over the effective number of samples, `(Σw)² / Σw²`. A
+no-verdict still left fails the file.
+
+The shortest slot is derived from the probe's own cost, measured as it
+runs, so the probe cannot move what it measures by more than
+`PROBE_SHARE`, a tenth (a tenth of the factor of 2 the verdict
+needs). At slots of `s` the probe holds the lock `(1 − ρ) H / s` of
+the time, `H` its own hold, which raises a commit's expected wait by
+`H / s`; and it spins its last `EARLY` ms to each sample's time, a
+share `EARLY / s` of a core. So `s ≥ max(H, EARLY) / PROBE_SHARE`.
+The liveness verdict says the probe's own share of the lock's time,
+what it moved E by, and its shortest slot, so a run where the probe
+weighed on the file says so. GD8 shows it on a file held 80% of the
+time, where its 1 s slots would need about 145 s. Its window is derived
+from the effective number of samples, `(Σw)² / Σw²`: the samples
+taken before it densifies weigh up to `200 / floor` times one at its
+floor, and ρ is read at the top of its 2σ band. GD1 to GD7 keep fixed
+slots, to check the estimator itself. `test/gates-derive-mutants.mjs`
+holds a probe that never densifies and one that stops sampling 3 s
+in: each gives no verdict and fails GD8.
 At each sample it makes one write transaction, at `synchronous = FULL`
 as the runners do, asking for the write lock with no busy timeout and
 again every 2 ms. It says it is waiting, as the provider's writes do,

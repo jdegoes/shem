@@ -52,7 +52,7 @@ import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit } from "effect"
-import { accountLoops, ASK_EVERY, behindQueue, derive, Gated, K_FIRST, loopIteration, probe, report, W_MAX } from "./gates.js"
+import { accountLoops, ASK_EVERY, behindQueue, derive, extendWhileSparse, Gated, K_FIRST, loopIteration, probe, PROBE_SHARE, report, samplesNeeded, W_MAX } from "./gates.js"
 import type { Probe } from "./gates.js"
 import { tempDir } from "./temp.js"
 
@@ -112,7 +112,7 @@ await check("GD2 on a file another process holds 40% of the time, the probe meas
   const from = performance.timeOrigin + performance.now()
   // (slots of 50 ms, for 12 s: about 240 samples, so 4 σ is 0.13 at 40%, and a probe reading ρ halved (0.2 off) or
   // doubled fails; at the gates' 200 ms, 8 s gave about 40 samples, 4 σ 0.31, and a halved ρ passed 5 runs of 5)
-  const gauge = probe(file, 50)
+  const gauge = probe(file, 50, 3, false)   // (fixed slots: the estimator checked as such, ticket 313)
   yield* Effect.sleep("12 seconds")
   const rho = gauge.rho(), n = gauge.n()
   const to = performance.timeOrigin + performance.now()
@@ -164,7 +164,7 @@ await check("GD3 on a file another process holds 100 ms in every 110, the probe 
     const lines = (pending + d.toString()).split("\n"); pending = lines.pop()!
     for (const l of lines) { const [a, b] = l.split(" ").map(Number); if (Number.isFinite(a) && Number.isFinite(b)) gaps.push([a!, b!]) }
   })
-  const gauge = probe(file)
+  const gauge = probe(file, 200, 3, false)   // (fixed slots: the estimator checked as such, ticket 313)
   yield* Effect.sleep("10 seconds")
   const s = gauge.summary()
   // (each commit's bound, from what was measured beside it rather than a fixed time: its asks are at most ASK_EVERY
@@ -207,7 +207,7 @@ await check("GD4 a step's hops add the read loops' iteration as the runners acco
   const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
   const file = join(dir, "loops.db")
   { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
-  const gauge = probe(file)
+  const gauge = probe(file, 200, 3, false)   // (fixed slots: the estimator checked as such, ticket 313)
   accountLoops(file)
   const hook = (globalThis as { [k: symbol]: { loop: (start: number, preEnd: number, end: number, shards: number, requests: ReadonlyArray<string>) => void } })[Symbol.for("shem/cluster/testing")]!
   const t0 = performance.now() - 20_000
@@ -229,7 +229,7 @@ await check("GD5 a commit's expected wait counts its wait behind its own process
   const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
   const file = join(dir, "queue.db")
   { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
-  const gauge = probe(file)
+  const gauge = probe(file, 200, 3, false)   // (fixed slots: the estimator checked as such, ticket 313)
   accountLoops(file)
   const hook = (globalThis as { [k: symbol]: { conn: (queue: string, lent: boolean, asked: number, given: number) => void } })[Symbol.for("shem/cluster/testing")]!
   hook.conn("normal", false, 0, 400)
@@ -249,7 +249,7 @@ await check("GD6 on a file another process holds for the middle half of each of 
   const file = join(dir, "phase.db")
   { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
   const slot = 50
-  const gauge = probe(file, slot)
+  const gauge = probe(file, slot, 3, false)   // (fixed slots, in phase with the holder: ticket 313)
   // (the probe's slot clock, once its child has started)
   while (gauge.slotsFrom() === undefined) yield* Effect.sleep("10 millis")
   const from0 = gauge.slotsFrom()!
@@ -313,7 +313,7 @@ await check("GD7 a probe whose samples are too few for its σ gives no verdict o
   assert.ok(!hung.sparse && hung.why.startsWith("the storage hung"), hung.why)
   // (the verdict: none, said as such, for a run whose gates were met and for one cut off at its gate; a control that
   // failed is still said as a control)
-  const gauge = (d: ReturnType<typeof derive>) => ({ summary: () => "summary", saturated: () => d.saturated, sparse: () => d.sparse, why: () => d.why, worst: () => d.l, iteration: () => 0, state: () => d.state, began: () => performance.now() }) as unknown as Probe
+  const gauge = (d: ReturnType<typeof derive>) => ({ summary: () => "summary", saturated: () => d.saturated, sparse: () => d.sparse, why: () => d.why, worst: () => d.l, iteration: () => 0, state: () => d.state, began: () => performance.now(), own: () => "own" }) as unknown as Probe
   const said: Array<string> = []
   const log = console.log
   console.log = (...xs: Array<unknown>) => { said.push(xs.join(" ")) }
@@ -334,6 +334,111 @@ await check("GD7 a probe whose samples are too few for its σ gives no verdict o
   assert.ok(line("control").startsWith("not ok - control: liveness or a control"), line("control"))
   assert.ok(line("known").startsWith("ok - known: liveness"), line("known"))
   return short.why.split(" (")[0]!
+}))
+
+await check("GD8 a densifying probe starts at its own cost over its share, and on a file held 80% of the time gives a verdict where its 1 s slots could not", Effect.gen(function* () {
+  const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
+  const file = join(dir, "dense.db")
+  { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
+  // (the contender, as GD3's: the lock held 80 ms, let go for 20 ms, so ρ is about 0.8, where 1 s slots need about
+  // 145 s for a verdict: the band on E = h ρ / (1 − ρ) narrows to a factor of 2 at about 145 samples)
+  // (each hold said, as GD3's holder says them, epoch ms: the file's held fraction measured, not assumed)
+  const holder = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, ["-e", `
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 0")
+    const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+    const at = () => performance.timeOrigin + performance.now()
+    for (;;) {
+      try { db.exec("begin immediate") } catch { wait(1); continue }
+      const a = at(); db.exec("insert into w values (1)"); wait(80); db.exec("commit"); console.log(a + " " + at()); wait(20)
+    }`], { stdio: ["ignore", "pipe", "inherit"] })),
+    (p) => Effect.sync(() => { p.kill("SIGKILL") }))
+  const holds: Array<readonly [number, number]> = []
+  let pending = ""
+  holder.stdout!.on("data", (d: Buffer) => {
+    const lines = (pending + d.toString()).split("\n"); pending = lines.pop()!
+    for (const l of lines) { const [a, b] = l.split(" ").map(Number); if (Number.isFinite(a) && Number.isFinite(b)) holds.push([a!, b!]) }
+  })
+  // (the slots it is kept under, and judged against: 1 s, so its floor, its own cost over its share, stays under half
+  // of them under load: 119 ms of 200 ms slots at l313's rows, 2026-12-31, and a floor of 410 ms, h 41 ms, in r313f
+  // run 3; at 200 ms the check could not apply there, and failed on its precondition)
+  const slot = 1000
+  const gauge = probe(file, slot)
+  const t0 = performance.now(), from = performance.timeOrigin + t0
+  // (the samples a verdict needs at the ρ read so far: the fewest n whose 2σ band, as \`derive\` reads it, is narrow
+  // enough, n equal samples a fraction ρ of them held)
+  const needed = samplesNeeded
+  // (a first look, two seconds, for ρ and the probe's floor: its own hold and its spin, each over its share)
+  yield* Effect.sleep("2 seconds")
+  // (ρ read at the top of its 2σ band so far, the effective samples as \`derive\` counts them: the samples needed grow
+  // steeply toward ρ 1, and a ρ read low at the first look gave a window too short for the ρ the probe then read, s313
+  // r313c: ρ 0.75 to 0.77)
+  const w0 = gauge.weights(), e0 = w0.sq > 0 ? w0.sum * w0.sum / w0.sq : 0
+  const rho0 = Math.min(0.95, gauge.rho() + 2 * Math.sqrt(gauge.rho() * (1 - gauge.rho()) / Math.max(1, e0))), n0 = needed(rho0)
+  // (the probe's floor, its own hold and its spin each over its share, as it steers by it)
+  const floor = gauge.floor()
+  assert.ok(floor < slot / 2, `the probe cannot densify here: its floor, its own cost over its share (${100 * PROBE_SHARE}%), is ${Math.round(floor)} ms of its ${slot} ms slots (${gauge.own()})`)
+  // (and it densified: it starts at its floor and steers down while sparse, so after the first look its slots are
+  // below its 1 s. A probe kept at them (\`densify-never\`) can still reach a verdict late, at a lower ρ, so the
+  // verdict alone does not show densifying: r313-r1's unlocked batch, a verdict at 35 s on 174 samples)
+  assert.ok(gauge.densest() < slot, `after the first look the probe's slots never went below its ${slot} ms (${gauge.own()}): nothing densified`)
+  // (the deadline: the time its 1 s slots would take, from the probe's start, to give the n0 samples a verdict needs
+  // at ρ's band top, at equal weights, held under the check's 60 s (55 s with its setup). A verdict before it is one its
+  // slots could not have given, the claim itself, so the check waits for the verdict, not for a count planned from the
+  // floor's rate: that plan fell short under load (r313f run 3: the floor rose with the probe's own holds, h 41 ms, and
+  // late samples were dropped, 365 samples in 21.5 s, 196 effective, 336 needed), and for \`densify-never\` the plan
+  // itself did not fit, so the mutant failed on the plan, not on the verdict it lacks)
+  const deadline = Math.min(n0 * slot, 55_000)
+  while (gauge.sparse() && performance.now() - t0 < deadline) yield* Effect.sleep("100 millis")
+  const took = performance.now() - t0
+  assert.ok(!gauge.sparse(), `after ${Math.round(took)} ms (its ${slot} ms slots' ${Math.round(deadline)} ms for ${n0} samples) the probe gave no verdict: ${gauge.why()}; ${gauge.own()}; ${(() => { const w = gauge.weights(); return `${Math.round(w.sum * w.sum / w.sq)} effective samples, ${n0} needed at ρ ${rho0.toFixed(2)}` })()}`)
+  // (and the verdict is one its slots could not have given by then: in that time its 1 s slots give at most
+  // took / slot + 1 samples (one a slot from its start, after t0), all of equal weight, fewer than the effective
+  // number it gave its verdict on)
+  { const w = gauge.weights(), e = w.sum * w.sum / w.sq
+    assert.ok(e > took / slot + 1, `the verdict came at ${Math.round(took)} ms, where its ${slot} ms slots give up to ${Math.round(took / slot + 1)} samples, not fewer than its ${Math.round(e)} effective: its slots could have given it`) }
+  // (the file's held fraction from the probe's start, the other's holds and the probe's own, against the probe's ρ
+  // within 4σ of its effective samples, as GD3 judges it: at its verdict, about 7 s in, ρ read 0.69 once where the
+  // fixed 0.7 to 0.9 had held while the window ran 20 s and more)
+  const to = performance.timeOrigin + performance.now()
+  const other = holds.reduce((a, [x, y]) => a + Math.max(0, Math.min(y, to) - Math.max(x, from)), 0)
+  const held = (other + gauge.ownHeld()) / (to - from)
+  const rho = gauge.rho()
+  const w = gauge.weights(), eff = w.sum * w.sum / w.sq
+  const sigma = Math.sqrt(held * (1 - held) / eff)
+  assert.ok(held > 0.7 && held < 0.9, `the other held the file ${held.toFixed(3)} of the time, not about 0.8`)
+  assert.ok(Math.abs(rho - held) <= 4 * sigma, `on a file held ${held.toFixed(3)} of the time the probe measured ρ ${rho.toFixed(2)} over ${Math.round(eff)} effective samples, ${((rho - held) / sigma).toFixed(1)} σ off`)
+  return `held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} (${((rho - held) / sigma).toFixed(1)} σ), ${gauge.n()} samples (${Math.round(w.sum * w.sum / w.sq)} effective), ${n0} needed at ρ ${rho0.toFixed(2)}, a verdict in ${Math.round(took)} ms of its slots' ${Math.round(deadline)} ms; ${gauge.own()}`
+}).pipe(Effect.scoped))
+
+await check("GD9 a crash test too sparse for a verdict extends its span with its own calls until the probe gives one, never past its cap: the samples still needed at the top of ρ's band over the probe's rate, twice", Effect.gen(function* () {
+  // (a stand-in gauge: sparse while \`left\` rounds remain, its samples \`e\` effective at ρ \`rho\`, its slot \`slot\` ms)
+  const stand = (left: number, e: number, rho: number, slot: number) => {
+    const g = { left, said: undefined as { ms: number; rounds: number } | undefined,
+      sparse: () => g.left > 0, weights: () => ({ sum: e, sq: e }), rho: () => rho, slot: () => slot,
+      extended: (ms: number, rounds: number) => { g.said = { ms, rounds } } }
+    return g
+  }
+  const run = (g: ReturnType<typeof stand>, ms: number) => extendWhileSparse(g as unknown as Probe, () => Effect.andThen(Effect.sleep(`${ms} millis`), Effect.sync(() => { g.left-- })))
+  // (not sparse: no round, nothing said)
+  const none = stand(0, 100, 0.5, 30)
+  yield* run(none, 1)
+  assert.equal(none.said, undefined, `a probe not sparse was extended: ${JSON.stringify(none.said)}`)
+  // (sparse for 3 rounds, its cap far: 3 rounds, said)
+  const three = stand(3, 10, 0.8, 30)
+  yield* run(three, 5)
+  assert.equal(three.said?.rounds, 3, `a probe sparse for 3 rounds was extended ${three.said?.rounds} round(s)`)
+  // (never a verdict: stopped at its cap, 2 (needed − e) slots, ρ at the top of its band)
+  const e = 20, rho = 0.8, slot = 0.2
+  const top = Math.min(0.95, rho + 2 * Math.sqrt(rho * (1 - rho) / e)), cap = 2 * Math.max(0, samplesNeeded(top) - e) * slot
+  assert.ok(cap > 20 && cap < 2000, `the stand-in's cap is ${cap} ms`)
+  const never = stand(1e9, e, rho, slot)
+  const t0 = performance.now()
+  // (bounded here: past its cap by a second, the extension is cut off, and the check fails in its words)
+  yield* Effect.timeoutOption(run(never, 10), `${Math.round(cap + 1000)} millis`)
+  const took = performance.now() - t0
+  assert.ok(never.said !== undefined && took >= cap && took < cap + 10 + 200, `a probe never giving a verdict ran ${Math.round(took)} ms, its cap ${Math.round(cap)} ms (${never.said?.rounds} rounds)`)
+  return `none when not sparse; 3 rounds for 3; stopped at its cap of ${Math.round(cap)} ms after ${never.said!.rounds} rounds`
 }))
 
 process.exit(failed ? 1 : 0)

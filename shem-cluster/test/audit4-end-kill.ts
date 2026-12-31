@@ -25,7 +25,7 @@ import { DEADLINE, type Heard, watch } from "./ticket27-diagnose.js"
 import { portBlock } from "./ports.js"
 import { shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
-import { endOf, K_ALL, K_CALL, K_SHARE, probe, report, within, wordsSafety } from "./gates.js"
+import { endOf, extendWhileSparse, K_ALL, K_CALL, K_SHARE, probe, report, within, wordsSafety } from "./gates.js"
 
 const CALLS = 12
 const WORDS = ["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8"]
@@ -48,16 +48,23 @@ const body = Effect.gen(function* () {
   const scope = yield* Scope.make()
   const hosted = yield* Layer.buildWithScope(ShemCluster.host({ actors: [sender], functions: recv, sqlite, runner: { port: base } }) as never, scope)
   yield* shardsShared(sqlite, [0, 1, 2].map((i) => `localhost:${base + i}`), () => gauge.gate(90_000, K_SHARE))   // (the three runners share the shards)
-  const fibers: Array<Fiber.Fiber<void>> = []
-  for (let i = 0; i < CALLS; i++) {
-    const h: Heard = { what: `Sender s${i}.send`, elements: [] }
-    heard.push(h)
-    watch(h, [`arg:{"k":"s${i}"}`], sqlite, children, () => gauge.gate(DEADLINE, K_CALL))
-    const call = Actor.client(Sender)({ k: `s${i}` }).send({ words: WORDS }) as unknown as Effect.Effect<string>
-    fibers.push(Effect.runFork(Effect.provide(Effect.flatMap(Effect.exit(within(call, () => gauge.gate(90_000, K_CALL))),
-      (x) => Effect.sync(() => { h.end = endOf(x) })), hosted as never) as Effect.Effect<void>))
+  // (the calls, each heard and judged; \`issue(tag)\` makes CALLS of them, keyed \`<tag><i>\`)
+  const issue = (tag: string) => {
+    const made: Array<Fiber.Fiber<void>> = []
+    for (let i = 0; i < CALLS; i++) {
+      const h: Heard = { what: `Sender ${tag}${i}.send`, elements: [] }
+      heard.push(h)
+      watch(h, [`arg:{"k":"${tag}${i}"}`], sqlite, children, () => gauge.gate(DEADLINE, K_CALL))
+      const call = Actor.client(Sender)({ k: `${tag}${i}` }).send({ words: WORDS }) as unknown as Effect.Effect<string>
+      made.push(Effect.runFork(Effect.provide(Effect.flatMap(Effect.exit(within(call, () => gauge.gate(90_000, K_CALL))),
+        (x) => Effect.sync(() => { h.end = endOf(x) })), hosted as never) as Effect.Effect<void>))
+    }
+    return made
   }
+  const fibers: Array<Fiber.Fiber<void>> = issue("s")
   for (const f of fibers) yield* Fiber.await(f)
+  // (too sparse for a verdict: more of the same calls, no kill, while it is and under its cap, ticket 313)
+  yield* extendWhileSparse(gauge, (n) => Effect.gen(function* () { for (const f of issue(`x${n}-`)) yield* Fiber.await(f) }))
   yield* Scope.close(scope, Exit.void)
   for (const h of heard) console.log(`# ${h.what} -> ${h.end}`)
   // (the control: a child refused a run's end, and died)

@@ -38,7 +38,7 @@ import { shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
 import { atKill, type AtKill, logAnswers } from "./ticket27-answers.js"
 import { forwardedSafety } from "./forwarded-safety.js"
-import { endOf, K_ALL, K_CALL, K_FIRST, K_SHARE, probe, report, runsSafety, unanswered, until, within } from "./gates.js"
+import { endOf, extendWhileSparse, K_ALL, K_CALL, K_FIRST, K_SHARE, probe, report, runsSafety, unanswered, until, within } from "./gates.js"
 
 let failed = false
 const dir = tempDir(join(tmpdir(), "shem-cluster-ticket27-"))
@@ -74,8 +74,12 @@ const body = Effect.gen(function* () {
     fibers.push(Effect.runFork(Effect.provide(Effect.flatMap(Effect.exit(within(Ch.runForEach(call as never, (e: string) => Effect.sync(() => { h.elements.push(e) })), () => gauge.gate(120_000, K_CALL))),
       (x) => Effect.sync(() => { h.end = endOf(x) })), ctx as never) as Effect.Effect<void>))
   }
-  for (let i = 0; i < 8; i++) listen(`Fn.client(Stream) c${i}`, [`"call":"c${i}"`], Fn.client(Stream)({ call: `c${i}` }) as never)
-  for (let i = 0; i < 8; i++) listen(`Fwd a${i}.relay`, [`arg:{"k":"a${i}"}`], Actor.client(Fwd)({ k: `a${i}` }).relay({ call: `a${i}` }) as never)
+  // (the calls: \`issue(c, a)\` makes 8 of each kind, keyed \`<c><i>\` and \`<a><i>\`)
+  const issue = (c: string, a: string) => {
+    for (let i = 0; i < 8; i++) listen(`Fn.client(Stream) ${c}${i}`, [`"call":"${c}${i}"`], Fn.client(Stream)({ call: `${c}${i}` }) as never)
+    for (let i = 0; i < 8; i++) listen(`Fwd ${a}${i}.relay`, [`arg:{"k":"${a}${i}"}`], Actor.client(Fwd)({ k: `${a}${i}` }).relay({ call: `${a}${i}` }) as never)
+  }
+  issue("c", "a")
   // (once every call has an element, the child runner running most of them dies)
   const first = yield* until(() => !heard.some((h) => h.elements.length === 0 && h.end === undefined), () => gauge.gate(10_000, K_FIRST))
   // (a call with no element at its gate: what the file holds for the first such, so the miss shows where it waits)
@@ -103,6 +107,8 @@ const body = Effect.gen(function* () {
   account = atKill(sqlite, victim.name, killedAt)
   console.log(`# ${account.summary}`)
   for (const f of fibers) yield* Fiber.await(f)
+  // (too sparse for a verdict: more of the same calls, no kill, while it is and under its cap, ticket 313)
+  yield* extendWhileSparse(gauge, (n) => Effect.gen(function* () { const from = fibers.length; issue(`xc${n}-`, `xa${n}-`); for (const f of fibers.slice(from)) yield* Fiber.await(f) }))
   yield* Scope.close(scope, Exit.void)
   console.log(`# killed ${victim.name} with ${cut.length} call(s) running there: ${cut.join(", ")}`)
   for (const h of heard) console.log(`# ${h.what}: ${h.elements.join(" ")} -> ${h.end}`)

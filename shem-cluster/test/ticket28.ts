@@ -26,7 +26,7 @@ import { DEADLINE, type Heard, watch } from "./ticket27-diagnose.js"
 import { portBlock } from "./ports.js"
 import { shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
-import { endOf, K_ALL, K_CALL, K_FIRST, K_SHARE, probe, report, until, within, wordsSafety } from "./gates.js"
+import { endOf, extendWhileSparse, K_ALL, K_CALL, K_FIRST, K_SHARE, probe, report, until, within, wordsSafety } from "./gates.js"
 
 const CALLS = 12
 const WORDS = ["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8"]
@@ -59,15 +59,20 @@ const body = Effect.gen(function* () {
   const scope = yield* Scope.make()
   const hosted = yield* Layer.buildWithScope(ShemCluster.host({ actors: [sender], functions: recv, sqlite, runner: { port: base } }) as never, scope)
   yield* shardsShared(sqlite, [0, 1, 2].map((i) => `localhost:${base + i}`), () => gauge.gate(90_000, K_SHARE))   // (the three runners share the shards)
-  const fibers: Array<Fiber.Fiber<void>> = []
-  for (let i = 0; i < CALLS; i++) {
-    const h: Heard = { what: `Sender s${i}.send`, elements: [] }
-    heard.push(h)
-    watch(h, [`arg:{"k":"s${i}"}`], sqlite, children, () => gauge.gate(DEADLINE, K_CALL))
-    const call = Actor.client(Sender)({ k: `s${i}` }).send({ words: WORDS }) as unknown as Effect.Effect<string>
-    fibers.push(Effect.runFork(Effect.provide(Effect.flatMap(Effect.exit(within(call, () => gauge.gate(90_000, K_CALL))),
-      (x) => Effect.sync(() => { h.end = endOf(x) })), hosted as never) as Effect.Effect<void>))
+  // (the calls, each heard and judged; \`issue(tag)\` makes CALLS of them, keyed \`<tag><i>\`)
+  const issue = (tag: string) => {
+    const made: Array<Fiber.Fiber<void>> = []
+    for (let i = 0; i < CALLS; i++) {
+      const h: Heard = { what: `Sender ${tag}${i}.send`, elements: [] }
+      heard.push(h)
+      watch(h, [`arg:{"k":"${tag}${i}"}`], sqlite, children, () => gauge.gate(DEADLINE, K_CALL))
+      const call = Actor.client(Sender)({ k: `${tag}${i}` }).send({ words: WORDS }) as unknown as Effect.Effect<string>
+      made.push(Effect.runFork(Effect.provide(Effect.flatMap(Effect.exit(within(call, () => gauge.gate(90_000, K_CALL))),
+        (x) => Effect.sync(() => { h.end = endOf(x) })), hosted as never) as Effect.Effect<void>))
+    }
+    return made
   }
+  const fibers: Array<Fiber.Fiber<void>> = issue("s")
   // (once a child's runs have taken three words, and none has taken them all, the child with the most such runs dies)
   const partway = (name: string) => [...taken(children.find((c) => c.name === name)!.log).values()].filter((w) => w.length >= 3 && w.length < WORDS.length).length
   const first = yield* until(() => partway("r1") + partway("r2") > 0, () => gauge.gate(4000, K_FIRST))
@@ -78,6 +83,8 @@ const body = Effect.gen(function* () {
   assert.ok(cut.length > 0, "the control: no run on a child had taken some words, and not all, when it was killed")
   console.log(`# killed ${victim.name} with ${cut.length} run(s) partway: ${cut.map(([r, w]) => `${r} took ${w.join(",")}`).join("; ")}`)
   for (const f of fibers) yield* Fiber.await(f)
+  // (too sparse for a verdict: more of the same calls, no kill, while it is and under its cap, ticket 313)
+  yield* extendWhileSparse(gauge, (n) => Effect.gen(function* () { for (const f of issue(`x${n}-`)) yield* Fiber.await(f) }))
   yield* Scope.close(scope, Exit.void)
   for (const h of heard) console.log(`# ${h.what} -> ${h.end}`)
   const wrong: Array<string> = []

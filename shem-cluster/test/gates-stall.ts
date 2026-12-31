@@ -21,7 +21,8 @@ const MISS = "liveness: missed at ρ 0.31, h 51.2 ms, C 19.5 commits/s, Q 2147 m
 /** A probe that missed its gate at no saturation, its window from `began`. */
 const standIn = (began: number) => ({
   summary: () => "GS1's stand-in probe", sparse: () => false, saturated: () => false, why: () => MISS,
-  worst: () => 2221, iteration: () => 3866, state: () => MISS.slice("liveness: missed at ".length), began: () => began
+  worst: () => 2221, iteration: () => 3866, state: () => MISS.slice("liveness: missed at ".length), began: () => began,
+  own: () => "its own holds: none"
 }) as unknown as Probe
 /** `report`'s liveness line for a run cut off at its gate on `gauge`, its output kept from the runner's count. */
 const livenessLine = (gauge: Probe) => {

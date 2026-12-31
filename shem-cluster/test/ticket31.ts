@@ -44,7 +44,7 @@ import { portBlock } from "./ports.js"
 import { shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
 import { forwardedSafety } from "./forwarded-safety.js"
-import { endOf, K_ALL, K_CALL, K_FIRST, K_SETTLE, K_SHARE, probe, report, runsSafety, unanswered, until, within } from "./gates.js"
+import { endOf, extendWhileSparse, K_ALL, K_CALL, K_FIRST, K_SETTLE, K_SHARE, probe, report, runsSafety, unanswered, until, within } from "./gates.js"
 
 let failed = false
 const dir = tempDir(join(tmpdir(), "shem-cluster-ticket31-"))
@@ -97,7 +97,9 @@ const body = Effect.gen(function* () {
     fibers.push(Effect.runFork(Effect.provide(Effect.flatMap(Effect.exit(within(Ch.runForEach(call as never, (e: string) => Effect.sync(() => { h.elements.push(e) })), () => gauge.gate(120_000, K_CALL))),
       (x) => Effect.sync(() => { h.end = endOf(x) })), ctx as never) as Effect.Effect<void>))
   }
-  for (let i = 0; i < 24; i++) listen(`Fwd a${i}.relay`, [`arg:{"k":"a${i}"}`], Actor.client(Fwd)({ k: `a${i}` }).relay({ call: `a${i}` }) as never)
+  // (the calls: \`issue(a)\` makes 24, keyed \`<a><i>\`)
+  const issue = (a: string) => { for (let i = 0; i < 24; i++) listen(`Fwd ${a}${i}.relay`, [`arg:{"k":"${a}${i}"}`], Actor.client(Fwd)({ k: `${a}${i}` }).relay({ call: `${a}${i}` }) as never) }
+  issue("a")
   // (once every call has an element, the child runner running most of them dies)
   const first = yield* until(() => !heard.some((h) => h.elements.length === 0 && h.end === undefined), () => gauge.gate(10_000, K_FIRST))
   assert.ok(first.done, `the control: some calls had no element ${Math.round(first.ms)} ms after they began (${heard.filter((h) => h.elements.length === 0 && h.end === undefined).map((h) => h.what).join(", ")})`)
@@ -107,6 +109,9 @@ const body = Effect.gen(function* () {
   assert.ok(cut.length > 0, `the control: no call ran on a child runner (${heard.map((h) => h.elements[0]).join(", ")})`)
   victim.proc.kill("SIGKILL")
   for (const f of fibers) yield* Fiber.await(f)
+  // (too sparse for a verdict: more of the same calls, no kill, while it is and under its cap, ticket 313; before the
+  // settle check, so their runs settle too)
+  yield* extendWhileSparse(gauge, (n) => Effect.gen(function* () { const from = fibers.length; issue(`x${n}-`); for (const f of fibers.slice(from)) yield* Fiber.await(f) }))
   // (every run here ended or stopped, and the calls' entities settled: checked before this runner stops, which would
   // interrupt a run left holding)
   const local = () => runs().filter((r) => r.runner === "r0")

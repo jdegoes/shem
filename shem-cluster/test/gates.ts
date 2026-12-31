@@ -154,7 +154,10 @@ export const W_MAX = 15_000
 /** One sample of the lock: whether it was held (1) or not (0), and for a probe made then, its latency (asking to its
  *  commit's end) and its hold (taking the lock to its commit's end); a sample taken while a probe still waits has
  *  neither. */
-export interface Sample { readonly latency?: number; readonly hold?: number; readonly busy: number }
+/** A sample of the lock: held (`busy`), its probe commit's latency and hold if it made one, and its weight `w`, the
+ *  length of the slot it was taken in (none: 1, equal slots), so that slots of unequal length (`probe`, densified
+ *  while too sparse) still give an unbiased occupancy. */
+export interface Sample { readonly latency?: number; readonly hold?: number; readonly busy: number; readonly w?: number }
 /** One of the probe's commits, as it asked for the lock: when it began asking and when it took it (epoch ms), the most
  *  its retry timers fired past the delay each asked for (the scheduler's lag), and its longest refused ask (ms). */
 export interface Flight { readonly asked: number; readonly took: number; readonly lateBy: number; readonly refused: number }
@@ -180,8 +183,13 @@ export const BAND_FREE = 100
 export const derive = (samples: ReadonlyArray<Sample>, inFlight: number, rate?: Rate, behind = 0) => {
   const n = samples.length
   const made = samples.filter((s) => s.latency !== undefined && s.hold !== undefined)
-  const held = samples.reduce((a, s) => a + s.busy, 0)
-  const rho = n === 0 ? 0 : held / n
+  // (each sample weighs its slot's length: the slots stratify the window, so the weighted fraction held is unbiased
+  // however long each slot was; its variance is the binomial's over the effective number of samples, (Σw)² / Σw², which
+  // is n itself when every slot is as long, ticket 313)
+  const weight = samples.reduce((a, s) => a + (s.w ?? 1), 0)
+  const held = samples.reduce((a, s) => a + s.busy * (s.w ?? 1), 0)
+  const effective = n === 0 ? 0 : weight * weight / samples.reduce((a, s) => a + (s.w ?? 1) ** 2, 0)
+  const rho = n === 0 ? 0 : held / weight
   const own = made.length === 0 ? 0 : made.reduce((a, s) => a + s.hold!, 0) / made.length
   const m = made.length === 0 ? 0 : made.reduce((a, s) => a + s.latency!, 0) / made.length
   const service = (r: number) => rate !== undefined && rate.commits > 0 && r > 0 ? r * rate.ms / rate.commits : own
@@ -191,7 +199,8 @@ export const derive = (samples: ReadonlyArray<Sample>, inFlight: number, rate?: 
   const saturated = n > 0 && expected >= W_MAX
   const l = Math.max(expected, inFlight)
   const hung = inFlight >= W_MAX
-  const mid = (held + 0.5) / (n + 1), spread = n === 0 ? 1 : 2 * Math.sqrt(mid * (1 - mid) / n)
+  const half = n === 0 ? 1 : weight / n
+  const mid = (held + 0.5 * half) / (weight + half), spread = n === 0 ? 1 : 2 * Math.sqrt(mid * (1 - mid) / effective)
   const low = Math.min(at(Math.max(0, mid - spread)), W_MAX), high = Math.min(at(Math.min(1, mid + spread)), W_MAX)
   const sparse = !hung && (n === 0 || high - low > Math.max(low, BAND_FREE))
   const fmt = (ms: number) => Number.isFinite(ms) ? `${Math.round(ms)} ms` : "unbounded"
@@ -315,7 +324,33 @@ export const loopReads = (path: string): (() => ReadonlyArray<LoopRead>) & { rea
 }
 
 /** The probe of `sqlite`'s write lock, and of its runners' read loops (`accountLoops`), from now until this process exits. */
-export const probe = (sqlite: string, slot = 200, early = 3) => {
+/** The most the probe's own cost may move what it measures, as a fraction (ticket 313): a tenth of the precision the
+ *  verdict needs, which takes the bound to within a factor of 2 (\`sparse\`). Its own commits add to the occupancy it
+ *  measures, and its spin to each sample's time takes a core from the processes it measures. */
+export const PROBE_SHARE = 0.1
+/**
+ * The storage probe of \`sqlite\` (see the top of this file): a sample in each slot, \`slot\` ms at first. With
+ * \`densify\` (the default), while its samples are too few for a verdict (\`sparse\`) the test halves the slot, and once
+ * they are enough it doubles it back, never past \`slot\`: it samples until its estimate is tight enough to judge the
+ * bound, not a fixed count (ticket 313: a run too short for 200 ms slots gave no verdict, and failed its file). Each
+ * sample weighs its slot's length (\`derive\`).
+ *
+ * The shortest slot is the probe's own cost over \`PROBE_SHARE\`, measured as it runs, so the probe never moves what it
+ * measures by more than that share:
+ * - the lock: a sample that finds the lock free makes a commit, holding it \`H\` (the probe's own hold, measured), and
+ *   one finds it free a fraction \`1 − ρ\` of the time, so at slots of \`s\` the probe holds the lock \`(1 − ρ) H / s\` of
+ *   the time; through \`h / (1 − ρ)\` that raises a commit's expected wait by the fraction \`H / s\`, whatever ρ is.
+ *   So \`s ≥ H / PROBE_SHARE\`;
+ * - the CPU: each sample spins its last \`EARLY\` ms to its time (the timers' lateness measured, \`margin\`), a share
+ *   \`EARLY / s\` of a core. So \`s ≥ EARLY / PROBE_SHARE\`.
+ * The probe's own share of the lock, and what it moved E by, are said with the verdict (\`own\`), so a run where the
+ * probe weighed on the file says so.
+ */
+export const probe = (sqlite: string, slot = 200, early = 3, densify = true) => {
+  // (a densifying probe starts at its floor, its spin over its share: its cost is bounded by its share whatever its
+  // slot, and samples at \`slot\` before densifying weigh up to \`slot / floor\` floor ones, shrinking the effective
+  // number; r313d, load 10 to 13: ticket27 gave no verdict 3 of 3, slots down to 30 ms)
+  const first = densify ? Math.min(slot, early / PROBE_SHARE) : slot
   let worst = 0
   let since: number | undefined
   const samples: Array<number> = []
@@ -365,32 +400,38 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
     // (samples whose timer fired late while the probe asked, decided once it has the lock: held up to its last ask
     // that found the lock held, not known after)
     const asking = []
-    const held = (due) => process.stdout.write(due <= lastHeld || due >= took ? "b\\n" : "l\\n")
+    const held = (due, w) => process.stdout.write(due <= lastHeld || due >= took ? "b " + w + "\\n" : "l\\n")
     const start = performance.now()
     process.stdout.write("t " + (performance.timeOrigin + start) + "\\n")
-    let slots = 0
+    // (slots of \`cur\` ms, \`${first}\` at first (its floor, densifying, else \`${slot}\`); the test shortens them while the samples are too few for a verdict, and
+    // lengthens them back once they are enough, \`d <ms>\` on the probe's input, ticket 313. \`edge\` is where the slot
+    // being sampled began, \`w\` its length: each sample says its slot's length, its weight)
+    let cur = ${first}, edge = start, w = ${first}, flightW = ${first}
+    process.stdin.setEncoding("utf8")
+    process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) { const m = /^d ([0-9.]+)$/.exec(l); if (m) cur = Number(m[1]) } })
     // (the margin from the timers' lateness measured: the latest of the last 100 firings past their set time, and
     // 1 ms more, at least ${early} ms and at most a quarter of a slot. A fixed 3 ms left a sample late whenever its
     // timer was 3 ms late, as under load it is; and the samples left late are not the others' like: GD6 dropping 63%
     // of them read ρ low, z -0.6 over 12 runs)
     const lateness = [], LATE = 0.05
     let EARLY = ${early}
-    const margin = (ms) => { lateness.push(ms); if (lateness.length > 100) lateness.shift(); EARLY = Math.min(${slot} / 4, Math.max(${early}, Math.max(...lateness) + 1)) }
+    const margin = (ms) => { lateness.push(ms); if (lateness.length > 100) lateness.shift(); EARLY = Math.min(cur / 4, Math.max(${early}, Math.max(...lateness) + 1)) }
     const until = (due) => { while (performance.now() < due) { /* (to the sample's own time) */ } }
     const at = (due) => {
       const set = Math.max(due - EARLY, performance.now())
       setTimeout(() => { margin(performance.now() - set); until(due); fire(due) }, set - performance.now())
     }
-    const next = () => at(start + slots * ${slot} + Math.random() * ${slot})
+    const next = () => at(edge + Math.random() * w)
     const fire = (due) => {
       for (;;) {
         const onTime = performance.now() - due <= LATE
-        if (inFlight && due >= flightStart) { if (!onTime) asking.push(due); else process.stdout.write(take() ? "k\\n" : "b\\n") }
-        else if (due >= flightStart && due <= flightEnd) held(due)
-        else if (onTime) once()
+        if (inFlight && due >= flightStart) { if (!onTime) asking.push([due, w]); else process.stdout.write(take() ? "k " + w + "\\n" : "b " + w + "\\n") }
+        else if (due >= flightStart && due <= flightEnd) held(due, w)
+        else if (onTime) { flightW = w; once() }
         else process.stdout.write("l\\n")
-        slots++
-        const following = start + slots * ${slot} + Math.random() * ${slot}
+        edge += w
+        w = cur
+        const following = edge + Math.random() * w
         if (following - EARLY > performance.now()) { at(following); return }
         until(following)
         due = following
@@ -414,10 +455,10 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
       const end = performance.now()
       inFlight = false
       flightEnd = end
-      for (const due of asking.splice(0)) held(due)
+      for (const [due, dw] of asking.splice(0)) held(due, dw)
       // (and, for a check of its asking, test/gates-derive.ts GD3: when it asked and took the lock (epoch ms), its retry
       // timers' latest lateness past the delay each asked for, and its longest refused ask)
-      process.stdout.write("e " + (end - asked) + " " + (end - took) + " " + busy + " " + (performance.timeOrigin + asked) + " " + (performance.timeOrigin + took) + " " + lateBy + " " + refused + "\\n")
+      process.stdout.write("e " + (end - asked) + " " + (end - took) + " " + busy + " " + (performance.timeOrigin + asked) + " " + (performance.timeOrigin + took) + " " + lateBy + " " + refused + " " + flightW + " " + EARLY + "\\n")
       return true
     }
     const once = () => {
@@ -437,7 +478,7 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
       const attempt = () => { if (mine === flight && inFlight && !take()) after(${ASK_EVERY}, attempt) }
       attempt()
     }
-    next()`], { stdio: ["ignore", "pipe", "inherit"] })
+    next()`], { stdio: ["pipe", "pipe", "inherit"] })
   child.unref()
   ;(child.stdout as unknown as { unref?: () => void }).unref?.()
   process.on("exit", () => { if (child.exitCode === null) child.kill("SIGKILL") })
@@ -451,12 +492,13 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
       if (l === "s") since = performance.now()
       else if (l.startsWith("t ")) slotsFrom = Number(l.slice(2))
       else if (l === "l") late++
-      else if (l === "b") probes.push({ busy: 1 })
-      else if (l === "k") probes.push({ busy: 0 })
+      else if (l.startsWith("b ")) probes.push({ busy: 1, w: Number(l.slice(2)) })
+      else if (l.startsWith("k ")) probes.push({ busy: 0, w: Number(l.slice(2)) })
       else if (l.startsWith("e ")) {
-        const [ms, hold, busy, asked, took, lateBy, refused] = l.slice(2).split(" ").map(Number) as [number, number, number, number, number, number, number]
+        const [ms, hold, busy, asked, took, lateBy, refused, w, early] = l.slice(2).split(" ").map(Number) as [number, number, number, number, number, number, number, number, number]
+        spin = early
         samples.push(ms); worst = Math.max(worst, ms); since = undefined
-        probes.push({ latency: ms, hold, busy })
+        probes.push({ latency: ms, hold, busy, w })
         flights.push({ asked, took, lateBy, refused })
       }
     }
@@ -466,11 +508,44 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
   // (read every 100 ms as well: a checkpoint's restart writes the log again from its start, over frames not yet read)
   setInterval(wal, 100).unref()
   const began = performance.now()
+  // (the slot steered: halved while too sparse, down to the probe's own cost over its share, doubled back once not,
+  // up to \`slot\`; checked once a \`slot\`, ticket 313)
+  let cur = first, densest = first, spin = early
+  let extension: { ms: number; rounds: number } | undefined
+  // (the probe's own hold from its last 32 commits, so its floor rises as its holds grow under load: from all of them it
+  // lagged, and ticket27's probe moved E 17.8%, over its share, r313d)
+  const ownHold = () => { const made = probes.filter((x) => x.hold !== undefined).slice(-32); return made.length === 0 ? 0 : made.reduce((a, x) => a + x.hold!, 0) / made.length }
+  const floor = () => Math.min(slot, Math.max(ownHold() / PROBE_SHARE, spin / PROBE_SHARE))
+  const steer = setInterval(() => {
+    if (!densify || child.exitCode !== null) return
+    const next = now().sparse ? Math.max(floor(), cur / 2) : Math.min(slot, cur * 2)
+    if (Math.abs(next - cur) < 0.5) return
+    cur = next
+    densest = Math.min(densest, cur)
+    try { child.stdin!.write(`d ${cur.toFixed(1)}\n`) } catch { /* the probe gone */ }
+  }, slot)
+  steer.unref()
+  ;(child.stdin as unknown as { unref?: () => void }).unref?.()
+  /** The probe's own weight on what it measures: its share of the lock's time, and how far that moved E (\`H / s\` at
+   *  the slots it used, at most \`PROBE_SHARE\` by its floor), and its shortest slot. */
+  const own = () => {
+    const window = performance.now() - began
+    const mine = window > 0 ? probes.reduce((a, x) => a + (x.hold ?? 0), 0) / window : 0
+    const rho = now().rho
+    const moved = rho < 1 ? mine / (1 - rho) : 0
+    return `the probe's own holds ${(100 * mine).toFixed(1)}% of the lock's time, moving E ${(100 * moved).toFixed(1)}% (its share ${100 * PROBE_SHARE}%), its slots down to ${Math.round(densest)} ms${extension === undefined ? "" : `; its span extended ${Math.round(extension.ms)} ms by ${extension.rounds} round(s) of the test's calls while too sparse`}`
+  }
   const loops = loopReads(sqlite + LOOPS_SUFFIX)
   const now = () => { loops(); return derive(probes, inFlight(), { commits: wal(), ms: performance.now() - began }, behindQueue(loops.waits)) }
   const iteration = () => loopIteration(loops())
   const stepOfK = (k: number | Step): Step => typeof k === "number" ? { commits: k, hops: 0 } : k
   return {
+    own,
+    /** The probe's slot now, and its shortest so far (ms). */
+    slot: () => cur,
+    densest: () => densest,
+    /** The shortest slot it may take now: its own hold and its spin, each over \`PROBE_SHARE\`, at most \`slot\`. */
+    floor,
     /** The per-commit bound so far, `L` (ms). */
     worst: () => now().l,
     /** What the probes say of the lock so far (ρ, h, C, E), and why a gate missed now was missed. */
@@ -484,6 +559,11 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
     flights: (): ReadonlyArray<Flight> => flights,
     /** How many samples `ρ` is the fraction of. */
     n: () => probes.length,
+    /** The samples' weights so far, each its slot's length (ms): their sum and the sum of their squares, so
+     *  `derive`'s effective number of samples is \`sum² / sq\` (ticket 313's GD8 derives its window from them). */
+    /** The span its test added while it was too sparse (\`extendWhileSparse\`), and in how many rounds. */
+    extended: (ms: number, rounds: number) => { extension = { ms, rounds } },
+    weights: () => probes.reduce((a, s) => ({ sum: a.sum + (s.w ?? 1), sq: a.sq + (s.w ?? 1) ** 2 }), { sum: 0, sq: 0 }),
     /** When the probe's first slot began (epoch ms), once it has said so: its slots are `slot` ms each from then. */
     slotsFrom: () => slotsFrom,
     /** How many samples were not counted, the lock's state at their time not known: their timer fired too late, or
@@ -517,6 +597,36 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
   }
 }
 export type Probe = ReturnType<typeof probe>
+
+/** The fewest equal samples, a fraction \`rho\` of them held, whose 2σ band \`derive\` reads narrow enough for a verdict. */
+export const samplesNeeded = (rho: number) => {
+  const of = (n: number) => Array.from({ length: n }, (_, i) => i < Math.round(rho * n) ? { busy: 1 } : { latency: 5, hold: 1, busy: 0 })
+  let n = 10
+  while (derive(of(n), 0, { commits: n, ms: n * 100 }).sparse && n < 100_000) n = Math.ceil(n * 1.1)
+  return n
+}
+
+/**
+ * A crash test's span extended while its probe is too sparse for a verdict (ticket 313; the coordinator, 2026-12-29:
+ * "no verdict" never passes). Once the test's scenario is done, while \`gauge.sparse()\`, the test runs \`round(n)\`,
+ * more of its own calls (no kill), and awaits them. The cap, read again before each round and never lowered: the
+ * effective samples still needed, at ρ the top of its 2σ band (the samples needed grow steeply toward ρ 1, and a ρ
+ * read low gave a span too short, GD8 in r313c), over the probe's rate now, one sample a slot, twice (so the band at
+ * the end is 1/√2 of the widest that gives a verdict, not a coin flip at its edge). The span and its rounds are said on
+ * the liveness line (\`own\`). Past the cap the run reports as it is, no verdict.
+ */
+export const extendWhileSparse = <E, R>(gauge: Probe, round: (n: number) => Effect.Effect<void, E, R>) => Effect.gen(function* () {
+  const began = performance.now()
+  let cap = 0, rounds = 0
+  while (gauge.sparse()) {
+    const w = gauge.weights(), effective = w.sq > 0 ? w.sum * w.sum / w.sq : 0, rho = gauge.rho()
+    const top = Math.min(0.95, rho + 2 * Math.sqrt(rho * (1 - rho) / Math.max(1, effective)))
+    cap = Math.max(cap, 2 * Math.max(0, samplesNeeded(top) - effective) * gauge.slot())
+    if (performance.now() - began >= cap) break
+    yield* round(rounds++)
+  }
+  if (rounds > 0) gauge.extended(performance.now() - began, rounds)
+})
 
 /** Marks a step cut off at its gate. */
 export class Gated extends Error {
@@ -562,16 +672,16 @@ export const report = (name: string, safety: ReadonlyArray<string>, exit: Exit.E
   // A control that failed is still said, as a control)
   const gated = !Exit.isSuccess(exit) && String(exit.cause).includes("not done within its gate")
   if (gauge.sparse() && (Exit.isSuccess(exit) || gated)) {
-    console.log(`not ok - ${name}: liveness: no verdict, ${gauge.why()}`)
+    console.log(`not ok - ${name}: liveness: no verdict, ${gauge.why()}; ${gauge.own()}`)
     return true
   }
   // (a run on a saturated storage fails its liveness, though every step met its gate: the lease cannot be kept)
   const live = Exit.isSuccess(exit) && !gauge.saturated()
   // (a plain miss says the storage stall the run logged inside the probe's window, if any, ticket 324)
   const why = withStall(gauge.why(), gauge.began())
-  if (Exit.isSuccess(exit) && !live) console.log(`not ok - ${name}: liveness (${why})`)
-  else if (live) console.log(`ok - ${name}: liveness, within gates of base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms (${gauge.state()})`)
-  else if (!Exit.isSuccess(exit)) console.log(`not ok - ${name}: liveness or a control (gates: base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms; ${why})\n  ${Cause.pretty(exit.cause).split("\n").slice(0, 40).join("\n  ")}`)
+  if (Exit.isSuccess(exit) && !live) console.log(`not ok - ${name}: liveness (${why}; ${gauge.own()})`)
+  else if (live) console.log(`ok - ${name}: liveness, within gates of base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms (${gauge.state()}; ${gauge.own()})`)
+  else if (!Exit.isSuccess(exit)) console.log(`not ok - ${name}: liveness or a control (gates: base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms; ${why}; ${gauge.own()})\n  ${Cause.pretty(exit.cause).split("\n").slice(0, 40).join("\n  ")}`)
   return safety.length > 0 || !live
 }
 
