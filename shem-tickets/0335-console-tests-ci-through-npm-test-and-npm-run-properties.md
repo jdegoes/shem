@@ -134,3 +134,9 @@ machine.
   `npm test` and `npm run properties` passed on macOS and in
   `scripts/linux-test.sh` (ubuntu:24.04, arm64), the two machines' runs
   side by side.
+- 2026-12-30: run 52867631730 (d6d7ec267): `npm test` green on all
+  four runners and both Linux runners fully green. Both macOS runners
+  fail only the web timing walk, at about 100 ms of real frame work
+  (ticket 399, open). The walk now attributes each run's long frames and
+  asserts the tail stays virtualised and coalesced; the fix follows the
+  next run's attribution.

@@ -9,7 +9,7 @@ created: 2026-12-30
 updated: 2026-12-30
 decisions: [714, 936]
 resolution: fixed
-closed_by: null
+closed_by: d6d7ec267
 ---
 
 ## Problem
