@@ -1,14 +1,14 @@
 ---
 id: 406
 title: "Shem: serve the provider's name and the code version to the console"
-state: open
+state: closed
 kind: feature
 area: [http, console]
 assignee: unassigned
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [784, 964]
-resolution: null
+decisions: [784]
+resolution: "Duplicate of tickets 253 (the provider's name) and 258 (the code version)"
 closed_by: null
 ---
 
@@ -46,3 +46,14 @@ shows the connection's name and URL only, on both hosts.
   website document it.
 - The console's header shows the provider and version on both hosts,
   with unit, integration and system tests.
+
+## Log
+
+- 2026-12-30: closed as a duplicate of tickets 253 and 258, on the
+  coordinator's review. Ticket 253's route (S12) lists what a provider
+  serves, and now names the provider too. Ticket 258's host-level running
+  revision (S17) is the application's code version. The header's need is
+  recorded in both, which now list #195 and #339 among the tickets they
+  unblock. Until they land, both hosts' headers show the connection's name
+  and URL and leave the provider and version out, by the map's "Gains with"
+  rule.

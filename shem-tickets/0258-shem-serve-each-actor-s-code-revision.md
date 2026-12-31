@@ -44,9 +44,10 @@ label, recorded with each stored turn, and a host-level running revision.
   starts (never an outside server).
 - With step 3 of the map's "Order to build": #241 and #250 use it; #270's
   seed gains revisions with it, and needs none at first (decision 916).
-- Unblocks (needed by, or a gain for): #198, #202, #209, #214, #225, #226, #234,
-  #270, and on the terminal #344, #347, #353, #358, #369, #370, #376; in Shem,
-  #241, #250.
+- Unblocks (needed by, or a gain for): #195 and #339 (the header's code
+  version, from the host-level running revision), #198, #202, #209, #214,
+  #225, #226, #234, #270, and on the terminal #344, #347, #353, #358, #369,
+  #370, #376; in Shem, #241, #250.
 - Map items: S17 (`research/console-functionality.md`).
 - Mock reference: `console/mocks/web/app.js` over `console/mocks/fixture.js`
   (open `console/mocks/web/index.html` from disk; the mock chip opens its screen
@@ -84,3 +85,6 @@ label, recorded with each stored turn, and a host-level running revision.
 
 - 2026-12-27: blocked on John deciding its semantics (the map's "New Shem
   capabilities": each needs its semantics decided with John before its shape).
+- 2026-12-30: ticket 406, from building #339, asked for the application's
+  code version in the console's header; it is closed as a duplicate, since
+  the host-level running revision here is that version.

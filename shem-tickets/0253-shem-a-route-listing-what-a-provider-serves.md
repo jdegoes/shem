@@ -23,7 +23,8 @@ route for it.
   provider serves: each route or capability of the console's map, served or not,
   with its limits (the map's "What each provider gives without new
   capabilities": for example Cluster's `events` unsupported, with its
-  `instead`), and Shem's version.
+  `instead`), the provider's name (for the frame's header, `shop prod ·
+  SQLite · v14`), and Shem's version.
 - **True by construction:** each provider's answer comes from what its router
   serves, not a hand-kept table.
 
@@ -36,7 +37,8 @@ route for it.
   `code/shem-golem/test.sh`'s `shared` part, on the throwaway server the suite
   starts (never an outside server).
 - Step 5 of the map's "Order to build" (with S7, after S2 to S6).
-- Unblocks (needed by, or a gain for): #197, and on the terminal #343.
+- Unblocks (needed by, or a gain for): #197 and #195 (the header's provider
+  name), and on the terminal #343 and #339.
 - Map items: S12 (`research/console-functionality.md`).
 - Mock reference: `console/mocks/web/app.js` over `console/mocks/fixture.js`
   (open `console/mocks/web/index.html` from disk; the mock chip opens its screen
@@ -73,3 +75,6 @@ route for it.
 
 - 2026-12-27: blocked on John deciding its semantics (the map's "New Shem
   capabilities": each needs its semantics decided with John before its shape).
+- 2026-12-30: ticket 406, from building #339, asked for the provider's
+  name in the console's header; it is closed as a duplicate, and the name
+  joins this route's answer.
