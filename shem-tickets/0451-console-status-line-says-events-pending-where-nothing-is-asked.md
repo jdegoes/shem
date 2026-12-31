@@ -24,9 +24,9 @@ records that state, and ticket 450's wait exempts Connect for it.
 `…` means "still asking". Here nothing is being asked, so the status
 line states something false.
 
-Unverified: whether the web footer, which uses the same
-`capabilitiesOf`, shows the same on any web screen that opens no
-stream. The walk below finds out.
+Both front ends draw this line through `statusBarOf` in the same file,
+so the web footer can show the same. Unverified: which web screens, if
+any, open no events stream. The walk below finds out.
 
 ## Expected
 
