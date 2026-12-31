@@ -1,0 +1,68 @@
+// Ticket 417, system: the web's loading and connecting frames in a browser, over the fixture and the real
+// `shem console --web`. Each case opens the console (its session), then holds the reads it names at the network
+// (`page.route`) and loads its page: the words that say what it waits on are drawn, and the region waiting is
+// `aria-busy`. Then the reads are let through: the answer replaces the words, and nothing is busy once the page is
+// quiet (ticket 411's own signal). test/integration/loading.test.ts has the same frames over TestHost, both hosts.
+import { afterAll, beforeAll, describe, it } from "vitest"
+import type { Browser, Page } from "playwright"
+import { copy } from "../../../src/core/copy.ts"
+import { launch, quiet, type Servers, startServers, trackedPage } from "./walk.ts"
+
+let servers: Servers, browser: Browser
+beforeAll(async () => {
+  servers = await startServers()
+  browser = await launch()
+}, 180_000)
+afterAll(async () => { await browser?.close(); await servers?.stop() }, 60_000)
+
+const LISTS = /\/connections\/local\/shem\/(counter|cart)\?/
+/** The page at `path`, opened in a fresh session with the reads `hold` matches held until `release`. */
+const opened = async (path: string, hold: RegExp): Promise<{ readonly page: Page; readonly release: () => void }> => {
+  const page = await trackedPage(browser)
+  await page.goto(servers.web.url)
+  await quiet(page)
+  let release!: () => void
+  const held = new Promise<void>((go) => { release = go })
+  await page.route(hold, async (route) => { await held; await route.continue() })
+  await page.goto(`${servers.web.origin}${path}`)
+  return { page, release }
+}
+const keyOf = (type: string) => (JSON.parse(servers.dev.shem(["actors", type, "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors[0]!.key
+
+/** The frame's words and its region busy while held; then the answer, the words gone, and nothing busy. */
+const frame = async (path: string, hold: RegExp, words: string, busy: string, answered: string | RegExp) => {
+  const { page, release } = await opened(path, hold)
+  try {
+    await page.getByText(words, { exact: false }).first().waitFor({ timeout: 10_000 })
+    await page.locator(`${busy}[aria-busy="true"]`).first().waitFor({ timeout: 10_000 })
+    release()
+    await quiet(page)
+    await page.getByText(answered).first().waitFor({ timeout: 10_000 })
+    await page.getByText(words, { exact: false }).waitFor({ state: "detached", timeout: 10_000 })
+    await page.locator('[aria-busy="true"]').waitFor({ state: "detached", timeout: 10_000 })
+  } finally { release(); await page.context().close() }
+}
+
+describe("the web's loading frames in a browser (#417)", () => {
+  it("the list held: Loading actors…, its section busy; then the actors", async () => {
+    await frame("/?connection=local", LISTS, copy.list.loading, "section", /5 actors/)
+  }, 60_000)
+
+  it("the first reads held: ◌ connecting; then ● live", async () => {
+    await frame("/?connection=local", LISTS, copy.frame.live.connecting, "section", copy.frame.live.live)
+  }, 60_000)
+
+  it("the counts held: the sidebar's entries counting, the sidebar busy; then the counts", async () => {
+    await frame("/?connection=local", LISTS, `counter${copy.frame.counting}`, "aside", "counter")
+  }, 60_000)
+
+  it("an actor's read held: Loading the actor…, its section busy; then its state", async () => {
+    const key = keyOf("cart")
+    await frame(`/actors/cart/${encodeURIComponent(key)}?connection=local`, new RegExp(`/connections/local/shem/cart/${encodeURIComponent(key).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+      copy.detail.loading, "section", /owner-/)
+  }, 60_000)
+
+  it("Overview's counts held: Counting actors…; then the counts", async () => {
+    await frame("/overview?connection=local", LISTS, copy.overview.types.loading, "aside", copy.overview.types.title)
+  }, 60_000)
+})

@@ -1,14 +1,14 @@
 ---
 id: 417
 title: "Console tests: no test over a real server asserts a loading or connecting frame"
-state: open
+state: closed
 kind: bug
 area: [console, tests]
-assignee: race agent (console-races), after ticket 416
+assignee: agent
 created: 2026-12-31
 updated: 2026-12-31
 decisions: []
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -58,3 +58,66 @@ covers both hosts.
 
 - 2026-12-31: filed from ticket 416's sweep. It depends on 416 and is
   assigned to the race agent after 416.
+- 2026-12-31: the frames. The guide promises loading in general
+  ("Loading: skeletons that say what they wait on", States every screen
+  handles), so the list is every loading frame the console draws, from
+  `src/core/copy.ts`. Each has a case in
+  `test/integration/loading.test.ts`, over `shem dev`: the terminal
+  over its own client Layer, the web through the backend with a
+  session's cookie.
+
+  | Frame | Copy | Terminal | Web |
+  | --- | --- | --- | --- |
+  | `◌ connecting` | `frame.live.connecting` | yes | yes |
+  | `Loading actors…` | `list.loading` | yes | yes |
+  | `Loading the actor…` | `detail.loading` | yes | yes |
+  | `Waiting for the actors.` | gallery `stateDetail` | yes | none |
+  | the counting `…` | `frame.counting` | none | yes |
+  | `Counting actors…` | `overview.types.loading` | none | yes |
+  | `Reading a page of actors…` | `query.loading` | harness | harness |
+
+  The terminal has no sidebar, and draws Overview's pending line only
+  (#344). The gallery is the terminal's own. The query bar is a core
+  Logic that no screen mounts yet, so the harness draws it on both
+  hosts. The Events tail's "Waiting for the first event" is its empty
+  state, not a loading frame. The web Overview's loading card also has
+  a walk (`overview.walk.ts`, "loading").
+- 2026-12-31: each case holds the fetches it names behind a gate, makes
+  its play with `overIo(make, { first: "in-flight" })`, and reads the
+  loading frame through `inFlight` after a bare settle. It then opens
+  the gate, waits on `settledIo`, and reads the answered frame through
+  the guarded play, with the loading frame gone. The gallery is the
+  exception: its status page shows every state's sample, so there the
+  check is that the gallery is absent while loading and drawn after.
+  The 11 cases pass (exit 0).
+- 2026-12-31: planted away. With each frame replaced by nothing where
+  it is drawn (`screens.ts`, `frame.ts`, `overview.ts`, `gallery.ts`,
+  `query-bar.ts`), 9 of the 11 failed. The two `◌ connecting` cases
+  still passed, because the header's connection word
+  (`connectionWord`) draws the same text beside the live word. With
+  that one planted away too, both failed ("nothing matches"). With the
+  plant reverted, all 11 pass.
+- 2026-12-31: the web's frames in a browser (`loading.walk.ts`), over
+  the fixture and the real `shem console --web`. Each case opens the
+  console for its session, holds the reads it names at the network
+  (`page.route`, so every run holds them, not only a late one), and
+  loads its page. It waits for the frame's words and for its region
+  `aria-busy`: the list's section, the sidebar, the actor's section.
+  It then lets the reads through, waits on `quiet` (ticket 411), and
+  sees the answer, with the words gone and no region busy. Five
+  cases: `Loading actors…`, `◌ connecting`, the sidebar's counting,
+  `Loading the actor…`, and Overview's `Counting actors…`. They pass 5
+  of 5 (exit 0). With the words planted away, all 5 failed. With only
+  `aria-busy` planted away, words intact, all 5 failed too. With the
+  plants reverted, all 5 pass.
+- 2026-12-31: merged with ticket 202, the web actor detail
+  (ffbc64c54). The web's actor view now draws from
+  `src/core/actor-screen.ts`, where `Loading the actor…` is the
+  placeholder while the read is out. Its section's `aria-busy` now
+  follows that placeholder. `screens.ts`'s line now draws only the
+  terminal's. The cases needed no change: on the merge
+  `loading.test.ts` passes 11 of 11 and `loading.walk.ts` 5 of 5. To
+  check the planted evidence still holds, `actor-screen.ts`'s
+  placeholder was planted away. Both web actor cases failed, the
+  play's and the walk's, while the terminal's still passed, as it
+  draws from `screens.ts`. Reverted.
