@@ -25,7 +25,7 @@ import { TuiFirstRun } from "../../../src/tui/first-run.ts"
 import { userFile } from "../../../src/tui/store.ts"
 import { TuiConsole } from "../../../src/tui/views.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
-import { settledIo } from "../../fixture/settled.ts"
+import { overIo, settledIo } from "../../fixture/settled.ts"
 
 let open: Dev, gated: Dev
 beforeAll(async () => { [open, gated] = await Promise.all([startDev(), startDev({ gated: true })]) }, 120_000)
@@ -36,8 +36,8 @@ const types = (d: Dev) => d.types.join(",")
 /** Mounts what a start opens: the first run, or the console over its connection's client Layer. */
 const mounted = (s: ReturnType<typeof startFrom>["start"]) =>
   s._tag === "FirstRun"
-    ? OpenTuiPlay.make(TuiFirstRun, { width: 120, height: 30, note: s.note, saved: s.saved })
-    : OpenTuiPlay.make(TuiConsole, { start: s.landing.start, connection: s.landing.connection, note: s.landing.note, width: 120, height: 30 })
+    ? overIo(OpenTuiPlay.make(TuiFirstRun, { width: 120, height: 30, note: s.note, saved: s.saved }))
+    : overIo(OpenTuiPlay.make(TuiConsole, { start: s.landing.start, connection: s.landing.connection, note: s.landing.note, width: 120, height: 30 }))
 const withLayer = (s: ReturnType<typeof startFrom>["start"]) => (self: Effect.Effect<any, any, any>): Effect.Effect<void> =>
   self.pipe(Effect.provide((s._tag === "Open" ? clientLayer(s.opened) : Layer.empty as never).pipe(Layer.provideMerge(TestHost.layer()))), Effect.scoped) as Effect.Effect<void>
 

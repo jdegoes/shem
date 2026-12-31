@@ -13,7 +13,7 @@ import { ActorCounts } from "../../src/core/frame.ts"
 import * as ShemClient from "../../src/core/client.ts"
 import { HarnessTui } from "../harness/tui.ts"
 import { HarnessWeb } from "../harness/web.ts"
-import { settledIo } from "../fixture/settled.ts"
+import { overIo, settledIo } from "../fixture/settled.ts"
 import { type Dev, startDev } from "../fixture/shem-dev.ts"
 import { coreLayer } from "../../src/core/services.ts"
 
@@ -37,7 +37,7 @@ const keysOf = (type: string) => Effect.promise(() => dev.shemAsync(["actors", t
 describe("the harness app over shem dev", () => {
   it.live("the web view mounts ActorList by name, and its model holds every actor shem actors lists", () =>
     Effect.gen(function*() {
-      const play = yield* typed(HtmlPlay.make(HarnessWeb as any, { open: "ActorList", params: {} } as any))
+      const play = yield* typed(overIo(HtmlPlay.make(HarnessWeb as any, { open: "ActorList", params: {} } as any)))
       yield* settledIo()
       yield* play.expect(Locator.text(/"loaded": true/)).toExist()
       const model = JSON.parse(Locator.textOf(play.root.query(Locator.attr("data-model"))!)) as { rows: ReadonlyArray<{ key: string }> }
@@ -47,7 +47,7 @@ describe("the harness app over shem dev", () => {
   it.live("the terminal view mounts ActorDetail by name with its parameters, and its query reads the actor", () =>
     Effect.gen(function*() {
       const [key] = yield* keysOf("cart")
-      const play = yield* typed(OpenTuiPlay.make(HarnessTui as any, { open: "ActorDetail", params: { type: "cart", key: key! } } as any))
+      const play = yield* typed(overIo(OpenTuiPlay.make(HarnessTui as any, { open: "ActorDetail", params: { type: "cart", key: key! } } as any)))
       yield* settledIo()
       yield* play.expect(Locator.text(/"_tag":"Success"/)).toExist()
       assert.match(play.root.text(), /"_tag":"Success","value":\{"actor":"cart"/)

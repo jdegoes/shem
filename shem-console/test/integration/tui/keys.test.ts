@@ -13,7 +13,7 @@ import { writeKeys } from "../../../src/core/keys.ts"
 import { clientLayer } from "../../../src/tui/client.ts"
 import { tuiKeys } from "../../../src/tui/keys.ts"
 import { TuiConsole } from "../../../src/tui/views.ts"
-import { settledIo } from "../../fixture/settled.ts"
+import { overIo, settledIo } from "../../fixture/settled.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 
 /** The requests that are not reads: what a write sends. */
@@ -40,10 +40,10 @@ describe("the terminal's write keys over the fixture (#340)", () => {
     const { sent, fetch } = counted()
     try {
       await run(dev, true, fetch, Effect.gen(function*() {
-        const play = yield* OpenTuiPlay.make(TuiConsole, {
+        const play = yield* overIo(OpenTuiPlay.make(TuiConsole, {
           start: [Screen.ActorsOfType({ type: "cart" })], width: 140, height: 40,
           connection: { name: "fixture", url: dev.url, types: [...dev.types], production: false, writes: false }
-        })
+        }))
         yield* settledIo()
         yield* play.expect(Locator.text(/2 actors/)).toExist()
         for (const r of writeKeys) {
@@ -64,10 +64,10 @@ describe("the terminal's write keys over the fixture (#340)", () => {
     const { sent: seen, fetch: seenFetch } = counted()
     try {
       await run(seeded, false, seenFetch, Effect.gen(function*() {
-        const play = yield* OpenTuiPlay.make(TuiConsole, {
+        const play = yield* overIo(OpenTuiPlay.make(TuiConsole, {
           start: [Screen.ActorsOfType({ type: "cart" })], width: 140, height: 40,
           connection: { name: "fixture", url: seeded.url, types: [...seeded.types], production: false }
-        })
+        }))
         yield* settledIo()
         yield* play.expect(Locator.text(/2 actors/)).toExist()
         yield* press(play, "c")
@@ -81,10 +81,10 @@ describe("the terminal's write keys over the fixture (#340)", () => {
     try {
       const before = carts(dev)
       await run(dev, false, fetch, Effect.gen(function*() {
-        const play = yield* OpenTuiPlay.make(TuiConsole, {
+        const play = yield* overIo(OpenTuiPlay.make(TuiConsole, {
           start: [Screen.ActorsOfType({ type: "cart" })], width: 140, height: 40,
           connection: { name: "fixture", url: dev.url, types: [...dev.types], production: false }
-        })
+        }))
         yield* settledIo()
         yield* play.expect(Locator.text(/No live actors yet/)).toExist()
         // (with no row the list's write keys say so on its top line; u, the frame's, says Shem serves no undo)

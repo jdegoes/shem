@@ -6,7 +6,7 @@
 import AxeBuilder from "@axe-core/playwright"
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Browser, Page } from "playwright"
-import { launch } from "./walk.ts"
+import { launch, quiet, trackedPage } from "./walk.ts"
 import { copy } from "../../../src/core/copy.ts"
 import type { Running } from "../../../src/web/server.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
@@ -17,7 +17,7 @@ beforeAll(async () => {
   dev = await startDev({ gated: true })
   web = await startHarness({ url: dev.url, types: ["counter", "cart"], headers: dev.headers, port: 0 })
   browser = await launch()
-  page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage()
+  page = await trackedPage(browser)
 }, 120_000)
 afterAll(async () => { await browser?.close(); await web?.close(); await dev?.stop() }, 30_000)
 
@@ -45,6 +45,8 @@ describe("live data on the web", () => {
     // (a create made from the CLI: its `init` on the stream moves the counts, no R pressed, ticket 404)
     await dev.shemAsync(["create", "counter", "start:=7"])
     await until(async () => (await screen()).counts?.counter === counters + 1, "the counts with the CLI's new counter, no R")
+    // (the page's own reads done first: the token's absence is read from the settled page, ticket 416)
+    await quiet(page, "[data-logic]")
     assert.notInclude(await page.content(), dev.token!)
   })
 })

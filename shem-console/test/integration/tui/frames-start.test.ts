@@ -9,7 +9,7 @@ import { ShemClient } from "../../../src/core/client.ts"
 import { Screen } from "../../../src/core/console.ts"
 import { TuiConsole } from "../../../src/tui/views.ts"
 import { descendants } from "../../fixture/shem-dev.ts"
-import { settledIo } from "../../fixture/settled.ts"
+import { overIo, settledIo } from "../../fixture/settled.ts"
 import { startTuiFixture, withTuiFixture } from "../../system/tui/frames.ts"
 
 const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
@@ -22,7 +22,7 @@ describe("the frames helper's start-up", () => {
       const shown = await Effect.runPromise(Effect.gen(function*() {
         const client = yield* ShemClient
         const page = yield* client.actors("cart", { limit: 10, after: null })
-        const play = yield* OpenTuiPlay.make(TuiConsole as any, { start: [Screen.Actors({})], width: 100, height: 30 })
+        const play = yield* overIo(OpenTuiPlay.make(TuiConsole as any, { start: [Screen.Actors({})], width: 100, height: 30 }))
         yield* settledIo()
         yield* play.expect(Locator.text(/5 actors/)).toExist()
         return { carts: page.actors.length, text: play.root.text() as string }

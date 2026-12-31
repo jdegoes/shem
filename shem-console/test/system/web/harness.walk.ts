@@ -4,7 +4,7 @@
 import AxeBuilder from "@axe-core/playwright"
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Browser, Page } from "playwright"
-import { launch } from "./walk.ts"
+import { launch, quiet, trackedPage } from "./walk.ts"
 import type { Running } from "../../../src/web/server.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 import { startHarness } from "../../harness/server.ts"
@@ -14,7 +14,7 @@ beforeAll(async () => {
   dev = await startDev({ gated: true })
   web = await startHarness({ url: dev.url, types: ["counter", "cart"], headers: dev.headers, port: 0 })
   browser = await launch()
-  page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage()
+  page = await trackedPage(browser)
 }, 120_000)
 afterAll(async () => { await browser?.close(); await web?.close(); await dev?.stop() }, 30_000)
 
@@ -57,6 +57,8 @@ describe("the harness app on the web, keyboard only", () => {
     assert.include(await page.locator("[data-queries]").textContent(), "owner-")
     await page.keyboard.press("2")
     await page.waitForFunction(() => JSON.parse(document.querySelector("[data-model]")!.textContent!).tab === "events")
+    // (the page's own reads and streams done first: the token's absence is read from the settled page, ticket 416)
+    await quiet(page, "[data-logic]")
     assert.notInclude(await page.content(), dev.token!)
   })
 })

@@ -6,7 +6,7 @@
 import AxeBuilder from "@axe-core/playwright"
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Browser, Page } from "playwright"
-import { launch } from "./walk.ts"
+import { launch, quiet, trackedPage } from "./walk.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 import { fontFiles } from "../../../src/web/style.ts"
@@ -19,7 +19,7 @@ beforeAll(async () => {
   dev = await startDev({ gated: true })
   web = await startWebConsole(dev)
   browser = await launch()
-  page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage()
+  page = await trackedPage(browser)
   page.on("request", (r) => { requested.push(r.url()) })
 }, 120_000)
 afterAll(async () => { await browser?.close(); await web?.stop(); await dev?.stop() }, 30_000)
@@ -99,6 +99,8 @@ describe("shem console --web, keyboard only", () => {
     await page.getByRole("heading").waitFor({ state: "detached" })
     await grid.waitFor()
     assert.include(await page.locator('[aria-selected="true"][data-row]').textContent(), target.slice(0, 20), "the cursor where it was")
+    // (the page's own reads and streams done first: an absence read mid-load proves nothing, ticket 416)
+    await quiet(page)
     const html = await page.content()
     assert.notInclude(html, dev.token!, "the page never carries the token")
     const off = requested.filter((u) => new URL(u).origin !== web.origin)

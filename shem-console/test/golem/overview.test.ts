@@ -17,7 +17,7 @@ import { Screen } from "../../src/core/console.ts"
 import { copy } from "../../src/core/copy.ts"
 import { coreLayer } from "../../src/core/services.ts"
 import { WebConsole } from "../../src/web/views.ts"
-import { settledIo } from "../fixture/settled.ts"
+import { overIo, settledIo } from "../fixture/settled.ts"
 
 const http = process.env.SHEM_GOLEM_HTTP
 if (http === undefined) throw new Error("SHEM_GOLEM_HTTP is not set: the golem tier runs only under code/shem-golem's harness (test/golem/vitest.mjs)")
@@ -70,7 +70,7 @@ describe("Overview on a Golem server past 10 000 agents", () => {
       assert.deepStrictEqual(body, { error: `the component has more agents than a listing reads (${CAP})`, unsupported: "actors", instead: "golem agent list" })
       progress("the router answers 501 past the bound")
 
-      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors({}), Screen.Overview()], connection: { name: "golem", url: base, types, production: false }, width: 180, height: 50 })
+      const play = yield* overIo(HtmlPlay.make(WebConsole, { start: [Screen.Actors({}), Screen.Overview()], connection: { name: "golem", url: base, types, production: false }, width: 180, height: 50 }), { ms: 600_000 })
       yield* settledIo(600_000)
       const text = cardText(play.root, "types")!
       assert.include(text, body.error)

@@ -19,7 +19,7 @@ import { type Running, start } from "../../src/web/server.ts"
 import { WebConsole } from "../../src/web/views.ts"
 import { startStub, type Stub, tableOf } from "../fixture/capability-stub.ts"
 import { type Dev, orderKey, startDev } from "../fixture/shem-dev.ts"
-import { settledIo } from "../fixture/settled.ts"
+import { overIo, settledIo } from "../fixture/settled.ts"
 
 const O = copy.overview
 let shop: Dev, web: Running, golem: Stub
@@ -54,7 +54,7 @@ const countOf = (type: string) => Effect.promise(() => shop.shemAsync(["actors",
 type Root = { readonly all: (l: Locator.Locator) => ReadonlyArray<any> }
 const cardText = (root: Root, id: string) => { const [n] = root.all(Locator.attr("data-card", id)); return n === undefined ? undefined : Locator.textOf(n) }
 const typeCount = (root: Root, type: string) => { const [n] = root.all(Locator.attr("data-type", type)); return n === undefined ? undefined : Locator.textOf(n) }
-const open = (connection: ConnectionInfo) => HtmlPlay.make(WebConsole, { start: [Screen.Actors({}), Screen.Overview()], connection, width: 180, height: 50 })
+const open = (connection: ConnectionInfo) => overIo(HtmlPlay.make(WebConsole, { start: [Screen.Actors({}), Screen.Overview()], connection, width: 180, height: 50 }))
 
 describe("Overview over shem dev and the web backend", () => {
   it.live("its counts match shem actors, for each type and in all; the version, status and checks are marked not served", () =>
@@ -115,7 +115,7 @@ describe("Overview over shem dev and the web backend", () => {
 
   it.live("Golem past 10 000 agents: its 501 with instead is said in the card, and no count is a guess", () =>
     Effect.gen(function*() {
-      const play = yield* HtmlPlay.make(WebConsole, { start: [Screen.Actors({}), Screen.Overview()], connection: { name: "golem", url: golem.url, types: shop.types, production: false }, width: 180, height: 50 })
+      const play = yield* overIo(HtmlPlay.make(WebConsole, { start: [Screen.Actors({}), Screen.Overview()], connection: { name: "golem", url: golem.url, types: shop.types, production: false }, width: 180, height: 50 }))
       yield* settledIo()
       const text = cardText(play.root, "types")!
       assert.include(text, "the component has more agents than a listing reads (10000)")

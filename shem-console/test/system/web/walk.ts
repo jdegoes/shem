@@ -15,7 +15,69 @@ import { judge, type PageState } from "./walk-judge.ts"
 
 export type BrowserName = "chromium" | "firefox" | "webkit"
 export const browserName = (): BrowserName => (process.env.SHEM_CONSOLE_BROWSER as BrowserName | undefined) ?? "chromium"
-export const launch = (name: BrowserName = browserName()): Promise<Browser> => ({ chromium, firefox, webkit })[name].launch()
+export const launch = async (name: BrowserName = browserName()): Promise<Browser> => {
+  const browser = await ({ chromium, firefox, webkit })[name].launch()
+  return process.env.SHEM_CONSOLE_PLAY_AUDIT === "1" ? audited(browser) : browser
+}
+
+// Ticket 416's sweep of the walks (`$SHEM_CONSOLE_PLAY_AUDIT=1`): every page answers each fetch 300 ms late, and a
+// one-shot read from a walk file (a Locator's or the page's, which reads once and does not wait for a state) made
+// while the page is busy (a region `aria-busy`, a fetch unanswered, a stream not open) is written to
+// `$SHEM_CONSOLE_AUDIT_OUT`, with the walk's line. A read through Playwright's `expect` waits for its state, and is
+// not one.
+const LATE = `(() => {
+  const f = window.fetch
+  window.fetch = function(...a) { return f.apply(this, a).then((r) => new Promise((go) => setTimeout(() => go(r), 300))) }
+})()`
+const BUSY = () => {
+  const b = (window as unknown as { __walkBusy?: { fetches: number; streams: Set<unknown> } }).__walkBusy
+  return b === undefined ? null : { busy: document.querySelector('[aria-busy="true"]') !== null, fetches: b.fetches, streams: b.streams.size }
+}
+const ONE_SHOT = ["textContent", "innerText", "innerHTML", "count", "isVisible", "isHidden", "isChecked", "isEnabled", "getAttribute", "inputValue", "evaluate", "evaluateAll", "allTextContents", "allInnerTexts", "content", "title"]
+const patched = new WeakSet<object>()
+// (the read's own caller, the frame above the patched method: a walk file's line, not the helper's or Playwright's)
+const caller = () => {
+  const frame = (new Error().stack ?? "").split("\n")[3] ?? ""
+  return /\.walk\.ts:\d+/.test(frame) ? frame.trim().replace(/^at /, "") : undefined
+}
+const watchReads = (proto: Record<string, unknown>, pageOf: (self: any) => Page, evaluate: Page["evaluate"]) => {
+  if (patched.has(proto)) return
+  patched.add(proto)
+  for (const m of ONE_SHOT) {
+    const real = proto[m]
+    if (typeof real !== "function") continue
+    proto[m] = async function(this: unknown, ...args: Array<unknown>) {
+      const where = caller()
+      if (where !== undefined) {
+        const state = (await evaluate.call(pageOf(this), BUSY).catch(() => null)) as ReturnType<typeof BUSY> | undefined
+        if (state !== null && state !== undefined && (state.busy || state.fetches > 0 || state.streams > 0))
+          (await import("node:fs")).appendFileSync(process.env.SHEM_CONSOLE_AUDIT_OUT ?? "/dev/stderr", JSON.stringify({ where, read: m, ...state }) + "\n")
+      }
+      return real.apply(this, args)
+    }
+  }
+}
+const auditPage = async (page: Page) => {
+  await page.addInitScript(TRACK)
+  await page.addInitScript(LATE)
+  const proto = Object.getPrototypeOf(page) as Record<string, unknown>
+  const evaluate = (patched.has(proto) ? (proto as any).__realEvaluate : proto.evaluate) as Page["evaluate"]
+  if (!patched.has(proto)) (proto as any).__realEvaluate = proto.evaluate
+  watchReads(Object.getPrototypeOf(page.locator("body")) as Record<string, unknown>, (l) => l.page(), evaluate)
+  watchReads(proto, (p) => p, evaluate)
+  return page
+}
+const auditContext = (context: BrowserContext): BrowserContext => {
+  const newPage = context.newPage.bind(context)
+  context.newPage = async () => auditPage(await newPage())
+  return context
+}
+const audited = (browser: Browser): Browser => {
+  const newContext = browser.newContext.bind(browser), newPage = browser.newPage.bind(browser)
+  browser.newContext = async (...a) => auditContext(await newContext(...a))
+  browser.newPage = async (...a) => auditPage(await newPage(...a))
+  return browser
+}
 
 export interface Servers { readonly dev: Dev; readonly web: WebConsole; readonly stop: () => Promise<void> }
 
@@ -39,8 +101,10 @@ const settle = async (page: Page) => {
 }
 
 /** In every page of a walk's session, before the console's own scripts: the fetches whose answers have not fully
- *  arrived and the event streams not yet open, counted where the page makes them (ticket 411). */
+ *  arrived and the event streams not yet open, counted where the page makes them (ticket 411). A stream followed over
+ *  fetch (the harness's, straight to Shem) counts until it answers, as an EventSource until it opens (ticket 416). */
 const TRACK = `(() => {
+  if (window.__walkBusy !== undefined) return
   const busy = { fetches: 0, streams: new Set() }
   Object.defineProperty(window, "__walkBusy", { value: busy })
   const fetch0 = window.fetch
@@ -48,7 +112,9 @@ const TRACK = `(() => {
     busy.fetches++
     let done = false
     const end = () => { if (!done) { done = true; busy.fetches-- } }
-    return fetch0.apply(this, args).then((r) => { r.clone().arrayBuffer().then(end, end); return r }, (e) => { end(); throw e })
+    // (a followed stream over fetch, ndjson or server-sent events, is open once it answers: its body never ends)
+    const streamed = (r) => /ndjson|event-stream/.test(r.headers.get("content-type") ?? "")
+    return fetch0.apply(this, args).then((r) => { if (streamed(r)) end(); else r.clone().arrayBuffer().then(end, end); return r }, (e) => { end(); throw e })
   }
   const Source = window.EventSource
   window.EventSource = class extends Source {
@@ -62,14 +128,14 @@ const TRACK = `(() => {
   }
 })()`
 
-/** A page's wait for its own work to be done (ticket 411): the console drawn, no region of it `aria-busy` (a read the
+/** A page's wait for its own work to be done (ticket 411): the console (or `drawn`) drawn, no region of it `aria-busy` (a read the
  *  page is waiting on: the list's, the counts', the actor's), every fetch answered in full, every event stream open,
  *  and then a frame and a task in which nothing changed on the page. A probe read before this saw the page mid-load:
  *  its reads' answers, arriving inside a click's window, made a dead control look live. The busy regions are the
  *  page's own word for it: between one read's answer and the next read the network is idle, and the page is not. */
-const quiet = (page: Page) => page.evaluate(() => new Promise<void>((go) => {
+export const quiet = (page: Page, drawn = "#console > *") => page.evaluate((drawn) => new Promise<void>((go) => {
   const busy = (window as unknown as { __walkBusy: { fetches: number; streams: Set<unknown> } }).__walkBusy
-  const idle = () => document.querySelector("#console > *") !== null && document.querySelector('[aria-busy="true"]') === null &&
+  const idle = () => document.querySelector(drawn) !== null && document.querySelector('[aria-busy="true"]') === null &&
     busy.fetches === 0 && busy.streams.size === 0
   const check = (): unknown => {
     if (!idle()) return setTimeout(check, 10)
@@ -83,7 +149,15 @@ const quiet = (page: Page) => page.evaluate(() => new Promise<void>((go) => {
     }))
   }
   check()
-}))
+}), drawn)
+
+/** A page of its own context with the walk's tracking (TRACK) in it, for a walk that is not `startWalk`'s, so that
+ *  `quiet` can wait on it (ticket 416). */
+export const trackedPage = async (browser: Browser, options: Parameters<Browser["newContext"]>[0] = { viewport: { width: 1280, height: 800 } }): Promise<Page> => {
+  const context = await browser.newContext(options)
+  await context.addInitScript(TRACK)
+  return context.newPage()
+}
 
 const CONTROLS = 'button, a[href], [role="button"], [role="tab"], [role="link"], [role="menuitem"], input[type="submit"]'
 

@@ -12,7 +12,7 @@ import { statuses } from "../../../src/core/tokens.ts"
 import { clientLayer } from "../../../src/tui/client.ts"
 import { TuiGallery } from "../../../src/tui/gallery.ts"
 import { startDev, type Dev } from "../../fixture/shem-dev.ts"
-import { settledIo } from "../../fixture/settled.ts"
+import { overIo, settledIo } from "../../fixture/settled.ts"
 import { misfits } from "../../system/tui/facts.ts"
 
 describe("the component gallery over the sample shop (#338)", () => {
@@ -25,7 +25,7 @@ describe("the component gallery over the sample shop (#338)", () => {
     try {
       for (const [width, height] of [[80, 24], [140, 40]] as const) {
         await Effect.runPromise(Effect.gen(function*() {
-          const play = yield* OpenTuiPlay.make(TuiGallery, { width, height, connection: "shop" })
+          const play = yield* overIo(OpenTuiPlay.make(TuiGallery, { width, height, connection: "shop" }))
           yield* settledIo()
           // (each drawn line: a text element's text; TestHost has no screen, so the frame is its lines in order)
           const text = () => play.root.all(Locator.tag("text")).map((n) => Locator.textOf(n)).join("\n")
@@ -52,17 +52,25 @@ describe("the component gallery over the sample shop (#338)", () => {
     } finally { await dev.stop() }
   }, 180_000)
 
+  // (the refusal's checks, over the real fetch or one that holds every request first, as a slow runner answers)
+  const refused = (fetch?: typeof globalThis.fetch) => Effect.runPromise(Effect.gen(function*() {
+    // (the refusal is the gallery's load answering: the play waits for that read to finish, not a bare settle, ticket 416)
+    const play = yield* overIo(OpenTuiPlay.make(TuiGallery, { width: 100, height: 30, connection: "shop" }))
+    yield* play.expect(Locator.text(new RegExp(`${statuses.error.terminal} error`))).toExist()
+    yield* play.expect(Locator.text(new RegExp(copy.components.states.retry[1]))).toExist()
+    yield* play.expect(Locator.text(/Status chips/)).toBeAbsent()
+  }).pipe(Effect.provide(clientLayer({ url: dev.url, types: dev.types, headers: { authorization: "Bearer wrong" }, ...(fetch === undefined ? {} : { fetch }) })
+    .pipe(Layer.provideMerge(TestHost.layer()))), Effect.scoped) as Effect.Effect<void>)
+
   it("a connection that refuses the token draws the error state, with its next step, not an empty gallery", async () => {
     await before(true)
-    try {
-      await Effect.runPromise(Effect.gen(function*() {
-        const play = yield* OpenTuiPlay.make(TuiGallery, { width: 100, height: 30, connection: "shop" })
-        // (the refusal arrives when Shem answers, which a loaded machine may take past one settle: ticket 396's wait)
-        yield* settledIo()
-        yield* play.expect(Locator.text(new RegExp(`${statuses.error.terminal} error`))).toExist()
-        yield* play.expect(Locator.text(new RegExp(copy.components.states.retry[1]))).toExist()
-        yield* play.expect(Locator.text(/Status chips/)).toBeAbsent()
-      }).pipe(Effect.provide(clientLayer({ url: dev.url, types: dev.types, headers: { authorization: "Bearer wrong" } }).pipe(Layer.provideMerge(TestHost.layer()))), Effect.scoped) as Effect.Effect<void>)
-    } finally { await dev.stop() }
+    try { await refused() } finally { await dev.stop() }
+  }, 120_000)
+
+  it("a refusal that comes late, after the first frame, still ends in the error state (#416)", async () => {
+    await before(true)
+    const late = ((input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise((go) => setTimeout(go, 2_500)).then(() => globalThis.fetch(input, init))) as typeof globalThis.fetch
+    try { await refused(late) } finally { await dev.stop() }
   }, 120_000)
 })

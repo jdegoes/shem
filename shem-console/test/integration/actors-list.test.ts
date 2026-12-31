@@ -22,7 +22,7 @@ import { WebActorList } from "../../src/web/views.ts"
 import { startStub, type Stub, tableOf } from "../fixture/capability-stub.ts"
 import { type MiniflareApp, startMiniflare } from "../fixture/miniflare.ts"
 import { type Dev, startDev } from "../fixture/shem-dev.ts"
-import { settledIo } from "../fixture/settled.ts"
+import { overIo, settledIo } from "../fixture/settled.ts"
 import { printLogOnFailure } from "../fixture/vitest-log.ts"
 import { mount } from "../unit/harness.ts"
 
@@ -83,7 +83,7 @@ describe("the Actors list over shem dev and the web backend", () => {
   it.live("the list matches shem actors: every actor of every type of the shop, each once", () =>
     Effect.gen(function*() {
       const { connection } = yield* Effect.promise(() => session(web))
-      const play = yield* HtmlPlay.make(WebActorList, { active: true, rows: 500, width: 180, connection: connection.name, types: connection.types, provider: "sqlite" })
+      const play = yield* overIo(HtmlPlay.make(WebActorList, { active: true, rows: 500, width: 180, connection: connection.name, types: connection.types, provider: "sqlite" }))
       const want: Array<string> = []
       for (const type of dev.types) want.push(...yield* Effect.promise(() => actorsOf(dev, type)))
       const ids = () => play.root.all(Locator.attr("data-row")).map((n: any) => String(n.attrs["data-row"]).replace("\u0000", "/"))
@@ -132,7 +132,7 @@ describe("the Actors list over shem dev and the web backend", () => {
     it.live("All N matching reads load all to act (no provider runs the query, #251); status reads not served (#250)", () =>
       Effect.gen(function*() {
         const { connection } = yield* Effect.promise(() => session(web))
-        const play = yield* HtmlPlay.make(WebActorList, { active: true, rows: 20, width: 180, connection: connection.name, types: connection.types, provider: "sqlite" })
+        const play = yield* overIo(HtmlPlay.make(WebActorList, { active: true, rows: 20, width: 180, connection: connection.name, types: connection.types, provider: "sqlite" }))
         yield* until(() => play.root.text(), (t) => t.includes(copy.list.count(20, 0).split(" ")[0]!) || /actors/.test(t), "the list read")
         yield* until(() => play.root.all(Locator.attr("data-row")).length, (n) => n > 0, "rows shown")
         yield* play.press(" ")
@@ -159,7 +159,7 @@ const costNotice = (on: Running, types: ReadonlyArray<string>) => {
   return Effect.gen(function*() {
     const { connection } = yield* Effect.promise(() => session(on))
     assert.strictEqual(connection.provider, "cloudflare")
-    const play = yield* HtmlPlay.make(WebActorList, { active: true, rows: 20, width: 180, connection: connection.name, types: connection.types, provider: connection.provider! })
+    const play = yield* overIo(HtmlPlay.make(WebActorList, { active: true, rows: 20, width: 180, connection: connection.name, types: connection.types, provider: connection.provider! }))
     const asked = yield* until(() => play.root.text(), (t) => t.includes(copy.cost.head), "the cost notice")
     assert.include(asked, copy.cost.list.cloudflare(1, null, null).split(",")[0]!)
     yield* Effect.sleep("300 millis")

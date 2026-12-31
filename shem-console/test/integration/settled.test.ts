@@ -3,12 +3,14 @@
 // in flight and the view still loading, the failure CI's macOS and arm runners showed; `settledIo` waits for the
 // answer, and the view shows every actor. Ticket 410: the same through the terminal host's start, a connection from the
 // project's `.shem/console.json` over the gated variant (a bearer token from the environment), the first list read late.
+// Ticket 416: `overIo`'s play over the same late reads, and its guard. This file makes its other plays directly: it reads
+// mid-flight on purpose (test/unit/plays-over-io.test.ts exempts it).
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
 import * as OpenTuiPlay from "@effect/ui-opentui/testing/OpenTuiPlay"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Effect, Layer } from "effect"
+import { Cause, Effect, Exit, Layer } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { Locator, TestHost } from "effect/ui/testing"
 import { InspectActor } from "../../src/core/actor-detail.ts"
@@ -19,7 +21,7 @@ import { Screen } from "../../src/core/console.ts"
 import { clientLayer } from "../../src/tui/client.ts"
 import { startFrom } from "../../src/tui/main.ts"
 import { TuiConsole } from "../../src/tui/views.ts"
-import { settledIo } from "../fixture/settled.ts"
+import { inFlight, overIo, settledIo } from "../fixture/settled.ts"
 import { type Dev, startDev } from "../fixture/shem-dev.ts"
 import { coreLayer } from "../../src/core/services.ts"
 
@@ -35,6 +37,30 @@ const layer = () =>
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())
   )
+
+describe("a play over real I/O through overIo (#416)", () => {
+  it.live("its first read waits for the late answer, and so does each step's", () =>
+    Effect.gen(function*() {
+      const host = yield* TestHost.TestHost
+      const play = yield* overIo(OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({})], width: 120, height: 30 }))
+      yield* play.expect(Locator.text(/5 actors/)).toExist()
+      // (R reloads the list: a late read again, which the step waits for)
+      yield* play.pressKey("r", { shift: true })
+      assert.deepStrictEqual(host.pending(), [], "the step waited for the reload's answer")
+      yield* play.expect(Locator.text(/5 actors/)).toExist()
+    }).pipe(Effect.provide(layer()), Effect.scoped))
+
+  it.live("a read while a fetch is in flight dies naming it; the loading frame is still read, through inFlight", () =>
+    Effect.gen(function*() {
+      const play = yield* overIo(OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({})], width: 120, height: 30 }), { first: "in-flight" })
+      yield* inFlight(play).expect(Locator.text(/Loading actors/)).toExist()
+      const read = yield* Effect.exit(play.expect(Locator.text(/Loading actors/)).toExist())
+      assert.isTrue(Exit.isFailure(read), "the guarded read failed")
+      if (Exit.isFailure(read)) assert.include(Cause.pretty(read.cause), "a read before its I/O settled")
+      yield* settledIo()
+      yield* play.expect(Locator.text(/5 actors/)).toExist()
+    }).pipe(Effect.provide(layer()), Effect.scoped))
+})
 
 describe("a fetch that outlasts settle's grace", () => {
   it.live("a bare settle returns with it in flight; settledIo waits for its answer", () =>

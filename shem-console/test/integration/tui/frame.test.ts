@@ -12,7 +12,7 @@ import { Screen } from "../../../src/core/console.ts"
 import { copy } from "../../../src/core/copy.ts"
 import { clientLayer } from "../../../src/tui/client.ts"
 import { TuiConsole } from "../../../src/tui/views.ts"
-import { settledIo } from "../../fixture/settled.ts"
+import { overIo, settledIo } from "../../fixture/settled.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 
 type Rooted = { readonly root: { readonly all: (l: Locator.Locator) => ReadonlyArray<any> } }
@@ -29,10 +29,10 @@ describe("the terminal's header over the fixture (#339)", () => {
     const dev = await startDev()
     try {
       await run(dev, Effect.gen(function*() {
-        const play = yield* OpenTuiPlay.make(TuiConsole, {
+        const play = yield* overIo(OpenTuiPlay.make(TuiConsole, {
           start: [Screen.Actors({})], width: 140, height: 40,
           connection: { name: "fixture", url: dev.url, types: [...dev.types], production: false }
-        })
+        }))
         yield* settledIo()
         yield* play.expect(Locator.text(/5 actors/)).toExist()
         yield* play.expect(Locator.text(copy.frame.live.live)).toExist()
@@ -49,10 +49,10 @@ describe("the terminal's header over the fixture (#339)", () => {
     let stopped = false
     try {
       await run(dev, Effect.gen(function*() {
-        const play = yield* OpenTuiPlay.make(TuiConsole, {
+        const play = yield* overIo(OpenTuiPlay.make(TuiConsole, {
           start: [Screen.Actors({})], width: 140, height: 40,
           connection: { name: "fixture", url: dev.url, types: [...dev.types], production: true, writes: false }
-        })
+        }))
         yield* settledIo()
         yield* play.expect(Locator.text(/5 actors/)).toExist()
         assert.include(header(play), copy.frame.writesOff)
@@ -71,7 +71,7 @@ describe("the terminal's header over the fixture (#339)", () => {
       const dev = await startDev()
       try {
         await run(dev, Effect.gen(function*() {
-          const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({})], width: 200, height: 40 })
+          const play = yield* overIo(OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({})], width: 200, height: 40 }))
           yield* settledIo()
           yield* play.expect(Locator.text(/5 actors/)).toExist()
           const h = header(play)

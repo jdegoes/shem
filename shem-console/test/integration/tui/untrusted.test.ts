@@ -17,7 +17,7 @@ import { escapeUntrusted, unsafe } from "../../../src/core/untrusted.ts"
 import { clientLayer } from "../../../src/tui/client.ts"
 import { startFrom } from "../../../src/tui/main.ts"
 import { TuiConsole } from "../../../src/tui/views.ts"
-import { settledIo } from "../../fixture/settled.ts"
+import { overIo, settledIo } from "../../fixture/settled.ts"
 import { type Dev, orderKey, startDev } from "../../fixture/shem-dev.ts"
 
 /** One value with each class the terminal must not act on. */
@@ -58,7 +58,7 @@ describe("untrusted text over the real client (#337)", () => {
       await dev.post(`/order/${encodeURIComponent(key)}/add`, { sku: HOSTILE, qty: 1, price: "1.50" })
       const layer = clientLayer({ url: dev.url, types: dev.types, headers: dev.headers })
       await run(layer, Effect.gen(function*() {
-        const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({}), Screen.Actor({ type: "order", key, tab: "state" })], width: 140, height: 40 })
+        const play = yield* overIo(OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({}), Screen.Actor({ type: "order", key, tab: "state" })], width: 140, height: 40 }))
         yield* settledIo()
         // (the key and the state come as JSON, which writes C0 as `\u001b`; C1 and bidi it leaves raw, and the
         // terminal's escape draws them as `\u009b` and `\u202e`)
@@ -76,7 +76,7 @@ describe("untrusted text over the real client (#337)", () => {
         clean(play, "the list")
       }))
       await run(layer, Effect.gen(function*() {
-        const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({}), Screen.Events()], width: 140, height: 40 })
+        const play = yield* overIo(OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({}), Screen.Events()], width: 140, height: 40 }))
         yield* untilShown(play, () => dev.post(`/order/${encodeURIComponent(key)}/add`, { sku: `${HOSTILE}2`, qty: 1, price: "1.50" }))
         clean(play, "the tail")
       }))
@@ -95,7 +95,7 @@ describe("untrusted text over the real client (#337)", () => {
       assert.strictEqual(start._tag, "Open")
       if (start._tag !== "Open") return
       await run(clientLayer(start.opened), Effect.gen(function*() {
-        const play = yield* OpenTuiPlay.make(TuiConsole, { start: start.landing.start, connection: start.landing.connection, width: 140, height: 40 })
+        const play = yield* overIo(OpenTuiPlay.make(TuiConsole, { start: start.landing.start, connection: start.landing.connection, width: 140, height: 40 }))
         // (the host's start reads the list from a fresh gated server: its answer can outlast a step's settle, ticket 410)
         yield* settledIo()
         yield* play.expect(Locator.text(/5 actors/)).toExist()
@@ -114,7 +114,7 @@ describe("untrusted text over the real client (#337)", () => {
     const port = (server.address() as { port: number }).port
     try {
       await run(clientLayer({ url: `http://127.0.0.1:${port}`, types: ["order"], headers: {} }), Effect.gen(function*() {
-        const play = yield* OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({})], width: 140, height: 40 })
+        const play = yield* overIo(OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({})], width: 140, height: 40 }))
         yield* settledIo()
         yield* play.expect(Locator.text(/the store failed/)).toExist()
         yield* play.expect(Locator.text(/\\x1b\]52;c;/)).toExist()

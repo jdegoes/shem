@@ -3,7 +3,7 @@
 // no events stream, where the list still works and the tail says the route is missing.
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Browser } from "playwright"
-import { launch } from "./walk.ts"
+import { launch, quiet, trackedPage } from "./walk.ts"
 import { type Stub, startStub, tableOf } from "../../fixture/capability-stub.ts"
 import { startWebConsole } from "../../fixture/console.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
@@ -20,7 +20,7 @@ printLogOnFailure(() => [open, gated])
 
 const walk = async (target: { url: string; token: string | undefined }, events: RegExp) => {
   const web = await startWebConsole(target)
-  const page = await browser.newPage()
+  const page = await trackedPage(browser, {})
   try {
     await page.goto(web.url)
     await page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
@@ -28,6 +28,8 @@ const walk = async (target: { url: string; token: string | undefined }, events: 
     await page.keyboard.type("events")
     await page.keyboard.press("Enter")
     await page.getByText(events).first().waitFor({ timeout: 10_000 })
+    // (the page's own reads and streams done first: the token's absence is read from the settled page, ticket 416)
+    await quiet(page)
     return await page.content()
   } finally { await page.close(); await web.stop() }
 }
