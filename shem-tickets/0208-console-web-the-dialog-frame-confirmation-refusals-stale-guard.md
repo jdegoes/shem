@@ -91,3 +91,5 @@ action on that connection. Mock: `dialogFor`, `dlg`, `dlgFields`,
   208 (decision 1150). It builds the dialog shell and the
   typed-confirmation field itself, on the tokens of ticket 194's first
   part (decision 924), and logs which of 194's components it took.
+- 2026-12-31: the agent takes ticket 432 (221's findings) first, then
+  208 (decision 1124).

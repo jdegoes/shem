@@ -25,7 +25,8 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   // (426, the Overview's last section at 80×24, came to this block's agent: decision 1122)
   { from: 1110, to: 1119, branch: "console-tui-host", tickets: [344, 426] },
   { from: 1120, to: 1129, branch: "the console's lead (CI and process)", tickets: [335] },
-  { from: 1130, to: 1139, branch: "console-web-events", tickets: [221] },
+  // (432, the Events table when narrow, the sidebar counts and the rate's gap, came to this block's agent: decision 1124)
+  { from: 1130, to: 1139, branch: "console-web-events", tickets: [221, 432] },
   { from: 1140, to: 1149, branch: "console-web-deploys", tickets: [225, 428] },
   { from: 1150, to: 1159, branch: "console-web-dialogs", tickets: [208] }
 ]
@@ -86,7 +87,8 @@ describe("decision numbers (decision 951)", () => {
     assert.deepStrictEqual(decisionProblems(entry(1113, "ticket 426's fold.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1131, "ticket 221's cap.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1132, "ticket 202's header.")),
-      ["decision 1132: in console-web-events's block (1130 to 1139) but names none of its tickets (221)"])
+      ["decision 1132: in console-web-events's block (1130 to 1139) but names none of its tickets (221, 432)"])
+    assert.deepStrictEqual(decisionProblems(entry(1135, "ticket 432's narrow Events.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1141, "ticket 225's list.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1142, "ticket 221's cap.")),
       ["decision 1142: in console-web-deploys's block (1140 to 1149) but names none of its tickets (225, 428)"])
