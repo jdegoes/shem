@@ -43,7 +43,7 @@ export const wireExitOf = (exit: Exit.Exit<unknown, unknown>, defect: (message: 
  * `Unavailable` (passed on) as they came; a defect (the implementation crashed) reported to the host (`report`: its
  * provider's `defect`, or a log with the host's logging; none, the caller's log), and the call
  * interrupted, never delivered to its caller. `executeCall` runs the implementation itself (`FunctionService.run`) and
- * reports a defect to its provider instead.
+ * reports a defect to its provider instead, in the same wording (`defectReport`, ticket 173).
  */
 export const asOverTheWire = (name: string, raw: Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, report?: (message: string) => Effect.Effect<void>) => {
   const ended = (exit: Exit.Exit<unknown, unknown>): Effect.Effect<unknown, unknown> => {
@@ -85,7 +85,9 @@ export const callInput = (): CallInput => {
 
 /**
  * Run one call (`wire` is its `call` wire): `answer` carries its elements
- * and its end to the caller; `defect` hears crashes. The Effect never
+ * and its end to the caller; `defect` hears crashes (a crash of the
+ * implementation as `defectReport(<function>, <defect>)` says it, the one
+ * report on every provider, ticket 173). The Effect never
  * fails, except when answering fails (the provider's to retry); it ends
  * when the call has answered its end.
  */
@@ -104,6 +106,9 @@ export const executeCall = (
   let emitted = 0
   const end = (exit: WireExit) => say({ t: "end", handle: wire.handle, exit, toCaller: true, count: emitted })
   if (!f) return Effect.suspend(() => { defect(`no implementation of ${wire.name}`); return end({ _tag: "Interrupt" }) })
+  // (a crash of its implementation reported in the one wording, `defectReport`'s, decision 391, as `asOverTheWire`
+  // reports one run in its caller's process: before ticket 173 it was the Cause's bare text, the function unnamed)
+  const crashed = (m: string) => defect(defectReport(wire.name, m))
   const sc = f.definition.schemas
   return Effect.gen(function* () {
     // (an argument that does not decode under this function's Schema, one sent by other code, say a call kept across a
@@ -124,7 +129,7 @@ export const executeCall = (
     const raw = (f.run ?? f.call)(argument)
     if (Effect.isEffect(raw)) {
       const exit = yield* Effect.exit(implementationKeyed(raw, wire.key))
-      return yield* end(encoded(wireExitOf(exit, defect)))
+      return yield* end(encoded(wireExitOf(exit, crashed)))
     }
     // A streaming function: feed what the caller sends; answer each element as it is yielded.
     const inbox = yield* Queue.unbounded<unknown, unknown>()
@@ -155,8 +160,8 @@ export const executeCall = (
         return yield* (Exit.isSuccess(done) ? Effect.succeed(done.value) : Effect.failCause(done.cause))
       }
     })))
-    return yield* end(encoded(wireExitOf(exit, defect)))
-  }).pipe(Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) || answerFailed ? Effect.failCause(cause) : Effect.suspend(() => { defect(Cause.pretty(cause)); return end({ _tag: "Interrupt" }) })))
+    return yield* end(encoded(wireExitOf(exit, crashed)))
+  }).pipe(Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) || answerFailed ? Effect.failCause(cause) : Effect.suspend(() => { crashed(Cause.pretty(cause)); return end({ _tag: "Interrupt" }) })))
 }
 
 /** A function called with JSON on both sides: its implementation's

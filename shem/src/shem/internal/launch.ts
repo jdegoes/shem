@@ -175,7 +175,8 @@ export function implement<Sg extends Signature>(f: Fn<Sg>): unknown {
         definition: f as Definition<Signature>,
         // (a call made with a key its caller gave: one per key in its provider's table, where the provider keeps one,
         // decision 815; any other runs here; run through the table, it is `direct`, so its crash is reported in the one
-        // wording, `defectReport`'s, as a run here is, decision 391, not as the provider's `executeCall` says one)
+        // wording, `defectReport`'s, as a run here is, decision 391, and by `direct` alone: the provider's
+        // `executeCall`, which says a crash so too since ticket 173, hears it ended interrupted)
         call: (argument: unknown) => throughTable(ctx as Context.Context<never>, { ...svc, run: direct }, argument, direct),
         run: implementation
       }

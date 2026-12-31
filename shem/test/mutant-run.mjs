@@ -9,7 +9,8 @@
 //   removes a folder another batch's copy may be in (before, runBatch's end removed `<package>/.mut/` whole, and a
 //   batch beside it lost its copy mid-run, ticket 329). A batch with a runner of its own takes its copies here too.
 // - Resolution, recorded: each edited file of the copy gets a first line that appends its path and process id to a
-//   mark file. A run in which an edited file of the copy was not loaded is a harness error; the log says which
+//   mark file (a target `markByLog`, whose files run in a runtime's bundle: a line `shem-mutant-mark <file>` the target
+//   prints). A run in which an edited file of the copy was not loaded is a harness error; the log says which
 //   copied files each run loaded, in which processes.
 // - Control first: each target check runs on an unmutated copy (its files marked as a mutant's would be) and must pass.
 //   If any control fails, crashes or says nothing, the batch is a harness error: no verdict in it counts.
@@ -223,8 +224,11 @@ export const checkEdits = ({ title, root, mutants, file }) => {
   return bad.length === 0 ? 0 : 1
 }
 
-const marked = (text, rel, markFile) => {
-  const line = `import { appendFileSync as __shemMutantMark } from "node:fs"; __shemMutantMark(${JSON.stringify(markFile)}, ${JSON.stringify(rel)} + " " + process.pid + "\\n");\n`
+const marked = (text, rel, markFile, byLog) => {
+  // (`byLog`: for a file that runs where no file can be written, a runtime's bundle, Cloudflare's workerd: a log line
+  // the target prints, `shem-mutant-mark <file>`, ticket 173)
+  const line = byLog ? `console.log(${JSON.stringify(`shem-mutant-mark ${rel}`)});\n`
+    : `import { appendFileSync as __shemMutantMark } from "node:fs"; __shemMutantMark(${JSON.stringify(markFile)}, ${JSON.stringify(rel)} + " " + process.pid + "\\n");\n`
   return text.startsWith("#!") ? text.replace(/^(#![^\n]*\n)/, `$1${line}`) : line + text
 }
 
@@ -233,7 +237,8 @@ const marked = (text, rel, markFile) => {
  * 1 some verdict wrong, 2 a harness error in the control (nothing counts).
  * `options`: { title, root (the package), logDir, folders (copied, e.g. ["dist", "bin", "test"]), timeout (ms),
  *   targets: { <id>: { test (path in the package, e.g. "dist/test/end-parity.js"), check (e.g. "EP1"), style
- *   ("tap" | "seq"), env? } }, mutants: [{ name, target (an id), file (path in the package), edits ([[from, to], ...]),
+ *   ("tap" | "seq"), env?, markByLog? (the edited files run where no file is written: each marked by a line
+ *   `shem-mutant-mark <file>` the target prints, ticket 173) } }, mutants: [{ name, target (an id), file (path in the package), edits ([[from, to], ...]),
  *   expect, selfTest?, exact? }], exact? ({ <mutant>: [check, ...] }: the exact sets, ticket 171) }
  */
 export const runBatch = (options) => {
@@ -273,7 +278,7 @@ export const runBatch = (options) => {
       for (const rel of files) {
         const r = applied(readFileSync(join(copy, rel), "utf8"), edits.get(rel) ?? [])
         if (r.why !== undefined) return { status: "does-not-apply", what: `${rel}: ${r.why}` }
-        writeFileSync(join(copy, rel), marked(r.text, rel, markFile))
+        writeFileSync(join(copy, rel), marked(r.text, rel, markFile, t.markByLog === true))
       }
       const t0 = Date.now()
       // (in a group of its own, killed whole at its timeout and its end, group-run.mjs: its result says how it ended)
@@ -285,7 +290,9 @@ export const runBatch = (options) => {
         error: group === undefined ? new Error(`the group runner wrote no result (exit ${g.status}, signal ${g.signal}${g.error ? `, ${g.error.message}` : ""})`)
           : group.error !== undefined ? new Error(group.error) : group.timedOut ? new Error(`timed out after ${timeout} ms, its group killed`) : undefined }
       const secs = Math.round((Date.now() - t0) / 1000)
-      const loaded = existsSync(markFile) ? readFileSync(markFile, "utf8").trim().split("\n") : []
+      const loaded = t.markByLog === true
+        ? [...new Set(`${r.stdout ?? ""}\n${r.stderr ?? ""}`.split("\n").filter((l) => l.startsWith("shem-mutant-mark ")).map((l) => `${l.slice("shem-mutant-mark ".length).trim()} (logged)`))]
+        : existsSync(markFile) ? readFileSync(markFile, "utf8").trim().split("\n") : []
       writeFileSync(join(logDir, `${label}.out`), `# ${t.test} (${t.check}) in ${copy}: exit ${r.status} signal ${r.signal} error ${r.error?.message ?? "-"} in ${secs} s\n# loaded from the copy: ${loaded.join(", ") || "nothing marked"}\n# its group: killed at its end ${group?.killedAtEnd?.join("; ") || "none"}; survivors ${group?.survivors?.join("; ") || "none"}\n${r.stdout ?? ""}\n--- stderr\n${r.stderr ?? ""}`)
       const stdout = (r.stdout ?? "").split("\n"), stderr = r.stderr ?? ""
       const okLines = stdout.filter((l) => l.startsWith("ok - ")).map((l) => l.slice(5))

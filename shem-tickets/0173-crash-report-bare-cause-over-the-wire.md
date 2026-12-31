@@ -1,15 +1,15 @@
 ---
 id: 173
 title: "A function's crash is reported in defectReport's wording in process, but as the bare Cause text over the wire"
-state: open
+state: closed
 kind: bug
 area: [core, provider-cluster, provider-cloudflare, provider-golem]
 assignee: aaa7914e7a311b36e (after ticket 118's F1, or with F2 if small)
 created: 2026-12-26
-updated: 2026-12-26
-decisions: []
-resolution: null
-closed_by: null
+updated: 2026-12-27
+decisions: [1041]
+resolution: fixed
+closed_by: agent
 ---
 
 ## Problem
@@ -68,3 +68,23 @@ On every provider and path, a function's crash is reported once, as
 ## Log
 
 - 2026-12-26: filed at the coordinator's request after F1's dev run.
+- 2026-12-27: fixed (decision 1041). `executeCall` reports a crash
+  through `defectReport(wire.name, ...)`, in its `wireExitOf` callback
+  and its outer `catchCause`. No provider's sink adds a prefix: memory
+  logs it, Cluster `Effect.logError`s it, Cloudflare `console.error`s
+  it and Golem `Effect.logError`s it, each as given. No test or script
+  matched the bare text. Checks: CR-1 (core, an actor's call on
+  memory), CR-CL1 (Cluster, an actor's call on a runner), CF-EP2
+  (Cloudflare's end-parity, a function object's log read once the
+  runtime stopped) and end-parity-crash-report (Golem's end-parity, the
+  pooled workers' oplog `Log` entries). Mutant `bare-crash-report`
+  fails each in its own words. On Cloudflare the edited core runs
+  inside workerd, so the mutant judge gained `markByLog`: the load mark
+  is a logged line.
+- 2026-12-31 (on main, past ticket 315's rule and decision 1052): core's
+  `mutant-check.mjs` failed on two of this ticket's batches, which
+  counted their edits themselves. Cluster's
+  `test/crash-report-mutants.mjs` answers `--check` through the core's
+  `checkEdits`, and its exact set is recorded (`"CR-CL1 Cluster"`).
+  Golem's `scripts/crash-report-mutants.mjs` answers `--check` through
+  `checkEdits` in core's package and applies its edit with `applied`.

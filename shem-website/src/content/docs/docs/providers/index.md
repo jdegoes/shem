@@ -58,7 +58,9 @@ harnesses, whose model steps are streaming function calls, run on all of
 them. A crashed implementation, a function's or an actor handler's, is
 reported as a defect, and its call ends as interrupted: one report on
 every provider, `<function>: a defect; its call ends interrupted:
-<defect>`, or `<actor>/<key> <method>: ...` for an actor.
+<defect>`, or `<actor>/<key> <method>: ...` for an actor. A provider that
+runs calls with `executeCall` (from `shem/provider`) hands its own log that
+report as it is, adding nothing.
 
 A timer, or a call triggered at a time, never ends before its time on any
 provider. Fractional times are rounded up to the whole millisecond that

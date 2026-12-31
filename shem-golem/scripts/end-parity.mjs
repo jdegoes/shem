@@ -12,10 +12,16 @@
 // - `--mutants` (offline, test.sh's setup part): the judge must refuse a passed-on `Exhausted` answered 503 with
 //   `Retry-After` (`passed-on-exhausted-503`) and an `Unavailable` that lost its `via` (`via-dropped`), and take the
 //   table's own answer.
-//   node scripts/end-parity.mjs <run>   |   node scripts/end-parity.mjs --mutants
+// - end-parity-crash-report (ticket 173): the defect row's crash, run in a pooled function worker by core's executor
+//   (`executeCall`), is reported once in the workers' logs (their oplogs' `Log` entries, found by a search of each
+//   `ShemFunction` agent's oplog, a check's listing), in `defectReport`'s wording (`endparity: a defect; its call ends
+//   interrupted: Error: boom`), as memory reports it (decision 391); before, it was the Cause's bare text. Its mutant,
+//   applied by hand, is scripts/crash-report-mutants.mjs's.
+//   node scripts/end-parity.mjs <run> <main component id>   |   node scripts/end-parity.mjs --mutants
 // Prints `ok - <name>` or `not ok - <name>: ...`; exits non-zero on any failure. Every request is bounded (60 s).
 import { readFileSync } from "node:fs"
 import { need } from "./env.mjs"
+import { items } from "./oplog-items.mjs"
 
 const table = JSON.parse(readFileSync(new URL("../../shem/test/end-parity.json", import.meta.url), "utf8"))
 const rows = table.rows.filter((r) => r.end !== "unavailable" || r.via === true)
@@ -60,5 +66,40 @@ const ask = async (row) => {
 await check(`end-parity: each of ${rows.length} ends a user's code can end with is answered its table status by Golem's router`, async () => {
   const wrong = (await Promise.all(rows.map(async (row) => judged(row, await ask(row))))).flat()
   if (wrong.length > 0) throw new Error(wrong.join(" | "))
+})
+const component = process.argv[3]
+const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
+const auth = { authorization: `Bearer ${process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"}` }
+/** The main component's function workers (`ShemFunction(...)`), by Golem's `workers/find` listing (tests only). */
+const functionWorkers = async () => {
+  const out = []
+  for (let cursor, n = 0; ; n++) {
+    if (n >= 1000) throw new Error("the listing did not end within 1000 pages")
+    const r = await fetch(`${api}/v1/components/${component}/workers/find`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ count: 100, precise: true, ...(cursor ? { cursor } : {}) }), signal: AbortSignal.timeout(60_000) })
+    const text = await r.text()
+    if (r.status !== 200) throw new Error(`the listing's page ${n}: ${r.status} ${text.slice(0, 300)}`)
+    const page = JSON.parse(text)
+    for (const w of page.workers ?? []) if (String(w.agentId?.agentId).startsWith("ShemFunction(")) out.push(w.agentId.agentId)
+    cursor = page.cursor
+    if (cursor === undefined || cursor === null || (page.workers ?? []).length === 0) return out
+  }
+}
+/** The `Log` entries of an agent's oplog that a search for `word` finds (Golem's oplog query), each as its JSON. */
+const logsFound = async (agent, word) => {
+  const q = new URLSearchParams({ count: "500", query: word })
+  const r = await fetch(`${api}/v1/components/${component}/workers/${encodeURIComponent(agent)}/oplog?${q}`, { headers: auth, signal: AbortSignal.timeout(60_000) })
+  const text = await r.text()
+  if (r.status !== 200) throw new Error(`the search of ${agent}'s oplog: ${r.status} ${text.slice(0, 300)}`)
+  const entries = items(JSON.parse(text).entries ?? [])
+  // (one page: a search that finds more than a page holds is said, not read in part)
+  if (entries.length >= 500) throw new Error(`the search of ${agent}'s oplog for ${word} found a page's worth (500) or more`)
+  return entries.filter((e) => e.entry?.type === "Log").map((e) => JSON.stringify(e.entry))
+}
+await check("end-parity-crash-report: the defect row's crash in a function worker is reported once, as defectReport says it", async () => {
+  if (!component || component === "none") throw new Error("no main component id given")
+  const found = []
+  for (const w of await functionWorkers()) for (const l of await logsFound(w, "boom")) if (l.includes("Error: boom")) found.push(`${w}: ${l}`)
+  if (found.length !== 1) throw new Error(`the crash was reported ${found.length} times, not once: ${JSON.stringify(found).slice(0, 600)}`)
+  if (!found[0].includes("endparity: a defect; its call ends interrupted: Error: boom")) throw new Error(`the crash was reported in other words than defectReport's (bare): ${found[0].slice(0, 400)}`)
 })
 process.exit(failed ? 1 : 0)

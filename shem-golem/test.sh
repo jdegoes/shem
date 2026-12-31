@@ -232,6 +232,8 @@ if part setup; then
   node scripts/receipt-retention-mutants.mjs --check || exit 1
   # and those of scripts/input-bound-mutants.mjs (ticket 111)
   node scripts/input-bound-mutants.mjs --check || exit 1
+  # and that of scripts/crash-report-mutants.mjs (ticket 173), in core's build
+  node scripts/crash-report-mutants.mjs --check || exit 1
   # every local module the provider imports is in the other component's tsconfig (its build transpiles only those)
   node scripts/other-includes-check.mjs --mutants || exit 1
   # a scope's variables are names a Golem manifest accepts, one suffix per scope (src/scope-suffix.ts, ticket 32)
@@ -824,7 +826,7 @@ part shared && { checked rerun-once 2 node scripts/rerun-once.mjs "$run" || fail
 part shared && { checked fresh-key-replay 2 node scripts/fresh-key-replay.mjs "$run" || fail=1; }
 # every end a user's code can end with is answered by the router with the status of decision 635's shared table
 # (code/shem/test/end-parity.json): 200, 422, 409, 500, and 500 for each Unavailable passed on (scripts/end-parity.mjs)
-part shared && { checked end-parity 1 node scripts/end-parity.mjs "$run" || fail=1; }
+part shared && { checked end-parity 1 node scripts/end-parity.mjs "$run" "${comp:-none}" || fail=1; }
 # a router's send to an actor goes through its component's sender, awaited and bounded: one never answered holds the
 # router at most its request's budget (500 Unavailable, ran true, decision 635), and one given up on ends its call,
 # its interrupt reaching the actor after it, its later elements never sent (README, Behaviour worth knowing; about 3.5 minutes, so in

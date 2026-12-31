@@ -1721,19 +1721,20 @@ check this on memory and SQLite, and each provider runs the same cases.
 
 The same actors and functions run on every provider. Each runs actors
 through the same host and function calls through the same executor
-(`executeCall` in `shem/provider`): Effects and streaming Channels alike,
-so harnesses run everywhere; a crashed implementation, a function's or
-an actor handler's, is reported as a defect and its call ends as
-interrupted, in one report on every provider: `<function>: a defect;
-its call ends interrupted: <defect>`, or `<actor>/<key> <method>: ...`
-for an actor (decision 636). What a streaming call's caller
-holds unread is bounded the same way on memory, SQLite, Cloudflare,
-Effect Cluster and Golem (`internal/bounds.ts`, see Clients). A timer or a
-triggered call never ends before its time on any provider: a fractional
-time is rounded up to the whole millisecond a store keeps, and a
-provider waiting in Node uses `sleepUntil(at)` from `shem/provider`,
-which waits again when Node's timer fires a millisecond early by
-`Date.now()`.
+(`executeCall` in `shem/provider`): Effects and streaming Channels
+alike, so harnesses run everywhere; a crashed implementation, a
+function's or an actor handler's, is reported as a defect and its call
+ends as interrupted, in one report on every provider: `<function>: a
+defect; its call ends interrupted: <defect>`, or `<actor>/<key>
+<method>: ...` for an actor (decision 636). A provider's own sink hears
+that report as `executeCall` gives it, and adds nothing to it (ticket
+173). What a streaming call's caller holds unread is bounded the same
+way on memory, SQLite, Cloudflare, Effect Cluster and Golem
+(`internal/bounds.ts`, see Clients). A timer or a triggered call never
+ends before its time on any provider: a fractional time is rounded up to
+the whole millisecond a store keeps, and a provider waiting in Node uses
+`sleepUntil(at)` from `shem/provider`, which waits again when Node's
+timer fires a millisecond early by `Date.now()`.
 
 An attach over HTTP leaves at `ATTACH_BOUND`, its invocation running on
 (decision 517). By default `Http.handler` keeps the bound by its own
