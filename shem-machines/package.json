@@ -6,7 +6,8 @@
   "description": "Shem's option F scenarios (T1-T7) rebuilt on effect-machine, for comparison.",
   "scripts": {
     "build": "tsc -p .",
-    "test": "npm run build && node dist/test/scenarios.js"
+    "test": "node ../shem/test/steps.mjs test:steps",
+    "test:steps": "npm run build && node dist/test/scenarios.js"
   },
   "dependencies": {
     "effect": "4.1.7",

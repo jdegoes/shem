@@ -257,6 +257,13 @@ side through one runner, `shem/test/run-file.mjs`:
   the lowering case is not checked): a copy calling `setPriority(19)`
   unconditionally must fail the `nice -n 20` case with EACCES, and one
   never lowering must fail the lowering case.
+- **Every step runs** (`shem/test/steps.mjs`, ticket 388). A package's
+  `npm test` runs the steps of its `test:steps` script one after another
+  through this runner, never as an `&&` chain, so a failing step does
+  not stop the rest. Each step prints `# step <i>/<n>: ok` or `FAILED
+  (exit <c>)`, a summary line names the failed steps, and the run exits
+  nonzero if any failed. `npm run test:steps` run directly is the old
+  chain, which stops at the first failure.
 - **A lock per package** (`shem/test/lock.mjs`). While a package's
   suite, build or reinstall is going, another fails at once, saying
   which process holds it. Cluster's, Cloudflare's and Golem's reinstall
