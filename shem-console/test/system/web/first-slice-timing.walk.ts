@@ -9,7 +9,7 @@
 // the machine's own frame floor: on CI's macOS VMs long frames lasted about 96 ms with about 3 ms of the page's work
 // in them, the main thread idle, and a blank page drew at 33 to 100 ms (ticket 399). Each run's line also counts
 // the tail's row nodes and drawn updates a second, asserted on any machine: the rows stay within the viewport's
-// (plus two), and the updates within one a batch and the browser's frame rate.
+// (plus two), and the updates within one a batch and the frames the page drew.
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Browser } from "playwright"
 import { launch } from "./walk.ts"
@@ -92,7 +92,7 @@ afterAll(async () => { await browser?.close(); await web?.close(); await hose?.c
 
 describe("timing: the web tail at 1 000 events a second", () => {
   it(`the median of ${RUNS} runs' p95 frame is under ${BUDGET_MS} ms`, async () => {
-    const rowNodesMax: Array<number> = [], viewportRowsAll: Array<number> = [], updateRates: Array<number> = []
+    const rowNodesMax: Array<number> = [], viewportRowsAll: Array<number> = [], updateRates: Array<number> = [], frameRates: Array<number> = []
     const durations: Array<number> = [], busyPerFrame: Array<number> = []
     const works: Array<number> = [], longs: Array<number> = [], p95s: Array<number> = [], maxes: Array<number> = [], rates: Array<number> = [], sentRates: Array<number> = []
     // (the browser's own cadence: a blank page's frames, and the measure proven to see work, 80 ms burnt a frame)
@@ -129,7 +129,7 @@ describe("timing: the web tail at 1 000 events a second", () => {
         `row nodes at most ${rowNodes} (viewport ${viewportRows} rows of ${rowPx} px); ${(updates / 3).toFixed(1)} updates a second; top scripts ${JSON.stringify(topScripts(long))}`)
       const busy = ((m1.TaskDuration ?? 0) - (m0.TaskDuration ?? 0)) * 1000
       busyPerFrame.push(busy / Math.max(1, gaps.length))
-      rowNodesMax.push(rowNodes); viewportRowsAll.push(viewportRows); updateRates.push(updates / 3)
+      rowNodesMax.push(rowNodes); viewportRowsAll.push(viewportRows); updateRates.push(updates / 3); frameRates.push(gaps.length / 3)
       await cdp.detach()
       p95s.push(p95(gaps, gaps.length))
       maxes.push(Math.max(...gaps))
@@ -147,8 +147,9 @@ describe("timing: the web tail at 1 000 events a second", () => {
     // (the tail stays virtualised and coalesced on any machine: no more row nodes than the viewport shows, plus two,
     // and no more model updates a second than one a batch, BATCH_MS apart, nor than the browser draws frames)
     for (const [i, n] of rowNodesMax.entries()) assert.isAtMost(n, viewportRowsAll[i]! + 2, `run ${i + 1}: row nodes beyond the viewport's`)
-    const fps = 1000 / Math.max(16.7, p95(idle.gaps, idle.gaps.length))
-    for (const [i, u] of updateRates.entries()) assert.isAtMost(u, Math.min(fps, 1000 / BATCH_MS) * 1.1, `run ${i + 1}: model updates a second`)
+    // (the frame rate is the frames the run's own page drew a second, not a blank page's p95 interval: a slow
+    // frame's interval is no rate, and on CI's macOS VMs it read 15 a second where the tail's page drew 17 to 18)
+    for (const [i, u] of updateRates.entries()) assert.isAtMost(u, Math.min(frameRates[i]!, 1000 / BATCH_MS) * 1.1, `run ${i + 1}: model updates a second`)
     assert.isBelow(median(works), BUDGET_MS, "the page's own work in a frame")
     assert.isBelow(median(busyPerFrame), BUDGET_MS, "the main thread's time a frame")
   }, 120_000)

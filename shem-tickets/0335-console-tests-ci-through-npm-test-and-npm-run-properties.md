@@ -145,3 +145,9 @@ machine.
   each and the main thread idle. The budget is now on the page's own
   work (decision 937, ticket 399 closed); the timing lines print on
   green runs too.
+- 2026-12-30: run 52873521398 (main 5c0c4b15a) was green on three runners
+  and on macos-15 failed only the update-rate check: 17.7 model updates a
+  second against a bound of 16.5, taken from a blank page's p95 frame
+  interval (about 66 ms there), where the tail's own page drew 17 to 18
+  frames a second. The bound now uses the frames that run's page drew,
+  with one update a batch as before.
