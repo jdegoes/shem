@@ -2,9 +2,8 @@
 // private copy of the package (../../shem/test/mutant-run.mjs), caught only in its own words:
 // - `clock-read-twice`: `trigger` turns the delay back into a time against a second read of the clock, as before the
 //   fix, so a tick between the reads keeps the call 1 ms late ("1 ms off").
-// A control runs the target unmutated first; a crash, a timeout or no verdict is a harness error. `--check`: only that
-// the edit applies once. Run after `npm run build`: node test/ticket408-mutants.mjs [--check] [log dir].
-import { readFileSync } from "node:fs"
+// A control runs the target unmutated first; a crash, a timeout or no verdict is a harness error. `--check`: each edit
+// applies once, by the core's shared check. Run after `npm run build`: node test/ticket408-mutants.mjs [--check] [log dir].
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -18,12 +17,7 @@ const mutants = [
     expect: "(1 ms off)" }
 ]
 const args = process.argv.slice(2)
-if (args.includes("--check")) {
-  const stale = mutants.filter((m) => m.edits.some(([from]) => readFileSync(join(root, m.file), "utf8").split(from).length !== 2)).map((m) => m.name)
-  if (stale.length > 0) { console.log(`not ok - ticket408 mutants: not found once (the code changed): ${stale.join(", ")}`); process.exit(1) }
-  console.log(`ok - ticket408 mutants: each of ${mutants.length} applies once`)
-  process.exit(0)
-}
+// (`--check`: runBatch checks each mutant's edits as a run applies them, ticket 315)
 const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `cluster-ticket408-mutants-${process.pid}`)
 const EXACT = { "clock-read-twice": ["T408-1 an actor's call triggered at a time is kept at exactly that time, the clock ticking between its reads"] }
 process.exit(runBatch({ exact: EXACT, title: "cluster ticket408", root, logDir, folders: ["dist", "test", "node_modules/shem"], targets, mutants, timeout: 120_000 }))
