@@ -34,9 +34,33 @@ const env = app.pipe(
 that restart a provider within one process; with `sqliteStore` it is the
 durable provider for one machine. Several processes may open one
 `sqliteStore` file at once (two `shem` commands on one store, or
-`shem serve` and a command beside it): a statement that meets another
-process's lock on the file waits for it, up to five seconds, instead of
-failing with "database is locked".
+`shem serve` and a command beside it). The file is in WAL mode, with
+`synchronous = full`. A write that meets another process's write lock
+is tried again until it is made, instead of failing with "database is
+locked", and the event loop runs between tries, so no process freezes
+while it waits. A writer can wait as long as the others keep
+committing, and its write is made once they pause. A process stopped
+while it holds the lock stops the others' writes until it resumes or
+exits. A read never waits on a writer. It waits only while another
+connection rebuilds the WAL's index after a crash, and then for at most
+500 ms, after which it fails with "database is locked". That bound
+holds while the WAL stays near 4 MiB: the store checkpoints it at 1000
+pages, and its reads are single statements, so no reader starves the
+checkpoint. A read after a write has completed sees that write.
+
+The store's connections close with its scope, and closing removes the
+`-wal` and `-shm` files beside the file. A crash leaves them, and the
+next open takes them up, so nothing committed is lost. A store whose
+file is gone while its `-wal` or `-shm` file is still there is refused,
+naming them, because a fresh file would take up the old entries. If you
+meant to delete the store, delete those files too; if not, put the file
+back. Replacing the file with a different one while a stale WAL sits
+beside it cannot be seen, because SQLite does not tie a WAL to its file.
+To reset a store, delete all three files:
+
+```sh
+rm .shem/store.db .shem/store.db-wal .shem/store.db-shm
+```
 
 ## Writing a store
 

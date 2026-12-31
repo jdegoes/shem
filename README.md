@@ -31,6 +31,11 @@ Code; `npx skills add jdegoes/shem` finds it here). A test in
 
 ## Build and test
 
+Prerequisites: Node 24 or later, and `python3` on the `PATH` for the
+core's tests (one check of its SQLite store holds the WAL index's locks
+through `fcntl`; without `python3` it fails, naming it, and is not
+skipped).
+
 Each package installs its own dependencies, TypeScript included. The
 providers depend on the core through `"shem": "file:../shem"`, and some
 of the core's type tests also type-check the providers' sources, so

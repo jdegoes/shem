@@ -580,67 +580,141 @@ export const memoryStore: Layer.Layer<Store> = Layer.sync(Store, () => {
     loadClients: () => clients
   }
 })
-/** A SQLite store (Node's built-in `node:sqlite`): survives the process. */
-export const sqliteStore = (path: string): Layer.Layer<Store> => Layer.sync(Store, () => {
+/** How long a store's read waits, at most, for a lock another connection holds on its file (ms), blocking the event loop
+ *  meanwhile: past it the read fails "database is locked". In WAL mode a read never waits on a writer; it meets a lock
+ *  only while another connection rebuilds the WAL's index after a process ended without closing the store (recovery)
+ *  or, as the file's last connection closes, copies the WAL into the file and deletes it (its last checkpoint). Each
+ *  is work over the WAL, which stays near its auto-checkpoint size, 1000 pages (4 MiB), plus the last transaction (one
+ *  entry: a statement of one row; a larger entry grows the WAL by its size). Measured on one Mac (APFS, unloaded): recovery of a 4 MiB WAL 1.4 to 4.8 ms, the
+ *  last checkpoint 4 to 38 ms, its fsync included. The wait covers the work at a sustained 10 MiB/s, a hundredth of
+ *  that disk's rate (a loaded or a spinning disk), 400 ms, and one more fsync, rounded up: 500 ms (ticket 304). */
+const SQLITE_READ_WAIT = 500
+/** The pauses between a write's tries while another process holds the file's write lock (ms), the last repeated:
+ *  SQLite's own busy handler's (`sqliteDefaultBusyCallback`), slept by the event loop rather than in SQLite. */
+const SQLITE_WRITE_PAUSES = [1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100]
+/** Ticket 304's check: the read wait of the stores opened after it is set (ms; none: `SQLITE_READ_WAIT`), and each
+ *  write that met the lock, by its SQL, said before it is tried again or refused (so a check can see the wait whether
+ *  or not the retry follows: mutant busy-not-retried, t304-land2). */
+const sqliteTesting = (): { readWait?: () => number | undefined; busy?: (sql: string) => void } | undefined =>
+  (globalThis as { [k: symbol]: ReturnType<typeof sqliteTesting> })[Symbol.for("shem/sqlite/testing")]
+/** Whether a `node:sqlite` error is SQLite's busy result (`SQLITE_BUSY`, "database is locked"), any extended code. */
+const isBusy = (e: unknown): boolean => {
+  const code = (e as { errcode?: unknown } | null)?.errcode
+  return typeof code === "number" ? (code & 0xff) === 5 : /database is locked/i.test(String(e))
+}
+/** A store's write (a statement, or the store's setup), tried at once and, each time it meets another process's write
+ *  lock, again after a pause (`SQLITE_WRITE_PAUSES`) in which the event loop runs: the connection's busy timeout is 0,
+ *  so no try waits in SQLite for the lock, and none blocks the event loop for longer than its own work (ticket 304).
+ *  Made at once, it completes synchronously, as before. SQLite lets waiting writers in by polling, with no queue: under
+ *  six processes saving at once one writer was starved past five seconds while the others went on committing
+ *  (t300-land3). So a write waits until it is made: as long as other processes keep committing, and once they pause it
+ *  is made; a process stopped holding the lock holds it for ever (decision 799's limit, as on Cluster).
+ *  Retrying one statement is sound only in autocommit, where each is its own transaction: a BUSY there means the lock
+ *  was never taken, so the next try starts afresh. Inside an open transaction a BUSY on its upgrade from read to write
+ *  never clears by retrying the statement (two such transactions would wait on each other for ever), so there a BUSY
+ *  is refused (`open`, the connection's `isTransaction`), for the transaction's owner to roll back. The store opens no
+ *  transaction of its own, and any it ever opens must begin immediate, taking the write lock at once so no upgrade
+ *  happens (`test/sqlite-begin-gate.mjs`, a static gate, with its mutants). A refusal dies, as a throw in a write did. */
+const retried = <A>(sql: string, f: () => A, open: () => boolean): Effect.Effect<A> => {
+  const attempt = (n: number): Effect.Effect<A> => Effect.suspend(() => {
+    try { return Effect.succeed(f()) } catch (e) {
+      if (!isBusy(e)) return Effect.die(e)
+      sqliteTesting()?.busy?.(sql)
+      if (open()) return Effect.die(e)
+      return Effect.andThen(Effect.sleep(SQLITE_WRITE_PAUSES[Math.min(n, SQLITE_WRITE_PAUSES.length - 1)]), attempt(n + 1))
+    }
+  })
+  return attempt(0)
+}
+/** A SQLite store (Node's built-in `node:sqlite`): survives the process. Its file is in WAL mode, with `synchronous =
+ *  full` (a commit is on disk when it returns), on two connections: writes on one whose busy timeout is 0 (`retried`),
+ *  reads on one that waits up to `SQLITE_READ_WAIT` (in WAL mode a read never waits on a writer). Both are closed with
+ *  the store's scope, the last connection to close copying the WAL into the file and deleting it. */
+export const sqliteStore = (path: string): Layer.Layer<Store> => Layer.effect(Store, Effect.gen(function* () {
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
-  const db = new DatabaseSync(path)
-  // (another process may hold the file's lock: two `shem` commands on one store, or `serve` and a command beside it; a
-  // statement that meets the lock waits for it, up to five seconds as Cluster's store does, instead of failing at once
-  // with "database is locked". The rollback journal is kept, not WAL: a store left by a process that exits without
-  // closing it would leave a -wal file beside it, which a fresh file of the same name, after `rm .shem/store.db`, would
-  // take as its own. Ticket 57, `test/sqlite-store-shared.ts`)
-  db.exec("pragma busy_timeout = 5000")
-  db.exec("create table if not exists shem_actors (id text primary key, snapshot text not null, created integer, active integer)")
-  db.exec("create table if not exists shem_runtime (k text primary key, v text not null)")
-  stampColumns(db)
+  const { existsSync } = process.getBuiltinModule("node:fs") as typeof import("node:fs")
+  // (a WAL is not tied to its file: one left by a process that ended without closing the store, beside a file since
+  // removed, would be taken up by a fresh file of the same name, its entries coming back. In WAL mode the file holds
+  // its first page from when it is made, so a WAL beside no file is a stale one: refused, never deleted)
+  if (!existsSync(path)) {
+    const stale = [`${path}-wal`, `${path}-shm`].filter((f) => existsSync(f))
+    if (stale.length > 0) return yield* Effect.die(new Error(`the SQLite store ${path} is gone but its WAL files are still beside it (${stale.join(", ")}): if the store was meant to be deleted, delete them too; a fresh store would take up their entries`))
+  }
+  const closed = (db: import("node:sqlite").DatabaseSync) => Effect.sync(() => { if (db.isOpen) db.close() })
+  const w = yield* Effect.acquireRelease(Effect.sync(() => new DatabaseSync(path)), closed)
+  w.exec("pragma busy_timeout = 0")
+  w.exec("pragma synchronous = full")
+  const open = () => w.isTransaction
+  const write = (sql: string) => retried(sql, () => w.exec(sql), open)
+  // (a database in memory, `:memory:` or "", is this connection's alone: no other connection, no WAL, its reads its own)
+  const inMemory = path === "" || path === ":memory:"
+  // (the WAL copied into the file once it holds 1000 pages, SQLite's default, stated: the read bound, `SQLITE_READ_WAIT`,
+  // holds only while the WAL stays near that size, which it does while no reader holds a transaction open long enough
+  // to starve the checkpoint: the store's reads are single statements, each its own transaction)
+  if (!inMemory) w.exec("pragma wal_autocheckpoint = 1000")
+  if (!inMemory) yield* retried("pragma journal_mode = wal", () => {
+    const mode = (w.prepare("pragma journal_mode = wal").get() as { journal_mode?: string } | undefined)?.journal_mode
+    if (mode !== "wal") throw new Error(`the SQLite store ${path} could not be put in WAL mode (its journal mode: ${String(mode)})`)
+  }, open)
+  yield* write("create table if not exists shem_actors (id text primary key, snapshot text not null, created integer, active integer)")
+  yield* write("create table if not exists shem_runtime (k text primary key, v text not null)")
   // (each entry's first write's time, `created`, and its last's, `active`, set by the statement that writes it: ticket
   // 65's times, with no write of their own, decision 496)
-  const put = db.prepare("insert into shem_actors (id, snapshot, created, active) values (?, ?, ?, ?) on conflict(id) do update set snapshot = excluded.snapshot, active = excluded.active")
-  const get = db.prepare("select snapshot from shem_actors where id = ?")
-  const all = db.prepare("select id from shem_actors")
-  const del = db.prepare("delete from shem_actors where id = ?")
-  const times = db.prepare("select created, active from shem_actors where id = ?")
-  const putClients = db.prepare("insert into shem_runtime (k, v) values ('clients', ?) on conflict(k) do update set v = excluded.v")
+  yield* retried("stamp columns", () => stampColumns(w), open)
   // submitted invocations' records apart, their deadlines indexed (`ReceiptStore`, ticket 32)
-  db.exec("create table if not exists shem_receipts (handle text primary key, until integer, record text not null)")
-  db.exec("create index if not exists shem_receipts_until on shem_receipts (until)")
-  const putReceipt = db.prepare("insert into shem_receipts (handle, until, record) values (?, ?, ?) on conflict(handle) do update set until = excluded.until, record = excluded.record")
-  const getReceipt = db.prepare("select record from shem_receipts where handle = ?")
-  const delReceipt = db.prepare("delete from shem_receipts where handle = ?")
-  const runningReceipts = db.prepare("select handle, record from shem_receipts where until is null")
-  const dueReceipts = db.prepare("delete from shem_receipts where handle in (select handle from shem_receipts where until <= ? order by until limit ?)")
-  const nextReceipt = db.prepare("select min(until) as m from shem_receipts")
-  const endedReceipts = db.prepare("select handle, record from shem_receipts where until > ?")
-  const getClients = db.prepare("select v from shem_runtime where k = 'clients'")
+  yield* write("create table if not exists shem_receipts (handle text primary key, until integer, record text not null)")
+  yield* write("create index if not exists shem_receipts_until on shem_receipts (until)")
+  // (the reads' connection, opened once the file is in WAL mode, closed before the writes' so the last to close, the
+  // writes', copies the WAL in)
+  const r = inMemory ? w : yield* Effect.acquireRelease(Effect.sync(() => new DatabaseSync(path)), closed)
+  if (!inMemory) r.exec(`pragma busy_timeout = ${sqliteTesting()?.readWait?.() ?? SQLITE_READ_WAIT}`)
+  const writing = (sql: string) => retried(sql, () => w.prepare(sql), open)
+  const reading = (sql: string) => r.prepare(sql)
+  const run = (st: import("node:sqlite").StatementSync, ...a: Array<import("node:sqlite").SQLInputValue>) => retried(st.sourceSQL, () => st.run(...a), open)
+  const put = yield* writing("insert into shem_actors (id, snapshot, created, active) values (?, ?, ?, ?) on conflict(id) do update set snapshot = excluded.snapshot, active = excluded.active")
+  const get = reading("select snapshot from shem_actors where id = ?")
+  const all = reading("select id from shem_actors")
+  const del = yield* writing("delete from shem_actors where id = ?")
+  const times = reading("select created, active from shem_actors where id = ?")
+  const putClients = yield* writing("insert into shem_runtime (k, v) values ('clients', ?) on conflict(k) do update set v = excluded.v")
+  const putReceipt = yield* writing("insert into shem_receipts (handle, until, record) values (?, ?, ?) on conflict(handle) do update set until = excluded.until, record = excluded.record")
+  const getReceipt = reading("select record from shem_receipts where handle = ?")
+  const delReceipt = yield* writing("delete from shem_receipts where handle = ?")
+  const runningReceipts = reading("select handle, record from shem_receipts where until is null")
+  const dueReceipts = yield* writing("delete from shem_receipts where handle in (select handle from shem_receipts where until <= ? order by until limit ?)")
+  const nextReceipt = reading("select min(until) as m from shem_receipts")
+  const endedReceipts = reading("select handle, record from shem_receipts where until > ?")
+  const getClients = reading("select v from shem_runtime where k = 'clients'")
   // (each one statement: the comparison and the change are one, against any connection to the file)
-  const insertIfAbsent = db.prepare("insert into shem_actors (id, snapshot, created, active) values (?, ?, ?, ?) on conflict(id) do nothing")
-  const updateIf = db.prepare("update shem_actors set snapshot = ?, active = ? where id = ? and snapshot = ?")
-  const deleteIf = db.prepare("delete from shem_actors where id = ? and snapshot = ?")
-  return {
+  const insertIfAbsent = yield* writing("insert into shem_actors (id, snapshot, created, active) values (?, ?, ?, ?) on conflict(id) do nothing")
+  const updateIf = yield* writing("update shem_actors set snapshot = ?, active = ? where id = ? and snapshot = ?")
+  const deleteIf = yield* writing("delete from shem_actors where id = ? and snapshot = ?")
+  const store: StoreService = {
     file: path,
-    save: (id, snap) => Effect.sync(() => { const now = Date.now(); put.run(id, snap, now, now) }),
-    remove: (id) => Effect.sync(() => { del.run(id) }),
-    swap: (id, expected, next) => Effect.sync(() => {
+    save: (id, snap) => Effect.suspend(() => { const now = Date.now(); return Effect.asVoid(run(put, id, snap, now, now)) }),
+    remove: (id) => Effect.asVoid(run(del, id)),
+    swap: (id, expected, next) => Effect.suspend(() => {
       const now = Date.now()
-      if (expected === undefined) return next === undefined ? get.get(id) === undefined : insertIfAbsent.run(id, next, now, now).changes > 0
-      return (next === undefined ? deleteIf.run(id, expected) : updateIf.run(next, now, id, expected)).changes > 0
+      if (expected === undefined) return next === undefined ? Effect.sync(() => get.get(id) === undefined) : Effect.map(run(insertIfAbsent, id, next, now, now), (r) => r.changes > 0)
+      return Effect.map(next === undefined ? run(deleteIf, id, expected) : run(updateIf, next, now, id, expected), (r) => r.changes > 0)
     }),
     stamps: (id) => stampsOf(times.get(id) as { created?: number | null; active?: number | null } | undefined),
     load: (id) => (get.get(id) as { snapshot?: string } | undefined)?.snapshot,
     ids: () => (all.all() as Array<{ id: string }>).map((r) => r.id),
-    saveClients: (json) => Effect.sync(() => { putClients.run(json) }),
+    saveClients: (json) => Effect.asVoid(run(putClients, json)),
     loadClients: () => (getClients.get() as { v?: string } | undefined)?.v,
     receipts: {
-      save: (handle, record, until) => Effect.sync(() => { putReceipt.run(handle, until ?? null, record) }),
+      save: (handle, record, until) => Effect.asVoid(run(putReceipt, handle, until ?? null, record)),
       load: (handle) => (getReceipt.get(handle) as { record?: string } | undefined)?.record,
-      remove: (handle) => Effect.sync(() => { delReceipt.run(handle) }),
+      remove: (handle) => Effect.asVoid(run(delReceipt, handle)),
       running: () => (runningReceipts.all() as Array<{ handle: string; record: string }>).map((r) => [r.handle, r.record] as const),
-      removeDue: (now, limit) => Number(dueReceipts.run(now, limit).changes),
+      removeDue: (now, limit) => Effect.map(run(dueReceipts, now, limit), (r) => Number(r.changes)),
       next: () => { const m = (nextReceipt.get() as { m: number | null } | undefined)?.m; return m === null || m === undefined ? undefined : m },
       ended: (now) => (endedReceipts.all(now) as Array<{ handle: string; record: string }>).map((r) => [r.handle, r.record] as const)
     }
   }
-})
+  return store
+}))
 
 /** Core capabilities every provider supplies; timers are answered by actor hosts
  *  themselves (scheduled wires), so this executor map is for the rest. */

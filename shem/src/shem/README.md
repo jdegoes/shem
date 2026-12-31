@@ -7,6 +7,14 @@ working repository this one is synced from (`research/` there:
 `shem-actor-function-model.md`, `shem-driver-and-ambient.md`,
 `terminology.md`).
 
+## Prerequisites
+
+Shem runs on Node 24 or later (`node:sqlite`, and type stripping for a
+`.ts` module). Shem's own tests (`npm test` in `code/shem`) also need
+`python3` on the `PATH`: one check of `sqliteStore` holds the WAL
+index's locks through `fcntl`, which Node does not offer. Without it
+that check fails, naming `python3`; it is not skipped.
+
 ## The model
 
 - An **actor definition** declares a constructor and a record of
@@ -977,9 +985,62 @@ protocol record that way, and it refuses to run on a store without
 statement for each case), and so does `ShemCluster.sqliteStore`.
 
 Several processes may open one `sqliteStore` file at once (two `shem`
-commands on one store, or `shem serve` and a command beside it). A
-statement that meets another process's lock on the file waits for it,
-up to five seconds, instead of failing with "database is locked".
+commands on one store, or `shem serve` and a command beside it). The
+file is in WAL mode, with `synchronous = full`, so a commit is on disk
+when it returns. A write that meets another process's write lock is
+tried again until it is made, never failing with "database is locked",
+and no try waits for the lock inside SQLite: between tries the event
+loop runs, so a process whose writes wait on another's lock goes on
+answering (ticket 304). SQLite lets waiting writers in by polling, with
+no queue, so under several writers one try could be starved past five
+seconds while the others went on committing. So a writer can wait as
+long as the others keep committing, and its write is made once they
+pause. A process stopped while it holds the file's lock (a debugger, a
+frozen VM, `SIGSTOP`) stops every other process's writes until it
+resumes or dies, as on Cluster's SQLite store (decision 799). Only a
+statement in autocommit is tried again: the store opens no transaction,
+and any it opened would begin immediate, since a deferred transaction's
+upgrade from read to write that meets the lock cannot be made by trying
+the statement again.
+
+A read never waits on a writer. It waits only while another connection
+rebuilds the WAL's index, after a process ended in the middle of a
+commit, which is rare and short: work over the WAL, measured at under
+40 ms on one Mac for 4 MiB. A read blocks the event loop for at most
+500 ms then, and past that it fails with "database is locked". The
+bound covers that work at a hundredth of that disk's rate, and holds
+only while the WAL stays near 4 MiB. Two things keep it there. The
+store sets `wal_autocheckpoint` to 1000 pages (4 MiB), so the WAL is
+copied into the file once it holds that much. And no reader starves
+that checkpoint: the store's reads are single statements, each its own
+transaction, and nothing of Shem's holds a read open on the file. A
+process of your own that holds a long read transaction on the file, or
+an entry far larger than 4 MiB, grows the WAL, and the bound grows by
+the time it takes to read it. `receipts.removeDue` is a write, and
+returns an Effect as the other writes do.
+
+Reads see the store's own writes. A read on the reads' connection
+after a write's Effect has completed sees it: in WAL mode each read is
+a transaction of its own that starts from the last commit. While a
+write is still being tried, the system's output gate holds every turn,
+delivery and entry point behind it, and it lets go of an actor, a
+record or a table it keeps in memory only once that write has
+completed. So nothing in the system reads an entry from the store
+while its own write to that entry is still waiting.
+
+The store's connections close with its scope, and the last connection
+to a file copies the WAL into it and deletes the `-wal` and `-shm`
+files. A process that ends without closing the store (a crash, `kill
+-9`) leaves them beside the file, and the next store to open it takes
+them up: nothing committed is lost. Since SQLite does not tie a WAL to
+its file, a WAL left beside no file is refused: a store whose file is
+gone while its `-wal` or `-shm` file is still there fails to open,
+naming them, and makes and deletes nothing. If the file was meant to be
+deleted, delete the files it names too, and the store starts empty. If
+it was not, put the file back. The refusal cannot see a file replaced
+by a different one: a stale WAL beside a new `store.db` is taken up as
+the new file's own. So to reset a store, delete all three:
+`store.db`, `store.db-wal` and `store.db-shm`.
 
 Its laws, which a store of your own must keep:
 

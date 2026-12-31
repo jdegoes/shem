@@ -1,15 +1,15 @@
 ---
 id: 389
 title: "Core: one of six processes saving to one SQLite store file at once failed with \"database is locked\""
-state: open
+state: closed
 kind: bug
 area: [core, provider-sqlite]
 assignee: unassigned
 created: 2026-12-30
 updated: 2026-12-30
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1031]
+resolution: fixed
+closed_by: "ticket 304"
 ---
 
 ## Problem
@@ -67,6 +67,26 @@ wider constant.
 ## Log
 
 - 2026-12-30: filed from f146l's core `npm test`.
+- 2026-12-30: closed by ticket 304's commit, by the coordinator's order.
+  The failure is main's old store: a write waited in SQLite under
+  `busy_timeout 5000` and gave up at it. Ticket 304 replaces that store:
+  in WAL mode a write that meets the lock is tried again, after a pause
+  the event loop runs in, until it is made, with no fixed bound. Its
+  `test/sqlite-store-shared.ts` case (2) is this ticket's check: six
+  processes save to one file while another process holds its write
+  lock, until each has met it and 6000 ms have passed since the first
+  did (`HOLD_PAST`, past the old 5000 ms). Every save succeeds, the
+  first having waited past 5 s. Mutant `retry-gives-up-at-5s` (a write
+  that has met the lock for more than 5000 ms fails, as the old busy
+  timeout did) fails case (2) with this ticket's words: two savers
+  "FAIL Error: database is locked", "every process saved". It was run
+  before the lock on a scratch copy of 304's built core, through core's
+  runner, and only case (2) failed
+  (`/Users/john/.tmp/t141-tools/t304-389-mut.log`).
+  The evidence under the suite's load is the landing run of stack S1
+  (tickets 304, 300 and 299), `s1-land1`: its core `npm test` passes
+  case (2) under the suite lock, and the run holds unless it does
+  (`/Users/john/.tmp/t126-logs/s1-land1/core-test.log`).
 - 2026-12-30: linked to ticket 304, whose six-process case should close
   it when 304 lands (the coordinator). Accepted at ticket 146's landing
   by its exact words while open (146's provisional decision).

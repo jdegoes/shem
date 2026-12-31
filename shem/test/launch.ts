@@ -6,7 +6,7 @@
 // view of what the provider offers. The expected type errors at the end
 // must fail for the reasons given.
 import assert from "node:assert/strict"
-import { Context, Effect, Layer, Schema, Exit, Option } from "effect"
+import { Context, Effect, Layer, Schema, Exit, Option, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, ShemProvider, Call, Method } from "../src/shem/index.js"
 
@@ -177,7 +177,8 @@ const swapLaws = Effect.gen(function* () {
   const { join } = yield* Effect.promise(() => import("node:path"))
   const dir = mkdtempSync(join(tmpdir(), "shem-swap-"))
   const file = join(dir, "s.db")
-  const storeOf = (l: Layer.Layer<ShemProvider.Store>) => Effect.scoped(Effect.map(Layer.build(l), (ctx) => Context.get(ctx, ShemProvider.Store)))
+  // (each built in a scope of its own, left open: the stores are used past it, and a store closes with its scope)
+  const storeOf = (l: Layer.Layer<ShemProvider.Store>) => Effect.flatMap(Scope.make(), (scope) => Effect.map(Layer.buildWithScope(l, scope), (ctx) => Context.get(ctx, ShemProvider.Store)))
   const pairs: ReadonlyArray<readonly [string, ShemProvider.Store["Service"], ShemProvider.Store["Service"]]> = [
     ["memory", ...((s) => [s, s] as const)(yield* storeOf(ShemProvider.memoryStore))],
     ["sqlite", yield* storeOf(ShemProvider.sqliteStore(file)), yield* storeOf(ShemProvider.sqliteStore(file))]

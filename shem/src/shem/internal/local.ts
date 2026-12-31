@@ -78,8 +78,9 @@ export interface ReceiptStore {
   readonly remove: (handle: string) => Effect.Effect<void, unknown>
   /** The records without a deadline, `[handle, record]`: those whose invocations had not ended. */
   readonly running: () => ReadonlyArray<readonly [string, string]>
-  /** Delete at most `limit` of the records whose deadline is at or before `now`, earliest first; how many it deleted. */
-  readonly removeDue: (now: number, limit: number) => number
+  /** Delete at most `limit` of the records whose deadline is at or before `now`, earliest first; how many it deleted
+   *  (a write: an Effect, as `save` and `remove` are). */
+  readonly removeDue: (now: number, limit: number) => Effect.Effect<number, unknown>
   /** The earliest deadline kept, if any. */
   readonly next: () => number | undefined
   /** The ended records whose deadline is after `now`, `[handle, record]`: what `shem calls` lists of them (ticket 67;
@@ -1418,18 +1419,27 @@ export class LocalSystem {
       const first = kept.next()
       if (first === undefined) return
       if (first > now) { this.armSweep(first); return }
-      let n: number
-      // (a deletion the store refuses: a defect, tried again later; an attach is decided by the deadline meanwhile)
-      try { n = kept.removeDue(now, SWEEP_BATCH) } catch (e) {
-        this.defect(`deleting the receipts past their deadline (tried again later): ${e instanceof Error ? e.message : String(e)}`)
-        this.armSweep(now + 1_000)
-        return
+      // (a deletion the store refuses, at once or later: a defect, tried again later; an attach is decided by the
+      // deadline meanwhile. A write of its own, outside the gate: nothing waits on it, at once if made at once)
+      const swept = (exit: EffectExit.Exit<number, unknown>) => {
+        if (this.stopped) return
+        if (!EffectExit.isSuccess(exit)) {
+          const e = Cause.squash(exit.cause)
+          this.defect(`deleting the receipts past their deadline (tried again later): ${e instanceof Error ? e.message : String(e)}`)
+          this.armSweep(now + 1_000)
+          return
+        }
+        const n = exit.value
+        this.sweeps.taken += n
+        this.sweeps.deleted += n
+        if (n === SWEEP_BATCH) { this.armSweep(now); return }
+        const next = kept.next()
+        if (next !== undefined) this.armSweep(Math.max(next, now + 1))
       }
-      this.sweeps.taken += n
-      this.sweeps.deleted += n
-      if (n === SWEEP_BATCH) { this.armSweep(now); return }
-      const next = kept.next()
-      if (next !== undefined) this.armSweep(Math.max(next, now + 1))
+      const fiber = Effect.runFork(Effect.suspend(() => kept.removeDue(now, SWEEP_BATCH)))
+      const exit = fiber.pollUnsafe()
+      if (exit !== undefined) swept(exit)
+      else fiber.addObserver(swept)
       return
     }
     for (let first = this.deadlines.first(); first !== undefined && first <= now; first = this.deadlines.first()) {

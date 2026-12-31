@@ -26,6 +26,7 @@ const SKIP = new Set(["node_modules", "dist", ".mut", ".golem", "golem-temp", "t
 
 /** Each site allowed, by its file (from code/) and a fragment of its line, with why no output is judged at its exit. */
 export const ALLOWED = {
+  "shem/test/sqlite-store-shared.ts": [{ fragment: 'if (p.exitCode !== null) resume(Effect.void); else p.once("exit"', reason: "waits only for a lock holder to be gone; its output is read for `held` alone, never judged" }],
   "shem/src/shem/cli/versions.ts": [{ fragment: 'const exited = new Promise<number>((done) => child.on("exit"', reason: "`stop` and `crash` wait on it for the version to be gone; its failure before serving, which says its output, is judged on close" }],
   "shem/test/cli-init.ts": [{ fragment: 'server.once("exit", done)', reason: "judges serve's exit code; its stderr is only said with a failure" }],
   "shem-cloudflare/test/cli-init.mjs": [{ fragment: 'server.once("exit", done)', reason: "judges serve's exit code; its stderr is only said with a failure" }],

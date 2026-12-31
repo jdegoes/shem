@@ -45,7 +45,7 @@ import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema } from "effect"
+import { Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Call, Http, Invocation, Method, ShemProvider, Timer } from "../src/shem/index.js"
 import { SYSTEM } from "../src/shem/internal/launch.js"
@@ -396,11 +396,9 @@ const rr9 = Effect.gen(function* () {
   const dir = tempDir(join(tmpdir(), "shem-receipt-a-"))
   // (the directory removed however the test ends: a failure, a defect or an interruption, decision 494)
   return yield* Effect.ensuring(Effect.gen(function* () {
-    const sqlite = yield* Effect.scoped(Effect.gen(function* () {
-      const ctx = yield* Layer.build(ShemProvider.sqliteStore(join(dir, "shem.db")))
-      return Context.get(ctx, ShemProvider.Store)
-    }))
-    const lagging: SystemStore = { ...sqlite, receipts: { ...sqlite.receipts!, removeDue: () => 0 } }
+    // (built in a scope of its own, left open: the store is used past this block, and a store closes with its scope)
+    const sqlite = Context.get(yield* Layer.buildWithScope(ShemProvider.sqliteStore(join(dir, "shem.db")), yield* Scope.make()), ShemProvider.Store)
+    const lagging: SystemStore = { ...sqlite, receipts: { ...sqlite.receipts!, removeDue: () => Effect.succeed(0) } }
     for (const [what, store, stored] of [
       ["memory", held, (h: string) => storedRecord(s.m, h)?.until],
       ["SQLite", lagging, (h: string) => { const j = lagging.receipts!.load(h); return j === undefined ? undefined : (JSON.parse(j) as { until?: number }).until }]
@@ -503,7 +501,8 @@ const rr12 = Effect.gen(function* () {
   const db = join(dir, "shem.db")
   // (the directory removed however the test ends: a failure, a defect or an interruption, decision 494)
   return yield* Effect.ensuring(Effect.gen(function* () {
-    const base = yield* Effect.scoped(Effect.gen(function* () { return Context.get(yield* Layer.build(ShemProvider.sqliteStore(db)), ShemProvider.Store) }))
+    // (built in a scope of its own, left open: the store is used past this line, and a store closes with its scope)
+    const base = Context.get(yield* Layer.buildWithScope(ShemProvider.sqliteStore(db), yield* Scope.make()), ShemProvider.Store)
     // (what the system reads of the records: each load, and each record a restart reads as running)
     const reads = { loads: 0, running: 0 }
     const counted: SystemStore = { ...base, receipts: { ...base.receipts!, load: (h) => { reads.loads++; return base.receipts!.load(h) }, running: () => { const r = base.receipts!.running(); reads.running += r.length; return r } } }
