@@ -1,4 +1,4 @@
-// Decisions 951, 953, 954, 974, 1100, 1110, 1120, 1130, 1140 and 1150, unit: DECISIONS.md's numbers stay unique, and the blocks reserved for the console's
+// Decisions 951, 953, 954, 974, 1100, 1110, 1120, 1130, 1140, 1150 and 1160, unit: DECISIONS.md's numbers stay unique, and the blocks reserved for the console's
 // parallel build branches hold. Beside the conflict-marker gate, so a collision fails at merge instead of reaching
 // main. Each `## N. ...` heading's number appears once, and an entry in a reserved block names one of that block's
 // tickets (a branch's decisions are about the tickets it builds). Decision 693 left 509 to 516 doubled (main's, then
@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
-/** The reserved blocks (decisions 951, 953, 954, 974, 1100, 1110, 1120, 1130, 1140 and 1150): the numbers, the branch, and the tickets its entries are about. */
+/** The reserved blocks (decisions 951, 953, 954, 974, 1100, 1110, 1120, 1130, 1140, 1150 and 1160): the numbers, the branch, and the tickets its entries are about. */
 export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number; readonly branch: string; readonly tickets: ReadonlyArray<number> }> = [
   { from: 960, to: 969, branch: "console-tui-host", tickets: [336, 337, 338, 339, 340, 394] },
   { from: 970, to: 971, branch: "console-web-frame", tickets: [195, 198] },
@@ -28,7 +28,8 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   // (432, the Events table when narrow, the sidebar counts and the rate's gap, came to this block's agent: decision 1124)
   { from: 1130, to: 1139, branch: "console-web-events", tickets: [221, 432] },
   { from: 1140, to: 1149, branch: "console-web-deploys", tickets: [225, 428] },
-  { from: 1150, to: 1159, branch: "console-web-dialogs", tickets: [208] }
+  { from: 1150, to: 1159, branch: "console-web-dialogs", tickets: [208] },
+  { from: 1160, to: 1169, branch: "console-run-changed", tickets: [437] }
 ]
 
 /** Numbers decision 693 left doubled: each may head two entries. */
@@ -42,7 +43,7 @@ export const decisionProblems = (text: string): ReadonlyArray<string> => {
   for (const e of entries) seen.set(e.n, (seen.get(e.n) ?? 0) + 1)
   for (const [n, count] of seen) if (count > (DOUBLED.has(n) ? 2 : 1)) out.push(`decision ${n}: ${count} headings share the number`)
   for (const e of entries) {
-    if (e.n < 960 || e.n > 1159) continue
+    if (e.n < 960 || e.n > 1169) continue
     const block = BLOCKS.find((b) => e.n >= b.from && e.n <= b.to)
     if (block === undefined) continue
     const names = block.tickets.some((t) => new RegExp(`(?:#|\\b)${t}\\b`).test(e.body.replace(/^## \d+\. /, "")))
@@ -95,6 +96,9 @@ describe("decision numbers (decision 951)", () => {
     assert.deepStrictEqual(decisionProblems(entry(1151, "ticket 208's dialog shell.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1152, "ticket 225's list.")),
       ["decision 1152: in console-web-dialogs's block (1150 to 1159) but names none of its tickets (208)"])
+    assert.deepStrictEqual(decisionProblems(entry(1161, "ticket 437's spawners.")), [])
+    assert.deepStrictEqual(decisionProblems(entry(1162, "ticket 208's frame.")),
+      ["decision 1162: in console-run-changed's block (1160 to 1169) but names none of its tickets (437)"])
     assert.deepStrictEqual(decisionProblems(entry(1021, "ticket 336.")),
       ["decision 1021: in console-web-frame's block (1020 to 1029) but names none of its tickets (195, 198, 418)"])
     assert.deepStrictEqual(decisionProblems(entry(1022, "ticket 418's Intel budget.")), [])
