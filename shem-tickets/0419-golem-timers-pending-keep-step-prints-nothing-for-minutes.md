@@ -7,7 +7,7 @@ area: [provider-golem, tests]
 assignee: unassigned
 created: 2026-12-31
 updated: 2026-12-31
-decisions: [599]
+decisions: [599, 1030]
 resolution: null
 closed_by: null
 ---
@@ -60,3 +60,10 @@ is still working may take.
 
 - 2026-12-31: filed from ticket 146's run f146p (agent ae3e45). Not
   ranked yet: for the coordinator.
+- 2026-12-31: ranked ahead of ticket 300: it is cheap, and it removes a
+  false hold from every run (the coordinator). While it is open,
+  `parts-judge-ex.py` accepts its words in part pool only when the
+  part's kept server log shows keeps reaching the timer agents in the
+  last full minute before the stop. Words alone could hide a real hang
+  (decision 1030, provisional). On f146p's log, the check found keeps
+  in that minute and accepted the line.

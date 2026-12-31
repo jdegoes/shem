@@ -7,7 +7,7 @@ area: [provider-golem, tests]
 assignee: unassigned
 created: 2026-12-31
 updated: 2026-12-31
-decisions: [246]
+decisions: [246, 1030]
 resolution: null
 closed_by: null
 ---
@@ -78,3 +78,13 @@ Raising either bound is not an option.
 
 - 2026-12-31: filed from ticket 146's run f146p (agent ae3e45). Not
   ranked yet: for the coordinator.
+- 2026-12-31: ranked with ticket 405, ahead of ticket 386 (the
+  coordinator). Direction: throughput is judged against a reference
+  measured in the same run, and the CLI's wait is cut by "no progress
+  for N s" from the actor, not by a total wall time. No raised bounds.
+  While it is open, `parts-judge-ex.py` accepts throughput's words in
+  its part, and spin-stop's words in part shared only when "ok -
+  spin-stop-lands" passed there. Each is accepted only when the part's
+  recorded mean load is above the machine's 32 cores (decision 1030,
+  provisional). On f146p's log, spin-stop was accepted (mean load 52.4)
+  and throughput was held (mean load 23.4).
