@@ -629,6 +629,10 @@ echo "$oa"
 # core's bin, as every inspection check runs it: scripts/inspection-checks.mjs)
 ac=$(checked actors 2 node scripts/actors.mjs "$run" 2>&1) || fail=1
 echo "$ac"
+# the router serves an actor type's methods and their JSON Schemas behind its inspection gate (ticket 459): GET
+# /counter?methods as Http.handler answers it, 401 without the token, no agent asked, and shem methods --url
+me=$(checked methods 2 node scripts/methods.mjs "$run" 2>&1) || fail=1
+echo "$me"
 # the router shows one actor, read-only, behind its inspection gate (ticket 66): GET /counter/<key>, 404 for a key never
 # created (no agent made), 401 without the token, and shem inspect --url
 ins=$(checked inspect 2 node scripts/inspect.mjs "$run" "${comp:-none}" 2>&1) || fail=1

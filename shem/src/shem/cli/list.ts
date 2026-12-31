@@ -6,7 +6,7 @@ import { Argument, Command } from "effect/cli"
 import type { ActorDefinitionBase } from "../internal/actor.js"
 import type { Definition, Signature } from "../internal/function.js"
 import { methodOf } from "../internal/host.js"
-import { jsonSchemaOf, NEVER, schemaDocOf } from "../internal/openapi.js"
+import { describeActor, describeSignature, jsonSchemaOf, NEVER, schemaDocOf } from "../internal/openapi.js"
 import { takesNothingOf } from "../internal/tools.js"
 import { actorsOf, type App, functionsOf } from "./app.js"
 import { Done, say } from "./errors.js"
@@ -103,18 +103,17 @@ export const signatureText = (m: Definition<Signature>): string => {
   if (!NEVER(s.error)) parts.push(`error ${typeText(s.error)}`)
   return parts.join(", ")
 }
-export const describeSignature = (m: Definition<Signature>) => {
-  const s = m.schemas
-  return {
-    ...(takesNothingOf(s.argument) ? {} : { argument: jsonSchemaOf(s.argument) }),
-    result: takesNothingOf(s.result) ? { type: "null" } : jsonSchemaOf(s.result),
-    ...(NEVER(s.emits) ? {} : { emits: jsonSchemaOf(s.emits) }),
-    ...(NEVER(s.receives) ? {} : { receives: jsonSchemaOf(s.receives) }),
-    ...(NEVER(s.error) ? {} : { error: jsonSchemaOf(s.error) })
-  }
+/** A JSON Schema as `jsonSchemaOf` gives it (its definitions under `$defs`), written briefly. */
+const jsonSchemaText = (j: unknown): string => jsonText(j, (typeof j === "object" && j !== null ? (j as J).$defs ?? {} : {}) as Record<string, unknown>)
+/** A signature as JSON Schemas (`describeSignature`'s, as the method list serves it, ticket 459), briefly, as
+ *  `signatureText` writes a definition's: ` argument -> result`, then `, emits T`, `, receives T`, `, error T`. A
+ *  result taking nothing reads `null`, the JSON it is sent as (its Schema, `void` or `null`, is not served). */
+export const jsonSignatureText = (m: { readonly argument?: unknown; readonly result?: unknown; readonly emits?: unknown; readonly receives?: unknown; readonly error?: unknown }): string => {
+  const parts = [`${m.argument === undefined ? "" : ` ${jsonSchemaText(m.argument)}`} -> ${m.result === undefined ? "void" : jsonSchemaText(m.result)}`]
+  if (m.emits !== undefined) parts.push(`emits ${jsonSchemaText(m.emits)}`)
+  if (m.receives !== undefined) parts.push(`receives ${jsonSchemaText(m.receives)}`)
+  if (m.error !== undefined) parts.push(`error ${jsonSchemaText(m.error)}`)
+  return parts.join(", ")
 }
-export const describeActor = (d: ActorDefinitionBase<any, any, any>) => ({
-  name: d.name as string,
-  key: takesNothingOf(d.constructorSchema) ? { type: "null" } : jsonSchemaOf(d.constructorSchema),
-  methods: Object.keys(d.methods).map((name) => ({ name, ...describeSignature(methodOf(d, name)) }))
-})
+// (a signature's and an actor's JSON Schemas are `internal/openapi.ts`'s, which the method list serves, ticket 459)
+export { describeActor, describeSignature }

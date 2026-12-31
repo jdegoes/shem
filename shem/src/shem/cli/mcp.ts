@@ -10,7 +10,7 @@
  * Built on Effect AI's MCP server (`McpServer.layerStdio`, as `Mcp.serve` is): the write tools are always registered,
  * so a call by name answers a tool error naming `--allow-writes`, and a visibility gate leaves them out of `tools/list`
  * without the flag. Inspection tools, read-only, each its command's `--json` answer from its route (decision 496): `actors`
- * (ticket 65), `inspect` (ticket 66), `calls` (ticket 67) and `events` (ticket 68: what arrived within a bounded wait). A router without an inspection
+ * (ticket 65), `methods` (ticket 459), `inspect` (ticket 66), `calls` (ticket 67) and `events` (ticket 68: what arrived within a bounded wait). A router without an inspection
  * verifier answers 403, a tool error saying inspection is off; a provider that cannot serve one, 501.
  */
 import { reattaching } from "../internal/reattach.js"
@@ -75,6 +75,7 @@ const inputs = {
     limit: Schema.optionalKey(Schema.Number.annotate({ description: `at most this many actors (1 to ${MAX_LIMIT}, default ${DEFAULT_LIMIT})` })),
     after: Schema.optionalKey(text("the page after this one: the next a page answered"))
   }),
+  methods: Schema.Struct({ actor: text("an actor type's name") }),
   inspect: Schema.Struct({
     actor: text("an actor type's name"),
     key: any("the actor's key: its constructor's argument as JSON ({\"start\":0}, \"alice\"); null for a singleton. Not with id"),
@@ -113,6 +114,7 @@ const descriptions: Record<Name, string> = {
   actors: "List an actor type's live actors (created, or brought to life by a call to an arg: key), a page in key order: {status, actor, actors: [{key, created?, active?, turn?}], next}; give next as after for the next page (null: the last). Each key, as id, calls that actor. Reads only: creates and changes nothing (on Cloudflare it wakes each object). A router without an inspection verifier answers status 403 (inspection is off on this server).",
   calls: "List the calls the provider keeps for later: submitted calls (receipts: running, or ended while they can be attached), triggered calls not yet applied, timed calls not yet run (with their due time at), and, for one actor (actor with key or id), the invocations it serves now: {status, calls: [{kind, target, handle, status, end?, at?, receipt?, idempotencyKey?, submitted?, ended?}], next}; timed calls first by due time, then the rest by handle; give next as after for the next page. A submitted call's receipt, given to attach, waits for it. Reads only: nothing runs, is applied or removed. A router without an inspection verifier answers status 403 (inspection is off on this server).",
   events: "Follow the wires delivered to actors from now on (init, invoke, call, element, end), for wait seconds or until limit events: {status, events: [{at, actor, key, wire, method?, handle?, end?}], waited}; an element and end an actor's invocation answers an outside caller are listed under that actor; end is an end's tag (result, error, interrupted, defect), never its value. Nothing from before the call (no history): start it, then make the calls to watch from another tool or process. Reads only. A router without an inspection verifier answers status 403 (inspection is off on this server); one whose provider has no stream (Cloudflare, Golem, Cluster) 501, with what to use instead.",
+  methods: "List an actor type's methods as the running application serves them, each with its JSON Schemas: {status, actor, methods: [{name, argument?, result, emits?, receives?, error?}]}, in the definition's order (argument left out for a method taking none); call takes each as method, its argument checked against argument. Reads only: no actor is woken. A router without an inspection verifier answers status 403 (inspection is off on this server).",
   inspect: "Show one actor as it is stored (actor, and key or id): {status, actor, key, turn, readable, state, mode, calls, serving, timers, outbox}: its state as its Schema encodes it (unreadable: readable false, the stored snapshot, and reason), the mode it is in (and the mode within it), the calls it waits on, the methods it serves, its timers and its stored sends. Status 404: no such actor (never created). Reads only: creates and changes nothing. A router without an inspection verifier answers status 403 (inspection is off on this server)."
 }
 
@@ -339,6 +341,12 @@ const tools: { readonly [N in Name]: (s: Serving, i: Input<N>) => Effect.Effect<
       { extra: {}, hint: hintOf(s.where, { _tag: "Actor", actor: i.actor }), result: false, elements: false }),
       inspectionOff)
   }),
+  methods: (s, i) => Effect.suspend(() => {
+    if (i.actor.startsWith("fn/")) return Effect.succeed(refused(`${i.actor} is a function, and has no methods: methods lists an actor type's methods (a function's signature: list)`))
+    return Effect.map(request(s, `/${encodeURIComponent(i.actor)}?methods`, { method: "GET", headers: { accept: "application/json" } },
+      { extra: {}, hint: hintOf(s.where, { _tag: "Actor", actor: i.actor }), result: false, elements: false }),
+      inspectionOff)
+  }),
   inspect: (s, i) => Effect.suspend(() => {
     if (i.actor.startsWith("fn/")) return Effect.succeed(refused(`${i.actor} is a function, and functions have no instances: inspect shows an actor`))
     const has = (k: string) => Object.hasOwn(i, k)
@@ -478,7 +486,7 @@ export const mcp = Command.make("mcp", { allowWrites: allowWritesFlag, maxElemen
     line = `mcp: ${counts(app)}, ${writes}`
     if (memory) note = "note: this application is on ShemProvider.memory, which keeps nothing past this process: what create, submit and trigger leave lasts while shem mcp runs"
   }
-  const offered: ReadonlyArray<Name> = [...(Option.isSome(where.app) ? ["list", "describe"] as const : []), "actors", "inspect", "calls", "events", ...WRITES]
+  const offered: ReadonlyArray<Name> = [...(Option.isSome(where.app) ? ["list", "describe"] as const : []), "actors", "methods", "inspect", "calls", "events", ...WRITES]
   const serving: Serving = { where, send, from, max: maxElements, writes: allowWrites }
   // (without --allow-writes, the write tools are left out of tools/list; a call by name is answered, refused)
   const gate = McpServer.visibility(({ method, target }) =>
@@ -499,7 +507,7 @@ export const mcp = Command.make("mcp", { allowWrites: allowWritesFlag, maxElemen
     return yield* new Done({ code: 1 })
   }
 }).pipe(Effect.scoped, Effect.provideService(Logger.LogToStderr, true))).pipe(Command.withDescription(
-  "serve the application to coding agents over MCP (stdio): list, describe, actors, inspect, calls, events, and with --allow-writes call, trigger, create, submit and attach; read-only by default"))
+  "serve the application to coding agents over MCP (stdio): list, describe, actors, methods, inspect, calls, events, and with --allow-writes call, trigger, create, submit and attach; read-only by default"))
 
 /** `2 actors, 4 functions`. */
 const counts = (a: App) => {

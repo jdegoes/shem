@@ -25,6 +25,10 @@ import { timerRefOf, type TimerRef } from "./timers.js"
 export type InspectionPath =
   /** `GET /<actor>?limit=<n>&after=<cursor>`: the actor type's live actors (ticket 65) */
   | { readonly _tag: "Actors"; readonly actor: string }
+  /** `GET /<actor>?methods`: the actor type's methods, each with its argument's and result's JSON Schemas, from its
+   *  definition (ticket 459: `methodsBody`); the query's other parameters are not read. Not `/fn?methods`: `fn` names
+   *  no actor type (404, as for any type the router does not serve). */
+  | { readonly _tag: "Methods"; readonly actor: string }
   /** `GET /<actor>/<key>`: one actor, read-only (ticket 66); the key as a call's path gives it (`keyOfSegment`). Not
    *  `/fn/<name>`: a function has no instances (405, as before). */
   | { readonly _tag: "Inspect"; readonly actor: string; readonly key: string }
@@ -44,7 +48,7 @@ export const inspectionPath = (method: string, url: URL): InspectionPath | undef
   let parts: Array<string>
   try { parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent) } catch { return undefined }
   if (parts.length === 0) return url.searchParams.has("calls") ? { _tag: "Calls" } : url.searchParams.has("events") ? { _tag: "Events" } : undefined
-  if (parts.length === 1) return { _tag: "Actors", actor: parts[0]! }
+  if (parts.length === 1) return url.searchParams.has("methods") ? { _tag: "Methods", actor: parts[0]! } : { _tag: "Actors", actor: parts[0]! }
   if (parts.length === 2 && parts[0] !== "fn") { try { return { _tag: "Inspect", actor: parts[0]!, key: keyOfSegment(parts[1]!) } } catch { return undefined } }
   if (parts.length === 3 && parts[0] !== "fn" && parts[2] === "history") { try { return { _tag: "History", actor: parts[0]!, key: keyOfSegment(parts[1]!) } } catch { return undefined } }
   return undefined

@@ -37,6 +37,7 @@
  * without one, `verified`'s 401 for what it refuses; `bearer` is its verifier), every other `GET` still 405:
  *
  *     GET /<actor>?limit=&after=               the type's live actors, a page in key order (ticket 65)
+ *     GET /<actor>?methods                     the type's methods, each with its Schemas as JSON Schema (ticket 459)
  *     GET /<actor>/<key>                       one actor, read-only: its state, mode, open calls, timers (ticket 66)
  *     GET /?calls&actor=&key=&fn=&state=&kind=&idempotency-key=&limit=&after=
  *                                              the calls the provider keeps: receipts', triggers, timed (ticket 67)
@@ -92,7 +93,7 @@ const unavailableJson = (j: unknown): boolean =>
   isUnavailableFields(typeof j === "object" && j !== null ? (j as { unavailable?: unknown }).unavailable : undefined)
 import { methodOf } from "./internal/host.js"
 import { keyOfSegment, keySegment } from "./internal/path.js"
-import { openApi as openApiOf, type OpenApiDocument, type OpenApiOptions } from "./internal/openapi.js"
+import { methodsBody, openApi as openApiOf, type OpenApiDocument, type OpenApiOptions } from "./internal/openapi.js"
 import { fresh, IdempotencyKey } from "./Idempotency.js"
 import { SHEM_KEY } from "./internal/given.js"
 import { callKey, routerKeyed } from "./internal/keyed.js"
@@ -219,7 +220,10 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       if (!d) return json(404, { error: `no actor ${JSON.stringify(path.actor)}` })
       if (path._tag === "Inspect") return inspectOne(d, path.key)
       if (path._tag === "History") return historyOne(d, path.key)
-      // ---- GET /<actor>: the type's live actors, a page at a time (ticket 65)
+      // ---- GET /<actor>?methods: the type's methods and their Schemas, from its definition alone (ticket 459): the
+      // provider is not asked, so no actor is woken
+      if (path._tag === "Methods") return new Response(JSON.stringify(methodsBody(d)), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } })
+      // ---- GET /<actor>:the type's live actors, a page at a time (ticket 65)
       const page = pageOf(url)
       if (typeof page === "string") return json(400, { error: page })
       if (provider.list === undefined) return unsupportedResponse({ error: `this server's provider (${provider.platform}) cannot list its actors`, unsupported: "actors", instead: "a provider that lists its actors (memory, SQLite, Cluster; Cloudflare with an API token; Golem with cleanup)" })

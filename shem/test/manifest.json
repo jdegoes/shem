@@ -46,6 +46,7 @@
     "cli-restart": {"oks": 13, "wall": 30, "cpu": 6, "kind": "timer", "deadline": 204},
     "cli-completion": {"oks": 9, "wall": 15, "cpu": 8, "kind": "cpu", "deadline": 204},
     "openapi": {"oks": 7, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
+    "methods": {"oks": 5, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
     "cli-try": {"oks": 16, "wall": 3, "cpu": 2.7, "kind": "cpu", "deadline": 204},
     "cli-init": {"oks": 8, "wall": 30, "cpu": 15, "kind": "timer", "deadline": 255},
     "cli-check": {"oks": 13, "wall": 4, "cpu": 4, "kind": "cpu", "deadline": 204},
@@ -58,6 +59,7 @@
     "cli-skill": {"oks": 5, "wall": 10, "cpu": 6, "kind": "cpu", "deadline": 204},
     "cli-defect-log": {"oks": 3, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 204},
     "cli-actors": {"oks": 13, "wall": 12, "cpu": 6, "kind": "timer", "deadline": 204},
+    "cli-methods": {"oks": 5, "wall": 8, "cpu": 5, "kind": "timer", "deadline": 204},
     "cli-calls": {"oks": 14, "wall": 6, "cpu": 2, "kind": "timer", "deadline": 204},
     "cli-events": {"oks": 12, "wall": 40, "cpu": 8, "kind": "timer", "deadline": 204},
     "cli-history": {"oks": 17, "wall": 15, "cpu": 6, "kind": "timer", "deadline": 204},
@@ -251,7 +253,8 @@
     "properties/types-tools": {"oks": 2, "wall": 3, "cpu": 4.1, "kind": "cpu", "deadline": 204},
     "properties/receipt-parts": {"oks": 2, "wall": 10.6, "cpu": 0.5, "kind": "timer", "deadline": 204},
     "properties/deploys": {"oks": 2, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
-    "properties/runtime-definitions": {"oks": 8, "wall": 0.8, "cpu": 0.5, "kind": "cpu", "deadline": 204}
+    "properties/runtime-definitions": {"oks": 8, "wall": 0.8, "cpu": 0.5, "kind": "cpu", "deadline": 204},
+    "properties/methods:fast": {"oks": 3, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204}
   },
   "properties": {
     "properties/schemas": {"oks": 11, "wall": 2.3, "cpu": 2.5, "kind": "cpu", "deadline": 204},
@@ -294,6 +297,7 @@
     "properties/deploys": {"oks": 2, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
     "properties/runtime-definitions": {"oks": 8, "wall": 1, "cpu": 0.5, "kind": "cpu", "deadline": 204},
     "properties/twin-definitions": {"oks": 2, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204},
-    "properties/build-context": {"oks": 2, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204}
+    "properties/build-context": {"oks": 2, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204},
+    "properties/methods": {"oks": 3, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 204}
   }
 }

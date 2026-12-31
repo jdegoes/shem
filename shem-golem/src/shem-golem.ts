@@ -142,7 +142,7 @@ import { refuseUnknownKeys } from "shem/internal/function"
 import { agentGone as isAgentGone, bodied, pageRest, type PageEntry } from "./oplog-page.js"
 import { claimStep } from "./claim-step.js"
 import { beginTurn, makeTurn, missed, misses, turnScoped } from "./turn-scoped.js"
-import { actorsBody, inspectionGate, inspectionPath, inspectionVerifierOf, isKey, pageFrom, pageOf } from "shem/provider"
+import { actorsBody, inspectionGate, inspectionPath, inspectionVerifierOf, isKey, methodsBody, pageFrom, pageOf } from "shem/provider"
 import type { ListedActor, ListedCall } from "shem/provider"
 import { actorTimedCalls, callPageFrom, callsOf, keeperTimedCalls, keptCall, openCalls, submittedCall } from "shem/provider"
 import { inspectedOf } from "shem/provider"
@@ -6569,6 +6569,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
      * its creation time. Only with `cleanup` (501 without it: the REST API, and the reaping that keeps the agents Golem
      * makes for ids never created out of the list). `undefined`: not an inspection route.
      */
+    /** `GET /<actor>?methods`: the actor type's methods and their Schemas (ticket 459), from its definition alone, as
+     *  Http.handler answers it (`methodsBody`): no agent is asked or made. */
+    const methodsOne = (d: ActorDefinitionBase<any, any, any>) => HttpServerResponse.setHeaders(respond(200, methodsBody(d)) as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
     /**
      * `GET /<actor>/<key>`: one actor, read-only (ticket 66), by its agent's `inspect`, asked only once Golem's metadata
      * says the agent is there (`isThere`, which makes nothing): an id never created, or an argument key never called,
@@ -6945,6 +6948,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       if (!d) return respond(404, { error: `no actor ${JSON.stringify(path.actor)}` })
       if (path._tag === "Inspect") return yield* inspectOne(d, path.key)
       if (path._tag === "History") return yield* historyOne(d, path.key, url)
+      // (an actor type's methods and their Schemas, from its definition alone, as Http.handler answers it: ticket 459)
+      if (path._tag === "Methods") return methodsOne(d)
       const page = pageOf(url)
       if (typeof page === "string") return respond(400, { error: page })
       if (options.cleanup?.() === undefined)

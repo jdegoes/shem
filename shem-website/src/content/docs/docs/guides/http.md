@@ -34,6 +34,7 @@ requires the provider, and an implementation behind each definition.
 | `POST /<actor>/<key>/<method>/receipts` | submits a call: its receipt |
 | `POST /<actor>/<key>/<method>/receipts/<handle>` | re-attaches to it |
 | `GET /<actor>?limit=&after=` | lists the type's live actors ([inspection](#inspection-routes)) |
+| `GET /<actor>?methods` | lists the type's methods and their Schemas ([inspection](#an-actor-types-methods)) |
 | `GET /<actor>/<key>` | shows one actor ([inspection](#one-actor)) |
 | `GET /?calls&...` | lists the calls kept for later ([inspection](#kept-calls)) |
 | `GET /?events&...` | follows calls as they are delivered ([inspection](#following-events)) |
@@ -530,6 +531,42 @@ Cloudflare, reading each object's name wakes it); following `next`
 until `null` yields every actor that existed throughout exactly once;
 a page never holds more than `limit`; and `created` is never later than
 `active`.
+
+### An actor type's methods
+
+`GET /<actor>?methods` answers 200, with `Cache-Control: no-store`,
+the type's methods in its definition's order, each part as its
+Schema's JSON Schema (2020-12, its definitions under `$defs`), as
+`shem list <actor> --json` prints them:
+
+```json
+{ "actor": "counter",
+  "methods": [
+    { "name": "next", "result": { "type": "number" } },
+    { "name": "add",
+      "argument": { "type": "object",
+                    "properties": { "by": { "type": "number" } },
+                    "required": ["by"] },
+      "result": { "type": "number" } },
+    { "name": "fail", "result": { "type": "null" },
+      "error": { "type": "string", "enum": ["nope"] } }] }
+```
+
+(A `Schema.Number` also allows the strings `"Infinity"`, `"-Infinity"`
+and `"NaN"`, left out here.) `argument` is left out for a method
+taking none, `result` is `{"type": "null"}` for one answering none,
+and `emits`, `receives` and `error` are there only where declared. The
+query's other parameters are not read; an unknown type is 404. The
+router answers from the definitions it serves and asks its provider
+nothing, so every provider answers it alike, and `shem methods` prints
+it.
+
+The laws: the methods are the definition's, each once, in its order;
+each part's JSON Schema accepts every value its Schema encodes, which
+decodes back to itself; the list names exactly the methods whose call
+paths [the OpenAPI document](/docs/guides/cli/#the-openapi-document)
+names for the type, with the same Schemas; and reading it wakes,
+makes and changes no actor.
 
 ### One actor
 

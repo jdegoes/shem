@@ -2392,6 +2392,36 @@ inspection gate, never when it delivers a call. Listing creates and changes noth
 following `next` until `null` yields every actor that existed throughout
 exactly once; `created` is never later than `active`.
 
+`GET /<actor>?methods` lists a type's methods (`shem methods`, below),
+behind the same gate: `{"actor", "methods": [{"name", "argument"?,
+"result", "emits"?, "receives"?, "error"?}]}`, in the definition's
+order, each part its Schema's JSON Schema (JSON Schema 2020-12, its
+definitions under `$defs`), as `shem list <actor> --json` prints it:
+`argument` left out for a method taking none, `result` `{"type":
+"null"}` for one answering none, `emits`, `receives` and `error` only
+where declared. The query's other parameters are not read. An unknown
+type is 404. The router answers from the definitions it serves,
+asking its provider nothing, so it is the same on every provider and
+reading it wakes, makes and changes no actor. Its methods and Schemas
+are the ones `Http.openApi` (`shem schema --openapi`) writes for the
+same definitions: each method's call path, and its request and answer
+bodies. A console or client reads it to call a running application's
+methods without its module (decision 1200):
+
+```sh
+$ curl -s 'http://127.0.0.1:8787/counter?methods'
+{"actor":"counter","methods":[{"name":"next","result":{"type":"number"}},
+ {"name":"add","argument":{"type":"object","properties":{"by":{"type":"number"}},"required":["by"]},"result":{"type":"number"}}]}
+```
+
+(Numbers abbreviated here: a `Schema.Number` also allows the strings
+`"Infinity"`, `"-Infinity"` and `"NaN"`, as the wire carries them.)
+Laws: the methods listed are the definition's, each once, in its order;
+each part is `jsonSchemaOf` of its Schema, so every value the Schema
+encodes is accepted by it and decodes back to itself; the list names
+exactly the methods of `Http.openApi`'s call paths for the type, each
+with the same Schemas; reading it changes nothing.
+
 `GET /<actor>/<key>` shows one actor (`shem inspect`, below), read
 from where its provider keeps it, behind the same gate: `{"actor",
 "key", "turn", "readable", "reason"?, "state", "mode", "calls",
@@ -2582,6 +2612,7 @@ shem timers cancel @t.json --yes               # {"cancelled":true}
 shem submit counter '{"start":0}' next | shem attach @-
 shem cancel @r.json --yes                      # {"cancelled":true,"end":{"interrupted":true}}
 shem list counter --json
+shem methods counter --url http://127.0.0.1:8787  # as served, with Schemas
 shem describe counter add                      # in full, with examples
 shem schema --openapi > openapi.json           # the HTTP surface, OpenAPI 3.1
 shem doctor                                    # what is wrong, and a fix
@@ -2613,7 +2644,8 @@ shem skill --path                              # the skill for coding agents' fo
   word, `@file` or `@-`; prints as `call` does), `cancel <receipt>
   [--yes] [--dry-run]` (interrupts a submitted call, below), `create <actor>
   [argument]` (prints `{"key": "create:..."}`), `actors <actor>` (an
-  actor type's live actors, below), `inspect <actor> <key>` (one
+  actor type's live actors, below), `methods <actor>` (its methods and
+  their Schemas, below), `inspect <actor> <key>` (one
   actor, below), `calls` (the calls kept for later, below), `events` (calls as
   they are delivered, below), `history <actor> <key>` (one actor's
   turns, where kept, below), `console [--web]` (the same for a person,
@@ -2965,6 +2997,25 @@ shem skill --path                              # the skill for coding agents' fo
   process on memory it prints nothing and a note pointing at `serve`.
   Over `--url` it sends `-H` (or a target's headers): 401 or 403 exit 4,
   501 or a Shem 405 (a deployment from before these routes) exit 5.
+- **`methods <actor> [--json]`** lists an actor type's methods from
+  `GET /<actor>?methods`, as the running application serves them: a
+  line per method, its name and signature (`add { by: number } ->
+  number`, a result taking none read as `null`, then `emits`,
+  `receives` and `error` where declared); `--json` the route's body.
+  It wakes and changes nothing, on every provider alike. `fn/<name>`
+  (a function's signature is `list fn/<name>`'s), no actor, or an
+  unknown type (with the module loaded, with what the application has;
+  over `--url`, the 404) is exit 2. Over `--url` it sends `-H` (or a
+  target's headers): 401 or 403 exit 4; a Shem from before the method
+  list (whose `GET /<actor>?methods` is the listing) or a Shem 405 exit
+  5.
+
+  ```sh
+  $ shem methods counter --url http://127.0.0.1:8787
+  next -> number
+  add { by: number } -> number
+  ```
+
 - **`inspect <actor> <key> [--json | --state]`** shows one actor from
   `GET /<actor>/<key>`: its id and turn, then a line or more each for
   its state (as its Schema encodes it), mode (`counting 21`, a nested
@@ -3943,7 +3994,9 @@ shem skill --path                              # the skill for coding agents' fo
   `--json`, `--idempotency-key`, `--at`), 3 the Layer failed (one
   line, before serving), 130 a signal. The inspection tools, read-only
   and offered with or without a module, are `actors` (`actor`, `limit`,
-  `after`), `inspect` (`actor`, and `key` or
+  `after`), `methods` (`actor`: `{"status", "actor", "methods"}`, the
+  route's body; the `call` tool takes each as its `method`), `inspect`
+  (`actor`, and `key` or
   `id`) and `calls` (`actor` with `key` or `id`, or `function`;
   `state`, `kinds`, `idempotencyKey`, `limit`, `after`), each its
   command's `--json` answer with its `status`; a router without an

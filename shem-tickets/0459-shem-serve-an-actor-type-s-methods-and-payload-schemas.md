@@ -4,10 +4,10 @@ title: "Shem: serve an actor type's method names and payload schemas, read-only,
 state: open
 kind: feature
 area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
-assignee: unassigned
+assignee: agent-459
 created: 2026-12-31
 updated: 2026-12-31
-decisions: [967, 1200]
+decisions: [967, 1064, 1065, 1200]
 resolution: null
 closed_by: null
 ---
@@ -69,3 +69,20 @@ connection's console has no such document from the server it talks to.
 - 2026-12-31: filed by the console lead at the coordinator's request.
   Nothing in the tickets owned the method list, and Invoke depends on
   it.
+- 2026-12-31: built (agent-459). `GET /<actor>?methods` on every router
+  behind the inspection gate (decision 1064), its body `methodsBody` in
+  `internal/openapi.ts`, from the `jsonSchemaOf` `Http.openApi` uses;
+  `shem methods` and the MCP tool `methods` (decision 1065). Tests:
+  `test/methods.ts` (memory: the definitions' methods, each Schema
+  round-tripping, planted twins refused, a recording provider asked
+  nothing), `test/cli-methods.ts` (route, CLI and MCP tool on `shem
+  dev` over SQLite), `test/properties/methods.ts` (method sets none,
+  one, many; every Schema shape of `desc.ts`, depth 3; plain, emits,
+  receives; with coverage, against `Http.openApi`'s paths), the gate's
+  route class in `test/inspection-gate.ts` and Golem's
+  `scripts/inspection-gate.mjs` (each with its mutant), Cluster's
+  `test/ticket459.ts`, Cloudflare's `test/ticket459-methods.mjs` and
+  Golem's `scripts/methods.mjs` in `test.sh`'s shared part. Handles are
+  not marked: no Shem JSON Schema marks them yet (ticket 248 owns it).
+  Golem's check is written; its run waits on the suite lock, and the
+  ticket closes when it passes. The console's side is its own ticket.

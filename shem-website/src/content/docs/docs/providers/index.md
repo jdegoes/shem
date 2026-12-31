@@ -446,6 +446,18 @@ hash) is not listed. Listing agents is an administration API on Golem
 and on Cloudflare: Shem uses it only behind the inspection gate, in
 the CLI, deploy scripts and tests, never when delivering a call.
 
+## An actor type's methods
+
+[`shem methods`](/docs/guides/cli/#an-actor-types-methods-shem-methods)
+and its route,
+[`GET /<actor>?methods`](/docs/guides/http/#an-actor-types-methods),
+list a type's methods and their JSON Schemas behind the same
+`inspection` verifier. Every router (`Http.handler` for memory,
+SQLite, Cluster and the Cloudflare Worker, and Golem's) answers it
+from the definitions it serves, asking the platform nothing: the body
+is the same on every provider, and reading it wakes no actor (no
+Durable Object, no Golem agent).
+
 ## Inspecting one actor
 
 [`shem inspect`](/docs/guides/cli/#one-actor-shem-inspect) and its

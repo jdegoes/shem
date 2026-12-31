@@ -91,6 +91,8 @@ export { unsafeToRepeat } from "./internal/function.js"
 // listing's page; and a SQLite store's time columns (ticket 65)
 export { actorsBody, DEFAULT_LIMIT, inspectionGate, inspectionPath, inspectionVerifierOf, isKey, isUnsupported, listed, MAX_LIMIT, NOT_ENABLED, notEnabled, pageFrom, pageOf, storeActors, turnOf, unsupported } from "./internal/inspection.js"
 export type { ActorPage, GateRefusal, InspectionPath, InspectionVerifier, ListedActor, PageRequest, Stamps, Unsupported } from "./internal/inspection.js"
+// an actor type's methods and their Schemas (ticket 459): the body every router's `GET /<actor>?methods` answers
+export { methodsBody } from "./internal/openapi.js"
 // an actor's history (ticket 69): the route's page, the document, and Golem's oplog mapped to it (its host API's entries)
 export { HISTORY_DEFAULT, HISTORY_MAX, historyPageFrom, historyQueryOf } from "./internal/inspection.js"
 export type { History, HistoryPage, HistoryTurn, HistoryWire } from "./internal/inspection.js"

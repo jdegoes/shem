@@ -90,6 +90,8 @@ const Signature = Schema.Struct({
 }).annotate({ identifier: "Signature", description: "a method or function: its name and its Schemas (argument, result; emits a stream's elements, receives what it is sent, error its typed error)" })
 const ListedActor = Schema.Struct({ name: Schema.String, key: JsonSchema, methods: Schema.Array(Signature) })
   .annotate({ identifier: "ListedActor", description: "an actor: its name, its key's Schema (the constructor's argument), its methods" })
+const Methods = Schema.Struct({ actor: Schema.String, methods: Schema.Array(Signature) })
+  .annotate({ identifier: "Methods", description: "methods --json (and GET /<actor>?methods): the actor type and its methods, in its definition's order, each with its Schemas as list --json prints them" })
 const Listed = Schema.Struct({ actors: Schema.Array(ListedActor), functions: Schema.Array(Signature) })
   .annotate({ identifier: "Listed", description: "shem list --json: every actor and function" })
 const Commands = Schema.Record(Schema.String, Schema.String)
@@ -242,6 +244,8 @@ export const OUTPUTS = {
   create: out("the actor's fresh key", "always", Created, ends),
   actors: out("--json: a page of the type's live actors (Actors); their keys, one per line, otherwise (and, when more remain, a more: line on stderr)", "--json",
     Actors, Schema.Union([End, Unsupported, Message])),
+  methods: out("--json: the type's methods with their Schemas (Methods); a line per method otherwise: its name and signature, as list <actor> writes it", "--json",
+    Methods, Schema.Union([End, Message])),
   inspect: out("--json: one actor (Inspected); --state: only its state's JSON; a short summary otherwise", "--json",
     Inspected, Schema.Union([End, Unsupported, Message]), undefined, undefined, "--state"),
   calls: out("--json: a page of the calls the provider keeps (Calls); a line per call otherwise: kind, status or due time, target, handle (and, when more remain, a more: line on stderr)", "--json",

@@ -263,6 +263,7 @@ shem attach <receipt>                wait for a submitted call
 shem cancel <receipt>                interrupt a submitted call
 shem create <actor> [argument]       create an actor with a fresh key
 shem actors <actor>                  list an actor type's live actors
+shem methods <actor>                 list an actor type's methods and Schemas
 shem inspect <actor> <key>           show one actor: state, mode, calls
 shem calls [<actor> [<key>]]         list the calls kept: receipts, timed
 shem events [<actor> [<key>]]        follow calls as they are delivered
@@ -526,6 +527,39 @@ one. Where each provider lists from:
   `createdAt` and no `active` (Golem keeps no last-active time); 501
   without `cleanup`. An actor whose key is longer than an agent id
   allows (kept as a hash) is not listed.
+
+## An actor type's methods: `shem methods`
+
+`list` reads the module's definitions; `methods` asks a running
+application which methods an actor type has, and their Schemas, so a
+client or console can call them without the module. Each method is a
+line, its name and signature as `list` writes one:
+
+```sh
+shem methods counter --url http://localhost:8787
+# next -> number
+# add { by: number } -> number
+# fail -> null, error "nope"
+shem methods counter --json --url http://localhost:8787
+# {"actor":"counter","methods":[{"name":"next","result":{...}},
+#  {"name":"add","argument":{...},"result":{...}}, ...]}
+```
+
+A result taking none reads `null`, the JSON it is sent as. `--json`
+prints the route's body: each method's `argument` (left out for none),
+`result`, and `emits`, `receives` and `error` where declared, as JSON
+Schemas, the same as `shem list <actor> --json`. It wakes and changes
+nothing, and every provider answers it alike, from the definitions it
+serves. `fn/<name>` is refused (a function's signature is `shem list
+fn/<name>`), and an unknown type is exit 2 (with the module loaded,
+naming what the application has).
+
+It reads the route `GET /<actor>?methods` (see
+[HTTP](/docs/guides/http/#an-actor-types-methods)), behind the same
+inspection verifier as `shem actors`: 401 or 403 exit 4. A deployment
+from before the method list answers that route with its listing, so
+the command exits 5 there, saying to redeploy. The `methods` tool of
+`shem mcp` answers the same body.
 
 ## One actor: `shem inspect`
 
@@ -3051,6 +3085,7 @@ command's, as JSON:
 | `list` | `target?` (an actor, or `fn/<name>`) | with a module |
 | `describe` | `target`, `method?` | with a module |
 | `actors` | `actor`, `limit?`, `after?` | always |
+| `methods` | `actor` | always |
 | `inspect` | `actor`, and `key` or `id` | always |
 | `calls` | `actor`, `key`, `id` or `function`; filters, as below | always |
 | `events` | `actor?`, `key` or `id`, `wait?`, `limit?` | always |
@@ -3145,11 +3180,12 @@ mistake at start (no module and no `--url`, a bad `--url`,
 are tool inputs here); 3 the application did not start, said once
 before serving; 130 on a signal.
 
-The inspection tools, `actors` and `inspect`, read only (`readOnlyHint`)
-and answer as `shem actors --json` and `shem inspect --json`, with their
-`status`. A router without an inspection verifier answers a tool error,
-status 403, saying inspection is off on that server. `calls` and
-`events` join as their routes land.
+The inspection tools, `actors`, `methods` and `inspect`, read only
+(`readOnlyHint`) and answer as `shem actors --json`, `shem methods
+--json` and `shem inspect --json`, with their `status`. A router
+without an inspection verifier answers a tool error, status 403,
+saying inspection is off on that server. `calls` and `events` join as
+their routes land.
 
 ## Coding agents: the skill, `shem skill`
 
@@ -3529,6 +3565,7 @@ adding optional fields.
 | `timers cancel` | `TimerCancelled`; `--dry-run` `DryRun` |
 | `create` | `Created` |
 | `actors` | the keys (text); `--json` `Actors`, each a `LiveActor` |
+| `methods` | a line per method (text); `--json` `Methods`, each a `Signature` |
 | `inspect` | a summary; `--json` `Inspected`; `--state` the state's JSON |
 | `calls` | a line per call (text); `--json` `Calls`, each a `KeptCall` |
 | `events` | an `Event` line per event delivered |

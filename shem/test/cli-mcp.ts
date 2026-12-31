@@ -144,7 +144,7 @@ const main = async () => {
   // ---------------------------------------------------------------- MCP1 read-only by default; seven tools with --allow-writes
   const ro = await started(["--app", app])
   const roTools = await ro.tools()
-  assert.deepEqual(roTools.map((t) => [t.name, t.annotations?.readOnlyHint]), [["list", true], ["describe", true], ["actors", true], ["inspect", true], ["calls", true], ["events", true]], "read-only: list, describe, actors, inspect, calls and events, readOnlyHint")
+  assert.deepEqual(roTools.map((t) => [t.name, t.annotations?.readOnlyHint]), [["list", true], ["describe", true], ["actors", true], ["methods", true], ["inspect", true], ["calls", true], ["events", true]], "read-only: list, describe, actors, methods, inspect, calls and events, readOnlyHint")
   assert.match(ro.err, /^shem: mcp: 2 actors, 5 functions, read-only \(give --allow-writes to call\)\n/, "the start line")
   const refusedCall = await ro.call("call", { actor: "counter", key: { start: 0 }, method: "add", argument: { by: 2 } })
   assert.equal(refusedCall.isError, true, "a write by name, without --allow-writes: a tool error")
@@ -153,8 +153,8 @@ const main = async () => {
   const rw = await started(["--app", app, "--allow-writes"])
   const rwTools = await rw.tools()
   assert.deepEqual(rwTools.map((t) => [t.name, t.annotations?.readOnlyHint]),
-    [["list", true], ["describe", true], ["actors", true], ["inspect", true], ["calls", true], ["events", true], ["call", false], ["trigger", false], ["create", false], ["submit", false], ["attach", false]], "--allow-writes: all eleven")
-  ok("MCP1 shem mcp lists list, describe, actors, inspect, calls and events, readOnlyHint, by default, and a write called by name answers a tool error naming --allow-writes; with --allow-writes all eleven tools")
+    [["list", true], ["describe", true], ["actors", true], ["methods", true], ["inspect", true], ["calls", true], ["events", true], ["call", false], ["trigger", false], ["create", false], ["submit", false], ["attach", false]], "--allow-writes: all twelve")
+  ok("MCP1 shem mcp lists list, describe, actors, methods, inspect, calls and events, readOnlyHint, by default, and a write called by name answers a tool error naming --allow-writes; with --allow-writes all twelve tools")
 
   // ---------------------------------------------------------------- MCP2 calls: a method, a function, a stream, a receiving method
   answers(await rw.call("call", { actor: "counter", key: { start: 0 }, method: "add", argument: { by: 2 } }), { status: 200, result: 2, idempotencyKey: K }, "counter add")
@@ -245,7 +245,7 @@ const main = async () => {
   await waitFor("shem serve listening", () => existsSync(ports), 30_000)
   const url = (JSON.parse(readFileSync(ports, "utf8")) as { url: string }).url
   const remote = await started(["--url", url, "--allow-writes"])
-  assert.deepEqual((await remote.tools()).map((t) => t.name), ["actors", "inspect", "calls", "events", "call", "trigger", "create", "submit", "attach"], "no module: list and describe are not offered")
+  assert.deepEqual((await remote.tools()).map((t) => t.name), ["actors", "methods", "inspect", "calls", "events", "call", "trigger", "create", "submit", "attach"], "no module: list and describe are not offered")
   assert.match(remote.err, /^shem: mcp: http:\/\/127\.0\.0\.1:\d+, no module: list and describe are not offered \(a deployment has no route that lists its API; give --app for them\), writes allowed/, "the start line says why")
   answers(await remote.call("call", { actor: "counter", key: { start: 0 }, method: "add", argument: { by: 2 } }), { status: 200, result: 2, idempotencyKey: K }, "a call over --url")
   answers(await remote.call("call", { function: "countdown", argument: { from: 2 } }), { status: 200, elements: [2, 1], result: "liftoff", idempotencyKey: K }, "a stream over --url")
@@ -259,13 +259,13 @@ const main = async () => {
   fails(await remote.call("trigger", { function: "countdown", argument: { from: 2 } }), 400, { error: /streams, so it cannot be triggered.*the call sent was stopped/ }, "a stream triggered without the module: stopped")
   assert.equal(await remote.close(), 0)
   const withModule = await started(["--url", url, "--app", mcpApp])
-  assert.deepEqual((await withModule.tools()).map((t) => t.name), ["list", "describe", "actors", "inspect", "calls", "events"], "over --url with a module: list, describe, actors, inspect, calls and events")
+  assert.deepEqual((await withModule.tools()).map((t) => t.name), ["list", "describe", "actors", "methods", "inspect", "calls", "events"], "over --url with a module: list, describe, actors, methods, inspect, calls and events")
   assert.equal(await withModule.close(), 0)
   serve.kill("SIGTERM")
   assert.equal(await served, 0)
   const dead = await started(["--url", url, "--allow-writes"])
   fails(await dead.call("call", { function: "greet", argument: { name: "x" } }), undefined, { unreachable: /^cannot reach http:\/\/127\.0\.0\.1:\d+/ }, "a dead --url: unreachable")
-  assert.equal((await dead.tools()).length, 9, "the server keeps running")
+  assert.equal((await dead.tools()).length, 10, "the server keeps running")
   assert.equal(await dead.close(), 0)
   ok("MCP7 over --url without a module, list and describe are not offered and the start line says why; calls, streams, elements, failures, create and submit answer as in process; a dead --url answers unreachable and the server keeps running")
 

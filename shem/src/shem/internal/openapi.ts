@@ -47,6 +47,36 @@ export const NEVER = (s: Schema.Top) => s.ast._tag === "Never"
 export const streams = (m: Definition<Signature>) => !NEVER(m.schemas.emits)
 export const receives = (m: Definition<Signature>) => !NEVER(m.schemas.receives)
 
+// ---------------------------------------------------------------- a definition's methods, as JSON Schemas
+
+/** A method's or function's signature as JSON Schemas (`jsonSchemaOf`, the Schemas the document below writes its
+ *  bodies with): `argument` (left out for one taking nothing), `result` (`{"type": "null"}` for one taking nothing),
+ *  and `emits`, `receives` and `error` where declared. `shem list --json` prints it; the method list serves it. */
+export const describeSignature = (m: Definition<Signature>) => {
+  const s = m.schemas
+  return {
+    ...(takesNothingOf(s.argument) ? {} : { argument: jsonSchemaOf(s.argument) }),
+    result: takesNothingOf(s.result) ? { type: "null" } : jsonSchemaOf(s.result),
+    ...(NEVER(s.emits) ? {} : { emits: jsonSchemaOf(s.emits) }),
+    ...(NEVER(s.receives) ? {} : { receives: jsonSchemaOf(s.receives) }),
+    ...(NEVER(s.error) ? {} : { error: jsonSchemaOf(s.error) })
+  }
+}
+/** An actor type as `shem list <actor> --json` prints it: its name, its key's JSON Schema, and each method's
+ *  signature, in the definition's order. */
+export const describeActor = (d: ActorDefinitionBase<any, any, any>) => ({
+  name: d.name as string,
+  key: takesNothingOf(d.constructorSchema) ? { type: "null" } : jsonSchemaOf(d.constructorSchema),
+  methods: Object.keys(d.methods).map((name) => ({ name, ...describeSignature(methodOf(d, name)) }))
+})
+/**
+ * The method list's 200 body (`GET /<actor>?methods`, ticket 459): the actor type's name and each of its methods as
+ * `describeActor` gives them (as `shem list <actor> --json` prints them), from the definition alone: no provider is
+ * asked and no actor woken. Every router serves this, so the list is the same on every provider, and it names the
+ * methods `openApi`'s paths name for the definition, with the same Schemas.
+ */
+export const methodsBody = (d: ActorDefinitionBase<any, any, any>) => ({ actor: d.name as string, methods: describeActor(d).methods })
+
 // ---------------------------------------------------------------- examples
 
 /** An example of a Schema's values, as its JSON (`json`), or why there is none. A singleton's key is `null`. */
