@@ -159,7 +159,10 @@ export interface Events { readonly element: (v: unknown) => void; readonly end: 
  *  once it is applied: an element whose actor's turn waits for room for a caller's elements holds its run until then,
  *  `bounds.ts`). */
 // (`send`'s `taken`: told once the run has taken the element, `CallInput`; what it holds of its caller's input went down)
-export type Executor = (wire: Extract<Wire, { t: "call" }>, answer: (wire: Wire) => Promise<void> | void) => { readonly send: (v: unknown, taken?: () => void) => void; readonly interrupt: () => void } | undefined
+/** A function call's port: `interrupt` cuts the call, and calls `ended` once its run has ended (an uninterruptible
+ *  part, a WorkspaceLocal write, runs to its end first: ticket 147). An executor must call it: until then the system
+ *  holds the call (`functionPorts`). */
+export type Executor = (wire: Extract<Wire, { t: "call" }>, answer: (wire: Wire) => Promise<void> | void) => { readonly send: (v: unknown, taken?: () => void) => void; readonly interrupt: (ended?: () => void) => void } | undefined
 /** A delivery: where, the wire, and the id under which the store keeps it until applied. */
 type Delivery = readonly [Address, Wire, string?]
 /** A message whose turn waits for room for a caller's elements (`bounds.ts`), with the later messages of its own
@@ -273,7 +276,16 @@ export class LocalSystem {
   private readonly queue: Array<readonly [Address, Wire, string?]> = []
   private readonly clients = new Map<string, ClientRecord>()
   private readonly listeners = new Map<string, Events>()
-  private readonly functionPorts = new Map<string, { readonly send: (v: unknown, taken?: () => void) => void; readonly interrupt: () => void }>()
+  private readonly functionPorts = new Map<string, { readonly send: (v: unknown, taken?: () => void) => void; readonly interrupt: (ended?: () => void) => void }>()
+  /** A function call cut by its caller (its end toward the function): interrupted, and held until its run has ended
+   *  (ticket 147). Forgotten at once, as before, an uninterruptible part (a WorkspaceLocal upload's or edit's write)
+   *  ran on after the system held nothing about it, so the interrupts property, waiting for the system to hold nothing,
+   *  read an upload part-way and an edit before it landed. */
+  private cutCall(handle: string): void {
+    const port = this.functionPorts.get(handle)
+    if (port === undefined) return
+    port.interrupt(() => { if (this.functionPorts.get(handle) === port) this.functionPorts.delete(handle) })
+  }
   /** The functions' tables of calls by key, by shard (`fnShardOf`), as loaded from the store or kept here (decision
    *  815); the calls one per key running here, by their key in the table (`keptKey`), and by each caller's handle. */
   private readonly fnShards = new Map<string, CallTable>()
@@ -1707,7 +1719,7 @@ export class LocalSystem {
           // 815 as 714 has it for actors)
           const fr = this.fnRunOf.get(wire.handle)
           if (fr !== undefined) { this.fnCallerLeft(fr, wire.handle); return false }
-          this.functionPorts.get(wire.handle)?.interrupt(); this.functionPorts.delete(wire.handle)
+          this.cutCall(wire.handle)
         }
         return false
       }
@@ -1926,7 +1938,7 @@ export class LocalSystem {
       this.fnRunOf.delete(handle)
     }
     if (r.first || r.attached.length > 0) return
-    this.functionPorts.get(r.handle)?.interrupt(); this.functionPorts.delete(r.handle)
+    this.cutCall(r.handle)
     r.done = true
     if (this.fnRuns.get(r.rk) === r) this.fnRuns.delete(r.rk)
     this.fnRunOf.delete(r.handle)

@@ -2093,6 +2093,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     /** How many times in a row a call's run was stopped because a provider operation of its implementation lost its
      *  object mid-answer (the pause before it runs again grows with it). */
     private readonly lostTries = new Map<string, number>()
+    /** Calls their callers stopped whose run, interrupted, has not ended yet (an uninterruptible part of it still
+     *  running, a write say): held, neither forgotten nor run again, until it has (ticket 147, decision 1036). */
+    private readonly ending = new Set<string>()
     /** A wire from the actor whose calls this object runs (one at a time, in the order sent: it holds behind a failed one). */
     private async fnReceive(wire: Wire, seq?: number): Promise<void> { await this.fnReceiveTaking(wire, seq) }
     /** `fnReceive`, answered, for a numbered element, with the wait for the run to take it (`takes`; in an object, so
@@ -2138,8 +2141,31 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           return
         }
         if (wire.t === "end") {
-          // its caller interrupts it: it stops, and is forgotten
+          // its caller interrupts it: it stops, and is forgotten once its run has ended (ticket 147, decision 1036)
+          if (this.ending.has(wire.handle)) return   // (its stop sent again while its run ends: in hand already)
           const run = this.runs.get(wire.handle)
+          if (run?.fiber) {
+            // (running: its stop kept first, `cstop:`, so no run of it begins after an eviction, and a stop the storage
+            // refuses is refused to its sender, which sends it again; its answers stop now, the run is no longer
+            // current; and it is forgotten only once the interrupted run has ended, so an uninterruptible part of it,
+            // a write, never runs on after the call is gone. Before, it was forgotten at once, as the in-process
+            // system forgot its port: ticket 147)
+            const handle = wire.handle, fiber = run.fiber
+            await this.state.storage.put(stopKey(handle), 1)
+            this.runs.delete(handle)
+            this.lostTries.delete(handle)
+            this.stopped.add(handle)
+            this.ending.add(handle)
+            const forget = () => this.serial(async () => {
+              this.ending.delete(handle)
+              try { await this.fnForget(handle); this.stopped.delete(handle) } catch (e) {
+                console.error(`forgetting a call its caller stopped, once its run ended, was refused; kept to do: ${e instanceof Error ? e.message : String(e)}`)
+                if (!this.alarming) this.armAtMost(Date.now() + TRIGGER_RETRY)
+              }
+            }).catch((e) => { console.error(e) })
+            Effect.runFork(Effect.ensuring(Fiber.interrupt(fiber), Effect.promise(forget)))
+            return
+          }
           this.runs.delete(wire.handle)
           this.lostTries.delete(wire.handle)
           if (run?.fiber) Effect.runFork(Fiber.interrupt(run.fiber))
@@ -2167,6 +2193,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     /** Run a call this object keeps (under the lock): fed the elements kept for it, in the order sent, then what comes.
      *  One its caller stopped is forgotten instead (`cstop:`). */
     private async fnStart(handle: string): Promise<void> {
+      // (its caller stopped it and its run is still ending: forgotten once it has, ticket 147)
+      if (this.ending.has(handle)) return
       if (await this.isStopped(handle)) { await this.fnForget(handle); this.stopped.delete(handle); return }
       const stored = await this.state.storage.get<StoredWire<{ readonly wire: Wire }>>(fnCallKey(handle))
       if (stored === undefined) return

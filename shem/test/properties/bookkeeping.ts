@@ -45,7 +45,8 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.promise
       if (gone) return
       answer({ t: "end", handle: wire.handle, toCaller: true, exit: how === "fail" ? { _tag: "Failure", error: "planned" } : how === "crash" ? { _tag: "Interrupt" } : { _tag: "Success", value: 1 } })
     }, 20)
-    return { send: () => {}, interrupt: () => { gone = true; clearTimeout(t) } }
+    // (cut, it has ended at once: so it says, `ended`, which the system waits for before it lets the call go, ticket 147)
+    return { send: () => {}, interrupt: (ended) => { gone = true; clearTimeout(t); ended?.() } }
   }
   const saved = { log: console.log, error: console.error }
   console.error = () => {}

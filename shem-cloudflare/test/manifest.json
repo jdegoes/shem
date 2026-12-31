@@ -106,6 +106,8 @@
     "ticket69-history.mjs": {"oks": 2, "wall": 4, "cpu": 3, "kind": "cpu", "deadline": 204},
     "ticket70-cancel.mjs": {"oks": 2, "wall": 4, "cpu": 3, "kind": "cpu", "deadline": 204},
     "ticket71-timers.mjs": {"oks": 6, "wall": 63, "cpu": 4.7, "kind": "timer", "deadline": 204},
+    "ticket147.mjs": {"oks": 1, "wall": 2.2, "cpu": 1, "kind": "timer", "deadline": 204},
+    "ticket147-mutants.mjs": {"oks": 2, "wall": 3, "cpu": 2, "kind": "cpu", "deadline": 204},
     "properties-addresses.mjs": {"oks": 3, "wall": 1.8, "cpu": 2.1, "kind": "cpu", "deadline": 204},
     "properties-timers.mjs": {"oks": 1, "wall": 7.8, "cpu": 7.1, "kind": "cpu", "deadline": 204},
     "properties-limits.mjs": {"oks": 2, "wall": 7.5, "cpu": 6, "kind": "cpu", "deadline": 204},

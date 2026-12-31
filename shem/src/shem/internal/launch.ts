@@ -705,7 +705,8 @@ const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTIO
     const told = fromEffect ? (w: Wire) => { if (w.t === "end" && w.exit?._tag === "Failure") sys.fork(Effect.logWarning(`a triggered call of ${wire.name} failed`, w.exit.error)); return answer(w) } : answer
     // (an answer the system says to wait on, an element whose actor's turn waits for room: the run waits, `bounds.ts`)
     const fiber = sys.fork(executeCall(f, wire, (w) => Effect.suspend(() => { const applied = told(w); return applied === undefined ? Effect.void : Effect.promise(() => applied) }), (m) => { sys.defect(m) }, input))
-    return { send: (v, taken) => input.offer(v, taken), interrupt: () => { Effect.runFork(Fiber.interrupt(fiber)) } }
+    // (`ended` once the fiber has ended: Fiber.interrupt waits for it, an uninterruptible part included, ticket 147)
+    return { send: (v, taken) => input.offer(v, taken), interrupt: (ended) => { Effect.runFork(Effect.ensuring(Fiber.interrupt(fiber), Effect.sync(() => ended?.()))) } }
   }
   const portFor = (d: ActorDefinitionBase<any, any, any>, method: string, handle: string, id?: ActorId<string>): unknown => {
     const m = (d.methods as Record<string, Definition<Signature>>)[method]!
