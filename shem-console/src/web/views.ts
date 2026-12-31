@@ -17,6 +17,7 @@ import { agentPanelOf, connectionChipOf, foldOf, layoutOf, liveOf, PANE, type Si
 import { historyOp, linkOf } from "../core/routes.ts"
 import { copy } from "../core/copy.ts"
 import { EventTailLogic } from "../core/event-tail.ts"
+import { WebEvents } from "./events-view.ts"
 import { overviewHints, OverviewLogic, OverviewMessage, overviewScreen } from "../core/overview.ts"
 import { CompareLogic, compareScreen } from "../core/compare.ts"
 import { listViewOf, type ListView } from "../core/screen.ts"
@@ -537,7 +538,8 @@ export const WebConsole = Html.component(ConsoleLogic, {
               onEmit: { ...onOpen, OpenedType: ({ type }: { readonly type: string }) => ConsoleMessage.RequestedView({ view: "actors", type }), RequestedWrite: () => undefined } })
             : null,
           screen._tag === "Events"
-            ? WebEventTail(h, { key: "events", props: { scope: {}, active: model.palette === null, rows, width: model.width }, onEmit: { ...onOpen, ...onPause } })
+            // (ticket 221: the Events screen; the detail's Events tab keeps the tail alone, WebEventTail)
+            ? WebEvents(h, { key: `events:${model.connection}`, props: { provider: info.provider ?? "unknown", types: info.types, live: true, active: model.palette === null, rows, width: model.width }, onEmit: { ...onOpen, ...onPause } })
             : null
         ),
         model.agent

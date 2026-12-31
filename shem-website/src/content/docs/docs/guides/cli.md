@@ -989,6 +989,41 @@ On Golem, inspecting an agent applies any queued update first. So the
 console asks before it opens an agent: Enter opens it, Esc goes back.
 It sends nothing to the agent until you choose.
 
+### Events, the live tail
+
+Events (`/events`, or `:events` in the palette) shows every call as it
+is delivered, newest first. It has a row for each wire: init, invoke,
+call, element and end. It keeps the newest 1 000 wires and counts what
+arrived in the last minute:
+
+```text
+● live · 32 wires/s
+showing 1 000 of 1 920 in the last minute (cap)
+```
+
+| Key | Does (Events) |
+| --- | --- |
+| `p` | pause, and resume: what arrives while paused is held and counted |
+| `j`, `k`, `g`, `G` | move (which pauses), first, last |
+| Enter | open the actor of the row under the cursor |
+| `/` | the filter field; Enter gives the keys back |
+
+The filter takes the query language over a wire's own fields: `type`,
+`key`, `wire`, `method`, `handle` and `end`. It applies at once to the
+wires kept, and to each one that arrives:
+
+```text
+wire:end end:error,defect
+```
+
+Some providers serve no events stream: `GET /?events` answers 501 there.
+On Golem and on Cloudflare, Events says so and names what to use
+instead. It reads nothing more, because on Golem an inspect wakes the
+agent, and on Cloudflare a listing wakes every object. On Cluster (or an
+older Shem, which answers 404), it lists the first 60 actors instead and
+polls their `inspect`, at most 60 reads a minute. Each change of turn a
+poll sees becomes a row, `turn 3 → 5`.
+
 ### The Actors list, saved views and the cost notice
 
 The web console's list reads a page of 1 000 actors a type, newest

@@ -1,6 +1,7 @@
 # Shem Console's tests (code/shem-console): `npm test` (unit, integration, the web walks in Chromium, the terminal's
 # frames on Bun, parity, acceptance) and `npm run properties` (the full budgets, the timing budgets, the walks on
-# Firefox and WebKit, the full integration with its Miniflare), on #379's platforms. Ticket 335.
+# Firefox and WebKit, the full integration with its Miniflare, the Events screen on a throwaway Cluster server), on
+# #379's platforms. Ticket 335.
 name: Console
 
 on:
@@ -10,12 +11,14 @@ on:
       - "shem/**"
       - "shem-console/**"
       - "shem-cloudflare/**"
+      - "shem-cluster/**"
       - ".github/workflows/console.yml"
   pull_request:
     paths:
       - "shem/**"
       - "shem-console/**"
       - "shem-cloudflare/**"
+      - "shem-cluster/**"
       - ".github/workflows/console.yml"
   workflow_dispatch:
     inputs:
@@ -59,6 +62,7 @@ jobs:
             shem/package-lock.json
             shem-console/package-lock.json
             shem-cloudflare/package-lock.json
+            shem-cluster/package-lock.json
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.3.14"
@@ -77,6 +81,11 @@ jobs:
       # (properties' full integration runs the cost notice on a Miniflare through shem-cloudflare: ticket 200)
       - name: shem-cloudflare's dependencies (Miniflare)
         working-directory: shem-cloudflare
+        run: npm ci
+      # (properties' "web on Cluster" runs the Events screen on a throwaway Cluster server of shem-cluster's harness,
+      #  test/console-runner.ts, bundled by the test: its dependencies only, no build; ticket 221)
+      - name: shem-cluster's dependencies
+        working-directory: shem-cluster
         run: npm ci
       - name: npm run properties
         working-directory: shem-console

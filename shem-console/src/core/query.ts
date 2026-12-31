@@ -114,6 +114,11 @@ export const isStatePath = (name: string) => PATH.test(name)
 /** The field a name names, `undefined` when none. */
 export const fieldOf = (name: string): Field | undefined => FIELDS.find((f) => f.name === name) ?? (isStatePath(name) ? statePath(name) : undefined)
 
+/** The field a name names among `context.fields` (a list of its own, the Events tail's: no state paths there), or
+ *  among the actor lists' FIELDS and state paths when the context names none. */
+const fieldIn = (name: string, context: Context): Field | undefined =>
+  context.fields === undefined ? fieldOf(name) : context.fields.find((f) => f.name === name)
+
 /** What completion offers for a field: the field and its first operator (`turn>`, `state.`). */
 const starter = (f: Field) => (f.values.kind === "number" ? `${f.name}>` : f.values.kind === "text" ? `${f.name}~` : `${f.name}:`)
 
@@ -188,6 +193,9 @@ export type Parsed =
 /** What `parse` may check against the connection: its actor types (a `type:` naming none of them is an error). */
 export interface Context {
   readonly types?: ReadonlyArray<string> | undefined
+  /** The fields this list takes, when not the actor lists' (FIELDS and state paths): the Events tail's
+   *  (`EVENT_FIELDS`, ticket 221). */
+  readonly fields?: ReadonlyArray<Field> | undefined
 }
 
 interface Token { readonly text: string; readonly at: number; readonly open: boolean }
@@ -296,14 +304,16 @@ const parseTerm = (s: string, token: Token, last: boolean, context: Context): Te
   const name = /^[A-Za-z_][A-Za-z0-9_.-]*/.exec(s.slice(i, end))?.[0] ?? ""
   const afterName = i + name.length
   const op = OPS.find((o) => s.startsWith(o, afterName))
+  const states = context.fields === undefined
+  const known = context.fields ?? FIELDS
   if (op === undefined) {
-    if (afterName === end && last && name !== "" && (FIELDS.some((f) => f.name.startsWith(name)) || "state.".startsWith(name) || name.startsWith("state.")))
+    if (afterName === end && last && name !== "" && (known.some((f) => f.name.startsWith(name)) || (states && ("state.".startsWith(name) || name.startsWith("state.")))))
       return { partial: { _tag: "Field", at: i, prefix: name, negated } }
     return fail(token.at, token.text.length, copy.query.error.notATerm(token.text))
   }
-  const f = fieldOf(name)
+  const f = fieldIn(name, context)
   if (f === undefined)
-    return fail(i, name.length, copy.query.error.unknownField(name), closest(name, [...FIELDS.map((x) => x.name), "state"]))
+    return fail(i, name.length, copy.query.error.unknownField(name), closest(name, [...known.map((x) => x.name), ...(states ? ["state"] : [])]))
   const op2: Op = op === ":" && f.values.kind === "json" ? "=" : op
   if (!f.ops.includes(op2)) return fail(afterName, op.length, copy.query.error.operator(f.name, op, f.ops))
   const values: Array<Value> = []
@@ -392,14 +402,15 @@ export const complete = (s: string, context: CompletionContext = {}): Completion
   const op = OPS.find((o) => body.startsWith(o, name.length))
   if (op === undefined) {
     if (name.length !== body.length) return { from, options: [] }
-    const fields = [...FIELDS.map((f) => ({ name: f.name, starter: starter(f) })), { name: "state", starter: "state." }]
+    const fields = context.fields !== undefined ? context.fields.map((f) => ({ name: f.name, starter: starter(f) }))
+      : [...FIELDS.map((f) => ({ name: f.name, starter: starter(f) })), { name: "state", starter: "state." }]
     return {
       from,
       options: fields.filter((f) => f.name.startsWith(name) && f.starter !== body)
         .map((f) => ({ insert: `${neg}${f.starter}`, label: f.starter, detail: describe(f.name), count: null }))
     }
   }
-  const f = fieldOf(name)
+  const f = fieldIn(name, context)
   if (f === undefined) return { from, options: [] }
   const rest = body.slice(name.length + op.length)
   // (completion knows plain words only: a quoted value is typed whole)

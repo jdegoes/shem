@@ -4,8 +4,11 @@
 // it stops the tier running (its process and every descendant, by PID, never by name), releases the lock and exits.
 //
 // --planted: each tier on its planted file only, no build (test/integration/test-run.test.ts).
+// --repeat <tier> <n> [--logs <dir>]: a repeat batch, one tier n times after the build (below).
 // $SHEM_CONSOLE_LOCK_DIR: the folder whose lock to take (default: this package), so a test's runs lock apart.
 import { spawn, spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { acquire, holder } from "../../shem/test/lock.mjs"
@@ -64,6 +67,34 @@ const run = (tier, command) => new Promise((done) => {
     done({ code: code ?? (signal === null ? 1 : signal), seconds: Math.round((Date.now() - started) / 1000) })
   })
 })
+
+// (--repeat <tier> <n> [--logs <dir>]: a repeat batch under the lock, ticket 221: the build, then that tier n times
+//  in a row, every run to the end whatever the last did, each run's output kept in <dir>/run-<i>.log; it says how
+//  many passed and which logs failed, and exits 0 only when all did)
+const repeatAt = process.argv.indexOf("--repeat")
+if (repeatAt >= 0) {
+  const name = process.argv[repeatAt + 1], n = Number(process.argv[repeatAt + 2])
+  const tier = [...TEST, ...PROPERTIES].find((t) => t.name === name)
+  if (tier === undefined || !Number.isInteger(n) || n < 1) { console.error(`[run] --repeat <tier> <n>: no tier "${name}", or ${process.argv[repeatAt + 2]} is no count`); release(); process.exit(2) }
+  const logsAt = process.argv.indexOf("--logs")
+  const logs = logsAt >= 0 ? resolve(process.argv[logsAt + 1]) : mkdtempSync(join(tmpdir(), "shem-console-repeat-"))
+  mkdirSync(logs, { recursive: true })
+  const built = await run(BUILD, BUILD.command)
+  if (stopping) await new Promise(() => {})
+  if (built.code !== 0) { say(`the build failed (${built.code})`); release(); process.exit(1) }
+  say(`build: passed in ${built.seconds} s`)
+  const failed = []
+  for (let i = 1; i <= n; i++) {
+    const log = join(logs, `run-${i}.log`)
+    const { code, seconds } = await run(tier, `${tier.command} > '${log}' 2>&1`)
+    if (stopping) await new Promise(() => {})
+    say(`${tier.name} ${i} of ${n}: ${code === 0 ? "passed" : `failed (${code})`} in ${seconds} s, ${log}`)
+    if (code !== 0) failed.push(log)
+  }
+  say(`repeat: ${n - failed.length} of ${n} passed${failed.length === 0 ? "" : `; failed: ${failed.join(", ")}`}`)
+  release()
+  process.exit(failed.length === 0 ? 0 : 1)
+}
 
 const tiers = properties ? PROPERTIES : TEST
 for (const tier of [...(planted ? [] : [BUILD]), ...tiers]) {

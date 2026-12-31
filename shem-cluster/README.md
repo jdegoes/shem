@@ -656,6 +656,18 @@ that has to stay in step is still Shem's byte for byte
 unhappy-path table, `test/unhappy-table.ts`, which is Shem's
 `test/properties/unhappy-table.ts`.
 
+`test/console-runner.ts` is not in the manifest. It is a throwaway
+server for the console's tests (code/shem-console, ticket 221). It
+runs one runner on a SQLite file in its own temporary folder, takes its
+ports from `test/ports.ts`, and serves the client API on HTTP. The
+inspection routes sit behind the bearer token in `CONSOLE_TOKEN`. It
+makes `CONSOLE_COUNTERS` counters (3 by default), then prints
+`ready {"url", "types", "keys"}`. The console's fixture
+(`test/fixture/cluster.ts` there) bundles it, starts it tethered to
+the test that owns it, and stops it with its process tree. Cluster
+serves no events stream, so the console's Events screen polls this
+server.
+
 `npm test` runs the Effect Cluster checks that ran in Shem's core suite
 before the provider moved here, under the same names (`test/providers.ts`,
 `test/cluster-parity.ts` and the Cluster halves of `test/adversarial*.ts`;
@@ -1422,3 +1434,4 @@ for ever. A cycle through a function run waits on every provider.
 | `test/deploys*.ts` | ticket 13's deploys: each kind, and rolling |
 | `test/properties-deploys.ts` | ticket 13's deploy property |
 | `test/start-bound*.ts` | the first-call bound, and the start lag |
+| `test/console-runner.ts` | a throwaway server for the console's tests |

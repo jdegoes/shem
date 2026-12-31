@@ -1,14 +1,14 @@
 ---
 id: 221
 title: "Console web: Events, the live tail (C10)"
-state: open
+state: closed
 kind: feature
 area: [console-web]
 assignee: console-web-events
 created: 2026-12-27
-updated: 2026-12-30
-decisions: [784, 915, 916]
-resolution: null
+updated: 2026-12-31
+decisions: [784, 915, 916, 1130, 1131, 1132, 1133, 1134]
+resolution: fixed
 closed_by: null
 ---
 
@@ -81,3 +81,50 @@ on Golem, where polling stays off (C11).
 
 - 2026-12-31: assigned to the console-web-events branch (the frame
   agent), with decisions 1130 to 1139 (decision 1130).
+- 2026-12-31: built.
+  - **Core:** `src/core/events.ts` adds `EventsLogic`, composed over
+    event-tail.ts's tail. It adds the cap of 1 000 with the last
+    minute's count and rate (decision 1131), and the filter over
+    `EVENT_FIELDS` (decision 1132). Where no stream is served, it shows
+    the unsupported state on Golem and Cloudflare, and elsewhere polls
+    `inspect` within C11's budget (decision 1133).
+  - **Web:** the view is `src/web/events-view.ts`.
+  - **Shared files touched:**
+    - `src/core/query.ts`: an optional `fields` in the context.
+    - `src/core/copy.ts`: `events` and `web.events`.
+    - `src/web/views.ts`: the Events mount.
+    - `test/fixture/capability-stub.ts`: the providers' 501 on the
+      stream, and the requests counted.
+    - `test/unit/first-slice-tail.test.ts` and
+      `test/system/web/first-slice-timing.walk.ts`: the screen's new
+      count, and `data-received`.
+    - `test/tiers.mjs`: the "web on Cluster" tier.
+    - `.github/workflows/console.yml`: shem-cluster's `npm ci`.
+  - **Tests:**
+    - `test/unit/events.test.ts`;
+    - `test/integration/events.test.ts`, with Node's EventSource
+      stand-in `test/fixture/event-source.ts` and the `describe` blocks
+      for #249, #262, #264 and #265;
+    - `test/system/web/events.walk.ts`, with its Cluster part on
+      shem-cluster's `test/console-runner.ts` through
+      `test/fixture/cluster.ts`.
+- 2026-12-31: an older Shem's 404 now names the missing route over the
+  poll ("This Shem has no events route" and its answer). #331's
+  fixture walk asks for that, and npm test's first full run failed
+  there.
+- 2026-12-31: `test/run.mjs --repeat` (decision 1134).
+  - **Planted:** `SHEM_CONSOLE_PLANT=unit node test/run.mjs --repeat
+    unit 2` printed "repeat: 0 of 2 passed", kept both logs, and exited
+    1.
+  - **The "web on Cluster" tier:** 10 of 10 passed in a row, exit 0,
+    under the lock, at a load average of about 20. Each run took 32 to
+    35 s, and none failed. The logs are kept gzipped in
+    `code/shem-console/evidence/ticket-221/`
+    (`web-on-cluster-run-1.log.gz` to `-10`). Each is vitest's summary:
+    3 tests passed.
+- 2026-12-31: merged main at 3ae770971 (ticket 344's terminal Overview).
+  Its Golem past-cap case expected "No defect since Overview opened",
+  but the stub's Golem events route now answers the router's real 501,
+  so the card says the stream is not heard; the case now expects that.
+  On the merge, npm test exited 0 (every tier) and `npm run properties`
+  exited 0 (every tier, "web on Cluster" included). Closed.

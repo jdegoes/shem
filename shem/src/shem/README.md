@@ -3151,6 +3151,28 @@ shem skill --path                              # the skill for coding agents' fo
   the stops and the view scrolls to keep the focused one shown. A check
   card's query line joins the stops when the checks engine serves
   cards (ticket 277).
+  Events (ticket 221, C10; `/events`, `:events`, the sidebar's entry)
+  is the live tail of every actor: time, actor, wire (init, invoke,
+  call, element, end), method, handle and end, newest first. It keeps
+  the newest 1 000 wires and says how many arrived in the last minute
+  and at what rate, by the wires' own times: `showing 1 000 of 1 920
+  in the last minute (cap)`, `● live · 32 wires/s`. `p` pauses (what
+  arrives is held and counted, `12 new since`) and resumes; `j`, `k`,
+  `g` and `G` move, which pauses too, and Enter opens the actor. `/`
+  focuses the filter, the query language over a wire's own fields
+  (`type`, `key`, `wire`, `method`, `handle`, `end`: `wire:end
+  end:error,defect`), which applies to the wires kept and to each that
+  arrives, with its count (`40 match`); Enter gives the keys back.
+  Where the provider serves no stream, `GET /?events` answers 501 (or
+  404 on an older Shem). Golem and Cloudflare get an unsupported state
+  that names what to use instead, and the console reads nothing more:
+  on Golem an inspect wakes the agent, and on Cloudflare a listing wakes
+  every object. Elsewhere (Cluster, an older Shem) it lists the first
+  60 actors and polls their `inspect` within C11's budget (60 reads a
+  minute, every 5 s, stretched to 60 s at most). Each change of turn it
+  sees is a row (`polled`, `turn 3 → 5`), under a note saying so (on
+  an older Shem, "This Shem has no events route" and its answer). An
+  actor created after the screen opened is not polled.
   The web console's server (ticket 191) also:
   - **holds more connections**, from `$SHEM_CONSOLE_CONNECTIONS`, a
     JSON list of `{"name", "url", "types", "production", "headers",

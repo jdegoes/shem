@@ -3,7 +3,8 @@
 // every `*.frames.ts` file under test/system/tui/.
 import { assert, describe, it } from "@effect/vitest"
 import { spawnSync } from "node:child_process"
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 // @ts-expect-error (a plain .mjs module, no types)
 import { framesFiles } from "../system/tui/run.mjs"
@@ -45,7 +46,9 @@ describe("the test scripts", () => {
 
   it("npm run properties' tiers: the full budgets, the timing budgets, Firefox and WebKit, the full integration", () => {
     const tiers = PROPERTIES as Array<Tier>
-    assert.deepStrictEqual(tiers.map((t) => t.name), ["unit (full budgets)", "web timing", "web on Firefox", "web on WebKit", "tui timing", "integration (full)", "golem actor detail"])
+    assert.deepStrictEqual(tiers.map((t) => t.name), ["unit (full budgets)", "web timing", "web on Firefox", "web on WebKit", "tui timing", "integration (full)", "golem actor detail", "web on Cluster"])
+    // (ticket 221: the events walk alone, with its Cluster server)
+    assert.strictEqual(tiers[7]!.command, "SHEM_CONSOLE_CLUSTER=1 vitest run --project web events.walk")
     // (ticket 202: the detail's Golem ask on a throwaway server of shem-golem's harness, test/golem/detail.mjs)
     assert.strictEqual(tiers[6]!.command, "node test/golem/detail.mjs")
     assert.match(tiers[5]!.command, /SHEM_CONSOLE_FULL=1 vitest run --project integration/)
@@ -67,6 +70,19 @@ describe("the test scripts", () => {
     assert.isFalse((TEST as Array<Tier>).concat(PROPERTIES as Array<Tier>).some((t) => /golem\/run\.mjs|overview/.test(t.command)), "no tier runs it")
     // (the properties' Golem tier runs its own file only: the detail's, never the Overview's)
     assert.match(readFileSync(join(PACKAGE, "test", "golem", "detail.mjs"), "utf8"), /"test\/golem\/actor-detail\.test\.ts"/)
+  })
+
+  it("a repeat batch names a tier and a count, or refuses before it runs anything (ticket 221)", () => {
+    // (a lock of its own: the suite running this holds the package's)
+    const lockDir = mkdtempSync(join(tmpdir(), "shem-console-repeat-lock-"))
+    try {
+      for (const args of [["--repeat", "no such tier", "3"], ["--repeat", "web on Cluster", "none"]]) {
+        const r = spawnSync(process.execPath, [join(PACKAGE, "test", "run.mjs"), ...args], { cwd: PACKAGE, env: { ...process.env, SHEM_CONSOLE_LOCK_DIR: lockDir }, encoding: "utf8", timeout: 30_000 })
+        assert.strictEqual(r.status, 2, r.stderr)
+        assert.match(r.stderr, /--repeat <tier> <n>/)
+        assert.notInclude(r.stdout, "started", "nothing run")
+      }
+    } finally { rmSync(lockDir, { recursive: true, force: true }) }
   })
 
   it("every tier has its planted file", () => {

@@ -6,9 +6,11 @@
 // Where each table comes from:
 // - `shem-sqlite`: what `shem dev` on SQLite serves today (code/shem/src/shem/Http.ts), forwarded as it is;
 // - `shem-cluster`, `shem-cloudflare`: the same routes, with `GET /<actor>/<key>/history` answered by the 501 body
-//   each provider's router gives (Http.ts's `historyOne`, copied);
+//   each provider's router gives (Http.ts's `historyOne`, copied), and `GET /?events` by its events route's 501
+//   (ticket 221: neither serves a stream);
 // - `shem-golem`: the same routes, the history answered in Golem's page form, `{"turns", "next"}` (an empty page;
-//   the shape is `historyPageFrom`'s in shem/src/shem/internal/inspection.ts);
+//   the shape is `historyPageFrom`'s in shem/src/shem/internal/inspection.ts), and `GET /?events` by its router's
+//   501 (shem-golem.ts's `eventsRoute`);
 // - `shem-before-events`: an older Shem, before the events stream: `GET /?events` and the history route are not
 //   routes, so they answer Shem's 404 (`{"error": "no route ..."}`). Inferred from the history of Http.ts, not
 //   recorded from a build of that version.
@@ -52,6 +54,13 @@ const history = (answer: Answer) => ({ name: "history", method: "GET", match: "^
 const unsupported = (error: string) => ({ status: 501, body: { error, unsupported: "history", instead: "shem inspect" } })
 const NOT_A_ROUTE = { status: 404, body: { error: "no route for this path" } }
 const CAPABILITIES = ["list", "inspect", "events", "call"]
+/** `GET /?events` where the provider has no stream: the 501 its router gives (ticket 221; Http.ts's events route for
+ *  Cluster and Cloudflare, shem-golem.ts's `eventsRoute` for Golem, copied). */
+const noEvents = (error: string, instead: string) =>
+  ({ ...EVENTS, answer: { status: 501, body: { error, unsupported: "events", instead } } }) as const
+const CLUSTER_EVENTS = noEvents("the Effect Cluster provider has no stream of its events yet", "the application served on memory or SQLite (shem serve), followed with shem events --url")
+const CLOUDFLARE_EVENTS = noEvents("a Cloudflare Worker has no process-wide stream of its objects' events", "shem events --wrangler <worker> (the objects' event log lines, through wrangler tail <worker> --format json)")
+const GOLEM_EVENTS = noEvents("Golem has no process-wide stream of its agents' events: each actor's agent's oplog records the wires delivered to it", "shem events <actor> <key> --golem (one actor's deliveries, from its agent's oplog through golem agent oplog)")
 
 export const TABLES: ReadonlyArray<Table> = [
   {
@@ -60,17 +69,17 @@ export const TABLES: ReadonlyArray<Table> = [
   },
   {
     id: "shem-cluster", version: "0.1.0", provider: "effect-cluster", capabilities: CAPABILITIES,
-    routes: [LIST, INSPECT, EVENTS, CALL, history(unsupported("the Effect Cluster provider keeps no history of an actor's turns: its message storage holds an actor's inputs only until Shem's collector deletes them (RETENTION, an hour), and none of its states"))],
+    routes: [LIST, INSPECT, CLUSTER_EVENTS, CALL, history(unsupported("the Effect Cluster provider keeps no history of an actor's turns: its message storage holds an actor's inputs only until Shem's collector deletes them (RETENTION, an hour), and none of its states"))],
     refuse: NOT_A_ROUTE
   },
   {
     id: "shem-cloudflare", version: "0.1.0", provider: "cloudflare", capabilities: CAPABILITIES,
-    routes: [LIST, INSPECT, EVENTS, CALL, history(unsupported("a Cloudflare Durable Object keeps no history of an actor's turns, only its latest snapshot"))],
+    routes: [LIST, INSPECT, CLOUDFLARE_EVENTS, CALL, history(unsupported("a Cloudflare Durable Object keeps no history of an actor's turns, only its latest snapshot"))],
     refuse: NOT_A_ROUTE
   },
   {
     id: "shem-golem", version: "0.1.0", provider: "golem", capabilities: [...CAPABILITIES, "history"],
-    routes: [LIST, INSPECT, EVENTS, CALL, history({ status: 200, body: { turns: [], next: null } })], refuse: NOT_A_ROUTE
+    routes: [LIST, INSPECT, GOLEM_EVENTS, CALL, history({ status: 200, body: { turns: [], next: null } })], refuse: NOT_A_ROUTE
   },
   {
     // (shem-golem past its listing's bound: `GET /<actor>` answered as shem-golem.ts's `tooMany("actors")` does,
@@ -78,7 +87,7 @@ export const TABLES: ReadonlyArray<Table> = [
     id: "shem-golem-past-cap", version: "0.1.0", provider: "golem", capabilities: [...CAPABILITIES, "history"],
     routes: [
       { name: "list", method: "GET", match: LIST.match, answer: { status: 501, body: { error: "the component has more agents than a listing reads (10000)", unsupported: "actors", instead: "golem agent list" } } },
-      INSPECT, EVENTS, CALL, history({ status: 200, body: { turns: [], next: null } })
+      INSPECT, GOLEM_EVENTS, CALL, history({ status: 200, body: { turns: [], next: null } })
     ],
     refuse: NOT_A_ROUTE
   },
@@ -100,7 +109,13 @@ export const answerOf = (table: Table, method: string, pathAndQuery: string): { 
   return { route: null, answer: table.refuse }
 }
 
-export interface Stub { readonly url: string; readonly table: Table; readonly close: () => Promise<void> }
+export interface Stub {
+  readonly url: string
+  readonly table: Table
+  /** Every request so far, as `<route name or null> <method> <path>` (ticket 221: the polls counted). */
+  readonly requests: ReadonlyArray<{ readonly route: string | null; readonly method: string; readonly path: string; readonly at: number }>
+  readonly close: () => Promise<void>
+}
 
 /** `table` served on loopback in front of `upstream` (the real app), every forwarded request with `headers`. */
 export const startStub = async (table: Table, upstream: string, headers: Readonly<Record<string, string>> = {}): Promise<Stub> => {
@@ -126,15 +141,17 @@ export const startStub = async (table: Table, upstream: string, headers: Readonl
     res.flushHeaders()
     Readable.fromWeb(r.body as never).on("error", () => res.destroy()).pipe(res)
   }
+  const requests: Array<Stub["requests"][number]> = []
   const server = createServer((req, res) => {
     const path = req.url ?? "/"
-    const { answer } = answerOf(table, req.method ?? "GET", path)
+    const { route, answer } = answerOf(table, req.method ?? "GET", path)
+    requests.push({ route, method: req.method ?? "GET", path, at: Date.now() })
     if (answer === "forward") return void forward(req, res, path)
     send(res, answer.status, answer.body)
   })
   await new Promise<void>((go) => server.listen(0, "127.0.0.1", () => go()))
   return {
-    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, table,
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, table, requests,
     close: () => new Promise((go) => { server.closeAllConnections(); server.close(() => go()) })
   }
 }

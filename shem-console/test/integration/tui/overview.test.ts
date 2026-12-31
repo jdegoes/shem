@@ -90,7 +90,10 @@ describe("the terminal's Overview over shem dev (#344)", () => {
       assert.include(text, "instead: golem agent list")
       for (const type of dev.types) assert.strictEqual(typeRow(play, type), `${type} ${copy.none}`, type)
       assert.include(text, `${copy.none} actors on golem`)
-      assert.include(text, O.defects.none)
+      // Golem serves no events stream (its router's 501, ticket 221), so
+      // the defects card says it is not heard rather than "no defect"
+      assert.include(text, O.defects.lost(""))
+      assert.notInclude(text, O.defects.none)
     }))
   }, 120_000)
 

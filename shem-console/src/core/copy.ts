@@ -9,6 +9,9 @@
  */
 import { mark, statuses } from "./tokens.ts"
 
+/** A count in groups of three, a space between: `1 920`, `10 000` (the mock's). */
+const grouped = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ")
+
 export const copy = {
   product: "shem console",
   screens: { actors: "Actors", events: "Events", overview: "Overview", ofType: (type: string) => `Actors: ${type}` },
@@ -380,6 +383,35 @@ export const copy = {
     refused: (reads: number, budget: number) => `not polled: ${reads} reads a minute would pass the budget of ${budget}`,
     golem: "polling is off on Golem: each inspect wakes the agent"
   },
+  /** The Events screen (events.ts, ticket 221, guide §5.3): its cap, rate and filter, and where no stream is served. */
+  events: {
+    rate: (n: number) => `${grouped(n)} wires/s`,
+    showing: (shown: number, inWindow: number, cap: boolean) => `showing ${grouped(shown)} of ${grouped(inWindow)} in the last minute${cap ? " (cap)" : ""}`,
+    newSince: (n: number) => `${grouped(n)} new since`,
+    match: (n: number) => `${grouped(n)} match`,
+    noMatch: "No event kept matches the filter.",
+    polledWire: "polled",
+    polledEnd: (from: number, to: number) => `turn ${from} → ${to}`,
+    polling: {
+      title: (provider: string) => `Events are not served by ${provider}`,
+      text: (provider: string, n: number, seconds: number, more: boolean) =>
+        `${provider} has no event stream: the console reads changes by polling inspect of ${n === 1 ? "1 actor" : `${grouped(n)} actors`}${more ? " (the first listed)" : ""}, every ${seconds} s.`,
+      waiting: "Each change of turn appears here as a poll sees it.",
+      /** An older Shem, before the events stream (`GET /?events` no route: 404). */
+      noRoute: "This Shem has no events route",
+      noRouteText: (answer: string, n: number, seconds: number, more: boolean) =>
+        `GET /?events answered: ${answer}. The console reads changes by polling inspect of ${n === 1 ? "1 actor" : `${grouped(n)} actors`}${more ? " (the first listed)" : ""}, every ${seconds} s.`
+    },
+    unsupported: {
+      golem: { title: "Events are not served by Golem", text: "Golem keeps every actor’s history natively, but serves no event stream: open an actor’s History." },
+      cloudflare: {
+        title: "Events are not served by Cloudflare",
+        text: "A Worker has no process-wide stream of its objects’ events, and a poll would wake every object: follow them with shem events --wrangler <worker>."
+      }
+    },
+    providers: { memory: "memory", sqlite: "SQLite", "effect-cluster": "Cluster", cloudflare: "Cloudflare", golem: "Golem", unknown: "this provider" },
+    refused: (reads: number, budget: number) => `not polled: ${reads} reads a minute would pass the budget of ${budget}`
+  },
   /** A command line's mistakes (options.ts), which `process.usage` prints. */
   usage: {
     needsValue: (flag: string) => `${flag} needs a value`,
@@ -419,6 +451,14 @@ export const copy = {
       columnField: "state path",
       columnExample: "state.total",
       queryField: "query"
+    },
+    /** The Events screen's page head and filter (ticket 221), the web's until #365 draws the terminal's. */
+    events: {
+      lede: "The live tail of invocations, calls and ends.",
+      pause: "Pause",
+      resume: "Resume",
+      filter: "Filter the events",
+      filterHint: "wire:end end:error,defect"
     },
     /** Saved views' controls (C7). */
     views: {

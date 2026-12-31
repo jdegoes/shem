@@ -69,7 +69,8 @@ describe("first slice: the live tail", () => {
         yield* source.offer(Array.from({ length: 1000 }, (_, i) => event(i)))
         yield* TestClock.adjust("200 millis")
         yield* TestHost.settle
-        yield* play.expect(Locator.text(/of 1000$/)).toExist()
+        // (the Events screen's count since ticket 221: the wires kept of those in the last minute)
+        yield* play.expect(Locator.text(/^showing 1 000 of 1 000 in the last minute$/)).toExist()
         const updates = play.root.log().filter((e) =>
           e._tag === "Update" && (e.message as { readonly _tag?: string })._tag === "ReceivedEvents")
         assert.strictEqual(updates.length, Math.ceil(1000 / BATCH_MAX), "one update per batch of at most BATCH_MAX")
