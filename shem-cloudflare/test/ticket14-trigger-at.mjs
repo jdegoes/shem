@@ -2,7 +2,9 @@
 // Cloudflare (a function's implementation, in its function object), is kept with that object's durable work (its
 // storage and alarm) until the call has ended, as on SQLite: it runs at its time after its object is evicted, or after
 // a restart of the whole runtime, once, with its key; one cut off mid-run runs again, with the same key. (It ran in the
-// function object's memory, a fiber sleeping until its time, so an eviction or a restart before then lost it.)
+// function object's memory, a fiber sleeping until its time, so an eviction or a restart before then lost it.) A call
+// with a key is kept and run in the object that keeps its function's table of calls by key (decision 1042, ticket 118
+// F3), so the checks evict that object.
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
@@ -23,7 +25,10 @@ const Note = Fn.define("note14cf", { argument: { n: Schema.Number, wait: Schema.
 const note = Fn.implement(Note)(({ n, wait }) => Effect.gen(function* () {
   const run = { n, key: yield* Effect.service(Idempotency.IdempotencyKey), done: false }
   ;(globalThis.__runs14 ??= []).push(run)
-  if (wait > 0) yield* Effect.sleep(wait)
+  // (a call's first run waits its wait; a run of it again, at most 50 ms: T14-CF2's first run outlasts the watchdog)
+  const again = (globalThis.__ran14 ??= new Set()).has(n)
+  globalThis.__ran14.add(n)
+  if (wait > 0) yield* Effect.sleep(again ? Math.min(wait, 50) : wait)
   run.done = true
   return n
 }))
@@ -79,8 +84,9 @@ const post = async (mf, path, body = "", ms = 10000) => {
 }
 const runs = async (mf) => JSON.parse((await post(mf, "/runs")).slice(4))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-/** The function object that runs the calls of the actor `kick14cf/<key>`. */
-const fnObject = (key) => `shem.fn/${createHash("sha256").update(`kick14cf/${key}`).digest("hex")}`
+/** The function object that keeps the table of calls by key of function `name`, and runs its calls with a key
+ *  (decision 1042: `fnKeyedObjectName`, its calls' scope "", a key its caller gave). */
+const keyedObject = (name) => `shem.fn/${createHash("sha256").update(`key:${JSON.stringify([name, ""])}`).digest("hex")}`
 const go = (mf, key, argument) => post(mf, `/kick14cf/${encodeURIComponent(key)}/go`, JSON.stringify(argument))
 const saved = console.error
 try {
@@ -95,7 +101,7 @@ try {
         // (the control, judged only while it is not yet due: on a loaded machine the steps before can take past its time)
         const early = await runs(mf)
         if (Date.now() < at) assert.deepEqual(early, [], "the control: it is not due yet")
-        assert.equal(await post(mf, `/evict/${encodeURIComponent(fnObject(key))}`), "200 evicted")
+        assert.equal(await post(mf, `/evict/${encodeURIComponent(keyedObject("note14cf"))}`), "200 evicted")
         await sleep(1400)
         assert.deepEqual(await runs(mf), [{ n: 1, key: "t14-key-1", done: true }], "a triggerAt whose object was evicted before its time was lost")
         await sleep(600)
@@ -104,11 +110,15 @@ try {
       await check("T14-CF2 a function's triggerAt cut off mid-run by an eviction runs again, with the same key, then no more", async () => {
         const key = 'arg:{"k":"b"}'
         const before = (await runs(mf)).length
-        assert.equal(await go(mf, key, { n: 2, after: 50, wait: 800 }), '200 "planned"')
+        // (a call with a key runs in the object that keeps its function's table, decision 1042: that object is evicted.
+        // Miniflare's eviction cuts off the object, not the run in its isolate: a run that finished there records its
+        // end in the table, and its call hears that end, never running twice. So the first run waits past the
+        // watchdog, 20 s, as a run cut off would never end; the run of it again ends at once)
+        assert.equal(await go(mf, key, { n: 2, after: 50, wait: 20000 }), '200 "planned"')
         await sleep(300)
         const started = (await runs(mf)).slice(before)
         assert.deepEqual(started, [{ n: 2, key: "t14-key-2", done: false }], "the control: it started and had not finished")
-        assert.equal(await post(mf, `/evict/${encodeURIComponent(fnObject(key))}`), "200 evicted")
+        assert.equal(await post(mf, `/evict/${encodeURIComponent(keyedObject("note14cf"))}`), "200 evicted")
         // the watchdog alarm (ten seconds) runs it again; within fifteen
         let again = []
         const t0 = Date.now()

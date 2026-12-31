@@ -15,6 +15,8 @@ Miniflare (workerd, locally).
 | a function call | run in the caller's function object, answering it |
 | a call from outside | the Worker's routes, waiting in the object |
 | a function call from outside | `/fn/<name>`, in its own function object |
+| one with a key its caller gave | one function object per function |
+| a function's table of calls | its shard's function object (`fntable:`) |
 | a streaming method, from outside | NDJSON: each element, then the exit |
 | a receipt's record | the actor's object, with its snapshot |
 | a receipt's retention | an expiry mark (`rexp:`), read by the alarm |
@@ -164,7 +166,11 @@ answered 503, an `Unavailable` `NotStarted` (`ran: false`, kind
 `function`) through core's mapping, as every 503 is, so no caller waits
 for ever (`Http.provider`'s trigger waits for its 202, and dies with
 that `Unavailable`); no `Retry-After`, which core gives only
-`Exhausted`; the build goes on (`test/ticket22-startup.mjs`).
+`Exhausted`; the build goes on (`test/ticket22-startup.mjs`). It runs
+in the request that began it, which is held until it ends; one whose
+request is let go first (its caller gone, or `FUNCTIONS_WAIT` passed)
+is forgotten, and the next `/fn/` request builds again, since workerd
+may cancel what a completed request left running (T22-CF7 to CF9).
 
 `POST /call` takes `{ actor, key, method, argument }`: the key is the
 actor id's key (`arg:<argument as JSON>`, respelled canonically), the
@@ -533,6 +539,48 @@ compatibility date 2026-11-17): set it with an earlier date.
 `test/ticket4-abort.mjs` checks every route and both kinds of method
 (and that without the flag the abort never reaches the object).
 
+A function call with a key is one call per key too (decision 1042,
+provisional, ticket 118 F3), as on memory, SQLite and Cluster. Each
+shard of a function's table, one per (function, calling scope), is kept
+in the one function object that runs every call of the shard, in its
+storage (`fntable:<shard>`: the shard's `CallTable` and the call each
+running key runs at), so a key is claimed, attached to and recorded in
+one object, a step at a time, each in one write. An actor's calls run
+in its own function object already; a call whose key its caller gave
+(`/fn/<name>` with `Idempotency-Key`, a keyed `triggerAt`, and a call
+Effect code in a function or the Worker makes with a key it gives, the
+provider's `callOnce`) runs in one object per function
+(`shem.fn/<digest of "key:<shard>">`), not in one of its own, by the
+implementation built there under its name. A call
+claims its key first: a new key is marked running at the call (an
+unsafe function's start recorded in the same write) and runs; a key
+running at another call attaches to that run, which gives the newcomer
+what it has answered so far, then the rest and its end (the run goes on
+while one is attached, its own caller gone); a kept key is answered
+from the table (its elements and end, or `Unconfirmed`), and nothing
+runs. A call whose run an eviction cut off claims its key again as it
+runs again: a function safe to repeat runs again, and one declared
+`replay: "unsafe"` is `Unconfirmed`. The end is recorded before it is
+sent; a record the storage refuses is withheld and every caller hears
+`Unconfirmed`, and a run every caller left records nothing.
+`callTableBounds` bounds each shard as it bounds an actor's table.
+
+Every keyed outside call of one function goes through that one object,
+since all keys an outside caller gives share one scope: it is a
+serialization point per function that caps the function's keyed
+throughput, and one hot spot. What it serializes is its steps, not
+whole runs: each claim, attach and record, and each step of its calls'
+own (a call kept as it arrives, an element its caller sends, a call
+forgotten), goes one at a time, each a write. Runs go on side by side
+between those steps (`serial` is a chain of steps, and a run is a fiber
+outside it), but share the object's one thread, memory and request
+rate. Calls without a key keep an object each, and an actor's calls go
+to its own function object.
+`test/function-table.mjs`, CF-FT1 to CF-FT13 (no CF-FT8: a call's runs
+are numbered in storage before each begins), and its mutants
+`test/function-table-mutants.mjs` (the installed core's `executeCall`
+report among them).
+
 A deploy of a new Worker over the same Durable Object storage (ticket 13,
 decision 409; the guide's Deploys) is adopted by each object when it next
 starts: the newest code wins. An object whose snapshot does not decode
@@ -709,7 +757,13 @@ and one dying with its own error naming the global scope stop the Worker
 starting with memory's error, that an asynchronous Layer's error answers
 `/fn/` routes while actor routes and `/call` are served, and that a Layer
 that never finishes leaves actor routes served and answers `/fn/` 503
-after 30 seconds. `test/reconnect-streams.mjs` checks that a streaming
+after 30 seconds, and that a build whose request was let go before it
+ended is not left cached: a later `/fn/` request is served once the
+build can finish (T22-CF7), that such a build, held with its request,
+ends and serves the next request with no other built (T22-CF8), and
+that it is forgotten, the next request beginning a build of its own
+(T22-CF9); their mutants are in `test/startup-mutants.mjs`.
+`test/reconnect-streams.mjs` checks that a streaming
 caller reconnecting after an eviction hears one run's elements, each
 once, or interruption, and that an end its caller took is not kept.
 `test/trigger-at-first.mjs` checks that a bad `Trigger-At` is 400 first

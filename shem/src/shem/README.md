@@ -763,9 +763,11 @@ provider keeps a table of calls by key per function, as an actor does,
 bounded by `ShemProvider.CallTableBounds` per shard: one shard per
 (function, calling scope), all keys an outside caller gave sharing one,
 each calling actor its own; a durable provider writes each shard to its
-store. Memory, SQLite and Effect Cluster keep it today (on Cluster, an
-entity per shard, `ShemFnTable`, decision 868, provisional; protocol 7);
-Cloudflare's and Golem's are still to come. The law, per shard:
+store. Memory, SQLite, Effect Cluster and Cloudflare keep it today (on
+Cluster, an entity per shard, `ShemFnTable`, decision 868, provisional;
+protocol 7; on Cloudflare, the function object that runs every call of
+the shard, decision 1042, provisional); Golem's is still to come. The
+law, per shard:
 
 - the same key while the call runs attaches to it, and hears what it
   has emitted, then the rest and its end;

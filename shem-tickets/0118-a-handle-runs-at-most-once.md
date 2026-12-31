@@ -6,7 +6,7 @@ kind: bug
 area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem, docs]
 assignee: unassigned
 created: 2026-12-21
-updated: 2026-12-27
+updated: 2026-12-29
 decisions: [518, 780, 791, 792, 796, 804, 805, 806, 807, 809, 812, 815]
 resolution: null
 closed_by: null
@@ -155,6 +155,13 @@ Each check must fail on today's code. One per path and provider:
   with a mutant that reports `executeCall`'s refused result in the
   encode failure's own words, not `defectReport`'s: in process every
   call runs `direct`, so no core check reaches that path.
+- A kept run's services (ticket 297, the coordinator, 2026-12-28): a
+  run one per key executes with its implementation's build context and
+  a client for every function its host hosts, never its caller's. The
+  check runs on Cloudflare in F3 and on Golem in F4, as it does on
+  memory, SQLite and Cluster in ticket 297: a kept run, of a function
+  registered and of one not, sees its own and its siblings' clients and
+  not a service only its caller provides.
 - Bound checks:
   - a remembered end is pruned at `until` plus the scheduler's
     lateness, never before;
@@ -456,3 +463,127 @@ Each check must fail on today's code. One per path and provider:
   asked a statement past the deadline", which the mutant expects (the
   coordinator; a first re-aim to 60 ms would have let a 30 ms
   regression pass).
+- 2026-12-27 (F3, decision 1042, provisional): Cloudflare keeps a
+  function's table of calls by key. Each shard is kept in the function
+  object that runs every call of the shard (`fntable:<shard>`, its
+  `CallTable` and its running keys): an actor's calls in its own
+  function object, as before, and calls whose key their caller gave
+  (`/fn/<name>` with `Idempotency-Key`, a keyed `triggerAt`, and Effect
+  code's keyed calls in a function or the Worker, through the
+  provider's new `callOnce`) in one object per function, not one each:
+  a serialization point per function, of steps (claim, attach, record,
+  each call's storage), not of whole runs, which go on outside the lock
+  as fibers. A call claims its key under the object's lock, before it
+  runs: new (marked running, an unsafe start
+  recorded in the same write), attached to the run under way in that
+  object's memory (what it answered so far, then the rest and the end),
+  or answered from the table. A run cut off by an eviction claims its
+  key again as it runs again. The end and the mark's removal are one
+  write before the end is sent; a refused record is `Unconfirmed`; a run
+  every caller left records nothing, and one whose first caller left
+  runs on for the calls attached. Checks CF-FT1 to CF-FT13 in
+  `shem-cloudflare/test/function-table.mjs` (no CF-FT8; CF-FT13 a
+  function's keyed calls of another, through `callOnce`); mutants in
+  `function-table-mutants.mjs`, fourteen and a self-test, among them
+  interrupted-end-unrecorded and the installed core's `executeCall`
+  reporting a refused result in bare words, both judged by CF-FT10, and
+  callonce-bypassed, by CF-FT13. Each target is `markByLog` (ticket
+  173): the test prints its runtimes' load marks once they stop. Their
+  exact sets are left null for the locked run to record. Known and
+  left: an attached call takes no part in its caller's room waits, as on
+  memory and Cluster (ticket 111).
+- 2026-12-29 (F3, two failures): CF-FT1's held run never went on after
+  `/t/release`, so no end was recorded and neither call ended. The
+  provider was not at fault: the test's hold was a promise made in the
+  `/t/hold` request, which had completed by the release, and workerd
+  cancels the continuations of a promise resolved from another request
+  context once its own has completed (its warning says so). Each held
+  run now makes its own wait, in its own context, and `/t/release`
+  resolves them all; only CF-FT1 and CF-FT12 let a held run go on, so
+  only they hung. CF-FT12 then heard "gone" over and over: a caller
+  going away sends its end twice (the request's abort and the Worker's
+  stop), and its lease, unrenewed, fenced it again every
+  `CALLER_LEASE`, each end reaching the owner-gone branch of
+  `fnReceiveTaking`. Its caller gone is now told once: a run going on
+  for the calls attached to it ignores the repeats, and its caller's
+  lease and away mark are deleted, so it is not fenced again. The
+  mutant first-left-stops-run is re-aimed at the new lines, same edit.
+  All of CF-FT1 to CF-FT13 pass in one run of the file.
+- 2026-12-29 (F3, the review): CF-FT12 now asks that its first caller
+  gone is told once, after both of its ends have come (its wait for
+  "gone" could see one between the two), and the mutant gone-every-end
+  (the repeats told, the lease and away mark kept) is caught in those
+  words. CF-FT12 also reads the function object's storage (`/t/keys`):
+  the first caller's lease is kept while it waits, and once it is gone
+  its lease and away mark are deleted; mutant lease-kept (that delete
+  dropped, nothing else) is caught in the words "the first caller gone:
+  its lease and away mark deleted".
+  CF-FT1's hazard was audited in `shem-cloudflare/src`: a wait one
+  request makes and another resolves. In a Durable Object every request
+  and alarm shares the object's one request context, so the object's
+  waits (its `serial` chain, `shem-cloudflare.ts:1172`; waiters, takes
+  and room wakes, `:840`, `:2082`, `:1885`, `:2538`; an attached call's
+  `chain`, `:2384`; openings, `:1457`) do not outlive it; CF-FT1's
+  attached call is one such wait across two requests. A Worker request's
+  own calls, acks and timers are made per request (`leasedHandler`, a
+  provider each), and `pendingAcks` (`:4244`) is awaited only while the
+  request that made each ack is held for it (`keepAcks`). One did not
+  hold: the functions Layer built on the first `/fn/` request
+  (`functionsHandler`, `:4211`) was a promise other requests waited on,
+  and a builder let go first (its caller gone, or `FUNCTIONS_WAIT`
+  passed) could leave it never ending, every later `/fn/` request then
+  answered 503. Its request is now held until the build ends
+  (`waitUntil`), and one let go before forgets it, so the next request
+  builds again in its own; not run here (T22-CF4 and CF5 are its
+  checks, in the package's `npm test`).
+- 2026-12-29 (F3, the build's check): T22-CF7 in
+  `shem-cloudflare/test/ticket22-startup.mjs` stages it. The Layer's
+  build waits on a gate the test opens: a fetch the test's outbound
+  service answers only once it is opened, the build's own I/O in its
+  request, as a real build's is. (A promise the test resolved from
+  another request would not do: workerd cancels its continuations once
+  the request that made it has completed, held by `waitUntil` or not, so
+  no build waiting on one ended, fix or not.) The first `/fn/` request
+  is let go at
+  `FUNCTIONS_WAIT` (503), the gate is opened, and a later `/fn/`
+  request must be served (200). With the fix undone it waits 30 s and
+  is answered 503, as staged once before the check was written. A
+  caller's abort could not stage it: in Miniflare the abort did not
+  reach the Worker's request (the build went on in it, and the later
+  request was served, fix or not), with `enable_request_signal` too.
+  Mutant abandoned-build-cached (no `waitUntil`, no `leave`), in a new
+  batch `test/startup-mutants.mjs` with a self-test, run by the
+  package's `npm test` (`test/manifest.json`); its exact set is left
+  null for the locked run. Each half has a check of its own, its gates
+  opened by the test and its builds counted: T22-CF8, the first build
+  ends after its request was let go and serves the next request, no
+  other built in the Worker (mutant build-not-kept-alive, no
+  `waitUntil`: its fetch is cancelled with its request, and it never
+  ends); T22-CF9, the next request begins a build of its own while the
+  gate is shut (mutant build-not-forgotten, `leave` doing nothing: it
+  waits on the first). abandoned-build-cached, both halves, stays as
+  T22-CF7's: the symptom a caller sees.
+- 2026-12-31 (F3 rebased onto main, past ticket 147, decision 1036):
+  F3's Cloudflare end handler met 147's in `fnReceiveTaking`. A keyed
+  run whose last attached caller leaves, its own caller gone already,
+  was interrupted and forgotten at once, the shape 147 removed. It is
+  now stopped as 147 stops a call its caller cuts, through one method,
+  `stopRunning`: its stop kept first (`cstop:`), its answers stopped,
+  and forgotten only once the interrupted run has ended. A stop the
+  storage refuses falls back to the old interrupt and forget, the call
+  kept to run again from the alarm. Ticket 147's mutant
+  `forgotten-at-once` now edits `stopRunning`. F3's two batches,
+  `function-table-mutants.mjs` and `startup-mutants.mjs`, answer
+  `--check` through the core's `checkEdits` (ticket 315's rule).
+- 2026-12-31 (T14-CF2 and four function-table mutants): T14's
+  evictions targeted the function's object, but a keyed `triggerAt`
+  is now kept and run in the keeper's (decision 1042), so CF1 and CF2
+  evict that one, `keyedObject`; a run again waits at most 50 ms. Four
+  function-table mutants were caught only by a 30 s wait, on F3's
+  base before 147 too, so the checks are F3's own gap. Each is now
+  caught in its own words: CF-FT6 reads the second actor's claim as
+  it is told (`kept` when the scope is dropped), CF-FT1 asks that the
+  attached stream hear what was emitted so far while the run is held,
+  CF-FT10 finds the crash's report by its own text rather than by the
+  name `defectReport` adds, and CF-FT12 checks "told once" while it
+  waits on the lease and away mark.

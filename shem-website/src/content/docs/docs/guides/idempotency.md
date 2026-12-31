@@ -138,10 +138,12 @@ function while it handles an invocation whose key was given (see
 calls by key per function, bounded by `ShemProvider.CallTableBounds` per
 shard: one shard per function and calling scope (all keys an outside
 caller gave share one; each calling actor has its own). A durable
-provider writes each shard to its store. On the memory, SQLite and
-Effect Cluster providers today (on Cluster, an entity per shard,
-[below its actors](/docs/providers/cluster/#a-functions-table-of-calls));
-Cloudflare's and Golem's tables for functions are still to come.
+provider writes each shard to its store. On the memory, SQLite, Effect
+Cluster and Cloudflare providers today (on Cluster, an entity per shard,
+[below its actors](/docs/providers/cluster/#a-functions-table-of-calls);
+on Cloudflare, the function object that runs the shard's calls,
+[below its function calls](/docs/providers/cloudflare/#a-functions-table-of-calls));
+Golem's table for functions is still to come.
 
 ```ts
 const Charge = Fn.define("charge", {

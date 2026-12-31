@@ -81,6 +81,7 @@ import type { CallScope, ListedCall } from "shem/provider"
 import { Context } from "effect"
 import { refuseUnknownKeys } from "shem/internal/function"
 import { checkTableBounds, DEFAULT_TABLE_BOUNDS, type TableBounds } from "shem/provider"
+import { emptyTable, FN_END_REFUSED, fnShardOf, fnStartRefused, fnUnconfirmedWhy, keptKey, keptOf, lookup, record, unsafeToRepeat, type CallTable, type FnEnded, type Lookup } from "shem/provider"
 import { WATCHDOG } from "./watchdog.js"
 import { shown } from "shem/internal/options"
 
@@ -351,7 +352,10 @@ const acknowledged = (r: Replay, n: number): void => {
  *  that end. */
 // (\`run\`: its number among the call's runs, counted in storage, \`fnRunKey\`: what its answers to an actor carry)
 // (`replyTo`: its caller, told of each element its run takes that an actor sent, `reportTook`)
-type Run = { readonly feed: CallInput; fiber?: Fiber.Fiber<void>; readonly seen: Set<number>; readonly id: string; readonly run: number; readonly replay: Replay; ended?: Forgetting; readonly replyTo: Address; readonly name: string }
+// (`keyed`: a call one per key's place in its function's table, once claimed; `answer`, how its answers reach its caller,
+// and `chain`, those given it in order: a call attached to another's run hears that run's, decision 1042)
+type Run = { readonly feed: CallInput; fiber?: Fiber.Fiber<void>; readonly seen: Set<number>; readonly id: string; readonly run: number; readonly replay: Replay; ended?: Forgetting; readonly replyTo: Address; readonly name: string
+  keyed?: Keyed; answer?: (w: Wire) => Promise<Wire>; chain?: Promise<void> }
 /** A run's call being forgotten (`fnForget`): the end its caller over a request waits on, if any, with the run's elements
  *  the caller has not acknowledged, as writes of bounded size (`FORGET_CHARS`, `MAX_KEYS`; an element's parts before
  *  it), and how many of them are stored so far (`written`), so a write the storage refuses is tried again from there;
@@ -496,6 +500,34 @@ type Heard = { readonly handle: string; readonly element?: unknown; readonly i?:
 const INTERRUPT: WireExit = { _tag: "Interrupt" }
 /** The name of the function object that runs an actor's function calls. */
 const fnObjectName = async (caller: string): Promise<string> => `shem.fn/${await sha256(caller)}`
+/**
+ * A function's table of calls by key (decision 815 on memory and SQLite; on Cloudflare decision 1042, ticket 118 F3): kept
+ * in the one function object that runs every call of its shard (`fnShardOf`: a function and its calls' scope), so a key
+ * is claimed, attached to and recorded in one object, its steps one at a time (`serial`), each in one write of its
+ * storage. An actor's calls (scoped by the actor) run in its function object already; the calls one per key whose key
+ * their caller gave (scope "": the Worker's `/fn/<name>` routes, and a keyed `triggerAt`) run in this one per function,
+ * not in an object each.
+ */
+const fnKeyedObjectName = (name: string): Promise<string> => fnObjectName(`key:${fnShardOf(name, "")}`)
+/** In a function object: one shard of a function's table (`FnTableState`, as JSON, in parts where long). */
+const fnTableKey = (shard: string): string => `fntable:${shard}`
+/** A shard of a function's table: its `CallTable`, and the call (by handle) whose run each key running here is. */
+interface FnTableState { readonly table: CallTable; readonly running: Readonly<Record<string, string>> }
+/** A call one per key's place in its function's table: its shard, its key there, the time an entry of it records (its
+ *  caller's first send, or when it was claimed), its caller's first send (none: an outside caller's, never refused by
+ *  the watermark), and whether its function is unsafe to repeat. */
+interface Keyed { readonly shard: string; readonly rk: string; readonly at: number; readonly sent?: number; readonly unsafe: boolean }
+/** A key's run under way in a function object: the call whose run it is (`owner`), the calls of the key attached to it
+ *  (by handle), the elements it has answered so far (for a call attaching later, and its end's record), and whether its
+ *  owner's caller went away (it runs on for the calls attached). In memory: an eviction loses it, and each call it
+ *  answered, kept, claims its key again as it runs again. */
+type KeyRun = { readonly owner: string; readonly attached: Set<string>; soFar: Array<Extract<Wire, { t: "element" }>>; firstGone: boolean }
+const without = (running: Readonly<Record<string, string>>, rk: string): Readonly<Record<string, string>> => { const { [rk]: _gone, ...rest } = running; void _gone; return rest }
+/** Ticket 118 F3's checks (test/function-table.mjs): how each call one per key's claim was answered ("new", "attached",
+ *  "kept", "unconfirmed", "refused"), a run every caller left ("left"), and each end recorded ("recorded"), whose sends
+ *  wait while the promise given is pending (none: at once). */
+const fnTesting = (): { readonly fnKeyed?: (handle: string, how: string) => void; readonly fnRecorded?: (handle: string) => Promise<void> | undefined } | undefined =>
+  (globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cloudflare/testing")] as never
 /** How soon after a wire stores sends to other objects an alarm is due, unless one is due sooner: an object evicted
  *  before they went sends them from it, without waiting for another wire (ticket 8). */
 const OUTBOX_WATCH = 1000
@@ -603,9 +635,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   // `receiptRetention`: how long a submitted invocation's record is kept after its end (24 hours when left out), as
   // `ShemProvider.ReceiptRetention` sets it where a Layer builds the provider (ticket 32); `maxReceiptRetention`: the
   // longest a submission may ask for (`Invocation.withRetention`; 7 days when left out), as
-  // `ShemProvider.MaxReceiptRetention` sets it; `callTableBounds`: each actor's table of calls by key (decision 780), any
-  // of `count`, `bytes` and `endBytes` over the defaults (1024 calls, 1 MiB, 64 KiB), as `ShemProvider.CallTableBounds`
-  // sets them where a Layer builds the provider
+  // `ShemProvider.MaxReceiptRetention` sets it; `callTableBounds`: each actor's table of calls by key (decision 780), and
+  // each shard of a function's (decision 1042), any of `count`, `bytes` and `endBytes` over the defaults (1024 calls,
+  // 1 MiB, 64 KiB), as `ShemProvider.CallTableBounds` sets them where a Layer builds the provider
   options: HostOptions<As, never, unknown> & { readonly receiptRetention?: Duration.Input; readonly maxReceiptRetention?: Duration.Input; readonly midCallBound?: Duration.Input; readonly callTableBounds?: Partial<TableBounds> } & InspectionOptions,
   // every actor type lives in this Worker's one namespace: the actor types they create or call must be hosted here
   ..._check: HostedTogether<ActorsRequired<As> | ActorTypesCalled<As> | DeclaredRequirements<As> | Relabelled<As>>) => {   // (and a loop harness's tool checks)
@@ -725,7 +757,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   /** The longest a submission may ask its record be kept (ms, `Invocation.withRetention`; 7 days when left out). */
   const maxRetention = maxReceiptRetentionOption("host", options.maxReceiptRetention)
   checkRetentions("host", retention, maxRetention)
-  /** Each actor's table of calls by key: its bounds (decision 780, ticket 118 stage 4), the defaults where not given. */
+  /** Each actor's table of calls by key, and each shard of a function's: its bounds (decision 780, ticket 118 stage 4;
+   *  decision 1042, F3), the defaults where not given. */
   const tableBounds: TableBounds = (() => {
     const b = options.callTableBounds
     if (b != null && (typeof b !== "object" || Array.isArray(b))) throw new Error(`host: callTableBounds ${shown(b)} is not an object ({ count?, bytes?, endBytes? })`)
@@ -2149,31 +2182,46 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           return
         }
         if (wire.t === "end") {
-          // its caller interrupts it: it stops, and is forgotten once its run has ended (ticket 147, decision 1036)
-          if (this.ending.has(wire.handle)) return   // (its stop sent again while its run ends: in hand already)
-          const run = this.runs.get(wire.handle)
-          if (run?.fiber) {
-            // (running: its stop kept first, `cstop:`, so no run of it begins after an eviction, and a stop the storage
-            // refuses is refused to its sender, which sends it again; its answers stop now, the run is no longer
-            // current; and it is forgotten only once the interrupted run has ended, so an uninterruptible part of it,
-            // a write, never runs on after the call is gone. Before, it was forgotten at once, as the in-process
-            // system forgot its port: ticket 147)
-            const handle = wire.handle, fiber = run.fiber
-            await this.state.storage.put(stopKey(handle), 1)
-            this.runs.delete(handle)
-            this.lostTries.delete(handle)
-            this.stopped.add(handle)
-            this.ending.add(handle)
-            const forget = () => this.serial(async () => {
-              this.ending.delete(handle)
-              try { await this.fnForget(handle); this.stopped.delete(handle) } catch (e) {
-                console.error(`forgetting a call its caller stopped, once its run ended, was refused; kept to do: ${e instanceof Error ? e.message : String(e)}`)
-                if (!this.alarming) this.armAtMost(Date.now() + TRIGGER_RETRY)
-              }
-            }).catch((e) => { console.error(e) })
-            Effect.runFork(Effect.ensuring(stopReported(fiber, run.name, handle), Effect.promise(forget)))
+          // (its stop sent again while its run ends: in hand already, ticket 147)
+          if (this.ending.has(wire.handle)) return
+          // (a call one per key, decision 1042: one attached to another's run leaves it; a run's own caller gone, the run
+          // goes on while a call is attached to it, else it is stopped and nothing of it is recorded, so its key runs
+          // again, as on memory)
+          const kr = this.keyRunOf(wire.handle)
+          // (its caller gone is told once: a caller going away sends its end twice, the request's abort and the Worker's
+          // stop, and its lease, unrenewed, fences it every `CALLER_LEASE`; a run going on for the calls attached to it
+          // ignores the repeats, and its caller's lease and away mark go, so it is not fenced again)
+          if (kr !== undefined && kr.owner === wire.handle && kr.firstGone) return
+          if (kr !== undefined && kr.owner === wire.handle) fnTesting()?.fnKeyed?.(wire.handle, "gone")
+          if (kr !== undefined && kr.owner === wire.handle && kr.attached.size > 0) {
+            kr.firstGone = true
+            this.leasing.delete(wire.handle)
+            // (a write refused leaves them: fenced again, its end then ignored)
+            try { await this.commit({}, [leaseKey(wire.handle), awayKey(wire.handle)]); this.awayStamps.set(wire.handle, null) } catch (e) { console.error(e) }
             return
           }
+          if (kr !== undefined && kr.owner === wire.handle) { this.keyRuns.delete(this.keyRunKey(kr)); fnTesting()?.fnKeyed?.(wire.handle, "left") }
+          if (kr !== undefined && kr.owner !== wire.handle) {
+            kr.attached.delete(wire.handle)
+            if (kr.firstGone && kr.attached.size === 0) {
+              const owner = this.runs.get(kr.owner)
+              this.keyRuns.delete(this.keyRunKey(kr))
+              fnTesting()?.fnKeyed?.(kr.owner, "left")
+              // (stopped as a call its caller cut is, and forgotten only once its run has ended, decision 1036; a stop
+              // the storage refuses, or a forgetting, leaves the call kept: run again from the alarm, as any call cut
+              // off, its own caller gone)
+              let held = false
+              if (owner?.fiber) held = await this.stopRunning(kr.owner, owner.fiber, owner.name).then(() => true, (e) => { console.error(e); return false })
+              if (!held) {
+                this.runs.delete(kr.owner)
+                if (owner?.fiber) Effect.runFork(Fiber.interrupt(owner.fiber))
+                await this.fnForget(kr.owner).catch((e) => { console.error(e) })
+              }
+            }
+          }
+          // its caller interrupts it: it stops, and is forgotten once its run has ended (ticket 147, decision 1036)
+          const run = this.runs.get(wire.handle)
+          if (run?.fiber) { await this.stopRunning(wire.handle, run.fiber, run.name); return }
           this.runs.delete(wire.handle)
           this.lostTries.delete(wire.handle)
           if (run?.fiber) Effect.runFork(Fiber.interrupt(run.fiber))
@@ -2191,6 +2239,26 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         }
       })
       return { taken: taken as Promise<void> | undefined }
+    }
+    /** Stop call `handle`'s running `fiber`, its caller gone: its stop kept first, `cstop:`, so no run of it begins
+     *  after an eviction (a stop the storage refuses is refused to the caller, which sends it again); its answers stop
+     *  now, the run is no longer current; and it is forgotten only once the interrupted run has ended, so an
+     *  uninterruptible part of it, a write, never runs on after the call is gone. Before, it was forgotten at once, as
+     *  the in-process system forgot its port: ticket 147, decision 1036. */
+    private async stopRunning(handle: string, fiber: Fiber.Fiber<void>, name: string): Promise<void> {
+      await this.state.storage.put(stopKey(handle), 1)
+      this.runs.delete(handle)
+      this.lostTries.delete(handle)
+      this.stopped.add(handle)
+      this.ending.add(handle)
+      const forget = () => this.serial(async () => {
+        this.ending.delete(handle)
+        try { await this.fnForget(handle); this.stopped.delete(handle) } catch (e) {
+          console.error(`forgetting a call its caller stopped, once its run ended, was refused; kept to do: ${e instanceof Error ? e.message : String(e)}`)
+          if (!this.alarming) this.armAtMost(Date.now() + TRIGGER_RETRY)
+        }
+      }).catch((e) => { console.error(e) })
+      Effect.runFork(Effect.ensuring(stopReported(fiber, name, handle), Effect.promise(forget)))
     }
     /** Calls their callers stopped whose forgetting is still to be stored (in memory; `cstop:`, in storage). */
     private readonly stopped = new Set<string>()
@@ -2243,41 +2311,54 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         return
       }
       const current = () => this.runs.get(wire.handle) === entry
+      /** A call one per key's run under way (decision 1042), once claimed; `null`: it does not run here (attached to the
+       *  run of its key under way, or answered from its function's table). */
+      let kr: KeyRun | null | undefined
       // (a provider operation of the implementation's whose object was lost mid-answer: this run stops, answering
       // nothing, and the call runs again from what is kept, with its key, after a pause that grows while it recurs,
-      // ticket 17)
+      // ticket 17; the calls attached to it, one per key, run again with it, each claiming its key again)
       // (run again only once this run has ended, its uninterruptible part included: until then the call is \`ending\`,
       // so neither the alarm nor a caller asking for it starts another, and the wait is said at each mid-call bound,
       // ticket 425. Before, the next run began after its pause whether or not this one had ended.)
       const lost = () => {
         if (!current()) return
         this.runs.delete(wire.handle)
+        const attached = kr ? [...kr.attached] : []
+        for (const a of attached) this.runs.delete(a)
+        if (kr) kr.attached.clear()
         const tries = (this.lostTries.get(wire.handle) ?? 0) + 1
         this.lostTries.set(wire.handle, tries)
-        const again = () => { setTimeout(() => { void this.serial(async () => { if (!this.runs.has(wire.handle)) await this.fnStart(wire.handle) }).catch((e) => console.error(e)) }, Math.min(5000, 50 * 2 ** Math.min(tries, 7))) }
+        const again = () => { setTimeout(() => { void this.serial(async () => { for (const h of [wire.handle, ...attached]) if (!this.runs.has(h)) await this.fnStart(h) }).catch((e) => console.error(e)) }, Math.min(5000, 50 * 2 ** Math.min(tries, 7))) }
         const f = entry.fiber
         if (f === undefined) { again(); return }
         this.ending.add(wire.handle)
         Effect.runFork(Effect.ensuring(stopReported(f, wire.name, wire.handle), Effect.sync(() => { this.ending.delete(wire.handle); again() })))
       }
-      // (to a caller waiting over a request: each element numbered from this run's start and kept for a caller attaching
-      // mid-run; its end, with their count, kept as the call is forgotten, for one cut off)
-      const overRequest = wire.replyTo.kind === "client" && !isReceipt(wire.replyTo)
-      // (its lines numbered from this run's start, decision 462)
-      if (overRequest) this.linesFrom(wire.handle, 0, true)
+      entry.answer = this.answerer(wire, entry, current)
+      // (a call one per key, decision 1042: its key claimed in its function's table first, here, where every call of its
+      // shard runs)
+      kr = wire.scope === undefined ? undefined : await this.fnClaim(wire, entry, Option.getOrUndefined(svc))
+      if (kr === null) return
+      const keyRun = kr
       let ended: Wire | undefined
-      const answer = async (w: Wire) => {
-        // (a run holding all it may for a caller that has not acknowledged them waits for room first)
-        if (overRequest && w.t === "element") {
-          const size = sizeOf(w.value)
-          await this.roomIn(wire.handle, entry.replay, size, current)
-          if (current()) { const n = entry.replay.next++; held(entry.replay, w.value, size); w = { ...w, n } as Wire }
+      const answer = async (w: Wire): Promise<void> => {
+        if (keyRun === undefined) { const sent = await entry.answer!(w); if (sent.t === "end") ended = sent; return }
+        // (an element of a call one per key: heard by the calls attached to it too, and kept for one attaching later)
+        if (w.t === "element") { keyRun.soFar.push(w); for (const a of keyRun.attached) this.toAttached(a, w) }
+        if (w.t === "end") {
+          // (its end recorded in its function's table before it goes to anyone, so a duplicate after an eviction between
+          // the two hears the kept end, once; a record the storage refused is withheld, its callers hearing
+          // `Unconfirmed` (a later call with its key may run it again), as on memory)
+          const ok = await this.fnRecord(entry, keyRun, w)
+          const held = fnTesting()?.fnRecorded?.(wire.handle)
+          if (held !== undefined) await held
+          const end: Wire = ok ? w : { ...w, exit: unconfirmedExit("function", wire.name, FN_END_REFUSED), count: 0 }
+          for (const a of keyRun.attached) this.toAttached(a, end, true)
+          if (!keyRun.firstGone) ended = await entry.answer!(end)
+          return
         }
-        if (overRequest && w.t === "end") w = { ...w, n: entry.replay.next } as Wire
-        // (to an actor: the run it is of, so the actor hears one run, \`fnRunKey\`)
-        if (wire.replyTo.kind === "actor" && (w.t === "element" || w.t === "end")) w = { ...w, run: entry.run } as Wire
-        if (w.t === "end") ended = w
-        return this.fnAnswer(wire.replyTo, w, current)
+        // (its own caller gone, the run going on for the calls attached to it)
+        if (!keyRun.firstGone) await entry.answer!(w)
       }
       entry.fiber = Effect.runFork(Effect.flatMap(
         Effect.exit(Effect.provideService(executeCall(Option.getOrUndefined(svc), wire, (w) => Effect.promise(() => answer(w)), (m) => { console.error(m) }, entry.feed), CurrentRun, { lost })),
@@ -2286,15 +2367,199 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           if (!current()) return
           this.lostTries.delete(wire.handle)
           if (exit._tag !== "Success") { this.runs.delete(wire.handle); return }
-          // (the run stays listed, ended, until its call is forgotten: tried again while the storage refuses it, it is
-          // never run again for that, nor from the alarm, after its caller had its end; and a caller reconnecting
-          // meanwhile is given that end, held in memory until it is kept)
-          const end = overRequest && ended !== undefined ? { wire: ended, run: entry.id } : undefined
-          if (end !== undefined && !this.unclaimed.has(wire.handle))
-            this.unclaimed.set(wire.handle, { ...end, ...(entry.replay.off ? {} : { replay: entry.replay.items.map((value, i) => ({ n: entry.replay.from + i, value })) }) })
-          entry.ended = { ...(end !== undefined ? { end } : {}), writes: end === undefined || entry.replay.off ? [] : this.keptWrites(wire.handle, entry.replay), written: 0, cleared: false, tries: 0, taken: false }
-          await this.forgetRun(wire.handle, entry)
+          await this.fnEnded(wire.handle, entry, ended)
         })))
+    }
+    /** How a call's answers reach its caller (`fnAnswer`): one over a request is given each element numbered from its
+     *  run's start, held for it to reconnect, the run waiting for room first, and the end with their count; an actor,
+     *  each stamped with the run it is of (`fnRunKey`; one answered from its function's table, with the run that
+     *  produced it). Answered with the wire as sent. Another call's answers, heard by this call attached to its run
+     *  (decision 1042), go under this call's handle. */
+    private answerer(wire: Extract<Wire, { t: "call" }>, entry: Run, current: () => boolean): (w: Wire) => Promise<Wire> {
+      // (to a caller waiting over a request: each element numbered from this run's start and kept for a caller attaching
+      // mid-run; its end, with their count, kept as the call is forgotten, for one cut off)
+      const overRequest = wire.replyTo.kind === "client" && !isReceipt(wire.replyTo)
+      // (its lines numbered from this run's start, decision 462)
+      if (overRequest) this.linesFrom(wire.handle, 0, true)
+      return async (w) => {
+        if ((w.t === "element" || w.t === "end") && w.handle !== wire.handle) w = { ...w, handle: wire.handle }
+        // (a run holding all it may for a caller that has not acknowledged them waits for room first)
+        if (overRequest && w.t === "element") {
+          const size = sizeOf(w.value)
+          await this.roomIn(wire.handle, entry.replay, size, current)
+          if (current()) { const n = entry.replay.next++; held(entry.replay, w.value, size); w = { ...w, n } as Wire }
+        }
+        if (overRequest && w.t === "end") w = { ...w, n: entry.replay.next } as Wire
+        // (to an actor: the run it is of, so the actor hears one run, \`fnRunKey\`)
+        if (wire.replyTo.kind === "actor" && (w.t === "element" || w.t === "end")) w = { ...w, run: (w as { readonly run?: number }).run ?? entry.run } as Wire
+        await this.fnAnswer(wire.replyTo, w, current)
+        return w
+      }
+    }
+    /** A run's end delivered (`ended`, as sent; none to a caller gone): its call forgotten, the end its caller over a
+     *  request waits on kept with it. */
+    private async fnEnded(handle: string, entry: Run, ended: Wire | undefined): Promise<void> {
+      const overRequest = entry.replyTo.kind === "client" && !isReceipt(entry.replyTo)
+      // (the run stays listed, ended, until its call is forgotten: tried again while the storage refuses it, it is
+      // never run again for that, nor from the alarm, after its caller had its end; and a caller reconnecting
+      // meanwhile is given that end, held in memory until it is kept)
+      const end = overRequest && ended !== undefined ? { wire: ended, run: entry.id } : undefined
+      if (end !== undefined && !this.unclaimed.has(handle))
+        this.unclaimed.set(handle, { ...end, ...(entry.replay.off ? {} : { replay: entry.replay.items.map((value, i) => ({ n: entry.replay.from + i, value })) }) })
+      entry.ended = { ...(end !== undefined ? { end } : {}), writes: end === undefined || entry.replay.off ? [] : this.keptWrites(handle, entry.replay), written: 0, cleared: false, tries: 0, taken: false }
+      await this.forgetRun(handle, entry)
+    }
+    /** Calls one per key whose runs are under way here, by their key in their function's table (decision 1042). */
+    private readonly keyRuns = new Map<string, KeyRun>()
+    /** The run of a key under way here that call `handle` is the owner of, or attached to. */
+    private keyRunOf(handle: string): KeyRun | undefined {
+      for (const r of this.keyRuns.values()) if (r.owner === handle || r.attached.has(handle)) return r
+      return undefined
+    }
+    /** The key in its function's table of a run under way here. */
+    private keyRunKey(kr: KeyRun): string {
+      for (const [rk, r] of this.keyRuns) if (r === kr) return rk
+      return ""
+    }
+    /** An answer given call `a` (its own, or of the run it is attached to), in order after those given it before; `last`,
+     *  its end: then the call is over (`fnEnded`). One that cannot be delivered leaves the call kept, run again from the
+     *  alarm, as any call's. */
+    private toAttached(a: string, w: Wire, last = false): void {
+      const e = this.runs.get(a)
+      if (e?.answer === undefined) return
+      const answer = e.answer
+      e.chain = (e.chain ?? Promise.resolve()).then(async () => {
+        if (this.runs.get(a) !== e) return
+        const sent = await answer(w)
+        if (last && this.runs.get(a) === e) await this.fnEnded(a, e, sent)
+      }).catch((err) => { console.error(err); if (this.runs.get(a) === e) this.runs.delete(a) })
+    }
+    /** One shard of a function's table as stored (none: empty), with how many parts it is stored in. */
+    private async fnTable(shard: string): Promise<FnTableState & { readonly parts: number }> {
+      const key = fnTableKey(shard)
+      const stored = await this.state.storage.get<StoredWire<WithWire>>(key)
+      if (stored === undefined) return { table: emptyTable, running: {}, parts: 0 }
+      const s = await this.withWire(key, stored) as unknown as FnTableState
+      return { table: s.table, running: s.running, parts: "parts" in stored ? stored.parts : 0 }
+    }
+    /** A shard of a function's table written, in one write (its parts beyond the new count deleted with it). */
+    private async fnTableSave(shard: string, s: FnTableState, was: { readonly parts: number }): Promise<void> {
+      const key = fnTableKey(shard)
+      const entries: Record<string, unknown> = {}
+      const value = { table: s.table, running: s.running }
+      const parts = partsOf(value)
+      if (parts === undefined) entries[key] = { text: JSON.stringify(value) }
+      else { entries[key] = { parts: parts.length }; parts.forEach((part, i) => { entries[partKey(key, i)] = part }) }
+      const n = parts?.length ?? 0
+      await this.commit(entries, Array.from({ length: Math.max(0, was.parts - n) }, (_, i) => partKey(key, n + i)))
+    }
+    /**
+     * A call one per key claims its key in its function's table (decision 1042; `scope` its caller's: the calling actor's
+     * id, or "" for a key its caller gave), under the lock: a key running here at another call attaches it to that run
+     * (begun again first, where an eviction lost it), so it hears what the run answered so far, then the rest; a key the
+     * table holds answers it from there, its kept elements and end, or `Unconfirmed`; a new key is marked running at it,
+     * and, its function unsafe to repeat, its start recorded, in one write before it runs (a write refused: it does not
+     * run, `StoreRefused`). Its own mark, found again after its run was cut off (an eviction), runs it again, or, unsafe
+     * to repeat, answers `Unconfirmed`. Answered with its run to go, or `null` where it does not run.
+     */
+    private fnClaim(wire: Extract<Wire, { t: "call" }>, entry: Run, svc: FunctionService | undefined): Promise<KeyRun | null> {
+      const scope = wire.scope ?? ""
+      const unsafe = unsafeToRepeat(svc?.definition as never)
+      const k: Keyed = { shard: fnShardOf(wire.name, scope), rk: keptKey(wire.name, wire.key, scope), at: wire.sent ?? Date.now(), ...(wire.sent !== undefined ? { sent: wire.sent } : {}), unsafe }
+      const handle = wire.handle
+      const told = (how: string) => { fnTesting()?.fnKeyed?.(handle, how) }
+      const fresh = (owner: string): KeyRun => ({ owner, attached: new Set(), soFar: [], firstGone: false })
+      return this.serial(async (): Promise<KeyRun | null> => {
+        if (this.runs.get(handle) !== entry) return null
+        entry.keyed = k
+        let s: FnTableState & { readonly parts: number }
+        try { s = await this.fnTable(k.shard) } catch (e) {
+          console.error(`reading the table of calls by key of ${wire.name} was refused: ${e instanceof Error ? e.message : String(e)}`)
+          this.fromTable(wire, { tag: "refused" }, unsafe); told("refused"); return null
+        }
+        let running = s.running
+        const mark = running[k.rk]
+        if (mark === handle) {
+          // (its own key claimed again, its run cut off: one unsafe to repeat, its start recorded, does not run again,
+          // and its key is no longer running; one safe to repeat runs again, numbered past the run cut off)
+          const found = lookup(s.table, k.rk, Number.POSITIVE_INFINITY)
+          const kr = this.keyRuns.get(k.rk)
+          if (found.tag === "unconfirmed" && found.why === "started") {
+            this.keyRuns.delete(k.rk)
+            await this.fnTableSave(k.shard, { table: s.table, running: without(running, k.rk) }, s).catch((e) => { console.error(e) })
+            this.fromTable(wire, found, unsafe, kr?.owner === handle ? kr.attached : undefined); told("unconfirmed"); return null
+          }
+          const run = kr?.owner === handle ? kr : fresh(handle)
+          run.soFar = []
+          this.keyRuns.set(k.rk, run); told("new"); return run
+        }
+        if (mark !== undefined) {
+          // (running at another call here, whose run answers this one too; one whose call is no longer kept is over, and so
+          // is one that claimed its key here and is no longer running it: its end's record refused, its call being
+          // forgotten)
+          const kr = this.keyRuns.get(k.rk)
+          if (kr?.owner === mark || (this.runs.get(mark)?.keyed === undefined && (await this.state.storage.get(fnCallKey(mark))) !== undefined && !(await this.isStopped(mark)))) {
+            const run = kr?.owner === mark ? kr : fresh(mark)
+            this.keyRuns.set(k.rk, run)
+            run.attached.add(handle)
+            for (const w of run.soFar) this.toAttached(handle, w)
+            // (its run not under way, this object evicted since: begun again now, this call attached to it)
+            if (!this.runs.has(mark)) await this.fnStart(mark)
+            told("attached"); return null
+          }
+          running = without(running, k.rk)
+        }
+        // (a call with no first send of its caller's, an outside caller's, is never refused by the watermark)
+        const found = lookup(s.table, k.rk, k.sent ?? Number.POSITIVE_INFINITY)
+        if (found.tag !== "new") {
+          if (running !== s.running) await this.fnTableSave(k.shard, { table: s.table, running }, s).catch((e) => { console.error(e) })
+          this.fromTable(wire, found, unsafe); told(found.tag); return null
+        }
+        // (claimed: running here, and, unsafe to repeat, its start recorded, in one write before it runs)
+        const table = unsafe ? record(s.table, tableBounds, k.rk, k.at, { tag: "started", run: entry.run }) : s.table
+        try { await this.fnTableSave(k.shard, { table, running: { ...running, [k.rk]: handle } }, s) } catch (e) {
+          console.error(`claiming a key in the table of calls by key of ${wire.name} was refused: ${e instanceof Error ? e.message : String(e)}`)
+          this.fromTable(wire, { tag: "refused" }, unsafe); told("refused"); return null
+        }
+        const run = fresh(handle)
+        this.keyRuns.set(k.rk, run); told("new"); return run
+      })
+    }
+    /** A call one per key answered from its function's table, not run (decision 1042): its kept elements and end, under
+     *  the run that produced them; `Unconfirmed`; or, its claim refused, `StoreRefused` (it did not run). To it and to
+     *  each call `attached` to it (a run of it cut off had them), each then over. */
+    private fromTable(wire: Extract<Wire, { t: "call" }>, a: Exclude<Lookup, { readonly tag: "new" }> | { readonly tag: "refused" }, unsafe: boolean, attached?: ReadonlySet<string>): void {
+      const handle = wire.handle
+      let ws: Array<Wire>
+      if (a.tag === "kept") {
+        const e = JSON.parse(a.end) as FnEnded
+        const at = e.run !== undefined ? { run: e.run } : {}
+        ws = [...e.elements.map((value, i): Wire => ({ t: "element", handle, value, toCaller: true, i, ...at }) as Wire),
+          { t: "end", handle, exit: e.exit as WireExit, toCaller: true, count: e.count, ...at } as Wire]
+      } else if (a.tag === "unconfirmed") {
+        ws = [{ t: "end", handle, exit: unconfirmedExit("function", wire.name, fnUnconfirmedWhy(a.why)), toCaller: true, count: 0, ...(a.run !== undefined ? { run: a.run } : {}) } as Wire]
+      } else ws = [{ t: "end", handle, exit: unavailableExit("function", wire.name, { _tag: "StoreRefused", detail: fnStartRefused(unsafe) }, false), toCaller: true, count: 0 } as Wire]
+      for (const h of [handle, ...(attached ?? [])]) ws.forEach((w, i) => { this.toAttached(h, w, i === ws.length - 1) })
+    }
+    /** A call one per key's end recorded in its function's table, its key no longer running, in one write (under the
+     *  lock, after which a call of its key hears that end from the table): whether the storage took it. */
+    private fnRecord(entry: Run, kr: KeyRun, w: Extract<Wire, { t: "end" }>): Promise<boolean> {
+      const k = entry.keyed!
+      return this.serial(async () => {
+        if (this.keyRuns.get(k.rk) === kr) this.keyRuns.delete(k.rk)
+        try {
+          const s = await this.fnTable(k.shard)
+          const ended: FnEnded = { elements: kr.soFar.map((e) => e.value), exit: w.exit ?? INTERRUPT, count: w.count ?? kr.soFar.length, run: entry.run }
+          const k0 = keptOf(tableBounds, JSON.stringify(ended))
+          const table = record(s.table, tableBounds, k.rk, k.at, k0.tag === "ran" ? { tag: "ran", run: entry.run } : k0)
+          await this.fnTableSave(k.shard, { table, running: without(s.running, k.rk) }, s)
+          fnTesting()?.fnKeyed?.(kr.owner, "recorded")
+          return true
+        } catch (e) {
+          console.error(`recording an end in the table of calls by key was refused: ${e instanceof Error ? e.message : String(e)}`)
+          return false
+        }
+      })
     }
     /** Forget the call of a run that has ended (`fnForget`, under the lock); while the storage refuses it, tried again,
      *  backing off from 50 ms to 5 s, the run still listed (an eviction meanwhile loses it, and the call runs again from
@@ -2587,13 +2852,21 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  an eviction or a restart lost it). `f`: the implementation the caller saw, which runs it while this object lives. */
     // (answered with its timer's id, ticket 71: kept here, and where in its home, `timerHomeName`, written first, so
     // a cancel with only the reference finds it; a home whose timer never came to be kept answers false)
-    private async fnTrigger(f: FunctionService, argument: unknown, at: Date, key: string): Promise<string> {
+    // (`keyed`: the key its caller gave, so the call is one per key in its function's table: kept in the one object that
+    // keeps that table, `fnKeyedObjectName`, and run there through the implementation built there, decision 1042)
+    private async fnTrigger(f: FunctionService, argument: unknown, at: Date, key: string, keyed?: boolean): Promise<string> {
       const handle = `ft-${Idempotency.fresh()}`
       const timer = freshTimerId()
-      const self = this.state.id?.toString()
+      const keeper = keyed === true ? this.env.SHEM.idFromName(await fnKeyedObjectName(f.definition.name)) : undefined
+      const self = keeper !== undefined ? String(keeper) : this.state.id?.toString()
       if (self === undefined) throw new Error("this function object has no id to keep its timer under (DurableObjectState.id)")
       const home = await this.env.SHEM.get(this.env.SHEM.idFromName(await timerHomeName(timer))).fetch("https://shem/timerHome", { method: "POST", body: JSON.stringify({ timer, keeper: self }) })
       if (!home.ok) throw new Error(`the home of the timer ${timer} refused to record it: ${home.status}`)
+      if (keeper !== undefined) {
+        const kept = await this.env.SHEM.get(keeper).fetch("https://shem/fntrigger", { method: "POST", body: JSON.stringify({ wire: { t: "call", handle, name: f.definition.name, argument, key, replyTo: { kind: "void" }, scope: "" }, at: at.getTime(), timer }) })
+        if (!kept.ok) throw new Error(`a function object refused a call of ${f.definition.name} triggered at a time: ${kept.status}`)
+        return timer
+      }
       this.triggeredWith.set(handle, f)
       try { await this.fnKeep({ t: "call", handle, name: f.definition.name, argument, key, replyTo: { kind: "void" } }, at.getTime(), timer) }
       catch (e) { this.triggeredWith.delete(handle); throw e }
@@ -2825,7 +3098,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           const refused = this.resolution(r)
           return refused ? Effect.fail(refused) : Effect.void
         }),
-        triggerFunction: (f, argument, at, key) => Effect.promise(() => this.fnTrigger(f, argument, at, key)),
+        triggerFunction: (f, argument, at, key, keyed) => Effect.promise(() => this.fnTrigger(f, argument, at, key, keyed)),
         implemented: (f) => { this.implementations.set(f.definition.name, f) }
       }
       this.provider = p
@@ -3787,10 +4060,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       /** One call's port: its handle, its function object, its call wire (the argument encoded) and its elements. */
       const portFor = (argument: unknown): InvocationPort => {
         const handle = `hf-${Idempotency.fresh()}`
-        const object = fnObjectName(`http:${handle}`)
+        let object = fnObjectName(`http:${handle}`)
         let seq = 0
-        const wire = (key: string | undefined): Wire => ({ t: "call", handle, name: d.name, argument: toJson(sc.argument, argument), key: key ?? Idempotency.fresh(), replyTo: { kind: "client", id: handle } })
-        return portOf(sc, d.name, `the function object of ${d.name}`, async (signal, key) => post(await object, "/fncall", { wire: wire(key), ...(lease !== undefined ? { lease: lease.id } : {}) }, signal), undefined, {
+        // (`keyed`: a key its caller gave, so the call is one per key in its function's table, in the one object that
+        // keeps it, `fnKeyedObjectName`: decision 1042)
+        const wire = (key: string | undefined, keyed: boolean): Wire => ({ t: "call", handle, name: d.name, argument: toJson(sc.argument, argument), key: key ?? Idempotency.fresh(), replyTo: { kind: "client", id: handle }, ...(keyed ? { scope: "" } : {}) })
+        return portOf(sc, d.name, `the function object of ${d.name}`, async (signal, key, _bound, keyed) => {
+          const once = keyed === true && key !== undefined
+          if (once) object = fnKeyedObjectName(d.name)
+          return post(await object, "/fncall", { wire: wire(key, once), ...(lease !== undefined ? { lease: lease.id } : {}) }, signal)
+        }, undefined, {
           // (answered once the run takes it, `taken`: what the call holds of its caller's input, ticket 111)
           feed: async (value) => post(await object, "/fn", { wire: { t: "element", handle, value, toCaller: false }, seq: ++seq, taken: true }),
           stop: async () => post(await object, "/fn", { wire: { t: "end", handle, toCaller: false } }),
@@ -3806,14 +4085,32 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     }
     return {
       served,
+      // A call of a function made with a key its caller gave, by Effect code in a function object or the Worker
+      // (decision 1042): sent as a `/fn/<name>` route sends one, to the one object that keeps its function's table of
+      // calls by key (`fnKeyedObjectName`, scope ""), so the same key while it runs attaches, after its end hears the
+      // kept end, and nothing runs again. Run there by the implementation built there under its name (an
+      // implementation is not sent between objects), as the route's calls are.
+      callOnce: (f, argument) => served(f).call(argument),
       // a function call from the Worker's `/fn/<name>` routes (ticket 23), or triggered at a time (ticket 21): see
       // `served`, and the triggered calls kept in a function object of their own
       // (kept in its timer's home, `timerHomeName`, ticket 71: a function object of its own, named by the timer's id, so
       // its cancel reaches it from the reference; answered with that id)
-      triggerFunction: (f, argument, at, key) => request(async () => {
+      // (`keyed`: the key its caller gave, so the call is one per key in its function's table: kept in the one object that
+      // keeps that table, `fnKeyedObjectName`, its home pointing there, as for a timer Effect code in a function object
+      // set, decision 1042)
+      triggerFunction: (f, argument, at, key, keyed) => request(async () => {
         const handle = `ft-${Idempotency.fresh()}`
         const timer = freshTimerId()
-        const r = await reach(await timerHomeName(timer), "/fntrigger", { wire: { t: "call", handle, name: f.definition.name, argument, key, replyTo: { kind: "void" } }, at: at.getTime(), timer })
+        const wire: Wire = { t: "call", handle, name: f.definition.name, argument, key, replyTo: { kind: "void" }, ...(keyed === true ? { scope: "" } : {}) }
+        if (keyed === true) {
+          const keeper = await fnKeyedObjectName(f.definition.name)
+          const home = await reach(await timerHomeName(timer), "/timerHome", { timer, keeper: String(env.SHEM.idFromName(keeper)) })
+          if (!home.ok) throw new Error(`the home of the timer ${timer} refused to record it: ${home.status}`)
+          const kept = await reach(keeper, "/fntrigger", { wire, at: at.getTime(), timer })
+          if (!kept.ok) throw new Error(`a function object refused a call of ${f.definition.name} triggered at a time: ${kept.status}`)
+          return timer
+        }
+        const r = await reach(await timerHomeName(timer), "/fntrigger", { wire, at: at.getTime(), timer })
         if (!r.ok) throw new Error(`a function object refused a call of ${f.definition.name} triggered at a time: ${r.status}`)
         return timer
       }),
@@ -3953,19 +4250,26 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     return h
   }
   // (a build that fails is tried again on the next `/fn/` request, as an object builds it again)
-  const functionsHandler = (env: Env): Promise<Http.Handler> => {
+  // (the build runs in the request that began it, which other `/fn/` requests wait on: workerd cancels what a request
+  // left running once it has completed, and the continuations of a promise resolved from a request that has, so a build
+  // whose request went first (its caller gone, or `FUNCTIONS_WAIT` passed) never ended, and every later request waited
+  // `FUNCTIONS_WAIT` for it and was answered 503. Its request is held until it ends (`waitUntil`), and, let go before
+  // that, `leave` forgets it, so the next request builds again in its own; one built since is served at once)
+  const functionsHandler = (env: Env, ctx: { waitUntil(promise: Promise<unknown>): void } | undefined): { readonly all: Promise<Http.Handler>; readonly leave: () => void } => {
     const h = handlersOf(env)
-    if (h.all === undefined) {
-      const all = (async () => {
-        const built = await Effect.runPromiseExit(catalogOf(h.provider))
-        if (Exit.isFailure(built)) throw buildError(built.cause)
-        catalog ??= built.value
-        return handlerOf(h.provider, catalog, inspectionOf(env))
-      })()
-      h.all = all
-      all.catch(() => { if (h.all === all) h.all = undefined })
-    }
-    return h.all
+    if (h.all === undefined && catalog !== undefined) h.all = Promise.resolve(handlerOf(h.provider, catalog, inspectionOf(env)))
+    if (h.all !== undefined) return { all: h.all, leave: () => {} }
+    let ended = false
+    const all = (async () => {
+      const built = await Effect.runPromiseExit(catalogOf(h.provider))
+      if (Exit.isFailure(built)) throw buildError(built.cause)
+      catalog ??= built.value
+      return handlerOf(h.provider, catalog, inspectionOf(env))
+    })()
+    h.all = all
+    void all.then(() => { ended = true }, () => { ended = true; if (h.all === all) h.all = undefined })
+    if (ctx !== undefined && typeof ctx.waitUntil === "function") ctx.waitUntil(all.catch(() => undefined))
+    return { all, leave: () => { if (!ended && h.all === all) h.all = undefined } }
   }
   const worker = {
     /**
@@ -3977,7 +4281,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      * `Idempotency-Key` header.
      */
     async fetch(request: Request, env: Env, ctx?: { waitUntil(promise: Promise<unknown>): void }): Promise<Response> {
-      return keepAcks(await serve(request, env, makeLease(env)), ctx)
+      return keepAcks(await serve(request, env, makeLease(env), ctx), ctx)
     }
   }
   /** Acks the Worker sends an object (`/ack`: elements passed on, an end read), until each
@@ -4026,7 +4330,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   const leasedHandler = (env: Env, lease: Lease, functions: ReadonlyMap<string, FunctionService>): Http.Handler => handlerOf(workerProvider(env, false, lease), functions, inspectionOf(env))
   // (a request's calls are opened under its own lease, renewed by a timer of that request's while any is open: a
   // Worker's timer runs only in the request that set it)
-  const serve = async (request: Request, env: Env, lease: Lease): Promise<Response> => {
+  const serve = async (request: Request, env: Env, lease: Lease, ctx?: { waitUntil(promise: Promise<unknown>): void }): Promise<Response> => {
       const path = new URL(request.url).pathname
       // (`Trigger-At` read strictly, as `Http.handler` reads it (`Http.parseRfc3339`): on every POST, one that is none is
       // refused, 400, before anything else, so before a `/fn/` request waits for the functions Layer or is answered its
@@ -4043,12 +4347,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         let handle: Http.Handler
         try {
           let timer: ReturnType<typeof setTimeout> | undefined
+          const building = functionsHandler(env, ctx)
           await new Promise<Http.Handler>((resolve, reject) => {
             if (request.signal.aborted) return reject(new GoneAway())
             request.signal.addEventListener("abort", () => reject(new GoneAway()), { once: true })
             timer = setTimeout(() => reject(new StillBuilding()), FUNCTIONS_WAIT)
-            functionsHandler(env).then(resolve, reject)
-          }).finally(() => clearTimeout(timer))
+            building.all.then(resolve, reject)
+          }).finally(() => { clearTimeout(timer); building.leave() })
           handle = leasedHandler(env, lease, catalog ?? new Map())
         } catch (e) {
           if (e instanceof GoneAway) return answerEnd({ interrupted: true })

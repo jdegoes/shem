@@ -6,7 +6,15 @@
 // built on the first `/fn/` request instead, answered its error while it does not build; actor routes and `/call` need
 // no function and are served at once, even while a Layer never finishes building; a `/fn/` request waits for it at most
 // 30 s, then is answered 503 with Retry-After. (The Layer was built only in a function object, on its first call: the
-// Worker started, served actors, and each call of the function ended interrupted, the error only logged.)
+// Worker started, served actors, and each call of the function ended interrupted, the error only logged.) A deferred
+// build whose /fn/ request is let go before it ends is not left cached for later requests, which then waited on a build
+// workerd had cancelled with its request (T22-CF7, ticket 118 F3): the build, held with its request, ends and serves
+// the next request, none other built in the Worker (T22-CF8), and is forgotten, the next request beginning its own
+// (T22-CF9).
+//
+// `SHEM_T22_ONLY=<prefix>`: only the checks whose names start with it (test/startup-mutants.mjs's target). A mutant
+// copy's edited file runs inside workerd: its mark is the line it logs there (`markByLog`, ticket 173), and this file
+// prints each such line of its runtimes' logs once they have stopped.
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
@@ -28,6 +36,17 @@ const program = `
 const Missing = Fn.define("missing22cf", { argument: Schema.Number, result: Schema.Number })
 const Use = Fn.define("use22cf", { argument: Schema.Number, result: Schema.Number })
 const use = Fn.implement(Use)((n) => Fn.client(Missing)(n))
+// (a build that waits on a gate the test opens: a fetch of http://gate22/, which the test's outbound service answers
+// only once it opens the gate (\`release\`). The fetch is the build's own I/O, in the request that began it, as a real
+// build's is, so workerd cancels it once that request has completed unless the request is held for it (\`waitUntil\`).
+// Each build after startup is counted as it begins and as it ends (the startup build cannot fetch, \`ready\`))
+const gate = (globalThis.__t22gate ??= { ready: false, begun: 0, ended: 0 })
+const gated = Layer.effectDiscard(Effect.promise(async () => {
+  const counted = gate.ready
+  if (counted) gate.begun++
+  await (await fetch("http://gate22/")).text()
+  if (counted) gate.ended++
+}))
 const layers = {
   // a remote function nothing implements
   missing: use.pipe(Layer.provide(ShemProvider.remote({ functions: [Missing] }))),
@@ -44,6 +63,8 @@ const layers = {
   dying: use.pipe(Layer.provide(Layer.effectDiscard(Effect.die(new Error("no global scope configured for the functions"))))),
   // the control: implemented, its build calling what a Worker's global scope refuses (generating random values), so
   // built on the first request instead
+  // the control's Layer, its build waiting on the gate (not buildable in the global scope, where it waits too)
+  gated: use.pipe(Layer.provide(ShemProvider.remote({ functions: [Missing] })), Layer.provide(ShemProvider.register(Missing).pipe(Layer.provideMerge(Fn.implement(Missing)((n) => Effect.succeed(n + 1))))), Layer.provide(gated)),
   random: use.pipe(Layer.provide(ShemProvider.remote({ functions: [Missing] })), Layer.provide(ShemProvider.register(Missing).pipe(Layer.provideMerge(Fn.implement(Missing)((n) => Effect.succeed(n + 1))))),
     Layer.provide(Layer.effectDiscard(Effect.sync(() => crypto.getRandomValues(new Uint8Array(4))))))
 }
@@ -54,6 +75,9 @@ const memoryError = (which) => {
   return exit
 }
 const dir = tempDir(join(tmpdir(), "shem-cf-t22-"))
+/** Each runtime's log, both streams, and each stream's end (a mutant's load marks are read from it once the runtimes
+ *  have stopped: the header). */
+const logs = []
 const worker = async (which) => {
   const source = `
 import { Effect, Layer, Schema } from "effect"
@@ -64,21 +88,36 @@ const Echo = Actor.define("echo22cf", { methods: { echo: { argument: Schema.Stri
 const echo = Actor.implement(Echo)({ methods: { echo: ({ argument, succeed }) => [succeed(argument)] } })
 const { ShemActor, worker } = host({ actors: [echo], functions: layers.${which} })
 export { ShemActor }
-export default worker
+gate.ready = true
+// (the gated builds begun and ended so far)
+export default { fetch: (request, env, ctx) => {
+  if (new URL(request.url).pathname === "/t22/state") return Response.json({ begun: gate.begun, ended: gate.ended })
+  return worker.fetch(request, env, ctx)
+} }
 `
   const out = join(dir, `${which}.mjs`)
+  const log = { text: "", ended: [] }
+  logs.push(log)
   await build({
     stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
     bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
     outfile: out, external: ["cloudflare:*"], logLevel: "error"
   })
-  return new Miniflare({
+  // (the gate: http://gate22/ answered once the test opens it, \`release\`, and at once after)
+  const shut = { open: false, waiting: [] }
+  const mf = new Miniflare({
     modules: true, scriptPath: out, modulesRoot: dir, compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat"],
-    durableObjects: { SHEM: "ShemActor" }, handleRuntimeStdio: () => {}
+    durableObjects: { SHEM: "ShemActor" },
+    outboundService: () => shut.open ? new Response("open") : new Promise((r) => { shut.waiting.push(() => r(new Response("open"))) }),
+    handleRuntimeStdio: (stdout, stderr) => { for (const st of [stdout, stderr]) { st.on("data", (b) => { log.text += b }); log.ended.push(new Promise((done) => st.on("close", done))) } }
   })
+  mf.release = () => { shut.open = true; for (const f of shut.waiting.splice(0)) f() }
+  return mf
 }
 let failed = false
+const only = process.env.SHEM_T22_ONLY ?? ""
 const check = async (name, f) => {
+  if (!name.startsWith(only)) return
   try { await f(); console.log(`ok - ${name}`) }
   catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.stack ?? e?.message ?? e).split("\n").slice(0, 12).join("\n  ")}`) }
 }
@@ -96,6 +135,19 @@ const post = async (mf, path, body, ms = 10000) => {
     const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body, signal: AbortSignal.timeout(ms) })
     return { status: r.status, text: await r.text() }
   } catch (e) { if (e?.name === "TimeoutError") return { timedOut: true }; throw e }
+}
+/** The gated builds begun and ended so far (\`gate\`). */
+const gateState = async (mf) => JSON.parse((await post(mf, "/t22/state", "")).text)
+/** Wait until \`ok(gate state)\` holds, failing with \`what\` after 30 s (it only fails a check: a build's begin or end
+ *  that never comes; each is a few requests of one Worker, well under a second on a loaded machine). */
+const until = async (mf, ok, what) => {
+  const start = Date.now()
+  for (;;) {
+    const g = await gateState(mf)
+    if (ok(g)) return g
+    if (Date.now() - start > 30_000) throw new Error(`${what}: not within 30000 ms (${JSON.stringify(g)})`)
+    await new Promise((r) => setTimeout(r, 25))
+  }
 }
 const saved = console.error
 try {
@@ -173,5 +225,51 @@ try {
       assert.deepEqual(await post(mf, "/fn/use22cf", "1"), { status: 200, text: "2" })
     } finally { await mf.dispose() }
   })
-} finally { console.error = saved; rmSync(dir, { recursive: true, force: true }) }
+  await check("T22-CF7 a deferred build whose /fn/ request was let go before it ended is not left cached: a later /fn/ request is served once the build can finish", async () => {
+    const mf = await worker("gated")
+    try {
+      // (the first /fn/ request builds the Layer, which waits on the gate: it is let go at FUNCTIONS_WAIT, 503, its
+      // build left mid-way. A build kept for later requests whose request had completed had its fetch cancelled with
+      // it: it never ended, and every later /fn/ request waited 30 s and was answered 503)
+      const first = await post(mf, "/fn/use22cf", "1", 60000)
+      assert.equal(first.status, 503, `the first /fn/ request, let go mid-build: ${JSON.stringify(first).slice(0, 200)}`)
+      mf.release()
+      assert.deepEqual(await post(mf, "/fn/use22cf", "1", 45000), { status: 200, text: "2" }, "a /fn/ request after the first was let go mid-build is served once the build can finish")
+    } finally { await mf.dispose() }
+  })
+  await check("T22-CF8 a deferred build goes on after the /fn/ request that began it was let go, and serves the next one: no second build", async () => {
+    const mf = await worker("gated")
+    try {
+      // (its request let go at FUNCTIONS_WAIT, the build, held with it (waitUntil), ends once the gate opens; one whose
+      // request had completed had its fetch cancelled, and never ended)
+      const first = await post(mf, "/fn/use22cf", "1", 60000)
+      assert.equal(first.status, 503, `the first /fn/ request, let go mid-build: ${JSON.stringify(first).slice(0, 200)}`)
+      assert.deepEqual(await gateState(mf), { begun: 1, ended: 0 }, "one build begun, by the first request")
+      mf.release()
+      await until(mf, (g) => g.ended === 1, "the first build ends after its request was let go")
+      assert.deepEqual(await post(mf, "/fn/use22cf", "1", 45000), { status: 200, text: "2" }, "the next /fn/ request is served")
+      // (by the first build: the Worker builds no other; the call's function object builds the Layer of its own, one)
+      assert.deepEqual(await gateState(mf), { begun: 2, ended: 2 }, "the next /fn/ request is served by the first build: none in the Worker, its function object's one")
+    } finally { await mf.dispose() }
+  })
+  await check("T22-CF9 a deferred build whose /fn/ request was let go is forgotten: the next /fn/ request begins a build of its own", async () => {
+    const mf = await worker("gated")
+    try {
+      const first = await post(mf, "/fn/use22cf", "1", 60000)
+      assert.equal(first.status, 503, `the first /fn/ request, let go mid-build: ${JSON.stringify(first).slice(0, 200)}`)
+      // (the gate still shut: a build the next request begins waits on it, so it is counted before anything is served)
+      const second = post(mf, "/fn/use22cf", "1", 60000)
+      await until(mf, (g) => g.begun === 2, "the next /fn/ request begins a build of its own")
+      mf.release()
+      assert.deepEqual(await second, { status: 200, text: "2" }, "the next /fn/ request is served by its build")
+    } finally { await mf.dispose() }
+  })
+} finally {
+  console.error = saved
+  // (a mutant's load marks, which its judge reads from this file's output, each once: test/startup-mutants.mjs; bounded,
+  // so a log stream that never ends is no hang)
+  await Promise.race([Promise.all(logs.flatMap((l) => l.ended)), new Promise((done) => setTimeout(done, 20_000))])
+  for (const l of new Set(logs.flatMap((log) => log.text.split("\n")).filter((l) => l.includes("shem-mutant-mark ")))) console.log(l.slice(l.indexOf("shem-mutant-mark ")))
+  rmSync(dir, { recursive: true, force: true })
+}
 process.exit(failed ? 1 : 0)

@@ -31,6 +31,8 @@ Bind the Durable Object namespace as `SHEM` with class `ShemActor`.
 | a function call | run in the caller's function object, answering it |
 | a call from outside | the Worker's routes, waiting in the object |
 | a function call from outside | `/fn/<name>`, in its own function object |
+| one with a key its caller gave | one function object per function |
+| a function's table of calls by key | the shard's function object |
 | a streaming method, from outside | NDJSON: each element, then the exit |
 | a receipt's record | the actor's object, with its snapshot |
 | `triggerAt` in a function | the function object's storage and alarm |
@@ -107,6 +109,58 @@ const use = Fn.implement(Use)(({ start }) => Effect.gen(function* () {
   ShemProvider.remote({ actors: [Counter], functions: [Double] })))
 ```
 
+### A function's table of calls
+
+A function call with a key is one call per key on Cloudflare, as on
+memory, SQLite and Cluster, with the
+[laws of the idempotency guide](/docs/guides/idempotency/#function-calls)
+(decision 1042, provisional). Each shard of a function's table, one per
+(function, calling scope), is kept in the one function object that runs
+every call of the shard. A Durable Object handles its steps one at a
+time and writes its storage atomically, so the key is claimed, attached
+to and recorded in one place, each step in one write:
+
+- An actor's calls run in its own function object, as before. A call
+  whose key its caller gave (`POST /fn/<name>` with `Idempotency-Key`,
+  or a `triggerAt` with a key) runs in one function object per
+  function, not in one of its own. So does a call that Effect code in a
+  function, or in the Worker, makes with a key it gives: it goes through
+  the table too, and runs by the implementation built in that object.
+- A call first claims its key. A key new to the shard is marked running
+  at the call, and runs; one kept is answered from the table (its
+  elements and end, or `Unconfirmed`), and nothing runs.
+- A key running at another call attaches to that run: the newcomer is
+  given what the run has answered so far, then the rest and its end.
+  The run goes on while a call is attached, its own caller gone.
+- A call whose object was evicted mid-run claims its key again as it
+  runs again: a function safe to repeat runs again, and one declared
+  `replay: "unsafe"`, whose start the claim recorded, is `Unconfirmed`.
+- The end is recorded before it is sent to anyone. A record the storage
+  refuses is not kept: every caller hears `Unconfirmed`, and the key
+  runs again later. A run every caller left is interrupted and records
+  nothing.
+
+```ts
+const Charge = Fn.define("charge", {
+  argument: { order: Schema.String },
+  result: Schema.String,
+  replay: "unsafe"
+})
+// from Http.provider over the Worker, after any eviction:
+yield* Fn.client(Charge)({ order: "o-7" }).pipe(Idempotency.withIdempotencyKey("o-7"))
+```
+
+Every keyed outside call of one function goes through one Durable
+Object, because all keys an outside caller gives share one scope. That
+object is a serialization point per function. It caps the function's
+keyed throughput, and it is one hot spot. It serializes steps, not whole
+runs: each claim, attach and record, and each call's own storage steps,
+go one at a time. Runs go on side by side between those steps, but they
+share the object's one thread, memory and request rate. Calls without a
+key keep an object each, and an actor's calls go to its own function
+object. The checks are `test/function-table.mjs`, CF-FT1 to CF-FT13,
+and their mutants `test/function-table-mutants.mjs`.
+
 ## Hosting
 
 `host` takes `actors` and `functions`, and refuses any other key but
@@ -114,8 +168,8 @@ const use = Fn.implement(Use)(({ start }) => Effect.gen(function* () {
 `callTableBounds`, `inspection` and `api`. It returns the Durable Object
 class `ShemActor` and the `worker` to export.
 
-`callTableBounds` bounds each actor's table of calls by key, the window
-in which a key you give is one call (see
+`callTableBounds` bounds each actor's table of calls by key, and each
+shard of a function's, the window in which a key you give is one call (see
 [Idempotency](/docs/guides/idempotency/)). Give any of `count`, `bytes`
 and `endBytes`; the rest keep their defaults of 1024 calls, 1 MiB and
 64 KiB. A bound that is not a whole number of at least 1 is refused,

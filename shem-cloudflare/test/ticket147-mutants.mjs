@@ -19,8 +19,9 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const HOST = "src/shem-cloudflare.ts"
 const mutants = [
   { name: "forgotten-at-once", check: "T147-CF1", expect: /forgotten while its run's uninterruptible part still ran/, edits: [[HOST,
-    "            Effect.runFork(Effect.ensuring(stopReported(fiber, run.name, handle), Effect.promise(forget)))\n",
-    "            Effect.runFork(Fiber.interrupt(fiber))\n            this.ending.delete(handle)\n            await this.fnForget(handle)\n            this.stopped.delete(handle)\n"]] }
+    // (in stopRunning, which both a caller's own stop and a keyed run's last caller leaving use: ticket 118 F3)
+    "      Effect.runFork(Effect.ensuring(stopReported(fiber, name, handle), Effect.promise(forget)))\n",
+    "      Effect.runFork(Fiber.interrupt(fiber))\n      this.ending.delete(handle)\n      await this.fnForget(handle)\n      this.stopped.delete(handle)\n"]] }
 ]
 // (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
 if (process.argv.includes("--check")) process.exit(checkEdits({ title: "cloudflare ticket147 mutants", root, mutants }))
