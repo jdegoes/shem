@@ -4,7 +4,7 @@ title: "Console web: Events, the live tail (C10)"
 state: open
 kind: feature
 area: [console-web]
-assignee: unassigned
+assignee: console-web-events
 created: 2026-12-27
 updated: 2026-12-30
 decisions: [784, 915, 916]
@@ -76,3 +76,8 @@ on Golem, where polling stays off (C11).
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-31: assigned to the console-web-events branch (the frame
+  agent), with decisions 1130 to 1139 (decision 1130).
