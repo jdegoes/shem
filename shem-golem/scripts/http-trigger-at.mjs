@@ -10,14 +10,31 @@
 // process that then ends.
 // Before the fix the router read neither header: it ran each call at once and answered at its end.
 // Run by test.sh: node scripts/http-trigger-at.mjs <run>. Prints `ok - <name>` or `not ok - <name>: ...`.
+// No step races the clock (ticket 294, as decision 810 did for timers.mjs). No source bounds a keep's request end to
+// end (src/shem-golem.ts's `REQUEST_BUDGET` bounds only a router's start of its call, and Golem does not end a router
+// that waits in an awaited call, its note there), nor this script's other requests, so none has a deadline of its own:
+// each is the hang guard's, test.sh's `HANG_GUARD` (given as SHEM_GOLEM_HANG_GUARD, in minutes), the bound on a stretch
+// of a check's own work.
+// - A kept call is due `LEAD` ahead, the hang guard: one step comes before its time, its keep, made first, with
+//   nothing printed until it has ended, so a keep still running at its time has been silent past the hang guard and
+//   has hung; the check says so. The three calls are kept together, so the script waits for one lead, not three.
+// - A kept call ran no earlier than its time by the time its run recorded (`at`, TriggerLog), not by when the check
+//   looked: a look made late under load saw a run past its time and called it early (ticket 294's probe, 2026-12-28).
+// - A run is waited for with no deadline of its own: a firing's bound is test.sh's hang guard, to which this
+//   script's one derived wait, the lead (`--waits`, in ms), is added.
+//   node scripts/http-trigger-at.mjs --waits
 import { need } from "./env.mjs"
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 import { fileURLToPath } from "node:url"
 import { deleting, skipUnlessDeleting } from "./deletion.mjs"
 import { Effect, Layer, Schema } from "effect"
 import { Actor, Fn, Http, Idempotency, ShemProvider } from "shem"
 
+/** A kept call's lead: the hang guard, past which its keep, a stretch of the script's own work, has hung. */
+const LEAD = Number(need("SHEM_GOLEM_HANG_GUARD")) * 60_000
+if (process.argv[2] === "--waits") { console.log(LEAD); process.exit(0) }
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
 const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
@@ -40,6 +57,7 @@ if (process.argv[2] === "--trigger-actor") {
 }
 
 const run = process.argv[2]
+const exec = promisify(execFile)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 let failed = false
 const check = async (name, f) => {
@@ -47,32 +65,27 @@ const check = async (name, f) => {
   catch (e) { failed = true; console.log(`not ok - ${name}: ${String(e?.message ?? e).split("\n").join(" ")}`) }
 }
 /** What `stamp`'s runs reported to `TriggerLog(<tag>)`. */
-const log = (tag) => {
-  const out = execFileSync("golem", ["agent", "invoke", "-L", "--format", "json", `TriggerLog("${tag}")`, "list"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+const log = async (tag) => {
+  const { stdout: out } = await exec("golem", ["agent", "invoke", "-L", "--format", "json", `TriggerLog("${tag}")`, "list"], { encoding: "utf8" })
   const line = out.split("\n").find((l) => l.includes('"$type":"agent.invoke"'))
   if (line === undefined) throw new Error(`no result in: ${out.slice(0, 300)}`)
   return JSON.parse(JSON.parse(line).resultJson.value.value)
 }
-const until = async (what, ms, f) => {
-  const deadline = Date.now() + ms
-  while (!(await f())) { if (Date.now() > deadline) throw new Error(`${what}, after ${ms} ms`); await sleep(500) }
-}
+/** Until `tag`'s call has run: no deadline (the hang guard's). */
+const ran = async (tag) => { while ((await log(tag)).length === 0) await sleep(1000) }
 const post = async (path, body, headers = {}) => {
   const r = await fetch(`${base}${path}`, { method: "POST", headers, ...(body === undefined ? {} : { body }) })
   return { status: r.status, text: await r.text() }
 }
-/** Not run before `due` (looked at until shortly before it), then run once, with `key`, at its time. */
-const keptUntil = async (tag, due, key, worker) => {
-  while (Date.now() < due - 2500) {
-    const early = log(tag)
-    if (early.length !== 0) throw new Error(`ran ${due - early[0].at} ms before its time: ${JSON.stringify(early)}`)
-    await sleep(1000)
-  }
-  await until("it did not run", due - Date.now() + 25000, async () => log(tag).length > 0)
+/** Kept (its keep ended at `ended`, before `due`), then run once, with `key`, at its time: its run's recorded `at` no
+ *  earlier than `due`. */
+const keptUntil = async ({ tag, due, ended }, key, worker) => {
+  if (ended >= due) throw new Error(`its keep ended ${ended - due} ms past its time: silent past the hang guard (${LEAD} ms), it hung`)
+  await ran(tag)
   await sleep(3000)
-  const es = log(tag)
+  const es = await log(tag)
   if (es.length !== 1 || es[0].n !== 1 || es[0].key !== key) throw new Error(`ran otherwise than once with its key ${key}: ${JSON.stringify(es)}`)
-  if (es[0].at < due - 50) throw new Error(`ran ${due - es[0].at} ms before its time`)
+  if (es[0].at < due) throw new Error(`ran ${due - es[0].at} ms before its time: ${JSON.stringify(es)}`)
   if (!es[0].agent.startsWith(worker)) throw new Error(`ran in ${es[0].agent}`)
 }
 /** A triggered function call's helpers, once it has run in `worker` (its agent id): a call kept for later, or run now,
@@ -82,7 +95,7 @@ const reclaimed = async (worker, timed, name) => {
   const handle = JSON.parse(worker.slice("ShemFunction(".length, -1))
   if (!/^w-3-\d+-\d+$/.test(handle)) throw new Error(`${timed ? "a call kept for later" : "a call run now"} ran in ${worker}, not a pooled worker`)
   if (!deleting) return skipUnlessDeleting(`${name}-helpers-gone`)
-  const component = (() => { const o = execFileSync("golem", ["component", "get", "-L", "shemgolem:effect-main", "--format", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); return JSON.parse(o.slice(o.indexOf("{"))).componentId })()
+  const component = await (async () => { const { stdout: o } = await exec("golem", ["component", "get", "-L", "shemgolem:effect-main", "--format", "json"], { encoding: "utf8" }); return JSON.parse(o.slice(o.indexOf("{"))).componentId })()
   const status = async (agent) => {
     const r = await fetch(`${api}/v1/components/${component}/workers/${encodeURIComponent(agent)}`, { headers: { authorization: `Bearer ${token}` } })
     await r.text()
@@ -93,13 +106,25 @@ const reclaimed = async (worker, timed, name) => {
 const respondAsync = { prefer: "respond-async" }
 const marker = `/marker/${encodeURIComponent("arg:")}/mark`
 
+// (the three calls kept for later, together, each due `LEAD` from its keep's start; a keep that fails is its check's)
+const keep = async (tag, f) => {
+  const due = Date.now() + LEAD
+  try { const answer = await f(due); return { tag, due, ended: Date.now(), answer } } catch (e) { return { tag, due, error: e } }
+}
+const child = (flag, tag, key) => (due) => exec("node", [fileURLToPath(import.meta.url), flag, tag, String(due), key], { encoding: "utf8" })
+const keptOf = (k) => { if (k.error !== undefined) throw k.error; return k }
+const [fnKept, actorKept, providerKept] = await Promise.all([
+  keep(`${run}-fn-at`, child("--trigger", `${run}-fn-at`, `t21-${run}`)),
+  keep(`${run}-actor-at`, (due) => post(marker, JSON.stringify({ run: `${run}-actor-at`, n: 1 }), { ...respondAsync, "trigger-at": new Date(due).toISOString(), "idempotency-key": `t25-${run}` })),
+  keep(`${run}-actor-provider`, child("--trigger-actor", `${run}-actor-provider`, `t25p-${run}`)),
+])
+
 // ticket 21: a function's triggerAt through Http.provider, its caller's process ended at once: Golem runs it once,
 // with its key, at its time (in a worker agent)
 await check("router-fn-trigger-at", async () => {
-  const tag = `${run}-fn-at`, due = Date.now() + 12000, key = `t21-${run}`
-  execFileSync("node", [fileURLToPath(import.meta.url), "--trigger", tag, String(due), key], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
-  await keptUntil(tag, due, key, "ShemFunction(")
-  await reclaimed(log(tag)[0].agent, true, "router-fn-trigger-at")
+  const k = keptOf(fnKept)
+  await keptUntil(k, `t21-${run}`, "ShemFunction(")
+  await reclaimed((await log(k.tag))[0].agent, true, "router-fn-trigger-at")
 })
 
 // ticket 21, the route by hand: what is refused, and `Prefer: respond-async` alone (sent now, 202)
@@ -113,35 +138,32 @@ await check("router-fn-trigger-at-routes", async () => {
   const tag = `${run}-fn-now`
   const sent = await post("/fn/stamp", body(tag), { ...respondAsync, "idempotency-key": `t21n-${run}` })
   assert.deepEqual(sent, { status: 202, text: "null" })
-  await until("it did not run", 25000, async () => log(tag).length > 0)
+  await ran(tag)
   await sleep(2000)
-  const es = log(tag)
+  const es = await log(tag)
   assert.equal(es.length, 1, JSON.stringify(es))
   assert.equal(es[0].key, `t21n-${run}`)
   // (run now, its holder the router, which ended: no waker, and its worker not cancelled by that end, `triggered`)
   await reclaimed(es[0].agent, false, "router-fn-trigger-at-routes")
   // (the refused ones ran nothing)
-  assert.deepEqual(log(`${run}-fn-no`), [])
+  assert.deepEqual(await log(`${run}-fn-no`), [])
 })
 
 // ticket 25: an actor method's triggerAt through the router, its caller gone once answered (and the router's agent
 // deleted): Golem runs it once, with its key (the call it makes derives its key from the invocation's), at its time
 await check("router-actor-trigger-at", async () => {
-  const tag = `${run}-actor-at`, due = Date.now() + 12000, key = `t25-${run}`
-  const kept = await post(marker, JSON.stringify({ run: tag, n: 1 }), { ...respondAsync, "trigger-at": new Date(due).toISOString(), "idempotency-key": key })
+  const k = keptOf(actorKept), kept = k.answer
   // (its body the timer's reference, ticket 71: before, `null`)
   assert.equal(kept.status, 202, kept.text)
   const ref = JSON.parse(kept.text)
   assert.deepEqual([ref.actor?.actor, typeof ref.actor?.key, ref.method, /^t-./.test(ref.timer)], ["marker", "string", "mark", true], kept.text)
-  await keptUntil(tag, due, Idempotency.derive(key, "mark", "request", 0), "ShemFunction(")
+  await keptUntil(k, Idempotency.derive(`t25-${run}`, "mark", "request", 0), "ShemFunction(")
 })
 
 // ticket 25 through Http.provider: an actor method's triggerAt from a child process that ends at once (it sends the
 // route above and awaits its 202): Golem runs it once, with its key, at its time
 await check("router-actor-trigger-at-provider", async () => {
-  const tag = `${run}-actor-provider`, due = Date.now() + 12000, key = `t25p-${run}`
-  execFileSync("node", [fileURLToPath(import.meta.url), "--trigger-actor", tag, String(due), key], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
-  await keptUntil(tag, due, Idempotency.derive(key, "mark", "request", 0), "ShemFunction(")
+  await keptUntil(keptOf(providerKept), Idempotency.derive(`t25p-${run}`, "mark", "request", 0), "ShemFunction(")
 })
 
 // ticket 25, the route by hand: what is refused, and `Prefer: respond-async` alone (sent now, 202)
@@ -156,12 +178,12 @@ await check("router-actor-trigger-at-routes", async () => {
   const now = `${run}-actor-now`
   const sent = await post(marker, JSON.stringify({ run: now, n: 1 }), { ...respondAsync, "idempotency-key": `t25n-${run}` })
   assert.deepEqual(sent, { status: 202, text: "null" })
-  await until("it did not run", 25000, async () => log(now).length > 0)
+  await ran(now)
   await sleep(2000)
-  const es = log(now)
+  const es = await log(now)
   assert.equal(es.length, 1, JSON.stringify(es))
   assert.equal(es[0].key, Idempotency.derive(`t25n-${run}`, "mark", "request", 0))
-  assert.deepEqual(log(tag), [])
+  assert.deepEqual(await log(tag), [])
 })
 // the respond-async protocol and the order of checks, as Http.handler keeps them: a 202 answering `Prefer: respond-async`
 // carries `Preference-Applied: respond-async`, and, for a request with `Trigger-At`, `Trigger-At` with the time kept (as
@@ -208,6 +230,6 @@ await check("router-trigger-at-protocol", async () => {
   }
   const created = await postH("/marker", "", valid)
   assert.ok(created.status === 200 && created.text.includes("create:"), `a creation with a valid Trigger-At: ${created.status} ${created.text}`)
-  assert.deepEqual(log(`${run}-bad`), [])
+  assert.deepEqual(await log(`${run}-bad`), [])
 })
 process.exit(failed ? 1 : 0)

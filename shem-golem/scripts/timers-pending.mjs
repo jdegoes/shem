@@ -7,10 +7,14 @@
 //   While keeping them it prints `# timers-pending: <k> kept in <ms> ms` each PROGRESS_EVERY (1,000), so test.sh's
 //   5-minute watchdog sees a step still working (ticket 419); the watchdog still stops one that stalls.
 // - timers-pending-fired: with those pending, a call kept for 5 s on runs once, and its entry is no longer listed.
-//   Mutant `fired-entry-kept` (its run leaves the entry pending: still listed).
-// - timers-pending-cancelled: with those pending, a call kept for 15 s on and cancelled through the router answers
-//   `{"cancelled":true}`, its entry is no longer listed, and it never runs. Mutant `cancel-missed` (the cancel finds
-//   no entry: `{"cancelled":false}`, the entry listed, the call run).
+//   Mutant `fired-entry-kept` (its run leaves the entry pending: still listed). Nothing it judges needs its keep to
+//   end before the time (a keep past it runs the call at once, once), so its lead is no bound; its run is waited for
+//   with no deadline of its own (a firing's bound is test.sh's hang guard, ticket 294).
+// - timers-pending-cancelled: with those pending, a call kept for an hour on (`PENDING_MS`: its keep, cancel and
+//   listing, three steps, cannot reach it; ticket 294, as decision 810 did for timers.mjs) and cancelled through the
+//   router answers `{"cancelled":true}`, and its entry is no longer listed. It is never waited past: that a cancelled
+//   call never runs is timers.mjs's golem-timers-fn, a function's timer cancelled through the router and waited past.
+//   Mutant `cancel-missed` (the cancel finds no entry: `{"cancelled":false}`, the entry listed).
 // Bounds: measured on a server running the pool part alone (ticket 32, 2026-12-19), each said at its constant.
 //   node scripts/timers-pending.mjs <run>
 // Prints `ok - <name>` or `not ok - <name>: ...`; exits non-zero on a failure. Every request and process is bounded.
@@ -32,9 +36,8 @@ const PROGRESS_EVERY = 1_000
  *  largest seen on a server running the pool part alone (2026-12-19: 507,695 bytes for 662 pending calls, about 770
  *  a call; 187 ms from the interrupt to the answer, the snapshot then 41 entries behind the oplog's end). */
 const SNAPSHOT_MAX = 2_100_000, REPLAY_MAX = 750
-/** A call's run once due: Golem's scheduler looks every 2 s, twice on this path (the timer agent's run, then the
- *  pooled worker's), plus the claim; 20 s as timers.mjs allows a cancelled call to have run. */
-const FIRED_BOUND = 20_000
+/** A call kept and cancelled but never waited past is due an hour ahead (ticket 294). */
+const PENDING_MS = 3_600_000
 let failed = false
 const check = async (name, f) => {
   try { await f(); console.log(`ok - ${name}`) }
@@ -139,15 +142,15 @@ await check("timers-pending-fired: with those pending, a call that fires runs on
   const f = `${run}-tp-fired`, due = Date.now() + 5_000
   const r = await kept(f, 1, due)
   assert.equal(r.status, 202, r.text)
-  for (; (await stamped(f)).length === 0; await sleep(1000)) if (Date.now() > due + FIRED_BOUND) throw new Error(`it did not run within ${FIRED_BOUND} ms of its time`)
+  while ((await stamped(f)).length === 0) await sleep(1000)
   await sleep(3000)
   const listed = (await allPending()).flatMap(({ i, es }) => es.filter((e) => e.run === f).map((e) => `${agentOf(i)} ${e.handle}`))
   assert.deepEqual(listed, [], "its entry is still pending after its run")
   assert.equal((await stamped(f)).length, 1, "it ran more than once")
 })
 
-await check("timers-pending-cancelled: with those pending, a cancelled call is no longer listed and never runs", async () => {
-  const c = `${run}-tp-cancel`, due = Date.now() + 15_000
+await check("timers-pending-cancelled: with those pending, a cancelled call is no longer listed", async () => {
+  const c = `${run}-tp-cancel`, due = Date.now() + PENDING_MS
   const r = await kept(c, 1, due)
   assert.equal(r.status, 202, r.text)
   const ref = JSON.parse(r.text)
@@ -155,6 +158,5 @@ await check("timers-pending-cancelled: with those pending, a cancelled call is n
   assert.deepEqual([x.status, x.text], [200, '{"cancelled":true}'], "its cancel")
   const listed = (await allPending()).flatMap(({ i, es }) => es.filter((e) => e.run === c).map((e) => `${agentOf(i)} ${e.handle}`))
   assert.deepEqual(listed, [], "its entry is still pending after its cancel")
-  while (Date.now() < due + FIRED_BOUND) { assert.deepEqual(await stamped(c), [], "the cancelled call ran"); await sleep(2000) }
 })
 process.exit(failed ? 1 : 0)

@@ -709,8 +709,9 @@ snapshot's payload; at most 2.1 MB, four times the 507,695 bytes measured
 for 662 calls, about 770 bytes a call) and the fullest agent's replay
 time (at most 750 ms, four times the 187 ms measured); a
 call fired among them is no longer listed (mutant `fired-entry-kept`),
-and one cancelled is no longer listed and never runs (mutant
-`cancel-missed`). The worker that runs it builds the
+and one cancelled, due an hour ahead, is no longer listed (mutant
+`cancel-missed`; that a cancelled call never runs is `timers.mjs`'s
+`golem-timers-fn`, decision 1058). The worker that runs it builds the
 same Layer and runs the implementation the caller saw (its place among
 those built, so one built only inside another implementation's Layer, or
 intercepted, runs as the caller saw it), with the caller's idempotency
@@ -3351,7 +3352,9 @@ The router sends each invocation itself, as `Http.handler` does
   (`router-fn-trigger-at` and `router-actor-trigger-at-provider`, each
   through `Http.provider` from a process that then ends;
   `router-actor-trigger-at`, by hand; each runs once, with its key, at
-  its time; `router-fn-trigger-at-routes` and
+  its time, judged by the time its run recorded, each due the hang
+  guard ahead, as its keep has no bound of its own (decision 1058);
+  `router-fn-trigger-at-routes` and
   `router-actor-trigger-at-routes`, the refusals and respond-async
   alone; `router-trigger-at-protocol`, the 202's headers, the strict
   times and the order of checks, also on `/nosuch`, a receipts route, an

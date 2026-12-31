@@ -741,8 +741,10 @@ if part shared; then
 ta=$(checked trigger-at 2 node scripts/trigger-at.mjs "$run" "${comp:-none}" 2>&1) || fail=1
 echo "$ta"
 # through the router, a call with Prefer: respond-async and Trigger-At is kept by Golem until it runs (tickets 21, 25):
-# a function's and an actor method's, its caller gone at once; respond-async alone sends it now; the refusals
-tr=$(checked http-trigger-at 2 node scripts/http-trigger-at.mjs "$run" 2>&1) || fail=1
+# a function's and an actor method's, its caller gone at once; respond-async alone sends it now; the refusals. Its
+# bound: the hang guard plus its derived wait, its calls' lead, the hang guard too (`--waits`, ticket 294)
+waits=$(SHEM_GOLEM_HANG_GUARD=$HANG_GUARD node scripts/http-trigger-at.mjs --waits) || exit 1
+tr=$(SHEM_GOLEM_HANG_GUARD=$HANG_GUARD checked http-trigger-at "$(awk -v g="$HANG_GUARD" -v w="$waits" 'BEGIN { print g + w / 60000 }')" node scripts/http-trigger-at.mjs "$run" 2>&1) || fail=1
 echo "$tr"
 # a worker whose history holds a run's cancel await, completed by the run's own end, interrupted inside a later run and
 # resumed with no snapshot: its run ends (the replay hang, the bug package's G69), and every such await returned right
