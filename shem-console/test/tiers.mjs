@@ -20,7 +20,8 @@ export const TEST = [
 ]
 
 /** `npm run properties`' tiers, in order: the full Story.check and Story.explore budgets, the timing budgets
- *  (medians), and the walks on Firefox and WebKit. */
+ *  (medians), and the walks on Firefox and WebKit. (Overview on a Golem server past 10 000 agents is `npm run golem`,
+ *  test/golem/run.mjs: not a tier, as it is expected to fail until tickets 106 and 109; decision 1021.) */
 export const PROPERTIES = [
   { name: "unit (full budgets)", command: "SHEM_CONSOLE_FULL=1 vitest run --project unit", planted: "test/unit/planted.test.ts" },
   { name: "web timing", command: "SHEM_CONSOLE_FULL=1 vitest run --project web timing --silent=false", planted: "test/system/web/planted.walk.ts" },

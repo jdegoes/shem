@@ -936,6 +936,19 @@ its own. Past 10 000 actors a count shows `—`, never a guess.
 | Ctrl-`\` | hide or show the sidebar |
 | `p` | pause the list's arrivals (the tail keeps its own `p`) |
 
+Overview (`/overview`, `:overview`, or the sidebar's first entry) is
+the connection at a glance. Each card reads its own source and fails
+alone. **By type** gives each type's count, as `shem actors` does; a
+row opens that type's list. Past 10 000 actors, or on a provider that
+refuses the listing (Golem answers 501 with what to use `instead`), the
+card says so and shows no count. **Recent defects** lists the last ten
+calls the events stream ended `defect` or `interrupted` (a crash ends
+its call interrupted) since Overview opened, since Shem keeps no
+journal; Enter opens the actor. **Status**, **Checks** and **Version**
+say they are not served yet. On a connection on loopback, where
+`shem serve` and `shem dev` run, **Restart** asks first, then does what
+`shem restart --url <url>` does.
+
 Opening a view adds a browser history entry. Esc, the browser's back
 and forward, and a dialog over a view replace it, so back returns to
 the view you left, with its cursor where it was. At 1 120 px or wider

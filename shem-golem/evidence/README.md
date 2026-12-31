@@ -260,6 +260,18 @@ replaced by `<token>` and local paths by `<app>/`, `<scratch>/` or
   1798692222 (2026-12-31, on e233ea872) exited 0, its exit code
   captured directly: `run-1798692222.txt` holds its result lines and
   the runner's summary, "1 ok, 0 not ok, 0 skipped".
+- `console-overview/`: the console's Overview past 10 000 agents
+  (ticket 198, decision 1021), `npm run golem` in `code/shem-console`
+  on a throwaway Golem 1.6.5 server of `scripts/golem-server.mjs
+  --deploy`. Run 1798694237 (2026-12-31) exited 1, its exit code
+  captured directly. After 500 to 1000 counters made through the
+  router, the server reached 127.9 of 128 GiB usable in about 100 s,
+  and its ephemeral routers trapped "Out of memory" (G60, ticket 109;
+  G58, ticket 106). The files are `run-1798694237.txt.gz` (the run's
+  output), `server-1798694237.log.gz` (the server log, from
+  `SHEM_GOLEM_KEEP_LOG`), `server-oom-lines-1798694237.log.gz` (its
+  memory, eviction and trap lines) and `rss-1798694237.log.gz` (the
+  RSS every 10 s).
 
 ## Figures and their scripts
 

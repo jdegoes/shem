@@ -38,7 +38,7 @@ describe("the frame, keyboard only", () => {
       assert.match(home, /^\/\?connection=local$/, "the first address is the list's link")
       // (every link of the sidebar, as the list shows it: Events, then each type)
       const names = await sidebar(walk).locator("li:has(a)").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-entry")!))
-      assert.sameMembers(names, ["type:counter", "type:cart", "events"])
+      assert.sameMembers(names, ["overview", "type:counter", "type:cart", "events"])
       for (const name of names) {
         await follow(walk, sidebar(walk).locator(`[data-entry="${name}"] a`))
         const opened = path(walk)

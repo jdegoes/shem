@@ -10,6 +10,7 @@ import { GalleryMessage, TableMessage, TreeMessage } from "./components.ts"
 import { ConsoleMessage } from "./console.ts"
 import { EventTailMessage } from "./event-tail.ts"
 import { LiveViewMessage } from "./live-view.ts"
+import { OverviewMessage } from "./overview.ts"
 import { QueryBarMessage } from "./query-bar.ts"
 
 /** The core's key names. `G` is Shift-g. */
@@ -60,6 +61,16 @@ export const detailKeys: ReadonlyArray<Row<ActorDetailMessage>> = [
   { key: "1", message: ActorDetailMessage.SelectedTab({ tab: "state" }) },
   { key: "2", message: ActorDetailMessage.SelectedTab({ tab: "events" }) },
   { key: "R", message: ActorDetailMessage.RequestedRefresh() }
+]
+
+/** Overview's keys: its recent defects' rows, and reading its cards again. */
+export const overviewKeys: ReadonlyArray<Row<OverviewMessage>> = [
+  { key: "down", message: OverviewMessage.MovedCursor({ by: 1 }) },
+  { key: "j", message: OverviewMessage.MovedCursor({ by: 1 }) },
+  { key: "up", message: OverviewMessage.MovedCursor({ by: -1 }) },
+  { key: "k", message: OverviewMessage.MovedCursor({ by: -1 }) },
+  { key: "enter", message: OverviewMessage.RequestedOpen() },
+  { key: "R", message: OverviewMessage.RequestedRefresh() }
 ]
 
 /** The State tab's own keys (the Events tab's are the tail's). */

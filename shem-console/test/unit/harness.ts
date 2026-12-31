@@ -71,7 +71,7 @@ export const clientOf = (world: World): ShemClientShape => ({
     )
   ))),
   // (the unit world reads only: its writes are the integration tier's, against shem dev)
-  create: () => noWrites, call: () => noWrites, submit: () => noWrites, cancel: () => noWrites, cancelTimer: () => noWrites
+  create: () => noWrites, call: () => noWrites, submit: () => noWrites, cancel: () => noWrites, cancelTimer: () => noWrites, restart: () => noWrites
 })
 const noWrites = Effect.fail(new ShemError({ kind: "unsupported", status: null, message: "the unit world takes no writes" }))
 

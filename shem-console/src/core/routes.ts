@@ -36,7 +36,8 @@ export const pathOf = (screen: Screen): string =>
     Actors: () => "/",
     ActorsOfType: ({ type }) => `/actors/${encodeURIComponent(type)}`,
     Actor: ({ type, key }) => `/actors/${encodeURIComponent(type)}/${encodeURIComponent(key)}`,
-    Events: () => "/events"
+    Events: () => "/events",
+    Overview: () => "/overview"
   })
 
 /** A route's link: its path and its query (its tab, when not State, and its connection). */
@@ -73,6 +74,7 @@ export const readLink = (link: string | undefined): Link => {
   try {
     if (parts.length === 0) screen = withView(Screen.Actors({}), viewIn(query, problems))
     else if (parts.length === 1 && parts[0] === "events") screen = Screen.Events()
+    else if (parts.length === 1 && parts[0] === "overview") screen = Screen.Overview()
     else if (parts.length === 2 && parts[0] === "actors") screen = withView(Screen.ActorsOfType({ type: decodeURIComponent(parts[1]!) }), viewIn(query, problems))
     else if (parts.length === 3 && parts[0] === "actors") {
       const tab = query.get("tab")

@@ -5,7 +5,8 @@
 // terminal's key cut with … where its column is narrow). The flat sets of turns and status words stay as an extra
 // check only: two rows that swap a turn or a status keep those sets, so only the rows catch them. A fact on one host
 // and not the other fails unless the guide marks it host-only (HOST_ONLY). Planted mismatches, made by an init script
-// in the web page, must fail: a tally drawn as 6, two rows' turns swapped, two rows' statuses swapped. Each later UI
+// in the web page, must fail: a tally drawn as 6, two rows' turns swapped, two rows' statuses swapped, and on the
+// query bar (#199) an error's caret moved off its token and a matched row's turn changed. Each later UI
 // ticket with both hosts adds its scenarios in a named `describe` block.
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import { spawn, spawnSync } from "node:child_process"
@@ -25,6 +26,7 @@ import { printLogOnFailure } from "../fixture/vitest-log.ts"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 
+import { QUERY_PAIR, queryDifferences, queryFacts, screenOfFrame } from "./core-query.ts"
 import { type Facts, factsOf, matchKey, type RowFacts, rowsFromCells } from "./tui/facts.ts"
 import { launch } from "./web/walk.ts"
 
@@ -452,3 +454,65 @@ describe("parity: a cut key binds to one actor only (#189)", () => {
     }, 120_000)
 })
 
+describe("parity: the query language (#199)", () => {
+  // (the harness's QueryBar, as #199's walk opens it on each host (test/system/core-query.ts), at each query of
+  // QUERY_PAIR over the same fixture: the rows it matched, each by its actor's key, the error and the caret under its
+  // token, the count, the one-page note and the placeholder, the same on both hosts)
+  const ON_PAGE = /where: "/, WEB_ON_PAGE = /"where": "/
+  const params = (q: string) => ({ types: dev.types.join(","), limit: String(QUERY_PAIR.limit), q })
+  const both = async (q: string, plant?: string) => {
+    const tui = terminal({ path: "/", until: ON_PAGE, harness: { name: "QueryBar", params: params(q) } })
+    const query = Object.entries(params(q)).map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join("")
+    const text = await webText([`${harness.url}&logic=QueryBar${query}`], WEB_ON_PAGE, plant)
+    const screen = JSON.parse(/\{[\s\S]*?\n\}/.exec(text)![0]) as Record<string, unknown>
+    return { web: queryFacts(screen), tui: queryFacts(screenOfFrame(tui.text)), text, frame: tui.text }
+  }
+  /** A planted fault in the web's screen: each time it is drawn, `fix` rewrites its text (only when that changes it). */
+  const screenPlant = (fix: string) => `
+    new MutationObserver(() => {
+      const pre = document.querySelector("[data-screen]"); if (pre === null) return
+      const w = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT)
+      for (let n = w.nextNode(); n !== null; n = w.nextNode()) { const v = (${fix})(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v }
+    }).observe(document, { subtree: true, childList: true, characterData: true })`
+
+  it("a query that matches: the same rows, by their actors' keys, and the one-page note on both hosts", async () => {
+    const { web: w, tui, text, frame } = await both(QUERY_PAIR.matches)
+    assert.deepStrictEqual(queryDifferences(w, tui), [], `web:\n${text}\n\nterminal:\n${frame}`)
+    assert.isAbove(Object.keys(w.rows).length, 0, text)
+    for (const [key, row] of Object.entries(w.rows)) assert.match(`${key} ${row}`, /^create:\S+ counter turn [1-9]\d*$/)
+    assert.strictEqual(w.where, copy.query.pageOnly(QUERY_PAIR.limit))
+    assert.strictEqual(w.count, copy.query.count(Object.keys(w.rows).length))
+    assert.isNull(w.error)
+  }, 120_000)
+
+  it("a query that matches nothing: no rows and the same placeholder on both hosts", async () => {
+    const { web: w, tui, text, frame } = await both(QUERY_PAIR.none)
+    assert.deepStrictEqual(queryDifferences(w, tui), [], `web:\n${text}\n\nterminal:\n${frame}`)
+    assert.deepStrictEqual(w.rows, {})
+    assert.strictEqual(w.placeholder, copy.query.empty)
+    assert.strictEqual(w.where, copy.query.pageOnly(QUERY_PAIR.limit))
+  }, 120_000)
+
+  it("a malformed query: the same error, its caret under the same token, on both hosts", async () => {
+    const { web: w, tui, text, frame } = await both(QUERY_PAIR.broken)
+    assert.deepStrictEqual(queryDifferences(w, tui), [], `web:\n${text}\n\nterminal:\n${frame}`)
+    assert.strictEqual(w.error?.line, copy.query.error.at(QUERY_PAIR.broken.length, copy.query.error.number("turn", "x")))
+    assert.strictEqual(w.error?.caret, `${" ".repeat(QUERY_PAIR.broken.length - 1)}^`, "the caret under x")
+    assert.strictEqual(w.count, copy.query.lastValid)
+    assert.strictEqual(w.where, copy.query.pageOnly(QUERY_PAIR.limit))
+  }, 120_000)
+
+  it("a planted mismatch fails: the web's caret moved off its token", async () => {
+    const { web: w, tui } = await both(QUERY_PAIR.broken, screenPlant(`(t) => t.replace(/("caret": ")( +)\\^/, "$1^")`))
+    const found = queryDifferences(w, tui)
+    assert.strictEqual(found.length, 1, found.join("\n"))
+    assert.match(found[0]!, /^error's token: web "\^", terminal " +\^"$/)
+  }, 120_000)
+
+  it("a planted mismatch fails: a matched row's turn drawn differently on the web", async () => {
+    const { web: w, tui } = await both(QUERY_PAIR.matches, screenPlant(`(t) => t.replace(/("rows": \\[\\n[^\\n]* )(\\d+)(")/, (_, a, n, b) => a + "999" + b)`))
+    const found = queryDifferences(w, tui)
+    assert.strictEqual(found.length, 1, found.join("\n"))
+    assert.match(found[0]!, /^row create:\S+: web "counter turn 999", terminal "counter turn \d+"$/)
+  }, 120_000)
+})

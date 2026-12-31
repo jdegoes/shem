@@ -144,6 +144,14 @@ export type Cancelled = typeof Cancelled.Type
 export const TimerCancelled = Schema.Struct({ cancelled: Schema.Boolean })
 export type TimerCancelled = typeof TimerCancelled.Type
 
+/** `POST /.shem/restart` (`shem restart`, C31): the application behind `shem serve` or `dev` stopped and started
+ *  again over what it kept, and how long that took. */
+export const Restarted = Schema.Struct({ restarted: Schema.Boolean, ms: Schema.optional(Schema.Number) })
+export type Restarted = typeof Restarted.Type
+/** The header every answer of the restart route carries: an answer without it is not a `shem serve` or `dev`'s. */
+export const RESTART_HEADER = "shem-restart"
+export const RESTART_PATH = "/.shem/restart"
+
 /**
  * A connection, as the console names it: its name (which a deep link carries, C7), the application's base URL, its
  * actor types, and whether it is production (where every write asks for a typed confirmation).

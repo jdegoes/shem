@@ -3100,6 +3100,19 @@ shem skill --path                              # the skill for coding agents' fo
   toggles full width, `a` the agent panel (not served yet), Ctrl-`\`
   the sidebar, and `p` pauses the list. Below 1 200 px the header folds
   behind `⋯` and the agent panel overlays the content.
+  Overview (ticket 198, C4; `/overview`, `:overview`, the sidebar's
+  first entry) shows the connection at a glance, each card from its own
+  source and failing alone: the actors by type (the counts `shem actors`
+  gives; past 10 000, or where the provider refuses the listing, as
+  Golem does with 501 and `instead`, the card says so and no count is
+  a guess; none at all says how to call one), the recent defects (the
+  last ten calls the events stream ended `defect` or `interrupted`,
+  which is how a crash ends its call, since Overview opened: Shem keeps
+  no journal), and Status, Checks and Version marked not served. On a
+  connection on loopback it offers Restart, which asks first and then
+  sends `POST /.shem/restart`, as `shem restart` does; an answer
+  without the route's `shem-restart` header is said not to be a serve
+  or dev. The server forwards that header.
   The web console's server (ticket 191) also:
   - **holds more connections**, from `$SHEM_CONSOLE_CONNECTIONS`, a
     JSON list of `{"name", "url", "types", "production", "headers",

@@ -28,7 +28,9 @@ const SCREENS: Record<Screen["_tag"], { readonly start: () => Screen; readonly d
   Actors: { start: () => Screen.Actors({}), drawn: /5 actors/ },
   ActorsOfType: { start: () => Screen.ActorsOfType({ type: "cart" }), drawn: /2 actors/ },
   Actor: { start: () => Screen.Actor({ type: "cart", key: cart }), drawn: /turn \d+[\s\S]*owner-/ },
-  Events: { start: () => Screen.Events(), drawn: /Waiting for the first event/ }
+  Events: { start: () => Screen.Events(), drawn: /Waiting for the first event/ },
+  // (the terminal's Overview is #344's: until then it says so, and the frame around it must fit)
+  Overview: { start: () => Screen.Overview(), drawn: /Overview is not drawn in the terminal yet/ }
 }
 
 /** The layout without its data: keys, owners, times, dates and the state's values masked, each mask as wide as what it hides. Counts and

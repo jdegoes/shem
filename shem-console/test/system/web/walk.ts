@@ -38,6 +38,53 @@ const settle = async (page: Page) => {
   await page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 120))))
 }
 
+/** In every page of a walk's session, before the console's own scripts: the fetches whose answers have not fully
+ *  arrived and the event streams not yet open, counted where the page makes them (ticket 411). */
+const TRACK = `(() => {
+  const busy = { fetches: 0, streams: new Set() }
+  Object.defineProperty(window, "__walkBusy", { value: busy })
+  const fetch0 = window.fetch
+  window.fetch = function(...args) {
+    busy.fetches++
+    let done = false
+    const end = () => { if (!done) { done = true; busy.fetches-- } }
+    return fetch0.apply(this, args).then((r) => { r.clone().arrayBuffer().then(end, end); return r }, (e) => { end(); throw e })
+  }
+  const Source = window.EventSource
+  window.EventSource = class extends Source {
+    constructor(...args) {
+      super(...args)
+      busy.streams.add(this)
+      const opened = () => busy.streams.delete(this)
+      this.addEventListener("open", opened)
+      this.addEventListener("error", opened)
+    }
+  }
+})()`
+
+/** A page's wait for its own work to be done (ticket 411): the console drawn, no region of it `aria-busy` (a read the
+ *  page is waiting on: the list's, the counts', the actor's), every fetch answered in full, every event stream open,
+ *  and then a frame and a task in which nothing changed on the page. A probe read before this saw the page mid-load:
+ *  its reads' answers, arriving inside a click's window, made a dead control look live. The busy regions are the
+ *  page's own word for it: between one read's answer and the next read the network is idle, and the page is not. */
+const quiet = (page: Page) => page.evaluate(() => new Promise<void>((go) => {
+  const busy = (window as unknown as { __walkBusy: { fetches: number; streams: Set<unknown> } }).__walkBusy
+  const idle = () => document.querySelector("#console > *") !== null && document.querySelector('[aria-busy="true"]') === null &&
+    busy.fetches === 0 && busy.streams.size === 0
+  const check = (): unknown => {
+    if (!idle()) return setTimeout(check, 10)
+    let changed = false
+    const seen = new MutationObserver(() => { changed = true })
+    seen.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })
+    requestAnimationFrame(() => setTimeout(() => {
+      seen.disconnect()
+      if (changed || !idle()) check()
+      else go()
+    }))
+  }
+  check()
+}))
+
 const CONTROLS = 'button, a[href], [role="button"], [role="tab"], [role="link"], [role="menuitem"], input[type="submit"]'
 
 /** The visible, enabled controls of a page that are not the current choice, by a signature (role and name). */
@@ -115,6 +162,7 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
   const servers = options.servers ?? await startServers(options.dev)
   const browser = await launch()
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  await context.addInitScript(TRACK)
   if (options.initScript !== undefined) await context.addInitScript(options.initScript)
   const page = await context.newPage()
   const errors: Array<string> = [], writes: Array<string> = []
@@ -132,7 +180,7 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
       const probe = await context.newPage()
       try {
         await probe.goto(page.url())
-        await settle(probe)
+        await quiet(probe)
         const there = (await controlsOf(probe)).find((x) => x.sig === c.sig)
         if (there === undefined) continue // (this control is not reached by the address alone: left for a later step)
         if (await isLive(probe, there.i)) proven.add(c.sig)

@@ -118,6 +118,19 @@ main > section { display: flex; flex-direction: column; gap: var(--space-5); min
 .banner { ${type("chip")} color: ${v("claySoft")}; background: ${v("clayFill")}; border: 1px solid color-mix(in srgb, ${v("clay")} 35%, transparent); border-radius: var(--radius-pill); padding: var(--space-2) var(--space-5); margin: 0; }
 .stale { ${type("chip")} color: ${v("gold")}; margin: 0; }
 .count, .caption { ${type("chip")} color: ${v("muted")}; margin: 0; }
+.overview { overflow: auto; }
+.overview .headline { ${type("title")} margin: 0; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--space-6); }
+.card { background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-lg); padding: var(--space-6) var(--space-7); display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.card[data-card=defects] { grid-column: 1 / -1; }
+.card h3 { margin: 0; font: 600 13px/1.2 var(--sans); color: ${v("text")}; }
+.cardnote { margin: 0; color: ${v("text2")}; ${type("chip")} }
+.card .num { text-align: right; font-family: var(--mono); }
+.card .command { margin: 0; overflow-wrap: anywhere; }
+.card .actions { display: flex; gap: var(--space-4); }
+.card .actions button { font: 500 12px/1 var(--sans); color: ${v("text")}; background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-key); padding: var(--space-3) var(--space-5); cursor: pointer; }
+.card .actions button.primary { border-color: ${v("clay")}; }
+.card .actions button[disabled] { color: ${v("muted")}; cursor: default; }
 .placeholder { color: ${v("text2")}; margin: 0; padding: var(--space-8); background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-lg); }
 table.grid { width: 100%; border-collapse: separate; border-spacing: 0; background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); overflow: hidden; font: 400 12.5px/1 var(--mono); }
 table.grid th { text-align: left; ${type("label")} text-transform: uppercase; color: ${v("muted")}; padding: 11px var(--space-6); border-bottom: 1px solid ${v("line2")}; white-space: nowrap; }

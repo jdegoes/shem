@@ -73,6 +73,16 @@ export const TABLES: ReadonlyArray<Table> = [
     routes: [LIST, INSPECT, EVENTS, CALL, history({ status: 200, body: { turns: [], next: null } })], refuse: NOT_A_ROUTE
   },
   {
+    // (shem-golem past its listing's bound: `GET /<actor>` answered as shem-golem.ts's `tooMany("actors")` does,
+    //  FIND_PAGES × FIND_COUNT = 10 000 agents, with `instead`; ticket 198)
+    id: "shem-golem-past-cap", version: "0.1.0", provider: "golem", capabilities: [...CAPABILITIES, "history"],
+    routes: [
+      { name: "list", method: "GET", match: LIST.match, answer: { status: 501, body: { error: "the component has more agents than a listing reads (10000)", unsupported: "actors", instead: "golem agent list" } } },
+      INSPECT, EVENTS, CALL, history({ status: 200, body: { turns: [], next: null } })
+    ],
+    refuse: NOT_A_ROUTE
+  },
+  {
     id: "shem-before-events", version: "0.0.9", provider: "sqlite", capabilities: ["list", "inspect", "call"],
     routes: [LIST, INSPECT, CALL], refuse: NOT_A_ROUTE
   }

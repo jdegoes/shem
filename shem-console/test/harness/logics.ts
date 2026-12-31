@@ -53,10 +53,11 @@ export const ENTRIES = [
     name: "QueryBar", logic: QueryBarLogic, keys: queryKeys,
     props: (p) => ({ text: p.q ?? "", types: (p.types ?? "counter,cart").split(","), ...(p.limit === undefined ? {} : { limit: Number(p.limit) }), active: true, ...size(p) }),
     input: { label: "query", value: (m) => m.text, message: (text) => QueryBarMessage.ChangedText({ text }) },
-    // (compact, so a terminal line holds each field whole: the options' labels, each row's type and turn)
+    // (compact, so a terminal line holds each field whole: the options' labels, each row's type, key and turn, the
+    //  key so parity ties each row to its actor)
     screen: (m, props) => {
       const s = queryBarScreen(m, props, Date.now())
-      return { ...s, completion: s.completion.map((o) => o.label), rows: s.rows.map((r) => `${r.type} ${r.turn}`) }
+      return { ...s, completion: s.completion.map((o) => o.label), rows: s.rows.map((r) => `${r.type} ${r.key} ${r.turn}`) }
     }
   },
   {

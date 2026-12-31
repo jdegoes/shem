@@ -120,6 +120,8 @@ const entryOf = (model: ConsoleModel, focus: Panel): ReadonlyArray<readonly [str
   const screen = top(model)
   if (focus === "agent") return copy.tui.frame.agentKeys
   if (focus === "detail") return [...copy.keys.detail, copy.components.copyKey]
+  // (Overview draws only its pending line here, #344: no key of its own, so none of the hidden list's)
+  if (screen._tag === "Overview") return []
   return screen._tag === "Events" ? (model.paused ? copy.keys.tailPaused : copy.keys.tail) : copy.keys.list
 }
 
@@ -201,13 +203,15 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage 
       h.box.key("body").style({ flexDirection: frame.agent !== null && width >= SPLIT_COLUMNS ? "row" : "column", width, height: frame.body.height }).children(
         h.box.key("main").style({ flexDirection: "row", flexGrow: 1 }).children(
           panel(h, "list", frame.list, focus === "list").children(
-            h.box.prop("visible", screen._tag !== "Events").style({ flexDirection: "column", flexGrow: 1 }).children(
-              TuiActorList(h, { key: listed === undefined ? "actors" : `actors:${listed}`, props: { active: !typing && focus === "list" && screen._tag !== "Events", rows, width: list.width, ...(listed === undefined ? {} : { type: listed }) },
+            h.box.prop("visible", screen._tag !== "Events" && screen._tag !== "Overview").style({ flexDirection: "column", flexGrow: 1 }).children(
+              TuiActorList(h, { key: listed === undefined ? "actors" : `actors:${listed}`, props: { active: !typing && focus === "list" && screen._tag !== "Events" && screen._tag !== "Overview", rows, width: list.width, ...(listed === undefined ? {} : { type: listed }) },
                 // (the Actors screen's own events, marks and views, are the web's until #345)
                 onEmit: { ...onOpen, Compared: () => undefined, ChangedView: () => undefined, RequestedWrite: () => undefined } })),
             ...(screen._tag === "Events"
               ? [TuiEventTail(h, { key: "events", props: { scope: {}, active: !typing && focus === "list", rows, width: list.width },
                   onEmit: { ...onOpen, Paused: ({ paused }: { readonly paused: boolean }) => ConsoleMessage.ChangedPause({ paused }) } })]
+              : screen._tag === "Overview"
+              ? [plainText(h, fitted(` ${copy.tui.overviewPending}`, list.width - 2))]
               : [])
           ),
           ...(screen._tag === "Actor" && detail !== null

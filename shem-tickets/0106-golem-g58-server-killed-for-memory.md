@@ -6,8 +6,8 @@ kind: bug
 area: [provider-golem, deploy, tests]
 assignee: unassigned
 created: 2026-12-18
-updated: 2026-12-18
-decisions: [391, 503]
+updated: 2026-12-31
+decisions: [391, 503, 1021]
 resolution: null
 closed_by: null
 ---
@@ -46,3 +46,20 @@ proceeds.
   Shem's (then this ticket becomes a Shem bug with its own fix).
 - shem-golem's full suite runs on one server without the server's memory
   growing past what its agents need.
+
+## Log
+
+- 2026-12-31: seen again in ticket 198's Golem check (decision 1021),
+  run 1798694237 on a fresh 1.6.5 server under the 160 GiB budget. It made
+  counters through the HTTP router, 24 at a time, toward 10 001 agents.
+  After 500 to 1000 counters the server reached 127.9 of 128 GiB usable
+  in about 100 s. Ephemeral router invocations then trapped with
+  "Component trapped: Out of memory", and the router answered
+  `502 {"code":"INTERNAL_AGENT_EXECUTION_FAILED","error":"Raw HTTP upstream
+  failed"}`. Evidence: `code/shem-golem/evidence/console-overview/`
+  (`run-1798694237.txt.gz`, `server-1798694237.log.gz`,
+  `server-oom-lines-1798694237.log.gz`, `rss-1798694237.log.gz`). The
+  repro, `SHEM_CONSOLE_GOLEM_OK=1 npm run golem` in `code/shem-console`,
+  is added to the bug-report package's G60 report ("Seen again", with
+  its evidence in `evidence/G60/console-overview-2026-12-31/`) and noted in G58.
+  Ticket 198 is blocked on this.

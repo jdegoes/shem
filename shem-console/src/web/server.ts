@@ -38,6 +38,7 @@ import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
 import { conn } from "../core/connections.ts"
 import { copy } from "../core/copy.ts"
+import { RESTART_HEADER } from "../core/domain.ts"
 import type { Provider } from "../core/live.ts"
 import { FEED_DEFAULTS, type FeedOptions, feeds } from "./feeds.ts"
 import { host, type Hosted, type HostedSpec } from "./hosted.ts"
@@ -185,7 +186,9 @@ export const start = async (options: ServerOptions): Promise<Running> => {
     res.writeHead(upstream.status, {
       "content-type": upstream.headers.get("content-type") ?? "application/octet-stream",
       "cache-control": "no-store",
-      "x-content-type-options": "nosniff"
+      "x-content-type-options": "nosniff",
+      // (the restart route's mark, no secret: the page tells a serve or dev's answer by it, as `shem restart` does)
+      ...(upstream.headers.get(RESTART_HEADER) === null ? {} : { [RESTART_HEADER]: upstream.headers.get(RESTART_HEADER)! })
     })
     if (upstream.body === null) return res.end()
     res.flushHeaders()

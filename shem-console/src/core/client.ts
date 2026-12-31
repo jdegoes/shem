@@ -14,7 +14,7 @@ import { Context, Effect, Layer, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { connectionAtom, type ConnectionState } from "./atoms.ts"
 import { copy } from "./copy.ts"
-import { ActorDetail, ActorPage, Cancelled, Created, type EventScope, Receipt, ShemError, ShemEvent, TimerCancelled, type TimerRef } from "./domain.ts"
+import { ActorDetail, ActorPage, Cancelled, Created, type EventScope, Receipt, RESTART_HEADER, RESTART_PATH, Restarted, ShemError, ShemEvent, TimerCancelled, type TimerRef } from "./domain.ts"
 import type { Provider } from "./live.ts"
 
 /** Where the client is connected, as the frame names it. */
@@ -52,6 +52,8 @@ export interface ShemClientShape {
   readonly cancel: (receipt: Receipt) => Effect.Effect<Cancelled, ShemError>
   /** A timed call dropped before it fires: whether it was. */
   readonly cancelTimer: (timer: TimerRef) => Effect.Effect<TimerCancelled, ShemError>
+  /** The application behind `shem serve` or `dev` stopped and started again (C31); unsupported elsewhere. */
+  readonly restart: () => Effect.Effect<Restarted, ShemError>
 }
 
 export class ShemClient extends Context.Service<ShemClient, ShemClientShape>()("shem-console/ShemClient") {}
@@ -176,7 +178,19 @@ export const make = (options: HttpOptions): ShemClientShape => {
     call: (type, key, method, argument) => json(Schema.Json, `/${segment(type)}/${segment(key)}/${segment(method)}`, argument),
     submit: (type, key, method, argument) => json(Receipt, `/${segment(type)}/${segment(key)}/${segment(method)}/receipts`, argument),
     cancel: (r) => json(Cancelled, `/${segment(r.actor.actor)}/${segment(r.actor.key)}/${segment(r.method)}/receipts/${segment(r.handle)}/cancel`, {}),
-    cancelTimer: (t) => json(TimerCancelled, `/${segment(t.actor.actor)}/${segment(t.actor.key)}/${segment(t.method)}/timers/${segment(t.timer)}/cancel`, {})
+    cancelTimer: (t) => json(TimerCancelled, `/${segment(t.actor.actor)}/${segment(t.actor.key)}/${segment(t.method)}/timers/${segment(t.timer)}/cancel`, {}),
+    restart: () => Effect.gen(function*() {
+      const response = yield* request(RESTART_PATH, "application/json", undefined, { crash: false })
+      const text = yield* Effect.promise(() => response.text().catch(() => ""))
+      // (as `shem restart` reads it: an answer without the route's header is not a serve or dev's)
+      if (response.headers.get(RESTART_HEADER) !== "1") return yield* new ShemError({ kind: "unsupported", status: response.status, message: copy.client.noRestart(options.connection.url) })
+      if (response.status !== 200) {
+        let detail: string | undefined
+        try { const b = JSON.parse(text) as { unavailable?: { reason?: { detail?: unknown } } }; detail = typeof b.unavailable?.reason?.detail === "string" ? b.unavailable.reason.detail : undefined } catch { /* said */ }
+        return yield* new ShemError({ kind: kindOf(response.status), status: response.status, message: detail ?? said(text) })
+      }
+      return yield* Schema.decodeUnknownEffect(Restarted)(JSON.parse(text)).pipe(Effect.mapError((issue) => new ShemError({ kind: "bad-answer", status: 200, message: firstLine(issue) })))
+    })
   }
 }
 
@@ -213,7 +227,8 @@ export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegi
     call: (type, key, method, argument) => client.call(type, key, method, argument).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     submit: (type, key, method, argument) => client.submit(type, key, method, argument).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     cancel: (receipt) => client.cancel(receipt).pipe(Effect.tap(() => ok), Effect.tapError(met)),
-    cancelTimer: (timer) => client.cancelTimer(timer).pipe(Effect.tap(() => ok), Effect.tapError(met))
+    cancelTimer: (timer) => client.cancelTimer(timer).pipe(Effect.tap(() => ok), Effect.tapError(met)),
+    restart: () => client.restart().pipe(Effect.tap(() => ok), Effect.tapError(met))
   }
 }
 

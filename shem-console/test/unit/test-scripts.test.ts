@@ -2,6 +2,7 @@
 // (test/tiers.mjs) are in the order the ticket gives; every tier has its planted file; and the TUI tier's runner lists
 // every `*.frames.ts` file under test/system/tui/.
 import { assert, describe, it } from "@effect/vitest"
+import { spawnSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 // @ts-expect-error (a plain .mjs module, no types)
@@ -33,6 +34,18 @@ describe("the test scripts", () => {
     assert.match(tiers[2]!.command, /SHEM_CONSOLE_BROWSER=firefox/)
     assert.match(tiers[3]!.command, /SHEM_CONSOLE_BROWSER=webkit/)
     assert.match(tiers[4]!.command, /run\.mjs --timing/)
+  })
+
+  it("npm run golem refuses to start without SHEM_CONSOLE_GOLEM_OK=1, naming tickets 106 and 109 (decision 1021)", () => {
+    assert.strictEqual(scripts.golem, "node test/golem/run.mjs")
+    const env = { ...process.env }
+    delete env.SHEM_CONSOLE_GOLEM_OK
+    const r = spawnSync(process.execPath, [join(PACKAGE, "test", "golem", "run.mjs")], { cwd: PACKAGE, env, encoding: "utf8", timeout: 30_000 })
+    assert.strictEqual(r.status, 3, r.stderr)
+    assert.match(r.stderr, /refused: set SHEM_CONSOLE_GOLEM_OK=1/)
+    assert.match(r.stderr, /tickets 106 and 109/)
+    assert.strictEqual(r.stdout, "", "nothing started")
+    assert.isFalse((TEST as Array<Tier>).concat(PROPERTIES as Array<Tier>).some((t) => /golem/.test(t.command)), "no tier runs it")
   })
 
   it("every tier has its planted file", () => {

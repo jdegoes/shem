@@ -10,22 +10,12 @@ import { copy } from "../../../src/core/copy.ts"
 import { clientLayer } from "../../../src/tui/main.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 import { HarnessTui } from "../../harness/tui.ts"
-import { type BarFacts, QUERY_WALK } from "../core-query.ts"
+import { type BarFacts, QUERY_WALK, screenOfFrame as screenOf } from "../core-query.ts"
 
 const mount = (props: unknown) => OpenTuiTest.mount(HarnessTui as any, props as any, { width: 120, height: 40 }) as Effect.Effect<OpenTuiTest.MountedApp<any, any, any>, never, Scope.Scope>
 let dev: Dev
 beforeAll(async () => { dev = await startDev({ gated: true }) }, 90_000)
 afterAll(async () => { await dev?.stop() }, 30_000)
-
-/** The screen's fields, as the bare view prints them (a line each, `field: <json>`), read back from the frame. */
-const screenOf = (frame: string): Partial<Record<keyof BarFacts, unknown>> => {
-  const out: Record<string, unknown> = {}
-  for (const line of frame.split("\n")) {
-    const m = /^\s*(text|error|completion|count|where|gold|unserved|rows|placeholder): (.*?)\s*$/.exec(line)
-    if (m !== null && !(m[1]! in out)) { try { out[m[1]!] = JSON.parse(m[2]!) } catch { out[m[1]!] = m[2] } }
-  }
-  return out
-}
 
 test("types, completes and fixes a query; the error points at its token; the one-page note is shown", async () => {
   await Effect.runPromise(Effect.gen(function*() {

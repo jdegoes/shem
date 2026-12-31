@@ -112,6 +112,34 @@ exports[`Events at 80×24 in 256 colours 1`] = `
 "
 `;
 
+exports[`Overview at 80×24 in 256 colours 1`] = `
+"  shem console   local   ● live   ● connected                                   
+ : view   a agent   q quit                                                      
+ local › Overview                                                               
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ Overview is not drawn in the terminal yet (ticket 344): the web console has …│
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+                                                                                
+"
+`;
+
 exports[`Actors at 140×40 in 256 colours 1`] = `
 "  shem console   local   ● live   ● connected                                                                                               
  j k move   enter open   g G first, last   n show new   : view   a agent   q quit                                                           
@@ -251,6 +279,50 @@ exports[`Events at 140×40 in 256 colours 1`] = `
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │● live   showing 0 of 0                                                                                                                   │
 │Waiting for the first event. Each call appears here as it is delivered.                                                                   │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                                                                                                                            
+"
+`;
+
+exports[`Overview at 140×40 in 256 colours 1`] = `
+"  shem console   local   ● live   ● connected                                                                                               
+ : view   a agent   q quit                                                                                                                  
+ local › Overview                                                                                                                           
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Overview is not drawn in the terminal yet (ticket 344): the web console has it.                                                          │
+│                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │

@@ -1,14 +1,14 @@
 ---
 id: 199
 title: "Console core: the query language (C6)"
-state: open
+state: closed
 kind: feature
 area: [console, console-tui]
 assignee: console-core-query
 created: 2026-12-27
 updated: 2026-12-31
 decisions: [784, 915, 916, 948]
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -88,3 +88,13 @@ and `completion`.
   it; the website's `npm test` passed on main at 683993d8d (42 pages and
   llms.txt, 0 broken links), so this ticket's docs build and link. (Still open
   for its parity scenario.)
+- 2026-12-31: closed. The pair is a parity scenario:
+  `test/system/parity.test.ts`'s `describe("parity: the query language
+  (#199)")` opens the harness's QueryBar at the same queries
+  (`QUERY_PAIR` in `test/system/core-query.ts`: one that matches, one that
+  matches nothing, one malformed) in the real web UI and the real TUI, and
+  compares the rows matched by actor key, the error and the caret under
+  its token, the count, the one-page note and the placeholder
+  (`queryDifferences`). The harness's rows now carry each actor's key. It
+  fails on two planted mismatches on the web: the caret moved off its
+  token, and a matched row's turn drawn as 999.

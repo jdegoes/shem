@@ -11,7 +11,7 @@ import { mark, statuses } from "./tokens.ts"
 
 export const copy = {
   product: "shem console",
-  screens: { actors: "Actors", events: "Events", ofType: (type: string) => `Actors: ${type}` },
+  screens: { actors: "Actors", events: "Events", overview: "Overview", ofType: (type: string) => `Actors: ${type}` },
   tabs: { state: "State", events: "Events" },
   live: { live: mark("live"), paused: mark("tailPaused") },
   connection: { connecting: mark("connecting"), connected: mark("connected"), lost: mark("lost") },
@@ -67,11 +67,44 @@ export const copy = {
     detail: [["1", "State"], ["2", "Events"], ["R", "refresh"], ["esc", "back"]] as const,
     gallery: [["]", "next page"], ["[", "previous"], ["tab", "table or tree"]] as const,
     tail: [["p", "pause"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const,
-    tailPaused: [["p", "resume"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const
+    tailPaused: [["p", "resume"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const,
+    overview: [["j k", "move"], ["enter", "open defect"], ["R", "refresh"], ["esc", "back"]] as const
+  },
+  overview: {
+    headline: (total: string, connection: string) => `${total} actors on ${connection}`,
+    empty: (type: string) => `No actors yet. Call one: shem call ${type} '<argument>' <method>`,
+    types: {
+      title: "By type",
+      loading: "Counting actors…",
+      failed: (why: string) => `The actors could not be counted: ${why}`,
+      capped: "Past 10 000 actors: counted no further, so no count is shown.",
+      unsupported: (why: string) => `This provider does not list its actors here: ${why}`
+    },
+    status: { title: "Status", notServed: "Status is not served here yet: Shem reports no actor status, so these are today's counts only." },
+    checks: { title: "Checks firing", notServed: "Checks are not served here: no checks engine runs on this connection yet." },
+    defects: {
+      title: "Recent defects",
+      columns: ["TIME", "ACTOR", "KEY", "METHOD", "END"] as const,
+      none: "No defect since Overview opened. Shem keeps no journal here, so earlier ones are not shown.",
+      since: "Since Overview opened, newest first; a crash ends its call interrupted, so those are listed too. Shem keeps no journal here, so earlier ones are not shown.",
+      lost: (why: string) => `The events stream is not heard, so new defects are not shown: ${why}`
+    },
+    version: { title: "Version", notServed: "The version is not served here yet: Shem does not report the code revision each actor ran." },
+    restart: {
+      title: "Restart",
+      offer: "Stop the application behind shem serve or dev and start it again over what it kept.",
+      confirm: (connection: string) => `Restart the application on ${connection}? Calls in flight end interrupted.`,
+      running: "Restarting…",
+      done: (ms: number | null) => ms === null ? "Restarted." : `Restarted in ${ms} ms.`,
+      failed: (why: string) => `The restart failed: ${why}`,
+      button: "Restart",
+      confirmButton: "Restart now",
+      cancel: "Cancel"
+    }
   },
   palette: {
     prompt: ":",
-    unknown: (word: string) => `no view "${word}": actors, actors <type> or events`
+    unknown: (word: string) => `no view "${word}": overview, actors, actors <type> or events`
   },
   none: "—",
   end: (tag: string | undefined) => (tag === undefined ? "—" : tag === "result" ? mark("ok") : tag === "error" || tag === "defect" || tag === "interrupted" ? mark(tag) : tag),
@@ -284,6 +317,7 @@ export const copy = {
   /** What the client says of an answer it could not read (a screen shows it through `failed`). */
   client: {
     notJson: (text: string) => `not JSON: ${text}`,
+    noRestart: (url: string) => `${url} is not a shem serve or dev: a deployment has no restart route`,
     streamLost: (why: string) => `the events stream was lost: ${why}`,
     notAnEvent: (why: string) => `an events line that is no event: ${why}`,
     writesOff: (url: string) => `${url} is read-only here (--read-only): writes are off, and none is sent`,
@@ -452,6 +486,7 @@ export const copy = {
       none: "Neither has a connection yet; the first you open is saved there, its token never.",
       several: (n: number) => `${n} are saved and none was opened last: give one with --connection <name>.`,
       noConnection: (name: string) => `No saved connection is named "${name}", so the link is not opened.`
-    }
+    },
+    overviewPending: "Overview is not drawn in the terminal yet (ticket 344): the web console has it."
   }
 } as const

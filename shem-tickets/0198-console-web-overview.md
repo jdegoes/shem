@@ -1,13 +1,13 @@
 ---
 id: 198
 title: "Console web: Overview (C4)"
-state: open
+state: blocked
 kind: feature
 area: [console-web]
-assignee: unassigned
+assignee: console-web-frame
 created: 2026-12-27
-updated: 2026-12-30
-decisions: [784, 915, 916]
+updated: 2026-12-31
+decisions: [784, 915, 916, 1020, 1021]
 resolution: null
 closed_by: null
 ---
@@ -75,3 +75,55 @@ showing production's values when nothing matched.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-30: Built (decision 1020). The core is `src/core/overview.ts`
+  (Logic, the `RestartApplication` Command, the cards as data); the web
+  view is `WebOverview` in `src/web/views.ts`; the client gains
+  `restart()`, and the backend forwards the `shem-restart` header.
+- 2026-12-30: Degraded, each tested in that state: status is "not
+  served" (#250); the check cards are absent, and the Checks card says
+  so (#277); the version card is "not served" (#258); recent defects
+  are only those heard since Overview opened (no journal, #240). Gains
+  are `it.todo` in `describe("status")` and `describe("check cards")`.
+- 2026-12-30: Recent defects list calls ended `interrupted` as well as
+  `defect`: Shem ends a crashed call interrupted (decision 636), and its
+  events say nothing more, so a cancelled call is listed too, by its end
+  word. A cause on the end wire (#249) would tell them apart.
+- 2026-12-30: Not run: the `npm run properties` check on a throwaway
+  Golem server through `code/shem-golem`'s harness. This build ran
+  under a rule of no Golem server, so Golem's 501 with `instead` is
+  played by the capability stub's `shem-golem-past-cap` table, whose
+  answer is shem-golem's own (`tooMany("actors")`, 10 000 agents). That
+  check is left for a run where a Golem server may be started.
+- 2026-12-30: The terminal's Overview is #344's; until then the TUI
+  says so on `/overview`. Parity with #344 is #334's.
+- 2026-12-31: reopened. A Done-when item was not run: the Golem-server
+  check. It is now `test/golem/overview.test.ts`, run by `npm run golem`
+  (`test/golem/run.mjs`) on a throwaway server of `code/shem-golem`'s
+  harness (`scripts/golem-server.mjs --deploy`). The test makes 10 001
+  counters through the router, checks `GET /counter` answers 501 with
+  `instead`, then opens Overview on it. Run 1798694237 (unlocked,
+  `SHEM_GOLEM_KEEP_LOG` set, its exit code captured directly) exited 1.
+  After 500 to 1000 counters the server reached 127.9 of 128 GiB usable
+  in about 100 s. Golem trapped the ephemeral routers' invocations with
+  "Component trapped: Out of memory", and a counter's request got 502
+  `INTERNAL_AGENT_EXECUTION_FAILED` (G60, ticket 109, on top of G58's
+  idle agents, ticket 106). Evidence:
+  `code/shem-golem/evidence/console-overview/` (`run-1798694237.txt.gz`,
+  `server-1798694237.log.gz`, `server-oom-lines-1798694237.log.gz`,
+  `rss-1798694237.log.gz`).
+- 2026-12-31: blocked on tickets 106 and 109 (decision 1021). The check
+  is expected to fail until both are fixed, so it is not a tier of `npm
+  run properties`. `npm run golem` refuses to start without
+  `SHEM_CONSOLE_GOLEM_OK=1` (exit 3). While it runs, it stops the
+  server and everything under it, by PID, once their RSS passes
+  `SHEM_CONSOLE_GOLEM_RSS_GB` (32 by default), and exits 4. A unit test
+  covers the refusal (`test/unit/test-scripts.test.ts`), and a planted
+  load covers the guard (`test/integration/golem-guard.test.ts`). The
+  integration tier keeps the stub's coverage of the 501. Nothing stubs
+  Golem in this check.
+- 2026-12-31: merged with #339's terminal frame. The TUI's Overview line
+  is inside the list panel, and Overview shows no keys of the hidden
+  list.

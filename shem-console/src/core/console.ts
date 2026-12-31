@@ -27,7 +27,7 @@ import { WriteAction } from "./actor-list.ts"
 
 export { isFloor, Screen } from "./screen.ts"
 
-export const View = Schema.Literals(["actors", "events"])
+export const View = Schema.Literals(["actors", "events", "overview"])
 export type View = typeof View.Type
 
 export const Menu = Schema.Literals(["user", "more"])
@@ -127,7 +127,8 @@ export const screenLabelOf = (screen: Screen): string =>
     Actors: () => copy.screens.actors,
     ActorsOfType: ({ type }) => copy.screens.ofType(type),
     Actor: ({ type, key, compare }) => compare === undefined ? `${type} ${key}` : copy.compare.title(type, key, compare),
-    Events: () => copy.screens.events
+    Events: () => copy.screens.events,
+    Overview: () => copy.screens.overview
   })
 
 /** The breadcrumb's parts for the screen shown. */
@@ -136,7 +137,8 @@ export const crumbsOf = (model: ConsoleModel, tab?: string): ReadonlyArray<strin
     Actors: () => [model.connection, copy.screens.actors],
     ActorsOfType: ({ type }) => [model.connection, copy.screens.actors, type],
     Actor: ({ type, key, compare }) => [model.connection, type, key, ...(compare === undefined ? [] : [copy.compare.with(compare)]), ...(tab === undefined ? [] : [tab])],
-    Events: () => [model.connection, copy.screens.events]
+    Events: () => [model.connection, copy.screens.events],
+    Overview: () => [model.connection, copy.screens.overview]
   })
 
 /** The breadcrumb of the screen shown, cut to `width`. */
@@ -171,6 +173,8 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
         if (same && model.stack.length === 1) return { ...model, palette: null, note: null, menu: null }
         return moved(model, [same ? model.stack[0]! : floor], "push")
       }
+      if (message.view === "overview")
+        return top(model)._tag === "Overview" ? { ...model, palette: null, note: null, menu: null } : push(model, Screen.Overview())
       return top(model)._tag === "Events" ? { ...model, palette: null, note: null, menu: null } : push(model, Screen.Events())
     }
     case "RequestedBack":
@@ -187,9 +191,9 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
     case "SubmittedPalette": {
       if (model.palette === null) return model
       const [word = "", type, ...rest] = model.palette.trim().replace(/^:/, "").split(/\s+/)
-      if (word === "events" && type === undefined) return reduce(model, ConsoleMessage.RequestedView({ view: word }))
+      if ((word === "events" || word === "overview") && type === undefined) return reduce(model, ConsoleMessage.RequestedView({ view: word }))
       if (word === "actors" && rest.length === 0) return reduce(model, ConsoleMessage.RequestedView(type === undefined ? { view: word } : { view: word, type }))
-      if (word === "actors" || word === "events") return { ...model, palette: null, note: copy.palette.unknown(model.palette.trim()) }
+      if (word === "actors" || word === "events" || word === "overview") return { ...model, palette: null, note: copy.palette.unknown(model.palette.trim()) }
       return { ...model, palette: null, note: copy.palette.unknown(word) }
     }
     case "Resized":

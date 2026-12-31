@@ -19,11 +19,17 @@ const failureOf = async (plant: string | undefined, steps: ReadonlyArray<string>
   } catch (e) { return (e as Error).message } finally { await walk?.close() }
 }
 
-/** Once the console has drawn, run `body` (a function's source) in the page. */
-const whenDrawn = (body: string) => `
+/** As the console first draws `selector` (default: anything), run `body` (a function's source) in the page: in the
+ *  same task as the draw, so no read of the drawn page can come before the plant (ticket 411). */
+const whenDrawn = (body: string, selector = "#console > *") => `
   window.addEventListener("DOMContentLoaded", () => {
-    const go = () => document.querySelector("#console > *") ? (${body})() : setTimeout(go, 20)
-    go()
+    const root = document.querySelector("#console")
+    // (a page without the console: on Firefox the script also runs in one, and planting there is a page error)
+    if (root === null) return
+    const there = () => document.querySelector(${JSON.stringify(selector)}) !== null
+    if (there()) return (${body})()
+    const drawn = new MutationObserver(() => { if (there()) { drawn.disconnect(); (${body})() } })
+    drawn.observe(root, { childList: true, subtree: true })
   })`
 
 describe("the walk helper", () => {
@@ -36,13 +42,21 @@ describe("the walk helper", () => {
     assert.match(await failureOf(plant, ["j"]) ?? "", /dead controls: button "Retry everything"/)
   }, 120_000)
 
+  it("a planted dead control fails the walk when every answer reaches the page late (#411)", async () => {
+    // (each answer held 300 ms in the page, after the network: the page is still loading while the network is idle,
+    // as a loaded runner's is; a probe that read it then found no control yet, or saw a read's answer as a click's)
+    const late = `const f = window.fetch; window.fetch = (...a) => f(...a).then((r) => new Promise((go) => setTimeout(() => go(r), 300)))`
+    const plant = `${late}\n${whenDrawn(`() => { const b = document.createElement("button"); b.textContent = "Retry everything"; document.body.prepend(b) }`)}`
+    assert.match(await failureOf(plant, ["j"]) ?? "", /dead controls: button "Retry everything"/)
+  }, 120_000)
+
   it("a page error fails the walk", async () => {
     const plant = `window.addEventListener("keydown", (e) => { if (e.key === "j") setTimeout(() => { throw new Error("a planted page error") }) })`
     assert.match(await failureOf(plant, ["j"]) ?? "", /a page error: a planted page error/)
   }, 120_000)
 
   it("an axe violation fails the walk", async () => {
-    const plant = whenDrawn(`() => { const i = document.createElement("img"); i.src = "data:image/gif;base64,R0lGODlhAQABAAAAACw="; i.width = 20; i.height = 20; document.querySelector("main").append(i) }`)
+    const plant = whenDrawn(`() => { const i = document.createElement("img"); i.src = "data:image/gif;base64,R0lGODlhAQABAAAAACw="; i.width = 20; i.height = 20; document.querySelector("main").append(i) }`, "main")
     assert.match(await failureOf(plant, []) ?? "", /axe: image-alt/)
   }, 120_000)
 

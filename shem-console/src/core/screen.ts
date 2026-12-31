@@ -35,7 +35,9 @@ export const Screen = UiSchema.TaggedEnum({
   ActorsOfType: { type: Schema.String, view: Schema.optional(ListView) },
   /** One actor, on its `tab` (the State tab when none is named); with `compare`, beside another actor of its type. */
   Actor: { type: Schema.String, key: Schema.String, tab: Schema.optional(Tab), compare: Schema.optional(Schema.String) },
-  Events: {}
+  Events: {},
+  /** The connection at a glance (C4, ticket 198). */
+  Overview: {}
 })
 export type Screen = typeof Screen.Type
 

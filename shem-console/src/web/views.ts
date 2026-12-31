@@ -14,11 +14,12 @@ import { agentPanelOf, connectionChipOf, foldOf, layoutOf, liveOf, PANE, type Si
 import { historyOp, linkOf } from "../core/routes.ts"
 import { copy } from "../core/copy.ts"
 import { EventTailLogic } from "../core/event-tail.ts"
+import { overviewHints, OverviewLogic, OverviewMessage, overviewScreen } from "../core/overview.ts"
 import { CompareLogic, compareScreen } from "../core/compare.ts"
 import { listViewOf, type ListView } from "../core/screen.ts"
 import { viewLink, viewsOn } from "../core/saved-views.ts"
 import type { WriteAction } from "../core/actor-list.ts"
-import { chromeKeys, compareKeys, detailKeys, frameKeys, type HostKeys, keyTable, listKeys, pauseKeys, stateKeys, tailKeys } from "../core/keys.ts"
+import { chromeKeys, compareKeys, detailKeys, frameKeys, type HostKeys, keyTable, listKeys, overviewKeys, pauseKeys, stateKeys, tailKeys } from "../core/keys.ts"
 import { frame } from "../core/tokens.ts"
 import { actorsScreen, connectionWord, detailScreen, type Table, tailScreen } from "../core/screens.ts"
 
@@ -93,7 +94,9 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
           return h.td.attrs(title === null ? {} : { title }).class(cls(j)).children(c)
         })))))
     const q = s.query
-    return h.section.attrs({ "aria-label": label, ...hidden }).class("actors").children(
+    // (aria-busy while the first read is out: the page says it is still loading, which the walks wait on, ticket 411)
+    const busy = model.loaded ? {} : { "aria-busy": "true" as const }
+    return h.section.attrs({ "aria-label": label, ...busy, ...hidden }).class("actors").children(
       h.div.class("qbar").children(
         h.form.attrs({ role: "search" }).class("qbox", q.error !== null && "err").on("submit", WebListMessage.LeftField()).children(
           h.label.class("slash").children(h.kbd("/"), h.span.class("sr").children(L.queryField)),
@@ -136,6 +139,51 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
   }
 })
 
+/** Overview (C4): its cards, each from its own source, each saying alone what it lacks. */
+export const WebOverview = Html.component(OverviewLogic).make({
+  subscriptions: ({ props, model }) => [props.active && model.restart.state !== "confirm" && HtmlSubscription.shortcuts(keyTable(overviewKeys, webKeys))],
+  view: (h, model) => {
+    const types = h.props.types
+    const counts = h.queries.counts
+    const s = overviewScreen({
+      model, props: { connection: h.props.connection, url: h.props.url, types },
+      counts: counts._tag === "Success" ? counts.value : counts._tag === "Failure" ? "failed" : "loading",
+      failure: counts._tag === "Failure" ? String(counts.cause) : undefined
+    })
+    const card = (c: { readonly id: string; readonly title: string; readonly note: string | null; readonly tone: string | null }, ...body: ReadonlyArray<unknown>) =>
+      h.section.key(c.id).attr("data-card", c.id).attr("aria-label", c.title).class("card").children(
+        h.h3.children(c.title),
+        c.note === null ? null : h.p.attr("role", "status").class("cardnote", c.tone !== null && `t-${c.tone}`).children(c.note),
+        ...(body as Array<never>))
+    return h.section.attrs({ "aria-label": copy.screens.overview }).class("overview").children(
+      h.h2.class("headline").children(s.headline),
+      s.empty === null ? null : h.p.attr("role", "status").class("placeholder").children(h.code(s.empty)),
+      h.div.class("cards").children(
+        card(s.types, s.types.rows.length === 0 ? null : h.table.attrs({ "aria-label": s.types.title }).class("grid").children(
+          h.tbody(s.types.rows.map((r) => h.tr.key(r.type).attr("data-type", r.type).children(
+            h.td(link(h, linkOf({ connection: h.props.connection, screen: Screen.ActorsOfType({ type: r.type }) }), OverviewMessage.RequestedType({ type: r.type })).children(r.type)),
+            h.td.class("num").children(r.count)))))),
+        card(s.status),
+        card(s.checks),
+        card(s.defects, s.defects.rows.length === 0 ? null : h.table.attr("aria-rowcount", String(s.defects.rows.length)).attrs({ role: "grid", "aria-label": s.defects.title }).class("grid").children(
+          h.thead(h.tr(s.defects.columns.map((c) => h.th.attr("scope", "col").children(c)))),
+          h.tbody(s.defects.rows.map((r, i) => h.tr.key(`${i}`).attrs({ "data-row": `${r.actor} ${r.key}`, "aria-selected": r.selected ? "true" : "false" })
+            .on("click", OverviewMessage.MovedCursor({ by: i - model.cursor }))
+            .children(h.td(r.time), h.td(r.actor), h.td.class("id").children(r.key), h.td(r.method), h.td(r.end)))))),
+        card(s.version),
+        s.restart === null ? null : card(s.restart,
+          h.p.class("command").children(h.code(s.restart.command)),
+          s.restart.state === "confirm"
+            ? h.div.class("actions").children(
+              button(h, OverviewMessage.ConfirmedRestart()).attr("autofocus", "").class("primary").children(s.restart.buttons.confirm),
+              button(h, OverviewMessage.CancelledRestart()).children(s.restart.buttons.cancel))
+            : h.div.class("actions").children(
+              button(h, OverviewMessage.RequestedRestart()).attrs(s.restart.state === "running" ? { disabled: "" } : {}).children(s.restart.buttons.offer)))
+      )
+    )
+  }
+})
+
 export const WebEventTail = Html.component(EventTailLogic).make({
   subscriptions: ({ props }) => [props.active && HtmlSubscription.shortcuts(keyTable(tailKeys, webKeys))],
   view: (h, model) => {
@@ -155,7 +203,8 @@ export const WebActorDetail = Html.component(ActorDetailLogic).make({
   ],
   view: (h, model) => {
     const s = detailScreen(h.props, model, h.queries.detail)
-    return h.section.attrs({ "aria-label": s.title }).children(
+    const reading = h.queries.detail === undefined || h.queries.detail._tag === "Initial"
+    return h.section.attrs({ "aria-label": s.title, ...(reading ? { "aria-busy": "true" } : {}) }).children(
       // (the type's name in the display face, the key, an identifier, in mono)
       h.div.class("detail-head").children(
         h.h2.attr("title", `${h.props.type} ${h.props.key}`).class("title").children(h.span.class("type").children(h.props.type), " ", h.span.class("id").children(h.props.key)),
@@ -311,11 +360,11 @@ export const WebConsole = Html.component(ConsoleLogic, {
       counts: countsOf(h.queries.counts),
       jobs: model.jobs,
       current: screen._tag === "Actors" ? { view: "actors" } : screen._tag === "ActorsOfType" ? { view: "actors", type: screen.type }
-        : screen._tag === "Actor" ? { view: "actor", type: screen.type } : { view: "events" }
-    }).filter((e) => e.section !== "overview")
+        : screen._tag === "Actor" ? { view: "actor", type: screen.type } : screen._tag === "Overview" ? { view: "overview" } : { view: "events" }
+    })
 
     const split = screen._tag === "Actor" && layoutOf({ width: model.width, full: model.full }) === "split"
-    const keys = screen._tag === "Actor" ? copy.keys.detail : screen._tag === "Events" ? copy.keys.tail : copy.keys.list
+    const keys = screen._tag === "Actor" ? copy.keys.detail : screen._tag === "Events" ? copy.keys.tail : screen._tag === "Overview" ? overviewHints : copy.keys.list
     const shareClass = `pane-${Math.round(model.pane * 100)}`
 
     return h.div.class("frame", fold.narrow && "narrow", !model.sidebar && "nosidebar", model.agent && "agent-open").children(
@@ -342,7 +391,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
       ),
       h.div.class("body").children(
         model.sidebar
-          ? h.aside.attr("aria-label", F.sidebar).class("sidebar").children(
+          ? h.aside.attrs({ "aria-label": F.sidebar, ...(countsOf(h.queries.counts) === "loading" ? { "aria-busy": "true" } : {}) }).class("sidebar").children(
             h.nav(h.ul(sidebar.map((e) => entry(h, e, to)))),
             // (the connection's saved views, each a link to its list: C7)
             h.nav.attr("aria-label", copy.web.views.section).class("views").children(
@@ -391,6 +440,10 @@ export const WebConsole = Html.component(ConsoleLogic, {
               onEmit: { ChangedTab: ({ tab }: { readonly tab: "state" | "events" }) => ConsoleMessage.ChangedTab({ tab }) }
             }))
             : null,
+          screen._tag === "Overview"
+            ? WebOverview(h, { key: `overview:${model.connection}`, props: { connection: model.connection, url: info.url, types: info.types, active: model.palette === null, rows, width: model.width },
+              onEmit: { ...onOpen, OpenedType: ({ type }: { readonly type: string }) => ConsoleMessage.RequestedView({ view: "actors", type }) } })
+            : null,
           screen._tag === "Events"
             ? WebEventTail(h, { key: "events", props: { scope: {}, active: model.palette === null, rows, width: model.width }, onEmit: { ...onOpen, ...onPause } })
             : null
@@ -424,8 +477,8 @@ const entry = (h: Html.H<any>, e: SidebarEntry, to: (s: Screen) => string) => {
   const body = [h.span.class("label").children(e.label), e.badge === null ? null : h.span.class("count", e.tone !== null && `t-${e.tone}`).children(e.badge)]
   if (e.target === null)
     return h.li.key(e.id).attr("data-entry", e.id).children(h.span.attrs({ "aria-disabled": "true", title: e.note ?? "" }).class("nav", "off").children(...body))
-  const screen: Screen = e.target.view === "events" ? Screen.Events() : e.target.type === undefined ? Screen.Actors({}) : Screen.ActorsOfType({ type: e.target.type })
-  const message = e.target.view === "events" ? ConsoleMessage.RequestedView({ view: "events" })
+  const screen: Screen = e.target.view === "overview" ? Screen.Overview() : e.target.view === "events" ? Screen.Events() : e.target.type === undefined ? Screen.Actors({}) : Screen.ActorsOfType({ type: e.target.type })
+  const message = e.target.view === "overview" ? ConsoleMessage.RequestedView({ view: "overview" }) : e.target.view === "events" ? ConsoleMessage.RequestedView({ view: "events" })
     : e.target.type === undefined ? ConsoleMessage.RequestedView({ view: "actors" }) : ConsoleMessage.RequestedView({ view: "actors", type: e.target.type })
   // (the entry of the screen shown is marked, and no link: following it would change nothing)
   if (e.current) return h.li.key(e.id).attr("data-entry", e.id).class(e.sub && "sub").children(h.span.attr("aria-current", "page").class("nav", "on").children(...body))
@@ -440,6 +493,7 @@ const crumbTargets = (screen: Screen): ReadonlyArray<Screen | null> => {
     case "ActorsOfType": return [all, all, null]
     case "Actor": return [all, Screen.ActorsOfType({ type: screen.type }), null, null]
     case "Events": return [all, null]
+    case "Overview": return [all, null]
   }
 }
 
