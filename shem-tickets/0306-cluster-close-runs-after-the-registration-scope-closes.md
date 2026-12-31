@@ -1,14 +1,14 @@
 ---
 id: 306
 title: "Cluster: the close runs once its entities' registration scope has closed, so a defect then waits the whole termination timeout"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-28
-updated: 2026-12-28
-decisions: [481, 819, 866]
-resolution: null
+updated: 2026-12-31
+decisions: [481, 819, 866, 1048]
+resolution: done
 closed_by: null
 ---
 
@@ -68,3 +68,32 @@ Not part of ticket 118 F2, which lands with the three-term bound.
 ## Log
 
 - 2026-12-28: filed (the coordinator, after `f2fix-check2`).
+- 2026-12-31 (decision 1048, provisional): the reordering does not
+  remove the wait, so the third term stays (the Plan's step 4).
+  `repro-closing-order.mjs`, beside the finding, is `repro-closing.mjs`
+  with the registration in a scope of its own, forked from the layer's
+  scope before the close's finalizer is added (`ORDER=fork`), so the
+  close runs while the managers' scope is still open; `ORDER=before` is
+  the original order, and `CLOSE_MS` the close's own length. Measured
+  with effect 4.1.2 (`code/shem-cluster`'s), a 3 s termination timeout,
+  the handler dying 6 ms into the close:
+
+  | order | the close's own length | the close took | restarts logged |
+  | --- | --- | --- | --- |
+  | original | 100 ms | 3112 ms | 0 |
+  | original | 1000 ms | 4013 ms | 0 |
+  | forked | 100 ms | 3113 ms | 1 |
+  | forked | 400 ms | 3413 ms | 1 |
+  | forked | 700 ms | 716 ms | 2 |
+  | forked | 1000 ms | 1014 ms | 2 |
+
+  Forked, the defect's restart is forked into an open scope and runs,
+  but it first sleeps its delay (500 ms by the default policy). When
+  the close ends inside that delay, the managers' close interrupts the
+  restart, and the drain waits the whole timeout: the finding's first
+  case in place of its second. Only a close that outlasts the delay
+  avoids the wait, and Shem's close is usually far shorter. So the
+  reordering would trade one case of the third term for the other, and
+  it would let a restarted entity run turns during Shem's close, past
+  its deadline. Shem's code is left as it is; the close's bound keeps
+  its three terms (decision 819), and CB3 keeps checking them.
