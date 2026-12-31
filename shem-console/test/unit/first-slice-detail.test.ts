@@ -33,9 +33,9 @@ describe("first slice: the actor detail", () => {
       yield* play.expect(HtmlLocator.role("tab", { name: "1 State" })).toHaveAttribute("aria-selected", "true")
       // the State tab, raw: the state as its Schema encodes it
       yield* play.expect(Locator.text(/"sku": "tea"/)).toExist()
-      // tab: the Events tab, then back to State
-      yield* play.press("2")
-      yield* play.expect(HtmlLocator.role("tab", { name: "2 Events" })).toHaveAttribute("aria-selected", "true")
+      // tab: the Events tab (9 on the web since ticket 202, after the guide's eight), then back to State
+      yield* play.press("9")
+      yield* play.expect(HtmlLocator.role("tab", { name: "9 Events" })).toHaveAttribute("aria-selected", "true")
       yield* play.expect(Locator.text(/Waiting for the first event/)).toExist()
       yield* play.press("1")
       yield* play.expect(HtmlLocator.role("tab", { name: "1 State" })).toHaveAttribute("aria-selected", "true")

@@ -223,6 +223,30 @@ main.split table.actgrid th.c-key { width: auto; }
    flex column gives it that height, and the split's one row the same beside the detail) */
 main:not(.split) { display: flex; flex-direction: column; }
 main > section.actors { overflow-y: auto; overflow-x: hidden; flex: 1 1 auto; }
+/* (ticket 202: the actor detail's header, band, Golem ask and tab bodies) */
+section.actor { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
+.ad-title { display: flex; align-items: center; gap: var(--space-5); flex-wrap: wrap; width: 100%; min-width: 0; }
+.ad-acts { display: flex; gap: var(--space-3); margin-left: auto; flex-wrap: wrap; align-items: center; }
+.chip.detail-status { ${type("chip")} padding: var(--space-2) var(--space-4); border: 1px solid ${v("line2")}; border-radius: var(--radius-pill); }
+.chip .inspected { color: ${v("muted")}; }
+.icon-btn { background: none; border: 0; color: ${v("muted")}; cursor: pointer; font: 400 14px/1 var(--sans); }
+.btn.danger { color: ${v("rose")}; }
+.morewrap { position: relative; }
+.morewrap > summary { list-style: none; }
+.morewrap:not([open]) > .menu { display: none; }
+.morewrap > .menu { left: 0; right: auto; }
+.morewrap .menu [aria-disabled=true] { color: ${v("muted")}; cursor: default; }
+.ad-meta { display: flex; flex-wrap: wrap; gap: var(--space-8); margin: 0; width: 100%; }
+.ad-meta .m { display: flex; flex-direction: column; gap: var(--space-2); }
+.ad-meta dt { ${type("label")} text-transform: uppercase; color: ${v("muted")}; }
+.ad-meta dd { margin: 0; font: 500 13px/1.4 var(--mono); color: ${v("text")}; }
+.inspected-note { width: 100%; }
+.band { width: 100%; padding: var(--space-5) var(--space-6); border-radius: var(--radius-sm); border: 1px solid ${v("line2")}; }
+.band.t-rose { background: ${v("roseFill")}; } .band.t-gold { background: ${v("goldFill")}; }
+.tabs .cnt { margin-left: var(--space-3); color: ${v("muted")}; font: 500 11px/1 var(--mono); }
+.ask { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-8); background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-lg); max-width: 72ch; }
+.ask p { margin: 0; } .ask .eyebrow { ${type("label")} text-transform: uppercase; } .ask .muted { color: ${v("muted")}; }
+.ask .acts { display: flex; gap: var(--space-4); }
 .statusbar form { flex: 1; display: flex; }
 .statusbar label { flex: 1; display: flex; gap: var(--space-4); align-items: center; color: ${v("text")}; }
 .statusbar input { flex: 1; height: 20px; font: 500 12px/1 var(--mono); color: ${v("text")}; background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-key); padding: 0 var(--space-4); }

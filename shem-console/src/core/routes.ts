@@ -5,7 +5,9 @@
  *     /?connection=<name>                              the actor list
  *     /actors/<type>?connection=<name>                 the actors of one type
  *     /events?connection=<name>                        the events tail
- *     /actors/<type>/<key>?tab=events&connection=<name>  an actor, on a tab (none: State)
+ *     /actors/<type>/<key>?tab=events&connection=<name>  an actor, on a tab (none: State; ticket 202: any of the
+ *                                                       guide's, history, modes, invocations, timers, outbox, graph,
+ *                                                       agent, which the screen holds as `at`)
  *     /?q=<query>&cols=<path>,<path>&sort=<column>&connection=<name>   a list's view (ticket 200)
  *     /actors/<type>/<key>?compare=<other>&connection=<name>         two actors of a type, compared
  *
@@ -22,8 +24,8 @@
  * (`historyOp`).
  */
 import { Schema } from "effect"
-import { type Tab, TABS } from "./actor-detail.ts"
-import { isFloor, type ListView, Screen, SortColumn, viewOf, withView } from "./screen.ts"
+import { actorScreen, isFloor, type ListView, Screen, SortColumn, tabOfScreen, viewOf, withView } from "./screen.ts"
+import { AnyTab } from "./trouble.ts"
 import { copy } from "./copy.ts"
 import { ConnectionInfo } from "./domain.ts"
 
@@ -43,7 +45,11 @@ export const pathOf = (screen: Screen): string =>
 /** A route's link: its path and its query (its tab, when not State, and its connection). */
 export const linkOf = (route: Route): string => {
   const query = new URLSearchParams()
-  if (route.screen._tag === "Actor" && route.screen.tab !== undefined && route.screen.tab !== "state") query.set("tab", route.screen.tab)
+  if (route.screen._tag === "Actor") {
+    // (one `tab` in the link, whichever field holds it: `at` for the guide's other tabs, ticket 202)
+    const tab = tabOfScreen(route.screen)
+    if (tab !== "state") query.set("tab", tab)
+  }
   if (route.screen._tag === "Actor" && route.screen.compare !== undefined) query.set("compare", route.screen.compare)
   const view = route.screen._tag === "Actors" || route.screen._tag === "ActorsOfType" ? viewOf(route.screen.view) : undefined
   if (view?.q !== undefined) query.set("q", view.q)
@@ -78,11 +84,12 @@ export const readLink = (link: string | undefined): Link => {
     else if (parts.length === 2 && parts[0] === "actors") screen = withView(Screen.ActorsOfType({ type: decodeURIComponent(parts[1]!) }), viewIn(query, problems))
     else if (parts.length === 3 && parts[0] === "actors") {
       const tab = query.get("tab")
-      const known = tab !== null && (TABS as ReadonlyArray<string>).includes(tab)
+      const known = tab !== null && (AnyTab.literals as ReadonlyArray<string>).includes(tab)
       if (tab !== null && !known) problems.push(copy.routes.noTab(tab))
       const type = decodeURIComponent(parts[1]!), key = decodeURIComponent(parts[2]!)
       const compare = query.get("compare") ?? undefined
-      screen = Screen.Actor({ type, key, ...(known && tab !== "state" ? { tab: tab as Tab } : {}), ...(compare === undefined || compare === "" ? {} : { compare }) })
+      // (actorScreen: a tab of the guide's past State and Events is an `at` alone, so the pair never disagrees)
+      screen = actorScreen(type, key, known ? tab as AnyTab : "state", compare === undefined || compare === "" ? undefined : compare)
     } else problems.push(copy.routes.noView(path))
   } catch {
     // (a part that does not decode: the list)

@@ -167,14 +167,16 @@ const until = async (test: () => boolean, what: string, ms = 30_000) => {
 /** A page of the web console: its text, and each shown table (the list stays mounted, hidden, under a screen)'s column labels and rows' cells. */
 // (an actor opened beside its list, the web frame's split, #195: the screen is the actor's, so the list beside it is
 //  not read; the terminal's frame, #339, draws its own layout, and its parity is compared there)
+// (EXCLUDED UNTIL TICKET 347: the web detail's header status, ticket 202, an actor's status as inspected, idle or
+//  active, which the terminal's detail does not draw until #347 builds its header; decision 1106, provisional. When
+//  #347 lands, drop `.detail-status` from the selector below so the status word is compared again.)
 const read = (page: import("playwright").Page) => page.evaluate(() => ({
   text: [...(document.getElementById("console")?.children ?? [])].length === 0 ? "" : (() => {
     const root = document.getElementById("console")!
-    const beside = root.querySelector("main.split > section:not(.pane)") as HTMLElement | null
-    if (beside === null) return root.innerText
-    const was = beside.style.display
-    beside.style.display = "none"
-    try { return root.innerText } finally { beside.style.display = was }
+    const hidden = [...root.querySelectorAll("main.split > section:not(.pane), .detail-status")] as Array<HTMLElement>
+    const was = hidden.map((h) => h.style.display)
+    for (const h of hidden) h.style.display = "none"
+    try { return root.innerText } finally { hidden.forEach((h, i) => { h.style.display = was[i]! }) }
   })(),
   tables: [...document.querySelectorAll("table")].filter((t) => t.closest("[hidden]") === null && t.closest("main.split > section:not(.pane)") === null).map((t) => ({
     columns: [...t.querySelectorAll("thead th")].map((th) => (th as HTMLElement).innerText.trim()),

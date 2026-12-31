@@ -6,7 +6,10 @@
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
-import { ActorDetailLogic, ActorDetailMessage } from "../core/actor-detail.ts"
+import { ActorDetailLogic, ActorDetailMessage, type DetailAction, tabOf } from "../core/actor-detail.ts"
+import { actorScreenOf, detailHints } from "../core/actor-screen.ts"
+import { tabOfScreen } from "../core/screen.ts"
+import type { AnyTab } from "../core/trouble.ts"
 import { ActorListLogic, ActorListMessage } from "../core/actor-list.ts"
 import { ConsoleLogic, ConsoleMessage, crumbsOf, reduce, Screen, screenLabelOf, top } from "../core/console.ts"
 import type { ConnectionInfo } from "../core/domain.ts"
@@ -19,9 +22,9 @@ import { CompareLogic, compareScreen } from "../core/compare.ts"
 import { listViewOf, type ListView } from "../core/screen.ts"
 import { viewLink, viewsOn } from "../core/saved-views.ts"
 import type { WriteAction } from "../core/actor-list.ts"
-import { chromeKeys, compareKeys, detailKeys, frameKeys, type HostKeys, keyTable, listKeys, overviewKeys, pauseKeys, stateKeys, tailKeys } from "../core/keys.ts"
+import { actorKeys, askKeys, chromeKeys, compareKeys, frameKeys, type HostKeys, keyTable, listKeys, overviewKeys, pauseKeys, stateKeys, tailKeys } from "../core/keys.ts"
 import { frame } from "../core/tokens.ts"
-import { actorsScreen, connectionWord, detailScreen, type Table, tailScreen } from "../core/screens.ts"
+import { actorsScreen, connectionWord, type Table, tailScreen } from "../core/screens.ts"
 
 /** The browser's names for the core's keys (`KeyboardEvent.key`). */
 export const webKeys: HostKeys = {
@@ -31,7 +34,9 @@ export const webKeys: HostKeys = {
   space: { key: " " }, h: { key: "h" }, l: { key: "l" }, "]": { key: "]" }, "[": { key: "[" }, y: { key: "y" }, "-": { key: "-" },
   d: { key: "d" }, r: { key: "r" }, b: { key: "b" }, e: { key: "e" }, f: { key: "f" }, H: { key: "H" }, x: { key: "x" },
   c: { key: "c" }, "/": { key: "/" }, "*": { key: "*" }, u: { key: "u" },
-  ctrlK: { key: "k", ctrl: true }, F6: { key: "F6" }
+  ctrlK: { key: "k", ctrl: true }, F6: { key: "F6" },
+  // (ticket 202: the detail's digits past 2)
+  "3": { key: "3" }, "4": { key: "4" }, "5": { key: "5" }, "6": { key: "6" }, "7": { key: "7" }, "8": { key: "8" }, "9": { key: "9" }
 }
 
 const table = (h: Html.H<any>, t: Table, label: string) =>
@@ -207,27 +212,77 @@ export const WebEventTail = Html.component(EventTailLogic).make({
   }
 })
 
+/**
+ * The actor detail (guide §4; ticket 202): the core's `actorScreenOf` drawn. The Golem ask in place of everything
+ * until the agent is opened; else the header (status chip with its "as inspected" mark, the id with its copy button,
+ * the facts, the verbs and More, folding below 1200 px), the band that names its trouble, the guide's tabs and the
+ * tab shown.
+ */
 export const WebActorDetail = Html.component(ActorDetailLogic).make({
   subscriptions: ({ props, model }) => [
-    props.active && HtmlSubscription.shortcuts(keyTable(model.tab === "state" ? [...detailKeys, ...stateKeys] : detailKeys, webKeys))
+    props.active && HtmlSubscription.shortcuts(keyTable(model.gate === "ask" ? askKeys : tabOf(model) === "state" ? [...actorKeys, ...stateKeys] : actorKeys, webKeys))
   ],
   view: (h, model) => {
-    const s = detailScreen(h.props, model, h.queries.detail)
-    const reading = h.queries.detail === undefined || h.queries.detail._tag === "Initial"
-    return h.section.attrs({ "aria-label": s.title, ...(reading ? { "aria-busy": "true" } : {}) }).children(
-      // (the type's name in the display face, the key, an identifier, in mono)
+    const s = actorScreenOf({ ...h.props, px: h.props.width * 8 }, model, h.queries.detail, Date.now())
+    const reading = s.ask === null && s.placeholder === copy.detail.loading
+    const section = h.section.attrs({ "aria-label": s.title, ...(reading ? { "aria-busy": "true" } : {}) }).class("actor")
+    if (s.ask !== null) {
+      const K = s.ask
+      return section.children(h.div.attrs({ role: "dialog", "aria-label": K.head }).class("ask").children(
+        h.p.class("eyebrow").children(K.eyebrow),
+        h.h2.class("title").children(K.head),
+        h.p.children(K.text),
+        h.p.class("muted").children(K.why),
+        h.p.children(h.code.class("command").children(K.command)),
+        h.div.class("acts").children(
+          h.button.attrs({ type: "button" }).class("btn", "primary").on("click", ActorDetailMessage.AcceptedOpen()).children(K.open, " ", h.kbd(K.openKey)),
+          h.button.attrs({ type: "button" }).class("btn").on("click", ActorDetailMessage.DeclinedOpen()).children(K.back, " ", h.kbd(K.backKey)))))
+    }
+    const facts = s.fold ? s.facts.filter((f) => !f.folds) : s.facts
+    const folded = s.fold ? s.facts.filter((f) => f.folds) : []
+    const isCancel = (a: (typeof s.actions)[number]) => a.action === "cancel"
+    const verb = (a: (typeof s.actions)[number]) =>
+      h.button.key(a.action).attrs({ type: "button", "data-action": a.action }).class("btn", "sm", isCancel(a) && "danger")
+        .on("click", ActorDetailMessage.RequestedWrite({ action: a.action })).children(a.label, " ", h.kbd(a.key))
+    const body = s.body
+    return section.children(
       h.div.class("detail-head").children(
-        h.h2.attr("title", `${h.props.type} ${h.props.key}`).class("title").children(h.span.class("type").children(h.props.type), " ", h.span.class("id").children(h.props.key)),
-        ...s.facts.map((f) => h.span.class("fact").children(f))),
+        h.div.class("ad-title").children(
+          s.status === null ? null : h.span.attrs({ "data-status": s.status.status }).class("chip", "detail-status", `s-${s.status.status}`).children(
+            s.status.text, s.status.asInspected === null ? null : h.span.class("inspected").children(` · ${s.status.asInspected}`)),
+          // (the type's name in the display face, the key, an identifier, in mono)
+          h.h2.attr("title", s.title).class("title").children(h.span.class("type").children(h.props.type), " ", h.span.class("id").children(h.props.key)),
+          h.button.attrs({ type: "button", "aria-label": s.copyLabel, title: s.copyLabel, "data-copy": s.id }).class("icon-btn").on("click", ActorDetailMessage.RequestedCopy()).children("⧉"),
+          h.div.class("ad-acts").children(
+            ...(s.fold ? [] : s.actions.map(verb)),
+            h.details.class("morewrap").children(
+              h.summary.class("btn", "sm", "quiet").children(s.more.label, folded.length === 0 ? null : ` ⋯ ${folded.length}`),
+              h.div.attrs({ role: "menu" }).class("menu").children(
+                ...(s.fold ? s.actions.map(verb) : []),
+                ...folded.map((f) => h.p.key(f.id).class("fact").children(`${f.label} ${f.value}`)),
+                ...s.more.items.map((m) => h.button.key(m.id).attrs({ type: "button", role: "menuitem", ...(m.off === null ? {} : { disabled: "", title: m.off }) })
+                  .on("click", ActorDetailMessage.RequestedCopy()).children(m.label, m.key === null ? null : h.kbd(m.key))))))),
+        h.dl.class("ad-meta").children(...facts.map((f) => h.div.key(f.id).attr("data-fact", f.id).class("m").children(
+          h.dt.class("l").children(f.label), h.dd.class("v").children(f.value, f.note === null ? null : h.span.class("muted").children(` · ${f.note}`))))),
+        s.inspectedNote === null ? null : h.p.class("caption", "inspected-note").children(s.inspectedNote),
+        s.band === null ? null : h.div.attrs({ role: "status", "data-trouble": s.band.kind }).class("band", `t-${s.band.tone}`).children(s.band.text),
+        s.note === null ? null : h.p.attr("role", "status").class("note").children(s.note)),
       h.div.attrs({ role: "tablist" }).class("tabs").children(s.tabs.map((t) =>
-        h.button.attrs({ role: "tab", "aria-selected": t.selected ? "true" : "false", tabindex: t.selected ? "0" : "-1" })
-          .on("click", ActorDetailMessage.SelectedTab({ tab: t.tab })).children(t.label))),
-      model.tab === "state"
-        ? h.div.attr("role", "tabpanel").children(
-          s.placeholder !== null ? h.p.attr("role", "status").class("placeholder").children(s.placeholder)
-            : h.div(h.p.class("caption").children(s.caption ?? ""), h.pre.attr("aria-label", copy.tabs.state).class("state").children(s.lines.join("\n"))))
-        : h.div.attr("role", "tabpanel").children(
-          WebEventTail(h, { key: "tail", props: { scope: { actor: h.props.type, key: h.props.key }, active: h.props.active, rows: h.props.rows, width: h.props.width } }))
+        h.button.key(t.tab).attrs({ role: "tab", "aria-selected": t.selected ? "true" : "false", tabindex: t.selected ? "0" : "-1", "data-tab": t.tab })
+          .on("click", ActorDetailMessage.SelectedAnyTab({ tab: t.tab })).children(t.label, t.count === null ? null : h.span.class("cnt").children(t.count)))),
+      h.div.attr("role", "tabpanel").attr("data-tab", s.tab).children(
+        s.placeholder !== null || body === null ? h.p.attr("role", "status").class("placeholder").children(s.placeholder ?? "")
+          : body._tag === "State" ? h.div(h.p.class("caption").children(body.caption), h.pre.attr("aria-label", copy.tabs.state).class("state").children(body.lines.join("\n")))
+          : body._tag === "Events" ? WebEventTail(h, { key: "tail", props: { scope: { actor: h.props.type, key: h.props.key }, active: h.props.active, rows: h.props.rows, width: h.props.width } })
+          : body._tag === "NotHere" ? h.p.attr("role", "status").class("placeholder").children(body.text)
+          : body._tag === "Lines" ? (body.lines.length === 0 ? h.p.class("placeholder").children(body.empty) : h.pre.class("state").children(body.lines.join("\n")))
+          : h.div.children(h.p.class("caption").children(body.note), ...body.tables.map((t) => h.div.key(t.caption).children(
+            h.h3.class("navlabel").children(t.caption),
+            t.rows.length === 0 ? h.p.class("placeholder").children(t.empty)
+              : h.table.attrs({ "aria-label": t.caption }).class("grid").children(
+                h.thead(h.tr(t.columns.map((c) => h.th.attr("scope", "col").children(c)))),
+                h.tbody(t.rows.map((r) => h.tr.key(r.id).attrs({ "data-row": r.id, ...(r.focused ? { "aria-current": "true" } : {}) })
+                  .class(r.focused && "cursor", r.late && "t-gold").children(r.cells.map((c) => h.td(c))))))))))
     )
   }
 })
@@ -346,7 +401,8 @@ export const WebConsole = Html.component(ConsoleLogic, {
     const F = copy.web.frame
 
     // (the breadcrumb: each part but the last a link, to the list it names)
-    const parts = crumbsOf(model)
+    // (an actor's breadcrumb ends with the tab it shows, guide §4)
+    const parts = crumbsOf(model, screen._tag === "Actor" && screen.compare === undefined ? copy.tabs[tabOfScreen(screen)] : undefined)
     const partLinks: ReadonlyArray<Screen | null> = crumbTargets(screen)
     const crumbs = h.nav.attr("aria-label", F.breadcrumb).class("crumbs").children(
       h.ol(parts.map((p, i) => {
@@ -375,7 +431,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
     })
 
     const split = screen._tag === "Actor" && layoutOf({ width: model.width, full: model.full }) === "split"
-    const keys = screen._tag === "Actor" ? copy.keys.detail : screen._tag === "Events" ? copy.keys.tail : screen._tag === "Overview" ? overviewHints : copy.keys.list
+    const keys = screen._tag === "Actor" ? detailHints(true) : screen._tag === "Events" ? copy.keys.tail : screen._tag === "Overview" ? overviewHints : copy.keys.list
     const shareClass = `pane-${Math.round(model.pane * 100)}`
 
     return h.div.class("frame", fold.narrow && "narrow", !model.sidebar && "nosidebar", model.agent && "agent-open").children(
@@ -448,8 +504,17 @@ export const WebConsole = Html.component(ConsoleLogic, {
             }))
             : screen._tag === "Actor"
             ? h.div.class("pane").children(WebActorDetail(h, {
-              key: `actor:${screen.type}:${screen.key}`, props: { type: screen.type, key: screen.key, tab: screen.tab, active: model.palette === null, rows, width: model.width },
-              onEmit: { ChangedTab: ({ tab }: { readonly tab: "state" | "events" }) => ConsoleMessage.ChangedTab({ tab }) }
+              key: `actor:${screen.type}:${screen.key}`,
+              props: {
+                type: screen.type, key: screen.key, ...(screen.tab === undefined ? {} : { tab: screen.tab }), ...(screen.at === undefined ? {} : { at: screen.at }),
+                active: model.palette === null, rows, width: model.width, opensAtTrouble: true, url: info.url,
+                ...(info.provider === undefined ? {} : { provider: info.provider })
+              },
+              onEmit: {
+                ChangedTab: ({ tab }: { readonly tab: AnyTab }) => ConsoleMessage.ChangedTab({ tab }),
+                RequestedWrite: ({ action }: { readonly action: DetailAction }) => ConsoleMessage.RequestedWrite({ action, n: 1 }),
+                Declined: () => ConsoleMessage.RequestedBack()
+              }
             }))
             : null,
           screen._tag === "Overview"

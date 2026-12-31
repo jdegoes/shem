@@ -19,11 +19,11 @@ import { copy } from "./copy.ts"
 import { Dialog, dialogFor, Write } from "./dialogs.ts"
 import { ConnectionInfo } from "./domain.ts"
 import { ActorCounts, jobsAtom, JobsState, PANE, paneOf } from "./frame.ts"
-import { Tab } from "./actor-detail.ts"
+import { AnyTab } from "./trouble.ts"
 import { crumb } from "./layout.ts"
 import { LiveWrite } from "./live.ts"
 import { readLink } from "./routes.ts"
-import { isFloor, ListView, Screen, withView } from "./screen.ts"
+import { actorScreen, isFloor, ListView, Screen, tabOfScreen, withView } from "./screen.ts"
 import { LoadViews, SavedViews, savedViewsAtom } from "./saved-views.ts"
 import { WriteAction as ListWriteAction } from "./actor-list.ts"
 
@@ -86,7 +86,7 @@ export const ConsoleMessage = UiSchema.TaggedEnum({
   ToggledMenu: { menu: Menu },
   Ticked: { now: Schema.Number },
   /** The actor shown moved to another tab: the frame's link names it. */
-  ChangedTab: { tab: Tab },
+  ChangedTab: { tab: AnyTab },
   /** The connection's jobs as the job service reports them (the `Jobs` Atom, which #266 writes). */
   HeardJobs: { jobs: JobsState },
   // (ticket 200)
@@ -306,8 +306,8 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
       return { ...model, now: message.now }
     case "ChangedTab": {
       const shown = top(model)
-      if (shown._tag !== "Actor" || (shown.tab ?? "state") === message.tab) return model
-      const screen = message.tab === "state" ? Screen.Actor({ type: shown.type, key: shown.key }) : Screen.Actor({ type: shown.type, key: shown.key, tab: message.tab })
+      if (shown._tag !== "Actor" || tabOfScreen(shown) === message.tab) return model
+      const screen = actorScreen(shown.type, shown.key, message.tab, shown.compare)
       return { ...model, stack: [...model.stack.slice(0, -1), screen] as unknown as ConsoleModel["stack"], history: "push" }
     }
     case "HeardJobs":

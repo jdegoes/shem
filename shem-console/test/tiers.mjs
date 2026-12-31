@@ -20,7 +20,8 @@ export const TEST = [
 ]
 
 /** `npm run properties`' tiers, in order: the full Story.check and Story.explore budgets, the timing budgets
- *  (medians), and the walks on Firefox and WebKit. (Overview on a Golem server past 10 000 agents is `npm run golem`,
+ *  (medians), the walks on Firefox and WebKit, the full integration, and the actor detail on a throwaway Golem
+ *  server (ticket 202). (Overview on a Golem server past 10 000 agents is `npm run golem`,
  *  test/golem/run.mjs: not a tier, as it is expected to fail until tickets 106 and 109; decision 1021.) */
 export const PROPERTIES = [
   { name: "unit (full budgets)", command: "SHEM_CONSOLE_FULL=1 vitest run --project unit", planted: "test/unit/planted.test.ts" },
@@ -29,5 +30,8 @@ export const PROPERTIES = [
   { name: "web on WebKit", command: "SHEM_CONSOLE_BROWSER=webkit vitest run --project web", planted: "test/system/web/planted.walk.ts" },
   { name: "tui timing", command: "node test/system/tui/run.mjs --timing", planted: "--only planted.frames.ts" },
   // (ticket 200: the integration tier's full cases, the cost notice on a Miniflare through shem-cloudflare's harness)
-  { name: "integration (full)", command: "SHEM_CONSOLE_FULL=1 vitest run --project integration", planted: "test/integration/planted.test.ts" }
+  { name: "integration (full)", command: "SHEM_CONSOLE_FULL=1 vitest run --project integration", planted: "test/integration/planted.test.ts" },
+  // (ticket 202: the actor detail's Golem ask on a real Golem server, a throwaway one of shem-golem's harness, its
+  //  log kept gzipped; test/golem/detail.mjs)
+  { name: "golem actor detail", command: "node test/golem/detail.mjs", planted: "test/golem/planted.test.ts" }
 ]

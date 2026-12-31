@@ -79,14 +79,14 @@ describe("shem console --web, keyboard only", () => {
     const faces = await page.locator("h2.title").evaluate((t) => [".type", ".id"].map((c) => getComputedStyle(t.querySelector(c)!).fontFamily))
     assert.include(faces[0], "Instrument Serif")
     assert.include(faces[1], "JetBrains Mono")
-    assert.deepStrictEqual(await page.locator("footer .kh kbd").allTextContents(), copy.keys.detail.map(([k]) => k), "the detail's keys")
+    assert.deepStrictEqual(await page.locator("footer .kh kbd").allTextContents(), copy.keys.actor.map(([k]) => k), "the detail's keys")
     await page.getByText(/"owner": "owner-/).waitFor()
     await accessible("the State tab")
     // (the tab opens the actor's own stream: the turn below is made once its answer has begun)
     // (the tab's server-sent stream, ticket 191)
     const streaming = page.waitForResponse((r) => new URL(r.url()).pathname === "/connections/local/events")
-    await page.keyboard.press("2")
-    assert.strictEqual(await page.getByRole("tab", { name: "2 Events" }).getAttribute("aria-selected"), "true")
+    await page.keyboard.press("9")
+    assert.strictEqual(await page.getByRole("tab", { name: "9 Events" }).getAttribute("aria-selected"), "true")
     // a turn made now reaches the actor's tail
     await streaming
     await dev.post(`/cart/${encodeURIComponent(target)}/put`, { sku: "tea", qty: 1 })

@@ -8,7 +8,7 @@
  */
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
-import { Tab } from "./actor-detail.ts"
+import { type AnyTab, DetailTab, shownTab, Tab, tabPair } from "./trouble.ts"
 
 /** The columns a list sorts by: last activity (the default, newest first, decision 757), type, key or turn. */
 export const SortColumn = Schema.Literals(["activity", "type", "key", "turn"])
@@ -33,8 +33,10 @@ export const Screen = UiSchema.TaggedEnum({
   Actors: { view: Schema.optional(ListView) },
   /** The actors of one type (the sidebar's type beneath Actors). */
   ActorsOfType: { type: Schema.String, view: Schema.optional(ListView) },
-  /** One actor, on its `tab` (the State tab when none is named); with `compare`, beside another actor of its type. */
-  Actor: { type: Schema.String, key: Schema.String, tab: Schema.optional(Tab), compare: Schema.optional(Schema.String) },
+  /** One actor, on its `tab` (the State tab when none is named); with `compare`, beside another actor of its type.
+   *  `at` (ticket 202) names one of the guide's other tabs (trouble.ts's `DetailTab`), and then `tab` is absent, so a
+   *  host that reads only `tab` shows State: build one with `actorScreen`, never both by hand. */
+  Actor: { type: Schema.String, key: Schema.String, tab: Schema.optional(Tab), at: Schema.optional(DetailTab), compare: Schema.optional(Schema.String) },
   Events: {},
   /** The connection at a glance (C4, ticket 198). */
   Overview: {}
@@ -61,6 +63,20 @@ export const withView = (screen: Screen, view: ListView | undefined): Screen => 
   if (screen._tag === "ActorsOfType") return v === undefined ? Screen.ActorsOfType({ type: screen.type }) : Screen.ActorsOfType({ type: screen.type, view: v })
   return screen
 }
+
+/** One actor's screen on `tab` (ticket 202): State names none, Events is a `tab`, and each of the guide's other tabs
+ *  an `at` alone (trouble.ts's `tabPair`), so `tab` and `at` never disagree. */
+export const actorScreen = (type: string, key: string, tab: AnyTab = "state", compare?: string): Screen => {
+  const pair = tabPair(tab)
+  return Screen.Actor({
+    type, key,
+    ...(pair.at !== undefined ? { at: pair.at } : pair.tab === "state" ? {} : { tab: pair.tab }),
+    ...(compare === undefined ? {} : { compare })
+  })
+}
+
+/** The tab an actor's screen shows: its `at`, else its `tab`, else State. */
+export const tabOfScreen = (screen: { readonly tab?: Tab | undefined; readonly at?: DetailTab | undefined }): AnyTab => shownTab(screen)
 
 /** A list screen's view, if any. */
 export const listViewOf = (screen: Screen): ListView | undefined =>

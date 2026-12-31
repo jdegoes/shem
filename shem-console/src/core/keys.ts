@@ -12,12 +12,18 @@ import { EventTailMessage } from "./event-tail.ts"
 import { LiveViewMessage } from "./live-view.ts"
 import { OverviewMessage } from "./overview.ts"
 import { QueryBarMessage } from "./query-bar.ts"
+import { GUIDE_TABS } from "./trouble.ts"
 
 /** The core's key names. `G` is Shift-g, `H` Shift-h, `ctrlK` Control-k. */
 export type Key = "down" | "up" | "j" | "k" | "g" | "G" | "enter" | "escape" | "1" | "2" | "p" | "n" | "R" | ":" | "q" | "tab" | "o" | "a" | "sidebar"
   | "space" | "h" | "l" | "]" | "[" | "y" | "-"
   // (ticket 200: the Actors screen's; ticket 340: the writes', `u` among them, the palette's Ctrl-K and the web's F6)
   | "d" | "r" | "b" | "e" | "f" | "H" | "x" | "c" | "/" | "*" | "u" | "ctrlK" | "F6"
+  | LaterKey
+
+/** Keys a host may not name yet (ticket 202: the detail's digits past `2`, the web's until #347): a table row on one
+ *  a host does not name is left out of its `keyTable`. */
+export type LaterKey = "3" | "4" | "5" | "6" | "7" | "8" | "9"
 
 /** The host a row belongs to when only one has it (guide, Keys): `q` quits only a terminal, `F6` (the latest toast)
  *  is the web's, a key a terminal does not see. A row with no `host` is both hosts'. */
@@ -67,6 +73,25 @@ export const detailKeys: ReadonlyArray<Row<ActorDetailMessage>> = [
   { key: "2", message: ActorDetailMessage.SelectedTab({ tab: "events" }) },
   { key: "R", message: ActorDetailMessage.RequestedRefresh() }
 ]
+
+/** The actor detail's keys where the guide's tabs are drawn (ticket 202, the web's until #347): `1` to `8` the
+ *  guide's tabs, `9` the actor's live tail, `R` refresh; the header's write verbs, told to the frame; `y` copies the
+ *  command. Agent (`8`) is kept for harness actors, which no route names yet (decision 1105). */
+export const actorKeys: ReadonlyArray<Row<ActorDetailMessage>> = [
+  ...GUIDE_TABS.map((tab, i): Row<ActorDetailMessage> => ({ key: String(i + 1) as Key, message: ActorDetailMessage.SelectedAnyTab({ tab }) })),
+  { key: "R", message: ActorDetailMessage.RequestedRefresh() },
+  { key: "c", message: ActorDetailMessage.RequestedWrite({ action: "invoke" }) },
+  { key: "r", message: ActorDetailMessage.RequestedWrite({ action: "retry" }) },
+  { key: "b", message: ActorDetailMessage.RequestedWrite({ action: "rewind" }) },
+  { key: "e", message: ActorDetailMessage.RequestedWrite({ action: "edit" }) },
+  { key: "f", message: ActorDetailMessage.RequestedWrite({ action: "fork" }) },
+  { key: "H", message: ActorDetailMessage.RequestedWrite({ action: "hold" }) },
+  { key: "x", message: ActorDetailMessage.RequestedWrite({ action: "cancel" }) },
+  { key: "y", message: ActorDetailMessage.RequestedCopy() }
+]
+
+/** The Golem ask's key: Enter opens the agent (Esc is the frame's, back). */
+export const askKeys: ReadonlyArray<Row<ActorDetailMessage>> = [{ key: "enter", message: ActorDetailMessage.AcceptedOpen() }]
 
 /** Overview's keys: its recent defects' rows, and reading its cards again. */
 export const overviewKeys: ReadonlyArray<Row<OverviewMessage>> = [
@@ -186,8 +211,10 @@ export const chromeKeys: ReadonlyArray<Row<ConsoleMessage>> = [
 export const pauseKeys: ReadonlyArray<Row<ConsoleMessage>> = [{ key: "p", message: ConsoleMessage.ToggledPause() }]
 
 /** A host's spelling of each key: `name` its key, `shift` when the host reads Shift apart from the key, `ctrl` when
- *  it is pressed with Control; `null` for a key the host does not see. */
-export type HostKeys = Readonly<Record<Key, { readonly key: string; readonly shift?: boolean; readonly ctrl?: boolean } | null>>
+ *  it is pressed with Control; `null` for a key the host does not see. A `LaterKey` a host does not name yet (ticket
+ *  202) may be left out. */
+export type HostKeys = Readonly<Record<Exclude<Key, LaterKey>, HostKey | null>> & Partial<Readonly<Record<LaterKey, HostKey | null>>>
+export interface HostKey { readonly key: string; readonly shift?: boolean; readonly ctrl?: boolean }
 
 /**
  * Settings' remap of single keys (C39, use case 69), as data: a key given another key, or `null` to turn it off.
@@ -207,18 +234,19 @@ export const remapped = <Msg>(rows: ReadonlyArray<Row<Msg>>, map: KeyMap = {}): 
   })
 }
 
-/** A table in a host's key names, for its `shortcuts` Subscription: the rows `host` has (another host's own rows and
- *  the keys it does not see left out), under the remap `map`. */
+/** A table in a host's key names, for its `shortcuts` Subscription: the rows `host` has (another host's own rows,
+ *  the keys it does not see and a `LaterKey` it does not name yet left out), under the remap `map`. */
 export const keyTable = <Msg>(rows: ReadonlyArray<Row<Msg>>, names: HostKeys, options: { readonly host?: KeyHost; readonly map?: KeyMap } = {}) =>
-  remapped(rows, options.map).filter((row) => (row.host === undefined || row.host === options.host) && names[row.key] !== null).map((row) => {
-    const name = names[row.key]!
-    return {
+  remapped(rows, options.map).flatMap((row) => {
+    const name = (names as Readonly<Record<string, HostKey | null | undefined>>)[row.key]
+    if (name === null || name === undefined || !(row.host === undefined || row.host === options.host)) return []
+    return [{
       key: name.key,
       message: row.message,
       ...(name.shift === undefined ? {} : { shift: name.shift }),
       ...(name.ctrl === undefined ? {} : { ctrl: name.ctrl }),
       ...(row.whileTyping === true ? { whileTyping: true } : {})
-    }
+    }]
   })
 
 /** A live view's own key (ticket 275): R reads again by hand, as on Golem, where nothing is polled. */

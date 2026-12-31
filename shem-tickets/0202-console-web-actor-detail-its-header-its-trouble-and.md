@@ -1,14 +1,14 @@
 ---
 id: 202
 title: "Console web: actor detail, its header, its trouble and opening on Golem (C12)"
-state: open
+state: closed
 kind: feature
 area: [console-web]
-assignee: unassigned
+assignee: console-web-detail
 created: 2026-12-27
-updated: 2026-12-30
-decisions: [514, 784, 915, 916]
-resolution: null
+updated: 2026-12-31
+decisions: [509, 514, 784, 915, 916, 1100, 1101, 1102, 1103, 1104, 1105, 1106, 1107]
+resolution: fixed
 closed_by: null
 ---
 
@@ -72,9 +72,70 @@ C11).
   would update (and under `npm run properties` on a throwaway Golem server the
   test starts through `code/shem-golem`'s harness). Gains: `describe("status")`
   lands with #250 and #258, and `describe("golem revision")` with #261.
+  Which is which (decision 1107): the stub's `shem-golem` table stands in only
+  for the console's handling of an answer's shape (no inspect before Open, one
+  after). What Golem itself does is claimed only by the real-Golem tier
+  (`test/golem/actor-detail.test.ts`, the properties tier "golem actor
+  detail"): no request reaches the agent before Open, and the header matches
+  the router's own inspect. That Golem's inspect applies a queued update
+  (decision 514) is shem-golem's to prove and is not retested here.
 - **System:** `test/system/web/actor-detail.walk.ts`: Playwright opens an actor
   from each list at its trouble, sees the "as inspected" mark and backs out
   with `Esc`. Use case 1 is run end to end by #269; parity with #347 by #334.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-31: built on branch console-web-detail. The trouble table
+  (`src/core/trouble.ts`), the header's screen (`src/core/actor-screen.ts`)
+  and the detail's Logic (`src/core/actor-detail.ts`) are in the core. The
+  view is `WebActorDetail` in `src/web/views.ts`. No file under src/tui
+  changed.
+- 2026-12-31: decisions 1101 to 1107, all but 1107 provisional, for John:
+  - 1101: the guide's tabs are held in `at`.
+  - 1102: the console's `ActorStatus`.
+  - 1103: the Golem ask on every open.
+  - 1104: the troubles `inspect` names.
+  - 1105: digits 1 to 8 select the guide's tabs, and 9 Events.
+  - 1106: parity leaves out the status chip until #347.
+  - 1107: what the stubs and the Golem tier each claim.
+- 2026-12-31: **the terminal's gap until #347.** The terminal draws State
+  for every `DetailTab` (History, Modes, Invocations, Timers, Outbox,
+  Graph, Agent). `test/unit/tui/actor-detail-fallback.play.ts` checks
+  that it draws the same frame as State for each, by screen and by
+  link. The terminal also opens at State, not at the trouble, and draws
+  no header status. The parity test leaves out the web's
+  `.detail-status` (its comment names ticket 347) until #347 builds the
+  terminal's header.
+- 2026-12-31: the first full `npm test` failed (exit 1) at the web tier.
+  At 1 200 px and wider, the closed More menu still took a box over the
+  list beside the detail, and `frame.walk.ts` and `actors-list.walk.ts`
+  found the overlaps. Fixed in the stylesheet (a closed menu is not
+  drawn). Those walks and the new one then passed (25 tests, exit 0).
+- 2026-12-31: runs, each exit code read from the run's own process:
+  - On the merge of main at 6ecf9428a: `npm test` exit 0 (unit,
+    integration, web, tui, parity, acceptance). `npm run properties`
+    exit 0, every tier: unit (full budgets), web timing, web on
+    Firefox, web on WebKit, tui timing, integration (full), and the new
+    "golem actor detail", which passed in 60 s on a throwaway server of
+    shem-golem's harness, harness exit 0. Its server log, gzipped, is
+    `code/shem-console/evidence/ticket-202/golem-actor-detail-server.log.gz`.
+  - On the clean merge of main at a2b19c375 (ticket 418: CI, the TUI
+    timing budget, docs, nothing under src/): `npm test` exit 0. The
+    properties run that followed was stopped on the coordinator's word,
+    and the 6ecf9428a pass above stands for it.
+  - On the merge of main at 5314ccdc6 (ticket 415's web list changes):
+    `npm test` exit 0.
+  - On the merge of main at 677d06ff7 (ticket 416): the stand-in
+    `test/fixture/over-io.ts` is gone. 202's plays now go through
+    settled.ts's `overIo`, and `plays-over-io.test.ts` passes. The
+    `npm test` on that tree is the squashed commit's. The properties
+    check for the 415 and 416 merges is the coordinator's one combined
+    `npm run properties` on main's tip once 202 lands, cited here when
+    it is done.
+  - Earlier on b8a1b55ea: `npm test` exit 0, and `npm run properties`
+    exit 0 with all seven tiers.
+  - `npm test` in `code/shem-website` exit 0 (42 pages, 0 broken
+    links), and `markdownlint .` exit 0.

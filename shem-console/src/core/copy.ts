@@ -12,7 +12,71 @@ import { mark, statuses } from "./tokens.ts"
 export const copy = {
   product: "shem console",
   screens: { actors: "Actors", events: "Events", overview: "Overview", ofType: (type: string) => `Actors: ${type}` },
-  tabs: { state: "State", events: "Events" },
+  tabs: {
+    state: "State", events: "Events",
+    // (ticket 202: the guide's other tabs)
+    history: "History", modes: "Modes", invocations: "Invocations", timers: "Timers", outbox: "Outbox", graph: "Graph", agent: "Agent"
+  },
+  /** The actor detail's header, bands, Golem ask and tabs (ticket 202, guide §4). */
+  actor: {
+    copied: "command copied",
+    heads: { turn: "Turn", mode: "Mode", version: "Version", receipts: "Open receipts", provider: "Provider" },
+    /** The mark on a status and a revision read from `inspect`, until Shem serves an actor's status (#250, #258). */
+    asInspected: "as inspected",
+    asInspectedWhy: "status and revision as inspected: Shem serves no actor status or code revision yet (#250, #258)",
+    noTurn: "no stored turn",
+    attempt: (label: string, revision: string | undefined) => `attempt ${label}${revision === undefined ? "" : ` on ${revision}`}`,
+    lastStored: "last stored turn",
+    revisionNotServed: "not served",
+    providerUnknown: "not given",
+    actions: { invoke: "Invoke", retry: "Retry", rewind: "Rewind", edit: "Edit", fork: "Fork", hold: "Hold", cancel: "Cancel" },
+    more: "More",
+    moreItems: { whatIf: "What-if", export: "Export", exportTest: "Export as test", command: "Copy as command" },
+    /** A More item whose dialog a later ticket builds. */
+    notYet: "this console does not open that yet",
+    copyId: "Copy the actor's id",
+    band: {
+      defect: (label: string, method: string, time: string, error: string) =>
+        `Attempt ${label} (${method}, ${time}) was a defect: ${error}. Its invocation ended interrupted; nothing of it is open.`,
+      defectStoredAfter: (label: string, method: string, time: string, turn: number) =>
+        `Attempt ${label} (${method}, ${time}) was a defect; turn ${turn} was stored after it.`,
+      unreadable: (reason: string) => `The code now running cannot decode this snapshot${reason === "" ? "" : `: ${reason}`}. Deploy a Schema transform, or repair it.`,
+      overdue: (what: string, time: string, late: string) => `Timer ${what} was due at ${time}, ${late} late.`,
+      stuck: (item: string | undefined) => item === undefined ? "A receipt is open past its bound." : `Receipt ${item} is open past its bound.`,
+      slow: (item: string | undefined) => `Its turns are slow${item === undefined ? "" : `; ${item} is the slowest`}.`,
+      backlog: (item: string | undefined) => `Its inputs are backed up past their bound${item === undefined ? "" : `, ${item} first`}.`,
+      overBudget: "Its budget is spent: an invocation ended BudgetExceeded."
+    },
+    late: (ms: number) => ms < 120_000 ? `${Math.round(ms / 1000)} s` : ms < 7_200_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 3_600_000)} h`,
+    /** Golem: an inspect wakes the agent and applies a queued update first (decision 514). */
+    ask: {
+      eyebrow: (type: string, key: string) => `${type} ${key} · Golem`,
+      head: "Opening inspects this agent",
+      text: "On Golem an inspect wakes the agent and applies a queued update first, so its state is then decoded by the new code.",
+      openKey: "Enter",
+      backKey: "Esc",
+      why: "This console cannot read the agent's revision or a queued update without an inspect until Shem serves them (#261), so it asks before every Golem open.",
+      open: "Open",
+      back: "Back"
+    },
+    body: {
+      history: "History is not served here yet: no provider keeps a journal of an actor's turns (S1). Ticket 205 builds this tab.",
+      graph: "The graph of this actor's calls lands with ticket 207.",
+      agent: "The Agent tab is for harness actors, and lands with ticket 207.",
+      serving: "Invocations it serves",
+      calls: "Requests it made",
+      servingColumns: ["HANDLE", "METHOD", "CALLER"] as const,
+      callsColumns: ["SLOT", "TARGET", "HANDLE"] as const,
+      noServing: "It serves no invocation now.",
+      noCalls: "It made no request that is still open.",
+      timerColumns: ["DUE", "WIRE", "METHOD", "TIMER", "LATE"] as const,
+      noTimers: "No timers are set.",
+      noMode: "It is in no mode.",
+      outboxColumns: ["TO", "WIRE"] as const,
+      noOutbox: "Its outbox holds nothing.",
+      asInspected: "as inspected: the sequence, the waterfall and each one's times land with tickets 206 and 207"
+    }
+  },
   live: { live: mark("live"), paused: mark("tailPaused") },
   connection: { connecting: mark("connecting"), connected: mark("connected"), lost: mark("lost") },
   list: {
@@ -60,6 +124,9 @@ export const copy = {
   keys: {
     list: [["j k", "move"], ["enter", "open"], ["g G", "first, last"], ["n", "show new"], [":", "view"]] as const,
     detail: [["1", "State"], ["2", "Events"], ["R", "refresh"], ["esc", "back"]] as const,
+    /** Where the guide's tabs are drawn (ticket 202). */
+    actor: [["1-8", "tabs"], ["9", "Events"], ["R", "refresh"], ["y", "copy command"], ["esc", "back"]] as const,
+    ask: [["enter", "open"], ["esc", "back"]] as const,
     gallery: [["]", "next page"], ["[", "previous"], ["tab", "table or tree"]] as const,
     tail: [["p", "pause"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const,
     tailPaused: [["p", "resume"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const,

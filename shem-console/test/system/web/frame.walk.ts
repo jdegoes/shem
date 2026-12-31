@@ -73,13 +73,13 @@ describe("the frame, keyboard only", () => {
       // split: the list beside the detail, its cursor still on the actor opened
       assert.strictEqual(await walk.page.locator("main.split [role=separator]").count(), 1)
       assert.strictEqual(await cursor(walk), kept)
-      await walk.press("2")
+      await walk.press("9")
       assert.include(path(walk), "tab=events", "the Events tab is in the address")
       await back(walk)
       assert.strictEqual(path(walk), actor)
       assert.strictEqual(await walk.page.getByRole("tab", { selected: true }).textContent(), `1 ${copy.tabs.state}`, "back to the State tab")
       await forward(walk)
-      assert.strictEqual(await walk.page.getByRole("tab", { selected: true }).textContent(), `2 ${copy.tabs.events}`)
+      assert.strictEqual(await walk.page.getByRole("tab", { selected: true }).textContent(), `9 ${copy.tabs.events}`)
       // o: full width and split again
       await walk.press("o")
       assert.strictEqual(await walk.page.locator("main.split").count(), 0)

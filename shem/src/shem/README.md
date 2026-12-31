@@ -3225,6 +3225,39 @@ shem skill --path                              # the skill for coding agents' fo
   `$SHEM_CONSOLE_VIEWS` names, mode 600, through `GET` and `POST
   /console/views` (the whole list, checked; 400 otherwise).
 
+  The web console's actor detail (ticket 202, C12) has a header with
+  the actor's status, id (copied by its button), turn, mode, version and
+  actions. The tabs are `1` State, `2` History, `3` Modes, `4`
+  Invocations, `5` Timers, `6` Outbox, `7` Graph and `8` Agent, and `9`
+  is the actor's live Events. The terminal keeps `1` State and `2`
+  Events, and draws State for the others, until ticket 347. Below
+  1 200 px the receipts and provider fold out of the header.
+
+  A band names the actor's trouble, and a link with no tab opens at it:
+  - an unreadable snapshot opens State;
+  - a timer more than a minute past its time opens Timers, with that
+    timer focused;
+  - a defect opens History at its attempt;
+  - a stuck receipt, a slow turn or a backlog opens Invocations;
+  - over budget opens Agent.
+
+  A link that names a tab (`?tab=timers`) opens there. The attempt shows
+  beside the turn only when it came after the last stored turn.
+
+  Until Shem serves an actor's status (tickets 250 and 258), the status
+  (idle, active or unreadable) and the version come from `inspect` and
+  read "as inspected". So the troubles shown are the two `inspect` can
+  name: unreadable, and an overdue timer.
+
+  On Golem an inspect applies a queued update first (decision 514), so
+  the detail asks before it opens an agent ("Opening inspects this
+  agent": Enter opens, Esc goes back) and sends no inspect until then.
+  Until ticket 261 lets it read a queued update without one, it asks on
+  every Golem open.
+
+  The header's verbs and the More menu name their write and send
+  nothing until their dialogs land (tickets 208 to 217).
+
   The cost notice (C11): before a scan that wakes many actors, the
   console says what it costs. On Cloudflare each listing request wakes
   every Durable Object of the namespace, so the list asks first ("List

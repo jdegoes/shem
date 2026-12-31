@@ -45,7 +45,9 @@ describe("the test scripts", () => {
 
   it("npm run properties' tiers: the full budgets, the timing budgets, Firefox and WebKit, the full integration", () => {
     const tiers = PROPERTIES as Array<Tier>
-    assert.deepStrictEqual(tiers.map((t) => t.name), ["unit (full budgets)", "web timing", "web on Firefox", "web on WebKit", "tui timing", "integration (full)"])
+    assert.deepStrictEqual(tiers.map((t) => t.name), ["unit (full budgets)", "web timing", "web on Firefox", "web on WebKit", "tui timing", "integration (full)", "golem actor detail"])
+    // (ticket 202: the detail's Golem ask on a throwaway server of shem-golem's harness, test/golem/detail.mjs)
+    assert.strictEqual(tiers[6]!.command, "node test/golem/detail.mjs")
     assert.match(tiers[5]!.command, /SHEM_CONSOLE_FULL=1 vitest run --project integration/)
     assert.match(tiers[0]!.command, /SHEM_CONSOLE_FULL=1 vitest run --project unit/)
     assert.match(tiers[2]!.command, /SHEM_CONSOLE_BROWSER=firefox/)
@@ -62,7 +64,9 @@ describe("the test scripts", () => {
     assert.match(r.stderr, /refused: set SHEM_CONSOLE_GOLEM_OK=1/)
     assert.match(r.stderr, /tickets 106 and 109/)
     assert.strictEqual(r.stdout, "", "nothing started")
-    assert.isFalse((TEST as Array<Tier>).concat(PROPERTIES as Array<Tier>).some((t) => /golem/.test(t.command)), "no tier runs it")
+    assert.isFalse((TEST as Array<Tier>).concat(PROPERTIES as Array<Tier>).some((t) => /golem\/run\.mjs|overview/.test(t.command)), "no tier runs it")
+    // (the properties' Golem tier runs its own file only: the detail's, never the Overview's)
+    assert.match(readFileSync(join(PACKAGE, "test", "golem", "detail.mjs"), "utf8"), /"test\/golem\/actor-detail\.test\.ts"/)
   })
 
   it("every tier has its planted file", () => {

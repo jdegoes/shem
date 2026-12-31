@@ -957,6 +957,38 @@ Esc brings the list back with its cursor. Below 1 200 px wide the
 breadcrumb and search fold behind `⋯`, and the agent panel opens over
 the content.
 
+### The actor detail: its header, its trouble, and Golem
+
+An actor's detail starts with a header: its status, its id (with a
+copy button), its turn, mode and version, and its actions. Below the
+header are its tabs: State, History, Modes, Invocations, Timers,
+Outbox, Graph and Agent.
+
+| Key | Does (web detail) |
+| --- | --- |
+| `1` to `8` | the tabs, State to Agent, in that order |
+| `9` | Events, the actor's live tail |
+| `R` | read the actor again |
+| `y` | copy its `shem inspect` command |
+| Esc | back to the list it came from |
+
+If the actor is in trouble, a band names it, and a link that names no
+tab opens at the trouble. An unreadable snapshot opens State. A timer
+more than a minute late opens Timers, with that timer focused:
+
+```text
+http://127.0.0.1:53114/actors/order/arg%3A%7B%22id%22%3A%22o-48213%22%7D?connection=local
+```
+
+Add `&tab=state` to the link to open State whatever the trouble. Shem
+doesn't serve an actor's status yet. Until it does, the header's status
+(idle, active or unreadable) and version come from `inspect`, marked
+"as inspected".
+
+On Golem, inspecting an agent applies any queued update first. So the
+console asks before it opens an agent: Enter opens it, Esc goes back.
+It sends nothing to the agent until you choose.
+
 ### The Actors list, saved views and the cost notice
 
 The web console's list reads a page of 1 000 actors a type, newest
