@@ -16,6 +16,7 @@
     "ticket65": {"oks": 1, "wall": 3, "cpu": 1, "kind": "timer", "deadline": 204},
     "ticket66": {"oks": 1, "wall": 3, "cpu": 1, "kind": "timer", "deadline": 204},
     "ticket67": {"oks": 1, "wall": 13.4, "cpu": 1.2, "kind": "timer", "deadline": 204},
+    "ticket408": {"oks": 1, "wall": 1.5, "cpu": 1, "kind": "cpu", "deadline": 60},
     "ticket68": {"oks": 1, "wall": 5, "cpu": 1.5, "kind": "timer", "deadline": 204},
     "ticket69": {"oks": 1, "wall": 5, "cpu": 1.5, "kind": "timer", "deadline": 204},
     "ticket70": {"oks": 1, "wall": 6, "cpu": 1.5, "kind": "timer", "deadline": 204},

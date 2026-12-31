@@ -6,7 +6,7 @@ kind: test
 area: [tests, core, provider-golem, provider-cluster, provider-cloudflare]
 assignee: unassigned
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: []
 resolution: null
 closed_by: null
@@ -81,3 +81,9 @@ calibrated rounds.
 - 2026-12-30: filed from ticket 392's landing run s392b, the second
   calibrated spin to fail under load; the coordinator made it a class
   and ranked it ahead of ticket 386.
+- 2026-12-31: not of this class, from ticket 407 (the coordinator,
+  correcting a note of agent ae3e45): Cluster's first-call bound
+  (`startBoundOf`) is the provider's runtime semantics, a lawful
+  `Unavailable` (`NotStarted`) relative to its configuration, not a test
+  check sized by the clock. 407's control is to allow that end if it is
+  the cause (407's log).

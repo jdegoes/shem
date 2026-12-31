@@ -1,14 +1,14 @@
 ---
 id: 408
 title: "Cluster: an actor's call at a time is listed 1 ms after the time it was given"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster, inspection]
-assignee: unassigned
+assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [391, 874, 972, 973]
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -77,3 +77,50 @@ other failure of ticket67, a 2 ms or a 1 s difference included, holds.
   a load ticket, ranked ahead of 300).
 - 2026-12-30: the exception narrowed from one second to exactly 1 ms (the
   coordinator; decision 973).
+- 2026-12-31: cause found and fixed on branch t408 (agent ae3e45). The
+  path of the time: `triggerAt(at, ...)` gives the provider a `Date`
+  (whole milliseconds). Cluster's `trigger` computed
+  `delay = at.getTime() - Date.now()`, then `due = Date.now() + delay`
+  for Shem's timer record (`~timer/<id>`, its `at`, which the listing
+  reads) and the persisted `DeliverLater`. Two reads of the clock: a
+  millisecond's tick between them keeps the call 1 ms late. The record
+  is JSON in Shem's store, and the message's time is rounded up to a
+  whole millisecond only when fractional (`Math.ceil` in `dispatch`),
+  so no rounding or column type is involved. The function's call
+  (`triggerFunction`) passes its time through unchanged, which is why
+  it was listed right. The fix reads the clock once (`now`), so
+  `due = at.getTime()` exactly.
+
+  The check: `test/ticket408.ts`, T408-1, with `Date.now` stepping one
+  millisecond on every read, triggers calls at a second's carry (…06.999
+  and …07.000), a minute's, an hour's and a day's, at `…438.5` and
+  `…439.5` given to `new Date`, and at T67-CL1's `.439`, and reads each
+  timer record. Before the fix every one was kept exactly 1 ms late
+  (for example "given 2027-03-03T05:16:32.439Z, kept
+  2027-03-03T05:16:32.440Z (1 ms off)"); after it, each is kept at its
+  given time. Its mutant `clock-read-twice` (`test/ticket408-mutants.mjs`,
+  in the npm test chain) puts the second read back and is caught in its
+  words. ticket67 passes through the runner. The known-fail entry comes
+  off at the landing (kf-update4), and with the close the exception
+  ends.
+- 2026-12-31: the same fault searched for in every provider (the
+  coordinator; decision 391), before the landing: none has it.
+  Searched in `code/shem/src/shem/internal`, `code/shem-golem/src`,
+  `code/shem-cloudflare/src` and `code/shem-cluster/src` for
+  `Date.now() + delay`, `getTime() - Date.now()`, `- Date.now()`,
+  `Date.now() +` and every `at.getTime()`, then read each path that
+  takes a given time:
+  - core (memory, SQLite): `invokeAt` and `callAt` get `at.getTime()`;
+    `schedule` stores `{ at }` as given; the clock is read only to wait
+    (`left = t.at - Date.now()`, never stored).
+  - Golem: actors' `sendWire(..., at)` stores `later(at, ...)` and
+    functions' `keepTimed` stores `Math.ceil(at)`, a whole millisecond
+    already; the waker sleeps `at - Date.now()` in a loop, storing
+    nothing.
+  - Cloudflare: `/triggerAt` passes `at.getTime()`; `schedule` stores
+    `{ at }` as given; only the alarm is `max(ceil(at), Date.now() + 1)`,
+    which is when to wake, not the listed time.
+  - Cluster's `triggerFunction` keeps `min(at.getTime(), MAX_DATE)`.
+  Only Cluster's actor `trigger` turned the delay back into a time
+  against the clock, so only Cluster changes, and f408a stays as
+  queued.

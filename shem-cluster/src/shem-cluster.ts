@@ -3149,7 +3149,10 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     trigger: (d, id, message, at, key, keyed) => Effect.suspend(() => {
       const m = methodOf(d, message._tag)
       const wire: Wire = { t: "invoke", handle: `t-${Idempotency.fresh()}`, method: message._tag, argument: encode(m.schemas.argument, message.argument), key: key ?? Idempotency.fresh(), replyTo: { kind: "void" }, ...(keyed === true && key !== undefined ? { scope: "" } : {}) }
-      const delay = at ? Math.max(0, at.getTime() - Date.now()) : 0
+      // (the clock read once: the time given is kept as given. Read twice, once for the delay and once to turn it back
+      // into a time, a millisecond's tick between the reads kept the call 1 ms late, T67-CL1 in t315-land16, ticket 408)
+      const now = Date.now()
+      const delay = at ? Math.max(0, at.getTime() - now) : 0
       // (a call triggered at a time answers once its persisted send is saved in the message storage, as memory and SQLite keep
       // it in the store before answering: answered before, a runner stopping right after lost it, adversarial pass 123)
       // (ticket 71: answered with the timer's id, `t-...` and unguessable, which is its `Later`'s id (both copies'), after
@@ -3157,13 +3160,13 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       // memory only, and gives no id)
       if (delay > 0 && clients.has(id.actor)) {
         const timer = freshTimerId()
-        const due = Date.now() + delay
+        const due = now + delay
         const to = { kind: "actor", actor: id.actor, key: id.key } as Address
         const record = stopped ? undefined : base.issue(store.save(TIMER_KEY + timer, JSON.stringify({ at: Math.min(Math.ceil(due), MAX_DATE), actor: id.actor, key: respelled(hosted.get(id.actor)?.impl.definition, id.key), method: message._tag } satisfies TimerRecord)))
         return Effect.as(Effect.andThen(made([record]), Effect.onExit(kept((done) => dispatch({ id: timer, to, wire, at: due }, "-", done, false, true), () => Effect.void),
           (exit) => Effect.sync(() => { if (exit._tag === "Failure" && !stopped) base.issue(store.remove ? store.remove(TIMER_KEY + timer) : store.save(TIMER_KEY + timer, "")) }))), timer)
       }
-      if (delay > 0) return kept((done) => send({ kind: "actor", actor: id.actor, key: id.key }, wire, Date.now() + delay, false, done, true), () => Effect.void)
+      if (delay > 0) return kept((done) => send({ kind: "actor", actor: id.actor, key: id.key }, wire, now + delay, false, done, true), () => Effect.void)
       return kept((done) => send({ kind: "actor", actor: id.actor, key: id.key }, wire, undefined, true, done, true), () => handedOver(id.actor, id.key))   // (once applied, as above)
     }),
     /**

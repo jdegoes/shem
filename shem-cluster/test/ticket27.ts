@@ -88,7 +88,14 @@ const body = Effect.gen(function* () {
   const running = (name: string) => heard.filter((h) => h.elements[0]?.startsWith(`${name}:`)).length
   const victim = running("r1") >= running("r2") ? children[0]! : children[1]!
   const cut = heard.filter((h) => h.elements[0]?.startsWith(`${victim.name}:`)).map((h) => h.what)
-  assert.ok(cut.length > 0, `the control: no call ran on a child runner (${heard.map((h) => h.elements[0]).join(", ")})`)
+  // (ticket 407: no call ran on a child runner. Each call's end is said, and the file's record of the first actor call
+  // that ended with no element, so the miss shows whether the calls ended Unavailable at the provider's bounds, failed
+  // or were interrupted, rather than only that none ran there; the words before the parenthesis are unchanged)
+  if (cut.length === 0) {
+    const ended = heard.find((h) => h.what.startsWith("Fwd ") && h.elements.length === 0 && h.end !== undefined)
+    if (ended !== undefined) console.log(`NO CHILD RUN: ${ended.what} ended ${ended.end} with no element, ${Math.round(first.ms)} ms\n${diagnose(sqlite, [`arg:{"k":"${ended.what.slice(4, ended.what.indexOf("."))}"}`], children)}`.split("\n").map((l) => `# ${l}`).join("\n"))
+  }
+  assert.ok(cut.length > 0, `the control: no call ran on a child runner (${heard.map((h) => h.elements[0]).join(", ")}; ends: ${heard.map((h) => `${h.what} -> ${h.end ?? "open"}`).join(", ")})`)
   killedAt = Date.now()
   victim.proc.kill("SIGKILL")
   const dead = victim.proc
