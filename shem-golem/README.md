@@ -702,7 +702,9 @@ the entry first, so a second delivery or a later cancel finds none,
 then claims a pooled worker and runs the call there; `cancelTimed`
 removes a pending entry. A timer agent is never deleted, and its map has
 no cap. `scripts/timers-pending.mjs` (the pool part) keeps 10,000
-pending calls, all listed, and prints each agent's state size (its
+pending calls, all listed. While it keeps them it prints a progress line
+each 1,000, so test.sh's 5-minute watchdog sees a step that is still
+working (ticket 419). It prints each agent's state size (its
 snapshot's payload; at most 2.1 MB, four times the 507,695 bytes measured
 for 662 calls, about 770 bytes a call) and the fullest agent's replay
 time (at most 750 ms, four times the 187 ms measured); a

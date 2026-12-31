@@ -1,14 +1,14 @@
 ---
 id: 419
 title: "Golem: timers-pending prints nothing while it keeps 10,000 calls, so the 5-minute watchdog stops it as hung"
-state: open
+state: closed
 kind: test
 area: [provider-golem, tests]
-assignee: unassigned
+assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-31
 updated: 2026-12-31
 decisions: [599, 1030]
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -67,3 +67,20 @@ is still working may take.
   last full minute before the stop. Words alone could hide a real hang
   (decision 1030, provisional). On f146p's log, the check found keeps
   in that minute and accepted the line.
+- 2026-12-31: fixed on branch t419 (agent ae3e45).
+  `timers-pending.mjs`'s keep step prints `# timers-pending: <k> kept
+  in <ms> ms` each 1,000 calls kept; the watchdog keeps its 5 minutes.
+  Evidence, each on a throwaway server of its own through test.sh's
+  wrapper (`golem-server.mjs --deploy -- node scripts/progress.mjs`),
+  its server log kept (`/Users/john/.tmp/t127/ev419.sh`):
+  - control, watchdog 2 minutes: ten progress lines, `1008 kept in
+    22198 ms` to `10000 kept in 319484 ms`, then every timers-pending
+    check `ok`; the longest silence 70 s (golem-server.mjs's count).
+  - mutant `no-progress` (the progress line removed), watchdog 2
+    minutes: `not ok - timers-pending: no progress for 2 min (no ok,
+    not ok or # line since 2026-12-31T09:19:06.704Z): stopped as
+    hung`. So the watchdog still stops a keep that says nothing.
+
+  Closed by its landing, whose full suite must pass timers-pending in
+  the pool part by its own line; with the close, 419's exception in
+  `parts-judge-ex.py` ends (decision 1030).

@@ -4,6 +4,8 @@
 //   202, are all listed in the timer agents' pending maps (`timedLook`); each agent's state size (its snapshot's
 //   payload, the pending map's JSON) and the time Golem takes to replay the fullest agent (interrupted, then resumed, until its
 //   `timedLook` answers every entry it held) are printed, each within its measured bound, SNAPSHOT_MAX and REPLAY_MAX.
+//   While keeping them it prints `# timers-pending: <k> kept in <ms> ms` each PROGRESS_EVERY (1,000), so test.sh's
+//   5-minute watchdog sees a step still working (ticket 419); the watchdog still stops one that stalls.
 // - timers-pending-fired: with those pending, a call kept for 5 s on runs once, and its entry is no longer listed.
 //   Mutant `fired-entry-kept` (its run leaves the entry pending: still listed).
 // - timers-pending-cancelled: with those pending, a call kept for 15 s on and cancelled through the router answers
@@ -24,6 +26,8 @@ const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
 const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const auth = { authorization: `Bearer ${process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"}` }
 const PENDING = 10_000, TIMER_AGENTS = 16
+// (the keep step's progress cadence: about 20 to 40 s at f146m's and f146p's rates, so the watchdog sees it working)
+const PROGRESS_EVERY = 1_000
 /** The largest timer agent's state (its snapshot's payload), in bytes, and its replay, in ms, each four times the
  *  largest seen on a server running the pool part alone (2026-12-19: 507,695 bytes for 662 pending calls, about 770
  *  a call; 187 ms from the interrupt to the answer, the snapshot then 41 entries behind the oplog's end). */
@@ -94,7 +98,12 @@ await check(`timers-pending-kept: ${PENDING} pending timed calls, all listed; sn
   for (let i = 0; i < TIMER_AGENTS; i++) starts.push((await oplog(agentOf(i), { beforeAny: true })).reduce((m, e) => Math.max(m, indexOf(e) + 1), 1))
   const at = Date.now() + 2 * 24 * 3600_000, t0 = Date.now()
   const answers = []
-  for (let k = 0; k < PENDING; k += 16) answers.push(...await Promise.all(Array.from({ length: Math.min(16, PENDING - k) }, (_, d) => kept(tag, k + d, at))))
+  // (a line each PROGRESS_EVERY calls kept, ticket 419: the keep step runs for minutes, 220 s on f146m, and printed
+  // nothing until its end, so test.sh's 5-minute watchdog stopped it on f146p at 8848 kept while it still advanced)
+  for (let k = 0; k < PENDING; k += 16) {
+    answers.push(...await Promise.all(Array.from({ length: Math.min(16, PENDING - k) }, (_, d) => kept(tag, k + d, at))))
+    if (Math.floor((k + 16) / PROGRESS_EVERY) > Math.floor(k / PROGRESS_EVERY) && answers.length < PENDING) say(`${answers.length} kept in ${Date.now() - t0} ms`)
+  }
   const refused = answers.filter((r) => r.status !== 202)
   assert.equal(refused.length, 0, `${refused.length} not kept: ${refused.slice(0, 3).map((r) => `${r.status} ${r.text.slice(0, 200)}`).join("; ")}`)
   say(`${PENDING} kept in ${Date.now() - t0} ms`)
