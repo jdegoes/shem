@@ -121,3 +121,14 @@ is new) until ticket 265's stream across actors.
   console arrives live" (the counts, and the list's N new with its
   cursor held). The integration check fails on a Shem without the fix
   (the list's N new never comes).
+- 2026-12-31: evidence, on e233ea872 (main with 404). Golem: a second
+  run of `scripts/create-init.mjs` through `scripts/golem-server.mjs
+  --deploy` and `scripts/progress.mjs` on a throwaway server, unlocked,
+  its exit code captured directly: exit 0, "summary: 1 ok, 0 not ok, 0
+  skipped" (`code/shem-golem/evidence/create-init/run-1798692222.txt`,
+  its log `server-1798692222.log.gz`). The first run's 1 ok, under
+  nohup, had no exit code. Shem: the full `npm test` at nice 18, with
+  shem-cluster installed: exit 0, all 1379 passed across 248 files (1
+  known bug marked TODO, ticket 115), cli-restart and ticket404-init
+  among them. The first run's exit 1 was three files that needed
+  shem-cluster's dependencies and cli-restart under load.

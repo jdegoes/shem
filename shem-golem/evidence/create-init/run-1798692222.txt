@@ -1,0 +1,6 @@
+run 1798692222 at e233ea8729c482d386d6038e44b39fb928273b80
+ok - golem-create-init
+# golem-server: peak RSS: 5.6 GiB (128.0 GiB usable for agents), 6 samples every 10 s (rss.log)
+# golem-server: summary: 1 ok, 0 not ok, 0 skipped
+# golem-server: longest silences: the command 1 s, create-init 1 s
+golem-server exit 0

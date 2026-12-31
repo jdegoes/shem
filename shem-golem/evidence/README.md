@@ -251,10 +251,15 @@ replaced by `<token>` and local paths by `<app>/`, `<scratch>/` or
   cannot prevent this. `server-log-23-03-33.9-to-end.log.gz` holds the
   server log from 23:03:33.9 to the panic. `S1-output.txt.gz` is that
   server's output.
-- `create-init/`: `scripts/create-init.mjs` (ticket 404) run alone on a
-  throwaway Golem 1.6.5 server, 2026-12-31 (1 ok): a create over HTTP,
-  its `init` in the agent's oplog. `server-1798687761.log.gz` is that
-  server's log (`SHEM_GOLEM_KEEP_LOG`).
+- `create-init/`: `scripts/create-init.mjs` (ticket 404) run alone
+  through `scripts/golem-server.mjs --deploy` and `scripts/progress.mjs`
+  on a throwaway Golem 1.6.5 server: a create over HTTP, its `init` in
+  the agent's oplog. Each run's server log (`SHEM_GOLEM_KEEP_LOG`) is
+  `server-<run>.log.gz`. Run 1798687761 (2026-12-31, on the fix's
+  first commit) printed 1 ok; its exit code was not captured. Run
+  1798692222 (2026-12-31, on e233ea872) exited 0, its exit code
+  captured directly: `run-1798692222.txt` holds its result lines and
+  the runner's summary, "1 ok, 0 not ok, 0 skipped".
 
 ## Figures and their scripts
 
