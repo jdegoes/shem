@@ -374,6 +374,37 @@ describe("parity: Overview (#198, #344)", () => {
   }, 120_000)
 })
 
+describe("parity: the Actors list (#345)", () => {
+  // (the terminal's list and the web's at the same link on the shop, from the one core screen: a query's count and
+  // where it ran, and a malformed query's error line, the same words on both hosts)
+  const flat = (text: string) => text.replace(/[│┌┐└┘─▸▌]/g, " ").replace(/\s+/g, " ")
+  const both = async (q: string, drawn: RegExp) => {
+    const link = linkOf({ connection: "local", screen: Screen.Actors({ view: { q } }) })
+    const tui = terminal({ path: link, until: new RegExp(`${drawn.source}[\\s\\S]*connected|connected[\\s\\S]*${drawn.source}`), on: shop, width: 140 })
+    const page = await webPage([shopWeb.url, `${shopWeb.origin}${link}`], drawn)
+    return { t: flat(tui.text), w: flat(page.text), frame: tui.text, text: page.text }
+  }
+  it("a query: the same count, and the same note on where it ran, on both hosts", async () => {
+    const { t, w, frame, text } = await both("type:order", /\d+ match/)
+    const count = (s: string) => /\b(\d+) match\b/.exec(s)?.[1]
+    const where = (s: string) => /filtered here, over all (\d+) loaded/.exec(s)?.[1]
+    assert.isDefined(count(t), frame)
+    assert.strictEqual(count(t), count(w), `the count:\nweb:\n${text}\n\nterminal:\n${frame}`)
+    assert.isDefined(where(t), frame)
+    assert.strictEqual(where(t), where(w), "where the query ran")
+  }, 120_000)
+  it("a malformed query: the same error line, and the query before it still run, on both hosts", async () => {
+    const q = "type:order turn>>4"
+    const { t, w, frame, text } = await both(q, new RegExp(copy.query.lastValid))
+    // (the error's column and the first words of its message: the terminal wraps a long line at its panel's edge)
+    const error = (s: string) => /column \d+: \S+ \S+ \S+/.exec(s)?.[0]
+    assert.include(t, copy.query.lastValid, frame)
+    assert.include(w, copy.query.lastValid, text)
+    assert.isDefined(error(t), frame)
+    assert.strictEqual(error(t), error(w), `the error line:\nweb:\n${text}\n\nterminal:\n${frame}`)
+  }, 120_000)
+})
+
 describe("parity: untrusted text (#337)", () => {
   // (an order whose id carries a C1 CSI, a bidi override and an OSC title, on both hosts at its State tab: the same
   // facts once the web's are read through the terminal's escape, and nothing raw in the terminal's frame; the web's

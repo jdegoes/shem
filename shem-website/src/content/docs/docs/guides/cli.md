@@ -1337,6 +1337,66 @@ palette, like `:`) act while a field has the focus.
 Settings can remap a single key or turn it off. A remapped key acts at
 once, and its old key does nothing.
 
+### The Actors list in the terminal
+
+The terminal draws the same list as the web console, at 80×24 and
+wider. Its first line is the query bar, with the count on the right:
+
+```text
+/ type:order                                          30 match
+  filtered here, over all 87 loaded: the provider does not filter yet
+30 actors        sorted by last activity, newest or largest first
+  STATUS    TYPE      KEY                       LAST ACTIVITY ↓
+▌ —         order     arg:{"id":"o-48433"}      just now
+▌▸—         order     arg:{"id":"o-48426"}      just now
+  —         order     arg:{"id":"o-48419"}      just now
+  2 marked   r retry   x cancel   b rewind   H hold   e patch   f fork
+```
+
+| Key | Does |
+| --- | --- |
+| `/` | focus the query bar |
+| `Tab` | complete the token (up to six choices, `↑` `↓` to pick) |
+| `Enter` | run the query; on a row, open the actor |
+| `Esc` | leave the query bar |
+| Space | mark the row (`▌` in the gutter) |
+| `*` | all matching: "load all to act" until Shem filters a listing |
+| `d` | compare the two marked rows (one type) |
+| `n` | show the rows that arrived while you were away from the top |
+
+A malformed query keeps the rows of the last one that ran. Its error
+line puts a caret under the token at fault:
+
+```text
+/ type:order turn>>4            showing the query before the error
+                  ^ column 17: turn compares numbers: >4 is not one
+```
+
+When the terminal is narrow, columns drop in the same order as on the
+web. Status, type, key and the sort column always stay, and a note
+names the columns that went.
+
+`d` opens the two actors' states side by side, with each path that
+differs marked `≠`. `Enter` on a differing path adds it to the list as
+a `state.<path>` column and goes back to the list. On two rows of
+different types, `d` says it compares one type only.
+
+On Cloudflare, every listing wakes each Durable Object, so the list
+asks first: `Enter` lists them, and `n` is not now. The notice says how
+many requests the listing makes. On Golem past 10 000 agents, the list
+shows Golem's own refusal and its `instead: golem agent list`.
+
+The palette saves and opens views:
+
+```text
+:save orders     saved the view orders: shem console '/?q=type%3Aorder&connection=local'
+:views           orders
+:orders          opens the view (or :view orders)
+```
+
+The views are kept in the same `console-views.json` as the web
+console's, so a view saved in one opens in the other.
+
 ### Overview in the terminal
 
 `:overview` opens Overview in the terminal too. It has the same cards

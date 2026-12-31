@@ -30,6 +30,11 @@ import { terminalText } from "../core/tokens.ts"
 import { paper, plain } from "./colour.ts"
 import { capsLine, dialogBox } from "./components.ts"
 import { tuiKeys } from "./keys.ts"
+import { Command } from "effect/ui"
+import { nameProblem, SavedView, SaveView, viewLink, viewsOn } from "../core/saved-views.ts"
+import { listViewOf as viewOfScreen, type ListView } from "../core/screen.ts"
+import { TuiActorList } from "./actors.ts"
+import { TuiCompare } from "./compare.ts"
 import { TuiOverview } from "./overview.ts"
 import { cursor, ink, statusInk } from "./theme.ts"
 
@@ -61,20 +66,8 @@ const tableLines = (h: OpenTui.H<any>, t: Table, wants: ReadonlyArray<number>, w
   ]
 }
 
-export const TuiActorList = OpenTui.component(ActorListLogic).make({
-  subscriptions: ({ props }) => [props.active && OpenTuiSubscription.shortcuts(keyTable(listKeys, tuiKeys, props.keymap === undefined ? {} : { map: props.keymap as KeyMap }))],
-  view: (h, model) => {
-    const s = listScreen(model, Date.now())
-    const width = h.props.width
-    // (the list's own note, a write key's on no row among them, leads its top line: ticket 340, every key says why)
-    const note = model.note ?? null
-    return h.box.style({ flexDirection: "column", flexGrow: 1 }).children(
-      h.text.style({ fg: note !== null || s.stale !== null ? ink("caution") : s.banner === null ? DIM() : LIVE() })
-        .children(fitted(note !== null ? `${terminalText(note)}   ${s.count}` : s.stale !== null ? `${s.stale}   ${s.count}` : s.banner === null ? s.count : `${s.banner} (n)   ${s.count}`, inner(width))),
-      ...(s.placeholder === null ? tableLines(h, s.table, ACTOR_WANTS, width) : [plainText(h, fitted(s.placeholder, inner(width)))])
-    )
-  }
-})
+/** The Actors list (ticket 345): src/tui/actors.ts. */
+export { TuiActorList } from "./actors.ts"
 
 export const TuiEventTail = OpenTui.component(EventTailLogic).make({
   subscriptions: ({ props }) => [props.active && OpenTuiSubscription.shortcuts(keyTable(tailKeys, tuiKeys))],
@@ -107,7 +100,41 @@ export const TuiActorDetail = OpenTui.component(ActorDetailLogic).make({
   }
 })
 
-const TuiMessage = UiSchema.TaggedEnum({ Copied: {}, FocusMoved: {}, TypedConfirm: { text: Schema.String } })
+const TuiMessage = UiSchema.TaggedEnum({
+  Copied: {}, FocusMoved: {}, TypedConfirm: { text: Schema.String },
+  /** "Add as column" from the comparison (ticket 345): the path joins the list's columns, and the list is shown. */
+  AddedColumn: { path: Schema.String },
+  /** Enter in the palette: its line read for the saved views' words, else the core's. */
+  SubmittedTerminalPalette: {},
+  /** A saved view kept from the palette (`:save <name>`), or why not. */
+  SavedFromPalette: { name: Schema.String, link: Schema.String },
+  FailedSave: { message: Schema.String }
+})
+
+/**
+ * What the palette's line asks of the saved views (ticket 345, C7), before the core's own words: `save <name>` keeps
+ * the list's view (its query, columns and sort, as the stack's floor holds them) under that name; `views` names the
+ * connection's; a saved view's name opens it as its link does (`shem console <link>`). `undefined`: none of these.
+ */
+export const paletteViews = (model: ConsoleModel, text: string):
+  | { readonly _tag: "Save"; readonly view: SavedView }
+  | { readonly _tag: "Open"; readonly link: string }
+  | { readonly _tag: "Note"; readonly note: string }
+  | undefined => {
+  const line = text.trim().replace(/^:/, "").trim()
+  const views = viewsOn(model.views ?? [], model.connection)
+  const save = /^save(?:\s+(.*))?$/.exec(line)
+  if (save !== null) {
+    const name = (save[1] ?? "").trim()
+    const problem = nameProblem(name)
+    if (problem !== null) return { _tag: "Note", note: problem }
+    const floor = model.stack[0]!
+    return isFloor(floor) ? { _tag: "Save", view: { name, connection: model.connection, screen: floor } } : { _tag: "Note", note: copy.tui.views.notAList }
+  }
+  if (line === "views") return { _tag: "Note", note: views.length === 0 ? copy.tui.views.none : copy.tui.views.listed(views.map((v) => v.name)) }
+  const named = views.find((v) => v.name === line) ?? (/^view\s+(.+)$/.exec(line) === null ? undefined : views.find((v) => v.name === /^view\s+(.+)$/.exec(line)![1]!.trim()))
+  return named === undefined ? undefined : { _tag: "Open", link: viewLink(named) }
+}
 
 /** The terminal's own model: what the focus was last given to (`OpenTuiCommand.focus`), and the word typed into an
  *  open dialog's confirmation. */
@@ -169,7 +196,9 @@ const entryOf = (model: ConsoleModel, focus: Panel): ReadonlyArray<readonly [str
   if (focus === "agent") return copy.tui.frame.agentKeys
   if (focus === "detail") return [...copy.keys.detail, copy.components.copyKey]
   if (screen._tag === "Overview") return copy.tui.overview.keys
-  return screen._tag === "Events" ? (model.paused ? copy.keys.tailPaused : copy.keys.tail) : copy.keys.list
+  // (Connect keeps the keys ticket 197 gave it; the Actors list's own are ticket 345's)
+  if (screen._tag === "Connect") return copy.keys.list
+  return screen._tag === "Events" ? (model.paused ? copy.keys.tailPaused : copy.keys.tail) : copy.tui.actors.keys
 }
 
 /** A bordered panel at its place, its border in focus's role while it has the keys. */
@@ -252,6 +281,29 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
     Copied: ($) => $.model,
     FocusMoved: ($) => $.model,
     TypedConfirm: ($, { text }) => ({ ...$.model, typed: text }),
+    // (ticket 345: "add as column" from the comparison: the path joins the list's view, and the list is shown again)
+    AddedColumn: ($, { path }) => {
+      const floor = $.model.stack[0]!
+      const view = viewOfScreen(floor)
+      const cols = view?.cols ?? []
+      const withCol = cols.includes(path) ? $.model : reduce($.model, ConsoleMessage.ChangedListView({ view: { ...view, cols: [...cols, path] } }))
+      const back = reduce({ ...withCol, note: null }, ConsoleMessage.RequestedBack())
+      return refocus($, { ...$.model, ...back, note: copy.tui.compare.added(path) } as typeof $.model)
+    },
+    // (the palette's line: the saved views' words first, then the core's)
+    SubmittedTerminalPalette: ($) => {
+      const asked = paletteViews($.model, $.model.palette ?? "")
+      if (asked === undefined) return refocus($, { ...$.model, ...reduce($.model, ConsoleMessage.SubmittedPalette()) } as typeof $.model)
+      const closed = { ...$.model, palette: null }
+      if (asked._tag === "Note") return refocus($, { ...closed, note: asked.note })
+      if (asked._tag === "Open") return refocus($, { ...$.model, ...reduce(closed, ConsoleMessage.OpenedLink({ link: asked.link })) } as typeof $.model)
+      const link = viewLink(asked.view)
+      const target = focusTargetOf(closed)
+      return $.set({ ...closed, shown: target }).run(focusOn(target)).run(Command.map(SaveView.make({ view: asked.view }), (r) =>
+        r._tag === "FailedViews" ? TuiMessage.FailedSave({ message: r.message }) : TuiMessage.SavedFromPalette({ name: asked.view.name, link })))
+    },
+    SavedFromPalette: ($, { name, link }) => ({ ...$.model, note: copy.tui.views.saved(name, link) }),
+    FailedSave: ($, { message }) => ({ ...$.model, note: copy.views.failed(message) }),
     // (`Tab` walks the panels shown, the agent's pane included, when no field has the keys: guide, The frame, TUI)
     RequestedNextPanel: ($) => {
       const frame = layoutOf($.model)
@@ -313,11 +365,18 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
         h.box.key("main").style({ flexDirection: "row", flexGrow: 1 }).children(
           panel(h, "list", frame.list, focus === "list").children(
             h.box.prop("visible", screen._tag !== "Events" && screen._tag !== "Overview" && screen._tag !== "Connect").style({ flexDirection: "column", flexGrow: 1 }).children(
-              TuiActorList(h, { key: listed === undefined ? "actors" : `actors:${listed}`, props: { active: !typing && focus === "list" && screen._tag !== "Events" && screen._tag !== "Overview" && screen._tag !== "Connect", rows, width: list.width, ...(listed === undefined ? {} : { type: listed }),
+              TuiActorList(h, { key: listed === undefined ? "actors" : `actors:${listed}`, props: {
+                active: !typing && focus === "list" && screen._tag !== "Events" && screen._tag !== "Overview" && screen._tag !== "Connect",
+                // (ticket 345: the panel's lines, the list's view from the stack's floor, which a link or a saved view sets)
+                rows: Math.max(3, list.height - 2), width: list.width, ...(listed === undefined ? {} : { type: listed }),
+                ...(viewOfScreen(floor) === undefined ? {} : { view: viewOfScreen(floor)! }),
+                connection: model.connection, types: info?.types ?? model.info.types,
+                ...(info?.provider === undefined ? {} : { provider: info.provider }),
                 ...(h.props.keymap === undefined ? {} : { keymap: h.props.keymap }) },
-                // (the Actors screen's comparison and views are the web's until #345; its write keys are the frame's
-                // writes, ticket 340, as on the web)
-                onEmit: { ...onOpen, Compared: () => undefined, ChangedView: () => undefined,
+                // (its comparison opens beside it, its view goes to the address, its write keys are the frame's writes)
+                onEmit: { ...onOpen,
+                  Compared: ({ type, key, other }: { readonly type: string; readonly key: string; readonly other: string }) => ConsoleMessage.Compared({ type, key, other }),
+                  ChangedView: ({ view }: { readonly view?: ListView | undefined }) => ConsoleMessage.ChangedListView(view === undefined ? {} : { view }),
                   RequestedWrite: ({ action, actors }: { readonly action: ListWriteAction; readonly actors: ReadonlyArray<unknown> }) =>
                     ConsoleMessage.RequestedWrite({ action, n: actors.length }) } })),
             ...(screen._tag === "Events"
@@ -336,7 +395,14 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
                       ConsoleMessage.RequestedWrite({ action, n: actors.length }) } })]
               : [])
           ),
-          ...(screen._tag === "Actor" && detail !== null
+          ...(screen._tag === "Actor" && detail !== null && screen.compare !== undefined
+            ? [panel(h, "detail", detail, focus === "detail").children(
+                // (two marked rows side by side, ticket 345: Enter on a differing path adds it to the list as a column)
+                TuiCompare(h, { key: `compare:${screen.type}:${screen.key}:${screen.compare}`, props: { type: screen.type, key: screen.key, other: screen.compare,
+                  active: !typing && focus === "detail", rows: Math.max(3, detail.height - 6), width: inner(detail.width) },
+                  onEmit: { AddedColumn: ({ path }: { readonly path: string }) => TuiMessage.AddedColumn({ path }) } })
+              )]
+            : screen._tag === "Actor" && detail !== null
             ? [panel(h, "detail", detail, focus === "detail").children(
                 TuiActorDetail(h, { key: `actor:${screen.type}:${screen.key}`, props: { type: screen.type, key: screen.key, tab: screen.tab, active: !typing && focus === "detail", rows: Math.max(3, detail.height - 4), width: detail.width } })
               )]
@@ -350,7 +416,7 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
           plainText(h, copy.palette.prompt),
           h.input.ref(REFS.palette).style({ width: width - 2, textColor: plain(), focusedTextColor: plain(), cursorColor: plain() }).value(model.palette ?? "").focused(true)
             .on("input", ({ value }) => ConsoleMessage.ChangedPalette({ text: value }))
-            .on("enter", ConsoleMessage.SubmittedPalette()))
+            .on("enter", TuiMessage.SubmittedTerminalPalette()))
         : commandRow(h, model.note, statusBarOf({ connection: model.connection, state: h.reads.connection, writes: info?.writes !== false, jobs: model.jobs, live }), width),
       // (the dialog's elements carry no requirement: typed as a line so the shell's `any` helpers add none)
       ...(model.dialog === null ? [] : [dialogView(h, model, width) as unknown as ReturnType<typeof plainText>])

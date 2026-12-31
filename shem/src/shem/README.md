@@ -3277,6 +3277,37 @@ shem skill --path                              # the skill for coding agents' fo
   on the last stop the view shows its end, Version included. A check
   card's query line joins the stops when the checks engine serves
   cards (ticket 277).
+  The terminal's Actors list (ticket 345, C5 to C7 and C11) draws the
+  web list's core screen. Its first line is the query bar, `/` and the
+  query with its count on the right (`30 match`). `/` focuses it, `Tab`
+  completes the token from the types and fields (up to six choices
+  below the bar, `↑` and `↓` to pick), `Enter` runs it, and `Esc`
+  leaves it. A malformed query keeps the last one that ran, and its
+  error line has a caret under the token at fault (`showing the query
+  before the error`). Below the bar the list says where the query ran
+  (`filtered here, over all 87 loaded: the provider does not filter
+  yet`), its count and its sort. `Space` marks a row with `▌` in the
+  gutter, and the foot then shows the marked count and the write keys
+  (`r x b H e f`), which act on the marked rows. `*` is "all matching",
+  which reads `load all to act` until Shem filters a listing. `n` shows
+  the rows that arrived while the cursor was away from the top (`1 new
+  · show`). The columns drop in the web's order when narrow (open,
+  version, mode, last activity, turn, then the state columns, the last
+  added first), never the status, type, key or sort column. A note
+  names the columns hidden. `d` on two marked rows of one type compares
+  them: each state path with both values, the differing ones marked
+  `≠`. `Enter` on a differing path adds `state.<path>` to the list as a
+  column, and refuses rows of two types. On Cloudflare, where every
+  listing wakes each Durable Object, the list asks before it lists
+  (`Enter` lists, `n` not now) and says how many requests it makes. On
+  Golem past 10 000 agents it shows Golem's own refusal (`instead:
+  golem agent list`). Both come from the provider's traits, not its
+  name. The palette saves and opens views: `:save orders` saves the
+  list's query, sort and columns and prints its link (`shem console
+  '/?q=type%3Aorder&connection=local'`), `:views` names them, and a
+  view's name (or `:view orders`) opens it. They are kept in the web
+  console's `console-views.json`, so a view saved on one host opens on
+  the other.
   Events (ticket 221, C10; `/events`, `:events`, the sidebar's entry)
   is the live tail of every actor: time, actor, wire (init, invoke,
   call, element, end), method, handle and end, newest first. It keeps

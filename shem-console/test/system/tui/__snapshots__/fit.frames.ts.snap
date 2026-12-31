@@ -2,18 +2,18 @@
 
 exports[`Actors at 80×24 in 256 colours 1`] = `
 "  shem console   local   ● live   ● connected                                   
- j k move   enter open   g G first, last   : view   a agent   q quit            
+ j k move   enter open   / query   space mark   : view   a agent   q quit       
  local › Actors                                                                 
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│5 actors                                                                      │
-│  TYPE         KEY                                      TURN   LAST ACTIVITY  │
-│▸ cart         ######################################## 2      ~~~~~~~~       │
-│  cart         ######################################## 2      ~~~~~~~~       │
-│  counter      ######################################## 2      ~~~~~~~~       │
-│  counter      ######################################## 2      ~~~~~~~~       │
-│  counter      ######################################## 2      ~~~~~~~~       │
-│                                                                              │
-│                                                                              │
+│/                                                                             │
+│5 actors                     sorted by last activity, newest or largest first │
+│  STATUS    TYPE    KEY                              TURN   LAST ACTIVITY ↓   │
+│ ▸—         cart    ################################ 2      ~~~~~~~~          │
+│  —         cart    ################################ 2      ~~~~~~~~          │
+│  —         counter ################################ 2      ~~~~~~~~          │
+│  —         counter ################################ 2      ~~~~~~~~          │
+│  —         counter ################################ 2      ~~~~~~~~          │
+│  3 columns hidden at this width: mode, version, open · status, version and … │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -30,15 +30,15 @@ exports[`Actors at 80×24 in 256 colours 1`] = `
 
 exports[`ActorsOfType at 80×24 in 256 colours 1`] = `
 "  shem console   local   ● live   ● connected                                   
- j k move   enter open   g G first, last   : view   a agent   q quit            
+ j k move   enter open   / query   space mark   : view   a agent   q quit       
  local › Actors › cart                                                          
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│2 actors                                                                      │
-│  TYPE         KEY                                      TURN   LAST ACTIVITY  │
-│▸ cart         ######################################## 2      ~~~~~~~~       │
-│  cart         ######################################## 2      ~~~~~~~~       │
-│                                                                              │
-│                                                                              │
+│/                                                                             │
+│2 actors                     sorted by last activity, newest or largest first │
+│  STATUS    TYPE KEY                                 TURN   LAST ACTIVITY ↓   │
+│ ▸—         cart ################################### 2      ~~~~~~~~          │
+│  —         cart ################################### 2      ~~~~~~~~          │
+│  3 columns hidden at this width: mode, version, open · status, version and … │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -142,18 +142,18 @@ exports[`Overview at 80×24 in 256 colours 1`] = `
 
 exports[`Actors at 140×40 in 256 colours 1`] = `
 "  shem console   local   ● live   ● connected                                                                                               
- j k move   enter open   g G first, last   n show new   : view   a agent   q quit                                                           
+ j k move   enter open   / query   space mark   d compare   : view   a agent   q quit                                                       
  local › Actors                                                                                                                             
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│5 actors                                                                                                                                  │
-│  TYPE         KEY                                      TURN   LAST ACTIVITY                                                              │
-│▸ cart         ######################################## 2      ~~~~~~~~                                                                   │
-│  cart         ######################################## 2      ~~~~~~~~                                                                   │
-│  counter      ######################################## 2      ~~~~~~~~                                                                   │
-│  counter      ######################################## 2      ~~~~~~~~                                                                   │
-│  counter      ######################################## 2      ~~~~~~~~                                                                   │
-│                                                                                                                                          │
-│                                                                                                                                          │
+│/                                                                                                                                         │
+│5 actors                                                                                 sorted by last activity, newest or largest first │
+│  STATUS    TYPE    KEY                                      MODE     TURN   VERSION   LAST ACTIVITY ↓  OPEN                              │
+│ ▸—         cart    ######################################## —        2      —         ~~~~~~~~         —                                 │
+│  —         cart    ######################################## —        2      —         ~~~~~~~~         —                                 │
+│  —         counter ######################################## —        2      —         ~~~~~~~~         —                                 │
+│  —         counter ######################################## —        2      —         ~~~~~~~~         —                                 │
+│  —         counter ######################################## —        2      —         ~~~~~~~~         —                                 │
+│  status, version and open receipts: not served by this connection yet                                                                    │
 │                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
@@ -186,15 +186,15 @@ exports[`Actors at 140×40 in 256 colours 1`] = `
 
 exports[`ActorsOfType at 140×40 in 256 colours 1`] = `
 "  shem console   local   ● live   ● connected                                                                                               
- j k move   enter open   g G first, last   n show new   : view   a agent   q quit                                                           
+ j k move   enter open   / query   space mark   d compare   : view   a agent   q quit                                                       
  local › Actors › cart                                                                                                                      
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│2 actors                                                                                                                                  │
-│  TYPE         KEY                                      TURN   LAST ACTIVITY                                                              │
-│▸ cart         ######################################## 2      ~~~~~~~~                                                                   │
-│  cart         ######################################## 2      ~~~~~~~~                                                                   │
-│                                                                                                                                          │
-│                                                                                                                                          │
+│/                                                                                                                                         │
+│2 actors                                                                                 sorted by last activity, newest or largest first │
+│  STATUS    TYPE KEY                                      MODE     TURN   VERSION   LAST ACTIVITY ↓  OPEN                                 │
+│ ▸—         cart ######################################## —        2      —         ~~~~~~~~         —                                    │
+│  —         cart ######################################## —        2      —         ~~~~~~~~         —                                    │
+│  status, version and open receipts: not served by this connection yet                                                                    │
 │                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
@@ -233,15 +233,15 @@ exports[`Actor at 140×40 in 256 colours 1`] = `
  1 State   2 Events   R refresh   esc back   y copy as command   : view   a agent   q quit                                                  
  local › cart › ###########################################                                                                                 
 ┌────────────────────────────────────────────────────────────────────┐┌────────────────────────────────────────────────────────────────────┐
-│5 actors                                                            ││cart ###########################################   turn 2   no mode │
-│  TYPE         KEY                                      TURN   LAST…││[1 State]   2 Events                                                │
-│▸ cart         ######################################## 2      just…││State after turn 2 · raw                                            │
-│  cart         ######################################## 2      just…││{                                                                   │
-│  counter      ######################################## 2      just…││  "owner": ~~~~~~~~~,                                               │
-│  counter      ######################################## 2      just…││  "lines": ~                                                        │
-│  counter      ######################################## 2      just…││    {                                                               │
-│                                                                    ││      "sku": ~~~~~~~,                                               │
-│                                                                    ││      "qty": ~                                                      │
+│/                                                                   ││cart ###########################################   turn 2   no mode │
+│5 actors           sorted by last activity, newest or largest first ││[1 State]   2 Events                                                │
+│  STATUS    TYPE    KEY                           LAST ACTIVITY ↓   ││State after turn 2 · raw                                            │
+│ ▸—         cart    ############################# ~~~~~~~~          ││{                                                                   │
+│  —         cart    ############################# ~~~~~~~~          ││  "owner": ~~~~~~~~~,                                               │
+│  —         counter ############################# ~~~~~~~~          ││  "lines": ~                                                        │
+│  —         counter ############################# ~~~~~~~~          ││    {                                                               │
+│  —         counter ############################# ~~~~~~~~          ││      "sku": ~~~~~~~,                                               │
+│  4 columns hidden at this width: mode, turn, version, open · stat… ││      "qty": ~                                                      │
 │                                                                    ││    }                                                               │
 │                                                                    ││  ]                                                                 │
 │                                                                    ││}                                                                   │

@@ -711,6 +711,28 @@ export const copy = {
     connectLater: "Connections are on the web console for now (shem console --web). Esc goes back.",
     tooSmall: "The terminal is smaller than 80×24: make it bigger.",
     quit: ["q", "quit"] as const,
+    /** The terminal's Actors list (ticket 345): its keys, its query bar's, the bulk bar's and the cost notice's. */
+    actors: {
+      keys: [["j k", "move"], ["enter", "open"], ["/", "query"], ["space", "mark"], ["d", "compare"], ["c", "new actor"], ["n", "show new"]] as const,
+      query: [["tab", "complete"], ["↑ ↓", "pick"], ["enter", "run"], ["esc", "leave the query"]] as const,
+      bulk: [["r", "retry"], ["x", "cancel"], ["b", "rewind"], ["H", "hold"], ["e", "patch"], ["f", "fork"]] as const,
+      ask: [["enter", "list them"], ["n", "not now"]] as const,
+      held: [["enter", "list them"]] as const,
+      prompt: "/ "
+    },
+    /** Saved views from the palette (ticket 345, C7): `:save <name>` keeps the list's view, `:views` names them, and a
+     *  view's name opens it, as its link would (`shem console <link>`). */
+    views: {
+      saved: (name: string, link: string) => `saved the view ${name}: shem console '${link}'`,
+      none: "no saved view on this connection yet: :save <name> keeps the list's view",
+      listed: (names: ReadonlyArray<string>) => `saved views: ${names.join(", ")} (type a name to open it)`,
+      notAList: "a view keeps a list's query: open Actors first, then :save <name>"
+    },
+    /** The comparison of two actors (ticket 345, use case 45). */
+    compare: {
+      keys: [["j k", "move"], ["enter", "add as column"], ["esc", "back"]] as const,
+      added: (path: string) => `added ${path} as a column`
+    },
     /** The frame's own key hints (ticket 339): after the focused view's five, the palette, the agent and quit; the
      *  agent's pane's keys while it has them. */
     frame: {

@@ -13,11 +13,12 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { copy } from "../core/copy.ts"
 import { UsageError } from "../core/options.ts"
 import { holdsToken } from "../core/project.ts"
 import { type Saved, SavedFile } from "../core/saved.ts"
+import { SavedViews, type ViewStoreShape } from "../core/saved-views.ts"
 
 type Env = Readonly<Record<string, string | undefined>>
 
@@ -45,6 +46,34 @@ export const readFile = (path: string): SavedFile => {
 
 /** Both files. */
 export const readSaved = (env: Env, cwd: string): Saved => ({ project: readFile(projectFile(cwd)), user: readFile(userFile(env)) })
+
+/** The views' file: the web console's own (src/web/views-file.ts, which a terminal file may not import), so a view
+ *  saved on one host opens on the other. `$SHEM_CONSOLE_VIEWS`, else `console-views.json` beside the user's file. */
+export const viewsFile = (env: Env): string =>
+  (env.SHEM_CONSOLE_VIEWS ?? "") !== "" ? env.SHEM_CONSOLE_VIEWS! : join(dirname(userFile(env)), "console-views.json")
+
+/**
+ * The terminal's saved views (ticket 345, C7; decision 977): the list in the views' file, the web's, written through a
+ * temporary file renamed over it, the folder mode 700 and the file mode 600. A file that is not a list of saved views
+ * reads as none and is rewritten whole by the next save.
+ */
+export const viewStoreOf = (env: Env): ViewStoreShape => ({
+  load: Effect.sync(() => {
+    const path = viewsFile(env)
+    try { return existsSync(path) ? Schema.decodeUnknownSync(SavedViews)(JSON.parse(readFileSync(path, "utf8"))) : [] } catch { return [] }
+  }),
+  save: (views) => Effect.try({
+    try: () => {
+      const path = viewsFile(env)
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+      const temp = `${path}.${process.pid}.tmp`
+      writeFileSync(temp, `${JSON.stringify(views, null, 2)}\n`, { mode: 0o600 })
+      chmodSync(temp, 0o600)
+      renameSync(temp, path)
+    },
+    catch: (e) => e instanceof Error ? e.message : String(e)
+  })
+})
 
 /** The user's file written, mode 600 in a folder of mode 700; the fields it had besides the connections kept. */
 export const writeUser = (env: Env, next: SavedFile): string => {

@@ -41,11 +41,19 @@ export type CompareMessage = typeof CompareMessage.Type
 export const CompareModel = Schema.Struct({ generation: Schema.Number, scroll: Schema.Number })
 export type CompareModel = typeof CompareModel.Type
 
+/** "Add as column" (ticket 345, use case 45): a differing path, for the list the two came from. */
+export const CompareEvents = UiSchema.TaggedEnum({ AddedColumn: { path: Schema.String } })
+
 export const CompareLogic = Component.define({
   name: "Compare",
-  props: Schema.Struct({ type: Schema.String, key: Schema.String, other: Schema.String, active: Schema.Boolean, rows: Schema.Number }),
+  props: Schema.Struct({
+    type: Schema.String, key: Schema.String, other: Schema.String, active: Schema.Boolean, rows: Schema.Number,
+    /** The columns a terminal draws it in (ticket 345). */
+    width: Schema.optional(Schema.Number)
+  }),
   model: CompareModel,
   message: CompareMessage,
+  events: CompareEvents,
   queries: {
     a: { query: InspectActor, args: ({ props, model }) => ({ type: props.type, key: props.key, generation: model.generation }) },
     b: { query: InspectActor, args: ({ props, model }) => ({ type: props.type, key: props.other, generation: model.generation }) }

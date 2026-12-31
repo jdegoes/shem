@@ -13,6 +13,7 @@
  *   the body (the list, the detail beside it at 140 columns or more, the agent's pane as the bottom third or the right
  *   third), the command line; `panelsOf`, the panels `Tab` walks; `headerKeys`, the header's five keys.
  */
+import { fitHeads, type Head, hiddenNote } from "../core/screens.ts"
 import { escapeUntrusted } from "../core/untrusted.ts"
 
 /** The columns one code point takes: 0 for combining marks and zero-width characters, 2 for wide ones. */
@@ -163,4 +164,31 @@ export const headerKeyLine = (own: ReadonlyArray<readonly [string, string]>, fra
     if (fits(line)) return line
   }
   return frame.slice(-1)
+}
+
+/** The Actors list's gutter (ticket 345): the mark (`▌`) and the cursor (`▸`), in place of the mark's column. */
+export const GUTTER = 2
+/** The most columns the key's column grows to when the list has room to spare. */
+export const KEY_MOST = 40
+
+/**
+ * The Actors list's columns in `width` terminal columns (ticket 345): the core's `fitHeads` (ticket 422) picks what
+ * stays, so the narrow list drops in the design's order (open receipts, version, mode, last activity, turn, then the
+ * state columns, the last added first) and never the mark, status, type, key or the sort column; `hiddenNote` names
+ * what went. The mark is drawn in the gutter, so its column takes no cells; each other column takes its width and a
+ * column's gap, and the key's column takes what is left, up to `KEY_MOST`.
+ * Laws: the line fits `width` (or is the columns that always stay); a wider list keeps every column a narrower kept.
+ */
+export const fitColumns = (heads: ReadonlyArray<Head>, width: number): { readonly kept: ReadonlyArray<Head>; readonly widths: ReadonlyArray<number>; readonly hidden: string | null } => {
+  const fitted = fitHeads(heads, width)
+  const kept = fitted.filter((h) => h.id !== "mark")
+  const widths = kept.map((h) => h.want)
+  const used = GUTTER + widths.reduce((a, w) => a + w + 1, 0)
+  const key = kept.findIndex((h) => h.id === "key")
+  const spare = Math.max(0, width - used)
+  return {
+    kept,
+    widths: widths.map((w, i) => (i === key ? Math.min(Math.max(w, KEY_MOST), w + spare) : w)),
+    hidden: hiddenNote(heads, fitted)
+  }
 }

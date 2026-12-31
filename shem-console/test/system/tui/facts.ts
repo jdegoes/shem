@@ -37,8 +37,13 @@ export interface RowFacts {
   readonly counts: ReadonlyArray<number>
 }
 
-/** The tables the console draws: each one's column labels (the copy's). */
-export const TABLES: ReadonlyArray<ReadonlyArray<string>> = [copy.list.columns, copy.tail.columns]
+/** The tables the console draws: each one's column labels (the copy's), in order, and those a header must have. The
+ *  Actors list (ticket 345) draws core's heads, of which a narrow list drops some (ticket 422): a header is read by the
+ *  labels it has, so a cell ends where the next drawn column starts. */
+export const TABLES: ReadonlyArray<{ readonly columns: ReadonlyArray<string>; readonly needs: ReadonlyArray<string> }> = [
+  { columns: Object.values(copy.list.heads).filter((h) => h !== copy.list.heads.mark), needs: ["TYPE", "KEY"] },
+  { columns: copy.tail.columns, needs: copy.tail.columns }
+]
 /** Columns that are no fact of a row: the time and the activity, which move on their own. */
 const UNREAD = new Set(["TIME", "LAST ACTIVITY", "TYPE", "WIRE", "METHOD", "HANDLE"])
 
@@ -73,11 +78,15 @@ export const tableOf = (frame: string): { readonly columns: ReadonlyArray<string
   const lines = plain(frame).split("\n").map((l) => [...l])
   for (const [y, l] of lines.entries()) {
     const text = l.join("")
-    for (const columns of TABLES) {
-      const starts: Array<number> = []
+    for (const table of TABLES) {
+      const starts: Array<number> = [], columns: Array<string> = []
       let from = 0
-      for (const c of columns) { const at = text.indexOf(c, from); if (at < 0) break; starts.push([...text.slice(0, at)].length); from = at + c.length }
-      if (starts.length !== columns.length) continue
+      for (const c of table.columns) {
+        const at = text.slice(from).search(new RegExp(`(?<![A-Z])${c}(?![A-Z])`))
+        if (at < 0) continue
+        columns.push(c); starts.push([...text.slice(0, from + at)].length); from = from + at + c.length
+      }
+      if (!table.needs.every((c) => columns.includes(c))) continue
       const cells: Array<ReadonlyArray<string>> = []
       for (const row of lines.slice(y + 1)) {
         const r = row.join("")

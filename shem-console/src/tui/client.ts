@@ -13,7 +13,8 @@ import * as Settings from "../core/settings.ts"
 export const clientLayer = (options: ShemClient.Connection & { readonly headers: Readonly<Record<string, string>>; readonly fetch?: typeof globalThis.fetch | undefined }) =>
   coreLayer.pipe(
     Layer.provideMerge(ShemClient.httpTracked({
-      connection: { url: options.url, types: options.types, name: options.name, production: options.production, readOnly: options.readOnly },
+      // (its provider too, where given: the counts and the list ask before they wake actors, C11; ticket 345)
+      connection: { url: options.url, types: options.types, name: options.name, production: options.production, readOnly: options.readOnly, provider: options.provider },
       base: options.url,
       headers: options.headers,
       fetch: options.fetch

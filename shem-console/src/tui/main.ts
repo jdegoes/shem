@@ -17,7 +17,9 @@ import { TuiFirstRun } from "./first-run.ts"
 import { TuiGallery } from "./gallery.ts"
 import { runHost } from "./host.ts"
 import { type Start, startOf } from "./start.ts"
-import { readSaved, writeUser } from "../shared/store.ts"
+import { Layer } from "effect"
+import { ViewStore } from "../core/saved-views.ts"
+import { readSaved, viewStoreOf, writeUser } from "../shared/store.ts"
 import { TuiConsole } from "./views.ts"
 
 export { clientLayer } from "./client.ts"
@@ -45,5 +47,7 @@ if (import.meta.main) {
   const size = { width: process.stdout.columns ?? 80, height: process.stdout.rows ?? 24 }
   if (start._tag === "FirstRun") runHost(TuiFirstRun, { ...size, note: start.note, saved: start.saved })
   else if (process.env.SHEM_CONSOLE_GALLERY === "1") runHost(TuiGallery, { ...size, connection: start.opened.name }, clientLayer(start.opened))
-  else runHost(TuiConsole, { ...size, start: start.landing.start, connection: start.landing.connection, note: start.landing.note }, clientLayer(start.opened))
+  // (the saved views in the user's file, beside the connections: ticket 345)
+  else runHost(TuiConsole, { ...size, start: start.landing.start, connection: start.landing.connection, note: start.landing.note },
+    Layer.merge(clientLayer(start.opened), Layer.succeed(ViewStore, viewStoreOf(process.env))))
 }

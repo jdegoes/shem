@@ -53,7 +53,8 @@ afterAll(async () => { await dev?.stop() }, 30_000)
     toned("connected", statuses.connected.tone, "the connection")
     // the key bar in the kit's terminal form: each key bold, its label muted
     const spans = app.setup.captureSpans().lines.flatMap((l) => l.spans)
-    for (const [k, label] of copy.keys.list.slice(0, 3)) {
+    // (the Actors list's own keys, ticket 345)
+    for (const [k, label] of copy.tui.actors.keys.slice(0, 3)) {
       const key = spans.find((s) => s.text === k)
       assert.ok(key !== undefined && (key.attributes & TextAttributes.BOLD) !== 0, `${width}: the key ${k} is bold`)
       const hint = spans.find((s) => s.text === ` ${label}`)
