@@ -7,7 +7,7 @@ area: [provider-cluster, inspection]
 assignee: unassigned
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [391, 874, 972]
+decisions: [391, 874, 972, 973]
 resolution: null
 closed_by: null
 ---
@@ -62,9 +62,9 @@ A call given a time is kept and listed at exactly that time.
 
 Listed under decision 874 while this ticket is open, by its exact words
 only: Cluster's known-fail list names T67-CL1 failing "pending, one actor:
-its call an hour ahead" with the due time given and the due time listed
-in the same second, differing only in milliseconds. Any other failure of
-ticket67 holds.
+its call an hour ahead" with key `t67-later` and the due time listed
+exactly 1 ms from the due time given, either way (decision 973). Any
+other failure of ticket67, a 2 ms or a 1 s difference included, holds.
 
 ## Done when
 
@@ -75,3 +75,5 @@ ticket67 holds.
 
 - 2026-12-30: filed from t315-land16 (the coordinator: a fault ticket, not
   a load ticket, ranked ahead of 300).
+- 2026-12-30: the exception narrowed from one second to exactly 1 ms (the
+  coordinator; decision 973).
