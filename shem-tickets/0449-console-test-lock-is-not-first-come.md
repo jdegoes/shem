@@ -35,7 +35,10 @@ run that releases and asks again goes to the back of the queue.
 - The runner joins a queue in the lock's folder before it waits: one
   file per waiter, named by its arrival time and PID. It takes the lock
   only when its file is first among the live waiters'. A dead waiter's
-  file is skipped and removed.
+  file is skipped and removed. Each entry carries its PID and the
+  process's start time; the head is dropped when `kill -0` fails or the
+  PID now names a process started at another time (a reused PID), so
+  one killed run never blocks the queue.
 - Only the console runner's wait changes; `lock.mjs`'s `acquire` keeps
   its contract for every other package.
 
@@ -44,7 +47,9 @@ run that releases and asks again goes to the back of the queue.
 - **Unit**: three waiters that ask in a known order get the lock in
   that order, even when the holder releases and asks again at once. A
   planted twin that retries without the queue lets the re-asker win,
-  and fails the case. A dead waiter does not block the next.
+  and fails the case. A planted dead head (a PID no process has, and one
+  reused by a process with another start time) is passed by the next
+  live waiter within one poll.
 - Under decision 1126 (a runner change): every tier, once.
 
 ## Log
@@ -52,3 +57,5 @@ run that releases and asks again goes to the back of the queue.
 - 2026-12-31: filed by the console's lead from 208's agent's report.
   Until it lands, the lead starts no chained run while another agent's
   run is waiting.
+- 2026-12-31: the coordinator added dead-head skipping, by PID and start
+  time, with its unit case.
