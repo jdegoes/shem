@@ -163,5 +163,5 @@ action on that connection. Mock: `dialogFor`, `dlg`, `dlgFields`,
     Invocations tab, #206);
   - `H`: Hold, #217 (after #254 and #269).
 
-  `c` on an existing actor opens it once Shem serves a method list.
-  Unverified: which ticket serves that list.
+  `c` on an existing actor opens it once Shem serves a method list:
+  ticket 459, filed for it (decision 1200).
