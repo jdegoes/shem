@@ -26,7 +26,11 @@ export const EventTailMessage = UiSchema.TaggedEnum({
 })
 export type EventTailMessage = typeof EventTailMessage.Type
 
-export const EventTailEvents = UiSchema.TaggedEnum({ Opened: { type: Schema.String, key: Schema.String } })
+export const EventTailEvents = UiSchema.TaggedEnum({
+  Opened: { type: Schema.String, key: Schema.String },
+  /** The tail paused or resumed (by `p`, or a move of its cursor): the frame's live indicator says so (ticket 195). */
+  Paused: { paused: Schema.Boolean }
+})
 
 export const EventTailModel = Schema.Struct({
   /** Newest first. */
@@ -102,7 +106,7 @@ export const EventTailLogic = Component.define({
       const row = $.model.rows[$.model.cursor]
       return row === undefined ? next : $.set(next).emit(EventTailEvents.Opened({ type: row.actor, key: row.key }))
     }
-    return next
+    return next.paused !== $.model.paused ? $.set(next).emit(EventTailEvents.Paused({ paused: next.paused })) : next
   },
   subscriptions: ({ props }) => [
     props.active && Subscription.make("events", [props.scope.actor ?? null, props.scope.key ?? null], ([actor, key]) =>

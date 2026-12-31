@@ -215,3 +215,75 @@ exports[`Events at 140×40 in 256 colours 1`] = `
 actors · events · enter go · esc cancel                                                                                                     
 "
 `;
+
+exports[`ActorsOfType at 80×24 in 256 colours 1`] = `
+"  shem console   ● connected                                                    
+ j k move   enter open   g G first, last   n show new   : view   q quit         
+ local › Actors › cart                                                          
+┌──────────────────────────────────────────────────────────────────────────────┐
+│0 actors                                                                      │
+│  TYPE         KEY                                      TURN   LAST ACTIVITY  │
+│▸ cart         ######################################## 0      ~~~~~~~~       │
+│  cart         ######################################## 0      ~~~~~~~~       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+actors · events · enter go · esc cancel                                         
+"
+`;
+
+exports[`ActorsOfType at 140×40 in 256 colours 1`] = `
+"  shem console   ● connected                                                                                                                
+ j k move   enter open   g G first, last   n show new   : view   q quit                                                                     
+ local › Actors › cart                                                                                                                      
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│0 actors                                                                                                                                  │
+│  TYPE         KEY                                      TURN   LAST ACTIVITY                                                              │
+│▸ cart         ######################################## 0      ~~~~~~~~                                                                   │
+│  cart         ######################################## 0      ~~~~~~~~                                                                   │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+actors · events · enter go · esc cancel                                                                                                     
+"
+`;

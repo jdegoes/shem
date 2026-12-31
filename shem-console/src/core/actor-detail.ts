@@ -36,6 +36,9 @@ export const ActorDetailMessage = UiSchema.TaggedEnum({
 })
 export type ActorDetailMessage = typeof ActorDetailMessage.Type
 
+/** What the detail tells its parent: the tab shown changed (so the frame's link names it, ticket 195). */
+export const ActorDetailEvents = UiSchema.TaggedEnum({ ChangedTab: { tab: Tab } })
+
 export const ActorDetailModel = Schema.Struct({
   tab: Tab,
   /** Bumped by a refresh or a turn: the Query's args change, so it reads the actor again. */
@@ -78,6 +81,7 @@ export const ActorDetailLogic = Component.define({
   }),
   model: ActorDetailModel,
   message: ActorDetailMessage,
+  events: ActorDetailEvents,
   queries: {
     detail: {
       query: InspectActor,
@@ -86,8 +90,14 @@ export const ActorDetailLogic = Component.define({
   }
 }).logic({
   init: ($) => ({ tab: $.props.tab ?? "state", generation: 0, scroll: 0, viewport: $.props.rows }),
-  onPropsChange: (props, previous) => props.rows !== previous.rows ? ActorDetailMessage.ChangedViewport({ rows: props.rows }) : undefined,
-  update: ($, message) => reduce($.model, message),
+  onPropsChange: (props, previous) =>
+    // (a link moved to another tab: the browser's back and forward)
+    props.tab !== previous.tab ? ActorDetailMessage.SelectedTab({ tab: props.tab ?? "state" })
+      : props.rows !== previous.rows ? ActorDetailMessage.ChangedViewport({ rows: props.rows }) : undefined,
+  update: ($, message) => {
+    const next = reduce($.model, message)
+    return message._tag === "SelectedTab" && next.tab !== $.model.tab ? $.set(next).emit(ActorDetailEvents.ChangedTab({ tab: next.tab })) : next
+  },
   subscriptions: ({ props }) => [
     props.active && Subscription.make("turns", [props.type, props.key], ([type, key]) => turnsOf(type, key))
   ]

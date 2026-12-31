@@ -18,6 +18,7 @@
 import { conn } from "../core/connections.ts"
 import { copy } from "../core/copy.ts"
 import type { ConnectionInfo } from "../core/domain.ts"
+import { type Identity, identityOf } from "../core/frame.ts"
 import { land, type Landing } from "../core/routes.ts"
 import type { Connection } from "../core/client.ts"
 
@@ -28,6 +29,13 @@ export interface Held extends Connection {
 
 /** What the page is told of the backend's connections: never their headers. */
 export const infosOf = (held: ReadonlyArray<Held>): ReadonlyArray<ConnectionInfo> => held.map((c) => conn(c))
+
+/** Who the console acts as with `headers` (frame.ts's `identityOf`), as a field of what the page is told: the page
+ *  learns the identity, never the credential it comes from. */
+export const identityAt = async (headers: Readonly<Record<string, string>>, user: string | undefined): Promise<{ readonly identity?: Identity }> => {
+  const identity = await identityOf(headers, user)
+  return identity === undefined ? {} : { identity }
+}
 
 /** Two connections may not share a name: a link names one. */
 export const duplicateNames = (held: ReadonlyArray<Held>): ReadonlyArray<string> => {

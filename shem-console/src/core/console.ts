@@ -4,32 +4,60 @@
  * the connection's status (an Atom). Navigation lives here, in the core, rather than in a host's router, so Esc means
  * the same on both hosts; the first screens come from a deep link (`routes.ts`: the browser's address, the
  * terminal's argv), resolved to its connection by name (C7).
+ *
+ * Ticket 195 adds the frame's own state, both hosts': the sidebar (`Ctrl-\` collapses it), the agent panel (`a`), the
+ * detail pane's width (`o` full width or split, its separator resized), the pause of what moves (`p`), the open menu
+ * (the user menu, or `⋯` when narrow), the clock the live indicator and the last update read, and how the last
+ * navigation is recorded in a browser's history (`history`: a view opened is pushed, Esc and a dialog replace).
  */
-import { Schema } from "effect"
-import { Component, UiSchema } from "effect/ui"
-import { Tab } from "./actor-detail.ts"
+import { Effect, Schema, Stream } from "effect"
+import { AtomRegistry } from "effect/reactivity"
+import { Component, Subscription, UiSchema } from "effect/ui"
 import { Connection } from "./atoms.ts"
 import { conn } from "./connections.ts"
 import { copy } from "./copy.ts"
 import { ConnectionInfo } from "./domain.ts"
+import { ActorCounts, jobsAtom, JobsState, PANE, paneOf } from "./frame.ts"
+import { Tab } from "./actor-detail.ts"
 import { crumb } from "./layout.ts"
+import { readLink } from "./routes.ts"
+import { isFloor, Screen } from "./screen.ts"
 
-export const Screen = UiSchema.TaggedEnum({
-  Actors: {},
-  /** One actor, on its `tab` (the State tab when none is named). */
-  Actor: { type: Schema.String, key: Schema.String, tab: Schema.optional(Tab) },
-  Events: {}
-})
-export type Screen = typeof Screen.Type
+export { isFloor, Screen } from "./screen.ts"
+
+export const View = Schema.Literals(["actors", "events"])
+export type View = typeof View.Type
+
+export const Menu = Schema.Literals(["user", "more"])
+export type Menu = typeof Menu.Type
 
 export const ConsoleMessage = UiSchema.TaggedEnum({
   OpenedActor: { type: Schema.String, key: Schema.String },
-  RequestedView: { view: Schema.Literals(["actors", "events"]) },
+  /** A view named (the palette, the sidebar): `type` narrows the actors to one type. */
+  RequestedView: { view: View, type: Schema.optional(Schema.String) },
   RequestedBack: {},
   OpenedPalette: {},
   ChangedPalette: { text: Schema.String },
   SubmittedPalette: {},
-  Resized: { width: Schema.Number, height: Schema.Number }
+  Resized: { width: Schema.Number, height: Schema.Number },
+  /** The browser moved through its history (back, forward) to `link`: the frame shows that link's screen. */
+  Navigated: { link: Schema.String },
+  ToggledSidebar: {},
+  ToggledAgent: {},
+  /** `o`: the detail pane full width, or split again. */
+  ToggledFull: {},
+  /** The separator moved: the detail pane's share of the main area, by `by`. */
+  ResizedPane: { by: Schema.Number },
+  /** `p` on a screen whose own Logic does not pause (the list): its live updates held, or resumed. */
+  ToggledPause: {},
+  /** The screen shown said it paused or resumed (the tail's own `p`). */
+  ChangedPause: { paused: Schema.Boolean },
+  ToggledMenu: { menu: Menu },
+  Ticked: { now: Schema.Number },
+  /** The actor shown moved to another tab: the frame's link names it. */
+  ChangedTab: { tab: Tab },
+  /** The connection's jobs as the job service reports them (the `Jobs` Atom, which #266 writes). */
+  HeardJobs: { jobs: JobsState }
 })
 export type ConsoleMessage = typeof ConsoleMessage.Type
 
@@ -42,49 +70,125 @@ export const ConsoleModel = Schema.Struct({
   width: Schema.Number,
   height: Schema.Number,
   /** The connection shown, by its name: the breadcrumb's first part. */
-  connection: Schema.String
+  connection: Schema.String,
+  /** Whether the sidebar is shown. */
+  sidebar: Schema.Boolean,
+  /** Whether the agent panel is open. */
+  agent: Schema.Boolean,
+  /** Whether the detail pane takes the main area's whole width (`o`). */
+  full: Schema.Boolean,
+  /** The detail pane's share of the main area, `PANE.min` to `PANE.max`. */
+  pane: Schema.Number,
+  /** Whether the screen shown is paused: its live updates held. Each screen starts live. */
+  paused: Schema.Boolean,
+  /** The menu open, if any. */
+  menu: Schema.NullOr(Menu),
+  /** The clock (ms since the epoch), ticked by the host each second. */
+  now: Schema.Number,
+  /** How the last change of screen is recorded in a browser's history. */
+  history: Schema.Literals(["push", "replace"]),
+  /** The connection's jobs: the one model the job chip and the Jobs badge both read (frame.ts). */
+  jobs: JobsState
 })
 export type ConsoleModel = typeof ConsoleModel.Type
 
 export const top = (model: ConsoleModel): Screen => model.stack[model.stack.length - 1]!
 
-/** The breadcrumb of the screen shown, cut to `width`. */
-export const crumbOf = (model: ConsoleModel, tab?: string): string =>
-  crumb(Screen.match(top(model), {
+/** A screen's name, as its region is labelled. */
+export const screenLabelOf = (screen: Screen): string =>
+  Screen.match(screen, {
+    Actors: () => copy.screens.actors,
+    ActorsOfType: ({ type }) => copy.screens.ofType(type),
+    Actor: ({ type, key }) => `${type} ${key}`,
+    Events: () => copy.screens.events
+  })
+
+/** The breadcrumb's parts for the screen shown. */
+export const crumbsOf = (model: ConsoleModel, tab?: string): ReadonlyArray<string> =>
+  Screen.match(top(model), {
     Actors: () => [model.connection, copy.screens.actors],
+    ActorsOfType: ({ type }) => [model.connection, copy.screens.actors, type],
     Actor: ({ type, key }) => [model.connection, type, key, ...(tab === undefined ? [] : [tab])],
     Events: () => [model.connection, copy.screens.events]
-  }), model.width)
+  })
 
-const push = (model: ConsoleModel, screen: Screen): ConsoleModel =>
-  ({ ...model, stack: [...model.stack, screen], palette: null, note: null })
+/** The breadcrumb of the screen shown, cut to `width`. */
+export const crumbOf = (model: ConsoleModel, tab?: string): string => crumb(crumbsOf(model, tab), model.width)
+
+/** A change of screen: the palette and the note closed, the new screen live, recorded as `history` says. */
+const moved = (model: ConsoleModel, stack: ConsoleModel["stack"], history: "push" | "replace"): ConsoleModel =>
+  ({ ...model, stack, palette: null, note: null, paused: false, menu: null, history })
+
+const push = (model: ConsoleModel, screen: Screen): ConsoleModel => moved(model, [...model.stack, screen], "push")
+
+/** The stack a link opens, over the floor shown when the link names no list of its own. */
+export const stackFor = (model: ConsoleModel, screen: Screen): ConsoleModel["stack"] =>
+  isFloor(screen) ? [screen] : [model.stack[0]!, screen]
 
 export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleModel => {
   switch (message._tag) {
     case "OpenedActor":
       return push(model, Screen.Actor({ type: message.type, key: message.key }))
     case "RequestedView": {
-      const screen = message.view === "events" ? Screen.Events() : Screen.Actors()
-      // (the list is the stack's floor: naming it goes back to it)
-      if (screen._tag === "Actors") return { ...model, stack: [model.stack[0]!], palette: null, note: null }
-      return top(model)._tag === screen._tag ? { ...model, palette: null, note: null } : push(model, screen)
+      if (message.view === "actors") {
+        // (a list is the stack's floor: naming the one shown goes back to it; another replaces it)
+        const floor = message.type === undefined ? Screen.Actors() : Screen.ActorsOfType({ type: message.type })
+        const same = JSON.stringify(model.stack[0]) === JSON.stringify(floor)
+        if (same && model.stack.length === 1) return { ...model, palette: null, note: null, menu: null }
+        return moved(model, [same ? model.stack[0]! : floor], "push")
+      }
+      return top(model)._tag === "Events" ? { ...model, palette: null, note: null, menu: null } : push(model, Screen.Events())
     }
     case "RequestedBack":
+      // (one Esc does one thing, in the guide's order: the palette, a menu, the note, the agent panel, the screen)
       if (model.palette !== null) return { ...model, palette: null }
+      if (model.menu !== null) return { ...model, menu: null }
       if (model.note !== null) return { ...model, note: null }
-      return model.stack.length > 1 ? { ...model, stack: model.stack.slice(0, -1) as unknown as ConsoleModel["stack"] } : model
+      if (model.agent) return { ...model, agent: false }
+      return model.stack.length > 1 ? moved(model, model.stack.slice(0, -1) as unknown as ConsoleModel["stack"], "replace") : model
     case "OpenedPalette":
-      return { ...model, palette: "", note: null }
+      return { ...model, palette: "", note: null, menu: null }
     case "ChangedPalette":
       return model.palette === null ? model : { ...model, palette: message.text }
     case "SubmittedPalette": {
       if (model.palette === null) return model
-      const word = model.palette.trim().replace(/^:/, "")
-      if (word === "events" || word === "actors") return reduce(model, ConsoleMessage.RequestedView({ view: word }))
+      const [word = "", type, ...rest] = model.palette.trim().replace(/^:/, "").split(/\s+/)
+      if (word === "events" && type === undefined) return reduce(model, ConsoleMessage.RequestedView({ view: word }))
+      if (word === "actors" && rest.length === 0) return reduce(model, ConsoleMessage.RequestedView(type === undefined ? { view: word } : { view: word, type }))
+      if (word === "actors" || word === "events") return { ...model, palette: null, note: copy.palette.unknown(model.palette.trim()) }
       return { ...model, palette: null, note: copy.palette.unknown(word) }
     }
     case "Resized":
       return { ...model, width: Math.max(1, Math.floor(message.width)), height: Math.max(1, Math.floor(message.height)) }
+    case "Navigated": {
+      const read = readLink(message.link).screen
+      const stack = stackFor(model, read)
+      return JSON.stringify(stack) === JSON.stringify(model.stack) ? { ...model, history: "replace" } : moved(model, stack, "replace")
+    }
+    case "ToggledSidebar":
+      return { ...model, sidebar: !model.sidebar }
+    case "ToggledAgent":
+      return { ...model, agent: !model.agent, menu: null }
+    case "ToggledFull":
+      return { ...model, full: !model.full }
+    case "ResizedPane":
+      return { ...model, pane: paneOf(model.pane + message.by), full: false }
+    case "ToggledPause":
+      return { ...model, paused: !model.paused }
+    case "ChangedPause":
+      return { ...model, paused: message.paused }
+    case "ToggledMenu":
+      return { ...model, menu: model.menu === message.menu ? null : message.menu }
+    case "Ticked":
+      return { ...model, now: message.now }
+    case "ChangedTab": {
+      const shown = top(model)
+      if (shown._tag !== "Actor" || (shown.tab ?? "state") === message.tab) return model
+      const screen = message.tab === "state" ? Screen.Actor({ type: shown.type, key: shown.key }) : Screen.Actor({ type: shown.type, key: shown.key, tab: message.tab })
+      return { ...model, stack: [...model.stack.slice(0, -1), screen] as unknown as ConsoleModel["stack"], history: "push" }
+    }
+    case "HeardJobs":
+      return { ...model, jobs: message.jobs }
   }
 }
 
@@ -97,15 +201,39 @@ export const ConsoleLogic = Component.define({
     /** The connection the link resolved to (`routes.ts`); a local one when none is given. */
     connection: Schema.optional(ConnectionInfo),
     /** What the link could not open, shown until the next key (`land`'s note). */
-    note: Schema.optional(Schema.NullOr(Schema.String))
+    note: Schema.optional(Schema.NullOr(Schema.String)),
+    /** The clock at mount (ms since the epoch); the host ticks it on. */
+    now: Schema.optional(Schema.Number),
+    /** Every connection this console holds, the shown one among them: the switcher links to the same screen on each. */
+    connections: Schema.optional(Schema.Array(ConnectionInfo))
   }),
   model: ConsoleModel,
   message: ConsoleMessage,
-  reads: { connection: Connection }
+  reads: { connection: Connection },
+  // (the actors' counts the sidebar shows: one read, which Overview shares, polled while the frame is shown)
+  queries: { counts: { query: ActorCounts, args: () => ({ generation: 0 }) } }
 }).logic({
-  init: ($) => ({
-    stack: $.props.start, palette: null, note: $.props.note ?? null, width: $.props.width, height: $.props.height,
-    connection: ($.props.connection ?? conn({ url: "http://127.0.0.1", types: [] })).name
-  }),
-  update: ($, message) => reduce($.model, message)
+  init: ($) => initOf($.props),
+  update: ($, message) => reduce($.model, message),
+  subscriptions: () => [Subscription.make("jobs", jobsFeed)]
+})
+
+/** The jobs Atom's value, and each change of it, as messages. */
+const jobsFeed = Stream.unwrap(Effect.gen(function*() {
+  return AtomRegistry.toStream(yield* AtomRegistry.AtomRegistry, jobsAtom)
+})).pipe(Stream.map((jobs) => ConsoleMessage.HeardJobs({ jobs })))
+
+/** The frame's first model, from its props. */
+export const initOf = (props: {
+  readonly start: ConsoleModel["stack"]
+  readonly width: number
+  readonly height: number
+  readonly connection?: ConnectionInfo | undefined
+  readonly note?: string | null | undefined
+  readonly now?: number | undefined
+}): ConsoleModel => ({
+  stack: props.start, palette: null, note: props.note ?? null, width: props.width, height: props.height,
+  connection: (props.connection ?? conn({ url: "http://127.0.0.1", types: [] })).name,
+  sidebar: true, agent: false, full: false, pane: PANE.initial, paused: false, menu: null, now: props.now ?? 0, history: "replace",
+  jobs: { served: false }
 })

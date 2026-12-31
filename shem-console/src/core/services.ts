@@ -6,6 +6,7 @@
 import { Layer } from "effect"
 import { InspectActor } from "./actor-detail.ts"
 import { LoadActors } from "./actor-list.ts"
+import { ActorCounts } from "./frame.ts"
 import { LoadQueryPage } from "./query-bar.ts"
 
-export const coreLayer = Layer.mergeAll(LoadActors.layer, InspectActor.layer, LoadQueryPage.layer)
+export const coreLayer = Layer.mergeAll(LoadActors.layer, InspectActor.layer, LoadQueryPage.layer, ActorCounts.layer)

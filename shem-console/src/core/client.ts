@@ -12,7 +12,7 @@
  */
 import { Context, Effect, Layer, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
-import { connectionAtom } from "./atoms.ts"
+import { connectionAtom, type ConnectionState } from "./atoms.ts"
 import { copy } from "./copy.ts"
 import { ActorDetail, ActorPage, Cancelled, Created, type EventScope, Receipt, ShemError, ShemEvent, TimerCancelled, type TimerRef } from "./domain.ts"
 
@@ -175,15 +175,30 @@ export const http = (options: HttpOptions): Layer.Layer<ShemClient> => Layer.suc
 
 /** `client` writing what each read meets to the connection Atom: connected on an answer, lost (with the reason) on
  *  an unreachable server or a lost stream. A refusal or a missing actor is an answer: still connected. */
-export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegistry): ShemClientShape => {
+export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegistry, now: () => number = Date.now): ShemClientShape => {
+  const set = (next: Partial<ConnectionState> & Pick<ConnectionState, "state" | "message">) =>
+    registry.set(connectionAtom, { ...registry.get(connectionAtom), ...next })
   const met = (e: ShemError) =>
-    Effect.sync(() => registry.set(connectionAtom, e.kind === "unreachable" ? { state: "lost", message: e.message } : { state: "connected", message: null }))
-  const ok = Effect.sync(() => registry.set(connectionAtom, { state: "connected", message: null }))
+    Effect.sync(() => e.kind === "unreachable" ? set({ state: "lost", message: e.message }) : set({ state: "connected", message: null, at: now() }))
+  const ok = Effect.sync(() => set({ state: "connected", message: null, at: now() }))
+  // (the events stream answers as it delivers, and is then known to be served here; the Atom is written at most once a second for it, so a firehose of
+  //  1 000 events a second does not redraw the frame a thousand times)
+  let last = 0
+  const heard = Effect.sync(() => {
+    const t = now()
+    if (t - last < 1000) return
+    last = t
+    set({ state: "connected", message: null, at: t, events: true })
+  })
   return {
     connection: client.connection,
     actors: (type, page) => client.actors(type, page).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     inspect: (type, key) => client.inspect(type, key).pipe(Effect.tap(() => ok), Effect.tapError(met)),
-    events: (scope) => client.events(scope).pipe(Stream.tapError(met)),
+    events: (scope) => client.events(scope).pipe(
+      Stream.tap(() => heard),
+      Stream.tapError((e) => e.kind === "not-found" || e.kind === "unsupported"
+        ? Effect.sync(() => set({ state: "connected", message: null, at: now(), events: false }))
+        : met(e))),
     create: (type, argument) => client.create(type, argument).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     call: (type, key, method, argument) => client.call(type, key, method, argument).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     submit: (type, key, method, argument) => client.submit(type, key, method, argument).pipe(Effect.tap(() => ok), Effect.tapError(met)),

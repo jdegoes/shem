@@ -31,6 +31,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
+import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { Readable } from "node:stream"
 import { fileURLToPath } from "node:url"
@@ -39,7 +40,7 @@ import { conn } from "../core/connections.ts"
 import { copy } from "../core/copy.ts"
 import { FEED_DEFAULTS, type FeedOptions, feeds } from "./feeds.ts"
 import { host, type Hosted, type HostedSpec } from "./hosted.ts"
-import { duplicateNames, type Held, heldFor, infosOf, redact, secretsOf, targetOf } from "./sessions.ts"
+import { duplicateNames, type Held, heldFor, identityAt, infosOf, redact, secretsOf, targetOf } from "./sessions.ts"
 import { fontFiles, stylesheet } from "./style.ts"
 
 export interface ServerOptions {
@@ -128,7 +129,10 @@ export const start = async (options: ServerOptions): Promise<Running> => {
   const twice = duplicateNames(held)
   if (twice.length > 0) { await stopHosted(); throw new Error(copy.web.backend.sameName(twice)) }
   const roles = new Map(hosted.map((h) => [h.spec.name, h.spec.role ?? "connection"] as const))
-  const listed = infosOf(held).map((c) => ({ ...c, role: roles.get(c.name) ?? "connection" }))
+  // (who the console acts as on each: found here, where the credentials are, and only the result told to the page)
+  const user = (() => { try { return userInfo().username } catch { return undefined } })()
+  const listed = await Promise.all(infosOf(held).map(async (c, i) =>
+    ({ ...c, role: roles.get(c.name) ?? "connection", ...(await identityAt(held[i]!.headers, user)) })))
   const whatIf = hosted.find((h) => h.spec.role === "whatif")
   const live = feeds({ ...FEED_DEFAULTS, ...options.feeds })
   let port = options.port
@@ -267,7 +271,7 @@ export const start = async (options: ServerOptions): Promise<Running> => {
     if (url.pathname === "/console/connection") {
       const named = heldFor(held, url.searchParams.get("connection") ?? undefined)
       return named === undefined ? refuse(res, 404, copy.web.backend.noConnection(url.searchParams.get("connection")!))
-        : send(res, 200, "application/json", JSON.stringify(conn(named)))
+        : send(res, 200, "application/json", JSON.stringify(listed.find((c) => c.name === conn(named).name) ?? conn(named)))
     }
     if (url.pathname === "/console/jobs" || url.pathname.startsWith("/console/jobs/")) return refuse(res, 501, copy.web.backend.notServed(copy.web.backend.served.jobs))
     if (target !== undefined) {

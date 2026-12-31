@@ -2974,7 +2974,8 @@ shem skill --path                              # the skill for coding agents' fo
   Keys: `j`/`k` or the arrows move, `g`/`G` the ends, Enter opens, `1`
   and `2` the tabs, `R` reads again, `p` pauses the tail, `n` shows the
   actors arrived since the list loaded, `:` the palette (`actors`,
-  `events`), Esc back with the cursor where it was, `q` quits. Read-only.
+  `actors <type>`, `events`), Esc back with the cursor where it was,
+  `q` quits. Read-only.
   The terminal draws by palette index, so the terminal's theme applies,
   in 256 colours, 16 or none (ticket 333). It reads `$COLORTERM` and
   `$TERM`; `$SHEM_CONSOLE_COLORS` (`256`, `16`, `none`) overrides them,
@@ -2987,6 +2988,26 @@ shem skill --path                              # the skill for coding agents' fo
   breadcrumb starts with that name: `local` on loopback, else the
   URL's host. A link that names another connection opens the list with
   a note saying so, never that connection's actor.
+  The web console's frame (ticket 195) holds every screen: a top bar
+  (the connection's switcher, its production band and a lock when its
+  writes are off; the breadcrumb, each part a link; the live indicator,
+  `● live`, `○ paused` or `◐ stale` with when it last heard Shem; the
+  user menu), a sidebar (Actors and each type with its count, Events,
+  and Checks and Jobs marked not served until they exist) and a status
+  bar (the connection with what it serves, the job chip once a job
+  service exists, when it last updated, key hints). The identity the
+  user menu names is the connection's: a JWT bearer token's `sub`,
+  any other token by its fingerprint (`token 0a1b2c3d`, never the
+  token), else the OS user; Shem itself keeps no identity. A count past
+  10 000 actors, or where listing is unsupported, is `—`, never a
+  sample's. `/actors/<type>` is one type's list (palette:
+  `actors <type>`). Opening a view adds a history entry; Esc, the
+  browser's back and forward, and a dialog over a view replace it, so
+  back returns to the view before with its cursor. An actor opens
+  beside the list, split by a separator the arrow keys move; `o`
+  toggles full width, `a` the agent panel (not served yet), Ctrl-`\`
+  the sidebar, and `p` pauses the list. Below 1 200 px the header folds
+  behind `⋯` and the agent panel overlays the content.
   The web console's server (ticket 191) also:
   - **holds more connections**, from `$SHEM_CONSOLE_CONNECTIONS`, a
     JSON list of `{"name", "url", "types", "production", "headers"}`.

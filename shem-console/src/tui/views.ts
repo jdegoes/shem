@@ -27,7 +27,8 @@ export const tuiKeys: HostKeys = {
   down: { key: "down" }, up: { key: "up" }, j: { key: "j", shift: false }, k: { key: "k", shift: false },
   g: { key: "g", shift: false }, G: { key: "g", shift: true }, enter: { key: "return" }, escape: { key: "escape" },
   "1": { key: "1" }, "2": { key: "2" }, p: { key: "p", shift: false }, n: { key: "n", shift: false },
-  R: { key: "r", shift: true }, ":": { key: ":" }, q: { key: "q", shift: false }, tab: { key: "tab" }
+  R: { key: "r", shift: true }, ":": { key: ":" }, q: { key: "q", shift: false }, tab: { key: "tab" },
+  o: { key: "o", shift: false }, a: { key: "a", shift: false }, sidebar: { key: "\\", ctrl: true }
 }
 
 /** A tone as the terminal draws it: its palette index, so the user's theme applies (guide, The frame). */
@@ -133,7 +134,9 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage 
     const width = model.width
     if (width < 80 || model.height < 24) return h.box.children(plainText(h, fit(copy.tui.tooSmall, width)))
     const onOpen = { Opened: ({ type, key }: { readonly type: string; readonly key: string }) => ConsoleMessage.OpenedActor({ type, key }) }
-    const keys = screen._tag === "Actors" ? copy.keys.list : screen._tag === "Actor" ? copy.keys.detail : copy.keys.tail
+    const floor = model.stack[0]!
+    const listed = floor._tag === "ActorsOfType" ? floor.type : undefined
+    const keys = screen._tag === "Actors" || screen._tag === "ActorsOfType" ? copy.keys.list : screen._tag === "Actor" ? copy.keys.detail : copy.keys.tail
     return h.box.style({ flexDirection: "column", width, height: model.height }).children(
       h.box.style({ flexDirection: "row", height: 1 }).children(
         h.text.style({ fg: plain(), attributes: TextAttributes.BOLD }).children(`  ${copy.product}   `),
@@ -142,11 +145,12 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage 
       keyLine(h, [...keys, copy.tui.quit], width),
       plainText(h, fit(` ${crumbOf({ ...model, width: width - 2 })}`, width)),
       h.box.style({ flexDirection: "column", flexGrow: 1, border: true, borderColor: plain(), paddingLeft: 0 }).children(
-        TuiActorList(h, { key: "actors", props: { active: screen._tag === "Actors" && model.palette === null, rows, width }, onEmit: onOpen }),
+        TuiActorList(h, { key: listed === undefined ? "actors" : `actors:${listed}`, props: { active: (screen._tag === "Actors" || screen._tag === "ActorsOfType") && model.palette === null, rows, width, ...(listed === undefined ? {} : { type: listed }) }, onEmit: onOpen }),
         ...(screen._tag === "Actor"
           ? [TuiActorDetail(h, { key: `actor:${screen.type}:${screen.key}`, props: { type: screen.type, key: screen.key, tab: screen.tab, active: model.palette === null, rows: rows - 2, width } })]
           : screen._tag === "Events"
-          ? [TuiEventTail(h, { key: "events", props: { scope: {}, active: model.palette === null, rows, width }, onEmit: onOpen })]
+          ? [TuiEventTail(h, { key: "events", props: { scope: {}, active: model.palette === null, rows, width },
+              onEmit: { ...onOpen, Paused: ({ paused }: { readonly paused: boolean }) => ConsoleMessage.ChangedPause({ paused }) } })]
           : [])
       ),
       model.palette === null

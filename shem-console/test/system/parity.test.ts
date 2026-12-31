@@ -75,7 +75,9 @@ export const differences = (web: Facts, tui: Facts): ReadonlyArray<string> => [.
 /** The web's facts, from the page's text and its tables' cells: its connection anywhere in the header, its rows
  *  from each table row's cells under the table's own column labels. */
 const webFacts = (page: { readonly text: string; readonly tables: ReadonlyArray<{ columns: Array<string>; cells: Array<Array<string>> }> }): Facts => {
-  const facts = factsOf(`\n${page.text}`)
+  // (the frame's live indicator, #195, is a header fact the terminal draws with its frame, #339; its parity is
+  //  compared there, so its word is not read here as the screen's status word)
+  const facts = factsOf(`\n${page.text.replace(/^[●○◐] (?:live|paused|stale)$/m, "")}`)
   const connection = /\b(connected|connecting|lost(?::[^\n]*)?)\b/.exec(page.text)?.[1] ?? null
   const rows = Object.assign({}, ...page.tables.map((t) => rowsFromCells(t.columns, t.cells)))
   return { ...facts, connection, rows }
@@ -153,9 +155,18 @@ const until = async (test: () => boolean, what: string, ms = 30_000) => {
 }
 
 /** A page of the web console: its text, and each shown table (the list stays mounted, hidden, under a screen)'s column labels and rows' cells. */
+// (an actor opened beside its list, the web frame's split, #195: the screen is the actor's, so the list beside it is
+//  not read; the terminal's frame, #339, draws its own layout, and its parity is compared there)
 const read = (page: import("playwright").Page) => page.evaluate(() => ({
-  text: document.getElementById("console")?.innerText ?? "",
-  tables: [...document.querySelectorAll("table")].filter((t) => t.closest("[hidden]") === null).map((t) => ({
+  text: [...(document.getElementById("console")?.children ?? [])].length === 0 ? "" : (() => {
+    const root = document.getElementById("console")!
+    const beside = root.querySelector("main.split > section:not(.pane)") as HTMLElement | null
+    if (beside === null) return root.innerText
+    const was = beside.style.display
+    beside.style.display = "none"
+    try { return root.innerText } finally { beside.style.display = was }
+  })(),
+  tables: [...document.querySelectorAll("table")].filter((t) => t.closest("[hidden]") === null && t.closest("main.split > section:not(.pane)") === null).map((t) => ({
     columns: [...t.querySelectorAll("thead th")].map((th) => (th as HTMLElement).innerText.trim()),
     cells: [...t.querySelectorAll("tbody tr")].map((tr) => [...tr.querySelectorAll("td")].map((td) => (td as HTMLElement).innerText.trim()))
   }))

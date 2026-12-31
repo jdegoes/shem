@@ -14,6 +14,7 @@ import {
   ActorDetail, ActorId, ActorPage, ActorRef, ActorRow, Cancelled, ConnectionInfo, Created, End, EventScope, Receipt, ShemError, ShemEvent,
   TimerCancelled, TimerRef, Turn
 } from "../../src/core/domain.ts"
+import { type Job as FrameJob, JobsState } from "../../src/core/frame.ts"
 import { duration as qduration, isStatePath, num as qnum, printValue, Query, type Term, text as qtext, type Value } from "../../src/core/query.ts"
 import { Route } from "../../src/core/routes.ts"
 import type { JobEvent, JobState } from "../../src/web/sessions.ts"
@@ -345,7 +346,7 @@ export const connections: Gen<typeof CONNECTION_CLASSES[number], ConnectionInfo>
   classOf: (c) => c.production ? "production" : c.types.length === 0 ? "no-types" : /[/?#% ]/.test(c.name) ? "reserved-name" : c.name === "local" ? "local" : "named"
 }
 
-export const ROUTE_CLASSES = ["list", "events", "actor-state", "actor-events", "reserved-key", "reserved-connection"] as const
+export const ROUTE_CLASSES = ["list", "type-list", "events", "actor-state", "actor-events", "reserved-key", "reserved-connection"] as const
 export const routes: Gen<typeof ROUTE_CLASSES[number], Route> = {
   name: "routes",
   classes: ROUTE_CLASSES,
@@ -356,6 +357,7 @@ export const routes: Gen<typeof ROUTE_CLASSES[number], Route> = {
     const plainKey = actorRefs.of(seed % 2 === 0 ? "create" : "arg", seed).key
     switch (cls) {
       case "list": return { connection, screen: Screen.Actors() }
+      case "type-list": return { connection, screen: Screen.ActorsOfType({ type: seed % 2 === 0 ? type : `odd/type ?#%${seed}` }) }
       case "events": return { connection, screen: Screen.Events() }
       case "actor-state": return { connection, screen: Screen.Actor({ type, key: plainKey }) }
       case "actor-events": return { connection, screen: Screen.Actor({ type, key: plainKey, tab: "events" }) }
@@ -365,7 +367,7 @@ export const routes: Gen<typeof ROUTE_CLASSES[number], Route> = {
   },
   classOf: (r) =>
     /[/?#% ]/.test(r.connection) ? "reserved-connection"
-      : r.screen._tag === "Actors" ? "list" : r.screen._tag === "Events" ? "events"
+      : r.screen._tag === "Actors" ? "list" : r.screen._tag === "ActorsOfType" ? "type-list" : r.screen._tag === "Events" ? "events"
       : /[^\u0000-\u007f]|[/?#% ']/.test(r.screen.key) ? "reserved-key"
       : r.screen.tab === "events" ? "actor-events" : "actor-state"
 }
@@ -437,6 +439,37 @@ export const jobEvents: Gen<typeof JOB_EVENT_CLASSES[number], JobEvent> = {
     return { connection: where === "saved" ? JOB_SAVED[seed % JOB_SAVED.length]! : JOB_UNSAVED, job: `job-${seed % 3}`, state, at: at(seed) }
   },
   classOf: (e) => `${e.state}-${(JOB_SAVED as ReadonlyArray<string>).includes(e.connection) ? "saved" : "unsaved"}` as typeof JOB_EVENT_CLASSES[number]
+}
+
+// ---------------------------------------------------------------- the frame's jobs (ticket 195)
+
+/** A connection's jobs, by class: no job service, none, one job in each state, an acting job beneath a newer finished
+ *  one, and several in one state (the badge counts them). */
+export const JOBS_CLASSES = [
+  "not-served", "none", "one-waiting", "one-canary", "one-running", "one-paused", "one-aborted", "one-done", "acting-under-finished", "several-same"
+] as const
+const jobOf = (id: number, state: FrameJob["state"], seed: number): FrameJob => {
+  const of = 1 + (seed % 23)
+  return { id: `j-${String(id).padStart(4, "0")}`, state, done: state === "done" ? of : seed % (of + 1), of }
+}
+export const jobsStates: Gen<typeof JOBS_CLASSES[number], JobsState> = {
+  name: "the frame's jobs",
+  classes: JOBS_CLASSES,
+  schema: JobsState,
+  of: (cls, seed) => {
+    if (cls === "not-served") return { served: false }
+    if (cls === "none") return { served: true, jobs: [] }
+    if (cls.startsWith("one-")) return { served: true, jobs: [jobOf(43 + seed, cls.slice(4) as FrameJob["state"], seed)] }
+    const acting = (["waiting", "canary", "running", "paused"] as const)[seed % 4]!
+    if (cls === "acting-under-finished") return { served: true, jobs: [jobOf(40, acting, seed), jobOf(41, seed % 2 === 0 ? "done" : "aborted", seed)] }
+    return { served: true, jobs: [jobOf(40, acting, seed), jobOf(41, "done", seed), jobOf(42, acting, seed + 1)] }
+  },
+  classOf: (j) => {
+    if (!j.served) return "not-served"
+    if (j.jobs.length === 0) return "none"
+    if (j.jobs.length === 1) return `one-${j.jobs[0]!.state}` as typeof JOBS_CLASSES[number]
+    return j.jobs.length === 2 ? "acting-under-finished" : "several-same"
+  }
 }
 
 // ---------------------------------------------------------------- ticket 199: the query language's ASTs and texts

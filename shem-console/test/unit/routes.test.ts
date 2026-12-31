@@ -3,10 +3,10 @@
 // odd connection names included), and resolves its connection by name: on the connection it names, never another.
 // Ticket 195 adds a `describe("frame routes")` block.
 import { assert, describe, it } from "@effect/vitest"
-import { Screen } from "../../src/core/console.ts"
+import { ConsoleMessage, initOf, isFloor, reduce, Screen } from "../../src/core/console.ts"
 import { copy } from "../../src/core/copy.ts"
 import type { ConnectionInfo } from "../../src/core/domain.ts"
-import { land, linkOf, readLink, type Route } from "../../src/core/routes.ts"
+import { historyOp, land, linkOf, readLink, type Route, sameView } from "../../src/core/routes.ts"
 import { coverage, enumerate, routes } from "./generators.ts"
 
 const FULL = process.env.SHEM_CONSOLE_FULL === "1"
@@ -48,7 +48,7 @@ describe("deep links", () => {
       const landing = land(linkOf(route), CONNECTIONS)
       assert.strictEqual(landing.connection.name, route.connection)
       assert.strictEqual(landing.note, null)
-      assert.deepStrictEqual(landing.start, route.screen._tag === "Actors" ? [route.screen] : [Screen.Actors(), route.screen])
+      assert.deepStrictEqual(landing.start, isFloor(route.screen) ? [route.screen] : [Screen.Actors(), route.screen])
     }
   })
 
@@ -78,5 +78,74 @@ describe("deep links", () => {
   it("the parameters a link does not own are left to their owners (the backend's secret, the harness's)", () => {
     const route: Route = { connection: "prod", screen: Screen.Events() }
     assert.deepStrictEqual(readLink(`${linkOf(route)}&secret=abc&logic=Console`).problems, [])
+  })
+})
+
+// Ticket 195: the frame's links. Every link the frame draws is one route function's (`linkOf`), so it keeps the
+// view's state (its screen, an actor's tab, a type, the connection); the browser records a view opened as a new
+// entry, and Esc, the browser's own back and forward, and a dialog over the view replace the entry.
+describe("frame routes", () => {
+  const all = enumerate(routes, FULL ? 40 : 6)
+  const DIALOG = ["dialog=call", "dialog=cancel&confirm=1", "edit=1", "mark=a,b", "all=1", "write=create"]
+
+  it("every link keeps the view's state: the screen with its tab or type, on its connection, through the address and back", () => {
+    for (const route of all) {
+      const link = linkOf(route)
+      const read = readLink(link)
+      assert.deepStrictEqual(read.screen, route.screen, link)
+      assert.strictEqual(read.connection, route.connection, link)
+      assert.isTrue(sameView(link, linkOf({ connection: route.connection, screen: read.screen })), link)
+    }
+  })
+
+  it("the switcher's link to another connection keeps the screen and changes only the connection", () => {
+    for (const route of all) {
+      const other = linkOf({ ...route, connection: `${route.connection}-other` })
+      assert.deepStrictEqual(readLink(other).screen, route.screen)
+      assert.isFalse(sameView(linkOf(route), other), "another connection is another view")
+    }
+  })
+
+  it("a dialog replaces the history entry: its parameters added or taken off are the same view", () => {
+    for (const route of all) {
+      const link = linkOf(route)
+      for (const d of DIALOG) {
+        const open = `${link}&${d}`
+        assert.isTrue(sameView(link, open), open)
+        assert.strictEqual(historyOp(link, open, "push"), "replace", `opening ${open}`)
+        assert.strictEqual(historyOp(open, link, "push"), "replace", `closing ${open}`)
+      }
+      assert.strictEqual(historyOp(link, link, "push"), "none", "already there")
+    }
+  })
+
+  it("a view opened is pushed; Esc and the browser's back and forward replace", () => {
+    const list = linkOf({ connection: "local", screen: Screen.Actors() })
+    const actor = linkOf({ connection: "local", screen: Screen.Actor({ type: "order", key: "o-1" }) })
+    const tab = linkOf({ connection: "local", screen: Screen.Actor({ type: "order", key: "o-1", tab: "events" }) })
+    assert.strictEqual(historyOp(list, actor, "push"), "push")
+    assert.strictEqual(historyOp(actor, tab, "push"), "push", "another tab is another view")
+    assert.strictEqual(historyOp(actor, list, "replace"), "replace")
+    let m = initOf({ start: [Screen.Actors()], width: 160, height: 40 })
+    assert.strictEqual(m.history, "replace", "the first address is replaced by its link, never pushed")
+    m = reduce(m, ConsoleMessage.OpenedActor({ type: "order", key: "o-1" }))
+    assert.strictEqual(m.history, "push")
+    m = reduce(m, ConsoleMessage.RequestedBack())
+    assert.strictEqual(m.history, "replace", "Esc adds no entry")
+    m = reduce(m, ConsoleMessage.RequestedView({ view: "events" }))
+    assert.strictEqual(m.history, "push")
+    m = reduce(m, ConsoleMessage.Navigated({ link: list }))
+    assert.deepStrictEqual([m.stack, m.history], [[Screen.Actors()], "replace"], "the browser's back shows its address, and adds no entry")
+    m = reduce(m, ConsoleMessage.Navigated({ link: actor }))
+    assert.deepStrictEqual(m.stack, [Screen.Actors(), Screen.Actor({ type: "order", key: "o-1" })], "forward again, over the list")
+  })
+
+  it("going back to a view keeps the list beneath it: the floor is not remounted", () => {
+    let m = initOf({ start: [Screen.ActorsOfType({ type: "order" })], width: 160, height: 40 })
+    m = reduce(m, ConsoleMessage.OpenedActor({ type: "order", key: "o-1" }))
+    m = reduce(m, ConsoleMessage.Navigated({ link: linkOf({ connection: m.connection, screen: Screen.ActorsOfType({ type: "order" }) }) }))
+    assert.deepStrictEqual(m.stack, [Screen.ActorsOfType({ type: "order" })])
+    m = reduce(m, ConsoleMessage.Navigated({ link: linkOf({ connection: m.connection, screen: Screen.Events() }) }))
+    assert.deepStrictEqual(m.stack, [Screen.ActorsOfType({ type: "order" }), Screen.Events()], "the type's list stays the floor")
   })
 })

@@ -10,7 +10,7 @@ import { EventTailMessage } from "./event-tail.ts"
 import { QueryBarMessage } from "./query-bar.ts"
 
 /** The core's key names. `G` is Shift-g. */
-export type Key = "down" | "up" | "j" | "k" | "g" | "G" | "enter" | "escape" | "1" | "2" | "p" | "n" | "R" | ":" | "q" | "tab"
+export type Key = "down" | "up" | "j" | "k" | "g" | "G" | "enter" | "escape" | "1" | "2" | "p" | "n" | "R" | ":" | "q" | "tab" | "o" | "a" | "sidebar"
 
 export interface Row<Msg> {
   readonly key: Key
@@ -67,8 +67,21 @@ export const frameKeys: ReadonlyArray<Row<ConsoleMessage>> = [
   { key: "escape", message: ConsoleMessage.RequestedBack(), whileTyping: true }
 ]
 
-/** A host's spelling of each key: `name` its key, `shift` when the host reads Shift apart from the key. */
-export type HostKeys = Readonly<Record<Key, { readonly key: string; readonly shift?: boolean }>>
+/**
+ * The frame's own keys (ticket 195, guide "Keys"): `Ctrl-\` the sidebar, `a` the agent panel, `o` the detail full
+ * width or split. `p` pauses the screen shown when the screen does not pause itself (the list; the tail has its own
+ * `p`): `pauseKeys`, which a host binds only there.
+ */
+export const chromeKeys: ReadonlyArray<Row<ConsoleMessage>> = [
+  { key: "sidebar", message: ConsoleMessage.ToggledSidebar() },
+  { key: "a", message: ConsoleMessage.ToggledAgent() },
+  { key: "o", message: ConsoleMessage.ToggledFull() }
+]
+export const pauseKeys: ReadonlyArray<Row<ConsoleMessage>> = [{ key: "p", message: ConsoleMessage.ToggledPause() }]
+
+/** A host's spelling of each key: `name` its key, `shift` when the host reads Shift apart from the key, `ctrl` when
+ *  it is pressed with Control. */
+export type HostKeys = Readonly<Record<Key, { readonly key: string; readonly shift?: boolean; readonly ctrl?: boolean }>>
 
 /** A table in a host's key names, for its `shortcuts` Subscription. */
 export const keyTable = <Msg>(rows: ReadonlyArray<Row<Msg>>, names: HostKeys) =>
@@ -78,6 +91,7 @@ export const keyTable = <Msg>(rows: ReadonlyArray<Row<Msg>>, names: HostKeys) =>
       key: name.key,
       message: row.message,
       ...(name.shift === undefined ? {} : { shift: name.shift }),
+      ...(name.ctrl === undefined ? {} : { ctrl: name.ctrl }),
       ...(row.whileTyping === true ? { whileTyping: true } : {})
     }
   })

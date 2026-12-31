@@ -1,0 +1,160 @@
+// Ticket 195, system: the frame of the real `shem console --web` in a real browser (Playwright; Chromium under npm
+// test), keyboard only: each link is focused and followed with Enter, and every step is judged by the walk helper
+// (walk.ts: no page error, no dead control, no history added by Esc, axe on each page). It opens every link of every
+// list the frame draws (the sidebar's, the breadcrumb's) and checks that no other view's state changed (the list's
+// cursor, the detail's tab); it goes back and forward with the browser's own history; and it folds the frame at 1024
+// and 800px (the header behind ⋯, the agent panel over the content).
+import { afterAll, assert, beforeAll, describe, it } from "vitest"
+import type { Locator } from "playwright"
+import { copy } from "../../../src/core/copy.ts"
+import { type Servers, startServers, startWalk, type Walk } from "./walk.ts"
+
+let servers: Servers
+beforeAll(async () => { servers = await startServers() }, 120_000)
+afterAll(async () => { await servers?.stop() }, 30_000)
+
+const F = copy.web.frame
+const settle = (walk: Walk) => walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 150))))
+const path = (walk: Walk) => { const u = new URL(walk.page.url()); return `${u.pathname}${u.search}` }
+/** The all-actors list's cursor: the actor its selected row names. */
+const cursor = (walk: Walk) => walk.page.locator('section[aria-label="Actors"] [aria-selected="true"][data-row]').getAttribute("data-row")
+/** A link followed by the keyboard: focused, then Enter (judged as a step). */
+const follow = async (walk: Walk, link: Locator) => { await link.focus(); await walk.press("Enter") }
+const sidebar = (walk: Walk) => walk.page.getByRole("complementary", { name: F.sidebar })
+const back = async (walk: Walk) => { await walk.page.goBack(); await settle(walk) }
+const forward = async (walk: Walk) => { await walk.page.goForward(); await settle(walk) }
+
+describe("the frame, keyboard only", () => {
+  it("every sidebar link opens its view, keeps the list's cursor, and back and forward move through them", async () => {
+    const walk = await startWalk({ servers })
+    try {
+      await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
+      await walk.press("j")
+      await walk.press("j")
+      const kept = await cursor(walk)
+      assert.isNotNull(kept)
+      const home = path(walk)
+      assert.match(home, /^\/\?connection=local$/, "the first address is the list's link")
+      // (every link of the sidebar, as the list shows it: Events, then each type)
+      const names = await sidebar(walk).locator("li:has(a)").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-entry")!))
+      assert.sameMembers(names, ["type:counter", "type:cart", "events"])
+      for (const name of names) {
+        await follow(walk, sidebar(walk).locator(`[data-entry="${name}"] a`))
+        const opened = path(walk)
+        assert.notStrictEqual(opened, home, `${name} opened a view`)
+        assert.include(opened, "connection=local", `${name}: the link keeps the connection`)
+        await back(walk)
+        assert.strictEqual(path(walk), home, `back from ${name}`)
+        assert.strictEqual(await cursor(walk), kept, `back from ${name}: the list's cursor is where it was`)
+        await forward(walk)
+        assert.strictEqual(path(walk), opened, `forward to ${name}`)
+        await back(walk)
+        assert.strictEqual(await cursor(walk), kept)
+      }
+      // Jobs and Checks are listed, marked not served, and are no links
+      for (const off of ["jobs", "checks"]) {
+        const entry = walk.page.locator(`[data-entry="${off}"]`)
+        assert.include(await entry.textContent(), copy.frame.sidebar.notServed)
+        assert.strictEqual(await entry.getByRole("link").count(), 0)
+      }
+    } finally { await walk.close() }
+  }, 240_000)
+
+  it("the detail's links: its tab is in the address, the breadcrumb leads to its type, and back keeps both views", async () => {
+    const walk = await startWalk({ servers })
+    try {
+      await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
+      await walk.press("j")
+      const kept = await cursor(walk)
+      await walk.press("Enter")
+      const actor = path(walk)
+      assert.match(actor, /^\/actors\/[^/]+\/[^/?]+\?connection=local$/)
+      // split: the list beside the detail, its cursor still on the actor opened
+      assert.strictEqual(await walk.page.locator("main.split [role=separator]").count(), 1)
+      assert.strictEqual(await cursor(walk), kept)
+      await walk.press("2")
+      assert.include(path(walk), "tab=events", "the Events tab is in the address")
+      await back(walk)
+      assert.strictEqual(path(walk), actor)
+      assert.strictEqual(await walk.page.getByRole("tab", { selected: true }).textContent(), `1 ${copy.tabs.state}`, "back to the State tab")
+      await forward(walk)
+      assert.strictEqual(await walk.page.getByRole("tab", { selected: true }).textContent(), `2 ${copy.tabs.events}`)
+      // o: full width and split again
+      await walk.press("o")
+      assert.strictEqual(await walk.page.locator("main.split").count(), 0)
+      await walk.press("o")
+      assert.strictEqual(await walk.page.locator("main.split").count(), 1)
+      // the breadcrumb's type: that type's list; back returns to the detail on its tab
+      const type = decodeURIComponent(actor.split("/")[2]!)
+      await follow(walk, walk.page.getByRole("navigation", { name: F.breadcrumb }).getByRole("link", { name: type, exact: true }))
+      assert.strictEqual(path(walk), `/actors/${encodeURIComponent(type)}?connection=local`)
+      assert.strictEqual(await walk.page.locator(`section[aria-label="${copy.screens.ofType(type)}"]:not([hidden]) [role=grid]`).count(), 1)
+      await back(walk)
+      assert.include(path(walk), "tab=events")
+      // Esc closes the detail without adding history (the walk's judge checks the history's length), onto the list
+      // shown beneath it, the type's; the sidebar's Actors then finds the list of all with its cursor where it was
+      await walk.press("Escape")
+      assert.strictEqual(path(walk), `/actors/${encodeURIComponent(type)}?connection=local`)
+      await follow(walk, sidebar(walk).locator('[data-entry="actors"] a'))
+      assert.strictEqual(path(walk), "/?connection=local")
+      assert.strictEqual(await cursor(walk), kept, "the list's cursor never moved")
+    } finally { await walk.close() }
+  }, 240_000)
+
+  for (const width of [1024, 800]) it(`at ${width}px the header folds behind ⋯ and the agent panel overlays the content`, async () => {
+    const walk = await startWalk({ servers })
+    try {
+      await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
+      assert.strictEqual(await walk.page.locator(".frame.narrow").count(), 0, "wide at 1280px")
+      await walk.page.setViewportSize({ width, height: 800 })
+      await walk.page.locator(".frame.narrow").waitFor()
+      assert.strictEqual(await walk.page.locator("header").getByRole("navigation", { name: F.breadcrumb }).count(), 0, "the crumbs folded")
+      const more = walk.page.getByRole("button", { name: F.more })
+      await follow(walk, more)
+      const menu = walk.page.getByRole("dialog", { name: F.more })
+      assert.strictEqual(await menu.getByRole("navigation", { name: F.breadcrumb }).count(), 1, "behind ⋯: the crumbs")
+      assert.strictEqual(await menu.getByRole("button", { name: new RegExp(F.search) }).count(), 1, "the search")
+      await walk.press("Escape")
+      assert.strictEqual(await menu.count(), 0, "Esc closes the menu")
+      await walk.press("a")
+      assert.strictEqual(await walk.page.locator("aside.agentpanel.overlay").count(), 1, "the agent panel overlays the content")
+      const box = await walk.page.locator("aside.agentpanel").boundingBox()
+      const main = await walk.page.locator("main").boundingBox()
+      assert.isTrue(box !== null && main !== null && box.x < main.x + main.width, "over the main area, not beside it")
+      await walk.press("Escape")
+      assert.strictEqual(await walk.page.locator("aside.agentpanel").count(), 0)
+      // nothing runs past the frame's width
+      assert.isAtMost(await walk.page.evaluate(() => document.documentElement.scrollWidth), width)
+      await walk.page.setViewportSize({ width: 1280, height: 800 })
+      await walk.page.locator(".frame:not(.narrow)").waitFor()
+    } finally { await walk.close() }
+  }, 240_000)
+
+  it("the top bar: the live indicator with its word, the user menu, Ctrl-\\ and the status bar", async () => {
+    const walk = await startWalk({ servers })
+    try {
+      await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
+      const live = walk.page.locator("header .live")
+      assert.strictEqual(await live.textContent(), copy.frame.live.live)
+      await walk.press("p")
+      assert.strictEqual(await live.textContent(), copy.frame.live.paused)
+      await walk.press("p")
+      assert.strictEqual(await live.textContent(), copy.frame.live.live)
+      // the gated fixture's token names no subject: the menu names it by its fingerprint
+      const user = walk.page.locator("header button.avatar")
+      assert.match(await user.getAttribute("aria-label") ?? "", /^signed in as token [0-9a-f]{8}$/)
+      await follow(walk, user)
+      assert.include(await walk.page.getByRole("dialog", { name: F.userMenuLabel }).textContent(), "on local")
+      await walk.press("Escape")
+      await walk.press("Control+\\")
+      assert.strictEqual(await sidebar(walk).count(), 0, "Ctrl-\\ collapses the sidebar")
+      await walk.press("Control+\\")
+      assert.strictEqual(await sidebar(walk).count(), 1)
+      const bar = await walk.page.locator("footer").textContent()
+      assert.include(bar, "local · events")
+      assert.include(bar, "journal not served")
+      assert.include(bar, "updated")
+      assert.notInclude(bar, copy.frame.jobs.none, "no job service: no chip, and no claim of none")
+    } finally { await walk.close() }
+  }, 240_000)
+})

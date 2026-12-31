@@ -9,6 +9,7 @@ import { AtomRegistry } from "effect/reactivity"
 import { Locator, TestHost } from "effect/ui/testing"
 import { InspectActor } from "../../src/core/actor-detail.ts"
 import { LoadActors } from "../../src/core/actor-list.ts"
+import { ActorCounts } from "../../src/core/frame.ts"
 import * as ShemClient from "../../src/core/client.ts"
 import { Screen } from "../../src/core/console.ts"
 import { TuiConsole } from "../../src/tui/views.ts"
@@ -22,7 +23,7 @@ afterAll(async () => { await dev?.stop() }, 30_000)
 const late = ((input: RequestInfo | URL, init?: RequestInit) =>
   new Promise((go) => setTimeout(go, 400)).then(() => globalThis.fetch(input, init))) as typeof globalThis.fetch
 const layer = () =>
-  Layer.mergeAll(LoadActors.layer, InspectActor.layer).pipe(
+  Layer.mergeAll(LoadActors.layer, InspectActor.layer, ActorCounts.layer).pipe(
     Layer.provideMerge(ShemClient.httpTracked({ connection: { url: dev.url, types: ["counter", "cart"] }, base: dev.url, headers: dev.headers, fetch: late })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())

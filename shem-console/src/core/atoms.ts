@@ -9,7 +9,13 @@ import { UiAtom } from "effect/ui"
 
 export const ConnectionState = Schema.Struct({
   state: Schema.Literals(["connecting", "connected", "lost"]),
-  message: Schema.NullOr(Schema.String)
+  message: Schema.NullOr(Schema.String),
+  /** When Shem last answered (ms since the epoch): a read, a write, or the events stream opening or delivering.
+   *  The live indicator says how long ago (ticket 195); absent before the first answer. */
+  at: Schema.optional(Schema.Number),
+  /** Whether the events stream answers here: `true` once it has opened, `false` when Shem has no such route (an
+   *  older Shem); absent until a stream is asked for. The status bar's capabilities read it. */
+  events: Schema.optional(Schema.Boolean)
 })
 export type ConnectionState = typeof ConnectionState.Type
 

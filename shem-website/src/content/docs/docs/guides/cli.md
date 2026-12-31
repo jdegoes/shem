@@ -887,7 +887,7 @@ shem console --web --url http://127.0.0.1:8787
 | `R` | read again: the list, or the actor's state |
 | `p` | pause the tail (what arrives is held and counted); again to resume |
 | `n` | show the actors that arrived since the list loaded |
-| `:` | the palette: `actors`, `events` |
+| `:` | the palette: `actors`, `actors <type>`, `events` |
 | Esc | back, with the cursor where it was |
 | `q` | quit (terminal) |
 
@@ -908,6 +908,34 @@ another connection's actor in its place:
 ```text
 http://127.0.0.1:53114/actors/cart/create%3A6f1d...?tab=events&connection=local
 ```
+
+Every screen sits in one frame. The top bar holds the connection (with
+a production band, and a lock when its writes are off), the breadcrumb,
+whose parts are links, the live indicator and the user menu. The live
+indicator says `● live`, `○ paused` or `◐ stale` (Shem stopped
+answering), and when the console last heard from Shem. The sidebar lists
+Actors and each type with its count, and Events. Checks and Jobs are
+listed as not served until Shem has them. The status bar names the
+connection and what it serves, when the view last updated, and the
+keys. The user menu names the identity the connection's token carries:
+a JWT's `sub`, any other token by its fingerprint (`token 0a1b2c3d`,
+never the token itself), else your OS user. Shem keeps no identity of
+its own. Past 10 000 actors a count shows `—`, never a guess.
+
+| Key | Does (web) |
+| --- | --- |
+| `:` then `actors <type>` | one type's list, also at `/actors/<type>` |
+| `o` | the open actor full width; again to split |
+| arrows on the separator | widen or narrow the actor beside the list |
+| `a` | the agent panel (not served yet) |
+| Ctrl-`\` | hide or show the sidebar |
+| `p` | pause the list's arrivals (the tail keeps its own `p`) |
+
+Opening a view adds a browser history entry. Esc, the browser's back
+and forward, and a dialog over a view replace it, so back returns to
+the view you left, with its cursor where it was. Below 1 200 px wide the
+breadcrumb and search fold behind `⋯`, and the agent panel opens over
+the content.
 
 The console reads the inspection routes only (`GET /<actor>`,
 `GET /<actor>/<key>`, `GET /?events`; see

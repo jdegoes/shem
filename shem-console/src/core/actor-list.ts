@@ -35,7 +35,9 @@ export const ActorListModel = Schema.Struct({
   cursor: Schema.NullOr(Schema.Struct({ type: Schema.String, key: Schema.String })),
   loaded: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
-  viewport: Schema.Number
+  viewport: Schema.Number,
+  /** The one type shown (the sidebar's type beneath Actors), else every type. */
+  only: Schema.optional(Schema.String)
 })
 export type ActorListModel = typeof ActorListModel.Type
 
@@ -111,16 +113,29 @@ export const arrivals = Stream.unwrap(Effect.gen(function*() { return (yield* Sh
 
 export const ActorListDef = {
   name: "ActorList",
-  props: Schema.Struct({ active: Schema.Boolean, rows: Schema.Number, width: Schema.Number }),
+  props: Schema.Struct({
+    active: Schema.Boolean, rows: Schema.Number, width: Schema.Number,
+    /** The one type it shows (else every type). */
+    type: Schema.optional(Schema.String),
+    /** Whether a host shows it (else it stays mounted, hidden, under what it opened); `active` when absent. */
+    shown: Schema.optional(Schema.Boolean)
+  }),
   model: ActorListModel,
   message: ActorListMessage,
   events: ActorListEvents
 } as const
 
-export const actorListInit = (viewport = 20): ActorListModel => ({ rows: [], pending: [], cursor: null, loaded: false, error: null, viewport })
+export const actorListInit = (viewport = 20, only?: string): ActorListModel =>
+  ({ rows: [], pending: [], cursor: null, loaded: false, error: null, viewport, ...(only === undefined ? {} : { only }) })
+
+/** `rows` of the type the list shows (all, when it shows every type). */
+const shownOf = (model: ActorListModel, rows: ReadonlyArray<ActorRow>): ReadonlyArray<ActorRow> =>
+  model.only === undefined ? rows : rows.filter((r) => r.type === model.only)
 
 /** The list's rules, host-free: the same transitions on the web and in the terminal. */
 export const reduce = (model: ActorListModel, message: ActorListMessage): ActorListModel => {
+  if ((message._tag === "LoadedActors" || message._tag === "ArrivedActors") && model.only !== undefined)
+    message = { ...message, rows: shownOf(model, message.rows) }
   switch (message._tag) {
     case "LoadedActors": {
       if (!model.loaded) {
@@ -169,7 +184,7 @@ export const reduce = (model: ActorListModel, message: ActorListMessage): ActorL
 /** The actor list as a host-free `Logic`: a host adds its view (`Html.component(ActorListLogic)`,
  *  `OpenTui.component(ActorListLogic)`). Live arrivals run only while the list is the screen shown (`active`). */
 export const ActorListLogic = Component.define(ActorListDef).logic({
-  init: ($) => $.set(actorListInit($.props.rows)).run(LoadActors.make()),
+  init: ($) => $.set(actorListInit($.props.rows, $.props.type)).run(LoadActors.make()),
   onPropsChange: (props, previous) => props.rows !== previous.rows ? ActorListMessage.ChangedViewport({ rows: props.rows }) : undefined,
   update: ($, message) => {
     const next = reduce($.model, message)

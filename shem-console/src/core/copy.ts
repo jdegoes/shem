@@ -11,7 +11,7 @@ import { mark, statuses } from "./tokens.ts"
 
 export const copy = {
   product: "shem console",
-  screens: { actors: "Actors", events: "Events" },
+  screens: { actors: "Actors", events: "Events", ofType: (type: string) => `Actors: ${type}` },
   tabs: { state: "State", events: "Events" },
   live: { live: mark("live"), paused: mark("tailPaused") },
   connection: { connecting: mark("connecting"), connected: mark("connected"), lost: mark("lost") },
@@ -46,7 +46,7 @@ export const copy = {
   },
   palette: {
     prompt: ":",
-    unknown: (word: string) => `no view "${word}": actors or events`
+    unknown: (word: string) => `no view "${word}": actors, actors <type> or events`
   },
   none: "—",
   end: (tag: string | undefined) => (tag === undefined ? "—" : tag === "result" ? mark("ok") : tag === "error" || tag === "defect" || tag === "interrupted" ? mark(tag) : tag),
@@ -58,6 +58,46 @@ export const copy = {
     never: "—"
   },
   failed: (message: string) => `${statuses.error.web} ${message}`,
+  /** The frame's words, both hosts' (frame.ts, ticket 195). */
+  frame: {
+    live: { live: mark("live"), paused: mark("tailPaused"), stale: mark("stale") },
+    updated: (ago: string) => `updated ${ago}`,
+    updatedNever: "not updated yet",
+    secondsAgo: (n: number) => `${n} s ago`,
+    counting: "…",
+    identity: {
+      token: (fingerprint: string) => `token ${fingerprint}`,
+      nobody: "no identity",
+      how: {
+        subject: "the subject its token names",
+        token: "its token, by fingerprint (the token names no subject)",
+        user: "the person running the console (no credential is sent)",
+        none: "no credential is sent, and no user is known"
+      },
+      on: (connection: string) => `on ${connection}`
+    },
+    sidebar: { overview: "Overview", actors: "Actors", events: "Events", checks: "Checks", jobs: "Jobs", notServed: "not served" },
+    notServed: {
+      checks: "Checks are not served here: no checks engine runs on this connection yet.",
+      jobs: "Jobs are not served here: no job service runs on this connection yet.",
+      agent: "The agent is not served here: no model is set for this console.",
+      journal: "not served"
+    },
+    jobs: {
+      tally: (done: number, of: number, finished: boolean) => `${done}/${of} ${finished ? "done" : "reached"}`,
+      badge: (n: number, state: string) => `${n} ${state}`,
+      none: "no jobs",
+      continue: "Continue"
+    },
+    capabilities: (events: string, journal: string, writes: string) => `events ${events} · journal ${journal} · writes ${writes}`,
+    on: "on",
+    off: "off",
+    unknown: "…",
+    writesOff: "writes off",
+    production: "production",
+    keys: { more: "? keys" },
+    agent: "Agent"
+  },
   /** What a deep link could not open (routes.ts). */
   routes: {
     noView: (path: string) => `no view at ${path}: the actor list`,
@@ -174,6 +214,13 @@ export const copy = {
     frame: {
       breadcrumb: "breadcrumb",
       paletteField: "view",
+      search: "Search or run a command",
+      userMenu: (name: string) => `signed in as ${name}`,
+      userMenuLabel: "who you are",
+      connections: "connections",
+      more: "more",
+      sidebar: "sections",
+      paneSeparator: "the detail pane's width",
       /** The status bar's list of key hints. */
       keyHints: "keys"
     },

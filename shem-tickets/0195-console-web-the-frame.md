@@ -1,14 +1,14 @@
 ---
 id: 195
 title: "Console web: the frame (top bar, sidebar, panes, status bar, routing, narrow widths)"
-state: open
+state: closed
 kind: feature
 area: [console-web]
-assignee: unassigned
+assignee: console-web-frame
 created: 2026-12-27
 updated: 2026-12-30
-decisions: [784, 915, 916]
-resolution: null
+decisions: [784, 915, 916, 950]
+resolution: fixed
 closed_by: null
 ---
 
@@ -83,3 +83,28 @@ chip (the fixture now derives `F.jobBadge` from `F.jobChip`).
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-30: Built (decision 950). The models are in the host-free
+  core, `src/core/frame.ts` and `src/core/console.ts`; the web host draws
+  them (`src/web/views.ts`), so #339 can draw the same ones. A type's
+  list is a screen of its own, `/actors/<type>`.
+- 2026-12-30: Degraded, each tested in that state: Shem keeps no
+  identity or audit, so the user menu names the identity the
+  connection's credential carries (JWT `sub`, else the token's
+  fingerprint, else the OS user); no job service (#266), so no chip or
+  badge and Jobs is "not served" (`describe("job chip")` is `it.todo`);
+  no checks engine (#277), so Checks is "not served"; no journal (#240),
+  said in the status bar; no agent, so its panel says not served.
+  Runners and saved views (#199) are left out of the sidebar until they
+  exist; Overview's entry comes with #198.
+- 2026-12-30: Not built: dragging the pane's separator with the mouse
+  (the keyboard's arrows resize it). The header's facts on the terminal
+  are #339's, and their parity check #334's.
+- 2026-12-30: Found and fixed on the way: Enter on a focused link or
+  button was also read as the list's Enter by the document's shortcuts;
+  each frame control now takes its own Enter.
+- 2026-12-30: #334's parity reads the actor's pane only where the web
+  splits it beside the list, and not the header's live indicator: both
+  are frame facts whose parity comes with the terminal's frame, #339.

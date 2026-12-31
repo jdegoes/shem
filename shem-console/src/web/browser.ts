@@ -29,7 +29,7 @@ const start = async () => {
   }))
   BrowserHost.mount(
     WebConsole,
-    { start: session.start, connection: session.connection, note: session.note, width: Math.floor(innerWidth / 8), height: Math.floor(innerHeight / ROW_PX) },
+    { start: session.start, connection: session.connection, connections, note: session.note, now: Date.now(), width: Math.floor(innerWidth / 8), height: Math.floor(innerHeight / ROW_PX) },
     document.getElementById("console")!
   ).pipe(
     Layer.provide(coreLayer.pipe(Layer.provideMerge(client))),

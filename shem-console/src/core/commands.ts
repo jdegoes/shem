@@ -21,6 +21,7 @@ export const commandsFor = (screen: Screen, connection: Connection): ReadonlyArr
   const url = ["--url", connection.url]
   switch (screen._tag) {
     case "Actors": return connection.types.map((type) => commandLine(["shem", "actors", type, ...url]))
+    case "ActorsOfType": return [commandLine(["shem", "actors", screen.type, ...url])]
     case "Actor": return [commandLine(["shem", "inspect", screen.type, screen.key, ...url])]
     case "Events": return [commandLine(["shem", "events", ...url])]
   }

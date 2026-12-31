@@ -9,6 +9,7 @@ import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { InspectActor } from "../../src/core/actor-detail.ts"
 import { LoadActors } from "../../src/core/actor-list.ts"
+import { ActorCounts } from "../../src/core/frame.ts"
 import * as ShemClient from "../../src/core/client.ts"
 import { HarnessTui } from "../harness/tui.ts"
 import { HarnessWeb } from "../harness/web.ts"
@@ -21,7 +22,7 @@ beforeAll(async () => { dev = await startDev() }, 90_000)
 afterAll(async () => { await dev?.stop() }, 30_000)
 
 const layer = () =>
-  Layer.mergeAll(LoadActors.layer, InspectActor.layer).pipe(
+  Layer.mergeAll(LoadActors.layer, InspectActor.layer, ActorCounts.layer).pipe(
     Layer.provideMerge(ShemClient.httpTracked({ connection: { url: dev.url, types: TYPES }, base: dev.url, headers: dev.headers })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())

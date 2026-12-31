@@ -61,6 +61,8 @@ describe("first slice: the actor detail", () => {
       assert.strictEqual(s.model.scroll, 3)
       s.send(ActorDetailMessage.SelectedTab({ tab: "events" }))
       assert.deepStrictEqual([s.model.tab, s.model.scroll], ["events", 0])
+      // (and tells the frame, whose link then names the tab: ticket 195)
+      s.emitted({ _tag: "ChangedTab", tab: "events" })
       s.send(ActorDetailMessage.EndedTurn())
       assert.strictEqual(s.model.generation, 1)
       s.loaded("detail", detail("counter", "create:a", 2, 2))

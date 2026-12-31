@@ -3,16 +3,22 @@
  * its link is the path the browser's address shows and the terminal takes as its argument:
  *
  *     /?connection=<name>                              the actor list
+ *     /actors/<type>?connection=<name>                 the actors of one type
  *     /events?connection=<name>                        the events tail
  *     /actors/<type>/<key>?tab=events&connection=<name>  an actor, on a tab (none: State)
  *
  * Each part is URI-encoded, so any type, key or name (slashes, `?`, `#`, `%`, quotes, spaces) round-trips. A link
  * opens on the connection it names, never on another: one that names no connection the console has opens its own
- * list, with a note saying so (`land`). Ticket 195 adds the frame's other routes.
+ * list, with a note saying so (`land`).
+ *
+ * Every link the frame draws is `linkOf` of a route (ticket 195): the sidebar's, the breadcrumb's, the connection
+ * switcher's (the same screen on another connection). A browser records a change of screen as the frame's `history`
+ * says, and a link to the view already shown (a dialog's parameters added or taken off) always replaces its entry
+ * (`historyOp`).
  */
 import { Schema } from "effect"
 import { type Tab, TABS } from "./actor-detail.ts"
-import { Screen } from "./console.ts"
+import { isFloor, Screen } from "./screen.ts"
 import { copy } from "./copy.ts"
 import { ConnectionInfo } from "./domain.ts"
 
@@ -23,6 +29,7 @@ export type Route = typeof Route.Type
 export const pathOf = (screen: Screen): string =>
   Screen.match(screen, {
     Actors: () => "/",
+    ActorsOfType: ({ type }) => `/actors/${encodeURIComponent(type)}`,
     Actor: ({ type, key }) => `/actors/${encodeURIComponent(type)}/${encodeURIComponent(key)}`,
     Events: () => "/events"
   })
@@ -56,6 +63,7 @@ export const readLink = (link: string | undefined): Link => {
   try {
     if (parts.length === 0) screen = Screen.Actors()
     else if (parts.length === 1 && parts[0] === "events") screen = Screen.Events()
+    else if (parts.length === 2 && parts[0] === "actors") screen = Screen.ActorsOfType({ type: decodeURIComponent(parts[1]!) })
     else if (parts.length === 3 && parts[0] === "actors") {
       const tab = query.get("tab")
       const known = tab !== null && (TABS as ReadonlyArray<string>).includes(tab)
@@ -93,6 +101,19 @@ export const land = (link: string | undefined, connections: readonly [Connection
 
 const landed = (connection: ConnectionInfo, read: Link): Landing => ({
   connection,
-  start: read.screen._tag === "Actors" ? [read.screen] : [Screen.Actors(), read.screen],
+  start: isFloor(read.screen) ? [read.screen] : [Screen.Actors(), read.screen],
   note: read.problems[0] ?? null
 })
+
+/** Whether two links name the same view: the same screen (its tab included) on the same connection. The parameters
+ *  a link does not own (a dialog's, the backend's) are not the view. */
+export const sameView = (a: string, b: string): boolean => {
+  const x = readLink(a), y = readLink(b)
+  return JSON.stringify(x.screen) === JSON.stringify(y.screen) && (x.connection ?? null) === (y.connection ?? null)
+}
+
+/** How a browser records going from the address `from` to the link `to`: nothing when it is already there; replaced
+ *  when it is the same view (a dialog opened or closed over it) or the frame says so (Esc, the browser's own back
+ *  and forward); pushed otherwise (a view opened). */
+export const historyOp = (from: string, to: string, frame: "push" | "replace"): "none" | "push" | "replace" =>
+  from === to ? "none" : frame === "replace" || sameView(from, to) ? "replace" : "push"

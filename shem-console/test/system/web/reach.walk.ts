@@ -20,6 +20,7 @@ afterAll(async () => { await harness?.close(); await servers?.stop() }, 30_000)
 /** How a walk sees that each screen is shown. */
 const DETECT: Record<Screen["_tag"], (page: Page) => Promise<boolean>> = {
   Actors: async (p) => (await p.locator('section[aria-label="Actors"]:not([hidden]) [role="grid"]').count()) === 1,
+  ActorsOfType: async (p) => (await p.locator('section[aria-label="Actors: cart"]:not([hidden]) [role="grid"]').count()) === 1,
   Actor: async (p) => (await p.locator('[role="tablist"]').count()) === 1,
   Events: async (p) => (await p.locator('[role="grid"][aria-label="Events"]').count()) === 1 || (await p.getByText(/Waiting for the first event/).count()) > 0
 }
@@ -29,16 +30,16 @@ describe("reach: every screen by a key", () => {
     assert.deepStrictEqual(Object.keys(DETECT).sort(), Object.keys(Screen.cases).sort())
   })
 
-  it("Actors, then an actor by Enter, back by Escape, and Events by the palette", async () => {
+  it("Actors, then an actor by Enter, back by Escape, Events and one type's actors by the palette", async () => {
     const walk = await startWalk({ servers })
     const reached = new Set<string>()
     const look = async () => { for (const [tag, on] of Object.entries(DETECT)) if (await on(walk.page)) reached.add(tag) }
     try {
       await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
       await look()
-      for (const key of ["Enter", "Escape", ":", "e", "v", "e", "n", "t", "s", "Enter"]) {
+      for (const key of ["Enter", "Escape", ":", "e", "v", "e", "n", "t", "s", "Enter", ":", ..."actors cart".split(""), "Enter"]) {
         // (letters typed into the palette's field are text, not keys: only the walk's own steps are judged)
-        if (/^[a-z]$/.test(key)) await walk.page.keyboard.press(key)
+        if (/^[a-z ]$/.test(key)) await walk.page.keyboard.press(key === " " ? "Space" : key)
         else await walk.press(key)
         await look()
       }

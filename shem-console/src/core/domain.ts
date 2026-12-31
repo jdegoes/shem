@@ -152,6 +152,11 @@ export const ConnectionInfo = Schema.Struct({
   name: Schema.String,
   url: Schema.String,
   types: Schema.Array(Schema.String),
-  production: Schema.Boolean
+  production: Schema.Boolean,
+  /** Who the console acts as here (frame.ts's `identityOf`), found where the credential is held; the user menu names
+   *  it (ticket 195). */
+  identity: Schema.optional(Schema.Struct({ kind: Schema.Literals(["subject", "token", "user"]), name: Schema.String })),
+  /** Whether this console may write here: absent means it may (writes still ask, and on production, a typed word). */
+  writes: Schema.optional(Schema.Boolean)
 })
 export type ConnectionInfo = typeof ConnectionInfo.Type
