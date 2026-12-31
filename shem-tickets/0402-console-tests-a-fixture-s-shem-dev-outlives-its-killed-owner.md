@@ -6,7 +6,7 @@ kind: bug
 area: [console, tests]
 assignee: agent (console-191)
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [944]
 resolution: fixed
 closed_by: null
@@ -77,3 +77,6 @@ leaves no process and no ports file.
 - 2026-12-30: filed and fixed together. The leak test was red on the
   old fixture (6 of 6) and green on the fix (7 of 7, the web console
   case added). Decision 944.
+- 2026-12-31: the record of runs (the audit of closed console tickets): Console
+  CI run 52905047948 on jdegoes/shem (f08982d, main at b74215988) passed `npm
+  test` and `npm run properties` on all four runners, with this ticket in it.

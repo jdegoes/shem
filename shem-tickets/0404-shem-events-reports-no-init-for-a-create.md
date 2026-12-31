@@ -139,3 +139,8 @@ is new) until ticket 265's stream across actors.
   pressing R, ran in the console's `npm test` on e233ea872, the merge
   that landed this ticket: every tier passed, with `code/shem` rebuilt
   first (the lead's verify run).
+- 2026-12-31: the record of runs (the audit of closed console tickets): Console
+  CI run 52905047948 on jdegoes/shem (f08982d, main at b74215988) passed `npm
+  test` and `npm run properties` on all four runners, with this ticket in it;
+  the website's `npm test` passed on main at 683993d8d (42 pages and llms.txt, 0
+  broken links), so this ticket's docs build and link.

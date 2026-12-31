@@ -122,3 +122,8 @@ as on the web (`research/console-functionality.md`, C13).
   agent answers (#371) and app renderers with their fallback (C13,
   #193). None of them exists yet. Each joins these tests when it lands,
   and the terminal runs no renderer until #193. Closed.
+- 2026-12-31: the record of runs (the audit of closed console tickets): Console
+  CI run 52905047948 on jdegoes/shem (f08982d, main at b74215988) passed `npm
+  test` and `npm run properties` on all four runners, with this ticket in it;
+  the website's `npm test` passed on main at 683993d8d (42 pages and llms.txt, 0
+  broken links), so this ticket's docs build and link.

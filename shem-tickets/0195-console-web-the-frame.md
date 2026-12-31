@@ -6,7 +6,7 @@ kind: feature
 area: [console-web]
 assignee: console-web-frame
 created: 2026-12-27
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [784, 915, 916, 950, 970]
 resolution: fixed
 closed_by: null
@@ -126,3 +126,8 @@ chip (the fixture now derives `F.jobBadge` from `F.jobChip`).
   fix: beside the detail the table is fixed at its column's width, the
   key cut with `…`. The check passes at 760, 1 119, 1 120, 1 121, 1 200,
   1 280, 1 366 and 1 440 px.
+- 2026-12-31: the record of runs (the audit of closed console tickets): Console
+  CI run 52905047948 on jdegoes/shem (f08982d, main at b74215988) passed `npm
+  test` and `npm run properties` on all four runners, with this ticket and its
+  two follow-ups in it; the website's `npm test` passed on main at 683993d8d (42
+  pages and llms.txt, 0 broken links), so this ticket's docs build and link.

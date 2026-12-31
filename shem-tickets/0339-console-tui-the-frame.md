@@ -120,3 +120,11 @@ third at 140 columns or more.
   asserts one key line per frame. There is no Overview screen yet: it
   joins the system test with its own ticket. The header's defect count
   waits for #250, because Shem's rows carry no status. Closed.
+- 2026-12-31: the record of runs (the audit of closed console tickets): the
+  lead's verify and the agent's runs passed on the landed tree (14d8d26c8).
+  Console CI run 52905950683 on its sync (072bde7) passed on three runners and
+  failed on macos-15-intel at the integration tier only on ticket 410's race
+  ("Loading actors…" in `untrusted.test.ts` and `frame.test.ts`), open; a run
+  green on all four is owed with 410's fix. the website's `npm test` passed on
+  main at 683993d8d (42 pages and llms.txt, 0 broken links), so this ticket's
+  docs build and link.

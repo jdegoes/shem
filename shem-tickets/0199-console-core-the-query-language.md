@@ -82,3 +82,9 @@ and `completion`.
   Done when's "#334 adds the pair as a parity scenario" was never built:
   `test/system/parity.test.ts` has no query scenario. It closes when the
   pair is a parity scenario.
+- 2026-12-31: the record of runs (the audit of closed console tickets): Console
+  CI run 52905047948 on jdegoes/shem (f08982d, main at b74215988) passed `npm
+  test` and `npm run properties` on all four runners, with this ticket's code in
+  it; the website's `npm test` passed on main at 683993d8d (42 pages and
+  llms.txt, 0 broken links), so this ticket's docs build and link. (Still open
+  for its parity scenario.)

@@ -6,7 +6,7 @@ kind: feature
 area: [console, console-tui]
 assignee: agent-console-tui-host
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [728, 736, 784, 915, 916, 960, 961]
 resolution: fixed
 closed_by: null
@@ -127,3 +127,8 @@ first screen.
   start (#336)", in `test/system/parity.test.ts`. Raw mode is read from
   the pty's termios local flags (ICANON, ECHO), which is what `stty -a`
   prints. Closed.
+- 2026-12-31: the record of runs (the audit of closed console tickets): Console
+  CI run 52905047948 on jdegoes/shem (f08982d, main at b74215988) passed `npm
+  test` and `npm run properties` on all four runners, with this ticket in it;
+  the website's `npm test` passed on main at 683993d8d (42 pages and llms.txt, 0
+  broken links), so this ticket's docs build and link.

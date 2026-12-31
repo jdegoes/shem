@@ -6,7 +6,7 @@ kind: feature
 area: [console-tui]
 assignee: agent-console-tui-host
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [784, 915, 916, 962]
 resolution: fixed
 closed_by: null
@@ -98,3 +98,8 @@ build. Colour must come from palette indices so the user's theme applies
   and two parity scenarios, "the component gallery (#338)". The web's
   gallery is #194's and joins parity when it lands. #188's baselines feed
   the frame snapshots when that ticket lands. Closed.
+- 2026-12-31: the record of runs (the audit of closed console tickets): Console
+  CI run 52905047948 on jdegoes/shem (f08982d, main at b74215988) passed `npm
+  test` and `npm run properties` on all four runners, with this ticket in it;
+  the website's `npm test` passed on main at 683993d8d (42 pages and llms.txt, 0
+  broken links), so this ticket's docs build and link.

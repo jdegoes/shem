@@ -83,3 +83,8 @@ full one under `npm run properties`.
 - 2026-12-31: ticket 404 closed the gap above: the walks no longer press
   R after their CLI create, and their todos and the integration file's
   are checks that a create made from the CLI arrives live.
+- 2026-12-31: the record of runs (the audit of closed console tickets): Console
+  CI run 52905047948 on jdegoes/shem (f08982d, main at b74215988) passed `npm
+  test` and `npm run properties` on all four runners, with this ticket in it;
+  the website's `npm test` passed on main at 683993d8d (42 pages and llms.txt, 0
+  broken links), so this ticket's docs build and link.
