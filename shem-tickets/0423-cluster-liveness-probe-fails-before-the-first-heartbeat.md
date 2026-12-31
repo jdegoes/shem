@@ -1,14 +1,14 @@
 ---
 id: 423
 title: "Cluster: the liveness probe answers a failure before a runner's first heartbeat has ended"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster]
-assignee: unassigned
+assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-31
 updated: 2026-12-31
-decisions: []
-resolution: null
+decisions: [1037]
+resolution: fixed
 closed_by: null
 ---
 
@@ -65,3 +65,27 @@ worth of time has passed with no heartbeat ending.
   not folded into 325), agent ae3e45. Unverified: whether a probe that
   fails this way at a runner's start can ever cost shards it already
   holds (here it held none).
+- 2026-12-31: fixed on branch t423, stacked on t325s (the coordinator:
+  answer from the runner's registration state, decided from the
+  provider's semantics; decision 1037, provisional). The lease keeping
+  records `firstAsked`, the start of the runner's first registration or
+  probe heartbeat; while no heartbeat or registration has ended, the
+  probe answers from it, and fails only once the lease less the margin
+  has passed since it, in its own words (`no heartbeat or registration
+  of <runner> ended within <ms> ms of its first`). Once one has ended,
+  as before.
+  - `test/ticket423.ts`, every write held by the test hook
+    (`blockLocks`), so nothing ends until the check lets it: T423-1 (the
+    first probe succeeds, one within the bound too, one past it fails in
+    those words; let go, the probe succeeds) and T423-2 (a registration
+    held: a probe within its bound succeeds, one past the bound since
+    the registration began fails, though the first probe was later).
+  - `test/ticket423-mutants.mjs`: `probe-from-nothing` (the `-Infinity`
+    answer put back) caught by T423-1 and T423-2, exactly;
+    `registration-not-asked` caught by T423-2, exactly.
+  - `lock-ops.ts` LO4 asserted the old answer (the first probe failing
+    with the file held 1.5 s); it now asserts the first probe succeeds,
+    and still that one succeeds once a heartbeat has ended. Through the
+    runner: ticket423 2 ok, lock-ops 25 ok.
+  - The Cluster README's probe sentence says so. Landed with its own
+    Cluster run, stacked with tickets 408, 407 and 325.

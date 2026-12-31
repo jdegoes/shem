@@ -11,9 +11,11 @@
  * runner computes it once it sees them all; so once every shard is held by its runner there, none moves while the
  * runners stay.
  */
+import { existsSync, readFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { Effect, HashRing } from "effect"
 import { RunnerAddress } from "effect/cluster"
+import { failedFile } from "./child-runner.js"
 
 /** How many shards each runner holds now (by its address, `host:port`). */
 export const shardsHeld = (sqlite: string): Map<string, number> => {
@@ -23,6 +25,25 @@ export const shardsHeld = (sqlite: string): Map<string, number> => {
     const rows = db.prepare("select address, count(*) as n from cluster_locks group by address").all() as Array<{ address: string; n: number }>
     return new Map(rows.map((r) => [r.address, Number(r.n)]))
   } catch { return new Map() } finally { db.close() }
+}
+
+/** Why a runner (`host:port`) on the file may hold no shards (ticket 325): `failed: <its cause's first line>` when
+ *  its process wrote its failure beside the file (`child-runner.ts`; with each `[cause]:` under it), else whether it is registered (`cluster_runners`),
+ *  with its last heartbeat's age. */
+export const runnerState = (sqlite: string, runner: string): string => {
+  const failed = failedFile(sqlite, runner.slice(runner.lastIndexOf(":") + 1))
+  if (existsSync(failed)) {
+    // (its first line and each `[cause]:` under it: `effect/sql/SqlError: ... <- .../LockTimeoutError: ... <- Error: database is locked`)
+    const lines = readFileSync(failed, "utf8").split("\n").map((l) => l.trim())
+    const named = [lines.find((l) => l !== "") ?? "", ...lines.filter((l) => l.startsWith("[cause]: ")).map((l) => l.slice(9))]
+    return `failed: ${named.join(" <- ").slice(0, 400)}`
+  }
+  const db = new DatabaseSync(sqlite)
+  try {
+    db.exec("pragma busy_timeout = 5000")
+    const row = db.prepare("select strftime('%s', CURRENT_TIMESTAMP) - strftime('%s', last_heartbeat) as age from cluster_runners where address = ?").get(runner) as { age: number } | undefined
+    return row === undefined ? "not registered" : `registered, heartbeat ${Number(row.age)} s ago`
+  } catch (e) { return `not read: ${e instanceof Error ? e.message : String(e)}` } finally { db.close() }
 }
 
 /** The runner (`host:port`) each shard of the default group (`default:<n>`) goes to among `runners`. */
@@ -37,7 +58,7 @@ const assignment = (runners: ReadonlyArray<string>, shards: number): Map<string,
 }
 
 /** Once every one of the `shards` (300, Effect Cluster's default) is held by the runner among `runners` the
- *  assignment gives it; fails, naming what each holds, after `ms` (a number, or read as time goes on: the tests derive
+ *  assignment gives it; fails, naming what each holds and, for each holding none, why (`runnerState`), after `ms` (a number, or read as time goes on: the tests derive
  *  it from their storage's latency, `gates.ts`). */
 export const shardsShared = (sqlite: string, runners: ReadonlyArray<string>, ms: number | (() => number) = 90_000, shards = 300): Effect.Effect<void> => Effect.promise(async () => {
   const want = assignment(runners, shards)
@@ -54,7 +75,7 @@ export const shardsShared = (sqlite: string, runners: ReadonlyArray<string>, ms:
     if (wrong === 0) return
     if (Date.now() - start >= gate()) {
       const held = shardsHeld(sqlite)
-      throw new Error(`the control: the runners never held the shards as assigned in ${Math.round(gate())} ms (${wrong} not yet): ${runners.map((r) => `${r} ${held.get(r) ?? 0}`).join(", ")}`)
+      throw new Error(`the control: the runners never held the shards as assigned in ${Math.round(gate())} ms (${wrong} not yet): ${runners.map((r) => `${r} ${held.get(r) ?? 0}${(held.get(r) ?? 0) === 0 ? ` (${runnerState(sqlite, r)})` : ""}`).join(", ")}`)
     }
     await new Promise((r) => setTimeout(r, 100))
   }

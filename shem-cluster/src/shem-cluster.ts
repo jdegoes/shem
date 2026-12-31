@@ -4864,7 +4864,11 @@ const unblocked = <A, E>(op: Effect.Effect<A, E>): Effect.Effect<A, E> => {
  *   what it took if it ends within half the interval, else with nothing; what it took later is answered by the next
  *   acquire (Effect Cluster releases what it no longer wants), but for a shard released since;
  * - a refresh of no shards (the liveness probe, and the heartbeat of a runner holding none) succeeds if a heartbeat of
- *   this runner began within lease − margin and ended, else fails, as one storage did not answer.
+ *   this runner began within lease − margin and ended, else fails, as one storage did not answer. Before any has
+ *   ended (nor its registration, which writes its heartbeat), the storage owes its first answer within the same bound
+ *   from when this runner first asked it for one, its registration or a heartbeat: the probe succeeds until then, and
+ *   fails after, with nothing yet answered (ticket 423: it failed from the first probe, as if a heartbeat had been
+ *   due since forever, and a runner 0.4 s old logged its lock storage unhealthy).
  */
 // (`life`: whether this runner judges its runners by their processes, ticket 123; the tests of the time rule alone,
 // `lock-ops.ts`, keep it off)
@@ -4959,6 +4963,9 @@ const leased = (runner: string, lease: number, interval: number, life = true): L
     const persistence = (cause: unknown) => new ClusterError.PersistenceError({ cause })
     // (the start of the last heartbeat of this runner that ended: what the liveness probe answers from)
     let beat = -Infinity
+    // (the start of the first write this runner asked of the storage for its life, its registration or a heartbeat:
+    // what the probe answers from while no heartbeat has ended, ticket 423)
+    let firstAsked = Infinity
     const heartbeats = single<void, never>(urgently)
     const heartbeat = (start: number) => Effect.suspend(() => {
       return Effect.flatMap(Effect.andThen(sql.unsafe("update cluster_runners set last_heartbeat = CURRENT_TIMESTAMP where address = ?", [runner]), timedNow),
@@ -5069,6 +5076,7 @@ const leased = (runner: string, lease: number, interval: number, life = true): L
       // (and it is a heartbeat: the probe, answered at once, finds one ended once the runner has registered)
       register: (r, healthy) => Effect.suspend(() => {
         const start = performance.now()
+        firstAsked = Math.min(firstAsked, start)
         return Effect.tap(unblocked(inner.register(r, healthy)), () => Effect.sync(() => { beat = Math.max(beat, start) }))
       }),
       // (the runners present: each registered runner alive by its process, or, where it cannot be judged so, by its
@@ -5120,8 +5128,14 @@ const leased = (runner: string, lease: number, interval: number, life = true): L
         // LO11); an answer made without yielding cannot be, as Effect's timeout forks the effect first and runs it at
         // once, starting its timer only if it has not ended)
         if (asked.length === 0) return Effect.gen(function* () {
-          yield* heartbeats.start(Effect.ignore(heartbeat(performance.now())))
-          if (leases.timed && performance.now() >= beat + lease - LEASE_MARGIN) return yield* Effect.fail(persistence(new Error(`no heartbeat of ${runner} ended within ${lease - LEASE_MARGIN} ms`)))
+          const now = performance.now()
+          firstAsked = Math.min(firstAsked, now)
+          yield* heartbeats.start(Effect.ignore(heartbeat(now)))
+          // (none ended yet: from the first answer asked, ticket 423)
+          const since = beat === -Infinity ? firstAsked : beat
+          if (leases.timed && performance.now() >= since + lease - LEASE_MARGIN) return yield* Effect.fail(persistence(new Error(beat === -Infinity
+            ? `no heartbeat or registration of ${runner} ended within ${lease - LEASE_MARGIN} ms of its first`
+            : `no heartbeat of ${runner} ended within ${lease - LEASE_MARGIN} ms`)))
           return []
         })
         const names = asked.map(String)

@@ -397,7 +397,10 @@ delivers it to the runner that holds the actor's shard.
   with what it took within half a second, or by the next acquire if
   later, but never with a shard released after it was asked. The
   liveness probe succeeds while a heartbeat ended within the lease less
-  3 s. A lease no longer than 3 s and the interval together is refused.
+  3 s; before the runner's first heartbeat or registration has ended, it
+  succeeds until that bound has passed since the first was asked
+  (ticket 423, decision 1037: it failed from the first probe). A lease
+  no longer than 3 s and the interval together is refused.
 - A shard's lease on one node is its runner's life (ticket 123,
   decision 819, provisional). A runner holds a shard until it releases
   it or its process ends. A slow file makes it slower, never makes it
@@ -922,7 +925,13 @@ commits unheard). The checks start their calls once
 every shard is held by its assigned runner, read from the file's lock
 rows (`test/shards.ts`), not after a fixed wait: under
 load the child runners had not started within 6 s, and every call ran
-on the test's own runner.
+on the test's own runner. A child runner whose start fails says why
+and exits 70 (`test/child-runner.ts`; `Effect.runFork` alone ended it
+exit 0, silent), and the control names each runner holding no shards:
+`failed: <cause>`, `not registered`, or `registered` with its
+heartbeat's age (ticket 325, `test/ticket325.ts`; a start that waits
+past the busy bound for the write lock fails, as every statement
+does, decision 1035).
 Those checks start their calls once every shard is held by the runner
 Effect Cluster's assignment gives it (its hash ring of the runners), so
 no shard moves before the kill. `test/shard-move.ts` moves shards

@@ -11,9 +11,10 @@ import { Effect, Layer, Logger } from "effect"
 import { Actor, Invocation } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { Desk, desk } from "./ticket32-app.js"
+import { runChild } from "./child-runner.js"
 
 const [sqlite, port, sharding, retention] = process.argv.slice(2)
-Effect.runFork(Effect.scoped(Effect.gen(function* () {
+runChild(`on ${port}`, { sqlite: sqlite!, port: port! }, Effect.scoped(Effect.gen(function* () {
   const host = (ShemCluster.host({ actors: [desk], sqlite: sqlite!, runner: { port: Number(port) }, sharding: JSON.parse(sharding!) as ShemCluster.ShardingSettings }) as unknown as Layer.Layer<never>)
     .pipe(Layer.provide(Logger.layer([])))
   const ctx = yield* Layer.build(host)

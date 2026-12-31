@@ -8,8 +8,9 @@
  *   made before the acquire was still waiting, and no acquire answers it after;
  * - LO3 a release whose delete fails (the file held past the busy timeout) is still answered, and its lock row, renewed
  *   by no refresh even one that asks for it, lets another runner take the shard within the lease;
- * - LO4 the liveness probe (a refresh of no shard) fails while no heartbeat has ended within the lease less 3 s, and
- *   succeeds once one has, answered within half the interval either way;
+ * - LO4 the liveness probe (a refresh of no shard) succeeds once a heartbeat has ended within the lease less 3 s,
+ *   answered within half the interval; its first, before any answer was due, succeeds too (ticket 423, where it fails
+ *   only once the bound has passed since the first ask: `ticket423.ts`);
  * - LO5 on a free file, where a statement ends as it is made, each operation is made again each time: refreshes keep a
  *   shard held past its lease, and releases delete their rows (one made once and then answered from, as a refresh
  *   finished before its fiber was kept was, let every shard lapse 12 s after it was taken);
@@ -230,13 +231,13 @@ await check("LO3 a release whose delete fails is answered, and its row, renewed 
   return `taken by another runner ${at - taken} ms after its last renewal`
 }))
 
-await check("LO4 the liveness probe fails while no heartbeat has ended within the lease less 3 s, and succeeds once one has", Effect.gen(function* () {
+await check("LO4 the liveness probe succeeds once a heartbeat has ended, and its first, before any answer was due", Effect.gen(function* () {
   const file = join(dir, "lo4.db")
   const { rs } = yield* storage(file, R, yield* Effect.scope)
   const address = { host: "localhost", port: 1 } as never
   const freed = yield* holder(file, 1500)
   const [t1, e1] = yield* ms(Effect.exit(rs.refresh(address, [])))
-  assert.ok(Exit.isFailure(e1), "the probe succeeded with no heartbeat ended")
+  assert.ok(Exit.isSuccess(e1), `the first probe, before any answer was due, failed (ticket 423): ${Exit.isFailure(e1) ? String(e1.cause).split("\n")[0] : ""}`)
   assert.ok(t1 < INTERVAL / 2 + 300, `the probe was answered in ${t1} ms`)
   yield* freed
   yield* Effect.sleep("500 millis")

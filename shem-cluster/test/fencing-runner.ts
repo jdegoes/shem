@@ -11,6 +11,7 @@ import { existsSync } from "node:fs"
 import { Effect, Layer } from "effect"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { ledger, sharding } from "./fencing-app.js"
+import { runChild } from "./child-runner.js"
 
 const [sqlite, port] = process.argv.slice(2)
 // (each line this process writes stamped with its time, `[<ms>] `, here, outside every handler: the lease test reads
@@ -26,5 +27,5 @@ const trace = process.env.FENCE_TRACE === "1" ? { trace: (line: string) => conso
 if (block !== undefined || process.env.FENCE_TRACE === "1") (globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] = { ...(block === undefined ? {} : { blockLocks: () => existsSync(block) }), ...trace }
 // (the lease test runs on the default leases: `FENCE_DEFAULTS=1`)
 const leases = process.env.FENCE_DEFAULTS === "1" ? {} : { sharding }
-Effect.runFork(Layer.launch(ShemCluster.host({ actors: [ledger], sqlite: sqlite!, runner: { port: Number(port) }, ...leases }) as never) as Effect.Effect<never>)
+runChild(`on ${port}`, { sqlite: sqlite!, port: port! }, Layer.launch(ShemCluster.host({ actors: [ledger], sqlite: sqlite!, runner: { port: Number(port) }, ...leases }) as never) as Effect.Effect<never>)
 console.log(`runner on ${port}`)

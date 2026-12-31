@@ -6,8 +6,8 @@ kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-17
-updated: 2026-12-30
-decisions: [391, 867]
+updated: 2026-12-31
+decisions: [391, 867, 1035]
 resolution: null
 closed_by: null
 ---
@@ -110,3 +110,12 @@ change keeps its mutant.
 
   Kept: `~/.shem-test-failures/test-2026-12-30T18-04-21-109Z-rETRIH`
   (main). Pre-existing under load, not the bump's.
+- 2026-12-31: from ticket 325 (decision 1035, the coordinator): a
+  Cluster host's start follows the one busy rule, so a child runner
+  whose start waits past `BUSY_TIMEOUT` (5 s, fixed) for the write lock
+  under saturated storage fails to start, and the kill tests' control
+  then names it (`failed: ... database is locked`). That is this
+  ticket's class: whether the fixed 5 s needs revisiting under load is
+  examined here. The known-fail entries for audit4-end-kill,
+  t314-outbox-kill, ticket27, ticket27-end, ticket28, ticket30 and
+  ticket31 moved here from ticket 325 in those words.

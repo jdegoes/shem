@@ -28,6 +28,7 @@ import { accountLoops } from "./gates.js"
 import { logAnswers } from "./ticket27-answers.js"
 import { fwd, stream } from "./ticket27-app.js"
 import { recv, sender } from "./ticket28-app.js"
+import { runChild } from "./child-runner.js"
 
 if (process.env.T27_KILL_AT_END === "1") {
   // (the runner's SQL client, `sqliteClient`, runs its statements through `node:sqlite`: a message is inserted into the cluster's
@@ -118,7 +119,7 @@ const [sqlite, port] = process.argv.slice(2)
 accountLoops(sqlite!)
 // (with `T27_ANSWERS=1`, ticket 27's test: each write naming a run's element, as it is answered, `ticket27-answers.ts`)
 if (process.env.T27_ANSWERS === "1") logAnswers(sqlite!, process.env.T27_NAME ?? "r0")
-Effect.runFork(Layer.launch((process.env.T27_APP === "t28"
+runChild(process.env.T27_NAME ?? `on ${port}`, { sqlite: sqlite!, port: port! }, Layer.launch((process.env.T27_APP === "t28"
   ? ShemCluster.host({ actors: [sender], functions: recv, sqlite: sqlite!, runner: { port: Number(port) } })
   : ShemCluster.host({ actors: [fwd], functions: stream, sqlite: sqlite!, runner: { port: Number(port) } })) as never) as Effect.Effect<never>)
 console.log(`runner ${process.env.T27_NAME} on ${port}`)
