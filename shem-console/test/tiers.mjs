@@ -22,7 +22,7 @@ export const TEST = [
  *  (medians), and the walks on Firefox and WebKit. */
 export const PROPERTIES = [
   { name: "unit (full budgets)", command: "SHEM_CONSOLE_FULL=1 vitest run --project unit", planted: "test/unit/planted.test.ts" },
-  { name: "web timing", command: "SHEM_CONSOLE_FULL=1 vitest run --project web timing", planted: "test/system/web/planted.walk.ts" },
+  { name: "web timing", command: "SHEM_CONSOLE_FULL=1 vitest run --project web timing --silent=false", planted: "test/system/web/planted.walk.ts" },
   { name: "web on Firefox", command: "SHEM_CONSOLE_BROWSER=firefox vitest run --project web", planted: "test/system/web/planted.walk.ts" },
   { name: "web on WebKit", command: "SHEM_CONSOLE_BROWSER=webkit vitest run --project web", planted: "test/system/web/planted.walk.ts" },
   { name: "tui timing", command: "node test/system/tui/run.mjs --timing", planted: "--only planted.frames.ts" }

@@ -7,7 +7,7 @@ area: [console, console-web, console-tui, tests]
 assignee: console-infra
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [915, 916, 932, 935, 936]
+decisions: [915, 916, 932, 935, 936, 937]
 resolution: null
 closed_by: null
 ---
@@ -140,3 +140,8 @@ machine.
   (ticket 399, open). The walk now attributes each run's long frames and
   asserts the tail stays virtualised and coalesced; the fix follows the
   next run's attribution.
+- 2026-12-30: run 52871092745 (2403bf431) showed the macOS VMs' long
+  frames are the VM's display, with about 3 ms of the page's work in
+  each and the main thread idle. The budget is now on the page's own
+  work (decision 937, ticket 399 closed); the timing lines print on
+  green runs too.

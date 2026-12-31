@@ -1,15 +1,15 @@
 // Ticket 189, timing (npm run properties): the web console's live tail at 1 000 events a second holds the 50 ms frame
 // budget. The real backend (src/web/server.ts) over a firehose standing in for Shem (test/fixture/firehose.ts), in
-// headless Chromium; each run watches 3 s of frames once the stream is flowing. The budget is on the frames' work
-// (decision 936): each frame's long-animation-frame entry, the time from its first task to the end of its rendering
-// (Chromium reports one for each frame of 50 ms or more, so a frame with none did less); the median over five runs of
-// each run's 95th-percentile frame work is under 50 ms. The requestAnimationFrame intervals, the budget's measure
-// before (decision 922), are recorded beside it, with a blank page's as the browser's own cadence, but not asserted:
-// on CI's macos-15 VM they were 100 to 133 ms, whole multiples of 16.7 ms, a cadence this Mac's Chromium never shows
-// even with its CPU slowed 16 times (ticket 397). Each run's line attributes its long frames (scripts, rendering, style
-// and layout, the top scripts) beside Chromium's main-thread counters, and counts the tail's row nodes and its drawn
-// updates a second; those two are asserted on any machine: the rows stay within the viewport's (plus two), and the
-// updates within one a batch and the browser's frame rate (ticket 399).
+// headless Chromium; each run watches 3 s of frames once the stream is flowing. The budget is on the work the page
+// controls (decision 937, amending 936): for each long animation frame (Chromium reports one for each frame of 50 ms
+// or more, so a frame with none did less), its scripts before rendering plus its rendering (requestAnimationFrame
+// callbacks, style, layout, paint); the median over five runs of each run's 95th-percentile frame work is under
+// 50 ms, and so is the main thread's time a frame (Chromium's TaskDuration over the frames drawn). A long frame's
+// whole duration and the requestAnimationFrame intervals are logged, not asserted, beside a blank page's interval,
+// the machine's own frame floor: on CI's macOS VMs long frames lasted about 96 ms with about 3 ms of the page's work
+// in them, the main thread idle, and a blank page drew at 33 to 100 ms (ticket 399). Each run's line also counts
+// the tail's row nodes and drawn updates a second, asserted on any machine: the rows stay within the viewport's
+// (plus two), and the updates within one a batch and the browser's frame rate.
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Browser } from "playwright"
 import { launch } from "./walk.ts"
@@ -21,7 +21,12 @@ const BUDGET_MS = 50, RUNS = 5
 
 /** One long animation frame, attributed: its duration, the part that blocked input, its scripts' time (and the top
  *  three by duration), and its rendering (rAF callbacks, style, layout, paint) and style-and-layout parts. */
-interface Long { readonly duration: number; readonly blocking: number; readonly scripts: number; readonly render: number; readonly styleLayout: number; readonly top: ReadonlyArray<string> }
+interface Long {
+  readonly duration: number; readonly blocking: number; readonly scripts: number; readonly render: number; readonly styleLayout: number
+  /** The page's own work in the frame: its scripts before rendering began, and the rendering (decision 937). */
+  readonly work: number
+  readonly top: ReadonlyArray<string>
+}
 
 /** In the page: `ms` of frames. Each frame's interval (requestAnimationFrame), each long one attributed
  *  (long-animation-frame entries), the most tail rows in the DOM at once, and how many times the tail's row count
@@ -29,11 +34,14 @@ interface Long { readonly duration: number; readonly blocking: number; readonly 
 const watch = (ms: number) => new Promise<{ gaps: Array<number>; longs: Array<Long>; rowNodes: number; rowPx: number; updates: number }>((done) => {
   const gaps: Array<number> = [], longs: Array<Long> = []
   const observer = new PerformanceObserver((list) => {
-    for (const e of list.getEntries() as Array<PerformanceEntry & { blockingDuration: number; renderStart: number; styleAndLayoutStart: number; scripts: ReadonlyArray<{ duration: number; invokerType: string; invoker: string; sourceFunctionName: string }> }>) {
-      const end = e.startTime + e.duration
+    for (const e of list.getEntries() as Array<PerformanceEntry & { blockingDuration: number; renderStart: number; styleAndLayoutStart: number; scripts: ReadonlyArray<{ startTime: number; duration: number; invokerType: string; invoker: string; sourceFunctionName: string }> }>) {
+      const end = e.startTime + e.duration, render = e.renderStart > 0 ? end - e.renderStart : 0
+      // (scripts that ran inside the rendering, requestAnimationFrame callbacks, are already in it)
+      const before = e.scripts.filter((x) => e.renderStart <= 0 || x.startTime < e.renderStart).reduce((t, x) => t + x.duration, 0)
       longs.push({
+        work: before + render,
         duration: e.duration, blocking: e.blockingDuration, scripts: e.scripts.reduce((t, x) => t + x.duration, 0),
-        render: e.renderStart > 0 ? end - e.renderStart : 0, styleLayout: e.styleAndLayoutStart > 0 ? end - e.styleAndLayoutStart : 0,
+        render, styleLayout: e.styleAndLayoutStart > 0 ? end - e.styleAndLayoutStart : 0,
         top: [...e.scripts].sort((x, y) => y.duration - x.duration).slice(0, 3).map((x) => `${x.invokerType} ${x.invoker} ${x.sourceFunctionName} ${x.duration.toFixed(0)}`)
       })
     }
@@ -85,6 +93,7 @@ afterAll(async () => { await browser?.close(); await web?.close(); await hose?.c
 describe("timing: the web tail at 1 000 events a second", () => {
   it(`the median of ${RUNS} runs' p95 frame is under ${BUDGET_MS} ms`, async () => {
     const rowNodesMax: Array<number> = [], viewportRowsAll: Array<number> = [], updateRates: Array<number> = []
+    const durations: Array<number> = [], busyPerFrame: Array<number> = []
     const works: Array<number> = [], longs: Array<number> = [], p95s: Array<number> = [], maxes: Array<number> = [], rates: Array<number> = [], sentRates: Array<number> = []
     // (the browser's own cadence: a blank page's frames, and the measure proven to see work, 80 ms burnt a frame)
     const blank = await browser.newPage({ viewport: { width: 1280, height: 800 } })
@@ -93,7 +102,7 @@ describe("timing: the web tail at 1 000 events a second", () => {
     await blank.evaluate(() => { (globalThis as { burn?: number }).burn = 80 })
     const burnt = await blank.evaluate(watch, 1000)
     await blank.close()
-    assert.isAtLeast(p95(burnt.longs.map((l) => l.duration), burnt.gaps.length), 50, "the work measure sees a frame that burns 80 ms")
+    assert.isAtLeast(p95(burnt.longs.map((l) => l.work), burnt.gaps.length), 50, "the work measure sees a frame that burns 80 ms")
     for (let run = 0; run < RUNS; run++) {
       const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
       await page.goto(web.url.replace("/?secret=", "/events?secret="))
@@ -108,16 +117,18 @@ describe("timing: the web tail at 1 000 events a second", () => {
       const { gaps, longs: long, rowNodes, rowPx, updates } = await page.evaluate(watch, 3000)
       const m1 = await metrics()
       const after = Number(await page.getByRole("grid", { name: "Events" }).getAttribute("aria-rowcount"))
-      const work = long.map((l) => l.duration)
-      works.push(p95(work, gaps.length))
+      const work = long.map((l) => l.work), duration = long.map((l) => l.duration)
+      works.push(p95(work, gaps.length)); durations.push(p95(duration, gaps.length))
       longs.push(work.length)
       const spent = (k: string) => (((m1[k] ?? 0) - (m0[k] ?? 0)) * 1000).toFixed(0)
       const med = (xs: ReadonlyArray<number>) => xs.length === 0 ? "-" : median(xs).toFixed(1)
       const viewportRows = rowPx > 0 ? Math.ceil(800 / rowPx) : 0
-      console.log(`[timing] web tail run ${run + 1}: ${gaps.length} frames, ${long.length} long; long frames' median duration ${med(work)}, blocking ${med(long.map((l) => l.blocking))}, ` +
+      console.log(`[timing] web tail run ${run + 1}: ${gaps.length} frames, ${long.length} long; long frames' median work ${med(work)}, duration ${med(duration)}, blocking ${med(long.map((l) => l.blocking))}, ` +
         `scripts ${med(long.map((l) => l.scripts))}, rendering ${med(long.map((l) => l.render))}, style and layout ${med(long.map((l) => l.styleLayout))} ms; ` +
         `main thread over 3 s: tasks ${spent("TaskDuration")}, script ${spent("ScriptDuration")}, layout ${spent("LayoutDuration")}, style ${spent("RecalcStyleDuration")} ms; ` +
         `row nodes at most ${rowNodes} (viewport ${viewportRows} rows of ${rowPx} px); ${(updates / 3).toFixed(1)} updates a second; top scripts ${JSON.stringify(topScripts(long))}`)
+      const busy = ((m1.TaskDuration ?? 0) - (m0.TaskDuration ?? 0)) * 1000
+      busyPerFrame.push(busy / Math.max(1, gaps.length))
       rowNodesMax.push(rowNodes); viewportRowsAll.push(viewportRows); updateRates.push(updates / 3)
       await cdp.detach()
       p95s.push(p95(gaps, gaps.length))
@@ -129,6 +140,7 @@ describe("timing: the web tail at 1 000 events a second", () => {
     const ms = (xs: ReadonlyArray<number>) => xs.map((x) => x.toFixed(1)).join(", ")
     // (a frame work of 0 is one with no long-animation-frame entry: under 50 ms)
     console.log(`[timing] web tail: p95 frame work per run ${ms(works)} ms (median ${median(works).toFixed(1)}; 0 is under 50), long frames ${longs.join(", ")}; ` +
+      `main thread busy per frame ${ms(busyPerFrame)} ms; p95 long-frame duration per run ${ms(durations)} ms (median ${median(durations).toFixed(1)}); ` +
       `p95 frame interval per run ${ms(p95s)} ms (median ${median(p95s).toFixed(1)}), longest ${ms(maxes)} ms; a blank page's p95 interval ${p95(idle.gaps, idle.gaps.length).toFixed(1)} ms; ` +
       `rows added ${rates.map((x) => x.toFixed(0)).join(", ")} a second, of ${sentRates.map((x) => x.toFixed(0)).join(", ")} sent`)
     assert.isAbove(median(rates), 500, "the tail took in the stream (rows a second)")
@@ -137,6 +149,7 @@ describe("timing: the web tail at 1 000 events a second", () => {
     for (const [i, n] of rowNodesMax.entries()) assert.isAtMost(n, viewportRowsAll[i]! + 2, `run ${i + 1}: row nodes beyond the viewport's`)
     const fps = 1000 / Math.max(16.7, p95(idle.gaps, idle.gaps.length))
     for (const [i, u] of updateRates.entries()) assert.isAtMost(u, Math.min(fps, 1000 / BATCH_MS) * 1.1, `run ${i + 1}: model updates a second`)
-    assert.isBelow(median(works), BUDGET_MS)
+    assert.isBelow(median(works), BUDGET_MS, "the page's own work in a frame")
+    assert.isBelow(median(busyPerFrame), BUDGET_MS, "the main thread's time a frame")
   }, 120_000)
 })
