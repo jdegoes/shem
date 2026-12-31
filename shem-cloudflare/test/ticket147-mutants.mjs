@@ -1,17 +1,19 @@
 // The mutant of ticket 147 on Cloudflare (decision 1036), judged by test/ticket147.mjs run on a private copy of this
-// package's `src` (`.mut-ticket147/<label>/src`, a folder of its own; `node_modules` resolved from the package above
-// it; SHEM_CF147_SRC), which goes after its run, the folder with the last:
+// package's `src` (the core's `privateCopy`, a folder of its own under the temp folder, removed after its run;
+// SHEM_CF147_SRC):
 // - forgotten-at-once: a call its caller stops is forgotten at once, its fiber only asked to stop, as before the fix
 //   (T147-CF1: the call is forgotten while its run's uninterruptible part still runs).
 // The control (the copy unmutated) must pass. Each edited file gets a first line logging a mark
 // (`shem-mutant-mark <label>`); a run without its mark is a harness error, as are a crash, a timeout and no verdict
 // line. A mutant is caught only when its check fails in its own words (`expect`). Prints `ok - ...` or `not ok - ...`;
-// exits 0 every verdict right, 1 a verdict wrong, 2 a harness error.
-//   node test/ticket147-mutants.mjs
+// exits 0 every verdict right, 1 a verdict wrong, 2 a harness error. `--check`: each mutant's edits apply once (the
+// core's `checkEdits`, ticket 315), nothing run.
+//   node test/ticket147-mutants.mjs [--check]
 import { spawnSync } from "node:child_process"
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { applied, checkEdits, privateCopy } from "../../shem/test/mutant-run.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const HOST = "src/shem-cloudflare.ts"
@@ -20,21 +22,22 @@ const mutants = [
     "            Effect.runFork(Effect.ensuring(Fiber.interrupt(fiber), Effect.promise(forget)))\n",
     "            Effect.runFork(Fiber.interrupt(fiber))\n            this.ending.delete(handle)\n            await this.fnForget(handle)\n            this.stopped.delete(handle)\n"]] }
 ]
+// (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
+if (process.argv.includes("--check")) process.exit(checkEdits({ title: "cloudflare ticket147 mutants", root, mutants }))
 
 let wrong = false, harness = false
 const say = (line) => console.log(line)
 const runOn = (label, edits) => {
-  const copy = join(root, ".mut-ticket147", label)
-  rmSync(copy, { recursive: true, force: true })
-  mkdirSync(copy, { recursive: true })
+  // (a copy of its own under the temp folder, removed alone: ticket 329)
+  const own = privateCopy(root, `ticket147-${label}`, ["src"])
+  const copy = own.copy
   try {
-    cpSync(join(root, "src"), join(copy, "src"), { recursive: true })
+    // (each file's edits in order, the core's `applied`, as `--check` checks them: ticket 315)
     const files = new Map()
-    for (const [file, from, to] of edits) {
-      const text = files.get(file) ?? readFileSync(join(copy, file), "utf8")
-      const at = text.indexOf(from)
-      if (at < 0 || text.indexOf(from, at + 1) >= 0) return { harness: `the edit of ${file} does not apply once: ${JSON.stringify(from)}` }
-      files.set(file, text.replace(from, to))
+    for (const file of new Set(edits.map(([f]) => f))) {
+      const made = applied(readFileSync(join(copy, file), "utf8"), edits.filter(([f]) => f === file).map(([, from, to]) => [from, to]))
+      if (made.why !== undefined) return { harness: `the edit of ${file} does not apply once: ${made.why}` }
+      files.set(file, made.text)
     }
     for (const f of edits.length === 0 ? [HOST] : [...files.keys()]) {
       const text = files.get(f) ?? readFileSync(join(copy, f), "utf8")
@@ -45,7 +48,7 @@ const runOn = (label, edits) => {
     if (r.error !== undefined) return { harness: r.error.message }
     if (!out.includes(`shem-mutant-mark ${label}`)) return { harness: "its edited source was not loaded (no mark)" }
     return { out }
-  } finally { rmSync(copy, { recursive: true, force: true }) }
+  } finally { own.remove() }
 }
 /** The `not ok` block of check `name` (its line and the indented lines under it), or undefined when it passed. */
 const failure = (out, name) => {
@@ -68,5 +71,4 @@ for (const m of mutants) {
   else if (!m.expect.test(f)) { say(`not ok - ticket147-mutant ${m.name}: ${m.check} failed, not in its own words:\n${f}`); wrong = true }
   else say(`ok - ticket147-mutant ${m.name}: caught by ${m.check}`)
 }
-rmSync(join(root, ".mut-ticket147"), { recursive: true, force: true })
 process.exit(harness ? 2 : wrong ? 1 : 0)

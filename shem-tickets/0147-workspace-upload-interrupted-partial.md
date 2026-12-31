@@ -143,3 +143,9 @@ point, leaves the workspace as it was before or as it is after, never part.
     key whose every caller left frees its key at once (in process and
     on Cluster alike), and Cloudflare's `lost()` runs a call again
     without waiting for its old fiber.
+- 2026-12-31: follow-up after landing: Cloudflare's `ticket147-mutants`
+  counted its edits itself (`.indexOf`), which core's `mutant-check`
+  (ticket 315) refuses, so main's core suite failed. It now applies them
+  through the core's `applied` and `privateCopy` and answers `--check`
+  through `checkEdits`: mutant-check 34 ok, the batch's control and
+  mutant ok.
