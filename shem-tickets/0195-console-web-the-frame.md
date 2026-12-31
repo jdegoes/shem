@@ -116,3 +116,13 @@ chip (the fixture now derives `F.jobBadge` from `F.jobChip`).
   marked it served only on a first event); the user menu's tooltip is
   its name. `frame.walk.ts` checks each at 760 px and at 1 119, 1 120
   and 1 121 px.
+- 2026-12-30: Second follow-up (decision 971). At 1 120 px the list's
+  table ran under the detail pane while the panes' containers kept
+  apart, so the walk's check passed. The check now compares every box
+  of the list (card, table, each `th` and `td`) with every box of the
+  detail. Run on the unfixed tree (b02161dcc's console), it failed at
+  1 120, 1 121, 1 200 and 1 280 px (49, 49, 49 and 44 overlaps), and at
+  1 366 px a cell ran past the list's card (791 px against 790.5). The
+  fix: beside the detail the table is fixed at its column's width, the
+  key cut with `…`. The check passes at 760, 1 119, 1 120, 1 121, 1 200,
+  1 280, 1 366 and 1 440 px.

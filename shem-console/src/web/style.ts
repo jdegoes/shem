@@ -102,6 +102,14 @@ ${Array.from({ length: 10 }, (_, i) => 30 + i * 5).map((p) => `main.split.pane-$
 .sep { cursor: col-resize; background: ${v("line1")}; margin: 0 var(--space-3); border-radius: 3px; }
 .sep:hover, .sep:focus-visible { background: ${v("clay")}; }
 .pane { min-width: 0; overflow: hidden; }
+/* (beside the detail, the list shrinks to its column: a fixed table at the column's width, its narrow columns sized to
+   their words and the key taking the rest, cut with …; nothing of it runs under the detail, ticket 195) */
+main.split > section { min-width: 0; }
+main.split table.grid { table-layout: fixed; }
+main.split table.grid th, main.split table.grid td { overflow: hidden; text-overflow: ellipsis; max-width: none; }
+main.split section[aria-label^="Actors"] table.grid th:nth-child(1) { width: calc(11ch + 2 * var(--space-6)); }
+main.split section[aria-label^="Actors"] table.grid th:nth-child(3) { width: calc(6ch + 2 * var(--space-6)); }
+main.split section[aria-label^="Actors"] table.grid th:nth-child(4) { width: calc(16ch + 2 * var(--space-6)); }
 .narrow .body { grid-template-columns: 180px minmax(0, 1fr) 0; }
 .narrow.nosidebar .body { grid-template-columns: 0 minmax(0, 1fr) 0; }
 .narrow .topbar { gap: var(--space-4); }

@@ -163,7 +163,7 @@ describe("the frame, keyboard only", () => {
 
   // (the two-pane breakpoint is 140 columns of 8px: 1 120px; at 760 and just below it the detail replaces the list)
   const BREAK = SPLIT_COLUMNS * 8
-  for (const width of [760, BREAK - 1, BREAK, BREAK + 1]) it(`at ${width}px: an actor opened never overlaps its list, the status bar drops whole hints, the user menu is named`, async () => {
+  for (const width of [760, BREAK - 1, BREAK, BREAK + 1, 1200, 1280, 1366, 1440]) it(`at ${width}px: an actor opened never overlaps its list, the status bar drops whole hints, the user menu is named`, async () => {
     const walk = await startWalk({ servers })
     try {
       await walk.page.setViewportSize({ width, height: 800 })
@@ -177,13 +177,23 @@ describe("the frame, keyboard only", () => {
         .filter((n) => (n as HTMLElement).offsetParent !== null && n.closest("[hidden]") === null)
         .map((n) => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })
         .filter((r) => r.w > 0 && r.h > 0))
-      const lists = await visible('main section[aria-label^="Actors"]')
+      // (every box of the list, its card, its table and each cell, against every box of the detail, its pane and each
+      //  part: the panes' containers alone keep apart while a table runs out of its own under the other)
+      const listSel = 'main section[aria-label^="Actors"]'
+      const lists = await visible(listSel)
       const details = await visible("main section:has(> .detail-head)")
       assert.strictEqual(details.length, 1, "the detail is shown")
       const split = width >= BREAK
       assert.strictEqual(lists.length, split ? 1 : 0, split ? "beside its list" : "in place of its list (drill-down)")
-      for (const l of lists) for (const d of details)
-        assert.isTrue(l.x + l.w <= d.x + 0.5 || d.x + d.w <= l.x + 0.5 || l.y + l.h <= d.y + 0.5 || d.y + d.h <= l.y + 0.5, `the list ${JSON.stringify(l)} and the detail ${JSON.stringify(d)} do not intersect`)
+      const listParts = await visible(`${listSel}, ${listSel} table, ${listSel} th, ${listSel} td`)
+      const detailParts = await visible("main .pane, main section:has(> .detail-head), main section:has(> .detail-head) *")
+      const meets = (l: { x: number; y: number; w: number; h: number }, d: typeof l) =>
+        !(l.x + l.w <= d.x + 0.5 || d.x + d.w <= l.x + 0.5 || l.y + l.h <= d.y + 0.5 || d.y + d.h <= l.y + 0.5)
+      const overlaps = listParts.flatMap((l) => detailParts.filter((d) => meets(l, d)).map((d) => `${JSON.stringify(l)} under ${JSON.stringify(d)}`))
+      assert.deepStrictEqual(overlaps.slice(0, 3), [], `at ${width}px: ${overlaps.length} overlaps of the list's boxes and the detail's`)
+      // (and the list's cells inside its own card: nothing runs past it)
+      const [card] = lists
+      if (card !== undefined) for (const c of listParts) assert.isAtMost(c.x + c.w, card.x + card.w + 0.5, `a cell ${JSON.stringify(c)} past the list's card ${JSON.stringify(card)}`)
       // the key, however long, on one line: cut with …, the whole key in the heading's title
       const title = walk.page.locator("main h2.title")
       const [box, line] = await title.evaluate((n) => [n.getBoundingClientRect().height, parseFloat(getComputedStyle(n).lineHeight) || 24])
