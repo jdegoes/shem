@@ -2,9 +2,11 @@
 // case, run as laws over `choose`; two planted twins break a rule each and the laws must name it: a src/core change
 // mapped to the web tier alone, and a runner change that skips a tier. And the 433 case on vitest's own `related`:
 // src/core/actor-list.ts reaches shop.walk.ts and actors-counts-shop.walk.ts only through the spawners' fixture.
+import { readdirSync } from "node:fs"
+import { join } from "node:path"
 import { assert, describe, it } from "vitest"
 // @ts-expect-error (a plain .mjs module, no types)
-import { choose, describeChoice, relatedInputs, SPAWNER } from "../changed.mjs"
+import { choose, describeChoice, relatedInputs, SPAWN_REACH, SPAWNER } from "../changed.mjs"
 // @ts-expect-error (a plain .mjs module, no types)
 import { relatedFiles } from "../related.mjs"
 // @ts-expect-error (a plain .mjs module, no types)
@@ -21,6 +23,13 @@ type Choice = {
 type Choose = (input: { changed: ReadonlyArray<string>; related: Record<string, ReadonlyArray<string>>; tiers: ReadonlyArray<Tier> }) => Choice
 
 const P = "code/shem-console/"
+/** The source folders the web console's process may run outside SPAWN_REACH: the TUI only. */
+const NOT_SPAWNED = ["tui"]
+/** `dirs` (src's folders) not under SPAWN_REACH and not the TUI: each one a change to which no spawner would see. */
+const unspawned = (dirs: ReadonlyArray<string>): ReadonlyArray<string> =>
+  dirs.filter((d) => !NOT_SPAWNED.includes(d) && !(SPAWN_REACH as ReadonlyArray<string>).includes(`src/${d}/`))
+const srcDirs = (): ReadonlyArray<string> =>
+  readdirSync(join(PACKAGE, "src"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name)
 const names = (ts: ReadonlyArray<Tier>) => ts.map((t) => t.name)
 const ran = (c: Choice) => c.run.map((r) => r.name)
 /** A src/core file's reach, as vitest's `related` would give it: a file in each vitest project. */
@@ -96,6 +105,20 @@ describe("--changed: the tiers a change reaches (ticket 437)", () => {
     assert.notInclude(relatedInputs([`${P}src/tui/layout.ts`]), SPAWNER, "the web console's process runs no TUI")
     assert.notInclude(relatedInputs([`${P}test/unit/x.test.ts`, "README.md"]), SPAWNER)
     assert.deepStrictEqual(relatedInputs(["README.md", "code/shem/src/x.ts"]), [], "docs and other packages are not the console's files")
+  })
+
+  it("the backend runs in the spawned console: a change to src/web/server.ts or src/web/sessions.ts reaches the spawners", () => {
+    for (const f of ["src/web/server.ts", "src/web/sessions.ts"]) assert.include(relatedInputs([`${P}${f}`]), SPAWNER, f)
+  })
+
+  it("every source folder but the TUI's is under SPAWN_REACH, so a new one (src/shared) cannot be missed", () => {
+    const dirs = srcDirs()
+    assert.include(dirs, "web")
+    assert.deepStrictEqual(unspawned(dirs), [])
+  })
+
+  it("planted twin: a src listing with an added shared folder fails the guard", () => {
+    assert.deepStrictEqual(unspawned([...srcDirs(), "shared"]), ["shared"])
   })
 
   it("it says why: a line for the change, for each tier run and each skipped", () => {
