@@ -57,3 +57,10 @@ or not (a liveness failure).
 
 - 2026-12-31: filed at ticket 443's close (the coordinator). Ranked
   after ticket 455 (the agent).
+- 2026-12-31: a ninth, from ticket 462. pre-read's manifest deadline,
+  3 s and kind `cpu`, was measured on an idle disk and is stretched only
+  for CPU load. Its PR4 commits 21 states on a synced file. Beside 16
+  `F_FULLFSYNC` committers it took 10 to 11 s, not 0.9 s, so at width
+  28 on a saturated disk the runner killed it as hung mid-PR4. Its
+  silence bound should come from the disk's measured rate, as the
+  others' bounds should come from the probe.
