@@ -179,3 +179,13 @@ terminal host runs on Bun.
   load average of 60 to 96, all in the load families of tickets 85, 310 and 325.
   That run is no verdict. The Cluster item stays owed until a Cluster verdict on
   a tree at or after dbbf8cd3f is recorded here.
+- 2026-12-31: the closest Cluster verdict after the bump is a rejudge, not a
+  clean pass. Run t315-land16 (main 71457e476, a descendant of dbbf8cd3f, plus
+  ticket 315's Cluster-only mutant changes) ran 113 of 113 files under
+  cluster-judge4 with 19 failures; rejudged under cluster-judge6 with tickets
+  407 and 408 filed, it holds (logs
+  `~/.tmp/t126-logs/t315-land16/cluster-test.log` and `cluster-judge4.log`). The
+  item stays owed until the Cluster session's next clean verdict (ticket 315's
+  run 19, then s392d), recorded here with its run, commit and result. The
+  console side runs no Cluster suite meanwhile, since it only loads that
+  session's verdict runs.
