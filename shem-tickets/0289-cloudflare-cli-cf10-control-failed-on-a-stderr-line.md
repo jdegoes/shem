@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cloudflare, tests]
 assignee: unassigned
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-31
 decisions: [391]
 resolution: null
 closed_by: null
@@ -51,3 +51,16 @@ describe, every time.
 
 - The writer of the line is found and fixed, with a check that fails
   without the fix.
+
+## Log
+
+- 2026-12-31: not reproduced. CLI-CF10's memory command (`calls`,
+  `throws` and `misencodes` in turn) ran 550 times on main 47676f943,
+  12 and then 40 at once, beside a Cloudflare `npm test`, with every
+  stderr line checked against shem output-schema as `cli-local.mjs`
+  checks it: no line failed. The three earlier kept failures with this
+  message (2026-12-17 and 2026-12-18) are other lines: workerd's
+  NOSENTRY warning on cloudflare-local, fixed by CLI-CF8, and `try`'s
+  confirmation prompt, not this command's. Since ticket 288 the message
+  carries the line, so the next failure names it; the ticket stays open
+  until then.
