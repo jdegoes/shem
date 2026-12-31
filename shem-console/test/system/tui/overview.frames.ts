@@ -57,6 +57,10 @@ test("at 80×24: the headline and By type from shem actors, one scrolling view, 
   assert.ok(first.includes("j k move") && first.includes("enter open"), `Overview's keys in the header:\n${first}`)
   assert.ok(!last.includes("5 actors on local"), `scrolled:\n${last}`)
   assert.ok(flat(last).includes(`shem restart --url ${fx.dev.url}`), "Restart's command")
+  // (ticket 426: more below says so, on the panel's last row; at the view's end, Version and Restart whole, no cue)
+  const foot = (frame: string) => frame.split("\n").filter((l) => l.startsWith("│")).at(-1) ?? ""
+  assert.ok(foot(first).includes(copy.tui.overview.moreBelow), `the cue at the foot:\n${first}`)
+  assert.ok(!last.includes(copy.tui.overview.moreBelow) && flat(last).includes("Version"), `the end, Version shown:\n${last}`)
   assert.match(back, /▸ counter/)
 }, 60_000)
 

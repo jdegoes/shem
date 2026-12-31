@@ -3148,7 +3148,10 @@ shem skill --path                              # the skill for coding agents' fo
   actor, and the write keys act on it as on a list's row: `c` invokes
   a method, which Shem lists none of yet), then Restart (`Enter` asks,
   `Enter` again restarts, `j` or `k` away cancels). `j` and `k` walk
-  the stops and the view scrolls to keep the focused one shown. A check
+  the stops and the view scrolls to keep the focused one shown. While
+  more of the view is below, its last row says `↓ more below`, and no
+  card's heading is left at the foot without its content (ticket 426);
+  on the last stop the view shows its end, Version included. A check
   card's query line joins the stops when the checks engine serves
   cards (ticket 277).
   Events (ticket 221, C10; `/events`, `:events`, the sidebar's entry)

@@ -6,7 +6,8 @@
  *
  * Its focus stops are its rows, in order: each type (`Enter` opens that type's list), each recent defect (`Enter`
  * opens its actor; the write keys act on it, as on a list's row), and Restart (`Enter` asks, `Enter` again restarts,
- * `j`/`k` away cancels). `j`/`k` walk them and the view scrolls to keep the stop shown. A check card's query line
+ * `j`/`k` away cancels). `j`/`k` walk them and the view scrolls to keep the stop shown; while more is below, a cue row
+ * says so, and no card's heading is left at the foot without its content (ticket 426). A check card's query line
  * joins the stops with its card, when the checks engine serves cards (#277).
  */
 import * as OpenTui from "@effect/ui-opentui/OpenTui"
@@ -73,7 +74,7 @@ export const overviewBindings = (model: OverviewModel, props: Parameters<typeof 
 }
 
 /** A line of the view: its text, its role, whether it is the stop with the focus, and whether it is a heading. */
-interface Line { readonly key: string; readonly text: string; readonly role: Role; readonly selected?: boolean; readonly bold?: boolean }
+export interface Line { readonly key: string; readonly text: string; readonly role: Role; readonly selected?: boolean; readonly bold?: boolean }
 
 /** `text` in lines of at most `width` columns, broken at spaces. */
 const wrapped = (text: string, width: number): ReadonlyArray<string> => {
@@ -141,9 +142,27 @@ export const overviewLines = (input: Parameters<typeof overviewScreen>[0] & { re
   return { lines, stopLines }
 }
 
-/** The first line shown of `total` in `rows`, so that line `at` is shown (the headline while it fits). */
-export const scrollOf = (at: number, rows: number, total: number): number =>
-  at < 0 || at < rows ? 0 : Math.min(Math.max(0, total - rows), at - rows + 2)
+/** A heading's lines: a card's title and the gap above it. */
+const headingLine = (l: Line) => l.key.endsWith("-title") || l.key.endsWith("-gap")
+
+/**
+ * The lines shown in `rows` (ticket 426): those from `from` to `to`, with line `at` (the stop with the focus) among
+ * them, and `below` when more of the view follows, said by a cue row under them. The headline shows while the stop
+ * fits under it; on the last stop the view shows its end when the stop fits there, so every card can be reached. No
+ * window ends on a heading: its content would be cut off below it, so the heading goes below the cue too.
+ */
+export const windowOf = (lines: ReadonlyArray<Line>, at: number, rows: number, last: boolean): { readonly from: number; readonly to: number; readonly below: boolean } => {
+  const total = lines.length
+  const tail = Math.max(0, total - rows)
+  if (total <= rows || (last && at >= tail)) return { from: tail, to: total, below: false }
+  // (a row for the cue; the stop's line keeps one line after it shown, as a list keeps the next row)
+  const room = Math.max(1, rows - 1)
+  const from = at < 0 || at < room - 1 ? 0 : at - room + 2
+  if (from >= tail) return { from: tail, to: total, below: false }
+  let to = from + room
+  while (to - 1 > from && to - 1 !== at && headingLine(lines[to - 1]!)) to--
+  return { from, to, below: true }
+}
 
 /** The stop with the focus, by its index in `stopsOf`, and that stop. */
 const stopAt = (model: OverviewModel, props: Parameters<typeof stopsOf>[1]): { readonly index: number; readonly stop: Stop | undefined } => {
@@ -180,9 +199,14 @@ export const TuiOverview = OpenTui.component(OverviewLogic, { message: TuiOvervi
       stop: index, width: h.props.width
     })
     const at = index < 0 ? -1 : stopLines[index] ?? -1
-    const from = scrollOf(at, h.props.rows, lines.length)
+    const { from, to, below } = windowOf(lines, at, h.props.rows, index === stopLines.length - 1)
+    // (the cue on the panel's last row, under the gap a heading left)
+    const cue: ReadonlyArray<Line> = below
+      ? [...Array.from({ length: Math.max(0, h.props.rows - 1 - (to - from)) }, (_, i) => ({ key: `more-gap${i}`, text: "", role: "plain" as const })),
+        { key: "more-below", text: `  ${copy.tui.overview.moreBelow}`, role: "dim" }]
+      : []
     return h.box.style({ flexDirection: "column", flexGrow: 1 }).children(
-      ...lines.slice(from, from + h.props.rows).map((l) =>
+      ...[...lines.slice(from, to), ...cue].map((l) =>
         h.text.key(l.key).prop("id", `overview-${l.key}`).style({
           fg: l.selected === true ? cursor().fg : l.role === "plain" ? plain() : ink(l.role),
           attributes: l.selected === true ? cursor().attributes : l.bold === true ? TextAttributes.BOLD : TextAttributes.NONE

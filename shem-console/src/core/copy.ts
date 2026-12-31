@@ -616,7 +616,9 @@ export const copy = {
     overview: {
       keys: [["j k", "move"], ["enter", "open"], ["R", "refresh"], ["esc", "back"]] as const,
       restartKey: "enter restart",
-      restartConfirmKey: "enter restart now · j k cancel"
+      restartConfirmKey: "enter restart now · j k cancel",
+      /** The row under the view's last shown line while more of it is below (ticket 426). */
+      moreBelow: "↓ more below"
     }
   }
 } as const

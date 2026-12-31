@@ -1304,6 +1304,11 @@ as the web's, drawn as one view that scrolls, at 80×24 and wider:
 | a recent defect | opens the actor | act on that actor, as on a list's row |
 | Restart | asks, then restarts on a second `Enter` | say why nothing opens |
 
+When the view is taller than the panel, its last row says
+`↓ more below`. A card's heading is never left at the foot without
+its content: it moves below the cue. On the last row you can act on,
+the view scrolls to its end, so Version and Restart are reached.
+
 Moving off Restart cancels its question. `R` reads the counts again,
 and `Esc` goes back. Each card says on its own when it is loading,
 empty, failed or not served by the provider, such as Golem past

@@ -50,6 +50,15 @@ const layout = (frame: string) => {
     .replace(/(": )("[^"\n]*"|[^,\s│]+)/g, (_, colon: string, v: string) => colon + same(v, "~"))
 }
 
+/** The Overview's card heading that ends what the panel shows, if one does: the last row drawn in the panel (its
+ *  more-below cue aside) a section's heading, with its content cut off below it (ticket 426). */
+const headingCutOff = (frame: string): string | undefined => {
+  const rows = frame.split("\n").filter((l) => l.startsWith("│")).map((l) => l.slice(1, l.indexOf("│", 1)).trimEnd())
+  const drawn = rows.filter((r) => r.trim() !== "" && !r.includes(copy.tui.overview.moreBelow))
+  const last = drawn.at(-1)
+  return last !== undefined && /^ ─ .+ ─+$/.test(last) ? last.trim() : undefined
+}
+
 /** The frame's key lines: those holding the quit key's hint. A frame has exactly one (ticket 339). */
 const keyLines = (frame: string) => frame.split("\n").filter((l) => l.includes(`${copy.tui.quit[0]} ${copy.tui.quit[1]}`))
 
@@ -83,6 +92,8 @@ for (const [width, height] of SIZES)
           assert.match(frame, /● connected/, "the status carried by its glyph and word")
         }
         if (name === "Actors") assert.ok(cursor !== undefined, "the list has its cursor")
+        // (ticket 426: no section's heading is the last row shown with its content cut off below it)
+        if (name === "Overview") assert.equal(headingCutOff(frame), undefined, `a heading cut off at the panel's foot:\n${frame}`)
         assert.equal(keyLines(frame).length, 1, `one key line:\n${frame}`)
         assert.ok(!frame.includes("esc cancel"), "no second, stale key line")
         if (mode === "256" && height !== 30) expect(layout(frame)).toMatchSnapshot()
