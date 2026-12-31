@@ -128,3 +128,8 @@ on Golem, where polling stays off (C11).
   so the card says the stream is not heard; the case now expects that.
   On the merge, npm test exited 0 (every tier) and `npm run properties`
   exited 0 (every tier, "web on Cluster" included). Closed.
+- 2026-12-31: a combined `npm run properties` on main f85bec58d (221
+  merged after 422) exited 0, with every tier passed: unit (full
+  budgets), web timing, Firefox, WebKit, tui timing, integration (full),
+  golem actor detail and web on Cluster. Its Golem server log is kept in
+  `code/shem-console/evidence/ticket-221/golem-actor-detail-server-f85bec58d.log.gz`.

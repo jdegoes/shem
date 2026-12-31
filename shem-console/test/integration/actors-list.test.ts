@@ -60,7 +60,9 @@ const layerThrough = (on: Running, seen: Array<string> = []) => Layer.unwrap(Eff
 /** The bare view's model, as it prints it, and the Actors screen the core draws of it. */
 const read = (play: any) => {
   const model = JSON.parse(Locator.textOf(play.root.query(Locator.attr("data-model"))!))
-  return { model, screen: actorsScreen(model, Date.now()) }
+  // (the print cuts an array past 20 with a "… n more" string: the screen is drawn of the rows printed, ticket 424)
+  const rows = (model.rows as ReadonlyArray<unknown>).filter((r) => typeof r === "object")
+  return { model, screen: actorsScreen({ ...model, rows }, Date.now()) }
 }
 /** Settles until `ok` holds, or dies after 30 s naming what it last read. */
 const until = <A>(look: () => A, ok: (a: A) => boolean, what: string) => Effect.gen(function*() {

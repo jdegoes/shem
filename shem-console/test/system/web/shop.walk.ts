@@ -104,6 +104,55 @@ describe("the Actors list fills the viewport over the shop seed (ticket 415)", (
   }, 240_000)
 })
 
+describe("the actor detail fits its pane over the shop seed (ticket 424)", () => {
+  // (the detail opened from all actors, at the first row: its tabs each wholly inside the pane, its status chip led
+  //  by a glyph, never a separator; and, beside it, no TYPE value cut while KEY has room)
+  /** What the detail and the list beside it draw wrong: empty when they fit. Read once both are drawn. */
+  const detailProblems = (walk: Walk) => walk.page.evaluate(() => {
+    const out: Array<string> = []
+    const pane = document.querySelector("main .pane")!.getBoundingClientRect()
+    for (const t of document.querySelectorAll('main .pane [role="tab"]')) {
+      const r = t.getBoundingClientRect()
+      if (r.width === 0 || r.left < pane.left - 0.5 || r.right > pane.right + 0.5 || r.top < pane.top - 0.5 || r.bottom > pane.bottom + 0.5) {
+        out.push(`the tab "${t.textContent}" at ${Math.round(r.left)} to ${Math.round(r.right)}, outside the pane's ${Math.round(pane.left)} to ${Math.round(pane.right)}`)
+      }
+    }
+    const chip = (document.querySelector("main .pane .detail-status")?.textContent ?? "").trimStart()
+    if (/^[·•|—–-]/.test(chip)) out.push(`the status chip "${chip}" starts with a separator`)
+    // (beside the detail: a TYPE value is cut when its text is wider than its cell's content box; KEY has room for
+    //  it when the key column's content box is wider than its widest key by at least the type's shortfall)
+    const list = document.querySelector("main.split section.actors:not([hidden]) table.actgrid")
+    if (list !== null) {
+      const need = (td: Element) => { const r = document.createRange(); r.selectNodeContents(td); return r.getBoundingClientRect().width }
+      const box = (td: Element) => { const s = getComputedStyle(td); return td.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) }
+      const keys = [...list.querySelectorAll("tbody td.c-key")]
+      const spare = keys.length === 0 ? 0 : Math.min(...keys.map((k) => box(k) - need(k)))
+      for (const td of list.querySelectorAll("tbody td.c-type")) {
+        const short = need(td) - box(td)
+        if (short > 0.5 && spare >= short) out.push(`the TYPE "${td.textContent}" is cut by ${Math.round(short)}px while KEY has ${Math.round(spare)}px to spare`)
+      }
+    }
+    return [...new Set(out)]
+  })
+  for (const width of [760, 1120, 1440]) it(`at ${width}x900: every tab inside the pane, the chip led by its glyph, no TYPE cut beside it`, async () => {
+    const walk = await startWalk({ servers: serversOf(web) })
+    try {
+      await walk.page.setViewportSize({ width, height: 900 })
+      const all = String(Object.values(counts()).reduce((a, b) => a + b, 0))
+      await walk.page.waitForFunction((n) => document.querySelector('main section:not([hidden]) [role="grid"]')?.getAttribute("aria-rowcount") === n, all)
+      await walk.press("g")
+      await walk.press("Enter")
+      // (read once the detail has drawn its header and its tabs: the chip comes with the inspect's answer)
+      await walk.page.locator("main .pane .detail-status").waitFor({ timeout: 20_000 })
+      await walk.page.locator('main .pane [role="tab"]').first().waitFor()
+      await walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 300))))
+      // (from 1120 px the list stands beside the detail: its TYPE cells are there to read)
+      if (width >= 1120) assert.isAbove(await walk.page.locator("main.split section.actors:not([hidden]) table.actgrid tbody td.c-type").count(), 0, "the list beside the detail")
+      assert.deepStrictEqual(await detailProblems(walk), [], `at ${width}px`)
+    } finally { await walk.close() }
+  }, 240_000)
+})
+
 describe("the Actors list's columns fit its card over the shop seed (ticket 422)", () => {
   /** Each header drawn (not `display: none`), with its box, and the card's box. */
   const headsOf = (walk: Walk) => walk.page.evaluate(() => {

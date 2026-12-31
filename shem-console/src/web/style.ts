@@ -6,7 +6,7 @@
  * effect/ui/html leaves static CSS to a stylesheet link (`HtmlHead.style` is for CSS a render computes), and the
  * views add only class names (`Element.class`).
  */
-import { HEAD_WANTS, STATE_WANT } from "../core/screens.ts"
+import { WANT_MAX } from "../core/screens.ts"
 import { type Colour, colours, faceOf, focus, fonts, frame, keyCap, palette, radius, space, statuses, type Theme, typeScale } from "../core/tokens.ts"
 
 /** The bundled font files, each beside its licence in `src/web/fonts/`. */
@@ -148,8 +148,10 @@ table.grid tr.s-ok td:last-child { color: ${v("sage")}; } table.grid tr.s-defect
 .title .type { font-family: var(--${faceOf.display}); }
 .fact { ${type("chip")} padding: var(--space-2) var(--space-4); border: 1px solid ${v("line2")}; border-radius: var(--radius-pill); color: ${v("text2")}; }
 .fact.s-unreadable { color: ${v("rose")}; background: ${v("roseFill")}; }
-.tabs { display: flex; gap: var(--space-3); border-bottom: 1px solid ${v("line2")}; }
-.tabs [role=tab] { background: none; border: 0; border-bottom: 2px solid transparent; padding: var(--space-4) var(--space-5); font: 500 13px/1 var(--sans); color: ${v("muted")}; cursor: pointer; }
+/* (the tab strip wraps onto a second row where the pane is too narrow for it, so every tab stays wholly in the
+   pane at every width: decision 1108, ticket 424) */
+.tabs { display: flex; flex-wrap: wrap; gap: var(--space-3); border-bottom: 1px solid ${v("line2")}; }
+.tabs [role=tab] { white-space: nowrap; background: none; border: 0; border-bottom: 2px solid transparent; padding: var(--space-4) var(--space-5); font: 500 13px/1 var(--sans); color: ${v("muted")}; cursor: pointer; }
 .tabs [role=tab][aria-selected=true] { color: ${v("text")}; border-bottom-color: ${v("clay")}; }
 .state { margin: 0; padding: var(--space-6) var(--space-8); font: 400 12.5px/1.6 var(--mono); background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); overflow: hidden; }
 /* (the status bar drops what does not fit, whole and by priority, never cut: each part is one line of the bar's
@@ -220,14 +222,11 @@ table.actgrid th.sorted { color: ${v("text2")}; }
    width it was counted at, the key taking the rest, cut with …; so no header runs past the card) */
 table.actgrid { table-layout: fixed; }
 table.actgrid th, table.actgrid td { overflow: hidden; text-overflow: ellipsis; max-width: none; }
-${Object.entries(HEAD_WANTS).filter(([id]) => id !== "key").map(([id, want]) => `table.actgrid th.c-${id} { width: calc(${want}ch + 2 * var(--space-6)); }`).join("\n")}
-table.actgrid th.c-state { width: calc(${STATE_WANT}ch + 2 * var(--space-6)); }
-table.actgrid th.c-key { width: auto; }
-main.split table.actgrid th.c-mark { width: calc(2ch + 2 * var(--space-6)); }
-main.split table.actgrid th.c-type { width: calc(9ch + 2 * var(--space-6)); }
-main.split table.actgrid th.c-turn { width: calc(5ch + 2 * var(--space-6)); }
-main.split table.actgrid th.c-state { width: calc(10ch + 2 * var(--space-6)); }
-main.split table.actgrid th.c-key { width: auto; }
+/* (ticket 424: the widths are set on the table's columns, whose ch is the cells' monospace one, not the headers'
+   label face, so a column of n cells holds n characters; and beside the detail the same widths hold, TYPE at its
+   longest value, the key taking the rest: one rule, the core's) */
+${Array.from({ length: WANT_MAX }, (_, i) => i + 1).map((n) => `table.actgrid col.w-${n} { width: calc(${n}ch + 2 * var(--space-6)); }`).join("\n")}
+table.actgrid col.c-key { width: auto; }
 /* (ticket 415: the list's card takes the height main has, and its rows past the fold scroll inside it; main's own
    flex column gives it that height, and the split's one row the same beside the detail) */
 main:not(.split) { display: flex; flex-direction: column; }

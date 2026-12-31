@@ -104,7 +104,9 @@ export const statuses = {
   unreadable: { word: "unreadable", web: "!", terminal: "!", tone: "rose" },
   caution: { word: "caution", web: "◆", terminal: "◆", tone: "gold" },
   active: { word: "active", web: "●", terminal: "●", tone: "clay" },
-  idle: { word: "idle", web: "·", terminal: "·", tone: "muted" },
+  // (the web's idle glyph is the hollow bullet, not the separator `·`, so a chip it leads never starts with what
+  //  reads as a separator; the terminal keeps `·`: decision 1109, ticket 424)
+  idle: { word: "idle", web: "◦", terminal: "·", tone: "muted" },
   fork: { word: "fork", web: "⑂", terminal: "↪", tone: "clay" },
   held: { word: "held", web: "⏸", terminal: "‖", tone: "gold" },
   paused: { word: "paused", web: "⏸", terminal: "‖", tone: "gold" },

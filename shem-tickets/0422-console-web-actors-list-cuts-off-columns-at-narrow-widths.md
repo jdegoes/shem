@@ -84,3 +84,8 @@ If the guide leaves the choice open, record it as a decision.
   exits 0 with every tier passed, golem actor detail included.
 - 2026-12-31: the before-fix walk's output is kept in
   `code/shem-console/evidence/ticket-422/walk-422-before.log`.
+- 2026-12-31: a combined `npm run properties` on main f85bec58d (221
+  merged after 422) exited 0, with every tier passed: unit (full
+  budgets), web timing, Firefox, WebKit, tui timing, integration (full),
+  golem actor detail and web on Cluster. Its Golem server log is kept in
+  `code/shem-console/evidence/ticket-221/golem-actor-detail-server-f85bec58d.log.gz`.

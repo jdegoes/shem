@@ -42,7 +42,7 @@ describe("the actor detail: the header (guide §4)", () => {
       const d = order({ mode: { name: "awaiting-payment", state: null } })
       s.send(ActorDetailMessage.ReadDetail({ detail: d, now: NOW }))
       const h = screenOf(s.model, d)
-      assert.deepStrictEqual(h.status, { status: "idle", text: "· idle", asInspected: copy.actor.asInspected })
+      assert.deepStrictEqual(h.status, { status: "idle", text: "◦ idle", asInspected: copy.actor.asInspected })
       const fact = (id: string) => h.facts.find((f) => f.id === id)!
       assert.strictEqual(fact("turn").value, "turn 41")
       assert.isNull(fact("turn").note, "no attempt without a status")

@@ -962,7 +962,8 @@ the content.
 An actor's detail starts with a header: its status, its id (with a
 copy button), its turn, mode and version, and its actions. Below the
 header are its tabs: State, History, Modes, Invocations, Timers,
-Outbox, Graph and Agent.
+Outbox, Graph and Agent. In a narrow pane they wrap onto a second
+row, so every tab stays in view.
 
 | Key | Does (web detail) |
 | --- | --- |
@@ -1053,7 +1054,9 @@ until the rest fit: open receipts, version, mode, last activity and
 turn first, then the state columns you added, the last one first.
 Status, type, key and the column the list is sorted by always stay,
 and a note by the count names what went, such as "3 columns hidden at
-this width: mode, version, open".
+this width: mode, version, open". The type column is as wide as its
+longest type name, up to 24 characters, beside the actor too, and the
+key takes the room left.
 
 A view is the list's query, columns and sort, and its link says all
 three. "Save view" names it, and the sidebar lists the views saved on

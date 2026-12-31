@@ -13,7 +13,7 @@ import { copy } from "../../src/core/copy.ts"
 import { linkOf } from "../../src/core/routes.ts"
 import { CopyMessage, CopyText, SaveView, ViewsMessage } from "../../src/core/saved-views.ts"
 import { Screen } from "../../src/core/screen.ts"
-import { actorsScreen, besideHeads, fitHeads, HEAD_PAD, hiddenNote } from "../../src/core/screens.ts"
+import { actorsScreen, besideHeads, fitHeads, HEAD_PAD, hiddenNote, TYPE_WANT_MAX, typeWant } from "../../src/core/screens.ts"
 import { PAGE_CLASSES, pageOf, row } from "./harness.ts"
 import { worldLayer } from "./harness.ts"
 
@@ -106,6 +106,25 @@ describe("the Actors list: the columns that fit (ticket 422)", () => {
           before = ids(kept)
         }
       }
+    }))
+
+  it.effect("TYPE takes its longest value's cells, or its head's, capped; the built-in width before any row (ticket 424)", () =>
+    Effect.gen(function*() {
+      const want = (rows: ReadonlyArray<ReturnType<typeof row>>) => Effect.gen(function*() {
+        const s = yield* loaded([...rows])
+        return actorsScreen(s.model, NOW).heads.find((h) => h.id === "type")!.want
+      })
+      // (shapes: one type, several of different lengths, one shorter than the head, one longer than the cap)
+      assert.strictEqual(yield* want(three), "order".length, "the longest of cart and order")
+      assert.strictEqual(yield* want([row("shipment", "k", t(1), 1), row("inventory", "j", t(2), 1)]), "inventory".length)
+      assert.strictEqual(yield* want([row("ab", "k", t(1), 1)]), copy.list.heads.type.length, "never narrower than its head")
+      assert.strictEqual(yield* want([row("x".repeat(40), "k", t(1), 1)]), TYPE_WANT_MAX, "a long name is cut at the cap")
+      assert.strictEqual(typeWant([], 10), 10, "no rows: the built-in width")
+      // (the rule is still fitHeads': TYPE always stays, at its want, the key taking the rest)
+      const s = yield* loaded([row("shipment", "k", t(1), 1)])
+      const heads = actorsScreen(s.model, NOW).heads
+      assert.include(ids(fitHeads(heads, 0)), "type")
+      assert.include(ids(besideHeads(heads)), "type")
     }))
 })
 

@@ -25,7 +25,7 @@ import { viewLink, viewsOn } from "../core/saved-views.ts"
 import type { WriteAction } from "../core/actor-list.ts"
 import { actorKeys, askKeys, chromeKeys, compareKeys, frameKeys, type HostKeys, keyTable, listKeys, overviewKeys, pauseKeys, stateKeys, tailKeys } from "../core/keys.ts"
 import { frame } from "../core/tokens.ts"
-import { actorsScreen, besideHeads, connectionWord, fitHeads, hiddenNote, type Table, tailScreen } from "../core/screens.ts"
+import { actorsScreen, besideHeads, connectionWord, fitHeads, hiddenNote, type Table, tailScreen, WANT_MAX } from "../core/screens.ts"
 
 /** The browser's names for the core's keys (`KeyboardEvent.key`). */
 export const webKeys: HostKeys = {
@@ -99,6 +99,8 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
     const hiddenCols = hiddenNote(s.heads, heads)
     const cls = (i: number) => [`c-${heads[i]!.path === null ? heads[i]!.id : "state"}`, heads[i]!.order !== "none" && "sorted"] as const
     const grid = h.table.attrs({ role: "grid", "aria-label": label, "aria-rowcount": String(s.table.total), "aria-multiselectable": "true" }).class("grid", "actgrid").children(
+      // (each column at its `want` in the cells' own face, the key taking the rest: beside the detail too, ticket 424)
+      h.colgroup(heads.map((hd) => h.col.key(hd.id).class(hd.id === "key" ? "c-key" : `w-${Math.min(WANT_MAX, hd.want)}`))),
       h.thead(h.tr(heads.map((hd, i) => h.th.key(hd.id).attrs({ scope: "col", ...(hd.sort === null ? {} : { "aria-sort": hd.order }) }).class(...cls(i)).children(
         hd.sort !== null ? btn(ActorListMessage.SortedBy({ by: hd.sort })).attrs({ title: L.sortBy(hd.label.toLowerCase()) }).class("sorter").children(hd.label, hd.order === "none" ? "" : hd.order === "descending" ? " ↓" : " ↑")
           : hd.path !== null ? h.span.class("statecol").children(hd.label, " ", btn(ActorListMessage.RemovedColumn({ path: hd.path })).attrs({ "aria-label": L.removeColumn(hd.path), title: L.removeColumn(hd.path) }).class("x").children("×"))

@@ -176,8 +176,14 @@ const SORTS: ReadonlyArray<readonly [keyof typeof copy.list.heads, SortColumn | 
 ]
 /** A state column's width in cells; state columns drop after the built-in ones, the last added first. */
 export const STATE_WANT = 12
-/** Each built-in column's width in cells, for a host that sets its columns' widths (the web's fixed table). */
-export const HEAD_WANTS: Readonly<Record<string, number>> = Object.fromEntries(SORTS.map(([id, , want]) => [id, want]))
+/** The most cells TYPE takes for its longest value (ticket 424): a longer type name is cut with …. */
+export const TYPE_WANT_MAX = 24
+/** The widest `want` any column but the key has: a host that sets widths by `want` covers 1 to this. */
+export const WANT_MAX = TYPE_WANT_MAX
+/** TYPE's width in cells (ticket 424): its longest value among the rows read, or its head's, before the key takes
+ *  the spare room; the built-in width while no rows are read, so the columns do not move as a page loads. */
+export const typeWant = (rows: ReadonlyArray<{ readonly type: string }>, fallback: number): number =>
+  rows.length === 0 ? fallback : Math.min(TYPE_WANT_MAX, Math.max(copy.list.heads.type.length, ...rows.map((r) => r.type.length)))
 const BULK: ReadonlyArray<WriteAction> = ["retry", "cancel", "rewind", "hold", "edit", "fork"]
 
 export const actorsScreen = (model: ActorListModel, now: number): ActorsScreen => {
@@ -188,7 +194,10 @@ export const actorsScreen = (model: ActorListModel, now: number): ActorsScreen =
   const heads: ReadonlyArray<Head> = [
     ...SORTS.map(([id, by, want, drop]): Head => {
       const sorted = by !== null && sort.by === by
-      return { id, label: H[id], sort: by, order: sorted ? (sort.desc ? "descending" : "ascending") : "none", path: null, want, drop: sorted ? null : drop }
+      return {
+        id, label: H[id], sort: by, order: sorted ? (sort.desc ? "descending" : "ascending") : "none", path: null,
+        want: id === "type" ? typeWant(model.rows, want) : want, drop: sorted ? null : drop
+      }
     }),
     ...cols.map((path, i): Head => ({ id: `state:${path}`, label: path, sort: null, order: "none", path, want: STATE_WANT, drop: 100 + cols.length - i }))
   ]

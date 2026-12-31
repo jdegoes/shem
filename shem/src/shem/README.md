@@ -3253,7 +3253,9 @@ shem skill --path                              # the skill for coding agents' fo
   the built-in columns first (open receipts, version, mode, last
   activity, turn), then the state columns added, the last first,
   always keeping status, type, key and the sort column, and a note by
-  the count names what went (ticket 422). "Save view" names the
+  the count names what went (ticket 422). Type is as wide as its
+  longest value, 24 characters at most, beside the actor too, and the
+  key takes the rest (ticket 424). "Save view" names the
   list's query, columns and sort; the sidebar lists the views saved
   on the connection, and each opens its list. A view is its link, `/?q=type%3Acart&sort=key&connection=local`,
   which "Copy link" copies. The server keeps views in
@@ -3267,7 +3269,10 @@ shem skill --path                              # the skill for coding agents' fo
   Invocations, `5` Timers, `6` Outbox, `7` Graph and `8` Agent, and `9`
   is the actor's live Events. The terminal keeps `1` State and `2`
   Events, and draws State for the others, until ticket 347. Below
-  1 200 px the receipts and provider fold out of the header.
+  1 200 px the receipts and provider fold out of the header, and in a
+  narrow pane the web's tabs wrap onto a second row (decision 1108).
+  The web draws idle as `◦ idle`, so the status chip never starts with
+  the separator `·`; the terminal keeps `· idle` (decision 1109).
 
   A band names the actor's trouble, and a link with no tab opens at it:
   - an unreadable snapshot opens State;
