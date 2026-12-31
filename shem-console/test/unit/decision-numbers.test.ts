@@ -20,7 +20,8 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   { from: 1010, to: 1019, branch: "console-web-list", tickets: [200] },
   // (418, the Intel runner's start budget, came to this block's agent: decision 1022)
   { from: 1020, to: 1029, branch: "console-web-frame", tickets: [195, 198, 418] },
-  { from: 1100, to: 1109, branch: "console-web-detail", tickets: [202] },
+  // (424, the detail's tabs, chip and TYPE column, came to this block's agent: decision 1121)
+  { from: 1100, to: 1109, branch: "console-web-detail", tickets: [202, 424] },
   { from: 1110, to: 1119, branch: "console-tui-host", tickets: [344] },
   { from: 1120, to: 1129, branch: "the console's lead (CI and process)", tickets: [335] },
   { from: 1130, to: 1139, branch: "console-web-events", tickets: [221] }
@@ -70,7 +71,7 @@ describe("decision numbers (decision 951)", () => {
       ["decision 976: in console-tui-list's block (974 to 979) but names none of its tickets (345)"])
     assert.deepStrictEqual(decisionProblems(entry(1101, "ticket 202's trouble table.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1102, "Cluster's ticket 407.")),
-      ["decision 1102: in console-web-detail's block (1100 to 1109) but names none of its tickets (202)"])
+      ["decision 1102: in console-web-detail's block (1100 to 1109) but names none of its tickets (202, 424)"])
     assert.deepStrictEqual(decisionProblems(entry(1050, "Cluster's ticket 407.")), [], "1030 and up outside the blocks: duplicates only")
     assert.deepStrictEqual(decisionProblems(entry(1111, "#344's Overview in the terminal.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1112, "ticket 202's header.")),
@@ -78,6 +79,7 @@ describe("decision numbers (decision 951)", () => {
     assert.deepStrictEqual(decisionProblems(entry(1121, "ticket 335's workflow.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1122, "ticket 344's frame.")),
       ["decision 1122: in the console's lead (CI and process)'s block (1120 to 1129) but names none of its tickets (335)"])
+    assert.deepStrictEqual(decisionProblems(entry(1108, "ticket 424's tab strip.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1131, "ticket 221's cap.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1132, "ticket 202's header.")),
       ["decision 1132: in console-web-events's block (1130 to 1139) but names none of its tickets (221)"])
