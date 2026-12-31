@@ -44,11 +44,17 @@ that leaves its slot, and so a worker, held.
 
 Why `inbox-per-call`'s latch call is answered interrupted, and why its
 slot (and its worker) is not freed after: whether the interrupted end
-reaches the slot's holder, and whether ticket 425's owner wait (an
-owner keeps an interrupted call's input slot until its end is in) now
-keeps such a slot held for good when that end never comes.
+reaches the slot's holder. Ticket 425's owner wait (an owner keeps an
+interrupted call's input slot until its end is in) is not the cause:
+the failing run (about 10:50, 2026-12-31) was on 294's tree, which had
+neither 392 nor 425; 425 landed later. Once found, check that 425's
+wait does not keep such a slot held for good when its end never comes.
 
 ## Log
 
 - 2026-12-31: filed from ticket 294's landing (agent a823, the
   coordinator: the pool finding its own ticket, named in 294's commit).
+- 2026-12-31: corrected (the coordinator): the run predates ticket 425,
+  so its owner wait is not the cause. Ranked high, with ticket 453,
+  ahead of 171, 384 and 385: both are hangs or lost calls in the live
+  system, likely one cause.
