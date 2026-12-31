@@ -74,7 +74,9 @@ describe("the web backend over the gated variant", () => {
     assert.strictEqual((await fetch(`${web.origin}/?secret=nope`, { redirect: "manual" })).status, 401, "the wrong secret")
     assert.strictEqual((await fetch(`${web.origin}/shem/counter`, { headers: { cookie, origin: "http://evil.example" } })).status, 403, "a foreign Origin")
     assert.strictEqual((await fetch(`${web.origin}/shem/counter`, { headers: { cookie, "sec-fetch-site": "cross-site" } })).status, 403, "cross-site")
-    assert.strictEqual((await fetch(`${web.origin}/shem/counter`, { method: "POST", headers: { cookie }, body: "{}" })).status, 405, "POST")
+    // (a POST of JSON is a write, forwarded since ticket 191; one that is not JSON, as a form another page can send, is not)
+    assert.strictEqual((await fetch(`${web.origin}/shem/counter`, { method: "POST", headers: { cookie, "content-type": "text/plain" }, body: "{}" })).status, 415, "a POST not of JSON")
+    assert.strictEqual((await fetch(`${web.origin}/shem/counter`, { method: "PUT", headers: { cookie }, body: "{}" })).status, 405, "PUT")
   })
 
   it.live("the core's client through the backend lists and inspects what Shem has", () =>

@@ -140,7 +140,40 @@ export const copy = {
       getOnly: "GET only",
       wrongSecret: "not this session's secret",
       noSession: "no session: open the URL shem console printed",
-      didNotAnswer: (url: string, why: string) => `${url} did not answer: ${why}`
+      didNotAnswer: (url: string, why: string) => `${url} did not answer: ${why}`,
+      jsonOnly: "a POST takes JSON only",
+      tooLarge: "a request body over 1 MiB",
+      notJson: "the body is not JSON",
+      noConnection: (name: string) => `no connection named "${name}" here`,
+      sameName: (names: ReadonlyArray<string>) => `two connections are named ${names.join(", ")}: give each its own name`,
+      notServed: (what: string) => `not served: ${what}`,
+      served: {
+        jobs: "the job service is not running here",
+        model: "no model is set ($SHEM_CONSOLE_MODEL_URL and $SHEM_CONSOLE_MODEL_KEY)",
+        whatIf: "no module is hosted for What-if ($SHEM_CONSOLE_HOSTED, role whatif)"
+      },
+      whatIfShape: (types: ReadonlyArray<string>) => `What-if takes {"type", "argument", "method", "input"}, its type one of ${types.join(", ")}`,
+      whatIfFailed: (why: string) => `What-if's module did not run the turn: ${why}`,
+      streamEnded: "Shem ended it",
+      /** A module hosted in memory (hosted.ts) that would not start. */
+      hostedDidNotStart: (app: string, log: string) => `${app} did not start:\n${log}`,
+      hostedDidNotAnswer: (app: string, log: string) => `${app} did not answer:\n${log}`,
+      noShem: "shem is not installed beside shem-console: npm install shem"
+    },
+    /** The web process's environment (`$SHEM_CONSOLE_CONNECTIONS`, `$SHEM_CONSOLE_HOSTED`, the model's two). */
+    env: {
+      notJson: (name: string) => `$${name} is not JSON`,
+      notList: (name: string) => `$${name} is not a list of objects`,
+      field: (name: string, at: number, field: string, wants: string) => `$${name}[${at}].${field} must be ${wants}`,
+      modelHalf: "$SHEM_CONSOLE_MODEL_URL and $SHEM_CONSOLE_MODEL_KEY go together: set both, or neither",
+      wants: {
+        text: "a non-empty string",
+        url: "a URL",
+        list: "a list of strings",
+        flag: "true or false",
+        headers: "an object of strings",
+        role: "connection, preview or whatif"
+      }
     }
   },
   /** Only the terminal's: what it shows in place of the web's page chrome. */

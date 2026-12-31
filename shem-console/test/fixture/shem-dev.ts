@@ -7,12 +7,24 @@
 //   without it is checked to be refused before the server is handed over.
 //
 // Runs under Node (vitest) and Bun (the TUI's frames). The server's log is kept and given to a failing test.
-import { type ChildProcess, execFile, execFileSync, spawn } from "node:child_process"
+//
+// A server dies with its owner, the test process that started it, however the owner ends (ticket 402):
+//
+// - `stop` (in a `finally`, or a hook) stops it and everything under it, its process group too;
+// - the server runs `src/web/tether.mjs` (`node --import`), which stops it when its owner is gone: killed, or ended without
+//   stopping it. A `shem dev`'s versions stop with dev (its IPC channel to them closes);
+// - an owner that exits stops its servers' groups as it goes (`exit`);
+// - each server is recorded (`$TMPDIR/shem-console-fixture-records/`, its owner, its PID and start time, its folder),
+//   and the next start from this package sweeps the servers whose owner is gone, this package's only.
+//
+// `shem dev`'s own temporary folder (its versions' ports files) is inside the fixture's folder (`TMPDIR`), so
+// removing that folder leaves nothing.
+import { type ChildProcess, execFile, execFileSync, spawn, type SpawnOptions } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 export const PACKAGE = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
 export const APP = join(PACKAGE, "test", "fixture", "app", "app.ts")
@@ -37,6 +49,8 @@ export interface Dev {
   readonly shop: ShopSeed | undefined
   readonly log: () => string
   readonly pid: number
+  /** What the fixture recorded of it: dev, its versions, its folder and its ports file. */
+  readonly recorded: () => Recorded
   /** A call through the app's HTTP surface, as `shem call` sends it. */
   readonly post: (path: string, body: unknown) => Promise<unknown>
   /** `shem <args>` against this server, its stdout. It blocks the event loop while the CLI runs (seconds on a slow
@@ -73,7 +87,8 @@ export const descendants = (pid: number): ReadonlyArray<number> => {
   return found
 }
 
-/** Stops `child` and everything under it: SIGTERM, then SIGKILL for what is left after `graceMs`. */
+/** Stops `child` and everything under it: SIGTERM, then SIGKILL for what is left after `graceMs`, its process group
+ *  included (a tethered server leads its own). */
 export const stopTree = async (child: ChildProcess, graceMs = 5000) => {
   const pid = child.pid
   if (pid === undefined) return
@@ -82,6 +97,94 @@ export const stopTree = async (child: ChildProcess, graceMs = 5000) => {
   for (const p of [pid]) { try { process.kill(p, "SIGTERM") } catch { /* gone */ } }
   for (const until = Date.now() + graceMs; tree.some(alive) && Date.now() < until;) await sleep(50)
   for (const p of tree) if (alive(p)) { try { process.kill(p, "SIGKILL") } catch { /* gone */ } }
+  try { process.kill(-pid, "SIGKILL") } catch { /* no group left */ }
+}
+
+// ---------------------------------------------------------------- servers tied to their owner (ticket 402)
+
+/** A process as recorded: its PID and its start time, so a PID the system reused is not taken for it. */
+export interface Proc { readonly pid: number; readonly started: string }
+
+/** `pid`'s start time, as `ps` gives it, or `undefined` when no such process runs. */
+export const startedAt = (pid: number): string | undefined => {
+  try { return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" }).trim() || undefined } catch { return undefined }
+}
+export const procOf = (pid: number): Proc => ({ pid, started: startedAt(pid) ?? "" })
+/** The recorded process still runs (the same PID, started at the same time). */
+export const running = (p: Proc): boolean => p.started !== "" && startedAt(p.pid) === p.started
+
+/** What the fixture recorded of a `shem dev`. */
+export interface Recorded { readonly dev: Proc; readonly versions: ReadonlyArray<Proc>; readonly dir: string; readonly ports: string }
+
+const TETHER = pathToFileURL(join(PACKAGE, "src", "web", "tether.mjs")).href
+/** Where each tethered server is recorded, for the sweep. */
+export const RECORDS = join(tmpdir(), "shem-console-fixture-records")
+
+interface Entry { readonly package: string; readonly owner: Proc; readonly server: Proc; readonly dir: string | undefined }
+
+let me: Proc | undefined
+const owner = () => me ??= procOf(process.pid)
+/** This process's servers still running, by PID, with their folders. */
+const live = new Map<number, string | undefined>()
+let hooked = false
+const hookExit = () => {
+  if (hooked) return
+  hooked = true
+  // (an owner that exits stops its servers' groups as it goes: SIGTERM, which each one's dev and console answer, and
+  // removes their folders; the tether, finding its owner gone, kills what has not stopped)
+  process.once("exit", () => {
+    for (const [pid, dir] of live) {
+      try { process.kill(-pid, "SIGTERM") } catch { /* gone */ }
+      if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
+    }
+  })
+}
+
+/** Stops every server this package's fixture started whose owner is gone, and removes its folder; the PIDs stopped.
+ *  A server another package's (or worktree's) fixture started, or one whose owner still runs, is left alone. */
+export const sweepOrphans = (): ReadonlyArray<number> => {
+  let names: ReadonlyArray<string> = []
+  try { names = readdirSync(RECORDS) } catch { return [] }
+  const swept: Array<number> = []
+  for (const name of names) {
+    const file = join(RECORDS, name)
+    let r: Entry
+    try { r = JSON.parse(readFileSync(file, "utf8")) as Entry } catch { continue }
+    if (r.package !== PACKAGE || running(r.owner)) continue
+    if (running(r.server)) {
+      for (const target of [-r.server.pid, r.server.pid]) { try { process.kill(target, "SIGKILL") } catch { /* gone */ } }
+      swept.push(r.server.pid)
+    }
+    if (r.dir !== undefined) rmSync(r.dir, { recursive: true, force: true })
+    rmSync(file, { force: true })
+  }
+  return swept
+}
+
+/** `node <args>` as a server tied to this process (see the top of this file): it leads its own process group, runs
+ *  the tether, and is recorded until `stop`. `dir`, the server's folder, is removed if it is left orphaned. */
+export const spawnTethered = (args: ReadonlyArray<string>, options: SpawnOptions & { readonly dir?: string | undefined }) => {
+  sweepOrphans()
+  hookExit()
+  const { dir, ...spawnOptions } = options
+  const child = spawn(NODE, ["--import", TETHER, ...args], {
+    ...spawnOptions,
+    env: { ...(spawnOptions.env ?? process.env), SHEM_CONSOLE_TETHER_DIR: dir ?? "" },
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true
+  })
+  const pid = child.pid!
+  const server = procOf(pid)
+  const record = join(RECORDS, `${pid}.json`)
+  mkdirSync(RECORDS, { recursive: true })
+  writeFileSync(record, JSON.stringify({ package: PACKAGE, owner: owner(), server, dir } satisfies Entry))
+  live.set(pid, dir)
+  const stop = async () => {
+    await stopTree(child)
+    live.delete(pid)
+    rmSync(record, { force: true })
+  }
+  return { child, server, stop }
 }
 
 export interface StartOptions {
@@ -114,6 +217,8 @@ export const startDev = async (options: StartOptions = {}): Promise<Dev> => {
   const dir = mkdtempSync(join(tmpdir(), "shem-console-dev-"))
   const ports = join(dir, "ports.json")
   const shop = options.seed === "shop"
+  // (dev's own temporary folder, its versions' ports files, goes in here: TMPDIR below)
+  mkdirSync(join(dir, "tmp"))
   const app = shop ? SHOP_APP : APP
   // (the shop's version file, alone in a folder dev watches: writing it reloads the module, a deploy of new code)
   const versions = join(dir, "version")
@@ -121,19 +226,20 @@ export const startDev = async (options: StartOptions = {}): Promise<Dev> => {
   if (shop) { mkdirSync(versions); writeFileSync(versionFile, "v13\n") }
   const token = options.gated === true ? randomBytes(18).toString("base64url") : undefined
   const env: Record<string, string> = {
-    PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? dir,
+    PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? dir, TMPDIR: join(dir, "tmp"),
     ...(token === undefined ? {} : { SHEM_CONSOLE_TEST_TOKEN: token }),
     ...(shop ? { SHEM_CONSOLE_SHOP_VERSION: versionFile } : {})
   }
   const args = [SHEM_BIN, "dev", "--app", app, "--store", join(dir, "store.db"), "--port", "0", "--ports-file", ports,
     "--watch", shop ? versions : dirname(APP), ...(options.gated === true ? ["--host", "0.0.0.0"] : [])]
-  const child = spawn(NODE, args, { cwd: PACKAGE, env, stdio: ["ignore", "pipe", "pipe"] })
+  const tethered = spawnTethered(args, { cwd: PACKAGE, env, dir })
+  const child = tethered.child
   let log = ""
   child.stdout!.on("data", (b) => { log += b })
   child.stderr!.on("data", (b) => { log += b })
   let exited = false
   child.on("exit", () => { exited = true })
-  const stop = async () => { await stopTree(child); rmSync(dir, { recursive: true, force: true }) }
+  const stop = async () => { await tethered.stop(); rmSync(dir, { recursive: true, force: true }) }
   try {
     for (const until = Date.now() + 60_000; !existsSync(ports); await sleep(25))
       if (exited || Date.now() > until) throw new Error(`shem dev did not start:\n${log}`)
@@ -173,7 +279,8 @@ export const startDev = async (options: StartOptions = {}): Promise<Dev> => {
         e === null ? go(out) : fail(new Error(`shem ${more.join(" ")}: ${e.message}\n${err}`))))
     return {
       url, token, headers, dir, app, types: shop ? ["order", "payment", "inventory", "shipment"] : ["counter", "cart"], shop: shopSeed,
-      log: () => log, pid: child.pid!, post, shem, shemAsync, stop
+      log: () => log, pid: child.pid!, post,
+      recorded: () => ({ dev: tethered.server, versions: descendants(child.pid!).map(procOf), dir, ports }), shem, shemAsync, stop
     }
   } catch (e) {
     await stop()

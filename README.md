@@ -15,7 +15,7 @@ change.
 | [`shem-cluster/`](shem-cluster/) | the Effect Cluster provider |
 | [`shem-cloudflare/`](shem-cloudflare/) | the Cloudflare provider (Durable Objects, tested on Miniflare) |
 | [`shem-golem/`](shem-golem/) | the Golem provider, as a Golem application |
-| [`shem-console/`](shem-console/) | Shem Console (`shem console`): a terminal and a web UI over one core, on Effect UI |
+| [`shem-console/`](shem-console/) | Shem Console (`shem console`): a terminal and a web UI over one core, on Effect UI; the web UI behind a loopback server that holds the tokens, its connections, live views and hosted modules |
 | [`shem-website/`](shem-website/) | the website and documentation (Astro and Starlight) |
 | [`shem-machines/`](shem-machines/) | Shem's scenarios rebuilt on effect-machine, for comparison |
 | [`shem-tickets/`](shem-tickets/) | tickets: bugs and work to do, one file each (format in its `AGENTS.md`) |

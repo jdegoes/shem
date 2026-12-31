@@ -15,6 +15,7 @@ import {
   TimerCancelled, TimerRef, Turn
 } from "../../src/core/domain.ts"
 import { Route } from "../../src/core/routes.ts"
+import type { JobEvent, JobState } from "../../src/web/sessions.ts"
 
 export interface Gen<C extends string, A> {
   readonly name: string
@@ -418,3 +419,21 @@ export const actorPages: Gen<typeof ACTOR_PAGE_CLASSES[number], ActorPage> = {
 }
 
 
+
+// ---------------------------------------------------------------- job events (ticket 191's job watch)
+
+/** The saved connections the job generator's events fall on, and one it never saves. */
+export const JOB_SAVED = ["local", "prod", "staging-eu"] as const
+export const JOB_UNSAVED = "elsewhere-unsaved"
+const JOB_STATES = ["queued", "running", "paused", "done", "failed", "cancelled"] as const
+/** A job event's class: its state, and whether it is on a saved connection. */
+export const JOB_EVENT_CLASSES = [...JOB_STATES.map((s) => `${s}-saved` as const), ...JOB_STATES.map((s) => `${s}-unsaved` as const)] as const
+export const jobEvents: Gen<typeof JOB_EVENT_CLASSES[number], JobEvent> = {
+  name: "job events",
+  classes: JOB_EVENT_CLASSES,
+  of: (cls, seed) => {
+    const [state, where] = cls.split("-") as [JobState, "saved" | "unsaved"]
+    return { connection: where === "saved" ? JOB_SAVED[seed % JOB_SAVED.length]! : JOB_UNSAVED, job: `job-${seed % 3}`, state, at: at(seed) }
+  },
+  classOf: (e) => `${e.state}-${(JOB_SAVED as ReadonlyArray<string>).includes(e.connection) ? "saved" : "unsaved"}` as typeof JOB_EVENT_CLASSES[number]
+}

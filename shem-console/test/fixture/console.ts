@@ -1,7 +1,7 @@
 // The system tier's `shem console`: the real command (node_modules/shem's bin, the CLI as a user runs it) over a
-// `shem dev` this fixture's caller started, with this package as the console ($SHEM_CONSOLE).
-import { type ChildProcess, spawn } from "node:child_process"
-import { APP, NODE, PACKAGE, SHEM_BIN, stopTree } from "./shem-dev.ts"
+// `shem dev` this fixture's caller started, with this package as the console ($SHEM_CONSOLE). Like dev, it is tied to
+// its owner (ticket 402; shem-dev.ts's `spawnTethered`): its process group holds the backend.
+import { APP, descendants, PACKAGE, type Proc, procOf, SHEM_BIN, spawnTethered } from "./shem-dev.ts"
 import type { Dev } from "./shem-dev.ts"
 
 export interface WebConsole {
@@ -9,17 +9,18 @@ export interface WebConsole {
   readonly origin: string
   readonly pid: number
   readonly log: () => string
+  /** What the fixture recorded: `shem console` and the processes under it (the backend). */
+  readonly recorded: () => { readonly console: Proc; readonly backend: ReadonlyArray<Proc> }
   readonly stop: () => Promise<void>
 }
 
 /** `shem console --web --json` over `dev` (or anything with a URL and a token: the capability stub in front of one),
- *  once it prints its URL. */
-export const startWebConsole = async (dev: Pick<Dev, "url" | "token">): Promise<WebConsole> => {
+ *  once it prints its URL; `more.env` adds to its environment (`$SHEM_CONSOLE_CONNECTIONS`, ticket 191). */
+export const startWebConsole = async (dev: Pick<Dev, "url" | "token">, more: { readonly env?: Readonly<Record<string, string>> } = {}): Promise<WebConsole> => {
   const args = [SHEM_BIN, "console", "--web", "--json", "--app", APP, "--url", dev.url,
     ...(dev.token === undefined ? [] : ["-H", `Authorization: Bearer ${dev.token}`])]
-  const child: ChildProcess = spawn(NODE, args, {
-    cwd: PACKAGE, env: { ...process.env, SHEM_CONSOLE: PACKAGE }, stdio: ["ignore", "pipe", "pipe"]
-  })
+  const tethered = spawnTethered(args, { cwd: PACKAGE, env: { ...process.env, SHEM_CONSOLE: PACKAGE, ...more.env } })
+  const child = tethered.child
   let out = "", err = ""
   child.stdout!.on("data", (b) => { out += b })
   child.stderr!.on("data", (b) => { err += b })
@@ -31,5 +32,6 @@ export const startWebConsole = async (dev: Pick<Dev, "url" | "token">): Promise<
       if (line !== undefined) { clearTimeout(timer); resolve(JSON.parse(line) as { url: string; origin: string }) }
     })
   })
-  return { ...opened, pid: child.pid!, log: () => `${out}\n${err}`, stop: () => stopTree(child) }
+  return { ...opened, pid: child.pid!, log: () => `${out}\n${err}`, stop: tethered.stop,
+    recorded: () => ({ console: tethered.server, backend: descendants(child.pid!).map(procOf) }) }
 }

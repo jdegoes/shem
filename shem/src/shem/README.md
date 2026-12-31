@@ -2987,9 +2987,47 @@ shem skill --path                              # the skill for coding agents' fo
   breadcrumb starts with that name: `local` on loopback, else the
   URL's host. A link that names another connection opens the list with
   a note saying so, never that connection's actor.
-  Exit 2 no URL, no module, `--port` without `--web`, or shem-console
-  not installed; 1 Bun did not start (use `--web`); else the console's
-  own exit code.
+  The web console's server (ticket 191) also:
+  - **holds more connections**, from `$SHEM_CONSOLE_CONNECTIONS`, a
+    JSON list of `{"name", "url", "types", "production", "headers"}`.
+    Each browser tab is its own session, on the connection its address
+    names, and reaches it as `/connections/<name>/shem/<route>`. The
+    server adds that connection's headers, and two tabs on two
+    connections never share one;
+  - **hosts modules in memory**, from `$SHEM_CONSOLE_HOSTED`, a list of
+    `{"name", "app", "role", "env"}`, each a `shem serve --memory`
+    child that stops with the server. Role `connection` (the default)
+    lists it as a connection (C1); `preview` is an older module beside
+    the current one, for a rollback preview (C20); `whatif` is a
+    private copy, never listed, where `POST /console/whatif` with
+    `{"type", "argument", "method", "input"}` makes a fresh actor,
+    calls the method once and answers `{"key", "status", "answer",
+    "turn", "state"}` (C28). A hosted module gets the server's
+    environment less every secret: no connection's headers, no model
+    key;
+  - **serves live views as server-sent events**,
+    `/connections/<name>/events` (`?actor=`, `&key=`), one upstream
+    per connection and scope shared by the tabs, each event with an
+    id. A tab that drops comes back with `Last-Event-ID` and is sent
+    what it missed, none twice. One that missed more than the last
+    1 000 kept is sent a `gap` event first. A slow tab is written only
+    as its socket drains, so it holds the server to one socket's
+    buffer;
+  - **proxies the model**, given `$SHEM_CONSOLE_MODEL_URL` and
+    `$SHEM_CONSOLE_MODEL_KEY` (both or neither): `POST /console/model`
+    is forwarded with the key added, and every secret it holds is
+    redacted from what goes to the model and from what comes back;
+  - forwards `GET` and a `POST` of JSON (a write), and refuses
+    anything else (405), a `POST` that is not JSON (415), and a body
+    over 1 MiB (413). The page itself is still read-only;
+  - answers the job routes, `/console/jobs`, with 501 "not served"
+    until the job service exists;
+  - exits when the `shem console` that started it is gone, even killed.
+
+  Exit 2 no URL, no module, `--port` without `--web`, a malformed
+  `$SHEM_CONSOLE_CONNECTIONS` or `$SHEM_CONSOLE_HOSTED`, half of the
+  model's pair, or shem-console not installed; 1 Bun did not start
+  (use `--web`); else the console's own exit code.
 - **`cancel <receipt> [--yes] [--dry-run]`** interrupts a submitted
   call (`POST .../receipts/<handle>/cancel`, the receipt a JSON word,
   `@file` or `@-`), waits for it to end and prints

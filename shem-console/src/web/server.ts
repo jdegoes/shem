@@ -10,9 +10,22 @@
  *   cookie (401 without). Browsers send `localhost` cookies to every port, so the guard against another local page
  *   is the `Origin` check: a request whose `Origin` is not this server's is refused (403), as is one a browser marks
  *   `Sec-Fetch-Site: cross-site`.
- * - **The token held here.** `/shem/<route>` is Shem's `<route>`, `GET` only, sent with the session's headers (the
- *   bearer token); the answer goes back with its status, its content type and `Cache-Control: no-store`, and no other
- *   upstream header.
+ * - **The token held here.** `/connections/<name>/shem/<route>` is that connection's Shem `<route>` (`/shem/<route>`
+ *   the first connection's), sent with the connection's headers (the bearer token); the answer goes back with its
+ *   status, its content type and `Cache-Control: no-store`, and no other upstream header. A `GET`, or a `POST` of JSON
+ *   (the writes, ticket 190); nothing else.
+ *
+ * Ticket 191 makes it the web host's whole backend (sessions.ts holds its pure rules):
+ *
+ * - **Connections.** The one `shem console` names, then those of `$SHEM_CONSOLE_CONNECTIONS`, then the modules it
+ *   hosts (hosted.ts). A tab's connection is the one its address names, so each tab is its own session.
+ * - **Live views.** `/connections/<name>/events` serves Shem's events as server-sent events that resume and hold a
+ *   slow reader to a bound (feeds.ts).
+ * - **The model proxy.** `POST /console/model` forwards to the model with its key added here, every secret the
+ *   backend holds redacted both ways, so neither the key nor a token reaches the page (or the token the model).
+ * - **What-if's host.** `POST /console/whatif` runs one turn in a private in-memory copy of the module, a process
+ *   that holds neither a token nor the model's key (hosted.ts).
+ * - **Jobs.** The job service is #266's: until then `/console/jobs` answers "not served" (501).
  */
 import { randomBytes, timingSafeEqual } from "node:crypto"
 import { readFileSync } from "node:fs"
@@ -22,8 +35,11 @@ import { dirname, join } from "node:path"
 import { Readable } from "node:stream"
 import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
-import type { Connection } from "../core/client.ts"
+import { conn } from "../core/connections.ts"
 import { copy } from "../core/copy.ts"
+import { FEED_DEFAULTS, type FeedOptions, feeds } from "./feeds.ts"
+import { host, type Hosted, type HostedSpec } from "./hosted.ts"
+import { duplicateNames, type Held, heldFor, infosOf, redact, secretsOf, targetOf } from "./sessions.ts"
 import { fontFiles, stylesheet } from "./style.ts"
 
 export interface ServerOptions {
@@ -40,6 +56,14 @@ export interface ServerOptions {
   readonly production?: boolean | undefined
   /** The deep link to open (routes.ts): the printed URL opens on it. */
   readonly path?: string | undefined
+  /** More connections, after the first (`$SHEM_CONSOLE_CONNECTIONS`), each with its own headers. */
+  readonly connections?: ReadonlyArray<Held> | undefined
+  /** Modules to host in memory (`$SHEM_CONSOLE_HOSTED`): connections (C1), a rollback preview (C20), What-if (C28). */
+  readonly hosted?: ReadonlyArray<HostedSpec> | undefined
+  /** The model the agent talks to (`$SHEM_CONSOLE_MODEL_URL`, `$SHEM_CONSOLE_MODEL_KEY`), its key held here. */
+  readonly model?: { readonly url: string; readonly key: string } | undefined
+  /** The live views' bounds (feeds.ts); tests shrink them. */
+  readonly feeds?: Partial<FeedOptions> | undefined
 }
 
 export interface Running {
@@ -47,6 +71,10 @@ export interface Running {
   readonly url: string
   readonly origin: string
   readonly port: number
+  /** The live views' feeds as they stand (feeds.ts): for the tests' bound checks. */
+  readonly feeds: () => ReturnType<ReturnType<typeof feeds>["stats"]>
+  /** The modules it hosts, with their PIDs. */
+  readonly hosted: ReadonlyArray<Hosted>
   readonly close: () => Promise<void>
 }
 
@@ -87,7 +115,22 @@ export const start = async (options: ServerOptions): Promise<Running> => {
   const script = await bundle(options.entry)
   // (the page's faces, bundled in src/web/fonts/ with their licences: the page fetches nothing beyond this server)
   const fontsByPath = new Map<string, Buffer>(fontFiles.map((f) => [`/fonts/${f.file}`, readFileSync(join(HERE, "fonts", f.file))] as const))
-  const connection: Connection = { url: options.url, types: options.types, name: options.name, production: options.production }
+  const given: readonly [Held, ...Array<Held>] = [
+    { url: options.url, types: options.types, name: options.name, production: options.production, headers: options.headers },
+    ...(options.connections ?? [])
+  ]
+  // (every secret the backend holds: kept out of what it hosts, and redacted from what the model sees and says)
+  const secrets = secretsOf(given, options.model?.key)
+  const hosted: Array<Hosted> = []
+  const stopHosted = () => Promise.all(hosted.map((h) => h.stop()))
+  try { for (const spec of options.hosted ?? []) hosted.push(await host(spec, secrets)) } catch (e) { await stopHosted(); throw e }
+  const held: readonly [Held, ...Array<Held>] = [...given, ...hosted.filter((h) => h.spec.role !== "whatif").map((h) => h.held)]
+  const twice = duplicateNames(held)
+  if (twice.length > 0) { await stopHosted(); throw new Error(copy.web.backend.sameName(twice)) }
+  const roles = new Map(hosted.map((h) => [h.spec.name, h.spec.role ?? "connection"] as const))
+  const listed = infosOf(held).map((c) => ({ ...c, role: roles.get(c.name) ?? "connection" }))
+  const whatIf = hosted.find((h) => h.spec.role === "whatif")
+  const live = feeds({ ...FEED_DEFAULTS, ...options.feeds })
   let port = options.port
   const hosts = () => new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`])
   const origins = () => new Set([...hosts()].map((h) => `http://${h}`))
@@ -98,18 +141,33 @@ export const start = async (options: ServerOptions): Promise<Running> => {
   }
   const refuse = (res: ServerResponse, status: number, error: string) => send(res, status, "application/json", JSON.stringify({ error }))
 
-  const proxy = async (req: IncomingMessage, res: ServerResponse, rest: string) => {
+  /** A request's body, at most 1 MiB: past that `undefined`, the rest read and dropped, so the 413 can be answered. */
+  const bodyOf = (req: IncomingMessage) => new Promise<string | undefined>((resolve) => {
+    let text = "", size = 0
+    req.on("data", (b: Buffer) => {
+      size += b.length
+      if (size > 1 << 20) { text = ""; resolve(undefined) } else text += b
+    })
+    req.on("end", () => resolve(size > 1 << 20 ? undefined : text))
+    req.on("error", () => resolve(undefined))
+  })
+
+  const proxy = async (req: IncomingMessage, res: ServerResponse, to: Held, rest: string) => {
     const controller = new AbortController()
     res.on("close", () => controller.abort())
+    const post = req.method === "POST"
+    const body = post ? await bodyOf(req) : undefined
+    if (post && body === undefined) return refuse(res, 413, copy.web.backend.tooLarge)
     let upstream: Response
     try {
-      upstream = await fetch(`${options.url}${rest}`, {
-        method: "GET",
-        headers: { accept: req.headers.accept ?? "application/json", ...options.headers },
+      upstream = await fetch(`${to.url}${rest}`, {
+        method: post ? "POST" : "GET",
+        headers: { accept: req.headers.accept ?? "application/json", ...(post ? { "content-type": "application/json" } : {}), ...to.headers },
+        ...(body === undefined ? {} : { body }),
         signal: controller.signal
       })
     } catch (e) {
-      return refuse(res, 502, copy.web.backend.didNotAnswer(options.url, String((e as { cause?: unknown }).cause ?? e).split("\n")[0]!))
+      return refuse(res, 502, copy.web.backend.didNotAnswer(to.url, String((e as { cause?: unknown }).cause ?? e).split("\n")[0]!))
     }
     res.writeHead(upstream.status, {
       "content-type": upstream.headers.get("content-type") ?? "application/octet-stream",
@@ -124,13 +182,62 @@ export const start = async (options: ServerOptions): Promise<Running> => {
     Readable.fromWeb(upstream.body as never).on("error", () => res.destroy()).pipe(res)
   }
 
+  /** The model proxy: the page's request forwarded with the key, and the answer back, each with every secret
+   *  redacted. */
+  const model = async (req: IncomingMessage, res: ServerResponse) => {
+    if (options.model === undefined) return refuse(res, 501, copy.web.backend.notServed(copy.web.backend.served.model))
+    const body = await bodyOf(req)
+    if (body === undefined) return refuse(res, 413, copy.web.backend.tooLarge)
+    let upstream: Response
+    try {
+      upstream = await fetch(options.model.url, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${options.model.key}` },
+        body: redact(body, secrets)
+      })
+    } catch (e) {
+      return refuse(res, 502, copy.web.backend.didNotAnswer(copy.web.backend.served.model, String((e as { cause?: unknown }).cause ?? e).split("\n")[0]!))
+    }
+    const text = await upstream.text().catch(() => undefined)
+    if (text === undefined) return refuse(res, 502, copy.web.backend.didNotAnswer(copy.web.backend.served.model, copy.web.backend.streamEnded))
+    send(res, upstream.status, upstream.headers.get("content-type") ?? "application/json", redact(text, secrets))
+  }
+
+  /** What-if: one turn in the private copy of the module, `{type, argument, method, input}`: a fresh actor made with
+   *  `argument`, then `method` called with `input`; its answer, the actor's turn and its state after. */
+  const whatIfTurn = async (req: IncomingMessage, res: ServerResponse) => {
+    if (whatIf === undefined) return refuse(res, 501, copy.web.backend.notServed(copy.web.backend.served.whatIf))
+    const body = await bodyOf(req)
+    let asked: { type?: unknown; argument?: unknown; method?: unknown; input?: unknown }
+    try { asked = JSON.parse(body ?? "") } catch { return refuse(res, 400, copy.web.backend.notJson) }
+    const { type, method } = asked
+    if (typeof type !== "string" || typeof method !== "string" || !whatIf.held.types.includes(type))
+      return refuse(res, 400, copy.web.backend.whatIfShape(whatIf.held.types))
+    const at = whatIf.held.url, json = { "content-type": "application/json" }
+    try {
+      const made = await fetch(`${at}/${encodeURIComponent(type)}`, { method: "POST", headers: json, body: JSON.stringify(asked.argument ?? null) })
+      if (made.status !== 200) return send(res, made.status, "application/json", await made.text())
+      const { key } = await made.json() as { key: string }
+      const path = `${at}/${encodeURIComponent(type)}/${encodeURIComponent(key)}`
+      const called = await fetch(`${path}/${encodeURIComponent(method)}`, { method: "POST", headers: json, body: JSON.stringify(asked.input ?? null) })
+      const text = await called.text()
+      let answer: unknown
+      try { answer = JSON.parse(text || "null") } catch { answer = text }
+      const after = await (await fetch(path)).json() as { turn: number; state: unknown }
+      send(res, 200, "application/json", JSON.stringify({ key, status: called.status, answer, turn: after.turn, state: after.state }))
+    } catch (e) {
+      refuse(res, 502, copy.web.backend.whatIfFailed(String((e as { cause?: unknown }).cause ?? e).split("\n")[0]!))
+    }
+  }
+
   const server = createServer((req, res) => {
     const host = req.headers.host ?? ""
     if (!hosts().has(host)) return refuse(res, 403, copy.web.backend.loopbackOnly)
     const origin = req.headers.origin
     if (origin !== undefined && !origins().has(origin)) return refuse(res, 403, copy.web.backend.otherOrigin)
     if (req.headers["sec-fetch-site"] === "cross-site") return refuse(res, 403, copy.web.backend.crossSite)
-    if (req.method !== "GET") return refuse(res, 405, copy.web.backend.getOnly)
+    if (req.method !== "GET" && req.method !== "POST") return refuse(res, 405, copy.web.backend.getOnly)
+    if (req.method === "POST" && !(req.headers["content-type"] ?? "").startsWith("application/json")) return refuse(res, 415, copy.web.backend.jsonOnly)
     const url = new URL(req.url ?? "/", `http://${host}`)
     const given = url.searchParams.get("secret")
     if (given !== null) {
@@ -144,16 +251,30 @@ export const start = async (options: ServerOptions): Promise<Running> => {
       })
       return res.end()
     }
-    const held = cookieOf(req, cookie)
-    if (held === undefined || !sameSecret(held, secret)) return refuse(res, 401, copy.web.backend.noSession)
+    const session = cookieOf(req, cookie)
+    if (session === undefined || !sameSecret(session, secret)) return refuse(res, 401, copy.web.backend.noSession)
+    const target = targetOf(url.pathname, url.search)
+    if (req.method === "POST") {
+      if (url.pathname === "/console/model") return void model(req, res)
+      if (url.pathname === "/console/whatif") return void whatIfTurn(req, res)
+      if (target?.kind !== "shem") return refuse(res, 405, copy.web.backend.getOnly)
+    }
     if (url.pathname === "/app.js") return send(res, 200, "text/javascript; charset=utf-8", script)
     if (url.pathname === "/console.css") return send(res, 200, "text/css; charset=utf-8", stylesheet)
     const font = fontsByPath.get(url.pathname)
     if (font !== undefined) return send(res, 200, "font/woff2", font)
-    if (url.pathname === "/console/connection") return send(res, 200, "application/json", JSON.stringify(connection))
-    if (url.pathname === "/shem" || url.pathname.startsWith("/shem/")) {
-      void proxy(req, res, `${url.pathname.slice("/shem".length) || "/"}${url.search}`)
-      return
+    if (url.pathname === "/console/connections") return send(res, 200, "application/json", JSON.stringify(listed))
+    if (url.pathname === "/console/connection") {
+      const named = heldFor(held, url.searchParams.get("connection") ?? undefined)
+      return named === undefined ? refuse(res, 404, copy.web.backend.noConnection(url.searchParams.get("connection")!))
+        : send(res, 200, "application/json", JSON.stringify(conn(named)))
+    }
+    if (url.pathname === "/console/jobs" || url.pathname.startsWith("/console/jobs/")) return refuse(res, 501, copy.web.backend.notServed(copy.web.backend.served.jobs))
+    if (target !== undefined) {
+      const to = heldFor(held, target.connection)
+      if (to === undefined) return refuse(res, 404, copy.web.backend.noConnection(target.connection!))
+      if (target.kind === "events") return live.follow(req, res, to, conn(to).name, target.query)
+      return void proxy(req, res, to, target.route)
     }
     return send(res, 200, "text/html; charset=utf-8", page(copy.product))
   })
@@ -167,7 +288,13 @@ export const start = async (options: ServerOptions): Promise<Running> => {
     url: withSecret(`${base}${options.path === undefined || !options.path.startsWith("/") ? "/" : options.path}`, secret),
     origin: base,
     port,
-    close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()) })
+    feeds: live.stats,
+    hosted,
+    close: async () => {
+      live.close()
+      await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()) })
+      await stopHosted()
+    }
   }
 }
 

@@ -83,7 +83,8 @@ describe("shem console --web, keyboard only", () => {
     await page.getByText(/"owner": "owner-/).waitFor()
     await accessible("the State tab")
     // (the tab opens the actor's own stream: the turn below is made once its answer has begun)
-    const streaming = page.waitForResponse((r) => r.url().includes("/shem/?events"))
+    // (the tab's server-sent stream, ticket 191)
+    const streaming = page.waitForResponse((r) => new URL(r.url()).pathname === "/connections/local/events")
     await page.keyboard.press("2")
     assert.strictEqual(await page.getByRole("tab", { name: "2 Events" }).getAttribute("aria-selected"), "true")
     // a turn made now reaches the actor's tail

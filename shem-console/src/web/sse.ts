@@ -1,0 +1,47 @@
+/**
+ * The page's live views over the backend's server-sent streams (ticket 191; feeds.ts): a `ShemClient`'s `events`
+ * read from `/connections/<name>/events` with the browser's `EventSource`, which reconnects on its own and sends
+ * `Last-Event-ID`, so a dropped stream resumes from its last event. A `gap` (what it missed is no longer kept) is
+ * passed over; a `shem-error` fails the stream with the error the backend met; a stream the browser gives up on
+ * (closed, not reconnecting) fails it unreachable.
+ */
+import { Cause, Effect, Queue, Schema, Stream } from "effect"
+import { copy } from "../core/copy.ts"
+import { type EventScope, ShemError, ShemEvent } from "../core/domain.ts"
+
+const decode = Schema.decodeUnknownSync(ShemEvent)
+
+/** The stream's address for a scope: the feed's path with `actor` and `key`. */
+export const eventsUrl = (path: string, scope: EventScope): string => {
+  const q = new URLSearchParams()
+  if (scope.actor !== undefined) q.set("actor", scope.actor)
+  if (scope.key !== undefined) q.set("key", scope.key)
+  const query = q.toString()
+  return query === "" ? path : `${path}?${query}`
+}
+
+/** `events` over `EventSource` at `path` (the tab's session's `events`). */
+export const sseEvents = (path: string) => (scope: EventScope): Stream.Stream<ShemEvent, ShemError> =>
+  Stream.callback<ShemEvent, ShemError>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const source = new EventSource(eventsUrl(path, scope))
+        const fail = (e: ShemError) => { source.close(); Queue.failCauseUnsafe(queue, Cause.fail(e)) }
+        source.onmessage = (m: MessageEvent<string>) => {
+          try { Queue.offerUnsafe(queue, decode(JSON.parse(m.data))) } catch (e) {
+            fail(new ShemError({ kind: "bad-answer", status: 200, message: copy.client.notAnEvent(String(e).split("\n")[0]!) }))
+          }
+        }
+        source.addEventListener("shem-error", (m) => {
+          let said: { kind?: ShemError["kind"]; status?: number | null; message?: string } = {}
+          try { said = JSON.parse((m as MessageEvent<string>).data) } catch { /* the fields below */ }
+          fail(new ShemError({ kind: said.kind ?? "unreachable", status: said.status ?? null, message: said.message ?? copy.web.backend.streamEnded }))
+        })
+        source.onerror = () => {
+          // (dropped: EventSource reconnects itself, from its last id; closed: it gave up)
+          if (source.readyState === EventSource.CLOSED) fail(new ShemError({ kind: "unreachable", status: null, message: copy.client.streamLost(path) }))
+        }
+        return source
+      }),
+      (source) => Effect.sync(() => source.close())
+    ))

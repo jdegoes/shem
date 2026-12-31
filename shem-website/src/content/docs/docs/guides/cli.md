@@ -935,8 +935,58 @@ theme applies. It reads `$COLORTERM` and `$TERM` for 256 colours or 16,
 `$SHEM_CONSOLE_COLORS=256|16|none` overrides them, and `$NO_COLOR` turns
 colour off. Without 256 colours the cursor is reverse video, and every
 status keeps its glyph and word. Exit 2: no `--url`, no module, `--port`
-without `--web`, or `shem-console` not installed; exit 1 when Bun does
-not start.
+without `--web`, a malformed `$SHEM_CONSOLE_CONNECTIONS` or
+`$SHEM_CONSOLE_HOSTED`, half of the model's pair, or `shem-console` not
+installed; exit 1 when Bun does not start.
+
+### More connections, hosted modules, the model
+
+The web console's server can hold more than the one connection you
+name, and each browser tab is a session of its own, on the connection
+its address names (`?connection=<name>`). Give the others, each with
+its own headers, in `$SHEM_CONSOLE_CONNECTIONS`. Give modules to run in
+memory beside them in `$SHEM_CONSOLE_HOSTED`, and a model in
+`$SHEM_CONSOLE_MODEL_URL` and `$SHEM_CONSOLE_MODEL_KEY`:
+
+```sh
+export SHEM_CONSOLE_CONNECTIONS='[{"name": "prod", "url": "https://shop.example.com",
+  "types": ["order"], "production": true, "headers": {"authorization": "Bearer ..."}}]'
+export SHEM_CONSOLE_HOSTED='[{"name": "scratch", "app": "./src/app.ts"},
+  {"name": "v13", "app": "./old/app.ts", "role": "preview"},
+  {"name": "whatif", "app": "./src/app.ts", "role": "whatif"}]'
+shem console --web --url http://127.0.0.1:8787
+# open .../?connection=prod in one window and .../?connection=local in another
+```
+
+- A tab reaches its connection as `/connections/<name>/shem/<route>`,
+  with that connection's headers added by the server: two tabs on two
+  connections never share one, and the browser holds neither token.
+- A hosted module runs as `shem serve --memory`, a child of the server
+  that stops with it. Role `connection` (the default) is listed as a
+  connection; `preview` is an older module beside the current one, for
+  a rollback preview; `whatif` is a private copy, never listed:
+  `POST /console/whatif` with `{"type", "argument", "method", "input"}`
+  makes a fresh actor there, calls the method once, and answers
+  `{"key", "status", "answer", "turn", "state"}`. A hosted module gets
+  the server's environment less every secret, so the application's code
+  holds no token and no model key.
+- Live views are server-sent events, `/connections/<name>/events`
+  (`?actor=` and `&key=` to scope them), one upstream per connection
+  and scope, shared by the tabs. Each event has an id. A tab that drops
+  comes back with `Last-Event-ID` and gets what it missed, none twice.
+  One that missed more than the last 1 000 kept gets a `gap` event
+  first. A slow tab is written only as its socket drains, so it costs
+  the server one socket's buffer, however far behind it falls.
+- `POST /console/model` is forwarded to the model with its key added.
+  Every secret the server holds is redacted from what the model is sent
+  and from what it answers.
+- The server forwards `GET` and a `POST` of JSON (a write), and refuses
+  any other method (405), a `POST` that is not JSON (415) and a body
+  over 1 MiB (413). The page itself is still read-only.
+- The job routes, `/console/jobs`, answer 501 "not served" until the
+  job service exists.
+- The server exits when the `shem console` that started it is gone,
+  even killed.
 
 ## Describing a target
 

@@ -1,14 +1,14 @@
 ---
 id: 191
 title: "Console web backend: `shem console --web`, the local server the browser talks to"
-state: open
+state: closed
 kind: feature
 area: [console, console-web, http]
-assignee: unassigned
+assignee: agent (console-191)
 created: 2026-12-27
 updated: 2026-12-30
-decisions: [784, 915, 916]
-resolution: null
+decisions: [784, 915, 916, 945, 946]
+resolution: fixed
 closed_by: null
 ---
 
@@ -78,3 +78,29 @@ talks to the job service.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-30: built on the previous agent's carried-over work
+  (`feeds.ts`, `hosted.ts`, `sessions.ts`, kept where sound). Changed:
+  - a feed's reader is now a place in the shared ring, not a queue
+    that was dropped past a bound (a reader coming back far behind
+    was dropped on every return);
+  - hosted modules get the backend's environment less every secret,
+    and the tether (ticket 402), and stop with the backend;
+  - What-if and the model proxy answer a failure, not throw;
+  - a body over 1 MiB is answered 413;
+  - the page lands each tab through `tabSession` and follows its live
+    views over `EventSource`;
+  - the environment (`$SHEM_CONSOLE_CONNECTIONS`, `$SHEM_CONSOLE_HOSTED`
+    and the model's pair) is read and checked (exit 2).
+
+  Decisions 945 and 946.
+- 2026-12-30: Done when met: `test/unit/backend-session.test.ts`,
+  `test/integration/web-backend.test.ts` and
+  `test/system/web/backend.walk.ts` pass under `npm test`, and `npm run
+  properties` passes. The `describe("job watch")` and
+  `describe("notification")` blocks are `it.todo` until #266 lands
+  the job service. Ticket 189's integration test now checks 415 for a
+  `POST` that is not JSON and 405 for a `PUT`, since a `POST` of JSON
+  is a write the backend forwards.
