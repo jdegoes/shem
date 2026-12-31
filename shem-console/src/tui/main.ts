@@ -10,7 +10,7 @@ import { copy } from "../core/copy.ts"
 import { parseOptions, UsageError } from "../core/options.ts"
 import { land } from "../core/routes.ts"
 import { clientLayer } from "./client.ts"
-import { setColourMode } from "./colour.ts"
+import { setColourMode, terminalOptions } from "./colour.ts"
 import { TuiConsole } from "./views.ts"
 
 export { clientLayer } from "./client.ts"
@@ -29,7 +29,7 @@ if (import.meta.main) {
     note: landing.note,
     width: process.stdout.columns ?? 80,
     height: process.stdout.rows ?? 24
-  }).pipe(Effect.provide(clientLayer(options)))
+  }, { renderer: terminalOptions(process.env) }).pipe(Effect.provide(clientLayer(options)))
   Effect.runPromise(program).then(() => process.exit(0), (e) => {
     console.error(copy.process.failed(String(e)))
     process.exit(1)

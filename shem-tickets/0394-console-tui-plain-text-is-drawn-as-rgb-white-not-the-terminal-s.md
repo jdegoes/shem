@@ -1,14 +1,14 @@
 ---
 id: 394
 title: "Console TUI: plain text is drawn as RGB white, not the terminal's default colour"
-state: open
+state: closed
 kind: bug
 area: [console-tui]
-assignee: unassigned
+assignee: agent-console-tui-host
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [915, 924, 928]
-resolution: null
+decisions: [915, 924, 928, 947]
+resolution: fixed
 closed_by: null
 ---
 
@@ -58,3 +58,38 @@ it is `RGBA.defaultForeground()` is unverified.
 ## Log
 
 - 2026-12-30: filed from ticket 333's finding.
+- 2026-12-30: the white is OpenTUI's (`@opentui/core` 0.9.19), not
+  `@effect/ui-opentui` 4.2.3's, which creates each renderable with no
+  colour and leaves an `undefined` one to OpenTUI's default. Read from the
+  installed package's source maps: `TextBufferRenderable`'s default `fg` is
+  `RGBA.fromValues(1, 1, 1, 1)` (RGB white; `src/renderables/
+  TextBufferRenderable.ts`, line 55), `Box`'s default `borderColor` is
+  `#FFFFFF` (`src/renderables/Box.ts`, line 115), the input's text colours
+  are `#FFFFFF`, and a frame's clear leaves every blank cell's foreground
+  RGB white (the native clear takes a background only). OpenTUI does have
+  the terminal's default, `RGBA.defaultForeground()` (intent `default`,
+  drawn as `ESC[39m`). The fix, in `src/tui/` only (decision 947): every
+  text, border and input is given `plain` (that default) or a tone, which
+  is `plain` where the mode has no colour for it; and the renderer runs
+  `plainCells` on each frame (`postProcessFns`), which puts any cell still
+  in RGB, the blank ones above all, in the default foreground. Tests: the
+  unit tier checks each mode's default foreground and the post-process;
+  the integration tier walks the rendered tree on the list, an actor and
+  the palette for any text, border or input not in the default foreground
+  or a palette index; the pty frames check `shem console`'s bytes: no
+  `38;` under `NO_COLOR`, no `38;2` in 256 or 16 colours, `ESC[39m`
+  present. A standalone repro (Bun, `@opentui/core` 0.9.19 alone) and a
+  draft issue for John to send are in
+  `~/Documents/opentui-bug-reports-2026-12-30/` (`DRAFT-ISSUE.md`,
+  `repro.ts`, `run.ts`, `package.json`); nothing was sent.
+- 2026-12-30: the Linux run (`scripts/linux-test.sh`) failed the 16
+  colours case: with `TERM=xterm` and no `$COLORTERM` or `$TERM_PROGRAM`,
+  OpenTUI found no 256 colours and wrote each palette index as RGB
+  (`ESC[38;2;0;128;0m`). This Mac passed only because the test inherited
+  its terminal's `COLORTERM=truecolor`. The host now gives the renderer an
+  environment with `TERM=xterm-256color` in 256 and 16 colours
+  (`terminalOptions`, decision 947); the pty frames add both modes on a
+  bare terminal (no `$COLORTERM`, no `$TERM_PROGRAM`), and the unit tier
+  checks the environment. A second repro (`repro-indexed.ts`,
+  `run-indexed.ts`) and a section of `DRAFT-ISSUE.md` are in the same
+  folder; nothing was sent. Closed.

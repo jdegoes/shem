@@ -10,7 +10,7 @@ import { Effect, type Layer, type Scope } from "effect"
 import type { Screen } from "../../../src/core/console.ts"
 import type { ColourMode } from "../../../src/core/options.ts"
 import { clientLayer } from "../../../src/tui/client.ts"
-import { colourMode, setColourMode } from "../../../src/tui/colour.ts"
+import { colourMode, rendererOptions, setColourMode } from "../../../src/tui/colour.ts"
 import { type Dev, type StartOptions, startDev } from "../../fixture/shem-dev.ts"
 import { ansiOf, type Facts, factsOf, misfits, type SpanLike } from "./facts.ts"
 
@@ -78,7 +78,7 @@ export const mountFrames = (options: FramesOptions): Effect.Effect<Frames, never
   setColourMode(options.colour ?? "256")
   yield* Effect.addFinalizer(() => Effect.sync(() => setColourMode(before)))
   let width = options.width, height = options.height
-  const app: any = yield* (OpenTuiTest.mount as any)(TuiConsole, { start: options.start ?? [Screen.Actors()], width, height }, { width, height })
+  const app: any = yield* (OpenTuiTest.mount as any)(TuiConsole, { start: options.start ?? [Screen.Actors()], width, height }, { width, height, ...rendererOptions })
   const unhandled: Array<string> = []
   const checked = (text: string) => {
     const bad = misfits(text, width)
