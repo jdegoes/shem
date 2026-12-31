@@ -1,14 +1,14 @@
 ---
 id: 418
 title: "Console tests: the TUI's median start is over its 1 500 ms budget on Intel CI"
-state: open
+state: closed
 kind: bug
 area: [console, tests, console-tui]
 assignee: the TUI host agent (console-tui-host)
 created: 2026-12-31
 updated: 2026-12-31
 decisions: [916, 1022]
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -101,3 +101,7 @@ where it holds and why.
   never sniffs the runner. `test/unit/test-scripts.test.ts` checks
   the default and that only that job sets the override. Waiting on a
   CI run green on all four runners.
+- 2026-12-31: closed on Console CI run 53018316841 (jdegoes/shem at 061bd50,
+  after this ticket's fix reached 9ac501a): green on all eight jobs, test and
+  properties on ubuntu-24.04, ubuntu-24.04-arm, macos-15 and macos-15-intel.
+  Its test job on macos-15-intel passed with the Intel start budget.

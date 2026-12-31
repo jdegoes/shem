@@ -1,14 +1,14 @@
 ---
 id: 444
 title: "Console CI: the Intel job times out in properties, so no run can be green on all four runners"
-state: open
+state: closed
 kind: ci
 area: [console, ci]
 assignee: console lead
 created: 2026-12-31
 updated: 2026-12-31
 decisions: [1022, 1023]
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -62,3 +62,7 @@ superseded its run.
 - 2026-12-31: renumbered from 443 to 444. The other session filed its
   own ticket 443 on main first, and by decision 917 a number is reserved
   only by its file on main.
+- 2026-12-31: closed on Console CI run 53018316841 (jdegoes/shem at 061bd50,
+  after this ticket's fix reached 9ac501a): green on all eight jobs, test and
+  properties on ubuntu-24.04, ubuntu-24.04-arm, macos-15 and macos-15-intel.
+  properties on macos-15-intel finished within its 150-minute timeout.

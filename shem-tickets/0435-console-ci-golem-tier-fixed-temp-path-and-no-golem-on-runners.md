@@ -1,14 +1,14 @@
 ---
 id: 435
 title: "Console CI is red: the Golem tier's fixed macOS log path, and no Golem on the runners"
-state: in-progress
+state: closed
 kind: bug
 area: [console, tests]
 assignee: the console's lead
 created: 2026-12-31
 updated: 2026-12-31
 decisions: [1125]
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -85,3 +85,8 @@ and a re-arm was never shown.
   (`scripts/golem-version.mjs`) and its other harness roots are fixed
   macOS paths too, which breaks any Linux user with Golem. That is
   ticket 436.
+- 2026-12-31: closed on Console CI run 53018316841 (jdegoes/shem at 061bd50,
+  after this ticket's fix reached 9ac501a): green on all eight jobs, test and
+  properties on ubuntu-24.04, ubuntu-24.04-arm, macos-15 and macos-15-intel.
+  Its golem actor detail tier skipped on CI as designed, and the temp-path
+  scan passed in unit everywhere.

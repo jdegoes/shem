@@ -1,14 +1,14 @@
 ---
 id: 441
 title: "Console web: on Linux, the Actors list beside the detail runs under the detail's pane"
-state: open
+state: closed
 kind: bug
 area: [console-web, console, ci]
 assignee: console lead
 created: 2026-12-31
 updated: 2026-12-31
 decisions: [1014, 1016, 1129]
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -106,3 +106,8 @@ assumed.
   (server log in `evidence/train-441-444-197/`), and web on Cluster.
   The ticket stays open until a Console run is green on all four
   runners.
+- 2026-12-31: closed on Console CI run 53018316841 (jdegoes/shem at 061bd50,
+  after this ticket's fix reached 9ac501a): green on all eight jobs, test and
+  properties on ubuntu-24.04, ubuntu-24.04-arm, macos-15 and macos-15-intel.
+  The web tier passed on both Linux runners, with the beside list's fitted
+  columns.
