@@ -58,7 +58,7 @@ below.
 
 Every turn or wait that a check needs to last a given time ends by the
 clock at an absolute deadline: `spinTo`, with its handler exempted by
-name in `ALLOWED`, as tickets 392's checks do. No check sizes a turn by
+name in `ALLOWED`, as ticket 392's checks do. No check sizes a turn by
 calibrated rounds.
 
 ## Plan
