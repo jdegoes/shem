@@ -6,7 +6,7 @@ kind: feature
 area: [console-tui]
 assignee: unassigned
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [784, 915, 916]
 resolution: null
 closed_by: null
@@ -81,3 +81,8 @@ S1 is missing.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document the
   terminal's History, turn links, export and import, per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-31: the History tab joins ticket 337's untrusted-text tests (its Done
+  when's deferral).

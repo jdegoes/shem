@@ -6,7 +6,7 @@ kind: feature
 area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [784, 915, 916]
 resolution: null
 closed_by: null
@@ -89,3 +89,5 @@ confirms a job's canary.
 
 - 2026-12-27: blocked on John deciding its semantics (the map's "New Shem
   capabilities": each needs its semantics decided with John before its shape).
+- 2026-12-31: the TUI header's defect count matching the actor list joins ticket
+  339's `test/integration/tui/frame.test.ts`.

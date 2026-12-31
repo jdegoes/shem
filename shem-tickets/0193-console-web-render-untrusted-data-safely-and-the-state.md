@@ -6,7 +6,7 @@ kind: feature
 area: [console-web]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [784, 915, 916]
 resolution: null
 closed_by: null
@@ -64,3 +64,8 @@ supplies; on the web it must run in a sandboxed `iframe` without
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-31: a renderer that throws falls back to the tree, in ticket 337's
+  untrusted-text tests (its Done when's deferral).

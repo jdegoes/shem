@@ -6,7 +6,7 @@ kind: feature
 area: [console-tui]
 assignee: unassigned
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [784, 915, 916]
 resolution: null
 closed_by: null
@@ -89,3 +89,8 @@ first-run screen and its 401, 403 and old-Shem answers drawn in the frame.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document the
   terminal's Connect, `:connect`, `--token-env` and `--module`, per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-31: pinned notes join ticket 337's untrusted-text tests (its Done
+  when's deferral).

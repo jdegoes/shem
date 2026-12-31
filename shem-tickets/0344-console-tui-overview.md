@@ -6,7 +6,7 @@ kind: feature
 area: [console-tui]
 assignee: unassigned
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [784, 915, 916]
 resolution: null
 closed_by: null
@@ -80,3 +80,8 @@ fails alone; an empty or unsupported provider says so.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document the
   terminal's Overview, per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-31: Overview joins ticket 339's `test/system/tui/frame.frames.ts` (its
+  Done when's deferral).

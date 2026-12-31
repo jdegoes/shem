@@ -6,7 +6,7 @@ kind: feature
 area: [console-tui]
 assignee: agent-console-tui-host
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [784, 915, 916, 963]
 resolution: fixed
 closed_by: null
@@ -91,6 +91,10 @@ as on the web (`research/console-functionality.md`, C13).
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document the
   terminal's handling of untrusted text and of app renderers, per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+- Deferred until each exists (2026-12-31, the audit of closed console
+  tickets): the History tab (#349), pinned notes (#343), agent answers
+  (#371) and a renderer's fallback (#193) join these tests when they
+  land, each named in that ticket's Log.
 
 ## Log
 

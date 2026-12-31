@@ -6,7 +6,7 @@ kind: feature
 area: [console-tui]
 assignee: agent-console-tui-host
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [784, 915, 916, 964]
 resolution: fixed
 closed_by: null
@@ -90,6 +90,11 @@ third at 140 columns or more.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document the
   terminal's frame (header, breadcrumb, stack, command line), per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+- Deferred (2026-12-31, the audit of closed console tickets): the
+  header's provider and version (#253, #258), its defect count (#250),
+  the failing checks (#277) and a job's progress (#266), each a todo or
+  an absent slot named in the integration test; and Overview in
+  `frame.frames.ts`, which joins with the terminal's Overview (#344).
 
 ## Log
 

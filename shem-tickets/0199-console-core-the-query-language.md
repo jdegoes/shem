@@ -1,14 +1,14 @@
 ---
 id: 199
 title: "Console core: the query language (C6)"
-state: closed
+state: open
 kind: feature
 area: [console, console-tui]
 assignee: console-core-query
 created: 2026-12-27
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [784, 915, 916, 948]
-resolution: fixed
+resolution: null
 closed_by: null
 ---
 
@@ -78,3 +78,7 @@ and `completion`.
   is `it.todo` until #251. System: `test/system/web/core-query.walk.ts` and
   `test/system/tui/core-query.frames.ts` on the harness, the walk shared in
   `test/system/core-query.ts`; #334 adds the pair as a parity scenario.
+- 2026-12-31: reopened by the audit of closed console tickets. The
+  Done when's "#334 adds the pair as a parity scenario" was never built:
+  `test/system/parity.test.ts` has no query scenario. It closes when the
+  pair is a parity scenario.

@@ -6,7 +6,7 @@ kind: feature
 area: [console-tui]
 assignee: unassigned
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [784, 915, 916]
 resolution: null
 closed_by: null
@@ -94,3 +94,8 @@ pane. Saved investigations are named by the file's path, not a link.
   terminal's keys and view, per AGENTS.md.
 - All under `npm test` in `code/shem-console` (the unit and integration tiers
   under vitest on Node, the frames under `bun test`, decision 916).
+
+## Log
+
+- 2026-12-31: the stub agent answer joins ticket 337's untrusted-text tests (its
+  Done when's deferral).

@@ -132,3 +132,10 @@ is new) until ticket 265's stream across actors.
   known bug marked TODO, ticket 115), cli-restart and ticket404-init
   among them. The first run's exit 1 was three files that needed
   shem-cluster's dependencies and cli-restart under load.
+- 2026-12-31: the record of two runs, from the audit of closed console
+  tickets. Cloudflare's T404-CF1 ran in `code/shem-cloudflare`'s `npm
+  test` on the fix's tree: exit 0, 382 passed (the agent's report). The
+  console's live-data walks, which now see a CLI create without
+  pressing R, ran in the console's `npm test` on e233ea872, the merge
+  that landed this ticket: every tier passed, with `code/shem` rebuilt
+  first (the lead's verify run).
