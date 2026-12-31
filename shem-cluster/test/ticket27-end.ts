@@ -64,7 +64,8 @@ const body = Effect.gen(function* () {
       (x) => Effect.sync(() => { h.end = endOf(x) })), hosted as never) as Effect.Effect<void>))
   }
   // (the control: `r1` ran a call to its last element and died persisting its end)
-  const signal = yield* Effect.promise(() => Promise.race([died, new Promise<string>((r) => setTimeout(() => r("still running"), 60_000))]))
+  // (waited on its gate, as every other step: on a slow storage the call r1 dies in takes as long as a call does)
+  const signal = yield* within(Effect.promise(() => died), () => gauge.gate(60_000, K_CALL))
   assert.equal(signal, "SIGKILL", `the control: r1 did not die at a run's end (${signal}); calls: ${heard.map((h) => h.elements[0]).join(", ")}`)
   console.log(`# ${new Date().toISOString()} r1 died; waiting for every call to end`)
   for (const f of fibers) yield* Fiber.await(f)

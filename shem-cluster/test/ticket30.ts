@@ -65,7 +65,8 @@ const body = Effect.gen(function* () {
       (x) => Effect.sync(() => { h.end = endOf(x) })), hosted as never) as Effect.Effect<void>))
   }
   // (the control: `r1` refused an actor's end and died)
-  const signal = yield* Effect.promise(() => Promise.race([died, new Promise<string>((r) => setTimeout(() => r("still running"), 60_000))]))
+  // (waited on its gate, as every other step: on a slow storage the call r1 dies in takes as long as a call does)
+  const signal = yield* within(Effect.promise(() => died), () => gauge.gate(60_000, K_CALL))
   assert.equal(signal, "SIGKILL", `the control: r1 did not die after refusing an actor's end (${signal})`)
   for (const f of fibers) yield* Fiber.await(f)
   yield* Scope.close(scope, Exit.void)

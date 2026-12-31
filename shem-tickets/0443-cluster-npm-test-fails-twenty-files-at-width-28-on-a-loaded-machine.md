@@ -1,14 +1,14 @@
 ---
 id: 443
 title: "Cluster: npm test fails the same 20 files at width 28 on a loaded machine, runner HTTP calls timing out"
-state: in-progress
+state: closed
 kind: bug
 area: [provider-cluster, tests]
 assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-31
 updated: 2026-12-31
-decisions: [1054]
-resolution: null
+decisions: [1054, 1170]
+resolution: fixed
 closed_by: null
 ---
 
@@ -180,3 +180,23 @@ within its bound, or the test says why it did not.
   The failures left are the disk's: the gates measure it saturated.
   pre-read-mutants' `file-stale-state` edit follows pre-read's put,
   now an Effect.
+- 2026-12-31: f2's twelve failures, classified from its log with no
+  reruns (the coordinator):
+  - ticket27-end and ticket30 failed on a disk the probe measured
+    saturated (ρ 0.99 and 1.00, E 31.8 s and 54 s a commit). Each
+    failed in a control that waited a fixed 60 s for r1's death. Those
+    controls now wait on `gauge.gate(60_000, K_CALL)` through `within`,
+    as every other step does, so on a saturated disk they read as
+    gated, which is no verdict. Each passed once through the runner on
+    this build.
+  - Decision 430 stands (decision 1170): a saturated run is no
+    verdict, and no verdict never passes.
+  - ticket28 missed its liveness on a disk that was not saturated
+    (ρ 0.57): filed as ticket 456.
+  - Eight files judge fixed time bounds with no probe, so their log
+    cannot tell a saturated disk from a bug: filed as ticket 457.
+  - gates-derive's GD2, GD6 and GD8 belong to ticket 307.
+  - The suite's saturation at width 28 is ticket 455.
+- 2026-12-31: closed (the coordinator). 443's cause, commits stopping
+  the event loop, is fixed: CO-1 and CO-2 prove the loop no longer
+  stalls, and timeouts fire on time.
