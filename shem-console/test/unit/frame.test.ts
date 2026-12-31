@@ -64,7 +64,9 @@ describe("frame: the capabilities in brief", () => {
     Effect.gen(function*() {
       const registry = yield* AtomRegistry.AtomRegistry
       const at = () => registry.get(connectionAtom)
-      assert.strictEqual(capabilitiesOf({ events: at().events, writes: true }), "events … · journal not served · writes on")
+      // (no stream asked: nothing said of events; one asked, no answer yet: still asking; ticket 451, decision 1190)
+      assert.strictEqual(capabilitiesOf({ events: at().events, asked: at().eventsAsked, writes: true }), "journal not served · writes on")
+      assert.strictEqual(capabilitiesOf({ events: undefined, asked: 1, writes: true }), "events … · journal not served · writes on")
       // (a quiet application: the stream is answered 200, and no event comes)
       const quiet = (async () => new Response(new ReadableStream({ start: () => {} }), { status: 200, headers: { "content-type": "application/x-ndjson" } })) as unknown as typeof fetch
       const client = ShemClient.make({ connection: { url: "http://shem.test", types: [] }, base: "http://shem.test", fetch: quiet, opened: ShemClient.eventsOpened(registry) })
@@ -73,6 +75,22 @@ describe("frame: the capabilities in brief", () => {
       assert.strictEqual(at().events, true)
       assert.strictEqual(capabilitiesOf({ events: at().events, writes: true }), "events on · journal not served · writes on")
       yield* Fiber.interrupt(fiber)
+    }).pipe(Effect.provide(AtomRegistry.layer)))
+
+  it.effect("a tracked stream is counted while it is open: asking while it runs, none once it ends (ticket 451)", () =>
+    Effect.gen(function*() {
+      const registry = yield* AtomRegistry.AtomRegistry
+      const at = () => registry.get(connectionAtom)
+      // (a stream that never answers: the line says still asking while it is open, and nothing once it is closed)
+      const silent = (async () => new Promise<Response>(() => {})) as unknown as typeof fetch
+      const client = ShemClient.tracked(ShemClient.make({ connection: { url: "http://shem.test", types: [] }, base: "http://shem.test", fetch: silent }), registry)
+      const fiber = yield* client.events({}).pipe(Stream.runDrain, Effect.forkChild)
+      yield* Effect.promise(() => new Promise((go) => setTimeout(go, 20)))
+      assert.strictEqual(at().eventsAsked, 1)
+      assert.strictEqual(capabilitiesOf({ events: at().events, asked: at().eventsAsked, writes: true }), "events … · journal not served · writes on")
+      yield* Fiber.interrupt(fiber)
+      assert.strictEqual(at().eventsAsked, 0)
+      assert.strictEqual(capabilitiesOf({ events: at().events, asked: at().eventsAsked, writes: true }), "journal not served · writes on")
     }).pipe(Effect.provide(AtomRegistry.layer)))
 })
 
@@ -193,7 +211,7 @@ describe("frame: the job chip and the Jobs badge read one model", () => {
     const bar = (jobs: Parameters<typeof jobChip>[0]) => statusBarOf({ connection: "local", state: connected(0), writes: true, jobs, live: liveOf({ paused: false, connection: connected(0), now: 0 }) })
     assert.isNull(bar({ served: false }).job)
     assert.strictEqual(bar({ served: true, jobs: [] }).job!.text, copy.frame.jobs.none)
-    assert.strictEqual(bar({ served: false }).connection, "local · events … · journal not served · writes on")
+    assert.strictEqual(bar({ served: false }).connection, "local · journal not served · writes on", "no stream asked: nothing said of events (ticket 451)")
   })
 
   it("the chip's format: glyph j-NNNN · state · tally, Continue on a paused job, the newest that can act", () => {

@@ -61,8 +61,8 @@ const headingCutOff = (frame: string): string | undefined => {
 }
 
 /** Whether every capability on the status line is known: none still reads `copy.frame.unknown` (ticket 450: the
- *  snapshot was read once on CI before the probe answered, as `events …`). Connect is the exception: the terminal
- *  only points to the web for it and opens no events stream, so its status line keeps `events …` (its snapshot). */
+ *  snapshot was read once on CI before the probe answered, as `events …`). Every screen is held to it: where no
+ *  events stream is asked, as on Connect, the line leaves events out (ticket 451, decision 1190). */
 const PENDING = ["events", "journal", "writes"].map((k) => `${k} ${copy.frame.unknown}`)
 const capabilitiesKnown = (frame: string) => !PENDING.some((p) => frame.includes(p))
 
@@ -90,7 +90,7 @@ for (const [width, height] of SIZES)
           // (Overview reads the connection's URL and types, as the host's start gives them: ticket 344)
           const connection = name === "Overview" ? { connection: { name: "local", url: fx.dev.url, types: [...fx.dev.types], production: false } } : {}
           const f = yield* mountFrames({ width, height, colour: mode, start: [screen.start()], ...connection })
-          const frame = yield* f.until((s) => screen.drawn.test(s) && s.includes("connected") && (name === "Connect" || capabilitiesKnown(s)), `${name} drawn`)
+          const frame = yield* f.until((s) => screen.drawn.test(s) && s.includes("connected") && capabilitiesKnown(s),`${name} drawn`)
           return { frame, facts: yield* f.facts, spans: f.app.setup.captureSpans().lines.flatMap((l: any) => l.spans) as ReadonlyArray<any> }
         }).pipe(Effect.provide(fx.layer), Effect.scoped) as Effect.Effect<{ frame: string; facts: any; spans: ReadonlyArray<any> }>)
         assert.equal(facts.connection, "connected")

@@ -216,6 +216,10 @@ export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegi
   const met = (e: ShemError) =>
     Effect.sync(() => e.kind === "unreachable" ? set({ state: "lost", message: e.message }) : set({ state: "connected", message: null, at: now() }))
   const ok = Effect.sync(() => set({ state: "connected", message: null, at: now() }))
+  const asked = (by: 1 | -1) => Effect.sync(() => {
+    const current = registry.get(connectionAtom)
+    registry.set(connectionAtom, { ...current, eventsAsked: Math.max(0, (current.eventsAsked ?? 0) + by) })
+  })
   // (the events stream answers as it delivers, and is then known to be served here; the Atom is written at most once a second for it, so a firehose of
   //  1 000 events a second does not redraw the frame a thousand times)
   let last = 0
@@ -229,7 +233,10 @@ export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegi
     connection: client.connection,
     actors: (type, page) => client.actors(type, page).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     inspect: (type, key) => client.inspect(type, key).pipe(Effect.tap(() => ok), Effect.tapError(met)),
+    // (each stream counted while it is open, so the status bar can tell "still asking" from "not asked here": ticket 451)
     events: (scope) => client.events(scope).pipe(
+      Stream.onStart(asked(1)),
+      Stream.ensuring(asked(-1)),
       Stream.tap(() => heard),
       Stream.tapError((e) => e.kind === "not-found" || e.kind === "unsupported"
         ? Effect.sync(() => set({ state: "connected", message: null, at: now(), events: false }))

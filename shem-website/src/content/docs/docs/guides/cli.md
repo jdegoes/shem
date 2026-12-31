@@ -1312,6 +1312,9 @@ The command line's right side shows what the web console's status bar
 shows, from the same model: the connection, what it serves, and the
 last update, for example
 `local · events on · journal not served · writes on · updated just now`.
+`events …` means a stream was asked for and hasn't answered yet. On a
+screen that opens no events stream, such as Connect, the line leaves
+events out: `local · journal not served · writes on`.
 A message, when there is one, takes the left.
 
 ### Keys, focus and Esc in the terminal

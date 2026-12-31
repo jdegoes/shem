@@ -280,10 +280,12 @@ export const sidebarOf = (input: {
 
 // ---------------------------------------------------------------- the status bar and the narrow fold
 
-/** What the connection serves, in brief: the events stream (on once the stream has answered, off when Shem has no
- *  such route), the journal (Shem serves none on today's providers; #240), and writes. */
-export const capabilitiesOf = (input: { readonly events: boolean | undefined; readonly writes: boolean }): string =>
-  copy.frame.capabilities(input.events === undefined ? copy.frame.unknown : input.events ? copy.frame.on : copy.frame.off,
+/** What the connection serves, in brief: the events stream (on once a stream has answered, off when Shem has no
+ *  such route, `…` while a stream is asked and has not answered, and left out where none is asked: decision 1190,
+ *  ticket 451), the journal (Shem serves none on today's providers; #240), and writes. */
+export const capabilitiesOf = (input: { readonly events: boolean | undefined; readonly asked?: number | undefined; readonly writes: boolean }): string =>
+  copy.frame.capabilities(
+    input.events !== undefined ? (input.events ? copy.frame.on : copy.frame.off) : (input.asked ?? 0) > 0 ? copy.frame.unknown : null,
     copy.frame.notServed.journal, input.writes ? copy.frame.on : copy.frame.off)
 
 /** The connection's chip in the top bar: its name, production marked, and the lock when writes are off. */
@@ -304,7 +306,7 @@ export const statusBarOf = (input: {
 }) => {
   const chip = jobChip(input.jobs)
   return {
-    connection: `${input.connection} · ${capabilitiesOf({ events: input.state.events, writes: input.writes })}`,
+    connection: `${input.connection} · ${capabilitiesOf({ events: input.state.events, asked: input.state.eventsAsked, writes: input.writes })}`,
     job: chip === undefined ? null
       : chip === null ? { text: copy.frame.jobs.none, tone: "muted" as Tone, cont: null }
       : { text: chip.text, tone: chip.tone, cont: chip.cont ? copy.frame.jobs.continue : null },

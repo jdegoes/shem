@@ -384,7 +384,7 @@ exports[`Connect at 80×24 in 256 colours 1`] = `
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
-            local · events … · journal not served · writes on · updated ~~~~~~~~
+                       local · journal not served · writes on · updated ~~~~~~~~
 "
 `;
 
@@ -428,6 +428,6 @@ exports[`Connect at 140×40 in 256 colours 1`] = `
 │                                                                                                                                          │
 │                                                                                                                                          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-                                                                        local · events … · journal not served · writes on · updated ~~~~~~~~
+                                                                                   local · journal not served · writes on · updated ~~~~~~~~
 "
 `;

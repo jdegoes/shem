@@ -217,7 +217,9 @@ export const copy = {
       none: "no jobs",
       continue: "Continue"
     },
-    capabilities: (events: string, journal: string, writes: string) => `events ${events} · journal ${journal} · writes ${writes}`,
+    /** `events` null: no stream asked on this screen, so nothing is said of events (decision 1190). */
+    capabilities: (events: string | null, journal: string, writes: string) =>
+      `${events === null ? "" : `events ${events} · `}journal ${journal} · writes ${writes}`,
     on: "on",
     off: "off",
     unknown: "…",

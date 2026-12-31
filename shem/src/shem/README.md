@@ -3286,7 +3286,10 @@ shem skill --path                              # the skill for coding agents' fo
   once, its old key does nothing, and a key mapped to `null` is off. The
   bottom row shows the last message and, on the right, the web status
   bar's facts from the same model: `local · events on · journal not
-  served · writes on · updated just now`.
+  served · writes on · updated just now`. `events …` shows only while
+  a screen's events stream is asked and has not answered. A screen
+  that opens no stream, such as Connect, says nothing of events
+  (ticket 451).
   The web console's address is a deep link (ticket 190, C7):
   `/actors/<type>/<key>?tab=events&connection=<name>` opens that actor
   on its Events tab. `/events` opens the tail and `/` the list, each

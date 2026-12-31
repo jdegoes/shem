@@ -15,7 +15,10 @@ export const ConnectionState = Schema.Struct({
   at: Schema.optional(Schema.Number),
   /** Whether the events stream answers here: `true` once it has opened, `false` when Shem has no such route (an
    *  older Shem); absent until a stream is asked for. The status bar's capabilities read it. */
-  events: Schema.optional(Schema.Boolean)
+  events: Schema.optional(Schema.Boolean),
+  /** How many events streams are open now (asked, not yet ended): the status bar says `events …` only while one is
+   *  asked and none has answered, never on a screen that asks for none (ticket 451, decision 1190). Absent: none. */
+  eventsAsked: Schema.optional(Schema.Number)
 })
 export type ConnectionState = typeof ConnectionState.Type
 
