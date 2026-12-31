@@ -17,6 +17,10 @@ export const bareWeb = (entry: Entry): any => {
       const queries = printableQueries(entry, h.queries)
       return h.section.attrs({ "aria-label": entry.name, "data-logic": entry.name }).children(
         h.h2(entry.name),
+        entry.input === undefined ? null
+          : h.input.attrs({ "aria-label": entry.input.label, "data-input": "", spellcheck: "false", autocomplete: "off" }).value(entry.input.value(model))
+            .on("input", ({ value }: { value: string }) => entry.input!.message(value)),
+        entry.screen === undefined ? null : h.pre.attrs({ "data-screen": "", "aria-label": "screen" }).children(printable(entry.screen(model, h.props))),
         h.pre.attrs({ "data-model": "", "aria-label": "model" }).children(printable(model)),
         Object.keys(queries).length === 0 ? null : h.pre.attrs({ "data-queries": "", "aria-label": "queries" }).children(printable(queries))
       )

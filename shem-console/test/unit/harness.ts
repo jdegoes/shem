@@ -9,14 +9,13 @@ import { Effect, Layer, Queue, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { type Play, TestHost } from "effect/ui/testing"
-import { InspectActor } from "../../src/core/actor-detail.ts"
-import { LoadActors } from "../../src/core/actor-list.ts"
 import { ShemClient, type ShemClientShape } from "../../src/core/client.ts"
 import type { ActorDetail, ActorRow, ShemEvent } from "../../src/core/domain.ts"
 import { ShemError } from "../../src/core/domain.ts"
 import { entryOf, type LogicName } from "../harness/logics.ts"
 import { bareWeb } from "../harness/web.ts"
 import { failureOf, type Outcome } from "./generators.ts"
+import { coreLayer } from "../../src/core/services.ts"
 
 export { PAGE_CLASSES, type PageClass, pageOf, row } from "./generators.ts"
 
@@ -78,7 +77,7 @@ const noWrites = Effect.fail(new ShemError({ kind: "unsupported", status: null, 
 
 /** The core's Commands and Queries over the world, with an Atom registry. */
 export const worldLayer = (world: World) =>
-  Layer.mergeAll(LoadActors.layer, InspectActor.layer).pipe(
+  coreLayer.pipe(
     Layer.provideMerge(Layer.succeed(ShemClient, clientOf(world))),
     Layer.provideMerge(AtomRegistry.layer)
   )

@@ -20,10 +20,16 @@ export const bareTui = (entry: Entry): any => {
     subscriptions: () => [OpenTuiSubscription.shortcuts(keyTable(entry.keys, tuiKeys) as any)],
     view: (h: any, model: unknown) => {
       const queries = printableQueries(entry, h.queries)
-      const lines = [...fieldLines(model), ...fieldLines(queries)]
+      const screen = entry.screen === undefined ? [] : fieldLines(entry.screen(model, h.props))
+      const lines = [...screen, ...fieldLines(model), ...fieldLines(queries)]
+      const input = entry.input === undefined ? [] : [
+        h.input.key("input").style({ width: WIDTH - 2 }).value(entry.input.value(model)).focused(true)
+          .on("input", ({ value }: { value: string }) => entry.input!.message(value))
+      ]
       return h.box.style({ flexDirection: "column" }).children(
         h.text(`[${entry.name}]`),
-        ...lines.slice(0, HEIGHT - 2).map((l: string, i: number) => h.text.key(`l${i}`).children(fit(l, WIDTH)))
+        ...input,
+        ...lines.slice(0, HEIGHT - 2 - input.length).map((l: string, i: number) => h.text.key(`l${i}`).children(fit(l, WIDTH)))
       )
     }
   } as any)

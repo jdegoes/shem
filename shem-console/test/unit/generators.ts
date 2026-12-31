@@ -14,6 +14,7 @@ import {
   ActorDetail, ActorId, ActorPage, ActorRef, ActorRow, Cancelled, ConnectionInfo, Created, End, EventScope, Receipt, ShemError, ShemEvent,
   TimerCancelled, TimerRef, Turn
 } from "../../src/core/domain.ts"
+import { duration as qduration, isStatePath, num as qnum, printValue, Query, type Term, text as qtext, type Value } from "../../src/core/query.ts"
 import { Route } from "../../src/core/routes.ts"
 import type { JobEvent, JobState } from "../../src/web/sessions.ts"
 
@@ -436,4 +437,144 @@ export const jobEvents: Gen<typeof JOB_EVENT_CLASSES[number], JobEvent> = {
     return { connection: where === "saved" ? JOB_SAVED[seed % JOB_SAVED.length]! : JOB_UNSAVED, job: `job-${seed % 3}`, state, at: at(seed) }
   },
   classOf: (e) => `${e.state}-${(JOB_SAVED as ReadonlyArray<string>).includes(e.connection) ? "saved" : "unsaved"}` as typeof JOB_EVENT_CLASSES[number]
+}
+
+// ---------------------------------------------------------------- ticket 199: the query language's ASTs and texts
+
+/** A query's class: one term by its operator or its value's type, the connectives (`-` not, `,` or, a space and),
+ *  their precedence together, and a deep query (four terms of up to three values each, the bound). */
+export const QUERY_CLASSES = [
+  "empty", "op-gt", "op-lt", "op-ge", "op-le", "op-contains", "op-eq", "word", "quoted", "one-of", "number", "negative",
+  "decimal", "duration", "negated", "or", "and", "precedence", "deep"
+] as const
+type QueryClass = typeof QUERY_CLASSES[number]
+
+const WORDS = ["order", "v14", "o-48213", "create:k7q2m9", "pay", "店舗", "on.start", "-x"] as const
+/** Texts a query must quote: a space, a comma, a quote, a backslash, nothing, a number, a duration. */
+const QUOTED = ["a b", "x,y", 'say "hi"', "back\\slash", "", "4999", "5m", "tab\there"] as const
+const WORD_FIELDS = ["type", "key", "mode", "version", "attempt.version", "handler", "check", "job", "runner"] as const
+const ONE_OF: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+  ["status", ["ok", "defect", "unreadable", "held"]], ["activity", ["active", "idle"]], ["attempt", ["unanswered"]],
+  ["kind", ["submitted", "triggered", "timed", "open"]], ["result", ["ok", "failed"]], ["forked", ["yes", "no"]]
+]
+const PATHS = ["state.total", "state.lines.0.sku", "state.owner", "state.total_cents"] as const
+const UNITS = ["s", "m", "h", "d"] as const
+const pick = <A>(xs: ReadonlyArray<A>, seed: number, i = 0): A => xs[(seed + i * 7) % xs.length]!
+
+/** One term of a single-term class. */
+const termOf = (cls: QueryClass, seed: number, i = 0): Term => {
+  const t = (field: string, op: Term["op"], values: ReadonlyArray<Value>, negated = false): Term =>
+    ({ field, op, values: values as unknown as Term["values"], negated })
+  const cmpOp = { "op-gt": ">", "op-lt": "<", "op-ge": ">=", "op-le": "<=" } as const
+  switch (cls) {
+    case "op-gt": case "op-lt": case "op-ge": case "op-le":
+      return seed % 2 === 0 ? t("turn", cmpOp[cls], [qnum(seed * 3 + i)]) : t(pick(PATHS, seed, i), cmpOp[cls], [qnum((seed % 50) * 100 - 200)])
+    case "op-contains":
+      return seed % 3 === 0 ? t("error", "~", [qtext(pick(["total.toFixed", "Cannot convert", "a b"], seed, i))])
+        : seed % 3 === 1 ? t("key", "~", [qtext(pick(WORDS, seed, i))]) : t(pick(PATHS, seed, i), "~", [qtext(pick([...WORDS, ...QUOTED], seed, i))])
+    case "op-eq": return t(pick(PATHS, seed, i), "=", [qtext(pick(WORDS, seed, i))])
+    case "word": return t(pick(WORD_FIELDS, seed, i), ":", [qtext(pick(WORDS, seed, i))])
+    case "quoted": return seed % 2 === 0 ? t(pick(WORD_FIELDS, seed, i), ":", [qtext(pick(QUOTED, seed, i))]) : t(pick(PATHS, seed, i), "=", [qtext(pick(QUOTED, seed, i))])
+    case "one-of": { const [f, vs] = pick(ONE_OF, seed, i); return t(f, ":", [qtext(pick(vs, seed, i))]) }
+    case "number": return t(seed % 2 === 0 ? "turn" : pick(PATHS, seed, i), seed % 2 === 0 ? ":" : "=", [qnum(seed + i)])
+    case "negative": return t(pick(PATHS, seed, i), "=", [qnum(-1 - seed)])
+    case "decimal": return t(pick(PATHS, seed, i), pick(["=", ">", "<"] as const, seed, i), [qnum(seed + 0.25 + (i % 4) * 0.5)])
+    case "duration": return t("since", ":", [qduration(1 + (seed % 90), pick(UNITS, seed, i))])
+    default: throw new Error(`no single term for ${cls}`)
+  }
+}
+const SINGLE: ReadonlyArray<QueryClass> = ["op-gt", "op-lt", "op-ge", "op-le", "op-contains", "op-eq", "word", "quoted", "one-of", "number", "negative", "decimal", "duration"]
+
+/** A term of `n` values (or), from one of the classes that take more than one. */
+const multi = (seed: number, n: number, i = 0): Term => {
+  const base = termOf(pick(["word", "one-of", "quoted", "op-eq", "op-contains", "number"] as const, seed, i), seed, i)
+  const values: Array<Value> = [...base.values]
+  for (let k = 1; values.length < n && k < 12; k++) {
+    const more = termOf(SINGLE.includes(classOfTerm(base)) ? classOfTerm(base) : "word", seed + k * 13, i + k)
+    if (more.field === base.field && more.op === base.op && !values.some((v) => JSON.stringify(v) === JSON.stringify(more.values[0]))) values.push(more.values[0]!)
+  }
+  if (values.length < n) values.push(base.field === "turn" || isStatePath(base.field) && base.op === "=" ? qnum(1000 + seed) : qtext(`v${seed}`))
+  // (a one-of field's values stay in its set)
+  const set = ONE_OF.find(([f]) => f === base.field)?.[1]
+  const kept = set === undefined ? values : Array.from({ length: Math.min(n, set.length) }, (_, k) => qtext(set[(seed + k) % set.length]!))
+  return { ...base, values: kept as unknown as Term["values"] }
+}
+
+/** A single term's class, read from the term. */
+const classOfTerm = (t: Term): QueryClass => {
+  const v = t.values[0]!
+  if (t.op === ">" || t.op === "<" || t.op === ">=" || t.op === "<=") return v._tag === "Number" && !Number.isInteger(v.value) ? "decimal" : ({ ">": "op-gt", "<": "op-lt", ">=": "op-ge", "<=": "op-le" } as const)[t.op]
+  if (t.op === "~") return "op-contains"
+  if (v._tag === "Duration") return "duration"
+  if (v._tag === "Number") return !Number.isInteger(v.value) ? "decimal" : v.value < 0 ? "negative" : "number"
+  if (printValue(v).startsWith('"')) return "quoted"
+  if (t.op === "=") return "op-eq"
+  return ONE_OF.some(([f]) => f === t.field) ? "one-of" : "word"
+}
+
+export const queries: Gen<QueryClass, Query> = {
+  name: "query ASTs",
+  classes: QUERY_CLASSES,
+  schema: Query,
+  of: (cls, seed) => {
+    switch (cls) {
+      case "empty": return { terms: [] }
+      case "negated": { const t = termOf(pick(SINGLE, seed), seed); return { terms: [{ ...t, values: [t.values[0]!], negated: true }] } }
+      case "or": return { terms: [multi(seed, 2 + (seed % 2))] }
+      case "and": return { terms: Array.from({ length: 2 + (seed % 2) }, (_, i) => termOf(pick(SINGLE, seed, i), seed + i, i)) }
+      case "precedence": return { terms: [{ ...multi(seed, 2), negated: true }, termOf(pick(SINGLE, seed, 1), seed + 1, 1), ...(seed % 2 === 0 ? [multi(seed + 5, 2, 2)] : [])] }
+      case "deep": return { terms: Array.from({ length: 4 }, (_, i) => ({ ...multi(seed + i, 1 + ((seed + i) % 3), i), negated: (seed + i) % 2 === 0 })) }
+      default: return { terms: [termOf(cls, seed)] }
+    }
+  },
+  classOf: (q) => {
+    if (q.terms.length === 0) return "empty"
+    if (q.terms.length >= 4) return "deep"
+    if (q.terms.length > 1) return q.terms.some((t) => t.negated && t.values.length > 1) ? "precedence" : "and"
+    const t = q.terms[0]!
+    if (t.negated) return "negated"
+    if (t.values.length > 1) return "or"
+    return classOfTerm(t)
+  }
+}
+
+/** Malformed input, by the error it makes: each points at its token. `token` is the text the error is in. */
+export const MALFORMED_CLASSES = [
+  "unknown-field", "not-a-term", "operator", "empty-value", "trailing-comma-inside", "number", "duration", "unknown-value",
+  "one-value", "unterminated", "stray-quote", "after-quote", "negation"
+] as const
+type MalformedClass = typeof MALFORMED_CLASSES[number]
+export interface Malformed { readonly cls: MalformedClass; readonly text: string; readonly token: string }
+
+const BAD: Readonly<Record<MalformedClass, ReadonlyArray<string>>> = {
+  "unknown-field": ["foo:bar", "sttus:defect", "state:1"],
+  "not-a-term": ["order", "123", "@x"],
+  operator: ["type>order", "turn~4", "error:boom", "since>5m", "mode>x"],
+  "empty-value": ["type:,order", "status:ok,,defect"],
+  "trailing-comma-inside": ["type:order,"],
+  number: ["turn>x", "turn:\"4\"", "state.total>ten"],
+  duration: ["since:5", "since:5w", "since:\"5m\""],
+  "unknown-value": ["status:broken", "forked:maybe", "kind:sent"],
+  "one-value": ["turn>1,2", "state.total<=3,4"],
+  unterminated: ["error~\"total", "key:\"abc"],
+  "stray-quote": ["key:ab\"c\"", "type:x\"y\""],
+  "after-quote": ["key:\"a\"b", "error~\"x\"y"],
+  negation: ["-", "- type:order"]
+}
+/** The valid terms a malformed one is put among, before and after it. */
+const AROUND = ["type:order", "status:defect", "-key:a,b", "turn>=3"] as const
+
+export const malformed: Gen<MalformedClass, Malformed> = {
+  name: "malformed queries",
+  classes: MALFORMED_CLASSES,
+  of: (cls, seed) => {
+    const bad = pick(BAD[cls], seed)
+    // (a trailing comma, or a lone `-`, at the very end is a term being typed: they are put before a valid one)
+    const atEnd = seed % 3 === 0 && cls !== "trailing-comma-inside" && bad !== "-" && cls !== "unterminated"
+    const before = seed % 2 === 0 ? [] : [pick(AROUND, seed)]
+    const after = atEnd || cls === "unterminated" ? [] : [pick(AROUND, seed, 1)]
+    const text = [...before, bad, ...after].join(" ")
+    return { cls, text, token: bad }
+  },
+  classOf: (m) => m.cls
 }

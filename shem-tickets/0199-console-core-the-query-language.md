@@ -1,14 +1,14 @@
 ---
 id: 199
 title: "Console core: the query language (C6)"
-state: open
+state: closed
 kind: feature
 area: [console, console-tui]
-assignee: unassigned
+assignee: console-core-query
 created: 2026-12-27
 updated: 2026-12-30
-decisions: [784, 915, 916]
-resolution: null
+decisions: [784, 915, 916, 948]
+resolution: fixed
 closed_by: null
 ---
 
@@ -66,3 +66,15 @@ and `completion`.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-30: built (decision 948). The grammar, printing, canonical text,
+  completion and evaluation are `src/core/query.ts`; the query bar's Logic,
+  its page read and its screen are `src/core/query-bar.ts`. Unit:
+  `test/unit/query.test.ts` and `test/unit/query.properties.test.ts`
+  (generators by class in `test/unit/generators.ts`). Integration:
+  `test/integration/query.test.ts` over the shop; its `served filter` block
+  is `it.todo` until #251. System: `test/system/web/core-query.walk.ts` and
+  `test/system/tui/core-query.frames.ts` on the harness, the walk shared in
+  `test/system/core-query.ts`; #334 adds the pair as a parity scenario.

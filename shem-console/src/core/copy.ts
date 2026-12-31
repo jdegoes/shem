@@ -96,6 +96,56 @@ export const copy = {
     },
     buttons: { close: "Close", create: "Create", call: "Call", submit: "Submit", cancel: "Cancel the call", cancelTimer: "Cancel the timer" }
   },
+  /** The query language (query.ts, C6): its fields' descriptions, its errors, and where a query ran. */
+  query: {
+    fields: {
+      type: "actor type",
+      key: "key: a prefix, or ~ contains",
+      status: "ok, defect, unreadable or held",
+      activity: "active or idle",
+      mode: "the actor's mode",
+      turn: "turn number: turn>40",
+      version: "version of the last stored turn",
+      "attempt.version": "version of the latest attempt",
+      attempt: "unanswered: a defect no later turn answered",
+      check: "a check that fires on it",
+      kind: "a call's kind: submitted, triggered, timed or open",
+      since: "last activity within: since:24h",
+      job: "the actors of a job",
+      result: "a job row's result: ok or failed",
+      forked: "a fork: yes or no",
+      error: "the latest defect's message contains: error~\"text\"",
+      handler: "the latest attempt's method or signal",
+      runner: "the runner that serves it",
+      state: "a path in the state: state.total>100"
+    },
+    error: {
+      at: (column: number, message: string) => `column ${column}: ${message}`,
+      unknownField: (field: string) => `no field ${field}`,
+      notATerm: (token: string) => `${token} is not a term: write field:value`,
+      operator: (field: string, op: string, allowed: ReadonlyArray<string>) => `${field} takes ${allowed.join(" ")}, not ${op}`,
+      emptyValue: (field: string) => `${field} needs a value here`,
+      number: (field: string, got: string) => `${field} compares numbers: ${got} is not one`,
+      duration: (got: string) => `since takes a duration (30s, 5m, 24h, 7d): ${got} is not one`,
+      unknownValue: (field: string, got: string) => `${got} is no ${field}`,
+      oneValue: (op: string) => `${op} compares one value: no commas`,
+      unterminated: "this quote is not closed",
+      strayQuote: "a quote inside a word: quote the whole value",
+      afterQuote: "text after a closing quote: put a space or a comma",
+      negation: "- negates a term: put the term right after it",
+      suggest: (options: ReadonlyArray<string>) => `did you mean ${options.join(" or ")}?`
+    },
+    /** The rows shown while a query has an error: the query before the token in error. */
+    lastValid: "showing the query before the error",
+    count: (n: number) => `${n} match`,
+    /** Where it ran (C6): the provider (S10), or here, over the page loaded. */
+    pageOnly: (loaded: number) => `filtered on this page only: the first ${loaded} loaded; the rest are not read`,
+    pageAll: (loaded: number) => `filtered here, over all ${loaded} loaded: the provider does not filter yet`,
+    provider: "filtered by the provider",
+    unserved: (fields: ReadonlyArray<string>) => `${fields.join(", ")}: not served by this connection yet, so not filtered`,
+    loading: "Reading a page of actors…",
+    empty: "No actor matches this query."
+  },
   /** A command line's mistakes (options.ts), which `process.usage` prints. */
   usage: {
     needsValue: (flag: string) => `${flag} needs a value`,

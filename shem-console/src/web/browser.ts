@@ -8,14 +8,13 @@
 import { Effect, Layer } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { BrowserHost } from "effect/ui/html"
-import { InspectActor } from "../core/actor-detail.ts"
-import { LoadActors } from "../core/actor-list.ts"
 import * as ShemClient from "../core/client.ts"
 import type { ConnectionInfo } from "../core/domain.ts"
 import { frame } from "../core/tokens.ts"
 import { tabSession } from "./sessions.ts"
 import { sseEvents } from "./sse.ts"
 import { WebConsole } from "./views.ts"
+import { coreLayer } from "../core/services.ts"
 
 /** A row of the page's tables is this tall, in pixels (the tokens' row height, which `style.ts` sets). */
 const ROW_PX = frame.row
@@ -33,7 +32,7 @@ const start = async () => {
     { start: session.start, connection: session.connection, note: session.note, width: Math.floor(innerWidth / 8), height: Math.floor(innerHeight / ROW_PX) },
     document.getElementById("console")!
   ).pipe(
-    Layer.provide(Layer.mergeAll(LoadActors.layer, InspectActor.layer).pipe(Layer.provideMerge(client))),
+    Layer.provide(coreLayer.pipe(Layer.provideMerge(client))),
     Layer.provide(AtomRegistry.layer),
     Layer.launch,
     Effect.runFork

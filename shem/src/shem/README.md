@@ -3024,6 +3024,27 @@ shem skill --path                              # the skill for coding agents' fo
     until the job service exists;
   - exits when the `shem console` that started it is gone, even killed.
 
+  The console's lists filter with one query language (ticket 199, C6),
+  parsed, printed, completed and evaluated in its core, so both hosts
+  read a query alike; its canonical text is what saved views, job ids
+  and the agent keep. A term is a field, an operator and a value
+  (`type:order`, `turn>40`, `since:24h`, `key~o-48`,
+  `state.total=""`, `error~"total.toFixed"`); a space is and, a comma
+  is or within a term, and `-` negates the whole term. The fields are
+  `type`, `key`, `status`, `mode`, `turn`, `since`, `activity`,
+  `version`, `attempt.version`, `attempt`, `error`, `handler`, `check`,
+  `kind`, `job`, `result`, `forked`, `runner` and `state.<path>`, each
+  with its operators and values. Completion offers fields and values
+  as you type; an error points at its token by column, and a term not
+  yet finished is no error. Laws: print then parse is the identity,
+  and the canonical text (terms and values sorted, duplicates dropped)
+  is stable. No provider filters yet (ticket 251), so a list reads one
+  page (200 actors at most, with each `inspect` when the query reads
+  state or mode), filters it itself and says so ("filtered on this
+  page only"); fields whose data Shem does not serve yet (status,
+  versions, attempts, checks, jobs, runners) are named as not
+  filtered.
+
   Exit 2 no URL, no module, `--port` without `--web`, a malformed
   `$SHEM_CONSOLE_CONNECTIONS` or `$SHEM_CONSOLE_HOSTED`, half of the
   model's pair, or shem-console not installed; 1 Bun did not start

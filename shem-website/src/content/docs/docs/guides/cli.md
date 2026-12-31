@@ -988,6 +988,76 @@ shem console --web --url http://127.0.0.1:8787
 - The server exits when the `shem console` that started it is gone,
   even killed.
 
+### The query language
+
+The console's lists filter with one query language (C6), the same in
+both hosts, and its canonical text is what saved views, job ids and the
+agent keep. The console's core parses, prints, completes and evaluates
+it; the Actors list (ticket 200) puts it in its query bar.
+
+```text
+type:order status:defect,unreadable -forked:yes
+type:order state.total=""
+turn>40 since:24h key:create:
+handler:pay attempt.version:v14 error~"total.toFixed"
+```
+
+A term is `field`, an operator and a value. A space is and, between
+terms. A comma is or, within one term. A `-` before a term negates the
+whole term, so `-status:ok,held` is neither ok nor held. A value is a
+word, or text in double quotes (`\"` and `\\` inside) when it holds a
+space, a comma or a quote, is empty, or reads as a number or a duration.
+
+| Field | Operators | Values |
+| --- | --- | --- |
+| `type` | `:` | an actor type of the connection |
+| `key` | `:` (a prefix), `~` (contains) | a key |
+| `turn` | `:` `>` `<` `>=` `<=` | a number |
+| `since` | `:` | a duration (`30s`, `5m`, `24h`, `7d`): active within it |
+| `mode` | `:` | the actor's mode |
+| `state.<path>` | `=` (or `:`), `>` `<` `>=` `<=`, `~` | a number, or text |
+| `status` | `:` | `ok`, `defect`, `unreadable`, `held` |
+| `activity` | `:` | `active`, `idle` |
+| `version`, `attempt.version` | `:` | a version |
+| `attempt` | `:` | `unanswered` |
+| `error` | `~` | text in the latest defect's message |
+| `handler` | `:` | the latest attempt's method or signal |
+| `check`, `job`, `runner` | `:` | a check, a job, a runner |
+| `kind` | `:` | `submitted`, `triggered`, `timed`, `open` |
+| `result` | `:` | `ok`, `failed` |
+| `forked` | `:` | `yes`, `no` |
+
+A state path reads into the state, as its Schema encodes it:
+`state.total>100`, `state.lines.0.sku=tea`.
+
+As you type, completion offers the fields where a term starts, and a
+field's values after its operator (the connection's types, a field's
+set), each with how many of the loaded actors it matches. An error names
+its column and puts a caret under the token at fault, with a guess when
+one is close (`no field sttus`, did you mean `status`?). The list goes
+on showing the query before that token. A term not yet finished, such
+as `status:` or `type:order,`, is no error.
+
+Two laws hold for every query, and the console's property tests check
+them over generated queries of every operator, value type and
+connective:
+
+- **print, then parse, is the identity:** a query printed and parsed
+  again is the same query;
+- **the canonical text is one per meaning:** terms and values sorted,
+  duplicates dropped, so `status:unreadable,defect type:order` and
+  `type:order status:defect,unreadable` are one saved view, and the
+  canonical text of a canonical text is itself.
+
+No provider filters a query yet (that comes with server-side queries,
+ticket 251). Until then the console reads one page of actors, at most
+200 across the types the query allows, with each actor's `inspect`
+when the query reads its state or mode, and filters that page itself.
+It says so: "filtered on this page only" (in gold) when the page is not
+every actor. `status`, the versions, attempts, `error`, `handler`,
+checks, jobs, kinds, forks and runners parse and complete, but Shem
+does not serve their data yet, so a list names them as not filtered.
+
 ## Describing a target
 
 `describe` shows one target in full: an actor's method

@@ -17,7 +17,7 @@ import { connectionWord, detailScreen, listScreen, type Table, tailScreen } from
 export const webKeys: HostKeys = {
   down: { key: "ArrowDown" }, up: { key: "ArrowUp" }, j: { key: "j" }, k: { key: "k" }, g: { key: "g" }, G: { key: "G" },
   enter: { key: "Enter" }, escape: { key: "Escape" }, "1": { key: "1" }, "2": { key: "2" }, p: { key: "p" }, n: { key: "n" },
-  R: { key: "R" }, ":": { key: ":" }, q: { key: "q" }
+  R: { key: "R" }, ":": { key: ":" }, q: { key: "q" }, tab: { key: "Tab" }
 }
 
 const table = (h: Html.H<any>, t: Table, label: string) =>

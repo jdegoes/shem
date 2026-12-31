@@ -7,9 +7,10 @@ import { ActorDetailMessage } from "./actor-detail.ts"
 import { ActorListMessage } from "./actor-list.ts"
 import { ConsoleMessage } from "./console.ts"
 import { EventTailMessage } from "./event-tail.ts"
+import { QueryBarMessage } from "./query-bar.ts"
 
 /** The core's key names. `G` is Shift-g. */
-export type Key = "down" | "up" | "j" | "k" | "g" | "G" | "enter" | "escape" | "1" | "2" | "p" | "n" | "R" | ":" | "q"
+export type Key = "down" | "up" | "j" | "k" | "g" | "G" | "enter" | "escape" | "1" | "2" | "p" | "n" | "R" | ":" | "q" | "tab"
 
 export interface Row<Msg> {
   readonly key: Key
@@ -52,6 +53,13 @@ export const tailKeys: ReadonlyArray<Row<EventTailMessage>> = [
   { key: "g", message: EventTailMessage.MovedToEdge({ edge: "first" }) },
   { key: "G", message: EventTailMessage.MovedToEdge({ edge: "last" }) },
   { key: "enter", message: EventTailMessage.RequestedOpen() }
+]
+
+/** The query bar's keys: they act while its field has the focus (every other key is typed into it). */
+export const queryKeys: ReadonlyArray<Row<QueryBarMessage>> = [
+  { key: "tab", message: QueryBarMessage.AcceptedCompletion(), whileTyping: true },
+  { key: "down", message: QueryBarMessage.MovedCompletion({ by: 1 }), whileTyping: true },
+  { key: "up", message: QueryBarMessage.MovedCompletion({ by: -1 }), whileTyping: true }
 ]
 
 export const frameKeys: ReadonlyArray<Row<ConsoleMessage>> = [

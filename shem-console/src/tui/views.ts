@@ -27,7 +27,7 @@ export const tuiKeys: HostKeys = {
   down: { key: "down" }, up: { key: "up" }, j: { key: "j", shift: false }, k: { key: "k", shift: false },
   g: { key: "g", shift: false }, G: { key: "g", shift: true }, enter: { key: "return" }, escape: { key: "escape" },
   "1": { key: "1" }, "2": { key: "2" }, p: { key: "p", shift: false }, n: { key: "n", shift: false },
-  R: { key: "r", shift: true }, ":": { key: ":" }, q: { key: "q", shift: false }
+  R: { key: "r", shift: true }, ":": { key: ":" }, q: { key: "q", shift: false }, tab: { key: "tab" }
 }
 
 /** A tone as the terminal draws it: its palette index, so the user's theme applies (guide, The frame). */

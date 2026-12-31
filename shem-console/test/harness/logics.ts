@@ -12,7 +12,8 @@ import { ActorListLogic } from "../../src/core/actor-list.ts"
 import { ConsoleLogic } from "../../src/core/console.ts"
 import { land } from "../../src/core/routes.ts"
 import { EventTailLogic } from "../../src/core/event-tail.ts"
-import { detailKeys, frameKeys, listKeys, type Row, stateKeys, tailKeys } from "../../src/core/keys.ts"
+import { detailKeys, frameKeys, listKeys, queryKeys, type Row, stateKeys, tailKeys } from "../../src/core/keys.ts"
+import { QueryBarLogic, QueryBarMessage, queryBarScreen } from "../../src/core/query-bar.ts"
 
 export interface Entry {
   readonly name: string
@@ -22,6 +23,10 @@ export interface Entry {
   readonly keys: ReadonlyArray<Row<unknown>>
   /** The Logic's queries, by name, which the bare views print beside its model. */
   readonly queries?: ReadonlyArray<string>
+  /** A text field the bare view shows, bound to the model: its label, its value, and the Message a change sends. */
+  readonly input?: { readonly label: string; readonly value: (model: any) => string; readonly message: (text: string) => unknown }
+  /** The view model a host draws from the model (a core `...Screen` function), which the bare views print too. */
+  readonly screen?: (model: any, props: any) => unknown
 }
 
 const size = (params: Readonly<Record<string, string>>) => ({ rows: Number(params.rows ?? 12), width: Number(params.width ?? 100) })
@@ -35,6 +40,17 @@ export const ENTRIES = [
   {
     name: "EventTail", logic: EventTailLogic, keys: tailKeys,
     props: (p) => ({ scope: { ...(p.actor === undefined ? {} : { actor: p.actor }), ...(p.key === undefined ? {} : { key: p.key }) }, active: true, ...size(p) })
+  },
+  {
+    // (ticket 199: `q` the query it opens with, `types` the connection's, `limit` the most it reads)
+    name: "QueryBar", logic: QueryBarLogic, keys: queryKeys,
+    props: (p) => ({ text: p.q ?? "", types: (p.types ?? "counter,cart").split(","), ...(p.limit === undefined ? {} : { limit: Number(p.limit) }), active: true, ...size(p) }),
+    input: { label: "query", value: (m) => m.text, message: (text) => QueryBarMessage.ChangedText({ text }) },
+    // (compact, so a terminal line holds each field whole: the options' labels, each row's type and turn)
+    screen: (m, props) => {
+      const s = queryBarScreen(m, props, Date.now())
+      return { ...s, completion: s.completion.map((o) => o.label), rows: s.rows.map((r) => `${r.type} ${r.turn}`) }
+    }
   },
   {
     name: "Console", logic: ConsoleLogic, keys: frameKeys.filter((k) => k.key !== "escape"),
