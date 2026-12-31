@@ -14,9 +14,11 @@
 // - stale-wal-taken: a WAL beside no file is not refused, so a fresh store takes it up (case (6): "the store is
 //   refused");
 // - store-not-closed: the store's connections are not closed with its scope, so its WAL stays (case (7): "no WAL files
-//   left");
+//   left"; and case (9), as the store stays usable past its scope);
 // - reads-stale-snapshot: the reads' connection keeps one read transaction open from its first read, so a load reads
-//   that snapshot, not the store's writes since (case (8): "a load right after save").
+//   that snapshot, not the store's writes since (case (8): "a load right after save");
+// - late-use-unguarded: a store used after its scope closed is not refused by name, so a read meets SQLite's "statement
+//   has been finalized" instead (case (9): "a read").
 // On a private copy of the package (test/mutant-run.mjs): a control first, the check unmutated; a crash, a timeout or
 // no verdict is a harness error. Run after `npm run build`: node test/sqlite-store-shared-mutants.mjs [log dir]. Exits 1
 // when one is not caught or does not apply, 2 when the control fails.
@@ -34,7 +36,8 @@ const targets = {
   read: { test: "dist/test/sqlite-store-shared.js", check: "a load waits for a connection rebuilding the WAL's index, and fails at 500 ms while it is still held", style: "tap" },
   stale: { test: "dist/test/sqlite-store-shared.js", check: "a store whose file is gone but whose WAL files are left is refused, naming them, and nothing is made or deleted", style: "tap" },
   closed: { test: "dist/test/sqlite-store-shared.js", check: "a store closed with its scope leaves its file in WAL mode, with no WAL beside it, and its entries in it", style: "tap" },
-  ryw: { test: "dist/test/sqlite-store-shared.js", check: "a load right after a save returns what it saved, while another process holds the write lock", style: "tap" }
+  ryw: { test: "dist/test/sqlite-store-shared.js", check: "a load right after a save returns what it saved, while another process holds the write lock", style: "tap" },
+  late: { test: "dist/test/sqlite-store-shared.js", check: "a store used after its scope closed is refused, naming that, for a read, a write, and a write's effect run late", style: "tap" }
 }
 const readWait = "r.exec(`pragma busy_timeout = ${sqliteTesting()?.readWait?.() ?? SQLITE_READ_WAIT}`);"
 const mutants = [
@@ -45,6 +48,7 @@ const mutants = [
   { name: "read-wait-unbounded", target: "read", file: launch, edits: [[readWait, 'r.exec("pragma busy_timeout = 5000");']], expect: "held past the bound, the load fails" },
   { name: "stale-wal-taken", target: "stale", file: launch, edits: [["if (stale.length > 0)", "if (false)"]], expect: "the store is refused" },
   { name: "store-not-closed", target: "closed", file: launch, edits: [["if (db.isOpen)\n        db.close();", "void db;"]], expect: "no WAL files left" },
+  { name: "late-use-unguarded", target: "late", file: launch, edits: [["const usable = () => { if (!w.isOpen)", "const usable = () => { if (false)"]], expect: "a read" },
   { name: "reads-stale-snapshot", target: "ryw", file: launch, edits: [[readWait, readWait + ' r.exec("begin");']], expect: "a load right after save" }
 ]
 // (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
@@ -55,7 +59,8 @@ const EXACT = {
   "read-no-wait": ["a load waits for a connection rebuilding the WAL's index, and fails at 500 ms while it is still held"],
   "read-wait-unbounded": ["a load waits for a connection rebuilding the WAL's index, and fails at 500 ms while it is still held"],
   "stale-wal-taken": ["a store whose file is gone but whose WAL files are left is refused, naming them, and nothing is made or deleted"],
-  "store-not-closed": ["a store closed with its scope leaves its file in WAL mode, with no WAL beside it, and its entries in it"],
+  "store-not-closed": ["a store closed with its scope leaves its file in WAL mode, with no WAL beside it, and its entries in it", "a store used after its scope closed is refused, naming that, for a read, a write, and a write's effect run late"],
+  "late-use-unguarded": ["a store used after its scope closed is refused, naming that, for a read, a write, and a write's effect run late"],
   "reads-stale-snapshot": ["a load right after a save returns what it saved, while another process holds the write lock", "a load waits for a connection rebuilding the WAL's index, and fails at 500 ms while it is still held", "two processes each reading then writing one entry, past another's write lock, both finish and lose no write", "while another process holds the write lock, saves and loads go on and the event loop never waits on it"]
 }
 process.exit(runBatch({ exact: EXACT, title: "sqlite-store-shared", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

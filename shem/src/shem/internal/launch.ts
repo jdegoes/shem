@@ -689,7 +689,17 @@ export const sqliteStore = (path: string): Layer.Layer<Store> => Layer.effect(St
   const insertIfAbsent = yield* writing("insert into shem_actors (id, snapshot, created, active) values (?, ?, ?, ?) on conflict(id) do nothing")
   const updateIf = yield* writing("update shem_actors set snapshot = ?, active = ? where id = ? and snapshot = ?")
   const deleteIf = yield* writing("delete from shem_actors where id = ? and snapshot = ?")
-  const store: StoreService = {
+  // (a store closes its connections with its scope: one used after that, built with `Effect.provide` around a read of
+  // it say, is refused naming that, at the call and again as its effect runs, not with SQLite's "statement has been
+  // finalized")
+  const usable = () => { if (!w.isOpen) throw new Error(`the SQLite store ${path} was used after its scope closed: build it in the scope it is used in (Layer.build, or Layer.buildWithScope), not with Effect.provide around a read of it`) }
+  const guarded = <F extends (...a: Array<any>) => unknown>(f: F): F => ((...a: Array<unknown>) => {
+    usable()
+    const out = f(...a)
+    return Effect.isEffect(out) ? Effect.andThen(Effect.sync(usable), out) : out
+  }) as F
+  const guardAll = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === "function" ? guarded(v as (...a: Array<any>) => unknown) : v])) as T
+  const store: StoreService = guardAll({
     file: path,
     save: (id, snap) => Effect.suspend(() => { const now = Date.now(); return Effect.asVoid(run(put, id, snap, now, now)) }),
     remove: (id) => Effect.asVoid(run(del, id)),
@@ -703,7 +713,7 @@ export const sqliteStore = (path: string): Layer.Layer<Store> => Layer.effect(St
     ids: () => (all.all() as Array<{ id: string }>).map((r) => r.id),
     saveClients: (json) => Effect.asVoid(run(putClients, json)),
     loadClients: () => (getClients.get() as { v?: string } | undefined)?.v,
-    receipts: {
+    receipts: guardAll({
       save: (handle, record, until) => Effect.asVoid(run(putReceipt, handle, until ?? null, record)),
       load: (handle) => (getReceipt.get(handle) as { record?: string } | undefined)?.record,
       remove: (handle) => Effect.asVoid(run(delReceipt, handle)),
@@ -711,8 +721,8 @@ export const sqliteStore = (path: string): Layer.Layer<Store> => Layer.effect(St
       removeDue: (now, limit) => Effect.map(run(dueReceipts, now, limit), (r) => Number(r.changes)),
       next: () => { const m = (nextReceipt.get() as { m: number | null } | undefined)?.m; return m === null || m === undefined ? undefined : m },
       ended: (now) => (endedReceipts.all(now) as Array<{ handle: string; record: string }>).map((r) => [r.handle, r.record] as const)
-    }
-  }
+    } satisfies NonNullable<StoreService["receipts"]>)
+  } satisfies StoreService)
   return store
 }))
 

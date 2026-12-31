@@ -49,7 +49,11 @@ pages, and its reads are single statements, so no reader starves the
 checkpoint. A read after a write has completed sees that write.
 
 The store's connections close with its scope, and closing removes the
-`-wal` and `-shm` files beside the file. A crash leaves them, and the
+`-wal` and `-shm` files beside the file. Build the store in the scope
+you use it in, with `Layer.build` or by providing its layer to the code
+that uses it. A store handed out of its scope, say by `Effect.provide`
+around a read of the service, refuses every call after the scope
+closes, saying it "was used after its scope closed". A crash leaves them, and the
 next open takes them up, so nothing committed is lost. A store whose
 file is gone while its `-wal` or `-shm` file is still there is refused,
 naming them, because a fresh file would take up the old entries. If you

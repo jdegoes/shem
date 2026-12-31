@@ -1030,7 +1030,12 @@ while its own write to that entry is still waiting.
 
 The store's connections close with its scope, and the last connection
 to a file copies the WAL into it and deletes the `-wal` and `-shm`
-files. A process that ends without closing the store (a crash, `kill
+files. So build the store in the scope it is used in (`Layer.build`,
+or a layer provided to the code that uses it), not with
+`Effect.provide` around a read of the service that hands the store
+out of its scope: a store used after its scope closed is refused, each
+call failing with "the SQLite store … was used after its scope
+closed". A process that ends without closing the store (a crash, `kill
 -9`) leaves them beside the file, and the next store to open it takes
 them up: nothing committed is lost. Since SQLite does not tie a WAL to
 its file, a WAL left beside no file is refused: a store whose file is

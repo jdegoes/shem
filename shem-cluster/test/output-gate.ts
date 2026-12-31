@@ -39,7 +39,7 @@ import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { Duration, Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
+import { Context, Duration, Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { TestRunner } from "effect/cluster"
 import { Actor, Call, Method, ShemProvider, Timer } from "shem"
@@ -411,7 +411,8 @@ const refusedOn = (where: Where, who: "effect" | "actor", late: boolean) => sile
   const dir = where === "SQLite" ? tempDir(join(tmpdir(), "shem-cluster-og-")) : undefined
   if (dir !== undefined) yield* Effect.addFinalizer(() => Effect.sync(() => { rmSync(dir, { recursive: true, force: true }) }))
   const inner = dir === undefined ? storeOf().store
-    : yield* Effect.service(ShemProvider.Store).pipe(Effect.provide(ShemProvider.sqliteStore(join(dir, "shem.db")) as Layer.Layer<ShemProvider.Store>))
+    // (built in this case's scope, which it is used in: a store closes with its scope)
+    : Context.get(yield* Layer.build(ShemProvider.sqliteStore(join(dir, "shem.db")) as Layer.Layer<ShemProvider.Store>), ShemProvider.Store)
   const { st, store } = refusingOnce(inner, who === "effect" ? isKey("ogrelay/", "one") : isKey("ogsink/", "one"), late)
   const platform = where === "Cluster" ? ShemCluster.provider.pipe(Layer.provide(TestRunner.layer)) : ShemProvider.persistent
   const ctx = yield* Layer.build(ShemProvider.host(relay, sink, rec).pipe(Layer.provideMerge(platform as Layer.Layer<ShemProvider.ShemProvider, never, ShemProvider.Store>), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet)) as unknown as Layer.Layer<never>)
@@ -434,7 +435,8 @@ const refusedLong = (where: Where) => silently(Effect.scoped(Effect.gen(function
   const dir = where === "SQLite" ? tempDir(join(tmpdir(), "shem-cluster-og-")) : undefined
   if (dir !== undefined) yield* Effect.addFinalizer(() => Effect.sync(() => { rmSync(dir, { recursive: true, force: true }) }))
   const inner = dir === undefined ? storeOf().store
-    : yield* Effect.service(ShemProvider.Store).pipe(Effect.provide(ShemProvider.sqliteStore(join(dir, "shem.db")) as Layer.Layer<ShemProvider.Store>))
+    // (built in this case's scope, which it is used in: a store closes with its scope)
+    : Context.get(yield* Layer.build(ShemProvider.sqliteStore(join(dir, "shem.db")) as Layer.Layer<ShemProvider.Store>), ShemProvider.Store)
   // (recorded: when the store last did anything, for the hang guard; each refusal of the relay's turn, and its first
   // save once the store recovered, for the delays, judged after the fact)
   let refusing = false, active = performance.now(), step = "the provider's start"

@@ -241,3 +241,10 @@ lock, as the guide says.
   first saver met it, at least 6000": a timer may end a millisecond
   before `Date.now()` says it is due. The case now sleeps again until the
   hold has passed, and `store-not-closed`'s set is the closed case alone.
+- 2026-12-31 (on main, after 835eb4c68): Cluster's output-gate failed CU
+  and all four CP checks, "statement has been finalized", and passed
+  alone on 304's parent. Its two SQLite cases built the store with
+  `Effect.provide` around a read of it, so they used it after its scope
+  had closed its connections. They now build it in the case's scope,
+  and the store refuses a call after its scope by name (decision 1053):
+  case (9), mutant `late-use-unguarded`.

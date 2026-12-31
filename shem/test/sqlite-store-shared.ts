@@ -27,9 +27,10 @@
  * taken up. Case (7): a store closed with its scope leaves no WAL beside its file, and its file is in WAL mode. Case (8):
  * read-your-writes, on the store's two connections: a load right after a save's (or a remove's) Effect completes, while
  * another process holds the write lock the save waits for, returns it. Case (5) needs `python3`, a test-only
- * prerequisite: missing, the check fails, naming it.
+ * prerequisite: missing, the check fails, naming it. Case (9): a store used after its scope closed is refused,
+ * naming that (Cluster's output-gate had built its store with Effect.provide around a read of it).
  * Mutants (`sqlite-store-shared-mutants.mjs`): busy-not-retried (2), retry-gives-up-at-5s (2), write-waits-in-sqlite (4), read-no-wait and
- * read-wait-unbounded (5), stale-wal-taken (6), store-not-closed (7), reads-stale-snapshot (8).
+ * read-wait-unbounded (5), stale-wal-taken (6), store-not-closed (7), reads-stale-snapshot (8), late-use-unguarded (9).
  *
  * Prints `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
  */
@@ -41,7 +42,7 @@ import { join } from "node:path"
 import { monitorEventLoopDelay } from "node:perf_hooks"
 import { DatabaseSync } from "node:sqlite"
 import { pathToFileURL } from "node:url"
-import { type Context, Effect, Exit, Fiber } from "effect"
+import { Cause, type Context, Effect, Exit, Fiber } from "effect"
 import { ShemProvider } from "../src/shem/index.js"
 import { guardUnfinished } from "./unfinished.js"
 
@@ -372,6 +373,19 @@ process.exit(0)`)
       yield* exited(holder)
       assert.equal(gone, undefined, "a load right after a remove finds nothing")
     })), Effect.sync(() => { delete g[key] }))
+  }))
+  // (9) a store used after its scope closed (built with Effect.provide around a read of it, as Cluster's output-gate
+  // once did) is refused naming that: a read, a write made after, and a write's effect made before and run after
+  yield* check("a store used after its scope closed is refused, naming that, for a read, a write, and a write's effect run late", Effect.gen(function* () {
+    const file = join(dir, "late.db")
+    let early!: Effect.Effect<void, unknown>
+    const store = yield* withStore(file, (s) => Effect.sync(() => { early = s.save("early", "1"); return s }))
+    const words = /was used after its scope closed/
+    assert.throws(() => store.load("x"), words, "a read")
+    const write = yield* Effect.exit(Effect.suspend(() => store.save("x", "1")))
+    assert.ok(Exit.isFailure(write) && words.test(String(Cause.squash(write.cause))), `a write: ${String(write)}`)
+    const late = yield* Effect.exit(early)
+    assert.ok(Exit.isFailure(late) && words.test(String(Cause.squash(late.cause))), `a write's effect run late: ${String(late)}`)
   }))
 })
 await Effect.runPromise(Effect.ensuring(program, Effect.sync(() => rmSync(dir, { recursive: true, force: true }))))
