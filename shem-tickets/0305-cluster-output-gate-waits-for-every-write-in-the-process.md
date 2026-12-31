@@ -1,14 +1,14 @@
 ---
 id: 305
 title: "Cluster: the output gate makes every send wait for every write in flight in the process, not only the writes it causally follows"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster]
-assignee: agent-ae3e45c1ff0b4a32a (after ticket 287)
+assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-31
 decisions: [434, 481, 801, 821]
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -133,3 +133,57 @@ Taken up after ticket 287 (coordinator, 2026-12-28):
 - Ticket 111's turn-is-one-commit checks, ticket 113's no-stale-wake and
   decision 821's run-count checks still pass.
 - The guide's Cluster notes and the website say what a send waits for.
+
+## Log
+
+- 2026-12-31: on branch t305 (agent ae3e45). The process-wide set
+  `inflight` is gone. Each gate gives `before()`: its own writes in
+  flight and the waiting writes its turns read (`depend`), awaited and
+  never failing, as `writesBefore` did. `writesBefore(gate)` takes the
+  sending flow's gate: `ordered`, `dispatch` (its `DeliverLater` and
+  on-time `Fire` too), `send`, `handover`, `handedOut`, `wakeRoom`,
+  `wakeApplied` and `wakeRead` take it, `base` by default. Each send
+  site, and what it follows:
+  - an actor's turn: its outbox flush, its refusals and its
+    `wakeApplied` and `wakeRead` after the commit pass the actor's gate.
+    The flush already waited for `settled`.
+  - `ShemFn`: its answers to the caller and listeners, `Detach`,
+    `Heard`, its `Settle` handover and the `wakeApplied` after its
+    `~applied/` mark pass its gate.
+  - `ShemCall`: `Settle`, the forwarded invocation and interrupt, the
+    element `Send` and `Done` relays, an element's `stop`, and
+    `markLeft`'s `wakeRoom` pass its gate.
+  - From outside any entity (a client's `Open`, `Done`, `Send`, a
+    creation, a submit, a trigger, `readSome`'s wake), the provider's
+    own gate, `base`. Creation, submit and trigger already wait for
+    their own writes (`made`). `readSome`'s wake needs its own
+    `~read/` write, a `base` write, so it keeps `base`.
+  - The function table's gate issues no writes (it awaits its saves),
+    so nothing changes there.
+
+  Decision 801 item 3 (no stale wake): the wake after a function's
+  `~applied/` mark needs that mark, a write of the same `ShemFn` gate,
+  issued just before the wake; it passes that gate, so it still
+  follows the mark. Decision 821 (no send before a run's count is
+  written) no longer relies on `writesBefore`: `whenCounted` awaits the
+  count itself. Order per destination is unchanged: `ordered` still
+  chains each send behind the previous one to the same place, so B's
+  send to a destination A also sends to still waits behind A's (CG-9
+  gives them different destinations). What a provider read through its
+  own store (`wakeApplied`'s, `wakeRead`'s marks) may now see another
+  gate's waiting write without waiting on it; the worst case seen is a
+  wake its receiver checks again (inference, from the code).
+
+  The test: `test/output-gate.ts` CG-9 holds relay `a`'s snapshot write
+  and calls relay `b`, which calls the sink. `b`'s call must answer
+  within 2 s while `a`'s write waits, and `a`'s caller hears nothing
+  until it is made. Offline, the CG checks all pass. With the mutant
+  `gate-process-wide` (`test/output-gate-mutants.mjs`: every gate's
+  `before` waits for every gate's writes, as before), CG-9 fails in its
+  words: "b's call of the sink did not answer within 2000 ms while a's
+  write was held: a send of b waited on a's write". It lands through a
+  locked verdict with Cluster's npm test, whose run-count,
+  turn-one-commit and no-stale-wake checks must pass.
+- 2026-12-31: closed by its landing (agent ae3e45), whose locked
+  verdict runs Cluster's npm test (gate-process-wide caught by CG-9)
+  and properties, core's npm test and the website.

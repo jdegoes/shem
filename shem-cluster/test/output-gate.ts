@@ -28,6 +28,8 @@
  *   heard by Effect code (the relay's own turn refused) or by an actor (the sink's turn of the relay's request
  *   refused): on each the turn runs again and its caller hears the saved run, its request applied once, the same on all
  *   three (memory and SQLite ended the call interrupted while Cluster delivered it again, decision 481).
+ * - CG-9: a held write of one actor holds no send of another actor (ticket 305): each send waits for its own entity's
+ *   gate, not for every write in the process.
  * Each check runs in a process of its own, killed past 10 s (CU: past its derived waits and the hang guard). Prints `ok - <name>` or `not ok - <name>`; any failure
  * exits non-zero.
  */
@@ -507,6 +509,39 @@ const cp = (who: "effect" | "actor", late: boolean) => Effect.gen(function* () {
   for (const [where, o] of seen) assert.deepEqual(o, { heard: 7, total: 7, next: 3 }, `${where}: ${JSON.stringify(o)} (all: ${JSON.stringify(seen)})`)
 })
 
+// ---------------------------------------------------------------- CG-9
+/** Ticket 305: a held write of one actor holds no send of another. Relay `a`'s snapshot write held, relay `b`'s call of
+ *  the sink (its request out, the sink's reply back, its own answer to its caller: sends of other entities' gates)
+ *  answers within PROMPT while `a`'s write still waits, and `a`'s own caller hears nothing until it is made. When the
+ *  gate was process-wide (every send waited for every write in flight in the process), `b` waited on `a`'s write. */
+const PROMPT = 2_000
+const cg9 = silently(Effect.scoped(Effect.gen(function* () {
+  const { m, st, store } = storeOf()
+  const env = yield* provider(store)
+  const a = Actor.client(Relay)({ r: "a" }), b = Actor.client(Relay)({ r: "b" }), s = Actor.client(Sink)({ s: "one" })
+  assert.equal(yield* env.run(a.bump({ n: 1 })), 1)
+  assert.equal(yield* env.run(b.bump({ n: 1 })), 1)
+  assert.equal(yield* env.run(s.total()), 0)
+  const selfA = [...m.keys()].find(isKey("ogrelay/", "a"))!
+  st.hold = (k) => k === selfA
+  const held = yield* Effect.forkDetach(env.run(a.bump({ n: 1 })))
+  yield* until(() => st.held.length === 1, "a's held save")
+  // (b's call forked and looked at, never interrupted: a call held at the gate is not cut, only judged late)
+  const pass = yield* Effect.forkDetach(env.run(b.pass({ n: 5 })))
+  const end = Date.now() + PROMPT
+  while (running(pass) && Date.now() < end) yield* Effect.sleep(5)
+  const late = running(pass), heldEarly = !running(held)
+  // (a's write let go before any verdict, so a failing check still closes its provider, which waits for that write)
+  st.held.shift()!.release("made")
+  assert.ok(!late, `b's call of the sink did not answer within ${PROMPT} ms while a's write was held: a send of b waited on a's write`)
+  const passed = yield* Fiber.await(pass)
+  assert.ok(Exit.isSuccess(passed) && passed.value === 5, `b's call answered ${String(passed)}, not 5`)
+  assert.ok(!heldEarly, "a's caller heard its turn while its write was still held")
+  const exit = yield* Fiber.await(held)
+  assert.ok(Exit.isSuccess(exit) && exit.value === 2, `a's turn answered ${String(exit)}, not 2, once its write was made`)
+  assert.equal(yield* env.run(s.total()), 5, "b's request was applied other than once")
+})))
+
 const checks: ReadonlyArray<readonly [string, Effect.Effect<void, unknown, never>, number?]> = [
   ["CG-2 a suspended save that dies refuses the turn, nothing of it out; it runs again, its caller hearing the saved run", refused("die")],
   ["CG-3 a suspended save refused by a typed failure (Fenced) refuses the turn alike; it runs again, heard once", refused("fenced")],
@@ -518,6 +553,7 @@ const checks: ReadonlyArray<readonly [string, Effect.Effect<void, unknown, never
   ["CG-8 hosting a type wakes no stored actor whose snapshot is still waiting to be written", cg8("stored")],
   ["CG-7 a lease renewal the store refuses late is renewed again, the lease not taken for lost", cg7],
   ["CG-6 a turn that reads another gate's waiting write waits on it, and runs again on what the store holds if it is refused", cg6],
+  ["CG-9 a held write of one actor holds no send of another: its calls answer while that write waits (ticket 305)", cg9],
   ["CU memory, SQLite and Cluster alike: a turn the store keeps refusing: its caller hears Unavailable (StoreRefused, ran) at RefusedTurnWait, still tried, applied once the store recovers", cu, cuLimit()],
   ...(["effect", "actor"] as const).flatMap((who) => ([false, true] as const).map((late) =>
     [`CP memory, SQLite and Cluster alike: a turn refused ${late ? "late" : "at once"}, heard by ${who === "effect" ? "Effect code" : "an actor"}, runs again and its caller hears the saved run`, cp(who, late)] as const))

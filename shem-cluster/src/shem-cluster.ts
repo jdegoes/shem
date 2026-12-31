@@ -834,7 +834,10 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    * The output gate over the store's writes. The provider writes from synchronous code (a turn's bookkeeping, a record's
    * head), and a write to a busy store waits (the SQLite store waits for another process's write lock without blocking,
    * `storeWrite`): `issue` starts it at once, and whatever depends on it waits for it. Every send to the cluster waits
-   * for the writes issued before it (`ordered`), an actor's sends for its snapshot (`deliver`), and every message an
+   * for the writes its own gate issued before it, and the waiting writes that gate's turns read (`ordered`, given the
+   * sending entity's gate, or `base` from outside any entity): never another entity's, so a slow write of one actor
+   * holds no send of another (ticket 305, decision 434's per-entity gate). An actor's sends wait for its snapshot
+   * (`deliver`), and every message an
    * entity handles is answered once its writes are made (`behind`). A write that completes at once (the memory
    * store's always do) is done with as it returns; refused at once, it throws, as before. One refused later (`Fenced`)
    * fails what waits on its entity's gate (`sticky`), as its throw failed the message: nothing it would have let out
@@ -843,7 +846,6 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    * only once it is made (`made`), failing as it would have failed at once if it is refused. (Waiting for the writes
    * before it, `writesBefore`, orders a send; it never failed, so a send whose own write was refused went all the same.)
    */
-  const inflight = new Set<Fiber.Fiber<void, unknown>>()
   const gateOf = (sticky: boolean) => {
     const mine = new Set<Fiber.Fiber<void, unknown>>()
     const reads = new Set<Fiber.Fiber<void, unknown>>()
@@ -856,9 +858,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         const fiber = Effect.runFork(write)
         const exit = fiber.pollUnsafe()
         if (exit !== undefined) { if (Exit.isFailure(exit)) throw Cause.squash(exit.cause); return undefined }
-        mine.add(fiber); inflight.add(fiber)
+        mine.add(fiber)
         fiber.addObserver((x) => {
-          mine.delete(fiber); inflight.delete(fiber)
+          mine.delete(fiber)
           if (Exit.isSuccess(x)) return
           const error = Cause.squash(x.cause)
           if (sticky) refusal ??= { error }
@@ -874,9 +876,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         const fiber = Effect.runFork(waiting)
         const exit = fiber.pollUnsafe()
         if (exit !== undefined) { if (Exit.isFailure(exit) && sticky) refusal ??= { error: Cause.squash(exit.cause) }; return }
-        mine.add(fiber); inflight.add(fiber); reads.add(fiber)
+        mine.add(fiber); reads.add(fiber)
         fiber.addObserver((x) => {
-          mine.delete(fiber); inflight.delete(fiber); reads.delete(fiber)
+          mine.delete(fiber); reads.delete(fiber)
           if (Exit.isFailure(x) && sticky) refusal ??= { error: Cause.squash(x.cause) }
         })
       },
@@ -884,6 +886,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
        *  gate: what a turn writes is issued after it, so a turn refused for what it read writes nothing. */
       read: Effect.suspend(() => Effect.andThen(reads.size === 0 ? Effect.void : Fiber.awaitAll([...reads]),
         Effect.suspend(() => refusal !== undefined ? Effect.die(refusal.error) : Effect.void))) as Effect.Effect<void>,
+      /** Once every write issued so far and every waiting write read (`depend`) has ended, refused or not: what a send
+       *  of this gate waits for (`writesBefore`), and never fails. */
+      before: (): Effect.Effect<void> | undefined => mine.size === 0 ? undefined : Effect.asVoid(Fiber.awaitAll([...mine])),
       /** Once every write issued so far has been made; dies with the first refused, on an entity's gate. */
       settled: Effect.suspend(() => Effect.andThen(mine.size === 0 ? Effect.void : Fiber.awaitAll([...mine]),
         Effect.suspend(() => refusal !== undefined ? Effect.die(refusal.error) : Effect.void))) as Effect.Effect<void>
@@ -907,8 +912,10 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     const waiting = writes.filter((w) => w !== undefined)
     return waiting.length === 0 ? Effect.void : Effect.catchCause(Effect.asVoid(Effect.all(waiting)), (cause) => Effect.andThen(Effect.sync(undo), Effect.die(Cause.squash(cause))))
   }
-  /** Once the writes in flight now have completed (what a send waits for). */
-  const writesBefore = (): Effect.Effect<void> | undefined => inflight.size === 0 ? undefined : Effect.asVoid(Fiber.awaitAll([...inflight]))
+  /** Once the writes in flight now of the sending flow's gate have ended (what a send waits for): an entity's own writes
+   *  and the waiting writes its turns read (`depend`), or, from outside any entity, the provider's own (`base`). Never
+   *  another entity's: a slow write of actor A does not hold a send of B (ticket 305, decision 434's per-entity gate). */
+  const writesBefore = (gate: Gate): Effect.Effect<void> | undefined => gate.before()
   /** An entity's handlers, each answered once the writes it issued are made. A turn the runner's close refuses (one of
    *  its writes given up at the close's deadline, `CloseGaveUp`) never ends, as a stopped provider's turns do
    *  (`Effect.never`): Effect Cluster's drain cuts it off, at once for a request interrupted on termination and at its
@@ -1128,10 +1135,10 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   // element it counts; the run's `Run` then stays unanswered, and is run again (decision 462, 411). Kept going, the end
   // could be saved without its element, and its receiver, holding it for that element, waited for ever.) An actor's
   // outbox keeps one per destination (`flush`), its give-up told (`stalled`), so the actor sends the rest again.
-  const ordered = (to: string, send: Effect.Effect<void, unknown>, done?: () => void, once = false, chain?: Chain): void => {
+  const ordered = (to: string, send: Effect.Effect<void, unknown>, done?: () => void, once = false, chain?: Chain, gate: Gate = base): void => {
     const previous = tails.get(to)
     const holder: { fiber?: Fiber.Fiber<void>; over?: boolean } = {}
-    const before = writesBefore()
+    const before = writesBefore(gate)
     const attempt = once ? send : chain === undefined ? retrying(send)
       : Effect.onExit(retrying(send), (exit) => Effect.sync(() => { if (Exit.isFailure(exit) && !chain.gaveUp) { chain.gaveUp = true; chain.stalled?.() } }))
     const sent = Effect.suspend(() => chain?.gaveUp ? Effect.void : Effect.ignore(Effect.tap(attempt, () => Effect.sync(() => done?.()))))
@@ -1146,9 +1153,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   /** Clients of actor entities this process does not host (to wake one whose wire waits for room, `Room`). */
   const roomClients = new Map<string, (key: string) => { readonly Room: Sender }>()
   /** Tell the actor `actor`/`key` that room may have come for a caller (`token`: the wait, its `Room`'s id). */
-  const wakeRoom = (actor: string, key: string, token: string): void => {
+  const wakeRoom = (actor: string, key: string, token: string, gate: Gate = base): void => {
     const hostedClient = clients.get(actor)
-    const send = (c: (key: string) => { readonly Room: Sender }) => ordered(`a:${actor}/${key}`, c(key).Room(new Envelope({ p: PROTOCOL, id: `room:${token}`, wire: "{}" }) as never, { discard: true } as never) as Effect.Effect<void, unknown>)
+    const send = (c: (key: string) => { readonly Room: Sender }) => ordered(`a:${actor}/${key}`, c(key).Room(new Envelope({ p: PROTOCOL, id: `room:${token}`, wire: "{}" }) as never, { discard: true } as never) as Effect.Effect<void, unknown>, undefined, false, undefined, gate)
     if (hostedClient !== undefined) return send(hostedClient as never)
     const known = roomClients.get(actor)
     if (known !== undefined) return send(known)
@@ -1177,7 +1184,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    */
   // (the persisted send of a timer or of a call triggered at a time: its fiber, given back, so `triggerAt` answers once it is saved)
   // (`chain`: a function run's answers, `ordered`)
-  const dispatch = (o: Out, from: string, done?: () => void, applied = false, once = false, chain?: Chain): Fiber.Fiber<void> | void => {
+  const dispatch = (o: Out, from: string, done?: () => void, applied = false, once = false, chain?: Chain, gate: Gate = base): Fiber.Fiber<void> | void => {
     const { to, wire } = o
     const json = JSON.stringify(wire)
     if (o.at !== undefined) {
@@ -1192,7 +1199,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         // (`done` only once it is saved: one cut off by a stop, or refused, is not handed over, pass 124)
         const later = c(key).DeliverLater(new Later({ p: PROTOCOL, id: o.id, wire: json, at: DateTime.makeUnsafe(at) }) as never, { discard: true }) as Effect.Effect<void, unknown>
         // (after the writes before it, as every send: `ordered`)
-        const before = writesBefore() ?? Effect.void
+        const before = writesBefore(gate) ?? Effect.void
         const persisted = run(Effect.andThen(before, Effect.ignore(Effect.tap(once ? later : retrying(later), () => Effect.sync(() => done?.())))))
         const sleep = wire.t === "end" && wire.toCaller ? `${to.actor}/${key}|${wire.handle}` : undefined
         // (kept by its sleep until it ends, so an interrupted sleep stops it; one already due may end before `onTime`
@@ -1214,24 +1221,24 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         const c = clients.get(to.actor)
         if (!c) { defect(`no actor type ${to.actor} is hosted here`); return done?.() }
         const envelope = new Envelope({ p: PROTOCOL, id: o.id, wire: json }) as never
-        return ordered(`a:${to.actor}/${key}`, applied ? (c(key).Deliver as (p: never) => Effect.Effect<void, unknown>)(envelope) : c(key).Deliver(envelope, { discard: true }), done, once, chain)
+        return ordered(`a:${to.actor}/${key}`, applied ? (c(key).Deliver as (p: never) => Effect.Effect<void, unknown>)(envelope) : c(key).Deliver(envelope, { discard: true }), done, once, chain, gate)
       }
       case "client":
-        return ordered(`c:${to.id}`, callClient(to.id).Complete(new Envelope({ p: PROTOCOL, id: o.id, wire: json }), { discard: true }), done, false, chain)
+        return ordered(`c:${to.id}`, callClient(to.id).Complete(new Envelope({ p: PROTOCOL, id: o.id, wire: json }), { discard: true }), done, false, chain, gate)
       case "function": {
         if (wire.t !== "call" && wire.t !== "element" && wire.t !== "end") return done?.()
         const entity = `${from}|${wire.handle}`
         // a call's id is its entity's: sent again (a restored actor's recovery), it is the same message
         return ordered(`f:${entity}`, wire.t === "call"
           ? fnClient(entity).Run(new Envelope({ p: PROTOCOL, id: `call:${entity}`, wire: json }), { discard: true })
-          : fnClient(entity).Input(new Envelope({ p: PROTOCOL, id: o.id, wire: json }), { discard: true }), done, false, chain)
+          : fnClient(entity).Input(new Envelope({ p: PROTOCOL, id: o.id, wire: json }), { discard: true }), done, false, chain, gate)
       }
       case "void": return done?.()
     }
   }
   /** A wire from outside any entity (a client's call, a creation, a trigger). */
-  const send = (to: Address, wire: Wire, at?: number, applied = false, done?: () => void, once = false): Fiber.Fiber<void> | void =>
-    dispatch(at === undefined ? { id: Idempotency.fresh(), to, wire } : { id: Idempotency.fresh(), to, wire, at }, "-", done, applied, once)
+  const send = (to: Address, wire: Wire, at?: number, applied = false, done?: () => void, once = false, gate: Gate = base): Fiber.Fiber<void> | void =>
+    dispatch(at === undefined ? { id: Idempotency.fresh(), to, wire } : { id: Idempotency.fresh(), to, wire, at }, "-", done, applied, once, undefined, gate)
   /**
    * An acknowledging send from outside (a creation, a trigger, a triggerAt, a submit): `go` sends it, with the callback
    * to run once it is handed over (applied, or saved in the message storage); `after` waits for that. It answers only if
@@ -1246,17 +1253,17 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
 
   /** Hand a send to the cluster after what this process sent to `to` before: done once it is handed over; never, once
    *  the provider stops (the send was cut off, or will be). */
-  const handover = (to: string, send: Effect.Effect<void, unknown>): Effect.Effect<void> => Effect.suspend(() => {
+  const handover = (to: string, send: Effect.Effect<void, unknown>, gate: Gate = base): Effect.Effect<void> => Effect.suspend(() => {
     if (stopped) return Effect.never
     const d = Deferred.makeUnsafe<void>()
-    ordered(to, send, () => { Deferred.doneUnsafe(d, Effect.void) })
+    ordered(to, send, () => { Deferred.doneUnsafe(d, Effect.void) }, false, undefined, gate)
     return Effect.andThen(Deferred.await(d), Effect.suspend(() => stopped ? Effect.never : Effect.void))
   })
   /** `dispatch`, done once the wire is handed over (never, once the provider stops). */
-  const handedOut = (o: Out, from: string): Effect.Effect<void> => Effect.suspend(() => {
+  const handedOut = (o: Out, from: string, gate: Gate = base): Effect.Effect<void> => Effect.suspend(() => {
     if (stopped) return Effect.never
     const d = Deferred.makeUnsafe<void>()
-    dispatch(o, from, () => { Deferred.doneUnsafe(d, Effect.void) })
+    dispatch(o, from, () => { Deferred.doneUnsafe(d, Effect.void) }, false, false, undefined, gate)
     return Effect.andThen(Deferred.await(d), Effect.suspend(() => stopped ? Effect.never : Effect.void))
   })
   type Status = "pending" | "answered" | "absent"
@@ -1417,7 +1424,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         if (s !== "pending" && state === "absent") for (const g of waiting.splice(0)) g(false)
       })))
     }
-    const settleRecord: Effect.Effect<void> = handover(`s:${handle}`, callClient(handle).Settle(new Envelope({ p: PROTOCOL, id: `settle:${handle}`, wire: "{}" }), { discard: true }) as Effect.Effect<void, unknown>)
+    const settleRecord: Effect.Effect<void> = handover(`s:${handle}`, callClient(handle).Settle(new Envelope({ p: PROTOCOL, id: `settle:${handle}`, wire: "{}" }), { discard: true }) as Effect.Effect<void, unknown>, gate)
     /** What a handler finding the record collected does: its tombstone, if any, is settled (the handler that collected it
      *  may have been cut off before handing `Settle` over, and is delivered again). */
     const whenClosed = (): Effect.Effect<void> => tomb ? settleRecord : Effect.void
@@ -1488,7 +1495,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       // caller goes away on every provider)
       gate.issue(store.save(`~read/${handle}`, JSON.stringify({ n: 0, chars: 0, gone: true } satisfies ReadMark)))
       const mark = store.load(`~roomwait/${handle}`)
-      if (mark !== undefined) { const w = JSON.parse(mark) as { readonly actor: string; readonly key: string; readonly token: string }; wakeRoom(w.actor, w.key, w.token) }
+      if (mark !== undefined) { const w = JSON.parse(mark) as { readonly actor: string; readonly key: string; readonly token: string }; wakeRoom(w.actor, w.key, w.token, gate) }
       Deferred.doneUnsafe(finished, Effect.void)
       wake()
       return Effect.void
@@ -1520,13 +1527,13 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           Effect.suspend(() => stopped ? Effect.never : state === "closed" ? whenClosed() : state === "open" ? collect() : Effect.void))
       }
       const interrupt = head.to === undefined ? Effect.void
-        : handedOut({ id: `intr:${handle}`, to: head.to, wire: { t: "end", handle, toCaller: false } }, "-")
+        : handedOut({ id: `intr:${handle}`, to: head.to, wire: { t: "end", handle, toCaller: false } }, "-", gate)
       return Effect.andThen(interrupt, Effect.suspend(() => stopped ? Effect.never : state === "closed" ? whenClosed() : state === "open" ? collect() : Effect.void))
     })
     /** An opened record's `Open`, on: its invocation handed to the actor (once), then its caller's process watched. */
     const opening = (o: { readonly owner: string; readonly to: Address; readonly invoke: Wire }): Effect.Effect<void> => {
       const owned = head.owner ?? o.owner
-      const forward = head.inv ? Effect.void : Effect.andThen(handedOut({ id: `inv:${handle}`, to: o.to, wire: o.invoke }, "-"),
+      const forward = head.inv ? Effect.void : Effect.andThen(handedOut({ id: `inv:${handle}`, to: o.to, wire: o.invoke }, "-", gate),
         Effect.sync(() => { if (state === "open" && !head.inv) { head = { ...head, inv: true }; save() } }))
       return Effect.andThen(forward, Effect.suspend(() => {
         opened = true
@@ -1583,7 +1590,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         afterOpen((ok) => {
           if (!ok || state !== "open" || head.to === undefined) return Deferred.doneUnsafe(d, Effect.void)
           // (under the `Send`'s own id: delivered again, it is the same message)
-          dispatch({ id: payload.id, to: head.to, wire: w }, "-", () => { Deferred.doneUnsafe(d, Effect.void) })
+          dispatch({ id: payload.id, to: head.to, wire: w }, "-", () => { Deferred.doneUnsafe(d, Effect.void) }, false, false, undefined, gate)
         })
         return Rpc.fork(Effect.andThen(Deferred.await(d), Effect.suspend(() => stopped ? Effect.never : Effect.void)))
       },
@@ -1607,7 +1614,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           if (was !== undefined && r.run > was) {
             w = { t: "end", handle: parsed.handle, exit: { _tag: "Interrupt" }, toCaller: true }
             heard = undefined
-            if (parsed.t === "element") stop = handover(`f:${r.fn}`, fnClient(r.fn).Input(new Envelope({ p: PROTOCOL, id: `stop:${r.fn}#r${r.run}`, wire: JSON.stringify({ t: "end", handle: parsed.handle, toCaller: false } satisfies Wire) }), { discard: true }) as Effect.Effect<void, unknown>)
+            if (parsed.t === "element") stop = handover(`f:${r.fn}`, fnClient(r.fn).Input(new Envelope({ p: PROTOCOL, id: `stop:${r.fn}#r${r.run}`, wire: JSON.stringify({ t: "end", handle: parsed.handle, toCaller: false } satisfies Wire) }), { discard: true }) as Effect.Effect<void, unknown>, gate)
           } else if (parsed.t === "element") heard = r.run
         }
         return Effect.andThen(stop, Effect.suspend(() => {
@@ -1710,7 +1717,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         const d = Deferred.makeUnsafe<void>()
         afterOpen((ok) => {
           if (!ok || state !== "open" || why !== "interrupted" || head.to === undefined) return Deferred.doneUnsafe(d, Effect.void)
-          dispatch({ id: `intr:${handle}`, to: head.to, wire: { t: "end", handle, toCaller: false } }, "-", () => { Deferred.doneUnsafe(d, Effect.void) })
+          dispatch({ id: `intr:${handle}`, to: head.to, wire: { t: "end", handle, toCaller: false } }, "-", () => { Deferred.doneUnsafe(d, Effect.void) }, false, false, undefined, gate)
         })
         return Rpc.fork(Effect.andThen(Deferred.await(d), Effect.suspend(() => {
           if (stopped) return Effect.never
@@ -1859,7 +1866,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       // (made with the next write of the file, `SOON`: one commit an element less)
       const mark: AppliedMark = took
       soon(() => { gate.issue(store.save(appliedAt, JSON.stringify(mark))) })
-      wakeApplied(callHandle, took)
+      wakeApplied(callHandle, took, gate)
     }
     /** The call is over (its tombstone saved): what still comes for it is dropped, and its `Run` answered at once. */
     let over = store.load(endKey) !== undefined
@@ -1880,7 +1887,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     let started = false
     /** Known (from the message storage) that this call's `Run` is still to be answered here. */
     let runPending = false
-    const settled: Effect.Effect<void> = handover(`s:${entity}`, fnClient(entity).Settle(new Envelope({ p: PROTOCOL, id: `settle:${entity}`, wire: "{}" }), { discard: true }) as Effect.Effect<void, unknown>)
+    const settled: Effect.Effect<void> = handover(`s:${entity}`, fnClient(entity).Settle(new Envelope({ p: PROTOCOL, id: `settle:${entity}`, wire: "{}" }), { discard: true }) as Effect.Effect<void, unknown>, gate)
     /** The call is over: its tombstone saved (before its `Run` is answered, or anything else that ends it). */
     const close = () => { if (!over) { gate.issue(store.save(endKey, "1")); over = true } }
     // ---- a call one per key (decision 868, ticket 118 F2): through its function's table (`ShemFnTable`)
@@ -1914,7 +1921,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     /** An answer to an attached call: under its handle and its own ids (its entity's, by the answer's place in the run,
      *  `n`: an element's index plus one, the end's count of elements plus one), stamped with the run it is of. */
     const toListener = (l: FnListener, w: Extract<Wire, { t: "element" } | { t: "end" }>, r: number, n: number, chain: Chain | undefined) => {
-      dispatch({ id: `${l.entity}#r${r}#${n}`, to: l.replyTo, wire: { ...w, handle: l.handle, run: r } as Wire }, l.entity, undefined, false, false, chain)
+      dispatch({ id: `${l.entity}#r${r}#${n}`, to: l.replyTo, wire: { ...w, handle: l.handle, run: r } as Wire }, l.entity, undefined, false, false, chain, gate)
     }
     /** Ask this call's function's table (`Claim`, `Ended`): its answer (never, once the provider stops). */
     const askTable = (shard: string, tag: "Claim" | "Ended", id: string, body: ClaimAsk | EndedTell): Effect.Effect<string> => {
@@ -1936,7 +1943,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       const at = attachedTo
       if (at === undefined) return
       attachedTo = undefined
-      ordered(`f:${at}`, fnClient(at).Detach(new Envelope({ p: PROTOCOL, id: `detach:${entity}`, wire: JSON.stringify({ entity }) }), { discard: true }) as Effect.Effect<void, unknown>)
+      ordered(`f:${at}`, fnClient(at).Detach(new Envelope({ p: PROTOCOL, id: `detach:${entity}`, wire: JSON.stringify({ entity }) }), { discard: true }) as Effect.Effect<void, unknown>, undefined, false, undefined, gate)
       Deferred.doneUnsafe(heard, Effect.void)
     }
     // what it answers carries ids of its own, numbered by run (a call run again after its runner ended is another run,
@@ -2008,7 +2015,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       /** An answer to the run's own caller. */
       const toFirst = (w: Wire): void => {
         const id = `${entity}#r${r}#${++n}`
-        dispatch({ id, to: wire.replyTo, wire: (numbered && (w.t === "element" || w.t === "end") ? { ...w, run: r } : w) as Wire }, entity, undefined, false, false, answers)
+        dispatch({ id, to: wire.replyTo, wire: (numbered && (w.t === "element" || w.t === "end") ? { ...w, run: r } : w) as Wire }, entity, undefined, false, false, answers, gate)
         // (the send's place in its destination's chain, `ordered`: the tail, after every earlier send there)
         const to = wire.replyTo
         leaseTesting()?.runSent?.(entity, id, tails.get(to.kind === "actor" ? actorPlace(to.actor, to.key) : to.kind === "client" ? `c:${to.id}` : ""))
@@ -2074,7 +2081,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         ws = [{ t: "end", handle: wire.handle, exit: unconfirmedExit("function", wire.name, fnUnconfirmedWhy(a.why)), toCaller: true, count: 0 }]
       } else ws = [{ t: "end", handle: wire.handle, exit: unavailableExit("function", wire.name, { _tag: "StoreRefused", detail: fnStartRefused(unsafe) }, false), toCaller: true, count: 0 }]
       ws.forEach((w, at) => {
-        if (!firstGone && wire.replyTo.kind !== "void") dispatch({ id: `${entity}#r${run}#${at + 1}`, to: wire.replyTo, wire: { ...w, run } as Wire }, entity, undefined, false, false, answers)
+        if (!firstGone && wire.replyTo.kind !== "void") dispatch({ id: `${entity}#r${run}#${at + 1}`, to: wire.replyTo, wire: { ...w, run } as Wire }, entity, undefined, false, false, answers, gate)
         for (const l of listeners) toListener(l, w, run, at + 1, answers)
       })
     })
@@ -2100,7 +2107,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         return Effect.andThen(Effect.forEach(places, handedOverTo, { discard: true }), Effect.suspend(() => {
           if (stopped || chain.gaveUp) return Effect.never
           // (each attached call, its end handed over, is over too)
-          for (const l of listeners) ordered(`f:${l.entity}`, fnClient(l.entity).Heard(new Envelope({ p: PROTOCOL, id: `heard:${l.entity}`, wire: "{}" }), { discard: true }) as Effect.Effect<void, unknown>)
+          for (const l of listeners) ordered(`f:${l.entity}`, fnClient(l.entity).Heard(new Envelope({ p: PROTOCOL, id: `heard:${l.entity}`, wire: "{}" }), { discard: true }) as Effect.Effect<void, unknown>, undefined, false, undefined, gate)
           const left = phase === "leaving"
           phase = "done"
           Deferred.doneUnsafe(tableDone, Effect.void)
@@ -2605,7 +2612,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         const handed = new Set<string>()
         /** What the wire being applied sends: saved with its snapshot, then sent. */
         let collecting: Array<Out> | undefined
-        const emit = (o: Out) => { if (collecting) collecting.push(o); else dispatch(o, self) }
+        const emit = (o: Out) => { if (collecting) collecting.push(o); else dispatch(o, self, undefined, false, false, undefined, gate) }
         const transport: Transport = {
           send: (to, wire) => emit({ id: Idempotency.fresh(), to, wire }),
           schedule: (to, wire, at) => emit({ id: Idempotency.fresh(), to, wire, at }),
@@ -2656,7 +2663,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
               handed.add(o.id)
               if (e !== undefined && --e.n === 0 && !e.chain.gaveUp && chains.get(k!) === e) chains.delete(k!)
               if (waiting.length > 0 && settled()) for (const w of waiting.splice(0)) w()
-            }, false, false, e?.chain)
+            }, false, false, e?.chain, gate)
           }
         }
         /** The sends held behind one given up, sent again, in order, each destination's in a chain anew. */
@@ -2731,13 +2738,13 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
               // by name, as one whose snapshot does not decode; it is never taken as no state)
               if (parsed !== undefined && (parsed as Partial<Saved>).v !== SAVED_V) {
                 const v = (parsed as { v?: unknown }).v
-                ActorHost.refuse(id, { ...transport, send: (to, x) => { send(to, x) } }, undefined, w, { _tag: "ProtocolRefused", detail: `${name}(${id.key})'s snapshot is of format ${v === undefined ? "none (before formats were numbered)" : String(v)}, and this Shem's Cluster provider reads format ${SAVED_V}` })
+                ActorHost.refuse(id, { ...transport, send: (to, x) => { send(to, x, undefined, false, undefined, false, gate) } }, undefined, w, { _tag: "ProtocolRefused", detail: `${name}(${id.key})'s snapshot is of format ${v === undefined ? "none (before formats were numbered)" : String(v)}, and this Shem's Cluster provider reads format ${SAVED_V}` })
                 return undefined
               }
               const saved: Saved | undefined = parsed as Saved | undefined
               const absent = (why: string): undefined => {
                 defect(`no actor ${name}/${id.key}: ${why}`)
-                if (w.t === "invoke") send(w.replyTo, { t: "end", handle: w.handle, exit: { _tag: "Interrupt" }, toCaller: true })
+                if (w.t === "invoke") send(w.replyTo, { t: "end", handle: w.handle, exit: { _tag: "Interrupt" }, toCaller: true }, undefined, false, undefined, false, gate)
                 return undefined
               }
               // an id that names no actor (a created one never created, or neither created nor reached by argument):
@@ -2762,7 +2769,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
                 collecting = []
                 // (ticket 13: a snapshot the code now running cannot read: not hosted, the snapshot left as it is, and
                 // what comes for it answered as every provider answers it, `ActorHost.refuse`)
-                if (e instanceof SnapshotUndecodable && saved !== undefined) { ActorHost.refuse(id, { ...transport, send: (to, x) => { send(to, x) } }, saved.host, w, e.reason); return undefined }
+                if (e instanceof SnapshotUndecodable && saved !== undefined) { ActorHost.refuse(id, { ...transport, send: (to, x) => { send(to, x, undefined, false, undefined, false, gate) } }, saved.host, w, e.reason); return undefined }
                 // an actor whose constructor (or argument key) does not work does not exist
                 return absent(`it could not start: ${e instanceof Error ? e.message : String(e)}`)
               }
@@ -2926,8 +2933,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
               }),
               // (once the snapshot is written)
               after: () => {
-                for (const [h, a] of appliedNow) wakeApplied(h, a)
-                for (const [h, r] of readNow) wakeRead(h, r)
+                for (const [h, a] of appliedNow) wakeApplied(h, a, gate)
+                for (const [h, r] of readNow) wakeRead(h, r, gate)
                 flush(sent)
                 // (a sleep's schedule sent again by recovery, for a sleep this actor no longer waits on, its `cancel` run by
                 // this very turn before the schedule was dispatched: its on-time send stops; kept, a rebuilt provider held it
@@ -3315,7 +3322,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    * it, it is woken (`Applied`), once per wait. Ticket 111: the caller, marking, looks again once its mark is written,
    * and the actor looks only once its count is, so either sees the other.
    */
-  const wakeApplied = (h: string, a: Held | undefined): void => {
+  const wakeApplied = (h: string, a: Held | undefined, gate: Gate = base): void => {
     if (stopped) return
     const mark = store.load(`~inwait/${h}`)
     if (mark === undefined) return
@@ -3325,15 +3332,15 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     appliedWoke.set(h, w.token)
     if (appliedWoke.size > 4096) appliedWoke.delete(appliedWoke.keys().next().value!)
     // (an actor waiting, its turn kept: `Room`, as for its output; a caller from Effect code: `Applied`, to its call's entity)
-    if (w.actor !== undefined && w.key !== undefined) return wakeRoom(w.actor, w.key, w.token)
-    ordered(`i:${h}`, callClient(h).Applied(new Envelope({ p: PROTOCOL, id: `applied:${w.token}`, wire: JSON.stringify({ token: w.token }) }), { discard: true }) as Effect.Effect<void, unknown>)
+    if (w.actor !== undefined && w.key !== undefined) return wakeRoom(w.actor, w.key, w.token, gate)
+    ordered(`i:${h}`, callClient(h).Applied(new Envelope({ p: PROTOCOL, id: `applied:${w.token}`, wire: JSON.stringify({ token: w.token }) }), { discard: true }) as Effect.Effect<void, unknown>, undefined, false, undefined, gate)
   }
   /** The waits for room of an actor's output to an actor calling it last woken, by request (`wakeRead`). */
   const readWoke = new Map<string, string>()
   /** An actor applied elements of the output of request `h` it made of another actor (`read`: all it has applied),
    *  saved (`~read/<h>`): if a wire of the callee waits for room for it (`~roomwait/<h>`) and now has it, the callee is
    *  woken (`Room`), once per wait. As `readSome` for a caller from Effect code; ticket 111. */
-  const wakeRead = (h: string, read: Held): void => {
+  const wakeRead = (h: string, read: Held, gate: Gate = base): void => {
     if (stopped) return
     const mark = store.load(`~roomwait/${h}`)
     if (mark === undefined) return
@@ -3342,8 +3349,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     readWoke.set(h, w.token)
     if (readWoke.size > 4096) readWoke.delete(readWoke.keys().next().value!)
     // (a function's run waiting: its `ShemFn` entity, `FnRoom`; an actor's turn: `Room`)
-    if (w.fn !== undefined) return ordered(`f:${w.fn}`, fnClient(w.fn).FnRoom(new Envelope({ p: PROTOCOL, id: `fnroom:${w.token}`, wire: "{}" }), { discard: true }) as Effect.Effect<void, unknown>)
-    if (w.actor !== undefined && w.key !== undefined) wakeRoom(w.actor, w.key, w.token)
+    if (w.fn !== undefined) return ordered(`f:${w.fn}`, fnClient(w.fn).FnRoom(new Envelope({ p: PROTOCOL, id: `fnroom:${w.token}`, wire: "{}" }), { discard: true }) as Effect.Effect<void, unknown>, undefined, false, undefined, gate)
+    if (w.actor !== undefined && w.key !== undefined) wakeRoom(w.actor, w.key, w.token, gate)
   }
   const readSome = (h: string, read: { readonly n: number; readonly chars: number }, woke: string | undefined): string | undefined => {
     if (stopped) return woke

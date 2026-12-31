@@ -183,7 +183,15 @@ delivers it to the runner that holds the actor's shard.
   caller heard as its answer (ticket 27 under load). Nothing that
   depends on a write leaves before it is made (an output gate, as on
   memory and SQLite): an entity's replies and sends wait for its writes,
-  and every send waits for the writes made before it. An entry point
+  and every send waits for the writes its own gate made before it (its
+  entity's writes and the waiting writes its turns read; the
+  provider's own, `base`, for a send from outside any entity). It
+  waits for no other entity's: before ticket 305 every send waited for
+  every write in flight in the process, so a write of one actor held
+  behind the file's lock held the sends of every actor on that runner.
+  `test/output-gate.ts`'s CG-9 holds one actor's write and times
+  another's call, with the mutant `gate-process-wide`
+  (`test/output-gate-mutants.mjs`). An entry point
   that writes before it sends (`Actor.create` its creation mark,
   `submit` its call's records) sends only once its write is made, and
   fails, sending nothing, if the write is refused, at once or late, as

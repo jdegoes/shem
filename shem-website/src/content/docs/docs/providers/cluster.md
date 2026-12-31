@@ -476,7 +476,11 @@ A new Shem Cluster protocol is a boundary
   that reads a value another's write still waits to make waits for that
   write before it writes or sends anything, and is refused (and runs
   again) if that write is; the provider's own lease renewals and wake-ups
-  do not act on a value still waiting either. The
+  do not act on a value still waiting either. A send waits only for the
+  writes it follows: its own entity's writes and the waiting writes its
+  turns read, or the provider's own for a send from outside any
+  entity. A write of actor A held behind the file's lock holds no send
+  of actor B: B's calls go on while A's write waits. The
   store's own tables, made as it starts, wait the same way, until the
   file is free, so a runner started while another holds the lock starts
   once it is let go. The

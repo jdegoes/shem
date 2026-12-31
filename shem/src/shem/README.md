@@ -953,7 +953,11 @@ side (Effect Cluster, where each entity has its own gate) makes a turn
 that read such a value wait on that write before it writes or sends
 anything, and refuses the turn (which then runs again) if the write is
 refused: nothing leaves on a value the store may never hold. Cluster's
-SQLite store gives it. A store that shows only what it has made needs
+SQLite store gives it. On Cluster a send waits only for the writes it
+follows: its own entity's writes and the waiting writes its turns
+read, or, from outside any entity, the provider's own. A slow write of
+one actor holds no send of another (ticket 305; CG-9 checks it, with
+the mutant `gate-process-wide`). A store that shows only what it has made needs
 none. `test/output-gate.ts` checks each over a store that holds a chosen
 write (OG-8: `Unavailable` at the bound, and a store that recovers
 after it applies the turn once); Cluster's `test/output-gate.ts` checks
