@@ -86,3 +86,9 @@ core Logic; the terminal draws them with OpenTUI's `input`, `select` and
   terminal's keys and view, per AGENTS.md.
 - All under `npm test` in `code/shem-console` (the unit and integration tiers
   under vitest on Node, the frames under `bun test`, decision 916).
+
+## Log
+
+- 2026-12-31: ticket 461 builds Invoke's first slice: a call to a method
+  of an existing actor from Shem's served method list (ticket 459), in
+  208's frame, on both hosts. This ticket builds the rest on it.

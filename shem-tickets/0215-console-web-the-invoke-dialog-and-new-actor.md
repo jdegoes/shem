@@ -85,3 +85,9 @@ actor queues it as a trigger.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-31: ticket 461 builds Invoke's first slice: a call to a method
+  of an existing actor from Shem's served method list (ticket 459), in
+  208's frame, on both hosts. This ticket builds the rest on it.
