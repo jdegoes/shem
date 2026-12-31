@@ -9,6 +9,7 @@ import { Duration, Effect, Schema, Stream } from "effect"
 import { Component, Query, Subscription, UiSchema } from "effect/ui"
 import { ShemClient } from "./client.ts"
 import { ActorDetail, ShemError } from "./domain.ts"
+import { actorKey, invalidations } from "./live.ts"
 
 export class InspectActor extends Query.Service<InspectActor>()("shem-console/InspectActor", {
   args: { type: Schema.String, key: Schema.String, generation: Schema.Number },
@@ -99,6 +100,9 @@ export const ActorDetailLogic = Component.define({
     return message._tag === "SelectedTab" && next.tab !== $.model.tab ? $.set(next).emit(ActorDetailEvents.ChangedTab({ tab: next.tab })) : next
   },
   subscriptions: ({ props }) => [
-    props.active && Subscription.make("turns", [props.type, props.key], ([type, key]) => turnsOf(type, key))
+    props.active && Subscription.make("turns", [props.type, props.key], ([type, key]) => turnsOf(type, key)),
+    // (a write through the core to this actor, or a poll that saw its turn move, live.ts: read it again)
+    props.active && Subscription.make("written", [props.type, props.key], ([type, key]) =>
+      invalidations([actorKey({ type, key })]).pipe(Stream.debounce(Duration.millis(100)), Stream.map(() => ActorDetailMessage.EndedTurn())))
   ]
 })

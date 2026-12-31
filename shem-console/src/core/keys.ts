@@ -7,6 +7,7 @@ import { ActorDetailMessage } from "./actor-detail.ts"
 import { ActorListMessage } from "./actor-list.ts"
 import { ConsoleMessage } from "./console.ts"
 import { EventTailMessage } from "./event-tail.ts"
+import { LiveViewMessage } from "./live-view.ts"
 import { QueryBarMessage } from "./query-bar.ts"
 
 /** The core's key names. `G` is Shift-g. */
@@ -95,3 +96,6 @@ export const keyTable = <Msg>(rows: ReadonlyArray<Row<Msg>>, names: HostKeys) =>
       ...(row.whileTyping === true ? { whileTyping: true } : {})
     }
   })
+
+/** A live view's own key (ticket 275): R reads again by hand, as on Golem, where nothing is polled. */
+export const liveKeys: ReadonlyArray<Row<LiveViewMessage>> = [{ key: "R", message: LiveViewMessage.RequestedRefresh() }]

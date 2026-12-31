@@ -1086,6 +1086,40 @@ every actor. `status`, the versions, attempts, `error`, `handler`,
 checks, jobs, kinds, forks and runners parse and complete, but Shem
 does not serve their data yet, so a list names them as not filtered.
 
+### Live data
+
+The console's views stay live, the same in both hosts. Its core
+names what each view shows: one actor, a type's list, or the counts
+in the sidebar, the header and Checks. A write the console makes
+invalidates what it wrote, and every view showing it reads again at
+once.
+
+| Write | Views that read again |
+| --- | --- |
+| a call, submit or cancel | the actor's views, its list, the counts |
+| a create | its type's list, the counts |
+| lost before its answer | the same, since it may have landed |
+| refused | none |
+
+An actor's views are its header, its band and its open tab.
+
+The Actors list keeps its rows and its cursor when it reads again. A
+row already shown is updated where it is, and new actors wait behind
+"N new".
+
+Changes made elsewhere (the CLI, another console, an actor) come from
+the provider's events stream, and a turn's end reads its actor again.
+Where there is no stream, the console polls `inspect` for the actors a
+view shows. The budget is 60 reads a minute at one read every 5 s,
+and the interval stretches up to 60 s to fit. A poll that would still
+pass the budget is refused before its first read, and the view says
+so. On Golem the console never polls, since each `inspect` wakes the
+agent, and R reads again by hand.
+
+Two laws hold. A write that lands is shown by every view that shows
+it, and by no other actor's view. A view never reads less than every
+change it has heard.
+
 ## Describing a target
 
 `describe` shows one target in full: an actor's method

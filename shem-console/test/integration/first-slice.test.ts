@@ -16,6 +16,7 @@ import type { ShemEvent } from "../../src/core/domain.ts"
 import { WebConsole } from "../../src/web/views.ts"
 import { type Dev, startDev } from "../fixture/shem-dev.ts"
 import { settledIo } from "../fixture/settled.ts"
+import { coreLayer } from "../../src/core/services.ts"
 
 let dev: Dev
 const TYPES = ["counter", "cart"]
@@ -24,7 +25,7 @@ afterAll(async () => { await dev?.stop() }, 30_000)
 
 const client = () => ShemClient.make({ connection: { url: dev.url, types: TYPES }, base: dev.url, headers: dev.headers })
 const layer = () =>
-  Layer.mergeAll(LoadActors.layer, InspectActor.layer, ActorCounts.layer).pipe(
+  coreLayer.pipe(
     Layer.provideMerge(ShemClient.httpTracked({ connection: { url: dev.url, types: TYPES }, base: dev.url, headers: dev.headers })),
     Layer.provideMerge(AtomRegistry.layer)
   )

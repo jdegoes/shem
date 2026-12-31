@@ -3066,6 +3066,21 @@ shem skill --path                              # the skill for coding agents' fo
   versions, attempts, checks, jobs, runners) are named as not
   filtered.
 
+  Its views stay live (ticket 275, C40, C11). A write the console
+  makes invalidates every view that shows what it wrote: the actor's
+  header, band and open tab, the Actors list, and the counts in the
+  sidebar, the header and Checks. Each one reads again at once. The
+  list keeps its rows and its cursor, and new actors wait behind
+  "N new". A write lost before its answer may have landed, so it
+  invalidates too; a refused one does not. Changes made elsewhere
+  come from the events stream where the provider has one. Where it
+  has none, the console polls `inspect` within a budget of 60 reads a
+  minute, every 5 s, stretched up to 60 s, and refuses a poll past
+  that before its first read. On Golem it never polls, because each
+  `inspect` wakes the agent: R reads again by hand. Laws: a write that
+  lands is shown by every view showing it, and by no other actor's
+  view. A view never reads less than every change it has heard.
+
   Exit 2 no URL, no module, `--port` without `--web`, a malformed
   `$SHEM_CONSOLE_CONNECTIONS` or `$SHEM_CONSOLE_HOSTED`, half of the
   model's pair, or shem-console not installed; 1 Bun did not start

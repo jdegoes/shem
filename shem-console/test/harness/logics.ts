@@ -12,7 +12,8 @@ import { ActorListLogic } from "../../src/core/actor-list.ts"
 import { ConsoleLogic } from "../../src/core/console.ts"
 import { land } from "../../src/core/routes.ts"
 import { EventTailLogic } from "../../src/core/event-tail.ts"
-import { detailKeys, frameKeys, listKeys, queryKeys, type Row, stateKeys, tailKeys } from "../../src/core/keys.ts"
+import { detailKeys, frameKeys, listKeys, liveKeys, queryKeys, type Row, stateKeys, tailKeys } from "../../src/core/keys.ts"
+import { liveScreen, LiveViewLogic } from "../../src/core/live-view.ts"
 import { QueryBarLogic, QueryBarMessage, queryBarScreen } from "../../src/core/query-bar.ts"
 
 export interface Entry {
@@ -25,8 +26,9 @@ export interface Entry {
   readonly queries?: ReadonlyArray<string>
   /** A text field the bare view shows, bound to the model: its label, its value, and the Message a change sends. */
   readonly input?: { readonly label: string; readonly value: (model: any) => string; readonly message: (text: string) => unknown }
-  /** The view model a host draws from the model (a core `...Screen` function), which the bare views print too. */
-  readonly screen?: (model: any, props: any) => unknown
+  /** The view model a host draws from the model (a core `...Screen` function), which the bare views print too, with
+   *  the queries as they print them. */
+  readonly screen?: (model: any, props: any, queries: Record<string, any>) => unknown
 }
 
 const size = (params: Readonly<Record<string, string>>) => ({ rows: Number(params.rows ?? 12), width: Number(params.width ?? 100) })
@@ -51,6 +53,17 @@ export const ENTRIES = [
       const s = queryBarScreen(m, props, Date.now())
       return { ...s, completion: s.completion.map((o) => o.label), rows: s.rows.map((r) => `${r.type} ${r.turn}`) }
     }
+  },
+  {
+    // (ticket 275: one actor followed live; `provider` the connection's, `every` a poll's interval in ms)
+    name: "LiveView", logic: LiveViewLogic, keys: liveKeys, queries: ["detail", "counts"],
+    props: (p) => ({
+      type: p.type ?? "counter", key: p.key ?? "", active: true, ...size(p),
+      ...(p.provider === undefined ? {} : { provider: p.provider }),
+      ...(p.every === undefined ? {} : { budget: { readsPerMinute: 600, everyMs: Number(p.every), longestMs: 60_000 } })
+    }),
+    // (compact: the indicator, the detail's turn and the counts, each a terminal line whole)
+    screen: (m, _props, q) => ({ ...liveScreen(m), turn: q.detail?.value?.turn ?? null, counts: q.counts?.value?.byType ?? null })
   },
   {
     name: "Console", logic: ConsoleLogic, keys: frameKeys.filter((k) => k.key !== "escape"),

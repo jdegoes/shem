@@ -186,6 +186,14 @@ export const copy = {
     loading: "Reading a page of actors…",
     empty: "No actor matches this query."
   },
+  /** Live data (live.ts, C40, C11): how a view follows its data, and the budget a poll keeps. */
+  liveData: {
+    streaming: mark("live"),
+    polling: (seconds: number) => `polling every ${seconds} s`,
+    manual: "refresh by hand: R",
+    refused: (reads: number, budget: number) => `not polled: ${reads} reads a minute would pass the budget of ${budget}`,
+    golem: "polling is off on Golem: each inspect wakes the agent"
+  },
   /** A command line's mistakes (options.ts), which `process.usage` prints. */
   usage: {
     needsValue: (flag: string) => `${flag} needs a value`,

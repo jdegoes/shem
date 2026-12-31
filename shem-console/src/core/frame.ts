@@ -20,6 +20,7 @@ import { ShemClient } from "./client.ts"
 import { copy } from "./copy.ts"
 import type { ActorPage, ShemError } from "./domain.ts"
 import { statuses, type Tone } from "./tokens.ts"
+import { COUNTS } from "./live.ts"
 
 // ---------------------------------------------------------------- identity
 
@@ -178,7 +179,9 @@ export class ActorCounts extends Query.Service<ActorCounts>()("shem-console/Acto
   success: Counts,
   error: Schema.String,
   staleTime: "5 seconds",
-  refetchInterval: "30 seconds"
+  refetchInterval: "30 seconds",
+  // (a write through the core, or an actor created on the stream, invalidates the counts: live.ts, ticket 275)
+  reactivityKeys: () => [COUNTS]
 }) {
   static readonly layer = this.toLayer(Effect.gen(function*() {
     const client = yield* ShemClient

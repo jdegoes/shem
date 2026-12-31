@@ -15,6 +15,7 @@ import { HarnessTui } from "../harness/tui.ts"
 import { HarnessWeb } from "../harness/web.ts"
 import { settledIo } from "../fixture/settled.ts"
 import { type Dev, startDev } from "../fixture/shem-dev.ts"
+import { coreLayer } from "../../src/core/services.ts"
 
 let dev: Dev
 const TYPES = ["counter", "cart"]
@@ -22,7 +23,7 @@ beforeAll(async () => { dev = await startDev() }, 90_000)
 afterAll(async () => { await dev?.stop() }, 30_000)
 
 const layer = () =>
-  Layer.mergeAll(LoadActors.layer, InspectActor.layer, ActorCounts.layer).pipe(
+  coreLayer.pipe(
     Layer.provideMerge(ShemClient.httpTracked({ connection: { url: dev.url, types: TYPES }, base: dev.url, headers: dev.headers })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())

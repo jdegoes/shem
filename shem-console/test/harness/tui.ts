@@ -20,7 +20,7 @@ export const bareTui = (entry: Entry): any => {
     subscriptions: () => [OpenTuiSubscription.shortcuts(keyTable(entry.keys, tuiKeys) as any)],
     view: (h: any, model: unknown) => {
       const queries = printableQueries(entry, h.queries)
-      const screen = entry.screen === undefined ? [] : fieldLines(entry.screen(model, h.props))
+      const screen = entry.screen === undefined ? [] : fieldLines(entry.screen(model, h.props, queries))
       const lines = [...screen, ...fieldLines(model), ...fieldLines(queries)]
       const input = entry.input === undefined ? [] : [
         h.input.key("input").style({ width: WIDTH - 2 }).value(entry.input.value(model)).focused(true)

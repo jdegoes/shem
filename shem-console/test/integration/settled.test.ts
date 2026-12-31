@@ -15,6 +15,7 @@ import { Screen } from "../../src/core/console.ts"
 import { TuiConsole } from "../../src/tui/views.ts"
 import { settledIo } from "../fixture/settled.ts"
 import { type Dev, startDev } from "../fixture/shem-dev.ts"
+import { coreLayer } from "../../src/core/services.ts"
 
 let dev: Dev
 beforeAll(async () => { dev = await startDev() }, 90_000)
@@ -23,7 +24,7 @@ afterAll(async () => { await dev?.stop() }, 30_000)
 const late = ((input: RequestInfo | URL, init?: RequestInit) =>
   new Promise((go) => setTimeout(go, 400)).then(() => globalThis.fetch(input, init))) as typeof globalThis.fetch
 const layer = () =>
-  Layer.mergeAll(LoadActors.layer, InspectActor.layer, ActorCounts.layer).pipe(
+  coreLayer.pipe(
     Layer.provideMerge(ShemClient.httpTracked({ connection: { url: dev.url, types: ["counter", "cart"] }, base: dev.url, headers: dev.headers, fetch: late })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())

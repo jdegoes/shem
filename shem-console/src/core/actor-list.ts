@@ -7,11 +7,12 @@
  * The cursor is kept by identity (`type` and `key`), never only by index, so rows shown above it never move it off
  * its actor.
  */
-import { Effect, Schema, Stream } from "effect"
+import { Duration, Effect, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { ShemClient } from "./client.ts"
 import { ActorRow, type ActorPage, type ShemError } from "./domain.ts"
 import { lastActivity } from "./layout.ts"
+import { invalidations, typeKey } from "./live.ts"
 
 export const ActorListMessage = UiSchema.TaggedEnum({
   RequestedLoad: {},
@@ -111,6 +112,13 @@ export const arrivals = Stream.unwrap(Effect.gen(function*() { return (yield* Sh
   Stream.catch(() => Stream.empty)
 )
 
+/** A write through the core to any type's actors (live.ts): the list reads again, its rows shown updated where they
+ *  are, new ones waiting behind "N new" with the cursor held. */
+export const written = Stream.unwrap(Effect.gen(function*() { return invalidations((yield* ShemClient).connection.types.map(typeKey)) })).pipe(
+  Stream.debounce(Duration.millis(100)),
+  Stream.map(() => ActorListMessage.RequestedLoad())
+)
+
 export const ActorListDef = {
   name: "ActorList",
   props: Schema.Struct({
@@ -199,5 +207,5 @@ export const ActorListLogic = Component.define(ActorListDef).logic({
         return next
     }
   },
-  subscriptions: ({ props }) => [props.active && Subscription.make("arrivals", arrivals)]
+  subscriptions: ({ props }) => [props.active && Subscription.make("arrivals", arrivals), props.active && Subscription.make("written", written)]
 })

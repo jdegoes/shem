@@ -19,6 +19,7 @@ import { type Running, start } from "../../src/web/server.ts"
 import { WebConsole } from "../../src/web/views.ts"
 import { type Dev, startDev } from "../fixture/shem-dev.ts"
 import { settledIo } from "../fixture/settled.ts"
+import { coreLayer } from "../../src/core/services.ts"
 
 let shop: Dev, gated: Dev, shopWeb: Running, gatedWeb: Running
 beforeAll(async () => {
@@ -43,7 +44,7 @@ const session = async (web: Running) => {
 
 /** The page's client, through the backend with the session's cookie, and the core's Commands and Queries over it. */
 const layerThrough = (web: Running, cookie: string, connection: ConnectionInfo) =>
-  Layer.mergeAll(LoadActors.layer, InspectActor.layer, ActorCounts.layer).pipe(
+  coreLayer.pipe(
     Layer.provideMerge(ShemClient.httpTracked({ connection, base: `${web.origin}/connections/${encodeURIComponent(connection.name)}/shem`, headers: { cookie } })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(TestHost.layer())
