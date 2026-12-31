@@ -80,3 +80,9 @@ stream the list already reads, with no second connection, as on Events.
   `AGENTS.md`, `DECISIONS.md` and `README.md`, so no rerun. The
   website's `npm test` exited 0 (42 pages, 0 broken links) and
   `markdownlint .` exited 0 on the merged tree.
+- 2026-12-31: on main, the console's lead ran the tiers the branch's
+  hand selection had missed. That selection followed the import graph,
+  which misses tests that spawn the console (ticket 437's finding). The
+  tui tier on a8ab3cf0e exited 0 (75 s). The full integration tier on
+  57df96145, which adds only decision 1128 to a8ab3cf0e, exited 0
+  (261 s).
