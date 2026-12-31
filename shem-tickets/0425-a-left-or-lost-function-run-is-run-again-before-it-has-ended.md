@@ -1,9 +1,9 @@
 ---
 id: 425
-title: "A function run every caller left, or whose object was lost, can be run again before its uninterruptible part has ended"
+title: "A function run's key or port is freed before the run has ended: a left keyed call, a lost Cloudflare run, Golem past FIRST_START"
 state: open
 kind: bug
-area: [core, provider-cluster, provider-cloudflare]
+area: [core, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-31
 updated: 2026-12-31
@@ -39,16 +39,29 @@ the code. No check has shown either yet:
   ticket 17). The run is taken out and its fiber interrupted without
   waiting. The call starts again after 100 ms to 5 s, whether or not
   the old fiber has ended.
+- **Golem, an interrupted call's end not heard within `FIRST_START`**
+  (60 s, DR-8). The owner waits for the call's interrupted end, but past
+  `FIRST_START` it frees the call's input slot all the same, with a
+  warning, while the call may still be running. The bound is chosen,
+  not measured (no bound exists for "an interrupt is heard").
+
+All three free a key or a port before the run has ended (the
+coordinator, 2026-12-31). By decision 391, local and the three
+providers need one rule, and this ticket decides it once.
 
 ## Expected
 
-The next run of a key, or the run again of a lost call, begins only
-once the run before has ended. Its uninterruptible part included, as
-ticket 147 has for a stopped call's forgetting.
+One rule, on every provider and in process. A candidate (the
+coordinator): a key or a port is freed only when the run has ended,
+and a lost or unknown end is reported, never assumed. It is to be
+weighed against "hangs are horrendous": no wait may be unbounded
+without a report, so a run whose end never comes must be said to be
+so, by name, and not waited on in silence.
 
 ## Done when
 
-- Each path is fixed, or ruled not a bug.
+- The rule is decided and logged, and each of the three paths, with
+  any other the search for it finds, follows it.
 - Each fixed path has a deterministic check, with a latch-held
   uninterruptible part as in `test/ticket147.ts`, and a mutant that
   puts back the old order.
@@ -56,3 +69,6 @@ ticket 147 has for a stopped call's forgetting.
 ## Log
 
 - 2026-12-31: filed from ticket 147's provider search (agent a823).
+- 2026-12-31: Golem's release past `FIRST_START` added (the
+  coordinator), and the ticket made the one rule for every provider.
+  Next for agent a823, after ticket 147 lands and ticket 405's stage 2.
