@@ -14,7 +14,9 @@
  * default: `DatabaseSync`'s options have none, Node reads no environment variable for it, and SQLite's own
  * (`SQLITE_DEFAULT_SYNCHRONOUS`, `SQLITE_DEFAULT_WAL_SYNCHRONOUS`) are compile-time. So SY5 does what a preload
  * would: it replaces the module's `DatabaseSync` (a writable export, which the provider reads as it opens a file)
- * with a subclass whose connections start at NORMAL, checked first on a plain connection. The pragma's absence fails
+ * with a subclass whose connections start at NORMAL, checked first on a plain connection. The file's writing
+ * connection is opened in a worker thread (ticket 443), whose module is its own, so the provider's test hook
+ * `connectionStart` makes it start at NORMAL there too. The pragma's absence fails
  * SY5 alone; its mutant, `synchronous = normal`, fails every case. `fullfsync` is off by default, so its absence (or
  * `fullfsync = 0`) fails every case. Prints `ok - <name>` or `not ok - <name>`; any
  * failure exits non-zero.
@@ -35,11 +37,12 @@ const base = await portBlock(2)
 let failed = false
 /** The connections opened while the hook listens: their file, and what `pragma synchronous` reports on each. */
 let opened: Array<{ path: string; synchronous: unknown; fullfsync: unknown }> = []
-;(globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] = {
-  opened: (path: string, db: import("node:sqlite").DatabaseSync) => {
+const hooks: { opened: unknown; connectionStart?: string } = {
+  opened: (path: string, db: { readonly prepare: (sql: string) => { readonly get: () => unknown } }) => {
     opened.push({ path, synchronous: (db.prepare("pragma synchronous").get() as { synchronous: unknown }).synchronous, fullfsync: (db.prepare("pragma fullfsync").get() as { fullfsync: unknown }).fullfsync })
   }
 }
+;(globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] = hooks
 const check = async (name: string, layer: (file: string) => Layer.Layer<never, unknown, never>, more?: (ctx: Context.Context<never>) => Effect.Effect<void, unknown>) => {
   opened = []
   const file = join(dir, `${name.split(" ")[0]}.db`)
@@ -74,6 +77,7 @@ await check("SY4 every connection a host opens reports synchronous = FULL and fu
   sqlite.DatabaseSync = class extends Original {
     constructor(...args: ConstructorParameters<typeof Original>) { super(...args); this.exec("pragma synchronous = normal") }
   }
+  hooks.connectionStart = "pragma synchronous = normal"
   const plain = new sqlite.DatabaseSync(":memory:")
   const control = (plain.prepare("pragma synchronous").get() as { synchronous: unknown }).synchronous
   plain.close()
@@ -82,5 +86,6 @@ await check("SY4 every connection a host opens reports synchronous = FULL and fu
     return ShemCluster.host({ actors: [], sqlite: file, runner: { port: base + 1 } }) as never
   })
   sqlite.DatabaseSync = Original
+  delete hooks.connectionStart
 }
 process.exit(failed ? 1 : 0)

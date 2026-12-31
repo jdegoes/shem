@@ -44,6 +44,7 @@ import { Ledger, ledger } from "./fencing-app.js"
 import { portBlock } from "./ports.js"
 import { shardsShared } from "./shards.js"
 import { keepTemp, tempDir } from "./temp.js"
+import { HOLDER } from "./writes.js"
 
 const STALL = 16_000
 const BODY_WITHIN = 150_000
@@ -69,20 +70,8 @@ console.error = (...args: Array<unknown>) => { const m = /lease lapsed at (\S+):
 // (the holder: the file's write lock taken as soon as it is free, then let go once the file `release` exists. Taken
 // with SQLite's busy timeout (5 s), it lost to the runners' writes under the suite's load ("database is locked", the
 // verdict run of 2026-12-25): SQLite's busy handler sleeps between tries and the lock is not handed in turn, so it is
-// asked for here at once, every millisecond, until got)
-const HOLDER = `
-import { DatabaseSync } from "node:sqlite"
-import { existsSync } from "node:fs"
-const [sqlite, release] = process.argv.slice(1)
-const db = new DatabaseSync(sqlite)
-db.exec("pragma busy_timeout = 0")
-const take = () => {
-  try { db.exec("begin immediate") } catch (e) { if (/locked|busy/i.test(String(e))) return setTimeout(take, 1); throw e }
-  console.log("holding")
-  const t = setInterval(() => { if (existsSync(release)) { db.exec("rollback"); db.close(); console.log("released"); clearInterval(t) } }, 20)
-}
-take()
-`
+// asked for at once, and again every 2 ms, waiting in the file's turn, until got: the rule the store's own writers
+// keep, shared by every writer to the file, `HOLDER` in writes.ts)
 
 // (the check's folder: its store, the child's and the holder's logs; kept, and named, when the check fails)
 const dir = tempDir(join(tmpdir(), "shem-cluster-frozen-writer-"))

@@ -30,7 +30,6 @@
 import assert from "node:assert/strict"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { DatabaseSync } from "node:sqlite"
 import { Cause, Context, Effect, Exit, Layer, Logger, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
 import * as Ch from "effect/Channel"
@@ -194,16 +193,22 @@ const guard = Effect.gen(function* () {
   const sqlite = fresh()
   yield* deployed(of("v1"), sqlite, Effect.void)
   // (a live runner of another protocol: its mark, as such a runner writes it, its beat moved on every 100 ms, in
-  // Shem's store's table, `sqliteStore`, from a connection of its own)
-  const db = new DatabaseSync(sqlite)
+  // Shem's store's table, `sqliteStore`, from a connection of its own. Each write waits for the file's lock as the
+  // store's own writes do (`whenFreeForTesting`): the runner beside it commits in its worker meanwhile, ticket 443)
+  const db = ShemCluster.writerForTesting(sqlite)
   const other = ShemCluster.PROTOCOL + 1
-  let beat = 0
-  const write = () => db.prepare("insert into shem_actors (id, snapshot) values (?, ?) on conflict(id) do update set snapshot = excluded.snapshot")
+  let beat = 0, writing: Promise<unknown> = Promise.resolve(), refused: unknown
+  const put = () => db.prepare("insert into shem_actors (id, snapshot) values (?, ?) on conflict(id) do update set snapshot = excluded.snapshot")
     .run(KEY, JSON.stringify({ runners: { other: { protocol: other, beat: beat++ } } }))
-  write()
+  // (one write at a time: the next beat waits behind one still waiting for the lock)
+  const write = () => { writing = writing.then(() => ShemCluster.whenFreeForTesting(db, put)).catch((e) => { refused ??= e }) }
+  yield* Effect.promise(() => ShemCluster.whenFreeForTesting(db, put))
   const beating = setInterval(write, 100)
   const exit = yield* Effect.exit(deployed(of("v1"), sqlite, Effect.void))
-  clearInterval(beating); db.close()
+  clearInterval(beating)
+  yield* Effect.promise(() => writing)
+  db.close()
+  if (refused !== undefined) throw refused
   const said = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "it started"
   assert.match(said, new RegExp(`Shem's Cluster protocol ${ShemCluster.PROTOCOL} cannot run beside protocol ${other}`), said)
   assert.match(said, /stop every runner, then start the new version/)

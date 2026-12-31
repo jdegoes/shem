@@ -30,7 +30,6 @@
 import assert from "node:assert/strict"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { DatabaseSync } from "node:sqlite"
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
 import { Context, Effect, Exit, Layer } from "effect"
 import { SqlMessageStorage } from "effect/cluster"
@@ -135,12 +134,11 @@ const onFile = Effect.gen(function* () {
   const encoded = yield* Effect.provide(SqlMessageStorage.makeEncodedStorage(), Layer.merge(Layer.succeedContext(ctx), NodeCrypto.layerDigest))
   const pre = ShemCluster.preReadForTesting.preReading(encoded, sql)
   const mode = (yield* sql.unsafe<{ readonly journal_mode: string }>("pragma journal_mode"))[0]?.journal_mode
-  const db = new DatabaseSync(path)
-  db.exec("pragma busy_timeout = 5000")
+  const db = ShemCluster.writerForTesting(path)
   const now = Date.now()
-  // (each state one transaction of the second connection: its rows committed together, as another process commits)
-  const put = (st: State) => {
-    db.exec("begin immediate")
+  // (each state one transaction of the second connection: its rows committed together, as another process commits,
+  // begun once the file's lock is free, as the store's own writers wait for it, `whenFreeForTesting`)
+  const put = (st: State) => Effect.promise(() => ShemCluster.transactionWhenFreeForTesting(db, () => {
     db.exec("delete from cluster_messages; delete from cluster_replies")
     st.messages.forEach((c, i) => {
       const id = i + 1
@@ -151,19 +149,18 @@ const onFile = Effect.gen(function* () {
       if (c.reply !== "none") db.prepare("insert or ignore into cluster_replies (id, kind, request_id, payload, sequence, acked) values (?, ?, ?, '{}', ?, ?)")
         .run(1000 + id, c.reply === "exit" ? 0 : null, request, c.reply === "exit" ? null : id, c.reply === "acked" ? 1 : 0)
     })
-    db.exec("commit")
-  }
+  }))
   const ids = (rows: ReadonlyArray<{ readonly envelope: unknown }>) => rows.map((r) => JSON.stringify(r)).join(",")
   let found = 0, missed = 0
   const wrong: Array<string> = []
   for (const st of fileStates) {
     const label = `${st.shared ? "shared " : ""}[${st.messages.map(name).join(" + ")}]`
-    put(st)
+    yield* put(st)
     const any = yield* ShemCluster.preReadForTesting.anyUnprocessed(sql, SHARDS, now)
     const theirs = yield* encoded.unprocessedMessages(SHARDS, now)
     if (any !== (theirs.length > 0)) wrong.push(`${label}: the plain read ${any ? "found" : "missed"}, Effect Cluster's read ${theirs.length}`)
     if (any) found++; else missed++
-    put(st)
+    yield* put(st)
     const ours = yield* pre.unprocessedMessages(SHARDS, now)
     if (ids(ours) !== ids(theirs)) wrong.push(`${label}: ours [${ids(ours)}], Effect Cluster's [${ids(theirs)}]`)
   }

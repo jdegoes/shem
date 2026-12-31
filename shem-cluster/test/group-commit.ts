@@ -28,6 +28,7 @@ import { ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { walCommits } from "./gates.js"
 import { tempDir } from "./temp.js"
+import { childWrites } from "./writes.js"
 
 const dir = tempDir(join(tmpdir(), "shem-cluster-group-commit-"))
 let failed = false
@@ -43,11 +44,10 @@ const open = (file: string, scope: Scope.Scope) => Effect.gen(function* () {
 })
 /** Another process holding `file`'s write lock for `ms`, from once it said so; answers its end. */
 export const holder = (file: string, ms: number) => Effect.gen(function* () {
-  const other = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, ["-e", `
-    const { DatabaseSync } = require("node:sqlite")
-    const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 5000")
-    db.exec("begin immediate"); db.exec("create table if not exists held (x)"); console.log("held")
-    setTimeout(() => { db.exec("commit"); db.close(); process.exit(0) }, ${ms})`], { stdio: ["ignore", "pipe", "inherit"] })),
+  const other = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, [...childWrites(`
+    const db = writer(${JSON.stringify(file)})
+    await whenFree(db, () => db.exec("begin immediate")); db.exec("create table if not exists held (x)"); console.log("held")
+    setTimeout(() => { db.exec("commit"); db.close(); process.exit(0) }, ${ms})`)], { stdio: ["ignore", "pipe", "inherit"] })),
   (p) => Effect.callback<void>((resume) => {
     if (p.exitCode !== null || p.signalCode !== null) return resume(Effect.void)
     p.once("exit", () => resume(Effect.void)); p.kill("SIGKILL")

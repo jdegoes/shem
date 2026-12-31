@@ -21,7 +21,6 @@
 import assert from "node:assert/strict"
 import { spawn, type ChildProcess } from "node:child_process"
 import { existsSync } from "node:fs"
-import { DatabaseSync } from "node:sqlite"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Effect, Exit } from "effect"
@@ -29,6 +28,7 @@ import { failedFile } from "./child-runner.js"
 import { portBlock } from "./ports.js"
 import { runnerState, shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
+import * as ShemCluster from "../src/shem-cluster.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const dir = tempDir(join(here, "..", ".ticket325-"))
@@ -52,9 +52,10 @@ const within = <A>(p: Promise<A>, ms: number, what: string) =>
 
 await report("CR325-1 a child runner whose start finds the file's write lock held past its bound exits 70 naming the lock, and the control reads why", async () => {
   const file = join(dir, "held.sqlite")
-  const db = new DatabaseSync(file)
-  db.exec("PRAGMA journal_mode=WAL; CREATE TABLE hold(x)")
-  db.exec("BEGIN IMMEDIATE"); db.exec("INSERT INTO hold VALUES (1)")
+  // (its writes made by the rule every writer to the file keeps, `whenFreeForTesting`)
+  const db = ShemCluster.writerForTesting(file)
+  await ShemCluster.whenFreeForTesting(db, () => db.exec("PRAGMA journal_mode=WAL; CREATE TABLE hold(x)"))
+  await ShemCluster.whenFreeForTesting(db, () => db.exec("BEGIN IMMEDIATE")); db.exec("INSERT INTO hold VALUES (1)")
   const c = child(file, base)
   try {
     const exit = await within(c.ended, 60_000, "the child's exit while the lock is held")

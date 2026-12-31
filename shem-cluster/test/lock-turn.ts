@@ -25,6 +25,7 @@ import * as SqlClient from "effect/sql/SqlClient"
 import { ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { tempDir } from "./temp.js"
+import { written } from "./writes.js"
 
 const dir = tempDir(join(tmpdir(), "shem-cluster-lock-turn-"))
 const provider = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "shem-cluster.js")
@@ -97,9 +98,8 @@ await check("LT2 a write of the Store, asked while another process runs a queue 
   const ctx = yield* Layer.build(ShemCluster.sqliteStore(file))
   const store = Context.get(ctx, ShemProvider.Store)
   // (the store's write makes the row "p" in t, by a trigger, so it is ordered among the other's rows)
-  const db = new DatabaseSync(file)
-  db.exec("create trigger lt2 after insert on shem_actors begin insert into t (who) values ('p'); end")
-  db.close()
+  // (made once the file's lock is free, as the store's own writers wait for it: the other process holds it in turns)
+  yield* written(file, (db) => db.exec("create trigger lt2 after insert on shem_actors begin insert into t (who) values ('p'); end"))
   return store.save("lt2/a", "1")
 })))
 

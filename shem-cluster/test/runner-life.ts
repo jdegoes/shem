@@ -30,6 +30,7 @@ import { Context, Effect, Exit, Layer, Scope } from "effect"
 import { Runner, RunnerAddress, RunnerStorage, ShardId, ShardingConfig, SqlRunnerStorage } from "effect/cluster"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { tempDir } from "./temp.js"
+import { written } from "./writes.js"
 
 const dir = tempDir(join(tmpdir(), "shem-cluster-runner-life-"))
 const LEASE = 6000, INTERVAL = 1000
@@ -53,10 +54,10 @@ const storage = (file: string, runner: string, scope: Scope.Scope) => Effect.gen
 const read = <A>(file: string, f: (db: DatabaseSync) => A): A => { const db = new DatabaseSync(file); try { db.exec("pragma busy_timeout = 5000"); return f(db) } finally { db.close() } }
 const lockOf = (file: string, shard: string) => read(file, (db) => (db.prepare("select address from cluster_locks where shard_id = ?").get(shard) as { address?: string } | undefined)?.address)
 /** A lock row of `address` on `shard`, `age` seconds old. */
-const lockAs = (file: string, shard: string, address: string, age: number) => read(file, (db) => {
+const lockAs = (file: string, shard: string, address: string, age: number) => written(file, (db) => {
   db.prepare("insert into cluster_locks (shard_id, address, acquired_at) values (?, ?, datetime('now', ?)) on conflict(shard_id) do update set address = excluded.address, acquired_at = excluded.acquired_at").run(shard, address, `-${age} seconds`)
 })
-const identityAs = (file: string, address: string, pid: number, started: string) => read(file, (db) => {
+const identityAs = (file: string, address: string, pid: number, started: string) => written(file, (db) => {
   db.prepare("insert into shem_runner (address, pid, started, ns) values (?, ?, ?, ?) on conflict(address) do update set pid = excluded.pid, started = excluded.started, ns = excluded.ns").run(address, pid, started, me!.ns)
 })
 const shard = (n: number) => ShardId.make("default", n)
@@ -97,7 +98,7 @@ await check("RL1 two runners in one process: a runner is alive exactly while its
   const b = yield* storage(file, B, bScope)
   const took = yield* b.acquire(at(B), [shard(1)])
   assert.deepEqual(took.map(String), ["default:1"], "the control: B took no shard")
-  lockAs(file, "default:1", B, 60)
+  yield* lockAs(file, "default:1", B, 60)
   const first = yield* a.acquire(at(A), [shard(1)])
   yield* Effect.sleep("1 second")
   const second = yield* a.acquire(at(A), [shard(1)])
@@ -105,7 +106,7 @@ await check("RL1 two runners in one process: a runner is alive exactly while its
   assert.equal(lockOf(file, "default:1"), B, "B's lock was taken while B lives")
   yield* Scope.close(bScope, Exit.void)
   // (B's scope closed: its lease keeping gone, so B is dead here; its lock row is still B's, past the lease)
-  lockAs(file, "default:1", B, 1)
+  yield* lockAs(file, "default:1", B, 1)
   yield* a.acquire(at(A), [shard(1)])
   yield* Effect.sleep("1 second")
   const after = yield* a.acquire(at(A), [shard(1)])
@@ -118,15 +119,15 @@ await check("RL2 a runner in another process is alive while its process lives, r
   const A = "localhost:1", X = "localhost:9"
   const a = yield* storage(file, A, yield* Effect.scope)
   const p = yield* sleeper
-  identityAs(file, X, p.pid!, yield* startedOf(p.pid!))
+  yield* identityAs(file, X, p.pid!, yield* startedOf(p.pid!))
   // the hot path: X's lock fresh, X alive
-  lockAs(file, "default:1", X, 0)
+  yield* lockAs(file, "default:1", X, 0)
   reads = 0
   for (let i = 0; i < 5; i++) assert.deepEqual((yield* a.acquire(at(A), [shard(1)])).map(String), [], "A took the shard of a live process's runner, its lock fresh")
   const hot = reads
   assert.equal(hot, 0, `judging a live holder whose lock is fresh read its start time ${hot} time(s): a spawn on the hot path`)
   // the rare path: X's lock past the lease, X alive
-  lockAs(file, "default:1", X, 60)
+  yield* lockAs(file, "default:1", X, 60)
   reads = 0
   for (let i = 0; i < 3; i++) assert.deepEqual((yield* a.acquire(at(A), [shard(1)])).map(String), [], "A took the shard of a live process's runner, its lock past the lease")
   assert.ok(reads >= 1, "the control: judging a live holder whose lock is past the lease read no start time")
@@ -134,7 +135,7 @@ await check("RL2 a runner in another process is alive while its process lives, r
   assert.equal(lockOf(file, "default:1"), X, "X's lock was taken while its process lives")
   // dead: the process killed, X's lock fresh
   yield* died(p)
-  lockAs(file, "default:1", X, 0)
+  yield* lockAs(file, "default:1", X, 0)
   yield* a.acquire(at(A), [shard(1)])
   yield* Effect.sleep("1 second")
   yield* a.acquire(at(A), [shard(1)])
@@ -149,12 +150,12 @@ await check("RL3 a row whose process id another process now uses is judged dead 
   const p = yield* sleeper
   const started = yield* startedOf(p.pid!)
   // (Y's row names p's pid, but another start time: p is not Y's process, the pid reused)
-  identityAs(file, Y, p.pid!, `${started} (another)`)
-  lockAs(file, "default:1", Y, 0)
+  yield* identityAs(file, Y, p.pid!, `${started} (another)`)
+  yield* lockAs(file, "default:1", Y, 0)
   reads = 0
   assert.deepEqual((yield* a.acquire(at(A), [shard(1)])).map(String), [], "the limit: A took a shard whose lock is fresh, its pid in use (a fresh row is judged alive, with no read)")
   assert.equal(reads, 0, "the limit: a fresh row's start time was read")
-  lockAs(file, "default:1", Y, 60)
+  yield* lockAs(file, "default:1", Y, 60)
   yield* a.acquire(at(A), [shard(1)])
   yield* Effect.sleep("1 second")
   yield* a.acquire(at(A), [shard(1)])
@@ -174,7 +175,7 @@ await check("RL4 while a registered runner cannot be judged by process, every ru
   yield* a.register(runnerOf(Z), true)
   yield* refreshed
   assert.equal(ShemCluster.leaseModeForTesting(A)?.timed, true, "A dropped the time rule while a registered runner has no identity")
-  read(file, (db) => { db.prepare("delete from cluster_runners where address = ?").run(Z) })
+  yield* written(file, (db) => { db.prepare("delete from cluster_runners where address = ?").run(Z) })
   yield* refreshed
   assert.equal(ShemCluster.leaseModeForTesting(A)?.timed, false, "A kept the time rule once the runner with no identity was gone")
   return "timed only while a runner with no identity was registered"
@@ -186,10 +187,10 @@ await check("RL5 the runners present: a live runner is present however old its h
   const a = yield* storage(file, A, yield* Effect.scope)
   yield* storage(file, B, yield* Effect.scope)
   const p = yield* sleeper
-  identityAs(file, D, p.pid!, yield* startedOf(p.pid!))
+  yield* identityAs(file, D, p.pid!, yield* startedOf(p.pid!))
   yield* died(p)
   for (const r of [A, B, D, U, V]) yield* a.register(runnerOf(r), true)
-  read(file, (db) => {
+  yield* written(file, (db) => {
     const age = db.prepare("update cluster_runners set last_heartbeat = datetime('now', ?) where address = ?")
     age.run("-60 seconds", B); age.run("-0 seconds", D); age.run("-60 seconds", U); age.run("-0 seconds", V)
   })

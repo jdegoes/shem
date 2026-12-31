@@ -21,7 +21,6 @@
  * With `T27_KILL_BEFORE_END=1` it refuses to save a function call's run's end, and kills itself 1.5 s after the first
  * refusal: the run's fiber has ended, and its end is never saved (`audit4-end-kill.ts`).
  */
-import { StatementSync } from "node:sqlite"
 import { Effect, Layer } from "effect"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { accountLoops } from "./gates.js"
@@ -30,22 +29,26 @@ import { fwd, stream } from "./ticket27-app.js"
 import { recv, sender } from "./ticket28-app.js"
 import { runChild } from "./child-runner.js"
 
+/** Every statement the provider makes on its file, with its parameters, as it is about to be made (the provider's test
+ *  hook `statement`; a throw refuses it, as `node:sqlite` would). The provider's calls into `node:sqlite` were made in
+ *  this thread, and patched on its prototypes, before its connection moved into a worker (ticket 443). */
+const watchStatements = (watch: (sql: string, params: ReadonlyArray<unknown>) => void): void => {
+  const hooks = ((globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] ??= {}) as { statement?: (c: { kind: string; sql: string; params: ReadonlyArray<unknown> }) => void | (() => void) }
+  const before = hooks.statement
+  hooks.statement = (c) => { const also = before?.(c); if (c.kind !== "exec") watch(c.sql, c.params); return also }
+}
+
 if (process.env.T27_KILL_AT_END === "1") {
   // (the runner's SQL client, `sqliteClient`, runs its statements through `node:sqlite`: a message is inserted into the cluster's
   // messages table with its payload, the envelope's JSON, as one parameter)
   const runEnd = (sql: string, params: ReadonlyArray<unknown>) => /^\s*insert\b[^(]*\binto\b/i.test(sql) && /_messages/.test(sql)
     && params.some((p) => typeof p === "string" && /#r\d+#\d+"/.test(p) && p.includes(String.raw`\"t\":\"end\"`))
-  const proto = StatementSync.prototype as unknown as Record<"run" | "all" | "get", (...params: Array<unknown>) => unknown>
-  for (const method of ["run", "all", "get"] as const) {
-    const original = proto[method]!
-    proto[method] = function (this: StatementSync, ...params: Array<unknown>) {
-      if (runEnd(this.sourceSQL, params)) {
-        console.log(`killed at a run's end: ${String(params.find((p) => typeof p === "string" && p.includes("#r"))).slice(0, 300)}`)
-        process.kill(process.pid, "SIGKILL")
-      }
-      return original.apply(this, params)
+  watchStatements((sql, params) => {
+    if (runEnd(sql, params)) {
+      console.log(`killed at a run's end: ${String(params.find((p) => typeof p === "string" && p.includes("#r"))).slice(0, 300)}`)
+      process.kill(process.pid, "SIGKILL")
     }
-  }
+  })
 }
 
 if (process.env.T27_KILL_BEFORE_END === "1") {
@@ -55,21 +58,16 @@ if (process.env.T27_KILL_BEFORE_END === "1") {
   const runEnd = (sql: string, params: ReadonlyArray<unknown>) => /^\s*insert\b[^(]*\binto\b/i.test(sql) && /_messages/.test(sql)
     && params.some((p) => typeof p === "string" && /#r\d+#\d+"/.test(p) && p.includes(String.raw`\"t\":\"end\"`))
   let dying = false
-  const proto = StatementSync.prototype as unknown as Record<"run" | "all" | "get", (...params: Array<unknown>) => unknown>
-  for (const method of ["run", "all", "get"] as const) {
-    const original = proto[method]!
-    proto[method] = function (this: StatementSync, ...params: Array<unknown>) {
-      if (runEnd(this.sourceSQL, params)) {
-        if (!dying) {
-          dying = true
-          console.log(`refusing a run's end, and dying in 1.5 s: ${String(params.find((p) => typeof p === "string" && p.includes("#r"))).slice(0, 200)}`)
-          setTimeout(() => process.kill(process.pid, "SIGKILL"), 1500)
-        }
-        throw new Error("refused (audit 4's test)")
+  watchStatements((sql, params) => {
+    if (runEnd(sql, params)) {
+      if (!dying) {
+        dying = true
+        console.log(`refusing a run's end, and dying in 1.5 s: ${String(params.find((p) => typeof p === "string" && p.includes("#r"))).slice(0, 200)}`)
+        setTimeout(() => process.kill(process.pid, "SIGKILL"), 1500)
       }
-      return original.apply(this, params)
+      throw new Error("refused (audit 4's test)")
     }
-  }
+  })
 }
 
 if (process.env.T27_KILL_AFTER_REPLY === "1") {
@@ -79,38 +77,34 @@ if (process.env.T27_KILL_AFTER_REPLY === "1") {
   const callEnd = (sql: string, params: ReadonlyArray<unknown>) => /^\s*insert\b[^(]*\binto\b/i.test(sql) && /_messages/.test(sql)
     && params.some((p) => p === "ShemCall") && params.some((p) => typeof p === "string" && p.includes(String.raw`\"t\":\"end\"`))
   let dying = false
-  const proto = StatementSync.prototype as unknown as Record<"run" | "all" | "get", (...params: Array<unknown>) => unknown>
-  for (const method of ["run", "all", "get"] as const) {
-    const original = proto[method]!
-    proto[method] = function (this: StatementSync, ...params: Array<unknown>) {
-      if (callEnd(this.sourceSQL, params)) {
-        if (!dying) {
-          dying = true
-          console.log(`failing a call's end, and dying in 1.5 s: ${String(params.find((p) => typeof p === "string" && p.includes(String.raw`\"t\":\"end\"`))).slice(0, 200)}`)
-          setTimeout(() => process.kill(process.pid, "SIGKILL"), 1500)
-        }
-        throw new Error("refused (ticket 27's test)")
+  watchStatements((sql, params) => {
+    if (callEnd(sql, params)) {
+      if (!dying) {
+        dying = true
+        console.log(`failing a call's end, and dying in 1.5 s: ${String(params.find((p) => typeof p === "string" && p.includes(String.raw`\"t\":\"end\"`))).slice(0, 200)}`)
+        setTimeout(() => process.kill(process.pid, "SIGKILL"), 1500)
       }
-      return original.apply(this, params)
+      throw new Error("refused (ticket 27's test)")
     }
-  }
+  })
 }
 
 if (process.env.T27_KILL_AFTER_LOST === "1") {
   // (a receiver that hears a later run of a call saves its turn, the interruption it heard, with the stop of that later
   // run in its outbox, and then hands the stop over. The runner dies right after the save, the stop not handed over: the
   // runner that holds the actor next must send it, and the caller still hears one run or interruption.)
-  const proto = StatementSync.prototype as unknown as Record<"run" | "all" | "get", (...params: Array<unknown>) => unknown>
-  for (const method of ["run", "all", "get"] as const) {
-    const original = proto[method]!
-    proto[method] = function (this: StatementSync, ...params: Array<unknown>) {
-      const result = original.apply(this, params)
-      if (/shem_actors/.test(this.sourceSQL) && /^\s*insert\b/i.test(this.sourceSQL) && params.some((p) => typeof p === "string" && /"t":"end","handle":"[^"]*","toCaller":false/.test(p))) {
-        console.log(`killed after saving a turn that stops a later run: ${String(params[0]).slice(0, 160)}`)
-        process.kill(process.pid, "SIGKILL")
-      }
-      return result
+  // (the save is a statement in its transaction: the runner dies once that transaction's commit has landed, ticket 443)
+  let saved: string | undefined
+  const hooks = ((globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] ??= {}) as { statement?: (c: { kind: string; sql: string; params: ReadonlyArray<unknown> }) => void | (() => void) }
+  const before = hooks.statement
+  hooks.statement = (c) => {
+    const also = before?.(c)
+    if (c.kind !== "exec" && /shem_actors/.test(c.sql) && /^\s*insert\b/i.test(c.sql) && c.params.some((p) => typeof p === "string" && /"t":"end","handle":"[^"]*","toCaller":false/.test(p))) saved = String(c.params[0])
+    if (c.kind === "exec" && saved !== undefined && /^\s*commit\b/i.test(c.sql)) {
+      const what = saved
+      return () => { also?.(); console.log(`killed after saving a turn that stops a later run: ${what.slice(0, 160)}`); process.kill(process.pid, "SIGKILL") }
     }
+    return also
   }
 }
 

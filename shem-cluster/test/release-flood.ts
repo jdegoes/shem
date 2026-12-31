@@ -29,6 +29,7 @@ import { ledger } from "./fencing-app.js"
 import { portBlock } from "./ports.js"
 import { shardsHeld, shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
+import { childWrites } from "./writes.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const children: Array<ReturnType<typeof spawn>> = []
@@ -46,9 +47,9 @@ const body = Effect.gen(function* () {
     yield* Layer.buildWithScope(ShemCluster.host({ actors: [ledger], sqlite, runner: { port: base } }) as never, scope) as Effect.Effect<Context.Context<never>>
     yield* shardsShared(sqlite, [P])
     // from now on each release of p's is followed by 1.5 s of the write lock held (seen as p holding fewer locks)
-    const holder = spawn(process.execPath, ["-e", `
-      const { DatabaseSync } = require("node:sqlite")
-      const db = new DatabaseSync(${JSON.stringify(sqlite)}); db.exec("pragma busy_timeout = 5000"); db.exec("create table if not exists held (x)")
+    // (its writes made by the rule every writer to the file keeps, `childWrites`)
+    const holder = spawn(process.execPath, [...childWrites(`
+      const db = writer(${JSON.stringify(sqlite)}); await whenFree(db, () => db.exec("create table if not exists held (x)"))
       const count = db.prepare("select count(*) as n from cluster_locks where address = ?")
       const held = () => count.get(${JSON.stringify(P)}).n
       let seen = held()
@@ -57,10 +58,12 @@ const body = Effect.gen(function* () {
         if (now >= seen) { seen = now; return setTimeout(look, 1) }
         seen = now
         console.log("release")
-        db.exec("begin immediate"); db.exec("insert into held values (1)")
-        setTimeout(() => { db.exec("commit"); setTimeout(look, 1) }, 1500)
+        whenFree(db, () => db.exec("begin immediate")).then(() => {
+          db.exec("insert into held values (1)")
+          setTimeout(() => { db.exec("commit"); setTimeout(look, 1) }, 1500)
+        }, (e) => { console.error(e); process.exit(1) })
       }
-      look(); console.log("holding")`], { stdio: ["ignore", "pipe", "inherit"] })
+      look(); console.log("holding")`)], { stdio: ["ignore", "pipe", "inherit"] })
     children.push(holder)
     yield* Effect.callback<void>((resume) => { holder.stdout!.once("data", () => resume(Effect.void)) })
     // (how many times the holder saw p's locks fall: once a commit of releases, or of several back to back)

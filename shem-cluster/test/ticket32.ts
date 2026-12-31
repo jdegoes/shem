@@ -83,6 +83,7 @@ import { AttachBound } from "shem/provider"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { portBlock } from "./ports.js"
 import { tempDir } from "./temp.js"
+import { written } from "./writes.js"
 import { Desk, desk } from "./ticket32-app.js"
 
 /** T32-26's gate: a function whose call ends only once the test opens the gate, so a call held on it is still
@@ -441,7 +442,8 @@ const watchDue = (db: import("node:sqlite").DatabaseSync) => {
   }) as typeof db.prepare
 }
 ;(globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] = { blockLocks: () => blocked, blockRenew: () => renewBlocked, callIdle: () => callIdle,
-  opened: (path: string, db: import("node:sqlite").DatabaseSync) => { if (path === dueWatched) watchDue(db) } }
+  // (the due index is read on the store's reads' connection, ticket 443)
+  opened: (path: string, _db: unknown, reads: import("node:sqlite").DatabaseSync | undefined) => { if (path === dueWatched && reads !== undefined) watchDue(reads) } }
 const t10 = Effect.scoped(Effect.gen(function* () {
   const file = join(dir, "t10.db")
   const port = yield* Effect.promise(() => portBlock(1))
@@ -459,7 +461,7 @@ const t10 = Effect.scoped(Effect.gen(function* () {
     // runner, its lock operations held back as on a file too busy to answer them, still holds it as far as Effect
     // Cluster here knows, for the lease less its margin)
     blocked = true
-    read((db) => { db.prepare("update shem_fence set gen = gen + 1, taker = 'elsewhere:1' where shard = ?").run(mark.shard); db.prepare("update cluster_locks set address = 'elsewhere:1' where shard_id = ?").run(mark.shard) })
+    yield* written(file, (db) => { db.prepare("update shem_fence set gen = gen + 1, taker = 'elsewhere:1' where shard = ?").run(mark.shard); db.prepare("update cluster_locks set address = 'elsewhere:1' where shard_id = ?").run(mark.shard) })
     const refusedBefore = t.sweeps.refused
     yield* until(() => t.sweeps.refused > refusedBefore, 20_000, "a sweep past the deadline refused")
     assert.equal(t.sweeps.deleted, 0, "no deletion landed")
@@ -736,7 +738,9 @@ const t20 = Effect.gen(function* () {
   const { refresh } = defaults
   assert.ok(taken - up_ <= refresh + TAKE_MARGIN_MS, `the released shard taken at the next refresh of assignments: within ${refresh} + TAKE_MARGIN_MS ${TAKE_MARGIN_MS} ms of the runner up (${taken - up_} ms)`)
   assert.ok(gone - taken <= HANDOFF_BOUND_MS, `the record deleted by the runner that took its shard, within ${HANDOFF_BOUND_MS} ms of the take (${gone - taken} ms)`)
-  assert.ok(f.markOf(r.handle) === undefined, "its mark is gone")
+  // (its mark removed once the record's removals have landed, the same promise's bound from the take: the commits are
+  // made off the loop, ticket 443, so the record may be seen gone before its mark is)
+  yield* until(() => f.markOf(r.handle) === undefined, Math.max(0, taken + HANDOFF_BOUND_MS - Date.now()), "its mark gone within HANDOFF_BOUND_MS of the take")
   void b
   yield* Scope.close(second, Exit.void)
 })
@@ -800,7 +804,8 @@ const t21 = Effect.gen(function* () {
   // (the README's promise: from the later of the record's deadline and the take; a dead runner's shard is taken at
   // once once its process is judged dead, ticket 123, before the deadline, and the sweep waits for the deadline)
   assert.ok(gone - Math.max(taken, deadline) <= HANDOFF_BOUND_MS, `the record deleted by the runner that took its shard after its holder died, within ${HANDOFF_BOUND_MS} ms of the later of its deadline and the take (${gone - Math.max(taken, deadline)} ms; ${gone - taken} ms after the take)`)
-  assert.ok(f.markOf(handle) === undefined, "its mark is gone")
+  // (its mark removed once the record's removals have landed, within the promise's bound: T32-20)
+  yield* until(() => f.markOf(handle) === undefined, Math.max(0, Math.max(taken, deadline) + HANDOFF_BOUND_MS - Date.now()), "its mark gone within HANDOFF_BOUND_MS of the later of its deadline and the take")
   void b
   yield* Scope.close(second, Exit.void)
 })

@@ -7,7 +7,7 @@ area: [provider-cluster, tests]
 assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-31
 updated: 2026-12-31
-decisions: []
+decisions: [1054]
 resolution: null
 closed_by: null
 ---
@@ -138,3 +138,45 @@ within its bound, or the test says why it did not.
      through the existing overlay (provisional).
 
   Core's store has the same shape (ticket 447).
+- 2026-12-31: the worker connection lands (decision 1054), with five
+  rules that keep what commits on the loop had given (a refresh's
+  answer, urgent work never handed off, the store's writes told when a
+  commit lands, `SOON` writes parked for the next transaction, a call's
+  input one element at a time). `test/commit-off-loop.ts` CO-1 and CO-2
+  hold a commit 3 s in the worker; mutants `commit-on-loop` and
+  `commit-on-loop-http` are caught. No bound was raised.
+- 2026-12-31: full443-f1, Cluster's `npm test` at width 28 under
+  Cluster's package lock (load 16 to 18, other packages' suites
+  running), on the worker build: 14 of the 20 files still fail
+  (adversarial66, adversarial67, audit4-end-kill, gates-derive,
+  held-bound-http, lock-ops, pre-read, shard-move, sqlite-one-writer,
+  ticket27, ticket27-end, ticket28, ticket30, ticket31); start-bound,
+  store-busy, ticket21, ticket25, ticket32 and ticket71 pass.
+  Properties: all 30 passed. The words changed: a timeout now fires
+  on time (ADV67-1 "timeout after 3000 ms, 0 bytes in 3001 ms", not
+  6892 ms), so the loop no longer stalls; the gates name the disk
+  (ticket27 and ticket30: "storage saturated: ρ 0.99, C 4.5 commits/s,
+  E 21 to 42 s a commit"). Outside the 20, deploys and deploys-rolling
+  failed. deploys' C7 writer, the test's own connection to the file,
+  failed "database is locked" beside its runner: a regression of the
+  worker, since a runner's lock is now held while its own process's
+  code runs. Its C5 and deploys-rolling's control failed on sleeps
+  that under load did not let a call start (filed apart).
+- 2026-12-31: one rule for every writer to the file (the coordinator):
+  the tests' own writes keep the store's rule for a held lock,
+  through `writerForTesting` and `whenFreeForTesting` (`test/writes.ts`,
+  child processes included), never a busy timeout of their own.
+  CO-3 and CO-4 check it, with mutants `busy-refused`, `busy-blocks`
+  and `transaction-retried`.
+- 2026-12-31: full443-f2, the same run on both stages rebased onto main
+  e3c0b354f: 12 of the 20 still fail (adversarial66, adversarial67,
+  gates-derive, held-bound-http, shard-move, sqlite-one-writer,
+  store-busy, ticket27-end, ticket28, ticket30, ticket31, ticket32);
+  audit4-end-kill, lock-ops, pre-read, start-bound, ticket21, ticket25,
+  ticket27 and ticket71 pass. deploys and deploys-rolling pass.
+  Properties: all 30 passed. Outside the 20, ticket425's T425-C1 (new
+  on main) ended Unconfirmed at its caller's 1 s mid-call bound, not
+  RunUnended; it passes alone on this build (2 of 2) and on main's.
+  The failures left are the disk's: the gates measure it saturated.
+  pre-read-mutants' `file-stale-state` edit follows pre-read's put,
+  now an Effect.

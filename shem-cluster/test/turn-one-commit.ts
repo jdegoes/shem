@@ -5,8 +5,10 @@
  * to an actor, 26.4 to 29.6 through a relay, 24.4 to 27.6 from an actor to a function run; every commit a synchronous
  * fsync on the event loop (ticket 113). Now a turn's snapshot and the marks it changes are issued together
  * (`TOGETHER`) and made in one transaction, and a function run's mark as it takes is made with the file's next write
- * (`SOON`). Counted through `node:sqlite` itself, in this process: a write made outside a transaction is a commit of
- * its own.
+ * (`SOON`). Counted through the provider's test hook on its writing connection (`statement`; ticket 443 moved the
+ * connection into a worker): a write is a commit of its own when its transaction, `BEGIN` to `COMMIT`, made no other
+ * write (every write outside the SQL client's transaction is made in one of its own, so that its commit is made off
+ * the event loop).
  *
  * - TOC1: a caller in Effect code streams 40 elements to an echo actor on a runner over one SQLite file, reading each
  *   back: every write of the actor's snapshot and every `~applied/` mark (its turns', here) is made inside a
@@ -19,7 +21,6 @@
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { DatabaseSync, StatementSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { portBlock } from "./ports.js"
@@ -31,22 +32,39 @@ const seen = { snapshot: { alone: 0, together: 0 }, applied: { alone: 0, togethe
 const aloneMarks: Array<string> = []
 let counting = false
 const ACTORS = ["tocechoc/", "tocfeederc/"]
-const WRITE = /^\s*(insert|update|replace)\b/i
-const dbOf = new WeakMap<object, DatabaseSync>()
-const prepare = DatabaseSync.prototype.prepare
-DatabaseSync.prototype.prepare = function (this: DatabaseSync, sql: string, ...rest: Array<never>) {
-  const s = (prepare as (...a: Array<unknown>) => StatementSync).call(this, sql, ...rest); dbOf.set(s, this); return s
-} as typeof prepare
-const run = StatementSync.prototype.run
-StatementSync.prototype.run = function (this: StatementSync, ...args: Array<unknown>) {
-  const db = dbOf.get(this)
-  if (counting && db !== undefined && WRITE.test(this.sourceSQL)) {
-    const key = args.find((a) => typeof a === "string")
-    const kind = typeof key !== "string" ? undefined : ACTORS.some((a) => key.startsWith(a)) ? seen.snapshot : key.startsWith("~applied/") ? seen.applied : undefined
-    if (kind !== undefined) { if (db.isTransaction) kind.together++; else { kind.alone++; if (kind === seen.applied) aloneMarks.push(String(args.find((a, i) => i > 0 && typeof a === "string"))) } }
+// (a delete is a write too: a creation mark's removal, made with the actor's first snapshot in one transaction)
+const WRITE = /^\s*(insert|update|replace|delete)\b/i
+/** The open transaction's writes: how many, and those of a kind counted (with a mark's value). */
+let open: { writes: number; readonly counted: Array<{ readonly kind: { alone: number; together: number }; readonly mark: string | undefined }> } | undefined
+const counts = (args: ReadonlyArray<unknown>) => {
+  const key = args.find((a) => typeof a === "string")
+  const kind = typeof key !== "string" ? undefined : ACTORS.some((a) => key.startsWith(a)) ? seen.snapshot : key.startsWith("~applied/") ? seen.applied : undefined
+  return kind === undefined ? undefined : { kind, mark: kind === seen.applied ? String(args.find((a, i) => i > 0 && typeof a === "string")) : undefined }
+}
+const madeAlone = (c: { readonly kind: { alone: number }; readonly mark: string | undefined }) => { c.kind.alone++; if (c.mark !== undefined) aloneMarks.push(c.mark) }
+;(globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] = {
+  statement: (c: { readonly kind: string; readonly sql: string; readonly params: ReadonlyArray<unknown>; readonly tx: boolean }) => {
+    if (!counting) return
+    // (a transaction's ends, made as a script (`exec`) or a statement: the SQL client's `BEGIN` is a statement)
+    if (/^\s*begin\b/i.test(c.sql)) { open = { writes: 0, counted: [] }; return }
+    if (/^\s*(commit|end)\b/i.test(c.sql)) {
+      const t = open
+      open = undefined
+      if (t !== undefined) for (const w of t.counted) { if (t.writes === 1) madeAlone(w); else w.kind.together++ }
+      return
+    }
+    if (/^\s*rollback\s*$/i.test(c.sql)) { open = undefined; return }
+    // (a write of any statement, the store's (`run`) or the SQL client's (`all`): a mark made in the SQL client's
+    // transaction is made with its writes)
+    if (c.kind === "exec" || !WRITE.test(c.sql)) return
+    const w = counts(c.params)
+    // (outside any transaction: an autocommit, a commit of its own)
+    if (!c.tx) { if (w !== undefined) madeAlone(w); return }
+    if (open === undefined) open = { writes: 0, counted: [] }
+    open.writes++
+    if (w !== undefined) open.counted.push(w)
   }
-  return (run as (...a: Array<unknown>) => ReturnType<typeof run>).apply(this, args)
-} as typeof run
+}
 
 const { Effect, Exit, Layer, Schema } = await import("effect")
 const Ch = await import("effect/Channel")

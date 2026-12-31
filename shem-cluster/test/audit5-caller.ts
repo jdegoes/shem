@@ -11,7 +11,6 @@
  * (`BEGIN IMMEDIATE` on a connection of its own) for that long, logging `holding` and `released`: the forced run of
  * `audit5-stall.ts`'s probe.
  */
-import { DatabaseSync } from "node:sqlite"
 import { Effect, Exit, Layer } from "effect"
 import { Actor } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
@@ -26,11 +25,11 @@ Effect.runFork(Effect.scoped(Effect.gen(function* () {
   console.log("calling")
   const hold = Number(process.env.A5_HOLD_MS ?? "0")
   if (hold > 0) yield* Effect.forkScoped(Effect.gen(function* () {
-    const db = new DatabaseSync(sqlite!)
-    db.exec("pragma busy_timeout = 5000")
+    // (the hold taken once the lock is free, as the store's own writers wait for it, `whenFreeForTesting`)
+    const db = ShemCluster.writerForTesting(sqlite!)
     const leased = () => db.prepare("select count(*) as n from shem_actors where id like '~owner/%'").get() as { n: number }
     for (let i = 0; i < 2_000 && leased().n === 0; i++) yield* Effect.sleep(5)
-    db.exec("begin immediate")
+    yield* Effect.promise(() => ShemCluster.whenFreeForTesting(db, () => db.exec("begin immediate")))
     console.log("holding")
     yield* Effect.sleep(hold)
     db.exec("rollback")

@@ -20,7 +20,7 @@ const JS = "dist/test/pre-read.js"
 // (a file in the system's temporary folder, named for the process, removed as the mutated test exits)
 const ON_DISK = ["const file = \":memory:\";", "const file = `${process.env.TMPDIR ?? \"/tmp\"}/shem-pre-read-mutant-${process.pid}.db`; process.on(\"exit\", () => { for (const s of [\"\", \"-wal\", \"-shm\", \"-shem-turn\"]) try { process.getBuiltinModule(\"node:fs\").rmSync(file + s, { force: true }) } catch {} });"]
 const tap = (check) => ({ test: JS, check, style: "tap" })
-const STALE = ["        put(st);\n        const ours", "        put(fileStates[0]);\n        const ours"]
+const STALE = ["            missed++;\n        yield* put(st);\n        const ours", "            missed++;\n        yield* put(fileStates[0]);\n        const ours"]
 const targets = { PR1: tap("PR1"), PR3: tap("PR3"), PR4: tap("PR4") }
 const mutants = [
   { name: "on-disk", target: "PR3", file: JS, edits: [ON_DISK], expect: "its tables are on disk" },

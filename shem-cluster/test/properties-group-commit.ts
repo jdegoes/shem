@@ -24,6 +24,7 @@ import { combinations, Coverage, dimension, fastMode, pick, rng, seedOf } from "
 import * as ShemCluster from "../src/shem-cluster.js"
 import { walCommits } from "./gates.js"
 import { tempDir } from "./temp.js"
+import { childWrites } from "./writes.js"
 
 const dir = tempDir(join(tmpdir(), "shem-cluster-properties-group-commit-"))
 const KINDS = ["tx ok", "tx fails", "tx constraint", "tx nested rolled back", "statement ok", "statement constraint"] as const
@@ -74,11 +75,10 @@ const clientOn = (file: string, scope: Scope.Scope) => Effect.map(Layer.buildWit
 const told = (x: Exit.Exit<number, unknown>) => Exit.isSuccess(x) ? `saw ${x.value}` : String(x.cause).includes("refused") ? "refused" : /UNIQUE|constraint/i.test(String(x.cause)) ? "constraint" : `failed ${String(x.cause).split("\n")[0]}`
 /** Another process holding the file's write lock until told to let go (its stdin closed). */
 const holding = (file: string) => Effect.acquireRelease(Effect.callback<ReturnType<typeof spawn>>((resume) => {
-  const p = spawn(process.execPath, ["-e", `
-    const { DatabaseSync } = require("node:sqlite")
-    const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 5000")
-    db.exec("begin immediate"); db.exec("create table if not exists held (x)"); console.log("held")
-    process.stdin.on("end", () => { db.exec("commit"); db.close(); process.exit(0) }); process.stdin.resume()`], { stdio: ["pipe", "pipe", "inherit"] })
+  const p = spawn(process.execPath, [...childWrites(`
+    const db = writer(${JSON.stringify(file)})
+    await whenFree(db, () => db.exec("begin immediate")); db.exec("create table if not exists held (x)"); console.log("held")
+    process.stdin.on("end", () => { db.exec("commit"); db.close(); process.exit(0) }); process.stdin.resume()`)], { stdio: ["pipe", "pipe", "inherit"] })
   p.stdout!.once("data", () => resume(Effect.succeed(p)))
 }), (p) => Effect.sync(() => { if (p.exitCode === null) p.kill("SIGKILL") }))
 const letGo = (p: ReturnType<typeof spawn>) => Effect.callback<void>((resume) => { p.once("exit", () => resume(Effect.void)); p.stdin!.end() })

@@ -97,6 +97,7 @@ import * as SqlClient from "effect/sql/SqlClient"
 import { ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { tempDir } from "./temp.js"
+import { childWrites, written } from "./writes.js"
 
 const dir = tempDir(join(tmpdir(), "shem-cluster-lock-ops-"))
 const LEASE = 6000, INTERVAL = 1000
@@ -129,11 +130,11 @@ const storage = (file: string, runner: string, scope: Scope.Scope, statement?: (
 })
 /** Another process holding `file`'s write lock for `ms`, from once it said so. */
 const holder = (file: string, ms: number) => Effect.gen(function* () {
-  const other = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, ["-e", `
-    const { DatabaseSync } = require("node:sqlite")
-    const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 5000")
-    db.exec("begin immediate"); db.exec("create table if not exists held (x)"); console.log("held")
-    setTimeout(() => { db.exec("commit"); db.close(); process.exit(0) }, ${ms})`], { stdio: ["ignore", "pipe", "inherit"] })),
+  // (its lock taken once free, as the store's own writers wait for it, `childWrites`)
+  const other = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, [...childWrites(`
+    const db = writer(${JSON.stringify(file)})
+    await whenFree(db, () => db.exec("begin immediate")); db.exec("create table if not exists held (x)"); console.log("held")
+    setTimeout(() => { db.exec("commit"); db.close(); process.exit(0) }, ${ms})`)], { stdio: ["ignore", "pipe", "inherit"] })),
   (p) => Effect.callback<void>((resume) => {
     if (p.exitCode !== null || p.signalCode !== null) return resume(Effect.void)
     p.once("exit", () => resume(Effect.void)); p.kill("SIGKILL")
@@ -160,7 +161,7 @@ await check("LO1 an acquire that ends after its answer is answered by the next, 
   const file = join(dir, "lo1.db")
   const { rs, fence } = yield* storage(file, R, yield* Effect.scope)
   // (both shards last taken by another runner, generation 4)
-  read(file, (db) => { db.exec("create table if not exists shem_fence (shard text primary key, taker text not null, gen integer not null)"); db.exec("insert or replace into shem_fence values ('default:1', 'other', 4), ('default:2', 'other', 4)") })
+  yield* written(file, (db) => { db.exec("create table if not exists shem_fence (shard text primary key, taker text not null, gen integer not null)"); db.exec("insert or replace into shem_fence values ('default:1', 'other', 4), ('default:2', 'other', 4)") })
   // in time: the file free
   const [t1, a1] = yield* ms(rs.acquire({ host: "localhost", port: 1 } as never, [shard(1)]))
   assert.deepEqual(a1.map(String), ["default:1"], `the control: an acquire in time took ${a1.map(String)}`)
@@ -379,7 +380,7 @@ await check("LO9 urgent work never starves other work: with urgent transactions 
 await check("LO10 a statement interrupted between its tries lends the connection no more: urgent work runs inside no transaction opened after it", Effect.gen(function* () {
   const file = join(dir, "lo10.db")
   const { sql } = yield* storage(file, R, yield* Effect.scope)
-  read(file, (db) => db.exec("create table if not exists lo10 (x)"))
+  yield* written(file, (db) => db.exec("create table if not exists lo10 (x)"))
   // (another process holds the lock 600 ms: a write waits, trying again, and is interrupted in a pause, as a timeout does)
   const freed = yield* holder(file, 600)
   const write = yield* Effect.forkScoped(sql.unsafe("insert into lo10 values (1)"))
@@ -470,17 +471,23 @@ await check("LO12 a refresh never answers a shard held past its lease less the m
   // fsync holds it: `written` is taken after the row's update, so no later than its time)
   let arm = false
   let written = -Infinity
+  let wrote: () => void = () => {}
+  const renewal = new Promise<void>((resolve) => { wrote = resolve })
   const { rs } = yield* storage(file, R, yield* Effect.scope, undefined, () => {
     if (!arm) return
     arm = false
     written = performance.now()
     const end = written + 1500
     while (performance.now() < end) { /* the commit, slow */ }
+    wrote()
   })
   const took = yield* rs.acquire(R_ADDRESS, [shard(1)])
   assert.deepEqual(took.map(String), ["default:1"], `the control: the acquire took ${took.map(String)}`)
   arm = true
   const renewed = yield* asSharding(rs.refresh(R_ADDRESS, [shard(1)]))
+  // (the refresh answered at once, from what was confirmed; the renewal it started is waited for here: its commit is
+  // made off the loop, so it ends after the answer even on a free file, ticket 443)
+  yield* Effect.timeoutOption(Effect.promise(() => renewal), "5 seconds")
   assert.ok(written > -Infinity, "the control: the refresh's transaction was not held open")
   assert.deepEqual(renewed.map(String), ["default:1"], `the control: the refresh answered ${renewed.map(String)}`)
   const until = written + LEASE - 3000
@@ -626,7 +633,7 @@ await check("LO17 no take answers from the cache once the shard was released, or
 await check("LO18 a statement that lends the connection waits for another process's lock no longer than its own deadline: urgent work lent it late in its wait gives it back between its own tries", Effect.gen(function* () {
   const file = join(dir, "lo18.db")
   const { sql } = yield* storage(file, R, yield* Effect.scope)
-  read(file, (db) => db.exec("create table if not exists lo18 (x)"))
+  yield* written(file, (db) => db.exec("create table if not exists lo18 (x)"))
   const BUSY = ShemCluster.busyTimeoutForTesting
   // (another process holds the lock past both deadlines: a write waits, trying again, from t0)
   const freed = yield* holder(file, BUSY + 4000)
@@ -658,7 +665,7 @@ await check("LO19 an empty message read answers while a write waits for another 
   const client = Layer.succeed(SqlClient.SqlClient, sql)
   yield* Layer.buildWithScope(SqlMessageStorage.layerMigrations({}).pipe(Layer.provide(client)), scope)
   const messages = ShemCluster.preReadForTesting.preReading(yield* Effect.provide(SqlMessageStorage.makeEncodedStorage(), Layer.merge(client, NodeCrypto.layerDigest)), sql)
-  read(file, (db) => db.exec("create table if not exists lo19 (x)"))
+  yield* written(file, (db) => db.exec("create table if not exists lo19 (x)"))
   const count = Effect.map(sql.unsafe<{ n: number }>("select count(*) as n from lo19"), (r) => Number(r[0]!.n))
   const now = Date.now()
   // (another process holds the lock 3 s: a write waits, trying again, holding the connection; and a store write waits)
@@ -702,7 +709,7 @@ await check("LO20 an acquire takes the fencing generation of each shard it takes
   const file = join(dir, "lo20.db")
   const { rs, fence } = yield* storage(file, R, yield* Effect.scope)
   // (shard 1 last taken by another runner, generation 4; shard 2 never taken)
-  read(file, (db) => { db.exec("create table if not exists shem_fence (shard text primary key, taker text not null, gen integer not null)"); db.exec("insert or replace into shem_fence values ('default:1', 'other', 4)") })
+  yield* written(file, (db) => { db.exec("create table if not exists shem_fence (shard text primary key, taker text not null, gen integer not null)"); db.exec("insert or replace into shem_fence values ('default:1', 'other', 4)") })
   assert.deepEqual((yield* rs.acquire(R_ADDRESS, [shard(1), shard(2)])).map(String).sort(), ["default:1", "default:2"], "the control: the acquire took both shards")
   // (another process holds the file: a take that wrote would wait for it)
   const freed = yield* holder(file, 2000)
@@ -730,7 +737,7 @@ await check("LO21 a message read that finds a message claims it ahead of the wri
   yield* Layer.buildWithScope(SqlMessageStorage.layerMigrations({}).pipe(Layer.provide(client)), scope)
   const messages = ShemCluster.preReadForTesting.preReading(yield* Effect.provide(SqlMessageStorage.makeEncodedStorage(), Layer.merge(client, NodeCrypto.layerDigest)), sql)
   // (one message due on shard 1; the claim, as it marks it read, records how many of the queued writes had landed)
-  read(file, (db) => {
+  yield* written(file, (db) => {
     db.exec("create table if not exists lo21 (x); create table if not exists lo21_seen (n)")
     db.exec("create trigger if not exists lo21_claim after update of last_read on cluster_messages begin insert into lo21_seen select count(*) from lo21; end")
     db.prepare("insert into cluster_messages (id, message_id, shard_id, entity_type, entity_id, kind, tag, payload, headers, processed, request_id, last_read, deliver_at) values (1, 'm1', 'default:1', 'T', 'e', 0, 't', '{}', '{}', 0, 1, NULL, NULL)").run()
@@ -758,7 +765,7 @@ await check("LO22 urgent work waiting for another process's lock lends the conne
   const client = Layer.succeed(SqlClient.SqlClient, sql)
   yield* Layer.buildWithScope(SqlMessageStorage.layerMigrations({}).pipe(Layer.provide(client)), scope)
   const messages = ShemCluster.preReadForTesting.preReading(yield* Effect.provide(SqlMessageStorage.makeEncodedStorage(), Layer.merge(client, NodeCrypto.layerDigest)), sql)
-  read(file, (db) => db.exec("create table if not exists lo22 (x)"))
+  yield* written(file, (db) => db.exec("create table if not exists lo22 (x)"))
   // (another process holds the lock 1.5 s; an urgent transaction waits for it, holding the connection as it tries again)
   const freed = yield* holder(file, 1500)
   let urgentEnded = 0
@@ -858,7 +865,7 @@ await check("LO24 a fenced write is judged against its own shard's lapse: one re
 await check("LO25 a write waiting for the connection is overtaken by at most one read of each runner's read loop, then by none, while urgent work and the loop take turns holding it", Effect.gen(function* () {
   const file = join(dir, "lo25.db")
   const { sql } = yield* storage(file, R, yield* Effect.scope)
-  read(file, (db) => db.exec("create table if not exists lo25 (x)"))
+  yield* written(file, (db) => db.exec("create table if not exists lo25 (x)"))
   // (urgent work and runner A's read loop each hold the connection 150 ms, past a group commit's span (`GROUP_SPAN`), so none joins another's, and ask again as they let it go, so each asks
   // while the other holds it, as a lease refresh and Effect Cluster's read loop do: no other process holds the file)
   const A = {}

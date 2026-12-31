@@ -471,6 +471,13 @@ A new Shem Cluster protocol is a boundary
   of the guarantee: measured on one Mac (`node:sqlite`, WAL, 100
   commits), a commit took 14.2 ms with it and 0.05 ms without. On Linux
   an fsync already reaches stable storage and the pragma costs nothing.
+  The flush never stops the runner: the file's writing connection runs
+  in a worker thread, and a commit is made off the event loop. Made on
+  the loop, a commit on a busy disk stopped it for seconds, and the
+  runner's HTTP port answered nothing meanwhile. A store write is
+  answered once its commit lands. The store's reads use a read-only
+  connection of their own, and its overlay holds the writes not yet
+  committed, so a read sees the store's own writes.
   A write of an actor
   or call waits no longer than its runner's lease of the shard: once that
   lapses it is refused (`Fenced`) and the entity stops there. A write

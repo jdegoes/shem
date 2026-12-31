@@ -53,6 +53,7 @@ import * as ShemCluster from "../src/shem-cluster.js"
 import { Ledger, ledger } from "./fencing-app.js"
 import { portBlock } from "./ports.js"
 import { keepTemp, tempDir } from "./temp.js"
+import { HOLDER } from "./writes.js"
 
 // (the close's bound, its three terms: the deadline, `closeWait` here; one statement in flight as it passes, SQLite's
 // busy timeout, `BUSY_TIMEOUT`; and Effect Cluster's entity termination timeout, which its drain waits for a turn
@@ -110,19 +111,7 @@ const reported = setTimeout(() => {
   process.exit(1)
 }, REPORT_WITHIN)
 
-const HOLDER = `
-import { DatabaseSync } from "node:sqlite"
-import { existsSync } from "node:fs"
-const [sqlite, release] = process.argv.slice(1)
-const db = new DatabaseSync(sqlite)
-db.exec("pragma busy_timeout = 0")
-const take = () => {
-  try { db.exec("begin immediate") } catch (e) { if (/locked|busy/i.test(String(e))) return setTimeout(take, 1); throw e }
-  console.log("holding")
-  const t = setInterval(() => { if (existsSync(release)) { db.exec("rollback"); db.close(); console.log("released"); clearInterval(t) } }, 20)
-}
-take()
-`
+// (the holder takes the lock once free, as the store's own writers wait for it: `HOLDER`, writes.ts)
 const until = async (ok: () => boolean, ms: number, what: () => string) => {
   const end = Date.now() + ms
   while (Date.now() < end) { if (ok()) return; await new Promise((r) => setTimeout(r, 50)) }

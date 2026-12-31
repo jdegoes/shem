@@ -156,6 +156,7 @@ const messages = Effect.gen(function* () {
   const all = <A>(q: string, ...args: Array<bigint>): Array<A> => { const st = db.prepare(q); st.setReadBigInts(true); return st.all(...args) as Array<A> }
   const msgs = () => all<Row>("select id, processed, tag from cluster_messages")
   const repliesTo = (ids: ReadonlyArray<bigint>) => ids.length === 0 ? 0 : Number(all<{ n: bigint }>(`select count(*) as n from cluster_replies where request_id in (${ids.map(() => "?").join(",")})`, ...ids)[0]!.n)
+  const replyIdsTo = (ids: ReadonlyArray<bigint>): Array<string> => ids.length === 0 ? [] : all<{ id: bigint }>(`select id from cluster_replies where request_id in (${ids.map(() => "?").join(",")})`, ...ids).map((r) => String(r.id))
   const timeOf = (id: bigint) => Snowflake.timestamp(id as Snowflake.Snowflake)
   const c = Actor.client(Counter)({ start: 0 })
   // (a call triggered an hour on: its message stays unprocessed through the collection)
@@ -167,7 +168,9 @@ const messages = Effect.gen(function* () {
   const seen = msgs()
   const old = seen.filter((m) => m.processed === 1n && m.tag !== "DeliverLater" && timeOf(m.id) < cut).map((m) => m.id)
   const fresh = seen.filter((m) => timeOf(m.id) >= cut).map((m) => m.id)
-  const freshReplies = repliesTo(fresh)
+  // (the fresh messages' replies seen now, by id: one written since, its commit made off the loop after the call's answer,
+  // ticket 443, is no reply the collection kept or dropped)
+  const freshReplies = replyIdsTo(fresh)
   const later = seen.filter((m) => m.tag === "DeliverLater").map((m) => m.id)
   // (one collection, at `cut + R`: what was processed before `cut` is past its retention, what came after is not. The
   // runner is idle here, so the connection and the file should be free: a collection not made fails at once, naming its
@@ -177,16 +180,16 @@ const messages = Effect.gen(function* () {
   if (outcome !== "made") return yield* Effect.die(new Error(`the collection was not made: ${outcome}`))
   const after = msgs()
   const ids = new Set(after.map((m) => String(m.id)))
-  const state = `cut ${cut}, R ${R}, ${old.length} old processed, ${fresh.length} fresh, ${freshReplies} fresh replies, ${later.length} triggered`
+  const state = `cut ${cut}, R ${R}, ${old.length} old processed, ${fresh.length} fresh, ${freshReplies.length} fresh replies, ${later.length} triggered`
   const triggered = after.filter((m) => m.tag === "DeliverLater")
   // (the replies counted while the connection is open: it closes before the assertions)
-  const oldReplies = repliesTo(old), freshRepliesAfter = repliesTo(fresh)
+  const oldReplies = repliesTo(old), freshRepliesAfter = new Set(replyIdsTo(fresh))
   db.close()
   assert.ok(old.length >= 20 && fresh.length > 0 && later.length === 1, `the control: ${state}`)
   // (a) past its retention: gone, with its replies
   assert.deepEqual({ left: old.filter((id) => ids.has(String(id))).length, replies: oldReplies }, { left: 0, replies: 0 }, `the messages processed past their retention, and their replies, are gone: ${state}`)
   // (b) within it: every one kept, with its replies
-  assert.deepEqual({ left: fresh.filter((id) => ids.has(String(id))).length, replies: freshRepliesAfter }, { left: fresh.length, replies: freshReplies }, `the messages within their retention are kept: ${state}`)
+  assert.deepEqual({ left: fresh.filter((id) => ids.has(String(id))).length, replies: freshReplies.filter((id) => freshRepliesAfter.has(id)).length }, { left: fresh.length, replies: freshReplies.length }, `the messages within their retention are kept: ${state}`)
   // (c) not yet processed: kept, though older than the retention
   assert.deepEqual(triggered.map((m) => [String(m.id), m.processed]), later.map((id) => [String(id), 0n]), `the message not yet processed is kept: ${state}`)
 }) as unknown as Effect.Effect<void, unknown, never>

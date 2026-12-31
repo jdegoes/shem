@@ -1,7 +1,8 @@
 /**
  * The child of `test/group-crash.ts`: makes one of its workloads (`VARIANTS`) of writes on the provider's SQL client
- * and `Store`, and counts every call into `node:sqlite` (each `exec`, and each prepared statement's `run`, `all` and
- * `get`) from the workload's start. At the `at`th call it is killed (`kill`: SIGKILL, as it is about to make it), or
+ * and `Store`, and counts every call on the provider's writing connection (each `exec`, and each prepared statement's
+ * `run`, `all` and `get`, heard through its test hook `statement`: ticket 443 moved the connection into a worker) from
+ * the workload's start. At the `at`th call it is killed (`kill`: SIGKILL, as it is about to make it), or
  * the call fails as a disk's I/O error would (`fault`: a `COMMIT`, or a statement, before it is made; any other call is
  * made). A run that ends (`at` 0, or past its last call) prints how many calls it made. Each answer is written to the answers file
  * the moment it is heard (`ok <key>`, or `refused <key>`, with ` unique` if refused by a unique constraint alone, as a
@@ -12,32 +13,29 @@
  */
 import { spawn } from "node:child_process"
 import { openSync, writeSync } from "node:fs"
-import { DatabaseSync, StatementSync } from "node:sqlite"
 import { Context, Effect, Exit, Fiber, Layer, Scope } from "effect"
 import * as SqlClient from "effect/sql/SqlClient"
 import { ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { dupOf, VARIANTS, type Write } from "./group-crash.js"
+import { childWrites } from "./writes.js"
 
 const [file, answersFile, variant, mode, atArg] = process.argv.slice(2) as [string, string, string, "kill" | "fault", string]
 const at = Number(atArg)
 const v = VARIANTS[variant]!
 const answers = openSync(answersFile, "a")
 let calls = 0, counting = false
-const counted = (proto: any, name: string) => {
-  const orig = proto[name]
-  proto[name] = function (...args: Array<unknown>) {
+const counted = (c: { readonly kind: string; readonly sql: string }) => {
+  {
     if (counting && ++calls === at) {
       if (mode === "kill") process.kill(process.pid, "SIGKILL")
-      const sql = typeof args[0] === "string" ? args[0] : String((this as { sourceSQL?: string }).sourceSQL ?? "")
+      const sql = c.sql
       if (/^\s*(COMMIT|insert)\b/i.test(sql)) throw Object.assign(new Error("disk I/O error (injected)"), { errcode: 10, code: "ERR_SQLITE_ERROR" })
     }
-    if (counting && process.env.GROUP_CRASH_TRACE) console.error(`${calls} ${name} ${typeof args[0] === "string" ? args[0].slice(0, 60) : String((this as { sourceSQL?: string }).sourceSQL ?? "").slice(0, 60)}`)
-    return orig.apply(this, args)
+    if (counting && process.env.GROUP_CRASH_TRACE) console.error(`${calls} ${c.kind} ${c.sql.slice(0, 60)}`)
   }
 }
-counted(DatabaseSync.prototype, "exec")
-for (const m of ["run", "all", "get"]) counted(StatementSync.prototype, m)
+;(globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] = { statement: counted }
 
 const scope = await Effect.runPromise(Scope.make())
 const ctx = await Effect.runPromise(Layer.buildWithScope(Layer.merge(ShemCluster.sqliteClient(file), ShemCluster.sqliteStore(file)), scope) as Effect.Effect<Context.Context<SqlClient.SqlClient | ShemProvider.Store>>)
@@ -74,11 +72,10 @@ const make = (w: Write): Effect.Effect<unknown, unknown> => {
 // (another process holding the file's write lock as the workload begins, and saying it waits its turn: the workload's
 // first writes wait for it between tries, lending the connection to plain reads)
 const holder = v.held === undefined ? undefined : await new Promise<ReturnType<typeof spawn>>((resolve) => {
-  const p = spawn(process.execPath, ["-e", `
-    const { DatabaseSync } = require("node:sqlite")
-    const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 5000")
-    db.exec("begin immediate"); db.exec("insert into t (k) values ('held')"); console.log("held")
-    setTimeout(() => { db.exec("commit"); db.close(); process.exit(0) }, ${v.held})`], { stdio: ["ignore", "pipe", "inherit"] })
+  const p = spawn(process.execPath, [...childWrites(`
+    const db = writer(${JSON.stringify(file)})
+    await whenFree(db, () => db.exec("begin immediate")); db.exec("insert into t (k) values ('held')"); console.log("held")
+    setTimeout(() => { db.exec("commit"); db.close(); process.exit(0) }, ${v.held})`)], { stdio: ["ignore", "pipe", "inherit"] })
   p.stdout!.once("data", () => resolve(p))
 })
 // (each time the connection is given, in the order the workload's writes were made: the write given it, if marked,
@@ -86,6 +83,7 @@ const holder = v.held === undefined ? undefined : await new Promise<ReturnType<t
 const fibers: Array<Fiber.Fiber<unknown, unknown>> = []
 let gives = 0
 ;(globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] = {
+  statement: counted,
   conn: (_queue: string, lent: boolean) => {
     if (!counting || lent) return
     const i = gives++

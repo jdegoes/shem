@@ -319,6 +319,57 @@ delivers it to the runner that holds the actor's shard.
   whose connections start at `NORMAL`. Each case also checks that the
   connection reports `fullfsync = 1`, which is off by default, so
   leaving it out fails every case.
+  The file's writing connection runs in a worker thread of the process
+  (`src/sqlite-worker.ts`, ticket 443), so a commit's WAL write and
+  flush never stop the event loop. `node:sqlite` is synchronous, and on
+  the loop each commit stopped it while the disk was busy with other
+  processes' flushes: beside 16 processes committing with `F_FULLFSYNC`,
+  a test's loop stopped 3.2 to 6.2 s on 1.2 s of CPU, and its runner's
+  HTTP port answered nothing for over 3 s. A statement, a `BEGIN` or a
+  read is still a synchronous call: the loop waits for the worker's
+  answer, and in WAL mode those make no IO to speak of. A commit is
+  made off the loop, and a store write is answered once its commit has
+  landed, so a write never completes synchronously. While a commit of
+  the process is being made, the file is busy to the process's other
+  work, which waits for it as it waits for another process's lock. The
+  `Store`'s reads use a read-only connection of their own on the loop:
+  it sees what is committed, and the store's overlay adds the writes
+  not yet committed (those waiting, those being committed, and those
+  made in a transaction still open). A database in memory has no file
+  and no IO, so it keeps one connection on the loop.
+  With commits off the loop, work no longer runs back to back within
+  one turn of the loop, and five rules keep what that had given. A
+  refresh of the shard locks answers from what the refreshes before it
+  confirmed: its own commit lands after its answer. Urgent work's
+  commit is never held open for work handed the connection after it
+  (`test/lock-ops.ts` LO7). The store's writes wait for a commit of the
+  process by being told when it lands, not by retrying on a timer,
+  which starved them behind the SQL client's commits. A write issued to
+  go with the next one (`SOON`, a function run's mark as it takes) is
+  left for the transaction of the work queued on the connection, or
+  made once nothing is queued (`test/turn-one-commit.ts`). And a call
+  from Effect code takes its next input element only once the one
+  before has been handed to its call's entity: taken at once, an input
+  that never waits ran thousands of elements ahead, and its actor's
+  answers queued behind them all.
+  `test/commit-off-loop.ts` holds a commit 3 s in the worker, as a busy
+  disk would. Meanwhile the loop keeps ticking, a timer fires on time,
+  and a host's HTTP port answers within 1 s (CO-1, CO-2). Its mutant
+  makes the connection on the loop again, and both fail.
+  Every writer to the file keeps the store's rule for a held lock: a
+  write is tried at once and, each time it meets the lock, again 2 ms
+  later with the loop running, waiting in the file's turn, until it is
+  made. It never fails on busy. With commits in a worker, a runner holds
+  the lock while its own process's code runs, so the tests' own writes
+  to the file (a row set by hand, another process holding the lock)
+  meet it as another process's would. They make them through
+  `writerForTesting` and `whenFreeForTesting` (`test/writes.ts`, for
+  children too), never with a busy timeout of their own: a deploys
+  check's writer had failed "database is locked" beside its runner.
+  CO-3 checks that such a write waits with the loop running and is made
+  once the commit is, and CO-4 that one inside an open transaction is
+  refused, not retried. Mutants `busy-refused`, `busy-blocks` and
+  `transaction-retried` are caught.
   `shardingDefaults`
   makes the cluster notice a runner gone in about fifteen seconds (its
   shard locks expire after 15 s, refreshed each second). Pass `sharding`

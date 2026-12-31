@@ -25,6 +25,7 @@ import * as SqlClient from "effect/sql/SqlClient"
 import { ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { tempDir } from "./temp.js"
+import { childWrites } from "./writes.js"
 
 const dir = tempDir(join(tmpdir(), "shem-cluster-onewriter-"))
 let failed = false
@@ -116,11 +117,11 @@ const sq5 = check("SQ5 a new file whose write lock another process holds (as a r
   const file = join(dir, "sq5.db")
   // (the other process: the file still in rollback-journal mode, its write lock held 1 s)
   // (and ended, killed if need be, before the check's folder goes)
-  const other = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, ["-e", `
-    const { DatabaseSync } = require("node:sqlite")
-    const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("create table t (n integer)")
-    db.exec("begin immediate"); db.exec("insert into t values (1)"); console.log("held")
-    setTimeout(() => { db.exec("commit"); db.close(); process.exit(0) }, 1000)`], { stdio: ["ignore", "pipe", "inherit"] })),
+  // (its writes made by the rule every writer to the file keeps, `childWrites`)
+  const other = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, [...childWrites(`
+    const db = writer(${JSON.stringify(file)}); await whenFree(db, () => db.exec("create table t (n integer)"))
+    await whenFree(db, () => db.exec("begin immediate")); db.exec("insert into t values (1)"); console.log("held")
+    setTimeout(() => { db.exec("commit"); db.close(); process.exit(0) }, 1000)`)], { stdio: ["ignore", "pipe", "inherit"] })),
   (p) => Effect.callback<void>((resume) => {
     if (p.exitCode !== null || p.signalCode !== null) return resume(Effect.void)
     p.once("exit", () => resume(Effect.void)); p.kill("SIGKILL")
@@ -138,11 +139,11 @@ const sq5 = check("SQ5 a new file whose write lock another process holds (as a r
 /** Another process holding `file`'s write lock for `ms` (with a row of its own, `other`), ended before the check's
  *  folder goes; once it says it holds the lock. */
 const holder = (file: string, ms: number) => Effect.gen(function* () {
-  const other = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, ["-e", `
-    const { DatabaseSync } = require("node:sqlite")
-    const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 5000")
-    db.exec("begin immediate"); db.exec("insert into t (tag) values ('other')"); console.log("held")
-    setTimeout(() => { db.exec("commit"); db.close(); process.exit(0) }, ${ms})`], { stdio: ["ignore", "pipe", "inherit"] })),
+  // (its lock taken once free, as the store's own writers wait for it, `childWrites`)
+  const other = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, [...childWrites(`
+    const db = writer(${JSON.stringify(file)})
+    await whenFree(db, () => db.exec("begin immediate")); db.exec("insert into t (tag) values ('other')"); console.log("held")
+    setTimeout(() => { db.exec("commit"); db.close(); process.exit(0) }, ${ms})`)], { stdio: ["ignore", "pipe", "inherit"] })),
   (p) => Effect.callback<void>((resume) => {
     if (p.exitCode !== null || p.signalCode !== null) return resume(Effect.void)
     p.once("exit", () => resume(Effect.void)); p.kill("SIGKILL")

@@ -44,7 +44,7 @@ const targets = {
   RL5: { test: "dist/test/runner-life.js", check: "RL5", style: "tap", env: { SHEM_RUNNER_LIFE_ONLY: "RL5" } }
 }
 const mutants = [
-  { name: "connection-per-open", target: "SQ7", file: SRC, edits: [["let f = openFiles.get(key);", "let f = undefined;"]], expect: "connections opened on the file in one process" },
+  { name: "connection-per-open", target: "SQ7", file: SRC, edits: [["const f = openFiles.get(key);", "const f = undefined;"], ["const soon = opening.get(key);", "const soon = undefined;"]], expect: "connections opened on the file in one process" },
   { name: "not-single", target: "LO23", file: SRC, edits: [["if (mark !== undefined && current !== undefined)", "if (false)"]], expect: "refresh transactions for" },
   { name: "lease-unchecked", target: "LO24", file: SRC, edits: [["if (!stillHeld(runner, shard) || putFenced.run(id, snap, now, now, shard, token).changes === 0)", "if (putFenced.run(id, snap, now, now, shard, token).changes === 0)"]], expect: "past the lease less the margin" }
 ,
