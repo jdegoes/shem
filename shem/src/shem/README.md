@@ -3201,7 +3201,9 @@ shem skill --path                              # the skill for coding agents' fo
   filtered.
 
   The web console's Actors list (ticket 200, C5, C7, C11) reads a page
-  of 1 000 actors a type, 10 000 at most, newest activity first; a
+  of 1 000 actors a type, 10 000 at most, newest activity first. Its
+  rows fill the window down to the status bar, and those past the fold
+  scroll, the cursor's row kept in view (ticket 415). A
   header's button sorts by its column (`?sort=key` in the address,
   `-key` descending). `/` focuses the query (`?q=`). The column field
   adds a `state.<path>` column (`?cols=`), as does "add as column" on

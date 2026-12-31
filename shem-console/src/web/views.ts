@@ -47,7 +47,9 @@ const table = (h: Html.H<any>, t: Table, label: string) =>
 const QueryField = Html.ref("QueryField", "input")
 const SaveField = Html.ref("SaveField", "input")
 const ColumnField = Html.ref("ColumnField", "input")
-const WebListMessage = UiSchema.TaggedEnum({ PressedSlash: {}, Focused: {}, LeftField: {}, LeftColumn: {} })
+/** The cursor's row, scrolled into view as the cursor moves (ticket 415: the rows past the fold scroll). */
+const CursorRow = Html.ref("CursorRow", "tr")
+const WebListMessage = UiSchema.TaggedEnum({ PressedSlash: {}, Focused: {}, LeftField: {}, LeftColumn: {}, MovedCursor: {} })
 
 /** The Actors screen (ticket 200): its query bar, its columns, marks and bulk bar, the cost notice and saved views,
  *  all from the core's `actorsScreen`. */
@@ -57,12 +59,17 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
     Focused: ($) => $.model,
     LeftField: ($) => $.run(HtmlCommand.blur(QueryField, () => WebListMessage.Focused())),
     // (Esc in the column field gives the keys back to the list, as in the query)
-    LeftColumn: ($) => $.run(HtmlCommand.blur(ColumnField, () => WebListMessage.Focused()))
+    LeftColumn: ($) => $.run(HtmlCommand.blur(ColumnField, () => WebListMessage.Focused())),
+    MovedCursor: ($) => $.run(HtmlCommand.scrollIntoView(CursorRow, () => WebListMessage.Focused(), { block: "nearest" }))
   },
-  subscriptions: ({ props, model }) => [props.active && model.saving === null && HtmlSubscription.shortcuts([
-    ...keyTable(listKeys, webKeys),
-    { key: webKeys["/"]!.key, message: WebListMessage.PressedSlash() }
-  ])],
+  subscriptions: ({ props, model }) => [
+    props.active && model.saving === null && HtmlSubscription.shortcuts([
+      ...keyTable(listKeys, webKeys),
+      { key: webKeys["/"]!.key, message: WebListMessage.PressedSlash() }
+    ]),
+    // (keyed by the cursor's actor: each move scrolls its row into view, once it is drawn)
+    props.active && model.cursor !== null && Subscription.make("cursor", `${model.cursor.type}\u0000${model.cursor.key}`, () => Stream.make(WebListMessage.MovedCursor()))
+  ],
   view: (h, model) => {
     const s = actorsScreen(model, Date.now())
     const label = screenLabelOf(h.props.type === undefined ? Screen.Actors({}) : Screen.ActorsOfType({ type: h.props.type }))
@@ -88,7 +95,7 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
           : hd.path !== null ? h.span.class("statecol").children(hd.label, " ", btn(ActorListMessage.RemovedColumn({ path: hd.path })).attrs({ "aria-label": L.removeColumn(hd.path), title: L.removeColumn(hd.path) }).class("x").children("×"))
           : hd.id === "mark" ? h.span.class("sr").children(hd.label) : hd.label)))),
       h.tbody(s.table.rows.map((r, i) =>
-        h.tr.key(r.id).attrs({
+        (r.selected ? h.tr.ref(CursorRow) : h.tr).key(r.id).attrs({
           "data-row": r.id, "aria-rowindex": String(s.table.start + i + 1), "aria-selected": r.selected ? "true" : "false", "data-marked": r.marked === true ? "true" : "false"
         }).class(r.selected && "cursor", r.marked === true && "marked").children(r.cells.map((c, j) => {
           const title = r.titles?.[j] ?? null
@@ -123,19 +130,21 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
         s.byHand === null ? null : h.p.class("byhand").children(s.byHand),
         s.stale === null ? null : h.p.attrs({ role: "status" }).class("stale").children(s.stale)),
       h.p.class("notserved").children(s.notServed),
-      s.held !== null ? h.div.class("placeholder").children(h.p.children(s.held.text), btn(ActorListMessage.AcceptedCost()).class("btn", "primary").children(s.held.accept))
-        : s.placeholder === null ? grid : h.p.attr("role", "status").class("placeholder").children(s.placeholder),
+      // (ticket 415: the column field, the bulk bar and the note above the table, so the rows fill the card below
+      //  them and a scroll never hides them; the next page's cue ends the rows)
       h.form.attrs({ "aria-label": L.addColumn }).class("colform").on("submit", ({ fields }) => ActorListMessage.AddedColumn({ path: fields.path ?? "" })).children(
         h.input.ref(ColumnField).attrs({ "aria-label": L.columnField, name: "path", autocomplete: "off", placeholder: L.columnExample })
           .on("keydown", ({ key }) => key === "Escape" ? WebListMessage.LeftColumn() : undefined),
         h.button.attr("type", "submit").class("btn", "sm").children(L.addColumn)),
-      s.more === null ? null : h.div.class("more").children(h.p.class("count").children(s.more.note), btn(ActorListMessage.RequestedMore()).class("btn", "sm").children(s.more.label)),
       s.bulk === null ? null : h.div.attrs({ role: "toolbar", "aria-label": s.bulk.count }).class("bulk").children(
         h.span.class("n").children(s.bulk.count),
         ...s.bulk.actions.map((a) => btn(ActorListMessage.RequestedWrite({ action: a.action })).key(a.action).class("btn", "sm").children(a.label)),
         h.span.class("all").children(s.bulk.all),
         btn(ActorListMessage.ClearedMarks()).class("btn", "sm", "quiet").children(s.bulk.clear)),
-      s.note === null ? null : h.p.attrs({ role: "status" }).class("listnote").children(s.note)
+      s.note === null ? null : h.p.attrs({ role: "status" }).class("listnote").children(s.note),
+      s.held !== null ? h.div.class("placeholder").children(h.p.children(s.held.text), btn(ActorListMessage.AcceptedCost()).class("btn", "primary").children(s.held.accept))
+        : s.placeholder === null ? grid : h.p.attr("role", "status").class("placeholder").children(s.placeholder),
+      s.more === null ? null : h.div.class("more").children(h.p.class("count").children(s.more.note), btn(ActorListMessage.RequestedMore()).class("btn", "sm").children(s.more.label))
     )
   }
 })
@@ -419,8 +428,9 @@ export const WebConsole = Html.component(ConsoleLogic, {
               key: type === undefined ? "actors" : `actors:${type}`,
               props: {
                 active: floorShown && screen._tag !== "Actor" && model.palette === null && !model.paused,
-                // (the Actors screen's query bar, notes and column field take about five rows of the list's height)
-                shown: floorShown, rows: Math.max(5, rows - 5), width: model.width, ...(type === undefined ? {} : { type }),
+                // (ticket 415: a window of the viewport's whole height in rows, at least the rows that fit below the
+                //  list's bars, so they fill the card down to the status bar; those past the fold scroll in it)
+                shown: floorShown, rows: Math.max(5, model.height), width: model.width, ...(type === undefined ? {} : { type }),
                 ...(view === undefined ? {} : { view }), ...(info.provider === undefined ? {} : { provider: info.provider }),
                 connection: model.connection, types: info.types, ...(inBrowser ? { origin: location.origin } : {})
               },

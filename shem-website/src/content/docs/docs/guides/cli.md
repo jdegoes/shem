@@ -960,8 +960,10 @@ the content.
 ### The Actors list, saved views and the cost notice
 
 The web console's list reads a page of 1 000 actors a type, newest
-activity first, and holds 10 000 at most. A header's button sorts by
-its column, and the column field adds a `state.<path>` column:
+activity first, and holds 10 000 at most. Its rows fill the window down
+to the status bar; scroll for the rest, and the cursor's row stays in
+view as you move. A header's button sorts by its column, and the column
+field adds a `state.<path>` column:
 
 | Key | Does (web list) |
 | --- | --- |

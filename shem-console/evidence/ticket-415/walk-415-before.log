@@ -1,0 +1,74 @@
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/console-web-list/code/shem-console
+
+ ❯ |web| test/system/web/shop.walk.ts (5 tests | 3 failed | 2 skipped) 19599ms
+   ❯ the Actors list fills the viewport over the shop seed (ticket 415) (3)
+     × at 760x900: the rows fill the space down to the status bar, and the rest scroll 4848ms
+     × at 1120x900: the rows fill the space down to the status bar, and the rest scroll 4843ms
+     × at 1440x900: the rows fill the space down to the status bar, and the rest scroll 4743ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |web| test/system/web/shop.walk.ts > the Actors list fills the viewport over the shop seed (ticket 415) > at 760x900: the rows fill the space down to the status bar, and the rest scroll
+AssertionError: at 760px: 242.5px blank below the last row (12 rows drawn of 87): expected 242.5 to be below 36
+
+- Expected
++ Received
+
+- 36
++ 242.5
+
+ ❯ test/system/web/shop.walk.ts:97:14
+     95|       await walk.page.evaluate(() => new Promise((go) => requestAnimat…
+     96|       const fit = await fitOf(walk)
+     97|       assert.isBelow(fit.gap, fit.row, `at ${width}px: ${fit.gap}px bl…
+       |              ^
+     98|       assert.isTrue(fit.scrolls, "the rows past the fold scroll")
+     99|       await walk.press("G")
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  |web| test/system/web/shop.walk.ts > the Actors list fills the viewport over the shop seed (ticket 415) > at 1120x900: the rows fill the space down to the status bar, and the rest scroll
+AssertionError: at 1120px: 242.5px blank below the last row (12 rows drawn of 87): expected 242.5 to be below 36
+
+- Expected
++ Received
+
+- 36
++ 242.5
+
+ ❯ test/system/web/shop.walk.ts:97:14
+     95|       await walk.page.evaluate(() => new Promise((go) => requestAnimat…
+     96|       const fit = await fitOf(walk)
+     97|       assert.isBelow(fit.gap, fit.row, `at ${width}px: ${fit.gap}px bl…
+       |              ^
+     98|       assert.isTrue(fit.scrolls, "the rows past the fold scroll")
+     99|       await walk.press("G")
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  |web| test/system/web/shop.walk.ts > the Actors list fills the viewport over the shop seed (ticket 415) > at 1440x900: the rows fill the space down to the status bar, and the rest scroll
+AssertionError: at 1440px: 242.5px blank below the last row (12 rows drawn of 87): expected 242.5 to be below 36
+
+- Expected
++ Received
+
+- 36
++ 242.5
+
+ ❯ test/system/web/shop.walk.ts:97:14
+     95|       await walk.page.evaluate(() => new Promise((go) => requestAnimat…
+     96|       const fit = await fitOf(walk)
+     97|       assert.isBelow(fit.gap, fit.row, `at ${width}px: ${fit.gap}px bl…
+       |              ^
+     98|       assert.isTrue(fit.scrolls, "the rows past the fold scroll")
+     99|       await walk.press("G")
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  3 failed | 2 skipped (5)
+   Start at  02:42:43
+   Duration  20.27s (tests 98%, import 1%)
+

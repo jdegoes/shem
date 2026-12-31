@@ -1,14 +1,14 @@
 ---
 id: 415
 title: "Console web: the Actors list draws 12 rows and leaves the rest of the viewport blank"
-state: open
+state: closed
 kind: bug
 area: [console-web]
-assignee: unassigned
+assignee: console-web-list
 created: 2026-12-31
 updated: 2026-12-31
-decisions: []
-resolution: null
+decisions: [1015]
+resolution: fixed
 closed_by: null
 ---
 
@@ -47,3 +47,20 @@ leaves it open.
 ## Log
 
 - 2026-12-31: filed from the coordinator's browser drive of ticket 200.
+- 2026-12-31: fixed (decision 1015). The guide left the window open;
+  it now says the web list fills its space and scrolls. The web gives
+  the list a window of the viewport's whole height in rows; its card
+  takes main's height (main a flex column, the split one grid row) and
+  scrolls; the cursor's row is scrolled into view as it moves; the
+  column field, bulk bar and note sit above the table. The core's
+  window is unchanged, so the terminal keeps its own. Runs:
+  `shop.walk.ts`'s new walk at 760, 1120 and 1440 by 900 failed before
+  the fix at all three widths ("242.5px blank below the last row (12
+  rows drawn of 87)") and passes after; the shop, Actors-list and frame
+  walks 29 passed; `npm test` exit 0 (all six tiers), `npm run
+  properties` exit 0 (all six tiers), the website's `npm test` exit 0.
+- 2026-12-31: the before-fix walk's output is kept in
+  `code/shem-console/evidence/ticket-415/walk-415-before.log`. Landed
+  on main with `npm test` exit 0 on its merge with `a2b19c375`
+  (`a5810f5a9`); the combined `npm run properties` with ticket 416 on
+  main's tip follows.

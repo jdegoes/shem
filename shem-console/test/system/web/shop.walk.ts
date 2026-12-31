@@ -68,3 +68,37 @@ describe("the web console over the shop seed (ticket 414)", () => {
     } finally { await walk.close() }
   }, 240_000)
 })
+
+describe("the Actors list fills the viewport over the shop seed (ticket 415)", () => {
+  // (the shop's 87 actors are more than fit at 900 px: the rows reach the status bar, less than a row short; the
+  //  rest scroll inside the list's card; and the cursor moved past the fold, to the last row, is scrolled into view)
+  /** The list's fit: the blank below its last row, a row's height, the rows drawn, and whether its card scrolls. */
+  const fitOf = (walk: Walk) => walk.page.evaluate(() => {
+    const section = document.querySelector('main section[aria-label^="Actors"]:not([hidden])')!
+    const bar = document.querySelector("footer.statusbar")!.getBoundingClientRect()
+    // (the space there is: down to the status bar, whatever the card's own height)
+    const bottom = Math.min(bar.top, document.querySelector("main")!.getBoundingClientRect().bottom)
+    const rows = [...section.querySelectorAll("tbody tr")].map((r) => r.getBoundingClientRect())
+    const last = Math.max(...rows.map((r) => r.bottom))
+    const cursor = section.querySelector("tbody tr.cursor")?.getBoundingClientRect()
+    return {
+      gap: Math.max(0, bottom - last), row: rows[0]!.height, drawn: rows.length, scrolls: section.scrollHeight > section.clientHeight,
+      cursorShown: cursor !== undefined && cursor.top >= section.getBoundingClientRect().top && cursor.bottom <= bottom + 1
+    }
+  })
+  for (const width of [760, 1120, 1440]) it(`at ${width}x900: the rows fill the space down to the status bar, and the rest scroll`, async () => {
+    const walk = await startWalk({ servers: serversOf(web) })
+    try {
+      await walk.page.setViewportSize({ width, height: 900 })
+      const all = String(Object.values(counts()).reduce((a, b) => a + b, 0))
+      await walk.page.waitForFunction((n) => document.querySelector('main section:not([hidden]) [role="grid"]')?.getAttribute("aria-rowcount") === n, all)
+      await walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 300))))
+      const fit = await fitOf(walk)
+      assert.isBelow(fit.gap, fit.row, `at ${width}px: ${fit.gap}px blank below the last row (${fit.drawn} rows drawn of ${all})`)
+      assert.isTrue(fit.scrolls, "the rows past the fold scroll")
+      await walk.press("G")
+      await walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 300))))
+      assert.isTrue((await fitOf(walk)).cursorShown, "the cursor's row, the last, is scrolled into view")
+    } finally { await walk.close() }
+  }, 240_000)
+})

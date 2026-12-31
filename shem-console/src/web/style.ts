@@ -97,7 +97,7 @@ button.avatar { border-radius: var(--radius-pill); width: 30px; height: 30px; ju
 .agentpanel { width: 400px; border-left: 1px solid ${v("line2")}; background: ${v("surface")}; padding: var(--space-8); overflow: auto; }
 .agentpanel h2 { ${type("heading")} margin: 0 0 var(--space-6); }
 .agentpanel.overlay { position: absolute; right: 0; top: 0; bottom: 0; z-index: 10; box-shadow: -8px 0 24px rgb(0 0 0 / 35%); }
-main.split { display: grid; gap: 0; }
+main.split { display: grid; gap: 0; grid-template-rows: minmax(0, 1fr); }
 ${Array.from({ length: 10 }, (_, i) => 30 + i * 5).map((p) => `main.split.pane-${p} { grid-template-columns: minmax(0, ${100 - p}fr) 6px minmax(0, ${p}fr); }`).join("\n")}
 .sep { cursor: col-resize; background: ${v("line1")}; margin: 0 var(--space-3); border-radius: 3px; }
 .sep:hover, .sep:focus-visible { background: ${v("clay")}; }
@@ -219,7 +219,10 @@ main.split table.actgrid th.c-type { width: calc(9ch + 2 * var(--space-6)); }
 main.split table.actgrid th.c-turn { width: calc(5ch + 2 * var(--space-6)); }
 main.split table.actgrid th.c-state { width: calc(10ch + 2 * var(--space-6)); }
 main.split table.actgrid th.c-key { width: auto; }
-main > section.actors { overflow-y: auto; overflow-x: hidden; }
+/* (ticket 415: the list's card takes the height main has, and its rows past the fold scroll inside it; main's own
+   flex column gives it that height, and the split's one row the same beside the detail) */
+main:not(.split) { display: flex; flex-direction: column; }
+main > section.actors { overflow-y: auto; overflow-x: hidden; flex: 1 1 auto; }
 .statusbar form { flex: 1; display: flex; }
 .statusbar label { flex: 1; display: flex; gap: var(--space-4); align-items: center; color: ${v("text")}; }
 .statusbar input { flex: 1; height: 20px; font: 500 12px/1 var(--mono); color: ${v("text")}; background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-key); padding: 0 var(--space-4); }
