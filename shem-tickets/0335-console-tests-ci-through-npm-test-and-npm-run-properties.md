@@ -151,3 +151,9 @@ machine.
   interval (about 66 ms there), where the tail's own page drew 17 to 18
   frames a second. The bound now uses the frames that run's page drew,
   with one update a batch as before.
+- 2026-12-31: run 52876664670 (main a1fbf2976) failed that bound on both
+  macOS runners again (19 against 18.7, 18 against 17.6): the batches keep
+  their own 50 ms clock, so a display drawing 16 to 18 frames a second sees
+  slightly more updates than frames while each is still one a batch. The
+  frame rate is no bound: the check is one update a batch (at most 22 a
+  second), with the frames drawn logged beside it.
