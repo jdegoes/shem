@@ -1,9 +1,10 @@
 // Decisions 951, 953, 954, 974, 1100, 1110, 1120, 1130, 1140, 1150 and 1160, unit: DECISIONS.md's numbers stay unique, and the blocks reserved for the console's
 // parallel build branches hold. Beside the conflict-marker gate, so a collision fails at merge instead of reaching
 // main. Each `## N. ...` heading's number appears once, and an entry in a reserved block names one of that block's
-// tickets (a branch's decisions are about the tickets it builds). Decision 693 left 509 to 516 doubled (main's, then
-// ticket 32's), so those eight may appear twice and no more. In jdegoes/shem, which holds `code/` alone, there is no
-// DECISIONS.md and nothing to check.
+// tickets (a branch's decisions are about the tickets it builds). A number may head a second entry only when a
+// renumbering entry maps that second entry to a new number ("  - second 509 is 1172: ..."), a number no heading holds:
+// decision 693 left 509 to 516 doubled (main's, then ticket 32's), and decision 1171 gave ticket 32's eight their own
+// numbers. In jdegoes/shem, which holds `code/` alone, there is no DECISIONS.md and nothing to check.
 import { assert, describe, it } from "@effect/vitest"
 import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
@@ -32,8 +33,8 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   { from: 1160, to: 1169, branch: "console-run-changed", tickets: [437] }
 ]
 
-/** Numbers decision 693 left doubled: each may head two entries. */
-export const DOUBLED: ReadonlySet<number> = new Set([509, 510, 511, 512, 513, 514, 515, 516])
+/** A renumbering entry's line (decision 1171): the second entry headed `from` is cited as `to` from now on. */
+const RENUMBERED = /^ {2}- second (\d+) is (\d+): /gm
 
 /** What breaks decision 951 in a DECISIONS.md's text: empty when it holds. */
 export const decisionProblems = (text: string): ReadonlyArray<string> => {
@@ -41,7 +42,18 @@ export const decisionProblems = (text: string): ReadonlyArray<string> => {
   const entries = [...text.matchAll(/^## (\d+)\. [^\n]*\n([\s\S]*?)(?=^## \d+\. |(?![\s\S]))/gm)].map((m) => ({ n: Number(m[1]), body: m[0] }))
   const seen = new Map<number, number>()
   for (const e of entries) seen.set(e.n, (seen.get(e.n) ?? 0) + 1)
-  for (const [n, count] of seen) if (count > (DOUBLED.has(n) ? 2 : 1)) out.push(`decision ${n}: ${count} headings share the number`)
+  const renumbered = [...text.matchAll(RENUMBERED)].map((m) => ({ from: Number(m[1]), to: Number(m[2]) }))
+  const seconds = new Map<number, number>(), targets = new Map<number, number>()
+  for (const r of renumbered) {
+    seconds.set(r.from, (seconds.get(r.from) ?? 0) + 1)
+    targets.set(r.to, (targets.get(r.to) ?? 0) + 1)
+  }
+  for (const [n, count] of seen) if (count > 1 + (seconds.get(n) ?? 0)) out.push(`decision ${n}: ${count} headings share the number`)
+  for (const r of renumbered) if ((seen.get(r.from) ?? 0) < 2) out.push(`decision ${r.from}: renumbered as ${r.to} but heads ${seen.has(r.from) ? "one entry" : "none"}`)
+  for (const [to, count] of targets) {
+    if (seen.has(to)) out.push(`decision ${to}: the second ${renumbered.find((r) => r.to === to)!.from}'s new number heads an entry of its own`)
+    if (count > 1) out.push(`decision ${to}: the new number of ${count} renumbered entries`)
+  }
   for (const e of entries) {
     if (e.n < 960 || e.n > 1169) continue
     const block = BLOCKS.find((b) => e.n >= b.from && e.n <= b.to)
@@ -102,8 +114,16 @@ describe("decision numbers (decision 951)", () => {
     assert.deepStrictEqual(decisionProblems(entry(1021, "ticket 336.")),
       ["decision 1021: in console-web-frame's block (1020 to 1029) but names none of its tickets (195, 198, 418)"])
     assert.deepStrictEqual(decisionProblems(entry(1022, "ticket 418's Intel budget.")), [])
-    assert.deepStrictEqual(decisionProblems([entry(509, "a."), entry(509, "b.")].join("\n")), [], "decision 693's doubling")
-    assert.deepStrictEqual(decisionProblems([entry(509, "a."), entry(509, "b."), entry(509, "c.")].join("\n")),
+    assert.deepStrictEqual(decisionProblems([entry(509, "a."), entry(509, "b.")].join("\n")),
+      ["decision 509: 2 headings share the number"], "a doubled number with no renumbering entry fails")
+    const remap = (lines: string) => entry(1171, `the second run renumbered.\n${lines}`)
+    assert.deepStrictEqual(decisionProblems([entry(509, "a."), entry(509, "b."), remap("  - second 509 is 1172: b.")].join("\n")), [],
+      "a doubled number whose second heading a renumbering entry maps passes")
+    assert.deepStrictEqual(decisionProblems([entry(509, "a."), entry(509, "b."), entry(509, "c."), remap("  - second 509 is 1172: b.")].join("\n")),
       ["decision 509: 3 headings share the number"])
+    assert.deepStrictEqual(decisionProblems([entry(509, "a."), entry(509, "b."), entry(1172, "c."), remap("  - second 509 is 1172: b.")].join("\n")),
+      ["decision 1172: the second 509's new number heads an entry of its own"])
+    assert.deepStrictEqual(decisionProblems([entry(509, "a."), entry(510, "b."), entry(510, "c."), remap("  - second 509 is 1172: a.\n  - second 510 is 1172: c.")].join("\n")),
+      ["decision 509: renumbered as 1172 but heads one entry", "decision 1172: the new number of 2 renumbered entries"])
   })
 })
