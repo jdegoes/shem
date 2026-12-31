@@ -4,10 +4,10 @@ title: "Console web: Deploys and rollback (C20)"
 state: open
 kind: feature
 area: [console-web]
-assignee: unassigned
+assignee: console-web-deploys
 created: 2026-12-27
-updated: 2026-12-30
-decisions: [514, 784, 915, 916]
+updated: 2026-12-31
+decisions: [514, 784, 915, 916, 1140]
 resolution: null
 closed_by: null
 ---
@@ -62,26 +62,34 @@ memory have no deployments (inherent).
 
 ## Done when
 
+The rollback itself (its preview, What-if, the typed version on
+production, the dialog and the landing) moved to ticket 428, which needs
+the dialog frame (#208), Retry (#209) and What-if (#214) (decision 1140).
+This ticket builds the screen and offers no rollback yet.
+
 - **Unit** (`test/unit/`): `deploys.test.ts` (Story: versions newest first; the
-  rollback note from the capability map; production asks for the typed
-  version; SQLite and memory show "no deployments"; without S9 and S17 the
-  revision and changed handlers are marked unknown).
+  rollback note from the capability map; SQLite and memory show "no
+  deployments"; without S9 and S17 the revision and changed handlers are
+  marked unknown; no key on the screen writes: its single letters send no
+  write, per ticket 340's rule; on a read-only connection the screen sends
+  nothing but GETs, per decision 985).
 - **Integration** (`test/integration/`, the real Shem client through the core
   and the web backend, against #331's throwaway `shem dev` SQLite app with the
   sample shop): `deploys.test.ts`: the screen's "no deployments" answer matches
-  SQLite's, and rollback is not offered; `rollback-sandbox.test.ts`: the older
-  module's child process (read from the test: its environment and argv) holds
-  neither the token nor the model's key. Under `npm run properties`, on a
+  SQLite's, and rollback is not offered. Under `npm run properties`, on a
   throwaway Cloudflare local server (Miniflare, shem-cloudflare's harness) with
-  two deployments: the preview loads the older module and lists the actors it
-  cannot read, What-if of sample inputs runs on it, and a rollback lands;
-  Golem's sampled preview on a throwaway Golem server that shem-golem's harness
-  starts.
+  two deployments: the list shows both, newest first, with the rollback note.
 - **System** (`test/system/web/`, Playwright over the real `shem console --web`,
   keyboard only): `deploys.walk.ts`: the list, a version's detail and "no
-  deployments" on SQLite; under `npm run properties` the rollback dialog on the
-  Cloudflare local server. Use cases 4, 19 and 36 run end to end in #269.
+  deployments" on SQLite; every request it records is a GET. Use cases 4, 19
+  and 36 run end to end in #269, with ticket 428.
 - Lands with #250 and #258: `describe("revision")` in `deploys.test.ts`.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-31: rollback split out to ticket 428 (decision 1140);
+  assigned to the console-web-deploys branch, with decisions 1140 to
+  1149.
