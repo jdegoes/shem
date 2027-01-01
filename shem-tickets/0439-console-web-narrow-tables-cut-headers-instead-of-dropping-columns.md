@@ -131,3 +131,6 @@ columns note, in the table's drop order.
     (46 files), integration (27), web (24 walks), tui and parity,
     exit 0, skipping acceptance. Properties is not rerun: it passed
     at b88778db2, and the merged files are ones Chromium covers.
+- 2027-01-01: decision 1203's CI line, added by the console lead:
+  Console run 53122538481 on jdegoes/shem db7d069, the first green
+  run at or after this ticket's sync db7d069, all 8 jobs green.

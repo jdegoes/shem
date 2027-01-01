@@ -6,7 +6,7 @@ kind: feature
 area: [console-core, console-web, console-tui]
 assignee: console-invoke-methods
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 decisions: [967, 1151, 1200, 1064, 1065, 1126, 1220, 1221, 1222]
 resolution: fixed
 closed_by: null
@@ -202,3 +202,6 @@ Each check fails first, before the change:
   integration on memory and Cloudflare-local, decision 967's note
   without the route, the web walk at 1440 and 760, the terminal walk at
   80×24, parity, and the docs.
+- 2027-01-01: decision 1203's CI line, added by the console lead:
+  Console run 53157837809 on jdegoes/shem 73a0268, the first green
+  run at or after this ticket's sync 4d85979, all 8 jobs green.

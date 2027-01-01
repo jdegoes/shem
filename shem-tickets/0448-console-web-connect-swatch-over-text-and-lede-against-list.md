@@ -6,7 +6,7 @@ kind: bug
 area: [console-web, console]
 assignee: agent (branch console-connect-fixes)
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 decisions: [988]
 resolution: fixed
 closed_by: agent
@@ -184,3 +184,6 @@ nor the lede against the list.
 - 2027-01-01: main at d4d13dbd1 merged (DECISIONS.md conflicted, both
   kept). The files both sides changed are docs only: README.md,
   Shem's guide and DECISIONS.md. Nothing reruns (decision 1051).
+- 2027-01-01: decision 1203's CI line, added by the console lead:
+  Console run 53102227050 on jdegoes/shem d37b764, the first green
+  run at or after this ticket's sync 390e30b, all 8 jobs green.

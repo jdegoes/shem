@@ -104,3 +104,6 @@ chooses from, not in the choice itself:
   on that tree. Main moved again before landing, with no change to
   `test/run.mjs`, `test/related.mjs`, `test/changed.mjs` or the lock
   files, so no further run.
+- 2027-01-01: decision 1203's CI line, added by the console lead:
+  Console run 53157837809 on jdegoes/shem 73a0268, the first green
+  run at or after this ticket's sync 16ea86e, all 8 jobs green.

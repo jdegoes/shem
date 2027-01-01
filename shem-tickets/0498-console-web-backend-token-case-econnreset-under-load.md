@@ -103,3 +103,6 @@ that it will reuse. The case passes at any load.
   0). `--repeat integration 10` at 8 files under
   `taskpolicy -c background` passed 10 of 10, in 187 to 266 s each
   (exit 0, `evidence/ticket-498/load-10/`). Closed.
+- 2027-01-01: decision 1203's CI line, added by the console lead:
+  Console run 53157837809 on jdegoes/shem 73a0268, the first green
+  run at or after this ticket's sync f67db5c, all 8 jobs green.

@@ -130,3 +130,6 @@ and a waterfall over one invocation (C17); a step opens its turn; `x` interrupts
   todo; web 114 passed, 1 skipped, 4 todo; tui and parity (28 passed,
   1 skipped) passed. Main's later commits share only `DECISIONS.md`
   and `README.md` with 206. Closed.
+- 2027-01-01: decision 1203's CI line, added by the console lead:
+  Console run 53157837809 on jdegoes/shem 73a0268, the first green
+  run at or after this ticket's sync 9328f90, all 8 jobs green.

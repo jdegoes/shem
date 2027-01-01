@@ -73,3 +73,11 @@ new walk.
   line for the browser tiers, else split them before the next feature.
   The coordinator's count of the last 25 runs found this the only
   cancelled job whose steps had run.
+- 2027-01-01: first of the two runs, added by the console lead:
+  Console run 53157837809 (73a0268, after 438's 82f5881), Intel
+  properties job green in 86 min (15:30 to 16:56 UTC). Tiers: build
+  51 s, unit (full budgets) 129 s, web timing 30 s, web on Firefox
+  2481 s, web on WebKit 1527 s, tui timing 31 s, integration (full)
+  436 s, golem actor detail 0 s, web on Cluster 79 s. Firefox plus
+  WebKit: 4008 s, under the 5400 s line (74% of it). The second
+  finished run decides.

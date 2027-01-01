@@ -100,3 +100,6 @@ timing tiers stay serial, since their budgets assume an idle machine.
 - 2027-01-01: kept serial, with the reasons in `vitest.config.ts`: web
   under `SHEM_CONSOLE_FULL` (the timing tier), parity, golem and
   acceptance. Closed.
+- 2027-01-01: decision 1203's CI line, added by the console lead:
+  Console run 53157837809 on jdegoes/shem 73a0268, the first green
+  run at or after this ticket's sync 82f5881, all 8 jobs green.
