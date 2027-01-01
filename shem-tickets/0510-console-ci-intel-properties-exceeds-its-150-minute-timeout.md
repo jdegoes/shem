@@ -154,3 +154,9 @@ new walk.
   line with both tiers measured, not projected. WebKit's 2686 s is up
   from 1527 s. This confirms the split. The split's own runs come from
   Shem 7d2fce6 onwards.
+- 2027-01-01: the split's first CI run, its system test, added by the console
+  lead: run 53197505276 on Shem 7d2fce6 (main 6579114). All 16 jobs were green.
+  properties-firefox (macos-15-intel) took 46 min of its 100 (21:38 to 22:24),
+  with web on Firefox at 2506 s. properties-webkit (macos-15-intel) took 58 min
+  of its 90. The browser jobs passed on every OS without shem-cloudflare's or
+  shem-cluster's dependencies. One more green run closes the ticket.

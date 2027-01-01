@@ -240,3 +240,7 @@ on every runner, and a failure names the widest element.
   origin/main` exit 0 (integration, web, parity), and `CI=1
   --properties --tiers "web on Firefox"` exit 0 in 275 s with every walk
   traced, after which `test-results` held no file.
+- 2027-01-01: CI, added by the console lead (decision 1203): the first green
+  console run after part 1 is run 53197505276 on Shem 7d2fce6 (main 6579114),
+  with all 16 jobs green. The 800 px case and dialog-frame both passed on Intel
+  Firefox there (frame.walk 750 s, dialog-frame 179 s). The ticket stays open.

@@ -143,3 +143,6 @@ Its agent found this one and left it out of 458's scope.
   changes are Shem's, Cluster's and Cloudflare's own test files
   (`adversarial121`, `stream-bounds`, `torn-stop`), which no console
   test or fixture loads.
+- 2027-01-01: CI, added by the console lead (decision 1203): the first green
+  console run after this landing is run 53197505276 on Shem 7d2fce6 (main
+  6579114), with all 16 jobs green.

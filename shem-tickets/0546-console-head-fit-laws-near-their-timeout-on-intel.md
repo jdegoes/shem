@@ -1,15 +1,15 @@
 ---
 id: 546
 title: "Console tests: head-fit's exhaustive law timed out at 60 s on the Intel runner"
-state: open
+state: closed
 kind: test
 area: [console, tests, ci]
 assignee: console-head-fit-546
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: console-head-fit-546
 ---
 
 ## Problem
@@ -118,3 +118,7 @@ finishes well inside its limit on the slowest CI runner.
   item, the next green Intel `test` job's head-fit time, is read from
   the first finished run at or after this sync, and the ticket closes
   then.
+- 2027-01-01: the check, added by the console lead. The first green Intel `test`
+  job after this landing is in run 53197505276 on Shem 7d2fce6 (main 6579114),
+  with all 16 jobs green. head-fit.test.ts took 3.3 s there (7 tests), against
+  30 to 79 s before, and the unit tier took 65 s. Closed.
