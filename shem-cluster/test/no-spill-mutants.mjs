@@ -23,7 +23,7 @@ const targets = {
   t10: { test: "dist/test/ticket10.js", check: "ticket 10: a runner's message storage", style: "tap" }
 }
 const mutants = [
-  { name: "spill-on", target: "sp1", file: JS, edits: [["        db.exec(\"pragma cache_spill = off\");\n", ""]], expect: "during the statement, before its commit" },
+  { name: "spill-on", target: "sp1", file: JS, edits: [["    db.exec(\"pragma cache_spill = off\");\n", ""]], expect: "during the statement, before its commit" },
   { name: "one-chunk", target: "t10", file: JS, edits: [["deleted < chunk ? \"made\" : next()", "deleted < chunk ? \"made\" : \"made\""]], expect: "are gone" }
 ]
 const args = process.argv.slice(2)

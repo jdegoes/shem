@@ -3866,6 +3866,9 @@ interface Conn {
   readonly holdCommit: (ms: number) => void
   /** Tests only: a synchronous call the worker answers after `ms` (ticket 474). */
   readonly stall: (ms: number) => void
+  /** The connection discarded, for `why` (a `ROLLBACK` that failed, ticket 488): whatever it holds is dropped, never
+   *  committed, and it is not used again; a file's connection (`renewable`) opens a fresh one in its place. */
+  readonly discard: (why: Error) => Promise<void>
 }
 /** A call on a file's writing connection, as the test hook `statement` hears it: an `exec` script, or a prepared
  *  statement's `run`, `all` or `get` with its parameters; `tx`, whether a transaction was open before it. */
@@ -3981,7 +3984,8 @@ const workerConn = (path: string, busy: number): Promise<Conn> => {
     idle: () => pending.length === 0 ? Promise.resolve() : new Promise<void>((r) => { idlers.push(r) }),
     close: () => { if (!open) return Promise.resolve(); open = false; return async({ t: "close" }).then(() => { port1.close() }) },
     holdCommit: (ms) => { void async({ t: "hold", ms }) },
-    stall: (ms) => { sync({ t: "stall", ms }) }
+    stall: (ms) => { sync({ t: "stall", ms }) },
+    discard: (why) => { drop(why); return worker.terminate().then(() => undefined) }
   }
   const init = leaseTesting()?.connectionStart
   return async({ t: "open", path, busy, ...(init !== undefined ? { init } : {}) }).then((a) => {
@@ -4020,7 +4024,8 @@ const localConn = (path: string, busy: number): Conn => {
     idle: () => Promise.resolve(),
     close: () => { if (db.isOpen) db.close(); return Promise.resolve() },
     holdCommit: (ms) => { hold = ms },
-    stall: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
+    stall: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) },
+    discard: () => { if (db.isOpen) db.close(); return Promise.resolve() }
   }
 }
 /** Whether a path names a database in memory (no file, no other process). */
@@ -4043,6 +4048,99 @@ const toWal = async (db: Conn): Promise<void> => {
     }
   }
 }
+/** The pragmas of a file's writing connection, set as it is opened, and on each connection opened in its place. */
+const filePragmas = (db: Conn): void => {
+  // (a commit is on stable storage before it is answered: `synchronous = FULL`, SQLite's default, set here so that no
+  // build default or preload changes it, decision 464; and `fullfsync`, off by default, so that on macOS each sync is
+  // `F_FULLFSYNC`, which flushes the drive's cache too, where plain fsync does not; elsewhere fsync already does and
+  // the pragma has no effect. Decision 479. `test/synchronous.ts`)
+  db.exec("pragma synchronous = full")
+  db.exec("pragma fullfsync = 1")
+  // (a transaction's pages kept in memory until its commit, which is made off the loop: spilled, a statement larger
+  // than the cache wrote them to the WAL during the statement, a synchronous call the loop waits for, and a 40 MB
+  // actor save kept it waiting 60 s on a busy disk. Its cost: a transaction's memory grows with its write, about the
+  // size of the state it saves, already held in memory. Ticket 473, decision 1071, `test/no-spill.ts`)
+  db.exec("pragma cache_spill = off")
+}
+/**
+ * A file's writing connection, `first`, renewed when discarded (ticket 488): a `ROLLBACK` that failed leaves a
+ * connection in no known state (its transaction open, or half undone), and made on it, a later statement was answered
+ * as made inside a transaction never committed, a later `BEGIN` refused as nested. Discarded, its worker is stopped,
+ * which closes it, rolling back whatever it held, and a fresh connection is opened on the file in its place. Meanwhile
+ * the connection is busy, as while a commit of this process is made: a synchronous call fails at once as a busy file
+ * (its callers wait and try again), `idle` waits for the fresh one. A statement prepared on the discarded one is
+ * prepared again on the fresh one as it is next made.
+ */
+const renewable = (first: Conn, path: string): Conn => {
+  let cur = first
+  let renewing: Promise<void> | undefined
+  let closed = false
+  const now = (): Conn => { if (renewing !== undefined) throw inFlight(); return cur }
+  const conn: Conn = {
+    exec: (sql) => now().exec(sql),
+    prepare: (sql) => {
+      let on = now(), st = on.prepare(sql), bigints = false, arrays = false
+      const live = (): ConnStatement => {
+        const c = now()
+        if (c !== on) { st = c.prepare(sql); on = c; st.setReadBigInts(bigints); st.setReturnArrays(arrays) }
+        return st
+      }
+      return {
+        run: (...args) => live().run(...args),
+        all: (...args) => live().all(...args),
+        get: (...args) => live().get(...args),
+        columns: () => live().columns(),
+        setReadBigInts: (v) => { bigints = v; if (on === cur) st.setReadBigInts(v) },
+        setReturnArrays: (v) => { arrays = v; if (on === cur) st.setReturnArrays(v) }
+      }
+    },
+    get isTransaction() { return renewing === undefined && cur.isTransaction },
+    get isOpen() { return !closed && (renewing !== undefined || cur.isOpen) },
+    later: (sql) => renewing !== undefined ? renewing.then(() => conn.later(sql)) : cur.later(sql),
+    busy: () => renewing !== undefined || cur.busy(),
+    idle: () => renewing !== undefined ? renewing.then(() => conn.idle()) : cur.idle(),
+    close: () => { closed = true; return (renewing ?? Promise.resolve()).then(() => cur.close()) },
+    holdCommit: (ms) => cur.holdCommit(ms),
+    stall: (ms) => cur.stall(ms),
+    discard: (why) => {
+      if (renewing !== undefined) return renewing
+      const old = cur
+      console.error(`the writing connection of ${path} is discarded and a fresh one opened: ${why.message}`)
+      renewing = (async () => {
+        await old.discard(why)
+        for (let tries = 0; !closed; tries++) {
+          try {
+            const c = await workerConn(path, BUSY_TIMEOUT)
+            filePragmas(c)
+            cur = c
+            leaseTesting()?.renewed?.(path)
+            return
+          } catch (e) {
+            if (tries === 0) console.error(`opening a fresh writing connection of ${path} failed, tried again: ${(e as Error).message}`)
+            await new Promise((r) => setTimeout(r, Math.min(1000, 50 * 2 ** tries)))
+          }
+        }
+      })().finally(() => { renewing = undefined })
+      return renewing
+    }
+  }
+  return conn
+}
+/**
+ * A `ROLLBACK` made after a commit or a statement failed (`sql`, as the caller spells it), on a connection that may
+ * hold a transaction: made if one is open; if it fails, the connection is discarded (`Conn.discard`), never used
+ * again as it is, whatever it holds dropped. Ticket 488: swallowed, a failed `ROLLBACK` left the transaction open, and
+ * the next statement was answered as made inside it, never committed.
+ */
+const rollbackOrDiscard = (db: Conn, sql = "ROLLBACK"): void => {
+  if (!db.isOpen || !db.isTransaction) return
+  try { db.exec(sql) } catch (e) { rollbackFailed(db, e) }
+}
+/** A `ROLLBACK` (or `ROLLBACK TO`) that failed on `db`, with `cause`: the connection discarded (`rollbackOrDiscard`),
+ *  unless it is gone already (ticket 474), which no call is made on again. */
+const rollbackFailed = (db: Conn, cause: unknown): void => {
+  if (db.isOpen) void db.discard(cause instanceof Error ? cause : new Error(String(cause)))
+}
 /** The files being opened, by key: a second open of one waits for the first's. */
 const opening = new Map<string, Promise<OpenFile>>()
 const openFile = (path: string): Effect.Effect<OpenFile, never, Scope.Scope> => Effect.acquireRelease(Effect.promise(() => {
@@ -4053,19 +4151,10 @@ const openFile = (path: string): Effect.Effect<OpenFile, never, Scope.Scope> => 
   if (soon !== undefined) return soon.then((f) => { f.users++; return f })
   const made = (async (): Promise<OpenFile> => {
     const memory = inMemory(path)
-    const db = memory ? localConn(path, BUSY_TIMEOUT) : await workerConn(path, BUSY_TIMEOUT)
-    if (!memory) await toWal(db)
-    // (a commit is on stable storage before it is answered: `synchronous = FULL`, SQLite's default, set here so that no
-    // build default or preload changes it, decision 464; and `fullfsync`, off by default, so that on macOS each sync is
-    // `F_FULLFSYNC`, which flushes the drive's cache too, where plain fsync does not; elsewhere fsync already does and
-    // the pragma has no effect. Decision 479. `test/synchronous.ts`)
-    db.exec("pragma synchronous = full")
-    db.exec("pragma fullfsync = 1")
-    // (a transaction's pages kept in memory until its commit, which is made off the loop: spilled, a statement larger
-    // than the cache wrote them to the WAL during the statement, a synchronous call the loop waits for, and a 40 MB
-    // actor save kept it waiting 60 s on a busy disk. Its cost: a transaction's memory grows with its write, about the
-    // size of the state it saves, already held in memory. Ticket 473, decision 1071, `test/no-spill.ts`)
-    db.exec("pragma cache_spill = off")
+    const first = memory ? localConn(path, BUSY_TIMEOUT) : await workerConn(path, BUSY_TIMEOUT)
+    if (!memory) await toWal(first)
+    filePragmas(first)
+    const db = memory ? first : renewable(first, path)
     // (the store's reads, on a connection of their own on the loop: a read takes no write lock and makes no commit, so
     // it waits for no flush; in memory, the one connection, `db` (`localConn`), is that connection too)
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
@@ -4235,8 +4324,8 @@ const batch = (f: OpenFile, single = false): void => {
   }
   if (failed !== undefined) {
     // (rolled back: made one at a time instead, each with its own outcome; made alone, its failure is its own)
-    try { if (db.isTransaction) db.exec("rollback") } catch { /* (closed) */ }
-    try { db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) } catch { /* (closed) */ }
+    rollbackOrDiscard(db, "rollback")
+    try { db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) } catch { /* (closed, or discarded) */ }
     f.turn.released()
     if (!single) return batch(f, true)
     const w = f.writes.shift()!
@@ -4258,7 +4347,7 @@ const batch = (f: OpenFile, single = false): void => {
   }, () => {
     // (the commit failed: rolled back, and the writes made again one at a time, each with its own outcome)
     f.committing = false
-    try { if (db.isOpen && db.isTransaction) db.exec("rollback") } catch { /* (closed) */ }
+    rollbackOrDiscard(db, "rollback")
     f.turn.released()
     f.writes.unshift(...made)
     if (!db.isOpen) return failAll(f, new Error("the store's file closed before its writes were committed"))
@@ -4726,7 +4815,7 @@ const connectionOf = (db: Conn, lock: ConnectionLock, turn: Turn, joined: Joined
   }
   /** The group's commit, made off the loop (`Conn.later`): its members told how it ended, its failure if it failed. */
   const commitGroup = (g: NonNullable<typeof group>): Promise<unknown> => db.later("COMMIT").then(() => { joined.end(true); return undefined as unknown }, (cause: unknown) => {
-    try { if (db.isOpen && db.isTransaction) db.exec("ROLLBACK") } catch { /* (nothing left open) */ }
+    rollbackOrDiscard(db)
     joined.end(false)
     return cause
   }).then((error) => {
@@ -4737,9 +4826,19 @@ const connectionOf = (db: Conn, lock: ConnectionLock, turn: Turn, joined: Joined
   // (the connection let go with a group open: by work handed it that never joined, or a member that never ended)
   lock.onRelease(() => {
     if (group === undefined) return undefined
-    if (member) { try { db.exec("ROLLBACK TO shem_member"); joined.rollback(); db.exec("RELEASE shem_member"); joined.release() } catch { /* (lost below) */ } member = false }
     const g = group
     group = undefined
+    if (member) {
+      member = false
+      try { db.exec("ROLLBACK TO shem_member"); joined.rollback(); db.exec("RELEASE shem_member"); joined.release() } catch (e) {
+        // (the member not undone: the group is not committed with it; the connection discarded, its transaction
+        // dropped, and every member told the group failed, ticket 488)
+        rollbackFailed(db, e)
+        joined.end(false); turn.released()
+        for (const d of g.deferred) d(e)
+        return db.idle()
+      }
+    }
     return commitGroup(g).then(() => {})
   })
   /** A statement of the group failed, and SQLite rolled the whole transaction back (a full disk, an I/O error): every
@@ -4769,13 +4868,21 @@ const connectionOf = (db: Conn, lock: ConnectionLock, turn: Turn, joined: Joined
         else if (/^ROLLBACK TO\b/i.test(q)) joined.rollback()
         return Effect.succeed(a)
       }
-    } catch (cause) { return lost(cause) }
+    } catch (cause) {
+      // (a rollback that failed: the connection discarded, and the group lost with it, ticket 488)
+      if (/^ROLLBACK\b/i.test(q)) rollbackFailed(db, cause)
+      return lost(cause)
+    }
     // (a write made outside a transaction, given the connection inside the group: a member of its own)
     db.exec("SAVEPOINT shem_member"); joined.open()
     let a: unknown
     try { a = once(sql, params, how, safe) } catch (cause) {
       if (!db.isTransaction) return lost(cause)
-      db.exec("ROLLBACK TO shem_member"); joined.rollback(); db.exec("RELEASE shem_member"); joined.release()
+      try { db.exec("ROLLBACK TO shem_member"); joined.rollback(); db.exec("RELEASE shem_member"); joined.release() } catch (e) {
+        // (the statement not undone: the connection discarded, and the group lost with it, ticket 488)
+        rollbackFailed(db, e)
+        return lost(e)
+      }
       return finish("statement", [], fiber, cause)
     }
     db.exec("RELEASE shem_member"); joined.release()
@@ -4823,6 +4930,8 @@ const connectionOf = (db: Conn, lock: ConnectionLock, turn: Turn, joined: Joined
           if (!db.isTransaction) turn.released()
           return Effect.succeed(a)
         } catch (cause) {
+          // (a rollback that failed: the connection discarded, its transaction dropped, ticket 488)
+          if (/^ROLLBACK\b/i.test(q)) rollbackFailed(db, cause)
           // (the transaction ended by its failure, SQLite's own rollback: its writes made again)
           if (!db.isTransaction) { joined.end(false); turn.released() }
           return Effect.fail(failed(cause))
@@ -4845,7 +4954,7 @@ const connectionOf = (db: Conn, lock: ConnectionLock, turn: Turn, joined: Joined
         // (asked for now, in this step: interrupted before it was asked, the write's transaction stayed open; the busy
         // timeout put back first, since no synchronous call may follow it while it is made)
         if (alone) { db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`); sent = true; const committed = db.later("COMMIT").then(() => undefined, (e: unknown) => ({ e })); return Effect.flatMap(Effect.promise(() => committed), (r) => {
-          if (r !== undefined) try { if (db.isOpen && db.isTransaction) db.exec("ROLLBACK") } catch { /* (nothing left open) */ }
+          if (r !== undefined) rollbackOrDiscard(db)
           turn.released()
           return r === undefined ? Effect.succeed(a) : Effect.fail(failed(r.e))
         }) }
@@ -4860,10 +4969,10 @@ const connectionOf = (db: Conn, lock: ConnectionLock, turn: Turn, joined: Joined
         }
         return Effect.succeed(a)
       } catch (cause) {
-        if (begun) { try { if (db.isTransaction) db.exec("ROLLBACK") } catch { /* (nothing left open) */ } turn.took(); turn.released() }
+        if (begun) { rollbackOrDiscard(db); turn.took(); turn.released() }
         if (isBusy(cause) && performance.now() < until) { turn.waiting(); return Effect.andThen(lock.pause(realSleep(BUSY_PAUSE)), go(false)) }
         return Effect.fail(failed(cause))
-      } finally { if (!sent) db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) }
+      } finally { if (!sent && !db.busy()) db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) }
     })
     const hook = leaseTesting()?.answered
     if (hook === undefined) return go(true)
@@ -5204,6 +5313,8 @@ const leaseTesting = (): { blockLocks?: () => boolean; blockRenew?: () => boolea
   connectionStart?: string
   /** How long a synchronous call waits for its worker's answer, in place of `CONN_WAIT` (ticket 474). */
   connWait?: number
+  /** A file's writing connection discarded and a fresh one opened in its place (ticket 488). */
+  renewed?: (path: string) => void
   /** Asked as an external call is about to send a poll of its record, before it sends it: an effect to wait on first,
    *  the poll held until it ends, or none (ticket 185: a caller held from polling, so that every poll it sent before
    *  is known, and answered, before it is stopped). */
@@ -6013,14 +6124,14 @@ const collectOnce = (db: Conn, now: number, retention: number): Promise<string> 
       db.prepare(`delete from cluster_replies where request_id in (${oldest})`).run(before, chunk)
       deleted = Number(db.prepare(`delete from cluster_messages where id in (${oldest})`).run(before, chunk).changes)
     } catch (e) {
-      try { if (db.isTransaction) db.exec("rollback") } catch { /* no transaction */ }
+      rollbackOrDiscard(db, "rollback")
       return Promise.resolve(why(e))
-    } finally { db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) }
+    } finally { if (!db.busy()) db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) }
     // (its commit made off the loop, ticket 443)
     // (the next chunk once no commit of this process is being made; with the SQL client's transaction open, at the
     // next collection, as a collection waits out that transaction)
     return db.later("commit").then(() => deleted < chunk ? "made" : next(), (e: unknown) => {
-      try { if (db.isOpen && db.isTransaction) db.exec("rollback") } catch { /* no transaction */ }
+      rollbackOrDiscard(db, "rollback")
       return why(e)
     })
   }

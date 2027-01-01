@@ -347,7 +347,15 @@ delivers it to the runner that holds the actor's shard.
   again (240 s in one saturated run), and the late answer could be
   read as the next call's (ticket 474, decision 1074,
   `test/conn-gone.ts`). The runner on such a file keeps its shards
-  while its process lives (ticket 478). A commit is
+  while its process lives (ticket 478). A `ROLLBACK` that fails (after
+  a failed commit, in a group's commit, a write made alone or a store
+  batch, or a transaction's own) discards the connection: its worker is
+  stopped, dropping its transaction, and a fresh connection is opened
+  on the file, with the same pragmas, in its place; meanwhile the file
+  is busy to the process, as during a commit. Swallowed, as before, the
+  transaction stayed open: the next statement was answered ok inside
+  it, never committed, and the next `BEGIN` was refused as nested
+  (ticket 488, decision 1080, `test/rollback-failed.ts`). A commit is
   made off the loop, and a store write is answered once its commit has
   landed, so a write never completes synchronously. While a commit of
   the process is being made, the file is busy to the process's other

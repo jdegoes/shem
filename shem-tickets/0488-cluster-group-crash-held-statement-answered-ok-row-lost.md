@@ -7,7 +7,7 @@ area: [provider-cluster]
 assignee: agent-ae3e45c1ff0b4a32a
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
+decisions: [1080]
 resolution: null
 closed_by: null
 ---
@@ -50,3 +50,28 @@ test that fails first checks this, and a mutant is caught.
 ## Log
 
 - 2027-01-01: filed from ticket 478's properties run; top of the queue.
+- 2027-01-01: part one landed. Each of Cluster's rollbacks after a
+  failed commit swallowed its own failure (`try { ROLLBACK } catch {}`)
+  in the group's commit, the write made alone and the store's batch,
+  and went on with the connection: its transaction still open, the
+  next statement was answered ok inside it and never committed, and the
+  next `BEGIN` was refused as nested, both of this ticket's symptoms.
+  A replay with a commit held in the worker showed that path: a group's
+  `COMMIT` failed, its `ROLLBACK` met the held commit and failed, and
+  every later `BEGIN` nested. Now a `ROLLBACK` that fails discards the
+  connection and opens a fresh one (decision 1080), everywhere one is
+  made, a transaction's own and a group member's included.
+  `test/rollback-failed.ts` (RF-1 to RF-3) fails a `COMMIT` and then its
+  `ROLLBACK`. On main's build each case answers a later statement ok
+  that is not in the file, refuses a later transaction as a nested
+  begin, and never answers a later store write (30 s bound); now each
+  answer agrees with the file. Its
+  mutants `rollback-swallowed` and `conn-reused-after-failed-rollback`
+  are each caught by RF-1 to RF-3. The replay sweep of group-crash on
+  478's build, main's and `f07f2d771^` says next whether the ticket has
+  another cause; it stays open till then.
+  Two batches' anchors moved with the fix and were re-anchored to the
+  same edits: commit-off-loop's `ON_LOOP` (the connection is now
+  `first`, wrapped to be renewed) and no-spill's `spill-on` (the
+  pragmas are now set in `filePragmas`). Run alone, each fails exactly
+  its recorded set.

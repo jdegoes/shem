@@ -17,7 +17,8 @@ import { runBatch } from "../../shem/test/mutant-run.mjs"
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const PROVIDER = "dist/src/shem-cluster.js"
 const targets = { co1: { test: "dist/test/commit-off-loop.js", check: "CO-1", style: "tap" }, co2: { test: "dist/test/commit-off-loop.js", check: "CO-2", style: "tap" }, co3: { test: "dist/test/commit-off-loop.js", check: "CO-3", style: "tap" }, co4: { test: "dist/test/commit-off-loop.js", check: "CO-4", style: "tap" } }
-const ON_LOOP = [["const db = memory ? localConn(path, BUSY_TIMEOUT) : await workerConn(path, BUSY_TIMEOUT);\n", "const db = localConn(path, BUSY_TIMEOUT);\n"]]
+// (the file's connection, `first` since ticket 488 wraps it to be renewed, opened on the loop)
+const ON_LOOP = [["const first = memory ? localConn(path, BUSY_TIMEOUT) : await workerConn(path, BUSY_TIMEOUT);\n", "const first = localConn(path, BUSY_TIMEOUT);\n"]]
 const mutants = [
   { name: "commit-on-loop", target: "co1", file: PROVIDER, edits: ON_LOOP, expect: "a 200 ms timer fired" },
   { name: "commit-on-loop-http", target: "co2", file: PROVIDER, edits: ON_LOOP, expect: "the HTTP port answered after" },

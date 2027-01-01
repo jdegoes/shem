@@ -1973,7 +1973,12 @@ event loop waits for the worker. A transaction's memory is about the
 size of what it saves, such as an actor's state (ticket 473). A call
 the worker does not answer within 60 s ends the connection: it and
 every later write of the store fail at once, naming the file and that
-its connection is gone (ticket 474). The
+its connection is gone (ticket 474). A `ROLLBACK` that fails, after a
+failed commit or statement, leaves the connection in no known state, so
+the connection is discarded: its worker is stopped, which drops its
+transaction, and a fresh connection is opened on the file in its place.
+Each caller of the failed commit is answered with its failure, and no
+later statement runs inside the dropped transaction (ticket 488). The
 store's writes wait for another process's lock without blocking the
 event loop: each is tried with no
 busy timeout and tried again after a pause (2 ms, doubling to 50 ms), in

@@ -497,6 +497,11 @@ A new Shem Cluster protocol is a boundary
   the store fail at once, naming the file and that its connection is
   gone. None waits its own 60 s again, and none is given the late
   answer of the call that timed out.
+  A rollback that fails, after a commit or a statement failed, discards
+  the connection and opens a fresh one on the file: each caller of the
+  failed commit hears its failure, and no later write runs inside the
+  transaction that could not be rolled back, so a write answered ok is
+  in the file.
   A write of an actor
   or call waits no longer than its runner's lease of the shard: once that
   lapses it is refused (`Fenced`) and the entity stops there. A write
