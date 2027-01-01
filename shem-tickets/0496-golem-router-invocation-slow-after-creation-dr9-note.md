@@ -67,14 +67,34 @@ traces in `/Users/john/.tmp/agent-a823-logs/t467/dr9-trace.txt` and
 
 ## Plan
 
-- Shem does not emulate around it, and no bound is raised.
-- If Golem names the time as its own, this is a TODO on G78. If part
-  of it is Shem's, such as the router's code between host calls, measure
-  that part on a quiet server and fix it with a fail-first test.
-- Until then, a DR-9 failure on a server under load, with records like
-  these, is a known failure named in the landing's commit.
+The coordinator's ruling: extend decision 1081's bound from the own
+agents' creation to the own agents' progress, in
+`scripts/creations.mjs`.
+
+- **Progress.** Any record of an own agent in the server's log counts:
+  a host call, an invoke, its kv database made, its creation. The
+  wait's bound runs from the last such record, not from the wait's
+  start. A router moving a call along every 164 ms is progressing. One
+  that logs nothing for the bound is stalled, and fails.
+- **Own agents only, as in 1081.** Own agents are the request's router
+  (by its path and query, then by the agent id its `create_worker`
+  names) and the agents the check names by id. Other agents' records
+  never count.
+- **No records.** A wait with no own record in the log fails at its
+  bound, unchanged.
+- **Mutants.** 1081's, restated for progress: count-all (others'
+  records counted), since-start (the bound from the wait's start
+  only), own-stall-amid-others (the own agent silent while others log,
+  which must fail at the bound) and never-shows (no own record).
+- No emulation and no raised bound.
+- Until it lands, a DR-9 failure on a server under load, with records
+  like these, is a known failure named in the landing's commit.
+- Queued after tickets 490 and 452.
 
 ## Log
 
 - 2027-01-01: filed from ticket 467 (agent a823), at the coordinator's
   ruling; G78 updated with the third observation, unexplained.
+- 2027-01-01: plan set at the coordinator's ruling: bound by the own
+  agents' progress (any record of theirs), from the last one; queued
+  after 490 and 452.
