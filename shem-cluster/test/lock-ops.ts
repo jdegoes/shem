@@ -144,6 +144,12 @@ const holder = (file: string, ms: number) => Effect.gen(function* () {
 })
 const read = <A>(file: string, f: (db: DatabaseSync) => A): A => { const db = new DatabaseSync(file); try { db.exec("pragma busy_timeout = 5000"); return f(db) } finally { db.close() } }
 const lockOf = (file: string, shard: string) => read(file, (db) => (db.prepare("select address from cluster_locks where shard_id = ?").get(shard) as { address?: string } | undefined)?.address)
+/** `shard`'s lock row: its holder and when it was taken or last renewed (`acquired_at`, SQLite's whole seconds, UTC,
+ *  in ms); none if no row. */
+const lockRowOf = (file: string, shard: string): { readonly address: string; readonly at: number } | undefined => read(file, (db) => {
+  const r = db.prepare("select address, acquired_at from cluster_locks where shard_id = ?").get(shard) as { address: string; acquired_at: string } | undefined
+  return r === undefined ? undefined : { address: r.address, at: Date.parse(`${r.acquired_at.replace(" ", "T")}Z`) }
+})
 const shard = (n: number) => ShardId.make("default", n)
 const R_ADDRESS = { host: "localhost", port: 1 } as never
 /** `rs` asked for `shards` (as `runner`, at `address`; R by default) until the runner holds each: an answer that took
@@ -222,7 +228,8 @@ await check("LO3 a release whose delete fails is answered, and its row, renewed 
   const { rs } = yield* storage(file, R, scope)
   const address = { host: "localhost", port: 1 } as never
   assert.deepEqual(yield* heldByR(rs as never, file, [shard(5)], address), ["default:5"], "the control: shard 5 not taken")
-  const taken = Date.now()
+  // (its last renewal, as the lock row says: the lease runs from it, on the file's clock)
+  const renewed = lockRowOf(file, "default:5")!.at
   // the file held past the busy timeout (5 s): the delete fails
   const freed = yield* holder(file, 6500)
   const [tr] = yield* ms(rs.release(address, shard(5)))
@@ -231,19 +238,37 @@ await check("LO3 a release whose delete fails is answered, and its row, renewed 
   assert.equal(lockOf(file, "default:5"), R, "the control: the delete did not fail (the row is gone)")
   // a refresh that asks for it anyway renews it not
   yield* rs.refresh(address, [shard(5)])
-  // another runner takes it within the lease of its last renewal
+  // another runner takes it once its lease has lapsed, judged by the lock row and by each of its acquires' commits, not
+  // by the wall clock between the check's reads (ticket 457: the lease plus a fixed 2 s missed at 8.2 s under a suite's
+  // load, the file held 6.5 s and the other runner's commits late): every acquire of the other runner asked once the
+  // lease had lapsed takes it as it commits (the provider's `acquired` hook, commits in the order the acquires were
+  // asked), and no refresh renews its row meanwhile (a take before the lapse is not judged here: the file, held past
+  // the busy timeout, is held past the lease too)
   const { rs: rs2 } = yield* storage(file, R2, scope)
   const address2 = { host: "localhost", port: 2 } as never
-  let at = 0
-  for (const end = Date.now() + LEASE + 4000; Date.now() < end;) {
-    const took = (yield* rs2.acquire(address2, [shard(5)])).map(String)
-    if (took.includes("default:5")) { at = Date.now(); break }
-    yield* Effect.sleep("200 millis")
+  // (SQLite's times are whole seconds: the row's time is at most 1 s before the renewal it records)
+  const lapsed = renewed + LEASE + 1000
+  const asks: Array<number> = []
+  const commits: Array<{ readonly ask: number; readonly took: boolean; readonly at: number }> = []
+  const hooks = globalThis as { [k: symbol]: unknown }
+  const before = hooks[Symbol.for("shem/cluster/testing")]
+  hooks[Symbol.for("shem/cluster/testing")] = { ...(before as object | undefined), acquired: (runner: string, took: ReadonlyArray<string>) => {
+    if (runner === R2) commits.push({ ask: asks[commits.length] ?? Number.NaN, took: took.includes("default:5"), at: Date.now() })
+  } }
+  yield* Effect.addFinalizer(() => Effect.sync(() => { hooks[Symbol.for("shem/cluster/testing")] = before }))
+  const missed = () => commits.find((c) => c.ask >= lapsed && !c.took)
+  for (;;) {
+    const row = lockRowOf(file, "default:5")
+    if (row?.address === R && row.at !== renewed) assert.fail(`shard 5's lock, released, was renewed by a refresh: its row says ${new Date(row.at).toISOString()}, not ${new Date(renewed).toISOString()}`)
+    const miss = missed()
+    if (miss !== undefined) assert.fail(`another runner's acquire asked ${miss.ask - renewed} ms after shard 5's last renewal, past the lease, did not take it (held by ${row?.address ?? "nobody"})`)
+    if (row?.address === R2) break
+    asks.push(Date.now())
+    yield* rs2.acquire(address2, [shard(5)])
   }
-  assert.ok(at > 0, `another runner could not take shard 5 within ${LEASE + 4000} ms of its last renewal (held by ${lockOf(file, "default:5")})`)
-  // (the lease, and up to two seconds for SQLite's whole-second times)
-  assert.ok(at - taken <= LEASE + 2000, `another runner took shard 5 ${at - taken} ms after its last renewal, past the lease`)
-  return `taken by another runner ${at - taken} ms after its last renewal`
+  const take = commits.find((c) => c.took)
+  assert.ok(take !== undefined, `the control: shard 5's row is another runner's, but no acquire of its committed the take (${commits.length} commit(s))`)
+  return `taken by another runner's acquire asked ${Math.round(take.ask - renewed)} ms after its last renewal, committed ${Math.round(take.at - renewed)} ms after; ${asks.filter((a) => a >= lapsed).length} acquire(s) asked past the lease`
 }))
 
 await check("LO4 the liveness probe succeeds once a heartbeat has ended, and its first, before any answer was due", Effect.gen(function* () {

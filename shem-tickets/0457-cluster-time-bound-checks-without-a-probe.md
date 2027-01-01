@@ -299,3 +299,22 @@ or not (a liveness failure).
   actually lapsing and the shard being taken (the lock row's times and
   the taker's commit), not by the wall clock. Unverified: whether the
   6.2 s past the renewal were spent before the other runner asked.
+- 2027-01-01: LO3 is judged by the lease lapsing and the shard being
+  taken, not by the wall clock. It reads the shard's last renewal from
+  its lock row (`acquired_at`). It then requires that every acquire of
+  the other runner asked once the lease had lapsed (the renewal plus
+  the lease and SQLite's whole second) takes the shard as it commits
+  (the provider's `acquired` hook), and that no refresh renews the row
+  meanwhile. It asks until the row is the other runner's, with no sleep
+  between the acquires. A take before the lapse is not judged: the
+  file, held past the busy timeout so the delete fails, is held past
+  the lease too. Two mutants in `lock-ops-mutants.mjs`, each failing
+  exactly LO3: `refresh-renews-released` ("shard 5's lock, released,
+  was renewed by a refresh") and `lease-never-lapses` ("past the lease,
+  did not take it").
+  - Fail-first (`/Users/john/.tmp/agent-459/lo3b/hold.log` and
+    `hold-final.log`): copies of the built test with every lock write
+    held back 3 s as the other runner begins. The old bound failed 3 of
+    3 ("took shard 5 9881 ms after its last renewal, past the lease");
+    the new judgement passed 3 of 3, the take committed about 10 s
+    after the renewal for an acquire asked at about 7 s.
