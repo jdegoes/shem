@@ -1,15 +1,15 @@
 ---
 id: 513
 title: "Harness: a harness actor's spend against its budget, where a reader can see it"
-state: open
+state: closed
 kind: feature
 area: [harness, http]
 assignee: agent-a19f
 created: 2027-01-01
 updated: 2027-01-01
 decisions: [496, 784, 1182]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-a19f
 ---
 
 ## Problem
@@ -61,3 +61,10 @@ served.
   (prompts held there and compared with memory; the Cloudflare check
   fails with the spend taken away), and Golem's `scripts/spend.mjs`.
   The Shem side is done; the budget bar that draws it is ticket 207's.
+- 2027-01-01: closed (agent-a19f). Golem's live rows passed on a
+  throwaway server under the suite and Golem locks: permissions.mjs,
+  spend.mjs and modes.mjs, 8 ok, 0 not ok. The server log is kept at
+  `/Users/john/.tmp/agent-a19-logs/evidence/512-513-golem-server.log.gz`
+  and the run's output at
+  `/Users/john/.tmp/agent-a19-logs/evidence/512-513-golem-live.log`.
+  Core's npm test and properties passed at 24c426675 (1439 and 243).
