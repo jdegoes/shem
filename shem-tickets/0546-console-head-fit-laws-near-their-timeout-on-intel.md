@@ -55,9 +55,13 @@ finishes well inside its limit on the slowest CI runner.
 
 - The law checks the same cases (the generator's coverage test
   unchanged), and its planted twin still fails.
-- Its local time is in this Log, before and after.
-- Unit passes through the runner, and the next two Intel `test` jobs
-  pass the file.
+- Each head-fit law's own time on the development machine is at most a
+  tenth of its CI limit: under 6 s against the 60 s default, since the
+  Intel runner is about 10× slower. The before and after times are in
+  this Log.
+- The next green Intel `test` job's head-fit time is in this Log, as the
+  check.
+- Unit passes through the runner.
 
 ## Log
 
@@ -80,3 +84,6 @@ finishes well inside its limit on the slowest CI runner.
   trend in the landings, so the runner's speed is the cause, not a
   change. The file is heavy there all the same: 30 to 79 s against a
   60 s limit per test, so the fix in the Plan stands.
+
+- 2027-01-01: Done-when given a number by the coordinator: each law
+  under a tenth of its CI limit locally (6 s for 60 s).
