@@ -55,8 +55,9 @@ only in doing better:
 - **Cloudflare** fences the call about 10 s on, once the caller's lease
   lapses. RB-CF3 shows it.
 - **Golem** stops it at its next lease look, once the writer is lost.
-  Known by reading the code.
-- **Cluster** lets it run to its end. Known by reading the code.
+  Read, not run: no check runs this on Golem.
+- **Cluster** lets it run to its end. Read, not run: no check runs
+  this on Cluster.
 - **Memory and SQLite** have no such bound.
 
 By the ticket's first case, this is the contract, recorded now:
