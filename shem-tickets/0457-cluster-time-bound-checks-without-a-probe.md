@@ -344,3 +344,21 @@ or not (a liveness failure).
   then fails exactly SB-4 on the claim it breaks, the wait's bound
   ("past the lease and one back-off": the fenced writes were refused
   9 s after the lock was taken, only as they landed).
+- 2027-01-01: ticket32 T32-15 fixed: its check was wrong, not the
+  code. It retried at once after the first attach heard the end, and
+  required the outcome, with a retention of 1 s. A loaded process that
+  started the retry more than 1 s after the record's deadline was
+  stamped made the retry one past the retention, and its
+  `ReceiptNotFound` was right. The retry is now judged by the record's
+  own deadline, read once the first attach heard the end. A retry begun
+  before the deadline must hear the outcome. One begun past it, or with
+  the deadline unreadable, gives no verdict (decision 1170), not a
+  miss. No bound is changed. In the fail-first the retry was held
+  R + 200 ms: the old check failed 3 of 3 in every world, in the suite's
+  words (`Success(7) / Failure(... ReceiptNotFound ...)`), and the new
+  one gave no verdict 3 of 3 ("the retry began 201 ms past its record's
+  deadline"). Unheld, it passed in every world through the runner. New
+  `ticket32-mutants.mjs` plants `ended-not-attached` (an attach to a
+  stamped end finds no record, its deadline ahead or not). The batch
+  catches it, failing exactly T32-15 Cluster ("the retry within the
+  retention").

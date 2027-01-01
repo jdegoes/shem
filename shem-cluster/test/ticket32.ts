@@ -879,8 +879,20 @@ const t15 = (where: Where) => Effect.gen(function* () {
   const env = yield* up(where)
   yield* Effect.gen(function* () {
     const r = yield* Actor.client(Desk)().once.submit({ millis: R / 4 })
-    const first = yield* attach(r), retry = yield* attach(r)
-    assert.ok(Exit.isSuccess(first) && Exit.isSuccess(retry) && first.value === 7 && retry.value === 7, `${String(first)} / ${String(retry)}`)
+    const first = yield* attach(r)
+    assert.ok(Exit.isSuccess(first) && first.value === 7, `the first attach: ${String(first)}`)
+    // (the retry judged by its record's own deadline, as stamped, not by the wall clock since the end: read once the first
+    // attach heard the end, so a record deleted early is caught, not taken for one past its deadline. A retry that starts
+    // before the deadline must hear the same outcome; one a loaded process started past it, or with the deadline not
+    // readable (the record gone already), is no retry within the retention, and gives no verdict (decision 1170), where
+    // it failed as ReceiptNotFound, ticket 457)
+    const deadline = env.record(r.handle)?.until
+    const started = Date.now()
+    const retry = yield* attach(r)
+    if (deadline === undefined || started >= deadline) {
+      if (Exit.isFailure(retry)) assert.fail(`no verdict: the retry began ${deadline === undefined ? "with its record's deadline not readable once the first attach heard the end" : `${started - deadline} ms past its record's deadline`}, so it is not a retry within the retention (${R} ms)`)
+    } else assert.ok(Exit.isSuccess(retry) && retry.value === 7, `the retry within the retention, begun ${deadline - started} ms before its record's deadline: ${String(retry)}`)
+    if (Exit.isSuccess(retry)) assert.equal(retry.value, 7, "the retry's outcome")
     assert.equal(yield* runs, 1, "one run for a call and its retry after its end")
   }).pipe(Effect.provide(env.ctx))
   yield* Scope.close(env.scope, Exit.void)
