@@ -263,3 +263,20 @@ or not (a liveness failure).
     shard 5 not taken", the new one passed. The whole file passed
     through the runner, and `lock-ops-mutants.mjs` still catches
     `release-keeps-generation`, failing exactly LO20.
+- 2027-01-01: ticket425's T425-C1 fixed: its judgement was wrong, not
+  the code. The run's entity answers an Attach that comes while its run
+  is leaving at `max(now, leftAt + bound)`: at once when the Attach
+  itself came past the bound (`src/shem-cluster.ts`, by design since
+  ticket 425). The check required `due - left <= bound` alone, so a next
+  call's Attach delayed by load failed it (1584 to 4617 ms in the kept
+  runs). The test hook `fnUnended` now also gives when the Attach was
+  handled (`asked`), and the check requires `due - left <= bound` or
+  `due === asked`. A due counted from the Attach (mutant
+  `attach-clock-restarted`, its edit updated to the new line) is still
+  caught, with the other three mutants and the self-test.
+  - Fail-first (`/Users/john/.tmp/agent-459/t425/evidence.log`): copies
+    of the built test starting the next call 2 s after the run was left.
+    The old judgement failed "due within one bound ... (2025 ms)", the
+    new one passed.
+  - Its other load failure, the next call ending `Unconfirmed` (the
+    caller's own bound ended it first), is ticket 491's.

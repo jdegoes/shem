@@ -34,8 +34,8 @@ let failed = false
 const state = { runs: 0, finished: 0, latch: undefined as Deferred.Deferred<void> | undefined }
 const only = process.env.SHEM_T425_ONLY ?? ""
 // (Cluster's test hook: each RunUnended the run's entity answers, with its times, ticket 425)
-const hooks = { unended: [] as Array<{ readonly left: number; readonly due: number; readonly at: number }> }
-;(globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] = { fnUnended: (_entity: string, left: number, due: number, at: number) => { hooks.unended.push({ left, due, at }) } }
+const hooks = { unended: [] as Array<{ readonly left: number; readonly due: number; readonly at: number; readonly asked: number }> }
+;(globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] = { fnUnended: (_entity: string, left: number, due: number, at: number, asked: number) => { hooks.unended.push({ left, due, at, asked }) } }
 const check = (name: string, body: Effect.Effect<void, unknown, Scope.Scope>) => Effect.gen(function* () {
   if (!name.startsWith(only)) return
   state.runs = 0
@@ -117,12 +117,15 @@ const c1 = Effect.gen(function* () {
   assert.equal(u.ran, false, "it did not run")
   assert.match((u.reason as { readonly detail: string }).detail, WORDS("its key"), "its detail is the report's words")
   // (the law, judged where the run is held, on its clock: answered no sooner than a bound after the run was asked to
-  // stop (0.9 of it, for the clock's grain), and due no later than one bound after it; how late a timer fires past
-  // its due time, and how long the answer takes to reach the caller, are the machine's, ticket 425)
+  // stop (0.9 of it, for the clock's grain), and due no later than one bound after it, or at once when the Attach
+  // itself came past that bound (`asked`): a commit or a poll stretched by load delays the Attach, not the law, which
+  // a due counted from the Attach breaks either way (ticket 457: judged by the bound alone, a late Attach failed it,
+  // 1584 to 4617 ms). How late a timer fires past its due time, and how long the answer takes to reach the caller, are
+  // the machine's, ticket 425)
   assert.equal(hooks.unended.length, 1, `the run's entity answered one RunUnended (${hooks.unended.length})`)
   const a = hooks.unended[0]!
   assert.ok(a.at - a.left >= 0.9 * BOUND, `answered a bound after the run was left, not sooner (${a.at - a.left} ms)`)
-  assert.ok(a.due - a.left <= BOUND, `due within one bound of the run's being left, not counted from the next call's Attach (${a.due - a.left} ms)`)
+  assert.ok(a.due - a.left <= BOUND || a.due === a.asked, `due within one bound of the run's being left, or at once when asked past it, not counted from the next call's Attach (due ${a.due - a.left} ms after it, asked ${a.asked - a.left} ms after it)`)
   yield* twoReports(() => reports("its key"), left)
   yield* Deferred.succeed(state.latch!, undefined)
   yield* until(() => state.finished === 1, "the part's end")

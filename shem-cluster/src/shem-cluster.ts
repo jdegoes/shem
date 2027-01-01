@@ -2310,10 +2310,10 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         // (counted from its leaving, not from this Attach: the run has been known unended since then, so a call that
         // came later is answered at leftAt + the bound, or at once past it)
         if (phase === "leaving") return Rpc.fork(Effect.suspend(() => {
-          const due = Math.max(Date.now(), leftAt + testing.midCallBound)
+          const asked = Date.now(), due = Math.max(asked, leftAt + testing.midCallBound)
           return Effect.map(Effect.timeoutOption(Deferred.await(tableDone), Duration.millis(due - Date.now())), (o) => {
             if (Option.isSome(o)) return "gone"
-            leaseTesting()?.fnUnended?.(entity, leftAt, due, Date.now())
+            leaseTesting()?.fnUnended?.(entity, leftAt, due, Date.now(), asked)
             return `unended:${runUnendedWords(fnName, callHandle, Date.now() - leftAt, "its key")}`
           })
         }))
@@ -5230,9 +5230,9 @@ const leaseTesting = (): { blockLocks?: () => boolean; blockRenew?: () => boolea
    *  pending (none: at once). */
   fnAttached?: (at: string, listener: string) => void; fnKeyed?: (entity: string, how: string) => void
   /** Ticket 425's check: a run every caller left (`entity`'s) answering an attaching call `RunUnended`, with when it
-   *  was left, when its answer was due, and when it answered (at or after `due`, by the event loop's lateness), all on
-   *  its runner's clock. */
-  fnUnended?: (entity: string, leftAt: number, due: number, at: number) => void
+   *  was left, when its answer was due, when it answered (at or after `due`, by the event loop's lateness), all on
+   *  its runner's clock, and when the Attach was handled (`asked`: a due past the bound is then at once, ticket 457). */
+  fnUnended?: (entity: string, leftAt: number, due: number, at: number, asked: number) => void
   /** A call one per key heard its own caller go (for tests: CFT12 waits for it before the run may end). */
   fnFirstGone?: (entity: string) => void
   fnRecorded?: (entity: string) => Promise<void> | undefined

@@ -27,7 +27,7 @@ const KEY_AT_ONCE = [["const ended = f === undefined ? Effect.void : reportingUn
 const mutants = [
   { name: "key-told-at-once", target: "key", file: JS, edits: KEY_AT_ONCE, expect: "no second run began beside the first" },
   { name: "attach-unbounded", target: "key", file: JS, edits: [["Effect.map(Effect.timeoutOption(Deferred.await(tableDone), Duration.millis(due - Date.now())), (o) =>", "Effect.map(Effect.asSome(Deferred.await(tableDone)), (o) =>"]], expect: "the next call ended RunUnended" },
-  { name: "attach-clock-restarted", target: "key", file: JS, edits: [["const due = Math.max(Date.now(), leftAt + testing.midCallBound);", "const due = Date.now() + testing.midCallBound;"]], expect: "not counted from the next call's Attach" },
+  { name: "attach-clock-restarted", target: "key", file: JS, edits: [["const asked = Date.now(), due = Math.max(asked, leftAt + testing.midCallBound);", "const asked = Date.now(), due = asked + testing.midCallBound;"]], expect: "not counted from the next call's Attach" },
   { name: "unreported", target: "stop", file: JS, edits: [["(r) => Effect.logWarning(runUnendedWords(r.name, r.handle, Date.now() - since, held))", "(r) => Effect.sync(() => void r)"]], expect: "was not reported at each mid-call bound" },
   { name: "self-test-wrong-target", target: "stop", file: JS, edits: KEY_AT_ONCE, expect: "no second run began beside the first", selfTest: true }
 ]
