@@ -38,8 +38,14 @@ request makes one ephemeral router agent (`ShemHttp`, decision 414).
 
 So Shem-on-Golem's HTTP throughput is capped near 40 calls a second on
 this machine, whatever the load Shem puts on it: every HTTP call pays
-one agent creation. At about 500 requests in flight, a request waits
-the 12 to 17 s that ticket 289's shared part saw on its 808 creations.
+one agent creation. The cap alone does not explain ticket 289's shared
+part: it made only two or three agents a minute while each took 12 to
+17 s, so there each creation was slow, not queued behind hundreds.
+Measured: on a busier disk the cap fell to 15 a second and a lone
+request's p95 to 672 ms. In 289's run the server held about 2,500
+databases open while other suites slowed its syncs. Inference, not
+verified: each creation's setup waited behind those databases' I/O on
+the same locks.
 
 Golem's own fault: the router must be an ephemeral agent per request
 (decision 414), and the time and the held files are in Golem's agent

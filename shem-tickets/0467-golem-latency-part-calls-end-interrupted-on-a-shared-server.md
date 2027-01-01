@@ -133,14 +133,16 @@ request naming no actor, so its router agent is the only agent made.
   64 in flight has about three threads waiting all the time on SQLite's
   process-wide locks, against almost none at 1.
 
-So the cause is Golem's: it creates agents as if through one queue,
-near 40 a second here and fewer when the disk is busy. Every HTTP call
-pays one agent creation under decision 414, so Shem-on-Golem's HTTP
-throughput is capped near 40 calls a second by this bug. A part whose
-files together keep hundreds of requests in flight waits seconds per
-request: about 500 in flight give the 12 to 17 s creates of 289's
-shared part. G78 is updated with both findings (not sent), and ticket
-492 is the TODO, with no emulation.
+So the cause is Golem's: it creates agents as if through one queue, near
+40 a second here and fewer when the disk is busy. Every HTTP call pays
+one agent creation under decision 414, so Shem-on-Golem's HTTP
+throughput is capped near 40 calls a second by this bug. The cap is not
+by itself 289's 12 to 17 s creates: that run made two or three agents a
+minute, each slow, not queued. The same locks are the link (inference):
+on a busy disk the cap fell to 15 a second, and 289's server held about
+2,500 databases open while other suites slowed its syncs, so each
+creation waited behind their I/O. G78 is updated with both findings (not
+sent), and ticket 492 is the TODO, with no emulation.
 
 What remains here is the test side: whether the shared and latency
 parts' checks judge by wall bounds that this cap cannot meet. Where
@@ -162,3 +164,7 @@ they do, they are to judge by progress, as gates-derive's GD3 does
   agent creation under decision 414, so Shem-on-Golem's HTTP throughput
   is capped near 40 calls a second by this bug. Taken for the test
   side.
+- 2027-01-01: corrected (agent a823): the cap near 40 a second does not
+  by itself give 289's 12 to 17 s creates, which came two or three a
+  minute, each slow; the link through SQLite's locks and the busy disk
+  is inference. Ticket 492 and G78 corrected the same way.
