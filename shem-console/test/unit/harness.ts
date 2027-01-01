@@ -52,14 +52,19 @@ export const servedMap = (over: Partial<Record<CapabilityMap["capabilities"][num
   capabilities: CAPABILITY_NAMES.map((name) => ({ name, state: over[name] ?? "on", said: over[name] === "off" ? `no ${name} here` : null, instead: null }))
 })
 
-/** A listing: one given connection, `local`, and nothing saved but what `over` adds. */
-export const savedOf = (over: Partial<Listing> = {}): Listing => ({
-  connections: [{
+/** A listing: one given connection, `local`, and nothing saved but what `over` adds (its `saved`, unless given, the
+ *  names of its connections from the files, as listingOf gives them). */
+export const savedOf = (over: Partial<Listing> = {}): Listing => {
+  const connections = over.connections ?? [{
     name: "local", kind: "local", url: "http://127.0.0.1:7400", module: null, types: ["counter", "cart"], production: false,
     writes: true, colour: "clay", tokenEnv: null, lastUsed: null, source: "given"
-  }],
-  notes: [], firstRun: false, userPath: "/home/.config/shem/console.json", projectPath: "/project/.shem/console.json", ...over
-})
+  }]
+  return {
+    connections, notes: [], firstRun: false,
+    saved: connections.filter((c) => c.source === "user" || c.source === "project").map((c) => c.name),
+    userPath: "/home/.config/shem/console.json", projectPath: "/project/.shem/console.json", ...over
+  }
+}
 
 /** A `Settings` over data: what it lists and the map each probe answers. */
 export const settingsOf = (saved: Listing = savedOf(), map: CapabilityMap = servedMap()): SettingsShape => ({

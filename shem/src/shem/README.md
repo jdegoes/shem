@@ -3564,11 +3564,15 @@ shem skill --path                              # the skill for coding agents' fo
   switcher's Connections link, or `/connect`) lists every connection:
   the one it was started on and `$SHEM_CONSOLE_CONNECTIONS`', the
   modules it hosts, then the saved ones, yours before the project's,
-  each name once. Each card shows where it is, where it is saved, when
-  it was last used and whether its writes are on. `j`/`k` move, Enter
-  shows a connection's capability map and Enter again opens it in the
-  tab, `n` opens the form, `R` asks again. A first run (nothing saved)
-  offers the Shem found on this machine and opens the form:
+  each name once. Two headings split them by what the files hold
+  (ticket 448): "Found, not saved" for the ones held for this run
+  only, and "Saved connections" for the ones a file holds. The lede
+  reads from the saved list. Each card shows its colour, where it is,
+  where it is saved, when it was last used and whether its writes are
+  on. `j`/`k` move through both lists, Enter shows a connection's
+  capability map and Enter again opens it in the tab, `n` opens the
+  form, `R` asks again. A first run (nothing saved) offers the Shem
+  found on this machine and opens the form:
   - **add a connection:** a URL, a local `shem dev`, or a module served
     in memory for this run (never saved). A URL names its actor types,
     its token's environment variable (never the token; the server reads

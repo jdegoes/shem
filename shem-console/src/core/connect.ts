@@ -12,7 +12,7 @@ import { Effect, Schema } from "effect"
 import { Command, Component, UiSchema } from "effect/ui"
 import { ProbeResult } from "./capabilities.ts"
 import { defaultName, isLoopback } from "./connections.ts"
-import { type ConnectionSpec, ConnectionSpec as Spec, problemsOf } from "./project.ts"
+import { connectLists, type ConnectionSpec, ConnectionSpec as Spec, problemsOf } from "./project.ts"
 import { BandColour, ConnectionKind } from "./saved.ts"
 import { LoadSaved, ProbeConnection, Settings } from "./settings.ts"
 
@@ -209,7 +209,9 @@ export const ConnectLogic = Component.define({
   init: ($) => connectInit($.props.current),
   update: ($, message) => {
     const saved = $.queries.saved
-    const names = saved._tag === "Success" ? saved.value.connections.map((c) => c.name) : [$.props.current]
+    // (in the order Connect draws them: found, then saved; decision 988)
+    const lists = saved._tag === "Success" ? connectLists(saved.value) : undefined
+    const names = lists === undefined ? [$.props.current] : [...lists.found, ...lists.saved].map((c) => c.name)
     const firstRun = saved._tag === "Success" && saved.value.firstRun
     const next = reduce($.model, message, names, firstRun)
     switch (message._tag) {

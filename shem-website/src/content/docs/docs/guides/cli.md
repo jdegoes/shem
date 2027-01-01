@@ -1018,7 +1018,9 @@ the content.
 `:connect` (or the switcher's Connections link, or `/connect`) opens
 Connect in the web console. It lists the connection you started on,
 the modules it hosts, and your saved connections and the project's
-(`.shem/console.json`), yours first, each name once. `j` and `k` move;
+(`.shem/console.json`), yours first, each name once. A connection no
+file holds is listed under "Found, not saved", and the ones a file
+holds under "Saved connections". `j` and `k` move through both lists;
 Enter shows what a connection serves, and Enter again opens it in this
 tab; `n` adds one; `R` asks again.
 

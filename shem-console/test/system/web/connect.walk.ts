@@ -59,6 +59,36 @@ const typeIn = async (walk: Walk, name: string, text: string) => {
 }
 const cursorCard = (walk: Walk) => walk.page.locator(".conns [aria-selected=true]").getAttribute("data-conn")
 
+/** Ticket 448: the lede and the list say the same thing. The saved list holds what the files hold (`inFiles`
+ *  connections), and the first run's lede shows only when it is empty (decision 988). */
+const ledeProblems = async (walk: Walk, inFiles: number): Promise<ReadonlyArray<string>> => {
+  const saved = await walk.page.locator(`ul[aria-label="${C.saved}"] [data-conn]:not([data-conn=""])`).count()
+  const lede = await walk.page.locator(".connect .lede").textContent()
+  return [
+    ...(saved === inFiles ? [] : [`the saved list holds ${saved}, the files ${inFiles}`]),
+    ...(lede === (saved === 0 ? C.firstRun : C.lede) ? [] : [`the lede "${lede}" over a saved list of ${saved}`])
+  ]
+}
+const ledeAgrees = async (walk: Walk, inFiles: number, when: string) =>
+  assert.deepStrictEqual(await ledeProblems(walk, inFiles), [], `${when}: the lede and the list`)
+
+/** Ticket 448: each connection card's text boxes that meet its swatch (its one `aria-hidden` cell), or why the card has
+ *  no single swatch. */
+const swatchOverlaps = (walk: Walk) => walk.page.locator(".connect-list .conn-card:not(.new)").evaluateAll((cards) => cards.flatMap((card) => {
+  const name = card.getAttribute("data-conn")
+  const swatches = card.querySelectorAll(":scope > [aria-hidden=true]")
+  if (swatches.length !== 1) return [`${name}: ${swatches.length} swatches`]
+  const s = swatches[0]!.getBoundingClientRect()
+  return [...card.querySelectorAll(":scope > :not([aria-hidden=true]), :scope > :not([aria-hidden=true]) *")].flatMap((t) => {
+    const r = t.getBoundingClientRect()
+    const meets = r.width > 0 && r.height > 0 && !(r.right <= s.left + 0.5 || s.right <= r.left + 0.5 || r.bottom <= s.top + 0.5 || s.bottom <= r.top + 0.5)
+    return meets ? [`${name}: "${t.textContent}" ${JSON.stringify([r.x, r.y, r.width, r.height])} meets the swatch ${JSON.stringify([s.x, s.y, s.width, s.height])}`] : []
+  })
+}))
+
+/** Ticket 448: the padding of each card's tags, and of the chip style the top bar's connection is drawn in. */
+const paddingOf = (walk: Walk, selector: string) => walk.page.locator(selector).evaluateAll((ns) => ns.map((n) => getComputedStyle(n).padding))
+
 describe("Connect, keyboard only", () => {
   it("first run, add a connection, test it, switch to it, a pinned note, the probed mark", async () => {
     const home = join(dir, "first-run")
@@ -70,6 +100,7 @@ describe("Connect, keyboard only", () => {
       assert.match(path(walk), /^\/connect\?connection=local$/, "Connect's link")
       // first run: nothing saved; the local Shem found; the form open
       assert.strictEqual(await walk.page.locator(".connect .lede").textContent(), C.firstRun)
+      await ledeAgrees(walk, 0, "first run")
       assert.include(await walk.page.locator(".connect .found").textContent(), C.found("local", new URL(dev.url).host))
       await walk.page.getByRole("region", { name: C.form.title }).waitFor()
       await walk.axe("connect: first run")
@@ -86,6 +117,7 @@ describe("Connect, keyboard only", () => {
       await enter(walk, `.pane-form button:text-is("${C.buttons.save}")`)
       await walk.page.locator('.conns [data-conn="second"]').waitFor({ timeout: 30_000 })
       assert.strictEqual(await cursorCard(walk), "second", "the connection added is picked")
+      await ledeAgrees(walk, 1, "one saved")
       // its map: probed, marked so (degraded until #253)
       await walk.page.locator(".pane-map").waitFor({ timeout: 30_000 })
       assert.strictEqual(await walk.page.locator(".pane-map [data-source]").textContent(), C.probed)
@@ -93,7 +125,8 @@ describe("Connect, keyboard only", () => {
       assert.include(await walk.page.locator('.pane-map [data-cap="Events"]').textContent(), C.state.on)
       await walk.axe("connect: a map")
       // the cursor moves by name, and back (the keyboard on the list, off the buttons the form left focus near)
-      await walk.page.locator(".conns").focus()
+      // (ticket 448: two lists now, found and saved; j and k cross from one to the other, so either holds the keys)
+      await walk.page.locator(`ul[aria-label="${C.saved}"]`).focus()
       await walk.press("k")
       assert.strictEqual(await cursorCard(walk), "local")
       await walk.press("j")
@@ -161,6 +194,17 @@ describe("Connect's layout", () => {
           assert.isAtMost(wide, 0, `at ${width}px: Connect scrolls sideways`)
           const main = (await boxesOf(walk.page, "main"))[0]!
           assert.deepStrictEqual(pastOf([...cards, paneCard[0]!], main).slice(0, 3), [], `at ${width}px: a card past the content`)
+          // (ticket 448: no text of a card meets its swatch; the lede agrees with the list; the tags are chips)
+          // (all three said together, so each one's failure shows)
+          const chip = await paddingOf(walk, ".switcher .conn")
+          assert.strictEqual(chip.length, 1, "the top bar's connection chip")
+          const tags = await paddingOf(walk, ".conn-card .badge")
+          assert.isAtLeast(tags.length, 2, "the cards' tags")
+          assert.deepStrictEqual({
+            swatch: (await swatchOverlaps(walk)).slice(0, 3),
+            lede: await ledeProblems(walk, 1),
+            tags: [...new Set(tags)].filter((p) => p !== chip[0]).map((p) => `a tag's padding ${p}, the chip's ${chip[0]}`)
+          }, { swatch: [], lede: [], tags: [] }, `at ${width}px, ${pane}: a card's text under its swatch, the lede against the list, or the tags off the chip style`)
         }
       } finally { await walk.close() }
     }, 240_000)

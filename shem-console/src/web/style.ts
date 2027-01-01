@@ -177,16 +177,22 @@ main > section.connect { overflow: auto; padding-bottom: var(--space-8); }
 .connect .found p { margin: 0; overflow-wrap: anywhere; min-width: 0; }
 .pane-failed { border-color: ${v("rose")}; } .pane-older { border-color: ${v("gold")}; } .pane-map, .pane-form, .pane-wait { border-color: ${v("line2")}; }
 .conns { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+/* (ticket 448: the swatch in a column of its own, every cell placed, so no text meets it; it is not the page's
+   .band, the trouble band, whose padding drew it 26px wide over the name) */
 .conn-card { display: grid; grid-template-columns: 4px minmax(0, 1fr) auto; column-gap: var(--space-5); row-gap: var(--space-2); align-items: baseline; }
-.conn-card .band { grid-row: span 3; align-self: stretch; border-radius: 2px; background: ${v("clay")}; }
-${["clay", "claySoft", "sage", "gold", "muted"].map((c) => `.band-${c} .band { background: ${v(c as never)}; }`).join(" ")}
-.conn-card .name { font: 500 14px/1.3 var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.conn-card .badge { ${type("chip")} color: ${v("muted")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-pill); padding: 0 var(--space-4); white-space: nowrap; }
-.conn-card .badge.current { grid-column: 3; }
+.conn-card .swatch { grid-column: 1; grid-row: 1 / span 3; align-self: stretch; width: 4px; border-radius: 2px; background: ${v("clay")}; }
+${["clay", "claySoft", "sage", "gold", "muted"].map((c) => `.swatch-${c} .swatch { background: ${v(c as never)}; }`).join(" ")}
+.conn-card .name { grid-column: 2; grid-row: 1; font: 500 14px/1.3 var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conn-card .tags { grid-column: 3; grid-row: 1; display: flex; gap: var(--space-3); justify-content: flex-end; }
+/* (the tags are chips: the top bar's connection's type and padding) */
+.conn-card .badge { ${type("chip")} color: ${v("muted")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-pill); padding: var(--space-2) var(--space-4); white-space: nowrap; }
+/* (the tags' flex row places it now; the chip for the connection in use reads in the text colour, edged in clay) */
+.conn-card .badge.current { color: ${v("text")}; border-color: ${v("clay")}; }
+.conn-card .detail { grid-row: 2; } .conn-card .meta { grid-row: 3; }
 .conn-card .detail, .conn-card .meta { grid-column: 2 / span 2; font: 400 12px/1.4 var(--mono); color: ${v("text2")}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conn-card .meta { color: ${v("muted")}; }
 .conn-card.new { grid-template-columns: minmax(0, 1fr); border-style: dashed; }
-.conn-card.new .detail { grid-column: 1; }
+.conn-card.new .name, .conn-card.new .detail { grid-column: 1; }
 .conn-card.cursor { border-color: ${v("clay")}; background: ${v("clayFill")}; }
 .connect .card h2 { ${type("heading")} margin: 0 0 var(--space-4); display: flex; gap: var(--space-5); align-items: baseline; flex-wrap: wrap; min-width: 0; }
 .connect .card h2 .id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 100%; color: ${v("text2")}; }

@@ -8,7 +8,7 @@ import { CAPABILITY_NAMES, type Capability, type CapabilityMap, type ConnectFail
 import { blankForm, type ConnectModel, type Form, specOf } from "./connect.ts"
 import { copy } from "./copy.ts"
 import { isLoopback } from "./connections.ts"
-import { foundOf, type ListedConnection, type Listing, type SettingsError } from "./project.ts"
+import { connectLists, foundOf, type ListedConnection, type Listing, type SettingsError } from "./project.ts"
 import type { BandColour } from "./saved.ts"
 
 const C = copy.connect
@@ -51,6 +51,9 @@ export interface ConnectScreen {
   readonly lede: string
   /** The first run's offer: the connection found on this machine. */
   readonly found: { readonly name: string; readonly text: string } | null
+  /** The connections found but not saved (given or hosted, held for this run), under their own heading. */
+  readonly held: ReadonlyArray<ConnectRow>
+  /** The saved connections: those the files hold (decision 988). */
   readonly rows: ReadonlyArray<ConnectRow>
   readonly newSelected: boolean
   readonly placeholder: string | null
@@ -125,7 +128,7 @@ const formPane = (model: ConnectModel, form: Form): Pane => {
 /** Connect's fixed words, as both hosts label it (the web here, the terminal with #343): its heading, its list, the
  *  map's headings and buttons, and the form's fields. */
 export const connectLabels = {
-  eyebrow: C.eyebrow, title: C.title, saved: C.saved, current: C.current, newConnection: C.newConnection, newHint: C.newHint,
+  eyebrow: C.eyebrow, title: C.title, saved: C.saved, held: C.held, current: C.current, newConnection: C.newConnection, newHint: C.newHint,
   connected: C.connected, serves: C.serves, open: C.open, openHint: C.openHint, writes: C.writes, anyway: C.older.anyway,
   buttons: { retry: C.buttons.retry, test: C.buttons.test, save: C.buttons.save, cancel: C.buttons.cancel, refresh: C.buttons.refresh },
   form: {
@@ -143,6 +146,10 @@ export const connectLabels = {
 
 const hostOf = (url: string) => { try { return new URL(url).host } catch { return url } }
 
+/** The lede over a saved list of `saved` rows: the first run's only while it is empty (decision 988, ticket 448). The
+ *  screen gives it the count of the rows it draws, never another. */
+export const ledeOf = (saved: number): string => saved === 0 ? C.firstRun : C.lede
+
 /** Connect's screen, from its model, its list's Query and the picked connection's map Query. */
 export const connectScreen = (
   props: { readonly current: string },
@@ -153,20 +160,22 @@ export const connectScreen = (
   if (saved._tag !== "Success") {
     const e = saved._tag === "Failure" ? saved.cause.reasons.find((r) => r._tag === "Fail") : undefined
     const message = e !== undefined && e._tag === "Fail" ? (e.error as SettingsError).message : null
-    return { lede: C.lede, found: null, rows: [], newSelected: false, placeholder: message === null ? C.loading : copy.failed(message), pane: { _tag: "Waiting", text: C.loading } }
+    return { lede: C.lede, found: null, held: [], rows: [], newSelected: false, placeholder: message === null ? C.loading : copy.failed(message), pane: { _tag: "Waiting", text: C.loading } }
   }
   const s = saved.value
-  const rows = s.connections.map((c): ConnectRow => ({
+  const lists = connectLists(s)
+  const rowOf = (c: ListedConnection): ConnectRow => ({
     name: c.name, badge: badgeOf(c), detail: `${whereOf(c)} · ${C.source[c.source]}`,
     lastUsed: c.lastUsed ?? C.neverUsed, writes: c.writes ? C.writesOn : C.writesOff, colour: c.colour,
     selected: model.cursor === c.name, current: c.name === props.current
-  }))
+  })
+  const held = lists.found.map(rowOf), rows = lists.saved.map(rowOf)
   const given = foundOf(s)
   const found = given === undefined ? null : { name: given.name, text: C.found(given.name, hostOf(given.url)) }
   const form = model.form ?? (s.firstRun ? blankForm : null)
   const picked = s.connections.find((c) => c.name === model.selected)
   const pane: Pane = form !== null ? formPane(model, form) : picked !== undefined ? mapPane(picked, map) : { _tag: "Waiting", text: C.loading }
-  return { lede: s.firstRun ? C.firstRun : C.lede, found, rows, newSelected: model.cursor === null, placeholder: null, pane }
+  return { lede: ledeOf(rows.length), found, held, rows, newSelected: model.cursor === null, placeholder: null, pane }
 }
 
 /** The status bar's line for the connection's map: each capability's state, and whether it was probed. */

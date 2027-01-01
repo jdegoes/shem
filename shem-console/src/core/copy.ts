@@ -454,6 +454,8 @@ export const copy = {
     firstRun: "No connection is saved yet. Connect to the one found, or add one below.",
     found: (name: string, where: string) => `Found ${name} on ${where}`,
     saved: "Saved connections",
+    /** The connections held for this run that no file holds (decision 988). */
+    held: "Found, not saved",
     current: "this tab",
     newConnection: "New connection",
     newHint: "a URL, a local shem dev, or a module in memory",

@@ -9,8 +9,8 @@ import { AsyncResult } from "effect/reactivity"
 import { Component, UiSchema } from "effect/ui"
 import { Story } from "effect/ui/testing"
 import { ProbeResult } from "../../src/core/capabilities.ts"
-import { AddConnection, blankForm, ConnectEvents, ConnectLogic, ConnectMessage, specOf, TestConnection } from "../../src/core/connect.ts"
-import { connectScreen } from "../../src/core/connect-screen.ts"
+import { AddConnection, blankForm, ConnectEvents, connectInit, ConnectLogic, ConnectMessage, specOf, TestConnection } from "../../src/core/connect.ts"
+import { connectScreen, ledeOf } from "../../src/core/connect-screen.ts"
 import { copy } from "../../src/core/copy.ts"
 import { foundOf, holdsToken, type ListedConnection, Listing, listingOf, problemsOf, recordOf } from "../../src/core/project.ts"
 import { type Note, notesFor, type Saved, SavedFile, savedConnections } from "../../src/core/saved.ts"
@@ -57,7 +57,9 @@ describe("Connect: add, test and switch a connection", () => {
       s.loaded("saved", savedOf({ connections: [...first.connections, { ...staging, name: spec.name }] }))
       s.loaded("map", ProbeResult.Probed({ map: servedMap() }))
       const after = connectScreen(props, s.model, s.queries.saved, s.queries.map)
-      assert.deepStrictEqual(after.rows.map((r) => [r.name, r.selected]), [["local", false], [spec.name, true]])
+      // (the one found, not saved, under its own heading; the one added under Saved: decision 988)
+      assert.deepStrictEqual([after.held.map((r) => [r.name, r.selected]), after.rows.map((r) => [r.name, r.selected])], [[["local", false]], [[spec.name, true]]])
+      assert.strictEqual(after.lede, copy.connect.lede, "one saved: the lede for saved connections")
       assert.strictEqual(after.pane._tag, "Map")
     }))
 
@@ -237,6 +239,43 @@ const FilesLogic = Component.define({
   update: (_, m) => ({ last: m.files, cls: m.cls, listing: listingOf([], m.files, { user: "/u", project: "/p" }) })
 })
 
+describe("Connect: the lede and the saved list agree (ticket 448, decision 988)", () => {
+  const local = savedOf().connections[0]!
+  const listings: ReadonlyArray<readonly [string, Listing]> = [
+    ["found only", savedOf({ firstRun: true })],
+    ["saved only", savedOf({ connections: [staging] })],
+    ["found and saved", savedOf({ connections: [local, staging] })],
+    // (a given connection whose name a file also holds: saved, not found)
+    ["given and saved by name", savedOf({ connections: [local], saved: ["local"] })]
+  ]
+  type Screen = typeof connectScreen
+  /** What is wrong with a screen's lede and lists, for `listing`: the saved rows are the files' names, every other
+   *  connection is found, and the first run's lede shows only over an empty saved list. */
+  const problems = (screen: Screen, listing: Listing): ReadonlyArray<string> => {
+    const s = screen(props, connectInit("local"), AsyncResult.success(listing), AsyncResult.initial())
+    return [
+      ...(s.rows.map((r) => r.name).join() === listing.saved.join() ? [] : [`saved rows ${s.rows.map((r) => r.name)}, the files ${listing.saved}`]),
+      ...(s.held.length + s.rows.length === listing.connections.length ? [] : ["a connection in neither list"]),
+      ...(s.lede === (s.rows.length === 0 ? copy.connect.firstRun : copy.connect.lede) ? [] : [`the lede "${s.lede}" over ${s.rows.length} saved`])
+    ]
+  }
+  for (const [what, listing] of listings)
+    it(`${what}: the lede is the one for the saved list it draws`, () => assert.deepStrictEqual(problems(connectScreen, listing), []))
+
+  it("the lede comes from the count of the rows drawn (ledeOf)", () => {
+    assert.strictEqual(ledeOf(0), copy.connect.firstRun)
+    assert.strictEqual(ledeOf(2), copy.connect.lede)
+  })
+
+  it("planted: a screen whose lede reads another count, every connection held, is caught", () => {
+    const twin: Screen = (p, m, saved, map) => {
+      const s = connectScreen(p, m, saved, map)
+      return saved._tag === "Success" ? { ...s, lede: ledeOf(saved.value.connections.length) } : s
+    }
+    assert.deepStrictEqual(listings.filter(([, l]) => problems(twin, l).length > 0).map(([w]) => w), ["found only"])
+  })
+})
+
 describe("Connect: the files' Schemas through Story.check", () => {
   const runs = FULL ? 3000 : 200
   it.effect(`each class of the two files, and any file the Schema allows, keeps the laws (${runs} runs)`, () =>
@@ -257,6 +296,10 @@ describe("Connect: the files' Schemas through Story.check", () => {
           const names = model.listing!.connections.map((c) => c.name)
           assert.strictEqual(new Set(names).size, names.length, "each name once")
           assert.strictEqual(model.listing!.firstRun, savedConnections(model.last).length === 0)
+          // (the names the files hold, each once, each listed: Connect's saved list, decision 988)
+          assert.deepStrictEqual(new Set(model.listing!.saved), new Set(savedConnections(model.last).map((c) => c.name)))
+          assert.strictEqual(new Set(model.listing!.saved).size, model.listing!.saved.length, "each saved name once")
+          assert.isTrue(model.listing!.saved.every((n) => names.includes(n)), "each saved name listed")
           // (the listing survives its own Schema, as the backend sends it to the page)
           const back = Schema.decodeUnknownSync(Listing)(JSON.parse(JSON.stringify(Schema.encodeSync(Listing)(model.listing!))))
           assert.deepStrictEqual(back.connections.map((c) => c.name), names)

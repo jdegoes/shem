@@ -7,7 +7,7 @@
  */
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { BAND_COLOURS, type BandColour } from "../core/saved.ts"
-import { type CapabilityLine, connectLabels, connectScreen, type Pane } from "../core/connect-screen.ts"
+import { type CapabilityLine, connectLabels, type ConnectRow, connectScreen, type Pane } from "../core/connect-screen.ts"
 import { ConnectLogic, ConnectMessage, type TextField } from "../core/connect.ts"
 import { copy } from "../core/copy.ts"
 import { connectKeys, keyTable } from "../core/keys.ts"
@@ -114,6 +114,19 @@ const paneOf = (h: H, p: Pane, savedIn: string | null) => {
   }
 }
 
+/** A connection's card: its colour swatch in a column of its own, then its name and its tags (chips), where it is,
+ *  and when it was used (ticket 448: no text of it meets the swatch). */
+const connCard = (h: H, r: ConnectRow) =>
+  h.li.key(r.name).attrs({ role: "option", "aria-selected": r.selected ? "true" : "false", "data-conn": r.name })
+    .class("card", "conn-card", `swatch-${r.colour}`, r.selected && "cursor").children(
+      h.span.class("swatch").attr("aria-hidden", "true"),
+      h.span.class("name").children(r.name),
+      h.span.class("tags").children(
+        h.span.class("badge").children(r.badge),
+        r.current ? h.span.class("badge", "current").children(C.current) : null),
+      h.span.class("detail").children(r.detail),
+      h.span.class("meta").children(`${r.lastUsed} · ${r.writes}`))
+
 export const WebConnect = Html.component(ConnectLogic).make({
   // (none while the form is open: its fields take the keys, and its buttons Enter)
   subscriptions: ({ props, model }) => [props.active && model.form === null && HtmlSubscription.shortcuts(keyTable(connectKeys, webKeys))],
@@ -130,18 +143,14 @@ export const WebConnect = Html.component(ConnectLogic).make({
           s.found === null ? null : h.div.class("card", "found").children(
             h.p.children(s.found.text),
             button(h, ConnectMessage.RequestedSwitch({ name: s.found.name })).class("btn", "primary").children(C.open)),
+          // (the connections found but not saved under their own heading, then the saved ones: decision 988)
+          s.held.length === 0 ? null : h.h2.class("eyebrow").children(C.held),
+          s.held.length === 0 ? null : h.ul.attrs({ role: "listbox", "aria-label": C.held, tabindex: "0" }).class("conns").children(...s.held.map((r) => connCard(h, r))),
           h.h2.class("eyebrow").children(C.saved),
           s.placeholder === null ? null : h.p.attr("role", "status").class("placeholder").children(s.placeholder),
           // (focusable, so the keyboard can leave a button for the list: its keys are the page's, j k Enter)
           h.ul.attrs({ role: "listbox", "aria-label": C.saved, tabindex: "0" }).class("conns").children(
-            ...s.rows.map((r) => h.li.key(r.name).attrs({ role: "option", "aria-selected": r.selected ? "true" : "false", "data-conn": r.name })
-              .class("card", "conn-card", `band-${r.colour}`, r.selected && "cursor").children(
-                h.span.class("band").attr("aria-hidden", "true"),
-                h.span.class("name").children(r.name),
-                h.span.class("badge").children(r.badge),
-                r.current ? h.span.class("badge", "current").children(C.current) : null,
-                h.span.class("detail").children(r.detail),
-                h.span.class("meta").children(`${r.lastUsed} · ${r.writes}`))),
+            ...s.rows.map((r) => connCard(h, r)),
             h.li.key("new").attrs({ role: "option", "aria-selected": s.newSelected ? "true" : "false", "data-conn": "" })
               .class("card", "conn-card", "new", s.newSelected && "cursor").children(
                 h.span.class("name").children(C.newConnection),

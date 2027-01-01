@@ -53,7 +53,7 @@ const run = <A>(e: Effect.Effect<A>) => Effect.runPromise(e)
 const pane = (name: string, result: ProbeResult) => {
   const listing = Schema.decodeUnknownSync(Listing)({
     connections: [{ name, kind: "url", url: "https://x.example", module: null, types: [], production: false, writes: true, colour: "clay", tokenEnv: null, lastUsed: null, source: "user" }],
-    notes: [], firstRun: false, userPath: null, projectPath: null
+    notes: [], firstRun: false, saved: [name], userPath: null, projectPath: null
   })
   return connectScreen({ current: name }, connectInit(name), AsyncResult.success(listing), AsyncResult.success(result)).pane
 }

@@ -64,7 +64,7 @@ export const direct = (held: ProbeTarget & { readonly name: string; readonly pro
       name: info.name, kind: "url", url: held.url, module: null, types: [...held.types], production: info.production,
       writes: held.writes !== false, colour: "clay", tokenEnv: null, lastUsed: null, source: "given"
     }],
-    notes: [], firstRun: false, userPath: null, projectPath: null
+    notes: [], firstRun: false, saved: [], userPath: null, projectPath: null
   }
   return Layer.succeed(Settings, {
     saved: Effect.succeed(listing),

@@ -48,6 +48,9 @@ export const Listing = Schema.Struct({
   connections: Schema.Array(ListedConnection),
   notes: Schema.Array(Note),
   firstRun: Schema.Boolean,
+  /** The names the files hold, the user's and the project's, each once: Connect's saved list is these, every other
+   *  connection is found, not saved (decision 988, ticket 448). */
+  saved: Schema.Array(Schema.String),
   /** Where the user's file is (new connections are saved there), and the project's (`null`: none is read). */
   userPath: Schema.NullOr(Schema.String),
   projectPath: Schema.NullOr(Schema.String)
@@ -83,10 +86,21 @@ export const listingOf = (
     connections: out,
     notes: [...(saved.project.notes ?? [])],
     firstRun: saves.length === 0,
+    saved: [...new Set(saves.map((c) => c.name))],
     userPath: paths.user,
     projectPath: paths.project
   }
 }
+
+/** Whether the files hold a connection of this name (decision 988). */
+export const isSaved = (listing: Listing, name: string): boolean => listing.saved.includes(name)
+
+/** Connect's two lists, each in the listing's order: the connections found but not saved (given or hosted, held for
+ *  this run), then the saved ones. The keys move through them in this order (decision 988, ticket 448). */
+export const connectLists = (listing: Listing): { readonly found: ReadonlyArray<ListedConnection>; readonly saved: ReadonlyArray<ListedConnection> } => ({
+  found: listing.connections.filter((c) => !isSaved(listing, c.name)),
+  saved: listing.connections.filter((c) => isSaved(listing, c.name))
+})
 
 /** The connection Connect's first run offers: the given one, when it is on this machine. */
 export const foundOf = (listing: Listing): ListedConnection | undefined => {
