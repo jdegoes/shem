@@ -212,14 +212,43 @@ const timerIdOf = (): string => `t-${freshKey()}`
  *  keys from it). */
 let probeBumps = 0
 /** An agent's implementation with each of its handlers (`init` and every method) run as a turn, `steadily`. */
+/**
+ * A method's turn that crashed (ticket 489 part 2a, decision 1086): a defect (a die, a throw) raised out of a method
+ * that Shem only ever triggers or schedules, so no invoker would hear it. On Golem it would trap the agent, failed for
+ * good, where core's host (host.ts `crashed`) drops the turn and the actor goes on. Here it means what `crashed`
+ * means: the turn's writes to the agent's state dropped (its `Ref` set back to what it held when the turn began), the
+ * defect reported, and the call the method carried ended interrupted with its emitted count, by the agent's
+ * `ON_DEFECT` (the actor's: its wire received again by core's host as crashed, `receiveCrashed`). The method then
+ * answers, and the agent is not failed. Methods other agents await are 2b's (a typed `Defect` their caller hears).
+ */
+const crashedTurn = (handler: string, f: (...x: any[]) => unknown, ref: Ref.Ref<unknown> | undefined, onDefect: ((method: string, args: ReadonlyArray<unknown>, defect: unknown) => Effect.Effect<void, unknown, unknown>) | undefined) => (...x: any[]): unknown => {
+  beginTurn(TURN)
+  return steadily(Effect.ensuring(Effect.gen(function* () {
+    const prior = ref === undefined ? undefined : yield* Ref.get(ref)
+    return yield* Effect.catchCause(Effect.suspend(() => f(...x) as Effect.Effect<unknown, unknown, unknown>), (cause) => {
+      if (!Cause.hasDies(cause)) return Effect.failCause(cause)
+      return Effect.gen(function* () {
+        yield* Effect.logError(`shem-golem: a turn of ${handler} crashed, dropped as a crashed turn is (ticket 489): ${Cause.pretty(cause).slice(0, 2_000)}`)
+        if (ref !== undefined) yield* Ref.set(ref, prior)
+        if (onDefect !== undefined) yield* Effect.catchCause(onDefect(handler, x, Cause.squash(cause)), (again) =>
+          Effect.logError(`shem-golem: the crashed turn of ${handler} could not end its call: ${Cause.pretty(again).slice(0, 1_000)}`))
+      })
+    })
+  }), turnEnd(handler)))
+}
 const steady = <I extends { readonly init: (...a: any[]) => unknown; readonly methods: (...a: any[]) => unknown }>(impl: I): I => ({
   ...impl,
   init: inTurn("init", impl.init),
   methods: (...a: any[]) => {
     const ms = impl.methods(...a) as Record<string | symbol, unknown>
-    const out: Record<string | symbol, unknown> = Object.fromEntries(Object.entries(ms).map(([k, f]) => [k, typeof f === "function" ? inTurn(k, f as (...x: any[]) => unknown) : f]))
+    // (the methods whose crashed turn is dropped, `ON_DEFECT`'s: its `caught`, with what ends a carried call)
+    const caught = ms[ON_DEFECT] as { readonly caught: ReadonlyArray<string>; readonly end?: (method: string, args: ReadonlyArray<unknown>, defect: unknown) => Effect.Effect<void, unknown, unknown> } | undefined
+    // (the agent's state, when its methods are given a `Ref`: by its type id, as effect has no `isRef`)
+    const ref = typeof a[0] === "object" && a[0] !== null && "~effect/Ref" in a[0] ? a[0] as Ref.Ref<unknown> : undefined
+    const out: Record<string | symbol, unknown> = Object.fromEntries(Object.entries(ms).map(([k, f]) => [k, typeof f !== "function" ? f
+      : caught?.caught.includes(k) ? crashedTurn(k, f as (...x: any[]) => unknown, ref, caught.end) : inTurn(k, f as (...x: any[]) => unknown)]))
     // (its recovery from a refused input, a turn of its own: `ON_REFUSED`)
-    if (typeof ms[ON_REFUSED] === "function") out[ON_REFUSED] = inTurn("refused", ms[ON_REFUSED] as (...x: any[]) => unknown)
+    if (typeof ms[ON_REFUSED] === "function") out[ON_REFUSED] = caught?.caught.includes("refused-protocol") ? crashedTurn("refused-protocol", ms[ON_REFUSED] as (...x: any[]) => unknown, ref, undefined) : inTurn("refused", ms[ON_REFUSED] as (...x: any[]) => unknown)
     return out
   }
 }) as I
@@ -407,6 +436,8 @@ const refusalAnswered = (agent: string, method: string) => <A, E, R>(e: Effect.E
  * (scheduled on the old code). Its failure is logged, never the refusal's answer.
  */
 const ON_REFUSED: unique symbol = Symbol.for("shem-golem/on-refused") as never
+/** An agent's methods whose crashed turn is dropped (`crashedTurn`, ticket 489), and what ends the call one carried. */
+const ON_DEFECT: unique symbol = Symbol.for("shem-golem/on-defect") as never
 /**
  * Decision 670's gate, as the sources of new work read it: the environment secret `shemDeploy` (src/deploy-gate.ts),
  * declared as agent config by each reader, the router (`<prefix>Http`), the waker and the function worker (its timer
@@ -2382,7 +2413,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
        *  behind it (an interruption goes on), while the actor's other wires go on (decision 293). Its caller's inbox is
        *  told (`waitRoom`), and the caller's poll that makes room has this agent woken (`~room`, with what it has read),
        *  when the wire is tried again (`retryParked`; `retried`: the wire's number, as it waits). */
-      const deliverOne = (wire: string, local: Array<string>, retried?: number) => Effect.gen(function* () {
+      const deliverOne = (wire: string, local: Array<string>, retried?: number, crash?: { readonly defect: unknown }) => Effect.gen(function* () {
           if (wire === WATCH_WIRE) return yield* watchReaders(local)
           if (wire === RECEIPTS_WIRE) return yield* receiptsDue
           const iw = inwaitOf(wire)
@@ -2459,7 +2490,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
               // agent would hang for good
               const caller = w.t === "end" && !w.toCaller ? host.callerOf(w.handle) : undefined
               endedBy = caller
-              host.receive(w)
+              // (a wire whose turn crashed in this agent's own code, ticket 489: received as crashed, `receiveCrashed`)
+              if (crash !== undefined) host.receiveCrashed(w, crash.defect)
+              else host.receive(w)
               if (caller?.kind === "client" && w.t === "end" && (() => { try { return isRecord(fromJson(caller.id) as ClientId) } catch { return false } })()) {
                 const handle = w.handle
                 if (!outbox.some((o) => o.wire.t === "end" && o.wire.handle === handle && o.wire.toCaller))
@@ -2544,6 +2577,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           const ender = w.t === "end" && !w.toCaller && endedBy !== undefined && !outbox.some((o) => o.wire.t === "end" && o.wire.handle === w.handle && o.wire.toCaller) ? w.handle : undefined
           const parked = ender !== undefined ? (s.parked ?? []).filter((p) => p.key !== ender) : s.parked
           yield* Ref.set(state, { ...rest, host: snapshot, ...(w.t === "init" ? { created: true } : {}), ...(Object.keys(bound).length > 0 ? { bound } : {}), ...(parked !== undefined ? { parked } : {}) })
+          // (for tests, traced only: a wire that says `x-shem-test-fail-invocation;` dies here, its turn's write made and
+          // nothing yet sent, as a defect in this agent's own code would; the turn is dropped as a crashed turn is, and
+          // its call ended interrupted (`crashedTurn`, ticket 489: router-failed-agent). Not when the wire is received
+          // again as crashed: that ends its call)
+          if (crash === undefined && traced() && wire.includes("x-shem-test-fail-invocation;")) return yield* Effect.die(new Error("x-shem-test-fail-invocation: this turn crashes, as asked"))
           // (a call whose caller names its reader: watched from now on, Invariant Q)
           if (w.t === "invoke") yield* watchReader(w.handle, w.replyTo)
           // (a submitted invocation's record: held, Invariant Q, step 2d)
@@ -2558,7 +2596,26 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
        *  order, so a live turn is never silent past the mid-call bound however many calls it makes, each bounded by
        *  `FIRST_START`. */
       const turned = <A, E, R>(e: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.provideService(e, TurnBeat, Effect.orDie(heartbeat(undefined)) as Effect.Effect<void>)
+      /** The call a crashed turn carried, ended as core's host ends a crashed turn's (ticket 489, `crashedTurn`): its
+       *  wire (a `~keyed` one's inner wire) received again by the host as crashed, with the agent's state as it was
+       *  when the turn began. A wire that is none of the host's (a helper's `~tick`, a `~later`) carries no call. */
+      const crashEnd = (method: string, args: ReadonlyArray<unknown>, defect: unknown): Effect.Effect<void, unknown, unknown> => Effect.gen(function* () {
+        let wire: string
+        if (method === "deliver") wire = (args[0] as { readonly wire: string }).wire
+        else if (method === "refused") {
+          const { callId, text } = args[0] as { readonly callId: string; readonly text: string }
+          try { wire = refusedEnd(callId, text).wire } catch { return }
+        } else return
+        let w: { readonly t?: unknown; readonly wire?: unknown } | undefined
+        try { w = JSON.parse(wire) as typeof w } catch { return }
+        if (w?.t === "~keyed" && typeof w.wire === "string") { wire = w.wire; try { w = JSON.parse(wire) as typeof w } catch { return } }
+        if (w?.t !== "invoke" && w?.t !== "element" && w?.t !== "end") return
+        const local: Array<string> = []
+        yield* deliverOne(wire, local, undefined, { defect })
+        if (local.length > 0) yield* deliverAll(local)
+      })
       return {
+        [ON_DEFECT]: { caught: ["deliver", "refused", "refused-protocol"], end: crashEnd },
         // (decision 669: a deliver of another protocol refused (an old waker's wake-up, or this actor's own wake-up
         // scheduled on the old code: one-way, no caller to hear it), its timers armed again from its own state, by
         // wakers of this protocol, as a refused inner ~tick arms them (below))
@@ -2579,10 +2636,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           // turn waits is, so what is sent it waits unapplied, queued by Golem (IB-G1, scripts/input-bound.mjs, ticket 111).
           // The name ends at its ";": an element padded with "x" after it read as one name of a million characters, whose
           // log no call reaches, and the agent failed for good, ib-g1c, 2026-12-27)
-          // (for tests, traced only: a wire that says `x-shem-test-fail-invocation;` fails this invocation, raised out of
-          // it, so that Golem leaves this agent Failed, as a trap of Shem's own code here would: router-failed-agent,
+          // (for tests, traced only: a wire that says `x-shem-test-trap-invocation;` ends this invocation interrupted, an
+          // interruption raised out of it and no defect, so no crashed turn: Golem leaves this agent Failed, as its own
+          // trap in a host call does (G43, ticket 502). router-failed-agent-trap: a later call answers Unavailable,
           // ticket 489)
-          if (traced() && given.includes("x-shem-test-fail-invocation;")) return yield* Effect.die(new Error("x-shem-test-fail-invocation: this invocation fails, as asked"))
+          if (traced() && given.includes("x-shem-test-trap-invocation;")) return yield* Effect.interrupt
           const gated = traced() ? /x-shem-test-gate: ([\w-]+);/.exec(given) : null
           if (gated !== null) for (;;) {
             const got = JSON.parse((yield* Effect.orDie(Effect.scoped(Effect.flatMap(ShemLog.client.get({ name: gated[1] }), (c: any) => c.recentJson({}))))) as string) as { readonly entries?: ReadonlyArray<unknown> }

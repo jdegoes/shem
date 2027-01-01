@@ -7,7 +7,7 @@ area: [provider-golem]
 assignee: agent-aaa7914e7a311b36e
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
+decisions: [1082, 1086]
 resolution: null
 closed_by: null
 ---
@@ -132,3 +132,25 @@ never answers 500.
   method as host.ts `crashed` does. Part 2b answers a crashed turn of
   an awaited method to its caller as a typed `CalleeDefect`, at
   protocol 15.
+- 2027-01-01: part 2a landed (decision 1086). Core's host has
+  `receiveCrashed(wire, defect)`, and Golem's `steady` catches a defect
+  out of a triggered method (`crashedTurn`): the state `Ref` set back,
+  the wire received as crashed, the agent not failed. The fail knob now
+  crashes a turn (router-crashed-turn); Golem's own Failed path is
+  reached by a second knob, `x-shem-test-trap-invocation;`, an
+  interruption raised out of the invocation (router-failed-agent).
+  Takes, each with its control passing: c2b recorded
+  `fail-knob-untraced` (["router-failed-agent-untraced"]) and
+  `steady-no-catch` (["router-crashed-turn", "router-failed-agent"]).
+  c2b's `state-not-restored` also failed watch-moved ("the open calls
+  could not be read 20 s after the last caller went", its deploy 77 s,
+  126 hang calls), which c2c's rerun did not (logged in ticket 481).
+  c2c recorded `state-not-restored` and `carried-call-not-ended`, each
+  ["router-crashed-turn"]; the latter's words are now its claim, "not
+  409 interrupted" (in c2b it answered 500 `{"defect": "Unavailable
+  ..."}`, core's own end status for a mid-call-bound Unavailable).
+  `failed-agent-500` and `failed-agent-unwatched` keep fix4's sets,
+  recorded with part 1's knob; their check now uses the trap knob, so
+  they are taken again with el1. Logs: `t126-logs/t489/c2b`, `c2c`.
+  Still to land: the element mutant `end-unwritten-on-rpc-failure`
+  (take el1) and part 2b.

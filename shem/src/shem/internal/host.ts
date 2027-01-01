@@ -392,6 +392,18 @@ export class ActorHost {
     if (Object.keys(this.incoming).length > 0) return false
     return Object.values(this.outgoing).every((o) => o.request.owner === "" && o.request.name === "shem.sleep")
   }
+  /**
+   * A wire whose turn crashed in the provider's own code, before or around this host (ticket 489, decision 1086): it
+   * is received as `receive` receives it, and its first turn crashes with `defect`, with what a crash means here
+   * (`crashed`: the defect reported, the turn's invocation ended interrupted with its emitted count, nothing of the
+   * turn kept). A wire that opens no turn (an init, a resent invocation, one refused before its handler) is received
+   * as it is, with no crash. So a crashed turn means one thing on every provider.
+   */
+  receiveCrashed(wire: Wire, defect: unknown): void {
+    this.crashing = { defect }
+    try { this.receive(wire) } finally { this.crashing = undefined }
+  }
+  private crashing: { readonly defect: unknown } | undefined = undefined
   /** Process one wire addressed to this actor. */
   receive(wire: Wire): void {
     switch (wire.t) {
@@ -527,7 +539,12 @@ export class ActorHost {
    */
   private turnOnce(input: ActorIn, turnKey: string | undefined, opened: Array<Opening>): void {
     let plan: ReturnType<ActorHost["plan"]>
-    try { plan = this.plan(input, turnKey) } catch (e) { return this.crashed(input, e, opened) }
+    try {
+      // (a turn its provider says crashed outside this host, `receiveCrashed`: its first turn crashes with that defect)
+      const crash = this.crashing
+      if (crash !== undefined) { this.crashing = undefined; throw crash.defect }
+      plan = this.plan(input, turnKey)
+    } catch (e) { return this.crashed(input, e, opened) }
     if (plan === undefined) return
     this.state = plan.state
     this.turn++

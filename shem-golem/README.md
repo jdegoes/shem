@@ -2595,7 +2595,26 @@ pace while that call has no end (`actorAgentFailed`).
 invocation through a traced-only knob. The other component's untraced
 `ofail` shows a default deploy ignores the knob. Its mutants are
 `failed-agent-500`, `failed-agent-unwatched` and `fail-knob-untraced`.
-Golem's own trap that leaves an agent Failed is G43 (ticket 502).
+Golem's own trap that leaves an agent Failed is G43 (ticket 502), and
+the check reaches it with a second traced-only knob that ends the
+invocation with an interruption raised out of it, no defect.
+
+A crashed turn on Golem means what core's `crashed()` means (ticket
+489 part 2a, decision 1086). A defect raised out of a method Shem only
+triggers or schedules (an actor's `deliver`, `refused`, and its refusal
+of another protocol) is caught in `steady` (`crashedTurn`): the agent's
+state `Ref` is set back to its value at the turn's start, and the wire
+is received again by core's host as crashed (`receiveCrashed`), which
+reports the defect once, ends the turn's call interrupted with its
+emitted count, and keeps nothing of the turn. The agent is not failed.
+Core's `test/crashed-host.ts` (CR1 to CR4) checks the host's side.
+`scripts/failed-agent.mjs`'s router-crashed-turn, in the guard part,
+has an hbnote's `set` die after its write: that call ends 409
+interrupted, a `get` answers the note as it was before, the agent is
+not Failed, and a later `set` and `get` answer as any do. Its mutants
+are `steady-no-catch`, `state-not-restored` and
+`carried-call-not-ended`. An awaited method's crashed turn (part 2b)
+is still to land.
 
 `scripts/golem-server.mjs --restartable` also lets a command crash the
 server and start it again on the same data and ports: it writes the

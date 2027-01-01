@@ -205,7 +205,7 @@ if (process.argv.includes("--mutants")) {
     }
     const mutants = {
       "made-unscoped": (s) => s.replace('const made = turnScoped(TURN, "made", new Map<string, true>())', "const made = new Map<string, true>()"),
-      "refused-open-in-memory": (s) => s.replace("      const deliverOne = (wire: string, local: Array<string>, retried?: number) =>", "      let refusedOpen = false\n      const deliverOne = (wire: string, local: Array<string>, retried?: number) =>"),
+      "refused-open-in-memory": (s) => s.replace("      const deliverOne = (wire: string, local: Array<string>, retried?: number, crash?: { readonly defect: unknown }) =>", "      let refusedOpen = false\n      const deliverOne = (wire: string, local: Array<string>, retried?: number, crash?: { readonly defect: unknown }) =>"),
       "ended-in-memory": (s) => s.replace(/\n        ended: \{ read: Effect\.map\(Ref\.get\(state\), \(s\) => s\.inboxesEnded[^\n]*/, ""),
       "fresh-counter": (s) => s.replace("const kept = `rc-${freshKey()}`", "const kept = `rc-${Idempotency.fresh()}`"),
       "turn-not-begun": (s) => s.replace("  beginTurn(TURN)\n  return steadyResult(handler, f(...a))", "  return steadyResult(handler, f(...a))"),

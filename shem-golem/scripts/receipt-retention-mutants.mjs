@@ -457,7 +457,15 @@ const MUTANTS = {
   // (ticket 489: a router's call to an actor whose agent Golem left Failed mid-call never looks at it, as before:
   // failed-agent.mjs's router-failed-agent, its failing call unanswered)
   "failed-agent-unwatched": ["        if (actor !== \"\" && got.end === null && Date.now() - looked >= WATCH_PACE) {", "        if ((false as boolean) && got.end === null && Date.now() - looked >= WATCH_PACE) {"],
-  "fail-knob-untraced": ["          if (traced() && given.includes(\"x-shem-test-fail-invocation;\"))", "          if (given.includes(\"x-shem-test-fail-invocation;\"))"],
+  // (ticket 489: the event path, an element whose send fails (its sender refused, "Previous invocation failed" among
+  // the refusals, or held past its bound) writes no interrupted end into the call's inbox: deliver-stall.mjs's
+  // router-deliver-late-element, whose call then does not end at the element's bound)
+  "end-unwritten-on-rpc-failure": ["      gaveUp = Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, inbox), (c: any) =>\n", "      gaveUp = Effect.void\n      void (Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, inbox), (c: any) =>\n", undefined,
+    [["        Effect.catchCause((cause) => closingFailed(agentIdText(helper.inbox, inbox), \"finish\", cause))) as unknown as Effect.Effect<void>\n", "        Effect.catchCause((cause) => closingFailed(agentIdText(helper.inbox, inbox), \"finish\", cause))) as unknown as Effect.Effect<void>)\n"]]],
+  "fail-knob-untraced": ["          if (traced() && given.includes(\"x-shem-test-trap-invocation;\"))", "          if (given.includes(\"x-shem-test-trap-invocation;\"))"],
+  "steady-no-catch": ["      : caught?.caught.includes(k) ? crashedTurn(", "      : (false as boolean) && caught?.caught.includes(k) ? crashedTurn("],
+  "state-not-restored": ["        if (ref !== undefined) yield* Ref.set(ref, prior)\n", "        if ((false as boolean) && ref !== undefined) yield* Ref.set(ref, prior)\n"],
+  "carried-call-not-ended": ["        [ON_DEFECT]: { caught: [\"deliver\", \"refused\", \"refused-protocol\"], end: crashEnd },", "        [ON_DEFECT]: { caught: [\"deliver\", \"refused\", \"refused-protocol\"], end: undefined },"],
   "timed-run-late": ["          yield* Ref.set(timedState, { ...x, pending: rest })\n          const { timed: _t, ...due } = call\n", "          const lateH = `${call.handle}-late`, lateWire = toJson({ ...call, handle: lateH, late: true }), lateFirst = (call as { readonly late?: boolean }).late !== true\n          yield* Ref.set(timedState, { ...x, pending: lateFirst ? { ...rest, [lateH]: { at: Date.now() + 60_000, wire: lateWire, kept: Date.now() } } : rest })\n          if (lateFirst) { const lid = process.env.GOLEM_AGENT_ID ?? \"\"; yield* rearmTimed(JSON.parse(lid.slice(lid.indexOf(\"(\") + 1, -1)) as string, [lateWire], Date.now() + 60_000) }\n          const { timed: _t, ...due } = call\n"],
 }
 /**
@@ -623,7 +631,11 @@ const JUDGED = {
   "actor-watch-not-life": { check: "MC-7", expect: ["answered 500"], exact: null },
   "failed-agent-500": { check: "router-failed-agent", expect: ["not 503"], exact: ["router-failed-agent"], recorded: "/Users/john/.tmp/t126-logs/t489/fix4/failed-agent-500.out" },
   "failed-agent-unwatched": { check: "router-failed-agent", expect: ["the failing set"], exact: ["router-failed-agent"], recorded: "/Users/john/.tmp/t126-logs/t489/fix4/failed-agent-unwatched.out" },
-  "fail-knob-untraced": { check: "router-failed-agent-untraced", expect: ["the knob's call, untraced"], exact: ["router-failed-agent-untraced"], recorded: "/Users/john/.tmp/t126-logs/t489/fix4/fail-knob-untraced.out" },
+  "end-unwritten-on-rpc-failure": { check: "router-deliver-late-element", expect: ["not at the element's bound", "the call did not end interrupted", "aborted due to timeout"], exact: null },
+  "fail-knob-untraced": { check: "router-failed-agent-untraced", expect: ["the knob's call, untraced"], exact: ["router-failed-agent-untraced"], recorded: "/Users/john/.tmp/t126-logs/t489/c2b/fail-knob-untraced.out" },
+  "steady-no-catch": { check: "router-crashed-turn", expect: ["the get after the crashed turn: 503"], exact: ["router-crashed-turn","router-failed-agent"], recorded: "/Users/john/.tmp/t126-logs/t489/c2b/steady-no-catch.out" },
+  "state-not-restored": { check: "router-crashed-turn", expect: ["the crashed turn's write kept"], exact: ["router-crashed-turn"], recorded: "/Users/john/.tmp/t126-logs/t489/c2c/state-not-restored.out" },
+  "carried-call-not-ended": { check: "router-crashed-turn", expect: ["not 409 interrupted"], exact: ["router-crashed-turn"], recorded: "/Users/john/.tmp/t126-logs/t489/c2c/carried-call-not-ended.out" },
   "timed-at-once": { check: "trigger-at-kept", expect: ["ran before its time"], exact: ["trigger-at-kept"], recorded: "/Users/john/.tmp/agent-a823-logs/t284/s284c/mut/timed-at-once.out" },
   "timed-run-late": { check: "trigger-at-kept", expect: ["still kept to run again"], exact: ["trigger-at-crash","trigger-at-kept"], recorded: "/Users/john/.tmp/agent-a823-logs/t284/s284c/mut/timed-run-late.out" },
 }

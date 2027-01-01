@@ -113,3 +113,12 @@ batches refuse `exact: null` as ticket 480's rule does for the others.
   re-attach", ": 409 "). Its set stays null. Its next take names the
   claim it removes, the end after the leave (LEAVE-ORDER), as "cut
   before its end" (the coordinator, 2027-01-01).
+- 2027-01-01: a progress finding from ticket 489's take c2b (the guard
+  part, mutant `state-not-restored`): watch-moved failed with "the open
+  calls could not be read 20 s after the last caller went", its deploy
+  77 s and 126 hang calls, beside the mutant's own router-crashed-turn.
+  The mutant does not reach watch-moved, and c2c's rerun of it passed
+  it, so it is left out of that set. The 20 s is a fixed bound on a
+  read under load, not judged by progress (decision 1089's rule); it
+  is a candidate for a progress judge if it recurs. Log:
+  `t126-logs/t489/c2b/state-not-restored.out`, line 8988.
