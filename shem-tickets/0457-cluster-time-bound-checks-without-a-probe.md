@@ -472,3 +472,33 @@ or not (a liveness failure).
     gave no verdict once at `ρ` 0.97. An outside process holding the
     lock most of the time (190 ms of each 200) did not slow the loop
     past 4 s, so it was no fail-first.
+- 2027-01-01: agent-459: FW1 (frozen-writer) is fixed: the check was
+  wrong. Its renewal claim was a fixed 4 s (the refresh interval and the
+  lease's margin) from the holder's release, judged by when the check's
+  own polls looked. A file busy after the freeze, as a loaded disk is,
+  renews every lock later, and that is no fault. The claim now:
+  - each runner's first refresh once the file is free (the first commit
+    that renews any lock of its) renews every lock it held, in one
+    commit ("renewed only" otherwise);
+  - that commit comes within the lease from the release, by the file's
+    own time (the `acquired_at` it wrote, at most a second early), past
+    which a lock is lost whatever the load ("not renewed within the
+    lease");
+  - no runner says its lease lapsed after the release either.
+  The wait looks until both runners have renewed, and once more when
+  the lease has passed by the check's clock, so a look that comes late
+  still sees a renewal made in time.
+  - Fail-first (`/Users/john/.tmp/agent-459/fw1-ff-busy.out`): a second
+    writer took the file's lock as the holder let it go and held it 6 s,
+    within the lease. The old check failed 3 of 3 in the suite's words
+    ("not held again: 300 of 300 shard(s) not renewed", and 150 of 300
+    once). The new one passed 3 of 3, every lock renewed at each
+    runner's first refresh, by 5.5 to 5.9 s. Starving c, or the test
+    process, of CPU after the release did not delay the renewal: the
+    refresh the freeze held commits as the lock frees.
+  - New mutants (`frozen-writer-mutants.mjs`): `refresh-renews-half` (a
+    refresh renews half the locks it holds: "renewed only") and
+    `refresh-stuck` (an operation of 5 s or more, the refresh the freeze
+    held, keeps its mark, so no refresh is made again: "not renewed
+    within the lease"). With `lapse-by-time`, each fails exactly FW1,
+    and the self-test stays not caught.

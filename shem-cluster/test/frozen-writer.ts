@@ -4,19 +4,23 @@
  * writer on the file, the runners' heartbeats and lock refreshes among them. SQLite cannot take the lock back. On one
  * node a runner's lease is its process's life (ticket 123), so the freeze makes the runners wait, never lose a shard:
  * each holds every shard it held, says no lapse, and moves no generation; once the holder lets the lock go, every
- * runner renews its own locks within a bound, and no write is lost or doubled.
+ * runner renews all its own locks at its first refresh, within its lease, and no write is lost or doubled.
  *
- * The bound, 4 s at the defaults, is what the renewal waits on: the next lock refresh (`shardLockRefreshInterval`,
- * 1 s), made ahead of the runner's other work on the file, given the lease's margin (`LEASE_MARGIN`, 3 s, the
- * provider's allowance for a statement on a file the freeze left busy).
+ * The renewal is judged by progress, not a wall (ticket 457): each runner's first refresh once the file is free, the
+ * first commit that renews any lock of its, renews every lock it held, in one commit (a read of the file sees a commit
+ * whole), and it comes within the lease from the holder's release, past which the law is broken whatever the load: a
+ * lock not renewed within its lease is lost. The renewal's time is the file's own, the `acquired_at` its commit wrote,
+ * not when this process looked: a fixed 4 s (the refresh interval, 1 s, and the lease's margin, 3 s), judged by when
+ * the check's own polls ran, failed under the suite's load with every lock renewed (CB1's suite, 2027-01-01): a
+ * starved check woke past its deadline and failed without looking again. The wait now looks once more past the lease.
  *
  * Two runners on one SQLite file, on the default leases: p in this process, c a child (`fencing-runner.ts`), and once
  * every shard is held by its runner, a holder process (`node -e`) that takes the file's write lock (`BEGIN IMMEDIATE`)
  * and is stopped holding it for 16 s, past the lease (15 s). Two ledgers, one on a shard of each runner, are sent a
  * stamp every 250 ms from 2 s before the stop until 3 s after the locks are renewed. Checked (FW1): no runner says its
  * lease lapsed, and every lock is its holder's at the stop, while stopped and after, under the same generations; once
- * the holder resumes and rolls back, every shard's lock is renewed by its own holder within 4 s; and every stamp sent
- * is in its ledger once. Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
+ * the holder resumes and rolls back, each runner renews every lock of its at its first refresh, within the lease, and
+ * says no lapse; and every stamp sent is in its ledger once. Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  *
  * A failure during the freeze ends the check, whatever the runners do: p's scope is closed with the holder still
  * stopped, and the close ends within its bound (ticket 176: the close has one deadline, a lease from its start, past
@@ -52,8 +56,8 @@ const CLOSE_WITHIN = 15_000 + 5_000
 // (how long p's close took, once it ended)
 let closeTook: number | undefined
 const REPORT_WITHIN = BODY_WITHIN + CLOSE_WITHIN
-// (shardLockRefreshInterval + LEASE_MARGIN, the defaults: above)
-const BOUND = 1_000 + 3_000
+// (the default lease: a lock not renewed within it, from the holder's release, is lost, above)
+const LEASE = 15_000
 const here = dirname(fileURLToPath(import.meta.url))
 const children: Array<ReturnType<typeof spawn>> = []
 process.on("exit", () => { for (const c of children) if (c.exitCode === null && c.signalCode === null) c.kill("SIGKILL") })
@@ -146,20 +150,42 @@ const body = Effect.gen(function* () {
     // (the control: the file was frozen: no lock was renewed while the holder was stopped)
     const renewedFrozen = locks().filter((l) => before.has(l.shard_id) && l.acquired_at > before.get(l.shard_id)!).length
     assert.equal(renewedFrozen, 0, `the control: ${renewedFrozen} lock(s) renewed with the holder stopped (the file was not frozen)`)
+    // (the release's time, taken before the holder can let go: no renewal can come before it)
+    const releasedAt = Date.now()
     writeFileSync(release, "")
     holder.kill("SIGCONT")
     yield* Effect.promise(() => until(() => hLog().includes("released"), 5_000, () => `the control: the holder, resumed, did not let the lock go: ${hLog()}`))
     const resumed = Date.now()
-    // every shard's lock renewed by its own holder, each holding some, within the bound
-    const renewed = () => {
+    // each runner's first refresh once the file is free renews every lock of its, in one commit; within the lease
+    const mine = (runner: string) => [...owners].filter(([shard, address]) => address === runner && before.has(shard)).map(([shard]) => shard)
+    // (a lock row's time, as SQLite's CURRENT_TIMESTAMP writes it: UTC, to the second, so at most a second early)
+    const timeOf = (acquiredAt: string) => Date.parse(`${acquiredAt.replace(" ", "T")}Z`)
+    const first = new Map<string, { readonly at: number; readonly left: ReadonlyArray<string> }>()
+    const look = () => {
       const now = new Map(locks().map((l) => [l.shard_id, l]))
-      const stale = [...before.keys()].filter((s) => { const l = now.get(s); return l === undefined || l.address !== owners.get(s) || l.acquired_at <= before.get(s)! })
-      const by = new Set([...now.values()].filter((l) => before.has(l.shard_id) && l.acquired_at > before.get(l.shard_id)!).map((l) => l.address))
-      return { stale, by }
+      for (const runner of [P, C]) {
+        if (first.has(runner)) continue
+        const its = mine(runner)
+        const renewed = its.filter((s) => { const l = now.get(s); return l !== undefined && l.address === runner && l.acquired_at > before.get(s)! })
+        if (renewed.length > 0) first.set(runner, { at: Math.min(...renewed.map((s) => timeOf(now.get(s)!.acquired_at))) - releasedAt, left: its.filter((s) => !renewed.includes(s)) })
+      }
+      return first.size === 2
     }
-    yield* Effect.promise(() => until(() => { const r = renewed(); return r.stale.length === 0 && r.by.has(P) && r.by.has(C) }, BOUND,
-      () => { const r = renewed(); return `not held again: ${r.stale.length} of ${before.size} shard(s) not renewed (${r.stale.slice(0, 5).join(", ")}), renewed by ${[...r.by].join(", ") || "none"}, after the holder let the lock go` }))
-    const heldAgain = Date.now() - resumed
+    // (looked at until both runners have renewed, and once more when the lease has passed by this process's clock: a
+    // look that comes late, the check starved, still sees what was renewed in time)
+    for (;;) {
+      if (look()) break
+      if (Date.now() - releasedAt > LEASE) { look(); break }
+      yield* Effect.sleep("100 millis")
+    }
+    const none = [P, C].filter((r) => !first.has(r))
+    assert.deepEqual(none, [], `not renewed within the lease: ${none.join(", ")} renewed none of its ${none.map((r) => mine(r).length).join(", ")} lock(s) in the ${LEASE} ms after the holder let the lock go`)
+    const late = [...first].filter(([, f]) => f.at > LEASE).map(([r, f]) => `${r} at ${f.at} ms`)
+    assert.deepEqual(late, [], `not renewed within the lease: renewed past ${LEASE} ms after the holder let the lock go, by the file's own time`)
+    for (const [runner, f] of first)
+      assert.deepEqual(f.left, [], `${runner}'s first refresh after the holder let the lock go renewed only ${mine(runner).length - f.left.length} of its ${mine(runner).length} locks (not: ${f.left.slice(0, 5).join(", ")})`)
+    assert.deepEqual(lapsed(), [], "a runner said its lease lapsed once the holder let the lock go")
+    const heldAgain = Math.max(...[...first.values()].map((f) => f.at))
     assert.deepEqual(moved(), [], "locks moved once the holder let the lock go")
     const genMoved = [...gensBefore].filter(([shard, g]) => gens().get(shard) !== g).map(([shard]) => shard)
     assert.deepEqual(genMoved, [], "generations moved over the freeze")
@@ -178,7 +204,7 @@ const body = Effect.gen(function* () {
       assert.deepEqual(missing, [], `stamps sent to ${b.k} but not in it: ${missing.join(", ")} (${failed} call(s) failed)`)
       stamps += b.sent.length
     }
-    return `${STALL} ms frozen, no lapse, no lock or generation moved; ${before.size} locks renewed by their holders ${heldAgain} ms after the holder let go (bound ${BOUND} ms); ${stamps} stamps each once`
+    return `${STALL} ms frozen, no lapse, no lock or generation moved; ${before.size} locks renewed by their holders, each runner's at its first refresh, by ${heldAgain} ms after the holder let go (the lease ${LEASE} ms); ${stamps} stamps each once`
   }).pipe(Effect.ensuring(Effect.gen(function* () {
     // (closed with the holder as it is, stopped or not: the close ends within its bound, ticket 176)
     console.log(`# p's close begins ${at()}`)
@@ -190,7 +216,7 @@ const body = Effect.gen(function* () {
   })))
 }) as unknown as Effect.Effect<string, unknown, never>
 
-const name = "FW1 a writer stopped holding the file's write lock freezes the file's other writers, and each runner keeps its shards; once it lets the lock go, every runner renews its own locks within the refresh interval and a statement's margin, and no write is lost or doubled"
+const name = "FW1 a writer stopped holding the file's write lock freezes the file's other writers, and each runner keeps its shards; once it lets the lock go, every runner renews all its own locks at its first refresh, within its lease, and no write is lost or doubled"
 // (the check's report, whatever its cleanup does: printed and exited past the body's bound and the close's)
 const reported = setTimeout(() => {
   console.log(`not ok - ${name}\n  the check did not end within ${REPORT_WITHIN} ms (the body's ${BODY_WITHIN} ms and the close's ${CLOSE_WITHIN} ms)\n  ${kept()}`)
