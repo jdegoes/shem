@@ -512,3 +512,8 @@ or not (a liveness failure).
     ms)", against a fixed lease + 100 ms. 505's tree predates the SB-4
     fix (5a343fae3), but that fix changed the control and the Fenced
     half, not this bound, which main still has (`store-busy.ts`).
+- 2027-01-01: agent-459: SQ4's landing (9747927ef) broke Cluster's LP1
+  on main (a19f's report): `sqlite-one-writer` imported the gates'
+  probe but was not in the manifest's liveness phase, and SQ4's rows
+  did not include `liveness-phase-check.mjs`. It is now marked, and
+  LP1 and its two mutants pass.
