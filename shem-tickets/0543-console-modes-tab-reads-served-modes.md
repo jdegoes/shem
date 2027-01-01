@@ -64,3 +64,9 @@ no actor. The CLI is `shem modes <actor> [--json]` (decisions 1094 and
   properties pass (main-18, via the coordinator). So a case must cover
   the "not served" path on Cluster (the 501 with its `instead`), beside
   the served one.
+- 2027-01-01: correction to the entry above. Shem 511 is closed on main
+  0e6b9e136 (main-18, via the coordinator): `?modes` and `shem modes`
+  are served on every provider, Cluster included. So the integration
+  cases test the served path on Golem and on Cluster, each through its
+  package's harness. "Not served" is now only a 501 from a server that
+  does not serve `?modes`, a stub case, no longer Cluster's.
