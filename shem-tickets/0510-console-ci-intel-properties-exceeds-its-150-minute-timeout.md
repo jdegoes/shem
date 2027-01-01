@@ -81,3 +81,19 @@ new walk.
   436 s, golem actor detail 0 s, web on Cluster 79 s. Firefox plus
   WebKit: 4008 s, under the 5400 s line (74% of it). The second
   finished run decides.
+- 2027-01-01: the next two finished runs, added by the console lead.
+  Both Intel properties jobs stopped at web on Firefox (ticket 549's
+  reds), so WebKit did not run in either:
+
+  | Run | Sync | Build | Unit | Web timing | Firefox |
+  | --- | --- | --- | --- | --- | --- |
+  | 53169164258 | 7c2c76a | 54 s | 156 s | 37 s | 3929 s, failed |
+  | 53176609175 | 938d2ec | 139 s | 197 s | 38 s | 4044 s, failed |
+
+  Firefox alone is 3929 and 4044 s, up from 2481 s. With the last
+  WebKit time (1527 s), Firefox plus WebKit comes to 5456 and 5571 s,
+  over the 5400 s line in both. Those sums are projections, since
+  WebKit did not run. Firefox alone is 73% and 75% of the line. So by
+  the Plan, the browser tiers are split into jobs of their own before
+  the next console feature lands. How much of Firefox's growth is
+  549's slow walks, and how much is new walks, is not yet known.
