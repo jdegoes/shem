@@ -71,3 +71,23 @@ batches refuse `exact: null` as ticket 480's rule does for the others.
   under 467, ticket 405's evidence). Chunk o1 (the old part's first 8)
   gave no verdict: its control failed tree-unwritten, filed as ticket
   487. The old part's chunks wait on it; pool goes next.
+- 2027-01-01: chunk l1 (the long-turn part's four) gave no verdict.
+  Every mutated run also failed tree-unwritten, because a mutant's
+  private copy deployed in place (ticket 493, fixed). Its rerun l1b, on
+  main 943d61bc6, passed its control, and no run failed tree-unwritten.
+  Two sets were recorded and are judged exactly:
+  - firstlook-unconfirmed-on-wait: ["attach-past-budget",
+    "turn-past-bound"];
+  - firstlook-unbounded: the same set.
+
+  Two runs gave no set:
+  - left-router-gone was not caught by its words. Its check,
+    attach-past-bound-running, failed otherwise ("only 1 attaches
+    answered still running"). The words it expects (the end through
+    re-attach, a 409) appeared in attach-past-budget instead. This is a
+    finding, not a re-paste.
+  - leave-after-end: a harness error. attach-past-budget.mjs exited
+    with its third check's await unsettled and printed no line for it,
+    filed as ticket 501.
+
+  62 sets remain null.

@@ -1,14 +1,14 @@
 ---
 id: 493
 title: "Golem: a mutant's private copy deploys in place, so every mutated part with a tree snapshot fails tree-unwritten"
-state: open
+state: closed
 kind: bug
 area: [provider-golem, tests]
 assignee: agent-aaa7914e7a311b36e
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -95,3 +95,8 @@ error) is unverified. They are judged again once this is fixed.
   without per-part, so no snapshot is taken, and they deploy from a
   git work tree. The ticket stays open until chunk l1's rerun shows a
   mutated run passing tree-unwritten.
+- 2027-01-01: done. Chunk l1b, a rerun of l1 on main 943d61bc6, ran
+  the long-turn part's four mutants, each in a private copy. None of
+  them failed tree-unwritten
+  (`/Users/john/.tmp/t126-logs/g481/l1b/`). The two recorded sets name
+  only the part's own checks. Closed.
