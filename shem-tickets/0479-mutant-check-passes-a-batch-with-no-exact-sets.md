@@ -1,15 +1,15 @@
 ---
 id: 479
 title: "Harness: mutant-check passes a runBatch batch whose mutants have no exact set"
-state: in-progress
+state: closed
 kind: test
 area: [harness, tests]
 assignee: agent-aaa7914e7a311b36e
 created: 2026-12-31
 updated: 2026-12-31
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1075]
+resolution: fixed
+closed_by: agent-aaa7914e7a311b36e
 ---
 
 ## Problem
@@ -49,3 +49,13 @@ alike, naming the batch and each mutant without one.
   caught, and its mutant too.
 - Every runBatch batch in `code/` passes `--check-expect`.
 - The README and DECISIONS say so.
+
+## Log
+
+- 2026-12-31: the refusal's first run of mutant-check found two more
+  batches with no sets: Cloudflare's `startup-mutants.mjs` (three
+  mutants, `exact: null`) and Cluster's `protocol-boundary-mutants.mjs`
+  (four, no `exact` at all). Both recorded from runs of each batch alone
+  with `--record-sets`, then run again to fail exactly those sets.
+- 2026-12-31: closed (decision 1075). The batches with runners of their
+  own are ticket 480.

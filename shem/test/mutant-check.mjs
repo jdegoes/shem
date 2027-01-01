@@ -11,6 +11,9 @@
 //     `--check` through the shared check (`runBatch` or `checkEdits`), and none counts an edit itself (`.split(from)`
 //     or `.indexOf(from`); the scan's own plants (a batch with neither, one that counts) are flagged;
 //   - each of the core's batches, run with `--check`, says each of its mutants' edits applies once.
+//   - a toy runBatch batch with a mutant without an exact set is refused under a run, `--check` and `--check-expect`,
+//     naming the batch and the mutant; `--record-sets` runs it and fails; mutant "drops the refusal" is caught; every
+//     runBatch batch in `code/` passes `--check-expect`, each mutant's set on record (ticket 479).
 //   - two batches side by side in one package (ticket 329): a runBatch batch that ends first leaves a batch beside it
 //     (its own runner, `privateCopy`) its copy; mutant "finish removes the shared root" (the pre-329 runner) is caught.
 //   - a copy keeps its place among its siblings: `../../shem/...` resolves from it, its node_modules its own folder of
@@ -83,6 +86,55 @@ try {
     check("its run makes them alike: each edit of the [file, from, to] mutant in its own file, the `$&` put in as it is, each caught by its words",
       code === 0 && lines.some((l) => l.startsWith("ok - fixture mutant triple caught by T1 values")) && lines.some((l) => l.startsWith("ok - fixture mutant dollar caught by T1 values")), lines.join("\n  "))
   } finally { rmSync(p, { recursive: true, force: true }) }
+}
+
+// ---- a batch whose mutant has no exact set is refused (ticket 479): under a run, --check and --check-expect alike,
+// naming the batch and the mutant, not its self-test; --record-sets runs it, prints the set to paste and fails. Mutant
+// "drops the refusal" (the runner without it, in a copy beside group-run.mjs) lets the batch's --check-expect pass.
+{
+  const here = dirname(fileURLToPath(import.meta.url))
+  const toy = async (runnerDir, argv) => {
+    const p = mkdtempSync(join(tmpdir(), "shem-mutant-check-unrecorded-"))
+    const { runBatch: rb } = await import(pathToFileURL(join(runnerDir, "mutant-run.mjs")).href)
+    const lines = [], log = console.log, saved = process.argv
+    try {
+      mkdirSync(join(p, "src")); mkdirSync(join(p, "test"))
+      writeFileSync(join(p, "package.json"), JSON.stringify({ type: "module" }))
+      writeFileSync(join(p, "src", "a.mjs"), "export const v = 1\n")
+      writeFileSync(join(p, "src", "b.mjs"), "export const w = 1\n")
+      writeFileSync(join(p, "test", "t.mjs"), 'import { v } from "../src/a.mjs"\nimport { w } from "../src/b.mjs"\nconsole.log(v === 1 && w === 1 ? "ok - T1 values" : `not ok - T1 values: v is ${v}`)\n')
+      const mutants = [
+        { name: "v2", target: "t", file: "src/a.mjs", edits: [["export const v = 1", "export const v = 2"]], expect: "v is 2" },
+        { name: "v3", target: "t", file: "src/a.mjs", edits: [["export const v = 1", "export const v = 3"]], expect: "v is 3" },
+        { name: "comment", target: "t", file: "src/b.mjs", edits: [["export const w = 1", "export const w = 1 // a comment"]], expect: "-", selfTest: true }
+      ]
+      process.argv = [saved[0], saved[1], ...argv]
+      console.log = (l) => { lines.push(String(l)) }
+      const code = rb({ title: "toy-unrecorded", root: p, logDir: join(p, "logs"), folders: ["src", "test"], timeout: 60_000, targets: { t: { test: "test/t.mjs", check: "T1 values", style: "tap" } }, mutants, exact: { v2: ["T1 values"], v3: null } })
+      return { code, lines }
+    } finally { console.log = log; process.argv = saved; rmSync(p, { recursive: true, force: true }) }
+  }
+  const refused = (r) => r.code === 2 && r.lines.some((l) => l.startsWith("not ok - toy-unrecorded: HARNESS ERROR, mutant v3 has no exact set on record")) && !r.lines.some((l) => /mutant (v2|comment) has no exact set/.test(l))
+  for (const [mode, argv] of [["a run", []], ["--check", ["--check"]], ["--check-expect", ["--check-expect"]]]) {
+    const r = await toy(here, argv)
+    check(`a batch with a mutant without an exact set is refused under ${mode}, naming the batch and that mutant, not the one with a set nor the self-test`, refused(r), `exit ${r.code}: ${r.lines.join(" | ")}`)
+  }
+  const rec = await toy(here, ["--record-sets"])
+  check("--record-sets runs it: the mutant without a set is reported recorded, not exact, its set printed to paste, and the batch fails",
+    rec.code === 1 && rec.lines.some((l) => l.startsWith("ok - toy-unrecorded mutant v3 caught by T1 values") && l.includes("recorded, not exact")) && rec.lines.some((l) => l.startsWith('# toy-unrecorded mutant v3: paste into its batch\'s exact: "v3": ["T1 values"]'))
+      && rec.lines.some((l) => l.startsWith("ok - toy-unrecorded mutant v2 caught by T1 values") && l.includes("failing exactly T1 values")) && rec.lines.some((l) => l.startsWith("not ok - toy-unrecorded: recorded, not exact: v3;")),
+    `exit ${rec.code}: ${rec.lines.join(" | ")}`)
+  const M = mkdtempSync(join(tmpdir(), "shem-mutant-unrecorded-runner-"))
+  try {
+    const made = applied(readFileSync(join(here, "mutant-run.mjs"), "utf8"), [["  if (unrecorded.length > 0 && !recording) {", "  if (false) {"]])
+    if (made.why !== undefined) check("mutant drops-the-refusal applies", false, made.why)
+    else {
+      writeFileSync(join(M, "mutant-run.mjs"), made.text)
+      writeFileSync(join(M, "group-run.mjs"), readFileSync(join(here, "group-run.mjs"), "utf8"))
+      const mut = await toy(M, ["--check-expect"])
+      check("mutant drops-the-refusal caught: the batch without a set passes --check-expect", !refused(mut) && mut.code === 0, `exit ${mut.code}: ${mut.lines.join(" | ")}`)
+    }
+  } finally { rmSync(M, { recursive: true, force: true }) }
 }
 
 // ---- two batches side by side in one package (ticket 329): a runBatch batch that finishes first must not touch the
@@ -269,6 +321,15 @@ check(`every mutant batch in code/ (${batches.length}) answers --check through t
   scanned.filter(([, f]) => f.length > 0).map(([b, f]) => `${b}: ${f.join("; ")}`).join("\n  "))
 check("the scan flags a batch with neither runBatch nor checkEdits", findings("const mutants = []\n").length === 1)
 check("the scan flags a batch that counts an edit itself", findings("runBatch(x)\nif (text.split(from).length !== 2) bad()\n").length === 1)
+
+// ---- every runBatch batch in code/ has an exact set on record for each mutant but its self-tests (ticket 479): its
+// --check-expect, which copies and runs nothing, is not refused
+const unrecordedIn = batches.filter((b) => /\brunBatch\(/.test(readFileSync(join(code, b), "utf8"))).map((b) => {
+  const r = spawnSync(process.execPath, [join(code, b), "--check-expect"], { cwd: join(code, b.split("/")[0]), encoding: "utf8" })
+  return [b, r.status, `${r.stdout}${r.stderr}`.split("\n").filter((l) => l.startsWith("not ok")).join(" | ")]
+}).filter(([, status]) => status !== 0)
+check("every runBatch batch in code/ has an exact set on record for each of its mutants (--check-expect)", unrecordedIn.length === 0,
+  unrecordedIn.map(([b, s, o]) => `${b}: exit ${s}: ${o}`).join("\n  "))
 
 // ---- each of the core's batches, with --check
 for (const b of batches.filter((b) => b.startsWith(`shem${"/"}test/`))) {

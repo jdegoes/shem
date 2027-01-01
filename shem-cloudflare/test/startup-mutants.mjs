@@ -12,7 +12,7 @@
 // ticket22-startup.mjs prints once its runtimes have stopped (`markByLog`, ticket 173).
 // Each runs on a private copy of the package, the installed core with it (code/shem/test/mutant-run.mjs): a control
 // first, unmutated, and a mutant caught only when its check fails in its own words (`expect`). Each mutant's `exact`
-// (ticket 171's set of the checks its run fails) is null until a locked run records it. `--check`: only that each edit
+// (ticket 171's set of the checks its run fails) is as a run of this batch alone printed it (ticket 479). `--check`: only that each edit
 // applies once.
 // Run after `npm run build` (npm test does): node test/startup-mutants.mjs [--check] [log dir].
 import { rmSync } from "node:fs"
@@ -29,12 +29,15 @@ const targets = { "T22-CF7": tap("T22-CF7"), "T22-CF8": tap("T22-CF8"), "T22-CF9
 const KEEP_ALIVE = ['    if (ctx !== undefined && typeof ctx.waitUntil === "function") ctx.waitUntil(all.catch(() => undefined))\n', "    void ctx\n"]
 const FORGET = ["return { all, leave: () => { if (!ended && h.all === all) h.all = undefined } }", "return { all, leave: () => { void ended } }"]
 const mutants = [
-  { name: "build-not-kept-alive", target: "T22-CF8", file: HOST, edits: [KEEP_ALIVE], expect: "the first build ends after its request was let go", exact: null },
-  { name: "build-not-forgotten", target: "T22-CF9", file: HOST, edits: [FORGET], expect: "the next /fn/ request begins a build of its own", exact: null },
+  { name: "build-not-kept-alive", target: "T22-CF8", file: HOST, edits: [KEEP_ALIVE], expect: "the first build ends after its request was let go",
+    exact: ["T22-CF8 a deferred build goes on after the /fn/ request that began it was let go, and serves the next one"] },
+  { name: "build-not-forgotten", target: "T22-CF9", file: HOST, edits: [FORGET], expect: "the next /fn/ request begins a build of its own",
+    exact: ["T22-CF9 a deferred build whose /fn/ request was let go is forgotten"] },
   { name: "abandoned-build-cached", target: "T22-CF7", file: HOST, edits: [KEEP_ALIVE, FORGET],
-    expect: "a /fn/ request after the first was let go mid-build is served once the build can finish", exact: null },
+    expect: "a /fn/ request after the first was let go mid-build is served once the build can finish",
+    exact: ["T22-CF7 a deferred build whose /fn/ request was let go before it ended is not left cached"] },
   { name: "self-test-wrong-target", target: "T22-CF7", file: HOST, edits: [["lookup(s.table, k.rk, k.sent ?? Number.POSITIVE_INFINITY)", "lookup(s.table, k.rk, Number.POSITIVE_INFINITY)"]],
-    expect: "a /fn/ request after the first was let go mid-build", selfTest: true, exact: null }
+    expect: "a /fn/ request after the first was let go mid-build", selfTest: true }
 ]
 const args = process.argv.slice(2)
 // (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)

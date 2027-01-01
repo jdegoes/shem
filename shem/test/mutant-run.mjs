@@ -40,10 +40,12 @@
 //   `not ok` for. A mutant with a set is caught only when its words are found and it fails exactly that set: a
 //   judgement on one check's words alone passed a mutant that failed a check outside its list (Golem's
 //   timed-run-unchecked, 2026-12-26). The set is the batch's `exact[<mutant>]`, or the mutant's own `exact`.
-//   A mutant with no set (null or absent) is judged by its words as before,
-//   reported "recorded, not exact", and the set its run failed is printed on a `#` line to paste into it; the landing
-//   that ran it pastes it in the same commit. `node test/mutant-run.mjs --record <logDir> <mutant>` prints that line
-//   again from a batch's kept logs.
+//   A batch in which a mutant other than a self-test has no set (null or absent) is refused as a harness error, under
+//   `--check`, `--check-expect` and a run alike, naming each such mutant (ticket 479: before, it was judged by its
+//   words alone and the batch exited 0, and six batches landed checking no set). `--record-sets` runs it anyway: that
+//   mutant is judged by its words, reported "recorded, not exact", and the set its run failed is printed on a `#` line
+//   to paste into it, and the batch exits 1, so a recording run never passes; the landing pastes the set in its
+//   commit. `node test/mutant-run.mjs --record <logDir> <mutant>` prints that line again from a batch's kept logs.
 // - Each run in a process group of its own (test/group-run.mjs, ticket 178): at its timeout and at its end the whole
 //   group is killed with `SIGKILL`, so nothing it started outlives it (before, a timeout killed only the process
 //   started, and a mutant's child runner and its stopped lock holder ran on, orphaned). A descendant that left the
@@ -252,6 +254,15 @@ export const runBatch = (options) => {
     .map(([m, t]) => [m.name, misshapedExpect(t.check, t.style, m.expect)]).filter(([, why]) => why !== undefined)
   for (const [name, why] of misshaped) console.log(`not ok - ${title}: HARNESS ERROR, mutant ${name}: ${why}`)
   if (misshaped.length > 0) return 2
+  // (every mutant but a self-test has its exact set on record, ticket 479: a batch without one judged words alone
+  // and exited 0, and six batches landed so. Refused in every mode, naming each mutant, unless `--record-sets`: the
+  // run that records a new mutant's set, which prints it to paste and never passes)
+  const recording = process.argv.includes("--record-sets")
+  const unrecorded = mutants.filter((m) => !m.selfTest && !Array.isArray(m.exact ?? options.exact?.[m.name])).map((m) => m.name)
+  if (unrecorded.length > 0 && !recording) {
+    for (const name of unrecorded) console.log(`not ok - ${title}: HARNESS ERROR, mutant ${name} has no exact set on record (ticket 479): run the batch with --record-sets and paste the set it prints`)
+    return 2
+  }
   // (--check or --check-expect: only these checks, nothing copied or run)
   if (process.argv.includes("--check") || process.argv.includes("--check-expect")) {
     console.log(`ok - ${title}: the check-name matcher keeps its cases, and each of ${mutants.length} mutants' expectations can match its check's judged words`)
@@ -368,6 +379,8 @@ export const runBatch = (options) => {
     }
     code = 1; say(`not ok - ${title} mutant ${m.name}: not caught by "${m.expect}", ${t.check} failed otherwise: ${r.cause.slice(0, 400)}`)
   }
+  // (--record-sets: the sets printed are to paste; the run judged words alone for those mutants, so it does not pass)
+  if (unrecorded.length > 0) { code = Math.max(code, 1); say(`not ok - ${title}: recorded, not exact: ${unrecorded.join(", ")}; paste the sets printed above (ticket 479)`) }
   return finish(code)
 }
 

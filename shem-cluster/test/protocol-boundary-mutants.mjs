@@ -32,4 +32,11 @@ const mutants = [
 const args = process.argv.slice(2)
 // (`--check`: runBatch checks each mutant's edits as a run applies them, ticket 315)
 const logDir = args[0] ?? join(tmpdir(), `protocol-boundary-mutants-${process.pid}`)
-process.exit(runBatch({ title: "protocol-boundary", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))
+// (each mutant's exact set of failing checks, as a run of this batch alone printed it: ticket 171, ticket 479)
+const exact = {
+  "p-unchecked": ["PB5-message-of-earlier-protocol-dropped"],
+  "sweep-skipped": ["PB2-boundary-dropped-by-name-state-kept", "PB3-boundary-idempotent"],
+  "any-format-read": ["PB4-snapshot-other-format-refused"],
+  "p-required": ["PB1-outer-shapes-frozen", "PB5-message-of-earlier-protocol-dropped"]
+}
+process.exit(runBatch({ title: "protocol-boundary", root, logDir, folders: ["dist", "test"], targets, mutants, exact, timeout: 300_000 }))
