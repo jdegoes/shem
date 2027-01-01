@@ -15,6 +15,9 @@
 //   socket's stays under macOS's 104 bytes), which must be empty when it ends: a file deletes what it makes, or fails.
 //   A folder it left without its owner's write permission fails it too; the runner restores the permission to
 //   delete it (test/remove.mjs), so what one file leaves never stops the run.
+//   A folder a failing file kept as its evidence (`keepTemp`, test/temp.ts: its path written to `SHEM_KEPT_LIST`) is
+//   not left behind: the runner moves it, whole, beside the file's kept output (below), and names where. A file that
+//   passes keeps nothing: one that kept a folder fails (ticket 515: the runner deleted what a file kept, and said it left).
 //   (That covers all it makes: it makes its folders with `os.tmpdir()`, read from TMPDIR at each call, and its children
 //   inherit TMPDIR; no file names a temporary path of its own. The machine's own folder is not checked: what is new
 //   there is another run's.)
@@ -58,10 +61,10 @@
 //   SHEM_TEST_SHARD_SECONDS=<s> the wall time a shard aims at (default 120)
 //   SHEM_TEST_DROP_SHARD=<k>    do not run shard k of a sharded file (to show the merge fails a missing shard)
 import { spawn, spawnSync } from "node:child_process"
-import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, statSync,
-  unlinkSync, writeFileSync } from "node:fs"
+import { appendFileSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync,
+  renameSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { availableParallelism, homedir, loadavg, tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { connectBudget } from "./budget.mjs"
 import { remove } from "./remove.mjs"
 import { acquire } from "./lock.mjs"
@@ -163,6 +166,8 @@ export const compileCacheOf = () => ({ NODE_DISABLE_COMPILE_CACHE: "1" })
 /** Start one file; `done` gets `{ result: "passed" | "failed" | "hung", output, seconds, silent, cpu, left, leaked }`. */
 const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports, cache }, done) => {
   const tmp = join(dir, "t"), scratch = join(dir, "s"), log = join(dir, "out"), cpuFile = join(dir, "cpu"), recordFile = join(dir, "record.json")
+  // (the folders the file kept as evidence, one path a line, written by `keepTemp`: outside TMPDIR, so not left)
+  const keptList = join(dir, "kept")
   mkdirSync(tmp); mkdirSync(scratch)
   const out = openSync(log, "w")
   const child = spawn(process.execPath, ["--import", hangReport, ...node, file], {
@@ -170,7 +175,8 @@ const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports, cache }
     // (Node's compile cache, `cache`: off, never one a process shares with another run, `compileCacheOf`)
     env: { ...withoutCompileCache(process.env), CLOUDFLARE_CF_FETCH_ENABLED: "false", ...cache,
       ...env, TMPDIR: tmp, SHEM_PROPERTY_SCRATCH: scratch,
-      SHEM_TEST_PORTS: ports, SHEM_RUN_CPU: cpuFile, SHEM_RUN_PARENT: String(process.pid), SHEM_SHARD_RECORD: recordFile }
+      SHEM_TEST_PORTS: ports, SHEM_RUN_CPU: cpuFile, SHEM_RUN_PARENT: String(process.pid), SHEM_SHARD_RECORD: recordFile,
+      SHEM_KEPT_LIST: keptList }
   })
   closeSync(out)
   const into = openSync(log, "r")
@@ -217,10 +223,15 @@ const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports, cache }
     const silent = Math.max(longest, Date.now() - heard) / 1000
     let own = 0
     try { const u = JSON.parse(readFileSync(cpuFile, "utf8")); own = (u.user + u.system) / 1e6 } catch {}
-    const left = [...listAll(tmp), ...listAll(scratch)]
+    // (each folder it kept, still there, inside its TMPDIR or scratch: what is in one is not left behind)
+    let kept = []
+    try { kept = [...new Set(readFileSync(keptList, "utf8").split("\n").filter((p) => p !== ""))] } catch {}
+    kept = kept.filter((p) => (p.startsWith(`${tmp}/`) || p.startsWith(`${scratch}/`)) && existsSync(p))
+    const inKept = (p) => kept.some((k) => p === k || p.startsWith(`${k}/`))
+    const left = [...listAll(tmp), ...listAll(scratch)].filter((p) => !inKept(p))
     let record
     try { record = JSON.parse(readFileSync(recordFile, "utf8")) } catch {}
-    done({ result, output, seconds, silent, cpu: own + others, left, leaked, record })
+    done({ result, output, seconds, silent, cpu: own + others, left, kept, leaked, record })
   }
   child.on("exit", (code) => { exited = { code } })
   /** Whether a process of its group is still there (a zombie whose parent has gone counts until it is reaped). */
@@ -310,14 +321,27 @@ export const runSuite = async ({ root, suite, steps }) => {
   // folder (`SHEM_TEST_FAILURES`, else ~/.shem-test-failures): a harness that points TMPDIR at a run folder of its own
   // and fails on what is left there, as this runner fails a file on what it leaves, sees nothing of it.)
   let keptDir
+  const keptRoot = () => {
+    const root = process.env.SHEM_TEST_FAILURES || join(homedir(), ".shem-test-failures")
+    mkdirSync(root, { recursive: true })
+    keptDir ??= mkdtempSync(join(root, `${suite}-${new Date().toISOString().replace(/[:.]/g, "-")}-`))
+    return keptDir
+  }
   const keep = (label, output) => {
     try {
-      const root = process.env.SHEM_TEST_FAILURES || join(homedir(), ".shem-test-failures")
-      mkdirSync(root, { recursive: true })
-      keptDir ??= mkdtempSync(join(root, `${suite}-${new Date().toISOString().replace(/[:.]/g, "-")}-`))
-      const file = join(keptDir, `${label.replace(/[^A-Za-z0-9._-]+/g, "_")}.log`)
+      const file = join(keptRoot(), `${label.replace(/[^A-Za-z0-9._-]+/g, "_")}.log`)
       writeFileSync(file, output, { flag: "a" })
       return file
+    } catch { return undefined }
+  }
+  // (a folder a file kept, moved whole beside its output, `<label>-folders/<its name>`, before its TMPDIR is deleted:
+  // where it went, or undefined if it could not be kept. Across file systems, copied, the original deleted with the rest)
+  const keepFolder = (label, from) => {
+    try {
+      const to = join(keptRoot(), `${label.replace(/[^A-Za-z0-9._-]+/g, "_")}-folders`, basename(from))
+      mkdirSync(dirname(to), { recursive: true })
+      try { renameSync(from, to) } catch { cpSync(from, to, { recursive: true }) }
+      return to
     } catch { return undefined }
   }
   // (how many shards a file runs as: its measured wall time over the time a shard aims at, if the manifest marks it
@@ -433,6 +457,9 @@ export const runSuite = async ({ root, suite, steps }) => {
             problems.push(`it generated ${r.record.count} cases (hash ${r.record.hash}), the manifest says ${m.cases} (hash ${m.hash})`)
         }
         if (r.leaked.length > 0) problems.push(`left ${r.leaked.length} bin/shem.mjs process${r.leaked.length === 1 ? "" : "es"} running (it must stop every server it starts, on every exit path: test/children.ts): ${r.leaked.slice(0, 3).join("; ")}; killed`)
+        // (a file that passed keeps nothing: a folder it kept is a check's evidence, so a passing file that keeps one fails)
+        if (r.kept.length > 0 && problems.length === 0) problems.push(`kept ${r.kept.length} folder${r.kept.length === 1 ? "" : "s"} though it passed (a file keeps a folder only when a check fails): ${r.kept.slice(0, 5).map((p) => p.slice(dir.length + 1)).join(", ")}`)
+        const movedNotes = r.kept.map((from) => { const to = keepFolder(s.label, from); return to === undefined ? `[run] the folder it kept, ${from}, could not be kept` : `[run] the folder it kept, ${from}, is kept at ${to}` })
         if (r.left.length > 0) problems.push(`left ${r.left.length} file${r.left.length === 1 ? "" : "s"} in its TMPDIR or SHEM_PROPERTY_SCRATCH (it must delete what it makes): ${r.left.slice(0, 5).map((p) => p.slice(dir.length + 1)).join(", ")}${r.left.length > 5 ? ", ..." : ""}`)
         const gone = remove(dir)
         if (gone.locked.length > 0) problems.push(`left ${gone.locked.length} folder${gone.locked.length === 1 ? "" : "s"} without its owner's write permission (it must restore what it changes, even when a case fails): ${gone.locked.slice(0, 5).map((p) => p.slice(dir.length + 1)).join(", ")}${gone.locked.length > 5 ? ", ..." : ""}; unlocked and deleted`)
@@ -442,10 +469,11 @@ export const runSuite = async ({ root, suite, steps }) => {
         if (live) {
           if (process.env.SHEM_RUN_TIMES) process.stdout.write(`[run] ${s.label}: ${times}\n`)
         } else {
-          const body = r.output.endsWith("\n") || r.output === "" ? r.output : `${r.output}\n`
+          const body = (r.output.endsWith("\n") || r.output === "" ? r.output : `${r.output}\n`) + movedNotes.map((n) => `${n}\n`).join("")
           process.stdout.write(`[run] ---- ${s.label} ----\n${body}[run] ---- ${s.label}: ${verdict} (${times}) ----\n`)
         }
-        const kept = problems.length > 0 ? keep(s.label, r.output) : undefined
+        const kept = problems.length > 0 ? keep(s.label, r.output + movedNotes.map((n) => `\n${n}`).join("")) : undefined
+        if (live) for (const n of movedNotes) process.stdout.write(`${n}\n`)
         for (const p of problems) { failures.push(`${s.label}: ${p}${kept ? ` (output: ${kept})` : ""}`); console.log(`not ok - ${s.label}: ${p}`) }
         if (problems.length === 0 && s.copy === 1 && !s.shard) measured.set(s.name, { ...r, passed })
         if (s.shard) {

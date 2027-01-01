@@ -1,15 +1,15 @@
 ---
 id: 515
 title: "The test runner deletes the folder a failing file kept as evidence, right after naming it left behind"
-state: open
+state: closed
 kind: bug
 area: [shem, tests]
-assignee: unassigned
+assignee: agent-459
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-459
 ---
 
 ## Problem
@@ -62,3 +62,21 @@ leaves files it did not keep, which is what the leftover check is for.
 
 - 2027-01-01: agent-459: filed, at the coordinator's request, after
   FW1's kept folder was found deleted during ticket 457.
+- 2027-01-01: agent-459: fixed. `keepTemp` (core's and Cluster's
+  `test/temp.ts`; core had none) writes the kept folder's path to
+  `SHEM_KEPT_LIST`, a file the runner gives each test file outside its
+  `TMPDIR`. When the file ends, the runner reads the list. A listed
+  folder still inside the file's `TMPDIR` or scratch is not counted as
+  left. The runner moves it whole to `<label>-folders/<name>` beside the
+  file's kept output, and says so in the output: "the folder it kept,
+  ..., is kept at ...". A file that passes and keeps a folder fails:
+  "kept 1 folder though it passed". A file that leaves a folder it did
+  not keep still fails as before. Check `test/keep-check.mjs` (in
+  core's test steps, after the build) runs a toy suite of four files
+  through the runner: KP-0 (control), KP-1 (a failing file's folder
+  kept through core's own `keepTemp`, found with its file under the
+  kept output), KP-2 and KP-3. On main's runner, KP-1 and KP-2 failed:
+  only the logs were kept. On the new one, all pass. Its mutants each
+  fail exactly their cases: `kept-not-moved` (KP-1), `kept-passes`
+  (KP-2), `kept-hides-leaks` (KP-3), `keep-unlisted` (`keepTemp`:
+  KP-1) and `list-ignored` (the runner as it was: KP-1, KP-2).
