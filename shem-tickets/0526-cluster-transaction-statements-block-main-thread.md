@@ -79,3 +79,13 @@ passing.
     ticket31's of 2027-01-01 03:16Z was "liveness (storage saturated: ρ
     0.99 ...)", ticket27-end's of 2026-12-31 18:57Z "the control: r1 did
     not die at a run's end".
+- 2027-01-01: the runs where "Error: database is locked" is a test's
+  own thrown error, under its not-ok line, all predate ticket 443's
+  commits off the loop (its last landed 2026-12-31 15:42 EST):
+  `/Users/john/.tmp/t127/f186b/cluster-test.log` (ticket31 and
+  ticket27-end, tree `t186`, 2026-12-27 19:43 to 19:49), and
+  `/Users/john/.tmp/t126-logs/f2-dry1` and `f2-dry2` (ticket28, tree
+  `t123`, 2026-12-27 13:30). Then commits were made on the main thread,
+  so the error was SQLite's busy wait ending, as ticket 113 named. None
+  is on main since 443, so the reading above stands, and no ticket is
+  filed for it.
