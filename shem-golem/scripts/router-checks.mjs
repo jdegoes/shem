@@ -8,13 +8,13 @@ import { need } from "./env.mjs"
 import { notFailed } from "./agent-state.mjs"
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs"
 import { spawnSync } from "node:child_process"
-import { Effect, Exit, Layer, Schema } from "effect"
+import { Effect, Exit, Fiber, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, Http, Idempotency, ShemProvider } from "shem"
 import { deleting, skipUnlessDeleting } from "./deletion.mjs"
 import { runsOf, workerSlot } from "./pool-slots.mjs"
 import { lateRunEnded } from "./call-judges.mjs"
-import { creatingMs, followLog, ownOf, ownSignal } from "./creations.mjs"
+import { creatingMs, followLog, ownDeadline, ownOf, ownSignal } from "./creations.mjs"
 
 const run = Number(process.argv[2])
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -74,12 +74,33 @@ await check("router-interrupt", async () => {
   for (let i = 0; i < 15 && open !== 0; i++) open = await openAfter(run, 1000)
   if (open !== 0) throw new Error(`${open} still open 15 s after the request was aborted; ${golemInterrupts(from)}`)
 })
+// (the stream read until its first element comes, then dropped. Its wait is judged by its own agents' progress, the
+// router of its request and its `hangs` agent (decision 1089), not a fixed time: under load the agent's creation and
+// its first emit took past the 2 s the check once gave it, ticket 523. A far guard only so that a stream whose agents
+// go on logging forever, no element coming, fails the check rather than hanging it.)
+const STREAM_SILENCE = 30_000, STREAM_GUARD = 120_000
 await check("router-interrupt-stream", async () => {
   const from = logSize()
-  const h = Actor.client(Hangs)({ run: run + 1 })
+  const key = run + 1
+  const own = ownOf(`${base}/hangs/${encodeURIComponent(`arg:{"run":${key}}`)}/drip`, new RegExp(`^ShemHangs\\(.*:${key}\\D`))
+  const h = Actor.client(Hangs)({ run: key })
   const seen = []
-  const exit = await go(Effect.exit(Effect.timeout(Ch.runForEach(h.drip(), (e) => Effect.sync(() => seen.push(e))), "2 seconds")))
+  let firstSeen
+  const first = new Promise((r) => { firstSeen = r })
+  const t = Date.now()
+  let tFirst
+  const stream = Effect.runFork(Ch.runForEach(h.drip(), (e) => Effect.sync(() => { seen.push(e); tFirst ??= Date.now(); firstSeen() })).pipe(Effect.provide(env)))
+  let stop
+  const stopped = new Promise((r) => { stop = r })
+  const cancel = ownDeadline(STREAM_SILENCE, own, (said) => stop(`no element within ${STREAM_SILENCE / 1000} s of its own agents' last progress (${said})`))
+  const guard = setTimeout(() => stop(`no element within its guard, ${STREAM_GUARD / 1000} s`), STREAM_GUARD)
+  const ended = Effect.runPromise(Fiber.await(stream)).then((x) => `the stream ended ${x._tag} before its first element`)
+  const why = await Promise.race([first.then(() => undefined), stopped, ended])
+  cancel(); clearTimeout(guard)
+  const exit = await Effect.runPromise(Effect.andThen(Fiber.interrupt(stream), Fiber.await(stream)))
+  if (why !== undefined) throw new Error(`${why}: the stream saw ${JSON.stringify(seen)}`)
   if (!Exit.isFailure(exit) || seen.join() !== "1") throw new Error(`the stream saw ${JSON.stringify(seen)} and ended ${exit._tag}`)
+  console.log(`# router-interrupt-stream: its first element ${tFirst - t} ms after it was asked`)
   let open = -1
   for (let i = 0; i < 15 && open !== 0; i++) open = await openAfter(run + 1, 1000)
   if (open !== 0) throw new Error(`${open} still open 15 s after the stream was dropped; ${golemInterrupts(from)}`)

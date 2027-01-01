@@ -2529,7 +2529,10 @@ check that bounds a time it measured, stays net of own creations only.
 
 It is used by these checks: `deletion-replay.mjs` (its notes, latches
 and calls, DR-8 to DR-12 among them), `router-checks.mjs`'s
-`actor-fn-dispatch-stall` (its upper bound too), `end-parity.mjs`,
+`actor-fn-dispatch-stall` (its upper bound too) and
+`router-interrupt-stream` (its wait for a first element, by its router
+and its `hangs` agent, ticket 523; a far guard of 120 s only against a
+hang), `end-parity.mjs`,
 `inspection-checks.mjs`'s requests and `calls.mjs`'s `shem calls` run,
 and `await-dropped.mjs`. `end-parity.mjs` and `http-trigger-at.mjs`
 also say their progress (own creations, or requests, answered), so
