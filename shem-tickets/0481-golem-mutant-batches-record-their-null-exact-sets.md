@@ -65,3 +65,9 @@ batches refuse `exact: null` as ticket 480's rule does for the others.
   ticket 485 (load suspected, unverified). The latency part's mutants go
   last, after tickets 467 and 485 have a verdict; the other parts' go
   first, starting with the old part.
+- 2027-01-01 (the coordinator): the order is the old part, pool,
+  long-turn, the single-mutant parts, then the shared part's 18 and the
+  latency part's 14 last (the shared part's runs gave no verdict twice
+  under 467, ticket 405's evidence). Chunk o1 (the old part's first 8)
+  gave no verdict: its control failed tree-unwritten, filed as ticket
+  487. The old part's chunks wait on it; pool goes next.
