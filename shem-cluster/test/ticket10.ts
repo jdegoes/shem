@@ -10,7 +10,8 @@
  *   what was processed more than `retention` ago; what is not yet processed (a call triggered for later) stays and runs.
  *   Checked with time as a parameter, never a clock in an assertion (decision 639): one collection
  *   (`collectOnceForTesting`, the runner's own `collectOnce`) at a time the test chooses, `cut + R`, where `cut` is
- *   taken between the 20 calls and one more. A message's age is its id's snowflake time, so (a) every message processed
+ *   taken between the 20 calls and one more, at most 7 messages a transaction (ticket 473: several, each committed
+ *   before the next). A message's age is its id's snowflake time, so (a) every message processed
  *   before `cut` is gone with its replies, (b) every message made from `cut` on is kept with its replies, and (c) the
  *   call triggered an hour on, not yet processed, is kept though it is older than `cut`. Mutants: retention ignored
  *   fails (b), a delete that deletes nothing fails (a), a delete without `processed = 1` fails (c). Separately, the
@@ -176,7 +177,11 @@ const messages = Effect.gen(function* () {
   // runner is idle here, so the connection and the file should be free: a collection not made fails at once, naming its
   // cause, and a miss in any run is a finding to trace, not a retry)
   const R = 60_000
-  const outcome = yield* ShemCluster.collectOnceForTesting(sqlite, cut + R, R)
+  // (at most 7 messages a transaction, in place of the provider's 1000, so that the 20 and more past their retention
+  // are collected in several, each committed before the next: one collection still leaves none, ticket 473)
+  const hooks = ((globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] ??= {}) as { collectChunk?: number }
+  hooks.collectChunk = 7
+  const outcome = yield* Effect.ensuring(ShemCluster.collectOnceForTesting(sqlite, cut + R, R), Effect.sync(() => { delete hooks.collectChunk }))
   if (outcome !== "made") return yield* Effect.die(new Error(`the collection was not made: ${outcome}`))
   const after = msgs()
   const ids = new Set(after.map((m) => String(m.id)))

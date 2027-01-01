@@ -478,6 +478,9 @@ A new Shem Cluster protocol is a boundary
   answered once its commit lands. The store's reads use a read-only
   connection of their own, and its overlay holds the writes not yet
   committed, so a read sees the store's own writes.
+  A transaction's pages stay in memory until its commit, so a large
+  write, such as an actor with a big state, never writes to disk while
+  the runner waits. Its memory is about the size of what it saves.
   **Bundling.** An app that hosts Cluster bundles like any other Node
   app, into one file if you like. The worker starts from its source
   inside Cluster's code, not from a file beside it, so a bundler needs

@@ -1967,8 +1967,12 @@ reads on a read-only connection of its own. The worker starts from its
 source inside Cluster's code, not from a file beside it, so an app that
 hosts Cluster can be bundled into one file (esbuild, for one) with no
 extra step. A worker that cannot start fails the store's open at once,
-with an error naming it (ticket 464). The store's writes wait for another
-process's lock without blocking the event loop: each is tried with no
+with an error naming it (ticket 464). A transaction's pages stay in
+memory until its commit, so a statement writes nothing to disk while the
+event loop waits for the worker. A transaction's memory is about the
+size of what it saves, such as an actor's state (ticket 473). The
+store's writes wait for another process's lock without blocking the
+event loop: each is tried with no
 busy timeout and tried again after a pause (2 ms, doubling to 50 ms), in
 order, so a busy file holds the runner's output back but never answers a
 caller with "database is locked". One file makes it a provider for one

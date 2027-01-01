@@ -1,14 +1,14 @@
 ---
 id: 473
 title: "Cluster: a statement larger than the page cache writes the WAL while the event loop waits"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster]
 assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-31
 updated: 2026-12-31
-decisions: [1054]
-resolution: null
+decisions: [1054, 1071]
+resolution: fixed
 closed_by: null
 ---
 
@@ -79,3 +79,29 @@ checked, not assumed.
 - 2026-12-31: filed from ticket 457's saturated runs (the coordinator
   asked that the blocked loop be found before held-bound-http gets a
   gate). Ranked high.
+- 2026-12-31: proven fail-first on main's code. `test/no-spill.ts`, with
+  an 8 MB write (four times the cache):
+  - SP-1 failed: a store write grew the WAL from 49 KB to 38.5 MB
+    during its statement.
+  - SP-2 failed: the SQL client's transaction grew it from 12 KB to
+    38.5 MB.
+  - SP-3, the second path, passed on main. While the worker holds a
+    commit, the SQL client's read and write wait for it with the loop
+    running, and are answered after it. No synchronous statement waits
+    on another transaction's flush (decision 1054's busy rule), so that
+    path needed no change.
+- 2026-12-31: fixed (decision 1071). `pragma cache_spill = off` on the
+  writing connection.
+  - Audit of Cluster's transactions for writes far beyond what the
+    process holds: actor saves, turns, ticket 456's reset of a taken
+    shard's reads, locks, heartbeats and runner rows are bounded by what
+    the process holds or are small.
+  - The collector's one transaction deleted every message past its
+    retention, after a long stop the whole table. It now deletes 1000
+    at a time (`COLLECT_CHUNK`), each committed before the next. It
+    waits for another commit of this process between chunks, and stops
+    at an open SQL client transaction, the next collection going on.
+    `test/ticket10.ts`'s collection runs at 7 a chunk.
+  - Mutants (`test/no-spill-mutants.mjs`), each caught exactly:
+    `spill-on` (SP-1, SP-2) and `one-chunk` (ticket 10).
+  - held-bound-http leaves ticket 457's list.

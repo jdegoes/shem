@@ -4022,6 +4022,11 @@ const openFile = (path: string): Effect.Effect<OpenFile, never, Scope.Scope> => 
     // the pragma has no effect. Decision 479. `test/synchronous.ts`)
     db.exec("pragma synchronous = full")
     db.exec("pragma fullfsync = 1")
+    // (a transaction's pages kept in memory until its commit, which is made off the loop: spilled, a statement larger
+    // than the cache wrote them to the WAL during the statement, a synchronous call the loop waits for, and a 40 MB
+    // actor save kept it waiting 60 s on a busy disk. Its cost: a transaction's memory grows with its write, about the
+    // size of the state it saves, already held in memory. Ticket 473, decision 1071, `test/no-spill.ts`)
+    db.exec("pragma cache_spill = off")
     // (the store's reads, on a connection of their own on the loop: a read takes no write lock and makes no commit, so
     // it waits for no flush; in memory, the one connection, `db` (`localConn`), is that connection too)
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
@@ -5150,6 +5155,8 @@ const leaseTesting = (): { blockLocks?: () => boolean; blockRenew?: () => boolea
    *  patched `node:sqlite`'s prototypes for before the connection moved into a worker (ticket 443). A throw fails the
    *  call, as `node:sqlite`'s own would; a function returned is called once the call has been made, if it was. */
   statement?: (call: SqlCall) => void | (() => void)
+  /** How many messages one transaction of a collection deletes at most, in place of `COLLECT_CHUNK` (ticket 473). */
+  collectChunk?: number
   /** The source each writing connection's worker is started from, given the provider's own (ticket 464): a test makes
    *  it fail to start, or crash, as a worker that cannot be loaded does. */
   workerSource?: (source: string) => string
@@ -5952,21 +5959,35 @@ const collectOnce = (db: Conn, now: number, retention: number): Promise<string> 
   if (db.isTransaction) return Promise.resolve("transaction")
   const before = Snowflake.make({ timestamp: Math.max(Snowflake.constEpochMillis, now - retention), machineId: 0 as never, sequence: 0 })
   const why = (e: unknown) => e instanceof Error ? e.message : String(e)
-  db.exec("pragma busy_timeout = 0")
-  try {
-    db.exec("begin immediate")
-    db.prepare("delete from cluster_replies where request_id in (select id from cluster_messages where processed = 1 and id < ?)").run(before)
-    db.prepare("delete from cluster_messages where processed = 1 and id < ?").run(before)
-  } catch (e) {
-    try { if (db.isTransaction) db.exec("rollback") } catch { /* no transaction */ }
-    return Promise.resolve(why(e))
-  } finally { db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) }
-  // (its commit made off the loop, ticket 443)
-  return db.later("commit").then(() => "made", (e: unknown) => {
-    try { if (db.isOpen && db.isTransaction) db.exec("rollback") } catch { /* no transaction */ }
-    return why(e)
-  })
+  // (a chunk of the oldest messages at a time, each in a transaction of its own, until one deletes fewer than a chunk:
+  // its pages are kept in memory until its commit (`cache_spill` off, ticket 473), so one transaction for them all
+  // held every page of every message past its retention, after a long stop the whole table)
+  const chunk = leaseTesting()?.collectChunk ?? COLLECT_CHUNK
+  const oldest = "select id from cluster_messages where processed = 1 and id < ? order by id limit ?"
+  const one = (): Promise<string> => {
+    let deleted = 0
+    db.exec("pragma busy_timeout = 0")
+    try {
+      db.exec("begin immediate")
+      db.prepare(`delete from cluster_replies where request_id in (${oldest})`).run(before, chunk)
+      deleted = Number(db.prepare(`delete from cluster_messages where id in (${oldest})`).run(before, chunk).changes)
+    } catch (e) {
+      try { if (db.isTransaction) db.exec("rollback") } catch { /* no transaction */ }
+      return Promise.resolve(why(e))
+    } finally { db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) }
+    // (its commit made off the loop, ticket 443)
+    // (the next chunk once no commit of this process is being made; with the SQL client's transaction open, at the
+    // next collection, as a collection waits out that transaction)
+    return db.later("commit").then(() => deleted < chunk ? "made" : next(), (e: unknown) => {
+      try { if (db.isOpen && db.isTransaction) db.exec("rollback") } catch { /* no transaction */ }
+      return why(e)
+    })
+  }
+  const next = (): Promise<string> => db.busy() ? db.idle().then(next) : db.isTransaction ? Promise.resolve("made in part: the SQL client's transaction open") : one()
+  return one()
 }
+/** How many messages one transaction of a collection deletes at most (`collectOnce`): its memory is their pages. */
+const COLLECT_CHUNK = 1000
 /** A runner's collector: `collectOnce` at the wall clock's time, a few times per `retention` (at most once a minute). */
 const collector = (path: string, retention: number): Layer.Layer<never> => Layer.effectDiscard(Effect.flatMap(openFile(path), (f) => Effect.acquireRelease(Effect.sync(() => {
   const timer = setInterval(() => { void collectOnce(f.db, Date.now(), retention) }, Math.max(100, Math.min(60_000, retention / 4)))

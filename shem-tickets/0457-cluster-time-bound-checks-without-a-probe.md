@@ -84,3 +84,15 @@ or not (a liveness failure).
   and GD8's controls depend on their holder's and probe's timing under
   load (unverified beyond these outputs). With 455's liveness phase,
   gates-derive runs after the rest of the suite.
+- 2026-12-31: held-bound-http leaves this ticket's list. Its silence
+  under saturation was a blocked event loop, not a missing gate: a 40 MB
+  actor save spilled to the WAL during a synchronous statement (ticket
+  473, fixed), and the timed-out call left its connection in use (ticket
+  474).
+- 2026-12-31: close-frozen's CB1 is load-sensitive. In ticket 473's full
+  Cluster npm test, its mutant refusal-skips-then went uncaught (CB1
+  passed). Alone on the same build it was caught, failing exactly CB1
+  ("the close did not end within"). The mutant breaks a path CB1 reaches
+  only when a borrower is waiting as the close's deadline passes; under
+  the suite's load that timing is not met. CB1 needs a handshake that
+  puts a borrower in that wait, not a time.
