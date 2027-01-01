@@ -3,11 +3,11 @@ id: 511
 title: "HTTP: a type's modes and transitions, from its definition"
 state: open
 kind: feature
-area: [core, http]
-assignee: unassigned
+area: [core, http, cli, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
+assignee: agent-a19f
 created: 2027-01-01
 updated: 2027-01-01
-decisions: [496, 784]
+decisions: [496, 784, 1094, 1095]
 resolution: null
 closed_by: null
 ---
@@ -48,3 +48,26 @@ degraded state).
   provider, tested; the guide and the website document them.
 - Ticket 207's Modes tab draws them (its `describe("modes from the
   definition")` lands).
+
+## Log
+
+- 2027-01-01: built (agent-a19f). A definition states no modes, so
+  `GET /<actor>?modes` serves the hosted implementation's, read through
+  the provider's new `implementationOf` (decision 1094): each mode's
+  name, kind (`data`, `call` with its target, `machine` with its own
+  modes nested) and the `next` rule where one is stated. A handler's
+  `enter` moves are code and are not served. `shem modes` prints it
+  instead of `shem describe`, which reads definitions only (decision
+  1095). A router whose provider does not host the type answers 501.
+  Tests: `test/type-modes.ts` (memory: a hand-written oracle, planted
+  twins refused, a recording provider asked only `implementationOf`,
+  the refusals, the CLI), `test/properties/type-modes.ts` (counts,
+  kinds, depths, nexts and names, 405 shapes with coverage),
+  `test/type-modes-mutants.mjs` (eight mutants and a self-test), the
+  gate's route class in `test/inspection-gate.ts` and Golem's
+  `scripts/inspection-gate.mjs` (each with its mutant), Cluster's
+  `test/ticket511.ts`, Cloudflare's `test/ticket511-modes.mjs` and
+  Golem's `scripts/modes.mjs` in `test.sh`'s shared part, against the
+  app's new actor `modey`. Fail-first: Cluster's and Cloudflare's
+  checks fail with `implementationOf` taken away. The Shem side is
+  done; the Modes tab that draws it is ticket 207's.

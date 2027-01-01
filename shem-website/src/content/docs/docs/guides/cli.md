@@ -264,6 +264,7 @@ shem cancel <receipt>                interrupt a submitted call
 shem create <actor> [argument]       create an actor with a fresh key
 shem actors <actor>                  list an actor type's live actors
 shem methods <actor>                 list an actor type's methods and Schemas
+shem modes <actor>                   list an actor type's modes and transitions
 shem inspect <actor> <key>           show one actor: state, mode, calls
 shem calls [<actor> [<key>]]         list the calls kept: receipts, timed
 shem events [<actor> [<key>]]        follow calls as they are delivered
@@ -560,6 +561,37 @@ inspection verifier as `shem actors`: 401 or 403 exit 4. A deployment
 from before the method list answers that route with its listing, so
 the command exits 5 there, saying to redeploy. The `methods` tool of
 `shem mcp` answers the same body.
+
+## An actor type's modes: `shem modes`
+
+`modes` asks a running application which modes the implementation it
+hosts gives an actor type, and which transitions its `next` rules
+state. Each mode is a line: its name, its kind (`data`, `call` with
+what it calls, `machine`), and `->` its next where a rule states one;
+a machine's own modes are indented under it:
+
+```sh
+shem modes order --url http://localhost:8787
+# cart data
+# paying call payment.charge -> {Paid: paid, Declined: cart}
+# review machine -> paid
+#   waiting data
+#   checking call fn/card -> waiting
+# paid data
+shem modes order --json --url http://localhost:8787
+# {"actor":"order","modes":[{"name":"cart","kind":"data","modes":[]}, ...]}
+```
+
+A type without modes prints none and says so on stderr. A move a
+handler makes with `enter` is code, not a rule, so it is not shown.
+`fn/<name>` is refused (a function has no modes), and an unknown type
+is exit 2 (with the module loaded, naming what the application has).
+It reads the route `GET /<actor>?modes` (see
+[HTTP](/docs/guides/http/#an-actor-types-modes)), behind the same
+inspection verifier as `shem actors`: 401 or 403 exit 4, and a
+deployment from before the route (its listing's answer) exit 5,
+saying to redeploy. It wakes and changes nothing, and every provider
+answers it alike.
 
 ## One actor: `shem inspect`
 
@@ -3729,6 +3761,7 @@ adding optional fields.
 | `create` | `Created` |
 | `actors` | the keys (text); `--json` `Actors`, each a `LiveActor` |
 | `methods` | a line per method (text); `--json` `Methods`, each a `Signature` |
+| `modes` | a line per mode; `--json` `Modes`: `ModeShape`, `ModeTarget` |
 | `inspect` | a summary; `--json` `Inspected`; `--state` the state's JSON |
 | `calls` | a line per call (text); `--json` `Calls`, each a `KeptCall` |
 | `events` | an `Event` line per event delivered |

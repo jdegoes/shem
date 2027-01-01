@@ -35,6 +35,7 @@ requires the provider, and an implementation behind each definition.
 | `POST /<actor>/<key>/<method>/receipts/<handle>` | re-attaches to it |
 | `GET /<actor>?limit=&after=` | lists the type's live actors ([inspection](#inspection-routes)) |
 | `GET /<actor>?methods` | lists the type's methods and their Schemas ([inspection](#an-actor-types-methods)) |
+| `GET /<actor>?modes` | lists the hosted implementation's modes and transitions ([inspection](#an-actor-types-modes)) |
 | `GET /<actor>/<key>` | shows one actor ([inspection](#one-actor)) |
 | `GET /?calls&...` | lists the calls kept for later ([inspection](#kept-calls)) |
 | `GET /?events&...` | follows calls as they are delivered ([inspection](#following-events)) |
@@ -567,6 +568,67 @@ decodes back to itself; the list names exactly the methods whose call
 paths [the OpenAPI document](/docs/guides/cli/#the-openapi-document)
 names for the type, with the same Schemas; and reading it wakes,
 makes and changes no actor.
+
+### An actor type's modes
+
+`GET /<actor>?modes` answers 200, with `Cache-Control: no-store`, the
+modes of the implementation the router's provider hosts for the type,
+in the order it declares them, and the transitions its `next` rules
+state. A definition states no modes, so this is what its
+implementation does:
+
+```ts
+const order = Actor.implement(Order)({
+  modes: {
+    cart: Schema.Struct({ items: Schema.optionalKey(Schema.Number) }),
+    paying: Payment.methods.charge,
+    review: Mode.make({ modes: { waiting: Schema.Boolean, checking: Card },
+                        next: { checking: "waiting" }, ... }),
+    paid: Schema.Void
+  },
+  next: { paying: { Paid: "paid", Declined: "cart" }, review: "paid" },
+  ...
+})
+```
+
+```json
+{ "actor": "order",
+  "modes": [
+    { "name": "cart", "kind": "data", "modes": [] },
+    { "name": "paying", "kind": "call",
+      "target": { "kind": "method", "actor": "payment", "method": "charge" },
+      "next": { "Paid": "paid", "Declined": "cart" }, "modes": [] },
+    { "name": "review", "kind": "machine", "next": "paid",
+      "modes": [
+        { "name": "waiting", "kind": "data", "modes": [] },
+        { "name": "checking", "kind": "call",
+          "target": { "kind": "function", "name": "card" },
+          "next": "waiting", "modes": [] }] },
+    { "name": "paid", "kind": "data", "modes": [] }] }
+```
+
+Each mode has its `name` and its `kind`: `data` for a Schema, `call`
+for a method or function it calls on entry (its `target`), and
+`machine` for a `Mode.make` with modes of its own (its `modes`, at any
+depth). `next` is there only where a rule states one: a mode's name,
+or, for a result that is a tagged union, each tag's mode. A move a
+handler makes itself, `enter(...)`, is code, not a rule, and is not
+listed. A type without modes answers `"modes": []`. The modes
+`GET /<actor>/<key>` names an actor in are among these, at their
+depth.
+
+The query's other parameters are not read (`?methods&modes` is the
+method list); an unknown type is 404, and a router whose provider
+does not host the type (an `Http.provider` pointing elsewhere) 501,
+saying that only the server hosting it can answer. The router asks
+its provider for the hosted implementation and nothing else, so no
+actor is woken, made or changed, and every provider answers it alike.
+`shem modes` prints it.
+
+The laws: the modes are the implementation's, each once, in its
+order, nested as declared; each `next` is the implementation's rule,
+and a mode without a rule has none; and reading it wakes, makes and
+changes no actor.
 
 ### One actor
 

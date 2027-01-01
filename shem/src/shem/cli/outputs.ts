@@ -92,6 +92,18 @@ const ListedActor = Schema.Struct({ name: Schema.String, key: JsonSchema, method
   .annotate({ identifier: "ListedActor", description: "an actor: its name, its key's Schema (the constructor's argument), its methods" })
 const Methods = Schema.Struct({ actor: Schema.String, methods: Schema.Array(Signature) })
   .annotate({ identifier: "Methods", description: "methods --json (and GET /<actor>?methods): the actor type and its methods, in its definition's order, each with its Schemas as list --json prints them" })
+const ModeTarget = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("function"), name: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("method"), actor: Schema.String, method: Schema.String })
+]).annotate({ identifier: "ModeTarget", description: "what a mode that is a call calls: a function (a creation is create:<actor>), or an actor type's method" })
+interface ModeShapeT { readonly name: string; readonly kind: "data" | "call" | "machine"; readonly target?: typeof ModeTarget.Type; readonly next?: string | { readonly [tag: string]: string }; readonly modes: ReadonlyArray<ModeShapeT> }
+const ModeShape: Schema.Codec<ModeShapeT> = Schema.Struct({
+  name: Schema.String, kind: Schema.Literals(["data", "call", "machine"]), target: Schema.optionalKey(ModeTarget),
+  next: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])),
+  modes: Schema.Array(Schema.suspend((): Schema.Codec<ModeShapeT> => ModeShape))
+}).annotate({ identifier: "ModeShape", description: "a mode: its name, its kind (data: holds data and never ends; call: a function's or method's call; machine: Mode.make), what a call calls, where its end moves (its machine's next: a mode, or a mode by the result's _tag) and its own modes" })
+const Modes = Schema.Struct({ actor: Schema.String, modes: Schema.Array(ModeShape) })
+  .annotate({ identifier: "Modes", description: "modes --json (and GET /<actor>?modes): the actor type and its modes, in its implementation's order" })
 const Listed = Schema.Struct({ actors: Schema.Array(ListedActor), functions: Schema.Array(Signature) })
   .annotate({ identifier: "Listed", description: "shem list --json: every actor and function" })
 const Commands = Schema.Record(Schema.String, Schema.String)
@@ -246,6 +258,8 @@ export const OUTPUTS = {
     Actors, Schema.Union([End, Unsupported, Message])),
   methods: out("--json: the type's methods with their Schemas (Methods); a line per method otherwise: its name and signature, as list <actor> writes it", "--json",
     Methods, Schema.Union([End, Message])),
+  modes: out("--json: the type's modes (Modes); a line per mode otherwise: its name, kind, what it calls and -> where its end moves, its own modes indented beneath it (none: a note on stderr)", "--json",
+    Modes, Schema.Union([End, Unsupported, Message])),
   inspect: out("--json: one actor (Inspected); --state: only its state's JSON; a short summary otherwise", "--json",
     Inspected, Schema.Union([End, Unsupported, Message]), undefined, undefined, "--state"),
   calls: out("--json: a page of the calls the provider keeps (Calls); a line per call otherwise: kind, status or due time, target, handle (and, when more remain, a more: line on stderr)", "--json",

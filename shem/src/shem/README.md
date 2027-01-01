@@ -2514,6 +2514,45 @@ encodes is accepted by it and decodes back to itself; the list names
 exactly the methods of `Http.openApi`'s call paths for the type, each
 with the same Schemas; reading it changes nothing.
 
+`GET /<actor>?modes` lists the modes of the implementation the
+router's provider hosts for a type (`shem modes`, below), behind the
+same gate: `{"actor", "modes": [{"name", "kind", "target"?, "next"?,
+"modes"}]}`, in the order the implementation declares them. A
+definition states no modes, so the implementation is what answers:
+`kind` is `data` (a Schema), `call` (a method or function called on
+entry, its `target` `{"kind": "method", "actor", "method"}` or
+`{"kind": "function", "name"}`) or `machine` (a `Mode.make`, its own
+modes nested under it at any depth); `next` is there only where a
+`next` rule states one, a mode's name or, for a tagged result, a mode
+per tag. A move a handler makes with `enter` is code, not a rule, and
+is not listed; a method machine's own modes (`Method.implement`) are
+the method's, not the actor's, and are not listed either. A type
+without modes answers `"modes": []`. The query's other parameters are
+not read (`?methods&modes` is the method list). An unknown type is
+404; a router whose provider does not host the type (an
+`Http.provider` pointing elsewhere) 501, saying only the server
+hosting it can answer. The router asks its provider for the hosted
+implementation (`implementationOf`, which every provider in this
+repository gives) and nothing else (decision 1094):
+
+```sh
+$ curl -s 'http://127.0.0.1:8787/order?modes'
+{"actor":"order","modes":[{"name":"cart","kind":"data","modes":[]},
+ {"name":"paying","kind":"call","target":{"kind":"method","actor":"payment","method":"charge"},
+  "next":{"Paid":"paid","Declined":"cart"},"modes":[]},
+ {"name":"review","kind":"machine","next":"paid","modes":[
+  {"name":"waiting","kind":"data","modes":[]},
+  {"name":"checking","kind":"call","target":{"kind":"function","name":"card"},"next":"waiting","modes":[]}]},
+ {"name":"paid","kind":"data","modes":[]}]}
+```
+
+Laws: the modes listed are the implementation's, each once, in its
+order, nested as declared; each `next` is the implementation's rule
+for that mode, and a mode without one has none; the modes
+`GET /<actor>/<key>` names an actor in are among them, at their depth;
+reading it wakes, makes and changes no actor, the same on every
+provider.
+
 `GET /<actor>/<key>` shows one actor (`shem inspect`, below), read
 from where its provider keeps it, behind the same gate: `{"actor",
 "key", "turn", "readable", "reason"?, "state", "mode", "calls",
@@ -3108,6 +3147,27 @@ shem skill --path                              # the skill for coding agents' fo
   $ shem methods counter --url http://127.0.0.1:8787
   next -> number
   add { by: number } -> number
+  ```
+
+- **`modes <actor> [--json]`** lists the modes of the implementation
+  a running application hosts for an actor type, from `GET
+  /<actor>?modes`: a line per mode, its name, its kind (`data`, `call`
+  and what it calls, `payment.charge` or `fn/card`, or `machine`), and
+  `-> <next>` (or `-> {Tag: mode, ...}`) where a `next` rule states
+  one, a machine's modes indented under it; `--json` the route's body.
+  A type without modes prints none and a note on stderr. `fn/<name>`,
+  no actor, or an unknown type is exit 2, as for `methods`. Over
+  `--url`: 401 or 403 exit 4; a Shem from before the route (its
+  listing's answer) or a 501 exit 5.
+
+  ```sh
+  $ shem modes order --url http://127.0.0.1:8787
+  cart data
+  paying call payment.charge -> {Paid: paid, Declined: cart}
+  review machine -> paid
+    waiting data
+    checking call fn/card -> waiting
+  paid data
   ```
 
 - **`inspect <actor> <key> [--json | --state]`** shows one actor from

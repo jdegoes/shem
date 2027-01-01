@@ -107,6 +107,7 @@
     "ticket62-mcp.mjs": {"oks": 1, "wall": 2.5, "cpu": 2, "kind": "cpu", "deadline": 204},
     "ticket65-actors.mjs": {"oks": 5, "wall": 4, "cpu": 3, "kind": "cpu", "deadline": 204},
     "ticket459-methods.mjs": {"oks": 3, "wall": 4, "cpu": 3, "kind": "cpu", "deadline": 204},
+    "ticket511-modes.mjs": {"oks": 3, "wall": 4, "cpu": 3, "kind": "cpu", "deadline": 204},
     "ticket66-inspect.mjs": {"oks": 3, "wall": 4, "cpu": 3, "kind": "cpu", "deadline": 204},
     "ticket67-calls.mjs": {"oks": 4, "wall": 4, "cpu": 3, "kind": "cpu", "deadline": 204},
     "ticket68-events.mjs": {"oks": 5, "wall": 6, "cpu": 4, "kind": "cpu", "deadline": 204},

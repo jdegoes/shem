@@ -510,7 +510,7 @@ const compile = (role: Spec["role"], cfg: Record<string, any>, argument: Schema.
     }), { on: "start", input: { _tag: "Start" } })
     return r !== undefined && r !== null && !Array.isArray(r) && "state" in (r as object) ? (r as { state: unknown }).state : null
   } : undefined
-  return {
+  return declaringNext(next, {
     ...node,
     ...(init ? { init } : {}),
     decisions,
@@ -530,8 +530,18 @@ const compile = (role: Spec["role"], cfg: Record<string, any>, argument: Schema.
       const r = runChecked(ctx, ctx.decision)
       return r === undefined ? [] : Array.isArray(r) ? r : ((r as { do?: ReadonlyArray<Out> }).do ?? [])
     }
-  } as unknown as AnyDef
+  } as unknown as AnyDef)
 }
+/** Each machine's `next` table, as written (checked by `checkNext`): what the route serving a type's modes reads
+ *  (ticket 511, `nextOf`). By the compiled node, and by the implementation `Actor.implement` makes of it (a copy). */
+const nextTables = new WeakMap<object, Readonly<Record<string, unknown>>>()
+const declaringNext = (next: Record<string, unknown> | undefined, d: AnyDef): AnyDef => {
+  if (next !== undefined) nextTables.set(d, next)
+  return d
+}
+/** A machine's `next` table as written, if it has one: a mode's name, or a record from a result's `_tag` to a mode's
+ *  name, by the mode that ends. */
+export const nextOf = (d: object): Readonly<Record<string, unknown>> | undefined => nextTables.get(d)
 
 // ---------------------------------------------------------------- constructors
 
@@ -615,7 +625,7 @@ export const implement = <D extends ActorDefinitionBase<any, any, any>>(definiti
     if ((cfg as { on?: Record<string, unknown> }).on?.[k] !== undefined) throw new Error(`Actor.implement(${definition.name}): on.${k} would never run (the actor itself ${k === "stop" ? "is never removed" : "has no invocation of its own"})`)
   const { methods: _m, ...rest } = cfg as Record<string, unknown>
   const node = compile("actor", rest, (definition as { constructorSchema?: Schema.Top }).constructorSchema, { name: definition.name, children: methodSlots, served, turns, turnHandlers })
-  const impl = { ...node, definition }
+  const impl = declaringNext(nextOf(node) as Record<string, unknown> | undefined, { ...node, definition } as never) as AnyDef & { definition: D }
   // the definition it implements, where every copy of Shem finds it (not enumerable: a spread drops it)
   Object.defineProperty(impl, IMPLEMENTS, { value: definition, enumerable: false })
   return impl as never

@@ -107,6 +107,8 @@ shem trigger counter '{"start":0}' add by:=1 --at 2099-01-01T00:00:00Z \
 shem actors counter --url http://127.0.0.1:8787
 # its methods and their Schemas, as the running application serves them
 shem methods counter --url http://127.0.0.1:8787
+# the modes and next transitions of the implementation it hosts (none: a note)
+shem modes counter --url http://127.0.0.1:8787
 # one actor's state, read-only
 shem inspect counter '{"start":0}' --state --url http://127.0.0.1:8787
 # what is kept for later: receipts, triggers, calls at a time
@@ -137,7 +139,9 @@ actors of a type that exist, keys ready for `shem call` (`--json` with their tim
 and turn); it reads only, and a deployment answers it only for a
 verified caller (exit 4 otherwise). `shem methods <actor>` lists a type's
 methods as the running application serves them (`--json` their JSON
-Schemas), alike on every provider. `shem inspect <actor> <key>` shows
+Schemas), alike on every provider; `shem modes <actor>` the modes
+and `next` transitions of the implementation it hosts. `shem inspect
+<actor> <key>` shows
 one actor without calling it: its state, mode, open calls, what it
 serves, timers and outbox (`--state` the state alone, `--json` the
 document). `shem calls` lists what the provider keeps for later:

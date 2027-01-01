@@ -481,6 +481,17 @@ from the definitions it serves, asking the platform nothing: the body
 is the same on every provider, and reading it wakes no actor (no
 Durable Object, no Golem agent).
 
+## An actor type's modes
+
+[`shem modes`](/docs/guides/cli/#an-actor-types-modes-shem-modes) and
+its route, [`GET /<actor>?modes`](/docs/guides/http/#an-actor-types-modes),
+list the modes and `next` transitions of the implementation a server
+hosts, behind the same `inspection` verifier. Every router answers it
+from the implementation its host was given (Cluster's runner, the
+Cloudflare Worker and Golem's router each keep theirs), asking the
+platform nothing: the body is the same on every provider, and reading
+it wakes no actor. A router that does not host the type answers 501.
+
 ## Inspecting one actor
 
 [`shem inspect`](/docs/guides/cli/#one-actor-shem-inspect) and its

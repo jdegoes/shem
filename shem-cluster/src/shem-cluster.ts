@@ -3076,6 +3076,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     implemented: (f) => { implementations.set(f.definition.name, f); changed() },
     hostFunctions,
     hostActors,
+    // (the implementation hosted of a type, for the inspection routes that read it, ticket 511: `GET /<actor>?modes`)
+    implementationOf: (actor: string) => hosted.get(actor)?.impl as never,
     // A function call at a time from Effect code: kept in the message storage, a persisted `RunAt` to its own `ShemFn`
     // entity delivered at its time and answered once the call has ended (ticket 14: run in the caller's process, a
     // restart before its time lost it). It answers once that message is saved, as an actor's `triggerAt` does; at its

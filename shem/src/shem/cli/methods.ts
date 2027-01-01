@@ -19,9 +19,19 @@ const isMethodList = (b: unknown): b is { readonly actor: string; readonly metho
   Array.isArray((b as { methods?: unknown }).methods) &&
   (b as { methods: ReadonlyArray<unknown> }).methods.every((m) => typeof m === "object" && m !== null && typeof (m as { name?: unknown }).name === "string" && "result" in m)
 
+/** A route of an actor type's (`?methods`, `?modes`): its query parameter, what its 200 body is (`is`, and its name,
+ *  `what`, for the refusal of one that is not), and the lines its body is written as without `--json`. */
+export interface TypeRoute<B> { readonly query: string; readonly what: string; readonly is: (b: unknown) => b is B; readonly lines: (b: B) => ReadonlyArray<string> }
+const methodList: TypeRoute<{ readonly actor: string; readonly methods: ReadonlyArray<{ readonly name: string; readonly result: unknown }> }> = {
+  query: "methods", what: "method list", is: isMethodList, lines: (b) => b.methods.map((m) => `${m.name}${jsonSignatureText(m)}`)
+}
 /** The answer to `GET /<actor>?methods`, written out: a line per method (or `--json`'s document) on stdout, everything
  *  else on stderr, exit as its status gives (a Shem 405, from a router before the inspection routes, exits 5). */
-const methodsOut = (where: Where, response: Response, json: boolean, hint: () => string | undefined) => Effect.gen(function* () {
+const methodsOut = (where: Where, response: Response, json: boolean, hint: () => string | undefined) => typeRouteOut(methodList, where, response, json, hint)
+/** The answer to an actor type's route (`route`), written out as `methodsOut` writes the method list's: its lines (or
+ *  `--json`'s document) on stdout, everything else on stderr, exit as its status gives (a Shem 405, from a router
+ *  before the inspection routes, exits 5; a 200 that is the listing's, from a router before the route, exits 5 too). */
+export const typeRouteOut = <B>(route: TypeRoute<B>, where: Where, response: Response, json: boolean, hint: () => string | undefined, empty?: (b: B) => string | undefined) => Effect.gen(function* () {
   const from = Option.getOrElse(where.url, () => "the application")
   const text = yield* Effect.tryPromise(() => response.text()).pipe(Effect.catch((e) =>
     Effect.andThen(say("unreachable", `the connection to ${from} was lost: ${firstLine((e as { cause?: unknown }).cause ?? e)}`), Effect.fail(new Done({ code: 3 })))))
@@ -37,17 +47,19 @@ const methodsOut = (where: Where, response: Response, json: boolean, hint: () =>
   const body = JSON.parse(text) as unknown
   const shemBody = typeof body === "object" && body !== null && !Array.isArray(body)
   if (response.status === 200) {
-    // (a router from before the method list answers GET /<actor>?methods as the listing: its 200 is no method list)
-    if (!isMethodList(body)) {
+    // (a router from before the route answers GET /<actor>?<query> as the listing: its 200 is not the route's)
+    if (!route.is(body)) {
       if (shemBody && Array.isArray((body as { actors?: unknown }).actors)) {
-        yield* say("unsupported", `${from} serves no method list (it answered GET /<actor>?methods with the type's actors): the deployment may run an older Shem; redeploy it with this one`)
+        yield* say("unsupported", `${from} serves no ${route.what} (it answered GET /<actor>?${route.query} with the type's actors): the deployment may run an older Shem; redeploy it with this one`)
         return yield* new Done({ code: 5 })
       }
-      yield* say("not-shem", `${from} answered 200 with a body that is no method list (is it a Shem application?): ${text.slice(0, 200)}`)
+      yield* say("not-shem", `${from} answered 200 with a body that is no ${route.what} (is it a Shem application?): ${text.slice(0, 200)}`)
       return yield* new Done({ code: 3 })
     }
     if (json) return yield* printJson(body)
-    for (const m of body.methods) yield* Console.log(`${m.name}${jsonSignatureText(m)}`)
+    for (const l of route.lines(body)) yield* Console.log(l)
+    const note = empty?.(body)
+    if (note !== undefined) yield* say("note", note)
     return
   }
   // (a router from before the inspection routes answers a GET 405, with its JSON: not supported there, exit 5)

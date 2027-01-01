@@ -142,7 +142,7 @@ import { refuseUnknownKeys } from "shem/internal/function"
 import { agentGone as isAgentGone, bodied, pageRest, type PageEntry } from "./oplog-page.js"
 import { claimStep } from "./claim-step.js"
 import { beginTurn, makeTurn, missed, misses, turnScoped } from "./turn-scoped.js"
-import { actorsBody, inspectionGate, inspectionPath, inspectionVerifierOf, isKey, methodsBody, pageFrom, pageOf } from "shem/provider"
+import { actorsBody, inspectionGate, inspectionPath, inspectionVerifierOf, isKey, methodsBody, modesBody, notHosted, pageFrom, pageOf } from "shem/provider"
 import type { ListedActor, ListedCall } from "shem/provider"
 import { actorTimedCalls, callPageFrom, callsOf, keeperTimedCalls, keptCall, openCalls, submittedCall } from "shem/provider"
 import { inspectedOf } from "shem/provider"
@@ -6729,6 +6729,15 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
      *  Http.handler answers it (`methodsBody`): no agent is asked or made. Its status is core's mapping's for a result
      *  (`answerEnd`), never a literal chosen here (rule 17). */
     const methodsOne = (d: ActorDefinitionBase<any, any, any>) => HttpServerResponse.setHeaders(answerEnd({ result: methodsBody(d) }) as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
+    /** `GET /<actor>?modes`: the actor type's modes and the moves its `next` tables declare (ticket 511), from the
+     *  implementation this component hosts, as Http.handler answers it (`modesBody`): no agent is asked or made. A type
+     *  another component hosts (`remote`) is known here by its definition only: 501, as Http.handler over a provider
+     *  that does not host it answers (`notHosted`). */
+    const modesOne = (d: ActorDefinitionBase<any, any, any>) => {
+      const impl = options.actors.find((a) => a.definition.name === d.name)
+      if (impl === undefined) return HttpServerResponse.setHeaders(respond(501, notHosted("golem", d.name, "modes")) as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
+      return HttpServerResponse.setHeaders(answerEnd({ result: modesBody(impl as never) }) as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
+    }
     /**
      * `GET /<actor>/<key>`: one actor, read-only (ticket 66), by its agent's `inspect`, asked only once Golem's metadata
      * says the agent is there (`isThere`, which makes nothing): an id never created, or an argument key never called,
@@ -7107,6 +7116,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       if (path._tag === "History") return yield* historyOne(d, path.key, url)
       // (an actor type's methods and their Schemas, from its definition alone, as Http.handler answers it: ticket 459)
       if (path._tag === "Methods") return methodsOne(d)
+      // (its modes, from the implementation hosted here, as Http.handler answers them: ticket 511)
+      if (path._tag === "Modes") return modesOne(d)
       const page = pageOf(url)
       if (typeof page === "string") return respond(400, { error: page })
       if (options.cleanup?.() === undefined)

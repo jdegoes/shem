@@ -4165,6 +4165,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         return c
       }),
       platform: "cloudflare",
+      // (the implementation the Worker hosts of a type, for the inspection routes that read it, ticket 511: `?modes`)
+      implementationOf: (actor) => impls.get(actor) as never,
       // (the account REST API's listing, ticket 65: a failure is the route's 500, said in the Worker's log)
       list: (actor, page) => Effect.tapCause(Effect.promise(() => listActors(env, actor, page)), (cause) => Effect.sync(() => console.error(`listing ${actor}'s actors failed:`, Cause.pretty(cause)))),
       // (one actor's object, or every object the account REST API lists: ticket 67; a failure is the route's 500)

@@ -38,6 +38,7 @@
  *
  *     GET /<actor>?limit=&after=               the type's live actors, a page in key order (ticket 65)
  *     GET /<actor>?methods                     the type's methods, each with its Schemas as JSON Schema (ticket 459)
+ *     GET /<actor>?modes                       the type's modes and the moves its next tables declare (ticket 511)
  *     GET /<actor>/<key>                       one actor, read-only: its state, mode, open calls, timers (ticket 66)
  *     GET /?calls&actor=&key=&fn=&state=&kind=&idempotency-key=&limit=&after=
  *                                              the calls the provider keeps: receipts', triggers, timed (ticket 67)
@@ -94,6 +95,7 @@ const unavailableJson = (j: unknown): boolean =>
 import { methodOf } from "./internal/host.js"
 import { keyOfSegment, keySegment } from "./internal/path.js"
 import { methodsBody, openApi as openApiOf, type OpenApiDocument, type OpenApiOptions } from "./internal/openapi.js"
+import { modesBody, notHosted } from "./internal/statics.js"
 import { fresh, IdempotencyKey } from "./Idempotency.js"
 import { SHEM_KEY } from "./internal/given.js"
 import { callKey, routerKeyed } from "./internal/keyed.js"
@@ -223,6 +225,13 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       // ---- GET /<actor>?methods: the type's methods and their Schemas, from its definition alone (ticket 459): the
       // provider is not asked, so no actor is woken
       if (path._tag === "Methods") return new Response(JSON.stringify(methodsBody(d)), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } })
+      // ---- GET /<actor>?modes: the type's modes, from the implementation the provider hosts (ticket 511): read from it
+      // alone, so no actor is woken; a provider that does not host the type (Http.provider) cannot say them
+      if (path._tag === "Modes") {
+        const impl = provider.implementationOf?.(d.name)
+        if (impl === undefined) return unsupportedResponse(notHosted(provider.platform, d.name, "modes"))
+        return new Response(JSON.stringify(modesBody(impl as never)), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } })
+      }
       // ---- GET /<actor>:the type's live actors, a page at a time (ticket 65)
       const page = pageOf(url)
       if (typeof page === "string") return json(400, { error: page })

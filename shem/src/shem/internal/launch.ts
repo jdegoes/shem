@@ -426,6 +426,10 @@ export interface Provider {
   /** Every actor this host hosts: a kept run's evidence of them, `Actor.Available` (`keptRun`, ticket 297). None, a
    *  kept run has the evidence its implementation's build context gives only. */
   readonly hostActors?: () => Iterable<ActorDefinitionBase<any, any, any>>
+  /** The implementation this host hosts of an actor type, by name (`ShemProvider.host`'s): what the inspection routes
+   *  that read an implementation answer from (ticket 511, `GET /<actor>?modes`), waking no actor. None (or
+   *  `undefined`): the type is not hosted here, and those routes answer 501. */
+  readonly implementationOf?: (actor: string) => AnyActorImpl | undefined
   /** Where this host reports a defect (decision 636: a function implementation's crash called in this process, as
    *  `executeCall` reports one); none, the caller's `Effect.logError`. */
   readonly defect?: (message: string) => void
@@ -900,6 +904,7 @@ const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTIO
     implemented: (f) => { implementations.set(f.definition.name, f); sys.functionsChanged() },
     hostFunctions,
     hostActors,
+    implementationOf: (actor) => hosted.get(actor)?.impl,
     defect: (message) => { sys.defect(message) },
     // kept in the store as a timer whose wire is the call, until the call has ended (with a store, it survives a restart)
     // (`keyed`: one per key in the function's table, decision 815)

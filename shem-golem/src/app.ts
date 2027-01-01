@@ -8,7 +8,7 @@ import * as Ch from "effect/Channel"
 import * as Pull from "effect/Pull"
 import { Agents, defineAgent, method, Retry } from "@golemcloud/effect-golem"
 import * as GolemHost from "golem:api/host@1.5.0"
-import { Actor, Budget, Fn, Idempotency, Invocation, ShemProvider, Timer, Call, Method } from "shem"
+import { Actor, Budget, Fn, Idempotency, Invocation, Mode, ShemProvider, Timer, Call, Method } from "shem"
 import type {} from "./shem-golem.js" // its `meta.golem` declarations
 import { Region } from "../other/src/region.js"
 
@@ -338,6 +338,19 @@ export const spin = Actor.implement(Spin)({
  *  (decision 257). */
 export const Voidarg = Actor.define("voidarg", { make: { run: Schema.Number }, methods: { nv: { argument: Schema.Union([Schema.Null, Schema.Void]), result: Schema.String } } })
 export const voidarg = Actor.implement(Voidarg)({ methods: { nv: ({ argument, succeed }) => [succeed(argument === undefined ? "undefined" : JSON.stringify(argument))] } })
+/** An actor with modes: data ones, and a machine with modes of its own and a next (ticket 511's `GET /modey?modes`,
+ *  scripts/modes.mjs). */
+export const Modey = Actor.define("modey", { make: { run: Schema.Number }, methods: { go: {}, where: { result: Schema.String } } })
+export const modey = Actor.implement(Modey)({
+  modes: {
+    idle: Schema.Struct({ items: Schema.optionalKey(Schema.Number) }),
+    busy: Mode.make({ modes: { waiting: Schema.Boolean, ready: Schema.Boolean }, on: { start: ({ enter }) => [enter("waiting", false)] } }),
+    done: Schema.Void
+  },
+  next: { busy: "done" },
+  methods: { go: ({ enter, succeed }) => [enter("busy"), succeed()], where: ({ mode, succeed }) => [succeed(JSON.stringify(mode ?? null))] },
+  on: { start: ({ enter }) => [enter("idle", {})] }
+})
 /** A request to an actor whose key is too long for a Golem agent id (its agent is keyed by the key's hash): it is
  *  answered, and its caller goes on working (adversarial pass 83: the caller's agent trapped for good). */
 export const Target83 = Actor.define("target83", { make: { name: Schema.String }, methods: { ping: { result: Schema.String } } })

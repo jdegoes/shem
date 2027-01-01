@@ -1469,6 +1469,118 @@
       "additionalProperties": true,
       "description": "methods --json (and GET /<actor>?methods): the actor type and its methods, in its definition's order, each with its Schemas as list --json prints them"
     },
+    "ModeShape": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "data",
+            "call",
+            "machine"
+          ]
+        },
+        "target": {
+          "$ref": "#/$defs/ModeTarget"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "modes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModeShape"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "modes"
+      ],
+      "additionalProperties": true,
+      "description": "a mode: its name, its kind (data: holds data and never ends; call: a function's or method's call; machine: Mode.make), what a call calls, where its end moves (its machine's next: a mode, or a mode by the result's _tag) and its own modes"
+    },
+    "ModeTarget": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "function"
+              ]
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "method"
+              ]
+            },
+            "actor": {
+              "type": "string"
+            },
+            "method": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "actor",
+            "method"
+          ],
+          "additionalProperties": true
+        }
+      ],
+      "description": "what a mode that is a call calls: a function (a creation is create:<actor>), or an actor type's method"
+    },
+    "Modes": {
+      "type": "object",
+      "properties": {
+        "actor": {
+          "type": "string"
+        },
+        "modes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModeShape"
+          }
+        }
+      },
+      "required": [
+        "actor",
+        "modes"
+      ],
+      "additionalProperties": true,
+      "description": "modes --json (and GET /<actor>?modes): the actor type and its modes, in its implementation's order"
+    },
     "OpenApi": {
       "type": "object",
       "properties": {
@@ -3268,6 +3380,26 @@
         "anyOf": [
           {
             "$ref": "#/$defs/End"
+          },
+          {
+            "$ref": "#/$defs/Message"
+          }
+        ]
+      }
+    },
+    "modes": {
+      "description": "--json: the type's modes (Modes); a line per mode otherwise: its name, kind, what it calls and -> where its end moves, its own modes indented beneath it (none: a note on stderr)",
+      "stdoutJson": "--json",
+      "stdout": {
+        "$ref": "#/$defs/Modes"
+      },
+      "stderr": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/End"
+          },
+          {
+            "$ref": "#/$defs/Unsupported"
           },
           {
             "$ref": "#/$defs/Message"

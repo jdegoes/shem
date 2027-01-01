@@ -1,0 +1,51 @@
+---
+id: 540
+title: "Cloudflare: stream-bounds' SB-CF3 and SB-CF5 lose their refuse request (socket closed) under load"
+state: open
+kind: bug
+area: [provider-cloudflare, tests]
+assignee: unassigned
+created: 2027-01-01
+updated: 2027-01-01
+decisions: []
+resolution: null
+closed_by: null
+---
+
+## Problem
+
+In a Cloudflare `npm test` run for ticket 511, `test/stream-bounds.mjs`
+failed SB-CF3 and SB-CF5 with the same error. Core's whole `npm test`
+was running on the same machine at the time:
+
+```text
+Error: fetch failed (POST /refuse/alone/15000, 6555 ms in:
+  SocketError UND_ERR_SOCKET other side closed)
+    at send (test/send.mjs:33:21)
+    at async dispatch (test/long-poll.mjs:32:7)
+    at async test/stream-bounds.mjs:156:15
+```
+
+SB-CF3 failed the same way on `POST /refuse/cap/15000`, 6558 ms in.
+Miniflare closed the test Worker's own connection about 6.5 s into the
+request that sets up the refusal window. Shem's routes never saw that
+request. The kept output is in
+`/Users/john/.shem-test-failures/test-2027-01-01T16-26-55-965Z-4s5zJ0/stream-bounds.mjs.log`.
+
+One run of the file on its own afterwards passed all 7 checks in 53 s,
+on the same tree (a snapshot of ticket 511's branch).
+
+## Expected
+
+Either the refuse request gets an answer under load, or the check
+fails saying what closed the socket. It should not fail as a socket
+error in the test's own setup.
+
+## Plan
+
+- Find which side closes the socket at about 6.5 s: Miniflare's
+  dispatch, the test Worker's `/refuse` handler (`long-poll-worker.mjs`),
+  or an abort in `send.mjs`.
+- Ticket 511 does not reach this. Its Cloudflare change is one
+  provider field, `implementationOf`, which only `GET /<actor>?modes`
+  reads.

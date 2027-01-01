@@ -4,15 +4,15 @@
 // order is read from the source, as creator-gate.mjs reads the creator's:
 // - inspection-gate: in `inspectionRoute`, nothing is answered before `inspectionGate(inspectionVerifierOf(
 //   options.inspection), ...)` but `undefined` (not an inspection route), and its refusal is returned as it is; every
-//   call of a route class's answer (`restActors` for the listing, `methodsOne` for the method list, `inspectOne`,
+//   call of a route class's answer (`restActors` for the listing, `methodsOne` for the method list, `modesOne` for the modes (ticket 511), `inspectOne`,
 //   `callsRoute`/`restCalls`/`queuedCalls`, `eventsRoute`, `historyOne`/`actorOplog`; `actorOplog` also inside
 //   `queuedCalls`, ticket 67) is after it, or inside another class's answer; and `routed` answers nothing before
 //   dispatching a GET to `inspectionRoute` (but the traced test's die), nor tests the method for GET anywhere else.
 // - inspection-gate-mutant-<class>: the gate refuses the source with that class answered before the gate (listing,
-//   methods, inspect, calls, queued, events, history), or in `routed` before the dispatch (routed-calls), or with the
+//   methods, modes, inspect, calls, queued, events, history), or in `routed` before the dispatch (routed-calls), or with the
 //   gate's refusal dropped (refusal-dropped), or with a verifier other than the option's (open-verifier).
 // Each refusal names its rule; each mutant counts as caught only by its own: a class's answer called before the gate,
-// `after-gate:<answer>` (listing restActors, methods methodsOne, inspect inspectOne, calls callsRoute, queued
+// `after-gate:<answer>` (listing restActors, methods methodsOne, modes modesOne, inspect inspectOne, calls callsRoute, queued
 // queuedCalls, events eventsRoute, history historyOne); routed-calls, `routed-nothing-first`; refusal-dropped, `refusal-returned`;
 // open-verifier, `gate-run`. The mutants run by scripts/mutant-runner.mjs (ticket 114): after a control (the source as
 // it is refused by no rule judged), and one judged against another rule (inspection-gate-wrong-target: open-verifier
@@ -29,7 +29,7 @@ const GATE = "const refused = yield* inspectionGate(inspectionVerifierOf(options
 const REFUSAL = "if (refused !== undefined) return respond(refused.status, refused.body)"
 const DISPATCH = "if (request.method === \"GET\") { const inspected = yield* inspectionRoute(request); if (inspected !== undefined) return inspected }"
 /** Each route class's answer, and where else than after the gate it may be called: inside which other answer. */
-const ANSWERS = { restActors: [], methodsOne: [], inspectOne: [], callsRoute: [], restCalls: ["callsRoute"], queuedCalls: ["callsRoute"], eventsRoute: [], historyOne: [], actorOplog: ["historyOne", "queuedCalls"] }
+const ANSWERS = { restActors: [], methodsOne: [], modesOne: [], inspectOne: [], callsRoute: [], restCalls: ["callsRoute"], queuedCalls: ["callsRoute"], eventsRoute: [], historyOne: [], actorOplog: ["historyOne", "queuedCalls"] }
 
 /** What is wrong with a source, by the gate's rules (`{ rule, text }`): none, if it passes. */
 const refusals = (text) => {
@@ -95,6 +95,7 @@ process.exit(runMutants({
   mutants: [
     { name: "listing", rule: "after-gate:restActors", from: head, to: early("if (path._tag === \"Actors\") { const all = yield* restActors(options.cleanup()!, path.actor); return respond(200, all) }") },
     { name: "methods", rule: "after-gate:methodsOne", from: head, to: early("if (path._tag === \"Methods\") return methodsOne(known.get(path.actor)!)") },
+    { name: "modes", rule: "after-gate:modesOne", from: head, to: early("if (path._tag === \"Modes\") return modesOne(known.get(path.actor)!)") },
     { name: "inspect", rule: "after-gate:inspectOne", from: head, to: early("if (path._tag === \"Inspect\") return yield* inspectOne(known.get(path.actor)!, path.key)") },
     { name: "calls", rule: "after-gate:callsRoute", from: head, to: early("if (path._tag === \"Calls\") return yield* callsRoute(url)") },
     { name: "queued", rule: "after-gate:queuedCalls", from: head, to: early("if (path._tag === \"Calls\") { const q = yield* queuedCalls(options.cleanup()!, {}); return respond(200, q) }") },

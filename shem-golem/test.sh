@@ -664,6 +664,10 @@ echo "$ac"
 # /counter?methods as Http.handler answers it, 401 without the token, no agent asked, and shem methods --url
 me=$(checked methods 2 node scripts/methods.mjs "$run" 2>&1) || fail=1
 echo "$me"
+# the router serves the modes of the implementation it hosts behind its inspection gate (ticket 511): GET /modey?modes
+# as Http.handler answers it, 401 without the token, no agent asked, and shem modes --url
+mo=$(checked modes 2 node scripts/modes.mjs "$run" 2>&1) || fail=1
+echo "$mo"
 # the router shows one actor, read-only, behind its inspection gate (ticket 66): GET /counter/<key>, 404 for a key never
 # created (no agent made), 401 without the token, and shem inspect --url
 ins=$(checked inspect 2 node scripts/inspect.mjs "$run" "${comp:-none}" 2>&1) || fail=1
