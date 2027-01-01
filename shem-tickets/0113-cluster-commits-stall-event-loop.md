@@ -1,19 +1,21 @@
 ---
 id: 113
 title: "Cluster: about 29 synchronous fsync'd commits per call, and bursts of slow ones stall the event loop"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster]
-assignee: unassigned
+assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-19
-updated: 2026-12-28
-decisions: [767, 768, 769, 772, 775, 779, 867]
-resolution: null
+updated: 2027-01-01
+decisions: [767, 768, 769, 772, 775, 779, 867, 1180]
+resolution: fixed
 closed_by: null
 ---
 
-Parked: on branch `t113-B2` (ece76ec4), by decision 779, until John
-decides it is worth several days.
+Closed 2027-01-01 (decision 1180): ticket 443 made every commit off the
+event loop, and the measurement below shows the statements still made on
+it stay small under a contended disk. The branch `t113-B2` (ece76ec4),
+parked by decision 779, is not needed.
 
 ## Problem
 
@@ -512,3 +514,42 @@ change; recorded here as a case of it.
   SQ2 and SQ4, store-busy's SB-3 and SB-4, and the "database is locked"
   ways of ticket27, ticket27-end, ticket28 and ticket31. Any other
   failure of those files holds a verdict.
+- 2027-01-01: measured on main (94411ca1e, with ticket 443's worker
+  connection), as Plan item 1 and the Done-when ask. The script is
+  `/Users/john/.tmp/t127/m113/measure113.mjs`: a Cluster host on a file
+  makes 50 sequential calls that each change an actor's state, then 50
+  at once, beside 0, 4 and 8 processes each making synced commits
+  (`synchronous = full`, `fullfsync`) on a file of its own in a loop,
+  under the Cluster lock, nothing else running. The event loop is
+  measured by `perf_hooks.monitorEventLoopDelay` (5 ms resolution), and
+  each statement on the writing connection is timed by the provider's
+  `statement` hook. A statement is on the loop when no microtask ran
+  between its start and its end: the loop waits for the worker's answer.
+  Commits per call are about 21 (1073 to 1075 commits for 50 sequential
+  calls), where this ticket measured 29.
+
+  | Phase | Loaders | Loop max / p99 | On loop max, sum | Commits median, max |
+  | --- | --- | --- | --- | --- |
+  | sequential | 0 | 9.3 / 7.5 ms | 0.6 ms, 439 ms | 10 ms, 93 ms |
+  | at once | 0 | 21.9 / 9.2 ms | 5.5 ms, 288 ms | 10.8 ms, 177 ms |
+  | sequential | 4 | 525.3 / 12.1 ms | 6.5 ms, 659 ms | 15.8 ms, 1037 ms |
+  | at once | 4 | 107.2 / 8.8 ms | 5.4 ms, 313 ms | 14.4 ms, 307 ms |
+  | sequential | 8 | 243.4 / 19.7 ms | 21.1 ms, 1977 ms | 17 ms, 2019 ms |
+  | at once | 8 | 31.8 / 7.9 ms | 0.6 ms, 187 ms | 17 ms, 2019 ms |
+
+  No commit is made on the loop, at any load. A commit that takes 1 to
+  2 s on the loaded disk no longer stops it. The statements still made
+  on it (inside transactions, asked synchronously of the worker) are at
+  most 21.1 ms each (a `begin immediate`, 8 loaders). So the loop is
+  not stalled by commits, and decision 1180 closes this ticket as fixed
+  by ticket 443.
+- 2027-01-01: two things this measurement leaves, not this ticket's:
+  - Decision 775 ruled that no store statement blocks the main thread.
+    The statements inside a transaction still do, though briefly (at
+    most 21.1 ms here).
+  - The loop's longest delay with 4 loaders (525.3 ms, sequential) and 8
+    (243.4 ms) is not the writing connection's statements: each was at
+    most 6.5 and 21.1 ms. It was one such delay in each run (p99 12.1 and
+    19.7 ms). Its cause is not found: candidates are the main thread's
+    read connection, a synchronous file call or a collection. Left to a
+    ticket of its own if the coordinator files one.
