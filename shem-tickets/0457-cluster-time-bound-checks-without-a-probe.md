@@ -289,3 +289,13 @@ or not (a liveness failure).
 - 2027-01-01: ticket31's misses, on this ticket's first list, were a
   code fault, not a missing gate: a run again after its caller heard the
   end was never stopped. Fixed in ticket 477.
+- 2027-01-01: another wall bound for this list, from ticket 477's
+  Cluster npm test (load 18 to 27): lock-ops LO3 failed "another runner
+  took shard 5 8225 ms after its last renewal, past the lease" (kept in
+  `/Users/john/.shem-test-failures/test-2027-01-01T12-06-49-818Z-tGwBPB/lock-ops.log`).
+  Its bound is the lease plus a fixed 2 s for SQLite's whole-second
+  times, against the wall clock between the check's own reads. It
+  passed alone after. To do, as RL1 and LO20 were judged: by the lease
+  actually lapsing and the shard being taken (the lock row's times and
+  the taker's commit), not by the wall clock. Unverified: whether the
+  6.2 s past the renewal were spent before the other runner asked.
