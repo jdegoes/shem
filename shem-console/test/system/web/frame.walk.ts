@@ -8,7 +8,7 @@ import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Locator } from "playwright"
 import { copy } from "../../../src/core/copy.ts"
 import { SPLIT_COLUMNS } from "../../../src/core/frame.ts"
-import { boxesOf, overlapsOf, pastOf, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
+import { boxesOf, overflowOf, overlapsOf, pastOf, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
 let servers: Servers
 beforeAll(async () => { servers = await startServers() }, 120_000)
@@ -125,7 +125,8 @@ describe("the frame, keyboard only", () => {
       await walk.press("Escape")
       assert.strictEqual(await walk.page.locator("aside.agentpanel").count(), 0)
       // nothing runs past the frame's width
-      assert.isAtMost(await walk.page.evaluate(() => document.documentElement.scrollWidth), width)
+      const over = await overflowOf(walk.page)
+      assert.isAtMost(over.scrollWidth, width, `the page's width at ${width}px; the furthest right: ${over.widest}`)
       await walk.page.setViewportSize({ width: 1280, height: 800 })
       await walk.page.locator(".frame:not(.narrow)").waitFor()
     } finally { await walk.close() }

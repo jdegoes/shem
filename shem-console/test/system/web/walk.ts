@@ -16,7 +16,9 @@ import { judge, type PageState } from "./walk-judge.ts"
 export type BrowserName = "chromium" | "firefox" | "webkit"
 export const browserName = (): BrowserName => (process.env.SHEM_CONSOLE_BROWSER as BrowserName | undefined) ?? "chromium"
 export const launch = async (name: BrowserName = browserName()): Promise<Browser> => {
-  const browser = await ({ chromium, firefox, webkit })[name].launch()
+  // ($SHEM_CONSOLE_HEADED=1: a headed browser, whose scrollbars take room where the machine draws them so, as CI's
+  //  Macs do; a headless Firefox draws none)
+  const browser = await ({ chromium, firefox, webkit })[name].launch({ headless: process.env.SHEM_CONSOLE_HEADED !== "1" })
   return process.env.SHEM_CONSOLE_PLAY_AUDIT === "1" ? audited(browser) : browser
 }
 
@@ -82,6 +84,18 @@ const audited = (browser: Browser): Browser => {
 export interface Servers { readonly dev: Dev; readonly web: WebConsole; readonly stop: () => Promise<void> }
 
 /** The fixture and the console's backend over it; `stop` ends both (their PIDs and descendants). */
+/** The page's sideways overflow: its `scrollWidth`, and the element whose right edge runs furthest (the last in the
+ *  document's order among equals, so the deepest), by its tag, classes and right edge, so a walk that finds the page
+ *  wider than its window names what widened it (ticket 549). */
+export const overflowOf = (page: Page): Promise<{ readonly scrollWidth: number; readonly widest: string }> => page.evaluate(() => {
+  let widest = "none", right = -Infinity
+  for (const n of Array.from(document.querySelectorAll("body *"))) {
+    const r = n.getBoundingClientRect()
+    if (r.width > 0 && r.right >= right) { right = r.right; widest = `${n.tagName.toLowerCase()}${n.className && typeof n.className === "string" ? `.${n.className.trim().split(/\s+/).join(".")}` : ""} right ${Math.round(r.right * 10) / 10}` }
+  }
+  return { scrollWidth: document.documentElement.scrollWidth, widest }
+})
+
 export const startServers = async (options: StartOptions = { gated: true }): Promise<Servers> => {
   const dev = await startDev(options)
   let web: WebConsole

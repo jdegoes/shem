@@ -2,7 +2,7 @@
 // `shem console --web` passes; a planted dead control, a page error, an axe violation and a key that writes on its own
 // each fail the walk. Each fault is planted in the page by an init script, never in the console's sources.
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
-import { type Servers, startServers, startWalk } from "./walk.ts"
+import { overflowOf, type Servers, startServers, startWalk } from "./walk.ts"
 
 let servers: Servers
 beforeAll(async () => { servers = await startServers() }, 120_000)
@@ -58,6 +58,18 @@ describe("the walk helper", () => {
   it("an axe violation fails the walk", async () => {
     const plant = whenDrawn(`() => { const i = document.createElement("img"); i.src = "data:image/gif;base64,R0lGODlhAQABAAAAACw="; i.width = 20; i.height = 20; document.querySelector("main").append(i) }`, "main")
     assert.match(await failureOf(plant, []) ?? "", /axe: image-alt/)
+  }, 120_000)
+
+  it("overflowOf names the element that runs past the window: a planted wide box at 800px", async () => {
+    const walk = await startWalk({ servers, initScript: whenDrawn(`() => { const d = document.createElement("div"); d.className = "planted-wide"; d.style.cssText = "position: absolute; left: 0; top: 0; width: 820px; height: 1px"; document.body.append(d) }`) })
+    try {
+      await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
+      await walk.page.setViewportSize({ width: 800, height: 800 })
+      await walk.page.locator(".frame.narrow").waitFor()
+      const over = await overflowOf(walk.page)
+      assert.isAbove(over.scrollWidth, 800, "the planted box widens the page")
+      assert.match(over.widest, /^div\.planted-wide right \d+/, "and is the one named")
+    } finally { await walk.close() }
   }, 120_000)
 
   it("a key that writes on its own fails the walk", async () => {

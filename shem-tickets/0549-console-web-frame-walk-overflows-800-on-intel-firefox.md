@@ -95,3 +95,45 @@ on every runner, and a failure names the widest element.
   - If the delayed font reproduces it, the fix is in the product (re-fit
     when the faces load), with the delayed-font walk as its fail-first
     test.
+- 2027-01-01: `overflowOf(page)` in `test/system/web/walk.ts` names the
+  element whose right edge runs furthest (the deepest among equals), by
+  tag, classes and right edge; `frame.walk.ts`'s width check prints it.
+  `$SHEM_CONSOLE_HEADED=1` launches a headed browser. Checked by a
+  planted case in `walk.walk.ts`: an 820 px `div.planted-wide` at 800
+  makes scrollWidth pass 800 and is the element named (7/7 on Chromium
+  and on Firefox). Kept apart from the fix, so CI names the element.
+- 2027-01-01: the widths probe's modes set no `firefoxUserPrefs`: only
+  `headless` (and `taskpolicy -b` for the background ones). By the
+  scrollbar probe (a 3000 px page at 800), headless reads a scrollbar
+  of 0 with or without `ui.useOverlayScrollbars: 0`, and headed 15. So
+  only the headed modes could have tested the scrollbar cause, and the
+  console page draws none anyway (clientWidth 800 there).
+- 2027-01-01: the scrollbar's width on a 3000 px page at 800, each mode
+  without and with `ui.useOverlayScrollbars: 0`: headless 0 and 0,
+  headed 15 and 15, background headless 0 and 0, background headed 15
+  and 15. The pref changes nothing.
+- 2027-01-01: part 1 lands `overflowOf`, its planted check, the headed
+  switch and the scrollbar readings; the cause is not found yet.
+  `--changed origin/main` exit 0 (integration, web, parity), then
+  `--properties --changed origin/main` exit 0 (web timing, Firefox,
+  WebKit, integration full, web on Cluster). The ticket stays open
+  until the delayed-font probe reproduces the overflow and its fix
+  lands fail-first, or the next Intel Firefox failure names its element
+  and that is fixed.
+- 2027-01-01: new CI evidence, from the lead. Run 53176609175 (Shem
+  938d2ec), `properties (macos-15-intel)`, job 164677588853, failed in
+  web on Firefox after 4044 s:
+  - `dialog-frame.walk.ts:78`, "local: ... Enter sends once", timed out
+    at 180 s, the same test as on 7c2c76a;
+  - `reach.walk.ts`, "Actors, then an actor by Enter, back by Escape,
+    Events and one type's actors by the palette", timed out at 120 s;
+  - there was no 820 px overflow this time: frame.walk passed, in
+    1019 s.
+  The slowest files were actors-list (1057 s), frame (1019 s), shop
+  (866 s) and connect (803 s); each takes tens of seconds here. So the
+  whole Firefox tier is roughly 10 to 20 times slower on Intel, and two
+  keyboard walks time out in both Intel runs. This is a second symptom
+  beside the overflow, recorded here and not fixed in part 1. It is to
+  be checked after the font probe: does dialog-frame's local case spend
+  its 180 s in one wait, or across every step? Ticket 548's bounded
+  waits, once landed, name the step.
