@@ -1,12 +1,12 @@
 ---
 id: 481
-title: "Golem: the three mutant batches record their 65 null exact sets, and then refuse null"
+title: "Golem: the three mutant batches record their 63 null exact sets, and then refuse null"
 state: open
 kind: test
 area: [provider-golem, harness, tests]
 assignee: agent-aaa7914e7a311b36e
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 decisions: []
 resolution: null
 closed_by: null
@@ -17,7 +17,7 @@ closed_by: null
 Split from ticket 480 (the coordinator, 2026-12-31). Golem's three
 mutant batches judge exact sets of their own, but accept `exact: null`
 as "recorded, not exact", judged by the check's words alone:
-`scripts/receipt-retention-mutants.mjs` has 64 such mutants and
+`scripts/receipt-retention-mutants.mjs` has 62 such mutants and
 `scripts/crash-report-mutants.mjs` has one. `scripts/input-bound-mutants.mjs`
 has none. Their runs are live, against a Golem server.
 
@@ -44,3 +44,17 @@ batches refuse `exact: null` as ticket 480's rule does for the others.
 - The three batches have no `exact: null`, and the refusal covers them
   with no exemption.
 - Each chunk's server log is kept.
+
+## Log
+
+- 2027-01-01 (chunk 1, the latency part's first eight): the count is 63,
+  not 65 (62 in `receipt-retention-mutants.mjs`; a grep counted a
+  comment that names `exact: null`). Every mutant run ended in a second:
+  in a private copy (core's `runOnCopy`, no `.git`) `keep-log.mjs`'s
+  `repoTop` threw on git's refusal, so `golem-server.mjs` never started
+  with `SHEM_GOLEM_KEEP_LOG` set. `repoTop` now takes the folder that
+  holds `code/` outside a checkout; `scripts/keep-log-check.mjs` checks
+  it on a copy, and its mutant `git-only-top` (git alone) is caught. The
+  chunk reruns with it. Its control failed WP-1 (the latency part's
+  held-wake stream) under another tree's saturated storage, named beside
+  the sets when they land.

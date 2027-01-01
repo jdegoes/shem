@@ -3,13 +3,19 @@
 // directory. Anything else is refused by golem-server.mjs before its server starts, quoting the value: `1` made a
 // 183 MB file `code/shem-golem/1` in f146o's tree, and its landing held on the tree changed.
 //   import { keepLogRefusal } from "./keep-log.mjs"
-import { execFileSync } from "node:child_process"
+import { spawnSync } from "node:child_process"
 import { existsSync, realpathSync, statSync } from "node:fs"
 import { dirname, extname, isAbsolute, resolve, sep, basename } from "node:path"
 import { fileURLToPath } from "node:url"
 
-/** The real git top level of this script's own checkout (symlinks resolved). */
-export const repoTop = () => realpathSync(execFileSync("git", ["-C", dirname(fileURLToPath(import.meta.url)), "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim())
+/** The real git top level of this script's own checkout (symlinks resolved). Outside a checkout (a mutant's private
+ *  copy, core's runOnCopy: `<copy>/code/shem-golem`, no .git), the folder that holds its `code/`: there git's refusal
+ *  threw, and every live mutant run with SHEM_GOLEM_KEEP_LOG ended in a second (ticket 481's first chunk). */
+export const repoTop = () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const r = spawnSync("git", ["-C", here, "rev-parse", "--show-toplevel"], { encoding: "utf8" })
+  return realpathSync(r.status === 0 ? r.stdout.trim() : resolve(here, "..", "..", ".."))
+}
 
 /** Why `value` may not be SHEM_GOLEM_KEEP_LOG, or undefined if it may. `top` is the repository's real top level. */
 export const keepLogRefusal = (value, top = repoTop()) => {

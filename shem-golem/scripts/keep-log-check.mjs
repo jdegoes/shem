@@ -8,13 +8,15 @@
 // One log per part (ticket 466): per-part.mjs --keep-logs, for the parts setup,shared,deploy and an accepted path,
 // gives shared and deploy each a path of its own, the part's name before the extension; for latency alone, the path
 // as given; and per-part.mjs starts each server part with that environment (`partEnv(part)`).
-// --mutants: `one-path-for-all`, per-part.mjs giving every part the path as given (a copy beside it, removed after):
+// Outside a checkout (ticket 481): a copy of keep-log.mjs at `<tmp>/code/shem-golem/scripts` finds `<tmp>` its top,
+// accepts a file outside it and refuses one inside. --mutants: `git-only-top` (the top from git alone: it throws there,
+// which the check names); `one-path-for-all`, per-part.mjs giving every part the path as given (a copy beside it, removed after):
 // its parts share one path, which the check names. `check-removed`, golem-server.mjs without the check (a copy beside it, removed after), run with `1`:
 // its server starts and its log is copied to `1` in the tree, which the check names; the file is then removed.
 //   node scripts/keep-log-check.mjs [--mutants]
 // Prints `ok - keep-log ...` or `not ok - keep-log ...`; exits 1 on a failure.
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { keepLogRefusal, repoTop } from "./keep-log.mjs"
@@ -57,6 +59,29 @@ try {
   if (said === undefined) ok("keep-log accepts an absolute file in a folder outside the repository")
   else notOk("keep-log accepts an absolute file in a folder outside the repository", said)
 
+  // (outside a checkout, a mutant's private copy `<copy>/code/shem-golem`, as core's runOnCopy makes: keep-log.mjs's
+  // top is the folder holding `code/`, and an absolute file outside it is accepted; ticket 481)
+  const outsideName = "keep-log outside a checkout: a private copy's top is the folder holding code/, and a file outside it is accepted"
+  const outside = (source) => {
+    const base = mkdtempSync("/private/tmp/shem-keep-log-copy-")
+    try {
+      const at = join(base, "code", "shem-golem", "scripts")
+      mkdirSync(at, { recursive: true })
+      writeFileSync(join(at, "keep-log.mjs"), source)
+      const r = spawnSync(process.execPath, ["--input-type=module", "-e", `import { keepLogRefusal, repoTop } from ${JSON.stringify(join(at, "keep-log.mjs"))}; const top = repoTop(); console.log(JSON.stringify({ top, said: keepLogRefusal(${JSON.stringify(good)}, top) ?? null, inside: keepLogRefusal(${JSON.stringify(join(at, "x.log"))}, top) ?? null }))`], { cwd: "/private/tmp", encoding: "utf8", timeout: 60_000 })
+      if (r.status !== 0) return `it threw: ${(r.stderr || r.stdout).trim().split("\n").find((l) => /Error|fatal/.test(l)) ?? r.status}`
+      const got = JSON.parse(r.stdout.trim())
+      if (got.top !== realpathSync(base)) return `its top is ${got.top}, not ${realpathSync(base)}`
+      if (got.said !== null) return `a file outside it was refused: ${got.said}`
+      if (got.inside === null) return "a file inside the copy was accepted"
+      return undefined
+    } finally { rmSync(base, { recursive: true, force: true }) }
+  }
+  const keepSrc = readFileSync(join(HERE, "keep-log.mjs"), "utf8")
+  const outsideWhy = outside(keepSrc)
+  if (outsideWhy === undefined) ok(outsideName)
+  else notOk(outsideName, outsideWhy)
+
   // (one log per part: what per-part.mjs at `file` gives each server part of `parts`, from its `part path` lines)
   const PER_PART = join(HERE, "per-part.mjs")
   const keptOfParts = (file, parts) => {
@@ -84,6 +109,17 @@ try {
   }
 
   if (process.argv.includes("--mutants")) {
+    {
+      // (`git-only-top`: the top from git alone, as before ticket 481: outside a checkout it throws)
+      const name = "keep-log mutant git-only-top"
+      const from = 'return realpathSync(r.status === 0 ? r.stdout.trim() : resolve(here, "..", "..", ".."))'
+      if (keepSrc.split(from).length !== 2) notOk(name, "it does not apply (keep-log.mjs changed)")
+      else {
+        const why = outside(keepSrc.replace(from, 'if (r.status !== 0) throw new Error(`fatal: ${r.stderr.trim()}`); return realpathSync(r.stdout.trim())'))
+        if (why !== undefined) ok(`${name} caught: ${why.slice(0, 200)}`)
+        else notOk(name, "not caught: the copy's top was found")
+      }
+    }
     {
       const name = "keep-log mutant one-path-for-all"
       const copy = join(HERE, `per-part.mutant-${process.pid}.mjs`)
