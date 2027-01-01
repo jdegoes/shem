@@ -22,6 +22,6 @@ const mutants = [
 ]
 // (each mutant's exact set of failing checks, as a run of this batch printed it: test/mutant-run.mjs, ticket 171)
 const EXACT = {
-  "port-forgotten": ["T147-1 an actor's function call cut by an interruption is held until its uninterruptible run has ended, then let go", "T147-2 an upload through the Workspace actor on WorkspaceLocal, interrupted after its first file", "T147-3 an edit through the Workspace actor on WorkspaceLocal, interrupted mid-write"]
+  "port-forgotten": ["T147-1 an actor's function call cut by an interruption is held until its uninterruptible run has ended, then let go", "T147-2 an upload through the Workspace actor on WorkspaceLocal, interrupted after its first file", "T147-3 an edit through the Workspace actor on WorkspaceLocal, interrupted while its write is held"]
 }
 process.exit(runBatch({ exact: EXACT, title: "ticket147", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

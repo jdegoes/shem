@@ -1,15 +1,15 @@
 ---
 id: 468
 title: "Core: ticket147-mutants' exact set counts on T147-3, which a fast write passes under the mutant"
-state: open
+state: closed
 kind: bug
 area: [core, tests]
-assignee: null
+assignee: agent-a823b6689371f217e
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-a823b6689371f217e
 ---
 
 ## Problem
@@ -57,3 +57,19 @@ misses.
   a823; the coordinator: name the miss and land, as 392 and 405 do not
   reach core's `src/`; the fix a gate the test holds, not a bigger
   file).
+- 2027-01-01: fixed (agent a823). T147-3's edit is WorkspaceLocal's
+  own, run inside an uninterruptible call that first waits on a gate
+  the test holds. The test interrupts the edit, waits until the
+  system's work for the interruption is done (nothing else held, as
+  T147-1 waits), sees the file still as before, and only then opens
+  the gate. It then waits until no function call is held, reads the
+  file, and waits for the edit's run to end (a flag the call sets as
+  it ends), not a fixed 200 ms, before it checks the file has not
+  changed. Under `port-forgotten` no call is held before the gate
+  opens, so the file is read as before and then changes: `'n1:new'
+  !== 'OLD'`, on every run. The 20 MB content is gone; the check's
+  name says "interrupted while its write is held", and the batch's
+  exact set (still T147-1, 2 and 3) names it so.
+  Checks: `node dist/test/ticket147.js` five times, all ok; `node
+  test/ticket147-mutants.mjs` five times, each catching the mutant
+  with its exact set and T147-3 failing on the file change.

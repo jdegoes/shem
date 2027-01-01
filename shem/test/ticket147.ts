@@ -20,7 +20,7 @@ import { Context, Deferred, Effect, Exit, Fiber, Layer, Logger } from "effect"
 import { Actor, Fn, ShemProvider, Workspace } from "../src/shem/index.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
-import { SYSTEM } from "../src/shem/internal/launch.js"
+import { fnKey, SYSTEM, type FunctionService } from "../src/shem/internal/launch.js"
 import { tempDir } from "./temp.js"
 import { guardUnfinished } from "./unfinished.js"
 
@@ -107,28 +107,42 @@ const t2 = check("T147-2 an upload through the Workspace actor on WorkspaceLocal
 })))
 
 // ---------------------------------------------------------------- T147-3
-// The second shape (ticket 146's f146l): an edit through the Workspace actor on WorkspaceLocal, interrupted once its
-// write has begun (its temporary file beside the target): once nothing is held, the file is as before or after, and
-// stays so (it changed after the interruption settled).
-const t3 = check("T147-3 an edit through the Workspace actor on WorkspaceLocal, interrupted mid-write: once nothing is held, it does not change after", Effect.scoped(Effect.gen(function* () {
+// The second shape (ticket 146's f146l): an edit through the Workspace actor on WorkspaceLocal, interrupted while its
+// call runs. The edit is WorkspaceLocal's own, run inside an uninterruptible call that first waits on a gate the test
+// holds (ticket 468: a 20 MB write raced the check, so a fast disk finished it before the port was looked at, and the
+// mutant passed). The gate opens only once the interruption's work is done, so the write is known to run after it;
+// once nothing is held, the file is as before or after, and it does not change before the edit's run has ended.
+const t3 = check("T147-3 an edit through the Workspace actor on WorkspaceLocal, interrupted while its write is held: once nothing is held, it does not change after", Effect.scoped(Effect.gen(function* () {
   const root = tempDir("shem-t147e-")
-  const ctx = yield* Layer.build(ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(WorkspaceLocal.layer(root)),
+  const local = WorkspaceLocal.layer(root)
+  const localEdit = Context.get(yield* Layer.build(local), fnKey(Workspace.Sandbox.edit.name) as never) as unknown as FunctionService
+  const gate = yield* Deferred.make<void>()
+  let started = false, ended = false
+  const edit = Fn.implement(Workspace.Sandbox.edit)((a) => Effect.uninterruptible(Effect.gen(function* () {
+    started = true
+    yield* Deferred.await(gate)
+    yield* (localEdit.run!(a) as Effect.Effect<void, "no match">)
+  })).pipe(Effect.ensuring(Effect.sync(() => { ended = true }))))
+  const ctx = yield* Layer.build(ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(edit), Layer.provide(local),
     Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)) as unknown as Layer.Layer<never>)
   const ports = portsOf(ctx)
   const ws = Actor.client(Workspace.Workspace)({ name: "w147c" }) as unknown as Record<"write" | "edit", (a: unknown) => Effect.Effect<unknown, unknown, never>>
   yield* Effect.provide(ws.write({ path: "e.txt", content: "OLD" }), ctx)
   const dir = () => readdirSync(root).map((x) => join(root, x))[0]!
   const text = () => readFileSync(join(dir(), "e.txt"), "utf8")
-  const writing = () => readdirSync(dir()).some((n) => n.startsWith(".shem-write-"))
-  const big = `n1:${"x".repeat(20_000_000)}`
-  const fiber = yield* Effect.forkChild(Effect.provide(ws.edit({ path: "e.txt", old: "OLD", new: big }), ctx))
-  yield* until("the edit's write begun (its temporary file there)", writing)
+  const after = "n1:new"
+  const fiber = yield* Effect.forkChild(Effect.provide(ws.edit({ path: "e.txt", old: "OLD", new: after }), ctx))
+  yield* until("the edit's call started, held on its gate", () => started)
   yield* Fiber.interrupt(fiber)
+  yield* until("the system's work for the interruption done", () => othersHeld(ctx).length === 0)
+  assert.equal(text(), "OLD", "the edit, held on its gate, wrote nothing yet")
+  // (the write let run: from here it runs after the interruption has settled)
+  yield* Deferred.succeed(gate, undefined)
   yield* until("the system holds no function call", () => ports.size === 0)
   const now = text()
-  assert.ok(now === "OLD" || now === big, `once nothing is held, the file is neither before nor after (${now.length} characters)`)
-  yield* Effect.sleep("200 millis")
-  assert.equal(text().length, now.length, "the file changed after nothing was held: the edit ran on after its interruption settled")
+  assert.ok(now === "OLD" || now === after, `once nothing is held, the file is neither before nor after (${JSON.stringify(now)})`)
+  yield* until("the edit's run ended", () => ended)
+  assert.equal(text(), now, "the file changed after nothing was held: the edit ran on after its interruption settled")
 })))
 
 Effect.runPromise(Effect.gen(function* () {
