@@ -54,9 +54,12 @@
 // body that is an object reads `[object Object]`, and a failure's reason is lost (the latency part's MC-5, fl7: "answered
 // 503 after 35136 ms: [object Object]"). Each prints it as JSON (mid-call.mjs's `shown`). Mutant `body-coerced` puts
 // MC-5's `String(json(...))` back.
+// Rule 1 needs the package's TypeScript (node_modules/.bin/tsc, `npm ci`). Where it is missing, or does not run, rule 1
+// and its mutants give no verdict and fail, saying so ("no verdict: tsc ..."): before, a tree without it read rule 1 as
+// passed and its mutant as "not caught". Self-test `missing-tool` (with `--mutants`) asks it of a tsc that is not there.
 //   node scripts/scripts-check.mjs [--mutants]
 import { spawnSync } from "node:child_process"
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -67,8 +70,13 @@ const scripts = dirname(fileURLToPath(import.meta.url))
 const tsc = join(scripts, "..", "node_modules", ".bin", "tsc")
 const flags = ["--allowJs", "--checkJs", "--noEmit", "--target", "es2022", "--module", "nodenext", "--moduleResolution", "nodenext", "--types", "node", "--skipLibCheck"]
 /** The "cannot find name" errors in these files. */
-const undefinedNames = (files) => {
-  const r = spawnSync(tsc, [...flags, ...files], { encoding: "utf8", cwd: join(scripts, "..") })
+/** A check whose tool is missing or did not run: no verdict, never a pass or a mutant missed. */
+class NoVerdict extends Error {}
+const undefinedNames = (files, tool = tsc) => {
+  if (!existsSync(tool)) throw new NoVerdict(`tsc not found at ${tool} (npm ci)`)
+  const r = spawnSync(tool, [...flags, ...files], { encoding: "utf8", cwd: join(scripts, "..") })
+  // (tsc exits 0 with no errors, 1 or 2 with some; anything else, or no exit, is not its answer)
+  if (r.error !== undefined || r.status === null || r.status > 2) throw new NoVerdict(`tsc did not run: ${r.error?.message ?? `exit ${r.status ?? r.signal}`} ${`${r.stderr}`.slice(0, 200)}`)
   return `${r.stdout}${r.stderr}`.split("\n").filter((l) => / error TS(2304|2552):/.test(l))
 }
 /** test.sh's assignments from a request that a failure would end the run at. */
@@ -114,8 +122,9 @@ const coercedBodies = (byFile) => [...byFile].filter(([f]) => !f.endsWith("scrip
 const rawMethods = (byFile) => [...byFile].filter(([f, text]) => !f.endsWith("oplog-items.mjs") && !f.endsWith("scripts-check.mjs") && /\.methodName\b/.test(text)).map(([f]) => f.slice(f.lastIndexOf("/") + 1))
 const sources = new Map(files.map((f) => [f, readFileSync(f, "utf8")]))
 let failed = false
-const found = undefinedNames(files)
-if (found.length === 0) console.log(`ok - undefined-names: ${files.length} scripts name nothing undefined`)
+let found = []
+try { found = undefinedNames(files) } catch (e) { if (!(e instanceof NoVerdict)) throw e; found = null; failed = true; console.log(`not ok - undefined-names: no verdict: ${e.message}`) }
+if (found === null) { /* said above */ } else if (found.length === 0) console.log(`ok - undefined-names: ${files.length} scripts name nothing undefined`)
 else { failed = true; console.log(`not ok - undefined-names: ${found.slice(0, 5).join("; ")}`) }
 const fatal = fatalRequests(readFileSync(testSh, "utf8"))
 if (fatal.length === 0) console.log("ok - requests-not-fatal: no request in test.sh ends the run when it fails")
@@ -416,10 +425,16 @@ if (process.argv.includes("--mutants")) {
       const target = join(dir, "run-agents.mjs"), source = readFileSync(target, "utf8"), mutated = f(source)
       if (mutated === source) { failed = true; console.log(`not ok - undefined-names mutant ${name}: it does not apply (the source changed)`); continue }
       writeFileSync(target, mutated)
-      const caught = undefinedNames([target])
+      let caught
+      try { caught = undefinedNames([target]) } catch (e) { if (!(e instanceof NoVerdict)) throw e; failed = true; console.log(`not ok - undefined-names mutant ${name}: no verdict: ${e.message}`); continue }
       if (caught.length > 0) console.log(`ok - undefined-names mutant ${name} caught: ${caught[0].slice(caught[0].indexOf("error"))}`)
       else { failed = true; console.log(`not ok - undefined-names mutant ${name}: not caught`) }
     } finally { rmSync(dir, { recursive: true, force: true }) }
+  }
+  // (self-test: a tsc that is not there gives no verdict, never a pass)
+  try { undefinedNames([join(scripts, "env.mjs")], join(tmpdir(), "scripts-check-no-tsc", "tsc")); failed = true; console.log("not ok - undefined-names self-test missing-tool: a missing tsc gave a verdict") } catch (e) {
+    if (e instanceof NoVerdict) console.log(`ok - undefined-names self-test missing-tool: no verdict (${e.message})`)
+    else { failed = true; console.log(`not ok - undefined-names self-test missing-tool: ${e}`) }
   }
 }
 process.exit(failed ? 1 : 0)
