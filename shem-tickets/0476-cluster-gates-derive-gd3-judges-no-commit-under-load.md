@@ -1,15 +1,15 @@
 ---
 id: 476
 title: "Cluster: gates-derive's GD3 judges no commit under load, and fails its control unsaturated"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster, tests]
 assignee: agent-459
 created: 2026-12-31
 updated: 2026-12-31
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1073]
+resolution: fixed
+closed_by: agent-459
 ---
 
 ## Problem
@@ -73,3 +73,26 @@ it cannot judge (no verdict), never fails a probe it did not judge.
 
 - 2026-12-31: filed from ticket 455's measurement (agent-459), at the
   coordinator's ruling. Ranked at the top of the queue.
+- 2026-12-31: fixed (agent-459), decision 1073. The bug is in the check,
+  not the probe. GD3 added one ask time, the run's longest refused ask,
+  to every commit's bound. Under load a single descheduled ask therefore
+  left no 10 to 15 ms gap long enough for any commit. In the failing
+  run the commits took the lock at a median of 51 ms, the first or
+  second gap. Shown live by the batch's old-bound mutant at load 30:
+  one ask refused in 61.7 ms, the bound widened by 61.7 ms, and
+  0 commits judged. The fixed GD3 passed at load 14 and at load 33,
+  judging 40 and 47 commits. A second flaw: a commit was judged by
+  when its winning ask returned, so a descheduled winning ask read as
+  a miss.
+  - `judgeGaps` in `test/gates.ts` bounds each commit by its own
+    timers' lateness and its own longest refused ask. It judges by
+    when the winning ask began, which the probe now reports.
+  - GD10, on given flights, fails on the old judgement in GD3's words
+    ("0 of 40 commits judged").
+  - The mutants are caught with exact sets: `bound-widened` and
+    `judged-by-return` by GD10, and `asks-apart` (asks 50 ms apart, as
+    SQLite's busy handler sleeps) by GD3. Each runs on its check alone,
+    through `SHEM_GATES_DERIVE_ONLY`, because under load GD3 also
+    failed the old-bound mutant.
+  - When its control fails, GD3 now prints the gaps', lateness's,
+    refusals' and waits' distributions.

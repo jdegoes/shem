@@ -21,9 +21,9 @@
  *   apart, it failed 2 runs of 5 (ρ 0.55 and 0.62, the file held 41%);
  * - GD3 on a file another process holds 100 ms in every 110, the probe is not starved: asking every 2 ms, each commit
  *   takes the lock in the first of the holder's gaps long enough that its asks, as late as its timers fired, cannot
- *   miss it. The bound is measured beside each commit (the holder's gaps as they ran, the probe's timers' lateness and
- *   its asks' time), not a fixed time: "no probe waits half a second" failed a correct probe under test-all's load, a
- *   wait of 519 ms. Asking in SQLite's busy handler (sleeps growing to 100 ms, as the probe once did) or after a pause
+ *   miss it. The bound is measured beside each commit (the holder's gaps as they ran, that commit's timers' lateness
+ *   and its asks' time, `judgeGaps`), not a fixed time: "no probe waits half a second" failed a correct probe under
+ *   test-all's load, a wait of 519 ms. Asking in SQLite's busy handler (sleeps growing to 100 ms, as the probe once did) or after a pause
  *   doubling to 50 ms, its tries seldom fall in a gap: it waited seconds here, and up to 93 s in ticket 27 under load;
  * - GD4 a step's hops, each a message delivered through its receiver's read loop, add the loops' iteration as the
  *   runners account for it (`accountLoops`): from reads 1 s apart, each 200 ms and finding a message, a hop waits
@@ -42,7 +42,12 @@
  *   differs by more than a factor of 2 (20 s at ρ 0.93: 1.6 to 10 s a commit), and `report` says "liveness: no
  *   verdict, probe too sparse" for a run whose gates were met and for one cut off at a gate, never a gate silently
  *   too wide or too narrow. 1,200 samples at ρ 0.93 (4 minutes of a loaded run like the A/B round's), a free
- *   machine's few, every sample of 1,000 held (saturated), and a probe in flight for the lease (hung) still give one.
+ *   machine's few, every sample of 1,000 held (saturated), and a probe in flight for the lease (hung) still give one;
+ * - GD10 GD3's judgement on given flights (ticket 476): each commit is judged by its own asks, and by when the ask
+ *   that took the lock began. One commit's ask descheduled 15 ms and another's winning ask returning 20 ms past its
+ *   gap fail no probe that took the lock in each 13 ms gap; asks that skip the gap they could not miss are each late.
+ *   Before, the run's longest ask was added to every commit's bound, and under load (0 of 47 judged, ρ 0.85) GD3
+ *   judged no commit and failed its control.
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -52,12 +57,16 @@ import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit } from "effect"
-import { accountLoops, ASK_EVERY, behindQueue, derive, extendWhileSparse, Gated, K_FIRST, loopIteration, probe, PROBE_SHARE, report, samplesNeeded, W_MAX } from "./gates.js"
+import { accountLoops, behindQueue, derive, extendWhileSparse, Gated, judgeGaps, K_FIRST, loopIteration, probe, PROBE_SHARE, report, samplesNeeded, W_MAX } from "./gates.js"
 import type { Probe } from "./gates.js"
 import { tempDir } from "./temp.js"
 
 let failed = false
+// (`SHEM_GATES_DERIVE_ONLY=GD10`: only that check runs, for a mutant batch whose mutant acts on it alone; GD3 on a
+// loaded machine is no part of a mutant of GD10's judgement, test/gates-derive-mutants.mjs)
+const only = process.env.SHEM_GATES_DERIVE_ONLY
 const check = async (name: string, body: Effect.Effect<string, unknown>) => {
+  if (only !== undefined && only !== "" && !name.startsWith(`${only} `)) return
   const exit = await Effect.runPromise(Effect.exit(Effect.timeout(body, "60 seconds")))
   if (Exit.isSuccess(exit)) console.log(`ok - ${name} (${exit.value})`)
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 12).join("\n  ")}`) }
@@ -167,31 +176,24 @@ await check("GD3 on a file another process holds 100 ms in every 110, the probe 
   const gauge = probe(file, 200, 3, false)   // (fixed slots: the estimator checked as such, ticket 313)
   yield* Effect.sleep("10 seconds")
   const s = gauge.summary()
-  // (each commit's bound, from what was measured beside it rather than a fixed time: its asks are at most ASK_EVERY
-  // apart, plus its retry timers' latest lateness and its longest refused ask, R. A gap of the holder's that is still
-  // open R and an ask's time after the commit began asking, and after the gap began, has an ask in it, which finds the
-  // lock free and takes it; so the commit takes the lock by the end of the first such gap, an ask's time allowed for
-  // its return. The holder's lag shows in its gaps, longer as its waits run late; the probe's in R. A gap too short for
-  // the asks as late as they ran holds the probe to nothing. A probe that waits behind the lock, asking in SQLite's busy
+  // (each commit's bound, from what was measured of that commit rather than a fixed time: its asks begin at most
+  // ASK_EVERY apart, plus its retry timers' latest lateness and its longest refused ask, R. A gap of the holder's that
+  // is still open R after the commit began asking, and after the gap began, has an ask begin in it, which finds the
+  // lock free and takes it; so the ask that takes the lock begins by the end of the first such gap (`judgeGaps`,
+  // GD10). The holder's lag shows in its gaps, longer as its waits run late; the probe's in R. A gap too short for
+  // the asks as late as they ran holds that commit to nothing. A probe that waits behind the lock, asking in SQLite's busy
   // handler or pausing longer between its asks, misses such gaps and fails; its own timers' lateness is the scheduler's,
   // past the delay each asked for, not its pauses)
-  const ask = Math.max(0, ...gauge.flights().map((f) => f.refused))
-  let judged = 0, longest = 0
-  const late: Array<string> = []
-  for (const f of gauge.flights()) {
-    const r = ASK_EVERY + f.lateBy + f.refused
-    const gap = gaps.find(([a, b]) => b - Math.max(a, f.asked) >= r + ask)
-    if (gap === undefined || gap[0] > f.took) continue
-    judged++
-    longest = Math.max(longest, f.took - f.asked)
-    if (f.took > gap[1] + ask) late.push(`asked at +${Math.round(f.asked - gaps[0]![0])} ms, took the lock ${Math.round(f.took - gap[1])} ms after the end of a gap of ${Math.round(gap[1] - gap[0])} ms that its asks, ${r.toFixed(1)} ms apart at most, could not miss`)
-  }
+  const { judged, longest, late, ask } = judgeGaps(gauge.flights(), gaps)
   // (what is checked first, then the controls: a probe asking in the busy handler finds the lock held at no sample)
   assert.deepEqual(late, [], `${late.length} of ${judged} commits missed a gap they could not miss (${s})`)
   assert.ok(gaps.length >= 20, `the control: the holder left ${gaps.length} gaps in 10 s`)
-  assert.ok(judged >= 10, `the control: ${judged} commits asked through a gap their asks could not miss (${s})`)
+  const q = (xs: ReadonlyArray<number>) => { const o = [...xs].sort((a, b) => a - b); return o.length === 0 ? "none" : [0.1, 0.5, 0.9, 1].map((p) => o[Math.min(o.length - 1, Math.floor(p * o.length))]!.toFixed(1)).join("/") }
+  const fl = gauge.flights()
+  const dist = `p10/p50/p90/max: gaps ${q(gaps.map(([a, b]) => b - a))} ms, lateBy ${q(fl.map((f) => f.lateBy))}, refused ${q(fl.map((f) => f.refused))}, waits ${q(fl.map((f) => f.took - f.asked))}`
+  assert.ok(judged >= 10, `the control: ${judged} commits asked through a gap their asks could not miss (${s}); ${dist}; ask ${ask.toFixed(1)}`)
   assert.ok(gauge.rho() > 0.5, `the control: the lock was not found held (${s})`)
-  return `${s}; ${judged} commits asked through such a gap, each took the lock in it, the longest wait ${Math.round(longest)} ms; an ask ${ask.toFixed(2)} ms at most`
+  return `${s}; ${judged} commits asked through such a gap, each took the lock in it, the longest wait ${Math.round(longest)} ms; an ask ${ask.toFixed(2)} ms at most; ${dist}`
 }).pipe(Effect.scoped))
 
 await check("GD4 a step's hops add the read loops' iteration as the runners account for it: from reads 1 s apart, each 200 ms and finding a message, a hop waits 700 ms; a first element's claims are hops", Effect.gen(function* () {
@@ -439,6 +441,33 @@ await check("GD9 a crash test too sparse for a verdict extends its span with its
   const took = performance.now() - t0
   assert.ok(never.said !== undefined && took >= cap && took < cap + 10 + 200, `a probe never giving a verdict ran ${Math.round(took)} ms, its cap ${Math.round(cap)} ms (${never.said?.rounds} rounds)`)
   return `none when not sparse; 3 rounds for 3; stopped at its cap of ${Math.round(cap)} ms after ${never.said!.rounds} rounds`
+}))
+
+await check("GD10 GD3 judges each commit by its own asks: one ask descheduled elsewhere, or a winning ask's late return, fails no probe that took the lock in its gap, and asks that skip a gap still fail", Effect.sync(() => {
+  // (a loaded run's shape, ticket 476: the holder's gaps 13 ms in every 113 (its 10 ms waits run late), each commit
+  // asking in a hold, its timers 0.6 ms late and its refused asks 0.1 ms, taking the lock by an ask begun 1 ms into the
+  // next gap. Under load one commit's refused ask was descheduled 15 ms, and another's winning ask returned 20 ms past
+  // its gap's end. Before, one ask's time, the run's longest, was added to every commit's bound: no 13 ms gap was long
+  // enough for any, so GD3 judged none and failed its control (0 of 47, load 21 to 30); and a commit was judged by
+  // its ask's return, not its start)
+  const T0 = 1.8e12, cycles = 40
+  const gap = (i: number) => [T0 + i * 113 + 100, T0 + i * 113 + 113] as const
+  const gaps = Array.from({ length: cycles }, (_, i) => gap(i))
+  const flight = (i: number, o: { refused?: number; began?: number; took?: number } = {}) => {
+    const began = o.began ?? gap(i)[0] + 1
+    return { asked: T0 + i * 113 + 50, began, took: o.took ?? began + 0.1, lateBy: 0.6, refused: o.refused ?? 0.1 }
+  }
+  const fine = Array.from({ length: cycles }, (_, i) => i === 39 ? flight(i, { refused: 15 }) : i === 38 ? flight(i, { began: gap(i)[0] + 2, took: gap(i)[1] + 20 }) : flight(i))
+  const j = judgeGaps(fine, gaps)
+  assert.deepEqual(j.late, [], `a probe that took the lock in each gap it could not miss was judged late: ${j.late.join("; ")}`)
+  assert.ok(j.judged >= 30, `the control: ${j.judged} of ${cycles} commits judged, where each asked through a 13 ms gap its asks, 2.7 ms apart, could not miss`)
+  // (a probe that asks 50 ms apart, as SQLite's busy handler sleeps: each commit's first ask in the gap after the one
+  // its asks could not miss, had they been as close as it said)
+  const skipping = Array.from({ length: cycles - 1 }, (_, i) => flight(i, { began: gap(i + 1)[0] + 1 }))
+  const k = judgeGaps(skipping, gaps)
+  assert.equal(k.late.length, k.judged, `the control: of ${k.judged} commits that skipped the gap they could not miss, ${k.late.length} were judged late`)
+  assert.ok(k.judged >= 30, `the control: ${k.judged} commits that skipped a gap judged`)
+  return `${j.judged} of ${cycles} judged, none late; ${k.late.length} of ${k.judged} that skipped a gap late`
 }))
 
 process.exit(failed ? 1 : 0)

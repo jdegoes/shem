@@ -10,7 +10,14 @@
 // - `cap-ignored`: the extension has no cap, so one that never reaches a verdict runs on. GD9's stand-in runs past its
 //   cap, and GD9 fails as such.
 // The first two act only on a densifying probe and the last two only on the extension; GD1 to GD7 use fixed slots, so
-// each fails GD8 or GD9 alone. A control runs the target
+// each fails GD8 or GD9 alone.
+// Ticket 476's, on GD3's judgement (`judgeGaps`) and the probe's asking:
+// - `bound-widened`: the run's longest ask added to every commit's bound, as GD3 judged before. GD10's 13 ms gaps,
+//   one commit's ask descheduled 15 ms, are then too short for every commit: it judges none and fails its control.
+// - `judged-by-return`: a commit judged by when its winning ask returned, not began. GD10's commit whose winning ask
+//   returned 20 ms past its gap is judged late.
+// - `asks-apart`: the probe asks again 50 ms after a refusal, not ASK_EVERY, as SQLite's busy handler sleeps. Its
+//   asks skip the holder's gaps, and GD3 finds commits that took the lock after a gap they could not miss. A control runs the target
 // unmutated first; a crash, a timeout or no verdict is a harness error. `--check`: only that each edit applies once.
 // Run after `npm run build`: node test/gates-derive-mutants.mjs [--check] [log dir].
 import { tmpdir } from "node:os"
@@ -20,12 +27,19 @@ import { checkEdits, runBatch } from "../../shem/test/mutant-run.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const GATES = "dist/test/gates.js"
-const targets = { gatesDerive: { test: "dist/test/gates-derive.js", check: "GD8", style: "tap" }, gatesDerive9: { test: "dist/test/gates-derive.js", check: "GD9", style: "tap" } }
+const targets = { gatesDerive: { test: "dist/test/gates-derive.js", check: "GD8", style: "tap" }, gatesDerive9: { test: "dist/test/gates-derive.js", check: "GD9", style: "tap" },
+  // (each of ticket 476's on its check alone: the judgement's mutants change GD3's too, whose failure then depends on
+  // the machine's load, an ask descheduled or not, so no exact set would hold)
+  gatesDerive3: { test: "dist/test/gates-derive.js", check: "GD3", style: "tap", env: { SHEM_GATES_DERIVE_ONLY: "GD3" } },
+  gatesDerive10: { test: "dist/test/gates-derive.js", check: "GD10", style: "tap", env: { SHEM_GATES_DERIVE_ONLY: "GD10" } } }
 const STEER = "const next = now().sparse ? Math.max(floor(), cur / 2) : Math.min(slot, cur * 2);"
 const EXTEND = "while (gauge.sparse()) {"
 const CAP = "if (performance.now() - began >= cap)"
 const GD9 = "GD9 a crash test too sparse for a verdict extends its span with its own calls until the probe gives one, never past its cap"
 const FIRST = "const first = densify ? Math.min(slot, early / PROBE_SHARE) : slot;"
+const JUDGED_GAP = "const gap = gaps.find(([a, b]) => b - Math.max(a, f.asked) >= r);"
+const JUDGED_LATE = "if (f.began > gap[1])"
+const ASK_AGAIN = "after(${ASK_EVERY}, attempt)"
 const mutants = [
   { name: "densify-never", target: "gatesDerive", file: GATES, edits: [[FIRST, "const first = slot;"], [STEER, "const next = cur;"]],
     expect: "never went below its 1000 ms (" },
@@ -35,7 +49,13 @@ const mutants = [
   { name: "extend-never", target: "gatesDerive9", file: GATES, edits: [[EXTEND, "while (false) {"]],
     expect: "was extended undefined round(s)" },
   { name: "cap-ignored", target: "gatesDerive9", file: GATES, edits: [[CAP, "if (performance.now() - began >= 1e9)"]],
-    expect: "a probe never giving a verdict ran" }
+    expect: "a probe never giving a verdict ran" },
+  { name: "bound-widened", target: "gatesDerive10", file: GATES, edits: [[JUDGED_GAP, "const gap = gaps.find(([a, b]) => b - Math.max(a, f.asked) >= r + ask);"]],
+    expect: "commits judged, where each asked through a 13 ms gap" },
+  { name: "judged-by-return", target: "gatesDerive10", file: GATES, edits: [[JUDGED_LATE, "if (f.took > gap[1])"]],
+    expect: "a probe that took the lock in each gap it could not miss was judged late" },
+  { name: "asks-apart", target: "gatesDerive3", file: GATES, edits: [[ASK_AGAIN, "after(50, attempt)"]],
+    expect: "commits missed a gap they could not miss" }
 ]
 const args = process.argv.slice(2)
 // (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
@@ -43,11 +63,16 @@ if (args.includes("--check")) process.exit(checkEdits({ title: "cluster gates-de
 const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `cluster-gates-derive-mutants-${process.pid}`)
 // (each mutant's exact set of failing checks: GD8 alone, the others' probes fixed; test/mutant-run.mjs, ticket 171). A
 // check is named by its line up to its first ": ", and GD8's line has none, so its name is its whole line (r313c)
+const GD3 = "GD3 on a file another process holds 100 ms in every 110, the probe takes the lock in the next gap"
+const GD10 = "GD10 GD3 judges each commit by its own asks"
 const GD8 = "GD8 a densifying probe starts at its own cost over its share, and on a file held 80% of the time gives a verdict where its 1 s slots could not"
 const EXACT = {
   "densify-never": [GD8],
   "stops-early": [GD8],
   "extend-never": [GD9],
-  "cap-ignored": [GD9]
+  "cap-ignored": [GD9],
+  "bound-widened": [GD10],
+  "judged-by-return": [GD10],
+  "asks-apart": [GD3]
 }
 process.exit(runBatch({ exact: EXACT, title: "cluster gates-derive", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 240_000 }))

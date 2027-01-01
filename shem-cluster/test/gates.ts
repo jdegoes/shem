@@ -160,10 +160,33 @@ export const W_MAX = 15_000
 export interface Sample { readonly latency?: number; readonly hold?: number; readonly busy: number; readonly w?: number }
 /** One of the probe's commits, as it asked for the lock: when it began asking and when it took it (epoch ms), the most
  *  its retry timers fired past the delay each asked for (the scheduler's lag), and its longest refused ask (ms). */
-export interface Flight { readonly asked: number; readonly took: number; readonly lateBy: number; readonly refused: number }
+export interface Flight { readonly asked: number; readonly took: number; readonly began: number; readonly lateBy: number; readonly refused: number }
 /** How often the probe asks again for a lock it found held (ms): its asks are this far apart, plus its timers' lateness
  *  and an ask's own time. */
 export const ASK_EVERY = 2
+/** GD3's judgement of the probe's asking (test/gates-derive.ts), from its flights and the gaps a holder of the lock
+ *  left (each `[free, next ask]`, epoch ms). A commit's asks begin at most `r` apart, from what was measured of that
+ *  commit alone: ASK_EVERY, its timers' latest lateness and its longest refused ask. So a gap still open `r` after the
+ *  commit began asking, and after the gap began, has one of its asks begin in it, which finds the lock free and takes
+ *  it. The commit is judged against the first such gap, and is late if the ask that took the lock began after that
+ *  gap's end (its start, not its return: a winning ask descheduled returns late but took the lock in the gap). How many
+ *  were judged, the longest wait among them, the late ones said, and the longest ask of any commit. (Before, the
+ *  run's longest refused ask was added to every commit's bound: one ask descheduled 15 ms anywhere left no 10 ms gap
+ *  long enough, and GD3 judged none: ticket 476.) */
+export const judgeGaps = (flights: ReadonlyArray<Flight>, gaps: ReadonlyArray<readonly [number, number]>) => {
+  const ask = Math.max(0, ...flights.map((f) => f.refused))
+  let judged = 0, longest = 0
+  const late: Array<string> = []
+  for (const f of flights) {
+    const r = ASK_EVERY + f.lateBy + f.refused
+    const gap = gaps.find(([a, b]) => b - Math.max(a, f.asked) >= r)
+    if (gap === undefined || gap[0] > f.began) continue
+    judged++
+    longest = Math.max(longest, f.took - f.asked)
+    if (f.began > gap[1]) late.push(`asked at +${Math.round(f.asked - gaps[0]![0])} ms, its ask that took the lock began ${Math.round(f.began - gap[1])} ms after the end of a gap of ${Math.round(gap[1] - gap[0])} ms that its asks, ${r.toFixed(1)} ms apart at most, could not miss`)
+  }
+  return { judged, longest, late, ask }
+}
 /** The file's commits, by every process, counted from its write-ahead log: how many, over how long (ms). */
 export interface Rate { readonly commits: number; readonly ms: number }
 /** The widest band of the per-commit bound that still gives a verdict whatever its low end: no wider than a free
@@ -396,7 +419,7 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true) => 
     //   timers of its own, the asks bunched at its wakeups, 110 in the 0.25 ms after a hold's start against 15 to 20
     //   in others, and as many just before its end, so ρ read high, z +0.8 over 20 runs, GD6. A sample whose timer
     //   fired more than LATE ms past its time, early as it was set, is not counted.)
-    let inFlight = false, flightStart = -Infinity, flightEnd = -Infinity, lastHeld = -Infinity, took = -Infinity
+    let inFlight = false, flightStart = -Infinity, flightEnd = -Infinity, lastHeld = -Infinity, took = -Infinity, won = -Infinity
     // (samples whose timer fired late while the probe asked, decided once it has the lock: held up to its last ask
     // that found the lock held, not known after)
     const asking = []
@@ -449,7 +472,7 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true) => 
         const now = Date.now(); if (now - said >= 5) { said = now; say(String(now)) }
         return false
       }
-      took = performance.now()
+      took = performance.now(); won = begun
       if (busy) { said = 0; say("0") }
       put.run(Date.now()); db.exec("commit")
       const end = performance.now()
@@ -458,7 +481,7 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true) => 
       for (const [due, dw] of asking.splice(0)) held(due, dw)
       // (and, for a check of its asking, test/gates-derive.ts GD3: when it asked and took the lock (epoch ms), its retry
       // timers' latest lateness past the delay each asked for, and its longest refused ask)
-      process.stdout.write("e " + (end - asked) + " " + (end - took) + " " + busy + " " + (performance.timeOrigin + asked) + " " + (performance.timeOrigin + took) + " " + lateBy + " " + refused + " " + flightW + " " + EARLY + "\\n")
+      process.stdout.write("e " + (end - asked) + " " + (end - took) + " " + busy + " " + (performance.timeOrigin + asked) + " " + (performance.timeOrigin + took) + " " + lateBy + " " + refused + " " + flightW + " " + EARLY + " " + (performance.timeOrigin + won) + "\\n")
       return true
     }
     const once = () => {
@@ -495,11 +518,11 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true) => 
       else if (l.startsWith("b ")) probes.push({ busy: 1, w: Number(l.slice(2)) })
       else if (l.startsWith("k ")) probes.push({ busy: 0, w: Number(l.slice(2)) })
       else if (l.startsWith("e ")) {
-        const [ms, hold, busy, asked, took, lateBy, refused, w, early] = l.slice(2).split(" ").map(Number) as [number, number, number, number, number, number, number, number, number]
+        const [ms, hold, busy, asked, took, lateBy, refused, w, early, began] = l.slice(2).split(" ").map(Number) as [number, number, number, number, number, number, number, number, number, number]
         spin = early
         samples.push(ms); worst = Math.max(worst, ms); since = undefined
         probes.push({ latency: ms, hold, busy, w })
-        flights.push({ asked, took, lateBy, refused })
+        flights.push({ asked, took, began, lateBy, refused })
       }
     }
   })
