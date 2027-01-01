@@ -223,6 +223,12 @@ or not (a liveness failure).
     words, each failing exactly GD8.
   - Unverified, seen once: one run of the first version failed "the
     other held the file 0.003 of the time", the contender apparently
-    not holding; not seen in the runs since (three alone, two copies,
-    the whole file, the batch). The message now gives the holds said, ρ
-    and the time, for a next sighting.
+    not holding. Its build: GD8's first version, uncommitted on
+    9fd98ad46 in agent-459's scratch tree (the contender and probe
+    already at `synchronous = off`, the first-look decline still in).
+    Its output, GD8 alone, run 2 of 3:
+    `/Users/john/.tmp/agent-459/gd8/sighting-held-0.003.out`. Not seen
+    in the runs since (three alone, two copies, the whole file, the
+    batch). The message now gives the holds said, ρ and the time. If it
+    recurs on the landed build (871eed4f8 or later), it is its own
+    ticket at once.
