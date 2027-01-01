@@ -147,3 +147,10 @@ new walk.
 - 2027-01-01: the workflow cannot run locally. Its first CI run after
   the sync is its system test, cited here when it finishes, and the
   ticket closes after two green runs.
+- 2027-01-01: one more finished run before the split, added by the
+  console lead. Console run 53188815595 (84fd0a3, main c4a0a0436) went
+  green on every job. Its Intel properties job ran web on Firefox in
+  2972 s and web on WebKit in 2686 s, 5658 s together: over the 5400 s
+  line with both tiers measured, not projected. WebKit's 2686 s is up
+  from 1527 s. This confirms the split. The split's own runs come from
+  Shem 7d2fce6 onwards.
