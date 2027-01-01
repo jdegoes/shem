@@ -64,3 +64,23 @@ or not (a liveness failure).
   28 on a saturated disk the runner killed it as hung mid-PR4. Its
   silence bound should come from the disk's measured rate, as the
   others' bounds should come from the probe.
+- 2026-12-31: seven more timing failures with no probe to judge them,
+  from ticket 455's whole-suite run at width 8 (the coordinator: they
+  belong here, not to 455). Each failed a fixed bound or a control
+  timed by the holder:
+  - shard-move: the control's 15 s for a first element;
+  - runner-life RL1: "the control: B took no shard";
+  - ticket425 T425-C1: due within one bound of the run's being left
+    (1584 ms);
+  - adversarial67 ADV67-1: the plain path's 3 s timeout, 0 bytes;
+  - lock-ops LO20: a shard's release failed with an SqlError;
+  - gates-derive GD6: the holder held the file 0.844 of the time, not
+    about half, its own waits late under load;
+  - gates-derive GD8: the probe could not densify, its own holds 13.6%
+    of the lock's time against its 10% share.
+
+  The kept outputs are in
+  `~/.shem-test-failures/test-2027-01-01T02-37-04-429Z-Y8Vhr1`. GD6's
+  and GD8's controls depend on their holder's and probe's timing under
+  load (unverified beyond these outputs). With 455's liveness phase,
+  gates-derive runs after the rest of the suite.

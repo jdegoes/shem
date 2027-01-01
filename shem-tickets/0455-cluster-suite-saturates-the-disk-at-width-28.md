@@ -1,15 +1,15 @@
 ---
 id: 455
 title: "Cluster: the suite at width 28 saturates the store's disk, so its gated checks give no verdict"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster, tests]
-assignee: unassigned
+assignee: agent-459
 created: 2026-12-31
-updated: 2026-12-31
-decisions: [430]
-resolution: null
-closed_by: null
+updated: 2027-01-01
+decisions: [430, 1072]
+resolution: fixed
+closed_by: agent-459
 ---
 
 ## Problem
@@ -57,3 +57,41 @@ below saturation, so its gated checks give verdicts.
 - 2026-12-31: filed at ticket 443's close (the coordinator's ruling:
   decision 430 stands, and the saturation is its own bug). Ranked right
   after ticket 456 (the agent).
+- 2026-12-31: measured and fixed (agent-459), decision 1072. All runs
+  were on 173dfb55f under Cluster's locks, core built and Cluster
+  reinstalled first, with Golem's suite (g405c) beside every run.
+  - The nine files that carry a storage probe, alone together: at
+    widths 2 and 4 the worst E was 0.5 and 0.9 s a commit, and at width
+    9 it was 1.7 s.
+  - The whole suite was still saturated at width 14 (ticket27-end
+    34.0 s, ticket30 24.9 s, 13 failures) and at width 8 (ticket30
+    16.1 s, 7 failures).
+  - So the probed files don't saturate each other. The rest of the
+    suite beside them does, and narrowing the whole suite doesn't fix
+    it.
+  - The runner now holds files the manifest marks
+    `"phase": "liveness"` until every other file has ended, then runs
+    them under a budget of 4 cores.
+  - `code/shem/test/phase-check.mjs` checks this: PH-1 to PH-4, with
+    and without a shared budget, and the mutants `phase-dropped` and
+    `cap-ignored`. Cluster's `test/liveness-phase-check.mjs` checks
+    that the marked files are exactly the probed ones.
+- 2027-01-01: confirmed by Cluster's `npm test` on the landing branch,
+  at the runner's default width 28 (load 17 to 24, Golem's suite
+  beside). Every probed file ran unsaturated, with the worst E 1.3 s
+  (ticket30). gates-hang freezes its storage on purpose.
+  - Commit rates were 23 to 49 commits/s, where at widths 8 to 28 they
+    had been 5 to 15.
+  - ticket27-end gave "no verdict, probe too sparse" at ρ 0.89
+    (decision 1170). Rerun alone under the lock, it passed at ρ 0.57,
+    E 59 ms.
+  - Core's `npm test`, under core's lock, ran its steps clean. Its
+    suite failed cli-timers once ("spawned processes outlive their
+    test"), which passed when rerun alone. Core's manifest marks no
+    file for the phase, so the runner runs as before there.
+  - A first confirmation gave no verdict: the runner died with EBADF,
+    a race in its hang-report wait that is ticket 105's, fixed in its
+    own commit.
+  - The unprobed failures (adversarial66 and 67, shard-move, ticket425,
+    held-bound-http, lock-ops) are 457's. close-frozen-mutants'
+    refusal-skips-then is 393's.

@@ -7,6 +7,10 @@
 //   quarter of a core, at most the whole budget): a timer-bound file that mostly waits weighs little, so many overlap;
 //   a type check weighs a core or more. Files start longest first (by their measured wall time), each as soon as it
 //   fits. `SHEM_TEST_WIDTH=1` runs them one at a time in the suite's own order, printing each as it comes.
+// - **The liveness phase.** A file the manifest marks `"phase": "liveness"` (one whose verdict is judged by a storage
+//   probe, shem-cluster's test/gates.ts) starts only once every other file of the run has ended, and those files run
+//   together under a budget of at most `LIVENESS_WIDTH` cores (4): the rest of the suite beside them saturated their
+//   storage (ticket 455, decision 1072). At width 1 they run last, in their own order.
 // - **Resources of its own.** Each file gets its own `TMPDIR` and `SHEM_PROPERTY_SCRATCH` (short paths, so a Unix
 //   socket's stays under macOS's 104 bytes), which must be empty when it ends: a file deletes what it makes, or fails.
 //   A folder it left without its owner's write permission fails it too; the runner restores the permission to
@@ -68,6 +72,9 @@ const mergeShards = async (records, cases) => (await import(new URL("../dist/tes
 const hangReport = new URL("./hang-report.mjs", import.meta.url).href
 const TAIL = 30
 const PORTS = { first: 20000, last: 39999, size: 20 }
+/** The liveness phase's budget (cores): the nine probed files of shem-cluster together at widths 2 and 4 gave an
+ *  expected wait of at most 0.9 s a commit, where the whole suite beside them gave 16 to 34 s (ticket 455). */
+export const LIVENESS_WIDTH = 4
 
 /** The CPU budget: `SHEM_TEST_WIDTH`, or seven eighths of the cores. */
 export const width = () => Number(process.env.SHEM_TEST_WIDTH ?? 0) || Math.max(1, Math.round(availableParallelism() * 7 / 8))
@@ -435,20 +442,44 @@ export const runSuite = async ({ root, suite, steps }) => {
       running.set(id, { job, ports })
       return id
     }
+    // (the liveness phase: its files held back until every other file has ended, then run under a budget of at most
+    // LIVENESS_WIDTH cores, ticket 455)
+    const later = queue.filter((s) => entries[s.name]?.phase === "liveness")
+    for (const s of later) queue.splice(queue.indexOf(s), 1)
+    const cap = Math.min(budget, LIVENESS_WIDTH)
     if (broker !== undefined) {
       // (the shared budget: every file asked for at once, each started when the broker grants its weight, longest
-      // first across every suite asking it; each given back as it ends)
+      // first across every suite asking it; each given back as it ends. The liveness phase's files are asked for
+      // after, each as it fits the phase's own budget)
       let left = queue.length
-      if (left === 0) return all()
+      const liveness = () => {
+        let inPhase = 0, id = firstIds
+        const pump = () => {
+          if (later.length === 0 && inPhase === 0) return all()
+          while (later.length > 0 && (inPhase === 0 || inPhase + weight(later[0]) <= cap + 1e-9)) {
+            const s = later.shift(), w = weight(s), k = id++
+            inPhase += w
+            broker.ask(k, w, wall(s), () => launch(s, w, () => { broker.done(k); inPhase -= w; pump() }))
+          }
+        }
+        pump()
+      }
+      const firstIds = left
+      if (left === 0) return liveness()
       queue.splice(0).forEach((s, k) => broker.ask(k, weight(s), wall(s), () =>
-        launch(s, weight(s), () => { broker.done(k); if (--left === 0) all() })))
+        launch(s, weight(s), () => { broker.done(k); if (--left === 0) liveness() })))
       return
     }
+    let phaseBudget = budget
     const next = () => {
-      if (queue.length === 0 && running.size === 0) return all()
+      if (queue.length === 0 && running.size === 0) {
+        if (later.length === 0) return all()
+        queue.push(...later.splice(0))
+        phaseBudget = cap
+      }
       for (let i = 0; i < queue.length; i++) {
         const s = queue[i], w = weight(s)
-        if (running.size > 0 && (budget <= 1 || load + w > budget + 1e-9)) continue
+        if (running.size > 0 && (budget <= 1 || load + w > phaseBudget + 1e-9)) continue
         queue.splice(i, 1); i--
         launch(s, w, () => next())
         if (budget <= 1) break
@@ -476,7 +507,7 @@ export const runSuite = async ({ root, suite, steps }) => {
       const cpu = Math.round(r.cpu * 10) / 10, wallS = Math.round(r.seconds * 10) / 10
       const cases = m.shardable === true && r.record !== undefined && r.record.seed === "shem" ? { cases: r.record.count, hash: r.record.hash } : m.cases !== undefined ? { cases: m.cases, hash: m.hash } : {}
       entries[s.name] = { oks: typeof m.oks === "number" ? m.oks : r.passed, wall: wallS, cpu, kind: cpu / Math.max(wallS, 0.1) >= 0.5 ? "cpu" : "timer", deadline: m.deadline ?? 204,
-        ...(m.shardable === true ? { shardable: true } : {}), ...cases }
+        ...(m.shardable === true ? { shardable: true } : {}), ...cases, ...(m.phase !== undefined ? { phase: m.phase } : {}) }
     }
     const order = (o, keys) => Object.fromEntries([...keys.filter((k) => k in o), ...Object.keys(o).filter((k) => !keys.includes(k))].map((k) => [k, o[k]]))
     manifest[suite] = order(entries, [...listed, ...steps.map((s) => s.name).filter((k) => !listed.includes(k))])
