@@ -73,3 +73,25 @@ on every runner, and a failure names the widest element.
     each, in 4 modes: headless, headed, and both at background
     priority. The console page never scrolls vertically, so no page
     scrollbar is drawn on it.
+- 2027-01-01: the scrollbar cause is ruled out on CI. CI runs Firefox
+  headless, and headless Playwright Firefox draws no scrollbar, so the
+  20 px there cannot be one (the coordinator's ruling). The prime suspect
+  is now fonts, or some other difference in the runner's environment.
+- 2027-01-01: the lead's reading of the font setup, not verified. The
+  console bundles its faces (`src/web/fonts/`, served at `/fonts/`) with
+  `font-display: swap`. The mono face falls back to
+  `ui-monospace, monospace` until JetBrains Mono loads. The tables and
+  the strip are set in mono, and the column fit measures text with the
+  mono `.cellprobe`. `src/web` has no re-fit on font load: there is no
+  `document.fonts` listener. On a slow runner, a fit measured in the
+  fallback and then drawn in JetBrains Mono after the swap could come
+  out wider than the room. The runner's installed fonts matter only as
+  that fallback. Plan:
+  - Delay `/fonts/` responses in the probe with `page.route` and read the
+    800 path. This can be reproduced deterministically with no change to
+    the runner.
+  - Force the fallback faces the macos-15-intel image has: its software
+    list, or one CI step with `system_profiler SPFontsDataType`.
+  - If the delayed font reproduces it, the fix is in the product (re-fit
+    when the faces load), with the delayed-font walk as its fail-first
+    test.
