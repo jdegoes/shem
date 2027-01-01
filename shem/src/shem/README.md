@@ -3592,7 +3592,11 @@ shem skill --path                              # the skill for coding agents' fo
   '/?q=type%3Aorder&connection=local'`), `:views` names them, and a
   view's name (or `:view orders`) opens it. They are kept in the web
   console's `console-views.json`, so a view saved on one host opens on
-  the other.
+  the other. Both hosts read each type on its own (ticket 520): a type
+  the server can't list is named above the other types' rows in Shem's
+  words (`support is not served here: no actor "support"`), its
+  sidebar count and the total read `—`, and the list fails whole only
+  when no type can be read.
   Events (ticket 221, C10; `/events`, `:events`, the sidebar's entry)
   is the live tail of every actor: time, actor, wire (init, invoke,
   call, element, end), method, handle and end, newest first. It keeps

@@ -14,6 +14,7 @@ import { Locator, TestHost } from "effect/ui/testing"
 import * as ShemClient from "../../src/core/client.ts"
 import { copy } from "../../src/core/copy.ts"
 import type { ConnectionInfo } from "../../src/core/domain.ts"
+import { ActorCounts, type Counts, sidebarOf } from "../../src/core/frame.ts"
 import { Screen } from "../../src/core/screen.ts"
 import { actorsScreen } from "../../src/core/screens.ts"
 import { coreLayer } from "../../src/core/services.ts"
@@ -155,6 +156,51 @@ describe("the Actors list over shem dev and the web backend", () => {
     it.todo("all matching: a bulk acts on every actor the query matches, run by the provider (lands with #251)")
     it.todo("status: each row's status and version, with the code revision (lands with #250)")
   })
+})
+
+// ---------------------------------------------------------------- a type the server lacks (ticket 520)
+
+describe("a connection with a type the server lacks (ticket 520)", () => {
+  // (the connection names one type more than the shop serves: each other type's actors and counts are still read)
+  const LACKED = "support"
+  let behind: Running
+  beforeAll(async () => {
+    behind = await start({ url: dev.url, types: [...dev.types, LACKED], headers: dev.headers, port: 0, provider: "sqlite", name: "lacking" })
+  }, 60_000)
+  afterAll(async () => { await behind?.close() })
+
+  it.live("the list shows every other type's actors, and names the type the server lacks as not served", () =>
+    Effect.gen(function*() {
+      const { connection } = yield* Effect.promise(() => session(behind))
+      assert.include(connection.types, LACKED)
+      const play = yield* mount("ActorList", { rows: "500", provider: "sqlite" })
+      const want: Array<string> = []
+      for (const type of dev.types) want.push(...yield* Effect.promise(() => actorsOf(dev, type)))
+      const { model } = yield* until(() => read(play), (r) => r.model.loaded === true, "the list read")
+      assert.isNull(model.error, "no whole-list failure")
+      assert.sameMembers(model.rows.map((r: { type: string; key: string }) => `${r.type}/${r.key}`), want, "every actor of the types served")
+      assert.deepStrictEqual(Object.keys(model.unread ?? {}), [LACKED])
+      assert.include(model.unread[LACKED], LACKED, "the server's own words, which name the type")
+      const { screen } = read(play)
+      // (the bare view prints its model: the web page's line is the walk's to check, actors-list.walk.ts)
+      assert.strictEqual(screen.unread, copy.list.unread([[LACKED, model.unread[LACKED]]]))
+    }).pipe(Effect.provide(layerThrough(behind)), Effect.scoped), 90_000)
+
+  it.live("the counts count every other type, and the lacked type's count is — with why", () =>
+    Effect.gen(function*() {
+      const counts: Counts = yield* Effect.gen(function*() { return yield* ((yield* ActorCounts) as any)({ generation: 0 }) }).pipe(
+        Effect.provide(ActorCounts.layer.pipe(Layer.provideMerge(layerThrough(behind))))) as Effect.Effect<any>
+      for (const type of dev.types)
+        assert.strictEqual(counts.byType[type], (yield* Effect.promise(() => actorsOf(dev, type))).length, `${type}'s count`)
+      assert.deepStrictEqual(Object.keys(counts.unread ?? {}), [LACKED])
+      assert.include(counts.unread![LACKED]!, LACKED, "the server's own words, which name the type")
+      const side = sidebarOf({ types: [...dev.types, LACKED], counts, jobs: { served: false }, current: { view: "actors" } })
+      const entry = (type: string) => side.find((e) => e.id === `type:${type}`)!
+      for (const type of dev.types) assert.match(entry(type).badge!, /^\d+$/, `${type}'s count is shown`)
+      assert.strictEqual(entry(LACKED).badge, copy.none)
+      assert.strictEqual(entry(LACKED).note, copy.frame.sidebar.notServed)
+      assert.strictEqual(side.find((e) => e.id === "actors")!.badge, copy.none, "no total, which would leave the type out")
+    }).pipe(Effect.scoped), 90_000)
 })
 
 // ---------------------------------------------------------------- the cost notice on a Cloudflare form

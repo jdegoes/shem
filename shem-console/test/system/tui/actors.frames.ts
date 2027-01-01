@@ -38,6 +38,18 @@ const query = (f: any, text: string) => Effect.gen(function*() {
   yield* f.press("RETURN")
 })
 
+test("a type the server lacks (ticket 520): the others' rows drawn, it named as not served, at 80×24 and 120×30", async () => {
+  for (const [width, height] of [[80, 24], [120, 30]] as const) {
+    const lacking: ConnectionInfo = { ...local(), types: [...fx.dev.types, "support"] }
+    const frame = await run(clientLayer({ url: fx.dev.url, types: lacking.types, headers: fx.dev.headers, provider: "sqlite" }), Effect.gen(function*() {
+      const f = yield* mountFrames({ width, height, start: [Screen.Actors({})], connection: lacking })
+      return yield* f.until((s) => /order\s/.test(s) && flat(s).includes("support is not served"), "the rows and the lacked type's line")
+    }))
+    assert.ok(!flat(frame).includes(`${copy.failed("")}no actor`), `no whole-list failure at ${width}:\n${frame}`)
+    assert.ok(panel(frame).some((r) => r.includes("support is not served here")), `the line in the list's panel at ${width}:\n${frame}`)
+  }
+}, 120_000)
+
 for (const [width, height] of [[80, 24], [120, 30], [140, 40]] as const)
   test(`the list at ${width}×${height}: the columns that fit, the status always among them, the rest named`, async () => {
     const frame = await run(fx.layer, Effect.gen(function*() {

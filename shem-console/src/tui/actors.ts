@@ -129,6 +129,8 @@ export const listLines = (input: ListInput): { readonly lines: ReadonlyArray<Lin
   }
   const word = s.note ?? s.stale ?? (s.banner === null ? null : `${s.banner} (n)`)
   add(top, { key: "status", text: spread(word === null ? s.count : `${word}   ${s.count}`, s.sortedBy, w), role: s.note !== null || s.stale !== null ? "caution" : s.banner !== null ? "live" : "dim" })
+  // (ticket 520: a type the read could not list, named with the server's words, on its own line above the rows)
+  if (s.unread !== null) add(top, { key: "unread", text: `  ${s.unread}`, role: "caution" })
   if (s.placeholder !== null) {
     const body: Array<Line> = []
     // (a refused listing says why in the provider's own words, and where to list instead: Golem past its cap answers

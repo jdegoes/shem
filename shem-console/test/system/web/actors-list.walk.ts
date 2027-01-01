@@ -13,7 +13,7 @@ import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { startStub, type Stub, tableOf } from "../../fixture/capability-stub.ts"
 import { boxesOf, browserName, overlapsOf, pastOf, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
-let servers: Servers, stub: Stub, withCf: Servers, cfConsole: WebConsole
+let servers: Servers, stub: Stub, withCf: Servers, cfConsole: WebConsole, sqliteStub: Stub, withLack: Servers, lackConsole: WebConsole
 beforeAll(async () => {
   servers = await startServers()
   // (a second console over the same app: its own connection, and a Cloudflare form of it behind the stub)
@@ -22,8 +22,16 @@ beforeAll(async () => {
     env: { SHEM_CONSOLE_CONNECTIONS: JSON.stringify([{ name: "cf", url: stub.url, types: ["counter", "cart"], provider: "cloudflare" }]) }
   })
   withCf = { dev: servers.dev, web: cfConsole, stop: async () => { await cfConsole.stop() } }
+  // (ticket 520: a third over the same app, whose connection names a type the app lacks, as the coordinator's did)
+  sqliteStub = await startStub(tableOf("shem-sqlite"), servers.dev.url, servers.dev.headers)
+  lackConsole = await startWebConsole(servers.dev, {
+    env: { SHEM_CONSOLE_CONNECTIONS: JSON.stringify([{ name: "lacking", url: sqliteStub.url, types: ["counter", "cart", "support"], provider: "sqlite" }]) }
+  })
+  withLack = { dev: servers.dev, web: lackConsole, stop: async () => { await lackConsole.stop() } }
 }, 180_000)
-afterAll(async () => { await cfConsole?.stop(); await stub?.close(); await servers?.stop() }, 60_000)
+afterAll(async () => {
+  await lackConsole?.stop(); await sqliteStub?.close(); await cfConsole?.stop(); await stub?.close(); await servers?.stop()
+}, 60_000)
 
 const L = copy.web.list, V = copy.web.views
 const settle = (walk: Walk) => walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 150))))
@@ -135,6 +143,31 @@ describe("the Actors screen, keyboard only", () => {
       // the sidebar's counts read nothing on their own here
       const actors = walk.page.locator('[data-entry="actors"]')
       assert.include(await actors.textContent(), copy.none)
+    } finally { await walk.close() }
+  }, 240_000)
+
+  it("a type the server lacks (ticket 520): the others' actors and counts shown, it named as not served", async () => {
+    const walk = await startWalk({ servers: withLack })
+    try {
+      await walk.page.goto(`${lackConsole.origin}/?connection=lacking`)
+      await loaded(walk, 5)
+      const unread = list(walk).locator('[data-part="unread"]')
+      await unread.waitFor()
+      const said = await unread.textContent() ?? ""
+      assert.match(said, /^support is not served here: .*support/, "named, with the server's words")
+      assert.strictEqual(await list(walk).locator('[data-row^="support"]').count(), 0)
+      // the sidebar: each other type's count, the lacked one's "—" marked not served, and no total
+      const count = (id: string) => walk.page.locator(`[data-entry="${id}"] .count`)
+      await walk.page.waitForFunction(() => /^\d+$/.test(document.querySelector('[data-entry="type:counter"] .count')?.textContent ?? ""))
+      for (const type of ["counter", "cart"]) assert.match(await count(`type:${type}`).textContent() ?? "", /^\d+$/, `${type}'s count`)
+      assert.strictEqual(await count("type:support").textContent(), copy.none)
+      assert.include(await walk.page.locator('[data-entry="type:support"]').textContent(), copy.frame.sidebar.notServed)
+      assert.strictEqual(await count("actors").textContent(), copy.none)
+      // the lacked type's own list: no rows, its line in their place
+      await activate(walk, walk.page.locator('[data-entry="type:support"] a'))
+      // (in the list shown: the all-types list, hidden now, still holds its own line)
+      await list(walk).getByText(said, { exact: true }).waitFor()
+      assert.strictEqual(await list(walk).locator('[data-part="unread"]').count(), 0, "said once, in place of the rows")
     } finally { await walk.close() }
   }, 240_000)
 })

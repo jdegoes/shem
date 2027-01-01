@@ -202,7 +202,10 @@ export const copy = {
     compareOneType: "d compares two actors of one type",
     noRow: "no row is focused here",
     notAPath: (path: string) => `${path} is no state path: write state.<path>`,
-    byHand: "reads again by hand here: R"
+    byHand: "reads again by hand here: R",
+    /** The types whose listing failed while the others' read (ticket 520), each with the server's own words. */
+    unread: (types: ReadonlyArray<readonly [type: string, message: string]>) =>
+      types.map(([type, message]) => `${type} is not served here: ${message}`).join(" · ")
   },
   detail: {
     loading: "Loading the actor…",

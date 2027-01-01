@@ -4,7 +4,7 @@
 // `Story.check` (a short budget under npm test, the full one under npm run properties) that rows created while the
 // cursor has moved wait behind "N new · show", whatever the view does meanwhile (decision 757).
 import { assert, describe, it } from "@effect/vitest"
-import { Arbitrary, Effect, Schema } from "effect"
+import { Arbitrary, Effect, Layer, Schema } from "effect"
 import { Story } from "effect/ui/testing"
 import {
   ActorListLogic, ActorListMessage, focused, InspectRows, LoadActors, MAX_ROWS, PAGE_ROWS, visible
@@ -14,7 +14,11 @@ import { linkOf } from "../../src/core/routes.ts"
 import { CopyMessage, CopyText, SaveView, ViewsMessage } from "../../src/core/saved-views.ts"
 import { Screen } from "../../src/core/screen.ts"
 import { actorsScreen, besideHeads, fitHeads, HEAD_PAD, hiddenNote, TYPE_WANT_MAX, typeWant } from "../../src/core/screens.ts"
-import { PAGE_CLASSES, pageOf, row } from "./harness.ts"
+import { ShemClient } from "../../src/core/client.ts"
+import { ShemError } from "../../src/core/domain.ts"
+import { ActorCounts, type Counts, countWord, sidebarOf } from "../../src/core/frame.ts"
+import { typesCard } from "../../src/core/overview.ts"
+import { clientOf, PAGE_CLASSES, pageOf, row } from "./harness.ts"
 import { worldLayer } from "./harness.ts"
 
 const FULL = process.env.SHEM_CONSOLE_FULL === "1"
@@ -332,4 +336,79 @@ describe("the Actors list: new rows wait", () => {
     }).pipe(Effect.andThen(Effect.sync(() => {
       for (const k of KINDS) assert.isTrue(seen.has(k), `the message class ${k} was never generated`)
     }))))
+})
+
+describe("a type the server lacks (ticket 520): the list and the counts degrade per type", () => {
+  const rows = [row("cart", "create:a", t(3)), row("order", "create:b", t(2))]
+  const NO_SUPPORT = 'no actor "support"'
+  /** The world's client, but `lacked` answers 404 with the server's words. */
+  const lacking = (types: ReadonlyArray<string>, lacked: ReadonlyArray<string>) => {
+    const base = clientOf({ types, rows })
+    return Layer.succeed(ShemClient, {
+      ...base,
+      actors: (type, page) => lacked.includes(type)
+        ? Effect.fail(new ShemError({ kind: "not-found", status: 404, message: `no actor "${type}"` }))
+        : base.actors(type, page)
+    })
+  }
+  const load = (types: ReadonlyArray<string>, lacked: ReadonlyArray<string>) =>
+    Effect.gen(function*() { return yield* ((yield* LoadActors) as any)({ limit: 100 }) }).pipe(
+      Effect.provide(LoadActors.layer.pipe(Layer.provide(lacking(types, lacked)))), Effect.scoped) as Effect.Effect<any>
+  const count = (types: ReadonlyArray<string>, lacked: ReadonlyArray<string>) =>
+    Effect.gen(function*() { return yield* ((yield* ActorCounts) as any)({ generation: 0 }) }).pipe(
+      Effect.provide(ActorCounts.layer.pipe(Layer.provide(lacking(types, lacked)))), Effect.scoped, Effect.result) as Effect.Effect<any>
+
+  it.effect("LoadActors lists every other type, and names the lacked one with the server's words", () =>
+    Effect.gen(function*() {
+      const got = yield* load(["cart", "support", "order"], ["support"])
+      assert.strictEqual(got._tag, "LoadedActors")
+      assert.deepStrictEqual(got.rows.map((r: { key: string }) => r.key).sort(), ["create:a", "create:b"])
+      assert.deepStrictEqual(got.unread, { support: NO_SUPPORT })
+      const all = yield* load(["cart", "order"], [])
+      assert.isUndefined(all.unread, "none lacked: none named")
+    }))
+
+  it.effect("where every type fails, the list fails whole, as before", () =>
+    Effect.gen(function*() {
+      const got = yield* load(["support"], ["support"])
+      assert.strictEqual(got._tag, "FailedLoad")
+      assert.strictEqual(got.message, NO_SUPPORT)
+    }))
+
+  it.effect("the screen names the lacked type above the others' rows, and in their place on its own list", () =>
+    Effect.gen(function*() {
+      const s = yield* Story.make(ActorListLogic, props)
+      s.expectExact(LoadActors)
+      s.resolve(LoadActors, ActorListMessage.LoadedActors({ rows: three, unread: { support: NO_SUPPORT } }))
+      const screen = actorsScreen(s.model, NOW)
+      assert.strictEqual(screen.unread, copy.list.unread([["support", NO_SUPPORT]]))
+      assert.strictEqual(screen.unread, `support is not served here: ${NO_SUPPORT}`)
+      assert.isNull(screen.placeholder)
+      assert.strictEqual(screen.table.total, 3, "every other type's rows")
+      const only = actorsScreen({ ...s.model, only: "support", rows: [] }, NOW)
+      assert.strictEqual(only.placeholder, copy.list.unread([["support", NO_SUPPORT]]), "its own list: the line in place of the rows")
+      assert.isNull(only.unread, "said once")
+      assert.isNull(actorsScreen({ ...s.model, only: "cart" }, NOW).unread, "another type's own list says nothing of it")
+    }))
+
+  it.effect("ActorCounts counts every other type; the lacked one is — marked not served, and no total is said", () =>
+    Effect.gen(function*() {
+      const got = yield* count(["cart", "support", "order"], ["support"])
+      assert.strictEqual(got._tag, "Success")
+      const c: Counts = got.success
+      assert.deepStrictEqual(c.byType, { cart: 1, order: 1 })
+      assert.deepStrictEqual(c.unread, { support: NO_SUPPORT })
+      assert.strictEqual(countWord(c, "cart"), "1")
+      assert.strictEqual(countWord(c, "support"), copy.none)
+      assert.strictEqual(countWord(c, null), copy.none, "a total would leave the type out")
+      const side = sidebarOf({ types: ["cart", "support", "order"], counts: c, jobs: { served: false }, current: { view: "overview" } })
+      assert.deepStrictEqual(side.filter((e) => e.sub).map((e) => [e.label, e.badge, e.note]),
+        [["cart", "1", null], ["support", copy.none, copy.frame.sidebar.notServed], ["order", "1", null]])
+      const card = typesCard(["cart", "support", "order"], c)
+      assert.deepStrictEqual(card.rows, [{ type: "cart", count: "1" }, { type: "support", count: copy.none }, { type: "order", count: "1" }])
+      assert.strictEqual(card.note, copy.list.unread([["support", NO_SUPPORT]]))
+      const whole = yield* count(["support"], ["support"])
+      assert.strictEqual(whole._tag, "Failure", "every type failed: the counts fail, as before")
+      assert.strictEqual(whole.failure, NO_SUPPORT)
+    }))
 })

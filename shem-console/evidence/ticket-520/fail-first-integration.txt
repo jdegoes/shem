@@ -1,0 +1,73 @@
+[run] changed since origin/main (merge base 70768d47f): 1 file
+[run] changed: 1 file of the console changed: test/integration/actors-list.test.ts
+[run] changed: runs integration: vitest relates 1 integration file (test/integration/actors-list.test.ts)
+[run] build: started (pid 3412)
+[shem-build] /private/tmp/claude-501/s/742072574082/scratchpad/wt520/code/shem: dist/ is current
+
+> shem-console@0.1.0 reinstall
+> node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf "${npm_config_local_prefix:?}/node_modules/shem" && npm install --silent'
+
+[run] build: passed in 8 s
+[run] integration: started (pid 4492)
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/wt520/code/shem-console
+
+stderr | test/integration/actors-list.test.ts > a connection with a type the server lacks (ticket 520) > the list shows every other type's actors, and names the type the server lacks as not served
+---- the server's log, kept for the list shows every other type's actors, and names the type the server lacks as not served:
+shem: serving ./test/fixture/shop/app.ts at http://127.0.0.1:51142 on sqlite /Users/john/.tmp/shem-console-dev-MZQSzM/store.db (Ctrl-C stops)
+shem: reloaded in 0.8 s
+shem: reloaded in 0.8 s
+
+
+stderr | test/integration/actors-list.test.ts > a connection with a type the server lacks (ticket 520) > the counts count every other type, and the lacked type's count is — with why
+---- the server's log, kept for the counts count every other type, and the lacked type's count is — with why:
+shem: serving ./test/fixture/shop/app.ts at http://127.0.0.1:51142 on sqlite /Users/john/.tmp/shem-console-dev-MZQSzM/store.db (Ctrl-C stops)
+shem: reloaded in 0.8 s
+shem: reloaded in 0.8 s
+
+
+ ❯ |integration| test/integration/actors-list.test.ts (10 tests | 2 failed | 1 skipped | 2 todo) 7835ms
+   ❯ a connection with a type the server lacks (ticket 520) (2)
+     × the list shows every other type's actors, and names the type the server lacks as not served 1313ms
+     × the counts count every other type, and the lacked type's count is — with why 16ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |integration| test/integration/actors-list.test.ts > a connection with a type the server lacks (ticket 520) > the list shows every other type's actors, and names the type the server lacks as not served
+AssertionError: no whole-list failure: expected 'no actor "support"' to equal null
+
+- Expected:
+null
+
++ Received:
+"no actor \"support\""
+
+ ❯ test/integration/actors-list.test.ts:180:14
+    178|       for (const type of dev.types) want.push(...yield* Effect.promise…
+    179|       const { model } = yield* until(() => read(play), (r) => r.model.…
+    180|       assert.isNull(model.error, "no whole-list failure")
+       |              ^
+    181|       assert.sameMembers(model.rows.map((r: { type: string; key: strin…
+    182|     }).pipe(Effect.provide(layerThrough(behind)), Effect.scoped), 90_0…
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1617:28
+ ❯ FiberImpl.succeedWith node_modules/effect/src/internal/effect.ts:826:30
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1618:38
+ ❯ FiberImpl.succeedWith node_modules/effect/src/internal/effect.ts:826:30
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1618:38
+ ❯ FiberImpl.succeedWith node_modules/effect/src/internal/effect.ts:826:30
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1618:38
+ ❯ FiberImpl.succeedWith node_modules/effect/src/internal/effect.ts:826:30
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  |integration| test/integration/actors-list.test.ts > a connection with a type the server lacks (ticket 520) > the counts count every other type, and the lacked type's count is — with why
+Error: no actor "support"
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 5 passed | 1 skipped | 2 todo (10)
+   Start at  17:19:53
+   Duration  8.28s (tests 96%, import 3%, transform 1%)
+
+[run] stopped at the integration tier: it failed (1) after 9 s

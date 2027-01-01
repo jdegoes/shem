@@ -233,7 +233,13 @@ export const typesCard = (types: ReadonlyArray<string>, counts: Counts | "loadin
   if (counts === "failed") return { ...base, note: O.types.failed(failure ?? copy.none), tone: "rose", rows: [] }
   if (counts.unsupported !== null) return { ...base, note: O.types.unsupported(counts.unsupported), tone: "gold", rows: types.map((type) => ({ type, count: copy.none })) }
   if (counts.capped) return { ...base, note: O.types.capped, tone: "gold", rows: types.map((type) => ({ type, count: copy.none })) }
-  return { ...base, note: null, tone: null, rows: types.map((type) => ({ type, count: String(counts.byType[type] ?? 0) })) }
+  // (ticket 520: a type whose listing failed while the others' counted is "—", named with the server's words)
+  const unread = counts.unread ?? {}
+  const lacked = types.filter((type) => type in unread)
+  return {
+    ...base, note: lacked.length === 0 ? null : copy.list.unread(lacked.map((type) => [type, unread[type]!] as const)), tone: lacked.length === 0 ? null : "gold",
+    rows: types.map((type) => ({ type, count: type in unread ? copy.none : String(counts.byType[type] ?? 0) }))
+  }
 }
 
 export const overviewScreen = (input: {
@@ -247,7 +253,7 @@ export const overviewScreen = (input: {
   const ours = model.connection === props.connection
   const c: Counts | "loading" | "failed" = ours ? counts : "loading"
   const types = typesCard(props.types, c, input.failure)
-  const total = typeof c === "object" && c.unsupported === null && !c.capped ? Object.values(c.byType).reduce((a, b) => a + b, 0) : null
+  const total = typeof c === "object" && c.unsupported === null && !c.capped && Object.keys(c.unread ?? {}).length === 0 ? Object.values(c.byType).reduce((a, b) => a + b, 0) : null
   const defects = ours ? model.defects : []
   return {
     headline: O.headline(total === null ? copy.none : String(total), props.connection),

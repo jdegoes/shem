@@ -45,9 +45,14 @@ export type WriteAction = typeof WriteAction.Type
 export const Detail = Schema.Struct({ state: Schema.Json, mode: Schema.NullOr(Schema.String) })
 export type Detail = typeof Detail.Type
 
+/** Each type whose listing failed while the others' read, with the server's words (ticket 520): a type that fails
+ *  never hides another type's actors. */
+export const Unread = Schema.Record(Schema.String, Schema.String)
+export type Unread = typeof Unread.Type
+
 export const ActorListMessage = UiSchema.TaggedEnum({
   RequestedLoad: {},
-  LoadedActors: { rows: Schema.Array(ActorRow), more: Schema.optional(Schema.Boolean) },
+  LoadedActors: { rows: Schema.Array(ActorRow), more: Schema.optional(Schema.Boolean), unread: Schema.optional(Unread) },
   FailedLoad: { message: Schema.String },
   ArrivedActors: { rows: Schema.Array(ActorRow) },
   MovedCursor: { by: Schema.Number },
@@ -108,6 +113,8 @@ export const ActorListModel = Schema.Struct({
   cursor: Schema.NullOr(Schema.Struct({ type: Schema.String, key: Schema.String })),
   loaded: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
+  /** The types the last read could not list, each with the server's words (ticket 520); absent or empty: none. */
+  unread: Schema.optional(Unread),
   viewport: Schema.Number,
   /** The one type shown (the sidebar's type beneath Actors), else every type. */
   only: Schema.optional(Schema.String),
@@ -151,19 +158,29 @@ export class LoadActors extends Command.Service<LoadActors>()("shem-console/Load
       Effect.gen(function*() {
         const most = Math.min(MAX_ROWS, limit ?? MAX_ROWS)
         const rows: Array<ActorRow> = []
-        let more = false
+        const unread: Record<string, string> = {}
+        let more = false, first: ShemError | undefined
         for (const type of client.connection.types) {
           if (rows.length >= most) { more = true; break }
-          let after: string | null = null
-          do {
-            const page: ActorPage = yield* client.actors(type, { limit: Math.min(PAGE, most - rows.length), after })
-            for (const a of page.actors) rows.push({ type, ...a })
-            after = page.next
-          } while (after !== null && rows.length < most)
-          if (after !== null) more = true
+          // (ticket 520: each type is read on its own, and one that fails is named with the server's words, never
+          //  hiding another type's actors; only a read where every type failed fails the list)
+          const read = yield* Effect.gen(function*() {
+            const mine: Array<ActorRow> = []
+            let after: string | null = null
+            do {
+              const page: ActorPage = yield* client.actors(type, { limit: Math.min(PAGE, most - rows.length - mine.length), after })
+              for (const a of page.actors) mine.push({ type, ...a })
+              after = page.next
+            } while (after !== null && rows.length + mine.length < most)
+            return { mine, more: after !== null }
+          }).pipe(Effect.result)
+          if (read._tag === "Failure") { unread[type] = read.failure.message; first ??= read.failure; continue }
+          rows.push(...read.success.mine)
+          if (read.success.more) more = true
         }
-        return ActorListMessage.LoadedActors({ rows, more })
-      }).pipe(Effect.catch((e: ShemError) => Effect.succeed(ActorListMessage.FailedLoad({ message: e.message }))))
+        if (first !== undefined && Object.keys(unread).length === client.connection.types.length) return ActorListMessage.FailedLoad({ message: first.message })
+        return ActorListMessage.LoadedActors({ rows, more, ...(Object.keys(unread).length === 0 ? {} : { unread }) })
+      })
   }))
 }
 
@@ -332,6 +349,11 @@ export const actorListInit = (viewport = 20, only?: string, view?: ListView, pro
 const shownOf = (model: ActorListModel, rows: ReadonlyArray<ActorRow>): ReadonlyArray<ActorRow> =>
   model.only === undefined ? rows : rows.filter((r) => r.type === model.only)
 
+/** The types the list shows that its last read could not list, in the connection's order of reading, each with the
+ *  server's words (ticket 520): only the one type shown, where the list shows one. */
+export const unreadOf = (model: ActorListModel): ReadonlyArray<readonly [type: string, message: string]> =>
+  Object.entries(model.unread ?? {}).filter(([type]) => model.only === undefined || type === model.only)
+
 const toggled = (marked: ReadonlyArray<ActorId>, a: ActorId): ReadonlyArray<ActorId> =>
   marked.some((m) => same(m, a)) ? marked.filter((m) => !same(m, a)) : [...marked, { type: a.type, key: a.key }]
 
@@ -356,7 +378,7 @@ export const reduce = (model: ActorListModel, message: ActorListMessage): ActorL
         // (arrivals heard before the first page are pending only if the page does not have them)
         const shown = new Set(rows.map(idOf))
         const pending = m.pending.filter((r) => !shown.has(idOf(r)))
-        return kept({ ...m, rows, pending, loaded: true, error: null, more: message.more ?? false })
+        return kept({ ...m, rows, pending, loaded: true, error: null, unread: message.unread ?? {}, more: message.more ?? false })
       }
       // (a reload: rows already shown are updated where they are; new ones wait)
       const page = unique(message.rows)
@@ -364,7 +386,7 @@ export const reduce = (model: ActorListModel, message: ActorListMessage): ActorL
       const rows = m.rows.map((r) => byId.get(idOf(r)) ?? r)
       const known = new Set([...m.rows, ...m.pending].map(idOf))
       const fresh = page.filter((r) => !known.has(idOf(r)))
-      return kept({ ...m, rows, pending: [...m.pending, ...fresh], error: null, more: message.more ?? false })
+      return kept({ ...m, rows, pending: [...m.pending, ...fresh], error: null, unread: message.unread ?? {}, more: message.more ?? false })
     }
     case "FailedLoad":
       return { ...m, loaded: true, error: message.message }

@@ -5,7 +5,7 @@
  */
 import type { AsyncResult } from "effect/reactivity"
 import type { ConnectionState } from "./atoms.ts"
-import { cursorIndex, type ActorListModel, idOf, listViewOf, visible, inspectsHere, needsDetail, WriteAction } from "./actor-list.ts"
+import { cursorIndex, type ActorListModel, idOf, listViewOf, visible, inspectsHere, needsDetail, unreadOf, WriteAction } from "./actor-list.ts"
 import { costOf } from "./cost.ts"
 import { parse, runnable, needs, whereNote } from "./query.ts"
 import { DEFAULT_SORT, type SortColumn } from "./screen.ts"
@@ -67,6 +67,8 @@ export interface ListScreen {
   readonly placeholder: string | null
   /** A reload that failed while rows were shown: what failed, above the rows kept (stale). */
   readonly stale: string | null
+  /** The types the read could not list while the others' read, each with the server's words (ticket 520). */
+  readonly unread: string | null
   readonly count: string
 }
 
@@ -82,14 +84,18 @@ export const listScreen = (model: ActorListModel, now: number): ListScreen => {
   }))
   // (a reload that failed keeps the rows it had, stale, with the failure in the banner: ticket 336)
   const stale = model.error !== null && model.rows.length > 0
+  // (ticket 520: a type the read could not list is named, with the server's words, above the other types' rows, or
+  //  in place of the rows where none was read)
+  const lacked = unreadOf(model), unread = lacked.length === 0 ? null : copy.list.unread(lacked)
   const placeholder = model.error !== null && !stale ? copy.failed(model.error)
     : !model.loaded ? copy.list.loading
-    : model.rows.length === 0 ? copy.list.empty
+    : model.rows.length === 0 ? unread ?? copy.list.empty
     : null
   return {
     table: { columns: copy.list.columns, rows, start, total: shown.length },
     banner: model.pending.length === 0 ? null : copy.list.newRows(model.pending.length),
     stale: stale ? copy.failed(model.error!) : null,
+    unread: placeholder === unread ? null : unread,
     placeholder,
     count: copy.list.count(rows.length, shown.length)
   }
@@ -232,6 +238,8 @@ export interface ActorsScreen {
   readonly placeholder: string | null
   /** A reload that failed while rows were shown (ticket 336). */
   readonly stale: string | null
+  /** The types the read could not list while the others' read (ticket 520). */
+  readonly unread: string | null
   readonly count: string
   /** What no connection serves yet (status, version, open receipts), said once over the table. */
   readonly notServed: string
@@ -335,6 +343,7 @@ export const actorsScreen = (model: ActorListModel, now: number): ActorsScreen =
     banner: base.banner,
     placeholder: gate !== "open" ? null : base.placeholder ?? (shown.length === 0 && base.stale === null ? copy.query.empty : null),
     stale: gate !== "open" ? null : base.stale,
+    unread: gate !== "open" ? null : base.unread,
     count: base.count,
     notServed: copy.list.notServed,
     sortedBy: copy.list.sortedBy(H[sort.by === "activity" ? "activity" : sort.by].toLowerCase(), sort.desc),

@@ -1311,6 +1311,14 @@ receipts read "not served" until Shem serves them. Beside an open
 actor, the list keeps the mark, type, key, turn and state columns, and
 the column it is sorted by.
 
+Each type is read on its own, so a type the server can't list hides
+no other type's actors. If the connection names a type the application
+lacks, the list shows the other types' rows and names the missing one
+in Shem's words: `support is not served here: no actor "support"`. Its
+sidebar count reads "—", marked "not served". The total reads "—"
+too, since it would leave that type out. The list fails as a whole
+only when no type can be read.
+
 In a narrow window the list never scrolls sideways. Each column is as
 wide as its header (with its sort arrow, and a state column's remove
 button) or its cells, whichever is wider, so no header is cut. It

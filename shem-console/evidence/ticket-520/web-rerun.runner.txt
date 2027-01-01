@@ -1,0 +1,10 @@
+[run] changed since origin/main (merge base 7e0055404): 19 files
+[run] changed: 12 files of the console changed: src/core/actor-list.ts, src/core/copy.ts, src/core/frame.ts, src/core/overview.ts and 8 more
+[run] changed: the web console's process changed: every test that spawns it (test/fixture/console.ts) is related too
+[run] changed: runs web: vitest relates 30 web files (test/system/web/actor-detail.walk.ts, test/system/web/actor-tabs.walk.ts, test/system/web/actors-counts-shop.walk.ts, test/system/web/actors-list.walk.ts, test/system/web/backend.walk.ts, test/system/web/connect.walk.ts, test/system/web/core-live-data.walk.ts, test/system/web/core-query.walk.ts, test/system/web/core-routes.walk.ts, test/system/web/deploys.walk.ts, test/system/web/detail-fit.walk.ts, test/system/web/dialog-frame.walk.ts, test/system/web/dialog-reason.walk.ts, test/system/web/events-shop.walk.ts, test/system/web/events.walk.ts, test/system/web/first-slice.walk.ts, test/system/web/fixture.walk.ts, test/system/web/frame.walk.ts, test/system/web/harness.walk.ts, test/system/web/invocations-layout.walk.ts, test/system/web/invocations.walk.ts, test/system/web/invoke.walk.ts, test/system/web/key-hints.walk.ts, test/system/web/loading.walk.ts, test/system/web/overview.walk.ts, test/system/web/reach.walk.ts, test/system/web/shop.walk.ts, test/system/web/status-settled.walk.ts, test/system/web/table-heads-shop.walk.ts, test/system/web/walk.walk.ts)
+[run] waiting for the test lock: pid 25701 holds it (test of shem-console), queued first come, first served
+[run] build: started (pid 17804)
+[run] build: passed in 29 s
+[run] web: started (pid 23451)
+[run] web: passed in 150 s
+[run] every tier chosen passed: web

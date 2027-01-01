@@ -165,7 +165,9 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
           h.p.class("sortedby").children(s.sortedBy)),
         s.banner === null ? null : h.p.attrs({ role: "status" }).class("banner").children(s.banner, " ", h.kbd("n")),
         s.byHand === null ? null : h.p.class("byhand").children(s.byHand),
-        s.stale === null ? null : h.p.attrs({ role: "status" }).class("stale").children(s.stale)),
+        s.stale === null ? null : h.p.attrs({ role: "status" }).class("stale").children(s.stale),
+        // (ticket 520: a type the read could not list, named with the server's words, above the others' rows)
+        s.unread === null ? null : h.p.attrs({ role: "status", "data-part": "unread" }).class("stale").children(s.unread)),
       h.p.class("notserved").children(s.notServed),
       // (ticket 415: the column field, the bulk bar and the note above the table, so the rows fill the card below
       //  them and a scroll never hides them; the next page's cue ends the rows)

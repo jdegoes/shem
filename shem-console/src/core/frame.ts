@@ -172,6 +172,9 @@ export const Counts = Schema.Struct({
   byType: Schema.Record(Schema.String, Schema.Int),
   capped: Schema.Boolean,
   unsupported: Schema.NullOr(Schema.String),
+  /** Each type whose listing failed while the others' counted, with the server's words (ticket 520): its count is
+   *  "—", and no total is said. */
+  unread: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   /** When they were read, in ms since the epoch: the age the sidebar says where no stream keeps them current
    *  (ticket 432, decision 1136). */
   countedAt: Schema.optional(Schema.Number)
@@ -196,19 +199,27 @@ export class ActorCounts extends Query.Service<ActorCounts>()("shem-console/Acto
     const cost = costOf("counts", { provider: client.connection.provider ?? "unknown", types: client.connection.types.length })
     return () => cost.ask ? Effect.succeed({ byType: {}, capped: false, unsupported: cost.note }) : Effect.gen(function*() {
       const byType: Record<string, number> = {}
-      let total = 0, capped = false
+      const unread: Record<string, string> = {}
+      let total = 0, capped = false, first: ShemError | undefined
       for (const type of client.connection.types) {
-        let after: string | null = null, n = 0
-        do {
-          const page: ActorPage = yield* client.actors(type, { limit: 1000, after })
-          n += page.actors.length
-          after = page.next
-        } while (after !== null && total + n < MAX_COUNTED)
-        byType[type] = n
-        total += n
-        if (after !== null) { capped = true; break }
+        // (ticket 520: each type is counted on its own; one that fails is named, never hiding the others' counts,
+        //  and only a read where every type failed fails the counts)
+        const counted = yield* Effect.gen(function*() {
+          let after: string | null = null, n = 0
+          do {
+            const page: ActorPage = yield* client.actors(type, { limit: 1000, after })
+            n += page.actors.length
+            after = page.next
+          } while (after !== null && total + n < MAX_COUNTED)
+          return { n, more: after !== null }
+        }).pipe(Effect.result)
+        if (counted._tag === "Failure") { unread[type] = counted.failure.message; first ??= counted.failure; continue }
+        byType[type] = counted.success.n
+        total += counted.success.n
+        if (counted.success.more) { capped = true; break }
       }
-      return { byType, capped, unsupported: null, countedAt: yield* Clock.currentTimeMillis }
+      if (first !== undefined && Object.keys(unread).length === client.connection.types.length) return yield* first
+      return { byType, capped, unsupported: null, ...(Object.keys(unread).length === 0 ? {} : { unread }), countedAt: yield* Clock.currentTimeMillis }
     }).pipe(Effect.catch((e: ShemError) =>
       e.kind === "unsupported" ? Effect.succeed({ byType: {}, capped: false, unsupported: e.message }) : Effect.fail(e.message)))
   }))
@@ -218,8 +229,16 @@ export class ActorCounts extends Query.Service<ActorCounts>()("shem-console/Acto
 export const countWord = (counts: Counts | "loading" | "failed", type: string | null): string => {
   if (counts === "loading") return copy.frame.counting
   if (counts === "failed" || counts.unsupported !== null || counts.capped) return copy.none
+  // (ticket 520: a type not read says "—", and so does the total, which would leave it out)
+  const unread = counts.unread ?? {}
+  if (type === null ? Object.keys(unread).length > 0 : type in unread) return copy.none
   return String(type === null ? Object.values(counts.byType).reduce((a, b) => a + b, 0) : counts.byType[type] ?? 0)
 }
+
+/** Why a type's count is "—" where its listing failed while the others' counted (ticket 520), in brief (the list
+ *  names it with the server's words), else `null`. */
+export const unreadNote = (counts: Counts | "loading" | "failed", type: string): string | null =>
+  typeof counts === "object" && counts.unread?.[type] !== undefined ? copy.frame.sidebar.notServed : null
 
 // ---------------------------------------------------------------- the sidebar
 
@@ -263,7 +282,7 @@ export const sidebarOf = (input: {
     { id: "actors", section: "actors", label: S.actors, badge: countWord(input.counts, null), tone: null, sub: false,
       note: input.countsAge === null || input.countsAge === undefined ? null : copy.frame.countedAgo(Math.max(0, Math.floor(input.countsAge / 1000))), target: { view: "actors" }, current: (cur.view === "actors" && cur.type === undefined) },
     ...input.types.map((type): SidebarEntry => ({
-      id: `type:${type}`, section: "actors", label: type, badge: countWord(input.counts, type), tone: null, sub: true, note: null,
+      id: `type:${type}`, section: "actors", label: type, badge: countWord(input.counts, type), tone: null, sub: true, note: unreadNote(input.counts, type),
       target: { view: "actors", type }, current: cur.view === "actors" && cur.type === type
     })),
     { id: "events", section: "events", label: S.events, badge: null, tone: null, sub: false, note: null, target: { view: "events" }, current: cur.view === "events" },
