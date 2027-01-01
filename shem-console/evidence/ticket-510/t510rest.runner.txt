@@ -1,0 +1,16 @@
+[run] waiting for the test lock: pid 99982 holds it (549 Esc same-task, throttled Chromium and TMPDIR probes), queued first come, first served
+[run] build: started (pid 58452)
+[run] build: passed in 13 s
+[run] unit (full budgets): started (pid 64610)
+[run] unit (full budgets): passed in 6 s
+[run] web timing: started (pid 70710)
+[run] web timing: passed in 25 s
+[run] tui timing: started (pid 10759)
+[run] tui timing: passed in 23 s
+[run] integration (full): started (pid 26029)
+[run] integration (full): passed in 59 s
+[run] golem actor detail: started (pid 58051)
+[run] golem actor detail: passed in 62 s
+[run] web on Cluster: started (pid 69867)
+[run] web on Cluster: passed in 33 s
+[run] every tier passed: unit (full budgets), web timing, tui timing, integration (full), golem actor detail, web on Cluster

@@ -5,6 +5,7 @@
 //
 // --planted: each tier on its planted file only, no build (test/integration/test-run.test.ts).
 // --repeat <tier> <n> [--logs <dir>]: a repeat batch, one tier n times after the build (below).
+// --tiers <names>: only the named tiers, a comma-separated list (ticket 510); with --changed, those of them it reaches.
 // --changed <base>: only the tiers and test files the branch's own change reaches, from its merge base with <base>
 // (tickets 437 and 471, test/changed.mjs), chosen again once the lock is held if the tree moved (decision 1240).
 // $SHEM_CONSOLE_LOCK_DIR: the folder whose lock to take (default: one for the whole machine, test/lock-dir.mjs, so
@@ -20,10 +21,21 @@ import { changedSince, choose, chooseUnderLock, describeChoice, relatedInputs } 
 import { lockDir as lockDirOf } from "./lock-dir.mjs"
 import { dequeue, enqueue, headOf } from "./lock-queue.mjs"
 import { relatedFiles } from "./related.mjs"
-import { BUILD, PROPERTIES, TEST } from "./tiers.mjs"
+import { BUILD, PROPERTIES, selectTiers, TEST } from "./tiers.mjs"
 
 const PACKAGE = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const properties = process.argv.includes("--properties"), planted = process.argv.includes("--planted")
+// (--tiers <names>, ticket 510: only the named tiers of the run, in their order, a comma-separated list; CI splits
+//  npm run properties into jobs by it. A name that is no tier of the run exits 2 before the lock.)
+const tiersAt = process.argv.indexOf("--tiers")
+let all = properties ? PROPERTIES : TEST
+if (tiersAt >= 0) {
+  const spec = process.argv[tiersAt + 1]
+  try {
+    if (spec === undefined || spec.startsWith("--")) throw new Error(`--tiers <names>: name the tiers, of ${all.map((t) => `"${t.name}"`).join(", ")}`)
+    all = selectTiers(all, spec)
+  } catch (e) { console.error(`[run] ${e.message}`); process.exit(2) }
+}
 const lockDir = lockDirOf(PACKAGE)
 const say = (line) => console.log(`[run] ${line}`)
 
@@ -94,7 +106,7 @@ if (changedAt >= 0) {
     if (properties) process.env.SHEM_CONSOLE_FULL = "1"
     const related = await relatedFiles(PACKAGE, relatedInputs(changed).filter((f) => existsSync(join(PACKAGE, f))))
     if (properties) delete process.env.SHEM_CONSOLE_FULL
-    const chosen = choose({ changed, related, tiers: properties ? PROPERTIES : TEST })
+    const chosen = choose({ changed, related, tiers: all })
     say(`changed since ${base}${mergeBase === undefined ? "" : ` (merge base ${mergeBase.slice(0, 9)})`}: ${changed.length} file${changed.length === 1 ? "" : "s"}`)
     for (const line of describeChoice(chosen)) say(line)
     return chosen
@@ -157,7 +169,6 @@ if (repeatAt >= 0) {
   process.exit(failed.length === 0 ? 0 : 1)
 }
 
-const all = properties ? PROPERTIES : TEST
 // (with --changed, the tiers chosen, each on its files; planted, each chosen tier on its planted file)
 const tiers = choice === undefined ? all : choice.run.map((r) => ({ ...all.find((t) => t.name === r.name), chosen: r.command }))
 for (const tier of [...(planted ? [] : [BUILD]), ...tiers]) {

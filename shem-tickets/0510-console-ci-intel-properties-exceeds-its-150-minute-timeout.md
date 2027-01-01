@@ -4,7 +4,7 @@ title: "Console CI: the Intel runner's properties job ran past its 150-minute ti
 state: open
 kind: ci
 area: [console, ci]
-assignee: unassigned
+assignee: console-ci-split-510
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
@@ -97,3 +97,53 @@ new walk.
   the Plan, the browser tiers are split into jobs of their own before
   the next console feature lands. How much of Firefox's growth is
   549's slow walks, and how much is new walks, is not yet known.
+- 2027-01-01: the split, on branch console-ci-split-510 (decision
+  1264).
+  - The runner (`test/run.mjs`) takes `--tiers <names>`, a
+    comma-separated list of tier names, through `selectTiers` in
+    `test/tiers.mjs`. It runs those tiers in the run's order. A name
+    that is none of the run's tiers exits 2, naming the tiers, before
+    the lock and the build.
+  - Unit cases in `test/unit/test-scripts.test.ts` cover the order,
+    trimming, an unknown name, a properties tier given to `npm test`,
+    and an empty list. In `test/integration/test-run.test.ts`, the
+    real runner exits 2 on an unknown name, with no lock or tier
+    started, and `--planted --tiers tui,unit` starts unit, then tui.
+  - `console.yml` is now `suite: [test, properties-firefox,
+    properties-webkit, properties-rest]`. Each properties job runs
+    `npm run properties -- --tiers "<its tiers>"` and installs only
+    its own browsers. Only properties-rest installs shem-cloudflare's
+    and shem-cluster's dependencies. The Intel runner's Firefox job
+    gets 100 min, and the rest keep 90.
+  - A unit check holds that the three jobs name every properties tier
+    exactly once.
+  - The matrix, parsed with `yaml` and expanded by hand, gives 16
+    jobs, as intended.
+  - Job names stay `<suite> (<os>)`, so the Intel evidence trail reads
+    `properties-firefox (macos-15-intel)`, `properties-webkit
+    (macos-15-intel)` and `properties-rest (macos-15-intel)`. The old
+    `properties (macos-15-intel)` quoted above is the single job
+    before the split.
+- 2027-01-01: runs on main 42d9e7e71, each its own step under the
+  lock.
+  - `--changed origin/main` passed (pid 45412, exit 0). The change to
+    `run.mjs` and `tiers.mjs` runs every plain tier, the runner's own
+    tests among them: unit 5 s, integration 58 s, web 172 s, tui
+    140 s, parity 58 s, acceptance 1 s.
+  - At the lead's ruling, every properties tier ran through the three
+    commands exactly as the new jobs run them, not plain `--properties
+    --changed`. So CI's first run is not their first. All three exited
+    0:
+
+    - properties-firefox, `npm run properties -- --tiers "web on
+      Firefox"` (pid 12494): web on Firefox 291 s.
+    - properties-webkit, `--tiers "web on WebKit"` (pid 52618): web on
+      WebKit 232 s.
+    - properties-rest, its six tiers (pid 31964): unit (full budgets)
+      6 s, web timing 25 s, tui timing 23 s, integration (full) 59 s,
+      golem actor detail 62 s, web on Cluster 33 s.
+
+  - `evidence/ticket-510/`: each run's runner lines.
+- 2027-01-01: the workflow cannot run locally. Its first CI run after
+  the sync is its system test, cited here when it finishes, and the
+  ticket closes after two green runs.

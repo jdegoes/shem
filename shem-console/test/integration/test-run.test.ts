@@ -115,6 +115,22 @@ describe("the tier runner", () => {
     assert.isFalse(said.some((l) => /: started/.test(l)), "no tier and no build started")
   }, 180_000)
 
+  it("--tiers with a name that is no tier of the run exits 2 naming the tiers, before the lock and the build (ticket 510)", () => {
+    const r = spawnSync(process.execPath, [join(PACKAGE, "test", "run.mjs"), "--properties", "--tiers", "web on Firefox,web on Safari"],
+      { cwd: PACKAGE, env: env({}), encoding: "utf8", timeout: 60_000 })
+    assert.strictEqual(r.status, 2, r.stdout + r.stderr)
+    assert.match(r.stderr, /\[run\] --tiers: no tier "web on Safari"; the tiers are "unit \(full budgets\)"/)
+    assert.notMatch(r.stdout, /started|waiting for the test lock/, "no lock taken, no tier started")
+    assert.isFalse(existsSync(join(dir, ".test-lock")))
+  })
+
+  it("--tiers runs only the named tiers, in the run's order (ticket 510)", async () => {
+    const run = collect(spawn(process.execPath, [join(PACKAGE, "test", "run.mjs"), "--planted", "--tiers", "tui,unit"], { cwd: PACKAGE, env: env({}) }))
+    assert.strictEqual(await run.exited, 0, run.out())
+    const started = lines(run.out()).filter((l) => / started/.test(l)).map((l) => /\[run\] (.+): started/.exec(l)![1])
+    assert.deepStrictEqual(started, ["unit", "tui"])
+  }, 180_000)
+
   it("stops nothing it did not start: a process beside it lives on", () => {
     const beside = spawnSync("/bin/sh", ["-c", "sleep 30 >/dev/null 2>&1 & echo $!"], { encoding: "utf8" })
     const pid = Number(beside.stdout.trim())

@@ -9,7 +9,7 @@ import { join } from "node:path"
 // @ts-expect-error (a plain .mjs module, no types)
 import { framesFiles } from "../system/tui/run.mjs"
 // @ts-expect-error (a plain .mjs module, no types)
-import { BUILD, PROPERTIES, TEST } from "../tiers.mjs"
+import { BUILD, PROPERTIES, selectTiers, TEST } from "../tiers.mjs"
 import { START_BUDGET_MS, startBudgetOf } from "../system/tui/start-budget.ts"
 
 const PACKAGE = join(import.meta.dirname, "..", "..")
@@ -33,19 +33,41 @@ describe("the test scripts", () => {
     assert.notMatch(text, /SHEM_CONSOLE_START_BUDGET_MS: "?\d/, "never a fixed value for every job")
   })
 
-  it("CI runs npm test and npm run properties as jobs of their own; only the Intel properties job gets 150 min (decision 1023)", () => {
+  it("CI runs npm test and npm run properties as jobs of their own, properties as three; only the Intel Firefox job gets 100 min (decisions 1023, 1264)", () => {
     const text = readFileSync(join(PACKAGE, "..", ".github", "workflows", "console.yml"), "utf8")
-    assert.match(text, /^\s*suite: \[test, properties\]$/m)
+    assert.match(text, /^\s*suite: \[test, properties-firefox, properties-webkit, properties-rest\]$/m)
     assert.match(text, /^\s*timeout-minutes: \$\{\{ matrix\.timeout \|\| 90 \}\}$/m)
     const timeouts = [...text.matchAll(/^\s*- os: (\S+)\n\s*suite: (\S+)\n\s*timeout: (\d+)$/gm)].map((m) => [m[1], m[2], m[3]])
-    assert.deepStrictEqual(timeouts, [["macos-15-intel", "properties", "150"]])
-    // (each script's step, and properties' own dependencies, run in their own job only)
-    const gated = (step: string) => new RegExp(`- name: ${step}\\n\\s*if: matrix\\.suite == '(\\w+)'`).exec(text)?.[1]
-    assert.strictEqual(gated("npm test"), "test")
-    assert.strictEqual(gated("npm run properties"), "properties")
-    assert.strictEqual(gated("shem-cloudflare's dependencies \\(Miniflare\\)"), "properties")
-    assert.strictEqual(gated("shem-cluster's dependencies"), "properties")
-    assert.strictEqual(text.match(/run: npm (test|run properties)$/gm)!.length, 2, "each script run once")
+    assert.deepStrictEqual(timeouts, [["macos-15-intel", "properties-firefox", "100"]])
+    // (each suite's tiers and browsers: the three properties jobs name every properties tier once between them, in
+    //  each job's own in the tiers' order, and each walks in its own browsers only)
+    const suites = new Map([...text.matchAll(/^\s*- suite: (\S+)\n(?:\s*tiers: "([^"]*)"\n)?\s*browsers: (.+)$/gm)]
+      .map((m) => [m[1]!, { tiers: m[2]?.split(",") ?? [], browsers: m[3]! }]))
+    assert.deepStrictEqual([...suites.keys()], ["test", "properties-firefox", "properties-webkit", "properties-rest"])
+    assert.deepStrictEqual([...suites.values()].map((s) => s.browsers), ["chromium", "firefox", "webkit", "chromium"])
+    const named = [...suites.values()].flatMap((s) => s.tiers)
+    assert.deepStrictEqual([...named].sort(), (PROPERTIES as Array<Tier>).map((t) => t.name).sort(), "every properties tier, in some job")
+    assert.strictEqual(new Set(named).size, named.length, "no tier in two jobs")
+    for (const [suite, { tiers }] of suites) if (suite !== "test") assert.deepStrictEqual(selectTiers(PROPERTIES, tiers.join(",")).map((t: Tier) => t.name), tiers)
+    assert.match(text, /^\s*run: npx playwright install --with-deps \$\{\{ matrix\.browsers \}\}$/m)
+    // (each script's step, and properties' own dependencies, run in their own jobs only)
+    const gated = (step: string) => new RegExp(`- name: ${step}\\n\\s*if: matrix\\.suite (==|!=) '([\\w-]+)'`).exec(text)?.slice(1, 3).join(" ")
+    assert.strictEqual(gated("npm test"), "== test")
+    assert.strictEqual(gated("npm run properties, these tiers"), "!= test")
+    assert.strictEqual(gated("shem-cloudflare's dependencies \\(Miniflare\\)"), "== properties-rest")
+    assert.strictEqual(gated("shem-cluster's dependencies"), "== properties-rest")
+    assert.match(text, /^\s*run: npm run properties -- --tiers "\$\{\{ matrix\.tiers \}\}"$/m)
+    assert.strictEqual(text.match(/run: npm (test|run properties)\b/gm)!.length, 2, "each script's step once")
+  })
+
+  it("--tiers picks the named tiers in the run's order; an unknown name, or none, is an error naming the tiers (ticket 510)", () => {
+    const names = (spec: string) => selectTiers(PROPERTIES, spec).map((t: Tier) => t.name)
+    assert.deepStrictEqual(names("web on WebKit"), ["web on WebKit"])
+    assert.deepStrictEqual(names("web on Cluster, unit (full budgets)"), ["unit (full budgets)", "web on Cluster"], "the run's order, spaces trimmed")
+    assert.deepStrictEqual(selectTiers(TEST, "tui,unit").map((t: Tier) => t.name), ["unit", "tui"])
+    assert.throws(() => selectTiers(PROPERTIES, "web on Safari"), /--tiers: no tier "web on Safari"; the tiers are "unit \(full budgets\)"/)
+    assert.throws(() => selectTiers(TEST, "web on Firefox"), /no tier "web on Firefox"/, "a properties tier is no tier of npm test")
+    assert.throws(() => selectTiers(PROPERTIES, " , "), /name at least one tier/)
   })
 
   it("npm test and npm run properties run the tier runner", () => {

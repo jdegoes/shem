@@ -43,3 +43,14 @@ export const PROPERTIES = [
   //  test/fixture/cluster.ts; the events walk only)
   { name: "web on Cluster", command: "SHEM_CONSOLE_CLUSTER=1 vitest run --project web events.walk", planted: "test/system/web/planted.walk.ts", extends: "web", filter: "events.walk" }
 ]
+
+/** `--tiers <names>` (ticket 510, decision 1264): the tiers of `all` that `spec` names, a comma-separated list of
+ *  tier names, in `all`'s order. A name that is none of them, or an empty list, throws, naming the tiers there are. */
+export const selectTiers = (all, spec) => {
+  const names = spec.split(",").map((n) => n.trim()).filter((n) => n !== "")
+  const there = all.map((t) => `"${t.name}"`).join(", ")
+  if (names.length === 0) throw new Error(`--tiers <names>: name at least one tier, of ${there}`)
+  const unknown = names.filter((n) => !all.some((t) => t.name === n))
+  if (unknown.length > 0) throw new Error(`--tiers: no tier ${unknown.map((n) => `"${n}"`).join(", ")}; the tiers are ${there}`)
+  return all.filter((t) => names.includes(t.name))
+}

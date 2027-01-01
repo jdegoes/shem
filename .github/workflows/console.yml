@@ -1,7 +1,9 @@
 # Shem Console's tests (code/shem-console): `npm test` (unit, integration, the web walks in Chromium, the terminal's
 # frames on Bun, parity, acceptance) and `npm run properties` (the full budgets, the timing budgets, the walks on
 # Firefox and WebKit, the full integration with its Miniflare, the Events screen on a throwaway Cluster server), on
-# #379's platforms, each script a job of its own (decision 1023). Ticket 335.
+# #379's platforms, each script a job of its own (decision 1023). Ticket 335. `npm run properties` is itself three
+# jobs per platform (ticket 510, decision 1264): the walks on Firefox, the walks on WebKit, and the rest of its tiers,
+# each `node test/run.mjs --properties --tiers <names>` with its own timeout and only the browsers it walks in.
 name: Console
 
 on:
@@ -43,18 +45,34 @@ jobs:
       matrix:
         os: [macos-15, macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm]
         # (decision 1023, ticket 444: npm test and npm run properties are jobs of their own, each with its own
-        #  verdict and timeout, so a slow properties run can neither hide nor kill npm test's)
-        suite: [test, properties]
-        # (the TUI's start budget: 1 500 ms, but 2 500 ms on the Intel runner, whose VM scatters from 966 to
-        # 1 704 ms with no step; decision 1022, ticket 418)
+        #  verdict and timeout, so a slow properties run can neither hide nor kill npm test's. Ticket 510, decision
+        #  1264: properties is three jobs, its Firefox walks, its WebKit walks and its other tiers, as the Intel
+        #  runner's Firefox alone grew to 4044 s; test/unit/test-scripts.test.ts holds that the three name every
+        #  properties tier once)
+        suite: [test, properties-firefox, properties-webkit, properties-rest]
         include:
+          # (the TUI's start budget: 1 500 ms, but 2 500 ms on the Intel runner, whose VM scatters from 966 to
+          #  1 704 ms with no step; decision 1022, ticket 418)
           - os: macos-15-intel
             start_budget_ms: "2500"
-          # (the Intel runner's properties: its Firefox walks took 36 min against about 10 locally, and the
-          #  job hit 90 min inside WebKit's; run 52975614113. 150 min there, 90 everywhere else; decision 1023)
+          - suite: test
+            browsers: chromium
+          - suite: properties-firefox
+            tiers: "web on Firefox"
+            browsers: firefox
+          - suite: properties-webkit
+            tiers: "web on WebKit"
+            browsers: webkit
+          # (web timing and web on Cluster walk in Chromium)
+          - suite: properties-rest
+            tiers: "unit (full budgets),web timing,tui timing,integration (full),golem actor detail,web on Cluster"
+            browsers: chromium
+          # (the Intel runner's Firefox walks: 3929 and 4044 s in runs 53169164258 and 53176609175. 100 min there,
+          #  the 90-min default everywhere else: the Intel runner's WebKit took 1527 s and its other tiers about
+          #  920 s; decision 1264)
           - os: macos-15-intel
-            suite: properties
-            timeout: 150
+            suite: properties-firefox
+            timeout: 100
     name: ${{ matrix.suite }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout || 90 }}
@@ -83,26 +101,27 @@ jobs:
         run: npm ci
       - name: Playwright's browsers
         working-directory: shem-console
-        # (npm test walks in Chromium only; properties adds Firefox and WebKit)
-        run: npx playwright install --with-deps chromium ${{ matrix.suite == 'properties' && 'firefox webkit' || '' }}
+        # (each job installs the browsers it walks in: npm test and properties' other tiers Chromium, its Firefox
+        #  and WebKit jobs their own)
+        run: npx playwright install --with-deps ${{ matrix.browsers }}
       - name: npm test
         if: matrix.suite == 'test'
         working-directory: shem-console
         run: npm test
       # (properties' full integration runs the cost notice on a Miniflare through shem-cloudflare: ticket 200)
       - name: shem-cloudflare's dependencies (Miniflare)
-        if: matrix.suite == 'properties'
+        if: matrix.suite == 'properties-rest'
         working-directory: shem-cloudflare
         run: npm ci
       # (properties' "web on Cluster" runs the Events screen on a throwaway Cluster server of shem-cluster's harness,
       #  test/console-runner.ts, bundled by the test: its dependencies only, no build; ticket 221)
       - name: shem-cluster's dependencies
-        if: matrix.suite == 'properties'
+        if: matrix.suite == 'properties-rest'
         working-directory: shem-cluster
         run: npm ci
       # (its "golem actor detail" tier needs a Golem server these runners lack: with CI=true and no declared Golem
       #  binary it says so and skips; off CI a missing binary is a failure. Decision 1125, ticket 435)
-      - name: npm run properties
-        if: matrix.suite == 'properties'
+      - name: npm run properties, these tiers
+        if: matrix.suite != 'test'
         working-directory: shem-console
-        run: npm run properties
+        run: npm run properties -- --tiers "${{ matrix.tiers }}"

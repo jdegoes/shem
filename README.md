@@ -76,7 +76,11 @@ and why. If the tree moved while the run waited for the lock, it chooses
 again; CI runs everything. The `Console` workflow
 (`.github/workflows/console.yml`) runs both scripts on macOS 15 (arm64
 and Intel) and on Ubuntu 24.04 (x64 and arm64), each script a job of
-its own: 90 min each, but 150 for the Intel runner's `properties`.
+its own. `properties` is three jobs there: its Firefox walks, its
+WebKit walks and its other tiers. Each runs `npm run properties --
+--tiers <names>`, which runs only the named tiers, and installs only
+the browsers it walks in. A job gets 90 min, but 100 for the Intel
+runner's Firefox walks.
 One run goes at a time per branch: a run in progress finishes, and of
 the pushes made meanwhile only the newest runs next. On a machine with
 Docker, `scripts/linux-test.sh` in `shem-console` runs its `npm test`

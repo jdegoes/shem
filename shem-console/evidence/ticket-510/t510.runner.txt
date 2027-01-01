@@ -1,0 +1,24 @@
+[run] changed since origin/main (merge base 42d9e7e71): 10 files
+[run] changed: a change to code/shem-console/test/run.mjs, code/shem-console/test/tiers.mjs runs every tier
+[run] changed: runs unit: every tier
+[run] changed: runs integration: every tier
+[run] changed: runs web: every tier
+[run] changed: runs tui: every tier
+[run] changed: runs parity: every tier
+[run] changed: runs acceptance: every tier
+[run] waiting for the test lock: pid 32388 holds it (delayed-font probe (549)), queued first come, first served
+[run] build: started (pid 88298)
+[run] build: passed in 9 s
+[run] unit: started (pid 89962)
+[run] unit: passed in 5 s
+[run] integration: started (pid 91296)
+[run] integration: passed in 58 s
+[run] web: started (pid 12664)
+[run] web: passed in 172 s
+[run] tui: started (pid 62094)
+[run] tui: passed in 140 s
+[run] parity: started (pid 89476)
+[run] parity: passed in 58 s
+[run] acceptance: started (pid 98248)
+[run] acceptance: passed in 1 s
+[run] every tier passed: unit, integration, web, tui, parity, acceptance

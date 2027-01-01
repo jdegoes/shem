@@ -1,0 +1,6 @@
+[run] waiting for the test lock: pid 4849 holds it (549 part 2 overflowOf clip check), queued first come, first served
+[run] build: started (pid 39933)
+[run] build: passed in 10 s
+[run] web on Firefox: started (pid 41607)
+[run] web on Firefox: passed in 291 s
+[run] every tier passed: web on Firefox
