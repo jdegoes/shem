@@ -20,6 +20,9 @@ interface Recorded extends DevRecorded {
 
 let scratch: string
 beforeAll(() => { scratch = mkdtempSync(join(tmpdir(), "shem-console-leak-")) })
+// (the planted owners record their servers in a folder of this file's, ticket 438: a server of theirs is swept only by
+// this file's sweep, never by another file's start running beside it, which would stop it before the case judges it)
+const records = () => join(scratch, "records")
 afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
 
 const sleep = (ms: number) => new Promise((go) => setTimeout(go, ms))
@@ -34,7 +37,7 @@ const kill = (pids: ReadonlyArray<number>, signal: NodeJS.Signals) => { for (con
 const owner = (kase: string, record: string) => {
   const { SHEM_TEST_LOCKS: _l, SHEM_CONSOLE_PLANT: _p, SHEM_CONSOLE_PLANT_HANG: _h, ...rest } = process.env
   const child = spawn(process.execPath, [join(PACKAGE, "node_modules", "vitest", "vitest.mjs"), "run", "--project", "integration", "test/integration/planted-leak.test.ts"], {
-    cwd: PACKAGE, env: { ...rest, SHEM_CONSOLE_LEAK_CASE: kase, SHEM_CONSOLE_LEAK_RECORD: record }, stdio: ["ignore", "pipe", "pipe"]
+    cwd: PACKAGE, env: { ...rest, SHEM_CONSOLE_LEAK_CASE: kase, SHEM_CONSOLE_LEAK_RECORD: record, SHEM_CONSOLE_FIXTURE_RECORDS: records() }, stdio: ["ignore", "pipe", "pipe"]
   })
   let out = ""
   child.stdout!.on("data", (b) => { out += b })
@@ -119,7 +122,7 @@ describe("a fixture's shem dev dies with its owner (ticket 402)", () => {
       kill([run.child.pid!, r.worker], "SIGKILL")
       for (const until = Date.now() + 10_000; alive(r.worker) && Date.now() < until;) await sleep(50)
       assert.isTrue(running(r.dev), "the stopped dev outlived its owner")
-      const swept = sweepOrphans()
+      const swept = sweepOrphans(records())
       assert.include(swept, r.dev.pid, "the sweep names the dev it stopped")
       await nothingLeft(r, run.out)
     } finally { stopRun(run) }

@@ -62,7 +62,9 @@ the whole machine, under the OS's temporary directory, so runs from
 every worktree queue (`SHEM_CONSOLE_LOCK_DIR` overrides it), first come,
 first served: a dead or killed waiter is skipped. The order is unit,
 integration, the web walks, the terminal's frames on Bun, parity, then
-the acceptance tests that are ready. A failing tier stops the run with
+the acceptance tests that are ready. Integration and the web walks run
+their files side by side, up to 8 and 6 at a time
+(`$SHEM_CONSOLE_WORKERS` overrides both). A failing tier stops the run with
 its name (`test/run.mjs`, `test/tiers.mjs`). `node test/run.mjs
 --repeat "<tier>" <n> [--logs <dir>]` runs one tier n times in a row
 under the same lock, after the build. It keeps each run's log, and

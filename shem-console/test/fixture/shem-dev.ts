@@ -129,8 +129,9 @@ export const running = (p: Proc): boolean => p.started !== "" && startedAt(p.pid
 export interface Recorded { readonly dev: Proc; readonly versions: ReadonlyArray<Proc>; readonly dir: string; readonly ports: string }
 
 const TETHER = pathToFileURL(join(PACKAGE, "src", "web", "tether.mjs")).href
-/** Where each tethered server is recorded, for the sweep. */
-export const RECORDS = join(tmpdir(), "shem-console-fixture-records")
+/** Where each tethered server is recorded, for the sweep: `$SHEM_CONSOLE_FIXTURE_RECORDS` when a test gives its
+ *  planted owners a folder of their own (test/integration/fixture-leak.test.ts, ticket 438). */
+export const RECORDS = process.env.SHEM_CONSOLE_FIXTURE_RECORDS ?? join(tmpdir(), "shem-console-fixture-records")
 
 interface Entry { readonly package: string; readonly owner: Proc; readonly server: Proc; readonly dir: string | undefined }
 
@@ -154,13 +155,14 @@ const hookExit = () => {
 }
 
 /** Stops every server this package's fixture started whose owner is gone, and removes its folder; the PIDs stopped.
- *  A server another package's (or worktree's) fixture started, or one whose owner still runs, is left alone. */
-export const sweepOrphans = (): ReadonlyArray<number> => {
+ *  A server another package's (or worktree's) fixture started, or one whose owner still runs, is left alone.
+ *  `records`: the folder to sweep (default RECORDS). */
+export const sweepOrphans = (records: string = RECORDS): ReadonlyArray<number> => {
   let names: ReadonlyArray<string> = []
-  try { names = readdirSync(RECORDS) } catch { return [] }
+  try { names = readdirSync(records) } catch { return [] }
   const swept: Array<number> = []
   for (const name of names) {
-    const file = join(RECORDS, name)
+    const file = join(records, name)
     let r: Entry
     try { r = JSON.parse(readFileSync(file, "utf8")) as Entry } catch { continue }
     if (r.package !== PACKAGE || running(r.owner)) continue

@@ -1,0 +1,29 @@
+[run] waiting for the test lock: pid 17592 holds it (test of shem-console), queued first come, first served
+[run] build: started (pid 70180)
+[shem-build] /private/tmp/claude-501/s/742072574082/scratchpad/wt438/code/shem: dist/ is current
+
+> shem-console@0.1.0 reinstall
+> node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf "${npm_config_local_prefix:?}/node_modules/shem" && npm install --silent'
+
+[run] build: passed in 8 s
+[run] web: started (pid 70969)
+[run] web 1 of 10: passed in 133 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/web/run-1.log
+[run] web: started (pid 97773)
+[run] web 2 of 10: passed in 125 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/web/run-2.log
+[run] web: started (pid 29978)
+[run] web 3 of 10: passed in 127 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/web/run-3.log
+[run] web: started (pid 58803)
+[run] web 4 of 10: passed in 130 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/web/run-4.log
+[run] web: started (pid 88942)
+[run] web 5 of 10: passed in 136 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/web/run-5.log
+[run] web: started (pid 19629)
+[run] web 6 of 10: passed in 135 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/web/run-6.log
+[run] web: started (pid 49487)
+[run] web 7 of 10: passed in 134 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/web/run-7.log
+[run] web: started (pid 77825)
+[run] web 8 of 10: passed in 126 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/web/run-8.log
+[run] web: started (pid 7175)
+[run] web 9 of 10: passed in 129 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/web/run-9.log
+[run] web: started (pid 36969)
+[run] web 10 of 10: passed in 128 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/web/run-10.log
+[run] repeat: 10 of 10 passed

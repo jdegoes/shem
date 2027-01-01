@@ -1,0 +1,19 @@
+integration workers 4 exit 0
+[run] build: passed in 6 s
+[run] integration 1 of 1: passed in 69 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-measure/integration-4/run-1.log
+integration workers 8 exit 0
+[run] build: passed in 6 s
+[run] integration 1 of 1: passed in 39 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-measure/integration-8/run-1.log
+integration workers 12 exit 0
+[run] build: passed in 19 s
+[run] integration 1 of 1: passed in 51 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-measure/integration-12/run-1.log
+web workers 3 exit 1
+[run] web 1 of 1: failed (1) in 172 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-measure/web-3/run-1.log
+[run] repeat: 0 of 1 passed; failed: /private/tmp/claude-501/s/742072574082/scratchpad/t438-measure/web-3/run-1.log
+web workers 6 exit 0
+[run] build: passed in 8 s
+[run] web 1 of 1: passed in 120 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-measure/web-6/run-1.log
+web workers 9 exit 0
+[run] build: passed in 9 s
+[run] web 1 of 1: passed in 126 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-measure/web-9/run-1.log
+ALL-DONE

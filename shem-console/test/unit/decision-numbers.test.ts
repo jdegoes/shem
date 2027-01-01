@@ -33,7 +33,8 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   { from: 1140, to: 1149, branch: "console-web-deploys", tickets: [225, 428] },
   // (439, the narrow tables' headers, came to this block's agent after 208: decision 1157)
   { from: 1150, to: 1159, branch: "console-web-dialogs", tickets: [208, 439] },
-  { from: 1160, to: 1169, branch: "console-run-changed", tickets: [437] },
+  // (438, the integration and web tiers' files in parallel, came to this block's agent)
+  { from: 1160, to: 1169, branch: "console-run-changed", tickets: [437, 438] },
   // (decision 1201: 1170 to 1189 are the Shem builds', 1171 renumbering into 1172 and up; the console resumes at 1190)
   { from: 1190, to: 1199, branch: "console-status-events", tickets: [451] },
   { from: 1230, to: 1239, branch: "console-key-hints", tickets: [475] },
@@ -122,7 +123,8 @@ describe("decision numbers (decision 951)", () => {
       ["decision 1152: in console-web-dialogs's block (1150 to 1159) but names none of its tickets (208, 439)"])
     assert.deepStrictEqual(decisionProblems(entry(1161, "ticket 437's spawners.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1162, "ticket 208's frame.")),
-      ["decision 1162: in console-run-changed's block (1160 to 1169) but names none of its tickets (437)"])
+      ["decision 1162: in console-run-changed's block (1160 to 1169) but names none of its tickets (437, 438)"])
+    assert.deepStrictEqual(decisionProblems(entry(1163, "ticket 438's file parallelism.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1191, "ticket 451's status line.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1192, "ticket 453's evidence.")),
       ["decision 1192: in console-status-events's block (1190 to 1199) but names none of its tickets (451)"])

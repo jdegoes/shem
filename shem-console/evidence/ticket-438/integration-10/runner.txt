@@ -1,0 +1,34 @@
+[run] waiting for the test lock: pid 5897 holds it (test of shem-console), queued first come, first served
+[run] build: started (pid 15528)
+[shem-build] /private/tmp/claude-501/s/742072574082/scratchpad/wt438/code/shem: src/shem/internal/unavailable.ts and 6 more newer than dist/; rebuilding it (npm run build)
+
+> shem@0.1.0 build
+> node test/lock.mjs hold build -- 'rm -rf "${npm_config_local_prefix:?}/dist" && tsc -p .'
+
+[shem-build] rebuilt /private/tmp/claude-501/s/742072574082/scratchpad/wt438/code/shem/dist
+
+> shem-console@0.1.0 reinstall
+> node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf "${npm_config_local_prefix:?}/node_modules/shem" && npm install --silent'
+
+[run] build: passed in 29 s
+[run] integration: started (pid 18600)
+[run] integration 1 of 10: passed in 50 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/integration/run-1.log
+[run] integration: started (pid 33816)
+[run] integration 2 of 10: passed in 46 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/integration/run-2.log
+[run] integration: started (pid 47641)
+[run] integration 3 of 10: passed in 47 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/integration/run-3.log
+[run] integration: started (pid 62000)
+[run] integration 4 of 10: passed in 54 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/integration/run-4.log
+[run] integration: started (pid 77238)
+[run] integration 5 of 10: passed in 53 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/integration/run-5.log
+[run] integration: started (pid 92860)
+[run] integration 6 of 10: passed in 48 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/integration/run-6.log
+[run] integration: started (pid 8853)
+[run] integration 7 of 10: passed in 49 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/integration/run-7.log
+[run] integration: started (pid 23635)
+[run] integration 8 of 10: passed in 53 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/integration/run-8.log
+[run] integration: started (pid 38910)
+[run] integration 9 of 10: passed in 85 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/integration/run-9.log
+[run] integration: started (pid 57762)
+[run] integration 10 of 10: passed in 50 s, /private/tmp/claude-501/s/742072574082/scratchpad/t438-repeat3/integration/run-10.log
+[run] repeat: 10 of 10 passed
