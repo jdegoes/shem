@@ -229,7 +229,7 @@ export interface WalkOptions {
   /** Runs before the console's page loads, in every page of the walk's session (a test plants a fault here). */
   readonly initScript?: string
   /** Holds the page's clock (Date.now, new Date) at this time from before it loads, with Playwright's clock; timers
-   *  keep running. A test moves it with `page.clock.setFixedTime`, so an age the page shows is exact (ticket 467). */
+   *  keep running. A test moves it with `page.clock.setFixedTime`, so an age the page shows is exact (ticket 483). */
   readonly fixedTime?: number
   readonly servers?: Servers
 }

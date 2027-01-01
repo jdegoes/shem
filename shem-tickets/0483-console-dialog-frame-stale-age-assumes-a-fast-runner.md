@@ -1,5 +1,5 @@
 ---
-id: 467
+id: 483
 title: "Console: the dialog frame walk's stale note check wants `3x s ago`, and a slow runner reads 40 s"
 state: closed
 kind: bug
@@ -74,3 +74,10 @@ speed, and the note reads `⚠ as of 31 s ago`, built from `copy`.
   95 passed, 1 skipped and 1 todo; parity 28 passed, 1 skipped. An
   earlier queued run chose before `walk.ts` changed and was stopped
   unrun; that gap is ticket 471. Closed.
+- 2027-01-01: renumbered from 467, at the coordinator's request. The
+  lead filed it as 467 on a branch, while main-18's
+  `0467-golem-latency-part-calls-end-interrupted-on-a-shared-server.md`
+  landed first with the same number (decision 917: a number is reserved
+  only by its file on main). References in ticket 471, `walk.ts` and
+  `dialog-frame.walk.ts` now say 483. Ticket 484 makes
+  `scripts/check-landing.sh` fail on such a pair.

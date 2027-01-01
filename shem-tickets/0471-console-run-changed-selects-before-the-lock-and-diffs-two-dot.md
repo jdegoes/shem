@@ -15,12 +15,12 @@ closed_by: null
 ## Problem
 
 Ticket 437's `node test/run.mjs --changed <base>` chooses its tiers and
-files once, at start. Seen on ticket 467's run, two gaps in what it
+files once, at start. Seen on ticket 483's run, two gaps in what it
 chooses from, not in the choice itself:
 
 1. **It chooses before it waits for the lock.** `test/run.mjs` computes
    `choice` (line 61) before the loop that takes the lock (line 74).
-   The first 467 run was queued when the branch changed only
+   The first 483 run was queued when the branch changed only
    `dialog-frame.walk.ts`, so it chose that one web file. `walk.ts`
    then changed while the run waited, and the run would have run the
    old choice against the new tree. The selector was right about what
@@ -30,7 +30,7 @@ chooses from, not in the choice itself:
    harness file is not skipped.
 2. **It diffs two-dot.** The change is `git diff --name-only <base>`,
    the tree against the base's tip. On a branch behind `origin/main`,
-   main's newer commits count as the branch's change. 467, rebased onto
+   main's newer commits count as the branch's change. 483, rebased onto
    main, changed 3 files; a moment earlier, not rebased, the same branch
    counted 31, among them `code/shem-cluster/` files, so it chose every
    tier. Ticket 225's properties run counted 78 files for 30 of its own.
@@ -64,5 +64,5 @@ chooses from, not in the choice itself:
 
 ## Log
 
-- 2027-01-01: filed by the console lead from ticket 467's runs, at the
+- 2027-01-01: filed by the console lead from ticket 483's runs, at the
   coordinator's request to check 437's selector on a test helper.

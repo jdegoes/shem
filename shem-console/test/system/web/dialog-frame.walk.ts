@@ -3,7 +3,7 @@
 // invoke: on a local connection it is confirmed by its button, on production by its type typed (decision 1152). It is
 // sent once, and Shem's answer said in the frame (its argument is `{}` until #359's field).
 // The focus trap: the modal dialog keeps Tab inside it. The stale refresh: the page's clock, held, moved 31 s on puts
-// exactly `⚠ as of 31 s ago` on the frame (ticket 467), and `R` reads again, ending it and keeping what was typed. A 501: behind
+// exactly `⚠ as of 31 s ago` on the frame (ticket 483), and `R` reads again, ending it and keeping what was typed. A 501: behind
 // #331's capability stub the create answers 501 with its instead, said as unsupported, not refused, and the action
 // stays off on that connection when the dialog opens again. Copy as command (`y`): the clipboard holds the printed
 // command. The typed count and the typed version have no write the web opens yet (bulk, rollback): the unit suite
