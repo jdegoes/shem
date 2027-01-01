@@ -2496,6 +2496,18 @@ instance" to "Starting prepare_instance").
   unchanged.
 - A check that cannot name its agents keeps its bound.
 
+A wait on a request (`ownSignal`, `ownDeadline`, `untilOwn`) is judged
+by its own agents' progress (ticket 496, decision 1089). Its bound runs
+from their last record in the server's log, not from the wait's start.
+Any record counts: a host call, an invoke, a kv database made, a
+creation. The router is found by the request's path and query, then by
+the agent id those records name, since its own executor records carry
+the id and not the path. A router moving a call along every few hundred
+milliseconds is progressing (G78's third observation); one silent for
+the bound has stalled, and fails. Other agents' records never count,
+and a wait with no own record fails at its bound. `creatingMs`, for a
+check that bounds a time it measured, stays net of own creations only.
+
 It is used by these checks: `deletion-replay.mjs` (its notes, latches
 and calls, DR-8 to DR-12 among them), `router-checks.mjs`'s
 `actor-fn-dispatch-stall` (its upper bound too), `end-parity.mjs`,
@@ -2507,7 +2519,11 @@ test.sh's deadline for silence stops them only while none is answered.
 records in Golem's format. Its mutants are `count-all`, `no-net`,
 `since-last`, `sum-not-union`, `say-any` and `never-shows-waits`, and
 its case `own-stall-amid-others` has the check's own path stalled
-while unrelated creations go on.
+while unrelated creations go on. For progress, its cases
+`progress-own`, `since-last`, `own-stall-amid-others`, `never-shows`
+and `signal-progress` are caught by the mutants `progress-count-all`,
+`progress-since-start`, `progress-never-shows-waits` and
+`routers-unlearned`.
 
 Before deploying, `npm test` runs two static gates on `src`. The
 Q-gate (`scripts/q-gate.mjs --mutants`) checks, over the whole provider, that no

@@ -1,15 +1,15 @@
 ---
 id: 496
 title: "Golem: a router's invocation waits 40 s after its creation on a shared server (DR-9's note)"
-state: open
+state: closed
 kind: bug
 area: [provider-golem, tests]
-assignee: null
+assignee: agent-a823b6689371f217e
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1089]
+resolution: fixed
+closed_by: decision 1089
 ---
 
 ## Problem
@@ -98,3 +98,14 @@ agents' creation to the own agents' progress, in
 - 2027-01-01: plan set at the coordinator's ruling: bound by the own
   agents' progress (any record of theirs), from the last one; queued
   after 490 and 452.
+- 2027-01-01: done (agent a823, decision 1089), as planned.
+  `scripts/creations.mjs` judges a wait by its own agents' progress
+  (`progressOf`, `stalledAt`). `ownDeadline`, `ownSignal` and `untilOwn`
+  run their bound from the last own record. A router is found by its
+  request's path, then by the agent id its records name. `creatingMs`
+  stays net of own creations, for bounds on a measured time.
+  `creations-check.mjs --mutants` adds the cases `progress-own`,
+  `since-last`, `own-stall-amid-others` (progress), `never-shows`
+  (progress) and `signal-progress`. The mutants `progress-count-all`,
+  `progress-since-start`, `progress-never-shows-waits` and
+  `routers-unlearned` are each caught.

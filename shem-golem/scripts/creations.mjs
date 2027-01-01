@@ -15,6 +15,9 @@
 // The time counted is the union of the own creations' intervals within the wait, so two at once count once.
 // A bound with no own creation in the log is the bound unchanged: it is never longer than that, and a request that
 // never shows its creation fails at its bound, as before. Without SHEM_GOLEM_SERVER_LOG every bound is unchanged.
+// A wait (`ownDeadline`, `ownSignal`, `untilOwn`) is judged by its own agents' progress, which includes their creation
+// (ticket 496, decision 1089): its bound runs from their last record in the log (`progressOf`, `stalledAt`, below).
+// `creatingMs`, for a check that bounds a time it measured, stays net of the own creations only.
 //   const r = await fetch(url, { ...init, signal: ownSignal(60_000, ownOf(url)) })
 //   const v = await untilOwn("the note set", () => noteOf(name), 60_000, ownOf(url))
 //   if (ms > FIRST_START + 20_000 + creatingMs(ownOf(url), t, t + ms)) ...
@@ -66,16 +69,40 @@ export const creatingIn = (creations, own, from, to) => {
 /** Whether a wait begun at `start` with `bound` is over at `now`: past its bound net of its own creations' time. */
 export const overAt = (creations, own, bound, start, now) => now - start > bound + creatingIn(creations, own, start, now)
 
+// Progress (ticket 496, decision 1089): a wait's bound runs from its own agents' last record in the server's log, not
+// from its start. Any record of an own agent counts: a host call, an invoke, its kv database made, its creation. Own
+// agents are 1081's: the request's router, by its path and query (the worker service's records in the request's
+// `HTTP execute` span, `uriOf`), then by the agent those records name (`agentOf`: the router's own records, in the
+// executor, carry its id, not the path); and the agents the check names by id (`own.agents`). A router moving a call
+// along every 164 ms is progressing (G78's third observation); one silent for the bound has stalled, and fails. Other
+// agents' records never count, and a wait with no own record fails at its bound, unchanged.
+/** Whether `rec` is one of `own`'s, adding to `routers` the agents named in the own request's records. */
+export const ownRecord = (rec, own, routers) => {
+  const agent = agentOf(rec), uri = uriOf(rec)
+  const byUri = uri !== undefined && (own.uris ?? []).some((u) => typeof u === "string" ? u === uri : u.test(uri))
+  if (byUri && agent !== undefined) routers.add(agent)
+  return byUri || (agent !== undefined && (routers.has(agent) || (own.agents !== undefined && own.agents.test(agent))))
+}
+/** A wait's own progress: `see(rec)` for each record from its start on; `last`, the time of its last own record
+ *  (-Infinity before one), and `n`, how many. */
+export const progressOf = (own) => {
+  const routers = new Set(), w = { last: -Infinity, n: 0, see: (rec) => { if (ownRecord(rec, own, routers)) { w.last = Math.max(w.last, rec.t); w.n++ } } }
+  return w
+}
+/** Whether a wait begun at `start` with `bound`, its own last record at `last`, has stalled at `now`: silent past its
+ *  bound since the later of the two. */
+export const stalledAt = (bound, start, last, now) => now - Math.max(start, last) > bound
+
 // The server log, followed from where it stood when first asked (a test run's DEBUG log is gigabytes), one reader per
 // process. `poll()` reads what the server has written since.
 let follower
 const follow = () => {
   if (follower !== undefined) return follower
   const path = process.env.SHEM_GOLEM_SERVER_LOG
-  const reader = creationReader()
+  const reader = creationReader(), watching = new Set()
   let pos = 0, rest = "", lines
   try { pos = path === undefined ? 0 : statSync(path).size } catch { pos = 0 }
-  if (path !== undefined) lines = recordReader(reader.see)
+  if (path !== undefined) lines = recordReader((rec) => { reader.see(rec); for (const w of watching) w.see(rec) })
   const poll = () => {
     if (lines === undefined) return
     let size
@@ -95,7 +122,10 @@ const follow = () => {
     } finally { closeSync(fd) }
   }
   // (a record is whole once the next one begins: the last one read waits for it, as the server logs on)
-  follower = { poll, creations: reader.creations, logged: path !== undefined }
+  // (`watch(own)`: a wait's progress, fed every record read from now on, after what was written before is read, so
+  // that none before the wait counts; `unwatch` when the wait ends)
+  const watch = (own) => { poll(); const w = progressOf(own); watching.add(w); return w }
+  follower = { poll, creations: reader.creations, logged: path !== undefined, watch, unwatch: (w) => watching.delete(w) }
   return follower
 }
 /** Starts following the server's log now, so creations from here on are seen (call it before a wait begins). */
@@ -105,25 +135,28 @@ export const followLog = () => { follow() }
 export const creatingMs = (own, from, to) => { const f = follow(); f.poll(); return creatingIn(f.creations, own, from, to) }
 
 const EVERY = 250
-/** `over(net)` called once `bound` ms from now have passed net of the time `own`'s creations were under way
- *  (`overAt`), with that time; returns its cancel. Its timer is unref'd. */
+/** What a stalled wait's failure says of its own progress. */
+const progressSaid = (w, now, logged) => !logged ? "no server log to read" : w.n === 0 ? "no record of its own agents in the server's log" : `${w.n} records of its own agents, the last ${now - w.last} ms before`
+/** `over(said, logged)` called once `own`'s agents have logged nothing for `bound` ms (`stalledAt`), from now, with what
+ *  their progress was; returns its cancel. Its timer is unref'd. */
 export const ownDeadline = (bound, own, over) => {
-  const f = follow(), start = Date.now()
+  const f = follow(), start = Date.now(), w = f.watch(own)
   const timer = setInterval(() => {
     f.poll()
     const now = Date.now()
-    if (!overAt(f.creations, own, bound, start, now)) return
+    if (!stalledAt(bound, start, w.last, now)) return
     clearInterval(timer)
-    over(creatingIn(f.creations, own, start, now), f.logged)
+    f.unwatch(w)
+    over(progressSaid(w, now, f.logged), f.logged)
   }, EVERY)
   timer.unref?.()
-  return () => clearInterval(timer)
+  return () => { clearInterval(timer); f.unwatch(w) }
 }
 /** An AbortSignal that aborts at `ownDeadline(bound, own)`; its reason names both. */
 export const ownSignal = (bound, own) => {
   const c = new AbortController()
-  const cancel = ownDeadline(bound, own, (net, logged) =>
-    c.abort(Object.assign(new Error(`no answer within ${bound} ms net of Golem's creation of the request's own agents (${net} ms of it${logged ? "" : "; no server log to read"})`), { name: "TimeoutError" })))
+  const cancel = ownDeadline(bound, own, (said) =>
+    c.abort(Object.assign(new Error(`no answer within ${bound} ms of the last progress of the request's own agents (${said})`), { name: "TimeoutError" })))
   c.signal.addEventListener("abort", cancel, { once: true })
   return c.signal
 }
@@ -145,16 +178,18 @@ export const sayOwnCreations = (check, own, every = 5_000) => {
   timer.unref?.()
   return () => clearInterval(timer)
 }
-/** `f()` asked every `every` ms until it gives a value other than undefined, which is returned; failing once `bound` ms
- *  have passed net of `own`'s creations (`overAt`). */
+/** `f()` asked every `every` ms until it gives a value other than undefined, which is returned; failing once `own`'s
+ *  agents have logged nothing for `bound` ms (`stalledAt`). */
 export const untilOwn = async (what, f, bound, own, every = 250) => {
-  const fl = follow(), start = Date.now()
-  for (;;) {
-    const v = await f()
-    if (v !== undefined) return v
-    fl.poll()
-    const now = Date.now()
-    if (overAt(fl.creations, own, bound, start, now)) throw new Error(`${what}: not within ${bound / 1000} s net of Golem's creation of its own agents (${creatingIn(fl.creations, own, start, now)} ms of it)`)
-    await new Promise((r) => setTimeout(r, every))
-  }
+  const fl = follow(), start = Date.now(), w = fl.watch(own)
+  try {
+    for (;;) {
+      const v = await f()
+      if (v !== undefined) return v
+      fl.poll()
+      const now = Date.now()
+      if (stalledAt(bound, start, w.last, now)) throw new Error(`${what}: not within ${bound / 1000} s of the last progress of its own agents (${progressSaid(w, now, fl.logged)})`)
+      await new Promise((r) => setTimeout(r, every))
+    }
+  } finally { fl.unwatch(w) }
 }

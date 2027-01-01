@@ -65,7 +65,7 @@ export const spawn = (file, args, options) => {
   if (spawnIn === undefined) throw new Error("spawn outside checks(...)")
   return spawnIn(file, args, options)
 }
-/** A process run to its end, or killed at `timeout` ms (net of `own`'s creations, if given: `ownDeadline`): its exit
+/** A process run to its end, or killed at `timeout` ms (of silence from `own`'s agents, if given: `ownDeadline`): its exit
  *  status (`null` if killed), stdout and stderr. */
 export const command = (file, args, { timeout = 120_000, env, own } = {}) => new Promise((done) => {
   const child = spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], ...(env === undefined ? {} : { env }) })
@@ -74,7 +74,7 @@ export const command = (file, args, { timeout = 120_000, env, own } = {}) => new
   child.stderr.on("data", (b) => { stderr += b })
   const kill = (why) => { stderr += `\n(killed: still running after ${why})`; child.kill("SIGKILL") }
   const timer = own === undefined ? setTimeout(() => kill(`${timeout} ms`), timeout) : undefined
-  const cancel = own === undefined ? () => {} : ownDeadline(timeout, own, (net) => kill(`${timeout} ms net of ${net} ms of Golem's creation of its requests' routers`))
+  const cancel = own === undefined ? () => {} : ownDeadline(timeout, own, (said) => kill(`${timeout} ms of silence from its requests' own agents (${said})`))
   child.on("close", (status) => { clearTimeout(timer); cancel(); done({ status, stdout, stderr }) })
 })
 /** The own agents of a `shem` CLI run against `base`: the routers of its requests whose path and query begin with

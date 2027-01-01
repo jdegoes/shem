@@ -92,6 +92,37 @@ const check = async (src) => {
     const ms = m.creatingIn(cs, named, T0, T0 + 5000)
     if (ms !== 700) out.push(`named: ${ms} ms, not the 700 ms of the one agent named`)
   }
+  // progress-own (ticket 496): the own request's records count, by its path, then by the router they name, whose own
+  // executor records carry its id and no path; another request's and another agent's never do
+  {
+    const w = m.progressOf(own)
+    forEachRecordOf([...router(100, 50, "/shem/other", "ShemHttp()[o]"), ...instance(200, 300, "ShemHttp()[o]")].join("\n"), w.see)
+    if (w.n !== 0) out.push(`progress-own: ${w.n} records of another request and its router counted as own`)
+    forEachRecordOf(router(400, 50, OWN_URI, "ShemHttp()[m]").join("\n"), w.see)
+    if (w.n !== 1 || w.last !== T0 + 400) out.push(`progress-own: the own request's record read as ${w.n} own, the last at ${w.last - T0} ms, not 1 at 400 ms`)
+    forEachRecordOf(instance(900, 1500, "ShemHttp()[m]").join("\n"), w.see)
+    if (w.n !== 3 || w.last !== T0 + 1500) out.push(`progress-own: its router's own records (no path, its id) read as ${w.n} own, the last at ${w.last - T0} ms, not 3 at 1,500 ms`)
+    const named = m.progressOf({ uris: [], agents: /^ShemHbnote\("n"\)$/ })
+    forEachRecordOf([...instance(100, 200, 'ShemHbnote("n")'), ...instance(300, 400, 'ShemHbnote("x")')].join("\n"), named.see)
+    if (named.n !== 2 || named.last !== T0 + 200) out.push(`progress-own: a named agent's records read as ${named.n}, the last at ${named.last - T0} ms, not 2 at 200 ms`)
+  }
+  // since-last: the bound runs from the last own record
+  {
+    if (m.stalledAt(1000, T0, T0 + 5000, T0 + 5900)) out.push("since-last: stalled 900 ms after its last own record, with a 1,000 ms bound")
+    if (!m.stalledAt(1000, T0, T0 + 5000, T0 + 6100)) out.push("since-last: not stalled 1,100 ms after its last own record, with a 1,000 ms bound")
+  }
+  // own-stall-amid-others: others' records all along do not move it
+  {
+    const w = m.progressOf(own)
+    forEachRecordOf(Array.from({ length: 20 }, (_, k) => router(k * 100, 20, "/shem/fn/stamp", `ShemHttp()[s${k}]`)).flat().join("\n"), w.see)
+    if (!m.stalledAt(1000, T0, w.last, T0 + 1050)) out.push("own-stall-amid-others: not stalled at 1,050 ms of a 1,000 ms bound, others' records logged every 100 ms")
+  }
+  // never-shows (progress): no own record at all: stalled at its bound, not before
+  {
+    const w = m.progressOf(own)
+    if (!m.stalledAt(1000, T0, w.last, T0 + 1001)) out.push("never-shows: not stalled at 1,001 ms of a 1,000 ms bound with no record of its own")
+    if (m.stalledAt(1000, T0, w.last, T0 + 999)) out.push("never-shows: stalled at 999 ms, before its bound")
+  }
   // signal
   {
     const dir = mkdtempSync(join(tmpdir(), "creations-log-"))
@@ -134,6 +165,24 @@ const check = async (src) => {
         if (others !== 0) out.push(`said: another request's creation said as the check's own: ${lines[0]}`)
         else if (lines.length !== 1 || !/^# c: 1 creation\(s\) of its own agents answered, the last in 120 ms$/.test(lines[0])) out.push(`said: ${JSON.stringify(lines)}, not its one own creation`)
       } finally { console.log = log0; stop() }
+      // (signal-progress: the request's own records logged every 100 ms for 1.2 s hold a 300 ms signal all along; once
+      // they stop, it aborts)
+      {
+        const p = fresh.ownSignal(300, own), t1 = Date.now()
+        const feed = setInterval(() => writeFileSync(log, instance(Date.now() - T0, Date.now() - T0 + 1, "ShemHttp()[m]").join("\n") + "\n" + router(Date.now() - T0, 5, OWN_URI, "ShemHttp()[m]").join("\n") + "\n", { flag: "a" }), 100)
+        await new Promise((r) => setTimeout(r, 1_200))
+        clearInterval(feed)
+        const early = p.aborted
+        let hang2
+        const later = await Promise.race([
+          new Promise((r) => { if (p.aborted) r(true); else p.addEventListener("abort", () => r(true), { once: true }) }),
+          new Promise((r) => { hang2 = setTimeout(() => r(false), HANG) }),
+        ])
+        clearTimeout(hang2)
+        if (early) out.push(`signal-progress: aborted while its own records came every 100 ms (${p.reason?.message})`)
+        else if (!later) out.push(`signal-progress: not aborted ${HANG / 1000} s after its own records stopped`)
+        else if (Date.now() - t1 < 1_200 + 300) out.push(`signal-progress: aborted ${Date.now() - t1} ms in, under 300 ms after its own records stopped`)
+      }
       if (!aborted) out.push(`signal: not aborted ${HANG / 1000} s on, with a 300 ms bound and none of its own creations logged`)
       else if (ms < 300) out.push(`signal: aborted after ${ms} ms, before its 300 ms bound`)
       else if (!/no answer within 300 ms/.test(String(signal.reason?.message))) out.push(`signal: aborted with ${signal.reason}`)
@@ -155,11 +204,18 @@ const MUTANTS = {
   "say-any": ["    const mine = f.creations.filter((c) => c.to >= start && isOwn(c, own))", "    const mine = f.creations.filter((c) => c.to >= start)"],
   "never-shows-waits": ["export const overAt = (creations, own, bound, start, now) => now - start",
     "export const overAt = (creations, own, bound, start, now) => creations.some((c) => isOwn(c, own)) && now - start"],
+  // (ticket 496's, on progress)
+  "progress-count-all": ["  return byUri || (agent", "  return true || byUri || (agent"],
+  "progress-since-start": ["export const stalledAt = (bound, start, last, now) => now - Math.max(start, last) > bound",
+    "export const stalledAt = (bound, start, last, now) => now - start > bound"],
+  "progress-never-shows-waits": ["export const stalledAt = (bound, start, last, now) => now - Math.max(start, last) > bound",
+    "export const stalledAt = (bound, start, last, now) => last !== -Infinity && now - Math.max(start, last) > bound"],
+  "routers-unlearned": ["  if (byUri && agent !== undefined) routers.add(agent)\n", ""],
 }
 
 const plain = await check(SRC)
 if (plain.length > 0) { console.log(`not ok - creations: ${plain.join("; ")}`); process.exit(1) }
-console.log("ok - creations: a bound net of its own creations only (read, own-net, own-stall-amid-others, never-shows, union, named, signal, said)")
+console.log("ok - creations: a bound net of its own creations only, and a wait judged by its own progress (read, own-net, own-stall-amid-others, never-shows, union, named, progress-own, since-last, signal, signal-progress, said)")
 if (process.argv.includes("--mutants")) {
   let bad = 0
   for (const [name, [from, to]] of Object.entries(MUTANTS)) {

@@ -193,7 +193,8 @@ if part setup; then
 # and a look armed, due or overdue, is armed (decision 701; `watch-armed-overdue`)
   node scripts/watch-pace-check.mjs --mutants || exit 1
   # a check's bound net of Golem's creation of its own agents only, never of others' (ticket 467, scripts/creations.mjs;
-  # mutants count-all, no-net, since-last, sum-not-union, say-any, never-shows-waits)
+  # mutants count-all, no-net, since-last, sum-not-union, say-any, never-shows-waits); a wait's, from its own agents'
+  # last record (ticket 496; progress-count-all, progress-since-start, progress-never-shows-waits, routers-unlearned)
   node scripts/creations-check.mjs --mutants || exit 1
   # the run's look at its agents judged by progress, a line per page answered under the hang guard, never by a bound
   # on a page (ticket 490, scripts/run-agents.mjs; mutants page-bound, silent-pages, heartbeat, cursor-unchecked)
