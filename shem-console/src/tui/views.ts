@@ -14,7 +14,8 @@ import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { ActorDetailLogic } from "../core/actor-detail.ts"
 import { ActorListLogic } from "../core/actor-list.ts"
-import { ConsoleLogic, ConsoleMessage, type ConsoleModel, crumbOf, initOf, isFloor, type Panel, reduce, top } from "../core/console.ts"
+import { ConsoleLogic, ConsoleMessage, type ConsoleModel, crumbOf, initOf, isFloor, mountKeys, type Panel, reduce, shownOf, top } from "../core/console.ts"
+import { offered, ON_LIST, type Shown } from "../core/hints.ts"
 import type { WriteAction as ListWriteAction } from "../core/actor-list.ts"
 import { copiedCommand } from "../core/commands.ts"
 import { copy } from "../core/copy.ts"
@@ -195,10 +196,14 @@ const entryOf = (model: ConsoleModel, focus: Panel): ReadonlyArray<readonly [str
   if (model.dialog !== null) return copy.tui.frame.dialogKeys(model.dialog.guard === null ? (model.dialog.buttons.find((b) => b.focused)?.label ?? "") : null)
   if (focus === "agent") return copy.tui.frame.agentKeys
   if (focus === "detail") return [...copy.keys.detail, copy.components.copyKey]
+  // (Overview's keys walk its stops, its types among them, which a connection always has)
   if (screen._tag === "Overview") return copy.tui.overview.keys
-  // (Connect keeps the keys ticket 197 gave it; the Actors list's own are ticket 345's)
-  if (screen._tag === "Connect") return copy.keys.list
-  return screen._tag === "Events" ? (model.paused ? copy.keys.tailPaused : copy.keys.tail) : copy.tui.actors.keys
+  // (ticket 475, decision 1230: only the keys that can happen on the screen as it is; Connect and Deploys point to the
+  //  web here, so back is their only key)
+  if (screen._tag === "Connect" || screen._tag === "Deploys") return copy.keys.back
+  if (screen._tag === "Events") return offered<readonly [string, string]>(model.paused ? copy.keys.tailPaused : copy.keys.tail, shownOf(model, mountKeys.events(model.connection)))
+  const floor = model.stack[0]!
+  return offered(copy.tui.actors.keys, shownOf(model, mountKeys.list(floor._tag === "ActorsOfType" ? floor.type : undefined)), ON_LIST)
 }
 
 /** A bordered panel at its place, its border in focus's role while it has the keys. */
@@ -328,6 +333,7 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
     // (a view's keys reach it only while no field and no dialog has them)
     const typing = model.palette !== null || model.dialog !== null
     const onOpen = { Opened: ({ type, key }: { readonly type: string; readonly key: string }) => ConsoleMessage.OpenedActor({ type, key }) }
+    const told = (key: string) => ({ Shown: ({ rows, fresh }: Shown) => ConsoleMessage.Showed({ key, rows, ...(fresh === undefined ? {} : { fresh }) }) })
     const floor = model.stack[0]!
     const listed = floor._tag === "ActorsOfType" ? floor.type : undefined
     const info = h.props.connection
@@ -365,23 +371,24 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
         h.box.key("main").style({ flexDirection: "row", flexGrow: 1 }).children(
           panel(h, "list", frame.list, focus === "list").children(
             h.box.prop("visible", screen._tag !== "Events" && screen._tag !== "Overview" && screen._tag !== "Connect" && screen._tag !== "Deploys").style({ flexDirection: "column", flexGrow: 1 }).children(
-              TuiActorList(h, { key: listed === undefined ? "actors" : `actors:${listed}`, props: {
+              TuiActorList(h, { key: mountKeys.list(listed), props: {
                 active: !typing && focus === "list" && screen._tag !== "Events" && screen._tag !== "Overview" && screen._tag !== "Connect" && screen._tag !== "Deploys",
                 // (ticket 345: the panel's lines, the list's view from the stack's floor, which a link or a saved view sets)
                 rows: Math.max(3, list.height - 2), width: list.width, ...(listed === undefined ? {} : { type: listed }),
                 ...(viewOfScreen(floor) === undefined ? {} : { view: viewOfScreen(floor)! }),
                 connection: model.connection, types: info?.types ?? model.info.types,
                 ...(info?.provider === undefined ? {} : { provider: info.provider }),
-                ...(h.props.keymap === undefined ? {} : { keymap: h.props.keymap }) },
-                // (its comparison opens beside it, its view goes to the address, its write keys are the frame's writes)
-                onEmit: { ...onOpen,
+                ...(h.props.keymap === undefined ? {} : { keymap: h.props.keymap }), tells: true },
+                // (its comparison opens beside it, its view goes to the address, its write keys are the frame's writes, and
+                //  what it shows goes to the key hints, ticket 475)
+                onEmit: { ...onOpen, ...told(mountKeys.list(listed)),
                   Compared: ({ type, key, other }: { readonly type: string; readonly key: string; readonly other: string }) => ConsoleMessage.Compared({ type, key, other }),
                   ChangedView: ({ view }: { readonly view?: ListView | undefined }) => ConsoleMessage.ChangedListView(view === undefined ? {} : { view }),
                   RequestedWrite: ({ action, actors }: { readonly action: ListWriteAction; readonly actors: ReadonlyArray<unknown> }) =>
                     ConsoleMessage.RequestedWrite({ action, n: actors.length }) } })),
             ...(screen._tag === "Events"
-              ? [TuiEventTail(h, { key: "events", props: { scope: {}, active: !typing && focus === "list", rows, width: list.width },
-                  onEmit: { ...onOpen, Paused: ({ paused }: { readonly paused: boolean }) => ConsoleMessage.ChangedPause({ paused }) } })]
+              ? [TuiEventTail(h, { key: mountKeys.events(model.connection), props: { scope: {}, active: !typing && focus === "list", rows, width: list.width, tells: true },
+                  onEmit: { ...onOpen, ...told(mountKeys.events(model.connection)), Paused: ({ paused }: { readonly paused: boolean }) => ConsoleMessage.ChangedPause({ paused }) } })]
               // (Connect in the terminal is #343's, over the same core Logic)
               : screen._tag === "Connect"
               ? [plainText(h, cell(` ${copy.tui.connectLater}`, list.width))]
@@ -389,11 +396,11 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
               : screen._tag === "Deploys"
               ? [plainText(h, cell(` ${copy.tui.deploysLater}`, list.width))]
               : screen._tag === "Overview"
-              ? [TuiOverview(h, { key: `overview:${model.connection}`, props: { connection: model.connection, url: model.info.url, types: model.info.types,
+              ? [TuiOverview(h, { key: mountKeys.overview(model.connection), props: { connection: model.connection, url: model.info.url, types: model.info.types,
                   active: !typing && focus === "list", rows: Math.max(3, list.height - 2), width: inner(list.width),
                   ...(h.props.keymap === undefined ? {} : { keymap: h.props.keymap }) },
                   // (a type's row opens its list, a defect its actor, and the write keys on a defect are the frame's writes)
-                  onEmit: { ...onOpen, OpenedType: ({ type }: { readonly type: string }) => ConsoleMessage.RequestedView({ view: "actors", type }),
+                  onEmit: { ...onOpen, Shown: () => undefined, OpenedType: ({ type }: { readonly type: string }) => ConsoleMessage.RequestedView({ view: "actors", type }),
                     RequestedWrite: ({ action, actors }: { readonly action: ListWriteAction; readonly actors: ReadonlyArray<unknown> }) =>
                       ConsoleMessage.RequestedWrite({ action, n: actors.length }) } })]
               : [])

@@ -132,6 +132,32 @@ const LETTERS = [..."abcdefghijklmnopqrstuvwxyz", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ
 const writingOn = (rows: ReadonlyArray<Row<unknown>>, writes: (letter: string) => boolean) =>
   LETTERS.filter((l) => rows.some((r) => r.key === l) && writes(l))
 
+/** The footer's key hints as drawn: each hint's key. */
+const hintKeys = (p: Played) => Effect.sync(() => {
+  const list = p.root.all(Locator.attr("aria-label", copy.web.frame.keyHints))[0]
+  return list === undefined ? [] : Locator.all(list, Locator.tag("kbd")).map((e: any) => Locator.textOf(e))
+})
+
+describe("Deploys' key hints offer only what can happen (ticket 475)", () => {
+  it.effect("an empty list (SQLite keeps none): R and esc, no move, no open", () =>
+    play(null, "sqlite", "http://127.0.0.1:4000")((p) => Effect.gen(function*() {
+      yield* p.expect(Locator.text(copy.deploys.none("SQLite"))).toExist()
+      assert.deepStrictEqual(yield* hintKeys(p), ["R", "esc"])
+    })))
+
+  it.effect("a list of three: every key, for each can happen", () =>
+    play(THREE, "cloudflare")((p) => Effect.gen(function*() {
+      yield* p.expect(HtmlLocator.role("grid", { name: "Deploys" })).toExist()
+      assert.deepStrictEqual(yield* hintKeys(p), copy.keys.deploys.map(([k]) => k))
+    })))
+
+  it.effect("a list of one: open, refresh and back, but no move", () =>
+    play([version("v1", at(1))], "cloudflare")((p) => Effect.gen(function*() {
+      yield* p.expect(HtmlLocator.role("grid", { name: "Deploys" })).toExist()
+      assert.deepStrictEqual(yield* hintKeys(p), ["enter", "R", "esc"])
+    })))
+})
+
 describe("Deploys: no single letter writes (ticket 340's rule)", () => {
   const model = initOf({ start: [Screen.Actors({}), Screen.Deploys({})], width: 160, height: 40, connection: { name: "local", url: "http://127.0.0.1:8787", types: ["order"], production: false } })
   const opensWrite = (letter: string) => {

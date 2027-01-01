@@ -6,7 +6,7 @@ kind: feature
 area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-30
+updated: 2027-01-01
 decisions: [784, 915, 916]
 resolution: null
 closed_by: null
@@ -66,6 +66,10 @@ route for it.
   console --web`) and in #343's
   `code/shem-console/test/system/tui/connect.frames.ts` (Bun under a pty),
   landing with this ticket or with the console ticket, whichever comes second.
+  With them, the `it.todo` in #225's
+  `code/shem-console/test/system/web/deploys.walk.ts` that ticket 475 left:
+  a plain `shem dev` connection names its provider, and Deploys says "No
+  deployments" for it.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

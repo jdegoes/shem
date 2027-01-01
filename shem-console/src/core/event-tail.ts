@@ -8,6 +8,7 @@ import { Effect, Schema, Stream } from "effect"
 import { Component, Subscription, UiSchema } from "effect/ui"
 import { ShemClient } from "./client.ts"
 import { EventScope, ShemEvent } from "./domain.ts"
+import { Shown, telling } from "./hints.ts"
 
 /** The newest rows kept, and the most held while paused. */
 export const CAP = 10_000
@@ -29,7 +30,9 @@ export type EventTailMessage = typeof EventTailMessage.Type
 export const EventTailEvents = UiSchema.TaggedEnum({
   Opened: { type: Schema.String, key: Schema.String },
   /** The tail paused or resumed (by `p`, or a move of its cursor): the frame's live indicator says so (ticket 195). */
-  Paused: { paused: Schema.Boolean }
+  Paused: { paused: Schema.Boolean },
+  /** What the tail shows, for the frame's key hints (ticket 475): told only where the host asks (`tells`). */
+  Shown: Shown.fields
 })
 
 export const EventTailModel = Schema.Struct({
@@ -93,21 +96,24 @@ export const batches = (scope: EventScope) =>
 
 export const EventTailLogic = Component.define({
   name: "EventTail",
-  props: Schema.Struct({ scope: EventScope, active: Schema.Boolean, rows: Schema.Number, width: Schema.Number }),
+  props: Schema.Struct({ scope: EventScope, active: Schema.Boolean, rows: Schema.Number, width: Schema.Number,
+    /** Whether the host draws key hints from what the list shows: it is told `Shown` (ticket 475). */
+    tells: Schema.optional(Schema.Boolean) }),
   model: EventTailModel,
   message: EventTailMessage,
   events: EventTailEvents
 }).logic({
   init: ($) => eventTailInit($.props.rows),
   onPropsChange: (props, previous) => props.rows !== previous.rows ? EventTailMessage.ChangedViewport({ rows: props.rows }) : undefined,
-  update: ($, message) => {
+  // (what the tail shows told to the frame as it changes, where the host draws its key hints: ticket 475)
+  update: ($, message) => telling($, (() => {
     const next = reduce($.model, message)
     if (message._tag === "RequestedOpen") {
       const row = $.model.rows[$.model.cursor]
       return row === undefined ? next : $.set(next).emit(EventTailEvents.Opened({ type: row.actor, key: row.key }))
     }
     return next.paused !== $.model.paused ? $.set(next).emit(EventTailEvents.Paused({ paused: next.paused })) : next
-  },
+  })(), (m) => ({ rows: m.rows.length }), (s) => EventTailEvents.Shown(s)),
   subscriptions: ({ props }) => [
     props.active && Subscription.make("events", [props.scope.actor ?? null, props.scope.key ?? null], ([actor, key]) =>
       batches({ ...(actor === null ? {} : { actor }), ...(key === null ? {} : { key }) }))

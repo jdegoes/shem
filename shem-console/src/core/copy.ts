@@ -141,8 +141,13 @@ export const copy = {
     tailPaused: [["p", "resume"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const,
     connect: [["j k", "move"], ["enter", "map, then open"], ["n", "new connection"], ["R", "ask again"], ["esc", "back"]] as const,
     overview: [["j k", "move"], ["enter", "open defect"], ["R", "refresh"], ["esc", "back"]] as const,
-    deploys: [["j k", "move"], ["enter", "open version"], ["R", "refresh"], ["esc", "back"]] as const
+    deploys: [["j k", "move"], ["enter", "open version"], ["R", "refresh"], ["esc", "back"]] as const,
+    /** A screen whose only key is back: a version's detail, and a terminal screen that points to the web. */
+    back: [["esc", "back"]] as const
   },
+  /** The keys of the tables above that act on what a list shows (hints.ts, ticket 475): where that is absent, the
+   *  hint is left out. */
+  keyActs: { move: "j k", edges: "g G", open: "enter", mark: "space", compare: "d", showNew: "n" },
   overview: {
     headline: (total: string, connection: string) => `${total} actors on ${connection}`,
     empty: (type: string) => `No actors yet. Call one: shem call ${type} '<argument>' <method>`,

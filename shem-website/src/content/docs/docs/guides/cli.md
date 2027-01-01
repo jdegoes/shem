@@ -1339,6 +1339,18 @@ screen that opens no events stream, such as Connect, the line leaves
 events out: `local · journal not served · writes on`.
 A message, when there is one, takes the left.
 
+The key hints follow the same rule: a hint is shown only when its key
+can do something on the screen as it is.
+
+| On | The key hints leave out |
+| --- | --- |
+| A list with no rows | moving, opening, marking and comparing |
+| A list with one row | moving and jumping to the first or last |
+| The Actors list, with no new actors waiting | `n show new` |
+| An empty Deploys | all but `R refresh` and `esc back` |
+| A version's detail on Deploys | all but `esc back` |
+| Connect and Deploys in the terminal | all but `esc back` |
+
 ### Keys, focus and Esc in the terminal
 
 The terminal console and the web console share one key table. A key

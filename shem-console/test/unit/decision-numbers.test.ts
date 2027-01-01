@@ -34,6 +34,7 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   { from: 1160, to: 1169, branch: "console-run-changed", tickets: [437] },
   // (decision 1201: 1170 to 1189 are the Shem builds', 1171 renumbering into 1172 and up; the console resumes at 1190)
   { from: 1190, to: 1199, branch: "console-status-events", tickets: [451] },
+  { from: 1230, to: 1239, branch: "console-key-hints", tickets: [475] },
   // (decision 1201: 1200 and up are the console lead's, who hands out each new console block from them; a block given
   //  out is listed here before this row, and BLOCKS.find takes the first match)
   { from: 1210, to: 1219, branch: "console-changed-evidence", tickets: [453] },

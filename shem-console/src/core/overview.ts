@@ -27,6 +27,7 @@ import { copy } from "./copy.ts"
 import type { ShemError } from "./domain.ts"
 import { ActorCounts, type Counts } from "./frame.ts"
 import type { Tone } from "./tokens.ts"
+import { Shown, telling } from "./hints.ts"
 
 /** The recent defects kept. */
 export const RECENT = 10
@@ -71,7 +72,9 @@ export const OverviewEvents = UiSchema.TaggedEnum({
   OpenedType: { type: Schema.String },
   /** A write key on a recent defect (ticket 344, the terminal's): the frame opens its dialog or says why, as for a
    *  list's row (`ConsoleMessage.RequestedWrite`); `actors` is empty where no defect has the focus. */
-  RequestedWrite: { action: WriteAction, actors: Schema.Array(Schema.Struct({ type: Schema.String, key: Schema.String })) }
+  RequestedWrite: { action: WriteAction, actors: Schema.Array(Schema.Struct({ type: Schema.String, key: Schema.String })) },
+  /** The recent defects shown, for the frame's key hints (ticket 475): told only where the host asks (`tells`). */
+  Shown: Shown.fields
 })
 
 export const OverviewModel = Schema.Struct({
@@ -167,7 +170,9 @@ export const OverviewLogic = Component.define({
     rows: Schema.Number,
     width: Schema.Number,
     /** Settings' remap of single keys (C39; keys.ts's `KeyMap`), which Overview's keys follow like the frame's. */
-    keymap: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.String)))
+    keymap: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.String))),
+    /** Whether the host draws key hints from what the list shows: it is told `Shown` (ticket 475). */
+    tells: Schema.optional(Schema.Boolean)
   }),
   model: OverviewModel,
   message: OverviewMessage,
@@ -176,7 +181,8 @@ export const OverviewLogic = Component.define({
 }).logic({
   init: ($) => overviewInit($.props.connection),
   onPropsChange: (props, previous) => props.connection !== previous.connection ? OverviewMessage.ChangedConnection({ connection: props.connection }) : undefined,
-  update: ($, message) => {
+  // (the recent defects told to the frame as they change, where the host draws its key hints: ticket 475)
+  update: ($, message) => telling($, (() => {
     const next = reduce($.model, message)
     switch (message._tag) {
       case "ConfirmedRestart":
@@ -190,7 +196,7 @@ export const OverviewLogic = Component.define({
       default:
         return next
     }
-  },
+  })(), (m) => ({ rows: m.defects.length }), (s) => OverviewEvents.Shown(s)),
   subscriptions: ({ props }) => [
     Subscription.make("defects", [props.connection], ([connection]) => defectsOn(connection))
   ]

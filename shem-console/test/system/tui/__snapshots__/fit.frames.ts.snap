@@ -86,7 +86,7 @@ exports[`Actor at 80×24 in 256 colours 1`] = `
 
 exports[`Events at 80×24 in 256 colours 1`] = `
 "  shem console   local   ● live   ● connected                                   
- p pause   j k move   enter open actor   : view   a agent   q quit              
+ p pause   esc back   : view   a agent   q quit                                 
  local › Events                                                                 
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │● live   showing 0 of 0                                                       │
@@ -274,7 +274,7 @@ exports[`Actor at 140×40 in 256 colours 1`] = `
 
 exports[`Events at 140×40 in 256 colours 1`] = `
 "  shem console   local   ● live   ● connected                                                                                               
- p pause   j k move   enter open actor   g G first, last   esc back   : view   a agent   q quit                                             
+ p pause   esc back   : view   a agent   q quit                                                                                             
  local › Events                                                                                                                             
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │● live   showing 0 of 0                                                                                                                   │
@@ -362,7 +362,7 @@ exports[`Overview at 140×40 in 256 colours 1`] = `
 
 exports[`Connect at 80×24 in 256 colours 1`] = `
 "  shem console   local   ● live   ● connected                                   
- j k move   enter open   g G first, last   : view   a agent   q quit            
+ esc back   : view   a agent   q quit                                           
  local › Connections                                                            
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ Connections are on the web console for now (shem console --web). Esc goes    │
@@ -390,7 +390,7 @@ exports[`Connect at 80×24 in 256 colours 1`] = `
 
 exports[`Connect at 140×40 in 256 colours 1`] = `
 "  shem console   local   ● live   ● connected                                                                                               
- j k move   enter open   g G first, last   n show new   : view   a agent   q quit                                                           
+ esc back   : view   a agent   q quit                                                                                                       
  local › Connections                                                                                                                        
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ Connections are on the web console for now (shem console --web). Esc goes back.                                                          │
@@ -434,7 +434,7 @@ exports[`Connect at 140×40 in 256 colours 1`] = `
 
 exports[`Deploys at 80×24 in 256 colours 1`] = `
 "  shem console   local   ● live   ● connected                                   
- j k move   enter open   / query   space mark   : view   a agent   q quit       
+ esc back   : view   a agent   q quit                                           
  local › Deploys                                                                
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ Deploys is on the web console for now (shem console --web). Esc goes back.   │
@@ -462,7 +462,7 @@ exports[`Deploys at 80×24 in 256 colours 1`] = `
 
 exports[`Deploys at 140×40 in 256 colours 1`] = `
 "  shem console   local   ● live   ● connected                                                                                               
- j k move   enter open   / query   space mark   d compare   : view   a agent   q quit                                                       
+ esc back   : view   a agent   q quit                                                                                                       
  local › Deploys                                                                                                                            
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ Deploys is on the web console for now (shem console --web). Esc goes back.                                                               │

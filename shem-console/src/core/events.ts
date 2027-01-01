@@ -28,6 +28,7 @@ import { BUDGET, type Budget, pollPlan, Provider } from "./live.ts"
 import { timeOf, windowOf } from "./layout.ts"
 import { type Field, parse, type Query, runnable, type Term, type Value } from "./query.ts"
 import { type Head, type Table, tailScreen } from "./screens.ts"
+import { Shown, telling } from "./hints.ts"
 
 /** The newest wires kept and shown. */
 export const EVENTS_CAP = 1_000
@@ -372,21 +373,24 @@ export const eventsScreen = (model: EventsModel, types?: ReadonlyArray<string>):
 export const EventsLogic = Component.define({
   name: "Events",
   /** `live`: follow the connection (off in a test that sends the messages itself); `active`: the keys and the clock. */
-  props: Schema.Struct({ provider: Provider, types: Schema.Array(Schema.String), live: Schema.Boolean, active: Schema.Boolean, rows: Schema.Number, width: Schema.Number }),
+  props: Schema.Struct({ provider: Provider, types: Schema.Array(Schema.String), live: Schema.Boolean, active: Schema.Boolean, rows: Schema.Number, width: Schema.Number,
+    /** Whether the host draws key hints from what the list shows: it is told `Shown` (ticket 475). */
+    tells: Schema.optional(Schema.Boolean) }),
   model: EventsModel,
   message: EventsMessage,
   events: EventTailEvents
 }).logic({
   init: ($) => eventsInit($.props.rows),
   onPropsChange: (props, previous) => props.rows !== previous.rows ? EventsMessage.ChangedViewport({ rows: props.rows }) : undefined,
-  update: ($, message) => {
+  // (what the screen shows told to the frame as it changes, where the host draws its key hints: ticket 475)
+  update: ($, message) => telling($, (() => {
     const next = reduce($.model, message, $.props.types)
     if (message._tag === "RequestedOpen") {
       const r = $.model.tail.rows[$.model.tail.cursor]
       return r === undefined ? next : $.set(next).emit(EventTailEvents.Opened({ type: r.actor, key: r.key }))
     }
     return next.tail.paused !== $.model.tail.paused ? $.set(next).emit(EventTailEvents.Paused({ paused: next.tail.paused })) : next
-  },
+  })(), (m) => ({ rows: m.tail.rows.length }), (s) => EventTailEvents.Shown(s)),
   // (the stream, and the clock; the stream's Subscription lives while the screen does, so a filter changes no read)
   subscriptions: ({ props }) => [
     props.live && Subscription.make("follow", [props.provider], ([provider]) => follow(provider)),

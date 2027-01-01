@@ -1,14 +1,14 @@
 ---
 id: 475
 title: "Console: key hints offer keys whose target is absent (empty Deploys), and a real `shem dev` reads as provider not known"
-state: open
+state: closed
 kind: bug
 area: [console-web, console-tui, console-core]
-assignee: unassigned
+assignee: agent (branch console-key-hints)
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
+decisions: [1190, 1230, 1231]
+resolution: fixed
 closed_by: null
 ---
 
@@ -80,3 +80,27 @@ shop seed at 1440 and 760 wide. Two findings:
 
 - 2027-01-01: filed by the console lead from the coordinator's review
   of 225 on main 95813577c. Finding 2's cause traced to ticket 253.
+- 2027-01-01: taken (branch console-key-hints, decisions 1230 to 1239).
+  The Deploys cases in `test/unit/deploys-web.test.ts` fail first on
+  main: the empty list's footer offers `j k`, `enter`, `R` and `esc`.
+- 2027-01-01: built. Each list tells the frame what it shows (`Shown`,
+  only where the host asks), and both hosts draw `offered` of their key
+  tables (decision 1230). Connect, the terminal's Overview and the
+  terminal's pointers to the web read the law as decision 1231 says:
+  the terminal's Deploys offers `esc back` alone, since it binds
+  nothing to refresh. The `shem dev` provider case is an `it.todo` in
+  `deploys.walk.ts`, named in 253's Done when; the copy is unchanged.
+- 2027-01-01: the departure, accepted by the console lead: in the
+  terminal, Connect and Deploys offer `esc back` alone, not `R` and
+  `esc`. They point to the web console and bind nothing to refresh, so
+  `R` could not happen there (decision 1231).
+- 2027-01-01: the tiers, by decision 1126: the change reaches
+  `src/core`, `src/web` and `src/tui`, so all run. On main c572c1e9c,
+  `node test/run.mjs --changed origin/main` chose unit, integration,
+  web, tui and parity (no acceptance test reaches the change) and
+  exited 0: unit 547 passed; integration 149 passed, 7 skipped, 19
+  todo; web 105 passed, 1 skipped, 3 todo; tui and parity (28 passed,
+  1 skipped) passed. `--properties --changed origin/main` chose every
+  tier and exited 0: unit (full budgets) 547 passed; web timing;
+  Firefox and WebKit 105 passed each; tui timing; integration (full)
+  155 passed; golem actor detail; web on Cluster, 3 passed. Closed.

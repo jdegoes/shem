@@ -72,4 +72,7 @@ describe("Deploys, keyboard only, on SQLite", () => {
   }, 120_000)
 
   it.todo("a version's detail over a served deployment list: lands with #429")
+  // (ticket 475: Shem names no provider until #253, so a plain `shem dev` reads as "not known" and its detail's
+  //  provider as "not given"; this is its case once Shem serves it)
+  it.todo("a plain shem dev connection names its provider, and Deploys says No deployments (#253)")
 })

@@ -22,6 +22,7 @@ import { copy } from "./copy.ts"
 import { TRAITS, type Traits } from "./cost.ts"
 import { type Keeping, onLoopback } from "./keeping.ts"
 import { measured } from "./actor-list.ts"
+import { Shown } from "./hints.ts"
 import type { Provider } from "./live.ts"
 import type { Head } from "./screens.ts"
 
@@ -104,6 +105,8 @@ export const DeploysMessage = UiSchema.TaggedEnum({
   RequestedOpen: {},
   /** Read the deployments again. */
   RequestedRefresh: {},
+  /** The deployments answered (the query's `onChange`): the frame is told how many versions are listed. */
+  Answered: {},
   /** The props named another connection: its cursor starts again. */
   ChangedConnection: { connection: Schema.String },
   /** The web's card, as the browser measured it (ticket 441): its width, or the cells' `ch`, in CSS pixels. */
@@ -113,7 +116,9 @@ export type DeploysMessage = typeof DeploysMessage.Type
 
 export const DeploysEvents = UiSchema.TaggedEnum({
   /** A version opened: the frame shows its detail. */
-  OpenedVersion: { version: Schema.String }
+  OpenedVersion: { version: Schema.String },
+  /** What the list shows, for the frame's key hints (ticket 475): told only where the host asks (`tells`). */
+  Shown: Shown.fields
 })
 
 export const DeploysModel = Schema.Struct({
@@ -147,6 +152,7 @@ export const reduce = (model: DeploysModel, message: DeploysMessage, versions: n
     case "MeasuredCard":
       return { ...model, card: measured(model.card, message) }
     case "RequestedOpen":
+    case "Answered":
       return model
   }
 }
@@ -165,18 +171,21 @@ export const DeploysLogic = Component.define({
     version: Schema.optional(Schema.String),
     active: Schema.Boolean,
     /** The host's estimate of the list's room, in cells, until the card is measured (ticket 441). */
-    width: Schema.optional(Schema.Number)
+    width: Schema.optional(Schema.Number),
+    /** Whether the host draws key hints from what the list shows: it is told `Shown` (ticket 475). */
+    tells: Schema.optional(Schema.Boolean)
   }),
   model: DeploysModel,
   message: DeploysMessage,
   events: DeploysEvents,
-  queries: { deployments: { query: Deployments, args: ({ model }) => ({ generation: model.generation }) } }
+  queries: { deployments: { query: Deployments, args: ({ model }) => ({ generation: model.generation }), onChange: () => DeploysMessage.Answered() } }
 }).logic({
   init: ($) => deploysInit($.props.connection),
   onPropsChange: (props, previous) => props.connection !== previous.connection ? DeploysMessage.ChangedConnection({ connection: props.connection }) : undefined,
   update: ($, message) => {
     const versions = listedOf(answerIn($.queries.deployments as never))
     const next = reduce($.model, message, versions.length)
+    if (message._tag === "Answered") return $.props.tells === true ? $.set(next).emit(DeploysEvents.Shown({ rows: versions.length })) : next
     if (message._tag !== "RequestedOpen") return next
     const v = versions[$.model.cursor]
     return v === undefined ? next : $.set(next).emit(DeploysEvents.OpenedVersion({ version: v.id }))

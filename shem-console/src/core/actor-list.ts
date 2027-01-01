@@ -31,6 +31,7 @@ import { ActorId, ActorRow, type ActorPage, type ShemError } from "./domain.ts"
 import { lastActivity } from "./layout.ts"
 import { invalidations, Provider, typeKey } from "./live.ts"
 import { evaluate, isStatePath, needs, parse, runnable, type Subject } from "./query.ts"
+import { Shown, telling } from "./hints.ts"
 import { linkOf } from "./routes.ts"
 import { CopyText, nameProblem, SaveView } from "./saved-views.ts"
 import { DEFAULT_SORT, ListView, Screen, Sort, SortColumn, viewOf, withView } from "./screen.ts"
@@ -90,7 +91,9 @@ export const ActorListEvents = UiSchema.TaggedEnum({
   /** The list's view changed: the frame's address carries it. */
   ChangedView: { view: Schema.optional(ListView) },
   /** A write key: its dialog, for these actors (none: New actor). */
-  RequestedWrite: { action: WriteAction, actors: Schema.Array(ActorId) }
+  RequestedWrite: { action: WriteAction, actors: Schema.Array(ActorId) },
+  /** What the list shows, for the frame's key hints (ticket 475): told only where the host asks (`tells`). */
+  Shown: Shown.fields
 })
 
 /** Whether the list read, asks before it reads (the cost notice), or was told not now. */
@@ -308,7 +311,9 @@ export const ActorListDef = {
     /** Where a copied link points (the web page's origin); a bare path when absent (`shem console <link>`). */
     origin: Schema.optional(Schema.String),
     /** Settings' remap of single keys (C39; keys.ts's `KeyMap`), which the list's own keys follow like the frame's. */
-    keymap: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.String)))
+    keymap: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.String))),
+    /** Whether the host draws key hints from what the list shows: it is told `Shown` (ticket 475). */
+    tells: Schema.optional(Schema.Boolean)
   }),
   model: ActorListModel,
   message: ActorListMessage,
@@ -465,6 +470,9 @@ export const toInspect = (model: ActorListModel): ReadonlyArray<ActorId> => {
   return model.rows.slice(0, DETAIL_ROWS).filter((r) => have[idOf(r)] === undefined).map((r) => ({ type: r.type, key: r.key }))
 }
 
+/** What the list shows, for the frame's key hints: the rows drawn, and the arrivals `n` would show (ticket 475). */
+export const listShown = (model: ActorListModel): Shown => ({ rows: visible(model).length, fresh: model.pending.length })
+
 const VIEW_CHANGES = new Set(["ChangedQuery", "SortedBy", "AddedColumn", "RemovedColumn"])
 
 /** The actor list as a host-free `Logic`: a host adds its view (`Html.component(ActorListLogic)`,
@@ -477,7 +485,8 @@ export const ActorListLogic = Component.define(ActorListDef).logic({
   onPropsChange: (props, previous) =>
     JSON.stringify(viewOf(props.view)) !== JSON.stringify(viewOf(previous.view)) ? ActorListMessage.AppliedView(props.view === undefined ? {} : { view: props.view })
       : props.rows !== previous.rows ? ActorListMessage.ChangedViewport({ rows: props.rows }) : undefined,
-  update: ($, message) => {
+  // (what the list shows told to the frame as it changes, where the host draws its key hints: ticket 475)
+  update: ($, message) => telling($, (() => {
     const before = $.model
     const next = reduce(before, message)
     // (the state the view needs, read once the rows are there)
@@ -534,7 +543,7 @@ export const ActorListLogic = Component.define(ActorListDef).logic({
         return viewChanged ? withRead.emit(told(next)) : c === null ? next : withRead
       }
     }
-  },
+  })(), listShown, (s) => ActorListEvents.Shown(s)),
   subscriptions: ({ props, model }) => {
     // (where a listing wakes actors, the list reads again only by hand, C11)
     const live = props.active && model.gate !== "ask" && model.gate !== "held"

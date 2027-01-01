@@ -27,6 +27,7 @@ import { actorScreen, isFloor, ListView, Screen, tabOfScreen, withView } from ".
 import { ProbeConnection } from "./settings.ts"
 import { LoadViews, SavedViews, savedViewsAtom } from "./saved-views.ts"
 import { WriteAction as ListWriteAction } from "./actor-list.ts"
+import { nothingShown, Shown } from "./hints.ts"
 
 export { isFloor, Screen } from "./screen.ts"
 
@@ -63,6 +64,8 @@ export const ConsoleMessage = UiSchema.TaggedEnum({
   OpenedActor: { type: Schema.String, key: Schema.String },
   /** A version opened on Deploys (ticket 225): its detail. */
   OpenedVersion: { version: Schema.String },
+  /** A list told the frame what it shows (ticket 475): its key hints follow. `key` is the list's mount key. */
+  Showed: { key: Schema.String, ...Shown.fields },
   /** `-`: back to the stack shown before the last change of screen (and `-` again returns). */
   RequestedPrevious: {},
   /** The keys given to a panel (`Tab`, in the terminal). */
@@ -154,11 +157,24 @@ export const ConsoleModel = Schema.Struct({
   /** The title of the write sent and not yet answered, for the command line. */
   sending: Schema.NullOr(Schema.String),
   /** The saved views (saved-views.ts): the sidebar lists the connection's. */
-  views: Schema.optional(SavedViews)
+  views: Schema.optional(SavedViews),
+  /** What each list mounted shows, by its mount key, as it told the frame (ticket 475): the key hints read it. */
+  lists: Schema.optional(Schema.Record(Schema.String, Shown))
 })
 export type ConsoleModel = typeof ConsoleModel.Type
 
 export const top = (model: ConsoleModel): Screen => model.stack[model.stack.length - 1]!
+
+/** The mount key of each screen that tells the frame what it shows, both hosts': what `Showed` names it by. */
+export const mountKeys = {
+  list: (type: string | undefined) => type === undefined ? "actors" : `actors:${type}`,
+  events: (connection: string) => `events:${connection}`,
+  overview: (connection: string) => `overview:${connection}`,
+  deploys: (connection: string, version: string | undefined) => `deploys:${connection}:${version ?? ""}`
+}
+
+/** What the list mounted as `key` shows, as it last told the frame; nothing before it has (ticket 475). */
+export const shownOf = (model: ConsoleModel, key: string): Shown => model.lists?.[key] ?? nothingShown
 
 /** A screen's name, as its region is labelled. */
 export const screenLabelOf = (screen: Screen): string =>
@@ -262,6 +278,8 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
       return push(model, Screen.Actor({ type: message.type, key: message.key }))
     case "OpenedVersion":
       return push(model, Screen.Deploys({ version: message.version }))
+    case "Showed":
+      return { ...model, lists: { ...model.lists, [message.key]: message.fresh === undefined ? { rows: message.rows } : { rows: message.rows, fresh: message.fresh } } }
     case "RequestedPrevious":
       return model.previous === null || model.palette !== null ? model : moved(model, model.previous, "push")
     case "Focused":

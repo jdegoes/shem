@@ -12,6 +12,7 @@ import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 import { fontFiles } from "../../../src/web/style.ts"
 import { palette, themes } from "../../../src/core/tokens.ts"
 import { copy } from "../../../src/core/copy.ts"
+import { offered, ON_LIST } from "../../../src/core/hints.ts"
 
 let dev: Dev, web: WebConsole, browser: Browser, page: Page
 const requested: Array<string> = []
@@ -68,7 +69,8 @@ describe("shem console --web, keyboard only", () => {
       const c = getComputedStyle(k)
       return { key: k.textContent, mono: c.fontFamily.includes("JetBrains Mono"), edge: c.borderBottomWidth, label: k.parentElement!.textContent!.slice(k.textContent!.length) }
     }))
-    assert.deepStrictEqual(caps.map((c) => [c.key, c.label]), copy.keys.list.map(([k, l]) => [k, l]))
+    // (ticket 475: the keys that can happen on five rows with no arrival waiting, so no `n`)
+    assert.deepStrictEqual(caps.map((c) => [c.key, c.label]), offered(copy.keys.list, { rows: 5 }, ON_LIST).map(([k, l]) => [k, l]))
     for (const c of caps) assert.deepStrictEqual([c.mono, c.edge], [true, "2px"], `the key cap ${c.key}`)
     await accessible("the list")
     await page.keyboard.press("Enter")

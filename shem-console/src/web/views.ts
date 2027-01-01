@@ -11,7 +11,8 @@ import { actorScreenOf, detailHints } from "../core/actor-screen.ts"
 import { tabOfScreen } from "../core/screen.ts"
 import type { AnyTab } from "../core/trouble.ts"
 import { ActorListLogic, ActorListMessage } from "../core/actor-list.ts"
-import { ConsoleLogic, ConsoleMessage, crumbsOf, reduce, Screen, screenLabelOf, top } from "../core/console.ts"
+import { ConsoleLogic, ConsoleMessage, crumbsOf, mountKeys, reduce, Screen, screenLabelOf, shownOf, top } from "../core/console.ts"
+import { offered, ON_LIST, type Shown } from "../core/hints.ts"
 import type { ConnectionInfo } from "../core/domain.ts"
 import { agentPanelOf, connectionChipOf, foldOf, layoutOf, liveOf, PANE, type SidebarEntry, sidebarOf, statusBarOf, userMenuOf } from "../core/frame.ts"
 import { historyOp, linkOf } from "../core/routes.ts"
@@ -434,6 +435,8 @@ export const WebConsole = Html.component(ConsoleLogic, {
       RequestedWrite: ({ action, actors }: { readonly action: WriteAction; readonly actors: ReadonlyArray<unknown> }) => ConsoleMessage.RequestedWrite({ action, n: actors.length })
     }
     const onPause = { Paused: ({ paused }: { readonly paused: boolean }) => ConsoleMessage.ChangedPause({ paused }) }
+    // (ticket 475: each list tells the frame what it shows, by its mount key, and the key hints follow)
+    const told = (key: string) => ({ Shown: ({ rows, fresh }: Shown) => ConsoleMessage.Showed({ key, rows, ...(fresh === undefined ? {} : { fresh }) }) })
     const to = (s: Screen) => linkOf({ connection: model.connection, screen: s })
     const F = copy.web.frame
 
@@ -475,8 +478,14 @@ export const WebConsole = Html.component(ConsoleLogic, {
     })
 
     const split = screen._tag === "Actor" && layoutOf({ width: model.width, full: model.full }) === "split"
-    const keys = screen._tag === "Actor" ? detailHints(true) : screen._tag === "Events" ? copy.keys.tail : screen._tag === "Overview" ? overviewHints
-      : screen._tag === "Connect" ? copy.keys.connect : screen._tag === "Deploys" ? deploysHints : copy.keys.list
+    // (ticket 475, decision 1230: only the keys that can happen on the screen as it is; Connect always lists the New
+    //  connection row beside the connections, so each of its keys can)
+    const keys = screen._tag === "Actor" ? detailHints(true)
+      : screen._tag === "Events" ? offered(copy.keys.tail, shownOf(model, mountKeys.events(model.connection)))
+      : screen._tag === "Overview" ? offered(overviewHints, shownOf(model, mountKeys.overview(model.connection)))
+      : screen._tag === "Connect" ? copy.keys.connect
+      : screen._tag === "Deploys" ? (screen.version === undefined ? offered(deploysHints, shownOf(model, mountKeys.deploys(model.connection, undefined))) : copy.keys.back)
+      : offered(copy.keys.list, shownOf(model, mountKeys.list(listed)), ON_LIST)
     const shareClass = `pane-${Math.round(model.pane * 100)}`
 
     return h.div.class("frame", fold.narrow && "narrow", !model.sidebar && "nosidebar", model.agent && "agent-open").children(
@@ -529,7 +538,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
             // (the floor's view goes to the list that is the floor: its address names it)
             const view = type === listed ? listViewOf(floor) : undefined
             return WebActorList(h, {
-              key: type === undefined ? "actors" : `actors:${type}`,
+              key: mountKeys.list(type),
               props: {
                 active: floorShown && screen._tag !== "Actor" && model.palette === null && !model.paused,
                 // (ticket 415: a window of the viewport's whole height in rows, at least the rows that fit below the
@@ -538,9 +547,9 @@ export const WebConsole = Html.component(ConsoleLogic, {
                 //  detail it keeps its compact columns and the sort, decision 1016)
                 shown: floorShown, rows: Math.max(5, model.height), width: listRoom(model, fold), beside: split, ...(type === undefined ? {} : { type }),
                 ...(view === undefined ? {} : { view }), ...(info.provider === undefined ? {} : { provider: info.provider }),
-                connection: model.connection, types: info.types, ...(inBrowser ? { origin: location.origin } : {})
+                connection: model.connection, types: info.types, ...(inBrowser ? { origin: location.origin } : {}), tells: true
               },
-              onEmit: onList
+              onEmit: { ...onList, ...told(mountKeys.list(type)) }
             })
           }),
           split ? h.div.attrs({ role: "separator", "aria-orientation": "vertical", "aria-label": F.paneSeparator, tabindex: "0",
@@ -568,13 +577,14 @@ export const WebConsole = Html.component(ConsoleLogic, {
             }))
             : null,
           screen._tag === "Overview"
-            ? WebOverview(h, { key: `overview:${model.connection}`, props: { connection: model.connection, url: info.url, types: info.types, active: model.palette === null, rows, width: model.width },
+            ? WebOverview(h, { key: mountKeys.overview(model.connection), props: { connection: model.connection, url: info.url, types: info.types, active: model.palette === null, rows, width: model.width, tells: true },
               // (the web binds no write key on a recent defect: RequestedWrite is the terminal's, ticket 344)
-              onEmit: { ...onOpen, OpenedType: ({ type }: { readonly type: string }) => ConsoleMessage.RequestedView({ view: "actors", type }), RequestedWrite: () => undefined } })
+              onEmit: { ...onOpen, OpenedType: ({ type }: { readonly type: string }) => ConsoleMessage.RequestedView({ view: "actors", type }), RequestedWrite: () => undefined, ...told(mountKeys.overview(model.connection)) } })
             : null,
           screen._tag === "Events"
             // (ticket 221: the Events screen; the detail's Events tab keeps the tail alone, WebEventTail)
-            ? WebEvents(h, { key: `events:${model.connection}`, props: { provider: info.provider ?? "unknown", types: info.types, live: true, active: model.palette === null, rows, width: listRoom(model, fold) }, onEmit: { ...onOpen, ...onPause } })
+            ? WebEvents(h, { key: mountKeys.events(model.connection), props: { provider: info.provider ?? "unknown", types: info.types, live: true, active: model.palette === null, rows, width: listRoom(model, fold), tells: true },
+              onEmit: { ...onOpen, ...onPause, ...told(mountKeys.events(model.connection)) } })
             : null,
           screen._tag === "Connect"
             ? WebConnect(h, {
@@ -585,10 +595,10 @@ export const WebConsole = Html.component(ConsoleLogic, {
           screen._tag === "Deploys"
             // (ticket 225: the versions, or one's detail; it writes nothing)
             ? WebDeploys(h, {
-              key: `deploys:${model.connection}:${screen.version ?? ""}`,
+              key: mountKeys.deploys(model.connection, screen.version),
               props: { connection: model.connection, url: info.url, ...(info.provider === undefined ? {} : { provider: info.provider }),
-                ...(screen.version === undefined ? {} : { version: screen.version }), active: model.palette === null, width: listRoom(model, fold) },
-              onEmit: { OpenedVersion: ({ version }: { readonly version: string }) => ConsoleMessage.OpenedVersion({ version }) }
+                ...(screen.version === undefined ? {} : { version: screen.version }), active: model.palette === null, width: listRoom(model, fold), tells: true },
+              onEmit: { OpenedVersion: ({ version }: { readonly version: string }) => ConsoleMessage.OpenedVersion({ version }), ...told(mountKeys.deploys(model.connection, screen.version)) }
             })
             : null
         ),

@@ -3337,7 +3337,13 @@ shem skill --path                              # the skill for coding agents' fo
   served · writes on · updated just now`. `events …` shows only while
   a screen's events stream is asked and has not answered. A screen
   that opens no stream, such as Connect, says nothing of events
-  (ticket 451).
+  (ticket 451). The key hints keep the same law (ticket 475): a hint
+  is shown only when its key can act on the screen as it is. A list
+  with no rows offers no move and no open; moving needs a second row;
+  `n` shows only while arrivals wait. An empty Deploys offers `R
+  refresh` and `esc back`, a version's detail `esc back` alone, and
+  the terminal's Connect and Deploys, which point to the web console,
+  `esc back` alone.
   The web console's address is a deep link (ticket 190, C7):
   `/actors/<type>/<key>?tab=events&connection=<name>` opens that actor
   on its Events tab. `/events` opens the tail and `/` the list, each
