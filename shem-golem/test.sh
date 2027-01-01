@@ -303,7 +303,7 @@ run=$(date +%s)
 node scripts/run-agents.mjs snapshot "$D/golem-temp/agents-before.json"
 # (a build of this app, rewritten by `apply` in a copy of its own, or taken from `prebuilt`, built there already by
 # scripts/parallel.mjs, deployed with its code loaded; `skip`: the agents there left on their revision)
-earlier_deploy() { # prebuilt dir or "", apply script, the deploy's output file, deploy flags...
+earlier_deploy() { # prebuilt dir or "", apply script (- for none: the current code), the deploy's output file, deploy flags...
   # (its status the build's and the deploy's, said explicitly: called in a `||` list, where `set -e` does not stop it)
   local prebuilt=$1 apply=$2 out=$3 rc=0; shift 3
   if [[ -n $prebuilt ]]; then
@@ -315,7 +315,7 @@ earlier_deploy() { # prebuilt dir or "", apply script, the deploy's output file,
     copy=$(mktemp -d "${TMPDIR:-/tmp}/shem-old-app-XXXXXX")
     mkdir "$copy/shem-golem" && ln -s "$D/../shem" "$copy/shem" && ln -s "$D/../shem-cloudflare" "$copy/shem-cloudflare"
     for entry in "$D"/* "$D"/.[!.]*; do case ${entry##*/} in golem-temp|evidence) ;; *) cp -cRp "$entry" "$copy/shem-golem/" ;; esac; done
-    (cd "$copy/shem-golem" && bash "scripts/old-revision/$apply" && bounded_for "$BUILD_SECONDS" golem build --force-build --skip-check -Y >"$out" 2>&1 && node scripts/deploy.mjs -L "$@" >>"$out" 2>&1) || rc=$?
+    (cd "$copy/shem-golem" && { [[ $apply == - ]] || bash "scripts/old-revision/$apply"; } && bounded_for "$BUILD_SECONDS" golem build --force-build --skip-check -Y >"$out" 2>&1 && node scripts/deploy.mjs -L "$@" >>"$out" 2>&1) || rc=$?
     rm -rf "${copy:?}/shem-golem" "${copy:?}/shem" "${copy:?}/shem-cloudflare" && rmdir "$copy"
   fi
   return $rc
@@ -342,13 +342,18 @@ $(node scripts/old-agents.mjs create-skew "$1" 2>&1)" || true
   old=$(node scripts/deployment.mjs) || { echo "not ok - old-current-deploy: the earlier deployment could not be read"; return 1; }
   # the Shem copy changes without the components' sources changing (with SHEM_GOLEM_OLD_APP, this directory's build is
   # the current code's: never rewritten)
-  if [[ -z ${SHEM_GOLEM_OLD_APP:-} ]]; then
-    bounded_for "$BUILD_SECONDS" golem build --force-build --skip-check -Y >/dev/null || { echo "not ok - old-current-deploy: the current code did not build"; return 1; }
-  fi
   # the current code deployed and loaded (its first load can take minutes, longer than a router's call: see README,
   # Deploy), the old agents left on their revision (--skip-agent-updates: what is checked is that they serve there,
-  # or are refused, and then the deploy's move of them)
-  node scripts/deploy.mjs -L --skip-agent-updates >/dev/null || { echo "not ok - old-current-deploy: the current code's deploy failed"; return 1; }
+  # or are refused, and then the deploy's move of them). Built in a copy of its own, as the earlier builds are: its
+  # build here ran Golem's npm install ("Detected dependency changes") in this package, rewriting package-lock.json and
+  # node_modules/.package-lock.json mid-run, and the old part failed tree-unwritten (ticket 487)
+  if [[ -z ${SHEM_GOLEM_OLD_APP:-} ]]; then
+    out=$(mktemp "${TMPDIR:-/tmp}/shem-current-deploy-XXXXXX")
+    earlier_deploy "" - "$out" --skip-agent-updates || { echo "not ok - old-current-deploy: the current code's build or deploy failed: $(grep -a -E '[Ee]rror' "$out" | head -1 | cut -c1-400)"; rm -f "$out"; return 1; }
+    rm -f "$out"
+  else
+    node scripts/deploy.mjs -L --skip-agent-updates >/dev/null || { echo "not ok - old-current-deploy: the current code's deploy failed"; return 1; }
+  fi
   return 0
 }
 part old && { old_phase "$run" create || exit 1; echo "# the earlier revision's phase done (its deploys over)"; }

@@ -11,10 +11,15 @@
 //   deploy.mjs, runs `golem` in the folder it is given: D2 says which.)
 // - D2: scripts/deploy.mjs takes its folder from `deployPlace(process.cwd())` and hands it to the library (`cwd })`).
 // - D3: scripts/golem-server.mjs gives its run the scratch folder (`[SCRATCH_ENV]: join(dir, "app")`).
+// - D4: a shell line's `golem build`, with --skip-check too, runs in a copy of its own (`cd "$copy/`): Golem's build
+//   runs npm install when it finds the dependencies changed, which rewrites package-lock.json and
+//   node_modules/.package-lock.json in the folder it runs in (ticket 487: the old part's current-code build in this
+//   package, tree-unwritten failing mid-run).
 // Mutants (`--mutants`), each refused by its rule: `golem-deploy-added` (a script that runs `golem deploy` itself),
 // `build-checked` (test.sh's build without --skip-check), `deploy-in-package` (scripts/deploy.mjs deploying in its own
 // folder again), `scratch-unset` (golem-server.mjs without the scratch folder), `place-gone` (a PLACES premise gone),
-// and `bridge-in-package` (stream-paths.mjs generating its bridge in this package again).
+// `bridge-in-package` (stream-paths.mjs generating its bridge in this package again), and `current-build-in-package`
+// (test.sh's old phase building the current code here again, ticket 487: D4).
 //   node scripts/deploy-place-gate.mjs [--mutants]
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import { join, relative } from "node:path"
@@ -64,6 +69,17 @@ export const findings = (src) => {
     })
   }
   PLACES.forEach((x, k) => { if (!used.has(k)) wrong.push(`PLACES: ${x.file}'s premise (${x.premise}) matches no Golem call: remove it or say where its call runs`) })
+  // (D4: every shell `golem build`, checked or not, in a copy's folder: on its line, a `cd "$copy/` before it)
+  for (const [file, text] of src) {
+    if (!file.endsWith(".sh")) continue
+    text.split("\n").forEach((line, i) => {
+      if (comment(line)) return
+      const at = line.search(/(?:^|[\s;&|(])golem\s+(?:-\S+\s+)*build\b/)
+      if (at === -1) return
+      if (line.slice(0, at).includes('cd "$copy/')) return
+      wrong.push(`D4 ${file}:${i + 1}: golem build runs in the folder it runs in, this package: its npm install rewrites package-lock.json there (ticket 487); build in a copy of its own (cd "$copy/...): ${line.trim().slice(0, 120)}`)
+    })
+  }
   const d = src.get("scripts/deploy.mjs") ?? ""
   if (!/const cwd = deployPlace\(process\.cwd\(\)\)/.test(d) || !/signal: stop\.signal, cwd \}\)/.test(d)) wrong.push("D2 scripts/deploy.mjs does not deploy from deployPlace(process.cwd()) (ticket 318): a part's deploy would run Golem's check in this package")
   if (!(src.get("scripts/golem-server.mjs") ?? "").includes("[SCRATCH_ENV]: join(dir, \"app\"),")) wrong.push("D3 scripts/golem-server.mjs gives its run no scratch folder ([SCRATCH_ENV]): its deploys would run in this package")
@@ -85,7 +101,9 @@ if (process.argv.includes("--mutants")) {
     "deploy-in-package": [edit("scripts/deploy.mjs", (t) => t.replace("const cwd = deployPlace(process.cwd())", "const cwd = process.cwd()")), "D2 "],
     "scratch-unset": [edit("scripts/golem-server.mjs", (t) => t.replace("[SCRATCH_ENV]: join(dir, \"app\"),", "")), "D3 "],
     "place-gone": [edit("scripts/cli-init.mjs", (t) => t.replaceAll("{ cwd: local,", "{ cwd: here,")), "D1 scripts/cli-init.mjs"],
-    "bridge-in-package": [edit("scripts/stream-paths.mjs", (t) => t.replace("const place = deployPlace(here)", "const place = here")), "D1 scripts/stream-paths.mjs"]
+    "bridge-in-package": [edit("scripts/stream-paths.mjs", (t) => t.replace("const place = deployPlace(here)", "const place = here")), "D1 scripts/stream-paths.mjs"],
+    // (the build as it stood before ticket 487, in the old phase, in this package)
+    "current-build-in-package": [edit("test.sh", (t) => t.replace("  if [[ -z ${SHEM_GOLEM_OLD_APP:-} ]]; then\n    out=$(mktemp", "  if [[ -z ${SHEM_GOLEM_OLD_APP:-} ]]; then\n    bounded_for \"$BUILD_SECONDS\" golem build --force-build --skip-check -Y >/dev/null\n    out=$(mktemp")), "D4 test.sh"]
   }
   for (const [name, [m, want]] of Object.entries(mutants)) {
     const same = [...m].every(([f, t]) => src.get(f) === t)

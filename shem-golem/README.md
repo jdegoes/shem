@@ -1331,11 +1331,17 @@ component, secret and oplog commands do not run the check (tried
 script that runs `golem deploy`, `golem generate-bridge`, or
 `golem build` without `--skip-check`, other than through
 `scripts/deploy.mjs` or in a folder of its own that it names with its
-premise. Its mutants: a script that runs `golem deploy` itself,
-`test.sh` building without `--skip-check`, `scripts/deploy.mjs`
+premise. It also refuses a shell `golem build`, `--skip-check` or
+not, that does not run in a copy (`cd "$copy/` on its line): Golem's
+build runs npm install when it finds the dependencies changed, which
+rewrote `package-lock.json` in the package when the old part built the
+current code here (ticket 487); that build now runs in a copy, as the
+earlier builds do. Its mutants: a script that runs `golem deploy`
+itself, `test.sh` building without `--skip-check`, `scripts/deploy.mjs`
 deploying in its own folder again, `golem-server.mjs` giving no
-scratch folder, a named folder's premise gone, and `stream-paths.mjs`
-generating its bridge in the package again.
+scratch folder, a named folder's premise gone, `stream-paths.mjs`
+generating its bridge in the package again, and the old phase building
+the current code in the package again.
 `scripts/send-cost.mjs` measures what a send to an actor costs, from a
 function and from a turn.
 

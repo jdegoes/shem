@@ -1,14 +1,14 @@
 ---
 id: 487
 title: "Golem: the old part's tree-unwritten failed on main, shem-golem's package-lock.json written during the skew deploy"
-state: open
+state: closed
 kind: bug
 area: [provider-golem, tests]
-assignee: null
+assignee: agent-aaa7914e7a311b36e
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -55,3 +55,24 @@ in their copies only.
 - The old part passes tree-unwritten on main, and the path that wrote
   the files is named and closed. Ticket 481's old-part chunks wait on
   this ticket.
+
+## Log
+
+- 2027-01-01 (second sighting, the coordinator): agent a823's old-agents
+  runs for ticket 405 failed tree-unwritten the same way, package-lock.json
+  rewritten mid-run.
+- 2027-01-01 (fixed): the writer is not the skew deploy but the old
+  phase's build of the current code, `golem build --force-build
+  --skip-check` in `test.sh`'s `old_phase`, run in this package (its
+  output sent to /dev/null, so its npm install never showed). Shown in a
+  fresh tree: that build printed "Detected dependency changes, executing
+  npm install" and both files' mtimes moved; an npm install in
+  `earlier_deploy`'s copy moved neither. The skew deploy's line in the
+  log was its own npm install, in its copy. The current code is now built
+  and deployed through `earlier_deploy` too (apply `-`, none), in a copy
+  whose `node_modules` is cloned, not linked, so nothing it installs
+  reaches the package. `scripts/deploy-place-gate.mjs` gains D4: a shell
+  `golem build`, `--skip-check` or not, runs only after a `cd "$copy/` on
+  its line; it fails on the old `test.sh` (line 346, fail-first) and its
+  mutant `current-build-in-package` is caught. The tree-unwritten check
+  is unchanged. Live: the old part alone passes on this branch.
