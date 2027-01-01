@@ -263,7 +263,8 @@ ${["clay", "claySoft", "sage", "gold", "muted"].map((c) => `.swatch-${c} .swatch
 .where.t-gold { color: ${v("gold")}; }
 .listnote { color: ${v("text2")}; }
 .bar { flex-wrap: wrap; min-width: 0; }
-.sortedby { margin-left: auto; }
+/* (ticket 458: the sort note follows the count it reads with, beside it or, wrapped, under its left edge) */
+.barnote { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-5); min-width: 0; }
 table.actgrid th .sorter { all: unset; cursor: pointer; }
 table.actgrid th .sorter:focus-visible { box-shadow: var(--focus); }
 table.actgrid th .statecol { display: inline-flex; gap: var(--space-2); align-items: center; text-transform: none; }
@@ -315,6 +316,10 @@ main > section.actors { overflow-y: auto; overflow-x: hidden; flex: 1 1 auto; }
 /* (ticket 202: the actor detail's header, band, Golem ask and tab bodies) */
 section.actor { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
 .ad-title { display: flex; align-items: center; gap: var(--space-5); flex-wrap: wrap; width: 100%; min-width: 0; }
+/* (ticket 458: the status, title and copy icon one line that never wraps; short of room, the key is cut with "…") */
+.ad-name { display: flex; align-items: center; gap: var(--space-5); flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.ad-name > .title { margin-right: 0; }
+.ad-name > .chip, .ad-name > .icon-btn { flex: none; }
 .ad-acts { display: flex; gap: var(--space-3); margin-left: auto; flex-wrap: wrap; align-items: center; }
 .chip.detail-status { ${type("chip")} padding: var(--space-2) var(--space-4); border: 1px solid ${v("line2")}; border-radius: var(--radius-pill); }
 .chip .inspected { color: ${v("muted")}; }
@@ -346,6 +351,8 @@ dialog.dlg.production { border-top: 3px solid ${v("rose")}; }
 dialog.dlg::backdrop { background: rgb(0 0 0 / 55%); }
 .dlg-form { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-8); margin: 0; }
 .dlg-head { display: flex; flex-direction: column; gap: var(--space-2); }
+/* (ticket 458: the frame's parts spaced as the form's own, so no label touches the part above it) */
+.dlg-form > [data-part="frame"] { display: flex; flex-direction: column; gap: var(--space-5); }
 .dlg-title { ${type("heading")} font-size: 16px; margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: baseline; }
 .dlg-title .chip { ${type("chip")} padding: var(--space-1) var(--space-4); border: 1px solid ${v("line2")}; border-radius: var(--radius-pill); }
 .dlg-job, .dlg-hint, .dlg-expects { margin: 0; ${type("chip")} color: ${v("muted")}; }
@@ -358,6 +365,7 @@ dialog.dlg::backdrop { background: rgb(0 0 0 / 55%); }
 .dlg-field { display: flex; flex-direction: column; gap: var(--space-2); }
 .dlg-label { ${type("label")} text-transform: uppercase; color: ${v("muted")}; }
 .dlg-field input { height: 32px; font: 500 13px/1 var(--mono); color: ${v("text")}; background: ${v("surface2")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-key); padding: 0 var(--space-5); }
+.dlg-field input:disabled { background: transparent; border-style: dashed; cursor: default; }
 .dlg-confirm input { border-color: color-mix(in srgb, ${v("clay")} 55%, transparent); }
 .dlg-confirm input.mismatch { border-color: color-mix(in srgb, ${v("rose")} 55%, transparent); }
 .dlg-answer { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-5) var(--space-6); border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); }
@@ -384,10 +392,12 @@ dialog.dlg::backdrop { background: rgb(0 0 0 / 55%); }
 .invocations tr[tabindex]:focus-visible { outline: 2px solid ${v("clay")}; outline-offset: -2px; }
 ${Array.from({ length: WANT_MOST }, (_, i) => i + 1).map((n) => `.invocations col.w-${n} { width: calc(${n}ch + 2 * var(--space-6)); }`).join("\n")}
 .invocations .frame-card { border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); padding: var(--space-5) var(--space-6); background: ${v("surface")}; display: flex; flex-direction: column; gap: var(--space-4); }
-.invocations .frame-head { display: flex; align-items: center; gap: var(--space-5); }
+/* (ticket 458: a head wraps whole, so a title too long for its line takes the line, and its caption goes under it) */
+.invocations .frame-head { display: flex; align-items: center; gap: var(--space-2) var(--space-5); flex-wrap: wrap; }
 .invocations .frame-head .grow { flex: 1; }
 .invocations .seg { display: inline-flex; gap: var(--space-2); }
-.invocations .seg .on { border-color: ${v("clay")}; }
+/* (the one shown is pressed, so disabled, yet reads as chosen: filled, in the text's own colour, ticket 458) */
+.invocations .seg .btn.on, .invocations .seg .btn.on[disabled] { border-color: ${v("clay")}; background: ${v("clayFill")}; color: ${v("text")}; opacity: 1; }
 .invocations tr.rowlink { cursor: pointer; }
 .invocations tr.picked td { color: ${v("text")}; }
 .invocations tr.dashed td { border-top: 1px dashed ${v("line2")}; }

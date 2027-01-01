@@ -30,7 +30,7 @@ beforeAll(async () => {
 afterAll(async () => { await stubbed?.stop(); await stub?.close(); await prod?.stop(); await servers?.stop() }, 60_000)
 
 /** Shem's answer to a create, as the frame says it: done, or its error (the argument `{}` until #359). */
-const ANSWERED = /^(✓ ok: \{"key":"create:|✗ error: )/
+const ANSWERED = /^(✓ ok · \{"key":"create:|✗ error: )/
 
 const on = (web: WebConsole): Servers => ({ dev: servers.dev, web, stop: async () => {} })
 const dialog = (p: Page) => p.locator("dialog.dlg[open]")

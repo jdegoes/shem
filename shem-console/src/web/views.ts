@@ -156,9 +156,12 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
       q.unserved === null ? null : h.p.class("where", "t-gold").children(q.unserved),
       h.div.class("bar").children(
         h.p.class("count").children(s.count),
-        hiddenCols === null ? null : h.p.attrs({ role: "note" }).class("hiddencols").children(hiddenCols),
+        // (the hidden-columns count and the sort note read together: beside each other, or the note under the
+        //  count's left edge, ticket 458)
+        h.div.class("barnote").children(
+          hiddenCols === null ? null : h.p.attrs({ role: "note" }).class("hiddencols").children(hiddenCols),
+          h.p.class("sortedby").children(s.sortedBy)),
         s.banner === null ? null : h.p.attrs({ role: "status" }).class("banner").children(s.banner, " ", h.kbd("n")),
-        h.p.class("sortedby").children(s.sortedBy),
         s.byHand === null ? null : h.p.class("byhand").children(s.byHand),
         s.stale === null ? null : h.p.attrs({ role: "status" }).class("stale").children(s.stale)),
       h.p.class("notserved").children(s.notServed),
@@ -252,7 +255,7 @@ export const WebActorDetail = Html.component(ActorDetailLogic).make({
       : actorKeys.filter((r) => !tabOwns(tabOf(model), r.key)), webKeys))
   ],
   view: (h, model) => {
-    const s = actorScreenOf({ ...h.props, px: h.props.width * 8 }, model, h.queries.detail, Date.now())
+    const s = actorScreenOf({ ...h.props, px: h.props.foldPx ?? h.props.width * 8 }, model, h.queries.detail, Date.now())
     const reading = s.ask === null && s.placeholder === copy.detail.loading
     const section = h.section.attrs({ "aria-label": s.title, ...(reading ? { "aria-busy": "true" } : {}) }).class("actor")
     if (s.ask !== null) {
@@ -277,11 +280,13 @@ export const WebActorDetail = Html.component(ActorDetailLogic).make({
     return section.children(
       h.div.class("detail-head").children(
         h.div.class("ad-title").children(
-          s.status === null ? null : h.span.attrs({ "data-status": s.status.status }).class("chip", "detail-status", `s-${s.status.status}`).children(
-            s.status.text, s.status.asInspected === null ? null : h.span.class("inspected").children(` · ${s.status.asInspected}`)),
-          // (the type's name in the display face, the key, an identifier, in mono)
-          h.h2.attr("title", s.title).class("title").children(h.span.class("type").children(h.props.type), " ", h.span.class("id").children(h.props.key)),
-          h.button.attrs({ type: "button", "aria-label": s.copyLabel, title: s.copyLabel, "data-copy": s.id }).class("icon-btn").on("click", ActorDetailMessage.RequestedCopy()).children("⧉"),
+          // (the status, the title and its copy icon on one line, the key giving way: ticket 458)
+          h.div.class("ad-name").children(
+            s.status === null ? null : h.span.attrs({ "data-status": s.status.status }).class("chip", "detail-status", `s-${s.status.status}`).children(
+              s.status.text, s.status.asInspected === null ? null : h.span.class("inspected").children(` · ${s.status.asInspected}`)),
+            // (the type's name in the display face, the key, an identifier, in mono)
+            h.h2.attr("title", s.title).class("title").children(h.span.class("type").children(h.props.type), " ", h.span.class("id").children(h.props.key)),
+            h.button.attrs({ type: "button", "aria-label": s.copyLabel, title: s.copyLabel, "data-copy": s.id }).class("icon-btn").on("click", ActorDetailMessage.RequestedCopy()).children("⧉")),
           h.div.class("ad-acts").children(
             ...(s.fold ? [] : s.actions.map(verb)),
             h.details.class("morewrap").children(
@@ -359,6 +364,18 @@ const listRoom = (model: { readonly width: number; readonly sidebar: boolean; re
   const sidebar = !model.sidebar ? 0 : fold.narrow ? frame.sidebarNarrow : frame.sidebar
   const agent = model.agent && !fold.agentOverlays ? frame.agent + 2 * 16 + 1 : 0
   return Math.max(0, Math.floor((model.width * 8 - sidebar - agent - 2 * 16 - 16) / 8))
+}
+
+/** The actor detail's fold width (ticket 458): beside the list, the window at which the detail alone would have its
+ *  pane's room, the pane being its share of main less the 6px separator; alone, the window's own. So its actions fold
+ *  into More by the room they have, not the window's (beside the list at 1440, "More" wrapped under them). */
+const detailFoldPx = (model: { readonly width: number; readonly sidebar: boolean; readonly agent: boolean; readonly pane: number },
+  fold: { readonly narrow: boolean; readonly agentOverlays: boolean }, split: boolean) => {
+  if (!split) return model.width * 8
+  const sidebar = !model.sidebar ? 0 : fold.narrow ? frame.sidebarNarrow : frame.sidebar
+  const agent = model.agent && !fold.agentOverlays ? frame.agent + 2 * 16 + 1 : 0
+  const main = model.width * 8 - sidebar - agent - 2 * 16
+  return Math.floor((main - 6) * model.pane) + (model.width * 8 - main)
 }
 
 /** The browser's address, as a link (its path and query). */
@@ -589,7 +606,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
               key: `actor:${screen.type}:${screen.key}`,
               props: {
                 type: screen.type, key: screen.key, ...(screen.tab === undefined ? {} : { tab: screen.tab }), ...(screen.at === undefined ? {} : { at: screen.at }),
-                active: model.palette === null, rows, width: model.width, opensAtTrouble: true, url: info.url, tells: true,
+                active: model.palette === null, rows, width: model.width, foldPx: detailFoldPx(model, fold, split), opensAtTrouble: true, url: info.url, tells: true,
                 ...(info.provider === undefined ? {} : { provider: info.provider })
               },
               onEmit: {

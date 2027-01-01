@@ -74,7 +74,8 @@ export const WebInvoke = Html.component(InvokeLogic).make({
             f.stale === null ? null : h.p.attr("data-part", "stale").class("stale").children(f.stale),
             h.label.class("dlg-field").children(
               h.span.class("dlg-label").children(f.reason.label),
-              h.input.attrs({ name: "reason", autocomplete: "off", "data-part": "reason" }).value(model.frame.reason)
+              // (where Shem records no reason, the field takes no typing: nothing typed there would be sent, ticket 458)
+              h.input.attrs({ name: "reason", autocomplete: "off", "data-part": "reason", ...(f.reason.note === null ? {} : { disabled: "" }) }).value(model.frame.reason)
                 .on("input", ({ value }) => InvokeMessage.Frame({ message: FrameMessage.ChangedReason({ text: value }) })),
               f.reason.note === null ? null : h.span.class("dlg-hint").children(f.reason.note)),
             f.confirm === null ? null : h.label.class("dlg-field", "dlg-confirm").children(
@@ -92,7 +93,7 @@ export const WebInvoke = Html.component(InvokeLogic).make({
           // (each actor's answer, checked against the method's schemas)
           s.answers.length === 0 ? null : h.div.attr("data-part", "answers").children(s.answers.map((a) =>
             h.div.key(a.key).attrs({ role: a.tone === "sage" ? "status" : "alert", "data-answer": a.key }).class("dlg-answer", `t-${a.tone}`).children(
-              h.p.children(copy.invoke.answer(a.key, a.text)),
+              h.p.children(a.line),
               a.check === null ? null : h.p.attrs({ "data-part": "check", "data-ok": String(a.check.ok) }).class(a.check.ok ? "t-sage" : "t-gold").children(a.check.text)))),
           h.footer.class("dlg-acts").children(
             h.ul.attrs({ "aria-label": copy.web.frame.keyHints }).class("keys").children(s.keys.map(([k, label]) => h.li.key(k).class("kh").children(h.kbd(k), label))),

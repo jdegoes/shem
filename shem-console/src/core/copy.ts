@@ -472,7 +472,7 @@ export const copy = {
     /** Decision 1152: no preview, so no reach; a write is confirmed as if it reached a function. */
     preview: "Preview and reach: not served by this connection yet",
     running: "Sending…",
-    done: (answer: string) => `${mark("ok")}: ${answer}`,
+    done: (answer: string) => `${mark("ok")} · ${answer}`,
     refused: (target: string, expected: number, turn: number, by: string | null) =>
       `Refused: nothing was written. ${target} is at turn ${turn}, not turn ${expected}${by === null ? "" : `: ${by} moved it`}`,
     next: { openTurn: (turn: number) => `Open turn ${turn}`, previewAgain: "Preview again" },

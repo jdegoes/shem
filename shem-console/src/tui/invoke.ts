@@ -142,7 +142,7 @@ export const TuiInvoke = OpenTui.component(InvokeLogic, { message: TuiInvokeMess
       if (s.answers.length === 0 && f.answer !== null) body.push(line("answer", f.answer.text, roleOfTone(f.answer.tone)))
     }
     s.answers.forEach((a, i) => {
-      body.push(line(`answer${i}`, copy.invoke.answer(a.key, a.text), roleOfTone(a.tone)))
+      body.push(line(`answer${i}`, a.line, roleOfTone(a.tone)))
       if (a.check !== null) body.push(line(`check${i}`, a.check.text, a.check.ok ? "ok" : "caution"))
     })
     const shell = { title: f?.title ?? s.title, rows: f?.rows ?? [], actions: caps(s.keys) }

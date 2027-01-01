@@ -69,7 +69,7 @@ export const WebInvocations = Html.component(InvocationsLogic, { message: WebInv
     // (the segment's other half toggles the view, as `v` does; the one shown is pressed)
     const seg = (on: boolean, times: boolean) => {
       // (the one shown is pressed and does nothing, so it is disabled: no control that does nothing is live)
-      const b = h.button.attrs({ type: "button", "aria-pressed": on ? "true" : "false", ...(on ? { disabled: "" } : {}) }).class(on && "on")
+      const b = h.button.attrs({ type: "button", "aria-pressed": on ? "true" : "false", ...(on ? { disabled: "" } : {}) }).class("btn", "sm", on && "on")
       // (its key is the footer's `v times`, one owner a key shown: ticket 497)
       return (on ? b : b.on("click", InvocationsMessage.ToggledTimes())).children(times ? shown!.toggle.times : shown!.toggle.sequence)
     }

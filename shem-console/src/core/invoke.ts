@@ -315,7 +315,15 @@ export const commandsOf = (props: InvokeProps, model: InvokeModel): string =>
 // ---------------------------------------------------------------- the screen, both hosts' text
 
 export interface InvokeMethodLine { readonly name: string; readonly takes: string; readonly focused: boolean }
-export interface InvokeAnswerLine { readonly key: string; readonly text: string; readonly tone: "sage" | "gold" | "rose" | "muted"; readonly check: { readonly ok: boolean; readonly text: string } | null }
+export interface InvokeAnswerLine {
+  readonly key: string
+  readonly text: string
+  /** The line shown: the text, led by the actor's key only where several actors answer (one is named by the title,
+   *  ticket 458). */
+  readonly line: string
+  readonly tone: "sage" | "gold" | "rose" | "muted"
+  readonly check: { readonly ok: boolean; readonly text: string } | null
+}
 
 /** Invoke as both hosts draw it: every line it shows. */
 export interface InvokeScreen {
@@ -374,7 +382,8 @@ export const invokeScreen = (props: InvokeProps, model: InvokeModel): InvokeScre
     problem: model.problem === null ? null : I.problem(model.problem.path, model.problem.message),
     frame: fs,
     answers: m === undefined ? [] : model.answers.map((a) => ({
-      key: a.key, text: answerText(a.phase), tone: toneOf(a.phase), check: checkOf(m, a.phase)
+      key: a.key, text: answerText(a.phase), line: model.answers.length > 1 ? I.answer(a.key, answerText(a.phase)) : answerText(a.phase),
+      tone: toneOf(a.phase), check: checkOf(m, a.phase)
     })),
     // (the frame's Enter only where it can run: a guard, or a write turned off, leaves edit, copy and close)
     keys: model.stage === "pick" ? I.keys.pick : model.stage === "form" ? I.keys.form

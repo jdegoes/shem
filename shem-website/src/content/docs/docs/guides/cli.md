@@ -1455,13 +1455,14 @@ the type's methods (`GET /<actor>?methods`) and then:
    actor). On production you type the key first.
 4. The answer is checked against the method's schemas: a result against
    its result schema, and a typed error (Shem's 422) against its error
-   schema.
+   schema. Each answer line names its actor's key only when several
+   actors were called.
 
 ```text
 Call add on counter create:7f3a…
   This runs even if counter create:7f3a… has changed since this view (4 s old)
   $ shem call counter create:7f3a… add '{"by":5}' --url http://127.0.0.1:8787
-  create:7f3a…: ✓ ok: 12
+  ✓ ok · 12
   matches the method's result schema
 ```
 

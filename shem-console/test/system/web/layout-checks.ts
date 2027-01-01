@@ -51,3 +51,105 @@ export const layoutOf = (walk: Walk, sel: string) => walk.page.evaluate((sel) =>
   const clash = [...owners].filter(([, o]) => o.size > 1).map(([k, o]) => `${k}: ${[...o].join(" | ")}`)
   return { cut, overlap, overflow, clash }
 }, sel)
+
+// Ticket 458: what the detail's chrome, the list's note, Invoke's frame and the Invocations tab draw out of place.
+// Each says what fails, empty when none does; a check with nothing on screen to judge says so, so it cannot pass
+// for want of its subject.
+
+/** Items 1 and 2: the detail's copy icon on its title's line, and "More" on the action buttons' row. */
+export const headFitOf = (walk: Walk) => walk.page.evaluate(() => {
+  const out: Array<string> = []
+  const head = document.querySelector("main section.actor .detail-head")
+  if (head === null) return ["no detail head on screen"]
+  const drawn = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 }
+  const title = head.querySelector("h2.title"), icon = head.querySelector("button[data-copy]"), more = head.querySelector(".morewrap > summary")
+  if (title === null || icon === null || more === null) return ["the detail head has no title, copy icon or More"]
+  const t = title.getBoundingClientRect(), i = icon.getBoundingClientRect(), mid = (r: DOMRect) => (r.top + r.bottom) / 2
+  if (mid(i) < t.top || mid(i) > t.bottom)
+    out.push(`the copy icon is off the title's line: icon ${i.top.toFixed(1)}..${i.bottom.toFixed(1)}, title ${t.top.toFixed(1)}..${t.bottom.toFixed(1)}`)
+  const m = more.getBoundingClientRect()
+  const row = [...head.querySelectorAll(".ad-acts > button")].filter(drawn).map((b) => b.getBoundingClientRect())
+  const off = row.filter((b) => mid(m) < b.top || mid(m) > b.bottom)
+  if (off.length > 0) out.push(`"More" is off the buttons' row: More ${m.top.toFixed(1)}..${m.bottom.toFixed(1)}, ${off.length} of ${row.length} buttons at ${off.map((b) => `${b.top.toFixed(1)}..${b.bottom.toFixed(1)}`).join(", ")}`)
+  return out
+})
+
+/** Item 3: the list's sort note on its hidden-columns count's line, or starting at its left edge. */
+export const noteFitOf = (walk: Walk, sel: string) => walk.page.evaluate((sel) => {
+  const bar = document.querySelector(`${sel} .bar`)
+  const count = bar?.querySelector(".hiddencols") ?? null, note = bar?.querySelector(".sortedby") ?? null
+  if (count === null || note === null) return [`no hidden-columns count and sort note in ${sel}`]
+  const c = count.getBoundingClientRect(), n = note.getBoundingClientRect()
+  const sameLine = Math.min(c.bottom, n.bottom) - Math.max(c.top, n.top) > 0.5
+  return sameLine || Math.abs(n.left - c.left) <= 1 ? []
+    : [`the sort note is detached from the count: note at x ${n.left.toFixed(1)}, y ${n.top.toFixed(1)}; count at x ${c.left.toFixed(1)}, y ${c.top.toFixed(1)}`]
+}, sel)
+
+/** Items 4 and 5: each part of Invoke's frame with space above it, none touching the one above; Reason takes no
+ *  typing, or is absent. */
+export const frameFitOf = (walk: Walk) => walk.page.evaluate(() => {
+  const frame = document.querySelector('dialog[data-part="invoke"][open] [data-part="frame"]')
+  if (frame === null) return ["no Invoke frame on screen"]
+  const out: Array<string> = []
+  const parts = [...frame.children].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 })
+  const say = (el: Element) => `${el.tagName.toLowerCase()} "${(el.textContent ?? "").trim().slice(0, 30)}"`
+  for (let j = 1; j < parts.length; j++) {
+    const gap = parts[j]!.getBoundingClientRect().top - parts[j - 1]!.getBoundingClientRect().bottom
+    if (gap < 4) out.push(`${say(parts[j]!)} is ${gap.toFixed(1)} px below ${say(parts[j - 1]!)}`)
+  }
+  const reason = frame.querySelector<HTMLInputElement>('input[data-part="reason"]')
+  if (reason !== null && !reason.disabled && !reason.readOnly) out.push("Reason takes typing")
+  return out
+})
+
+/** Item 6: no answer line holds the actor's key. */
+export const answerFitOf = (walk: Walk, key: string) => walk.page.evaluate((key) => {
+  const lines = [...document.querySelectorAll('dialog[data-part="invoke"][open] .dlg-answer > p:first-child')].map((p) => (p.textContent ?? "").trim())
+  if (lines.length === 0) return ["no answer on screen"]
+  return lines.filter((l) => l.includes(key)).map((l) => `the answer holds the key: "${l}"`)
+}, key)
+
+/** Item 7: the selected toggle's text contrast against what is under it at least the unselected one's. */
+export const toggleFitOf = (walk: Walk, sel: string) => walk.page.evaluate((sel) => {
+  const on = document.querySelector(`${sel} .seg button[aria-pressed="true"]`), off = document.querySelector(`${sel} .seg button[aria-pressed="false"]`)
+  if (on === null || off === null) return [`no pressed and unpressed toggle in ${sel}`]
+  const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!
+  const rgba = (css: string) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = "#000"; ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0]!, d[1]!, d[2]!, d[3]! / 255] as const }
+  const over = (top: readonly [number, number, number, number], under: readonly [number, number, number]) =>
+    [0, 1, 2].map((c) => top[c]! * top[3] + under[c]! * (1 - top[3])) as unknown as readonly [number, number, number]
+  // (what is under an element: its own background over its ancestors', from the page's down)
+  const under = (el: Element) => {
+    const chain: Array<Element> = []
+    for (let e: Element | null = el; e !== null; e = e.parentElement) chain.unshift(e)
+    return chain.reduce<readonly [number, number, number]>((bg, e) => over(rgba(getComputedStyle(e).backgroundColor), bg), [255, 255, 255])
+  }
+  const opacity = (el: Element) => { let o = 1; for (let e: Element | null = el; e !== null; e = e.parentElement) o *= Number(getComputedStyle(e).opacity); return o }
+  const lum = (c: readonly [number, number, number]) => {
+    const [r, g, b] = c.map((x) => { const s = x / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4 })
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+  }
+  const contrast = (el: Element) => {
+    const bg = under(el), t = rgba(getComputedStyle(el).color)
+    const text = over([t[0], t[1], t[2], t[3] * opacity(el)], bg)
+    const [a, b] = [lum(text), lum(bg)].sort((x, y) => y - x)
+    return (a! + 0.05) / (b! + 0.05)
+  }
+  const c1 = contrast(on), c0 = contrast(off)
+  return c1 + 0.01 >= c0 ? [] : [`the selected toggle "${on.textContent}" reads paler than "${off.textContent}": contrast ${c1.toFixed(2)} against ${c0.toFixed(2)}`]
+}, sel)
+
+/** Item 8: in each card head of `sel` whose title wraps, the caption starts below the title, and no title is cut. */
+export const captionFitOf = (walk: Walk, sel: string) => walk.page.evaluate((sel) => {
+  const heads = [...document.querySelectorAll(`${sel} .frame-head`)].filter((el) => el.querySelector("h3") !== null && el.querySelector(":scope > .muted") !== null)
+  if (heads.length === 0) return [`no card head with a caption in ${sel}`]
+  return heads.flatMap((head) => {
+    const title = head.querySelector("h3")!, caption = head.querySelector(":scope > .muted")!
+    const range = document.createRange(); range.selectNodeContents(title)
+    const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size
+    const t = title.getBoundingClientRect(), c = caption.getBoundingClientRect()
+    const out: Array<string> = []
+    if (title.scrollWidth > title.clientWidth) out.push(`the card title "${title.textContent}" is cut: scroll ${title.scrollWidth} > client ${title.clientWidth}`)
+    if (lines > 1 && c.top < t.bottom - 0.5) out.push(`the caption "${caption.textContent}" sits beside the title "${title.textContent}", wrapped on ${lines} lines (caption at y ${c.top.toFixed(1)}, title ${t.top.toFixed(1)}..${t.bottom.toFixed(1)})`)
+    return out
+  })
+}, sel)

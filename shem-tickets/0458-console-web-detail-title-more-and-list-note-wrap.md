@@ -1,14 +1,14 @@
 ---
 id: 458
 title: "Console web: the detail title's copy icon, \"More\" and the list's sort note each wrap onto a line of their own"
-state: open
+state: closed
 kind: bug
 area: [console-web]
-assignee: null
+assignee: console-web-fit-458
 created: 2026-12-31
 updated: 2027-01-01
-decisions: []
-resolution: null
+decisions: [1261]
+resolution: fixed
 closed_by: null
 ---
 
@@ -91,3 +91,66 @@ Invocations tab (ticket 497) on main 289f26425 at 1280 and 760.
 - 2027-01-01: item 8's check corrected by the coordinator: it checks
   the caption's place, not that the title is one line, so no fix
   truncates a long title.
+- 2027-01-01: the walk. `test/system/web/detail-fit.walk.ts` drives
+  each item at 1440x900, with the list beside the detail, and at
+  760x900. At 760 the list check runs on the list screen alone.
+  Items 7 and 8 use 497's played running invocation behind the
+  capability stub. The checks are new functions in
+  `layout-checks.ts`: `headFitOf`, `noteFitOf`, `frameFitOf`,
+  `answerFitOf`, `toggleFitOf` and `captionFitOf`.
+- 2027-01-01: fail-first, on main 35cfed9f2's code, through the runner
+  (`--changed origin/main`, exit 1). Every item failed where the
+  ticket says it does:
+  - 1, both widths: `the copy icon is off the title's line: icon
+    136.5..152.5, title 95.0..126.5` (at 1440).
+  - 2, at 1440: `"More" is off the buttons' row: More 194.5..220.5,
+    7 of 7 buttons at 162.5..188.5`.
+  - 3, both widths: `the sort note is detached from the count: note at
+    x 510.2, y 133.0; count at x 300.8, y 110.0` (at 1440).
+  - 4, both widths: `label "Reason…" is 0.0 px below p "This runs even
+    if counter crea…"`, and 0.0 px between each of the frame's five
+    parts.
+  - 5, both widths: `Reason takes typing`.
+  - 6, both widths: `the answer holds the key:
+    "create:0eadcbf8-…: ✓ ok: 6"`.
+  - 7, both widths: `the selected toggle "Sequence" reads paler than
+    "Waterfall": contrast 1.99 against 18.26`.
+  - 8, at 760: `the caption "calls and ends across actors" sits beside
+    the title "Sequence, put h-running", wrapped on 2 lines`.
+
+  `evidence/ticket-458/fail-first.log.gz`.
+- 2027-01-01: the fixes (decision 1261).
+  1. The status, title and copy icon form one group that never wraps
+     (`.ad-name`), so the key is cut with "…".
+  2. The detail's fold is judged by its own room. Beside the list,
+     the web passes `foldPx`, the window width at which the detail
+     alone would have its pane's room. At 1440 its actions fold into
+     "More".
+  3. The hidden-columns count and the sort note are one group
+     (`.barnote`). The note follows the count, beside it or under its
+     left edge.
+  4. The frame's parts get the form's gap.
+  5. Reason is disabled where Shem records no reason.
+  6. An answer line leads with the key only when several actors
+     answer (`InvokeAnswerLine.line`, used by both hosts). A result
+     reads `✓ ok · <answer>`.
+  7. The toggle buttons are `.btn.sm`, and the chosen one is filled in
+     the text colour.
+  8. The Invocations card heads wrap whole.
+
+  The website's CLI guide shows the new answer line. The write
+  dialog's Reason field has the same shape as item 5. It is ticket
+  517, outside this ticket.
+- 2027-01-01: tiers, under decision 1126 (src/core, src/web, src/tui),
+  each its own step on the machine's lock.
+  - `--changed origin/main` chose unit, integration, web, tui and
+    parity, and passed (exit 0). Unit took 9 s, integration 49 s, web
+    152 s (28 files), tui 116 s and parity 47 s.
+  - `--properties --changed origin/main` passed (exit 0). Web on
+    Firefox took 230 s and web on WebKit 224 s, both with the new
+    walk. Unit full, web timing, tui timing, integration full, golem
+    actor detail and web on Cluster also passed.
+  - The website's `npm test` passed: 42 pages, 0 broken links.
+
+  `evidence/ticket-458/changed.runner.txt` and
+  `properties.runner.txt`. Closed.

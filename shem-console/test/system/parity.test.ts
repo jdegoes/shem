@@ -406,7 +406,7 @@ describe("parity: Invoke (#461)", () => {
     assert.deepStrictEqual(web.fields.map((f) => f.trim()), ["sku", "qty", "price"])
     for (const f of web.fields) assert.match(t, new RegExp(`\\b${f.trim()}\\b`), `the field ${f} on the terminal`)
     // (the answer and its check: the same words on both hosts)
-    const answer = (s: string) => /✓ ok: \S+/.exec(s)?.[0]
+    const answer = (s: string) => /✓ ok · \S+/.exec(s)?.[0]
     assert.isDefined(answer(web.text), web.text)
     assert.strictEqual(answer(t), answer(web.text), `the answer:\nweb:\n${web.text}\n\nterminal:\n${tui.text}`)
     const check = (s: string) => new RegExp(checked).exec(s)?.[0]

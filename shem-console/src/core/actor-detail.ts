@@ -181,6 +181,9 @@ export const ActorDetailLogic = Component.define({
     type: Schema.String, key: Schema.String, active: Schema.Boolean, rows: Schema.Number, width: Schema.Number,
     /** The tab it opens on (a deep link's `tab`), the State tab when none is named. */
     tab: Schema.optional(Tab),
+    /** The web's: the window width, in px, at which the detail alone would have the room it has here (beside the
+     *  list, its pane's), which the actions' fold is judged by (`FOLD_PX`, ticket 458); the window's own when absent. */
+    foldPx: Schema.optional(Schema.Number),
     /** Why the Events tab is not served here (the capability map, C2), when it is not. */
     eventsOff: Schema.optional(Schema.NullOr(Schema.String)),
     // (ticket 202: what the web passes; the terminal, until #347, none of these)
