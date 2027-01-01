@@ -7,6 +7,9 @@
 //   request waits on it, and begins no build of its own.
 // - abandoned-build-cached: both at once, the symptom: later requests wait on a build workerd cancelled with its
 //   request, and T22-CF7's later request waits 30 s and is answered 503.
+// - request-killed (a control of the check, not of the source, ticket 547): T22-CF9 unmutated, its workerd killed
+//   (SIGKILL, by its own PID) once its second request's build is counted, so that request rejects. It must fail in
+//   its words, naming the rejection: a rejected request is never taken for an answer, nor ends the process unheard.
 // - self-test-wrong-target: a key's watermark dropped (`fnClaim`), which T22-CF7 never reaches (no call there has a
 //   key): it must be reported not caught.// The edited file runs inside workerd, where no file is written: it is marked by the line it logs, which
 // ticket22-startup.mjs prints once its runtimes have stopped (`markByLog`, ticket 173).
@@ -27,6 +30,9 @@ const HOST = "src/shem-cloudflare.ts"
 const tap = (check) => ({ test: "test/ticket22-startup.mjs", check, style: "tap", env: { SHEM_T22_ONLY: `${check} ` }, markByLog: true })
 const targets = { "T22-CF7": tap("T22-CF7"), "T22-CF8": tap("T22-CF8"), "T22-CF9": tap("T22-CF9") }
 const KEEP_ALIVE = ['    if (ctx !== undefined && typeof ctx.waitUntil === "function") ctx.waitUntil(all.catch(() => undefined))\n', "    void ctx\n"]
+// (the control's kill: each workerd child of the test's process, once the second request's build is counted)
+const KILL_AT = '      await until(mf, (g) => g.begun === 2, "the next /fn/ request begins a build of its own")\n'
+const KILL = [KILL_AT, KILL_AT + '      for (const p of String(process.getBuiltinModule("node:child_process").execSync(`pgrep -P ${process.pid} workerd || true`)).split("\\n").filter(Boolean)) process.kill(Number(p), "SIGKILL")\n']
 const FORGET = ["return { all, leave: () => { if (!ended && h.all === all) h.all = undefined } }", "return { all, leave: () => { void ended } }"]
 const mutants = [
   { name: "build-not-kept-alive", target: "T22-CF8", file: HOST, edits: [KEEP_ALIVE], expect: "the first build ends after its request was let go",
@@ -36,6 +42,8 @@ const mutants = [
   { name: "abandoned-build-cached", target: "T22-CF7", file: HOST, edits: [KEEP_ALIVE, FORGET],
     expect: "a /fn/ request after the first was let go mid-build is served once the build can finish",
     exact: ["T22-CF7 a deferred build whose /fn/ request was let go before it ended is not left cached"] },
+  { name: "request-killed", target: "T22-CF9", file: "test/ticket22-startup.mjs", edits: [KILL], expect: "the next /fn/ request was not answered: it rejected",
+    exact: ["T22-CF9 a deferred build whose /fn/ request was let go is forgotten"] },
   { name: "self-test-wrong-target", target: "T22-CF7", file: HOST, edits: [["lookup(s.table, k.rk, k.sent ?? Number.POSITIVE_INFINITY)", "lookup(s.table, k.rk, Number.POSITIVE_INFINITY)"]],
     expect: "a /fn/ request after the first was let go mid-build", selfTest: true }
 ]

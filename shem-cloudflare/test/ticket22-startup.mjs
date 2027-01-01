@@ -258,10 +258,17 @@ try {
       const first = await post(mf, "/fn/use22cf", "1", 60000)
       assert.equal(first.status, 503, `the first /fn/ request, let go mid-build: ${JSON.stringify(first).slice(0, 200)}`)
       // (the gate still shut: a build the next request begins waits on it, so it is counted before anything is served)
-      const second = post(mf, "/fn/use22cf", "1", 60000)
+      // (held, awaited only once the build is counted. A rejection meanwhile, its runtime lost or disposed while it
+      // waits, is caught here so it is never an unhandled rejection, and fails the check below, named, unless the
+      // check has failed already for its own reason, which then stands. Before, under build-not-forgotten, `until`
+      // failed, `dispose()` killed workerd, and under load the request's socket closed: node ended the process before
+      // its verdict and marks were printed, no verdict, ticket 547)
+      const second = post(mf, "/fn/use22cf", "1", 60000).catch((e) => ({ rejected: String(e?.cause?.code ?? e?.message ?? e) }))
       await until(mf, (g) => g.begun === 2, "the next /fn/ request begins a build of its own")
       mf.release()
-      assert.deepEqual(await second, { status: 200, text: "2" }, "the next /fn/ request is served by its build")
+      const answer = await second
+      assert.ok(!("rejected" in answer), `the next /fn/ request was not answered: it rejected (${answer.rejected})`)
+      assert.deepEqual(answer, { status: 200, text: "2" }, "the next /fn/ request is served by its build")
     } finally { await mf.dispose() }
   })
 } finally {
