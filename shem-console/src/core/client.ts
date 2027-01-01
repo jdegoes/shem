@@ -15,7 +15,7 @@ import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { connectionAtom, type ConnectionState } from "./atoms.ts"
 import { copy } from "./copy.ts"
-import { ActorDetail, ActorPage, CallPage, Cancelled, Created, type EventScope, Receipt, Refusal, RESTART_HEADER, RESTART_PATH, Restarted, ShemError, ShemEvent, TimerCancelled, type TimerRef } from "./domain.ts"
+import { ActorDetail, ActorPage, CallPage, Cancelled, Created, type EventScope, MethodList, Receipt, Refusal, RESTART_HEADER, RESTART_PATH, Restarted, ShemError, ShemEvent, TimerCancelled, type TimerRef } from "./domain.ts"
 import type { Provider } from "./live.ts"
 
 /** Where the client is connected, as the frame names it. */
@@ -44,6 +44,9 @@ export interface ShemClientShape {
   /** The calls kept for one actor, as `shem calls <actor> <key> --state <state>` lists them: its receipts (running or
    *  ended), its triggered and timed calls, and the invocations it serves now (ticket 206). */
   readonly calls: (type: string, key: string, page: { readonly state: "pending" | "ended" | "all"; readonly limit: number }) => Effect.Effect<CallPage, ShemError>
+  /** A type's methods and their JSON Schemas (`GET /<actor>?methods`, ticket 459), waking no actor. A Shem that does
+   *  not serve the route answers its listing instead, which fails `bad-answer`: no list is guessed from it. */
+  readonly methods: (type: string) => Effect.Effect<MethodList, ShemError>
   /** The wires delivered from now on, in order; ends when the connection does. */
   readonly events: (scope: EventScope) => Stream.Stream<ShemEvent, ShemError>
   /** A new actor of `type`, made with `argument` (its constructor's): its key. */
@@ -97,11 +100,13 @@ const said = (text: string): string => {
 const decodeRefusal = Schema.decodeUnknownOption(Refusal)
 /** What an error body says beyond its line (ticket 208): a refusal's reason (`{"refused": {...}}`, decision 1151),
  *  and a 501's `instead`. A body that is not one of these adds nothing. */
-const detailsOf = (text: string): { refusal?: Refusal; instead?: string } => {
+const detailsOf = (text: string, status?: number): { refusal?: Refusal; instead?: string; failure?: Schema.Json } => {
   try {
-    const body = JSON.parse(text) as { refused?: unknown; instead?: unknown }
+    const body = JSON.parse(text) as { refused?: unknown; instead?: unknown; error?: unknown }
     const refusal = body.refused === undefined ? undefined : Option.getOrUndefined(decodeRefusal(body.refused))
-    return { ...(refusal === undefined ? {} : { refusal }), ...(typeof body.instead === "string" ? { instead: body.instead } : {}) }
+    // (ticket 461: a call's 422 is the method's typed error, encoded: `{"error": <its JSON>}`)
+    const failure = status === 422 && body !== null && typeof body === "object" && "error" in body ? body.error as Schema.Json : undefined
+    return { ...(refusal === undefined ? {} : { refusal }), ...(typeof body.instead === "string" ? { instead: body.instead } : {}), ...(failure === undefined ? {} : { failure }) }
   } catch { return {} }
 }
 
@@ -147,7 +152,7 @@ export const make = (options: HttpOptions): ShemClientShape => {
         catch: (e) => new ShemError({ kind: "unreachable", status: response.status, message: firstLine(e) })
       })
       // (a submit is answered 202 Accepted: any 2xx is an answer)
-      if (response.status < 200 || response.status > 299) return yield* new ShemError({ kind: kindOf(response.status), status: response.status, message: said(text), ...detailsOf(text) })
+      if (response.status < 200 || response.status > 299) return yield* new ShemError({ kind: kindOf(response.status), status: response.status, message: said(text), ...detailsOf(text, response.status) })
       const body = yield* Effect.try({ try: () => JSON.parse(text) as unknown, catch: () => new ShemError({ kind: "bad-answer", status: 200, message: copy.client.notJson(text.slice(0, 200)) }) })
       return yield* Schema.decodeUnknownEffect(schema)(body).pipe(
         Effect.mapError((issue) => new ShemError({ kind: "bad-answer", status: 200, message: firstLine(issue) }))
@@ -165,6 +170,7 @@ export const make = (options: HttpOptions): ShemClientShape => {
       const query = new URLSearchParams([["calls", ""], ["actor", type], ["key", key], ["state", page.state], ["limit", String(page.limit)]])
       return json(CallPage, `/?${query}`)
     },
+    methods: (type) => json(MethodList, `/${segment(type)}?methods`),
     events: (scope) => {
       const query = new URLSearchParams({ events: "" })
       if (scope.actor !== undefined) query.set("actor", scope.actor)
@@ -242,6 +248,7 @@ export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegi
     actors: (type, page) => client.actors(type, page).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     inspect: (type, key) => client.inspect(type, key).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     calls: (type, key, page) => client.calls(type, key, page).pipe(Effect.tap(() => ok), Effect.tapError(met)),
+    methods: (type) => client.methods(type).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     // (each stream counted while it is open, so the status bar can tell "still asking" from "not asked here": ticket 451)
     events: (scope) => client.events(scope).pipe(
       Stream.onStart(asked(1)),

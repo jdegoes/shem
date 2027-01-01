@@ -47,6 +47,21 @@ export const ActorMode: Schema.Codec<ActorMode> = Schema.Struct({
 })
 
 /** `GET /<actor>/<key>`: one actor as its provider keeps it. The first slice shows its header and its state, raw. */
+/** One method as Shem serves it (`GET /<actor>?methods`, ticket 459): its name and each part's JSON Schema; `argument`
+ *  left out for a method taking none, and `emits`, `receives` and `error` only where declared. */
+export const ServedMethod = Schema.Struct({
+  name: Schema.String,
+  argument: Schema.optional(Schema.Json),
+  result: Schema.Json,
+  emits: Schema.optional(Schema.Json),
+  receives: Schema.optional(Schema.Json),
+  error: Schema.optional(Schema.Json)
+})
+export type ServedMethod = typeof ServedMethod.Type
+/** An actor type's methods, in its definition's order (ticket 459). */
+export const MethodList = Schema.Struct({ actor: Schema.String, methods: Schema.Array(ServedMethod) })
+export type MethodList = typeof MethodList.Type
+
 export const ActorDetail = Schema.Struct({
   actor: Schema.String,
   key: Schema.String,
@@ -110,7 +125,9 @@ export class ShemError extends Schema.TaggedError<ShemError>()("ShemError", {
   status: Schema.NullOr(Schema.Number),
   message: Schema.String,
   refusal: Schema.optional(Refusal),
-  instead: Schema.optional(Schema.String)
+  instead: Schema.optional(Schema.String),
+  /** A method's typed error, as Shem answers a call that failed with one (422 `{"error": ...}`, ticket 461). */
+  failure: Schema.optional(Schema.Json)
 }) {}
 
 /** An actor's identity, as a screen names it. */

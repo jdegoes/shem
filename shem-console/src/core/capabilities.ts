@@ -10,6 +10,9 @@
  *   inspection off, which fail the whole connect);
  * - `inspect`: `GET /<type>/<key>` of the actor the list named;
  * - `history`: `GET /<type>/<key>/history?limit=1` (501 where the provider keeps no history);
+ * - `methods`: `GET /<type>?methods`, the first type's methods and their JSON Schemas (ticket 459), which wakes no
+ *   actor and is a GET, so a read-only connection asks it too (ticket 461). A Shem without the route answers it as
+ *   the listing (the query's other parameters are not read): a 200 with no `methods` list is `absent`, never `on`;
  * - `calls`: `GET /?calls&limit=1`;
  * - `events`: `GET /?events`, closed as soon as it answers;
  * - `writes`: `POST /` with a `Trigger-At` that is no time, which every Shem router refuses (400) before it reads the
@@ -27,7 +30,7 @@ import { copy } from "./copy.ts"
 import { traitsOf } from "./cost.ts"
 import type { Provider } from "./live.ts"
 
-export const CAPABILITY_NAMES = ["list", "inspect", "history", "calls", "events", "writes"] as const
+export const CAPABILITY_NAMES = ["list", "inspect", "history", "methods", "calls", "events", "writes"] as const
 export const CapabilityName = Schema.Literals(CAPABILITY_NAMES)
 export type CapabilityName = typeof CapabilityName.Type
 
@@ -143,6 +146,13 @@ const fromWrite = (a: Answer): Capability =>
     : a.status === 501 ? { name: "writes", state: "off", said: said(a.body), instead: insteadOf(a.body) }
     : { name: "writes", state: "unknown", said: said(a.body), instead: null }
 
+/** The methods probe read: a 200 whose body lists `methods` on; a 200 without one, a Shem that read the request as
+ *  its listing, absent; else as any route's answer. */
+const fromMethods = (a: Answer): Capability =>
+  a.status === 200 && !Array.isArray((a.body as { methods?: unknown } | null)?.methods)
+    ? { name: "methods", state: "absent", said: null, instead: null }
+    : fromAnswer("methods", a)
+
 const unknown = (name: CapabilityName): Capability => ({ name, state: "unknown", said: null, instead: null })
 
 /** The `Trigger-At` the writes probe sends: no time, so every Shem router refuses it before anything else. */
@@ -191,7 +201,7 @@ const probeAsync = async (target: ProbeTarget): Promise<ProbeResult> => {
   let key: string | undefined
   const calls = "/?calls&limit=1"
   if (type === undefined) {
-    capabilities.push(unknown("list"), unknown("inspect"), unknown("history"))
+    capabilities.push(unknown("list"), unknown("inspect"), unknown("history"), unknown("methods"))
     const first = await ask("GET", calls)
     const refused = gate(`GET ${calls}`, first)
     if (refused !== undefined) return ProbeResult.Failed({ failure: refused })
@@ -216,6 +226,7 @@ const probeAsync = async (target: ProbeTarget): Promise<ProbeResult> => {
       capabilities.push(fromAnswer("inspect", await ask("GET", at)))
       capabilities.push(fromAnswer("history", await ask("GET", `${at}/history?limit=1`)))
     }
+    capabilities.push(fromMethods(await ask("GET", `/${encodeURIComponent(type)}?methods`)))
     capabilities.push(fromAnswer("calls", await ask("GET", calls)))
   }
   capabilities.push(fromAnswer("events", await ask("GET", "/?events", {}, true)))

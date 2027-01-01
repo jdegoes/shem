@@ -125,6 +125,7 @@ interface Ask {
   readonly ready?: { readonly file: string; readonly when: RegExp }
   readonly argv?: { readonly words: ReadonlyArray<string>; readonly env: Readonly<Record<string, string>>; readonly home: string }
   readonly gallery?: { readonly page: string }
+  readonly steps?: ReadonlyArray<{ readonly press?: string; readonly type?: string; readonly until?: string }>
 }
 const argsOf = (ask: Ask) => {
   const d = ask.on ?? dev
@@ -133,7 +134,8 @@ const argsOf = (ask: Ask) => {
     ...(ask.harness === undefined ? {} : { harness: ask.harness }),
     ...(ask.ready === undefined ? {} : { ready: { file: ask.ready.file, when: ask.ready.when.source } }),
     ...(ask.argv === undefined ? {} : { argv: ask.argv }),
-    ...(ask.gallery === undefined ? {} : { gallery: ask.gallery })
+    ...(ask.gallery === undefined ? {} : { gallery: ask.gallery }),
+    ...(ask.steps === undefined ? {} : { steps: ask.steps })
   })]
 }
 const parsed = (status: number | null, stdout: string, stderr: string) => {
@@ -349,6 +351,67 @@ describe("parity: the command line's facts (#340)", () => {
     assert.strictEqual(t![0].trim(), w![0].trim())
     for (const text of [page.text, tui.text]) assert.match(text, /updated /)
   }, 120_000)
+})
+
+describe("parity: Invoke (#461)", () => {
+  // (Invoke on two fresh orders of the shop, one a host, each from the same first line: the same methods in the same
+  // order with what each takes, the same form fields, and the same answer and check, from the one core screen)
+  it("an order's methods, add's form and its answer: the same on both hosts", async () => {
+    // (an order starts at its first call: each gets the same first line)
+    const fresh = async (id: string) => {
+      await shop.post(`/order/${encodeURIComponent(orderKey(id))}/add`, { sku: "jam", qty: 1, price: "2.00" })
+      return orderKey(id)
+    }
+    const [tuiKey, webKey] = [await fresh(`parity-tui-${Date.now()}`), await fresh(`parity-web-${Date.now()}`)]
+    const at = (key: string) => linkOf({ connection: "local", screen: Screen.Actor({ type: "order", key }) })
+    const checked = `${copy.invoke.check.result}|${copy.invoke.check.notResult("").slice(0, 20)}`
+    const field = (text: string) => [{ press: "RETURN" }, { type: text }, { press: "RETURN" }]
+    const tui = terminal({
+      path: at(tuiKey), until: /State after turn/, on: shop, width: ONE_VIEW,
+      steps: [
+        { press: "c" }, { until: "▸ add[\\s\\S]*pay" }, { press: "RETURN" }, { until: "sku" },
+        ...field("tea"), { press: "ARROW_DOWN" }, ...field("2"), { press: "ARROW_DOWN" }, ...field("1.50"),
+        { until: "price\\s+1\\.50" }, { press: "ARROW_DOWN" }, { press: "RETURN" }, { until: "shem call order" },
+        { press: "RETURN" }, { until: checked }
+      ]
+    })
+    const context = await browser.newContext({ viewport: { width: 1400, height: 900 } })
+    let web: { methods: ReadonlyArray<string>; takes: ReadonlyArray<string>; fields: ReadonlyArray<string>; text: string }
+    try {
+      const page = await context.newPage()
+      await page.goto(shopWeb.url)
+      await page.goto(`${shopWeb.origin}${at(webKey)}`)
+      await page.getByText(/State after turn|turn/).first().waitFor()
+      await page.keyboard.press("c")
+      const dialog = page.locator('dialog[data-part="invoke"]')
+      await dialog.locator("[data-method]").first().waitFor()
+      const methods = await dialog.locator("[data-method]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-method")!))
+      const takes = await dialog.locator("[data-method] .dlg-hint").allTextContents()
+      await dialog.locator('[data-method="add"]').click()
+      const fields = await dialog.locator("[data-row] .dlg-label").allTextContents()
+      await dialog.locator('[data-key=".sku"]').fill("tea")
+      await dialog.locator('[data-key=".qty"]').fill("2")
+      await dialog.locator('[data-key=".price"]').fill("1.50")
+      await dialog.locator('[data-part="review"]').click()
+      await dialog.locator('[data-part="run"]').click()
+      await dialog.locator('[data-part="check"]').waitFor()
+      web = { methods, takes, fields, text: await dialog.innerText() }
+    } finally { await context.close() }
+    const t = tui.text.replace(/[│┌┐└┘─▸]/g, " ")
+    // (the methods, in order, each with what it takes)
+    const shown = web.methods.map((m, i) => new RegExp(`\\b${m}\\s+${web.takes[i]}`).test(t))
+    assert.deepStrictEqual(shown, web.methods.map(() => true), `the methods ${web.methods.join(", ")} (${web.takes.join(", ")}):\n${tui.text}`)
+    const where = web.methods.map((m) => t.search(new RegExp(`\\b${m}\\s+\\S`)))
+    assert.deepStrictEqual(where, [...where].sort((a, b) => a - b), `in the same order (${web.methods.join(", ")}):\n${tui.text}`)
+    assert.deepStrictEqual(web.fields.map((f) => f.trim()), ["sku", "qty", "price"])
+    for (const f of web.fields) assert.match(t, new RegExp(`\\b${f.trim()}\\b`), `the field ${f} on the terminal`)
+    // (the answer and its check: the same words on both hosts)
+    const answer = (s: string) => /✓ ok: \S+/.exec(s)?.[0]
+    assert.isDefined(answer(web.text), web.text)
+    assert.strictEqual(answer(t), answer(web.text), `the answer:\nweb:\n${web.text}\n\nterminal:\n${tui.text}`)
+    const check = (s: string) => new RegExp(checked).exec(s)?.[0]
+    assert.strictEqual(check(t), check(web.text), "the check")
+  }, 180_000)
 })
 
 describe("parity: Overview (#198, #344)", () => {

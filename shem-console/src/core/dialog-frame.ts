@@ -240,6 +240,8 @@ export const Phase = UiSchema.TaggedEnum({
   Refused: { refusal: Refusal },
   /** A 501: the provider's words and its `instead`; not a refusal, since nothing moved. */
   Unsupported: { message: Schema.String, instead: Schema.NullOr(Schema.String) },
+  /** The method failed with its typed error (ticket 461): the call ran, and answered this. */
+  Errored: { error: Schema.Json },
   Failed: { message: Schema.String, maybe: Schema.Boolean }
 })
 export type Phase = typeof Phase.Type
@@ -318,6 +320,7 @@ export const unsupportedWritesAtom = Atom.make<Readonly<Record<string, ReadonlyA
 export const phaseOfError = (e: ShemError): Phase =>
   e.refusal !== undefined ? Phase.Refused({ refusal: e.refusal })
     : e.kind === "unsupported" ? Phase.Unsupported({ message: e.message, instead: e.instead ?? null })
+    : e.failure !== undefined ? Phase.Errored({ error: e.failure })
     : Phase.Failed({ message: e.message, maybe: e.kind === "unreachable" })
 
 /** `write` sent once (live.ts's `liveWrite`: its views read again as it lands), never again, whatever the answer:
@@ -507,6 +510,7 @@ const answerOf = (frame: Frame, phase: Phase): FrameAnswer | null => {
       return { tone: "gold", text: F.refused(`${r.actor.actor} ${r.actor.key}`, r.expected, r.turn, r.by?.method ?? null), instead: null, next }
     }
     case "Unsupported": return { tone: "gold", text: F.unsupported(phase.message), instead: phase.instead === null ? null : F.instead(phase.instead), next: [] }
+    case "Errored": return { tone: "rose", text: F.errored(JSON.stringify(phase.error)), ...none }
     case "Failed": return { tone: "rose", text: F.failed(phase.message, phase.maybe), ...none }
   }
 }

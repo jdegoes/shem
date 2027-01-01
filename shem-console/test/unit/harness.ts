@@ -13,7 +13,7 @@ import { CAPABILITY_NAMES, type CapabilityMap, ProbeResult } from "../../src/cor
 import { ShemClient, type ShemClientShape } from "../../src/core/client.ts"
 import type { Listing } from "../../src/core/project.ts"
 import { Settings, type SettingsShape } from "../../src/core/settings.ts"
-import type { ActorDetail, ActorRow, ListedCall, ShemEvent } from "../../src/core/domain.ts"
+import type { ActorDetail, ActorRow, ListedCall, MethodList, ShemEvent } from "../../src/core/domain.ts"
 import { ShemError } from "../../src/core/domain.ts"
 import { entryOf, type LogicName } from "../harness/logics.ts"
 import { bareWeb } from "../harness/web.ts"
@@ -28,6 +28,7 @@ export type Call =
   | { readonly op: "inspect"; readonly type: string; readonly key: string }
   | { readonly op: "events"; readonly actor: string | undefined; readonly key: string | undefined }
   | { readonly op: "calls"; readonly type: string; readonly key: string; readonly state: string }
+  | { readonly op: "methods"; readonly type: string }
 
 export interface World {
   readonly types: ReadonlyArray<string>
@@ -47,6 +48,11 @@ export interface World {
   readonly settings?: SettingsShape | undefined
   /** Where the writes asked for are recorded (each refused: the unit world takes none), as `create <type>` etc. */
   readonly writes?: Array<string> | undefined
+  /** Each type's methods as `GET /<actor>?methods` serves them (ticket 461); a type not here answers as a Shem
+   *  without the route does, its listing, which the client refuses (`bad-answer`). */
+  readonly methods?: Readonly<Record<string, MethodList>> | undefined
+  /** What a method call answers, by `<type> <method>` (ticket 461); any other call is refused, recorded in `writes`. */
+  readonly answers?: Readonly<Record<string, Schema.Json>> | undefined
 }
 
 /** A map with every capability on, as a Shem of today on SQLite serves it but its history. */
@@ -106,13 +112,24 @@ export const clientOf = (world: World): ShemClientShape => ({
   calls: (type, key, { state }) => answered(world, { op: "calls", type, key, state }, Effect.sync(() => ({
     calls: (world.kept?.[`${type} ${key}`] ?? []).filter((c) => state === "all" || (state === "ended") === (c.status === "ended")), next: null
   }))),
+  methods: (type) => answered(world, { op: "methods", type }, Effect.suspend(() => {
+    const m = world.methods?.[type]
+    return m === undefined
+      ? Effect.fail(new ShemError({ kind: "bad-answer", status: 200, message: "a listing, not a method list" }))
+      : Effect.succeed(m)
+  })),
   events: (scope) => Stream.unwrap(answered(world, { op: "events", actor: scope.actor, key: scope.key }, Effect.succeed(
     (world.events ?? Stream.never).pipe(
       Stream.filter((e) => (scope.actor === undefined || e.actor === scope.actor) && (scope.key === undefined || e.key === scope.key))
     )
   ))),
   // (the unit world reads only: its writes are the integration tier's, against shem dev)
-  create: (type) => wrote(world, `create ${type}`), call: (type, key, method) => wrote(world, `call ${type} ${key} ${method}`),
+  create: (type) => wrote(world, `create ${type}`),
+  call: (type, key, method, argument) => {
+    const answer = world.answers?.[`${type} ${method}`]
+    if (answer === undefined) return wrote(world, `call ${type} ${key} ${method}`)
+    return Effect.sync(() => { world.writes?.push(`call ${type} ${key} ${method} ${JSON.stringify(argument)}`); return answer })
+  },
   submit: (type, key, method) => wrote(world, `submit ${type} ${key} ${method}`), cancel: () => wrote(world, "cancel"),
   cancelTimer: () => wrote(world, "cancelTimer"), restart: () => wrote(world, "restart")
 })

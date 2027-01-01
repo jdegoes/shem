@@ -19,7 +19,7 @@ import { offered, ON_LIST, type Shown } from "../core/hints.ts"
 import type { WriteAction as ListWriteAction } from "../core/actor-list.ts"
 import { copiedCommand } from "../core/commands.ts"
 import { copy } from "../core/copy.ts"
-import type { ConnectionInfo } from "../core/domain.ts"
+import type { ActorId, ConnectionInfo } from "../core/domain.ts"
 import { EventTailLogic } from "../core/event-tail.ts"
 import { chromeKeys, detailKeys, dialogKeys, frameKeys, hostKeys, type KeyMap, keyTable, listKeys, remapped, stateKeys, tailKeys, writeKeys } from "../core/keys.ts"
 import { agentPanelOf, jobChip, liveOf, statusBarOf } from "../core/frame.ts"
@@ -36,6 +36,7 @@ import { nameProblem, SavedView, SaveView, viewLink, viewsOn } from "../core/sav
 import { listViewOf as viewOfScreen, type ListView } from "../core/screen.ts"
 import { TuiActorList } from "./actors.ts"
 import { TuiCompare } from "./compare.ts"
+import { INVOKE_REF, TuiInvoke } from "./invoke.ts"
 import { TuiOverview } from "./overview.ts"
 import { cursor, ink, statusInk } from "./theme.ts"
 
@@ -155,11 +156,13 @@ const focusOf = (model: ConsoleModel, frame: ReturnType<typeof frameOf>): Panel 
 /** What has the focus (ticket 340): an open dialog (its confirmation field, when a word must be typed), else the
  *  palette's field while it is open, else the panel the keys go to. */
 export const focusTargetOf = (model: ConsoleModel): string =>
-  model.dialog !== null ? (model.dialog.confirm === null ? "dialog" : "confirm") : model.palette !== null ? "palette" : focusOf(model, layoutOf(model))
+  model.dialog !== null ? (model.dialog.confirm === null ? "dialog" : "confirm") : (model.invoke ?? null) !== null ? "invoke"
+    : model.palette !== null ? "palette" : focusOf(model, layoutOf(model))
 
 const REFS = {
   list: OpenTui.ref("panel-list", "box"), detail: OpenTui.ref("panel-detail", "box"), agent: OpenTui.ref("panel-agent", "box"),
-  dialog: OpenTui.ref("dialog", "box"), confirm: OpenTui.ref("confirm", "input"), palette: OpenTui.ref("palette", "input")
+  dialog: OpenTui.ref("dialog", "box"), confirm: OpenTui.ref("confirm", "input"), palette: OpenTui.ref("palette", "input"),
+  invoke: INVOKE_REF
 } as const
 
 /**
@@ -173,6 +176,8 @@ const REFS = {
 export const tuiBindings = (model: ConsoleModel, keymap?: KeyMap) => {
   const options = { host: "terminal" as const, ...(keymap === undefined ? {} : { map: keymap }) }
   if (model.dialog !== null) return keyTable(model.dialog.confirm === null ? dialogKeys : dialogKeys.filter((k) => k.key !== "enter"), tuiKeys, options)
+  // (ticket 461: Invoke binds its own keys; the frame keeps only Esc, which closes it)
+  if ((model.invoke ?? null) !== null) return keyTable(dialogKeys.filter((k) => k.key === "escape"), tuiKeys, options)
   // (the keys the list binds, after the remap, which its own rows follow too)
   const listed = new Set<string>(listHasKeys(model) ? remapped(listKeys, keymap).map((k) => k.key) : [])
   const global = remapped([...chromeKeys.filter((k) => k.key !== "sidebar"), ...writeKeys, ...hostKeys], keymap)
@@ -217,7 +222,7 @@ const panel = (h: OpenTui.H<any>, key: "list" | "detail" | "agent", rect: Rect |
 const focusOn = (target: string) =>
   target === "confirm" || target === "palette"
     ? OpenTuiCommand.focus(REFS[target], () => TuiMessage.FocusMoved())
-    : OpenTuiCommand.focus(REFS[target as "list" | "detail" | "agent" | "dialog"], () => TuiMessage.FocusMoved())
+    : OpenTuiCommand.focus(REFS[target as "list" | "detail" | "agent" | "dialog" | "invoke"], () => TuiMessage.FocusMoved())
 
 /** The focus given to what now has it, when that changed: `OpenTuiCommand.focus` on its renderable. (Typed as the
  *  Model it sets, so the Command, which needs no service, adds no requirement to the component's type.) */
@@ -331,7 +336,7 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
     const frame = layoutOf(model)
     const focus = focusOf(model, frame)
     // (a view's keys reach it only while no field and no dialog has them)
-    const typing = model.palette !== null || model.dialog !== null
+    const typing = model.palette !== null || model.dialog !== null || (model.invoke ?? null) !== null
     const onOpen = { Opened: ({ type, key }: { readonly type: string; readonly key: string }) => ConsoleMessage.OpenedActor({ type, key }) }
     const told = (key: string) => ({ Shown: ({ _tag: _, ...shown }: Shown & { readonly _tag?: string }) => ConsoleMessage.Showed({ key, ...shown }) })
     const floor = model.stack[0]!
@@ -384,8 +389,8 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
                 onEmit: { ...onOpen, ...told(mountKeys.list(listed)),
                   Compared: ({ type, key, other }: { readonly type: string; readonly key: string; readonly other: string }) => ConsoleMessage.Compared({ type, key, other }),
                   ChangedView: ({ view }: { readonly view?: ListView | undefined }) => ConsoleMessage.ChangedListView(view === undefined ? {} : { view }),
-                  RequestedWrite: ({ action, actors }: { readonly action: ListWriteAction; readonly actors: ReadonlyArray<unknown> }) =>
-                    ConsoleMessage.RequestedWrite({ action, n: actors.length }) } })),
+                  RequestedWrite: ({ action, actors }: { readonly action: ListWriteAction; readonly actors: ReadonlyArray<ActorId> }) =>
+                    ConsoleMessage.RequestedWrite({ action, n: actors.length, actors }) } })),
             ...(screen._tag === "Events"
               ? [TuiEventTail(h, { key: mountKeys.events(model.connection), props: { scope: {}, active: !typing && focus === "list", rows, width: list.width, tells: true },
                   onEmit: { ...onOpen, ...told(mountKeys.events(model.connection)), Paused: ({ paused }: { readonly paused: boolean }) => ConsoleMessage.ChangedPause({ paused }) } })]
@@ -401,8 +406,8 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
                   ...(h.props.keymap === undefined ? {} : { keymap: h.props.keymap }) },
                   // (a type's row opens its list, a defect its actor, and the write keys on a defect are the frame's writes)
                   onEmit: { ...onOpen, Shown: () => undefined, OpenedType: ({ type }: { readonly type: string }) => ConsoleMessage.RequestedView({ view: "actors", type }),
-                    RequestedWrite: ({ action, actors }: { readonly action: ListWriteAction; readonly actors: ReadonlyArray<unknown> }) =>
-                      ConsoleMessage.RequestedWrite({ action, n: actors.length }) } })]
+                    RequestedWrite: ({ action, actors }: { readonly action: ListWriteAction; readonly actors: ReadonlyArray<ActorId> }) =>
+                      ConsoleMessage.RequestedWrite({ action, n: actors.length, actors }) } })]
               : [])
           ),
           ...(screen._tag === "Actor" && detail !== null && screen.compare !== undefined
@@ -429,7 +434,13 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
             .on("enter", TuiMessage.SubmittedTerminalPalette()))
         : commandRow(h, model.note, statusBarOf({ connection: model.connection, state: h.reads.connection, writes: info?.writes !== false, jobs: model.jobs, live }), width),
       // (the dialog's elements carry no requirement: typed as a line so the shell's `any` helpers add none)
-      ...(model.dialog === null ? [] : [dialogView(h, model, width) as unknown as ReturnType<typeof plainText>])
+      ...(model.dialog === null ? [] : [dialogView(h, model, width) as unknown as ReturnType<typeof plainText>]),
+      // (ticket 461: Invoke on existing actors, in the dialog shell; the actor's view as the detail read it)
+      ...(model.invoke === undefined || model.invoke === null ? [] : [TuiInvoke(h, {
+        key: `invoke:${model.invoke.type}:${model.invoke.keys.join(",")}`,
+        props: { connection: info ?? model.info, target: model.invoke, readAt: h.reads.connection.at ?? null, now: model.now, width },
+        onEmit: { Closed: () => ConsoleMessage.ClosedInvoke({}), Unserved: ({ note }: { readonly note: string }) => ConsoleMessage.ClosedInvoke({ note }) }
+      }) as unknown as ReturnType<typeof plainText>])
     )
   }
 })

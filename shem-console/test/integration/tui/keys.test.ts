@@ -59,7 +59,8 @@ describe("the terminal's write keys over the fixture (#340)", () => {
   }, 120_000)
 
   it("writes on: on a row c invokes a method; with no row c opens New actor and nothing leaves until its second step", async () => {
-    // (a row has the list's write keys, ticket 200: with carts, c is a method on the focused one, which Shem lists none of)
+    // (a row has the list's write keys, ticket 200: with carts, c is a method on the focused one, and Invoke opens on
+    //  it from Shem's method list, ticket 461; nothing is sent until its frame's Run)
     const seeded = await startDev()
     const { sent: seen, fetch: seenFetch } = counted()
     try {
@@ -72,7 +73,9 @@ describe("the terminal's write keys over the fixture (#340)", () => {
         yield* play.expect(Locator.text(/2 actors/)).toExist()
         yield* press(play, "c")
         assert.isFalse(dialogShown(play))
-        assert.strictEqual(modelOf(play).note, copy.writes.noMethodsOn(1))
+        assert.strictEqual(modelOf(play).invoke?.type, "cart")
+        yield* play.expect(Locator.text(new RegExp(copy.invoke.method))).toExist()
+        assert.isNull(modelOf(play).note)
       }))
       assert.deepStrictEqual(seen, [], "no write request left")
     } finally { await seeded.stop() }

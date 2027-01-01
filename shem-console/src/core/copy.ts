@@ -368,12 +368,73 @@ export const copy = {
     unserved: (action: string) => `${action}: Shem serves no such write yet, so it opens nothing`,
     noCall: "cancel or interrupt: pick a running call first (the Invocations tab and Calls show them)",
     noMethods: (type: string) => `invoke a method: Shem serves no list of ${type}'s methods yet; shem call does it`,
+    /** Ticket 461: Invoke lists one type's methods, so marked actors of several types cannot share it. */
+    manyTypes: (n: number) => `invoke a method on ${n} actors: mark actors of one type`,
     noMethodsOn: (n: number) => `invoke a method on ${n === 1 ? "this actor" : `${n} actors`}: Shem serves no list of their methods yet; shem call does it`,
     noActor: "invoke a method: open an actor, or a list of one type for a new actor",
     noType: "a new actor: name its type first (:actors <type>)",
     sending: (title: string) => `${title}…`,
     done: (title: string) => `${title}: done`,
     failed: (title: string, message: string, maybe: boolean) => `${title}: ${maybe ? "may have been made, the connection was lost" : "failed"}: ${message}`
+  },
+  /** Invoke on an existing actor, from the methods Shem serves (ticket 461). */
+  invoke: {
+    /** A method's argument as a form (schema-form.ts): why the inputs make no value, and what each field takes. */
+    form: {
+      argument: "argument",
+      notNumber: "not a number",
+      notInteger: "not a whole number",
+      notBoolean: "pick true or false",
+      pick: "pick one",
+      notCount: "not a count",
+      notJson: "not JSON",
+      refused: "no value is allowed here",
+      required: "required",
+      extra: "not a field of this argument",
+      noOption: "matches none of its options",
+      manyOptions: (n: number) => `matches ${n} of its options, where one is allowed`,
+      notConst: (value: string) => `must be ${value}`,
+      notOneOf: (values: ReadonlyArray<string>) => `must be one of ${values.join(", ")}`,
+      notType: (types: ReadonlyArray<string>) => `must be ${types.join(" or ")}`,
+      below: (min: number) => `must be at least ${min}`,
+      above: (max: number) => `must be at most ${max}`,
+      hints: {
+        text: "text", number: "number", integer: "whole number", bool: "true or false", none: "null", json: "JSON",
+        group: "fields", list: "list", either: "one of", choice: "one of these", fixed: "fixed"
+      }
+    },
+    /** Invoke on existing actors (invoke.ts, ticket 461): the method picked from Shem's list, its argument as a form,
+     *  then the dialog frame's confirm step, and the answer checked against the method's schemas. */
+    title: (type: string, keys: ReadonlyArray<string>) =>
+      keys.length === 1 ? `Invoke a method on ${type} ${keys[0]}` : `Invoke a method on ${keys.length} ${type} actors`,
+    loading: "Reading the methods…",
+    failed: (message: string) => `The methods could not be read: ${message}`,
+    none: (type: string) => `${type} has no methods`,
+    method: "Method",
+    takesNothing: "takes no argument",
+    review: "Review",
+    edit: "Edit the argument",
+    problem: (path: string, message: string) => `${path === "" ? "argument" : path}: ${message}`,
+    actors: (keys: ReadonlyArray<string>) => keys.join(", "),
+    many: (n: number, type: string) => `${n} ${type} actors`,
+    callMany: (method: string, n: number, type: string) => `Call ${method} on ${n} ${type} actors`,
+    /** An optional field's toggle, as a row shows it. */
+    given: "given",
+    omitted: "left out",
+    items: (n: string) => `${n} items`,
+    answer: (key: string, text: string) => `${key}: ${text}`,
+    check: {
+      result: "matches the method's result schema",
+      notResult: (problem: string) => `does not match the method's result schema: ${problem}`,
+      error: "matches the method's error schema",
+      notError: (problem: string) => `does not match the method's error schema: ${problem}`,
+      noError: "the method declares no error"
+    },
+    keys: {
+      pick: [["↑↓", "move"], ["enter", "pick"], ["esc", "close"]] as const,
+      form: [["↑↓", "move"], ["space", "change"], ["enter", "edit or review"], ["esc", "close"]] as const,
+      frame: [["enter", "run"], ["e", "edit"], ["y", "copy as command"], ["esc", "close"]] as const
+    }
   },
   /** The dialog frame every write's dialog is drawn in (dialog-frame.ts, ticket 208; G-UI "Dialogs", "Refusals"). */
   dialogFrame: {
@@ -420,6 +481,8 @@ export const copy = {
     disabled: "This connection's provider does not support this write: it stays off here",
     failed: (message: string, maybe: boolean) =>
       maybe ? `May have been made: the connection was lost before the answer. ${message}` : `${mark("error")}: ${message}`,
+    /** A method's typed error (Shem's 422, ticket 461): the error it failed with, as JSON. */
+    errored: (error: string) => `${mark("error")}: the method failed with ${error}`,
     close: "Close",
     keys: [["esc", "close"], ["R", "refresh"], ["y", "copy as command"]] as const
   },
@@ -513,7 +576,7 @@ export const copy = {
     writesAreOn: "Writes are on for this connection",
     reader: "Token role: reader · writes cannot be turned on here: this token reads only. Ask for a token with the operator role.",
     production: "Production: every write asks you to type its key",
-    capability: { list: "Actors", inspect: "Inspect", history: "History", calls: "Calls", events: "Events", writes: "Writes" },
+    capability: { list: "Actors", inspect: "Inspect", history: "History", methods: "Methods", calls: "Calls", events: "Events", writes: "Writes" },
     state: {
       on: "on",
       off: (said: string | null) => said === null ? "not on this provider" : `not here: ${said}`,

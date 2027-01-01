@@ -48,7 +48,8 @@ describe("Connect: add, test and switch a connection", () => {
       s.resolve(TestConnection.make({ spec }), ConnectMessage.Tested({ result: ProbeResult.Probed({ map: servedMap({ writes: "off" }) }) }))
       assert.strictEqual(s.model.busy, null)
       const tested = connectScreen(props, s.model, s.queries.saved, s.queries.map).pane
-      assert.isTrue(tested._tag === "Form" && tested.tested === copy.connect.form.answers(5), "the test says what it answered")
+      // (six: ticket 461's methods joined the map's routes)
+      assert.isTrue(tested._tag === "Form" && tested.tested === copy.connect.form.answers(6), "the test says what it answered")
       s.send(ConnectMessage.RequestedSave())
       assert.strictEqual(s.model.busy, "saving")
       s.resolve(AddConnection.make({ spec }), ConnectMessage.Added({ name: spec.name }))

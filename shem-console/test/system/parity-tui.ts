@@ -31,6 +31,9 @@ interface Ask {
   readonly argv?: { readonly words: ReadonlyArray<string>; readonly env: Readonly<Record<string, string>>; readonly home: string }
   /** The component gallery (ticket 338) in place of the console, paged (`]`) to the page of this title. */
   readonly gallery?: { readonly page: string }
+  /** Keys pressed once the frame matches `until` (ticket 461): each step a key, a text typed, or a frame waited for
+   *  and kept; the frames kept, joined, are what is printed. */
+  readonly steps?: ReadonlyArray<{ readonly press?: string; readonly type?: string; readonly until?: string }>
 }
 
 const ask = JSON.parse(process.argv[2]!) as Ask
@@ -61,15 +64,24 @@ const gallery = (g: NonNullable<Ask["gallery"]>) => Effect.gen(function*() {
 const text = ask.gallery !== undefined ? await Effect.runPromise(gallery(ask.gallery) as Effect.Effect<string>)
   : ask.argv !== undefined ? await Effect.runPromise(host(ask.argv) as Effect.Effect<string>) : await Effect.runPromise((ask.harness !== undefined ? harness(ask.harness) : Effect.gen(function*() {
   const screen = readLink(ask.path).screen
-  // (Overview reads the connection's URL and types, as the host's start gives them: ticket 344)
-  const connection = screen._tag === "Overview" ? { connection: { name: "local", url: ask.url, types: [...ask.types], production: false } } : {}
+  // (Overview reads the connection's URL and types, as the host's start gives them: ticket 344; so does a write's
+  //  frame, which checks the type is the connection's: ticket 461)
+  const connection = screen._tag === "Overview" || ask.steps !== undefined ? { connection: { name: "local", url: ask.url, types: [...ask.types], production: false } } : {}
   const f = yield* mountFrames({ width: ask.width, height: ask.height, start: screen._tag === "Actors" ? [screen] : [Screen.Actors({}), screen], ...connection })
   if (ask.ready !== undefined) {
     const when = new RegExp(ask.ready.when)
     yield* f.until((s) => when.test(s), `the ready frame for ${ask.path}`, 20_000)
     writeFileSync(ask.ready.file, "")
   }
-  return yield* f.until((s) => until.test(s), `the frame for ${ask.path}`, 20_000)
+  const first = yield* f.until((s) => until.test(s), `the frame for ${ask.path}`, 20_000)
+  if (ask.steps === undefined) return first
+  const kept: Array<string> = []
+  for (const step of ask.steps) {
+    if (step.press !== undefined) yield* f.press(step.press)
+    if (step.type !== undefined) yield* f.type(step.type)
+    if (step.until !== undefined) { const re = new RegExp(step.until); kept.push(yield* f.until((s) => re.test(s), `the frame showing ${step.until}`, 20_000)) }
+  }
+  return kept.join("\n")
 })).pipe(Effect.provide(layerOf(ask)), Effect.scoped) as Effect.Effect<string>)
 process.stdout.write(`${JSON.stringify({ text, facts: factsOf(text) })}\n`)
 process.exit(0)

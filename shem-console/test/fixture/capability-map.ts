@@ -27,6 +27,12 @@ export const servedBy = async (url: string, headers: Readonly<Record<string, str
     list: word(await ask(`/${type}?limit=1`)),
     inspect: at === undefined ? "unknown" : word(await ask(at)),
     history: at === undefined ? "unknown" : word(await ask(`${at}/history?limit=1`)),
+    // (ticket 461: a 200 that lists no methods is a Shem answering its listing, the route absent)
+    methods: await (async () => {
+      const r = await fetch(`${url}/${type}?methods`, { headers: { accept: "application/json", ...headers } })
+      const body = await r.json().catch(() => null) as { methods?: unknown } | null
+      return r.status === 200 ? (Array.isArray(body?.methods) ? "on" : "absent") : word(r.status)
+    })(),
     calls: word(await ask("/?calls&limit=1")),
     events: word(await ask("/?events", { headers: { accept: "application/x-ndjson" } })),
     writes: writes === 400 ? "on" : writes === 401 || writes === 403 ? "off" : word(writes)

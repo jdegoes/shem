@@ -1042,8 +1042,9 @@ it first (Test), then saves it in your file; a module served in memory
 is held for this run only. Writes stay off until you turn them on.
 
 What a connection serves is its capability map: the list, one actor,
-its history, calls, events and writes, each on, off (in Shem's own
-words, with what to use instead), or not a route in this Shem, which
+its history, the method list, calls, events and writes, each on, off
+(in Shem's own words, with what to use instead), or not a route in
+this Shem, which
 Connect names before you open an older Shem. Each screen decides what
 to show from the map, never from the provider's name. Until Shem lists
 what it serves, Connect asks each route once and marks the map
@@ -1423,11 +1424,50 @@ example, with writes off:
 ```
 
 On a list, the write keys act on the marked rows, or else on the
-focused row. With no row, `c` opens New actor, and its argument field
-arrives with the Invoke dialog. On a row, `c` invokes a method, and the
-command line says Shem lists no methods yet. A write key on an empty
-list says so on the list's top line. The other dialogs arrive with their own
-tickets.
+focused row. With no row, `c` opens New actor. A write key on an empty
+list says so on the list's top line. The other dialogs arrive with their
+own tickets.
+
+### Invoke
+
+`c` on an existing actor opens Invoke: on the actor's screen, on a
+list's focused row, or on marked rows of one type. Invoke asks Shem for
+the type's methods (`GET /<actor>?methods`) and then:
+
+1. You pick the method. The list is in the definition's order. A type
+   with one method goes straight to its form.
+2. You fill the method's argument. The form is built from the
+   argument's JSON Schema, with one field per value: text, a number, a
+   choice, true or false, an optional field you turn on, a list with
+   its length, or one of several shapes. Review checks the value against
+   the schema before anything is sent, and says why it is refused.
+3. You confirm in the dialog frame, as for every write. The frame names
+   each actor, says the call runs even if the actor changed since the
+   view, and shows the `shem call` command (`y` copies it, one line per
+   actor). On production you type the key first.
+4. The answer is checked against the method's schemas: a result against
+   its result schema, and a typed error (Shem's 422) against its error
+   schema.
+
+```text
+Call add on counter create:7f3a…
+  This runs even if counter create:7f3a… has changed since this view (4 s old)
+  $ shem call counter create:7f3a… add '{"by":5}' --url http://127.0.0.1:8787
+  create:7f3a…: ✓ ok: 12
+  matches the method's result schema
+```
+
+In the terminal, `↑` and `↓` move, `Enter` picks a method or edits a
+typed field, `Space` steps a choice, `e` goes back to the form, and
+`Esc` closes Invoke. On the web each row is a field, and Review and Run
+are buttons.
+
+A Shem that does not serve the method list answers that request with its
+listing, a 404 or a 501. Then `c` opens nothing, and the command line
+says Shem serves no list of the methods yet; `shem call` still does the
+call. The console decides this from Shem's answer, never from the
+provider's name. Connect's capability map shows the same answer as
+Methods.
 
 In the web console every write's dialog is drawn in one frame, so the
 confirmation, a refusal and a stale view look the same in each:

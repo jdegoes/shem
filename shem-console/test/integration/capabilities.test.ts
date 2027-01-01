@@ -33,7 +33,7 @@ describe("the capability map, probed from today's routes", () => {
     Effect.gen(function*() {
       const map = mapOf(yield* probe({ url: dev.url, headers: dev.headers, types: dev.types }))
       assert.strictEqual(map.source, "probed", "degraded until #253: probed, and Connect says so")
-      assert.deepStrictEqual(states(map), { list: "on", inspect: "on", history: "off", calls: "on", events: "on", writes: "on" })
+      assert.deepStrictEqual(states(map), { list: "on", inspect: "on", history: "off", methods: "on", calls: "on", events: "on", writes: "on" })
       // (each against the server's own answer: shem lists and inspects the actor the probe read, and refuses its
       //  history in the words the map keeps)
       const listed = JSON.parse(yield* Effect.promise(() => dev.shemAsync(["actors", "counter", "--json"]))) as { actors: ReadonlyArray<{ key: string }> }

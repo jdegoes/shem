@@ -13,7 +13,7 @@ import type { AnyTab } from "../core/trouble.ts"
 import { ActorListLogic, ActorListMessage } from "../core/actor-list.ts"
 import { ConsoleLogic, ConsoleMessage, crumbsOf, mountKeys, reduce, Screen, screenLabelOf, shownOf, top } from "../core/console.ts"
 import { offered, ON_LIST, type Shown } from "../core/hints.ts"
-import type { ConnectionInfo } from "../core/domain.ts"
+import type { ActorId, ConnectionInfo } from "../core/domain.ts"
 import { agentPanelOf, connectionChipOf, foldOf, layoutOf, liveOf, PANE, type SidebarEntry, sidebarOf, statusBarOf, userMenuOf } from "../core/frame.ts"
 import { historyOp, linkOf } from "../core/routes.ts"
 import { copy } from "../core/copy.ts"
@@ -24,6 +24,7 @@ import { WebEvents } from "./events-view.ts"
 import { WebInvocations } from "./invocations-view.ts"
 import { invocationHints, OFF_HINTS } from "../core/invocations.ts"
 import { WebDialogFrame } from "./dialog-view.ts"
+import { WebInvoke } from "./invoke-view.ts"
 import { overviewHints, OverviewLogic, OverviewMessage, overviewScreen } from "../core/overview.ts"
 import { CompareLogic, compareScreen } from "../core/compare.ts"
 import { countsFollowStream } from "../core/cost.ts"
@@ -452,7 +453,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
       ...onOpen,
       Compared: ({ type, key, other }: { readonly type: string; readonly key: string; readonly other: string }) => ConsoleMessage.Compared({ type, key, other }),
       ChangedView: ({ view }: { readonly view?: ListView | undefined }) => ConsoleMessage.ChangedListView(view === undefined ? {} : { view }),
-      RequestedWrite: ({ action, actors }: { readonly action: WriteAction; readonly actors: ReadonlyArray<unknown> }) => ConsoleMessage.RequestedWrite({ action, n: actors.length })
+      RequestedWrite: ({ action, actors }: { readonly action: WriteAction; readonly actors: ReadonlyArray<ActorId> }) => ConsoleMessage.RequestedWrite({ action, n: actors.length, actors })
     }
     const onPause = { Paused: ({ paused }: { readonly paused: boolean }) => ConsoleMessage.ChangedPause({ paused }) }
     // (ticket 475: each list tells the frame what it shows, by its mount key, and the key hints follow)
@@ -593,7 +594,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
               },
               onEmit: {
                 ChangedTab: ({ tab }: { readonly tab: AnyTab }) => ConsoleMessage.ChangedTab({ tab }),
-                RequestedWrite: ({ action }: { readonly action: DetailAction }) => ConsoleMessage.RequestedWrite({ action, n: 1 }),
+                RequestedWrite: ({ action }: { readonly action: DetailAction }) => ConsoleMessage.RequestedWrite({ action, n: 1, actors: [{ type: screen.type, key: screen.key }] }),
                 Declined: () => ConsoleMessage.RequestedBack(),
                 // (ticket 206: a step's receiving actor on its History; what the Invocations tab shows, for the hints)
                 OpenedTurn: ({ type, key }: { readonly type: string; readonly key: string }) => ConsoleMessage.OpenedTurn({ type, key }),
@@ -660,6 +661,12 @@ export const WebConsole = Html.component(ConsoleLogic, {
           Closed: () => ConsoleMessage.RequestedBack(),
           OpenedTurn: ({ type, key, turn }: { readonly type: string; readonly key: string; readonly turn: number }) => ConsoleMessage.OpenedTurn({ type, key, turn })
         }
+      }),
+      // (ticket 461: Invoke on existing actors, from Shem's method list, in the frame's shell)
+      model.invoke === undefined || model.invoke === null ? null : WebInvoke(h, {
+        key: `invoke:${model.invoke.type}:${model.invoke.keys.join(",")}`,
+        props: { connection: info, target: model.invoke, readAt: h.reads.connection.at ?? null, now: model.now },
+        onEmit: { Closed: () => ConsoleMessage.ClosedInvoke({}), Unserved: ({ note }: { readonly note: string }) => ConsoleMessage.ClosedInvoke({ note }) }
       })
     )
   }

@@ -17,7 +17,8 @@ import { Connection } from "./atoms.ts"
 import { conn } from "./connections.ts"
 import { copy } from "./copy.ts"
 import { Dialog, dialogFor, Write } from "./dialogs.ts"
-import { ConnectionInfo } from "./domain.ts"
+import { ActorId, ConnectionInfo } from "./domain.ts"
+import { Invoked } from "./invoke.ts"
 import { ActorCounts, jobsAtom, JobsState, PANE, paneOf } from "./frame.ts"
 import { AnyTab } from "./trouble.ts"
 import { crumb } from "./layout.ts"
@@ -104,7 +105,10 @@ export const ConsoleMessage = UiSchema.TaggedEnum({
   Compared: { type: Schema.String, key: Schema.String, other: Schema.String },
   /** A write key on the list, which owns them (ticket 200): for its `n` marked or focused actors (none: New actor),
    *  as `PressedWrite` decides (`writeOf`, ticket 340). */
-  RequestedWrite: { action: ListWriteAction, n: Schema.Number },
+  RequestedWrite: { action: ListWriteAction, n: Schema.Number, actors: Schema.optional(Schema.Array(ActorId)) },
+  /** Invoke closed (ticket 461): Esc, or Close after its answer; with decision 967's note where Shem serves no
+   *  method list here, which the command line says. */
+  ClosedInvoke: { note: Schema.optional(Schema.String) },
   /** A link followed (a saved view in the sidebar): its screen, as a view opened. */
   OpenedLink: { link: Schema.String },
   /** The saved views, as the store holds them. */
@@ -157,6 +161,8 @@ export const ConsoleModel = Schema.Struct({
   dialog: Schema.NullOr(Dialog),
   /** The title of the write sent and not yet answered, for the command line. */
   sending: Schema.NullOr(Schema.String),
+  /** Invoke open on one existing actor (ticket 461, invoke.ts): while it is open it has the keys, as a dialog does. */
+  invoke: Schema.optional(Schema.NullOr(Invoked)),
   /** The saved views (saved-views.ts): the sidebar lists the connection's. */
   views: Schema.optional(SavedViews),
   /** What each list mounted shows, by its mount key, as it told the frame (ticket 475): the key hints read it. */
@@ -226,14 +232,22 @@ export const stackFor = (model: ConsoleModel, screen: Screen): ConsoleModel["sta
  * Invoke calls, and the call `x` cancels, are picked in views no ticket has built yet (#359, #350). From the list
  * (ticket 200's `RequestedWrite`), `n` is how many actors the key acts on: none is New actor.
  */
-export const writeOf = (model: ConsoleModel, action: WriteAction, n?: number): { readonly write: Write } | { readonly reason: string } => {
+export const writeOf = (model: ConsoleModel, action: WriteAction, n?: number, actors?: ReadonlyArray<ActorId>):
+  { readonly write: Write } | { readonly invoke: Invoked } | { readonly reason: string } => {
   const W = copy.writes, label = W.labels[action]
   if (model.info.writes === false) return { reason: W.off(model.connection, label) }
   if (action !== "invoke" && action !== "cancel") return { reason: W.unserved(label) }
   if (action === "cancel") return { reason: W.noCall }
   const shown = top(model)
-  if (n !== undefined && n > 0) return { reason: W.noMethodsOn(n) }
-  if (shown._tag === "Actor") return { reason: W.noMethods(shown.type) }
+  // (ticket 461: `c` on existing actors opens Invoke, which asks Shem for their type's methods; where the route is
+  //  not served its answer closes it with decision 967's note. Marked rows share it where they are of one type.)
+  if (n !== undefined && n > 0) {
+    if (actors === undefined || actors.length !== n) return { reason: W.noMethodsOn(n) }
+    const type = actors[0]!.type
+    if (actors.some((a) => a.type !== type)) return { reason: W.manyTypes(n) }
+    return { invoke: { type, keys: [actors[0]!.key, ...actors.slice(1).map((a) => a.key)], from: "rows" } }
+  }
+  if (shown._tag === "Actor") return { invoke: { type: shown.type, keys: [shown.key], from: "actor" } }
   // (Deploys writes nothing, ticket 225: its rollback is ticket 428's)
   if (shown._tag === "Events" || shown._tag === "Overview" || shown._tag === "Deploys") return { reason: W.noActor }
   const type = shown._tag === "ActorsOfType" ? shown.type : model.info.types.length === 1 ? model.info.types[0]! : undefined
@@ -254,13 +268,17 @@ const TRAPPED: ReadonlySet<ConsoleMessage["_tag"]> = new Set([
 ])
 
 export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleModel => {
-  if (model.dialog !== null && TRAPPED.has(message._tag)) return model
+  if ((model.dialog !== null || (model.invoke ?? null) !== null) && TRAPPED.has(message._tag)) return model
   switch (message._tag) {
     case "PressedWrite":
     case "RequestedWrite": {
-      const w = writeOf(model, message.action, message._tag === "RequestedWrite" ? message.n : undefined)
-      return "reason" in w ? { ...model, note: w.reason, menu: null } : { ...model, dialog: dialogFor(w.write, { connection: model.info }), note: null, menu: null }
+      const w = writeOf(model, message.action, message._tag === "RequestedWrite" ? message.n : undefined, message._tag === "RequestedWrite" ? message.actors : undefined)
+      return "reason" in w ? { ...model, note: w.reason, menu: null }
+        : "invoke" in w ? { ...model, invoke: w.invoke, note: null, menu: null }
+        : { ...model, dialog: dialogFor(w.write, { connection: model.info }), note: null, menu: null }
     }
+    case "ClosedInvoke":
+      return { ...model, invoke: null, ...(message.note === undefined ? {} : { note: message.note }) }
     case "ConfirmedDialog": {
       if (model.dialog === null) return model
       const write = sentBy(model, message)
@@ -304,6 +322,7 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
       // the note, the agent panel, the screen; a watched step and a mode come first once a screen has them)
       if (model.palette !== null) return { ...model, palette: null }
       if (model.dialog !== null) return { ...model, dialog: null }
+      if ((model.invoke ?? null) !== null) return { ...model, invoke: null }
       if (model.menu !== null) return { ...model, menu: null }
       if (model.note !== null) return { ...model, note: null }
       if (model.agent) return { ...model, agent: false, focus: model.focus === "agent" ? homeOf(model.stack) : model.focus }
@@ -432,7 +451,7 @@ export const initOf = (props: {
 }): ConsoleModel => ({
   stack: props.start, palette: null, note: props.note ?? null, width: props.width, height: props.height,
   connection: (props.connection ?? conn({ url: "http://127.0.0.1", types: [] })).name,
-  info: props.connection ?? conn({ url: "http://127.0.0.1", types: [] }), dialog: null, sending: null,
+  info: props.connection ?? conn({ url: "http://127.0.0.1", types: [] }), dialog: null, sending: null, invoke: null,
   sidebar: true, agent: false, full: false, pane: PANE.initial, paused: false, menu: null, now: props.now ?? 0, history: "replace",
   jobs: { served: false }, previous: null, focus: homeOf(props.start), switchTo: null, views: []
 })

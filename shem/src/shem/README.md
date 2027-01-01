@@ -3341,7 +3341,20 @@ shem skill --path                              # the skill for coding agents' fo
   such write yet. On a list the write keys are the list's own (ticket
   200) and act on its marked rows, else the focused one: there `c` with
   no row opens New actor, whose argument field comes with ticket 359,
-  and `c` on a row invokes a method, which Shem lists none of yet. A
+  and `c` on a row, on marked rows of one type or on an actor's screen
+  opens Invoke (ticket 461, `src/core/invoke.ts`, both hosts). Invoke
+  reads the type's methods from `GET /<actor>?methods`, then you pick
+  the method (in the definition's order; one method is picked at once)
+  and fill a form made from the argument's JSON Schema
+  (`src/core/schema-form.ts`: text, numbers, integers, booleans, null,
+  choices, constants, objects with optional fields, arrays, and
+  `anyOf`/`oneOf`). The value is checked against the schema before it
+  is sent, and the frame step follows, with `shem call` as its command,
+  one line per actor. The answer is checked against the method's result
+  schema, or its error schema for a typed error (Shem's 422). Where
+  Shem does not serve the list (its listing answers, or a 404 or a
+  501), `c` keeps decision 967's note, and `shem call` does the call.
+  The answer decides this, not the provider's name. A
   write key on a list with no row says so on the list's top line. The
   list's keys follow Settings' remap like the frame's. On the web every
   write's dialog is drawn in the dialog frame (ticket 208,
@@ -3430,8 +3443,8 @@ shem skill --path                              # the skill for coding agents' fo
   view in the list's panel, at 80×24 and wider, from the same core
   screen. Its rows are its focus stops, in order: each type (`Enter`
   opens that type's list), each recent defect (`Enter` opens the
-  actor, and the write keys act on it as on a list's row: `c` invokes
-  a method, which Shem lists none of yet), then Restart (`Enter` asks,
+  actor, and the write keys act on it as on a list's row: `c` opens
+  Invoke on it), then Restart (`Enter` asks,
   `Enter` again restarts, `j` or `k` away cancels). `j` and `k` walk
   the stops and the view scrolls to keep the focused one shown. While
   more of the view is below, its last row says `↓ more below`, and no
@@ -3586,10 +3599,13 @@ shem skill --path                              # the skill for coding agents' fo
     for any URL off this machine). Test asks it first; Add saves it in
     your file. A file that holds a token is refused, never read;
   - **the capability map (C2):** what the connection serves, asked once
-    per route (`list`, `inspect`, `history`, `calls`, `events`,
-    `writes`): on, off in Shem's own words with what to use instead
-    (a 501), not a route in this Shem (an older one: Connect names what
-    it lacks before you open it), or not asked. Until Shem lists what it
+    per route (`list`, `inspect`, `history`, `methods`, `calls`,
+    `events`, `writes`; `methods` is `GET /<actor>?methods`, a GET, so a
+    read-only connection asks it too, and a 200 with no `methods` list
+    is an older Shem's listing: not a route): on, off in Shem's own
+    words with what to use instead (a 501), not a route in this Shem
+    (an older one: Connect names what it lacks before you open it), or
+    not asked. Until Shem lists what it
     serves (ticket 253) the map is probed from today's routes and marked
     "probed". Every screen decides what to show from the map, never from
     the provider's name. A token whose writes Shem refuses (401, 403) is
