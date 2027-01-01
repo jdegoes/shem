@@ -1,15 +1,15 @@
 ---
 id: 474
 title: "Cluster: a synchronous worker call that times out leaves its connection in use"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster]
 assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-31
 updated: 2026-12-31
-decisions: [1054]
-resolution: null
-closed_by: null
+decisions: [1054, 1074]
+resolution: fixed
+closed_by: agent-ae3e45c1ff0b4a32a
 ---
 
 ## Problem
@@ -62,3 +62,10 @@ and the guide says what a store whose connection is gone does.
 ## Log
 
 - 2026-12-31: filed from ticket 457's saturated runs, with ticket 473.
+- 2026-12-31: fixed by decision 1074. A timeout ends the connection;
+  `test/conn-gone.ts` CG-1 and CG-2 check that later calls fail at
+  once, naming it, and are never answered late. Mutant `gone-kept`, the
+  behaviour before, is caught by both. The runner clause is split out
+  as ticket 478: on one node a runner's life is its process's (ticket
+  123), so a runner whose connection is gone keeps its shards while its
+  process lives, and moving them needs a choice.

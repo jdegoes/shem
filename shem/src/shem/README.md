@@ -1970,7 +1970,10 @@ extra step. A worker that cannot start fails the store's open at once,
 with an error naming it (ticket 464). A transaction's pages stay in
 memory until its commit, so a statement writes nothing to disk while the
 event loop waits for the worker. A transaction's memory is about the
-size of what it saves, such as an actor's state (ticket 473). The
+size of what it saves, such as an actor's state (ticket 473). A call
+the worker does not answer within 60 s ends the connection: it and
+every later write of the store fail at once, naming the file and that
+its connection is gone (ticket 474). The
 store's writes wait for another process's lock without blocking the
 event loop: each is tried with no
 busy timeout and tried again after a pause (2 ms, doubling to 50 ms), in

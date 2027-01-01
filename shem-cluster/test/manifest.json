@@ -47,6 +47,7 @@
     "reset-missed": {"oks": 2, "wall": 30, "cpu": 3, "kind": "timer", "deadline": 204, "phase": "liveness"},
     "no-spill": {"oks": 3, "wall": 6, "cpu": 3, "kind": "timer", "deadline": 60},
     "worker-start": {"oks": 2, "wall": 6, "cpu": 8, "kind": "cpu", "deadline": 60},
+    "conn-gone": {"oks": 2, "wall": 6, "cpu": 2, "kind": "timer", "deadline": 60},
     "store-close": {"oks": 2, "wall": 4, "cpu": 1, "kind": "timer", "deadline": 60},
     "protocol-boundary": {"oks": 5, "wall": 10, "cpu": 3, "kind": "timer", "deadline": 120},
     "deploys": {"oks": 14, "wall": 72, "cpu": 7, "kind": "timer", "deadline": 204},

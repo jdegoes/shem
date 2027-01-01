@@ -24,7 +24,7 @@ const JS = "dist/src/shem-cluster.js"
 const targets = { ws1: { test: "dist/test/worker-start.js", check: "WS-1", style: "tap" }, ws2: { test: "dist/test/worker-start.js", check: "WS-2", style: "tap" } }
 const mutants = [
   { name: "unref-at-start", target: "ws1", file: JS, edits: [["    let ready = false;\n", "    worker.unref();\n    let ready = false;\n"]], expect: "without the open's failure naming the worker" },
-  { name: "exit-unheard", target: "ws1", file: JS, edits: [["open = false; for (const p of pending.splice(0))\n        p.resolve(", "open = false; for (const p of pending.slice(0, 0))\n        p.resolve("]], expect: "without the open's failure naming the worker" },
+  { name: "exit-unheard", target: "ws1", file: JS, edits: [["        open = false;\n        for (const p of pending.splice(0))\n", "        open = false;\n        for (const p of pending.slice(0, 0))\n"]], expect: "without the open's failure naming the worker" },
   { name: "error-swallowed", target: "ws1", file: JS, edits: [["    worker.on(\"error\", (e) => { gone = new Error(", "    worker.on(\"error\", (e) => { void new Error("]], expect: "without the open's failure naming the worker" },
   { name: "worker-from-file", target: "ws2", file: "src/shem-cluster.ts",
     edits: [["new Worker(leaseTesting()?.workerSource?.(source) ?? source, { eval: true,", "new Worker(leaseTesting()?.workerSource?.(source) ?? new URL(\"./sqlite-worker.js\", import.meta.url), { eval: leaseTesting()?.workerSource !== undefined,"]],

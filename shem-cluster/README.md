@@ -339,7 +339,15 @@ delivers it to the runner that holds the actor's shard.
   a test's loop stopped 3.2 to 6.2 s on 1.2 s of CPU, and its runner's
   HTTP port answered nothing for over 3 s. A statement, a `BEGIN` or a
   read is still a synchronous call: the loop waits for the worker's
-  answer, and in WAL mode those make no IO to speak of. A commit is
+  answer, and in WAL mode those make no IO to speak of. It waits at
+  most `CONN_WAIT` (60 s); a call not answered by then ends the
+  connection: the worker is stopped, its port closed, and that call
+  and every later one fail at once, naming the file and that its
+  connection is gone. Kept open, each later call waited its own 60 s
+  again (240 s in one saturated run), and the late answer could be
+  read as the next call's (ticket 474, decision 1074,
+  `test/conn-gone.ts`). The runner on such a file keeps its shards
+  while its process lives (ticket 478). A commit is
   made off the loop, and a store write is answered once its commit has
   landed, so a write never completes synchronously. While a commit of
   the process is being made, the file is busy to the process's other

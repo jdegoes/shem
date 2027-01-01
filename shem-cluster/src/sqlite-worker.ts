@@ -31,6 +31,8 @@ export type Op =
   | { readonly t: "run" | "all" | "get"; readonly id: number; readonly args: ReadonlyArray<unknown>; readonly bigints: boolean; readonly arrays: boolean }
   | { readonly t: "columns"; readonly id: number }
   | { readonly t: "hold"; readonly ms: number }
+  // (tests only: the worker answers a synchronous call after `ms`, as on a disk too busy to answer, ticket 474)
+  | { readonly t: "stall"; readonly ms: number }
   | { readonly t: "close" }
 /** An answer: the op's value, or its error (as `node:sqlite` threw it: message, `errcode`, `code`, `errstr`), and
  *  whether a transaction is open on the connection after it. */
@@ -62,6 +64,7 @@ export function sqliteWorker(): void {
       case "finalize": statements.delete(op.id); return undefined
       case "columns": return statements.get(op.id)!.columns()
       case "hold": hold = op.ms; return undefined
+      case "stall": Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, op.ms); return undefined
       case "close": statements.clear(); if (db?.isOpen) db.close(); return undefined
       default: {
         const s = statements.get(op.id)!

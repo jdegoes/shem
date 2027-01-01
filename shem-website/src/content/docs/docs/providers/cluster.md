@@ -492,6 +492,11 @@ A new Shem Cluster protocol is a boundary
 
   A worker that cannot start fails the store's open at once, with an
   error naming it, never a hang.
+  A call the worker does not answer within 60 s, on a disk too busy
+  to answer, ends the connection: that call and every later write of
+  the store fail at once, naming the file and that its connection is
+  gone. None waits its own 60 s again, and none is given the late
+  answer of the call that timed out.
   A write of an actor
   or call waits no longer than its runner's lease of the shard: once that
   lapses it is refused (`Fenced`) and the entity stops there. A write

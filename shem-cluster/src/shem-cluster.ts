@@ -3845,6 +3845,8 @@ interface Conn {
   /** Tests only: the next `COMMIT` made after this call waits `ms` in the worker first, as one waits for a busy disk
    *  (asked in order with the `later` scripts, so a commit in flight does not refuse it). */
   readonly holdCommit: (ms: number) => void
+  /** Tests only: a synchronous call the worker answers after `ms` (ticket 474). */
+  readonly stall: (ms: number) => void
 }
 /** A call on a file's writing connection, as the test hook `statement` hears it: an `exec` script, or a prepared
  *  statement's `run`, `all` or `get` with its parameters; `tx`, whether a transaction was open before it. */
@@ -3889,7 +3891,16 @@ const workerConn = (path: string, busy: number): Promise<Conn> => {
   let gone: Error | undefined
   // (before it is ready, its error or exit fails the open, naming it: a worker that cannot start fails at once)
   worker.on("error", (e) => { gone = new Error(`the SQLite worker of ${path} ${ready ? "failed" : "failed to start"}: ${e.message}`, { cause: e }) })
-  worker.on("exit", (code) => { gone ??= new Error(`the SQLite worker of ${path} ${ready ? "exited" : "exited before it was ready"} (code ${code})`); open = false; for (const p of pending.splice(0)) p.resolve({ ok: false, error: { message: gone.message }, tx: false }); for (const i of idlers.splice(0)) i() })
+  // (the connection gone, for `why`: every pending operation ends failed with it, and the worker is stopped)
+  const drop = (why: Error): void => {
+    gone ??= why
+    open = false
+    for (const p of pending.splice(0)) p.resolve({ ok: false, error: { message: gone.message }, tx: false })
+    for (const i of idlers.splice(0)) i()
+    port1.close()
+    void worker.terminate()
+  }
+  worker.on("exit", (code) => { drop(new Error(`the SQLite worker of ${path} ${ready ? "exited" : "exited before it was ready"} (code ${code})`)) })
   // (each prepared statement's text, for the test hook)
   const sqls = new Map<number, string>()
   const tell = (op: import("./sqlite-worker.js").Op): void | (() => void) => {
@@ -3904,7 +3915,14 @@ const workerConn = (path: string, busy: number): Promise<Conn> => {
     const after = tell(op)
     Atomics.store(flag, 0, 0)
     port1.postMessage({ op, sync: true })
-    if (Atomics.wait(flag, 0, 0, CONN_WAIT) === "timed-out") throw new Error(`the SQLite worker of ${path} did not answer in ${CONN_WAIT} ms`)
+    const wait = leaseTesting()?.connWait ?? CONN_WAIT
+    if (Atomics.wait(flag, 0, 0, wait) === "timed-out") {
+      // (the connection gone: every later call fails at once, naming it, and its pending operations end failed. Kept,
+      // each later call waited its own `CONN_WAIT` again, and the late answer could be read as the next call's,
+      // ticket 474)
+      drop(new Error(`the SQLite worker of ${path} did not answer a call in ${wait} ms: its connection is gone`))
+      throw gone
+    }
     const got = receiveMessageOnPort(port1)
     if (got === undefined) throw new Error(`the SQLite worker of ${path} answered nothing`)
     const a = got.message as Answer
@@ -3943,7 +3961,8 @@ const workerConn = (path: string, busy: number): Promise<Conn> => {
     busy: () => pending.length > 0,
     idle: () => pending.length === 0 ? Promise.resolve() : new Promise<void>((r) => { idlers.push(r) }),
     close: () => { if (!open) return Promise.resolve(); open = false; return async({ t: "close" }).then(() => { port1.close() }) },
-    holdCommit: (ms) => { void async({ t: "hold", ms }) }
+    holdCommit: (ms) => { void async({ t: "hold", ms }) },
+    stall: (ms) => { sync({ t: "stall", ms }) }
   }
   const init = leaseTesting()?.connectionStart
   return async({ t: "open", path, busy, ...(init !== undefined ? { init } : {}) }).then((a) => {
@@ -3981,7 +4000,8 @@ const localConn = (path: string, busy: number): Conn => {
     busy: () => false,
     idle: () => Promise.resolve(),
     close: () => { if (db.isOpen) db.close(); return Promise.resolve() },
-    holdCommit: (ms) => { hold = ms }
+    holdCommit: (ms) => { hold = ms },
+    stall: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
   }
 }
 /** Whether a path names a database in memory (no file, no other process). */
@@ -5163,6 +5183,8 @@ const leaseTesting = (): { blockLocks?: () => boolean; blockRenew?: () => boolea
   /** A script each new writing connection runs as the worker opens it, before the provider's pragmas: what a build
    *  default or a preload would make a connection start with (`test/synchronous.ts` SY5). */
   connectionStart?: string
+  /** How long a synchronous call waits for its worker's answer, in place of `CONN_WAIT` (ticket 474). */
+  connWait?: number
   /** Asked as an external call is about to send a poll of its record, before it sends it: an effect to wait on first,
    *  the poll held until it ends, or none (ticket 185: a caller held from polling, so that every poll it sent before
    *  is known, and answered, before it is stopped). */
