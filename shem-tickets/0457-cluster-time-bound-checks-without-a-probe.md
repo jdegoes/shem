@@ -318,3 +318,13 @@ or not (a liveness failure).
     3 ("took shard 5 9881 ms after its last renewal, past the lease");
     the new judgement passed 3 of 3, the take committed about 10 s
     after the renewal for an acquire asked at about 7 s.
+- 2027-01-01: no check caught a take before the holder's lease lapsed,
+  LO3's safety half. RL1's `time-rule-only` covers only a holder alive
+  in this process, and no mutant edited the take's time clause. New
+  LO26 is deterministic: a lock row of a holder with no identity row
+  (judged by time alone), renewed now, is not taken by any acquire
+  that commits within the lease (each commit heard through the
+  `acquired` hook, judged against the row's write). Its control: the
+  same row, set past the lease, is taken. The new mutant
+  `take-before-lapse` (the time clause made `< 0`) fails exactly LO26
+  ("within its lease"). lock-ops' manifest count is now 26.

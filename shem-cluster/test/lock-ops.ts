@@ -952,4 +952,40 @@ await check("LO25 a write waiting for the connection is overtaken by at most one
   return `the write overtaken by ${overtook} read(s) of the loop asked after it, ${readsAfter} given before it; ${urgents} urgent holds, ${reads} reads`
 }))
 
+await check("LO26 a lock of another runner judged by time alone, renewed within the lease, is not taken: an acquire takes it only once the lease has lapsed", Effect.gen(function* () {
+  const file = join(dir, "lo26.db")
+  const scope = yield* Effect.scope
+  const { rs: rs2 } = yield* storage(file, R2, scope)
+  const address2 = { host: "localhost", port: 2 } as never
+  // (the provider hears each of its acquires' commits, and what each took)
+  const commits: Array<{ readonly took: boolean; readonly at: number }> = []
+  const hooks = globalThis as { [k: symbol]: unknown }
+  const before = hooks[Symbol.for("shem/cluster/testing")]
+  hooks[Symbol.for("shem/cluster/testing")] = { ...(before as object | undefined), acquired: (runner: string, took: ReadonlyArray<string>) => {
+    if (runner === R2) commits.push({ took: took.includes("default:7"), at: Date.now() })
+  } }
+  yield* Effect.addFinalizer(() => Effect.sync(() => { hooks[Symbol.for("shem/cluster/testing")] = before }))
+  // a holder with no identity row (another process's runner, say, as it can only be judged by its lock's time),
+  // its lock renewed now
+  const holder = "localhost:9"
+  const wrote = Date.now()
+  read(file, (db) => db.prepare("insert into cluster_locks (shard_id, address, acquired_at) values (?, ?, CURRENT_TIMESTAMP)").run("default:7", holder))
+  // (SQLite's times are whole seconds: the row's time is at most 1 s before it was written, so the lease, counted on
+  // the file's clock, lapses no sooner than the lease after it was written, less 1 s)
+  const lapses = wrote + LEASE - 1000
+  // every acquire that commits before the lease can have lapsed takes nothing of it
+  for (;;) {
+    yield* rs2.acquire(address2, [shard(7)])
+    const early = commits.find((c) => c.took && c.at < lapses)
+    if (early !== undefined) assert.fail(`another runner took shard 7, held by ${holder}, ${early.at - wrote} ms after its renewal, within its lease`)
+    if (commits.length > 0) break
+  }
+  assert.ok(commits[0]!.at < lapses, `the control: the first acquire committed ${commits[0]!.at - wrote} ms after the renewal, past the lease: no verdict`)
+  assert.equal(lockOf(file, "default:7"), holder, "the control: shard 7's row is not its holder's")
+  // the control: its holder is judged by time (past the lease the shard is taken)
+  read(file, (db) => db.prepare(`update cluster_locks set acquired_at = datetime(CURRENT_TIMESTAMP, '-${LEASE / 1000 + 2} seconds') where shard_id = ?`).run("default:7"))
+  assert.deepEqual(yield* heldByR(rs2 as never, file, [shard(7)], address2, R2), ["default:7"], "the control: shard 7 not taken once past its lease")
+  return `${commits.filter((c) => c.at < lapses && !c.took).length} acquire commit(s) within the lease took nothing; taken once past it`
+}))
+
 process.exit(failed ? 1 : 0)
