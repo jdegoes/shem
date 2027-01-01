@@ -1,12 +1,12 @@
 ---
 id: 467
 title: "Golem: in the latency part's shared server, calls end 409 interrupted after earlier files ran"
-state: open
+state: in-progress
 kind: bug
 area: [provider-golem, tests]
-assignee: null
+assignee: agent-a823
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 decisions: []
 resolution: null
 closed_by: null
@@ -93,17 +93,17 @@ says:
   same day) and passed: one slow statement in the whole log, and
   `create_worker` 30 to 140 ms (mean per ten minutes, max 1.7 s).
 
-Inference, not yet proven: what made the creates slow was disk sync
-time, not Shem's code or CPU. Each new agent creates SQLite files whose
-setup statements wait on `fsync`. The slow statements come in bursts at
-a load of 7 to 10, when other suites (Cluster's and core's at full
-width, SQLite-heavy) shared the disk; 405's run passed on a quiet disk.
-Shem's part is the cost it asks of that: one new agent, so new
-databases, for every router request. Still to find: whether the 409
-interrupted ends in the latency part (above) and ticket 452's latch
-call come from the same creates (a session the client gives up on is
-cleaned up by `InterruptWorker`: `http_session/mod.rs` in Golem's
-worker service), and what is answered 409 there.
+Inference, later measured (next section): what made the creates slow was
+disk sync time, not Shem's code or CPU. Each new agent creates SQLite
+files whose setup statements wait on `fsync`. The slow statements come
+in bursts at a load of 7 to 10, when other suites (Cluster's and core's
+at full width, SQLite-heavy) shared the disk; 405's run passed on a
+quiet disk. Shem's part is the cost it asks of that: one new agent, so
+new databases, for every router request. Still to find: whether the 409
+interrupted ends in the latency part (above) and ticket 452's latch call
+come from the same creates (a session the client gives up on is cleaned
+up by `InterruptWorker`: `http_session/mod.rs` in Golem's worker
+service), and what is answered 409 there.
 
 The router is ephemeral already (`ShemHttp`, `mode: "ephemeral"`), one
 per request as Golem makes every HTTP-mapped ephemeral agent; Golem
@@ -114,6 +114,39 @@ and keeps finished agents' databases open. That is Golem's: bug report
 G78 (`~/Documents/golem-bug-reports-2026-12-16/G78-agent-creation-waits-seconds-on-sqlite-setup.md`,
 not sent), with no workaround in Shem.
 
+## Measured: Golem creates agents one queue at a time (ticket 492)
+
+Two measurements, each on a fresh throwaway server, alone under the
+suite lock (`/Users/john/.tmp/agent-a823-logs/t467/`, scripts
+`create-growth.mjs` and `create-conc.mjs`). Each request is a router
+request naming no actor, so its router agent is the only agent made.
+
+- `cg1`: 1,500 requests one at a time. The answer time stayed at 77 ms
+  from the first batch to the last. Each finished router agent stayed
+  resident with about 16 SQLite files and 6 threads, up to about 950
+  agents: 16,820 SQLite files and 6,445 threads open at the end. So the
+  held databases alone do not slow a lone request.
+- `cc1`: C requests in flight. Throughput went from 13.3 a second at
+  C = 1 to 34.8, 41.7 and 38.3 at 4, 16 and 64. The median answer grew
+  from 67 ms to 1598 ms, with the server on at most 5 of 32 cores.
+  `cc2`, on a busier disk, capped at 15 a second. Its stack sample at
+  64 in flight has about three threads waiting all the time on SQLite's
+  process-wide locks, against almost none at 1.
+
+So the cause is Golem's: it creates agents as if through one queue,
+near 40 a second here and fewer when the disk is busy. Every HTTP call
+pays one agent creation under decision 414, so Shem-on-Golem's HTTP
+throughput is capped near 40 calls a second by this bug. A part whose
+files together keep hundreds of requests in flight waits seconds per
+request: about 500 in flight give the 12 to 17 s creates of 289's
+shared part. G78 is updated with both findings (not sent), and ticket
+492 is the TODO, with no emulation.
+
+What remains here is the test side: whether the shared and latency
+parts' checks judge by wall bounds that this cap cannot meet. Where
+they do, they are to judge by progress, as gates-derive's GD3 does
+(decision 1073), with no bound raised and no emulation.
+
 ## Log
 
 - 2026-12-31: filed at high priority from ticket 392's landing (agent
@@ -123,3 +156,9 @@ not sent), with no workaround in Shem.
   with ticket 452 ahead of 171, 384 and 385, both hangs or lost calls
   in the live system, likely one cause; ticket 468 comes right after
   them.
+- 2027-01-01: measured (agent a823): Golem's agent creation is capped
+  near 40 a second and finished router agents stay resident (above).
+  G78 updated, ticket 492 filed as the TODO. Every HTTP call pays one
+  agent creation under decision 414, so Shem-on-Golem's HTTP throughput
+  is capped near 40 calls a second by this bug. Taken for the test
+  side.
