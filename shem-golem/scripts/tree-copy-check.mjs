@@ -4,6 +4,10 @@
 //     control              a fake deploy that writes golem.yaml and src/deploys-version.ts in its copy leaves the
 //                          fixture package byte for byte and mtime for mtime as it was, and its copy has the writes
 //     deploy-writes-tree   the same fake writing the fixture itself: the guard names the files it wrote
+//     node-modules-linked  a write into a copy's node_modules leaves the fixture as it was; with node_modules linked
+//                          (SHEM_TREE_COPY_MUTANT), it is named (ticket 504)
+//     npm-marker           scripts/build-markers.mjs's npmMarkerOf gives the marker Golem wrote, for the Golem the
+//                          repository declares; mutant hashes-swapped is told apart (ticket 504)
 //     static               deploys.mjs, cli-deploy.mjs and deploy-check.mjs take their folder from treeCopy(); a copy
 //                          of one with its folder the tree's (the old `new URL("..", import.meta.url)`, or no chdir)
 //                          is refused, by name
@@ -19,6 +23,8 @@ import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { codeDir, treeCopy, treeDir } from "./tree-copy.mjs"
 import { deleteManaged } from "./scratch-app.mjs"
+import { NPM_MARKER_GOLEM, NPM_MARKER_RECORDED, npmMarkerOf } from "./build-markers.mjs"
+import { GOLEM_VERSION } from "./env.mjs"
 
 /** Every file under `dir` (code/ by default: the package and every sibling, since a copy reaches its siblings through
  *  links, scripts/tree-copy.mjs), each with what says whether it changed: a source file its digest and mtime; a build
@@ -96,6 +102,29 @@ else if (mode === "--mutants") {
       writeFileSync(join(copy, "..", "sib", "dist", "b.js"), "x\n"); writeFileSync(join(copy, "..", "sib", "node_modules", ".cache", "c"), "x\n")
       const changed = changedIn(before, snapOf(fixtureCode))
       if (changed.join(",") !== "sib/dist/b.js,sib/node_modules/.cache/c") throw new Error(`the guard named ${JSON.stringify(changed)}, not sib/dist/b.js and sib/node_modules/.cache/c`)
+    })
+    // (ticket 504: the copy's node_modules is its own, so an install or a build cache writing there never reaches the
+    // tree; `node-modules-linked`, the link of before, is caught by file)
+    for (const [label, mutant, want] of [["tree-copy: a write into the copy's node_modules leaves the tree as it was", undefined, ""], ["tree-copy mutant node-modules-linked: a write through the copy's linked node_modules is caught, by file", "node-modules-linked", "pkg/node_modules/.package-lock.json"]]) check(label, () => {
+      const before = snapOf(fixtureCode), was = process.env.SHEM_TREE_COPY_MUTANT
+      if (mutant === undefined) delete process.env.SHEM_TREE_COPY_MUTANT; else process.env.SHEM_TREE_COPY_MUTANT = mutant
+      let copy
+      try { copy = treeCopy(fixture, fixtureCode) } finally { if (was === undefined) delete process.env.SHEM_TREE_COPY_MUTANT; else process.env.SHEM_TREE_COPY_MUTANT = was }
+      writeFileSync(join(copy, "node_modules", ".package-lock.json"), "{}\n")
+      const changed = changedIn(before, snapOf(fixtureCode)).join(",")
+      if (changed !== want) throw new Error(`the guard named ${JSON.stringify(changed)}, not ${JSON.stringify(want)}`)
+    })
+    // (Golem's npm-install marker, scripts/build-markers.mjs: npmMarkerOf must give the marker Golem wrote, name and
+    // hash, and the repository must declare the Golem it was read from; otherwise the marker that keeps Golem's build
+    // from installing in the package is not Golem's, and this fails loudly rather than the deploy part later)
+    check("npm-marker: npmMarkerOf gives the npm-install marker Golem wrote, for the Golem the repository declares", () => {
+      if (GOLEM_VERSION !== NPM_MARKER_GOLEM) throw new Error(`the marker was read from Golem ${NPM_MARKER_GOLEM}, the repository declares ${GOLEM_VERSION}: read a marker the new Golem writes (golem-temp/task-results/ after a golem build) into NPM_MARKER_RECORDED, and check its scheme in Golem's source`)
+      const r = NPM_MARKER_RECORDED, got = npmMarkerOf(r.packageJsonHash, r.packageLockHash)
+      if (got.name !== r.name || JSON.stringify(got.marker) !== JSON.stringify(r.marker)) throw new Error(`npmMarkerOf gave ${got.name} ${JSON.stringify(got.marker)}, Golem wrote ${r.name} ${JSON.stringify(r.marker)}`)
+    })
+    check("npm-marker mutant hashes-swapped: the two files' hashes swapped give a marker Golem did not write", () => {
+      const r = NPM_MARKER_RECORDED, got = npmMarkerOf(r.packageLockHash, r.packageJsonHash)
+      if (got.marker.hashHex === r.marker.hashHex) throw new Error("not told apart")
     })
     // (the real package: a fresh copy's `npm run cards`, the shortest command that crosses to a sibling, exits 0; the
     // flat copy of before, `copy-no-siblings`, does not, as window8's CLI-D and deploys checks did not)

@@ -11,7 +11,8 @@
 // A marker whose name or hash this cannot reproduce is left as it is, and said: Golem then builds that step again,
 // which is slower but as correct, and scripts/parallel.mjs reports a deploy that built.
 //   node scripts/build-markers.mjs <built app dir> <clone dir>     (rewrites the clone's markers)
-import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+//   node scripts/build-markers.mjs --npm-current <app dir>         (its npm-install marker made current, ticket 504)
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -80,7 +81,42 @@ export const rewrite = (built, clone) => {
   return left
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// ---- Golem's npm-install marker (ticket 504)
+// Golem's build (1.6.5's golem-cli, src/app/build/command.rs, ensure_npm_dependencies) runs `npm install` in the app's
+// folder unless golem-temp/task-results/ holds a successful marker named blake3(kind + id), kind NpmInstallDepsMarkerHash
+// and id npm-install-deps, whose hashHex is blake3 of its hashInput, {"package_json_hash","package_lock_hash"} (the
+// blake3 of each file), and node_modules exists. On a folder whose node_modules is the lock's, that install writes
+// package-lock.json and node_modules/.package-lock.json again with the same bytes and a new mtime (measured on npm
+// 11.14.1): the tree guard's live mutant deploy-in-package, deploying in a package never built in place, failed its
+// part so (ticket 489's el1).
+/** The Golem version this marker was read from, and a marker that Golem wrote: scripts/tree-copy-check.mjs --mutants
+ *  (npm-marker) fails when npmMarker no longer reproduces it, or the repository declares another Golem. */
+export const NPM_MARKER_GOLEM = "1.6.5"
+export const NPM_MARKER_RECORDED = {
+  packageJsonHash: "b284b4938f6ef85bb02a5dcd4e493f932e1fa80b82fe67bf1fc970fba0a610f9",
+  packageLockHash: "402787ed7c054fbb6af23579f969764d5b2ad4749a24a9c7ce3057ef2ded516f",
+  name: "bd8b21e1c418cae281f29813ac687f1c9959aa3f30421fadc5b22e9eff39d45b",
+  marker: { kind: "NpmInstallDepsMarkerHash", id: "npm-install-deps", hashInput: "{\"package_json_hash\":\"b284b4938f6ef85bb02a5dcd4e493f932e1fa80b82fe67bf1fc970fba0a610f9\",\"package_lock_hash\":\"402787ed7c054fbb6af23579f969764d5b2ad4749a24a9c7ce3057ef2ded516f\"}", cliVersion: "1.6.5", hashHex: "146c7829278a88cfcdb6dc68733345f3aebfe79e98922053f25321548b22ef83", success: true }
+}
+/** The npm-install marker Golem writes for the two files' hashes: its file name and its JSON. */
+export const npmMarkerOf = (packageJsonHash, packageLockHash) => {
+  const marker = { kind: "NpmInstallDepsMarkerHash", id: "npm-install-deps", hashInput: JSON.stringify({ package_json_hash: packageJsonHash, package_lock_hash: packageLockHash }), cliVersion: NPM_MARKER_GOLEM }
+  return { name: blake3(marker.kind + marker.id), marker: { ...marker, hashHex: blake3(marker.hashInput), success: true } }
+}
+/** `dir`'s npm-install marker made current for its package.json and package-lock.json, so that Golem's build there
+ *  installs nothing. Returns its path. */
+export const npmMarkerCurrent = (dir) => {
+  const { name, marker } = npmMarkerOf(blake3(readFileSync(join(dir, "package.json"), "utf8")), blake3(readFileSync(join(dir, "package-lock.json"), "utf8")))
+  const out = join(dir, "golem-temp", "task-results")
+  mkdirSync(out, { recursive: true })
+  writeFileSync(join(out, name), JSON.stringify(marker, null, 2))
+  return join(out, name)
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--npm-current") {
+  if (!process.argv[3]) { console.error("usage: build-markers.mjs --npm-current <app dir>"); process.exit(2) }
+  console.log(`# build-markers: npm-install marker made current: ${npmMarkerCurrent(process.argv[3])}`)
+} else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [built, clone] = process.argv.slice(2)
   if (!built || !clone) { console.error("usage: build-markers.mjs <built app dir> <clone dir>"); process.exit(2) }
   const left = rewrite(built, clone)

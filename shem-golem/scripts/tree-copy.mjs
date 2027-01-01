@@ -2,8 +2,10 @@
 // scripts/cli-deploy.mjs, scripts/deploy-check.mjs and scripts/watch-moved.mjs write golem.yaml, src/deploys-version.ts
 // and the cards for each revision they deploy, and a write to the tree under test voids the run (its fingerprint,
 // scripts/run-fingerprint.mjs, and the mtime watcher). So each makes a copy at its part's start, from the tree as it
-// is then, and writes only that: every entry of the package cloned (`cp -c`, APFS clones, cheap) but node_modules,
-// which is linked (read only by the build). The copy is removed at exit.
+// is then, and writes only that: every entry of the package cloned (`cp -c`, APFS clones, cheap), node_modules too
+// (ticket 504: a link there let anything writing the copy's node_modules, an install or a build's cache, write the
+// tree's; its clone measured 1.8 to 3.6 s and about 9 MB of disk for shem-golem's 198 MB, 8851 files). The copy is
+// removed at exit.
 // The package reaches its siblings by relative path (`../shem`, `../shem-cloudflare/node_modules/.bin/esbuild` for
 // `npm run cards`), so the copy is `<root>/<package>`, every other entry of code/ a symlink in `<root>` beside it, and
 // each `../` resolves as it does in the tree (window8: a flat copy in the temp folder had no `../shem-cloudflare`, and
@@ -11,6 +13,7 @@
 // one is a write to the tree, and the snapshot each part is judged by (scripts/tree-copy-check.mjs --snap/--same,
 // scripts/per-part.mjs) covers all of code/, so it is caught by name (mutant `write-through-sibling`).
 // Mutants (scripts/tree-copy-check.mjs --mutants): `deploy-writes-tree`, a deploy writing the tree, caught;
+// `node-modules-linked` (SHEM_TREE_COPY_MUTANT), node_modules linked again: a write into the copy's reaches the tree;
 // `copy-no-siblings` (SHEM_TREE_COPY_MUTANT), the flat copy again: a fresh copy's `npm run cards` must exit 0, and
 // does not.
 //   import { treeCopy } from "./tree-copy.mjs"; const dir = treeCopy()   (the copy's path, with a trailing /)
@@ -34,7 +37,7 @@ export const treeCopy = (from = treeDir, code = dirname(from.replace(/\/+$/, "")
   const to = join(root, name)
   mkdirSync(to)
   for (const e of readdirSync(from)) {
-    if (e === "node_modules") { symlinkSync(join(from, e), join(to, e)); continue }
+    if (e === "node_modules" && process.env.SHEM_TREE_COPY_MUTANT === "node-modules-linked") { symlinkSync(join(from, e), join(to, e)); continue }
     const r = spawnSync("cp", ["-cRp", join(from, e), join(to, e)], { encoding: "utf8" })
     if (r.status !== 0) throw new Error(`the copy of ${join(from, e)} into ${to}: ${r.stderr || r.error}`)
   }

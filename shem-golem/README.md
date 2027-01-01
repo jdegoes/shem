@@ -1303,14 +1303,18 @@ with work in flight, and then v1 again. It, `scripts/cli-deploy.mjs` and
 `scripts/deploy-check.mjs` and `scripts/watch-moved.mjs` build and patch
 in a copy of this package made at their start (`scripts/tree-copy.mjs`:
 the copy is `<root>/shem-golem`, every entry cloned, node_modules
-linked, and every other entry of `code/` linked beside it, so `../shem`
+too, and every other entry of `code/` linked beside it, so `../shem`
 and `../shem-cloudflare` resolve as in the tree), never in the tree under
 test, whose write voids a run: `scripts/per-part.mjs` snaps all of
 `code/` before every server part (source by digest and mtime, build
 output by size and mtime) and fails the part, naming each file, if it is
 not as it was after (`scripts/tree-copy-check.mjs`, whose mutants,
-`deploy-writes-tree`, `write-through-sibling` and `copy-no-siblings`
-among them, run in the setup; the snapshot takes about 0.6 s to 1.6 s).
+`deploy-writes-tree`, `write-through-sibling`, `node-modules-linked`
+and `copy-no-siblings` among them, run in the setup; the snapshot takes
+about 0.6 s to 1.6 s). node_modules was linked until ticket 504, so
+anything that wrote the copy's node_modules, an install or a build's
+cache, wrote the tree's; its clone takes 1.8 s to 3.6 s and about 9 MB
+of disk.
 The snapshot first deletes Golem's managed files (`AGENTS.md`,
 `.agents/`, the `.claude` link; git-ignored, and refused if not), so
 every part is judged as in a fresh tree (ticket 318). Golem 1.6.5's
@@ -1345,7 +1349,22 @@ not, that does not run in a copy (`cd "$copy/` on its line): Golem's
 build runs npm install when it finds the dependencies changed, which
 rewrote `package-lock.json` in the package when the old part built the
 current code here (ticket 487); that build now runs in a copy, as the
-earlier builds do. Its mutants: a script that runs `golem deploy`
+earlier builds do. Golem runs that install when an external build
+command of the build is not up to date and `golem-temp/task-results/`
+holds no current npm-install marker: one named blake3 of its kind and
+id (`NpmInstallDepsMarkerHash`, `npm-install-deps`) whose hash is of
+the blake3 of `package.json` and `package-lock.json` (1.6.5's
+`ensure_npm_dependencies`). On a tree whose node_modules is the lock's,
+it writes both lock files again with the same bytes and a new mtime.
+The tree guard's live mutant `deploy-in-package` deploys in this
+package, which is never built in place otherwise, so its part failed
+`tree-unwritten` on those two files (ticket 504, from ticket 489's
+el1). It now makes the marker current first (`scripts/build-markers.mjs
+--npm-current`; the marker is in `golem-temp/`, which the snapshot
+leaves out), and fails, saying so, if Golem installs anyway.
+`scripts/tree-copy-check.mjs`'s `npm-marker` checks that the marker is
+the one Golem 1.6.5 wrote, for the Golem the repository declares, with
+the mutant `hashes-swapped`. Its mutants: a script that runs `golem deploy`
 itself, `test.sh` building without `--skip-check`, `scripts/deploy.mjs`
 deploying in its own folder again, `golem-server.mjs` giving no
 scratch folder, a named folder's premise gone, `stream-paths.mjs`

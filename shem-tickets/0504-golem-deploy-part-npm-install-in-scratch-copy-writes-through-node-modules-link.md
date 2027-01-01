@@ -1,14 +1,14 @@
 ---
 id: 504
-title: "Golem: a deploy from the scratch copy runs npm install through its node_modules link, so the deploy part fails tree-unwritten"
-state: open
+title: "Golem: the deploy part fails tree-unwritten when Golem runs npm install in the package (filed as through the scratch copy's node_modules link)"
+state: closed
 kind: bug
 area: [provider-golem, tests]
 assignee: agent-aaa7914e7a311b36e
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
+decisions: [1090]
+resolution: fixed
 closed_by: null
 ---
 
@@ -63,3 +63,49 @@ with the npm lines near line 972, and its server log.
 ## Log
 
 - 2027-01-01: filed from el1's control (no verdict).
+- 2027-01-01: the filed cause was wrong (corrected here; the problem
+  text above is kept as filed). The writer was not the copy's link.
+  el1's control output shows the part's own check passing ("ok -
+  tree-unwritten: the deploy part wrote nothing", line 9544). Then the
+  tree guard's live mutant `deploy-in-package` (test.sh) deployed in
+  the package itself, and Golem's build installed there. The mutant
+  deletes only Golem's managed files, so the part-level snapshot failed
+  on the two lock files (line 9557).
+- 2027-01-01: the trigger, from Golem's source (golem-cli
+  `src/app/build/command.rs`, `ensure_npm_dependencies`, the same in
+  1.6.x). Before an external build command it runs, Golem runs `npm
+  install` in the app's folder unless `golem-temp/task-results/` holds
+  a successful marker named blake3(`NpmInstallDepsMarkerHash` +
+  `npm-install-deps`) whose hashHex is blake3 of
+  `{"package_json_hash","package_lock_hash"}`, and node_modules exists.
+  The name and hash were checked against a marker Golem wrote (f4N).
+  Trees never built in place (t489b, t489c, t501, tk) have no marker;
+  f4N and t481 have one. So which tree is hit depends only on its
+  state; it is not intermittent.
+- 2027-01-01: the install's diff (the coordinator asked for it before
+  any marker is forged). npm 11.14.1's install in the package left
+  both files byte-identical (diff empty, git status clean) with a new
+  mtime. The lock is canonical, so nothing needs fixing or pinning.
+- 2027-01-01: fail-first control
+  `/Users/john/.tmp/t141-tools/t504-control.mjs`: in the package, the
+  marker stale, `golem build --force-build --skip-check` (forced,
+  since the check is reached only by a build command that runs). It
+  failed `tree-unwritten` on `shem-golem/node_modules/.package-lock.json`
+  and `shem-golem/package-lock.json`, twice. With the marker made
+  current first (`--fixed`), it passed, twice. In a copy
+  (`t504-trigger.mjs`), Golem installed too, npm replaced the link
+  ("Removing non-directory"), and the tree was unwritten.
+- 2027-01-01: fixed (decision 1090). The copy's node_modules is cloned
+  (mutant `node-modules-linked`; 1.8 s to 3.6 s and about 9 MB a copy).
+  The live mutant makes the marker current first and fails loudly if
+  Golem installs anyway. `npm-marker` checks the marker against the one
+  Golem 1.6.5 wrote (mutant `hashes-swapped`). Ticket 489's el1 is
+  judged again after this lands. Closed.
+- 2027-01-01: live row, the deploy part on t504 (e921e4fcf, a package
+  never built in place) under the suite lock, 12:46 to 13:13
+  (`/Users/john/.tmp/t126-logs/t504/live/`). tree-unwritten passed for
+  the part, and the mutant `deploy-in-package` was caught by Golem's
+  managed files alone, with no lock file rewritten. Two checks failed
+  outside 504's reach, filed as tickets 544 (deploy-check's agent
+  listing timed out on its first page under load) and 545
+  (cli-local-golem printed nothing for 4 minutes).

@@ -911,8 +911,16 @@ part deploy && { node scripts/tree-copy-check.mjs --same "${TMPDIR:-/tmp}/tree-s
 deploy_in_package_mutant() {
   local snap="${TMPDIR:-/tmp}/tree-snap-deploy-mutant-$run.json" out said
   node scripts/tree-copy-check.mjs --snap "$snap" >/dev/null || { echo "not ok - tree-unwritten mutant deploy-in-package: no snapshot"; return 1; }
+  # (Golem's npm-install marker made current here first, ticket 504: without it, in a package never built in place,
+  # Golem's build runs npm install, which writes package-lock.json and node_modules/.package-lock.json again, same bytes
+  # and a new mtime, and the part's snapshot fails on them after this mutant's managed files are gone; the marker lives
+  # in golem-temp/, which the snapshot leaves out. Golem not taking it is said, not left to fail the part later.)
+  node scripts/build-markers.mjs --npm-current . >/dev/null || { echo "not ok - tree-unwritten mutant deploy-in-package: its npm-install marker not written"; return 1; }
   if ! out=$(env -u SHEM_GOLEM_SCRATCH_APP node scripts/deploy.mjs -L --skip-agent-updates 2>&1); then
     echo "not ok - tree-unwritten mutant deploy-in-package: its deploy failed: $(printf '%s' "$out" | tail -3 | tr '\n' ' ' | cut -c1-300)"; return 1
+  fi
+  if printf '%s' "$out" | sed 's/\x1b\[[0-9;]*m//g' | grep -qE 'Detected (dependency changes|missing node_modules)'; then
+    echo "not ok - tree-unwritten mutant deploy-in-package: Golem ran npm install in the package, the npm-install marker of scripts/build-markers.mjs not taken (has Golem's marker scheme changed?)"; node -e 'import("./scripts/scratch-app.mjs").then((m) => m.deleteManaged())'; return 1
   fi
   # (its verdict line alone: --same says its snapshot's size on a line of its own, f318b; caught only by a failing one)
   said=$(node scripts/tree-copy-check.mjs --same "$snap" "the deploy-in-package mutant" | grep -E '^(not )?ok - tree-unwritten')
