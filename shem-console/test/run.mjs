@@ -5,16 +5,18 @@
 //
 // --planted: each tier on its planted file only, no build (test/integration/test-run.test.ts).
 // --repeat <tier> <n> [--logs <dir>]: a repeat batch, one tier n times after the build (below).
-// --changed <base>: only the tiers and test files the change since <base> reaches (ticket 437, test/changed.mjs).
+// --changed <base>: only the tiers and test files the branch's own change reaches, from its merge base with <base>
+// (tickets 437 and 471, test/changed.mjs), chosen again once the lock is held if the tree moved (decision 1240).
 // $SHEM_CONSOLE_LOCK_DIR: the folder whose lock to take (default: one for the whole machine, test/lock-dir.mjs, so
 // runs from every worktree queue; ticket 446), so a test's runs lock apart.
 import { spawn, spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { acquire, holder } from "../../shem/test/lock.mjs"
-import { choose, describeChoice, relatedInputs } from "./changed.mjs"
+import { changedSince, choose, chooseUnderLock, describeChoice, relatedInputs } from "./changed.mjs"
 import { lockDir as lockDirOf } from "./lock-dir.mjs"
 import { dequeue, enqueue, headOf } from "./lock-queue.mjs"
 import { relatedFiles } from "./related.mjs"
@@ -38,46 +40,68 @@ const descendants = (pid) => {
   return out
 }
 
-// (--changed <base>, ticket 437: only the tiers and files the change since <base> reaches, test/changed.mjs's choice,
-//  said before anything runs; none: it says so and exits 0, with no build. The change is `git diff --name-only <base>`
-//  and the untracked files, or, planted, `$SHEM_CONSOLE_CHANGED`'s paths from the repository's root)
+// (the lock: wait while another run holds it, saying who once; first come, first served, ticket 449: the run joins
+//  the lock's queue and asks only when it is the queue's head, so a chain that asks again goes to the back)
+let release
+const lock = () => {
+  let waited = false
+  const queued = enqueue(lockDir)
+  process.on("exit", () => dequeue(lockDir, queued))
+  for (;;) {
+    if (headOf(lockDir) === queued) {
+      try { release = acquire(lockDir, "test", `${properties ? "properties" : "test"} of shem-console`); dequeue(lockDir, queued); return } catch (e) {
+        if (!/is locked/.test(e.message)) { console.error(`[run] ${e.message}`); process.exit(1) }
+      }
+    }
+    if (!waited) { const h = holder(lockDir); say(`waiting for the test lock: pid ${h?.pid ?? "?"} holds it (${h?.what ?? h?.phase ?? "?"}), queued first come, first served`); waited = true }
+    spawnSync("sleep", ["1"])
+  }
+}
+
+// (--changed <base>, tickets 437 and 471: only the tiers and files the branch's own change reaches, test/changed.mjs's
+//  choice, said before the run waits for the lock; none: it says so and exits 0, with no build and no lock. The
+//  change is `git diff --name-only $(git merge-base <base> HEAD)`, the working tree with it, and the untracked files,
+//  or, planted, `$SHEM_CONSOLE_CHANGED`'s paths from the repository's root. Decision 1240: once the run holds the
+//  lock it compares HEAD and the tree's state with the choice's, and, moved, says so and chooses again, so the tiers
+//  run what the tree they run on reaches)
 const changedAt = process.argv.indexOf("--changed")
 let choice
 if (changedAt >= 0) {
   const base = process.argv[changedAt + 1]
   if (base === undefined || base.startsWith("--")) { console.error("[run] --changed <base>: name the commit to compare with"); process.exit(2) }
   const git = (args) => {
-    const r = spawnSync("git", args, { cwd: PACKAGE, encoding: "utf8" })
+    const r = spawnSync("git", args, { cwd: PACKAGE, encoding: "utf8", maxBuffer: 1 << 30 })
     if (r.status !== 0) { console.error(`[run] git ${args.join(" ")}: ${r.stderr.trim()}`); process.exit(2) }
     return r.stdout.split("\n").filter((l) => l !== "")
   }
   const plantedChange = process.env.SHEM_CONSOLE_CHANGED
-  const changed = plantedChange !== undefined ? plantedChange.split(/[\n,]/).map((p) => p.trim()).filter((p) => p !== "")
-    : [...new Set([...git(["diff", "--name-only", base]), ...git(["ls-files", "--others", "--exclude-standard", "--full-name"])])]
-  // (the projects' files as the tiers' config gives them: the full budgets add the timing walks)
-  if (properties) process.env.SHEM_CONSOLE_FULL = "1"
-  const related = await relatedFiles(PACKAGE, relatedInputs(changed).filter((f) => existsSync(join(PACKAGE, f))))
-  if (properties) delete process.env.SHEM_CONSOLE_FULL
-  choice = choose({ changed, related, tiers: properties ? PROPERTIES : TEST })
-  say(`changed since ${base}: ${changed.length} file${changed.length === 1 ? "" : "s"}`)
-  for (const line of describeChoice(choice)) say(line)
-  if (choice.mode === "none") { say("no tier to run"); process.exit(0) }
-}
-
-// (the lock: wait while another run holds it, saying who once; first come, first served, ticket 449: the run joins
-//  the lock's queue and asks only when it is the queue's head, so a chain that asks again goes to the back)
-let release, waited = false
-const queued = enqueue(lockDir)
-process.on("exit", () => dequeue(lockDir, queued))
-for (;;) {
-  if (headOf(lockDir) === queued) {
-    try { release = acquire(lockDir, "test", `${properties ? "properties" : "test"} of shem-console`); dequeue(lockDir, queued); break } catch (e) {
-      if (!/is locked/.test(e.message)) { console.error(`[run] ${e.message}`); process.exit(1) }
-    }
+  /** HEAD, and a digest of the working tree's change from it and of the untracked files' names and contents. */
+  const treeState = () => {
+    if (plantedChange !== undefined) return { head: "planted", tree: plantedChange }
+    const top = git(["rev-parse", "--show-toplevel"])[0]
+    const untracked = git(["ls-files", "--others", "--exclude-standard", "--full-name", ":/"])
+    const digest = createHash("sha256")
+    for (const line of git(["diff", "HEAD", "--binary"])) digest.update(`${line}\n`)
+    for (const f of untracked) digest.update(`${f}\n`)
+    if (untracked.length > 0) for (const h of git(["hash-object", "--", ...untracked.map((f) => join(top, f))])) digest.update(`${h}\n`)
+    return { head: git(["rev-parse", "HEAD"])[0], tree: digest.digest("hex") }
   }
-  if (!waited) { const h = holder(lockDir); say(`waiting for the test lock: pid ${h?.pid ?? "?"} holds it (${h?.what ?? h?.phase ?? "?"}), queued first come, first served`); waited = true }
-  spawnSync("sleep", ["1"])
-}
+  const pick = async () => {
+    const { mergeBase, files: changed } = plantedChange !== undefined
+      ? { mergeBase: undefined, files: plantedChange.split(/[\n,]/).map((p) => p.trim()).filter((p) => p !== "") }
+      : changedSince(git, base)
+    // (the projects' files as the tiers' config gives them: the full budgets add the timing walks)
+    if (properties) process.env.SHEM_CONSOLE_FULL = "1"
+    const related = await relatedFiles(PACKAGE, relatedInputs(changed).filter((f) => existsSync(join(PACKAGE, f))))
+    if (properties) delete process.env.SHEM_CONSOLE_FULL
+    const chosen = choose({ changed, related, tiers: properties ? PROPERTIES : TEST })
+    say(`changed since ${base}${mergeBase === undefined ? "" : ` (merge base ${mergeBase.slice(0, 9)})`}: ${changed.length} file${changed.length === 1 ? "" : "s"}`)
+    for (const line of describeChoice(chosen)) say(line)
+    return chosen
+  }
+  choice = await chooseUnderLock({ state: treeState, pick, lock, say })
+  if (choice.mode === "none") { say("no tier to run"); release?.(); process.exit(0) }
+} else lock()
 
 let running, stopping = false
 const stop = (signal) => {

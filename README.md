@@ -68,8 +68,10 @@ its name (`test/run.mjs`, `test/tiers.mjs`). `node test/run.mjs
 under the same lock, after the build. It keeps each run's log, and
 prints how many runs passed. `npm test -- --changed <base>` (and
 `npm run properties -- --changed <base>`) runs only the tiers and test
-files the change since `<base>` reaches, and prints which and why; CI
-runs everything. The `Console` workflow
+files the branch's own change reaches, counted from its merge base with
+`<base>` and with the working tree and untracked files, and prints which
+and why. If the tree moved while the run waited for the lock, it chooses
+again; CI runs everything. The `Console` workflow
 (`.github/workflows/console.yml`) runs both scripts on macOS 15 (arm64
 and Intel) and on Ubuntu 24.04 (x64 and arm64), each script a job of
 its own: 90 min each, but 150 for the Intel runner's `properties`.

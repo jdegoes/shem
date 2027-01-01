@@ -2,11 +2,15 @@
 // case, run as laws over `choose`; two planted twins break a rule each and the laws must name it: a src/core change
 // mapped to the web tier alone, and a runner change that skips a tier. And the 433 case on vitest's own `related`:
 // src/core/actor-list.ts reaches shop.walk.ts and actors-counts-shop.walk.ts only through the spawners' fixture.
-import { readdirSync } from "node:fs"
+// Ticket 471 (decision 1240): the harness's walk.ts alone reaches every walk that imports it; the change is the
+// branch's own, from the merge base; and a tree that moves while the run waits for the lock is chosen again.
+import { spawnSync } from "node:child_process"
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { assert, describe, it } from "vitest"
 // @ts-expect-error (a plain .mjs module, no types)
-import { choose, describeChoice, EVIDENCE, relatedInputs, RUNS_ON, SPAWN_REACH, SPAWNER } from "../changed.mjs"
+import { changedSince, choose, chooseUnderLock, describeChoice, EVIDENCE, relatedInputs, RUNS_ON, SPAWN_REACH, SPAWNER } from "../changed.mjs"
 // @ts-expect-error (a plain .mjs module, no types)
 import { relatedFiles } from "../related.mjs"
 // @ts-expect-error (a plain .mjs module, no types)
@@ -178,4 +182,69 @@ describe("--changed: the tiers a change reaches (ticket 437)", () => {
     const c = choose({ changed: change, related: withSpawners, tiers: TEST }) as Choice
     for (const w of walks) assert.include(c.run.find((r) => r.name === "web")?.files ?? [], w)
   }, 60_000)
+
+  it("ticket 471: a change to the harness's test/system/web/walk.ts alone reaches every web walk that imports it, walk-start.test.ts and parity.test.ts", async () => {
+    const change = [`${P}test/system/web/walk.ts`]
+    const web = join(PACKAGE, "test", "system", "web")
+    const walks = readdirSync(web).filter((f) => f.endsWith(".walk.ts")).map((f) => `test/system/web/${f}`)
+    // (the web project's own walks, as vitest lists them for the walks themselves, and of those the ones importing it)
+    const listed = (await relatedFiles(PACKAGE, walks) as Record<string, ReadonlyArray<string>>).web ?? []
+    const importers = listed.filter((w) => /from "\.\/walk\.ts"/.test(readFileSync(join(PACKAGE, w), "utf8")))
+    assert.isAbove(importers.length, 10, "the web walks import the harness")
+    const related = await relatedFiles(PACKAGE, relatedInputs(change)) as Record<string, ReadonlyArray<string>>
+    const c = choose({ changed: change, related, tiers: TEST }) as Choice
+    const on = (name: string) => c.run.find((r) => r.name === name)
+    for (const w of importers) assert.include(on("web")?.files ?? [], w)
+    assert.include(on("integration")?.files ?? [], "test/integration/walk-start.test.ts")
+    assert.isDefined(on("parity"), "parity runs")
+    assert.include(related.parity ?? [], "test/system/parity.test.ts")
+  }, 60_000)
+
+  it("ticket 471: a base ahead of the merge base chooses only the branch's own files, with the working tree's and the untracked", () => {
+    const repo = mkdtempSync(join(tmpdir(), "shem-console-changed-"))
+    try {
+      const sh = (args: ReadonlyArray<string>) => {
+        const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, encoding: "utf8" })
+        assert.strictEqual(r.status, 0, r.stderr)
+        return r.stdout.split("\n").filter((l) => l !== "")
+      }
+      const commit = (file: string) => { writeFileSync(join(repo, file), file); sh(["add", file]); sh(["commit", "-q", "-m", file]) }
+      sh(["init", "-q", "-b", "main"])
+      commit("shared.ts")
+      sh(["checkout", "-q", "-b", "branch"])
+      commit("own.ts")
+      sh(["checkout", "-q", "main"])
+      commit("mains-newer.ts")
+      sh(["checkout", "-q", "branch"])
+      writeFileSync(join(repo, "shared.ts"), "edited, not committed")
+      writeFileSync(join(repo, "new.ts"), "untracked")
+      const { mergeBase, files } = changedSince(sh, "main")
+      assert.deepStrictEqual([...files].sort(), ["new.ts", "own.ts", "shared.ts"], "main's newer mains-newer.ts is not the branch's")
+      assert.strictEqual(mergeBase, sh(["rev-parse", "main~1"])[0])
+    } finally { rmSync(repo, { recursive: true, force: true }) }
+  })
+
+  it("ticket 471: a tree changed while the run waits for the lock is chosen again, and said; one unchanged is chosen once", async () => {
+    let tree = ["src/tui/layout.ts"], picks = 0
+    const said: Array<string> = []
+    const pick = () => { picks++; return { mode: "some", files: [...tree] } }
+    const state = () => ({ head: "h", tree: tree.join() })
+    const moved = await chooseUnderLock({ state, pick, lock: () => { tree = [...tree, "test/system/web/walk.ts"] }, say: (l: string) => said.push(l) })
+    assert.deepStrictEqual(moved.files, ["src/tui/layout.ts", "test/system/web/walk.ts"], "the choice is the locked tree's")
+    assert.strictEqual(picks, 2)
+    assert.isTrue(said.some((l) => /moved/.test(l)), said.join("\n"))
+    picks = 0
+    const still = await chooseUnderLock({ state, pick, lock: () => {}, say: () => {} })
+    assert.deepStrictEqual(still.files, tree)
+    assert.strictEqual(picks, 1, "an unmoved tree is not chosen twice")
+    let head = "aaaaaaaaaaaa"
+    const rebased: Array<string> = []
+    picks = 0
+    await chooseUnderLock({ state: () => ({ head, tree: "" }), pick, lock: () => { head = "bbbbbbbbbbbb" }, say: (l: string) => rebased.push(l) })
+    assert.strictEqual(picks, 2, "a moved HEAD, the tree the same, is chosen again")
+    assert.isTrue(rebased.some((l) => l.includes("HEAD aaaaaaaaa is now bbbbbbbbb")), rebased.join("\n"))
+    picks = 0
+    const none = await chooseUnderLock({ state, pick: () => { picks++; return { mode: "none" } }, lock: () => { assert.fail("no lock for no tier") }, say: () => {} })
+    assert.strictEqual(none.mode, "none")
+  })
 })

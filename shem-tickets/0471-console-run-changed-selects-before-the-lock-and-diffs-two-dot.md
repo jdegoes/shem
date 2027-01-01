@@ -1,15 +1,15 @@
 ---
 id: 471
 title: "Console runner: `--changed` chooses before it waits for the lock, and diffs against the base's tip, not the merge base"
-state: open
+state: closed
 kind: test
 area: [console, tests]
 assignee: console lead
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1240]
+resolution: fixed
+closed_by: console-changed-after-lock
 ---
 
 ## Problem
@@ -66,3 +66,41 @@ chooses from, not in the choice itself:
 
 - 2027-01-01: filed by the console lead from ticket 483's runs, at the
   coordinator's request to check 437's selector on a test helper.
+- 2027-01-01: fixed on branch console-changed-after-lock (decision 1240,
+  provisional). `changedSince` in `test/changed.mjs` diffs from
+  `git merge-base <base> HEAD`, with the working tree and the untracked
+  files of the whole repository. `chooseUnderLock` chooses and says it
+  before the wait, then, once the lock is held, compares HEAD and a
+  digest of the working tree and untracked files, and chooses again if
+  either moved (chosen over refusing: no requeue). Three cases in
+  `test/unit/changed.test.ts`, fail-first on today's code extracted
+  into the same functions: the merge-base case failed (the two-dot
+  diff counted main's newer file), and the lock case failed (the first
+  choice kept). The `walk.ts` case passed on today's code, as this
+  ticket found the selector right; it failed on a planted twin that
+  drops the harness file from vitest's inputs (`expected [] to include
+  'test/system/web/actor-detail.walk.ts'`).
+- 2027-01-01: the runs, at 69c439b43 (this branch rebased onto main
+  b88778db2), each its own step with an exit file: `node test/run.mjs`
+  exited 0 (every tier: unit, integration, web, tui, parity,
+  acceptance), and `node test/run.mjs --properties` exited 0 (every
+  tier: unit (full budgets), web timing, web on Firefox, web on
+  WebKit, tui timing, integration (full), golem actor detail, web on
+  Cluster). The golem actor detail tier's kept server log is in
+  `code/shem-console/evidence/ticket-471/`. Closed, fixed.
+- 2027-01-01: decision 1203's rerun on the merged tree, at 1dc085127
+  (squashed onto main eaed72a76): `node test/run.mjs --changed
+  origin/main`, its own step with an exit file, counted 9 files from
+  merge base eaed72a76, chose every tier (the runner changed) and
+  exited 0. Properties stands from both sides' runs.
+- 2027-01-01: decision 1203's rerun at 082a1abb2 (squashed onto main
+  133e17879), which held the test lock once queued: `node test/run.mjs
+  --changed origin/main`, its own step with an exit file, exited 0
+  (build, then every tier: unit, integration, web, tui, parity,
+  acceptance). The console lead had judged it not needed, since main's
+  new commits changed only `code/shem-cluster/src`, which none of this
+  ticket's files import (decisions 1127 and 1203). It was already far
+  along, so the coordinator let it finish, and it stands as evidence
+  on that tree. Main moved again before landing, with no change to
+  `test/run.mjs`, `test/related.mjs`, `test/changed.mjs` or the lock
+  files, so no further run.

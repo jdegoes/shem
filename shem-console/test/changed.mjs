@@ -1,6 +1,8 @@
 // Ticket 437 (decisions 1126, 1160 and 1161): which of the console's tiers a change reaches, as a pure function of
 // the files it changed (from the repository's root) and vitest's own `related` lists of the test files their import
 // graphs reach (test/related.mjs). test/run.mjs's `--changed <base>` runs what this chooses, and says why.
+// Ticket 471 (decision 1240): the change is the branch's own, from the merge base (`changedSince`), and the choice is
+// the tree's the tiers run on: made again once the lock is held if the tree moved while the run waited (`chooseUnderLock`).
 //
 // The rules:
 // - a change to the runner, the tiers, the vitest config, a package file or the build, or to code the console runs on
@@ -115,3 +117,35 @@ export const describeChoice = (choice) => [
   ...choice.run.map((r) => `changed: runs ${r.name}: ${r.why}${r.files === null ? "" : ` (${r.files.join(", ")})`}`),
   ...choice.skipped.map((s) => `changed: skips ${s.name}: ${s.why}`)
 ]
+
+/**
+ * The branch's own change since `base` (ticket 471, decision 1240), paths from the repository's root, as `git` (its
+ * arguments → its output's lines) gives it: the files changed since the merge base of `base` and HEAD, the working
+ * tree's changes with them, and the untracked files. Not since `base`'s tip: a base ahead of the merge base would
+ * count its own newer commits as the branch's.
+ */
+export const changedSince = (git, base) => {
+  const mergeBase = git(["merge-base", base, "HEAD"])[0]
+  const files = [...new Set([...git(["diff", "--name-only", mergeBase]), ...git(["ls-files", "--others", "--exclude-standard", "--full-name", ":/"])])]
+  return { mergeBase, files }
+}
+
+/** Whether two of the tree's states (`{ head, tree }`, test/run.mjs's `treeState`) are the same tree. */
+export const sameState = (a, b) => a.head === b.head && a.tree === b.tree
+
+/**
+ * The choice the tiers run on (ticket 471, decision 1240): `pick` (→ the choice, said) on the tree as `state` gives
+ * it, then `lock` (→ once the run holds the lock); if the tree moved meanwhile (HEAD, the working tree or the
+ * untracked files), it says so and picks again, on the tree the tiers run on. A choice of no tier returns at once,
+ * without the lock.
+ */
+export const chooseUnderLock = async ({ state, pick, lock, say }) => {
+  const before = await state()
+  const choice = await pick()
+  if (choice.mode === "none") return choice
+  await lock()
+  const after = await state()
+  if (sameState(before, after)) return choice
+  say(`the tree moved while the run waited for the lock (${before.head === after.head ? "the working tree changed" : `HEAD ${before.head.slice(0, 9)} is now ${after.head.slice(0, 9)}`}): choosing again, on the tree the tiers run on`)
+  return pick()
+}
