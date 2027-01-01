@@ -245,8 +245,9 @@
 //   (attach-past-budget: during a call of turns, a first look answered between turns gives the attach a whole bound
 //   more, "not at its bound");
 // - `left-router-gone`: the actor's watch takes a router that left at its bound for a caller gone
-//   (attach-past-budget.mjs's attach-past-bound-running: the invocation interrupted, the end through re-attach not
-//   "done");
+//   (attach-past-budget.mjs's attach-past-budget, whose claim it removes: a call left at its bound runs on and its end
+//   comes through re-attach, there a 409; attach-past-bound-running fails too, in its set. Ticket 481: it named
+//   attach-past-bound-running, which fails otherwise, "only 1 attaches answered still running");
 // - `snapshot-saves-holder`: no agent gives the SDK a snapshot strategy, so the SDK encodes each agent's `Ref` itself
 //   (snapshot-restart.mjs: an actor's save fails, "Missing key"; how Golem then goes on is what its log says; the
 //   check fails on its snapshot or its state after the restart). Its run is the one that shows what Golem 1.6.5 does
@@ -541,7 +542,7 @@ const JUDGED = {
   "firstlook-unbounded": { check: "attach-past-budget", expect: ["not still running at its bound"], exact: ["attach-past-budget", "turn-past-bound"], recorded: "/Users/john/.tmp/t126-logs/g481/l1b/firstlook-unbounded.out" },
   "bound-ignored": { check: "turn-past-bound", expect: ["the bound not kept"], exact: ["turn-past-bound"], recorded: "/Users/john/.tmp/agent-a823-logs/t383/e383b/mut/bound-ignored.out" },
   "bound-restarted": { check: "attach-past-budget", expect: ["not at its bound"], exact: ["attach-past-budget"], recorded: "/Users/john/.tmp/agent-a823-logs/t383/e392c/mut/bound-restarted.out" },
-  "left-router-gone": { check: "attach-past-bound-running", expect: ["the end through re-attach", ": 409 "], exact: null },
+  "left-router-gone": { check: "attach-past-budget", expect: ["the end through re-attach", ": 409 "], exact: ["attach-past-bound-running", "attach-past-budget"], recorded: "/Users/john/.tmp/t126-logs/g481/l1b/left-router-gone.out" },
   "snapshot-saves-holder": { check: "snapshot-restart-actor", expect: ["no snapshot of", "the latest snapshot does not hold the actor's state", "next after the restart", "failed after the restart"], exact: null },
   "waker-per-wakeup": { check: "soak", expect: ["over the bound of 2 per lane actor"], exact: null },
   "leave-after-end": { check: "attach-past-bound-running", expect: ["the end through re-attach", ": 409 "], exact: null },

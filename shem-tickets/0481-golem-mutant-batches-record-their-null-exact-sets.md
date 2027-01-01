@@ -90,4 +90,20 @@ batches refuse `exact: null` as ticket 480's rule does for the others.
     with its third check's await unsettled and printed no line for it,
     filed as ticket 501.
 
-  62 sets remain null.
+  62 sets remain null at that point.
+- 2027-01-01 (the coordinator's ruling: never widen a check's words to
+  fit a mutant; ask which check's claim the edit removes):
+  left-router-gone makes the actor's watch take a router that left at
+  its attach bound for a caller gone. The claim it removes is "a call
+  left at its bound runs on, and its end comes through re-attach".
+  attach-past-budget makes exactly that claim, and in both l1 and l1b
+  it failed in those words: `the end through re-attach, attach 2: 409
+  {"interrupted":true}`. So the mutant named the wrong check. It now
+  names attach-past-budget. Its set, recorded from l1b and judged
+  exactly, is ["attach-past-bound-running", "attach-past-budget"].
+  attach-past-bound-running's "only 1 attaches answered still running"
+  is, by inference (not shown), the same broken claim seen from a
+  stream: its invocation interrupted early, so its end came at the
+  second attach. 61 sets
+  remain null. leave-after-end breaks the same order (LEAVE-ORDER), and
+  its check is judged the same way once ticket 501 lets it report.
