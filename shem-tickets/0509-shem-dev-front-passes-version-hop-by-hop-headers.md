@@ -1,0 +1,80 @@
+---
+id: 509
+title: "shem dev: the front passes on its version's hop-by-hop headers, so a `connection: close` request is told keep-alive"
+state: open
+kind: bug
+area: [shem, cli]
+assignee: unassigned
+created: 2027-01-01
+updated: 2027-01-01
+decisions: []
+resolution: null
+closed_by: null
+---
+
+## Problem
+
+`shem dev`'s front forwards each request to the version running
+(`code/shem/src/shem/cli/versions.ts`, `forwarded`). It drops the
+request's hop-by-hop headers (`host`, `connection`, `keep-alive`,
+`transfer-encoding`). It returns the version's `Response` as it is,
+though. `listening` in `code/shem/src/shem/cli/serve.ts` then writes
+every header of that response with
+`res.writeHead(response.status, Object.fromEntries(response.headers))`.
+That includes the version's own `connection: keep-alive`,
+`keep-alive: timeout=5` and `transfer-encoding: chunked`.
+
+So a client that sends `connection: close` is answered with
+`connection: keep-alive`, and Node's HTTP agent keeps the socket. The
+front's server took the request's `close`, and it answers the next
+request on that socket with a bare 400 (`connection: close`, no body).
+
+Found by ticket 508, whose console tests send `connection: close` on
+every fetch. A test proxy in `test/integration/tui/host.test.ts`
+passed the header on to `shem dev`. Each read after the first four
+came back as a 400.
+
+Probe, on main 18ca559c9: Node's `http.request` with the default
+agent and `headers: { connection: "close" }`. Three reads at once, to
+a fixture `shem dev`, then the same three again:
+
+```text
+/counter?limit=2 200 "keep-alive" reused=false ...
+/cart?limit=3 200 "keep-alive" reused=false ...
+/counter?methods 200 "keep-alive" reused=false ...
+/counter?limit=2 400 "close" reused=true
+/cart?limit=3 400 "close" reused=true
+/counter?methods 400 "close" reused=true
+```
+
+Without the header, all six are 200. A plain `node:http` server
+probed the same way closes each connection, and nothing is reused.
+Unverified: whether `shem serve` and the other providers' fronts
+have the same shape. `serve.ts`'s `listening` is shared. A handler
+that answers with a fetched `Response` would pass its headers on too.
+
+## Expected
+
+A request that says `connection: close` is answered with
+`connection: close`, and its connection is closed. No response from
+the front carries another hop's `connection`, `keep-alive` or
+`transfer-encoding`.
+
+## Plan
+
+- In `listening`, write the response without its hop-by-hop headers
+  (RFC 9110 7.6.1: `connection`, the headers it names, `keep-alive`,
+  `transfer-encoding`, `upgrade`, `te`, `trailer`,
+  `proxy-connection`). Node's server then sets its own.
+- Test first: the probe above against `shem dev`, in Shem's tests.
+
+## Done when
+
+- The probe's second round answers 200 with `connection: close`, and
+  no socket is reused.
+- A Shem test holds that, and it failed before the change.
+
+## Log
+
+- 2027-01-01: filed by console-no-keepalive (ticket 508) from the
+  host test's failure and the probe above.
