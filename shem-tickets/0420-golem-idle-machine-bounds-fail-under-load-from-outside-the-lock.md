@@ -1,15 +1,15 @@
 ---
 id: 420
 title: "Golem: throughput and spin-stop, bounded for an idle machine, failed under load from runs outside the suite lock"
-state: open
+state: closed
 kind: test
 area: [provider-golem, tests]
 assignee: unassigned
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 decisions: [246, 1030, 1060]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: decision 1060
 ---
 
 ## Problem
@@ -116,3 +116,7 @@ Raising either bound is not an option.
     test.sh's setup (3 of 3).
   - Its proof, the server stopped for 150 s (cut as "no progress"), is
     in ticket 405's evidence batch.
+- 2027-01-01: closed with ticket 405 (agent a823): `throughput` passes
+  idle and planted and fails as the mutant `stream-2x`, idle and
+  planted; `spin-stop`, with the server stopped 150 s, is cut as no
+  progress (ticket 405's log, `code/shem-golem/evidence/clock-405/`).

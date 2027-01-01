@@ -1,15 +1,15 @@
 ---
 id: 405
 title: "Tests: checks sized by calibration, not by the clock"
-state: open
+state: closed
 kind: test
 area: [tests, core, provider-golem, provider-cluster, provider-cloudflare]
 assignee: unassigned
 created: 2026-12-30
-updated: 2026-12-31
+updated: 2027-01-01
 decisions: [1060]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: decision 1060
 ---
 
 ## Problem
@@ -159,3 +159,29 @@ calibrated rounds.
   `old-agents`, `mid-call` and `spin-stop`, each planted and
   `old-agents` and `mid-call` also as the mutant `calibrated`, run as
   one evidence batch under the suite lock; the ticket closes on it.
+- 2027-01-01: closed (agent a823). The Golem evidence batch ran under
+  the suite lock, each server its own part's (g405b), extracts in
+  `code/shem-golem/evidence/clock-405/`:
+  - `mid-call`: passes with the server stopped 5 s at `mc` (MC-6
+    answered Unavailable at the 68 s bound); as the mutant `calibrated`
+    under the same plant, MC-6 and MC-8 fail, their frozen calls
+    answered 200 (after 51.6 s) instead of taken as lost. BR-3 failed
+    in the mutant's run too, outside the checks this ticket converted.
+  - `spin-stop`: with the server stopped 150 s as the stop is sent,
+    its wait is cut as "no progress in 102 s", not by a total time, and
+    `spin-stop-lands` passes.
+  - `old-agents`: the old part passes planted, but it also passed as
+    the mutant `calibrated` planted: its calibrated call ended at
+    116.8 s, before its 149.6 s deadline, and no check said so. The
+    check now asserts, as RR16 does, that the busy call lasted its time:
+    seen ended at or after its deadline, by the check's own clock,
+    however it was sized. Fail-first: as the mutant, planted, it fails
+    ("its call lasted 117815 ms, not 149766 ms: it ended before its
+    deadline (calibrated: a round 474.6 ms, 317 rounds)"); planted, it
+    passes (ended at 150.7 s, moved by 152.1 s). The mutant's run also
+    saw `package-lock.json` rewritten under it (tree-unwritten), once,
+    with the tree unchanged after.
+  - The shared part's two runs (os-plant, os-mut, with `alt` planted)
+    give no verdict: its checks timed out or hung on one shared server,
+    as tickets 467 and G78 record (DR-8 to DR-12, end-parity,
+    rerun-turn-cut-once, golem-calls-cli).

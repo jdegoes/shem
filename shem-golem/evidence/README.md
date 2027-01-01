@@ -315,3 +315,16 @@ Run from `code/shem-golem`.
   began, none of those received over 3 s after its send; receipts within
   3 s at most 2,977 ms after the send; 7,169 `exists` invocations, the
   longest 560 ms).
+
+## Checks ended by the clock (ticket 405)
+
+`clock-405/<run>.txt.gz`: the result lines of each proof of ticket 405
+and 420 (each check's `ok` and `not ok`, the planted stall, the part's
+summary and load), one per run through `npm test` under the suite lock,
+2026-12-31 and 2027-01-01. `tp-*` are `throughput` (`check` idle,
+`plant` stopped 50 ms of every 100, `2xb` the mutant `stream-2x`,
+`2x-plant2` that mutant stopped 25 ms of every 100); `os-*` the old
+and shared parts planted and as the mutant `calibrated`, before the
+lasted-its-time assertion; `osf-*` the old part after it; `mc-*`
+`mid-call` planted and as the mutant; `ss-plant` `spin-stop` with the
+server stopped 150 s. The server logs are not kept here.

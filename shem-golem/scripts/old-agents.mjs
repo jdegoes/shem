@@ -548,6 +548,10 @@ await check("old-agent-busy-moved-after-its-call", async () => {
   const answered = await fetch(`${base}/alarmrun/${encodeURIComponent(busyKey)}/${busyCal ? "work" : "workTo"}/receipts/${encodeURIComponent(busyReceipt)}`, { method: "POST", signal: AbortSignal.timeout(CALL_BOUND) })
     .then(async (x) => `${x.status} ${(await x.text()).slice(0, 300)}`, (e) => `no answer: ${e.name}`)
   console.log(`# old-agent-busy-moved-after-its-call: its call ended ${ended - busySent} ms after it was sent (its deadline ${busyUntil - busySent} ms) and answered ${answered}`)
+  // (the turn lasted its time, as RR16's does: seen ended at or after its deadline, BUSY_FOR from its submit, by the
+  // check's own clock, whichever way it was sized; a turn sized by calibrated rounds runs short when the machine is
+  // loaded between the calibration and the call, and then proves nothing of a move past a busy agent)
+  assert.ok(ended >= busyUntil, `its call lasted ${ended - busySent} ms, not ${busyUntil - busySent} ms: it ended before its deadline${busyCal ? ` (calibrated: a round ${busyCal.perRound().toFixed(1)} ms, ${busyCal.for(BUSY_FOR)} rounds)` : ""}; ${answered}`)
   if (busyCal) assert.match(answered, new RegExp(`^200 "${busyCal.for(BUSY_FOR)} rounds, \\d+"`), `its call did not answer its rounds: ${answered}; ${await busyNow()}`)
   else {
     const m = /^200 "stopped (\d+)"/.exec(answered)
