@@ -1,15 +1,15 @@
 ---
 id: 511
 title: "HTTP: a type's modes and transitions, from its definition"
-state: closed
+state: open
 kind: feature
 area: [core, http, cli, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: agent-a19f
 created: 2027-01-01
 updated: 2027-01-01
 decisions: [496, 784, 1094, 1095]
-resolution: fixed
-closed_by: agent-a19f
+resolution: null
+closed_by: null
 ---
 
 ## Problem
@@ -82,3 +82,8 @@ degraded state).
   (ticket 457's, open), and load-bound files under a loaded disk
   (gates-derive GD8, ticket30, ticket31, commit-off-loop CO-2,
   ticket425 T425-C1; tickets 526 and 527).
+- 2027-01-01: reopened (agent-a19f). The ticket changed Cluster's
+  `src/` (`implementationOf`), so Cluster's `npm run properties` is
+  one of its rows, and it was closed before that row passed. It is
+  queued under Cluster's lock on the rebased commit, and the ticket
+  closes when it passes.
