@@ -1,0 +1,6 @@
+dead-control probe: max 1475 ms; slowest 3: 1475 ms walk.walk.ts, 1416 ms walk.walk.ts, 1080 ms walk.walk.ts
+quiet: max 974 ms; slowest 3: 974 ms walk.walk.ts, 973 ms walk.walk.ts, 972 ms walk.walk.ts
+axe: max 735 ms; slowest 3: 735 ms events-shop.walk.ts, 609 ms shop.walk.ts, 603 ms shop.walk.ts
+the console drawn: max 798 ms; slowest 3: 798 ms walk.walk.ts, 464 ms walk.walk.ts, 128 ms dialog-frame.walk.ts
+settle: max 393 ms; slowest 3: 393 ms actors-list.walk.ts, 294 ms overview.walk.ts, 286 ms frame.walk.ts
+the key: max 108 ms; slowest 3: 108 ms table-heads-shop.walk.ts, 100 ms actors-list.walk.ts, 81 ms actors-list.walk.ts

@@ -1,0 +1,16 @@
+[run] waiting for the test lock: pid 17703 holds it (properties of shem-console), queued first come, first served
+[run] build: started (pid 37472)
+[run] build: passed in 28 s
+[run] unit: started (pid 40815)
+[run] unit: passed in 32 s
+[run] integration: started (pid 44950)
+[run] integration: passed in 180 s
+[run] web: started (pid 73602)
+[run] web: passed in 529 s
+[run] tui: started (pid 49973)
+[run] tui: passed in 207 s
+[run] parity: started (pid 73349)
+[run] parity: passed in 80 s
+[run] acceptance: started (pid 83429)
+[run] acceptance: passed in 1 s
+[run] every tier passed: unit, integration, web, tui, parity, acceptance

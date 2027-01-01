@@ -1,0 +1,6 @@
+dead-control probe: max 1431 ms; slowest 3: 1431 ms walk.walk.ts, 1050 ms walk.walk.ts, 1043 ms walk.walk.ts
+quiet: max 999 ms; slowest 3: 999 ms walk.walk.ts, 993 ms walk.walk.ts, 991 ms walk.walk.ts
+axe: max 234 ms; slowest 3: 234 ms shop.walk.ts, 233 ms events-shop.walk.ts, 233 ms shop.walk.ts
+the console drawn: max 793 ms; slowest 3: 793 ms walk.walk.ts, 91 ms frame.walk.ts, 88 ms shop.walk.ts
+settle: max 154 ms; slowest 3: 154 ms connect.walk.ts, 144 ms frame.walk.ts, 143 ms frame.walk.ts
+the key: max 12 ms; slowest 3: 12 ms shop.walk.ts, 11 ms table-heads-shop.walk.ts, 11 ms frame.walk.ts

@@ -1,0 +1,8 @@
+[run] waiting for the test lock: pid 36345 holds it (549 self-explaining walks check), queued first come, first served
+[run] build: started (pid 74591)
+[run] build: passed in 8 s
+[run] web on Firefox: started (pid 75838)
+[run] web on Firefox: passed in 248 s
+[run] web on WebKit: started (pid 29385)
+[run] web on WebKit: passed in 218 s
+[run] every tier passed: web on Firefox, web on WebKit

@@ -1,0 +1,18 @@
+dead-control probe                 n  2595  median 598 ms  p99 1116 ms  max 2168 ms
+quiet                              n  2614  median 427 ms  p99 870 ms  max 1778 ms
+axe                                n   395  median 7 ms  p99 993 ms  max 1102 ms
+the console drawn                  n    94  median 250 ms  p99 827 ms  max 827 ms
+settle                             n   400  median 398 ms  p99 555 ms  max 659 ms
+open the SQLite connection         n     2  median 142 ms  p99 142 ms  max 142 ms
+the key                            n   306  median 12 ms  p99 46 ms  max 122 ms
+the Actors list drawn              n     1  median 104 ms  p99 104 ms  max 104 ms
+typing deploys                     n     1  median 44 ms  p99 44 ms  max 44 ms
+a letter on Deploys                n     8  median 7 ms  p99 27 ms  max 27 ms
+focus the sidebar's Deploys        n     1  median 11 ms  p99 11 ms  max 11 ms
+count rollback                     n     1  median 10 ms  p99 10 ms  max 10 ms
+read Deploys                       n     1  median 6 ms  p99 6 ms  max 6 ms
+read Deploys again                 n     1  median 6 ms  p99 6 ms  max 6 ms
+Deploys drawn                      n     1  median 5 ms  p99 5 ms  max 5 ms
+back on the Actors list            n     1  median 5 ms  p99 5 ms  max 5 ms
+Deploys drawn from the sidebar     n     1  median 5 ms  p99 5 ms  max 5 ms
+count its grid                     n     1  median 2 ms  p99 2 ms  max 2 ms

@@ -1,0 +1,5 @@
+[run] build: started (pid 88195)
+[run] build: passed in 34 s
+[run] web on Firefox: started (pid 91650)
+[run] web on Firefox 1 of 1: failed (1) in 1263 s, /private/tmp/claude-501/s/742072574082/scratchpad/e548/ff-logs/run-1.log
+[run] repeat: 0 of 1 passed; failed: /private/tmp/claude-501/s/742072574082/scratchpad/e548/ff-logs/run-1.log

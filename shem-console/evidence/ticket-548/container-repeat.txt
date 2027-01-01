@@ -1,0 +1,55 @@
+[lockrun] waiting: pid 17703 holds it (properties of shem-console)
+[lockrun] holding the lock (pid 30694): 548 deploys.walk repeat, arm64 Linux WebKit container
+[repeat] WebKit 1.66.1, aarch64, 12 cores
+[repeat] run 1: passed in 18 s
+[repeat] run 2: passed in 15 s
+[repeat] run 3: passed in 15 s
+[repeat] run 4: passed in 15 s
+[repeat] run 5: passed in 16 s
+[repeat] run 6: passed in 15 s
+[repeat] run 7: passed in 16 s
+[repeat] run 8: passed in 15 s
+[repeat] run 9: passed in 16 s
+[repeat] run 10: passed in 15 s
+[repeat] run 11: passed in 15 s
+[repeat] run 12: passed in 15 s
+[repeat] run 13: passed in 16 s
+[repeat] run 14: passed in 15 s
+[repeat] run 15: passed in 15 s
+[repeat] run 16: passed in 15 s
+[repeat] run 17: passed in 15 s
+[repeat] run 18: passed in 15 s
+[repeat] run 19: passed in 15 s
+[repeat] run 20: passed in 16 s
+[repeat] run 21: passed in 15 s
+[repeat] run 22: passed in 15 s
+[repeat] run 23: passed in 15 s
+[repeat] run 24: passed in 15 s
+[repeat] run 25: passed in 16 s
+[repeat] run 26: passed in 15 s
+[repeat] run 27: passed in 16 s
+[repeat] run 28: passed in 17 s
+[repeat] run 29: passed in 15 s
+[repeat] run 30: passed in 15 s
+[repeat] run 31: passed in 16 s
+[repeat] run 32: passed in 15 s
+[repeat] run 33: passed in 15 s
+[repeat] run 34: passed in 16 s
+[repeat] run 35: passed in 15 s
+[repeat] run 36: passed in 15 s
+[repeat] run 37: passed in 15 s
+[repeat] run 38: passed in 16 s
+[repeat] run 39: passed in 16 s
+[repeat] run 40: passed in 15 s
+[repeat] run 41: passed in 16 s
+[repeat] run 42: passed in 16 s
+[repeat] run 43: passed in 15 s
+[repeat] run 44: passed in 16 s
+[repeat] run 45: passed in 16 s
+[repeat] run 46: passed in 17 s
+[repeat] run 47: passed in 17 s
+[repeat] run 48: passed in 16 s
+[repeat] run 49: passed in 15 s
+[repeat] run 50: passed in 15 s
+[repeat] 50 of 50 passed
+[lockrun] released, command exit 0

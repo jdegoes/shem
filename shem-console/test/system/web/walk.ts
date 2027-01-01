@@ -9,6 +9,7 @@
 // walk's address, so the walk's own page is never disturbed.
 import AxeBuilder from "@axe-core/playwright"
 import { type Browser, type BrowserContext, chromium, firefox, type Page, webkit } from "playwright"
+import { expect } from "vitest"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Dev, type StartOptions, startDev } from "../../fixture/shem-dev.ts"
 import { judge, type PageState } from "./walk-judge.ts"
@@ -131,10 +132,63 @@ export const withServers = async <A>(options: StartOptions, fn: (s: Servers) => 
   try { return await fn(s) } finally { await s.stop() }
 }
 
-/** A step's wait for the page to settle: a frame, then a short quiet spell. */
-const settle = async (page: Page) => {
-  await page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 120))))
+/** A walk step's bound (ticket 548, its Log): under a walk's 120 s test limit, so a step that never returns fails as
+ *  itself, named, with the page's state, not as the test's timeout. Each is 20× the step's slowest time at background
+ *  priority (`taskpolicy -c background`, about 3 to 5× faster than the Intel runner), and at most half the test
+ *  limit. STEP_MS for a short step (settle: 1.2 s at most on Firefox so; a key: 0.5 s); WAIT_MS for the waits on the
+ *  page's own work (quiet, a dead-control probe, the console drawn) and for axe. The probe's and quiet's slowest
+ *  (about 20 s, Firefox) do not fit 20× under it, on purpose: they are a cost bug (tickets 549 and 555). */
+export const STEP_MS = 30_000
+export const WAIT_MS = 60_000
+const AXE_MS = WAIT_MS
+
+/** Where the page is, for a stuck step's message: its address, what holds it busy, and the focus. Bounded too, as
+ *  a page that is stuck may not answer. */
+const pageNote = async (page: Page): Promise<string> => {
+  const read = page.evaluate(() => {
+    const b = (window as unknown as { __walkBusy?: { fetches: number; streams: Set<unknown> } }).__walkBusy
+    const busy = [...document.querySelectorAll('[aria-busy="true"]')].map((e) => e.getAttribute("aria-label") ?? e.tagName.toLowerCase())
+    const f = document.activeElement
+    return `busy regions [${busy.join(", ")}], fetches ${b?.fetches ?? "?"}, streams opening ${b?.streams.size ?? "?"}, focus ${f === null ? "none" : `${f.tagName.toLowerCase()}${f.id === "" ? "" : `#${f.id}`} "${(f.getAttribute("aria-label") ?? f.textContent ?? "").trim().slice(0, 40)}"`}`
+  })
+  const note = await Promise.race([read.catch((e: Error) => `its state unread (${e.message.split("\n")[0]})`), new Promise<string>((go) => setTimeout(() => go("its state unread: the page did not answer in 2 s"), 2_000))])
+  return `page ${page.url()}: ${note}`
 }
+
+/** Runs one walk step, `name`, bounded by `ms` (ticket 548): past it, the step fails naming itself and the page's
+ *  state; a step that fails inside says which step it was in. Steps nest, so a message reads outer to inner. `ms` 0:
+ *  a step of steps (a load, a press, a state read with its probes), named but bounded only by its parts, as it may
+ *  run many of them in a row. */
+export const step = async <A>(name: string, run: () => Promise<A>, page?: Page, ms: number = STEP_MS): Promise<A> => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const over = new Promise<never>((_, fail) => {
+    if (ms > 0) timer = setTimeout(() => {
+      void (page === undefined ? Promise.resolve("") : pageNote(page).then((n) => `; ${n}`))
+        .then((n) => fail(new Error(`${name}: still waiting after ${ms / 1000} s${n}`)))
+    }, ms)
+  })
+  const at = Date.now()
+  try {
+    const out = await Promise.race([run(), over])
+    // (the measure of the bounds: $SHEM_CONSOLE_STEP_TIMES names a file each bounded step's time is appended to)
+    if (ms > 0 && process.env.SHEM_CONSOLE_STEP_TIMES !== undefined)
+      (await import("node:fs")).appendFileSync(process.env.SHEM_CONSOLE_STEP_TIMES,
+        JSON.stringify({ name, ms: Date.now() - at, file: expect.getState().testPath?.split("/").pop() }) + "\n")
+    return out
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e)
+    if (message.startsWith(`${name}: `)) throw e
+    const out = new Error(`${name}: ${message}`)
+    if (e instanceof Error && e.stack !== undefined) out.stack = `${out.message}\n${e.stack.split("\n").slice(1).join("\n")}`
+    throw out
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** A step's wait for the page to settle: a frame, then a short quiet spell. */
+const settle = (page: Page) =>
+  step("settle", () => page.evaluate(() => new Promise<void>((go) => requestAnimationFrame(() => setTimeout(go, 120)))), page)
 
 /** In every page of a walk's session, before the console's own scripts: the fetches whose answers have not fully
  *  arrived and the event streams not yet open, counted where the page makes them (ticket 411). A stream followed over
@@ -169,7 +223,7 @@ const TRACK = `(() => {
  *  and then a frame and a task in which nothing changed on the page. A probe read before this saw the page mid-load:
  *  its reads' answers, arriving inside a click's window, made a dead control look live. The busy regions are the
  *  page's own word for it: between one read's answer and the next read the network is idle, and the page is not. */
-export const quiet = (page: Page, drawn = "#console > *") => page.evaluate((drawn) => new Promise<void>((go) => {
+export const quiet = (page: Page, drawn = "#console > *", ms: number = WAIT_MS) => step(`quiet (${drawn})`, () => page.evaluate((drawn) => new Promise<void>((go) => {
   const busy = (window as unknown as { __walkBusy: { fetches: number; streams: Set<unknown> } }).__walkBusy
   const idle = () => document.querySelector(drawn) !== null && document.querySelector('[aria-busy="true"]') === null &&
     busy.fetches === 0 && busy.streams.size === 0
@@ -185,7 +239,7 @@ export const quiet = (page: Page, drawn = "#console > *") => page.evaluate((draw
     }))
   }
   check()
-}), drawn)
+}), drawn), page, ms)
 
 /** A page of its own context with the walk's tracking (TRACK) in it, for a walk that is not `startWalk`'s, so that
  *  `quiet` can wait on it (ticket 416). */
@@ -293,11 +347,14 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
       if (c.hash) { out.push(c.sig); continue }
       const probe = await context.newPage()
       try {
-        await probe.goto(page.url())
-        await quiet(probe)
-        const there = (await controlsOf(probe)).find((x) => x.sig === c.sig)
-        if (there === undefined) continue // (this control is not reached by the address alone: left for a later step)
-        if (await isLive(probe, there.i)) proven.add(c.sig)
+        const live = await step(`the dead-control probe of ${c.sig}`, async () => {
+          await probe.goto(page.url())
+          await quiet(probe)
+          const there = (await controlsOf(probe)).find((x) => x.sig === c.sig)
+          return there === undefined ? undefined : isLive(probe, there.i)
+        }, probe, WAIT_MS)
+        if (live === undefined) continue // (this control is not reached by the address alone: left for a later step)
+        if (live) proven.add(c.sig)
         else out.push(c.sig)
       } finally { await probe.close() }
     }
@@ -324,23 +381,27 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
     await axe(sig)
   }
 
-  await page.goto(servers.web.url)
-  await page.locator("#console > *").first().waitFor()
-  await settle(page)
-  let last = await state()
-  if (last.errors.length > 0 || last.dead.length > 0) throw new Error(`on load: ${judge("load", { ...last, errors: [] }, last).join("; ")}`)
-  await axeIfNew()
-
-  const press = async (key: string) => {
-    const before = last
-    await page.keyboard.press(key)
+  let last = await step("load", async () => {
+    await page.goto(servers.web.url)
+    await step("the console drawn", () => page.locator("#console > *").first().waitFor({ timeout: WAIT_MS }), page, WAIT_MS)
     await settle(page)
-    const after = await state()
+    const first = await step("state", state, page, 0)
+    if (first.errors.length > 0 || first.dead.length > 0) throw new Error(`on load: ${judge("load", { ...first, errors: [] }, first).join("; ")}`)
+    await step("axe", axeIfNew, page, AXE_MS)
+    return first
+  }, page, 0)
+
+  // (each press a step of its own, and each of its parts: so a press that never returns names the part it is in)
+  const press = (key: string) => step(`press ${key}`, async () => {
+    const before = last
+    await step("the key", () => page.keyboard.press(key), page)
+    await settle(page)
+    const after = await step("state", state, page, 0)
     last = after
     const failures = judge(key, before, after)
     if (failures.length > 0) throw new Error(failures.join("\n"))
-    await axeIfNew()
-  }
+    await step("axe", axeIfNew, page, AXE_MS)
+  }, page, 0)
   return {
     servers, browser, context, page, press, state, axe,
     close: async () => { await browser.close(); if (options.servers === undefined) await servers.stop() }

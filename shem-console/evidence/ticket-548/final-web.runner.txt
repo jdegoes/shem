@@ -1,0 +1,6 @@
+[run] waiting for the test lock: pid 11761 holds it (549 part 2b fail-first (probe count bound)), queued first come, first served
+[run] build: started (pid 15532)
+[run] build: passed in 8 s
+[run] web: started (pid 16635)
+[run] web: passed in 157 s
+[run] every tier passed: web
