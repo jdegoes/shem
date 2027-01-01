@@ -244,3 +244,18 @@ on every runner, and a failure names the widest element.
   console run after part 1 is run 53197505276 on Shem 7d2fce6 (main 6579114),
   with all 16 jobs green. The 800 px case and dialog-frame both passed on Intel
   Firefox there (frame.walk 750 s, dialog-frame 179 s). The ticket stays open.
+- 2027-01-01: the first red with diagnostics, added by the console lead:
+  CI run 53210128615 (Shem 9f88fce), Intel properties-firefox. The
+  800 px case failed with `button.avatar right 820.1 (x 790.1, y 8.5,
+  width 30, height 30) text "#"`, and its `failed.png` shows why: the
+  header carries "✗ lost: the events stream was lost: TypeError:
+  terminated" and "◐ stale", with rows last active "5 min ago". The
+  file took 816 s there. Node's `fetch` ends a body that is silent for
+  300 s (`UND_ERR_BODY_TIMEOUT`; repro in
+  `code/shem-console/evidence/ticket-559/`), so on a slow runner the
+  events stream is lost partway through the file, and the long status
+  widens the header. That is two bugs, filed as tickets 559 (the lost
+  stream) and 560 (the header). This ticket closes when both land and
+  the 800 px case passes on Intel Firefox in CI. The same run's
+  reach.walk timeout (120 s, on the Connections screen) is the per-key
+  cost this ticket's pending commit bounds.

@@ -1,0 +1,10 @@
+import { createServer } from "node:http"
+const s = createServer((req, res) => { res.writeHead(200, { "content-type": "application/x-ndjson" }); res.write("{}\n") })
+s.listen(0, "127.0.0.1", async () => {
+  const t0 = Date.now()
+  const r = await fetch(`http://127.0.0.1:${s.address().port}/`)
+  const reader = r.body.getReader()
+  try { for (;;) { const { done } = await reader.read(); if (done) { console.log("done", (Date.now() - t0) / 1000); break } } }
+  catch (e) { console.log("error after", (Date.now() - t0) / 1000, "s:", String(e), "cause:", String(e.cause?.code ?? e.cause)) }
+  process.exit(0)
+})
