@@ -194,3 +194,6 @@ they do, they are to judge by progress, as gates-derive's GD3 does
   an oplog with no interruption during the cut, is no wall bound: it is
   ticket 495. The latency part's mid-call bounds are semantic and
   unchanged. Closed.
+- 2027-01-01: DR-9's 40 s inside its router, after its creation, filed
+  as ticket 496 with the kept records, and added to G78 as its third
+  observation, unexplained (the coordinator's ruling).
