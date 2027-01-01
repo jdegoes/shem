@@ -151,3 +151,21 @@ or not (a liveness failure).
     `same-process-dead` (a runner of this process judged dead whatever
     its lease keeping) is caught ("A took the shard of B"), failing
     exactly RL1, run alone through `SHEM_RUNNER_LIFE_ONLY`.
+- 2027-01-01: lock-ops LO20 fixed: its control was wrong, not the code,
+  as RL1's was. The kept failure (`test-2027-01-01T02-37-04-429Z-Y8Vhr1`)
+  is "the control: shard 1 not taken back", the acquire answering `[]`,
+  not the SqlError on a release this log listed above. One acquire's
+  answer holds only what it took within half an interval; LO20's
+  control that R took both shards, and LO17's and LO20's that shard 1
+  was taken back, now ask until R holds them (the answers or the lock
+  rows), each waiting on its own commit, with no sleep. The file's other
+  acquires time the acquire itself and are left as they are.
+  - Fail-first (`/Users/john/.tmp/agent-459/lo20/hold.log`): copies of
+    the built test with `blockLocks` holding back the lock writes after
+    the release 1.5 s. The old control failed "the control: shard 1 not
+    taken back", the new one passed.
+  - `test/lock-ops-mutants.mjs`, in Cluster's steps: mutant
+    `release-keeps-generation` (a take after this runner's own release
+    keeps the old generation) is caught ("after a release and a new
+    acquire the take answered generation 5, not 6"), failing exactly
+    LO20, run alone through `SHEM_LOCK_OPS_ONLY`.

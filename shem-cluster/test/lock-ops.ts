@@ -441,6 +441,18 @@ const stall = (after: number, ms: number) => Effect.callback<number>((resume) =>
  *  releases every shard the runner holds. */
 const asSharding = <A, E>(refresh: Effect.Effect<A, E>) => refresh.pipe(Effect.retry({ times: 5, schedule: Schedule.spaced(50) }), Effect.timeout(INTERVAL))
 const R_ADDRESS = { host: "localhost", port: 1 } as never
+/** `rs` asked for `shards` (as `R`) until R holds each: an answer that took it, or its lock row. An acquire answers what
+ *  its commit took within half an interval, the rest at the next acquire, as Effect Cluster asks each interval; one
+ *  answer alone missed a commit a loaded process stretched past it (LO20's control, ticket 457). Each acquire waits on
+ *  its own commit, no sleep between; the check's limit ends a wait that never succeeds. Answers the shards held. */
+const heldByR = (rs: { readonly acquire: (address: never, shards: ReadonlyArray<ShardId.ShardId>) => Effect.Effect<ReadonlyArray<ShardId.ShardId>, unknown> }, file: string, shards: ReadonlyArray<ShardId.ShardId>) => Effect.gen(function* () {
+  const got = new Set<string>()
+  for (;;) {
+    for (const s of yield* rs.acquire(R_ADDRESS, shards)) got.add(String(s))
+    for (const s of shards) if (lockOf(file, String(s)) === R) got.add(String(s))
+    if (shards.every((s) => got.has(String(s)))) return [...got].sort()
+  }
+})
 
 await check("LO11 a refresh is answered at once: an event loop stalled 1.5 s while the file is held overruns no deadline of Effect Cluster's, for a refresh or the probe", Effect.gen(function* () {
   const file = join(dir, "lo11.db")
@@ -614,7 +626,7 @@ await check("LO17 no take answers from the cache once the shard was released, or
   yield* rs.acquire(R_ADDRESS, [shard(1)])
   const g = (yield* fence.take("default:1", R, false))!
   yield* rs.release(R_ADDRESS, shard(1))
-  assert.deepEqual((yield* rs.acquire(R_ADDRESS, [shard(1)])).map(String), ["default:1"], "the control: shard 1 not taken back")
+  assert.deepEqual(yield* heldByR(rs as never, file, [shard(1)]), ["default:1"], "the control: shard 1 not taken back")
   const g2 = yield* fence.take("default:1", R, false)
   assert.equal(g2, g + 1, `after a release and a new acquire the take answered generation ${g2}, not ${g + 1}`)
   // (lapsed here, with no refresh: the take makes its write again, waiting for the file another process holds)
@@ -710,7 +722,8 @@ await check("LO20 an acquire takes the fencing generation of each shard it takes
   const { rs, fence } = yield* storage(file, R, yield* Effect.scope)
   // (shard 1 last taken by another runner, generation 4; shard 2 never taken)
   yield* written(file, (db) => { db.exec("create table if not exists shem_fence (shard text primary key, taker text not null, gen integer not null)"); db.exec("insert or replace into shem_fence values ('default:1', 'other', 4)") })
-  assert.deepEqual((yield* rs.acquire(R_ADDRESS, [shard(1), shard(2)])).map(String).sort(), ["default:1", "default:2"], "the control: the acquire took both shards")
+  // (asked until R holds both: the control, as Effect Cluster asks each interval, ticket 457)
+  assert.deepEqual(yield* heldByR(rs as never, file, [shard(1), shard(2)]), ["default:1", "default:2"], "the control: the acquire took both shards")
   // (another process holds the file: a take that wrote would wait for it)
   const freed = yield* holder(file, 2000)
   const t = performance.now()
@@ -723,7 +736,7 @@ await check("LO20 an acquire takes the fencing generation of each shard it takes
   assert.deepEqual(read(file, (db) => db.prepare("select shard, taker, gen from shem_fence order by shard").all().map((r) => `${r.shard}=${r.taker}:${r.gen}`)), ["default:1=localhost:1:5", "default:2=localhost:1:1"], "the file holds other generations")
   // (released and taken back: the acquire moves the generation on, as a take after a release does)
   yield* rs.release(R_ADDRESS, shard(1))
-  assert.deepEqual((yield* rs.acquire(R_ADDRESS, [shard(1)])).map(String), ["default:1"], "the control: shard 1 not taken back")
+  assert.deepEqual(yield* heldByR(rs as never, file, [shard(1)]), ["default:1"], "the control: shard 1 not taken back")
   const g3 = yield* fence.take("default:1", R, false)
   assert.equal(g3, 6, `after a release and a new acquire the take answered generation ${g3}, not 6`)
   return `generations ${g1}, ${g2} in ${took} ms with the file held; ${g3} after a release`
