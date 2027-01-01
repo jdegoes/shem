@@ -47,5 +47,14 @@ sets through the shared judge.
 
 ## Done when
 
-Each of the ten judges exact sets, and `test/mutant-check.mjs` refuses
-one that does not.
+Cloudflare's seven judge exact sets, each recorded from a run of the
+batch alone, through the shared helper. `test/mutant-check.mjs` refuses
+a batch that does not, with Golem's three exempt only until ticket 481
+closes.
+
+## Log
+
+- 2026-12-31: split (the coordinator). This ticket is Cloudflare's
+  seven batches and the shared helper they use, landed first. Golem's
+  three are ticket 481, and stay exempt from the refusal, naming it,
+  until it closes.
