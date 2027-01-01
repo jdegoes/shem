@@ -63,3 +63,20 @@ finishes well inside its limit on the slowest CI runner.
 
 - 2027-01-01: filed by the console lead from run 53176609175's Intel
   `test` job log.
+- 2027-01-01: the Intel `test` job's times, one gh query per run, as
+  the coordinator asked. The unit tier, then head-fit.test.ts as a
+  file (7 tests):
+
+  | Run | Sync | Unit tier | head-fit.test.ts |
+  | --- | --- | --- | --- |
+  | 53115259272 | 2158082 | 75 s | (not read) |
+  | 53122538481 | db7d069 (439) | 89 s | 36.1 s |
+  | 53157837809 | 73a0268 (438) | 114 s | 59.4 s |
+  | 53169164258 | 7c2c76a (207) | 68 s | 29.7 s |
+  | 53176609175 | 938d2ec | 145 s, failed | 78.8 s, failed |
+
+  No step up at 73a0268 or later: 7c2c76a, after 438, 497, 458 and 207,
+  was the fastest of them. The times scatter by more than 2× with no
+  trend in the landings, so the runner's speed is the cause, not a
+  change. The file is heavy there all the same: 30 to 79 s against a
+  60 s limit per test, so the fix in the Plan stands.
