@@ -64,7 +64,7 @@
 //   group and was still alive at the end is a survivor: killed by pid, and a harness error that names it.
 // Every child's stdout and stderr are kept in `<logDir>/<label>.out`, and the verdicts in `<logDir>/verdicts.txt`.
 import { spawnSync } from "node:child_process"
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -296,6 +296,13 @@ const marked = (text, rel, markFile, byLog) => {
  *   `shem-mutant-mark <file>` the target prints, ticket 173) } }, mutants: [{ name, target (an id), file (path in the package), edits ([[from, to], ...]),
  *   expect, selfTest?, exact?, outcome? (HARNESS_ERROR: a harness error by design, ticket 482) }], exact? ({ <mutant>: [check, ...] }: the exact sets, ticket 171) }
  */
+/** A failing batch's log folder kept under the test runner: named in `SHEM_KEPT_LIST`, the list the runner gives each
+ *  file (test/run-file.mjs, ticket 515), so the runner moves it beside the file's kept output rather than count its
+ *  files as left behind and delete them with the file's TMPDIR. Outside the runner it does nothing (ticket 553). */
+export const keepLogs = (dir) => {
+  const list = process.env.SHEM_KEPT_LIST
+  if (list !== undefined && list !== "") try { appendFileSync(list, `${dir}\n`) } catch {}
+}
 export const runBatch = (options) => {
   const { title, root, logDir, folders, targets, mutants } = options
   // (the check-name matcher's own cases first: a matcher that misnames a check judges every run wrongly)
@@ -400,6 +407,8 @@ export const runBatch = (options) => {
   const finish = (code) => {
     for (const [file, text] of sharedBefore) if (readFileSync(join(root, file), "utf8") !== text) { say(`not ok - ${title}: the shared ${file} changed`); code = Math.max(code, 1) }
     writeFileSync(join(logDir, "verdicts.txt"), verdicts.join("\n") + "\n")
+    // (every batch's run ends here: a failing one's logs kept for the runner, ticket 553)
+    if (code !== 0) keepLogs(logDir)
     return code
   }
   if (!controlOk) { say(`not ok - ${title}: HARNESS ERROR, a control did not pass; no verdict in this batch counts`); return finish(2) }

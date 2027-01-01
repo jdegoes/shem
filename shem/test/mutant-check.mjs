@@ -11,6 +11,9 @@
 //     `--check` through the shared check (`runBatch` or `checkEdits`), and none counts an edit itself (`.split(from)`
 //     or `.indexOf(from`); the scan's own plants (a batch with neither, one that counts) are flagged;
 //   - each of the core's batches, run with `--check`, says each of its mutants' edits applies once.
+//   - a failing runBatch batch names its log folder in `SHEM_KEPT_LIST`, and a passing one names none (ticket 553);
+//     mutant "logs-unkept" is caught; every batch the test runner runs (`<package>/test/*-mutants.mjs`) that keeps a
+//     log folder keeps it through runBatch or, with a runner of its own, `keepLogs`.
 //   - a toy runBatch batch with a mutant without an exact set is refused under a run, `--check` and `--check-expect`,
 //     naming the batch and the mutant; `--record-sets` runs it and fails; mutant "drops the refusal" is caught; every
 //     runBatch batch in `code/` passes `--check-expect`, each mutant's set on record (ticket 479). A batch whose import
@@ -246,6 +249,54 @@ try {
   } finally { rmSync(M, { recursive: true, force: true }) }
 }
 
+// ---- a failing batch's logs kept under the runner (ticket 553): runBatch names its log folder in `SHEM_KEPT_LIST` when
+// the batch fails, so the runner keeps it (ticket 515) rather than delete it with the file's TMPDIR; a passing batch
+// names none (the runner fails a passing file that keeps a folder). A toy batch, run failing (its mutant not caught in
+// its words) and passing, each under a kept list of its own. Mutant "logs-unkept" (the keep gone) is caught.
+{
+  const here = dirname(fileURLToPath(import.meta.url))
+  const toy = async (runnerDir, fails) => {
+    const p = mkdtempSync(join(tmpdir(), "shem-mutant-check-kept-"))
+    const { runBatch: rb } = await import(pathToFileURL(join(runnerDir, "mutant-run.mjs")).href)
+    const lines = [], log = console.log, before = process.env.SHEM_KEPT_LIST
+    const list = join(p, "kept.list"), logDir = join(p, "logs")
+    try {
+      mkdirSync(join(p, "src")); mkdirSync(join(p, "test"))
+      writeFileSync(join(p, "package.json"), JSON.stringify({ type: "module" }))
+      writeFileSync(join(p, "src", "a.mjs"), "export const v = 1\n")
+      writeFileSync(join(p, "test", "t.mjs"), 'import { v } from "../src/a.mjs"\nconsole.log(v === 1 ? "ok - T1 values" : `not ok - T1 values: v is ${v}`)\n')
+      writeFileSync(list, "")
+      process.env.SHEM_KEPT_LIST = list
+      const mutants = [{ name: "two", target: "t", file: "src/a.mjs", edits: [["export const v = 1", "export const v = 2"]], expect: fails ? "words it never says" : "v is 2" }]
+      console.log = (l) => { lines.push(String(l)) }
+      const code = rb({ title: "toy-kept", root: p, logDir, folders: ["src", "test"], timeout: 60_000, targets: { t: { test: "test/t.mjs", check: "T1 values", style: "tap" } }, mutants, exact: { two: ["T1 values"] } })
+      return { code, lines, listed: readFileSync(list, "utf8").split("\n").filter(Boolean), logDir, kept: existsSync(join(logDir, "verdicts.txt")) }
+    } finally {
+      console.log = log
+      if (before === undefined) delete process.env.SHEM_KEPT_LIST; else process.env.SHEM_KEPT_LIST = before
+      rmSync(p, { recursive: true, force: true })
+    }
+  }
+  const judged = async (runnerDir) => {
+    const f = await toy(runnerDir, true), ok = await toy(runnerDir, false)
+    return { pass: f.code === 1 && f.kept && f.listed.length === 1 && f.listed[0] === f.logDir && ok.code === 0 && ok.listed.length === 0,
+      detail: `failing: exit ${f.code}, listed ${JSON.stringify(f.listed)} (its logs ${f.logDir}); passing: exit ${ok.code}, listed ${JSON.stringify(ok.listed)}` }
+  }
+  const r = await judged(here)
+  check("a failing runBatch batch names its log folder in SHEM_KEPT_LIST, so the runner keeps it; a passing one names none", r.pass, r.detail)
+  const M = mkdtempSync(join(tmpdir(), "shem-mutant-kept-runner-"))
+  try {
+    const made = applied(readFileSync(join(here, "mutant-run.mjs"), "utf8"), [["    if (code !== 0) keepLogs(logDir)\n", ""]])
+    if (made.why !== undefined) check("mutant logs-unkept applies", false, made.why)
+    else {
+      writeFileSync(join(M, "mutant-run.mjs"), made.text)
+      writeFileSync(join(M, "group-run.mjs"), readFileSync(join(here, "group-run.mjs"), "utf8"))
+      const mut = await judged(M)
+      check("mutant logs-unkept caught: a failing batch's logs are named in no kept list", !mut.pass, mut.detail)
+    }
+  } finally { rmSync(M, { recursive: true, force: true }) }
+}
+
 // ---- two batches side by side in one package (ticket 329): a runBatch batch that finishes first must not touch the
 // copy of a batch with a runner of its own still running beside it. In a scratch package, B (its own runner, by
 // `privateCopy`) starts its run and waits; A (runBatch) runs its control and a mutant, each waiting for B's start, and
@@ -425,17 +476,23 @@ for (const p of readdirSync(code)) {
 const EXEMPT_481 = ["shem-golem/scripts/crash-report-mutants.mjs", "shem-golem/scripts/input-bound-mutants.mjs", "shem-golem/scripts/receipt-retention-mutants.mjs"]
 /** A batch's findings: empty when it answers `--check` through the shared check, keeps the exact-set rule (runBatch,
  *  or exactSetsOrExit: ticket 480) and counts no edit itself. */
-const findings = (text, exempt = false) => [
+const findings = (text, exempt = false, runner = false) => [
   ...(/\brunBatch\(/.test(text) || /\bcheckEdits\(/.test(text) ? [] : ["it answers --check through neither runBatch nor checkEdits"]),
   ...(exempt || /\brunBatch\(/.test(text) || /\bexactSetsOrExit\(/.test(text) ? [] : ["it keeps the exact-set rule through neither runBatch nor exactSetsOrExit (ticket 480)"]),
-  ...(/\.split\(from\)|\.indexOf\(from[,)]/.test(text) ? ["it counts an edit itself (.split(from) or .indexOf(from)"] : [])
+  ...(/\.split\(from\)|\.indexOf\(from[,)]/.test(text) ? ["it counts an edit itself (.split(from) or .indexOf(from)"] : []),
+  // (a batch the test runner runs that keeps a log folder keeps a failing run's through the shared path: runBatch,
+  // or its `keepLogs` for a runner of its own, ticket 553; Golem's, in `scripts/`, run under its own test.sh, not the
+  // runner)
+  ...(!runner || !/\blogDir\b/.test(text) || /\brunBatch\(/.test(text) || /\bkeepLogs\(/.test(text) ? [] : [`it keeps a log folder under the test runner through neither runBatch nor keepLogs, so a failing run's logs are lost (ticket 553)`])
 ]
-const scanned = batches.map((b) => [b, findings(readFileSync(join(code, b), "utf8"), EXEMPT_481.includes(b))])
+const scanned = batches.map((b) => [b, findings(readFileSync(join(code, b), "utf8"), EXEMPT_481.includes(b), b.split("/")[1] === "test")])
 check(`every mutant batch in code/ (${batches.length}) answers --check through the shared check and counts no edit itself`, batches.length > 0 && scanned.every(([, f]) => f.length === 0),
   scanned.filter(([, f]) => f.length > 0).map(([b, f]) => `${b}: ${f.join("; ")}`).join("\n  "))
 check("the scan flags a batch with neither runBatch nor checkEdits", findings("exactSetsOrExit(x)\nconst mutants = []\n").length === 1)
 check("the scan flags a batch with a runner of its own that keeps no exact-set rule (ticket 480)", findings("checkEdits(x)\nconst mutants = []\n").length === 1)
 check("the exemption is Golem's three batches alone, each in code/ (ticket 481)", EXEMPT_481.length === 3 && EXEMPT_481.every((b) => batches.includes(b)), EXEMPT_481.filter((b) => !batches.includes(b)).join(", "))
+check(`the scan flags a batch the runner runs that keeps a log folder through neither runBatch nor keepLogs (ticket 553)`, findings("checkEdits(x)\nexactSetsOrExit(x)\nconst logDir = d\n", false, true).length === 1
+  && findings("checkEdits(x)\nexactSetsOrExit(x)\nconst logDir = d\nkeepLogs(logDir)\n", false, true).length === 0 && findings("checkEdits(x)\nexactSetsOrExit(x)\nconst logDir = d\n", false, false).length === 0)
 check("the scan flags a batch that counts an edit itself", findings("runBatch(x)\nif (text.split(from).length !== 2) bad()\n").length === 1)
 
 // ---- every batch in code/ has an exact set on record for each mutant but its self-tests (tickets 479 and 480): its

@@ -22,7 +22,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { applied, checkEdits, exactSetsOrExit, privateCopy } from "../../shem/test/mutant-run.mjs"
+import { applied, checkEdits, exactSetsOrExit, keepLogs, privateCopy } from "../../shem/test/mutant-run.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const given = process.argv[2]
@@ -98,5 +98,9 @@ const unset = sets.end()
 if (unset !== undefined) { say(unset); code = Math.max(code, 1) }
 writeFileSync(join(logDir, "verdicts.txt"), verdicts.join("\n") + "\n")
 if (code === 0 && given === undefined) rmSync(logDir, { recursive: true, force: true })
-else console.log(`# logs: ${logDir}`)
+else {
+  console.log(`# logs: ${logDir}`)
+  // (kept for the test runner too, the shared path: ticket 553)
+  if (given === undefined) keepLogs(logDir)
+}
 process.exit(code)
