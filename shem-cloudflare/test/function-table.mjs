@@ -40,6 +40,10 @@
 //   object, `ftks`'s run sees its build service, calls its own client, a sibling's (`ftksleaf`, merged beside it) and
 //   an actor the Worker hosts (`ftksactor`, its evidence in `ftks`'s Layer: a function object hosts no actor), and does
 //   not see `CallerOnly`, which only `ftksouter`, its caller, provides.
+// - CF-FT15 a call one per key whose end's record the storage refused, its caller having heard `Unconfirmed`, kept
+//   (its forgetting refused too) through an eviction, does not run again: the object, loaded, finds the end its
+//   caller heard (`heardKey`) and forgets the call (ticket 507, Cluster's RAE3 shape). Before, it ran again as its
+//   caller's lease lapsed, and was fenced a few ms later.
 // (FT8, a numbered resend's count of runs, is ticket 170's on Cluster; Cloudflare numbers a call's runs in storage
 // before each begins, `fnRunKey`, so it has no counterpart here.)
 //
@@ -60,11 +64,16 @@ import { build } from "esbuild"
 import { Cause, Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Fn, Http, Idempotency, ShemProvider } from "shem"
+import { CALLER_LEASE } from "shem/provider"
 import { Miniflare } from "./miniflare-temp.mjs"
 import { send } from "./send.mjs"
 import { tempDir } from "./temp.mjs"
 
 const WAIT = 30_000
+// CF-FT15's bound on how long it looks for a run again: past the moment the old code ran the call again, its caller's
+// lease lapsing (`CALLER_LEASE` after its last renewal, before the caller heard the end) and the object's turn or two
+// then, each under 1 s loaded (above). So `CALLER_LEASE` plus 2 s.
+const STOP_BOUND = CALLER_LEASE + 2_000
 const src = process.env.SHEM_FT_SRC ?? new URL("../src", import.meta.url).pathname
 const only = process.env.SHEM_FT_ONLY ?? ""
 const source = (options) => `
@@ -73,7 +82,7 @@ import * as Ch from "effect/Channel"
 import { Actor, Fn, Idempotency, ShemProvider } from "shem"
 import { host } from "./shem-cloudflare.js"
 // (what the functions did and the provider's hook told, read at /t/state)
-const g = (globalThis.__ft ??= { runs: 0, hold: undefined, keyed: [], recordedHeld: 0, holdRecorded: false, refuseTableWrite: 0, tableWrites: 0, errors: [] })
+const g = (globalThis.__ft ??= { runs: 0, hold: undefined, keyed: [], recordedHeld: 0, holdRecorded: false, refuseTableWrite: 0, tableWrites: 0, refuseForget: false, ran: [], stopped: [], errors: [] })
 const said = console.error
 console.error = (...a) => { g.errors.push(a.map((x) => x instanceof Error ? x.message : String(x)).join(" ")); said(...a) }
 globalThis[Symbol.for("shem/cloudflare/testing")] = {
@@ -91,7 +100,7 @@ const FtUnsafe = Fn.define("ftunsafe", { argument: Arg, result: Schema.String, r
 const FtStream = Fn.define("ftstream", { argument: Arg, emits: Schema.String, result: Schema.String })
 const FtLoose = Fn.define("ftloose", { argument: Arg, result: Schema.String })
 const FtOuter = Fn.define("ftouter", { argument: Arg, result: Schema.String })
-const one = ({ x }) => Effect.gen(function* () { const run = ++g.runs; yield* held(); return x + ":" + run })
+const one = ({ x }) => Effect.gen(function* () { const run = ++g.runs; g.ran.push(x); yield* Effect.onInterrupt(held(), () => Effect.sync(() => { g.stopped.push(x) })); return x + ":" + run })
 const stream = ({ x, n }) => Ch.suspend(() => {
   const run = ++g.runs
   return Ch.fromAsyncIterable((async function* () {
@@ -134,6 +143,11 @@ const guarded = (storage) => new Proxy(storage, { get: (t, k) => {
     if (typeof a === "object" && a !== null && g.refuseTableWrite > 0 && Object.keys(a).some((key) => key.startsWith("fntable:")) && ++g.tableWrites === g.refuseTableWrite) throw new Error("the storage is busy (planned)")
     return v.call(t, a, ...r)
   }
+  // (and, while \`refuseForget\`, any delete of a call's record: its forgetting, CF-FT15)
+  if (k === "delete") return (a, ...r) => {
+    if (g.refuseForget && (Array.isArray(a) ? a : [a]).some((key) => String(key).startsWith("fcall:"))) throw new Error("the storage is busy (planned forget)")
+    return v.call(t, a, ...r)
+  }
   if (k === "transaction") return (f, ...r) => v.call(t, (txn) => f(guarded(txn)), ...r)
   return v.bind(t)
 } })
@@ -156,13 +170,14 @@ export default {
     const q = Object.fromEntries(url.searchParams)
     const at = (name) => env.SHEM.get(env.SHEM.idFromName(name))
     switch (url.pathname) {
-      case "/t/state": return Response.json({ runs: g.runs, keyed: g.keyed, recordedHeld: g.recordedHeld, errors: g.errors })
-      case "/t/reset": g.runs = 0; g.keyed = []; g.recordedHeld = 0; g.holdRecorded = false; g.refuseTableWrite = 0; g.tableWrites = 0; g.errors = []; g.hold?.waiting.forEach((r) => r()); g.hold = undefined; return new Response("ok")
+      case "/t/state": return Response.json({ runs: g.runs, ran: g.ran, stopped: g.stopped, keyed: g.keyed, recordedHeld: g.recordedHeld, errors: g.errors })
+      case "/t/reset": g.runs = 0; g.keyed = []; g.recordedHeld = 0; g.holdRecorded = false; g.refuseTableWrite = 0; g.tableWrites = 0; g.refuseForget = false; g.ran = []; g.stopped = []; g.errors = []; g.hold?.waiting.forEach((r) => r()); g.hold = undefined; return new Response("ok")
       case "/t/hold": g.hold = { waiting: [] }; return new Response("ok")
       case "/t/release": { const h = g.hold; g.hold = undefined; h?.waiting.forEach((r) => r()); return new Response("ok") }
       // (the runs held so far stay held for ever, as a run in an object evicted is gone; later ones are not held)
       case "/t/drop": g.hold = undefined; return new Response("ok")
       case "/t/holdRecorded": g.holdRecorded = true; return new Response("ok")
+      case "/t/refuseForget": g.refuseForget = q.on === "1"; return new Response("ok")
       case "/t/refuse": g.refuseTableWrite = Number(q.n); g.tableWrites = 0; return new Response("ok")
       case "/t/keys": return at(await objectOf(q)).fetch("https://shem/keys", { method: "POST", body: JSON.stringify({ prefix: q.prefix }) })
       case "/t/evict": { try { await at(await objectOf(q)).fetch("https://shem/evict", { method: "POST", body: "{}" }) } catch {} return new Response("evicted") }
@@ -480,6 +495,30 @@ try {
     assert.equal(await outer("caller"), "v:caller not seen", "kept, from Effect code in a function object: its run does not see a service only its caller provides")
     assert.equal(await outer("sibling"), "v:sibling v:leaf", "kept, from Effect code in a function object: its run calls a sibling's client")
     assert.equal(await ks({ mode: "build" }), "v:build seen", "plain: the call sees its build service")
+  })
+  await check("CF-FT15 a call whose caller heard its end does not run again", async () => {
+    // (its end's record refused, so its caller hears Unconfirmed; its forgetting refused, so the call stays kept)
+    await t(plain, "refuse", { n: 2 })
+    await t(plain, "refuseForget", { on: 1 })
+    assert.equal(await call(plain, FtSafe, 16, "k16"), "u:Unconfirmed", "its end's record refused: Unconfirmed")
+    const heardAt = Date.now()
+    const s0 = await until(plain, (s) => s.errors.some((e) => e.includes("forgetting a call that has ended was refused")), "its forgetting refused")
+    const handle = s0.keyed.find((k) => k.startsWith("new "))?.slice("new ".length)
+    assert.ok(handle !== undefined, `its claim: ${s0.keyed.join(", ")}`)
+    // (a run again held; the object evicted before the call is forgotten, then loaded at once by another call, held
+    // too, so that a run again from that load comes as early as it can; the call kept is looked at until it is
+    // forgotten, or past its caller's lease, when the alarm looks at it again)
+    await t(plain, "hold")
+    await t(plain, "evict", { fn: "ftsafe" })
+    await t(plain, "refuseForget", { on: 0 })
+    fork(plain, FtSafe, 17, "k17")
+    const kept = async () => (await keysOf(plain, "ftsafe", "fcall:")).includes(`fcall:${handle}`)
+    while (await kept() && Date.now() - heardAt <= STOP_BOUND) await new Promise((r) => setTimeout(r, 25))
+    const s = await state(plain)
+    const again = s.ran.filter((x) => x === 16).length - 1
+    process.stdout.write(`# CF-FT15: ${again} run(s) again of the call, ${(await kept()) ? "still kept" : "forgotten"} ${Date.now() - heardAt} ms after its caller heard its end\n`)
+    assert.equal(again, 0, `a call whose caller heard its end ran again: ${JSON.stringify({ ran: s.ran, stopped: s.stopped })}`)
+    assert.ok(!(await kept()), `the call whose caller heard its end is still kept ${STOP_BOUND} ms on`)
   })
 } finally {
   console.error = saved

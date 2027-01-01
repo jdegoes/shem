@@ -224,6 +224,12 @@ const receiptDueKey = (due: number, handle: string): string => `rexp:${String(du
  *  snapshot; a function object's forgetting the call), so no eviction falls between the two; collected `END_HOLD` on,
  *  by the object's alarm. */
 const endKey = (handle: string): string => `cend:${handle}`
+/** In a function object: the end of a call its caller waits on over a request, with the run it ends, stored before that
+ *  end goes to the caller (ticket 507): a call kept through an eviction whose caller had its end (its forgetting refused,
+ *  or not yet made) is not run again when the object next loads it, but forgotten, that end kept for a caller that
+ *  reconnects (`fnStart`), as Cluster's caller's record stops a run after its end (ticket 505, decision 391). Deleted
+ *  as the call is forgotten (`fnForget`). */
+const heardKey = (handle: string): string => `fheard:${handle}`
 /** The mark of a kept end's expiry, keyed by when it is due to go (zero-padded, so keys sort by it): what the alarm
  *  lists to collect, reading only the marks due, never every kept end. */
 const endDueKey = (due: number, handle: string): string => `cexp:${String(due).padStart(15, "0")}:${handle}`
@@ -2276,6 +2282,14 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (stored === undefined) return
       const { wire } = await this.withWire<{ readonly wire: Wire }>(fnCallKey(handle), stored)
       if (wire.t !== "call") return
+      // (its end heard by its caller, ticket 507: not run again, but forgotten, that end kept for a caller that
+      // reconnects; a forgetting refused leaves it kept, looked at again from the alarm or as it is next asked for)
+      const heard = await this.state.storage.get<StoredWire<{ readonly wire: Wire; readonly run: string }>>(heardKey(handle))
+      if (heard !== undefined) {
+        const h = await this.withWire<{ readonly wire: Wire; readonly run: string }>(heardKey(handle), heard)
+        await this.fnForget(handle, { end: { wire: h.wire, run: h.run }, writes: [], written: 0, cleared: false, tries: 0, taken: false })
+        return
+      }
       // (its number, after the call's last run, stored before it begins: a run whose number could not be kept does not run,
       // and its call is run again as one cut off is, from the alarm or as it is next asked for)
       const run = ((await this.state.storage.get<number>(fnRunKey(handle))) ?? 0) + 1
@@ -2394,11 +2408,24 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           await this.roomIn(wire.handle, entry.replay, size, current)
           if (current()) { const n = entry.replay.next++; held(entry.replay, w.value, size); w = { ...w, n } as Wire }
         }
-        if (overRequest && w.t === "end") w = { ...w, n: entry.replay.next } as Wire
+        if (overRequest && w.t === "end") { w = { ...w, n: entry.replay.next } as Wire; await this.fnHeard(wire.handle, w, entry, current) }
         // (to an actor: the run it is of, so the actor hears one run, \`fnRunKey\`)
         if (wire.replyTo.kind === "actor" && (w.t === "element" || w.t === "end")) w = { ...w, run: (w as { readonly run?: number }).run ?? entry.run } as Wire
         await this.fnAnswer(wire.replyTo, w, current)
         return w
+      }
+    }
+    /** The end `w` of a call over a request stored (`heardKey`) before it goes to its caller, tried again while the
+     *  storage refuses it (as its send is, `fnAnswer`: up to 40 tries, then the run gives up, and the alarm runs it
+     *  again, its end not heard). */
+    private async fnHeard(handle: string, w: Wire, entry: Run, current: () => boolean): Promise<void> {
+      for (let tries = 0; ; tries++) {
+        if (!current()) return
+        try { const entries: Record<string, unknown> = {}; storeWire(entries, heardKey(handle), { wire: w, run: entry.id }); await this.commit(entries); return } catch (e) {
+          if (tries >= 40) throw e
+          console.error(`storing the end of ${handle} before its caller hears it was refused; tried again: ${e instanceof Error ? e.message : String(e)}`)
+          await new Promise((r) => setTimeout(r, Math.min(5000, 50 * 2 ** Math.min(tries, 7))))
+        }
       }
     }
     /** A run's end delivered (`ended`, as sent; none to a caller gone): its call forgotten, the end its caller over a
@@ -2634,7 +2661,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       const k = fnCallKey(handle)
       const stored = await this.state.storage.get<object>(k)
       // (and the stop kept for it, if any, `cstop:`)
-      const keys = [...(stored === undefined ? [] : [k, ...partKeysOf(k, stored), awayKey(handle), fnRunKey(handle), leaseKey(handle)]), ...((await this.isStopped(handle)) ? [stopKey(handle)] : [])]
+      const heard = stored === undefined ? undefined : await this.state.storage.get<object>(heardKey(handle))
+      const keys = [...(stored === undefined ? [] : [k, ...partKeysOf(k, stored), awayKey(handle), fnRunKey(handle), leaseKey(handle)]), ...(heard === undefined ? [] : [heardKey(handle), ...partKeysOf(heardKey(handle), heard)]), ...((await this.isStopped(handle)) ? [stopKey(handle)] : [])]
       const entries: Record<string, unknown> = {}
       if (f?.end !== undefined && !f.taken && stored !== undefined) {
         if (!f.cleared) { await this.deleteUnder(replayPrefix(handle)); f.cleared = true }

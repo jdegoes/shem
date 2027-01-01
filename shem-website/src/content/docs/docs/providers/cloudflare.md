@@ -161,9 +161,11 @@ key keep an object each, and an actor's calls go to its own function
 object. A keyed run there has its host's services, never its caller's:
 its Layer's own, and a client of every function the object built. A
 function object hosts no actor, so a function reaches one through its
-own Layer (`ShemProvider.remote`). The checks are
-`test/function-table.mjs`, CF-FT1 to CF-FT14, and their mutants
-`test/function-table-mutants.mjs`.
+own Layer (`ShemProvider.remote`). A call's end is stored before its
+caller hears it. A call whose end its caller heard therefore never runs
+again, even when the object is evicted before the call is forgotten.
+The checks are `test/function-table.mjs`, CF-FT1 to CF-FT15, and their
+mutants `test/function-table-mutants.mjs`.
 
 ## Hosting
 

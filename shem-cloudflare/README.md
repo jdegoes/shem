@@ -581,7 +581,11 @@ to its own function object. A kept run (scope "") runs through core's
 (decision 1063); an object hosts no actor, so a function reaches one
 through its own Layer. Before, it had its build context only, and its
 own client was not found.
-`test/function-table.mjs`, CF-FT1 to CF-FT14 (no CF-FT8: a call's runs
+A call over a request has its end stored (`fheard:`) before its caller
+hears it, so a call kept through an eviction whose end its caller heard
+is forgotten when its object next loads it, never run again (ticket 507,
+decision 1093; before, it ran again as its caller's lease lapsed).
+`test/function-table.mjs`, CF-FT1 to CF-FT15 (no CF-FT8: a call's runs
 are numbered in storage before each begins), and its mutants
 `test/function-table-mutants.mjs` (the installed core's `executeCall`
 report among them).

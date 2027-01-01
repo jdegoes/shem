@@ -31,6 +31,9 @@
 // - execute-bare-report: `executeCall` (the installed core's dist/src/shem/internal/execute.js) reports a result its
 //   Schema refuses in the encode failure's own words, not `defectReport`'s: CF-FT10's report. In process every call
 //   runs `direct`, so no core check reaches that path (ticket 118's checks).
+// - heard-runs-again: a call kept here whose end its caller heard (`heardKey`, ticket 507) is run again as any call
+//   cut off: CF-FT15's call runs again as its caller's lease lapses. (The fence of a function call whose caller is gone,
+//   mutant `fn-call-unfenced`, is RB-CF3's: test/reconnect-bounds-mutants.mjs.)
 // The edited file runs inside workerd, where no file is written: it is marked by the line it logs, which
 // function-table.mjs prints once its runtimes have stopped (`markByLog`, ticket 173).
 // Each runs on a private copy of the package, the installed core with it (code/shem/test/mutant-run.mjs): a control
@@ -49,7 +52,7 @@ const HOST = "src/shem-cloudflare.ts"
 const EXECUTE = "node_modules/shem/dist/src/shem/internal/execute.js"
 // (each target run alone, `SHEM_FT_ONLY`: the file's other checks are no part of its verdict)
 const tap = (check) => ({ test: "test/function-table.mjs", check, style: "tap", env: { SHEM_FT_ONLY: `${check} ` }, markByLog: true })
-const targets = Object.fromEntries(["CF-FT1", "CF-FT2", "CF-FT3", "CF-FT4", "CF-FT6", "CF-FT9", "CF-FT10", "CF-FT11", "CF-FT12", "CF-FT13", "CF-FT14"].map((c) => [c, tap(c)]))
+const targets = Object.fromEntries(["CF-FT1", "CF-FT2", "CF-FT3", "CF-FT4", "CF-FT6", "CF-FT9", "CF-FT10", "CF-FT11", "CF-FT12", "CF-FT13", "CF-FT14", "CF-FT15"].map((c) => [c, tap(c)]))
 const NO_WATERMARK = [["lookup(s.table, k.rk, k.sent ?? Number.POSITIVE_INFINITY)", "lookup(s.table, k.rk, Number.POSITIVE_INFINITY)"]]
 const RECORD = "const table = record(s.table, tableBounds, k.rk, k.at, k0.tag"
 const mutants = [
@@ -89,6 +92,8 @@ const mutants = [
     expect: "kept: its run calls its own client", exact: ["CF-FT14 a kept run has its host's services, its own and its siblings' clients and the actors its Layer names, never its caller's"] },
   { name: "execute-bare-report", target: "CF-FT10", file: EXECUTE, edits: [["defect(defectReport(wire.name, `its ${w._tag", "defect(((n, d) => d)(wire.name, `its ${w._tag"]],
     expect: "in defectReport's wording", exact: ["CF-FT10 a result its Schema refuses is a crash"] },
+  { name: "heard-runs-again", target: "CF-FT15", file: HOST, edits: [["      if (heard !== undefined) {\n        const h = await this.withWire", "      if (false && heard !== undefined) {\n        const h = await this.withWire"]],
+    expect: "a call whose caller heard its end ran again", exact: ["CF-FT15 a call whose caller heard its end does not run again"] },
   { name: "self-test-wrong-target", target: "CF-FT1", file: HOST, edits: NO_WATERMARK, expect: "the duplicate attached", selfTest: true, exact: null }
 ]
 const args = process.argv.slice(2)
