@@ -232,3 +232,17 @@ or not (a liveness failure).
     batch). The message now gives the holds said, ρ and the time. If it
     recurs on the landed build (871eed4f8 or later), it is its own
     ticket at once.
+- 2027-01-01: RL1's asking loop bounded by what it saw committed. In
+  T425-C1's Cluster suite (load 17) `store-law-mutants.mjs` missed
+  mutant `registry-ignored`: RL1 failed, but on the check's 60 s
+  timeout, not its words "once B's scope closed" (kept in
+  `/Users/john/.tmp/agent-459/l457d/cluster-test.log`). The loop RL1's
+  fix added asks until the runner holds the shard, so under the mutant
+  it asked until the limit. It now fails, in its own words, at the
+  second commit of the runner's seen without the shard, its lock row
+  not the runner's (the provider's `acquired` hook, called as each take
+  commits; the first may be of an acquire answered early and committed
+  late). The check was wrong, not the code.
+  - The fail-first is the kept miss above. With the fix, the batch
+    catches `registry-ignored` in its words, failing exactly RL1, and
+    `time-rule-only` as before; RL1 to RL5 passed alone 3 of 3.

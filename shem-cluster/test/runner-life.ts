@@ -62,15 +62,29 @@ const identityAs = (file: string, address: string, pid: number, started: string)
 })
 const shard = (n: number) => ShardId.make("default", n)
 /** `runner`'s storage `s` asked for shard `n` until `runner` holds it: an answer that took it, or its lock row. Each
- *  acquire waits on its own commit up to half an interval, no sleep between; the check's limit ends a wait that never
- *  succeeds, which then says who held the shard last (`last`). */
+ *  acquire waits on its own commit up to half an interval, no sleep between. Not taken by a commit begun after the ask
+ *  did: failed, in `refused`'s words. Acquires are made one at a time, and the first commit seen may be of one begun
+ *  before (answered early, committed late), so it is the second commit of `runner`'s seen without the shard, its lock
+ *  row not `runner`'s, that fails (the provider's `acquired` hook, as each take commits). Under \`registry-ignored\`
+ *  the loop otherwise asked until the check's 60 s limit, a timeout, not its words (ticket 457). */
 let last = ""
-const held = (file: string, s: Effect.Success<ReturnType<typeof storage>>, runner: string, n: number) => Effect.gen(function* () {
-  for (;;) {
-    const took = yield* s.acquire(at(runner), [shard(n)])
-    last = `${runner} asked for default:${n}; held by ${lockOf(file, `default:${n}`) ?? "nobody"}`
-    if (took.map(String).includes(`default:${n}`) || lockOf(file, `default:${n}`) === runner) return
-  }
+const commits = new Map<string, Array<ReadonlyArray<string>>>()
+;(globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] = {
+  ...(globalThis as { [k: symbol]: object | undefined })[Symbol.for("shem/cluster/testing")],
+  acquired: (runner: string, took: ReadonlyArray<string>) => { commits.get(runner)?.push(took) }
+}
+const held = (file: string, s: Effect.Success<ReturnType<typeof storage>>, runner: string, n: number, refused: string) => Effect.gen(function* () {
+  const seen: Array<ReadonlyArray<string>> = []
+  commits.set(runner, seen)
+  try {
+    for (;;) {
+      const took = yield* s.acquire(at(runner), [shard(n)])
+      const holder = lockOf(file, `default:${n}`)
+      last = `${runner} asked for default:${n}; held by ${holder ?? "nobody"}; ${seen.length} commit(s) of ${runner}'s seen: ${seen.map((x) => `[${x.join(",")}]`).join(" ")}`
+      if (took.map(String).includes(`default:${n}`) || holder === runner) return
+      if (seen.filter((x) => !x.includes(`default:${n}`)).length >= 2) assert.fail(`${refused} (${last})`)
+    }
+  } finally { commits.delete(runner) }
 })
 const at = (address: string) => { const [host, port] = address.split(":"); return { host: host!, port: Number(port) } as never }
 const runnerOf = (address: string) => new Runner.Runner({ address: new RunnerAddress.RunnerAddress(at(address) as { host: string; port: number }), groups: ["default"], weight: 1 })
@@ -110,7 +124,7 @@ await check("RL1 two runners in one process: a runner is alive exactly while its
   const b = yield* storage(file, B, bScope)
   // (asked until B holds it: an acquire answers what its commit took within half an interval, the rest at the next
   // acquire, as Effect Cluster asks each interval; one answer alone missed a commit stretched by a busy disk, ticket 457)
-  yield* held(file, b, B, 1)
+  yield* held(file, b, B, 1, "the control: B's acquires committed without its free shard")
   yield* lockAs(file, "default:1", B, 60)
   const first = yield* a.acquire(at(A), [shard(1)])
   yield* Effect.sleep("1 second")
@@ -121,7 +135,7 @@ await check("RL1 two runners in one process: a runner is alive exactly while its
   // (B's scope closed: its lease keeping gone, so B is dead here; its lock row is still B's, past the lease)
   yield* lockAs(file, "default:1", B, 1)
   // (asked until A holds it, as B's was: not taken within the check's limit fails it, naming the holder)
-  yield* held(file, a, A, 1)
+  yield* held(file, a, A, 1, "A did not take B's shard once B's scope closed")
   return "B's shard kept from A while B lived (its lock 60 s old), taken once B's scope closed (its lock 1 s old)"
 }))
 
