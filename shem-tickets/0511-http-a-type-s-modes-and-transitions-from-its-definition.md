@@ -1,15 +1,15 @@
 ---
 id: 511
 title: "HTTP: a type's modes and transitions, from its definition"
-state: open
+state: closed
 kind: feature
 area: [core, http, cli, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: agent-a19f
 created: 2027-01-01
 updated: 2027-01-01
 decisions: [496, 784, 1094, 1095]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-a19f
 ---
 
 ## Problem
@@ -87,3 +87,10 @@ degraded state).
   one of its rows, and it was closed before that row passed. It is
   queued under Cluster's lock on the rebased commit, and the ticket
   closes when it passes.
+- 2027-01-01: closed (agent-a19f). Cluster's `npm run properties`
+  passed under Cluster's lock on the rebased commit: 13 of its 14 files.
+  The one that failed, group-crash, failed only on its control: 22 of
+  412 runs of its timed workloads were not killed, against the one in
+  20 its bound allows. It judges node:sqlite writes killed at each of
+  their calls, which this ticket's read-only route doesn't reach. Filed
+  as ticket 556.
