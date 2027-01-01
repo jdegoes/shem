@@ -4,7 +4,8 @@
 //
 // The server is never the developer's (the main local server, ports 9881/9006/9007 and macOS's default data
 // directory): it runs with ports the OS picks (`--router-port 0`, `--custom-request-port 0`, `--mcp-port 0`, read back
-// from `--ports-file`) and a data directory of its own in a new directory under /private/tmp, made empty (`--clean`).
+// from `--ports-file`) and a data directory of its own in a new directory under the harness's root (os.tmpdir(), or
+// SHEM_GOLEM_TMP: scripts/temp-root.mjs), made empty (`--clean`).
 // Its log goes to `server.log` in that directory, at `-vv` with DEBUG only for the targets the checks read
 // (`SERVER_LOG_FILTER`: Golem's own records of each request's steps, which deploy-check and the pause proofs read,
 // README, Deploy): Golem 1.6.4 writes its log to stderr unbuffered, under a lock (G49), and a full DEBUG log of every
@@ -33,7 +34,7 @@
 // SHEM_GOLEM_KEEP_LOG=<file> keeps a copy of the server's log there first (an absolute file outside the repository,
 // its folder there already: anything else is refused at startup, keep-log.mjs). A run that fails (see `finish`: one that
 // said `not ok`, or whose command exited non-zero, or that a signal stopped) keeps its evidence first, whatever
-// SHEM_GOLEM_KEEP_LOG says, in a folder of its own, /private/tmp/shem-golem-failed/<time>-<pid>: the server's log,
+// SHEM_GOLEM_KEEP_LOG says, in a folder of its own, <the root>/shem-golem-failed/<time>-<pid>: the server's log,
 // gzipped (`server.log.gz`), the checks' progress records (`progress.log`), the machine's load (`load.log`), the server's
 // RSS every 10 s (`rss.log`), and every check's record the run wrote in
 // this app's `golem-temp/` (deploy-check's `deploy-check-<probe>.json`, with each request's times and trace), and says
@@ -87,13 +88,20 @@ import { depsAfter } from "./deps-gate.mjs"
 import { SCRATCH_ENV } from "./scratch-app.mjs"
 import { rssByCheck, rssByCheckLine } from "./rss-curve.mjs"
 import { keepLogRefusal } from "./keep-log.mjs"
+import { tempRoot, tempRootRefusal } from "./temp-root.mjs"
 /** The targets the checks read at DEBUG, the rest at the verbosity's level (`-vv`; G49's workaround). */
 const SERVER_LOG_FILTER = ["golem_worker_service::custom_api::request_handler", "golem_worker_executor::worker::invocation_loop",
   "golem_worker_executor::durable_host::recovery", "golem_worker_executor::worker::lifecycle::stop", "golem_worker_executor::services::rpc::direct",
   "golem_worker_executor::metrics::wasm", "golem_worker_executor::worker::outcome", "golem_common::metrics::api"].map((t) => `${t}=debug`).join(",")
 
 const D = resolve(dirname(fileURLToPath(import.meta.url)), "..")
-const ROOT = "/private/tmp"
+// (the harness's root, os.tmpdir() or SHEM_GOLEM_TMP: temp-root.mjs, ticket 436; a bad override refused before
+// anything starts)
+const ROOT = (() => {
+  const why = tempRootRefusal()
+  if (why !== undefined) { console.error(`golem-server.mjs: ${why}`); process.exit(2) }
+  return tempRoot()
+})()
 const PREFIX = "shem-golem-server-"
 /** When this run began: a check's record written since is this run's. */
 const runStarted = Date.now()
@@ -199,7 +207,7 @@ const skips = []
 /** Where a failed run's evidence is kept: its server's log, compressed, and its checks' progress; the newest runs'
  *  while their total size is within `FAILED_BUDGET` bytes (`SHEM_GOLEM_FAILED_BUDGET_GB`, 5 GB if unset), the newest
  *  always (an earlier one's deleted, and named, as a later one is kept). */
-const FAILED = `${ROOT}/shem-golem-failed`
+const FAILED = join(ROOT, "shem-golem-failed")
 const FAILED_BUDGET = (() => {
   const gb = Number(process.env.SHEM_GOLEM_FAILED_BUDGET_GB ?? 5)
   if (!Number.isFinite(gb) || gb < 0) throw new Error(`SHEM_GOLEM_FAILED_BUDGET_GB: ${process.env.SHEM_GOLEM_FAILED_BUDGET_GB} is not a size in GB`)

@@ -2520,7 +2520,8 @@ never touches the one on the default ports (9881, 9006), which is left
 for manual use. The server runs fresh, `golem -vv server run --clean`,
 with ports Golem picks (`--router-port 0` and the others, read from its
 `--ports-file`), its data directory and log under a new
-`/private/tmp/shem-golem-server-*` directory. Its HTTP API is reached at
+`shem-golem-server-*` directory under the harness's root (below). Its
+HTTP API is reached at
 `shem.localhost:<port>`: the `httpApi` deployment names a `subdomain`,
 and `golem.yaml` includes `golem-server-ports.yaml`, written with the
 server's ports (`localServer`), so that Golem expands it to that port.
@@ -2630,8 +2631,8 @@ part's name before the extension: `golem-server.log` is kept as
 one part keeps the path as given. `node scripts/per-part.mjs
 --keep-logs` prints each part's path (ticket 466, decision 1067).
 A run that fails keeps its evidence without being asked, whatever that
-says, in a folder of its own under
-`/private/tmp/shem-golem-failed/<time>-<pid>/`: before the server's
+says, in a folder of its own under the harness's root,
+`shem-golem-failed/<time>-<pid>/`: before the server's
 directory is deleted, `golem-server.mjs` writes the server's log,
 gzipped, the checks' progress records, and the records its checks wrote
 in `golem-temp/` (deploy-check's, each request's times and its twin's),
@@ -2834,12 +2835,43 @@ chmod 755 $I/bin/golem
 ```
 
 `golem-server.mjs`, `test.sh` and `scripts/parallel.mjs` put a link to
-it first on `PATH` as `golem` (in `/private/tmp/shem-golem-bin-1.6.5`).
+it first on `PATH` as `golem` (in `shem-golem-bin-1.6.5` under the
+harness's root).
 `scripts/golem-version.mjs` refuses a binary that says another version,
 naming both, before any server starts (setup's mutants
 `version-unchecked`, `bin-missing`). The server's data directory and
 ports are `golem-server.mjs`'s own as before: a fresh directory under
-`/private/tmp`, and ports the OS picks.
+the harness's root, and ports the OS picks.
+
+### Where the harness keeps its directories
+
+Every directory the harness makes is under one root
+(`scripts/temp-root.mjs`, ticket 436). By default the root is the OS's
+temporary directory, `os.tmpdir()`: `$TMPDIR`, else `/tmp` on Linux.
+`SHEM_GOLEM_TMP` overrides it with an absolute directory that is there
+already. Any other value is refused before anything starts, and
+`golem-server.mjs` and `parallel.mjs` exit 2 naming it.
+
+Under the root:
+
+- `shem-golem-bin-<version>/golem`: the declared binary's link
+  (`golem-version.mjs`);
+- `shem-golem-server-*`: each throwaway server's data and log, and
+  `shem-golem-failed/<time>-<pid>/`, a failed run's evidence
+  (`golem-server.mjs`);
+- `shem-golem-parallel-*`: a parallel run's builds, clones and logs, and
+  `shem-golem-artifacts-<version>`, Golem's built-in artifacts
+  (`parallel.mjs`);
+- `shem-golem-lockcheck-*` and `shem-keep-log-*`: the checks' stand-ins
+  (`lock-check.mjs`, `keep-log-check.mjs`);
+- `tree-snap-<part>-<pid>.json`: a part's snapshot of the tree
+  (`per-part.mjs`).
+
+The servers listen on TCP ports, and nothing under the root is a Unix
+socket, so a long root, such as macOS's `/var/folders/...`, meets no
+socket path limit. Setup's `scripts/temp-paths.mjs` fails on any file
+of `src/` or `scripts/` that names a fixed temporary directory. Its
+pattern is the one shem-console's guard reads.
 
 Each run looks at the agents it made at its end (`run-agents-seen`;
 `scripts/run-agents.mjs seen`, which `npm run test:parallel`'s property
@@ -3026,7 +3058,8 @@ built-in artifacts (eight `.wasm` files) as it starts. Such a download
 failed twice in a dozen runs, and stopped that server's start ("failed
 while downloading built-in artifact 'typescript_tools'"). So a server
 that runs nothing fetches them once, beside the builds, into
-`/private/tmp/shem-golem-artifacts-<golem version>`, which later runs
+`shem-golem-artifacts-<golem version>` under the harness's root, which
+later runs
 reuse. Every server gets a copy in its data directory
 (`SHEM_GOLEM_ARTIFACTS`, `golem-server.mjs`) and downloads none.
 
@@ -3097,7 +3130,8 @@ The scripts reach a server only through the environment that
 `golem-server.mjs` sets (`scripts/env.mjs`). A script run without it
 fails at once instead of falling back to the main server's ports or
 macOS's default data directory. A run's directory,
-`/private/tmp/shem-golem-parallel-*`, holds the builds, the clones and
+`shem-golem-parallel-*` under the harness's root, holds the builds, the
+clones and
 the logs, and is deleted at the end. On SIGINT, SIGTERM or SIGHUP the
 run stops each server's runner, which stops its command and its server,
 then deletes the directory. A runner still going after 60 s is

@@ -1,7 +1,7 @@
 // keep-log (ticket 403, decision 1034): golem-server.mjs refuses a SHEM_GOLEM_KEEP_LOG that is not an absolute file
 // path outside the repository, before its server starts, quoting the value. Each case runs golem-server.mjs with the
 // value and the command `true`: it must exit 2 with the value (JSON-quoted) in its message, start no server (no new
-// /private/tmp/shem-golem-server-* folder) and write nothing at the path. Cases: `1`, a relative path, a path in the
+// shem-golem-server-* folder under the harness's root, scripts/temp-root.mjs) and write nothing at the path. Cases: `1`, a relative path, a path in the
 // repository, a path through a symlink into the repository, a path out of a temporary folder back into the
 // repository by `..`, a missing parent folder, and a directory. An absolute file in a temporary folder is accepted
 // (`keepLogRefusal` gives nothing; the full suite's runs keep their logs that way).
@@ -20,6 +20,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSyn
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { keepLogRefusal, repoTop } from "./keep-log.mjs"
+import { tempRoot } from "./temp-root.mjs"
 
 const HERE = fileURLToPath(new URL(".", import.meta.url))
 const PKG = join(HERE, "..")
@@ -28,8 +29,10 @@ const top = repoTop()
 let failed = false
 const ok = (name) => console.log(`ok - ${name}`)
 const notOk = (name, why) => { failed = true; console.log(`not ok - ${name}: ${why}`) }
-const servers = () => readdirSync("/private/tmp").filter((n) => n.startsWith("shem-golem-server-")).sort()
-const tmp = mkdtempSync("/private/tmp/shem-keep-log-")
+// (golem-server.mjs's root, where a started server's folder would be: temp-root.mjs, ticket 436)
+const ROOT = tempRoot()
+const servers = () => readdirSync(ROOT).filter((n) => n.startsWith("shem-golem-server-")).sort()
+const tmp = mkdtempSync(join(ROOT, "shem-keep-log-"))
 try {
   const link = join(tmp, "into-repo")
   symlinkSync(join(PKG, "scripts"), link)
@@ -63,12 +66,13 @@ try {
   // top is the folder holding `code/`, and an absolute file outside it is accepted; ticket 481)
   const outsideName = "keep-log outside a checkout: a private copy's top is the folder holding code/, and a file outside it is accepted"
   const outside = (source) => {
-    const base = mkdtempSync("/private/tmp/shem-keep-log-copy-")
+    // (under the harness's root, never a fixed macOS path: ticket 436, decision 989)
+    const base = mkdtempSync(join(ROOT, "shem-keep-log-copy-"))
     try {
       const at = join(base, "code", "shem-golem", "scripts")
       mkdirSync(at, { recursive: true })
       writeFileSync(join(at, "keep-log.mjs"), source)
-      const r = spawnSync(process.execPath, ["--input-type=module", "-e", `import { keepLogRefusal, repoTop } from ${JSON.stringify(join(at, "keep-log.mjs"))}; const top = repoTop(); console.log(JSON.stringify({ top, said: keepLogRefusal(${JSON.stringify(good)}, top) ?? null, inside: keepLogRefusal(${JSON.stringify(join(at, "x.log"))}, top) ?? null }))`], { cwd: "/private/tmp", encoding: "utf8", timeout: 60_000 })
+      const r = spawnSync(process.execPath, ["--input-type=module", "-e", `import { keepLogRefusal, repoTop } from ${JSON.stringify(join(at, "keep-log.mjs"))}; const top = repoTop(); console.log(JSON.stringify({ top, said: keepLogRefusal(${JSON.stringify(good)}, top) ?? null, inside: keepLogRefusal(${JSON.stringify(join(at, "x.log"))}, top) ?? null }))`], { cwd: ROOT, encoding: "utf8", timeout: 60_000 })
       if (r.status !== 0) return `it threw: ${(r.stderr || r.stdout).trim().split("\n").find((l) => /Error|fatal/.test(l)) ?? r.status}`
       const got = JSON.parse(r.stdout.trim())
       if (got.top !== realpathSync(base)) return `its top is ${got.top}, not ${realpathSync(base)}`

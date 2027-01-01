@@ -37,7 +37,7 @@
 // other servers' deploys. Started first under the budget, it is to show whether that holds now; its bounds are not
 // raised.) Golem's
 // built-in artifacts, which each new server downloads as it starts, are fetched once, beside the builds, by a server that
-// runs nothing, kept for later runs (/private/tmp/shem-golem-artifacts-<golem version>), and copied into each server's
+// runs nothing, kept for later runs (<the root>/shem-golem-artifacts-<golem version>), and copied into each server's
 // data directory (golem-server.mjs, SHEM_GOLEM_ARTIFACTS): a download failed twice, and that server never started. Each test.sh share ends with its own sweep of the
 // agents it made (scripts/run-agents.mjs). Servers are started in the order above under a CPU budget (BUDGET, less
 // what the machine's other processes keep busy, `budget`): a server
@@ -52,7 +52,8 @@
 // many checks passed and were skipped (each check's own words are asserted in its file, so a count is all that is
 // summed here). SHEM_GOLEM_SERVERS=<ids> (S10,S11, say) runs only those servers, for a check of them on their own.
 //
-// Clean-up: the run's directory (/private/tmp/shem-golem-parallel-<random>: the builds, the clones, the logs) is deleted
+// Clean-up: the run's directory (<the root>/shem-golem-parallel-<random>, the root os.tmpdir() or SHEM_GOLEM_TMP,
+// scripts/temp-root.mjs: the builds, the clones, the logs) is deleted
 // at its end. SIGINT, SIGTERM or SIGHUP stops every server's runner (SIGTERM to its process group: it stops its command
 // and its server and deletes its directory, scripts/golem-server.mjs), then deletes the run's directory. A run killed so
 // that it cannot do that (SIGKILL) is reaped by the next run, or by --reap: a run directory whose run.json names a
@@ -68,10 +69,17 @@ import { fileURLToPath } from "node:url"
 import { rewrite } from "./build-markers.mjs"
 import { connectBudget } from "../../shem/test/budget.mjs"
 import { pinnedGolem } from "./golem-version.mjs"
+import { tempRoot, tempRootRefusal } from "./temp-root.mjs"
 
 const D = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const CODE = realpathSync(join(D, ".."))
-const ROOT = "/private/tmp", PREFIX = "shem-golem-parallel-", SERVER_PREFIX = "shem-golem-server-"
+// (the harness's root, golem-server.mjs's too: os.tmpdir() or SHEM_GOLEM_TMP, temp-root.mjs, ticket 436)
+const ROOT = (() => {
+  const why = tempRootRefusal()
+  if (why !== undefined) { console.log(`not ok - parallel: ${why}`); process.exit(2) }
+  return tempRoot()
+})()
+const PREFIX = "shem-golem-parallel-", SERVER_PREFIX = "shem-golem-server-"
 /** The CPU budget (the machine's 32 cores, less room for the rest), a server's weight while it starts and deploys, and
  *  the builds' (measured alone, at nice 19, 2026-12-15: a server's start, deploy and stop took 81.9 s of CPU over 17.6 s,
  *  4.7 cores; one `golem build --force-build` 51.1 s over 20.8 s, 2.5 cores, and the run makes three side by side). */

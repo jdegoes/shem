@@ -114,7 +114,8 @@ whether `code/` is green:
   the cores of the budget, at least 65,536 open files (`ulimit -n`) and
   2,048 processes per user, an ephemeral port range starting at 40000 or
   above (the runners' port blocks are 20000 to 39999) with at most half
-  of it in TIME_WAIT, and 40 GiB free under `/private/tmp`. It also
+  of it in TIME_WAIT, and 40 GiB free under Golem's root (the OS's
+  temporary directory, or `$SHEM_GOLEM_TMP`). It also
   fails, naming each one (`code/<pkg>: dependencies not installed (npm
   run reinstall there)`), unless every package a chosen part runs is
   installed, with those its suites type-check against or build with:
@@ -303,10 +304,11 @@ two messages with no order between them may come in either order on a
 loaded machine.
 
 Golem's tests and properties need the `golem` CLI: each run starts a
-fresh Golem server of its own on free ports, under `/private/tmp`, and
-deletes it at the end (`shem-golem/scripts/golem-server.mjs`), leaving
-any server on the default ports alone. A failed run keeps that server's
-log, gzipped, in `/private/tmp/shem-golem-failed/`, the newest within
+fresh Golem server of its own on free ports, under the OS's temporary
+directory (`os.tmpdir()`, or `$SHEM_GOLEM_TMP`, an absolute directory),
+and deletes it at the end (`shem-golem/scripts/golem-server.mjs`),
+leaving any server on the default ports alone. A failed run keeps that
+server's log, gzipped, in `shem-golem-failed/` there, the newest within
 5 GB (`SHEM_GOLEM_FAILED_BUDGET_GB`).
 `npm run test:parallel` there
 runs its `npm test` and its three property suites at once, on about ten

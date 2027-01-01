@@ -6,15 +6,16 @@ import { join, relative } from "node:path"
 import { assert, describe, it } from "@effect/vitest"
 // @ts-expect-error (a plain .mjs module, no types)
 import { ciSkip, keptDir } from "../golem/where.mjs"
+// (the pattern shared with shem-golem's own guard, ticket 436: one copy, there)
+// @ts-expect-error (a plain .mjs module, no types)
+import { fixedTemps as fixedIn } from "../../../shem-golem/scripts/temp-paths.mjs"
 
 const root = join(import.meta.dirname, "..", "..")
 // (built from parts, so this file does not name them itself)
 const TMP = "tmp"
-const FIXED = new RegExp(`/private/${TMP}\\b|["'\`]/${TMP}(?:/|["'\`])`)
 
 /** The `file:line: text` of each line in `files` (path, text) naming a fixed temporary directory. */
-export const fixedTemps = (files: ReadonlyArray<readonly [string, string]>): ReadonlyArray<string> =>
-  files.flatMap(([f, text]) => text.split("\n").flatMap((line, i) => FIXED.test(line) ? [`${f}:${i + 1}: ${line.trim()}`] : []))
+export const fixedTemps = (files: ReadonlyArray<readonly [string, string]>): ReadonlyArray<string> => fixedIn(files)
 
 const files = (dir: string): ReadonlyArray<string> => readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) =>
   e.isDirectory() ? (e.name === "node_modules" ? [] : files(join(dir, e.name)))

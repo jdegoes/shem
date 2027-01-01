@@ -3,7 +3,8 @@
 // The binary is GOLEM_BIN when set, else ~/.tmp/shem-golem-<GOLEM_VERSION>/bin/golem (Shem's own install: the release
 // binary behind a wrapper giving it a CLI config directory of its own, never ~/.golem or ~/.local/bin's `golem`);
 // `<bin> --version` must say that version, or the run is refused, naming both. golem-server.mjs and test.sh put the binary first on
-// PATH as `golem` (a link in SHIM_DIR, made here), so every script and Golem CLI call a run makes uses it.
+// PATH as `golem` (a link in shimDir(), made here, under the harness's root: temp-root.mjs, ticket 436), so every script
+// and Golem CLI call a run makes uses it.
 // - golem-version: the binary found and its version the declared one;
 // Mutants (`--mutants`): `version-unchecked`, golem-server.mjs given a binary that says another version (GOLEM_BIN, a
 // stand-in answering another version) must refuse before starting a server, naming both versions; `bin-missing`, a
@@ -15,11 +16,12 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { GOLEM_VERSION } from "./env.mjs"
+import { tempRoot, tempRootRefusal } from "./temp-root.mjs"
 
 /** The binary the declared version is run from. */
 export const golemBin = (env = process.env) => env.GOLEM_BIN || join(homedir(), ".tmp", `shem-golem-${GOLEM_VERSION}`, "bin", "golem")
-/** Where the link `golem` to that binary is kept, one per version. */
-export const SHIM_DIR = `/private/tmp/shem-golem-bin-${GOLEM_VERSION}`
+/** Where the link `golem` to that binary is kept, one per version, under the harness's root (temp-root.mjs). */
+export const shimDir = (env = process.env) => join(tempRoot(env), `shem-golem-bin-${GOLEM_VERSION}`)
 
 /** Why `bin` is not the declared Golem, or undefined. */
 export const versionRefusal = (bin) => {
@@ -32,12 +34,15 @@ export const versionRefusal = (bin) => {
   return /^golem\S* /.test(said) && said.split(/\s+/).at(-1) === GOLEM_VERSION ? undefined : `${bin} says "${said}", the repository declares golem ${GOLEM_VERSION} (env.mjs's GOLEM_VERSION)`
 }
 
-/** The declared Golem, checked, linked as SHIM_DIR/golem; or its refusal. */
+/** The declared Golem, checked, linked as shimDir()/golem; or its refusal. */
 export const pinnedGolem = (env = process.env) => {
+  const rootWhy = tempRootRefusal(env)
+  if (rootWhy !== undefined) return { refusal: rootWhy }
   const bin = golemBin(env)
   const why = versionRefusal(bin)
   if (why !== undefined) return { refusal: why }
   // (the link made anew beside and renamed into place, so a concurrent run never sees it missing)
+  const SHIM_DIR = shimDir(env)
   mkdirSync(SHIM_DIR, { recursive: true })
   const link = join(SHIM_DIR, "golem")
   let current

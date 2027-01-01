@@ -6,7 +6,7 @@
 //
 // - **Limits first.** It fails before anything runs unless the machine has the cores of the budget, enough open files
 //   and processes per user, an ephemeral port range clear of the runners' port blocks (20000 to 39999) with few ports
-//   in TIME_WAIT, and free disk under /private/tmp (LIMITS below).
+//   in TIME_WAIT, and free disk under Golem's root, os.tmpdir() or SHEM_GOLEM_TMP (LIMITS below).
 // - **Builds once, core first.** It holds each package's test lock (shem/test/lock.mjs) for the whole run, builds core
 //   (`npm run build`), then starts Golem's run, which builds its own apps and refreshes its copy of core (its setup
 //   part), and builds Cluster (`npm run reinstall`, `npm run build`) and Cloudflare (`npm run reinstall`, typecheck,
@@ -45,6 +45,8 @@ import { acquire } from "./shem/test/lock.mjs"
 import { connectBudget, serveBudget } from "./shem/test/budget.mjs"
 import { remove } from "./shem/test/remove.mjs"
 import { lowestPriority } from "./shem/test/priority.mjs"
+// (Golem's root, where its servers and its run's folder go: os.tmpdir() or SHEM_GOLEM_TMP, ticket 436)
+import { tempRoot } from "./shem-golem/scripts/temp-root.mjs"
 
 const CODE = dirname(fileURLToPath(import.meta.url))
 const RUNNERS = ["shem", "shem-cluster", "shem-cloudflare"]
@@ -73,7 +75,8 @@ const LIMITS = {
   portsFirst: 40000,
   // (of the ephemeral range, at most this share in TIME_WAIT when the run starts)
   timeWaitShare: 0.5,
-  // (free under /private/tmp, where Golem's ten servers keep their data and logs, and the runs' folders go)
+  // (free under Golem's root, os.tmpdir() or SHEM_GOLEM_TMP, where its ten servers keep their data and logs, and the
+  //  runs' folders go)
   diskGiB: 40
 }
 const args = process.argv.slice(2)
@@ -123,12 +126,13 @@ const openFiles = Number(sh("ulimit -n")) || 0
 const procs = Number(sh("sysctl -n kern.maxprocperuid")) || 0
 const portFirst = Number(sh("sysctl -n net.inet.ip.portrange.first")) || 0, portLast = Number(sh("sysctl -n net.inet.ip.portrange.last")) || 0
 const timeWait = sh("netstat -an -p tcp").split("\n").filter((l) => l.includes("TIME_WAIT")).length
-const disk = (() => { const s = statfsSync("/private/tmp"); return s.bavail * s.bsize / 2 ** 30 })()
+const GOLEM_ROOT = tempRoot()
+const disk = (() => { const s = statfsSync(GOLEM_ROOT); return s.bavail * s.bsize / 2 ** 30 })()
 if (openFiles < LIMITS.openFiles) problems.push(`open files ${openFiles} (ulimit -n), at least ${LIMITS.openFiles}`)
 if (procs < LIMITS.processesPerUser) problems.push(`processes per user ${procs} (kern.maxprocperuid), at least ${LIMITS.processesPerUser}`)
 if (portFirst < LIMITS.portsFirst) problems.push(`the ephemeral ports start at ${portFirst} (net.inet.ip.portrange.first), inside the runners' blocks; at least ${LIMITS.portsFirst}`)
 if (timeWait > (portLast - portFirst + 1) * LIMITS.timeWaitShare) problems.push(`${timeWait} ports in TIME_WAIT, more than ${LIMITS.timeWaitShare * 100}% of the ephemeral range ${portFirst}-${portLast}`)
-if (disk < LIMITS.diskGiB) problems.push(`${disk.toFixed(0)} GiB free under /private/tmp, at least ${LIMITS.diskGiB}`)
+if (disk < LIMITS.diskGiB) problems.push(`${disk.toFixed(0)} GiB free under ${GOLEM_ROOT}, at least ${LIMITS.diskGiB}`)
 // (the dependencies of every package a chosen part runs, and of those its suites type-check against: core's type suites
 // compile the providers' sources, Golem's build borrows Cloudflare's esbuild, every provider holds a copy of core. A
 // package not installed failed deep in a run, a type suite with "Cannot find module", `npm test` with "tsc: command not
@@ -275,10 +279,10 @@ for (const name of existsSync(runDir) ? readdirSync(runDir) : []) {
 const golemRun = /^# parallel: run (\/\S+)/m.exec(results.get(GOLEM)?.text ?? (existsSync(logOf(GOLEM)) ? readFileSync(logOf(GOLEM), "utf8") : ""))?.[1]
 if (golemRun !== undefined) {
   if (existsSync(golemRun)) left.push(`Golem's run directory ${golemRun}`)
-  for (const n of readdirSync("/private/tmp").filter((n) => n.startsWith("shem-golem-server-"))) {
+  for (const n of readdirSync(GOLEM_ROOT).filter((n) => n.startsWith("shem-golem-server-"))) {
     let owner
-    try { owner = readFileSync(join("/private/tmp", n, "owner"), "utf8") } catch {}
-    if (owner === golemRun) left.push(`Golem's server directory /private/tmp/${n}`)
+    try { owner = readFileSync(join(GOLEM_ROOT, n, "owner"), "utf8") } catch {}
+    if (owner === golemRun) left.push(`Golem's server directory ${join(GOLEM_ROOT, n)}`)
   }
 }
 const procs2 = spawnSync("ps", ["-A", "-E", "-ww", "-o", "pid=,command="], { encoding: "utf8", maxBuffer: 1 << 28 }).stdout.split("\n")

@@ -94,6 +94,9 @@ if part setup; then
   node scripts/rss-curve.mjs --mutants || exit 1
   # (and its version gate's mutants: golem-server.mjs given a binary of another version, or none, refuses to start)
   node scripts/golem-version.mjs --mutants || exit 1
+  # (no file of src/ or scripts/ names a fixed temporary directory: the harness's root is os.tmpdir() or SHEM_GOLEM_TMP,
+  # scripts/temp-root.mjs, ticket 436; with its planted lines)
+  node scripts/temp-paths.mjs || exit 1
   # (a failed run keeps what its checks wrote to SHEM_GOLEM_EVIDENCE, scripts/evidence.mjs; mutant `evidence-not-kept`)
   node scripts/evidence-check.mjs || exit 1
   # (what a server that stopped answering is doing, captured before it is stopped, ticket 327: its check and mutant)

@@ -20,6 +20,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import "./env.mjs"
 import { pinnedGolem } from "./golem-version.mjs"
+import { tempRoot } from "./temp-root.mjs"
 import { keepLogOfPart } from "./keep-log.mjs"
 
 const D = join(dirname(fileURLToPath(import.meta.url)), "..")
@@ -68,7 +69,8 @@ for (const part of parts) {
     // (every server part judged by what it left of code/, the package and its siblings: a snapshot before it and the
     // same after, scripts/tree-copy-check.mjs; a part that wrote the tree fails by name, whatever its checks said.
     // window8's guard part rewrote the tree's golem.yaml unseen, as only the deploy parts were snapshotted, ticket 32)
-    const snap = join(process.env.TMPDIR ?? "/tmp", `tree-snap-${part}-${process.pid}.json`)
+    // (under the harness's root, os.tmpdir() or SHEM_GOLEM_TMP, never a fixed path: temp-root.mjs, ticket 436)
+    const snap = join(tempRoot(), `tree-snap-${part}-${process.pid}.json`)
     const snapped = await run("node", ["scripts/tree-copy-check.mjs", "--snap", snap])
     code = await run("node", ["scripts/golem-server.mjs", ...(part === "old" ? [] : ["--prebuilt"]), ...(part === "pool" ? ["--restartable"] : []), "--", "bash", "test.sh"], partEnv(part))
     const same = snapped === 0 ? await run("node", ["scripts/tree-copy-check.mjs", "--same", snap, `part ${part}`]) : snapped

@@ -1243,7 +1243,9 @@ says which.
 
 The provider's tests run on throwaway Golem servers, never on one on
 the default ports. Each server runs fresh on ports the OS picks, under
-`/private/tmp`, and is deleted at the end. A script run without a
+the OS's temporary directory, and is deleted at the end. Set
+`SHEM_GOLEM_TMP` to an absolute directory to keep the harness's
+directories elsewhere. A script run without a
 server's address in its environment fails instead of reaching the
 default server.
 

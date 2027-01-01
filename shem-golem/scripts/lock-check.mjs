@@ -1,7 +1,7 @@
 // This package copies Shem (code/shem) only under Shem's lock (code/shem/test/lock.mjs), as every package does: a
 // reinstall (package.json's `reinstall`, which test.sh's setup and scripts/golem-server.mjs --deploy run) and the
 // ordering copy's install and build (scripts/ordering-copy.mjs) fail loudly while Shem is being built, or when it has no
-// dist/, and copy nothing. Checked on a stand-in layout under /private/tmp (deleted at the end), never on code/shem
+// dist/, and copy nothing. Checked on a stand-in layout under the harness's root (deleted at the end), never on code/shem
 // itself, whose lock a real build or test may hold: this app's package.json, scripts and sources beside a stand-in
 // Shem with the real lock.mjs, its node_modules/shem a marker that must survive.
 //   node scripts/lock-check.mjs        (test.sh's setup part runs it)
@@ -9,9 +9,11 @@ import { spawn, spawnSync } from "node:child_process"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { tempRoot } from "./temp-root.mjs"
 
 const D = resolve(dirname(fileURLToPath(import.meta.url)), "..")
-const ROOT = "/private/tmp", PREFIX = "shem-golem-lockcheck-"
+// (under the harness's root, os.tmpdir() or SHEM_GOLEM_TMP: temp-root.mjs, ticket 436)
+const ROOT = tempRoot(), PREFIX = "shem-golem-lockcheck-"
 const T = mkdtempSync(join(ROOT, PREFIX))
 const app = join(T, "shem-golem"), core = join(T, "shem")
 let failed = false

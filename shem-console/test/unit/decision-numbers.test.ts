@@ -16,7 +16,8 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   { from: 960, to: 969, branch: "console-tui-host", tickets: [336, 337, 338, 339, 340, 394] },
   { from: 970, to: 971, branch: "console-web-frame", tickets: [195, 198] },
   { from: 974, to: 979, branch: "console-tui-list", tickets: [345] },
-  { from: 980, to: 989, branch: "console-web-connect", tickets: [197] },
+  // (436, shem-golem's one temp root, came to this block's agent: decision 989)
+  { from: 980, to: 989, branch: "console-web-connect", tickets: [197, 436] },
   { from: 990, to: 999, branch: "console-core-live", tickets: [275] },
   { from: 1000, to: 1009, branch: "shem-404", tickets: [404] },
   { from: 1010, to: 1019, branch: "console-web-list", tickets: [200] },
@@ -86,7 +87,7 @@ describe("decision numbers (decision 951)", () => {
     assert.deepStrictEqual(decisionProblems([entry(950, "ticket 195."), entry(950, "ticket 336.")].join("\n")),
       ["decision 950: 2 headings share the number"])
     assert.deepStrictEqual(decisionProblems(entry(985, "ticket 336's host.")),
-      ["decision 985: in console-web-connect's block (980 to 989) but names none of its tickets (197)"])
+      ["decision 985: in console-web-connect's block (980 to 989) but names none of its tickets (197, 436)"])
     assert.deepStrictEqual(decisionProblems(entry(1001, "#404: init on create.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1012, "ticket 200's saved views.")), [])
     assert.deepStrictEqual(decisionProblems(entry(972, "tickets 407 and 408.")), [], "972 and 973 are no block since decision 954")
