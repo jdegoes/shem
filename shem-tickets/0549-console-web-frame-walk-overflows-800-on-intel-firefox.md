@@ -137,3 +137,25 @@ on every runner, and a failure names the widest element.
   be checked after the font probe: does dialog-frame's local case spend
   its 180 s in one wait, or across every step? Ticket 548's bounded
   waits, once landed, name the step.
+- 2027-01-01: the delayed-font probe, on main b2262f346 (scratch patches
+  to `walk.ts`, not committed: `/fonts/` held back through
+  `context.route`, and each key timed). Late fonts are ruled out for
+  the overflow:
+  - The 800 path (1280, narrow, agent open and closed, fonts ready,
+    and 500 ms after), with fonts held 0, 2, 6 and 12 s, in Firefox and
+    in Chromium: scrollWidth 800 at every 800 reading (1280 at 1280),
+    before and after the faces loaded.
+  - dialog-frame's "local: ... Enter sends once", in Firefox: 32 s with
+    fonts not held, 31 s with them held 6 s, and 128 s with them held
+    6 s under `taskpolicy -b` (background priority). It passed each
+    time.
+  - Its 23 keys, in ms (key, settle, the after-key check `state()`,
+    axe): not held 81, 2879, 16478, 709; held 6 s 89, 2889, 16076,
+    634; at background priority 372, 11159, 77647, 2133. The time is
+    spread over every key, about 700 ms each in the after-key check, not
+    one wait. At background priority it takes 128 s of the case's 180 s.
+  - `overflowOf` named `footer.statusbar` at every reading. The status
+    bar clips its own overflow (`overflow: hidden`), so nothing in it
+    adds to the page's scrollWidth. That is a flaw: on CI it could name
+    a clipped element and miss the one widening the page. Part 2 fixes
+    it first.
