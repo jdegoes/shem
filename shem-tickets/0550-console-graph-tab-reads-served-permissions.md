@@ -57,3 +57,7 @@ wakes no actor (decision 1181, provisional).
 
 - 2027-01-01: filed by the console lead when ticket 512 landed (main
   02d5ed261), as the coordinator asked, in the shape of ticket 543.
+- 2027-01-01: Shem 512 is closed on main 275a6822f, with Golem's live
+  rows passing (main-18, via the coordinator). So the integration case
+  runs against live Golem through the package's throwaway server, not
+  only the stub. The stub stays, for the 501 and empty-list cases.

@@ -60,3 +60,7 @@ no actor. The CLI is `shem modes <actor> [--json]` (decisions 1094 and
 - 2027-01-01: filed by the console lead when ticket 511 landed (main
   b426de604), as the coordinator asked. It unblocks 207's use cases 24
   and 25.
+- 2027-01-01: Shem 511 is on main but stays open until its Cluster
+  properties pass (main-18, via the coordinator). So a case must cover
+  the "not served" path on Cluster (the 501 with its `instead`), beside
+  the served one.

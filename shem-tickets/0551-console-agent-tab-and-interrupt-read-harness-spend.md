@@ -61,3 +61,8 @@ not shown (decision 1182, provisional).
 
 - 2027-01-01: filed by the console lead when ticket 513 landed (main
   83cda5fa4), as the coordinator asked, in the shape of ticket 543.
+- 2027-01-01: Shem 513 is closed on main 275a6822f, with Golem's live
+  rows passing (main-18, via the coordinator). So the integration case
+  runs against a live Golem loop harness through the package's
+  throwaway server, if the sample apps have one, not only the stub. The
+  stub stays, for the idle, two-prompt and no-`spend` cases.
