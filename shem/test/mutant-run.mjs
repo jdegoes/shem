@@ -46,6 +46,9 @@
 //   mutant is judged by its words, reported "recorded, not exact", and the set its run failed is printed on a `#` line
 //   to paste into it, and the batch exits 1, so a recording run never passes; the landing pastes the set in its
 //   commit. `node test/mutant-run.mjs --record <logDir> <mutant>` prints that line again from a batch's kept logs.
+//   `--check-sets` checks that rule alone, nothing copied or run. A batch with a runner of its own keeps the same rule
+//   through `exactSetsOrExit` at its start and `judge`, `end` in its run (ticket 480), so every batch in `code/` is
+//   judged by exact sets; Golem's three, which judge sets of their own, are exempt only until ticket 481 records theirs.
 // - Each run in a process group of its own (test/group-run.mjs, ticket 178): at its timeout and at its end the whole
 //   group is killed with `SIGKILL`, so nothing it started outlives it (before, a timeout killed only the process
 //   started, and a mutant's child runner and its stopped lock holder ran on, orphaned). A descendant that left the
@@ -178,7 +181,44 @@ const failedSet = (controlOut, runOut) => {
   const passed = names(runOut, "ok - ")
   return [...new Set([...[...names(controlOut, "ok - ")].filter((n) => !passed.has(n)), ...names(runOut, "not ok - ")])].sort()
 }
-const pasteLine = (name, set, logDir, title) => `# ${title === undefined ? "" : `${title} mutant `}${name}: paste into its batch's exact: ${JSON.stringify(name)}: ${JSON.stringify(set)}, (from ${logDir})`
+const pasteLine = (name, set, logDir, title) => `# ${title === undefined ? "" : `${title} mutant `}${name}: paste into its batch's exact: ${JSON.stringify(name)}: ${JSON.stringify(set)},${logDir === undefined ? "" : ` (from ${logDir})`}`
+
+/**
+ * The exact-set rule (ticket 171; decision 1075, ticket 479), shared by `runBatch` and the batches with runners of
+ * their own (ticket 480). `mutants`: [{ name, selfTest?, exact? }]; `exact`: { <mutant>: [check, ...] }, the batch's.
+ * A batch in which a mutant other than a self-test has no set is refused, each such mutant named (`refused`), unless
+ * `--record-sets`: then each is judged by its words, its set printed to paste, and `end()` says the batch fails.
+ * `--check-sets` (`only`): the rule alone, nothing run. `judge(m, controlOut, runOut, logDir)`, for a mutant caught in
+ * its words: `{ wrong, note, paste? }`, `note` to follow the caught line (", failing exactly ..."), `wrong` when its run
+ * failed other than its set, `paste` the line to paste where its set is not as on record.
+ */
+export const exactSets = ({ title, mutants, exact }) => {
+  const recording = process.argv.includes("--record-sets")
+  const setOf = (m) => m.exact ?? exact?.[m.name]
+  const unrecorded = mutants.filter((m) => !m.selfTest && !Array.isArray(setOf(m))).map((m) => m.name)
+  const refused = unrecorded.length > 0 && !recording
+  if (refused) for (const name of unrecorded) console.log(`not ok - ${title}: HARNESS ERROR, mutant ${name} has no exact set on record (ticket 479): run the batch with --record-sets and paste the set it prints`)
+  const only = !refused && process.argv.includes("--check-sets")
+  if (only) console.log(`${unrecorded.length === 0 ? "ok" : "not ok"} - ${title}: ${unrecorded.length === 0 ? "each of its mutants but its self-tests has its exact set on record" : `no exact set on record for ${unrecorded.join(", ")}`}`)
+  const judge = (m, controlOut, runOut, logDir) => {
+    const set = failedSet(controlOut, runOut), want = setOf(m)
+    if (!Array.isArray(want)) return { wrong: false, note: " (recorded, not exact: no set was on record)", paste: pasteLine(m.name, set, logDir, title) }
+    const missing = want.filter((c) => !set.includes(c)), outside = set.filter((c) => !want.includes(c))
+    if (missing.length === 0 && outside.length === 0) return { wrong: false, note: `, failing exactly ${want.join(", ")}` }
+    return { wrong: true, note: `, but not failing exactly its set: missing ${missing.join("; ") || "none"}; outside it ${outside.join("; ") || "none"}`, paste: pasteLine(m.name, set, logDir, title) }
+  }
+  // (--record-sets: the sets printed are to paste; the run judged words alone for those mutants, so it does not pass)
+  const end = () => unrecorded.length === 0 ? undefined : `not ok - ${title}: recorded, not exact: ${unrecorded.join(", ")}; paste the sets printed above (ticket 479)`
+  return { refused, only, judge, end }
+}
+/** `exactSets` for a batch with a runner of its own (ticket 480), at its start: a refused batch exits 2, and under
+ *  `--check-sets` it exits there, 0 or 1; otherwise the rule's `judge` and `end` for its run. */
+export const exactSetsOrExit = (options) => {
+  const sets = exactSets(options)
+  if (sets.refused) process.exit(2)
+  if (sets.only) process.exit(sets.end() === undefined ? 0 : 1)
+  return sets
+}
 
 /** `edits` (`[from, to]` each) made to `text` in order, as a run makes them: `{ text }`, or `{ why }` for the first that
  *  is not found exactly once ("not found", or "found N times", with its text's start). */
@@ -256,13 +296,10 @@ export const runBatch = (options) => {
   if (misshaped.length > 0) return 2
   // (every mutant but a self-test has its exact set on record, ticket 479: a batch without one judged words alone
   // and exited 0, and six batches landed so. Refused in every mode, naming each mutant, unless `--record-sets`: the
-  // run that records a new mutant's set, which prints it to paste and never passes)
-  const recording = process.argv.includes("--record-sets")
-  const unrecorded = mutants.filter((m) => !m.selfTest && !Array.isArray(m.exact ?? options.exact?.[m.name])).map((m) => m.name)
-  if (unrecorded.length > 0 && !recording) {
-    for (const name of unrecorded) console.log(`not ok - ${title}: HARNESS ERROR, mutant ${name} has no exact set on record (ticket 479): run the batch with --record-sets and paste the set it prints`)
-    return 2
-  }
+  // run that records a new mutant's set, which prints it to paste and never passes. `--check-sets`: that rule alone)
+  const sets = exactSets({ title, mutants, exact: options.exact })
+  if (sets.refused) return 2
+  if (sets.only) return sets.end() === undefined ? 0 : 1
   // (--check or --check-expect: only these checks, nothing copied or run)
   if (process.argv.includes("--check") || process.argv.includes("--check-expect")) {
     console.log(`ok - ${title}: the check-name matcher keeps its cases, and each of ${mutants.length} mutants' expectations can match its check's judged words`)
@@ -370,17 +407,17 @@ export const runBatch = (options) => {
     const prev = before.get(m.target)
     if (t.style === "seq" && prev !== undefined && !r.okLines.includes(prev)) { code = 1; say(`not ok - ${title} mutant ${m.name}: HARNESS ERROR, the file ended before ${t.check} ran (${prev} did not pass): ${r.cause.slice(0, 300)}`); continue }
     if (r.cause.includes(m.expect)) {
-      const set = failedSet(controlOut.get(m.target), r.stdout)
-      const exact = m.exact ?? options.exact?.[m.name]
-      if (!Array.isArray(exact)) { say(`ok - ${title} mutant ${m.name} caught by ${t.check}: "${m.expect}" (recorded, not exact: no set was on record)`); say(pasteLine(m.name, set, logDir, title)); continue }
-      const missing = exact.filter((c) => !set.includes(c)), outside = set.filter((c) => !exact.includes(c))
-      if (missing.length === 0 && outside.length === 0) { say(`ok - ${title} mutant ${m.name} caught by ${t.check}: "${m.expect}", failing exactly ${exact.join(", ")}`); continue }
-      code = 1; say(`not ok - ${title} mutant ${m.name}: caught by ${t.check}, but not failing exactly its set: missing ${missing.join("; ") || "none"}; outside it ${outside.join("; ") || "none"}`); say(pasteLine(m.name, set, logDir, title)); continue
+      const j = sets.judge(m, controlOut.get(m.target), r.stdout, logDir)
+      if (j.wrong) { code = 1; say(`not ok - ${title} mutant ${m.name}: caught by ${t.check}${j.note}`) }
+      else say(`ok - ${title} mutant ${m.name} caught by ${t.check}: "${m.expect}"${j.note}`)
+      if (j.paste !== undefined) say(j.paste)
+      continue
     }
     code = 1; say(`not ok - ${title} mutant ${m.name}: not caught by "${m.expect}", ${t.check} failed otherwise: ${r.cause.slice(0, 400)}`)
   }
   // (--record-sets: the sets printed are to paste; the run judged words alone for those mutants, so it does not pass)
-  if (unrecorded.length > 0) { code = Math.max(code, 1); say(`not ok - ${title}: recorded, not exact: ${unrecorded.join(", ")}; paste the sets printed above (ticket 479)`) }
+  const unset = sets.end()
+  if (unset !== undefined) { code = Math.max(code, 1); say(unset) }
   return finish(code)
 }
 

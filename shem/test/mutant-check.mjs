@@ -124,15 +124,42 @@ try {
     rec.code === 1 && rec.lines.some((l) => l.startsWith("ok - toy-unrecorded mutant v3 caught by T1 values") && l.includes("recorded, not exact")) && rec.lines.some((l) => l.startsWith('# toy-unrecorded mutant v3: paste into its batch\'s exact: "v3": ["T1 values"]'))
       && rec.lines.some((l) => l.startsWith("ok - toy-unrecorded mutant v2 caught by T1 values") && l.includes("failing exactly T1 values")) && rec.lines.some((l) => l.startsWith("not ok - toy-unrecorded: recorded, not exact: v3;")),
     `exit ${rec.code}: ${rec.lines.join(" | ")}`)
+  // (a batch with a runner of its own, ticket 480: exactSets, the rule runBatch keeps, judged on given outputs)
+  const ownToy = async (runnerDir, argv) => {
+    const { exactSets: es } = await import(pathToFileURL(join(runnerDir, "mutant-run.mjs")).href)
+    const lines = [], log = console.log, saved = process.argv
+    try {
+      process.argv = [saved[0], saved[1], ...argv]
+      console.log = (l) => { lines.push(String(l)) }
+      const sets = es({ title: "own-toy", mutants: [{ name: "a" }, { name: "b", exact: ["C2"] }, { name: "s", selfTest: true }], exact: { a: ["C1"] } })
+      const none = es({ title: "own-none", mutants: [{ name: "n" }], exact: {} })
+      const control = "ok - C1: one\nok - C2: two\nok - C3: three\n"
+      return { refused: none.refused, only: none.only, toyOnly: sets.only, lines, a: sets.judge({ name: "a" }, control, "not ok - C1: broke\nok - C2: two\nok - C3: three\n"),
+        aWide: sets.judge({ name: "a" }, control, "not ok - C1: broke\nok - C2: two\n"), none: none.judge({ name: "n" }, control, "not ok - C3: x\n"), end: none.end(), endA: sets.end() }
+    } finally { console.log = log; process.argv = saved }
+  }
+  const o = await ownToy(here, [])
+  check("a batch with a runner of its own is refused through exactSets, naming the batch and its mutant without a set",
+    o.refused === true && o.lines.some((l) => l.startsWith("not ok - own-none: HARNESS ERROR, mutant n has no exact set on record")) && !o.lines.some((l) => l.includes("own-toy")), JSON.stringify(o))
+  check("its judge: a run failing exactly its set is exact; one failing a check outside it is wrong, with the set to paste",
+    o.a.wrong === false && o.a.note === ", failing exactly C1" && o.aWide.wrong === true && o.aWide.note.includes("outside it C3") && o.aWide.paste?.includes('"a": ["C1","C3"]') && o.endA === undefined, JSON.stringify(o))
+  const oc = await ownToy(here, ["--check-sets"])
+  check("--check-sets: the rule alone, a batch with every set passing it and one without refused",
+    oc.toyOnly === true && oc.lines.includes("ok - own-toy: each of its mutants but its self-tests has its exact set on record") && oc.refused === true && oc.only === false, JSON.stringify(oc))
+  const orec = await ownToy(here, ["--record-sets"])
+  check("--record-sets: the mutant without a set is judged by its words, its set printed to paste, and end() fails the batch",
+    orec.refused === false && orec.none.wrong === false && orec.none.note.includes("recorded, not exact") && orec.none.paste?.includes('"n": ["C1","C2","C3"]') && orec.end?.startsWith("not ok - own-none: recorded, not exact: n;"), JSON.stringify(orec))
   const M = mkdtempSync(join(tmpdir(), "shem-mutant-unrecorded-runner-"))
   try {
-    const made = applied(readFileSync(join(here, "mutant-run.mjs"), "utf8"), [["  if (unrecorded.length > 0 && !recording) {", "  if (false) {"]])
+    const made = applied(readFileSync(join(here, "mutant-run.mjs"), "utf8"), [["  const refused = unrecorded.length > 0 && !recording", "  const refused = false"]])
     if (made.why !== undefined) check("mutant drops-the-refusal applies", false, made.why)
     else {
       writeFileSync(join(M, "mutant-run.mjs"), made.text)
       writeFileSync(join(M, "group-run.mjs"), readFileSync(join(here, "group-run.mjs"), "utf8"))
       const mut = await toy(M, ["--check-expect"])
       check("mutant drops-the-refusal caught: the batch without a set passes --check-expect", !refused(mut) && mut.code === 0, `exit ${mut.code}: ${mut.lines.join(" | ")}`)
+      const own = await ownToy(M, [])
+      check("mutant drops-the-refusal caught: a batch with a runner of its own, without a set, is not refused", !own.refused, JSON.stringify(own))
     }
   } finally { rmSync(M, { recursive: true, force: true }) }
 }
@@ -311,24 +338,32 @@ for (const p of readdirSync(code)) {
     for (const f of readdirSync(d)) if (f.endsWith("-mutants.mjs")) batches.push(join(p, dir, f))
   }
 }
-/** A batch's findings: empty when it answers `--check` through the shared check and counts no edit itself. */
-const findings = (text) => [
+// (Golem's three batches judge exact sets of their own and accept null until ticket 481 records their sets: the one
+// exemption from the rule, ending when 481 closes, coordinator 2026-12-31)
+const EXEMPT_481 = ["shem-golem/scripts/crash-report-mutants.mjs", "shem-golem/scripts/input-bound-mutants.mjs", "shem-golem/scripts/receipt-retention-mutants.mjs"]
+/** A batch's findings: empty when it answers `--check` through the shared check, keeps the exact-set rule (runBatch,
+ *  or exactSetsOrExit: ticket 480) and counts no edit itself. */
+const findings = (text, exempt = false) => [
   ...(/\brunBatch\(/.test(text) || /\bcheckEdits\(/.test(text) ? [] : ["it answers --check through neither runBatch nor checkEdits"]),
+  ...(exempt || /\brunBatch\(/.test(text) || /\bexactSetsOrExit\(/.test(text) ? [] : ["it keeps the exact-set rule through neither runBatch nor exactSetsOrExit (ticket 480)"]),
   ...(/\.split\(from\)|\.indexOf\(from[,)]/.test(text) ? ["it counts an edit itself (.split(from) or .indexOf(from)"] : [])
 ]
-const scanned = batches.map((b) => [b, findings(readFileSync(join(code, b), "utf8"))])
+const scanned = batches.map((b) => [b, findings(readFileSync(join(code, b), "utf8"), EXEMPT_481.includes(b))])
 check(`every mutant batch in code/ (${batches.length}) answers --check through the shared check and counts no edit itself`, batches.length > 0 && scanned.every(([, f]) => f.length === 0),
   scanned.filter(([, f]) => f.length > 0).map(([b, f]) => `${b}: ${f.join("; ")}`).join("\n  "))
-check("the scan flags a batch with neither runBatch nor checkEdits", findings("const mutants = []\n").length === 1)
+check("the scan flags a batch with neither runBatch nor checkEdits", findings("exactSetsOrExit(x)\nconst mutants = []\n").length === 1)
+check("the scan flags a batch with a runner of its own that keeps no exact-set rule (ticket 480)", findings("checkEdits(x)\nconst mutants = []\n").length === 1)
+check("the exemption is Golem's three batches alone, each in code/ (ticket 481)", EXEMPT_481.length === 3 && EXEMPT_481.every((b) => batches.includes(b)), EXEMPT_481.filter((b) => !batches.includes(b)).join(", "))
 check("the scan flags a batch that counts an edit itself", findings("runBatch(x)\nif (text.split(from).length !== 2) bad()\n").length === 1)
 
-// ---- every runBatch batch in code/ has an exact set on record for each mutant but its self-tests (ticket 479): its
-// --check-expect, which copies and runs nothing, is not refused
-const unrecordedIn = batches.filter((b) => /\brunBatch\(/.test(readFileSync(join(code, b), "utf8"))).map((b) => {
-  const r = spawnSync(process.execPath, [join(code, b), "--check-expect"], { cwd: join(code, b.split("/")[0]), encoding: "utf8" })
-  return [b, r.status, `${r.stdout}${r.stderr}`.split("\n").filter((l) => l.startsWith("not ok")).join(" | ")]
+// ---- every batch in code/ has an exact set on record for each mutant but its self-tests (tickets 479 and 480): its
+// --check-sets, which copies and runs nothing, passes (Golem's three exempt until ticket 481)
+const unrecordedIn = batches.filter((b) => !EXEMPT_481.includes(b)).map((b) => {
+  const r = spawnSync(process.execPath, [join(code, b), "--check-sets"], { cwd: join(code, b.split("/")[0]), encoding: "utf8" })
+  const out = `${r.stdout}${r.stderr}`
+  return [b, r.status === 0 && /^ok - .*: each of its mutants but its self-tests has its exact set on record$/m.test(out) ? 0 : r.status ?? -1, out.split("\n").filter((l) => l.startsWith("not ok")).join(" | ")]
 }).filter(([, status]) => status !== 0)
-check("every runBatch batch in code/ has an exact set on record for each of its mutants (--check-expect)", unrecordedIn.length === 0,
+check(`every mutant batch in code/ but Golem's three (ticket 481) has an exact set on record for each of its mutants (--check-sets)`, unrecordedIn.length === 0,
   unrecordedIn.map(([b, s, o]) => `${b}: exit ${s}: ${o}`).join("\n  "))
 
 // ---- each of the core's batches, with --check

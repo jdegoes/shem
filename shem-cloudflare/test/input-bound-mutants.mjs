@@ -20,7 +20,7 @@ import { spawnSync } from "node:child_process"
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { applied, checkEdits, privateCopy } from "../../shem/test/mutant-run.mjs"
+import { applied, checkEdits, exactSetsOrExit, privateCopy } from "../../shem/test/mutant-run.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const HOST = "src/shem-cloudflare.ts"
@@ -35,6 +35,16 @@ const mutants = [
   { name: "fn-input-applied-stored", check: "IBCF3", expect: past, edits: [[HOST,
     "if (stream !== undefined && !stream.startsWith(\"~fin/\")) this.streamApplied(stream, o.seq!)", "if (stream !== undefined) this.streamApplied(stream, o.seq!)"]] }
 ]
+// (each mutant's exact set of failing checks, ticket 171, as a run of this batch alone printed it; a batch with a
+// mutant without one is refused, the rule runBatch keeps: decision 1075, tickets 479 and 480)
+const EXACT = {
+  "port-not-applies": ["IBCF1 a caller in Effect code to an echoing actor, reading the first only, takes 17 or 18 elements of 1,000,000 characters"],
+  "fn-answered-stored": ["IBCF4 a client over HTTP to a function the Worker serves, whose run takes one and holds back"],
+  "interrupt-behind-take": ["IBCF5 that client going away while its run holds elements untaken interrupts the run, without the request-signal flag"],
+  "actor-streams-unbounded": ["IBCF2 through an actor relaying to an echoing actor, every stream between them holds 8 both ways"],
+  "fn-input-applied-stored": ["IBCF3 through an actor feeding a function run that takes one and holds back"]
+}
+const sets = exactSetsOrExit({ title: "cloudflare input-bound mutants", mutants, exact: EXACT })
 // (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
 if (process.argv.includes("--check")) process.exit(checkEdits({ title: "cloudflare input-bound mutants", root, mutants }))
 
@@ -85,6 +95,15 @@ for (const m of mutants) {
   if (f === null) { say(`not ok - input-bound-mutant ${m.name}: harness error: no verdict of ${m.check}`); harness = true }
   else if (f === undefined) { say(`not ok - input-bound-mutant ${m.name}: not caught (${m.check} passed)`); wrong = true }
   else if (!m.expect.test(f)) { say(`not ok - input-bound-mutant ${m.name}: ${m.check} failed, not in its own words:\n${f}`); wrong = true }
-  else say(`ok - input-bound-mutant ${m.name}: caught by ${m.check}`)
+  else {
+    // (a mutant's run is its check alone, IB_ONLY, and the control every check: its set is the checks it said `not ok` for)
+    const j = sets.judge(m, "", r.out)
+    if (j.wrong) wrong = true
+    say(`${j.wrong ? "not ok" : "ok"} - input-bound-mutant ${m.name}: caught by ${m.check}${j.note}`)
+    if (j.paste !== undefined) say(j.paste)
+  }
 }
+// (--record-sets: a batch that printed sets to paste does not pass)
+const unset = sets.end()
+if (unset !== undefined) { say(unset); wrong = true }
 process.exit(harness ? 2 : wrong ? 1 : 0)

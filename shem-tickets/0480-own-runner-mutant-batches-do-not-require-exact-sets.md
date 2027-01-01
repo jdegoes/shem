@@ -1,15 +1,15 @@
 ---
 id: 480
 title: "Harness: the mutant batches with runners of their own do not require exact sets"
-state: open
+state: closed
 kind: test
 area: [harness, tests, provider-cloudflare, provider-golem]
-assignee: unassigned
+assignee: agent-aaa7914e7a311b36e
 created: 2026-12-31
 updated: 2026-12-31
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1076]
+resolution: fixed
+closed_by: agent-aaa7914e7a311b36e
 ---
 
 ## Problem
@@ -58,3 +58,8 @@ closes.
   seven batches and the shared helper they use, landed first. Golem's
   three are ticket 481, and stay exempt from the refusal, naming it,
   until it closes.
+- 2026-12-31: closed (decision 1076). `exactSets` and `exactSetsOrExit`
+  in `mutant-run.mjs`, shared with `runBatch`. Cloudflare's seven
+  recorded their 32 sets from runs of each batch alone with
+  `--record-sets`, then ran through Cloudflare's runner to fail exactly
+  those sets. Golem's three are exempt, naming ticket 481.

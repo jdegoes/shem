@@ -27,7 +27,7 @@ import { spawnSync } from "node:child_process"
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { applied, checkEdits, privateCopy } from "../../shem/test/mutant-run.mjs"
+import { applied, checkEdits, exactSetsOrExit, privateCopy } from "../../shem/test/mutant-run.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const HOST = "src/shem-cloudflare.ts"
@@ -50,6 +50,25 @@ const mutants = [
   { name: "submit-unmarked", check: "CF-SK5 cloudflare http:", expect: /a submission with the key hears the kept end/, edits: [SUBMIT] },
   { name: "self-test-wrong-target", check: "CF-SK1 cloudflare header:", expect: /the kept end, not a second run/, edits: [SUBMIT], selfTest: true }
 ]
+// (each mutant's exact set of failing checks, ticket 171, as a run of this batch alone printed it; a batch with a
+// mutant without one is refused, the rule runBatch keeps: decision 1075, tickets 479 and 480)
+const EXACT = {
+  "router-unmarked": ["CF-SK1 cloudflare call-route", "CF-SK4 cloudflare call-route", "CF-SK7 cloudflare call-route", "CF-SK9 cloudflare call-route"],
+  "call-unmarked": ["CF-SK1 cloudflare call-route", "CF-SK1 cloudflare header", "CF-SK1 cloudflare http", "CF-SK10 cloudflare http", "CF-SK2 cloudflare http", "CF-SK4 cloudflare call-route", "CF-SK4 cloudflare header", "CF-SK4 cloudflare http", "CF-SK5 cloudflare http", "CF-SK6 cloudflare effect", "CF-SK7 cloudflare call-route", "CF-SK7 cloudflare effect", "CF-SK7 cloudflare header", "CF-SK7 cloudflare http", "CF-SK9 cloudflare call-route", "CF-SK9 cloudflare header", "CF-SK9 cloudflare http"],
+  "trigger-unmarked": ["CF-SK7 cloudflare call-route", "CF-SK7 cloudflare effect", "CF-SK7 cloudflare header", "CF-SK7 cloudflare http"],
+  "timer-unmarked": ["CF-SK8 cloudflare call-route", "CF-SK8 cloudflare effect", "CF-SK8 cloudflare header", "CF-SK8 cloudflare http"],
+  "router-trigger-unmarked": ["CF-SK7 cloudflare call-route"],
+  "router-timer-unmarked": ["CF-SK8 cloudflare call-route"],
+  "provider-trigger-unmarked": ["CF-SK7 cloudflare effect", "CF-SK7 cloudflare header", "CF-SK7 cloudflare http"],
+  "provider-timer-unmarked": ["CF-SK8 cloudflare effect", "CF-SK8 cloudflare header", "CF-SK8 cloudflare http"],
+  "provider-trigger-unmarked-effect": ["CF-SK7 cloudflare effect", "CF-SK7 cloudflare header", "CF-SK7 cloudflare http"],
+  "provider-timer-unmarked-effect": ["CF-SK8 cloudflare effect", "CF-SK8 cloudflare header", "CF-SK8 cloudflare http"],
+  "bounds-unread": ["CF-SK10 cloudflare http", "CF-SK4 cloudflare call-route", "CF-SK4 cloudflare header", "CF-SK4 cloudflare http", "CF-SK9 cloudflare call-route", "CF-SK9 cloudflare header", "CF-SK9 cloudflare http"],
+  "bounds-unread-watermark": ["CF-SK10 cloudflare http", "CF-SK4 cloudflare call-route", "CF-SK4 cloudflare header", "CF-SK4 cloudflare http", "CF-SK9 cloudflare call-route", "CF-SK9 cloudflare header", "CF-SK9 cloudflare http"],
+  "bounds-option-ignored": ["CF-SK10 cloudflare http", "CF-SK11 cloudflare host", "CF-SK4 cloudflare call-route", "CF-SK4 cloudflare header", "CF-SK4 cloudflare http", "CF-SK9 cloudflare call-route", "CF-SK9 cloudflare header", "CF-SK9 cloudflare http"],
+  "submit-unmarked": ["CF-SK5 cloudflare http"]
+}
+const sets = exactSetsOrExit({ title: "cloudflare same-key mutants", mutants, exact: EXACT })
 // (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
 if (process.argv.includes("--check")) process.exit(checkEdits({ title: "cloudflare same-key mutants", root, mutants }))
 
@@ -103,6 +122,14 @@ for (const m of mutants) {
   else if (f === null) { say(`not ok - same-key-mutant ${m.name}: harness error: no verdict of ${m.check}`); harness = true }
   else if (f === undefined) { say(`not ok - same-key-mutant ${m.name}: not caught (${m.check} passed)`); wrong = true }
   else if (!caught) { say(`not ok - same-key-mutant ${m.name}: ${m.check} failed, not in its own words:\n${f}`); wrong = true }
-  else say(`ok - same-key-mutant ${m.name}: caught by ${m.check}`)
+  else {
+    const j = sets.judge(m, control.out, r.out)
+    if (j.wrong) wrong = true
+    say(`${j.wrong ? "not ok" : "ok"} - same-key-mutant ${m.name}: caught by ${m.check}${j.note}`)
+    if (j.paste !== undefined) say(j.paste)
+  }
 }
+// (--record-sets: a batch that printed sets to paste does not pass)
+const unset = sets.end()
+if (unset !== undefined) { say(unset); wrong = true }
 process.exit(harness ? 2 : wrong ? 1 : 0)

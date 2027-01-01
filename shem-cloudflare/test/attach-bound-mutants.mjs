@@ -22,7 +22,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { applied, checkEdits, privateCopy } from "../../shem/test/mutant-run.mjs"
+import { applied, checkEdits, exactSetsOrExit, privateCopy } from "../../shem/test/mutant-run.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const given = process.argv[2]
@@ -34,6 +34,14 @@ const mutants = [
   { name: "leave-interrupts", edits: [["over = true; leftQuietly = true; forget()", "over = true; forget(); this.stopPersistently(() => this.interrupt(name, handle))"]], expect: "the call through Http.provider, past its bound" },
   { name: "leave-beside-the-end", edits: [["const atBound = ops.appliesBound === true ? events.atBound : undefined", "const atBound = undefined"]], expect: "the call through Http.provider, past its bound" }
 ]
+// (each mutant's exact set of failing checks, ticket 171, as a run of this batch alone printed it; a batch with a
+// mutant without one is refused, the rule runBatch keeps: decision 1075, tickets 479 and 480)
+const EXACT = {
+  "object-never-leaves": ["T32-CF13 over HTTP an attach past ATTACH_BOUND answers still running, its invocation running on, and Http.provider attaches again to the end"],
+  "leave-interrupts": ["T32-CF13 over HTTP an attach past ATTACH_BOUND answers still running, its invocation running on, and Http.provider attaches again to the end"],
+  "leave-beside-the-end": ["T32-CF13 over HTTP an attach past ATTACH_BOUND answers still running, its invocation running on, and Http.provider attaches again to the end"]
+}
+const sets = exactSetsOrExit({ title: "attach-bound (Cloudflare)", mutants, exact: EXACT })
 // (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
 if (process.argv.includes("--check")) process.exit(checkEdits({ title: "cloudflare attach-bound mutants", root, mutants, file: FILE }))
 
@@ -58,9 +66,9 @@ const runOn = (label, edits) => {
     const lines = out.split("\n")
     const i = lines.findIndex((l) => l.startsWith(`ok - ${CHECK} `) || l.startsWith(`not ok - ${CHECK} `))
     if (i < 0) return { harness: `no verdict line for ${CHECK} (exit ${r.status})` }
-    if (lines[i].startsWith("ok - ")) return { passed: true }
+    if (lines[i].startsWith("ok - ")) return { passed: true, out }
     const cause = [lines[i], ...lines.slice(i + 1).filter((l) => l.startsWith("  "))].join("\n")
-    return { passed: false, cause }
+    return { passed: false, cause, out }
   } finally { own.remove() }
 }
 
@@ -75,10 +83,19 @@ if (control.harness !== undefined || control.passed !== true) {
     const r = runOn(m.name, m.edits)
     if (r.harness !== undefined) { code = Math.max(code, 2); say(`not ok - attach-bound (Cloudflare) mutant ${m.name}: harness error: ${r.harness}`); continue }
     if (r.passed) { code = Math.max(code, 1); say(`not ok - attach-bound (Cloudflare) mutant ${m.name}: not caught, ${CHECK} passed`); continue }
-    if (r.cause.includes(m.expect)) { say(`ok - attach-bound (Cloudflare) mutant ${m.name} caught by ${CHECK}: "${m.expect}"`); continue }
+    if (r.cause.includes(m.expect)) {
+      const j = sets.judge(m, control.out, r.out, logDir)
+      if (j.wrong) code = Math.max(code, 1)
+      say(`${j.wrong ? "not ok" : "ok"} - attach-bound (Cloudflare) mutant ${m.name} caught by ${CHECK}: "${m.expect}"${j.note}`)
+      if (j.paste !== undefined) say(j.paste)
+      continue
+    }
     code = Math.max(code, 1); say(`not ok - attach-bound (Cloudflare) mutant ${m.name}: not caught by "${m.expect}", ${CHECK} failed otherwise: ${r.cause.slice(0, 400)}`)
   }
 }
+// (--record-sets: a batch that printed sets to paste does not pass)
+const unset = sets.end()
+if (unset !== undefined) { say(unset); code = Math.max(code, 1) }
 writeFileSync(join(logDir, "verdicts.txt"), verdicts.join("\n") + "\n")
 if (code === 0 && given === undefined) rmSync(logDir, { recursive: true, force: true })
 else console.log(`# logs: ${logDir}`)

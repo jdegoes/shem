@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { applied, checkEdits, privateCopy } from "../../shem/test/mutant-run.mjs"
+import { applied, checkEdits, exactSetsOrExit, privateCopy } from "../../shem/test/mutant-run.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const HOST = "src/shem-cloudflare.ts"
@@ -26,6 +26,13 @@ const mutants = [
     "Effect.sync(() => { console.warn(runUnendedWords(name, handle, Date.now() - since, \"its call\")) })",
     "Effect.void"]] }
 ]
+// (each mutant's exact set of failing checks, ticket 171, as a run of this batch alone printed it; a batch with a
+// mutant without one is refused, the rule runBatch keeps: decision 1075, tickets 479 and 480)
+const EXACT = {
+  "lost-reruns-at-once": ["T425-CF2 a run whose object is lost mid-answer runs again only once its uninterruptible part has ended, said at each bound meanwhile"],
+  "unreported": ["T425-CF1 a call its caller stops while its run is in an uninterruptible part is said at each mid-call bound, and kept until the part ends", "T425-CF2 a run whose object is lost mid-answer runs again only once its uninterruptible part has ended, said at each bound meanwhile"]
+}
+const sets = exactSetsOrExit({ title: "cloudflare ticket425 mutants", mutants, exact: EXACT })
 // (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
 if (process.argv.includes("--check")) process.exit(checkEdits({ title: "cloudflare ticket425 mutants", root, mutants }))
 
@@ -73,6 +80,14 @@ for (const m of mutants) {
   if (f === null) { say(`not ok - ticket425-mutant ${m.name}: harness error: no verdict of ${m.check}`); harness = true }
   else if (f === undefined) { say(`not ok - ticket425-mutant ${m.name}: not caught (${m.check} passed)`); wrong = true }
   else if (!m.expect.test(f)) { say(`not ok - ticket425-mutant ${m.name}: ${m.check} failed, not in its own words:\n${f}`); wrong = true }
-  else say(`ok - ticket425-mutant ${m.name}: caught by ${m.check}`)
+  else {
+    const j = sets.judge(m, control.out, r.out)
+    if (j.wrong) wrong = true
+    say(`${j.wrong ? "not ok" : "ok"} - ticket425-mutant ${m.name}: caught by ${m.check}${j.note}`)
+    if (j.paste !== undefined) say(j.paste)
+  }
 }
+// (--record-sets: a batch that printed sets to paste does not pass)
+const unset = sets.end()
+if (unset !== undefined) { say(unset); wrong = true }
 process.exit(harness ? 2 : wrong ? 1 : 0)
