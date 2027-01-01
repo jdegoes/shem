@@ -59,7 +59,8 @@ const gate = (which: RegExp = /./) => {
   return { fetch, open: () => open() }
 }
 
-const keyOf = (type: string) => (JSON.parse(dev.shem(["actors", type, "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors[0]!.key
+/** `shem actors`' first key, without blocking the event loop: this file's fetches pool their connections (ticket 498). */
+const keyOf = async (type: string) => (JSON.parse(await dev.shemAsync(["actors", type, "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors[0]!.key
 
 /** The terminal's client Layer over the fixture, its fetches through `fetch`. */
 const tui = (fetch: typeof globalThis.fetch) =>
@@ -130,7 +131,7 @@ describe("the terminal's loading frames over the fixture (#417)", () => {
     }, 60_000)
 
   it("an actor's read held: Loading the actor…; then its state", async () => {
-    const key = keyOf("cart")
+    const key = await keyOf("cart")
     const g = gate(new RegExp(`/cart/${esc(encodeURIComponent(key))}`))
     await run(held(overIo(OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({}), Screen.Actor({ type: "cart", key, tab: "state" })], width: 140, height: 40 }), IN_FLIGHT), g,
       new RegExp(esc(copy.detail.loading)), /owner-/), tui(g.fetch))
@@ -164,7 +165,7 @@ describe("the web's loading frames through the backend (#417)", () => {
 
   it("an actor's read held: Loading the actor…; then its state", async () => {
     const { cookie, connection } = await session()
-    const key = keyOf("cart")
+    const key = await keyOf("cart")
     const g = gate(new RegExp(`/cart/${esc(encodeURIComponent(key))}`))
     await run(held(overIo(HtmlPlay.make(WebConsole, { start: [Screen.Actors({}), Screen.Actor({ type: "cart", key })], connection, width: 180, height: 40 }), IN_FLIGHT), g,
       new RegExp(esc(copy.detail.loading)), /owner-/), page(cookie, connection, g.fetch))

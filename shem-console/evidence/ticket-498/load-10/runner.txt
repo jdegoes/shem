@@ -1,0 +1,28 @@
+[run] build: started (pid 71586)
+[shem-build] /private/tmp/claude-501/s/742072574082/scratchpad/wt498/code/shem: dist/ is current
+
+> shem-console@0.1.0 reinstall
+> node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf "${npm_config_local_prefix:?}/node_modules/shem" && npm install --silent'
+
+[run] build: passed in 26 s
+[run] integration: started (pid 74715)
+[run] integration 1 of 10: passed in 194 s, /private/tmp/claude-501/s/742072574082/scratchpad/t498-load/integration/run-1.log
+[run] integration: started (pid 8946)
+[run] integration 2 of 10: passed in 203 s, /private/tmp/claude-501/s/742072574082/scratchpad/t498-load/integration/run-2.log
+[run] integration: started (pid 44612)
+[run] integration 3 of 10: passed in 266 s, /private/tmp/claude-501/s/742072574082/scratchpad/t498-load/integration/run-3.log
+[run] integration: started (pid 86221)
+[run] integration 4 of 10: passed in 207 s, /private/tmp/claude-501/s/742072574082/scratchpad/t498-load/integration/run-4.log
+[run] integration: started (pid 23139)
+[run] integration 5 of 10: passed in 199 s, /private/tmp/claude-501/s/742072574082/scratchpad/t498-load/integration/run-5.log
+[run] integration: started (pid 54656)
+[run] integration 6 of 10: passed in 208 s, /private/tmp/claude-501/s/742072574082/scratchpad/t498-load/integration/run-6.log
+[run] integration: started (pid 85499)
+[run] integration 7 of 10: passed in 187 s, /private/tmp/claude-501/s/742072574082/scratchpad/t498-load/integration/run-7.log
+[run] integration: started (pid 15829)
+[run] integration 8 of 10: passed in 190 s, /private/tmp/claude-501/s/742072574082/scratchpad/t498-load/integration/run-8.log
+[run] integration: started (pid 48340)
+[run] integration 9 of 10: passed in 235 s, /private/tmp/claude-501/s/742072574082/scratchpad/t498-load/integration/run-9.log
+[run] integration: started (pid 88509)
+[run] integration 10 of 10: passed in 197 s, /private/tmp/claude-501/s/742072574082/scratchpad/t498-load/integration/run-10.log
+[run] repeat: 10 of 10 passed

@@ -1,0 +1,27 @@
+[run] changed since origin/main (merge base e454b387e): 3 files
+[run] changed: 3 files of the console changed: test/integration/loading.test.ts, test/integration/web-backend-first-slice.test.ts, test/integration/web-backend.test.ts
+[run] changed: runs integration: vitest relates 3 integration files (test/integration/loading.test.ts, test/integration/web-backend-first-slice.test.ts, test/integration/web-backend.test.ts)
+[run] changed: skips unit: no unit test reaches the change
+[run] changed: skips web: no web test reaches the change
+[run] changed: skips tui: no tui test reaches the change
+[run] changed: skips parity: no parity test reaches the change
+[run] changed: skips acceptance: no acceptance test reaches the change
+[run] build: started (pid 61312)
+[shem-build] /private/tmp/claude-501/s/742072574082/scratchpad/wt498/code/shem: dist/ is current
+
+> shem-console@0.1.0 reinstall
+> node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf "${npm_config_local_prefix:?}/node_modules/shem" && npm install --silent'
+
+[run] build: passed in 8 s
+[run] integration: started (pid 62254)
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/wt498/code/shem-console
+
+
+ Test Files  3 passed (3)
+      Tests  27 passed | 1 todo (28)
+   Start at  09:38:36
+   Duration  23.51s (tests 97%, import 3%)
+
+[run] integration: passed in 24 s
+[run] every tier chosen passed: integration

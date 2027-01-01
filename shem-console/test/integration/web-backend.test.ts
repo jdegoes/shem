@@ -90,7 +90,8 @@ const session = async () => {
 const get = async (path: string, cookie: string, more: Record<string, string> = {}) => fetch(`${web.origin}${path}`, { headers: { cookie, ...more } })
 const post = async (path: string, cookie: string, body: unknown) =>
   fetch(`${web.origin}${path}`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body) })
-const keysOf = (dev: Dev, type: string) => (JSON.parse(dev.shem(["actors", type, "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((x) => x.key)
+/** `shem actors`' keys, without blocking the event loop: this file's fetches pool their connections (ticket 498). */
+const keysOf = async (dev: Dev, type: string) => (JSON.parse(await dev.shemAsync(["actors", type, "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((x) => x.key)
 
 /** Everything a response hands the browser: status line, headers, body (a stream's first 64 KiB, or 1.5 s of it). */
 const seen = async (r: Response) => {
@@ -132,7 +133,7 @@ const frames = (r: Response) => {
 
 /** Calls `dev`'s first counter every half second until `until` holds (a tail gives no signal that it listens). */
 const feedUntil = async (dev: Dev, until: () => boolean, label: string) => {
-  const key = keysOf(dev, "counter")[0]!
+  const key = (await keysOf(dev, "counter"))[0]!
   for (const end = Date.now() + 30_000; !until(); await sleep(500)) {
     if (Date.now() > end) throw new Error(`${label}: never came`)
     await dev.post(`/counter/${encodeURIComponent(key)}/add`, { by: 1 })
@@ -146,7 +147,7 @@ describe("the web backend: tokens held, sessions apart", () => {
     for (const [name, dev] of [["a", a], ["b", b]] as const) {
       const r = await get(`/connections/${name}/shem/counter?limit=50`, cookie)
       assert.strictEqual(r.status, 200, name)
-      assert.deepStrictEqual(((await r.json()) as { actors: ReadonlyArray<{ key: string }> }).actors.map((x) => x.key), keysOf(dev, "counter"), name)
+      assert.deepStrictEqual(((await r.json()) as { actors: ReadonlyArray<{ key: string }> }).actors.map((x) => x.key), await keysOf(dev, "counter"), name)
     }
     // (the first connection is also /shem, the page of one connection)
     assert.strictEqual((await get("/shem/cart?limit=5", cookie)).status, 200)
@@ -154,8 +155,8 @@ describe("the web backend: tokens held, sessions apart", () => {
     const made = await post("/connections/b/shem/counter", cookie, { start: 7 })
     assert.strictEqual(made.status, 200)
     const { key } = await made.json() as { key: string }
-    assert.include(keysOf(b, "counter"), key)
-    assert.notInclude(keysOf(a, "counter"), key, "and only to the connection it named")
+    assert.include(await keysOf(b, "counter"), key)
+    assert.notInclude(await keysOf(a, "counter"), key, "and only to the connection it named")
   })
 
   it("two sessions on two connections stay apart: each lands, lists and follows its own", async () => {
@@ -170,7 +171,7 @@ describe("the web backend: tokens held, sessions apart", () => {
     try {
       await feedUntil(a, () => sa.got.some((f) => f.event === "message"), "a's event on a's stream")
       await sleep(500)
-      const aKeys = new Set(keysOf(a, "counter"))
+      const aKeys = new Set(await keysOf(a, "counter"))
       assert.isTrue(sa.got.filter((f) => f.event === "message").every((f) => aKeys.has((JSON.parse(f.data) as { key: string }).key)))
       assert.deepStrictEqual(sb.got.filter((f) => f.event === "message"), [], "b's stream saw none of a's calls")
     } finally { await sa.stop(); await sb.stop() }
@@ -182,7 +183,7 @@ describe("the web backend: tokens held, sessions apart", () => {
     const { first, cookie } = await session()
     const location = first.headers.get("location")!
     assert.notInclude(location, "secret")
-    const cart = keysOf(a, "cart")[0]!
+    const cart = (await keysOf(a, "cart"))[0]!
     const answers = [await seen(first)]
     for (const path of ["/", location, "/app.js", "/console.css", "/console/connections", "/console/connection?connection=b", "/shem/counter?limit=5",
       `/connections/a/shem/cart/${encodeURIComponent(cart)}`, "/connections/b/shem/counter", "/connections/a/events", "/shem/?events",
@@ -256,7 +257,7 @@ describe("the web backend: live views", () => {
     const last = messages(first).at(-1)!.id!
     const [epoch, n] = last.split(".")
     // (missed while dropped: more calls, before it comes back)
-    const key = keysOf(a, "counter")[0]!
+    const key = (await keysOf(a, "counter"))[0]!
     for (let i = 0; i < 3; i++) await a.post(`/counter/${encodeURIComponent(key)}/add`, { by: 1 })
     await sleep(300)
     const again = frames(await get("/connections/a/events", cookie, { "last-event-id": last }))
@@ -322,7 +323,7 @@ describe("the web backend: modules it hosts", () => {
     assert.strictEqual(await added.json(), 42)
     const listed = await (await get("/connections/mem/shem/counter", cookie)).json() as { actors: ReadonlyArray<{ key: string }> }
     assert.deepStrictEqual(listed.actors.map((x) => x.key), [key])
-    assert.notInclude(keysOf(a, "counter"), key, "in memory, not on a connection's store")
+    assert.notInclude(await keysOf(a, "counter"), key, "in memory, not on a connection's store")
   })
 
   it("an older module loads for the rollback preview (C20): its own code answers", async () => {

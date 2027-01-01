@@ -46,7 +46,7 @@ describe("the web backend over the gated variant", () => {
     const r = await fetch(`${web.origin}/shem/counter?limit=10`, { headers: { cookie } })
     assert.strictEqual(r.status, 200)
     assert.deepStrictEqual(((await r.json()) as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key),
-      (JSON.parse(dev.shem(["actors", "counter", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key))
+      (JSON.parse(await dev.shemAsync(["actors", "counter", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((a) => a.key))
   })
 
   it("no response to the browser carries the token: the page, its script, the connection, the proxied answers", async () => {
@@ -55,7 +55,7 @@ describe("the web backend over the gated variant", () => {
     const location = first.headers.get("location")!
     assert.notInclude(location, "secret", "the URL after the first load drops the secret")
     assert.notInclude(location, token)
-    const key = (JSON.parse(dev.shem(["actors", "cart", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors[0]!.key
+    const key = (JSON.parse(await dev.shemAsync(["actors", "cart", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors[0]!.key
     const paths = ["/", location, "/app.js", "/console/connection", "/shem/counter?limit=5", `/shem/cart/${encodeURIComponent(key)}`, "/shem/?events", "/actors/cart/x"]
     assert.notInclude(await seen(first), token, "the first load's answer carries the token")
     for (const path of paths) {
@@ -86,6 +86,7 @@ describe("the web backend over the gated variant", () => {
       const page = yield* client.actors("cart", { limit: 100, after: null })
       assert.strictEqual(page.actors.length, 2)
       const d = yield* client.inspect("cart", page.actors[0]!.key)
-      assert.deepStrictEqual({ ...d }, JSON.parse(dev.shem(["inspect", "cart", page.actors[0]!.key, "--json"])))
+      const inspected = yield* Effect.promise(() => dev.shemAsync(["inspect", "cart", page.actors[0]!.key, "--json"]))
+      assert.deepStrictEqual({ ...d }, JSON.parse(inspected))
     }))
 })
