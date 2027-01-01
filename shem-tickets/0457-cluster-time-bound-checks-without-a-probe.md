@@ -111,3 +111,23 @@ or not (a liveness failure).
     `url-resolved` (the path resolved against an origin, as before
     decision 250) is caught ("doubled: answered"), failing exactly
     ADV67-1, run alone through `ADV67_ONLY`.
+- 2027-01-01: shard-move fixed: the check's bound was wrong, not the
+  code. Its control waited a fixed 15 s for every call's first element,
+  and in every full run today (eight kept in `~/.shem-test-failures`)
+  every actor call missed it while the function calls did not. An
+  actor's first element is `K_FIRST`'s 8 commits and 4 claims, a
+  function call's fewer, so only a fast disk met it. shard-move now runs
+  the gates' probe as ticket27-end does: the sharing at `K_SHARE`, the
+  first elements at `K_FIRST` (a latch, not a poll), each call at
+  `K_CALL`, the run at `K_ALL`, and `report`'s two verdicts (safety by
+  `runsSafety`, then liveness). Its manifest entry says 2 oks and the
+  liveness phase.
+  - Fail-first (`/Users/john/.tmp/agent-459/sm/`, beside 16 fullfsync
+    committers, `flushers.mjs`): the old test failed "the control: some
+    calls had no element 15 s after they began", with nothing to tell a
+    slow disk from a bug. The new one passed safety and said "storage
+    saturated" (ρ 0.99, E 24 s a commit). Quiet, it passed both.
+  - `test/shard-move-mutants.mjs`, in Cluster's steps: mutant
+    `stream-stalled` (the function's run never gives its first element)
+    is caught by the liveness verdict ("not done within its gate") on an
+    unsaturated disk (ρ 0.07), a miss, not a no-verdict.
