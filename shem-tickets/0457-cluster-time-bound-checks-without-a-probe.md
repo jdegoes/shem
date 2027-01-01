@@ -439,3 +439,36 @@ or not (a liveness failure).
   runner's renewals against the gates' probe), not a 4 s wall. The kept
   folder that would have shown who held the connection had been deleted
   by the runner (ticket 515).
+- 2027-01-01: agent-459: SQ4 (sqlite-one-writer) is fixed: the check
+  was wrong. Its claim is that no transaction or Store write of the two
+  runners' loop fails or stalls. It judged the stall by the loop's whole
+  time, a fixed 20 s, and a process the suite's load starved ran the
+  loop slowly with no stall at all ("took 23146 ms" in full443-f2). SQ4
+  now runs the gates' probe on its file, so the file's occupancy `ρ`
+  over the loop is known, and judges the time the file was idle while
+  the loop still had work, `(1 - ρ) × T`. The loop is the file's only
+  load, its commits one after another on the one connection, so the
+  thread stopped, or a turn not handed on, is idle time. Idle time past
+  the fixed 20 s is a stall. The verdict reads `ρ`'s 2σ band: all of it
+  under the bound passes, all of it over fails ("stalled: "). A band
+  across the bound runs the loop again, up to five rounds, then gives
+  no verdict, which fails. The loop is cut off once the band's low end
+  passes the bound. A loop shorter than the bound cannot have stalled
+  past it, so passes whatever its samples.
+  - Fail-first (`/Users/john/.tmp/agent-459/sq4/ff-duty95.out`): the
+    test process was stopped 95 ms of each 100 ms while it ran SQ4
+    (SIGSTOP and SIGCONT, a starved process without loading the
+    machine). The old check failed 3 of 3 in the suite's words ("took
+    22702 ms", 46015, 52150). The new one passed 3 of 3: the file was
+    idle 2.7 to 6.8 s of loops of 24 to 39 s, `ρ` 0.80 to 0.89 over 176
+    to 202 samples. At 90 ms of 100 the old check passed 3 of 3.
+  - New mutant `handover-stalls` (`store-law-mutants.mjs`): each time a
+    holder lets the connection go, the thread stops 500 ms before the
+    next is given it, as a synchronous wait did. SQ4 fails "stalled: "
+    (its probe found `ρ` 0.19), with SQ2, whose event loop it stops.
+  - Tried first: the gates' gate, `base + k × L`, with k the loop's 800
+    commits. It counts each commit's wait behind the load, and here the
+    loop is the load (`ρ` 0.94), so it took the gate to about 195 s and
+    gave no verdict once at `ρ` 0.97. An outside process holding the
+    lock most of the time (190 ms of each 200) did not slow the loop
+    past 4 s, so it was no fail-first.

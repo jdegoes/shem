@@ -24,6 +24,7 @@ import { Context, Effect, Exit, Fiber, Layer, Scope } from "effect"
 import * as SqlClient from "effect/sql/SqlClient"
 import { ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
+import { probe, within } from "./gates.js"
 import { tempDir } from "./temp.js"
 import { childWrites } from "./writes.js"
 
@@ -96,22 +97,64 @@ const sq3 = check("SQ3 a Store write made while a transaction was open is kept w
   assert.deepEqual([store.load("sq3"), store.load("sq3b"), seen(file, "sq3"), seen(file, "sq3b")], ["after", "made", "after", "made"])
 })))
 
-const sq4 = check("SQ4 two runners in one process, each in a tight loop of transactions (yielding mid-way) and Store writes, at once: none fails or stalls", Effect.scoped(Effect.gen(function* () {
+// (SQ4's liveness, ticket 457: by the storage's progress, not a wall. Its file's write lock is sampled through the run
+// by the gates' probe (test/gates.ts), so its occupancy ρ over the loop is known, and the time the file was idle while
+// the loop still had work to do, (1 − ρ) × T. The loop is the file's only load: its transactions and Store writes
+// follow one another on the one connection, so a commit's wait is the ones before it, whatever the machine's load does
+// to them. A stall is time the loop spends with the file idle: the thread stopped, as a synchronous wait stopped it, or
+// a holder's turn not handed on. It stalled if the idle time passed `SQ4_IDLE`, the fixed 20 s the loop had (ticket
+// 457's SQ4 took 23 s at width 28, with the file busy). The verdict reads ρ's 2σ band over the probe's effective
+// samples: idle under the bound at the band's low end passes, over it at the high end fails, else the loop runs again,
+// up to `SQ4_ROUNDS`, then no verdict, which fails, saying so)
+const SQ4_IDLE = 20_000
+const SQ4_ROUNDS = 5
+const sq4Name = "SQ4 two runners in one process, each in a tight loop of transactions (yielding mid-way) and Store writes, at once: none fails or stalls"
+const sq4 = Effect.gen(function* () {
   const file = join(dir, "sq4.db")
-  const scope = yield* Effect.scope
-  const runners = [yield* storage(file, scope), yield* storage(file, scope)]
-  yield* runners[0]!.sql`create table t (r integer, i integer)`
-  const t = Date.now()
-  yield* Effect.forEach(runners, ({ sql, store }, r) => Effect.forEach(Array.from({ length: 200 }, (_, i) => i), (i) => Effect.gen(function* () {
-    yield* sql.withTransaction(Effect.andThen(sql`insert into t values (${r}, ${i})`, Effect.andThen(Effect.yieldNow, sql`insert into t values (${r}, ${-i - 1})`)))
-    yield* store.save(`sq4/${r}/${i}`, String(i))
-    yield* Effect.yieldNow
-  }), { concurrency: 4, discard: true }), { concurrency: "unbounded", discard: true })
-  assert.ok(Date.now() - t < 20_000, `took ${Date.now() - t} ms`)
-  assert.equal((yield* runners[1]!.sql<{ c: number }>`select count(*) as c from t`)[0]!.c, 800)
-  assert.equal(runners[1]!.store.load("sq4/0/199"), "199")
-  assert.equal(seen(file, "sq4/1/199"), "199")
-})))
+  const gauge = probe(file)
+  let rounds = 0, idle = "", verdict = "unknown" as "stalled" | "none" | "unknown"
+  const exit = yield* Effect.exit(Effect.scoped(Effect.gen(function* () {
+    const scope = yield* Effect.scope
+    const runners = [yield* storage(file, scope), yield* storage(file, scope)]
+    yield* runners[0]!.sql`create table t (q integer, r integer, i integer)`
+    const loop = (q: number) => Effect.forEach(runners, ({ sql, store }, r) => Effect.forEach(Array.from({ length: 200 }, (_, i) => i), (i) => Effect.gen(function* () {
+      yield* sql.withTransaction(Effect.andThen(sql`insert into t values (${q}, ${r}, ${i})`, Effect.andThen(Effect.yieldNow, sql`insert into t values (${q}, ${r}, ${-i - 1})`)))
+      yield* store.save(`sq4/${q}/${r}/${i}`, String(i))
+      yield* Effect.yieldNow
+    }), { concurrency: 4, discard: true }), { concurrency: "unbounded", discard: true })
+    const t = performance.now()
+    // (the file's idle time so far, and its 2σ band, from ρ over the probe's samples since the loop began)
+    const idleNow = () => {
+      const T = performance.now() - t, rho = gauge.rho(), w = gauge.weights()
+      const effective = w.sq > 0 ? w.sum * w.sum / w.sq : 0
+      const spread = effective > 0 ? 2 * Math.sqrt(rho * (1 - rho) / effective) : 1
+      return { T, rho, n: effective, low: Math.max(0, 1 - rho - spread) * T, mid: (1 - rho) * T, high: Math.min(1, 1 - rho + spread) * T }
+    }
+    // (cut off once the file's idle time is past the bound at the band's low end: stalled, for sure)
+    const gated = (q: number) => within(loop(q), () => { const i = idleNow(); return i.low > SQ4_IDLE ? 0 : Number.POSITIVE_INFINITY })
+    for (;;) {
+      yield* gated(rounds++)
+      const i = idleNow()
+      idle = `the file idle ${Math.round(i.mid)} ms (2σ ${Math.round(i.low)} to ${Math.round(i.high)}) of the loop's ${Math.round(i.T)} ms, ${rounds} round(s) of 800 commits, ρ ${i.rho.toFixed(2)} over ${Math.round(i.n)} samples`
+      if (i.high < SQ4_IDLE) { verdict = "none"; break }
+      if (i.low > SQ4_IDLE) { verdict = "stalled"; break }
+      if (rounds >= SQ4_ROUNDS) break
+    }
+    for (let q = 0; q < rounds; q++) {
+      assert.equal((yield* runners[1]!.sql<{ c: number }>`select count(*) as c from t where q = ${q}`)[0]!.c, 800, `round ${q}'s rows`)
+      assert.equal(runners[1]!.store.load(`sq4/${q}/0/199`), "199")
+      assert.equal(seen(file, `sq4/${q}/1/199`), "199")
+    }
+  })))
+  console.log(`# ${gauge.summary()}; ${gauge.own()}`)
+  if (Exit.isFailure(exit)) {
+    const cut = String(exit.cause).includes("not done within its gate")
+    failed = true
+    if (cut) console.log(`not ok - ${sq4Name}\n  stalled: the loop cut off with the file idle past ${SQ4_IDLE} ms, at the 2σ band's low end`)
+    else console.log(`not ok - ${sq4Name}\n  ${String(exit.cause).split("\n").slice(0, 12).join("\n  ")}`)
+  } else if (verdict === "none") console.log(`ok - ${sq4Name} (${idle}, under ${SQ4_IDLE} ms)`)
+  else { failed = true; console.log(`not ok - ${sq4Name}\n  ${verdict === "stalled" ? `stalled: ${idle}, past ${SQ4_IDLE} ms` : `no verdict: ${idle}, its band across ${SQ4_IDLE} ms`}`) }
+})
 
 const sq5 = check("SQ5 a new file whose write lock another process holds (as a runner switching it to WAL does): opened once the lock is let go, not failed at once", Effect.scoped(Effect.gen(function* () {
   const file = join(dir, "sq5.db")
