@@ -1,4 +1,4 @@
-// Ticket 516: a job actor's call of a function, cut off by a restart of the runtime, is run again and answered once a
+// Tickets 516 and 519: a job actor's call of a function, cut off by a restart of the runtime, is run again and answered once a
 // new runtime opens the same storage, with no load and at a point the test chooses (a hook, not a time). miniflare.mjs's
 // CF5 cuts the same call at a time (200 ms in), and under the suite's load found it not answered within its window; this
 // settles that the recovery itself holds at either point:
@@ -6,10 +6,14 @@
 // - RO-1 the send held: the job's send to its function object never answers in the first runtime, which is disposed
 //   with the call in the job's outbox (`out:`) and its watch alarm pending (`OUTBOX_WATCH`). The new runtime's alarm
 //   sends it, and the job hears `worked`.
+// - RO-3 the send held past its watch (ticket 519): as RO-1, but the runtime is disposed only once the watch alarm
+//   has run in it with the send still held. That alarm sends nothing (the object is loaded, its send under way) and
+//   ends with the call still in the outbox and none held: it sets the watch again (the end of `alarm()`, ticket 8),
+//   and the new runtime's alarm sends it, and the job hears `worked`.
 // - RO-2 the run under way: the send is taken, and the runtime is disposed while `work` runs (1 s). The call, kept in
 //   its function object, is run again, and the job hears `worked`.
 //
-// Each checks the job's storage at the cut (RO-1: the call in its outbox, its alarm set), then waits by progress, not a
+// Each checks the job's storage at the cut (RO-1 and RO-3: the call in its outbox, its alarm set), then waits by progress, not a
 // time: while what the job or its function object has stored moves (test/store-peek.mjs's `settle`: the outbox sent,
 // the alarm fired, the call stored and run, its answer applied), and fails only once nothing of either has moved for
 // `settle`'s quiet looks without the job holding `worked`. Mutants: test/restart-outbox-mutants.mjs.
@@ -33,8 +37,9 @@ import { Layer } from "effect"
 import { host } from "./shem-cloudflare.js"
 import { job, work } from "./app.js"
 import { peekable, withStorePeek } from "../test/store-peek-worker.mjs"
-// (\`block\`: the sends to a function object (\`/fn\`) never answer; \`blocked\` and \`sent\` count them)
-const g = (globalThis.__ro ??= { block: false, blocked: 0, sent: 0 })
+// (\`block\`: the sends to a function object (\`/fn\`) never answer; \`blocked\` and \`sent\` count them; \`alarms\`, the alarms
+// run to their end)
+const g = (globalThis.__ro ??= { block: false, blocked: 0, sent: 0, alarms: 0 })
 const hosted = host({ actors: [job], functions: Layer.mergeAll(work) })
 const wrapNs = (ns) => new Proxy(ns, { get: (t, k) => {
   const v = Reflect.get(t, k, t)
@@ -53,6 +58,7 @@ const wrapNs = (ns) => new Proxy(ns, { get: (t, k) => {
 } })
 class Wrapped extends hosted.ShemActor {
   constructor(state, env) { super(state, { ...env, SHEM: wrapNs(env.SHEM) }) }
+  async alarm(...info) { const r = await super.alarm(...info); g.alarms++; return r }
 }
 // (what an object has stored, read without waking its actor: test/store-peek-worker.mjs)
 export const ShemActor = peekable(Wrapped)
@@ -114,6 +120,17 @@ await check("RO-1 the send held: a restart with the call in the job's outbox and
   // turn that set no watch)
   assert.equal(result, "worked", "the call cut off by the restart was not answered")
   assert.ok((peek.keys.out ?? 0) > 0 && peek.alarm === true, `at the cut: the call in the outbox, its alarm set: ${JSON.stringify(peek)}`)
+})
+await check("RO-3 the send held past its watch: a restart after the watch alarm ran with the call still held sends it, and the job hears worked", async () => {
+  const { peek, result } = await cutOff("ro3", async (m) => {
+    await (await m.dispatchFetch("http://shem/t/block?on=1", { method: "POST" })).text()
+    void callOn(m, "run", { millis: 1000 }).catch(() => undefined)
+    await until(m, (s) => s.blocked > 0, "the send held")
+    await until(m, (s) => s.alarms > 0, "the watch alarm run to its end")
+    return look(m, JOB)
+  }, false)
+  assert.equal(result, "worked", "the call cut off by the restart was not answered")
+  assert.ok((peek.keys.out ?? 0) > 0 && peek.alarm === true, `after the watch ran: the call in the outbox, its alarm set again: ${JSON.stringify(peek)}`)
 })
 await check("RO-2 the run under way: a restart while work runs runs it again, and the job hears worked", async () => {
   const { result } = await cutOff("ro2", async (m) => {

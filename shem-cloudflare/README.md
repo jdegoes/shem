@@ -35,7 +35,11 @@ alarm is due within a second (`OUTBOX_WATCH`), so an evicted object sends
 them from it, not only when a wire next wakes it (ticket 8). A restart
 with a call in the outbox, or with its run under way, is recovered the
 same way, the object left to its alarm (`test/restart-outbox.mjs`, whose
-watch `test/restart-outbox-mutants.mjs` checks; ticket 516). A receiver
+watch `test/restart-outbox-mutants.mjs` checks; ticket 516). So is a
+restart that comes after the watch alarm has run with the send still
+under way: that alarm ends with the call in the outbox and none held, and
+sets the watch again (RO-3, whose mutant removes that re-arm; ticket
+519). A receiver
 drops a sender's wire numbered at or below the last it applied from that
 sender, except an element toward its caller, which carries its index in
 its stream: the actor's host hears each index once, in order, and holds
