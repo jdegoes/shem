@@ -102,3 +102,17 @@ Which of these is a copy decision, made and logged with the fix.
   - parity: 28 passed, 1 skipped.
 
   Every Done-when item has run, so the ticket is closed.
+- 2026-12-31: properties, on main at cf907b4f9 (451 merged, and 463's
+  Cluster fixture fix with it), on the default lock.
+  `node test/run.mjs --properties --changed 3a9d60a6f` ran every
+  properties tier, and every tier passed, exit 0:
+  - build, 34 s; unit (full budgets), 6 s; web timing, 25 s;
+  - web on Firefox, 969 s; web on WebKit, 902 s; tui timing, 23 s;
+  - integration (full), 315 s; golem actor detail, 54 s;
+  - web on Cluster, 34 s.
+
+  The golem actor detail server log is kept in
+  `code/shem-console/evidence/ticket-451/golem-actor-detail-server.log.gz`.
+  This run stands as 451's properties evidence. CI runs 53044610930
+  and 53048424078 do not, since they failed at web on Cluster on the
+  443 fixture regression that 463 fixed.
