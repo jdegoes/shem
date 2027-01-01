@@ -30,12 +30,18 @@ Its agent found this one and left it out of 458's scope.
   left out, as the key-hint law does for what cannot happen (decision
   1230), the same way 458 settles it for Invoke.
 - Focus on open goes to the first control that does something.
+- For an irreversible write (one whose dialog says it cannot be
+  undone, such as 207's Interrupt), focus on open goes to Close, or to
+  Reason once Reason is real, so Enter on open cannot run it. A
+  reversible write, such as Invoke, may focus its action first.
 
 ## Done when
 
 - A web walk opens each write dialog and checks:
   - Reason takes no typing, or is absent;
-  - the focused control on open is one that acts.
+  - the focused control on open is one that acts;
+  - in an irreversible write's dialog (207's Interrupt), the focus on
+    open is not on the write's action.
 - It fails first on main before the fix.
 - Unit, the web tier and parity pass through the runner (decision
   1126: src/web).
@@ -44,3 +50,6 @@ Its agent found this one and left it out of 458's scope.
 
 - 2027-01-01: filed by the console lead from ticket 458's agent's
   report, on main 35cfed9f2.
+- 2027-01-01: the irreversible-write focus rule added by the console
+  lead from the coordinator's drive of 207 on main ecc5ed55c, where
+  the Interrupt dialog opened with focus on Call.
