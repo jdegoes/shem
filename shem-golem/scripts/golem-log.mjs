@@ -13,7 +13,7 @@ export const timeOf = (s, frac) => Date.parse(s) + Number(frac.slice(3, 6).padEn
 
 /** A reader of log lines into records, each to `each({ t, level, target, msg, spans })` (`spans`: the `in` lines'
  *  text, innermost first): `line(l)` for each line in order, then `end()`. */
-const recordReader = (each) => {
+export const recordReader = (each) => {
   let rec
   const end = () => { if (rec !== undefined) each(rec); rec = undefined }
   const line = (l) => {

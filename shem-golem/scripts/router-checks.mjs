@@ -14,6 +14,7 @@ import { Actor, Fn, Http, Idempotency, ShemProvider } from "shem"
 import { deleting, skipUnlessDeleting } from "./deletion.mjs"
 import { runsOf, workerSlot } from "./pool-slots.mjs"
 import { lateRunEnded } from "./call-judges.mjs"
+import { creatingMs, followLog, ownOf, ownSignal } from "./creations.mjs"
 
 const run = Number(process.argv[2])
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -382,15 +383,20 @@ await check("router-first-call-stall", async () => {
 // `quote` races `price`, a function, against a timer; `x-shem-test-stall-dispatch` in the item (traced only) has the
 // sender not answer, so `price` ends interrupted at `FIRST_START` ("no price"), or the timer, sent after it, wins
 // ("timed out"). Then the desk answers a quote as usual: it was not held for good
+// (ticket 467: its bounds are net of the time Golem spent creating the quote's router, its own agent, read from the
+// server's log, scripts/creations.mjs: 4.6 s and more each under load on a shared server; not of any other creation)
+followLog()
 await check("actor-fn-dispatch-stall", async () => {
   const FIRST_START = bound("FIRST_START")
+  const quote = `${base}/desk/arg%3A/quote`, own = ownOf(quote)
   const t = Date.now()
-  const r = await fetch(`${base}/desk/arg%3A/quote`, { method: "POST", body: JSON.stringify({ item: `x-shem-test-stall-dispatch-${run}`, waitMillis: 5000 }), signal: AbortSignal.timeout(FIRST_START + 45_000) })
+  const r = await fetch(quote, { method: "POST", body: JSON.stringify({ item: `x-shem-test-stall-dispatch-${run}`, waitMillis: 5000 }), signal: ownSignal(FIRST_START + 45_000, own) })
   const text = await r.text(), ms = Date.now() - t
-  const after = await (await fetch(`${base}/desk/arg%3A/quote`, { method: "POST", body: JSON.stringify({ item: "tea", waitMillis: 10000 }), signal: AbortSignal.timeout(60_000) })).text()
+  const creating = creatingMs(own, t, t + ms)
+  const after = await (await fetch(quote, { method: "POST", body: JSON.stringify({ item: "tea", waitMillis: 10000 }), signal: ownSignal(60_000, own) })).text()
   const wrong = []
   if (r.status !== 200 || !/no price|timed out/.test(text)) wrong.push(`the stalled quote: ${r.status} ${text.slice(0, 300)}`)
-  if (ms < FIRST_START || ms > FIRST_START + 20_000) wrong.push(`the stalled quote ended in ${ms} ms, not within 20 s after ${FIRST_START} ms`)
+  if (ms < FIRST_START || ms > FIRST_START + 20_000 + creating) wrong.push(`the stalled quote ended in ${ms} ms, not within 20 s after ${FIRST_START} ms, net of ${creating} ms of Golem's creation of its router`)
   if (!after.includes("tea: 300")) wrong.push(`the next quote: ${after.slice(0, 300)}`)
   if (wrong.length > 0) throw new Error(wrong.join("; "))
   console.log(`# the stalled quote: ${text.slice(0, 100)} in ${ms} ms; the next: ${after.slice(0, 100)}`)

@@ -14,7 +14,7 @@
 // Run by test.sh: node scripts/calls.mjs <run>. Prints `ok - <name>` or `not ok - <name>: ...`; exits non-zero on a
 // failure. Every request and process bounded (scripts/inspection-checks.mjs).
 import assert from "node:assert/strict"
-import { base, check, checks, get, getAnon, request, runShem, sleep, token, withToken } from "./inspection-checks.mjs"
+import { base, check, checks, cliOwn, get, getAnon, request, runShem, sleep, token, withToken } from "./inspection-checks.mjs"
 
 // (the run's id: a whole number, as its keys and the counter's `start` are made of it; anything else refused at once,
 // as "m<epoch>" once gave NaN, which broke every check at once and read as a mutant's catch, cf2, 2026-12-26)
@@ -200,7 +200,8 @@ await check("golem-calls-gate", async () => {
   assert.equal((await get("/?calls&kind=open")).status, 400)
 })
 await check("golem-calls-cli", async () => {
-  const r = await runShem(["calls", "counter", key, "--state", "all", "--json", "--url", base, "--header", `Authorization: Bearer ${token}`])
+  // (ticket 467: killed at its bound net of Golem's creation of the routers of its requests)
+  const r = await runShem(["calls", "counter", key, "--state", "all", "--json", "--url", base, "--header", `Authorization: Bearer ${token}`], { own: cliOwn(`/?calls&state=all&actor=counter&key=${encodeURIComponent(key)}`) })
   assert.equal(r.status, 0, r.stderr)
   const body = JSON.parse(r.stdout)
   assert.ok(body.calls.some((c) => c.handle === receipt.handle), r.stdout)

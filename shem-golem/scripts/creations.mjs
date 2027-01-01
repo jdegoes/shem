@@ -1,0 +1,160 @@
+// A check's bound net of the time Golem spent creating the check's own agents (ticket 467, ticket 492, G78).
+// Golem 1.6.5 creates agents slowly under load: 6 to 29 s each on a shared server, where a fresh one takes 30 to
+// 80 ms, and every HTTP request makes one (its router, decision 414). A check's wall bound for an answer therefore
+// fails on Golem's creation time, not on Shem's. Here a bound is judged net of that time, and only that time: the
+// creations of the agents the check's own request made or waits on, named by the check (its request's path, whose
+// router Golem creates; agents it names by their ids), read from Golem's own records in the server's log
+// (SHEM_GOLEM_SERVER_LOG, at DEBUG: scripts/golem-server.mjs). Creations of any other agent do not count: on a shared
+// server some creation is almost always under way, so counting them would make every bound vacuous.
+// A creation is:
+//   - a router's: the worker service's "Call to executor succeeded ... op: \"create_worker\"" record, logged at its end
+//     with its `duration_ms`, in the `HTTP execute` span of its request (`uri: <path and query>`, as sent) and the
+//     `http_invocation_session` span naming the agent;
+//   - any agent's instance: "Creating the worker instance" to "Starting prepare_instance" (or "Failed to start the
+//     worker"), records that name the agent (scripts/golem-log.mjs's `agentOf`).
+// The time counted is the union of the own creations' intervals within the wait, so two at once count once.
+// A bound with no own creation in the log is the bound unchanged: it is never longer than that, and a request that
+// never shows its creation fails at its bound, as before. Without SHEM_GOLEM_SERVER_LOG every bound is unchanged.
+//   const r = await fetch(url, { ...init, signal: ownSignal(60_000, ownOf(url)) })
+//   const v = await untilOwn("the note set", () => noteOf(name), 60_000, ownOf(url))
+//   if (ms > FIRST_START + 20_000 + creatingMs(ownOf(url), t, t + ms)) ...
+import { closeSync, openSync, readSync, statSync } from "node:fs"
+import { agentOf, recordReader, uriOf } from "./golem-log.mjs"
+
+/** A reader of creations from records in order: `see(rec)`, then `creations` (`{ agent, uri, from, to }`). */
+export const creationReader = () => {
+  const creations = [], starting = new Map()
+  const see = (rec) => {
+    if (rec.msg.startsWith("Call to executor succeeded") && rec.msg.includes('op: "create_worker"')) {
+      const d = Number(/duration_ms: (\d+)/.exec(rec.msg)?.[1])
+      if (Number.isFinite(d)) creations.push({ agent: agentOf(rec), uri: uriOf(rec), from: rec.t - d, to: rec.t })
+      return
+    }
+    if (!rec.msg.startsWith("Creating the worker instance") && !/^(Starting prepare_instance|Failed to start the worker)/.test(rec.msg)) return
+    const agent = agentOf(rec)
+    if (agent === undefined) return
+    if (rec.msg.startsWith("Creating the worker instance")) { if (!starting.has(agent)) starting.set(agent, rec.t); return }
+    const s = starting.get(agent)
+    if (s !== undefined) { creations.push({ agent, uri: undefined, from: s, to: rec.t }); starting.delete(agent) }
+  }
+  return { see, creations }
+}
+
+/** The check's own agents for a request to `url`: its router (the request's path and query, as sent), and the agents
+ *  whose names match `agents` (a RegExp), if given. */
+export const ownOf = (url, agents) => {
+  const u = new URL(url)
+  return { uris: [`${u.pathname}${u.search}`], agents }
+}
+/** Whether a creation is one of `own`'s (`{ uris, agents }`: `uris` each a path and query as sent, or a RegExp over
+ *  them, for requests another program sends, such as the `shem` CLI's). */
+export const isOwn = (c, own) =>
+  (c.uri !== undefined && (own.uris ?? []).some((u) => typeof u === "string" ? u === c.uri : u.test(c.uri))) || (own.agents !== undefined && c.agent !== undefined && own.agents.test(c.agent))
+
+/** The time within [from, to] in which at least one of `own`'s creations was under way: the union of their intervals,
+ *  clipped to the window. */
+export const creatingIn = (creations, own, from, to) => {
+  const spans = creations.filter((c) => isOwn(c, own)).map((c) => [Math.max(from, c.from), Math.min(to, c.to)]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0])
+  let ms = 0, end = -Infinity
+  for (const [a, b] of spans) {
+    if (b <= end) continue
+    ms += b - Math.max(a, end)
+    end = b
+  }
+  return ms
+}
+/** Whether a wait begun at `start` with `bound` is over at `now`: past its bound net of its own creations' time. */
+export const overAt = (creations, own, bound, start, now) => now - start > bound + creatingIn(creations, own, start, now)
+
+// The server log, followed from where it stood when first asked (a test run's DEBUG log is gigabytes), one reader per
+// process. `poll()` reads what the server has written since.
+let follower
+const follow = () => {
+  if (follower !== undefined) return follower
+  const path = process.env.SHEM_GOLEM_SERVER_LOG
+  const reader = creationReader()
+  let pos = 0, rest = "", lines
+  try { pos = path === undefined ? 0 : statSync(path).size } catch { pos = 0 }
+  if (path !== undefined) lines = recordReader(reader.see)
+  const poll = () => {
+    if (lines === undefined) return
+    let size
+    try { size = statSync(path).size } catch { return }
+    if (size <= pos) return
+    const fd = openSync(path, "r")
+    try {
+      while (pos < size) {
+        const buffer = Buffer.alloc(Math.min(32 * 1024 * 1024, size - pos))
+        const n = readSync(fd, buffer, 0, buffer.length, pos)
+        if (n <= 0) break
+        pos += n
+        const all = (rest + buffer.subarray(0, n).toString("utf8")).split("\n")
+        rest = all.pop() ?? ""
+        for (const l of all) lines.line(l)
+      }
+    } finally { closeSync(fd) }
+  }
+  // (a record is whole once the next one begins: the last one read waits for it, as the server logs on)
+  follower = { poll, creations: reader.creations, logged: path !== undefined }
+  return follower
+}
+/** Starts following the server's log now, so creations from here on are seen (call it before a wait begins). */
+export const followLog = () => { follow() }
+
+/** The time `own`'s creations were under way within [from, to], from the server's log. */
+export const creatingMs = (own, from, to) => { const f = follow(); f.poll(); return creatingIn(f.creations, own, from, to) }
+
+const EVERY = 250
+/** `over(net)` called once `bound` ms from now have passed net of the time `own`'s creations were under way
+ *  (`overAt`), with that time; returns its cancel. Its timer is unref'd. */
+export const ownDeadline = (bound, own, over) => {
+  const f = follow(), start = Date.now()
+  const timer = setInterval(() => {
+    f.poll()
+    const now = Date.now()
+    if (!overAt(f.creations, own, bound, start, now)) return
+    clearInterval(timer)
+    over(creatingIn(f.creations, own, start, now), f.logged)
+  }, EVERY)
+  timer.unref?.()
+  return () => clearInterval(timer)
+}
+/** An AbortSignal that aborts at `ownDeadline(bound, own)`; its reason names both. */
+export const ownSignal = (bound, own) => {
+  const c = new AbortController()
+  const cancel = ownDeadline(bound, own, (net, logged) =>
+    c.abort(Object.assign(new Error(`no answer within ${bound} ms net of Golem's creation of the request's own agents (${net} ms of it${logged ? "" : "; no server log to read"})`), { name: "TimeoutError" })))
+  c.signal.addEventListener("abort", cancel, { once: true })
+  return c.signal
+}
+/** A line `# <check>: <n> creations of its own agents answered, the last in <ms> ms` each time Golem answers one more
+ *  of `own`'s creations (polled every `every` ms), so that a check waiting on many of its own agents is told from a
+ *  hung one by progress.mjs's deadline for silence: it stays silent, and is stopped as hung, only while none of its own
+ *  creations is answered. Returns its stop. Its timer is unref'd. */
+export const sayOwnCreations = (check, own, every = 5_000) => {
+  const f = follow(), start = Date.now()
+  let said = 0
+  const timer = setInterval(() => {
+    f.poll()
+    const mine = f.creations.filter((c) => c.to >= start && isOwn(c, own))
+    if (mine.length <= said) return
+    said = mine.length
+    const last = mine.at(-1)
+    console.log(`# ${check}: ${said} creation(s) of its own agents answered, the last in ${Math.round(last.to - last.from)} ms`)
+  }, every)
+  timer.unref?.()
+  return () => clearInterval(timer)
+}
+/** `f()` asked every `every` ms until it gives a value other than undefined, which is returned; failing once `bound` ms
+ *  have passed net of `own`'s creations (`overAt`). */
+export const untilOwn = async (what, f, bound, own, every = 250) => {
+  const fl = follow(), start = Date.now()
+  for (;;) {
+    const v = await f()
+    if (v !== undefined) return v
+    fl.poll()
+    const now = Date.now()
+    if (overAt(fl.creations, own, bound, start, now)) throw new Error(`${what}: not within ${bound / 1000} s net of Golem's creation of its own agents (${creatingIn(fl.creations, own, start, now)} ms of it)`)
+    await new Promise((r) => setTimeout(r, every))
+  }
+}

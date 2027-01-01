@@ -18,10 +18,14 @@
 //   interrupted: Error: boom`), as memory reports it (decision 391); before, it was the Cause's bare text. Its mutant,
 //   applied by hand, is scripts/crash-report-mutants.mjs's.
 //   node scripts/end-parity.mjs <run> <main component id>   |   node scripts/end-parity.mjs --mutants
-// Prints `ok - <name>` or `not ok - <name>: ...`; exits non-zero on any failure. Every request is bounded (60 s).
+// Prints `ok - <name>` or `not ok - <name>: ...`; exits non-zero on any failure. Every request is bounded (60 s), its
+// ask net of the time Golem spent creating its router (ticket 467, scripts/creations.mjs), and each row answered, and
+// each of the rows' routers' creations answered, is said as it comes: the rows are asked at once, and a server
+// creating slowly under load answered none of them within test.sh's 1 minute of silence (os-plant, 2027-01-01).
 import { readFileSync } from "node:fs"
 import { need } from "./env.mjs"
 import { items } from "./oplog-items.mjs"
+import { followLog, ownOf, ownSignal, sayOwnCreations } from "./creations.mjs"
 
 const table = JSON.parse(readFileSync(new URL("../../shem/test/end-parity.json", import.meta.url), "utf8"))
 const rows = table.rows.filter((r) => r.end !== "unavailable" || r.via === true)
@@ -57,15 +61,23 @@ if (process.argv.includes("--mutants")) {
 }
 
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
+followLog()
+const asked = `${base}/fn/endparity`, own = ownOf(asked)
 const ask = async (row) => {
+  const t = Date.now()
   try {
-    const r = await fetch(`${base}/fn/endparity`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ end: row.end, reason: row.reason, ran: row.ran }), signal: AbortSignal.timeout(60_000) })
-    return { status: r.status, retryAfter: r.headers.get("retry-after"), text: await r.text() }
+    const r = await fetch(asked, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ end: row.end, reason: row.reason, ran: row.ran }), signal: ownSignal(60_000, own) })
+    const a = { status: r.status, retryAfter: r.headers.get("retry-after"), text: await r.text() }
+    console.log(`# end-parity: ${row.row} answered ${a.status} in ${Date.now() - t} ms`)
+    return a
   } catch (e) { return { status: 0, retryAfter: null, text: String(e) } }
 }
 await check(`end-parity: each of ${rows.length} ends a user's code can end with is answered its table status by Golem's router`, async () => {
-  const wrong = (await Promise.all(rows.map(async (row) => judged(row, await ask(row))))).flat()
-  if (wrong.length > 0) throw new Error(wrong.join(" | "))
+  const stop = sayOwnCreations("end-parity", own)
+  try {
+    const wrong = (await Promise.all(rows.map(async (row) => judged(row, await ask(row))))).flat()
+    if (wrong.length > 0) throw new Error(wrong.join(" | "))
+  } finally { stop() }
 })
 const component = process.argv[3]
 const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")

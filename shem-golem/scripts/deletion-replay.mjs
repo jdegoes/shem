@@ -45,6 +45,7 @@ import { deleting, WAITS_ON_DELETION } from "./deletion.mjs"
 import { heldAt, heldIn, workerSlot } from "./pool-slots.mjs"
 import { apartCall, otherCallsOf, releaseLineOf, steadyRunOf } from "./call-judges.mjs"
 import { writeEvidence } from "./evidence.mjs"
+import { followLog, ownOf, ownSignal, untilOwn } from "./creations.mjs"
 import assert from "node:assert/strict"
 import { execFile, execFileSync } from "node:child_process"
 
@@ -99,7 +100,11 @@ const notStartedUnrun = (status, text) => {
 }
 /** Golem's mid-call bound (src/shem-golem.ts's \`MID_CALL_BOUND\`, \`FIRST_START\` + \`IN_RUN_CAP\`): 68 s. */
 const MID_CALL_BOUND = 68_000
-const until = async (what, f, ms = 60_000) => {
+// (ticket 467: a wait on the check's own requests, `own` (scripts/creations.mjs), is bounded net of the time Golem spent
+// creating their agents, which under load took 6 to 29 s each on a shared server; every other wait keeps its bound)
+followLog()
+const until = async (what, f, ms = 60_000, own) => {
+  if (own !== undefined) return untilOwn(what, f, ms, own)
   for (const by = Date.now() + ms; ; await new Promise((r) => setTimeout(r, 250))) {
     const v = await f()
     if (v !== undefined) return v
@@ -111,8 +116,8 @@ const until = async (what, f, ms = 60_000) => {
  *  from that start the latch within 60 s. */
 const WORKER_STARTS = 180_000
 const latched = async (note) => {
-  const callee = await until("the worker started", () => noteOf(`${note}-callee`), WORKER_STARTS)
-  await until("the call held on its latch, from the worker's start", () => noteOf(`${note}-latch`))
+  const callee = await until("the worker started", () => noteOf(`${note}-callee`), WORKER_STARTS, noteOwn(`${note}-callee`))
+  await until("the call held on its latch, from the worker's start", () => noteOf(`${note}-latch`), 60_000, noteOwn(`${note}-latch`))
   return callee
 }
 /** Whether Golem knows the agent `name` of `component`; one Golem has Failed fails at once (`notFailed`). */
@@ -126,8 +131,11 @@ const known = async (component, name) => {
 /** An `hbnote`'s text, or undefined while it is not set. A 503 NotStarted with `ran: false` (the note's agent not made
  *  within the router's bound, its creator slow under load: the designed answer, nothing run) is "not yet" too, so an
  *  `until` asks again within its own bound; any other refusal fails. */
+const noteUrl = (name) => `${mainBase}/hbnote/${encodeURIComponent(`arg:{"name":${JSON.stringify(name)}}`)}/get`
+/** A note's own agents: its request's router, and its `hbnote` actor (named by its key). */
+const noteOwn = (name) => ownOf(noteUrl(name), new RegExp(`^ShemHbnote\\(.*${JSON.stringify(JSON.stringify(name)).slice(1, -1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
 const noteOf = async (name) => {
-  const r = await routed(`${mainBase}/hbnote/${encodeURIComponent(`arg:{"name":${JSON.stringify(name)}}`)}/get`, { method: "POST", signal: AbortSignal.timeout(60_000) })
+  const r = await routed(noteUrl(name), { method: "POST", signal: ownSignal(60_000, noteOwn(name)) })
   const text = await r.text()
   if (notStartedUnrun(r.status, text)) return undefined
   if (r.status !== 200) throw new Error(`hbnote get: ${r.status} ${text.slice(0, 200)}`)
@@ -154,7 +162,7 @@ const streamOf = (agent) => {
 }
 /** The latch an agent noted under `name` released (`releasepromise`). */
 const releaseLatch = async (name) => {
-  const r = await routed(`${mainBase}/fn/releasepromise`, { method: "POST", body: JSON.stringify({ id: await noteOf(name) }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(60_000) })
+  const r = await routed(`${mainBase}/fn/releasepromise`, { method: "POST", body: JSON.stringify({ id: await noteOf(name) }), headers: { "content-type": "application/json" }, signal: ownSignal(60_000, ownOf(`${mainBase}/fn/releasepromise`)) })
   assert.equal(r.status, 200, `releasepromise ${name}: ${await r.text()}`)
 }
 /** A latch's promise completed through Golem's REST API, its id as its agent noted it (`noteOf`): no router call, so
@@ -236,7 +244,7 @@ await check("DR-1 a call completed to an agent deleted since is not made again w
   const note = `dr1-${run}`, key = `arg:{"start":${start}}`
   const answered = routed(`${mainBase}/fn/replaycheck`, { method: "POST", body: JSON.stringify({ key, note }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(240_000) })
     .then(async (r) => ({ status: r.status, text: await r.text() }), (e) => ({ status: 0, text: String(e) }))
-  const promise = await until("the worker parked", () => noteOf(`${note}-promise`))
+  const promise = await until("the worker parked", () => noteOf(`${note}-promise`), 60_000, noteOwn(`${note}-promise`))
   const worker = await noteOf(note)
   // (the call inboxes its calls reached, each a slot of a pool inbox freed once its call ended, decision 591: a write
   // its replay made again to one would be refused there, as addressed to a slot's earlier call)
@@ -443,8 +451,8 @@ await check("DR-7 a starter's release waits for its calls to the input slot stil
     const note = `dr7-${run}-${k}`
     const answered = routed(`${mainBase}/fn/fnowner`, { method: "POST", body: JSON.stringify({ note, interrupt: false }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(180_000) })
       .then(async (r) => ({ status: r.status, text: await r.text() }), (e) => ({ status: 0, text: String(e) }))
-    await until("the owned call held on its latch", () => noteOf(`${note}-in-latch`))
-    await until("the owner waiting to send", () => noteOf(`${note}-go`))
+    await until("the owned call held on its latch", () => noteOf(`${note}-in-latch`), 60_000, noteOwn(`${note}-in-latch`))
+    await until("the owner waiting to send", () => noteOf(`${note}-go`), 60_000, noteOwn(`${note}-go`))
     const owner = await noteOf(note), callee = await noteOf(`${note}-in-callee`)
     const handle = await handleOf(callee)
     // (each slot where it is held, probed in its order: a full pool inbox sends a claim on to the next)
@@ -504,10 +512,10 @@ await check("DR-8 a call its owner interrupts deletes its agents only once its r
   // release at `FIRST_START` put back, says instead that it releases it). Mutant: `release-on-cancel` (the port's wait for the interrupted
   // end left out) never says it waits)
   const note = `dr8-${run}`
-  const answered = routed(`${mainBase}/fn/fnowner`, { method: "POST", body: JSON.stringify({ note, interrupt: true }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(180_000) })
+  const answered = routed(`${mainBase}/fn/fnowner`, { method: "POST", body: JSON.stringify({ note, interrupt: true }), headers: { "content-type": "application/json" }, signal: ownSignal(180_000, ownOf(`${mainBase}/fn/fnowner`)) })
     .then(async (r) => ({ status: r.status, text: await r.text() }), (e) => ({ status: 0, text: String(e) }))
-  await until("the owned call held on its latch", () => noteOf(`${note}-in-latch`))
-  await until("the owner waiting to interrupt it", () => noteOf(`${note}-go`))
+  await until("the owned call held on its latch", () => noteOf(`${note}-in-latch`), 60_000, noteOwn(`${note}-in-latch`))
+  await until("the owner waiting to interrupt it", () => noteOf(`${note}-go`), 60_000, noteOwn(`${note}-go`))
   const owner = await noteOf(note), callee = await noteOf(`${note}-in-callee`)
   const handle = await handleOf(callee)
   const slot = await inputSlot(handle)
@@ -537,7 +545,7 @@ await check("DR-8 a call its owner interrupts deletes its agents only once its r
 /** The agents whose deletion waits for a holder's last word, as the main component's log "held-back" counts them
  *  (`/~held`: a call's inbox from its `selfDelete`, once its reader and its writer have released it). */
 const held = async () => {
-  const r = await routed(`${mainBase}/~held`, { method: "POST", signal: AbortSignal.timeout(60_000) })
+  const r = await routed(`${mainBase}/~held`, { method: "POST", signal: ownSignal(60_000, ownOf(`${mainBase}/~held`)) })
   const text = await r.text()
   assert.equal(r.status, 200, `~held: ${text.slice(0, 200)}`)
   return JSON.parse(text).held
@@ -617,7 +625,7 @@ await check("DR-10 a worker stopped with a read of its call's inbox under way, t
   answered.then((a) => { early ??= a })
   let events = { text: () => "", stop: () => undefined }
   try {
-    await until("the waiter", () => noteOf(note), CALL_STARTS)
+    await until("the waiter", () => noteOf(note), CALL_STARTS, noteOwn(note))
     const waiter = await noteOf(note)
     // (its second call's: the first is its note's, `hbnote.set`)
     const handle = await until("the waiter's call inbox", async () => { const h = await inboxesReached(waiter, note); return h.length >= 2 ? h[1] : undefined })
@@ -647,8 +655,9 @@ await check("DR-10 a worker stopped with a read of its call's inbox under way, t
       await until("the touch under way at the stop, run after the hold", async () => (look = await takeAfterHold(inbox, handle)).ok ? true : undefined, 30_000)
     } catch (e) { throw new Error(`${e.message}; its oplog's last read: ${look?.seen ?? "none"}`) }
     // (the call fenced and interrupted by its writer: the hangs actor has no call open)
-    const hangsOpen = () => routed(`${mainBase}/hangs/${encodeURIComponent(`arg:{"run":${hangs}}`)}/open`, { method: "POST", signal: AbortSignal.timeout(60_000) }).then((r) => r.text()).then(Number, () => -1)
-    await until("the call fenced, and interrupted by the hangs actor", async () => (await hangsOpen()) === 0 ? true : undefined, 120_000)
+    const hangsUrl = `${mainBase}/hangs/${encodeURIComponent(`arg:{"run":${hangs}}`)}/open`
+    const hangsOpen = () => routed(hangsUrl, { method: "POST", signal: ownSignal(60_000, ownOf(hangsUrl)) }).then((r) => r.text()).then(Number, () => -1)
+    await until("the call fenced, and interrupted by the hangs actor", async () => (await hangsOpen()) === 0 ? true : undefined, 120_000, ownOf(hangsUrl))
     assert.ok(!/is let go by its writer/.test(mine()), "the writer let the inbox go before the fenced call's time was up")
     execFileSync("golem", ["agent", "invoke", "-L", "--no-stream", "--trigger", inbox, "timeUp", JSON.stringify(handle)], { stdio: "ignore", timeout: 60_000 })
     // (the writer's looks at the lease, within `LEASE_EVERY` looks of `ROUTER_SWEEP`, find its time up, and let go
@@ -694,7 +703,7 @@ await check("DR-12 a caller's slot is freed only once both its reader and its wr
   // `x.writer !== "released"` dropped), frees it inside the window. No release goes through a relay: the writers
   // release directly, `owned`, and step 2f removed the relays)
   const note = `dr12-${run}`
-  const asked = routed(`${mainBase}/fn/fnlatch`, { method: "POST", body: JSON.stringify({ note }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(180_000) })
+  const asked = routed(`${mainBase}/fn/fnlatch`, { method: "POST", body: JSON.stringify({ note }), headers: { "content-type": "application/json" }, signal: ownSignal(180_000, ownOf(`${mainBase}/fn/fnlatch`)) })
     .then(async (r) => ({ status: r.status, text: await r.text() }), (e) => ({ status: 0, text: String(e) }))
   const callee = await latched(note)
   const handle = await handleOf(callee)

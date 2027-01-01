@@ -2470,6 +2470,37 @@ part comes with its curve.
 `SHEM_GOLEM_PARTS=<part>,…` runs only the parts named. A failed part
 does not stop the others.
 
+Golem 1.6.5 creates agents slowly under load. On a shared server each
+creation took 6 to 29 s where a fresh server takes 30 to 80 ms, and
+every HTTP request makes one, its router (ticket 492, bug report G78).
+So a check's wall bound on an answer can fail on Golem's creation time
+rather than Shem's. `scripts/creations.mjs` (ticket 467) bounds a wait
+net of that time, and only that time. It counts the creations of the
+agents the check's own request made or waits on: its router, named by
+the request's path and query, and agents the check names by id. It
+reads them from Golem's own records in the server's log (each
+`create_worker`'s interval, and each instance's "Creating the worker
+instance" to "Starting prepare_instance").
+
+- Creations of other requests and agents never count, because on a
+  shared server some creation is almost always under way.
+- A wait whose own creation never shows in the log fails at its bound,
+  unchanged.
+- A check that cannot name its agents keeps its bound.
+
+It is used by these checks: `deletion-replay.mjs` (its notes, latches
+and calls, DR-8 to DR-12 among them), `router-checks.mjs`'s
+`actor-fn-dispatch-stall` (its upper bound too), `end-parity.mjs`,
+`inspection-checks.mjs`'s requests and `calls.mjs`'s `shem calls` run,
+and `await-dropped.mjs`. `end-parity.mjs` and `http-trigger-at.mjs`
+also say their progress (own creations, or requests, answered), so
+test.sh's deadline for silence stops them only while none is answered.
+`scripts/creations-check.mjs --mutants` (setup part) checks its laws on
+records in Golem's format. Its mutants are `count-all`, `no-net`,
+`since-last`, `sum-not-union`, `say-any` and `never-shows-waits`, and
+its case `own-stall-amid-others` has the check's own path stalled
+while unrelated creations go on.
+
 Before deploying, `npm test` runs two static gates on `src`. The
 Q-gate (`scripts/q-gate.mjs --mutants`) checks, over the whole provider, that no
 agent awaits a call to an ephemeral

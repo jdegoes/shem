@@ -73,9 +73,24 @@ const log = async (tag) => {
 }
 /** Until `tag`'s call has run: no deadline (the hang guard's). */
 const ran = async (tag) => { while ((await log(tag)).length === 0) await sleep(1000) }
+/** The check's requests answered, said (`# http-trigger-at: <n> requests answered, the last <path> in <ms> ms`) once
+ *  `SAID` ms have passed since the last line: a check of some 50 requests in sequence, each a new router, printed
+ *  nothing until its end and was stopped as hung at 8 min on a server creating each router in 12 to 17 s (ticket 289's
+ *  shared part, ticket 467); it is silent now only while none of its requests is answered. */
+const SAID = 5_000
+let answered = 0, saidAt = Date.now()
+const answeredOne = (path, ms) => {
+  answered++
+  if (Date.now() - saidAt < SAID) return
+  saidAt = Date.now()
+  console.log(`# http-trigger-at: ${answered} requests answered, the last ${path.slice(0, 80)} in ${Math.round(ms)} ms`)
+}
 const post = async (path, body, headers = {}) => {
+  const t = Date.now()
   const r = await fetch(`${base}${path}`, { method: "POST", headers, ...(body === undefined ? {} : { body }) })
-  return { status: r.status, text: await r.text() }
+  const text = await r.text()
+  answeredOne(path, Date.now() - t)
+  return { status: r.status, text }
 }
 /** Kept (its keep ended at `ended`, before `due`), then run once, with `key`, at its time: its run's recorded `at` no
  *  earlier than `due`. */
@@ -192,8 +207,11 @@ await check("router-actor-trigger-at-routes", async () => {
 // (before: no such headers; `new Date` read `1` and `Dec 24 2026`, and rolled `2026-02-30` over to March; an unknown
 // method with `Trigger-At: soon` was 404)
 const postH = async (path, body, headers) => {
+  const t = Date.now()
   const r = await fetch(`${base}${path}`, { method: "POST", headers, body })
-  return { status: r.status, text: await r.text(), applied: r.headers.get("preference-applied"), at: r.headers.get("trigger-at") }
+  const text = await r.text()
+  answeredOne(path, Date.now() - t)
+  return { status: r.status, text, applied: r.headers.get("preference-applied"), at: r.headers.get("trigger-at") }
 }
 await check("router-trigger-at-protocol", async () => {
   const fn = (tag) => ["/fn/stamp", JSON.stringify({ run: tag, n: 1 })], actor = (tag) => [marker, JSON.stringify({ run: tag, n: 1 })]

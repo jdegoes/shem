@@ -1,15 +1,15 @@
 ---
 id: 467
 title: "Golem: in the latency part's shared server, calls end 409 interrupted after earlier files ran"
-state: in-progress
+state: closed
 kind: bug
 area: [provider-golem, tests]
 assignee: agent-a823
 created: 2026-12-31
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1081]
+resolution: fixed
+closed_by: decision 1081
 ---
 ## Problem
 
@@ -173,3 +173,24 @@ they do, they are to judge by progress, as gates-derive's GD3 does
   open-databases inference, and the disk-load hypothesis as untested,
   here, in ticket 492 and in G78. No load experiment: that is Golem's
   to diagnose.
+- 2027-01-01: test side done (agent a823), decision 1081.
+  `scripts/creations.mjs` bounds a check's wait net of Golem's creation
+  of the check's own agents only, with `creations-check.mjs --mutants`
+  (own-stall-amid-others among its cases; six mutants, each caught).
+  It is used in `deletion-replay.mjs` (DR-8 to DR-12's note reads and
+  calls), `actor-fn-dispatch-stall` (its upper bound too),
+  `end-parity.mjs`, `inspection-checks.mjs`, `calls.mjs`'s `shem calls`
+  and `await-dropped.mjs`. `end-parity.mjs` and `http-trigger-at.mjs`
+  now say their progress. On 405's kept shared-server log the own
+  creations were: DR-8's note 5.9 s, DR-9's 18.8 s, DR-10's 17.7 s,
+  DR-12's 28.0 s, and the stalled quote's router 4.6 s (it had missed
+  its 80 s by 2.2 s). Golem's shared part passed on a fresh server,
+  331 ok, with the setup part (642 ok), core's gates and lint. DR-9's
+  note request also waited about 40 s inside its router after its
+  creation, on its kv database made mid-invocation and its sender's
+  RPC; that is not a creation here, and whether it would have answered
+  within the net bound is not known. The shared part's other wall
+  timeouts, about 240, are ticket 494. `rerun-turn-cut-once`'s failure,
+  an oplog with no interruption during the cut, is no wall bound: it is
+  ticket 495. The latency part's mid-call bounds are semantic and
+  unchanged. Closed.

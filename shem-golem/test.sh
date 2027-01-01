@@ -192,6 +192,9 @@ if part setup; then
   # the writer's watch backs off: a call watched N minutes gets O(log N + N / cap) looks (src/watch-pace.ts; `no-backoff`),
 # and a look armed, due or overdue, is armed (decision 701; `watch-armed-overdue`)
   node scripts/watch-pace-check.mjs --mutants || exit 1
+  # a check's bound net of Golem's creation of its own agents only, never of others' (ticket 467, scripts/creations.mjs;
+  # mutants count-all, no-net, since-last, sum-not-union, say-any, never-shows-waits)
+  node scripts/creations-check.mjs --mutants || exit 1
   # an own await of a promise whose release has begun never starts, a failed completion included (decision 707)
   node scripts/own-release-check.mjs --mutants || exit 1
   # a started function call's inbox takes its writer for lost exactly at the mid-call bound, never unarmed or sooner

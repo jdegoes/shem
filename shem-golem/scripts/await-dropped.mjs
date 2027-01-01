@@ -43,6 +43,7 @@ import { blockedOwnAwaits, ownAnsweredAwaits, runOfMark } from "./call-judges.mj
 import { envelope } from "./envelope.mjs"
 import { slotOf } from "./pool-slots.mjs"
 import { logEntriesOf } from "./shem-log.mjs"
+import { followLog, ownOf, ownSignal, untilOwn } from "./creations.mjs"
 
 const ROUNDS = Number(process.argv[2] ?? 8)
 const PRIME = 12
@@ -57,8 +58,12 @@ const auth = { authorization: `Bearer ${token}` }
 const component = (() => { const o = execFileSync("golem", ["component", "get", "-L", "shemgolem:effect-main", "--format", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); return JSON.parse(o.slice(o.indexOf("{"))).componentId })()
 const workerPath = (agent) => `${api}/v1/components/${component}/workers/${encodeURIComponent(agent)}`
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+// (ticket 467: the router requests' bounds are net of the time Golem spent creating their routers, scripts/creations.mjs:
+// a probe here went unanswered for 60 s on ticket 289's shared server, its creations 12 to 17 s each)
+followLog()
+const planUrl = `${base}/later/${encodeURIComponent("arg:")}/plan`, staleUrl = `${base}/~log/worker-stale`
 const plan = async (run, n, delay, wait) => {
-  const r = await fetch(`${base}/later/${encodeURIComponent("arg:")}/plan`, { method: "POST", body: JSON.stringify({ run, n, delay, wait }), signal: AbortSignal.timeout(60_000) })
+  const r = await fetch(planUrl, { method: "POST", body: JSON.stringify({ run, n, delay, wait }), signal: ownSignal(60_000, ownOf(planUrl)) })
   const text = await r.text()
   if (r.status !== 200) throw new Error(`plan answered ${r.status}: ${text.slice(0, 200)}`)
   return JSON.parse(text)
@@ -126,11 +131,11 @@ const incarnationOf = async (agent, round) => {
   const wire = { t: "call", handle, name: "stamp", argument: { run: `${handle}-s`, n: 1 }, key: `${handle}-key`, replyTo: { kind: "void" }, worker: { agent: claim.slice('ShemInbox("'.length, -2), inc: incarnation, i, gen: w.gen, winc: `not-${w.winc}` } }
   execFileSync("golem", ["agent", "invoke", "-L", "--trigger", agent, "run", ...envelope({ wire: JSON.stringify(wire) })], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
   let mine = []
-  await until(REFUSED_BOUND, async () => {
-    const r = await fetch(`${base}/~log/worker-stale`, { method: "POST", signal: AbortSignal.timeout(30_000) })
+  await untilOwn("the refusal", async () => {
+    const r = await fetch(staleUrl, { method: "POST", signal: ownSignal(30_000, ownOf(staleUrl)) })
     mine = r.status === 200 ? logEntriesOf(await r.text()).filter((e) => e.text.includes(handle)) : []
-    return mine.length > 0
-  })
+    return mine.length > 0 ? true : undefined
+  }, REFUSED_BOUND, ownOf(staleUrl)).catch((e) => { if (String(e?.message).startsWith("the refusal: not within")) return false; throw e })
   const own = /not this worker's ([^:]+): refused, not run/.exec(mine.find((e) => e.text.startsWith("the run of "))?.text ?? "")?.[1]
   return { own, slot: w.winc, said: mine.map((e) => e.text).join(" | ").slice(0, 300) }
 }
