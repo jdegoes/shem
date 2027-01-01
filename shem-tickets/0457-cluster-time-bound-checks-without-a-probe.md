@@ -280,3 +280,9 @@ or not (a liveness failure).
     new one passed.
   - Its other load failure, the next call ending `Unconfirmed` (the
     caller's own bound ended it first), is ticket 491's.
+- 2027-01-01: RL1's asking loop (bab602a66) broke Cluster's first step,
+  the gen-try gate: it cleared the commits it saw in a `finally` around
+  a `yield*`, which an Effect failure or interruption skips. It now
+  clears them in `Effect.ensuring`. The gate passes, RL1 passes alone,
+  and `store-law-mutants.mjs` and `runner-life-mutants.mjs` still catch
+  their mutants.

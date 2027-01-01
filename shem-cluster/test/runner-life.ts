@@ -65,7 +65,7 @@ const shard = (n: number) => ShardId.make("default", n)
  *  acquire waits on its own commit up to half an interval, no sleep between. Not taken by a commit begun after the ask
  *  did: failed, in `refused`'s words. Acquires are made one at a time, and the first commit seen may be of one begun
  *  before (answered early, committed late), so it is the second commit of `runner`'s seen without the shard, its lock
- *  row not `runner`'s, that fails (the provider's `acquired` hook, as each take commits). Under \`registry-ignored\`
+ *  row not `runner`'s, that fails (the provider's `acquired` hook, as each take commits). Under `registry-ignored`
  *  the loop otherwise asked until the check's 60 s limit, a timeout, not its words (ticket 457). */
 let last = ""
 const commits = new Map<string, Array<ReadonlyArray<string>>>()
@@ -73,10 +73,10 @@ const commits = new Map<string, Array<ReadonlyArray<string>>>()
   ...(globalThis as { [k: symbol]: object | undefined })[Symbol.for("shem/cluster/testing")],
   acquired: (runner: string, took: ReadonlyArray<string>) => { commits.get(runner)?.push(took) }
 }
-const held = (file: string, s: Effect.Success<ReturnType<typeof storage>>, runner: string, n: number, refused: string) => Effect.gen(function* () {
+const held = (file: string, s: Effect.Success<ReturnType<typeof storage>>, runner: string, n: number, refused: string) => {
   const seen: Array<ReadonlyArray<string>> = []
-  commits.set(runner, seen)
-  try {
+  // (the commits seen are `runner`'s while it asks, and no longer once it stops, however it stops)
+  return Effect.ensuring(Effect.andThen(Effect.sync(() => { commits.set(runner, seen) }), Effect.gen(function* () {
     for (;;) {
       const took = yield* s.acquire(at(runner), [shard(n)])
       const holder = lockOf(file, `default:${n}`)
@@ -84,8 +84,8 @@ const held = (file: string, s: Effect.Success<ReturnType<typeof storage>>, runne
       if (took.map(String).includes(`default:${n}`) || holder === runner) return
       if (seen.filter((x) => !x.includes(`default:${n}`)).length >= 2) assert.fail(`${refused} (${last})`)
     }
-  } finally { commits.delete(runner) }
-})
+  })), Effect.sync(() => { commits.delete(runner) }))
+}
 const at = (address: string) => { const [host, port] = address.split(":"); return { host: host!, port: Number(port) } as never }
 const runnerOf = (address: string) => new Runner.Runner({ address: new RunnerAddress.RunnerAddress(at(address) as { host: string; port: number }), groups: ["default"], weight: 1 })
 /** A process that only sleeps, its pid and start time; killed when `scope` closes. */
