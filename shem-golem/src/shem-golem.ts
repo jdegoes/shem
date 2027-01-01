@@ -1413,6 +1413,35 @@ const FENCE_RESERVE = 5_000
 const DURABLE: unique symbol = Symbol("durable")
 type StartBy = number | typeof DURABLE
 class NotStarted extends Data.TaggedError("NotStarted")<{ readonly kind: "actor" | "function"; readonly name: string; readonly sent?: boolean }> {}
+/** Golem's words for an agent it has left Failed: an earlier invocation of it failed (trapped), and Golem runs none of
+ *  its invocations until an operator reverts or updates it (ticket 489). */
+const FAILED_AGENT = "Previous invocation failed"
+/** A wire its sender could not send, as the sender said (`deliverText`): an Error of the sender's text. Of an actor's
+ *  agent Golem has left Failed (`FAILED_AGENT` in the text), `agentFailed` is set, so a caller hears it typed
+ *  (`agentFailedIn`), never as the router's own 500. */
+class SendFailed extends Error {
+  readonly agentFailed: { readonly actor: string; readonly key: string } | undefined
+  constructor(text: string, actor: string, key: string) {
+    super(text)
+    this.name = "SendFailed"
+    this.agentFailed = text.includes(FAILED_AGENT) ? { actor, key } : undefined
+  }
+}
+/** An actor whose Golem agent failed for good, as its caller hears a call to it (decision 1082, ticket 489):
+ *  `Unavailable`, `NotHosted` (nothing hosts the actor now: Golem refused the invocation, so nothing of the call ran,
+ *  `ran: false`, 503), naming the actor, its key and Golem's words. No provider leaves an actor so after a crash of its
+ *  handler (Shem's actor host ends that call interrupted and goes on, decision 636, as Cluster's entity does); on Golem
+ *  only a trap of Shem's own code in the agent does. */
+const agentFailedIn = (cause: Cause.Cause<unknown>): ShemProvider.Unavailable | undefined => {
+  for (const r of cause.reasons) {
+    const e = Cause.isFailReason(r) ? r.error : Cause.isDieReason(r) ? r.defect : undefined
+    if (e instanceof ShemProvider.Unavailable && e.reason._tag === "NotHosted" && e.reason.detail?.includes(FAILED_AGENT) === true) return e
+    if (!(e instanceof SendFailed) || e.agentFailed === undefined) continue
+    const { actor, key } = e.agentFailed
+    return new ShemProvider.Unavailable({ kind: "actor", name: actor, reason: { _tag: "NotHosted", detail: `${actor}/${key}: Golem left its agent Failed (an earlier invocation of it failed, and Golem runs none until an operator reverts or updates the agent): ${e.message.slice(0, 600)}` }, ran: false })
+  }
+  return undefined
+}
 /** A wire not sent: its agent is not there and the wire creates none (Invariant R, `deliverTo`). */
 class NoSuchActor extends Error {}
 /**
@@ -2550,6 +2579,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           // turn waits is, so what is sent it waits unapplied, queued by Golem (IB-G1, scripts/input-bound.mjs, ticket 111).
           // The name ends at its ";": an element padded with "x" after it read as one name of a million characters, whose
           // log no call reaches, and the agent failed for good, ib-g1c, 2026-12-27)
+          // (for tests, traced only: a wire that says `x-shem-test-fail-invocation;` fails this invocation, raised out of
+          // it, so that Golem leaves this agent Failed, as a trap of Shem's own code here would: router-failed-agent,
+          // ticket 489)
+          if (traced() && given.includes("x-shem-test-fail-invocation;")) return yield* Effect.die(new Error("x-shem-test-fail-invocation: this invocation fails, as asked"))
           const gated = traced() ? /x-shem-test-gate: ([\w-]+);/.exec(given) : null
           if (gated !== null) for (;;) {
             const got = JSON.parse((yield* Effect.orDie(Effect.scoped(Effect.flatMap(ShemLog.client.get({ name: gated[1] }), (c: any) => c.recentJson({}))))) as string) as { readonly entries?: ReadonlyArray<unknown> }
@@ -5473,7 +5506,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     const agent = agentKey(actor, key)
     const send: Effect.Effect<void, unknown> = traced() && text.includes("x-shem-test-stall-deliver") ? Effect.never
       : Effect.flatMap(Effect.scoped(Effect.flatMap(Sender.client.get({ slot: senderSlot(`${actor}/${agent}`) }), (c: any) => c.deliver({ actor, key: agent, wire: text }))) as Effect.Effect<string, unknown>,
-        (failed) => failed === "" ? Effect.void : Effect.fail(new Error(failed)))
+        // (an agent Golem has left Failed: `SendFailed`'s `agentFailed`, typed for the caller, ticket 489)
+        (failed) => failed === "" ? Effect.void : Effect.fail(new SendFailed(failed, actor, key)))
     return Effect.catch(startedBy("actor", actor, send, by),
       (e) => Effect.fail(e instanceof NotStarted ? new NotStarted({ kind: e.kind, name: e.name, sent: true }) : e))
   })
@@ -5547,6 +5581,17 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     if (cache !== undefined) yield* noteRevision(cache, actor, key, revision)
     return { _tag: "present", revision } as Target
   }).pipe(Effect.orDie) as Effect.Effect<Target>
+  /** Whether an actor's agent is there and Golem has left it Failed (its status read from its metadata, a host call that
+   *  makes no agent, as `targetOf` reads it): an invocation of it failed, and Golem runs none of its invocations until
+   *  an operator reverts or updates it (ticket 489). A read that fails is not a failure of the agent: false. */
+  const actorAgentFailed = (actor: string, key: string): Effect.Effect<boolean> => Effect.gen(function* () {
+    let componentId: ComponentIdOf | undefined
+    if (hosted.has(actor) && process.env.GOLEM_COMPONENT_ID !== undefined) componentId = { uuid: uuidOf(process.env.GOLEM_COMPONENT_ID) }
+    else componentId = (yield* Reflection.getAgentType(agentName(actor)))?.implementedBy
+    if (componentId === undefined) return false
+    const meta = yield* Agents.getAgentMetadata({ componentId, agentId: agentIdText(agentName(actor), agentKey(actor, key)) } as never)
+    return (meta as { readonly status?: unknown } | undefined)?.status === "failed"
+  }).pipe(Effect.catchCause(() => Effect.succeed(false))) as Effect.Effect<boolean>
   /** A present agent's revision noted in `cache` (only ever raised; a new entry the latest kept). */
   const noteRevision = (cache: TargetMemo, actor: string, key: string, revision: number): Effect.Effect<void> => Effect.gen(function* () {
     const name = JSON.stringify([actor, agentKey(actor, key)])
@@ -6453,7 +6498,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     // had not read to the end)
     // (`heard`: what the actor has applied of this router's elements, as each poll answers it: the input bound, ticket 111)
     const following = (handle: string, actor: string, key: string, router: string, mark: Mark = noMark, test: PollTest = {}, heard?: (applied: AppliedSeen | undefined) => void) => Effect.gen(function* () {
-      let polls = 0, wakes = 0, touched = false
+      let polls = 0, wakes = 0, touched = false, looked = Date.now()
       // (this router, a holder of the call's inbox, Invariant Q: its reader, which names itself in each call)
       const holder = JSON.stringify(yield* selfHolder)
       // (`from`: what the router has been given; `read`: what it has written, as its client takes it; `touch`: a poll
@@ -6478,6 +6523,19 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         // the latest; one that fails or is cut short so is answered `room` again, `WAKE_AGAIN`)
         if (got.room !== undefined) yield* Effect.forkDetach(wakeProducer(slotOf(handle)?.handle ?? handle, got.room, { hold: test.wakeHold, fail: test.wakeFailOnce === true && wakes++ === 0 }))
         if (touch) return { elements: [] as ReadonlyArray<string>, end: null, waits: got.waits === true }
+        // (an actor's call with no end yet: every `WATCH_PACE`, its actor's agent's status, a host call. One Golem has
+        // left Failed, its invocation trapped, runs no more of the call and sends it no end, so the call ends
+        // interrupted now, as a crash ends it in Shem's actor host, decision 636 (ticket 489; mutant
+        // failed-agent-unwatched): before, its caller heard nothing until its request's own limit)
+        if (actor !== "" && got.end === null && Date.now() - looked >= WATCH_PACE) {
+          looked = Date.now()
+          const failed = yield* actorAgentFailed(actor, key)
+          if (failed) {
+            yield* Effect.logWarning(`shem-golem: ${actor}/${key}'s agent is Failed (an invocation of it failed, so Golem runs none of the call): the call ${handle} ends interrupted`)
+            mark(`poll ${polls}: the actor's agent is Failed: the call ends interrupted`)
+            return { elements: got.elements, end: toJson({ t: "end", handle, exit: { _tag: "Interrupt" }, toCaller: true }), waits: false }
+          }
+        }
         // (traced: every poll that took over 100 ms, the first, and the one with the end; with the inbox's times)
         polls++
         if (polls === 1 || got.end !== null || Date.now() - asked > 100) {
@@ -7165,7 +7223,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // (one whose inbox or actor's agent Golem did not start in time, `startedBy`: 503, Unavailable; its invocation is
       // sent only after both, so it did not run)
       const unsent = (cause: Cause.Cause<unknown>) => {
-        const x = exhaustedIn(cause)
+        const x = exhaustedIn(cause) ?? agentFailedIn(cause)
         if (x !== undefined) return Effect.succeed(unavailableResponse(x))
         const e = notStartedOf(cause)
         if (e !== undefined) return Effect.succeed(unavailableResponse(notStarted(e, e.sent === true ? "its invocation was handed to Golem's sender, which did not answer in time: it may yet be delivered" : undefined)))
@@ -7390,7 +7448,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       : route)
     const guarded = Effect.catchCause(gated, (cause) => {
       if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause)
-      const x = exhaustedIn(cause)
+      // (an actor whose agent Golem left Failed: its typed end, wherever the router met it, never the router's 500,
+      // ticket 489; mutant failed-agent-500)
+      const x = exhaustedIn(cause) ?? agentFailedIn(cause)
       if (x !== undefined) return Effect.succeed(unavailableResponse(x))
       const refused = refusalIn(cause, whoOfAgent) ?? unavailableRefusal(cause)
       return refused !== undefined ? Effect.succeed(unavailableResponse(refused)) : failed500("the router failed", "the router failed", cause)

@@ -2541,6 +2541,19 @@ checks that no `try` with a `catch` or `finally` wraps a `yield*` in an
 Effect generator, because a failure, defect or interruption skips that
 `catch` or `finally`.
 
+An actor whose agent Golem has left Failed (ticket 489, decision 1082)
+answers a later call 503 `Unavailable` `NotHosted`, `ran: false`,
+naming the actor, its key and Golem's "Previous invocation failed",
+never the router's 500. The call whose invocation failed ends 409
+interrupted. A triggered `deliver` has no invoker to hear its failure,
+so the router reads the actor's agent status at most once per watch
+pace while that call has no end (`actorAgentFailed`).
+`scripts/failed-agent.mjs`, in the guard part, fails an hbnote's
+invocation through a traced-only knob. The other component's untraced
+`ofail` shows a default deploy ignores the knob. Its mutants are
+`failed-agent-500`, `failed-agent-unwatched` and `fail-knob-untraced`.
+Golem's own trap that leaves an agent Failed is G43 (ticket 502).
+
 `scripts/golem-server.mjs --restartable` also lets a command crash the
 server and start it again on the same data and ports: it writes the
 file `SHEM_GOLEM_RESTART` names with a fresh nonce

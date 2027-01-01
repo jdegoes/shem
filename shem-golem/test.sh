@@ -923,6 +923,10 @@ part deploy && { deploy_in_package_mutant || fail=1; }
 # deploy: the guard part, on a server of its own in a parallel run, after the deploy part in npm test; the
 # `readers-not-kept` mutant)
 part guard && { checked watch-moved 3 node scripts/watch-moved.mjs "$run" || fail=1; }
+# an actor whose agent Golem left Failed (an invocation of it failed, made to, traced) is answered its typed end, 503
+# Unavailable NotHosted, never the router's 500 (scripts/failed-agent.mjs, ticket 489; the `failed-agent-500` mutant);
+# after watch-moved, so that no deploy meets the Failed agent
+part guard && { checked failed-agent 3 node scripts/failed-agent.mjs "$run" || fail=1; }
 # ticket 13: deploys with work in flight (scripts/deploys.mjs builds and deploys four versions of its actors in turn,
 # each `golem build` and deploy silent for up to a few minutes, then v1 again)
 part deploys && node scripts/tree-copy-check.mjs --snap "${TMPDIR:-/tmp}/tree-snap-deploys-$run.json"

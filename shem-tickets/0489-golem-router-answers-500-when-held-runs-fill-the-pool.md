@@ -116,3 +116,19 @@ never answers 500.
   below the host call. This ticket's remaining parts are the ones
   already planned: the Failed-agent guard (part 1) and the element
   path's mutant.
+- 2027-01-01: part 1 landed (decision 1082). A later call to an actor
+  whose Golem agent is Failed answers 503 `Unavailable` `NotHosted`,
+  `ran: false`, never a router 500. The call whose invocation failed
+  ends 409 interrupted, by the router's look at the agent's status
+  (`actorAgentFailed`), since a triggered `deliver` has no invoker to
+  hear its failure. The check is `scripts/failed-agent.mjs` in the
+  guard part, with a traced-only knob. The other component's untraced
+  `ofail` shows a default deploy ignores the knob. Take fix4 caught
+  `failed-agent-unwatched`, `failed-agent-500` and
+  `fail-knob-untraced`, and their sets are recorded (decision 1082's
+  evidence). Still to land: the element part's mutant
+  `end-unwritten-on-rpc-failure`, then parts 2a and 2b (the
+  coordinator's rulings). Part 2a drops a crashed turn of a triggered
+  method as host.ts `crashed` does. Part 2b answers a crashed turn of
+  an awaited method to its caller as a typed `CalleeDefect`, at
+  protocol 15.

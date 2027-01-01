@@ -448,6 +448,16 @@ const MUTANTS = {
   // (ticket 284: a timed call run at once, its time ignored: trigger-at.mjs's trigger-at-kept)
   "timed-at-once": ["    const when = Math.max(Math.ceil(at), 0)\n", "    const when = Math.max(Math.ceil(Date.now()), 0)\n"],
   // (ticket 284: a second run of a timed call kept and scheduled 60 s on: trigger-at.mjs's trigger-at-kept)
+  // (ticket 489: an actor whose agent Golem left Failed answered the router's 500 again, as before, at both places that
+  // type it: failed-agent.mjs's router-failed-agent)
+  "failed-agent-500": ["      const x = exhaustedIn(cause) ?? agentFailedIn(cause)\n      if (x !== undefined) return Effect.succeed(unavailableResponse(x))\n      const refused", "      const x = exhaustedIn(cause)\n      if (x !== undefined) return Effect.succeed(unavailableResponse(x))\n      const refused", undefined,
+    [["        const x = exhaustedIn(cause) ?? agentFailedIn(cause)\n", "        const x = exhaustedIn(cause)\n"]]],
+  // (ticket 489: the test knob that fails an invocation read with no trace, as a default deploy has: failed-agent.mjs's
+  // router-failed-agent-untraced)
+  // (ticket 489: a router's call to an actor whose agent Golem left Failed mid-call never looks at it, as before:
+  // failed-agent.mjs's router-failed-agent, its failing call unanswered)
+  "failed-agent-unwatched": ["        if (actor !== \"\" && got.end === null && Date.now() - looked >= WATCH_PACE) {", "        if ((false as boolean) && got.end === null && Date.now() - looked >= WATCH_PACE) {"],
+  "fail-knob-untraced": ["          if (traced() && given.includes(\"x-shem-test-fail-invocation;\"))", "          if (given.includes(\"x-shem-test-fail-invocation;\"))"],
   "timed-run-late": ["          yield* Ref.set(timedState, { ...x, pending: rest })\n          const { timed: _t, ...due } = call\n", "          const lateH = `${call.handle}-late`, lateWire = toJson({ ...call, handle: lateH, late: true }), lateFirst = (call as { readonly late?: boolean }).late !== true\n          yield* Ref.set(timedState, { ...x, pending: lateFirst ? { ...rest, [lateH]: { at: Date.now() + 60_000, wire: lateWire, kept: Date.now() } } : rest })\n          if (lateFirst) { const lid = process.env.GOLEM_AGENT_ID ?? \"\"; yield* rearmTimed(JSON.parse(lid.slice(lid.indexOf(\"(\") + 1, -1)) as string, [lateWire], Date.now() + 60_000) }\n          const { timed: _t, ...due } = call\n"],
 }
 /**
@@ -611,6 +621,9 @@ const JUDGED = {
   "fence-late": { check: "LS-1", expect: ["fenced as of"], exact: null },
   "sink-unlisted": { check: "golem-calls-queued", expect: ["listed (seen:"], exact: null },
   "actor-watch-not-life": { check: "MC-7", expect: ["answered 500"], exact: null },
+  "failed-agent-500": { check: "router-failed-agent", expect: ["not 503"], exact: ["router-failed-agent"], recorded: "/Users/john/.tmp/t126-logs/t489/fix4/failed-agent-500.out" },
+  "failed-agent-unwatched": { check: "router-failed-agent", expect: ["the failing set"], exact: ["router-failed-agent"], recorded: "/Users/john/.tmp/t126-logs/t489/fix4/failed-agent-unwatched.out" },
+  "fail-knob-untraced": { check: "router-failed-agent-untraced", expect: ["the knob's call, untraced"], exact: ["router-failed-agent-untraced"], recorded: "/Users/john/.tmp/t126-logs/t489/fix4/fail-knob-untraced.out" },
   "timed-at-once": { check: "trigger-at-kept", expect: ["ran before its time"], exact: ["trigger-at-kept"], recorded: "/Users/john/.tmp/agent-a823-logs/t284/s284c/mut/timed-at-once.out" },
   "timed-run-late": { check: "trigger-at-kept", expect: ["still kept to run again"], exact: ["trigger-at-crash","trigger-at-kept"], recorded: "/Users/john/.tmp/agent-a823-logs/t284/s284c/mut/timed-run-late.out" },
 }

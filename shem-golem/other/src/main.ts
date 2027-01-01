@@ -9,13 +9,16 @@
 // default, 24 hours, as receipts there outlive a deploy. And osamekey,
 // ticket 126's same-key actor, under a table that keeps 2 calls and ends
 // of at most 256 bytes (ticket 118): the window, "ran" and the watermark
-// (scripts/same-key.mjs's GSK4, GSK9 and GSK10).
+// (scripts/same-key.mjs's GSK4, GSK9 and GSK10). And ofail, which hears the
+// test knob that fails a traced actor for good and answers as any call
+// (failed-agent.mjs's router-failed-agent-untraced, ticket 489).
 import { cleanupFromEnv, host } from "../../src/shem-golem.js"
 import { poker } from "./poker.js"
 import { otick } from "./otick.js"
 import { relay } from "./relay.js"
 import { ohang } from "./ohang.js"
 import { region } from "./region.js"
+import { ofail } from "./ofail.js"
 import { oSameKey } from "../../src/same-key-app.js"
 
-host({ actors: [relay, poker, otick, ohang, region, oSameKey], scope: "other", http: "/shem-other", cleanup: cleanupFromEnv, deleteHelpers: false, receiptRetention: "5 seconds", callTableBounds: { count: 2, endBytes: 256 } })
+host({ actors: [relay, poker, otick, ohang, region, oSameKey, ofail], scope: "other", http: "/shem-other", cleanup: cleanupFromEnv, deleteHelpers: false, receiptRetention: "5 seconds", callTableBounds: { count: 2, endBytes: 256 } })
