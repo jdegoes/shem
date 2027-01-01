@@ -41,7 +41,12 @@ const args = process.argv.slice(2)
 // (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
 if (args.includes("--check")) process.exit(checkEdits({ title: "self-attach mutants", root, mutants }))
 const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `self-attach-mutants-${process.pid}`)
-// (each mutant's exact set of failing checks: none yet, SA3 and SA4 added (the coordinator, 2026-12-28); recorded from
-// the landing's locked run of this batch, test/mutant-run.mjs, ticket 171)
-const EXACT = { "self-attach-unchecked": null, "own-run-unset": null, "callee-sees-callers-run": null, "remote-around-table": null }
+// (each mutant's exact set of failing checks, SA3 and SA4 included (the coordinator, 2026-12-28), as a run of this
+// batch printed it, ticket 297's landing, 2026-12-31: test/mutant-run.mjs, ticket 171)
+const EXACT = {
+  "self-attach-unchecked": ["SA1 memory", "SA2 SQLite", "SA3 memory", "SA4 SQLite"],
+  "own-run-unset": ["SA1 memory", "SA2 SQLite", "SA3 memory", "SA4 SQLite"],
+  "callee-sees-callers-run": ["SA1 memory", "SA2 SQLite"],
+  "remote-around-table": ["SA3 memory", "SA4 SQLite"]
+}
 process.exit(runBatch({ exact: EXACT, title: "self-attach", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 300_000 }))

@@ -34,8 +34,13 @@ const mutants = [
   { name: "callee-sees-callers-run", target: "SA-CL1", file: LAUNCH, edits: callerContextRestored(["IdempotencyKey", "KeyGiven"]), expect: "ends CallCycle under its own run" },
   { name: "remote-around-table", target: "SA-CL2", file: EXECUTE, edits: [["const c = f.call(decode(sc.argument, argument));", "const c = (f.run ?? f.call)(decode(sc.argument, argument));"]], expect: "a run's call of itself through remote with its key ends CallCycle" }
 ]
-// (each mutant's exact set, ticket 171: none yet, recorded from a real run of this batch in its landing's lock)
-const exact = { "self-attach-unchecked": null, "own-run-unset": null, "callee-sees-callers-run": null, "remote-around-table": null }
+// (each mutant's exact set, ticket 171: as a run of this batch printed it, ticket 297's landing, 2026-12-31)
+const exact = {
+  "self-attach-unchecked": ["SA-CL1 Cluster"],
+  "own-run-unset": ["SA-CL1 Cluster"],
+  "callee-sees-callers-run": ["SA-CL1 Cluster"],
+  "remote-around-table": ["SA-CL2 Cluster"]
+}
 const args = process.argv.slice(2)
 // (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
 if (args.includes("--check")) process.exit(checkEdits({ title: "cluster self-attach mutants", root, mutants }))

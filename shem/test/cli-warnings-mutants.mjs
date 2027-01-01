@@ -25,9 +25,12 @@ const args = process.argv.slice(2)
 if (args.includes("--check")) process.exit(checkEdits({ title: "cli-warnings mutants", root, mutants }))
 const given = args.find((a) => !a.startsWith("--"))
 const logDir = given ?? join(tmpdir(), `cli-warnings-mutants-${process.pid}`)
-// (each mutant's exact set of failing checks: none yet, recorded from the landing's locked run of this batch,
+// (each mutant's exact set of failing checks, as a run of this batch printed it, ticket 289's landing:
 // test/mutant-run.mjs, ticket 171)
-const EXACT = { "warnings-unhandled": null, "node-printing-kept": null }
+const EXACT = {
+  "warnings-unhandled": ["WARN1 with --json, a warning of Node's own is a Message of kind warning, its name and code beside it, and every stderr line has a shape"],
+  "node-printing-kept": ["WARN1 with --json, a warning of Node's own is a Message of kind warning, its name and code beside it, and every stderr line has a shape"]
+}
 const code = runBatch({ exact: EXACT, title: "cli-warnings", root, logDir, folders: ["dist", "bin", "test"], targets, mutants, timeout: 120_000 })
 if (given === undefined && code === 0) rmSync(logDir, { recursive: true, force: true })
 else console.log(`# cli-warnings mutants: logs in ${logDir}`)

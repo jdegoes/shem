@@ -26,7 +26,7 @@ const mutants = [
 ]
 // (each mutant's exact set of failing checks, as a run of this batch printed it: test/mutant-run.mjs, ticket 171)
 const EXACT = {
-  "bare-crash-report": null
+  "bare-crash-report": ["CF-EP2 Cloudflare"]
 }
 const code = runBatch({ exact: EXACT, title: "crash-report", root, logDir, folders: ["src", "test", "node_modules/shem"], targets, mutants, timeout: 300_000 })
 if (given === undefined && code === 0) rmSync(logDir, { recursive: true, force: true })
