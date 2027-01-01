@@ -1588,7 +1588,11 @@ back. Past it, a caller that has had elements hears interruption, as a
 caller whose run was lost after an element does on every provider, and
 one that has had none hears `Unavailable` (`Unconfirmed`, `ran: true`:
 the call had started, and how far it went is not known). The call itself
-goes on where it runs, as one whose caller went away. Effect Cluster's
+goes on where it runs, as one whose caller went away: it may run to its
+end, its answer dropped, or a provider may stop it sooner, as Cloudflare
+does once the caller's lease lapses (decisions 509, 512 and 1099).
+`Unconfirmed` says the outcome is not known, not that the call has
+ended. Effect Cluster's
 is 47 s under `shardingDefaults` (`ShemCluster.midCallBoundOf`: the
 first-call bound plus the 10 s a poll waits for news); Cloudflare's is
 60 s (`MID_CALL_BOUND`), counting only the time the object is away. Each

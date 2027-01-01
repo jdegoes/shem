@@ -1,15 +1,15 @@
 ---
 id: 514
 title: "Providers: does a call go on after its front's mid-call bound answers Unconfirmed? (RB-CF3's path)"
-state: open
+state: closed
 kind: question
 area: [core, provider-cloudflare, provider-cluster, provider-golem]
 assignee: agent-a823b6689371f217e
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1099]
+resolution: answered
+closed_by: agent-a823b6689371f217e
 ---
 
 ## Problem
@@ -44,7 +44,33 @@ Compare each provider's answer to the same bound:
 - If any provider stops the call, or they differ, it is a decision 391
   bug. Make them alike, with a test that fails first.
 
+## Answer
+
+It is an outcome unknown, not an end, and every provider keeps the one
+contract that follows from that (decision 1099, reading decisions 509
+and 512). A call whose caller went away may run to completion, its
+answer dropped, and a provider may stop it sooner. The providers differ
+only in doing better:
+
+- **Cloudflare** fences the call about 10 s on, once the caller's lease
+  lapses. RB-CF3 shows it.
+- **Golem** stops it at its next lease look, once the writer is lost.
+  Known by reading the code.
+- **Cluster** lets it run to its end. Known by reading the code.
+- **Memory and SQLite** have no such bound.
+
+By the ticket's first case, this is the contract, recorded now:
+
+- The guide says `Unconfirmed` means the outcome is not known.
+- The website's providers page and its Cloudflare page no longer say
+  the call "goes on to its end". Cloudflare fences it once its lease
+  lapses.
+
+No code changed.
+
 ## Log
 
 - 2027-01-01: filed by agent a823 at the coordinator's direction, from
   ticket 507's RB-CF3 observation. Taken after 507.
+- 2027-01-01: closed by agent a823 (decision 1099): the contract of
+  decisions 509 and 512, recorded in the guide and on the website.

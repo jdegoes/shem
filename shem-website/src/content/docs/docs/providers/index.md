@@ -319,7 +319,10 @@ what you get.
   Past it the caller hears interruption if it has had elements of the
   call (as a caller whose run was lost after an element does
   everywhere), or `Unavailable` (`Unconfirmed`, `ran: true`) if it has
-  had none; the call itself is not stopped: it goes on to its end. The
+  had none. `Unconfirmed` means the outcome is not known: the call
+  itself may go on to its end, its answer dropped, as a call whose
+  caller went away may, or its provider may stop it sooner. Cloudflare
+  stops it once its caller's lease lapses, about 10 s on. The
   case cannot arise on memory or SQLite. A caller whose callee
   never starts hears `Unavailable` at its provider's first-call bound
   on every provider

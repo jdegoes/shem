@@ -495,8 +495,12 @@ without an expiry mark are collected once, by a scan from the object's
 alarm. A caller that cannot reach its object for its mid-call bound,
 60 s of time away (`MID_CALL_BOUND`), hears `Unavailable`
 (`Unconfirmed`, `ran: true`), or interruption if it has had elements of
-the call; the call, which it cannot reach to stop, goes on to its end,
-as on Cluster past its own mid-call bound. Set another on `host`, at
+the call. The call, which the caller cannot reach to stop, goes on until
+the caller's lease lapses, about 10 s later, and is then fenced
+(`test/reconnect-bounds.mjs`'s RB-CF3). Past Cluster's own mid-call
+bound a call may instead run to its end. Both keep the guarantee: a
+call whose caller has gone may run to completion, its answer dropped.
+Set another on `host`, at
 most 15 minutes, the time an end is kept for a caller away
 (`test/mid-call-bound.mjs`):
 
