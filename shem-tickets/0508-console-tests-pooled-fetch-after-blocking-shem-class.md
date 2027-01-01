@@ -1,14 +1,14 @@
 ---
 id: 508
 title: "Console tests: no fetch reuses a pooled socket that a blocking shem call let go stale"
-state: open
+state: closed
 kind: test
 area: [console, tests]
-assignee: unassigned
+assignee: console-no-keepalive
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
+decisions: [1260]
+resolution: fixed
 closed_by: null
 ---
 
@@ -58,3 +58,45 @@ files that exist now and in files added later.
 
 - 2027-01-01: filed by the console lead from the coordinator's check
   of 498 on main e9fa8564d.
+- 2027-01-01: the preferred plan, decision 1260.
+  `test/fixture/no-keep-alive.ts` wraps the process's `fetch` so each
+  request sends `connection: close` (and `keepalive: false`, Bun's
+  switch). It is a `setupFiles` entry of every vitest project but unit
+  and the frames' `--preload` in `test/system/tui/run.mjs`. It reaches
+  the test's own fetches and the fixture's, and also the core client's
+  and the web backend's when they run in the test's process. A probe
+  of four fetches to one server opened 2 sockets under Node and 1
+  under Bun before the change, and 4 under each after it.
+  `keep-alive.test.ts` (ticket 398) is about a pooled connection, so
+  it uses the runtime's own fetch (`fetchPooled`).
+- 2027-01-01: fail-first. The planted
+  `test/integration/stale-socket.test.ts` makes two cases. Each one
+  fetches, calls the blocking `dev.shem`, holds the loop 6 s with
+  `Atomics.wait`, then fetches at once. The first goes to `shem dev`,
+  the second to the web backend in the test's process. Before the
+  setup file, through the runner (`--changed origin/main`, exit 1),
+  the web-backend case failed with 498's error: `TypeError: fetch
+  failed / Caused by: Error: read ECONNRESET` (errno -54). The case to
+  `shem dev` passed; whether that one resets is a race in the client
+  (ticket 398). `evidence/ticket-508/fail-first.log.gz`.
+- 2027-01-01: the first run after the change failed
+  `tui/host.test.ts`'s dropped-connection case ("0 actors"). Its test
+  proxy passed the request's `connection: close` on to `shem dev`,
+  and the dev front answered with its version's
+  `connection: keep-alive`. The next request on that socket got a bare
+  400. That Shem bug is ticket 509. The proxy now drops hop-by-hop
+  headers both ways, as RFC 9110 7.6.1 requires of any HTTP proxy.
+  That is correct on its own terms, does not depend on 509's fix, and
+  stays after it lands. The file passed 6 of 6.
+- 2027-01-01: tiers, under decision 1126. The change to
+  `vitest.config.ts` chose every tier. `--changed origin/main` ran as
+  its own step on the machine's lock and passed (exit 0). Unit took
+  9 s; integration took 53 s, 185 passed; web 159 s; tui 103 s; parity
+  34 s; acceptance passed. `evidence/ticket-508/changed.runner.txt`
+  and `changed.log.gz`. Closed.
+- 2027-01-01: rebased onto main 289f26425 (ticket 497, which adds a
+  web walk and changes `src/web`, both reached by the setup file), so
+  rerun under decision 1203. `--changed origin/main` ran as its own
+  step and passed (exit 0): unit 9 s, integration 55 s, web 163 s
+  (119 passed), tui 126 s, parity 35 s, acceptance.
+  `evidence/ticket-508/rebased.runner.txt` and `rebased.log.gz`.

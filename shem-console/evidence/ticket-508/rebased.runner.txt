@@ -1,0 +1,23 @@
+[run] changed since origin/main (merge base 289f26425): 13 files
+[run] changed: a change to code/shem-console/vitest.config.ts runs every tier
+[run] changed: runs unit: every tier
+[run] changed: runs integration: every tier
+[run] changed: runs web: every tier
+[run] changed: runs tui: every tier
+[run] changed: runs parity: every tier
+[run] changed: runs acceptance: every tier
+[run] build: started (pid 95837)
+[run] build: passed in 30 s
+[run] unit: started (pid 99768)
+[run] unit: passed in 9 s
+[run] integration: started (pid 2591)
+[run] integration: passed in 55 s
+[run] web: started (pid 18203)
+[run] web: passed in 163 s
+[run] tui: started (pid 54027)
+[run] tui: passed in 126 s
+[run] parity: started (pid 80528)
+[run] parity: passed in 35 s
+[run] acceptance: started (pid 87264)
+[run] acceptance: passed in 0 s
+[run] every tier passed: unit, integration, web, tui, parity, acceptance

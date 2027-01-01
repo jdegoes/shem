@@ -119,6 +119,12 @@ describe("the gated variant: a bearer token required", () => {
   })
 })
 
+/** A message's headers less the hop-by-hop ones (RFC 9110 7.6.1), which a proxy does not pass on: each side of it
+ *  keeps or closes its own connection. (Passed on, a request's `connection: close`, which every fetch here sends,
+ *  ticket 508, reached Shem, whose answer then said keep-alive; the next request on that socket was a 400.) */
+const endToEnd = (headers: import("node:http").IncomingHttpHeaders) =>
+  Object.fromEntries(Object.entries(headers).filter(([k]) => !["connection", "keep-alive", "transfer-encoding", "upgrade", "proxy-connection", "te", "trailer"].includes(k)))
+
 /** A loopback proxy to `target` that can be cut (`drop`: its connections closed, new ones refused) and restored, on
  *  one port. */
 const proxyTo = async (target: string) => {
@@ -127,8 +133,8 @@ const proxyTo = async (target: string) => {
   const sockets = new Set<import("node:net").Socket>()
   const listen = (port: number) => new Promise<number>((done) => {
     server = createServer((req, res) => {
-      const up = request({ host: to.hostname, port: to.port, path: req.url, method: req.method, headers: req.headers }, (r) => {
-        res.writeHead(r.statusCode ?? 502, r.headers)
+      const up = request({ host: to.hostname, port: to.port, path: req.url, method: req.method, headers: endToEnd(req.headers) }, (r) => {
+        res.writeHead(r.statusCode ?? 502, endToEnd(r.headers))
         r.pipe(res)
       })
       up.on("error", () => res.destroy())

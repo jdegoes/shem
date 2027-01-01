@@ -8,6 +8,7 @@ import { join } from "node:path"
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import { Effect } from "effect"
 import * as ShemClient from "../../src/core/client.ts"
+import { fetchPooled } from "../fixture/no-keep-alive.ts"
 import { PACKAGE, stopTree } from "../fixture/shem-dev.ts"
 
 let server: ReturnType<typeof spawn>, url: string
@@ -20,7 +21,8 @@ afterAll(async () => { await stopTree(server) }, 30_000)
 describe("a pooled connection the server closed while this process could not see it", () => {
   it("a read after it answers", async () => {
     const sent: Array<string> = []
-    const fetch = ((input: RequestInfo | URL, init?: RequestInit) => { sent.push(init?.method ?? "GET"); return globalThis.fetch(input, init) }) as typeof globalThis.fetch
+    // (the runtime's pooling fetch, not the project's closing one: this test is of the pooled connection, ticket 508)
+    const fetch = ((input: RequestInfo | URL, init?: RequestInit) => { sent.push(init?.method ?? "GET"); return fetchPooled(input, init) }) as typeof globalThis.fetch
     const client = ShemClient.make({ connection: { url, types: ["counter"] }, base: url, fetch })
     // (in one fiber, so the read after the hold is sent before the loop turns and could read the close)
     const page = await Effect.runPromise(Effect.gen(function*() {

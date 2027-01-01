@@ -30,7 +30,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (files.length === 0) { console.error("no frames files"); process.exit(1) }
   let failed = 0
   for (const f of files) {
-    const r = spawnSync(bun, ["test", "--timeout", "120000", join(here, f)], { stdio: "inherit", cwd: join(here, "..", "..", "..") })
+    // (the preload: no fetch in the frames' process keeps its connection alive, ticket 508)
+    const r = spawnSync(bun, ["test", "--timeout", "120000", "--preload", join(here, "..", "..", "fixture", "no-keep-alive.ts"), join(here, f)], { stdio: "inherit", cwd: join(here, "..", "..", "..") })
     const code = r.error !== undefined ? `did not start (${r.error.message})` : r.status
     console.log(`[tui] ${f}: ${code === 0 ? "passed" : `FAILED (${code})`}`)
     if (code !== 0) failed++
