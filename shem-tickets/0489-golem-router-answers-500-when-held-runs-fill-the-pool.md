@@ -61,3 +61,21 @@ never answers 500.
 
 - The reproduction gives a typed refusal or a wait, never a 500, checked
   by a live test with its fail-first mutant.
+
+## Log
+
+- 2027-01-01 (third sighting, the cause now kept): F4's take D, with
+  each check letting its held runs go and a failed run printing the
+  router's `/~log`, met it again under unsafe-start-unrecorded, GFT14
+  (`/Users/john/.tmp/t126-logs/f4-sets/D/unsafe-start-unrecorded.out`,
+  server log beside it). The router's two kept failures say: "could not
+  send to hbnote/arg:{"name":"ft-1798797026-14-go"}:
+  RpcCallError remote-internal-error: Previous invocation failed: error
+  while executing at wasm backtrace", the trap in a guest function taking
+  a `PromiseId` and a `UInt8Array`. So what the router met was not a
+  full pool: the note actor it sent to (GFT14's `-go` note) had failed in
+  an earlier invocation, and the router answered that agent's failure
+  500. The server log names that agent leasing `ShemInbox("pool-3-13")`
+  in the same seconds. Why its invocation trapped is not yet read. The
+  plan's first step stands (hold the pool, then call), and the trap is
+  read from the server log before any fix.
