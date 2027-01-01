@@ -131,3 +131,23 @@ or not (a liveness failure).
     `stream-stalled` (the function's run never gives its first element)
     is caught by the liveness verdict ("not done within its gate") on an
     unsaturated disk (ρ 0.07), a miss, not a no-verdict.
+- 2027-01-01: runner-life's RL1 fixed: its control was wrong, not the
+  code. An acquire waits half an interval (500 ms here) on its commit
+  and answers what it took by then; the rest comes in the next
+  acquire's answer, as Effect Cluster asks each interval (by design,
+  `acquire` in `src/shem-cluster.ts`). The control read one acquire's
+  answer alone, so a commit stretched past 500 ms read as "the control:
+  B took no shard" (ticket 455's run at width 8). Its two acquires now
+  ask until the runner holds the shard (the answer or its lock row),
+  each waiting on its own commit, with no sleep, inside the check's
+  60 s limit; a failure names the last holder.
+  - Fail-first (`/Users/john/.tmp/agent-459/rl1/hold.log`): copies of
+    the built test with the lease keeping's `blockLocks` hook holding
+    back B's first acquire 1.5 s. The old control failed "the control:
+    B took no shard", the new one passed. Beside 4 and 16 fullfsync
+    committers, 3 rounds each, both passed: the recorded miss needs a
+    starved process, not only a busy disk.
+  - `test/runner-life-mutants.mjs`, in Cluster's steps: mutant
+    `same-process-dead` (a runner of this process judged dead whatever
+    its lease keeping) is caught ("A took the shard of B"), failing
+    exactly RL1, run alone through `SHEM_RUNNER_LIFE_ONLY`.

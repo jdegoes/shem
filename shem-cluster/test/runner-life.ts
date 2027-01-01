@@ -61,6 +61,17 @@ const identityAs = (file: string, address: string, pid: number, started: string)
   db.prepare("insert into shem_runner (address, pid, started, ns) values (?, ?, ?, ?) on conflict(address) do update set pid = excluded.pid, started = excluded.started, ns = excluded.ns").run(address, pid, started, me!.ns)
 })
 const shard = (n: number) => ShardId.make("default", n)
+/** `runner`'s storage `s` asked for shard `n` until `runner` holds it: an answer that took it, or its lock row. Each
+ *  acquire waits on its own commit up to half an interval, no sleep between; the check's limit ends a wait that never
+ *  succeeds, which then says who held the shard last (`last`). */
+let last = ""
+const held = (file: string, s: Effect.Success<ReturnType<typeof storage>>, runner: string, n: number) => Effect.gen(function* () {
+  for (;;) {
+    const took = yield* s.acquire(at(runner), [shard(n)])
+    last = `${runner} asked for default:${n}; held by ${lockOf(file, `default:${n}`) ?? "nobody"}`
+    if (took.map(String).includes(`default:${n}`) || lockOf(file, `default:${n}`) === runner) return
+  }
+})
 const at = (address: string) => { const [host, port] = address.split(":"); return { host: host!, port: Number(port) } as never }
 const runnerOf = (address: string) => new Runner.Runner({ address: new RunnerAddress.RunnerAddress(at(address) as { host: string; port: number }), groups: ["default"], weight: 1 })
 /** A process that only sleeps, its pid and start time; killed when `scope` closes. */
@@ -79,9 +90,10 @@ let failed = false
 const only = process.env.SHEM_RUNNER_LIFE_ONLY
 const check = async (name: string, body: Effect.Effect<string | void, unknown, Scope.Scope>) => {
   if (only !== undefined && only !== "" && name.split(" ")[0] !== only) return
+  last = ""
   const exit = await Effect.runPromise(Effect.exit(Effect.scoped(Effect.timeout(body, "60 seconds"))))
   if (Exit.isSuccess(exit)) console.log(`ok - ${name}${exit.value ? ` (${exit.value})` : ""}`)
-  else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 20).join("\n  ")}`) }
+  else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 20).join("\n  ")}${last ? `\n  (the last acquire: ${last})` : ""}`) }
 }
 
 if (me === undefined) {
@@ -96,8 +108,9 @@ await check("RL1 two runners in one process: a runner is alive exactly while its
   const a = yield* storage(file, A, yield* Effect.scope)
   const bScope = yield* Scope.make()
   const b = yield* storage(file, B, bScope)
-  const took = yield* b.acquire(at(B), [shard(1)])
-  assert.deepEqual(took.map(String), ["default:1"], "the control: B took no shard")
+  // (asked until B holds it: an acquire answers what its commit took within half an interval, the rest at the next
+  // acquire, as Effect Cluster asks each interval; one answer alone missed a commit stretched by a busy disk, ticket 457)
+  yield* held(file, b, B, 1)
   yield* lockAs(file, "default:1", B, 60)
   const first = yield* a.acquire(at(A), [shard(1)])
   yield* Effect.sleep("1 second")
@@ -107,10 +120,8 @@ await check("RL1 two runners in one process: a runner is alive exactly while its
   yield* Scope.close(bScope, Exit.void)
   // (B's scope closed: its lease keeping gone, so B is dead here; its lock row is still B's, past the lease)
   yield* lockAs(file, "default:1", B, 1)
-  yield* a.acquire(at(A), [shard(1)])
-  yield* Effect.sleep("1 second")
-  const after = yield* a.acquire(at(A), [shard(1)])
-  assert.ok(after.map(String).includes("default:1") || lockOf(file, "default:1") === A, `A did not take the shard of B once B's scope closed (held by ${lockOf(file, "default:1")})`)
+  // (asked until A holds it, as B's was: not taken within the check's limit fails it, naming the holder)
+  yield* held(file, a, A, 1)
   return "B's shard kept from A while B lived (its lock 60 s old), taken once B's scope closed (its lock 1 s old)"
 }))
 
