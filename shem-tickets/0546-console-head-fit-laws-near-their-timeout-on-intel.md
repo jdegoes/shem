@@ -4,7 +4,7 @@ title: "Console tests: head-fit's exhaustive law timed out at 60 s on the Intel 
 state: open
 kind: test
 area: [console, tests, ci]
-assignee: unassigned
+assignee: console-head-fit-546
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
@@ -87,3 +87,34 @@ finishes well inside its limit on the slowest CI runner.
 
 - 2027-01-01: Done-when given a number by the coordinator: each law
   under a tenth of its CI limit locally (6 s for 60 s).
+- 2027-01-01: the fix, on branch console-head-fit-546 (main
+  ff018ecd8), as the Plan had it. `tables()` is built once (`TABLES`)
+  for every law. The fit law keeps each room's kept ids in a Set, and
+  the note law compares against a Set of kept ids instead of
+  `kept.some` per column. Each of those two laws now finds its first
+  failure and asserts once (`assert.isNull`), naming the face, the
+  room and what broke. The cases are the same, and the generator's
+  coverage test is unchanged.
+- 2027-01-01: each law's own time on the development machine,
+  `vitest --reporter=verbose`, 3 runs each, before and after:
+
+  | Law | Before | After |
+  | --- | --- | --- |
+  | kept at least as wide as its header | 210 to 219 ms | 211 to 212 ms |
+  | fits the room; a wider room keeps all | 4972 to 5191 ms | 165 to 167 ms |
+  | the note names each column dropped | 705 to 731 ms | 184 to 188 ms |
+  | planted: cells alone | 1 ms | 1 ms |
+
+  Every law is now well under 6 s, with the slowest at 0.21 s. No
+  explicit timeout was needed. The planted twin still fails, and its
+  test passes. A wrong fit planted for one run (a room 40 cells wider
+  on every eighth room) failed the fit law with "terminal room 0:
+  kept 25 wide, and drops a column that could go", so the rewritten
+  law still sees a break.
+- 2027-01-01: unit through the runner, `--changed origin/main` (pid
+  56163, exit 0). It chose unit alone, on `head-fit.test.ts`, and no
+  properties tier, so no properties run. `evidence/ticket-546/`.
+- 2027-01-01: lands open, at the lead's ruling. The last Done-when
+  item, the next green Intel `test` job's head-fit time, is read from
+  the first finished run at or after this sync, and the ticket closes
+  then.

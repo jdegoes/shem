@@ -46,6 +46,8 @@ const tables = (): ReadonlyArray<ReadonlyArray<Head>> => {
   }
   return out
 }
+/** The tables, built once for every law (ticket 546: the laws walk them thousands of times). */
+const TABLES = tables()
 
 /** The faces: the terminal's, and the web's at each measure (cells' `ch` 7.5 and 8, a header's 7.56 and 8.2), or
  *  unmeasured. */
@@ -67,7 +69,7 @@ const cellsOnly: Fit = (heads, room) => fitHeads(heads, room, HEAD_PAD, { scale:
 
 /** The first column `f` keeps narrower than its header, else null. */
 const narrowerThanItsHead = (f: Fit): string | null => {
-  for (const heads of tables()) for (const face of FACES) for (const room of ROOMS)
+  for (const heads of TABLES) for (const face of FACES) for (const room of ROOMS)
     for (const k of f(heads, room, face.face)) {
       const h = heads.find((x) => x.id === k.id)!
       if (k.want * face.ch + 1e-9 < headPx(h, face))
@@ -98,24 +100,38 @@ describe("a column is as wide as the wider of its header and its cells (ticket 4
   })
 
   it("law: what is kept fits the room, or is the columns that always stay; a wider room keeps all a narrower kept", () => {
-    for (const heads of tables()) for (const face of FACES) {
-      let before: ReadonlyArray<string> = []
-      for (const room of ROOMS) {
-        const kept = fit(heads, room, face.face)
-        const width = kept.reduce((a, h) => a + h.want + HEAD_PAD, 0)
-        assert.isTrue(width <= room || kept.every((h) => h.drop === null), `${face.name} room ${room}: ${width}`)
-        for (const id of before) assert.include(kept.map((h) => h.id), id, `${face.name} room ${room}`)
-        before = kept.map((h) => h.id)
+    // (ticket 546: the same cases, checked without an assertion per column; one assertion names the first failure)
+    const firstFailure = (): string | null => {
+      for (const heads of TABLES) for (const face of FACES) {
+        let before: ReadonlySet<string> = new Set()
+        for (const room of ROOMS) {
+          const kept = fit(heads, room, face.face)
+          const width = kept.reduce((a, h) => a + h.want + HEAD_PAD, 0)
+          if (!(width <= room || kept.every((h) => h.drop === null)))
+            return `${face.name} room ${room}: kept ${width} wide, and drops a column that could go`
+          const ids = new Set(kept.map((h) => h.id))
+          for (const id of before) if (!ids.has(id)) return `${face.name} room ${room}: dropped ${id}, which room ${room - 4} kept`
+          before = ids
+        }
       }
+      return null
     }
+    assert.isNull(firstFailure())
   })
 
   it("law: the note names each column dropped, in the table's order; none when all are kept", () => {
-    for (const heads of tables()) for (const face of FACES) for (const room of ROOMS) {
-      const kept = fit(heads, room, face.face)
-      const gone = heads.filter((h) => !kept.some((k) => k.id === h.id))
-      assert.strictEqual(hiddenNote(heads, kept), gone.length === 0 ? null : copy.list.hiddenColumns(gone.map((h) => h.path ?? h.label.toLowerCase())))
+    const firstFailure = (): string | null => {
+      for (const heads of TABLES) for (const face of FACES) for (const room of ROOMS) {
+        const kept = fit(heads, room, face.face)
+        const ids = new Set(kept.map((k) => k.id))
+        const gone = heads.filter((h) => !ids.has(h.id))
+        const want = gone.length === 0 ? null : copy.list.hiddenColumns(gone.map((h) => h.path ?? h.label.toLowerCase()))
+        const note = hiddenNote(heads, kept)
+        if (note !== want) return `${face.name} room ${room}: the note is ${JSON.stringify(note)}, not ${JSON.stringify(want)}`
+      }
+      return null
     }
+    assert.isNull(firstFailure())
   })
 
   it("the header's cells: its text and a sort's arrow at the face's scale, a state column's remove, rounded up; the mark none", () => {

@@ -1,0 +1,14 @@
+[run] changed since origin/main (merge base ff018ecd8): 2 files
+[run] changed: 1 file of the console changed: test/unit/head-fit.test.ts
+[run] changed: runs unit: vitest relates 1 unit file (test/unit/head-fit.test.ts)
+[run] changed: skips integration: no integration test reaches the change
+[run] changed: skips web: no web test reaches the change
+[run] changed: skips tui: no tui test reaches the change
+[run] changed: skips parity: no parity test reaches the change
+[run] changed: skips acceptance: no acceptance test reaches the change
+[run] waiting for the test lock: pid 48618 holds it (test of shem-console), queued first come, first served
+[run] build: started (pid 15707)
+[run] build: passed in 9 s
+[run] unit: started (pid 18035)
+[run] unit: passed in 1 s
+[run] every tier chosen passed: unit
