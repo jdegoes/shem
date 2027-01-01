@@ -1,0 +1,254 @@
+[run] changed since origin/main: 4 files
+[run] changed: 3 files of the console changed: test/fixture/shem-dev.ts, test/fixture/term-ignorer.mjs, test/integration/fixture.test.ts
+[run] changed: runs unit: vitest relates 1 unit file (test/unit/changed.test.ts)
+[run] changed: runs integration: vitest relates 35 integration files (test/integration/actor-detail.test.ts, test/integration/actors-list.test.ts, test/integration/capabilities-providers.test.ts, test/integration/capabilities.test.ts, test/integration/commands.test.ts, test/integration/connect.test.ts, test/integration/dialog-frame.test.ts, test/integration/events.test.ts, test/integration/first-slice.test.ts, test/integration/fixture-leak.test.ts, test/integration/fixture.test.ts, test/integration/frame.test.ts, test/integration/harness.test.ts, test/integration/keep-alive.test.ts, test/integration/live-data.test.ts, test/integration/loading.test.ts, test/integration/overview.test.ts, test/integration/planted-leak.test.ts, test/integration/query.test.ts, test/integration/settled.test.ts, test/integration/shem-client.test.ts, test/integration/test-run.test.ts, test/integration/tui/actors.test.ts, test/integration/tui/components.test.ts, test/integration/tui/first-slice.test.ts, test/integration/tui/frame.test.ts, test/integration/tui/frames-start.test.ts, test/integration/tui/host.test.ts, test/integration/tui/keys.test.ts, test/integration/tui/overview.test.ts, test/integration/tui/run-bun.test.ts, test/integration/tui/untrusted.test.ts, test/integration/walk-start.test.ts, test/integration/web-backend-first-slice.test.ts, test/integration/web-backend.test.ts)
+[run] changed: runs web: vitest relates 21 web files (test/system/web/actor-detail.walk.ts, test/system/web/actors-counts-shop.walk.ts, test/system/web/actors-list.walk.ts, test/system/web/backend.walk.ts, test/system/web/connect.walk.ts, test/system/web/core-live-data.walk.ts, test/system/web/core-query.walk.ts, test/system/web/core-routes.walk.ts, test/system/web/dialog-frame.walk.ts, test/system/web/events-shop.walk.ts, test/system/web/events.walk.ts, test/system/web/first-slice.walk.ts, test/system/web/fixture.walk.ts, test/system/web/frame.walk.ts, test/system/web/harness.walk.ts, test/system/web/loading.walk.ts, test/system/web/overview.walk.ts, test/system/web/reach.walk.ts, test/system/web/shop.walk.ts, test/system/web/status-settled.walk.ts, test/system/web/walk.walk.ts)
+[run] changed: runs tui: test/fixture/shem-dev.ts, test/fixture/term-ignorer.mjs is the TUI's reach
+[run] changed: runs parity: test/fixture/shem-dev.ts, test/fixture/term-ignorer.mjs is what parity compares
+[run] changed: skips acceptance: no acceptance test reaches the change
+[run] waiting for the test lock: pid 64949 holds it (test of shem-console), queued first come, first served
+[run] build: started (pid 98617)
+[shem-build] /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem: src/shem/internal/unavailable.ts and 16 more newer than dist/; rebuilding it (npm run build)
+
+> shem@0.1.0 build
+> node test/lock.mjs hold build -- 'rm -rf "${npm_config_local_prefix:?}/dist" && tsc -p .'
+
+[shem-build] rebuilt /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem/dist
+
+> shem-console@0.1.0 reinstall
+> node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf "${npm_config_local_prefix:?}/node_modules/shem" && npm install --silent'
+
+[run] build: passed in 30 s
+[run] unit: started (pid 1542)
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem-console
+
+
+ Test Files  1 passed (1)
+      Tests  9 passed (9)
+   Start at  21:25:27
+   Duration  429ms (tests 60%, import 34%, transform 5%, worker 1%)
+
+[run] unit: passed in 1 s
+[run] integration: started (pid 1634)
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem-console
+
+shem: the call had already ended; nothing was cancelled
+shem: the timer was not pending (it fired, was cancelled before, or never existed); nothing was cancelled
+
+ Test Files  33 passed | 2 skipped (35)
+      Tests  175 passed | 7 skipped | 19 todo (201)
+   Start at  21:25:27
+   Duration  408.08s (tests 97%, import 2%)
+
+[run] integration: passed in 408 s
+[run] web: started (pid 40495)
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem-console
+
+
+ Test Files  21 passed (21)
+      Tests  95 passed | 1 skipped | 1 todo (97)
+   Start at  21:32:16
+   Duration  635.64s (tests 99%, import 1%)
+
+[run] web: passed in 636 s
+[run] tui: started (pid 97028)
+bun test v1.3.14 (0d9b296a)
+
+ 8 pass
+ 0 fail
+Ran 8 tests across 1 file. [6.94s]
+[tui] actors.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 6 pass
+ 0 fail
+ 264 expect() calls
+Ran 6 tests across 1 file. [7.46s]
+[tui] components.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 1 pass
+ 0 fail
+Ran 1 test across 1 file. [2.86s]
+[tui] core-live-data.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 1 pass
+ 0 fail
+Ran 1 test across 1 file. [1396.00ms]
+[tui] core-query.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 3 pass
+ 0 fail
+Ran 3 tests across 1 file. [1413.00ms]
+[tui] core-routes.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+test/system/tui/first-slice.frames.ts:
+# 80×24: the list
+  shem console   local   ● live   ● connected                                   
+ j k move   enter open   / query   space mark   : view   a agent   q quit       
+ local › Actors                                                                 
+┌──────────────────────────────────────────────────────────────────────────────┐
+│/                                                                             │
+│5 actors                     sorted by last activity, newest or largest first │
+│  STATUS    TYPE    KEY                              TURN   LAST ACTIVITY ↓   │
+│ ▸—         cart    create:585409fe-72fc-55f8-2d5d-… 2      just now          │
+│  —         cart    create:c7463140-d9b4-5002-6ce6-… 2      just now          │
+│  —         counter create:121828a5-29d1-58b3-8b65-… 2      just now          │
+│  —         counter create:f57226f7-69a6-51f1-3e1e-… 2      just now          │
+│  —         counter create:a7b86b82-c967-5aac-d517-… 2      just now          │
+│  3 columns hidden at this width: mode, version, open · status, version and … │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+           local · events on · journal not served · writes on · updated just now
+
+# 140×40: the list
+  shem console   local   ● live   ● connected                                                                                               
+ j k move   enter open   / query   space mark   d compare   : view   a agent   q quit                                                       
+ local › Actors                                                                                                                             
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│/                                                                                                                                         │
+│5 actors                                                                                 sorted by last activity, newest or largest first │
+│  STATUS    TYPE    KEY                                      MODE     TURN   VERSION   LAST ACTIVITY ↓  OPEN                              │
+│ ▸—         cart    create:585409fe-72fc-55f8-2d5d-aec23e81… —        3      —         just now         —                                 │
+│  —         cart    create:c7463140-d9b4-5002-6ce6-071cdb8f… —        2      —         just now         —                                 │
+│  —         counter create:121828a5-29d1-58b3-8b65-eb31e17c… —        2      —         just now         —                                 │
+│  —         counter create:f57226f7-69a6-51f1-3e1e-1dbbcb43… —        2      —         just now         —                                 │
+│  —         counter create:a7b86b82-c967-5aac-d517-8c6e1693… —        2      —         just now         —                                 │
+│  status, version and open receipts: not served by this connection yet                                                                    │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                                                       local · events on · journal not served · writes on · updated just now
+
+# shem console's first frame in 727 ms
+
+ 4 pass
+ 0 fail
+Ran 4 tests across 1 file. [7.83s]
+[tui] first-slice.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 56 pass
+ 0 fail
+ 12 snapshots, 12 expect() calls
+Ran 56 tests across 1 file. [3.11s]
+[tui] fit.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 3 pass
+ 0 fail
+Ran 3 tests across 1 file. [1.66s]
+[tui] fixture.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 8 pass
+ 0 fail
+Ran 8 tests across 1 file. [2.19s]
+[tui] frame.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 3 pass
+ 0 fail
+Ran 3 tests across 1 file. [1.82s]
+[tui] frames.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 2 pass
+ 0 fail
+Ran 2 tests across 1 file. [1.74s]
+[tui] harness.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 7 pass
+ 0 fail
+Ran 7 tests across 1 file. [6.96s]
+[tui] host.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 6 pass
+ 1 todo
+ 0 fail
+Ran 7 tests across 1 file. [20.84s]
+[tui] keys.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 6 pass
+ 0 fail
+Ran 6 tests across 1 file. [3.89s]
+[tui] overview.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 0 pass
+ 1 skip
+ 0 fail
+Ran 1 test across 1 file. [17.00ms]
+[tui] planted.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 12 pass
+ 0 fail
+Ran 12 tests across 1 file. [10.51s]
+[tui] pty.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 7 pass
+ 0 fail
+Ran 7 tests across 1 file. [1.75s]
+[tui] status-settled.frames.ts: passed
+bun test v1.3.14 (0d9b296a)
+
+ 3 pass
+ 0 fail
+Ran 3 tests across 1 file. [4.85s]
+[tui] untrusted.frames.ts: passed
+[run] tui: passed in 88 s
+[run] parity: started (pid 7421)
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem-console
+
+
+ Test Files  1 passed | 1 skipped (2)
+      Tests  28 passed | 1 skipped (29)
+   Start at  21:44:19
+   Duration  33.61s (tests 99%, import 1%)
+
+[run] parity: passed in 34 s
+[run] every tier chosen passed: unit, integration, web, tui, parity
+changed exit 0

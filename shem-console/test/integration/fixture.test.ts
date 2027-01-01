@@ -1,12 +1,14 @@
 // Ticket 331, integration: the fixture (test/fixture/shem-dev.ts) itself. Two run side by side without sharing a
-// port or a file; a failed test still stops its server (its PID and every descendant) and removes its folder; the
+// port or a file; a failed test still stops its server (its PID and every descendant) and removes its folder; a
+// server that ignores SIGTERM is gone, its child too, once stop resolves (ticket 445); the
 // gated variant refuses a request without its token and accepts one with it; and the shop seed tells its story, the
 // copied canon's laws holding over what Shem serves (test/fixture/canon/).
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import { existsSync } from "node:fs"
+import { join } from "node:path"
 import { brokenLaws } from "../fixture/canon/shop-laws.ts"
 import { story } from "../fixture/canon/story.ts"
-import { descendants, type Dev, startDev, withDev } from "../fixture/shem-dev.ts"
+import { descendants, type Dev, PACKAGE, spawnTethered, startDev, withDev } from "../fixture/shem-dev.ts"
 import { printLogOnFailure } from "../fixture/vitest-log.ts"
 
 const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
@@ -42,6 +44,19 @@ describe("the fixture", () => {
     for (const pid of [seen!.pid, ...seen!.tree]) assert.isFalse(alive(pid), `pid ${pid} is left`)
     assert.isFalse(existsSync(seen!.dir), "its folder is removed")
   }, 120_000)
+
+  it("a server that ignores SIGTERM, and its child, are gone once stop resolves (#445)", async () => {
+    const server = spawnTethered([join(PACKAGE, "test", "fixture", "term-ignorer.mjs")], { cwd: PACKAGE })
+    const ready = await new Promise<number>((go, fail) => {
+      server.child.stdout!.on("data", (b) => { const m = /ready (\d+)/.exec(String(b)); if (m !== null) go(Number(m[1])) })
+      server.child.once("exit", (code) => fail(new Error(`the ignorer exited ${code} before it was ready`)))
+    })
+    const pids = [server.child.pid!, ready]
+    try {
+      await server.stop()
+      for (const pid of pids) assert.isFalse(alive(pid), `pid ${pid} is left once stop resolved`)
+    } finally { for (const pid of pids) { try { process.kill(pid, "SIGKILL") } catch { /* gone */ } } }
+  }, 60_000)
 
   it("the gated variant refuses a request without its token and accepts one with it", async () => {
     await withDev({ gated: true }, async (dev) => {

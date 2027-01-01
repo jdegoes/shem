@@ -1,14 +1,14 @@
 ---
 id: 445
 title: "Console: the fixture's stop returns before a SIGKILLed process is gone"
-state: open
+state: closed
 kind: test
 area: [console, tests]
-assignee: unassigned
+assignee: console-fixture-stop
 created: 2026-12-31
 updated: 2026-12-31
 decisions: []
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -62,3 +62,26 @@ its PIDs.
 
 - 2026-12-31: filed by ticket 438's agent from its integration repeat
   batch (run 8 of 10, 8 files at a time). The lead assigned the number.
+- 2026-12-31: taken by console-fixture-stop from main d2e60b52c.
+- 2026-12-31: failed first. `test/fixture/term-ignorer.mjs` is a
+  server that, with a child of its own, ignores SIGTERM. The new case
+  in `fixture.test.ts` stops it with `spawnTethered`'s `stop` and
+  checks both PIDs at once. Before the fix: `pid 94743 is left once
+  stop resolved` (exit 1).
+- 2026-12-31: the fix. After the SIGKILL, `stopTree` awaits the
+  child's `exit`, so node reaps it and no zombie is left, then waits up
+  to 5 s (`killMs`) for the rest of the tree. It fails, naming the PIDs,
+  if any process is still running. With the fix, `fixture.test.ts`
+  passed 5 of 5, tsc exited 0 and the unit tier passed.
+- 2026-12-31: tiers. The change touches the fixture, which every tier
+  starts, so `--changed` chose unit, integration, web, tui and parity.
+  That run was `node test/run.mjs --changed origin/main` on c4843b908,
+  with main 11ef92207 merged, on the machine's lock. All passed:
+  integration in 408 s, web in 636 s, tui in 88 s and parity in 34 s
+  (exit 0). Every properties tier extends one of those, so decision
+  1126 needs properties too: `--properties --changed 11ef92207`. It
+  passed every tier chosen (exit 0): unit (full budgets) in 1 s, web
+  timing in 25 s, Firefox in 977 s, WebKit in 954 s, tui timing in
+  24 s, integration (full) in 312 s and web on Cluster in 33 s. The
+  golem actor detail was skipped, since vitest relates nothing in it to
+  the change. Closed.

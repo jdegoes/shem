@@ -1,0 +1,118 @@
+[run] changed since 11ef92207: 4 files
+[run] changed: 3 files of the console changed: test/fixture/shem-dev.ts, test/fixture/term-ignorer.mjs, test/integration/fixture.test.ts
+[run] changed: runs unit (full budgets): vitest relates 1 unit file (test/unit/changed.test.ts)
+[run] changed: runs web timing: vitest relates 1 web file (test/system/web/first-slice-timing.walk.ts)
+[run] changed: runs web on Firefox: vitest relates 22 web files (test/system/web/actor-detail.walk.ts, test/system/web/actors-counts-shop.walk.ts, test/system/web/actors-list.walk.ts, test/system/web/backend.walk.ts, test/system/web/connect.walk.ts, test/system/web/core-live-data.walk.ts, test/system/web/core-query.walk.ts, test/system/web/core-routes.walk.ts, test/system/web/dialog-frame.walk.ts, test/system/web/events-shop.walk.ts, test/system/web/events.walk.ts, test/system/web/first-slice-timing.walk.ts, test/system/web/first-slice.walk.ts, test/system/web/fixture.walk.ts, test/system/web/frame.walk.ts, test/system/web/harness.walk.ts, test/system/web/loading.walk.ts, test/system/web/overview.walk.ts, test/system/web/reach.walk.ts, test/system/web/shop.walk.ts, test/system/web/status-settled.walk.ts, test/system/web/walk.walk.ts)
+[run] changed: runs web on WebKit: vitest relates 22 web files (test/system/web/actor-detail.walk.ts, test/system/web/actors-counts-shop.walk.ts, test/system/web/actors-list.walk.ts, test/system/web/backend.walk.ts, test/system/web/connect.walk.ts, test/system/web/core-live-data.walk.ts, test/system/web/core-query.walk.ts, test/system/web/core-routes.walk.ts, test/system/web/dialog-frame.walk.ts, test/system/web/events-shop.walk.ts, test/system/web/events.walk.ts, test/system/web/first-slice-timing.walk.ts, test/system/web/first-slice.walk.ts, test/system/web/fixture.walk.ts, test/system/web/frame.walk.ts, test/system/web/harness.walk.ts, test/system/web/loading.walk.ts, test/system/web/overview.walk.ts, test/system/web/reach.walk.ts, test/system/web/shop.walk.ts, test/system/web/status-settled.walk.ts, test/system/web/walk.walk.ts)
+[run] changed: runs tui timing: test/fixture/shem-dev.ts, test/fixture/term-ignorer.mjs is the TUI's reach
+[run] changed: runs integration (full): vitest relates 35 integration files (test/integration/actor-detail.test.ts, test/integration/actors-list.test.ts, test/integration/capabilities-providers.test.ts, test/integration/capabilities.test.ts, test/integration/commands.test.ts, test/integration/connect.test.ts, test/integration/dialog-frame.test.ts, test/integration/events.test.ts, test/integration/first-slice.test.ts, test/integration/fixture-leak.test.ts, test/integration/fixture.test.ts, test/integration/frame.test.ts, test/integration/harness.test.ts, test/integration/keep-alive.test.ts, test/integration/live-data.test.ts, test/integration/loading.test.ts, test/integration/overview.test.ts, test/integration/planted-leak.test.ts, test/integration/query.test.ts, test/integration/settled.test.ts, test/integration/shem-client.test.ts, test/integration/test-run.test.ts, test/integration/tui/actors.test.ts, test/integration/tui/components.test.ts, test/integration/tui/first-slice.test.ts, test/integration/tui/frame.test.ts, test/integration/tui/frames-start.test.ts, test/integration/tui/host.test.ts, test/integration/tui/keys.test.ts, test/integration/tui/overview.test.ts, test/integration/tui/run-bun.test.ts, test/integration/tui/untrusted.test.ts, test/integration/walk-start.test.ts, test/integration/web-backend-first-slice.test.ts, test/integration/web-backend.test.ts)
+[run] changed: runs web on Cluster: vitest relates 1 web file (test/system/web/events.walk.ts)
+[run] changed: skips golem actor detail: no golem test reaches the change
+[run] waiting for the test lock: pid 54198 holds it (properties of shem-console), queued first come, first served
+[run] build: started (pid 12732)
+[shem-build] /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem: dist/ is current
+
+> shem-console@0.1.0 reinstall
+> node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf "${npm_config_local_prefix:?}/node_modules/shem" && npm install --silent'
+
+[run] build: passed in 8 s
+[run] unit (full budgets): started (pid 14556)
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem-console
+
+
+ Test Files  1 passed (1)
+      Tests  9 passed (9)
+   Start at  23:36:56
+   Duration  403ms (tests 61%, import 35%, transform 3%, worker 1%)
+
+[run] unit (full budgets): passed in 1 s
+[run] web timing: started (pid 14684)
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem-console
+
+stdout | test/system/web/first-slice-timing.walk.ts > timing: the web tail at 1 000 events a second > the median of 5 runs' p95 frame is under 50 ms
+[timing] web tail run 1: 181 frames, 0 long; long frames' median work -, duration -, blocking -, scripts -, rendering -, style and layout - ms; main thread over 3 s: tasks 208, script 64, layout 37, style 10 ms; row nodes at most 14 (viewport 23 rows of 36 px); 18.3 updates a second; top scripts []
+
+stdout | test/system/web/first-slice-timing.walk.ts > timing: the web tail at 1 000 events a second > the median of 5 runs' p95 frame is under 50 ms
+[timing] web tail run 2: 182 frames, 0 long; long frames' median work -, duration -, blocking -, scripts -, rendering -, style and layout - ms; main thread over 3 s: tasks 208, script 65, layout 37, style 10 ms; row nodes at most 14 (viewport 23 rows of 36 px); 18.3 updates a second; top scripts []
+
+stdout | test/system/web/first-slice-timing.walk.ts > timing: the web tail at 1 000 events a second > the median of 5 runs' p95 frame is under 50 ms
+[timing] web tail run 3: 181 frames, 0 long; long frames' median work -, duration -, blocking -, scripts -, rendering -, style and layout - ms; main thread over 3 s: tasks 206, script 64, layout 37, style 9 ms; row nodes at most 14 (viewport 23 rows of 36 px); 18.0 updates a second; top scripts []
+
+stdout | test/system/web/first-slice-timing.walk.ts > timing: the web tail at 1 000 events a second > the median of 5 runs' p95 frame is under 50 ms
+[timing] web tail run 4: 181 frames, 0 long; long frames' median work -, duration -, blocking -, scripts -, rendering -, style and layout - ms; main thread over 3 s: tasks 208, script 63, layout 37, style 9 ms; row nodes at most 14 (viewport 23 rows of 36 px); 18.3 updates a second; top scripts []
+
+stdout | test/system/web/first-slice-timing.walk.ts > timing: the web tail at 1 000 events a second > the median of 5 runs' p95 frame is under 50 ms
+[timing] web tail run 5: 182 frames, 0 long; long frames' median work -, duration -, blocking -, scripts -, rendering -, style and layout - ms; main thread over 3 s: tasks 201, script 62, layout 36, style 10 ms; row nodes at most 14 (viewport 23 rows of 36 px); 18.0 updates a second; top scripts []
+
+stdout | test/system/web/first-slice-timing.walk.ts > timing: the web tail at 1 000 events a second > the median of 5 runs' p95 frame is under 50 ms
+[timing] web tail: p95 frame work per run 0.0, 0.0, 0.0, 0.0, 0.0 ms (median 0.0; 0 is under 50), long frames 0, 0, 0, 0, 0; main thread busy per frame 1.2, 1.1, 1.1, 1.1, 1.1 ms; p95 long-frame duration per run 0.0, 0.0, 0.0, 0.0, 0.0 ms (median 0.0); p95 frame interval per run 16.7, 16.7, 16.7, 16.7, 16.7 ms (median 16.7), longest 16.8, 16.8, 16.8, 16.8, 16.8 ms; a blank page's p95 interval 16.8 ms; rows added 917, 917, 900, 900, 893 a second, of 878, 874, 867, 856, 869 sent
+
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  23:36:57
+   Duration  25.02s (tests 98%, import 2%)
+
+[run] web timing: passed in 25 s
+[run] web on Firefox: started (pid 20089)
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem-console
+
+
+ Test Files  21 passed (21)
+      Tests  95 passed | 1 skipped | 1 todo (97)
+   Start at  23:37:22
+   Duration  976.90s (tests 99%, import 1%)
+
+[run] web on Firefox: passed in 977 s
+[run] web on WebKit: started (pid 49436)
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem-console
+
+
+ Test Files  21 passed (21)
+      Tests  95 passed | 1 skipped | 1 todo (97)
+   Start at  23:53:39
+   Duration  953.93s (tests 99%, import 1%)
+
+[run] web on WebKit: passed in 954 s
+[run] tui timing: started (pid 84749)
+bun test v1.3.14 (0d9b296a)
+
+test/system/tui/first-slice-timing.frames.ts:
+[timing] tui tail: p95 frame per run 8.3, 7.4, 7.6, 7.7, 7.4 ms (median 7.6); longest 11.7, 9.8, 9.6, 10.8, 8.3 ms; rows held 3550, 3600, 3540, 3550, 3590
+[timing] tui start: spawn to the list's first frame 369, 351, 342, 346, 355 ms (median 351)
+
+ 2 pass
+ 0 fail
+Ran 2 tests across 1 file. [23.63s]
+[tui] first-slice-timing.frames.ts: passed
+[run] tui timing: passed in 24 s
+[run] integration (full): started (pid 90358)
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem-console
+
+shem: the call had already ended; nothing was cancelled
+shem: the timer was not pending (it fired, was cancelled before, or never existed); nothing was cancelled
+
+ Test Files  34 passed | 1 skipped (35)
+      Tests  181 passed | 1 skipped | 19 todo (201)
+   Start at  00:09:58
+   Duration  312.01s (tests 97%, import 3%)
+
+[run] integration (full): passed in 312 s
+[run] web on Cluster: started (pid 69779)
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem-console
+
+
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+   Start at  00:15:10
+   Duration  32.86s (tests 99%, import 1%)
+
+[run] web on Cluster: passed in 33 s
+[run] every tier chosen passed: unit (full budgets), web timing, web on Firefox, web on WebKit, tui timing, integration (full), web on Cluster
+properties exit 0

@@ -88,16 +88,28 @@ export const descendants = (pid: number): ReadonlyArray<number> => {
 }
 
 /** Stops `child` and everything under it: SIGTERM, then SIGKILL for what is left after `graceMs`, its process group
- *  included (a tethered server leads its own). */
-export const stopTree = async (child: ChildProcess, graceMs = 5000) => {
+ *  included (a tethered server leads its own). It resolves once none of them runs (ticket 445): `child` reaped (its
+ *  `exit`, else it stays a zombie, which `kill(pid, 0)` still finds) and the rest gone. It fails, naming the PIDs,
+ *  when any is left `killMs` after the SIGKILL. */
+export const stopTree = async (child: ChildProcess, graceMs = 5000, killMs = 5000) => {
   const pid = child.pid
   if (pid === undefined) return
+  const exited = child.exitCode !== null || child.signalCode !== null
+    ? Promise.resolve()
+    : new Promise<void>((go) => child.once("exit", () => go()))
   const tree = [...descendants(pid), pid]
   const alive = (p: number) => { try { process.kill(p, 0); return true } catch { return false } }
   for (const p of [pid]) { try { process.kill(p, "SIGTERM") } catch { /* gone */ } }
   for (const until = Date.now() + graceMs; tree.some(alive) && Date.now() < until;) await sleep(50)
   for (const p of tree) if (alive(p)) { try { process.kill(p, "SIGKILL") } catch { /* gone */ } }
   try { process.kill(-pid, "SIGKILL") } catch { /* no group left */ }
+  const until = Date.now() + killMs
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([exited, new Promise<void>((go) => { timer = setTimeout(go, killMs) })])
+  clearTimeout(timer)
+  while (tree.some(alive) && Date.now() < until) await sleep(50)
+  const left = tree.filter(alive)
+  if (left.length > 0) throw new Error(`stopTree: ${left.map((p) => `pid ${p}`).join(", ")} still running ${killMs} ms after SIGKILL`)
 }
 
 // ---------------------------------------------------------------- servers tied to their owner (ticket 402)
