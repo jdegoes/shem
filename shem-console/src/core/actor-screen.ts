@@ -26,6 +26,15 @@ import { type AnyTab, attemptLabel, attemptShown, GUIDE_TABS, OVERDUE_MARGIN, ou
 
 /** The width, in pixels, below which the header folds (guide §4: 1200 px on the web, 120 columns in the terminal). */
 export const FOLD_PX = 1200
+/** The same in the terminal: the columns below which its header folds (guide §4). */
+export const FOLD_COLUMNS = 120
+
+/**
+ * The tabs whose own Logic the terminal draws (ticket 347, decision 1274), and the ticket that brings each other one.
+ * A tab a host does not draw shows which ticket brings it, and owns no key there: the header keeps that key.
+ */
+export const TERMINAL_TABS: ReadonlyArray<AnyTab> = ["state", "history", "events"]
+export const TERMINAL_LATER: Readonly<Partial<Record<AnyTab, number>>> = { invocations: 350, modes: 351, timers: 351, outbox: 351, graph: 351, agent: 351 }
 
 export interface Fact {
   readonly id: "turn" | "mode" | "version" | "receipts" | "provider"
@@ -68,7 +77,8 @@ export interface ActorScreen {
   readonly facts: ReadonlyArray<Fact>
   /** Why the header is "as inspected", said once beside it. */
   readonly inspectedNote: string | null
-  readonly band: { readonly kind: TroubleKind; readonly text: string; readonly tone: "rose" | "gold" } | null
+  /** Its trouble, in its tone, with the status whose ink the terminal draws it in (a defect's, or caution's). */
+  readonly band: { readonly kind: TroubleKind; readonly text: string; readonly tone: "rose" | "gold"; readonly status: Status } | null
   /** The header's verbs, each with its key; `null` on a tab that binds the key itself (`TAB_OWNS`, ticket 497). */
   readonly actions: ReadonlyArray<{ readonly action: DetailAction; readonly label: string; readonly key: string | null }>
   readonly more: { readonly label: string; readonly items: ReadonlyArray<{ readonly id: string; readonly label: string; readonly key: string | null; readonly off: string | null }> }
@@ -92,8 +102,9 @@ const KEYS: { readonly [A in DetailAction]: string } = { invoke: "c", retry: "r"
 export const TAB_OWNS: Partial<Readonly<Record<AnyTab, ReadonlyArray<string>>>> = {
   invocations: [copy.keyActs.interrupt], timers: [copy.keyActs.cancel], agent: [copy.keyActs.interrupt]
 }
-/** Whether `tab` binds `key` itself (`TAB_OWNS`). */
-export const tabOwns = (tab: AnyTab, key: string): boolean => TAB_OWNS[tab]?.includes(key) === true
+/** Whether `tab` binds `key` itself (`TAB_OWNS`), where the host draws that tab (`drawn`; every tab when absent). */
+export const tabOwns = (tab: AnyTab, key: string, drawn?: ReadonlyArray<AnyTab>): boolean =>
+  TAB_OWNS[tab]?.includes(key) === true && (drawn === undefined || drawn.includes(tab))
 
 /** The status a header shows: the served one where there is one, else what `inspect` says (unreadable, else active
  *  while it serves an invocation, else idle). */
@@ -122,8 +133,11 @@ export const bandOf = (t: Trouble, storedTurn: number): { readonly text: string;
 /** The hints a detail's status bar shows: the guide's tabs where a host draws them, else the first slice's. */
 export const detailHints = (guideTabs: boolean) => guideTabs ? copy.keys.actor : copy.keys.detail
 
-const bodyOf = (d: ActorDetail, tab: AnyTab, model: ActorDetailModel, now: number): Body => {
+const bodyOf = (d: ActorDetail, tab: AnyTab, model: ActorDetailModel, now: number, drawn: ReadonlyArray<AnyTab> | undefined): Body => {
   const C = copy.actor.body
+  const later = TERMINAL_LATER[tab]
+  // (ticket 347: a tab the host does not draw yet says which ticket brings it)
+  if (drawn !== undefined && !drawn.includes(tab)) return { _tag: "NotHere", text: C.terminalLater(copy.tabs[tab], later ?? 347) }
   switch (tab) {
     case "state": {
       const all = stateLines(d)
@@ -141,7 +155,13 @@ const bodyOf = (d: ActorDetail, tab: AnyTab, model: ActorDetailModel, now: numbe
 }
 
 export const actorScreenOf = (
-  props: { readonly type: string; readonly key: string; readonly provider?: Provider | undefined; readonly url?: string | undefined; readonly px?: number | undefined },
+  props: {
+    readonly type: string; readonly key: string; readonly provider?: Provider | undefined; readonly url?: string | undefined; readonly px?: number | undefined
+    /** The terminal's: its columns, which the header folds by (`FOLD_COLUMNS`) in place of `px`. */
+    readonly columns?: number | undefined
+    /** The tabs whose own Logic the host draws; every tab when absent (the web's). */
+    readonly drawn?: ReadonlyArray<AnyTab> | undefined
+  },
   model: ActorDetailModel,
   result: AsyncResult.AsyncResult<ActorDetail, ShemError> | undefined,
   now: number
@@ -150,8 +170,8 @@ export const actorScreenOf = (
   const title = `${props.type} ${props.key}`
   const tab = tabOf(model)
   const tabs = GUIDE_TABS.map((t, i) => ({ tab: t, label: `${i + 1} ${copy.tabs[t]}`, selected: t === tab, count: null as string | null }))
-  const fold = (props.px ?? FOLD_PX) < FOLD_PX
-  const actions = Actions.literals.map((action) => ({ action, label: A.actions[action], key: tabOwns(tab, KEYS[action]) ? null : KEYS[action] }))
+  const fold = props.columns !== undefined ? props.columns < FOLD_COLUMNS : (props.px ?? FOLD_PX) < FOLD_PX
+  const actions = Actions.literals.map((action) => ({ action, label: A.actions[action], key: tabOwns(tab, KEYS[action], props.drawn) ? null : KEYS[action] }))
   const more = {
     label: A.more, items: [
       { id: "whatIf", label: A.moreItems.whatIf, key: null, off: A.notYet },
@@ -192,13 +212,16 @@ export const actorScreenOf = (
     { id: "provider", label: A.heads.provider, value: props.provider === undefined || props.provider === "unknown" ? A.providerUnknown : props.provider, note: null, folds: true }
   ]
   const trouble = troubleOf(troublesOf(d, served, now))
-  const band = trouble === undefined ? null : { kind: trouble.kind, ...bandOf(trouble, d.turn) }
+  const band = trouble === undefined ? null : (() => {
+    const b = bandOf(trouble, d.turn)
+    return { kind: trouble.kind, ...b, status: b.tone === "rose" ? "defect" as const : "caution" as const }
+  })()
   const counted = tabs.map((t) => ({
     ...t, count: t.tab === "invocations" && d.serving.length > 0 ? String(d.serving.length) : t.tab === "timers" && d.timers.length > 0 ? String(d.timers.length) : null
   }))
   return {
     ...base, tabs: counted, ask: null, placeholder: null, keys,
     status: { status: s, text: `${statuses[s].web} ${statuses[s].word}`, asInspected: inspected ? A.asInspected : null },
-    facts, inspectedNote: inspected ? A.asInspectedWhy : null, band, body: bodyOf(d, tab, model, now)
+    facts, inspectedNote: inspected ? A.asInspectedWhy : null, band, body: bodyOf(d, tab, model, now, props.drawn)
   }
 }

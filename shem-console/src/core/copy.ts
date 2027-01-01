@@ -68,6 +68,8 @@ export const copy = {
     },
     body: {
       history: "History is not served here yet: no provider keeps a journal of an actor's turns (S1). Ticket 205 builds this tab.",
+      /** A tab the host does not draw yet (ticket 347, the terminal's): the ticket that brings it, and the web's now. */
+      terminalLater: (tab: string, ticket: number) => `The terminal's ${tab} tab comes with ticket ${ticket}; the web console draws it now (shem console --web).`,
     }
   },
   /** The Invocations tab (ticket 206, guide §4.4): what the actor serves, its receipts, the calls it holds, and one

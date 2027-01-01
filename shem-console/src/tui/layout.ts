@@ -192,3 +192,57 @@ export const fitColumns = (heads: ReadonlyArray<Head>, width: number): { readonl
     hidden: hiddenNote(heads, fitted)
   }
 }
+
+/**
+ * The actor detail's tab strip in `width` columns (ticket 347): each tab's digit and label, the shown one in
+ * brackets, its count after it. Where the labels do not fit with two spaces between, one space; then each label cut
+ * to its first five letters (`4 Invoc`, as the guide's narrow frame draws it); the digits always stay.
+ * Laws (test/unit/tui/detail-layout.test.ts): the strip fits `width` wherever its digits alone do; a wider strip is
+ * never shorter in its labels than a narrower.
+ */
+export const tabStrip = (tabs: ReadonlyArray<{ readonly label: string; readonly selected: boolean; readonly count: string | null }>, width: number): string => {
+  const one = (t: (typeof tabs)[number], cut: number | null) => {
+    const [digit, ...words] = t.label.split(" ")
+    const name = words.join(" ")
+    const shown = cut === null ? name : [...name].slice(0, cut).join("")
+    const label = `${digit}${shown === "" ? "" : ` ${shown}`}${t.count === null ? "" : ` ${t.count}`}`
+    return t.selected ? `[${label}]` : ` ${label} `
+  }
+  const tries = [{ cut: null, gap: "  " }, { cut: null, gap: " " }, { cut: 5, gap: " " }, { cut: 3, gap: "" }, { cut: 0, gap: "" }] as const
+  for (const { cut, gap } of tries) {
+    const line = tabs.map((t) => one(t, cut)).join(gap)
+    if (displayWidth(line) <= width) return line
+  }
+  return truncate(tabs.map((t) => one(t, 0)).join(""), width)
+}
+
+/**
+ * The actor detail's header in `width` columns (ticket 347, guide §4): its status and title on the first line; its
+ * facts on the next, with the write keys on the right where they fit beside them, else on a line of their own
+ * (`below`). Below `FOLD_COLUMNS` (`fold`) it keeps turn, mode and version, folds the rest behind `⋯ n`, and the write
+ * keys fold into `More`, as the frame's key row still names them. What does not fit its line is cut.
+ */
+export const detailHeader = (
+  s: {
+    readonly status: { readonly text: string; readonly asInspected: string | null } | null
+    readonly title: string
+    readonly facts: ReadonlyArray<{ readonly id: string; readonly label: string; readonly value: string; readonly note: string | null; readonly folds: boolean }>
+    readonly actions: ReadonlyArray<{ readonly label: string; readonly key: string | null }>
+    readonly more: { readonly label: string }
+    readonly fold: boolean
+  },
+  width: number
+): { readonly title: string; readonly left: string; readonly right: string; readonly below: string | null } => {
+  const facts = s.fold ? s.facts.filter((f) => !f.folds) : s.facts
+  const folded = s.fold ? s.facts.length - facts.length : 0
+  const status = s.status === null ? [] : [`${s.status.text}${s.status.asInspected === null ? "" : ` · ${s.status.asInspected}`}`]
+  // (escaped and cut by the host's `cell`: the title holds the actor's key)
+  const title = [...status, s.title].join("   ")
+  // (a fact that folds is named by its label, as the web's menu names it: "receipts 0", "provider sqlite")
+  const fact = (f: (typeof facts)[number]) => `${f.folds ? `${f.label.toLowerCase()} ` : ""}${f.value}${f.note === null ? "" : ` (${f.note})`}`
+  const left = facts.map(fact).join("   ") + (folded > 0 ? `   ⋯ ${folded}` : "")
+  const keys = s.fold ? s.more.label : s.actions.map((a) => (a.key === null ? a.label.toLowerCase() : `${a.key} ${a.label.toLowerCase()}`)).join("  ")
+  // (three columns between, one free at the right edge)
+  if (displayWidth(left) + 4 + displayWidth(keys) <= width) return { title, left, right: keys, below: null }
+  return { title, left: truncate(left, width), right: "", below: truncate(keys, width) }
+}

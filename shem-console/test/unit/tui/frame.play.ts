@@ -48,7 +48,7 @@ describe("the terminal's frame (#339)", () => {
       assert.deepStrictEqual(shown(play), ["detail"], "below 140, the detail takes the body")
       assert.match(crumb(play), /order › o-1/)
       assert.strictEqual(keyRows(play).length, 1)
-      assert.include(keyRows(play)[0]!, "1 State", "the header's keys are the detail's")
+      assert.include(keyRows(play)[0]!, "1-8 tabs", "the header's keys are the detail's")
       yield* play.pressKey("escape")
       yield* play.expect(Locator.text(/2 actors/)).toExist()
       assert.deepStrictEqual(shown(play), ["list"])

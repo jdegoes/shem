@@ -3755,10 +3755,23 @@ shem skill --path                              # the skill for coding agents' fo
   the actor's status, id (copied by its button), turn, mode, version and
   actions. The tabs are `1` State, `2` History, `3` Modes, `4`
   Invocations, `5` Timers, `6` Outbox, `7` Graph and `8` Agent, and `9`
-  is the actor's live Events. The terminal keeps `1` State and `2`
-  Events, and draws State for the others, until ticket 347. Below
-  1 200 px the receipts and provider fold out of the header, and in a
-  narrow pane the web's tabs wrap onto a second row (decision 1108).
+  is the actor's live Events. Below 1 200 px the receipts and
+  provider fold out of the header, and in a narrow pane the web's tabs
+  wrap onto a second row (decision 1108).
+
+  The terminal's detail (ticket 347) draws the same screen
+  (`actorScreenOf`) with the same keys. Its header has the status and
+  title on one line, and the facts on the next with the write keys on
+  the right (on a line of their own where they do not fit). It folds
+  where the detail has fewer than 120 columns inside its border: turn,
+  mode and version stay, the rest go behind `⋯ 2`, and the keys go
+  behind More. The tab strip keeps every digit, and cuts its labels to
+  five letters where they do not fit. The terminal draws State, History
+  and Events (`TERMINAL_TABS`). Each other tab names the ticket that
+  brings it (350 for Invocations, 351 for the rest), and owns no key
+  until then, so the header keeps `x cancel` there. The write keys and
+  `y` are the frame's on every tab. On Golem it asks before it
+  inspects, as the web does.
   The web draws idle as `◦ idle`, so the status chip never starts with
   the separator `·`; the terminal keeps `· idle` (decision 1109).
 

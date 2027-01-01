@@ -1,6 +1,7 @@
 // Ticket 189, unit: the terminal console as an OpenTuiPlay on TestHost (no FFI, so it runs under Node): the same
 // core Logic the web host finishes, driven by the terminal's key names. j and k move the cursor, Return opens the
-// actor's detail, Escape goes back with the cursor where it was, and 2 shows the Events tab.
+// actor's detail, Escape goes back with the cursor where it was, and 9 shows the Events tab (`2` until ticket 347
+// drew the guide's tabs).
 import { assert, describe, it } from "@effect/vitest"
 import * as OpenTuiPlay from "@effect/ui-opentui/testing/OpenTuiPlay"
 import { Effect, Layer } from "effect"
@@ -33,7 +34,7 @@ describe("first slice: the terminal console (OpenTuiPlay)", () => {
       yield* play.pressKey("return")
       yield* play.expect(Locator.text(/cart create:b/)).toExist()
       yield* play.expect(Locator.text(/"owner": "ana"/)).toExist()
-      yield* play.pressKey("2")
+      yield* play.pressKey("9")
       yield* play.expect(Locator.text(/Waiting for the first event/)).toExist()
       yield* play.pressKey("escape")
       yield* play.expect(Locator.text(/cart create:b/)).toBeAbsent()

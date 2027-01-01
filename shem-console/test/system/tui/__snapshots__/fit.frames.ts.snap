@@ -58,11 +58,13 @@ exports[`ActorsOfType at 80×24 in 256 colours 1`] = `
 
 exports[`Actor at 80×24 in 256 colours 1`] = `
 "  shem console   local   ● live   ● connected                                   
- 1 State   2 Events   R refresh   esc back   : view   a agent   q quit          
+ 1-8 tabs   9 Events   R refresh   esc back   : view   a agent   q quit         
  local › cart › ###########################################                     
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│cart ###########################################   turn 2   no mode           │
-│[1 State]   2 Events                                                          │
+│· idle · as inspected   cart ###########################################      │
+│turn 2   no mode   not served (as inspected)   ⋯ 2                       More │
+│status and revision as inspected: Shem serves no actor status or code revisio…│
+│[1 Sta] 2 His  3 Mod  4 Inv  5 Tim  6 Out  7 Gra  8 Age  9 Eve                │
 │State after turn 2 · raw                                                      │
 │{                                                                             │
 │  "owner": ~~~~~~~~~,                                                         │
@@ -73,8 +75,6 @@ exports[`Actor at 80×24 in 256 colours 1`] = `
 │    }                                                                         │
 │  ]                                                                           │
 │}                                                                             │
-│                                                                              │
-│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -230,23 +230,23 @@ exports[`ActorsOfType at 140×40 in 256 colours 1`] = `
 
 exports[`Actor at 140×40 in 256 colours 1`] = `
 "  shem console   local   ● live   ● connected                                                                                               
- 1 State   2 Events   R refresh   esc back   y copy as command   : view   a agent   q quit                                                  
+ 1-8 tabs   9 Events   R refresh   esc back   y copy command   : view   a agent   q quit                                                    
  local › cart › ###########################################                                                                                 
 ┌────────────────────────────────────────────────────────────────────┐┌────────────────────────────────────────────────────────────────────┐
-│/                                                                   ││cart ###########################################   turn 2   no mode │
-│5 actors           sorted by last activity, newest or largest first ││[1 State]   2 Events                                                │
-│  STATUS    TYPE    KEY                           LAST ACTIVITY ↓   ││State after turn 2 · raw                                            │
-│ ▸—         cart    ############################# ~~~~~~~~          ││{                                                                   │
-│  —         cart    ############################# ~~~~~~~~          ││  "owner": ~~~~~~~~~,                                               │
+│/                                                                   ││· idle · as inspected   cart #######################################│
+│5 actors           sorted by last activity, newest or largest first ││turn 2   no mode   not served (as inspected)   ⋯ 2             More │
+│  STATUS    TYPE    KEY                           LAST ACTIVITY ↓   ││status and revision as inspected: Shem serves no actor status or co…│
+│ ▸—         cart    ############################# ~~~~~~~~          ││[1 Sta] 2 His  3 Mod  4 Inv  5 Tim  6 Out  7 Gra  8 Age  9 Eve      │
+│  —         cart    ############################# ~~~~~~~~          ││State after turn 2 · raw                                            │
+│  —         counter ############################# ~~~~~~~~          ││{                                                                   │
+│  —         counter ############################# ~~~~~~~~          ││  "owner": ~~~~~~~~~,                                               │
 │  —         counter ############################# ~~~~~~~~          ││  "lines": ~                                                        │
-│  —         counter ############################# ~~~~~~~~          ││    {                                                               │
-│  —         counter ############################# ~~~~~~~~          ││      "sku": ~~~~~~~,                                               │
-│  4 columns hidden at this width: mode, turn, version, open · stat… ││      "qty": ~                                                      │
+│  4 columns hidden at this width: mode, turn, version, open · stat… ││    {                                                               │
+│                                                                    ││      "sku": ~~~~~~~,                                               │
+│                                                                    ││      "qty": ~                                                      │
 │                                                                    ││    }                                                               │
 │                                                                    ││  ]                                                                 │
 │                                                                    ││}                                                                   │
-│                                                                    ││                                                                    │
-│                                                                    ││                                                                    │
 │                                                                    ││                                                                    │
 │                                                                    ││                                                                    │
 │                                                                    ││                                                                    │

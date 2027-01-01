@@ -69,8 +69,10 @@ afterAll(async () => { await dev?.stop() }, 30_000)
     assert.ok(cursor(yield* app.render).includes(carts()[0]!.slice(0, 16)), `${width}: the cursor on the cart`)
     yield* app.pressEnter
     const detail = yield* until((f) => /turn \d+/.test(f) && f.includes("owner-"), "the detail's State tab")
-    assert.match(detail, /1 State/)
-    yield* app.pressKey("2")
+    // (the State tab selected, its label cut where the strip is narrow, ticket 347)
+    assert.match(detail, /\[1 Sta/)
+    // (the actor's live tail is `9` since the guide's tabs, ticket 347)
+    yield* app.pressKey("9")
     yield* until((f) => f.includes("Waiting for the first event") || /invoke|end/.test(f), "the Events tab")
     // a turn's end row, in the tail, in its status's colour, at 80 columns too, where the END column is cut (posted
     // again until the actor's stream has begun)

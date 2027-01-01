@@ -1125,6 +1125,21 @@ On Golem, inspecting an agent applies any queued update first. So the
 console asks before it opens an agent: Enter opens it, Esc goes back.
 It sends nothing to the agent until you choose.
 
+The terminal console draws the same detail, with the same keys: `1` to
+`8` for the tabs and `9` for Events. Its header puts the status and the
+title on one line, and the turn, mode and version on the next, with the
+write keys on the right. Where the detail has fewer than 120 columns,
+the receipts and the provider fold behind `⋯ 2` and the keys behind
+More; the key row at the top still names them. The terminal draws
+State, History and Events now. Each other tab names the ticket that
+brings the terminal's version, and the web console draws it today.
+
+```text
+· idle · as inspected   order o-48213
+turn 41   awaiting-payment   not served (as inspected)   ⋯ 2   More
+[1 State]  2 Histo  3 Modes  4 Invoc  5 Timer  6 Outbo  7 Graph  8 Agent  9 Event
+```
+
 ### The Invocations tab: sequence and waterfall
 
 The web detail's Invocations tab (`4`) shows what the actor serves

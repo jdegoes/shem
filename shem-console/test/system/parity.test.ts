@@ -169,13 +169,11 @@ const until = async (test: () => boolean, what: string, ms = 30_000) => {
 /** A page of the web console: its text, and each shown table (the list stays mounted, hidden, under a screen)'s column labels and rows' cells. */
 // (an actor opened beside its list, the web frame's split, #195: the screen is the actor's, so the list beside it is
 //  not read; the terminal's frame, #339, draws its own layout, and its parity is compared there)
-// (EXCLUDED UNTIL TICKET 347: the web detail's header status, ticket 202, an actor's status as inspected, idle or
-//  active, which the terminal's detail does not draw until #347 builds its header; decision 1106, provisional. When
-//  #347 lands, drop `.detail-status` from the selector below so the status word is compared again.)
+// (the web detail's header status, ticket 202, is compared again since the terminal's header draws it too, #347)
 const read = (page: import("playwright").Page) => page.evaluate(() => ({
   text: [...(document.getElementById("console")?.children ?? [])].length === 0 ? "" : (() => {
     const root = document.getElementById("console")!
-    const hidden = [...root.querySelectorAll("main.split > section:not(.pane), .detail-status")] as Array<HTMLElement>
+    const hidden = [...root.querySelectorAll("main.split > section:not(.pane)")] as Array<HTMLElement>
     const was = hidden.map((h) => h.style.display)
     for (const h of hidden) h.style.display = "none"
     try { return root.innerText } finally { hidden.forEach((h, i) => { h.style.display = was[i]! }) }
@@ -332,6 +330,36 @@ describe("parity: the frame (#339)", () => {
     for (const id of w.ids) assert.isTrue(t.ids.some((k) => [k, id].map((x) => x.replace(/…$/, "")).every((x, _, [a, b]) => a!.startsWith(b!) || b!.startsWith(a!))), `${id} on the terminal:\n${tui.text}`)
     for (const turn of w.turns) assert.include(t.turns, turn)
     for (const text of [page.text, tui.text]) for (const part of ["local", "cart", cart.slice(0, 12)]) assert.include(text, part)
+  }, 120_000)
+})
+
+describe("parity: the actor detail's header and tab strip (#347)", () => {
+  // (the same deep link on both hosts, at a tab the terminal does not draw yet: the status word as inspected, the
+  //  turn, and the strip, each tab's digit and label in order, the one selected and its count; the terminal at 120
+  //  columns, where its labels are whole)
+  /** The strip as `digit label[ count]`, the selected one marked `*`, from the terminal's bracketed line. */
+  const tuiStrip = (text: string) => {
+    const line = text.split("\n").find((l) => /\[\d [A-Z]/.test(l)) ?? ""
+    return [...line.matchAll(/(\[)?(\d) ([A-Z][a-z]+)( \d+)?\]?/g)].map((m) => `${m[1] === "[" ? "*" : ""}${m[2]} ${m[3]}${m[4] ?? ""}`)
+  }
+  it("a cart at Timers, by its link: the same status, turn and strip on both hosts", async () => {
+    const link = linkOf({ connection: "local", screen: Screen.Actor({ type: "cart", key: cart, at: "timers" }) })
+    const tui = terminal({ path: link, until: /ticket 351/, width: ONE_VIEW })
+    const context = await browser.newContext({ viewport: { width: 1400, height: 900 } })
+    try {
+      const page = await context.newPage()
+      await page.goto(web.url)
+      await page.goto(`${web.origin}${link}`)
+      await page.locator('[role="tab"][aria-selected="true"][data-tab="timers"]').waitFor({ timeout: 20_000 })
+      const webStrip = await page.locator('[role="tab"]').evaluateAll((tabs) => tabs.map((t) =>
+        `${t.getAttribute("aria-selected") === "true" ? "*" : ""}${(t as HTMLElement).innerText.replace(/\s+/g, " ").trim()}`))
+      assert.deepStrictEqual(tuiStrip(tui.text), webStrip, `terminal:\n${tui.text}`)
+      const w = webFacts(await read(page))
+      assert.deepStrictEqual(screenDifferences(w, tui.facts), [], `terminal:\n${tui.text}`)
+      // (the actor's status words, not the connection's badge, which each host draws in its own chrome)
+      const words = w.statuses.filter((x) => !CONNECTION.has(x))
+      assert.isTrue(words.length > 0 && words.every((x) => tui.facts.statuses.includes(x)), `the status words: web ${w.statuses}, terminal ${tui.facts.statuses}`)
+    } finally { await context.close() }
   }, 120_000)
 })
 

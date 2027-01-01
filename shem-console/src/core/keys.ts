@@ -26,11 +26,8 @@ export type Key = "down" | "up" | "j" | "k" | "g" | "G" | "enter" | "escape" | "
   | "d" | "r" | "b" | "e" | "f" | "H" | "x" | "c" | "/" | "*" | "u" | "ctrlK" | "F6"
   // (ticket 206: the Invocations tab's times)
   | "v"
-  | LaterKey
-
-/** Keys a host may not name yet (ticket 202: the detail's digits past `2`, the web's until #347): a table row on one
- *  a host does not name is left out of its `keyTable`. */
-export type LaterKey = "3" | "4" | "5" | "6" | "7" | "8" | "9"
+  /** The detail's digits past `2` (ticket 202; the terminal's too since #347). */
+  | "3" | "4" | "5" | "6" | "7" | "8" | "9"
 
 /** The host a row belongs to when only one has it (guide, Keys): `q` quits only a terminal, `F6` (the latest toast)
  *  is the web's, a key a terminal does not see. A row with no `host` is both hosts'. */
@@ -268,9 +265,8 @@ export const chromeKeys: ReadonlyArray<Row<ConsoleMessage>> = [
 export const pauseKeys: ReadonlyArray<Row<ConsoleMessage>> = [{ key: "p", message: ConsoleMessage.ToggledPause() }]
 
 /** A host's spelling of each key: `name` its key, `shift` when the host reads Shift apart from the key, `ctrl` when
- *  it is pressed with Control; `null` for a key the host does not see. A `LaterKey` a host does not name yet (ticket
- *  202) may be left out. */
-export type HostKeys = Readonly<Record<Exclude<Key, LaterKey>, HostKey | null>> & Partial<Readonly<Record<LaterKey, HostKey | null>>>
+ *  it is pressed with Control; `null` for a key the host does not see. */
+export type HostKeys = Readonly<Record<Key, HostKey | null>>
 export interface HostKey { readonly key: string; readonly shift?: boolean; readonly ctrl?: boolean }
 
 /**
@@ -292,7 +288,7 @@ export const remapped = <Msg>(rows: ReadonlyArray<Row<Msg>>, map: KeyMap = {}): 
 }
 
 /** A table in a host's key names, for its `shortcuts` Subscription: the rows `host` has (another host's own rows,
- *  the keys it does not see and a `LaterKey` it does not name yet left out), under the remap `map`. */
+ *  the keys it does not see left out), under the remap `map`. */
 export const keyTable = <Msg>(rows: ReadonlyArray<Row<Msg>>, names: HostKeys, options: { readonly host?: KeyHost; readonly map?: KeyMap } = {}) =>
   remapped(rows, options.map).flatMap((row) => {
     const name = (names as Readonly<Record<string, HostKey | null | undefined>>)[row.key]

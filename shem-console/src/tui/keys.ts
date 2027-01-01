@@ -7,7 +7,8 @@ import type { HostKeys } from "../core/keys.ts"
 export const tuiKeys: HostKeys = {
   down: { key: "down" }, up: { key: "up" }, j: { key: "j", shift: false }, k: { key: "k", shift: false },
   g: { key: "g", shift: false }, G: { key: "g", shift: true }, enter: { key: "return" }, escape: { key: "escape" },
-  "1": { key: "1" }, "2": { key: "2" }, p: { key: "p", shift: false }, n: { key: "n", shift: false },
+  "1": { key: "1" }, "2": { key: "2" },
+  "3": { key: "3" }, "4": { key: "4" }, "5": { key: "5" }, "6": { key: "6" }, "7": { key: "7" }, "8": { key: "8" }, "9": { key: "9" }, p: { key: "p", shift: false }, n: { key: "n", shift: false },
   R: { key: "r", shift: true }, ":": { key: ":" }, q: { key: "q", shift: false },
   space: { key: "space" }, h: { key: "h", shift: false }, l: { key: "l", shift: false }, tab: { key: "tab", shift: false },
   "]": { key: "]" }, "[": { key: "[" }, y: { key: "y", shift: false },

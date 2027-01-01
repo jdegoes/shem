@@ -12,7 +12,9 @@ import * as OpenTuiSubscription from "@effect/ui-opentui/OpenTuiSubscription"
 import { TextAttributes } from "@opentui/core"
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
-import { ActorDetailLogic } from "../core/actor-detail.ts"
+import { ActorDetailLogic, tabOf } from "../core/actor-detail.ts"
+import { actorScreenOf, detailHints, tabOwns, TERMINAL_TABS } from "../core/actor-screen.ts"
+import type { AnyTab } from "../core/trouble.ts"
 import { ActorListLogic } from "../core/actor-list.ts"
 import { ConsoleLogic, ConsoleMessage, type ConsoleModel, crumbOf, initOf, isFloor, mountKeys, type Panel, reduce, shownOf, top } from "../core/console.ts"
 import { offered, ON_LIST, type Shown } from "../core/hints.ts"
@@ -21,13 +23,13 @@ import { copiedCommand } from "../core/commands.ts"
 import { copy } from "../core/copy.ts"
 import type { ActorId, ConnectionInfo } from "../core/domain.ts"
 import { EventTailLogic } from "../core/event-tail.ts"
-import { chromeKeys, detailKeys, dialogKeys, frameKeys, hostKeys, type KeyMap, keyTable, listKeys, remapped, stateKeys, tailKeys, writeKeys } from "../core/keys.ts"
+import { actorKeys, askKeys, chromeKeys, dialogKeys, frameKeys, hostKeys, type KeyMap, keyTable, listKeys, remapped, stateKeys, tailKeys, writeKeys } from "../core/keys.ts"
 import { agentPanelOf, jobChip, liveOf, statusBarOf } from "../core/frame.ts"
 import { ACTOR_WANTS, columns, EVENT_WANTS } from "../core/layout.ts"
-import { cell, cellLine, displayWidth, frameOf, headerKeyLine, headerKeys, nextPanel, panelsOf, type Rect, SPLIT_COLUMNS } from "./layout.ts"
-import { connectionWord, detailScreen, listScreen, type Table, tailScreen } from "../core/screens.ts"
+import { cell, cellLine, detailHeader, displayWidth, frameOf, headerKeyLine, headerKeys, nextPanel, panelsOf, type Rect, SPLIT_COLUMNS, tabStrip } from "./layout.ts"
+import { connectionWord, listScreen, type Table, tailScreen } from "../core/screens.ts"
 import { caps, confirmation } from "../core/components.ts"
-import { terminalText } from "../core/tokens.ts"
+import { statuses, terminalText } from "../core/tokens.ts"
 import { paper, plain } from "./colour.ts"
 import { capsLine, dialogBox } from "./components.ts"
 import { tuiKeys } from "./keys.ts"
@@ -84,20 +86,59 @@ export const TuiEventTail = OpenTui.component(EventTailLogic).make({
   }
 })
 
+/**
+ * The detail's keys in the terminal (ticket 347): the core's `actorKeys` (`1` to `8` the guide's tabs, `9` Events,
+ * `R` refresh), less the rows the frame binds itself on every tab (the write keys, `PressedWrite`, and `y`, the host's
+ * copy), and less a key a tab it draws owns (`TAB_OWNS`); the State tab's scroll keys on State; Enter alone while the
+ * Golem ask is shown (Esc is the frame's back).
+ */
+export const tuiDetailKeys = (model: { readonly gate?: string | undefined; readonly tab: string; readonly at?: string | undefined }) =>
+  model.gate === "ask" ? askKeys
+    : [...actorKeys.filter((r) => r.message._tag !== "RequestedWrite" && r.message._tag !== "RequestedCopy" && !tabOwns(tabOf(model as never), r.key, TERMINAL_TABS)),
+      ...(tabOf(model as never) === "state" ? stateKeys : [])]
+
+/**
+ * The actor detail in the terminal (ticket 347, guide §4): the core's `actorScreenOf`, as the web draws it. The Golem
+ * ask in place of everything until the agent is opened; else the header row (status with its "as inspected" mark,
+ * the title, the facts, the write keys on the right; folded where the detail has fewer than 120 columns inside its
+ * border, as the web judges its pane's own room: `detailHeader`), why it is as
+ * inspected, the band naming its trouble, the note, the tab strip (`tabStrip`) and the tab shown. The tabs the
+ * terminal does not draw yet (`TERMINAL_TABS`) say which ticket brings each.
+ */
 export const TuiActorDetail = OpenTui.component(ActorDetailLogic).make({
-  subscriptions: ({ props, model }) => [
-    props.active && OpenTuiSubscription.shortcuts(keyTable(model.tab === "state" ? [...detailKeys, ...stateKeys] : detailKeys, tuiKeys))
-  ],
+  subscriptions: ({ props, model }) => [props.active && OpenTuiSubscription.shortcuts(keyTable(tuiDetailKeys(model), tuiKeys))],
   view: (h, model) => {
-    const s = detailScreen(h.props, model, h.queries.detail)
     const width = inner(h.props.width)
+    const s = actorScreenOf({ ...h.props, columns: width, drawn: TERMINAL_TABS }, model, h.queries.detail, Date.now())
+    if (s.ask !== null) {
+      const K = s.ask
+      return h.box.style({ flexDirection: "column", flexGrow: 1 }).children(
+        h.text.key("eyebrow").style({ fg: DIM() }).children(fitted(K.eyebrow, width)),
+        h.text.key("head").style({ fg: plain(), attributes: TextAttributes.BOLD }).children(fitted(K.head, width)),
+        h.text.key("text").style({ fg: plain() }).children(fitted(K.text, width)),
+        h.text.key("why").style({ fg: DIM() }).children(fitted(K.why, width)),
+        h.text.key("command").style({ fg: plain() }).children(cell(`  ${K.command}`, width)),
+        keyLine(h, [[K.openKey, K.open], [K.backKey, K.back]], width))
+    }
+    // (the status in the terminal's glyph, from the token table: never a glyph swapped inside the actor's own data)
+    const head = detailHeader({ ...s, status: s.status === null ? null : { ...s.status, text: `${statuses[s.status.status].terminal} ${statuses[s.status.status].word}` } }, width)
+    // (one column kept free at the right: no word against the border, the fit rule)
+    const gap = Math.max(1, width - 1 - displayWidth(head.left) - displayWidth(head.right))
+    const body = s.body
     return h.box.style({ flexDirection: "column", flexGrow: 1 }).children(
-      h.text.style({ fg: plain(), attributes: TextAttributes.BOLD }).children(cell([s.title, ...s.facts.map(terminalText)].join("   "), width)),
-      h.text.style({ fg: LIVE() }).children(fitted(s.tabs.map((t) => (t.selected ? `[${t.label}]` : ` ${t.label} `)).join("  "), width)),
-      ...(model.tab === "events"
-        ? [TuiEventTail(h, { key: "tail", props: { scope: { actor: h.props.type, key: h.props.key }, active: h.props.active, rows: h.props.rows, width: h.props.width } })]
-        : s.placeholder !== null ? [plainText(h, fitted(s.placeholder, width))]
-        : [h.text.style({ fg: DIM() }).children(fitted(s.caption ?? "", width)), ...s.lines.map((l, i) => h.text.key(`l${i}`).style({ fg: plain() }).children(cell(l, width)))])
+      h.text.key("title").style({ fg: s.status === null ? plain() : statusInk(s.status.status), attributes: TextAttributes.BOLD }).children(cell(head.title, width)),
+      h.text.key("facts").style({ fg: plain() }).children(cell(`${head.left}${head.right === "" ? "" : `${" ".repeat(gap)}${head.right}`}`, width)),
+      head.below === null ? null : h.text.key("keys").style({ fg: DIM() }).children(cell(head.below, width)),
+      s.inspectedNote === null ? null : h.text.key("inspected").style({ fg: DIM() }).children(fitted(s.inspectedNote, width)),
+      s.band === null ? null : h.text.key("band").style({ fg: statusInk(s.band.status) }).children(fitted(` ${s.band.text}`, width)),
+      s.note === null ? null : h.text.key("note").style({ fg: plain() }).children(fitted(s.note, width)),
+      h.text.key("tabs").style({ fg: LIVE() }).children(cell(tabStrip(s.tabs, width), width)),
+      ...(s.placeholder !== null || body === null ? [plainText(h, fitted(s.placeholder ?? "", width))]
+        : body._tag === "Events" ? [TuiEventTail(h, { key: "tail", props: { scope: { actor: h.props.type, key: h.props.key }, active: h.props.active, rows: h.props.rows, width: h.props.width } })]
+        : body._tag === "State" ? [h.text.key("caption").style({ fg: DIM() }).children(fitted(body.caption, width)), ...body.lines.map((l, i) => h.text.key(`l${i}`).style({ fg: plain() }).children(cell(l, width)))]
+        : body._tag === "NotHere" ? [plainText(h, fitted(body.text, width))]
+        // (a tab the terminal does not draw is NotHere, `drawn`: these never reach it)
+        : [])
     )
   }
 })
@@ -200,7 +241,9 @@ const entryOf = (model: ConsoleModel, focus: Panel): ReadonlyArray<readonly [str
   const screen = top(model)
   if (model.dialog !== null) return copy.tui.frame.dialogKeys(model.dialog.guard === null ? (model.dialog.buttons.find((b) => b.focused)?.label ?? "") : null)
   if (focus === "agent") return copy.tui.frame.agentKeys
-  if (focus === "detail") return [...copy.keys.detail, copy.components.copyKey]
+  // (ticket 347: the guide's tabs, as the web's detail names them; `y` last, as the row drops its keys from the last
+  //  and back must stay at 80 columns, decision 1230)
+  if (focus === "detail") return [...detailHints(true).filter(([k]) => k !== "y"), ...detailHints(true).filter(([k]) => k === "y")]
   // (Overview's keys walk its stops, its types among them, which a connection always has)
   if (screen._tag === "Overview") return copy.tui.overview.keys
   // (ticket 475, decision 1230: only the keys that can happen on the screen as it is; Connect and Deploys point to the
@@ -419,7 +462,13 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
               )]
             : screen._tag === "Actor" && detail !== null
             ? [panel(h, "detail", detail, focus === "detail").children(
-                TuiActorDetail(h, { key: `actor:${screen.type}:${screen.key}`, props: { type: screen.type, key: screen.key, tab: screen.tab, active: !typing && focus === "detail", rows: Math.max(3, detail.height - 4), width: detail.width } })
+                TuiActorDetail(h, { key: `actor:${screen.type}:${screen.key}`,
+                  props: { type: screen.type, key: screen.key, ...(screen.tab === undefined ? {} : { tab: screen.tab }), ...(screen.at === undefined ? {} : { at: screen.at }),
+                    active: !typing && focus === "detail", rows: Math.max(3, detail.height - 6), width: detail.width, opensAtTrouble: true, url: info?.url ?? model.info.url,
+                    ...((info ?? model.info).provider === undefined ? {} : { provider: (info ?? model.info).provider! }) },
+                  // (ticket 347: the tab it shows names the link; Esc on the Golem ask goes back; its writes are the frame's keys)
+                  onEmit: { ChangedTab: ({ tab }: { readonly tab: AnyTab }) => ConsoleMessage.ChangedTab({ tab }), Declined: () => ConsoleMessage.RequestedBack(),
+                    RequestedWrite: () => undefined, OpenedTurn: () => undefined, OpenedActor: () => undefined, RequestedInterrupt: () => undefined, Shown: () => undefined } })
               )]
             : [])),
         panel(h, "agent", frame.agent, focus === "agent").children(...(frame.agent === null ? [] : [

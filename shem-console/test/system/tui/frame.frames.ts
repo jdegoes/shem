@@ -43,7 +43,7 @@ for (const [width, height] of [[80, 24], [120, 30], [140, 40]] as const) {
     }
     assert.ok(!split(list), "the list alone")
     assert.equal(split(state), width >= 140, `side by side only at 140 or more:\n${state}`)
-    assert.ok(lines(state)[1]!.includes("1 State"), "the header's keys are the detail's")
+    assert.ok(lines(state)[1]!.includes("1-8 tabs"), "the header's keys are the detail's")
   }, 60_000)
 }
 
