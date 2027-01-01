@@ -36,6 +36,24 @@ export const EXCLUDED = {
   "shem-cluster/test/properties-timers.ts": "the same suite on Cluster (shem/test/properties/timers.ts's actor)",
   "shem-cloudflare/test/properties-timers.mjs": "the same suite on Cloudflare (shem/test/properties/timers.ts's actor, copied)"
 }
+/** Handlers let read the clock, each by file and handler (as a breach names it, `Method.implement(<M>)`), with why
+ *  (the coordinator's ruling, ticket 392, 2026-12-30). An exemption covers only that handler, and one that covers no
+ *  breach fails, so it cannot outlive its reason. */
+export const ALLOWED = {
+  "shem-golem/src/app.ts": {
+    "Method.implement(LongTurn.methods.steps)": "its turns end by an absolute deadline (one clock read a round), so a second evaluation of a turn ends at the same time and the evaluation count does not stretch it; a step counted in iterations stretched under load (ticket 392)",
+    "Method.implement(LongTurn.methods.spinTo)": "turn-past-bound's one turn, ended by an absolute deadline as `steps`' are: a turn sized by calibrated rounds ended 121 s into a 168 s target (e383a, ticket 392)"
+  },
+  "shem-cluster/test/start-bound-app.ts": {
+    "Method.implement(Run.methods.steps)": "the same call on Cluster (ticket 392's spin-past-bound.ts)",
+    "Method.implement(Run.methods.spinTo)": "SPB2's one turn on Cluster, ended by an absolute deadline as Golem's spinTo is: a spin sized by calibrated rounds ran 14.6 s of a 70 s target under the suite's load (s392b, ticket 392)"
+  }
+}
+/** A file's breaches less its exemptions (`rel`, the file under code/; `allowed`, its exemptions, ALLOWED's by
+ *  default), and the exemptions that covered nothing. */
+export const unexcepted = (rel, breaches, allowed = ALLOWED[rel] ?? {}) => {
+  return { left: breaches.filter((b) => !(b.where in allowed)), unused: Object.keys(allowed).filter((w) => !breaches.some((b) => b.where === w)) }
+}
 const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => e.name === "node_modules" || e.name === "dist" ? [] : e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)])
 export const testApps = () => ROOTS.flatMap((r) => walk(join(code, r)))
   .filter((f) => /\.(ts|mjs)$/.test(f) && !PROVIDER_SOURCES.has(relative(code, f)) && !(relative(code, f) in EXCLUDED))
@@ -132,6 +150,15 @@ if (process.argv[2] === "--mutants") {
     "cast-clock": [`${head}export const m = (Method.implement(M) as any)({ on: { start: (ctx: any) => [ctx.succeed(Date.now())] } })\n`, "Date.now"],
     "host-call": [`import { getSelfMetadata } from "golem:api/host@1.5.0"\n${handler("return [succeed(getSelfMetadata().agentId)]")}`, "getSelfMetadata (a Golem host module's)"]
   }
+  check("handler-purity-exemption: an exemption covers its own handler, not another of the same file", () => {
+    const two = `${head}export const m = Method.implement(LongTurn.methods.steps)({ on: { start: ({ succeed }) => [succeed(Date.now())] } })\nexport const o = Method.implement(Other.methods.go)({ on: { start: ({ succeed }) => [succeed(Date.now())] } })\n`
+    // (an exemption map of its own: ALLOWED's real entries grow, and each is checked against its file below)
+    const only = { "Method.implement(LongTurn.methods.steps)": "the test's one exemption" }
+    const { left, unused } = unexcepted("shem-golem/src/app.ts", breachesOf(two), only)
+    if (left.length !== 1 || left[0].where !== "Method.implement(Other.methods.go)" || unused.length !== 0) throw new Error(`left ${shown(left)}; unused ${unused.join(", ")}`)
+    const none = unexcepted("shem-golem/src/app.ts", breachesOf(`${head}export const o = Method.implement(Other.methods.go)({ on: { start: ({ succeed }) => [succeed(1)] } })\n`), only)
+    if (none.unused.length !== 1) throw new Error(`an exemption covering nothing was not named: ${none.unused.join(", ")}`)
+  })
   check("handler-purity-control: a pure handler, and a function implementation that reads the clock, pass", () => {
     const fn = `${head}export const f = Fn.implement(F)(() => Effect.sync(() => Date.now()))\n`
     const bs = [...breachesOf(control), ...breachesOf(fn)]
@@ -144,8 +171,13 @@ if (process.argv[2] === "--mutants") {
 } else {
   const files = process.argv.length > 2 ? process.argv.slice(2) : testApps()
   check(`handler-purity: no handler of ${files.length} test app files reads a clock, draws a random number or calls the host`, () => {
-    const all = files.flatMap((f) => breachesOf(readFileSync(f, "utf8"), f).map((b) => `${relative(code, f)}:${b.line}: ${b.what} in ${b.where}`))
-    if (all.length > 0) throw new Error(all.join("; "))
+    const all = [], unused = []
+    for (const f of files) {
+      const rel = relative(code, f), r = unexcepted(rel, breachesOf(readFileSync(f, "utf8"), f))
+      all.push(...r.left.map((b) => `${rel}:${b.line}: ${b.what} in ${b.where}`))
+      unused.push(...r.unused.map((w) => `${rel}: ${w} is exempted, and reads no clock (ALLOWED outlived its reason)`))
+    }
+    if (all.length + unused.length > 0) throw new Error([...all, ...unused].join("; "))
   })
 }
 process.exit(failed ? 1 : 0)

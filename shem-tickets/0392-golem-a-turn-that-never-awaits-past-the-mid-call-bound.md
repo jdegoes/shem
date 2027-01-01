@@ -1,15 +1,15 @@
 ---
 id: 392
 title: "Golem: a turn that runs past the mid-call bound without awaiting answers Unavailable; long-turn's law says still running"
-state: in-progress
+state: closed
 kind: bug
 area: [provider-golem, core, tests, docs]
 assignee: agent-a823b6689371f217e
 created: 2026-12-30
 updated: 2026-12-30
-decisions: [517, 802, 874, 917, 939]
-resolution: null
-closed_by: null
+decisions: [517, 802, 874, 917, 939, 942]
+resolution: fixed
+closed_by: agent
 ---
 
 ## Problem
@@ -97,3 +97,29 @@ the long-turn part, is not held on it (decision 939,
   session filed its own ticket 383 on main first, while this one lived
   only on branches. Its file lands now, tickets-only (decision 917).
   In progress at priority, ahead of 384 (the coordinator).
+- 2026-12-30: evidence run e383b: on clean code every attach during the
+  call of turns answered at its bound (50.1 to 50.2 s), turn-past-bound
+  answered Unavailable at 100.4 s, and `bound-ignored` was caught; its
+  driver spaced the mutants' run keys by one, and turn-past-bound, keyed
+  `run + 1`, took the next mutant's actor, so `bound-restarted` had no
+  verdict (rerun as e392c). Every check's actor is now keyed by its own
+  name and the run, never the run plus a number: `longturn`'s key is a
+  string, and `attach-past-budget`, `attach-long-turn`, `deploy-check`
+  and `mid-call` name theirs (the coordinator).
+- 2026-12-30: landing run s392b held on Cluster's SPB2: its spin,
+  sized from a calibrating spin timed by the caller, ran 14.6 s of a
+  70 s target under the suite's load, under the 15 s bound, and
+  answered. SPB2 now spins by the clock (`sbrun.spinTo`, an absolute
+  deadline, exempted in `handler-purity.mjs` beside `sbrun.steps`), as
+  Golem's `turn-past-bound` does since e383a. SPB1 passed in that run
+  (64.9 s, its longest turn 7.5 s), its mark for ticket 384 saying
+  not met. The other checks sized by calibration are filed as their
+  own ticket (the coordinator).
+- 2026-12-30: closed (decision 1057). Evidence run e392c caught
+  `bound-restarted` by `attach-past-budget` alone, attach 1 answering
+  still running at 94.7 s, not at its bound; the two mutants'
+  entries now hold their exact sets, `bound-ignored`'s
+  `turn-past-bound` and `bound-restarted`'s `attach-past-budget`. The
+  landing's full Golem run passed `attach-past-budget` outright, so
+  the exception for this ticket (decision 939) ends with it, and
+  the landing tools' path for it is retired.

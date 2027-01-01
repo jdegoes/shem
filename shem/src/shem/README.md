@@ -1610,11 +1610,37 @@ An actor's handler is synchronous: anything an actor waits for (an HTTP
 call or an LLM call in a function, a timer) is a call whose answer comes
 as a later turn, and a live actor waiting so is never taken as lost. A
 turn itself waits only on Shem's own host calls, each with a sign of
-life before it. An actor turn that blocks its own event loop for 68 s
-or more is taken as lost, as a frozen one is: keep long work in
-functions.
+life before it. An actor turn that never awaits for 68 s or more is
+taken as lost, as a frozen one is (the law below).
 The bound is fixed, not settable, and it does not cover a call that
 Golem cannot create the agents for (the Golem provider's README).
+
+One law covers long turns. An actor's handler is synchronous, so a
+turn awaits only by ending; its next work is a later turn. A turn that
+runs without awaiting for longer than its provider's mid-call bound is
+taken as gone, and its callers hear `Unavailable` (`Unconfirmed`,
+`ran: true`) naming the bound, or interruption if they had elements. A
+call whose turns each end within the bound is live for as long as it
+runs, and an attach to it answers "still running" at its bound
+(decision 517). So keep long work in functions, or split it into
+turns.
+
+| Provider | A turn that never awaits |
+| --- | --- |
+| memory, SQLite | no bound: it blocks the process, callers included |
+| Effect Cluster | the caller's mid-call bound (47 s by default) |
+| Golem | 68 s, fixed |
+| Cloudflare | the platform's CPU limit, not Shem's (below) |
+
+On Effect Cluster the turn holds its runner's event loop, so the runner
+answers no poll and its callers take it for gone. A caller that had not
+yet heard the call start waits out the first-call bound first. The
+second half does not yet hold there for turns run back to back with no
+pause: such a call is taken as gone too (ticket 384). Cloudflare limits
+a Durable Object's CPU time per request or message (30 s by default,
+`limits.cpu_ms` up to 5 minutes); Shem does not emulate it, and an
+object the platform evicts for it is a lost object, bounded by the
+mid-call bound like any other.
 
 Each provider moves to the new code its own way. Memory and SQLite: the
 process restarts. Effect Cluster: runners are replaced one at a time, and

@@ -1088,19 +1088,67 @@ export const once = Actor.implement(Once)({
  *  randomness, no host call: its agent busy the whole turn). A handler is pure, and the engine may evaluate it more
  *  than once for a turn (a one-turn method's twice, evolve and outputs), so a handler that read the clock ran its
  *  loop once per evaluation, a 300 s spin 600 s (ticket 32's clock repro, 2026-12-21); the checks time it from
- *  outside, and scripts/handler-purity.mjs keeps every test app's handlers from reading a clock. */
-export const LongTurn = Actor.define("longturn", { make: { run: Schema.Number }, methods: { next: { result: Schema.Number }, spin: { argument: { rounds: Schema.Number }, result: Schema.Number } } })
+ *  outside, and scripts/handler-purity.mjs keeps every test app's handlers from reading a clock. `steps` (ticket 392)
+ *  is one call of many turns, each a spin, each turn after the first begun by a timer's answer (a wire, so a sign of
+ *  life), so it awaits within the mid-call bound however long it runs. Its turns end by the clock, not by a count that
+ *  stretches under load: turn `k` spins until `start + first + k * step` (absolute, so a second evaluation of the turn
+ *  ends at the same time and the evaluation count does not stretch it), reading the clock once a round. Its result is
+ *  the longest turn it measured, ms: the check fails by name if that ever passes the bound, so its own overrun is never
+ *  taken for the provider's fault. `spinTo`: one turn that never awaits, spinning until the clock reads `until`
+ *  (absolute, so its length is fixed under any load and any evaluation count), its result the time it stopped. A
+ *  clock read is no awaited host call: no beat (src/turn-beat.ts's `hostStep` wraps Golem's client calls only) and no
+ *  write to the call's inbox, so it gives no sign of life. These two are the handlers handler-purity.mjs lets read the
+ *  clock (`ALLOWED`). `spin` and `spinTo`, turns that never await, past the bound are taken as gone (ticket 392's
+ *  law, amending decision 517). */
+export const LongTurn = Actor.define("longturn", { make: { run: Schema.String }, methods: { next: { result: Schema.Number }, spin: { argument: { rounds: Schema.Number }, result: Schema.Number }, steps: { argument: { start: Schema.Number, first: Schema.Number, step: Schema.Number, steps: Schema.Number }, result: Schema.Number }, spinTo: { argument: { until: Schema.Number }, result: Schema.Number } } })
+/** `rounds` rounds of a million steps of arithmetic, pure: what a turn of `longturn` computes. */
+const spinRounds = (rounds: number): number => {
+  let x = 0
+  for (let n = 0; n < rounds; n++) for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003
+  return x
+}
+/** Rounds until the clock reads `until` (one read a round, about 0.4 s): the time it stopped. */
+const spinUntil = (until: number): number => {
+  let now = Date.now()
+  while (now < until) { if (spinRounds(1) < 0) return -1; now = Date.now() }
+  return now
+}
+/** `longturn.steps` (its own constant, so handler-purity.mjs's exemption names this handler alone). */
+const longTurnSteps = Method.implement(LongTurn.methods.steps)({
+  state: Schema.Struct({ turn: Schema.Number, longest: Schema.Number }),
+  calls: { t: Call.one(Timer.Sleep) },
+  on: {
+    start: ({ argument, request, succeed }) => {
+      // (a turn's silence is at most its end less the earliest it could begin, the last deadline: the same however
+      // many times the turn is evaluated, each ending at its deadline)
+      const took = spinUntil(argument.start + argument.first) - argument.start
+      return { state: { turn: 1, longest: took }, do: [argument.steps <= 1 ? succeed(took) : request.t({ millis: 1 })] }
+    },
+    response: {
+      t: ({ argument, state, request, succeed }) => {
+        const last = argument.start + argument.first + (state.turn - 1) * argument.step
+        const longest = Math.max(state.longest, spinUntil(last + argument.step) - last)
+        return state.turn + 1 >= argument.steps ? [succeed(longest)] : { state: { turn: state.turn + 1, longest }, do: [request.t({ millis: 1 })] }
+      }
+    }
+  }
+})
+/** `longturn.spinTo` (its own constant, so handler-purity.mjs's exemption names this handler alone). */
+const longTurnSpinTo = Method.implement(LongTurn.methods.spinTo)({
+  on: { start: ({ argument, succeed }) => [succeed(spinUntil(argument.until))] }
+})
 export const longTurn = Actor.implement(LongTurn)({
   state: Schema.Number,
   on: { start: () => ({ state: 0 }) },
   methods: {
     next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
     spin: ({ argument, succeed }) => {
-      let x = 0
-      for (let n = 0; n < argument.rounds; n++) for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003
+      const x = spinRounds(argument.rounds)
       // (x used, or the bundler drops the loop)
       return [succeed(x < 0 ? -1 : argument.rounds)]
-    }
+    },
+    steps: longTurnSteps,
+    spinTo: longTurnSpinTo
   }
 })
 /** `pour`: `first` elements of `size` characters at its start, then, for each `{ count, size }` it receives, `count`

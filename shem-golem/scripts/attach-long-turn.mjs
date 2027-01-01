@@ -24,7 +24,7 @@ const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
 /** The bound past the turn's end (ms), and the long turn (ms, as a caller sees it): the same as on every provider (RR16);
  *  and the calibrating spin's rounds. */
 const ATTACH_PAST_TURN = 1_000, LONG_TURN = 200, CALIBRATION = 4
-const LongTurn = Actor.define("longturn", { make: { run: Schema.Number }, methods: { next: { result: Schema.Number }, spin: { argument: { rounds: Schema.Number }, result: Schema.Number } } })
+const LongTurn = Actor.define("longturn", { make: { run: Schema.String }, methods: { next: { result: Schema.Number }, spin: { argument: { rounds: Schema.Number }, result: Schema.Number } } })
 let failed = false
 const check = async (name, f) => {
   try { await f(); console.log(`ok - ${name}`) }
@@ -35,7 +35,7 @@ const go = (effect) => Effect.runPromise(Effect.provide(effect, client))
 const attach = (r) => Effect.exit(Effect.flatten(Invocation.attach(LongTurn)(r)))
 
 await check("attach-during-long-turn", () => go(Effect.gen(function* () {
-  const c = Actor.client(LongTurn)({ run })
+  const c = Actor.client(LongTurn)({ run: `${run}-attach-long-turn` })
   const r = yield* Invocation.withRetention(c.next.submit(), "5 minutes")
   const first = yield* attach(r)
   if (!Exit.isSuccess(first)) throw new Error(`the first attach: ${String(first)}`)

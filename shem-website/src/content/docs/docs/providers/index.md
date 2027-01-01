@@ -331,6 +331,26 @@ what you get.
   as on every provider (above); on Cloudflare that interrupts the call,
   so its later run stops at once. A caller cut off is given, as it
   reconnects, the elements answered while it was away, each once.
+- Long turns keep one law. An actor's handler is synchronous, so a turn
+  awaits only by ending. A turn that runs without awaiting for longer
+  than its provider's mid-call bound is taken as gone, and its callers
+  hear `Unavailable` (`Unconfirmed`, `ran: true`) naming the bound. A
+  call whose turns each end within the bound is live however long it
+  runs, and an attach answers "still running" at its own bound. Keep
+  long work in functions, or split it into turns:
+
+  | Provider | A turn that never awaits |
+  | --- | --- |
+  | memory, SQLite | no bound: it blocks the process, callers included |
+  | Effect Cluster | the caller's mid-call bound (47 s by default) |
+  | Golem | 68 s, fixed |
+  | Cloudflare | the platform's CPU limit, not Shem's |
+
+  Example: on Golem, a call of 5 minutes whose turns each run 20 s and
+  then wait on a 1 ms timer answers its result; one turn that spins for
+  3 minutes answers 500 `Unavailable` within about 2 minutes, its words
+  naming the mid-call bound (68 s). On Cluster a call of such turns run
+  back to back with no pause is taken as gone too, for now (ticket 384).
 - Latency differs: a Golem receiving function polls every 50 ms, backing
   off to a second; Golem's router polls a stream's elements every 25 ms,
   backing off to a quarter of a second, and notices a caller gone while

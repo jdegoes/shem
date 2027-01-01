@@ -4111,7 +4111,9 @@ Decision 719 amends it: it can, and the call's inbox bounds it.
 - A run that keeps its worker busy in its own code for 68 s or more,
   with no host call letting its watch run, is taken as lost. It is
   indistinguishable from a frozen one. In the same way, an actor turn
-  that blocks its own event loop for 68 s or more is taken as lost.
+  that never awaits for 68 s or more is taken as lost (ticket 392's law,
+  Shem's guide); a call whose turns each end within the bound is live
+  however long it runs.
 
 `scripts/mid-call-check.mjs` (setup part, no Golem) runs `writerLost`
 from the source against every state it must leave alone (never armed,
@@ -4572,7 +4574,11 @@ the reply-to so that the actor watches it as it watches a router:
   all of them (memory: four queued, it answered with the last), so no
   provider gives the stronger bound of one turn.
 - One attach request waits at most `ATTACH_BOUND` (50 s, decision 517,
-  superseding decision 615 for HTTP), its first look too. Past it the
+  superseding decision 615 for HTTP), counted from the request's start,
+  its first look included: counted from the look's answer, a look let in
+  between turns gave one attach a whole bound more, 95 s in all (ticket
+  392, mutant `bound-restarted`). Where the look waits, behind every
+  tick already queued at a busy actor, is ticket 390's. Past it the
   router lets the record go (its leave, queued at the record) and
   answers "still running", 202 `{"running":{"elements":0,"received":0}}`
   or that as its stream's last line; the invocation runs on. The actor's
@@ -4581,10 +4587,25 @@ the reply-to so that the actor watches it as it watches a router:
   again, as `Http.provider`, `shem attach` and the MCP server do, the
   call answers the same until its end. `scripts/attach-past-budget.mjs`,
   the long-turn part on a server of its own, attaches during a 5-minute
-  turn: each answer before the end is "still running" at the bound,
-  then the result (mutants `firstlook-unconfirmed-on-wait`,
-  `firstlook-unbounded`). Its `attach-past-bound-running` attaches to a
-  stream past two bounds whose actor is free, so the router is admitted
+  call of turns (`longturn.steps`, ticket 392): the first 55 s, past
+  the attach's bound, the rest 20 s, each ended by the clock and each
+  after the first begun by a timer's answer, so each is within the
+  mid-call bound. Each answer before the end is "still running" at the
+  bound, then the result: the call's longest turn as it measured it,
+  which past the bound fails by name as the check's own overrun
+  (mutants `firstlook-unconfirmed-on-wait`, `firstlook-unbounded`). Its
+  `turn-past-bound` is the law's other half: `longturn.spinTo`, one
+  turn that never awaits and ends by the clock 256 s after its submit
+  (its length fixed under any load; a clock read is no awaited host
+  call, so no sign of life), answers `Unavailable` naming the mid-call
+  bound within the bound plus one attach and its slack (128 s), never
+  a hang (mutant `bound-ignored`, `writerLost` never tripping: still
+  running past it). Each check's actor is keyed by its own name and
+  the run (`<run>-turn-past-bound`), never the run plus a number, so no
+  check, and no runs however spaced, share one (ticket 392: keyed
+  `run + 1`, `turn-past-bound` once took the next run's actor). Its
+  `attach-past-bound-running` attaches to a stream past two bounds
+  whose actor is free, so the router is admitted
   and watched: each answer is "still running" at the bound and the last
   its end, the invocation never interrupted (mutants `left-router-gone`
   and `leave-after-end`). That rests on an order, LEAVE-ORDER in
@@ -4872,7 +4893,11 @@ Handlers are pure, and the engine may evaluate one more than once for a
 turn, so no test app's handler reads a clock, draws a random number or
 calls the host (`scripts/handler-purity.mjs`, with its mutants, in
 test.sh's setup). `longturn.spin` computes a number of rounds of pure
-arithmetic, and the checks time it from outside.
+arithmetic, and the checks time it from outside. One handler is let
+read the clock (the lint's `ALLOWED`, by handler, failing once it no
+longer reads one): `longturn.steps`, whose turns end at absolute
+deadlines, so a second evaluation of a turn ends at the same time; a
+turn counted in rounds stretches under load (ticket 392).
 
 Golem makes an agent to address any id, so a lookup (`exists`) or a wire
 to an id never created would make an empty actor agent; on every other

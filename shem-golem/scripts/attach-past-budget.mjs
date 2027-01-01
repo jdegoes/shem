@@ -1,18 +1,26 @@
-// Decision 517 on Golem: an attach whose actor is in a turn longer than its bound answers "still running" at
+// Decision 517 on Golem (amended by ticket 392's law: a turn that runs without awaiting past the mid-call bound is
+// taken as gone; one that awaits within each bound answers still running for as long as it runs): an attach whose
+// actor is in a turn longer than its bound answers "still running" at
 // ATTACH_BOUND (50 s), its invocation running on, and attached again it answers the same until the turn's end, then
 // the result. (Decision 615's wait with no bound of its own is superseded for HTTP.) The router's first look goes
 // through the actor's agent, queued behind the turn: it is bounded at ATTACH_BOUND, and past it the router lets the
 // record go before it answers, so the actor's watch takes the router's end for a leave, not a caller gone. test.sh's
 // long-turn part, on a server of its own: its turn computes for TURN, one core busy throughout.
 //
-// - attach-past-budget: `longturn.spin` of TURN (5 min) submitted for a receipt; once its agent is in the turn
-//   (Golem's metadata says running), the receipt is attached: 202 `{"running":{"elements":0,"received":0}}`, no
-//   sooner than ATTACH_BOUND and within ATTACH_BOUND + ANSWER_SLACK. It is attached again, as `Http.provider` does,
-//   until it answers 200: the turn's result, after the turn's time; every answer before is that 202, each within its
-//   bound. A later attach, the turn over, answers the same result. Mutants: `firstlook-unconfirmed-on-wait` (the first
+// - attach-past-budget: `longturn.steps` for TURN (5 min) submitted for a receipt (ticket 392: a call of turns each
+//   awaiting within the mid-call bound, the first FIRST_STEP, past ATTACH_BOUND, the rest STEP, each ended by the
+//   clock); once its agent is in the first turn (Golem's metadata says running), the receipt is attached: 202
+//   `{"running":{"elements":0,"received":0}}`, no sooner than ATTACH_BOUND and within ATTACH_BOUND + ANSWER_SLACK. It
+//   is attached again, as `Http.provider` does, until it answers 200: the call's longest turn as it measured it, which
+//   past the bound fails by name as the check's own overrun; every answer before is that 202, each within its bound. A
+//   later attach, the call over, answers the same result. Mutants: `firstlook-unconfirmed-on-wait` (the first
 //   look bounded at REQUEST_BUDGET, its expiry `Unconfirmed`: 500), `firstlook-unbounded` (no bound: one request
 //   waits out the turn), `left-router-gone` (the actor's watch takes a router that left for a caller gone: the
 //   invocation is interrupted, 409).
+// - turn-past-bound (ticket 392, the other half): `longturn.spinTo`, a turn that never awaits, ended by the clock, of GONE_TURN (twice
+//   GONE_BY) submitted and attached until an answer other than still running: 500 `Unavailable` naming the
+//   mid-call bound, by GONE_BY of the turn's start, never a hang. Live mutant `bound-ignored` (writerLost never trips):
+//   still running past GONE_BY.
 // - attach-past-bound-running: `slow.pair` (1 and 2 at once, then 3 and "done" PAIR_MILLIS later, over two bounds)
 //   submitted; its actor is free, so the router's first look is answered at once and the router is admitted and
 //   watched by the actor while the invocation runs. Each attach before the end answers 200 with 1, 2 and
@@ -49,7 +57,7 @@ const ATTACH_BOUND = (() => {
 })()
 /** The turn: 5 minutes, six bounds. A "still running" answered within ANSWER_SLACK of the bound (a look's poll, the
  *  leave's trigger, the answer; a guess until measured, the latencies said); a request cut off at twice the bound. */
-const TURN = 300_000, ANSWER_SLACK = 10_000, REQUEST_CUT = 2 * ATTACH_BOUND, CALIBRATION = 4
+const TURN = 300_000, ANSWER_SLACK = 10_000, REQUEST_CUT = 2 * ATTACH_BOUND
 /** The turn's agent running, from the submit's answer (its invoke is sent before it). */
 const RUNNING_BOUND = 60_000
 
@@ -96,10 +104,27 @@ const statusOf = async (agent) => {
   assert.equal(r.status, 200, `${agent}'s metadata: ${text.slice(0, 300)}`)
   return String(JSON.parse(text).status ?? "")
 }
-const actor = `/longturn/${encodeURIComponent(`arg:{"run":${run}}`)}`
+// (each check's actor keyed by its own name and the run, never the run plus or minus a number: no two checks, nor two
+// runs of this script, can share one, however a caller spaces its runs, ticket 392)
+const keyed = (check) => encodeURIComponent(`arg:${JSON.stringify({ run: `${run}-${check}` })}`)
+const actor = `/longturn/${keyed("attach-past-budget")}`
 
-await check(`attach-past-budget: an attach whose actor is in a turn of ${TURN} ms answers still running at ATTACH_BOUND (${ATTACH_BOUND} ms), and attached again, the result at the turn's end`, async () => {
+/** Golem's mid-call bound, as src/shem-golem.ts has it (FIRST_START + IN_RUN_CAP, src/watch-pace.ts's WATCH_CAP). */
+const MID_CALL_BOUND = (() => {
+  const src = readFileSync(new URL("../src/shem-golem.ts", import.meta.url), "utf8"), pace = readFileSync(new URL("../src/watch-pace.ts", import.meta.url), "utf8")
+  assert.ok(/^const MID_CALL_BOUND = FIRST_START \+ IN_RUN_CAP$/m.test(src), "src/shem-golem.ts's MID_CALL_BOUND is not FIRST_START + IN_RUN_CAP")
+  const f = /^const FIRST_START = ([0-9_]+)$/m.exec(src), c = /^export const WATCH_CAP = ([0-9_]+)$/m.exec(pace)
+  assert.ok(f !== null && c !== null && /^export const IN_RUN_CAP = WATCH_CAP$/m.test(pace), "no FIRST_START, or IN_RUN_CAP is not WATCH_CAP")
+  return Number(f[1].replace(/_/g, "")) + Number(c[1].replace(/_/g, ""))
+})()
+/** `longturn.steps`' turns (ticket 392): the first past ATTACH_BOUND (the first look queued behind it, the firstlook
+ *  mutants' premise) and under the bound, the rest STEP, well under it; each ended by the clock, at an absolute
+ *  deadline, so its silence is its length plus one clock read's round (about 0.4 s), not stretched by load. */
+const FIRST_STEP = ATTACH_BOUND + 5_000, STEP = 20_000
+
+await check(`attach-past-budget: an attach whose actor is in a call of ${TURN} ms of turns each awaiting within the mid-call bound (${MID_CALL_BOUND} ms) answers still running at ATTACH_BOUND (${ATTACH_BOUND} ms), and attached again, the result at the call's end`, async () => {
   assert.ok(TURN > 2 * ATTACH_BOUND && ATTACH_BOUND > REQUEST_BUDGET, `the turn ${TURN} ms, ATTACH_BOUND ${ATTACH_BOUND} ms, REQUEST_BUDGET ${REQUEST_BUDGET} ms`)
+  assert.ok(FIRST_STEP > ATTACH_BOUND && FIRST_STEP < MID_CALL_BOUND && STEP < MID_CALL_BOUND / 2, `the steps ${FIRST_STEP} ms and ${STEP} ms against ATTACH_BOUND ${ATTACH_BOUND} ms and the bound ${MID_CALL_BOUND} ms`)
   // (the actor's agent made, and found: the one longturn agent this call adds)
   const before = new Set(await agentsOf("ShemLongturn"))
   const made = await post(`${actor}/next`, undefined, 120_000)
@@ -107,48 +132,79 @@ await check(`attach-past-budget: an attach whose actor is in a turn of ${TURN} m
   const added = (await agentsOf("ShemLongturn")).filter((a) => !before.has(a))
   assert.equal(added.length, 1, `longturn.next added ${JSON.stringify(added)}`)
   const agent = added[0]
-  // (the spin computes `rounds` rounds, pure, reading no clock (6996b19b: a handler may be evaluated more than once a
-  // turn); so the turn is sized from outside, as attach-long-turn.mjs sizes its own: a spin of CALIBRATION rounds timed
-  // from the caller, every evaluation included, then the rounds for TURN. Before, this check sent `{ millis }`, the
-  // argument 6996b19b removed, and the submit answered 400, window8)
-  const t0 = Date.now()
-  const cal = await post(`${actor}/spin`, { rounds: CALIBRATION }, 120_000)
-  assert.deepEqual([cal.status, cal.text], [200, String(CALIBRATION)], `the calibrating spin: ${cal.status} ${cal.text.slice(0, 300)}`)
-  const perRound = Math.max((Date.now() - t0) / CALIBRATION, 1), rounds = Math.ceil(TURN / perRound)
-  say(`a spin's round: ${perRound.toFixed(1)} ms as a caller sees it (${CALIBRATION} rounds); the turn ${rounds} rounds`)
-  const sub = await post(`${actor}/spin/receipts`, { rounds }, 120_000)
+  const steps = 1 + Math.ceil((TURN - FIRST_STEP) / STEP)
+  const start = Date.now()
+  const sub = await post(`${actor}/steps/receipts`, { start, first: FIRST_STEP, step: STEP, steps }, 120_000)
   const submitted = Date.now()
-  assert.equal(sub.status, 202, `the spin's submit: ${sub.status} ${sub.text.slice(0, 300)}`)
+  assert.equal(sub.status, 202, `the steps' submit: ${sub.status} ${sub.text.slice(0, 300)}`)
   const handle = JSON.parse(sub.text).handle
-  // (in the turn: the attach's first look is then queued behind it)
+  // (in its first turn: the attach's first look is then queued behind it)
   for (const by = Date.now() + RUNNING_BOUND; ; await sleep(250)) {
     const status = await statusOf(agent)
     if (/^running$/i.test(status)) break
     assert.ok(Date.now() <= by, `${agent} not running within ${RUNNING_BOUND} ms of the submit: ${status}`)
   }
-  const attachPath = `${actor}/spin/receipts/${encodeURIComponent(handle)}`
+  const attachPath = `${actor}/steps/receipts/${encodeURIComponent(handle)}`
   // (attached as Http.provider does: again on each "still running", until the end)
   const running = JSON.stringify({ running: { elements: 0, received: 0 } })
   let r, n = 0
   for (;; n++) {
     r = await post(attachPath, undefined, REQUEST_CUT)
-    say(`attach ${n} during the turn: ${r.status} in ${r.ms} ms: ${r.text.slice(0, 300)}`)
+    say(`attach ${n} during the call: ${r.status} in ${r.ms} ms: ${r.text.slice(0, 300)}`)
     assert.notEqual(r.status, 0, `attach ${n} had no answer within ${REQUEST_CUT} ms, not still running at its bound: ${r.text.slice(0, 300)}`)
     if (r.status !== 202) break
     assert.equal(r.text, running, `attach ${n}'s 202`)
     assert.ok(r.ms >= ATTACH_BOUND && r.ms <= ATTACH_BOUND + ANSWER_SLACK, `attach ${n} answered still running in ${r.ms} ms, not at its bound (${ATTACH_BOUND} ms, slack ${ANSWER_SLACK} ms)`)
-    assert.ok(n < TURN / ATTACH_BOUND + 2, `${n + 1} attaches answered still running, past the turn`)
+    assert.ok(n < TURN / ATTACH_BOUND + 2, `${n + 1} attaches answered still running, past the call`)
   }
+  // (the call's own longest turn, as it measured it: a turn of its own past the bound is the check's overrun, named so,
+  // never taken for the provider's answer)
+  const again = await post(attachPath, undefined, 120_000)
+  const longest = again.status === 200 ? Number(again.text) : NaN
+  say(`the call's longest turn: ${longest} ms (its first ${FIRST_STEP} ms, the rest ${STEP} ms; the bound ${MID_CALL_BOUND} ms); a later attach, the call over: ${again.status} in ${again.ms} ms`)
+  assert.ok(!(longest >= MID_CALL_BOUND), `the check's own turn ran ${longest} ms, past the mid-call bound (${MID_CALL_BOUND} ms): its overrun, not the provider's fault`)
   assert.ok(n >= 1, `the first attach answered ${r.status} in ${r.ms} ms, not still running at its bound: ${r.text.slice(0, 300)}`)
   assert.equal(r.status, 200, `the end through re-attach, attach ${n}: ${r.status} ${r.text.slice(0, 300)}`)
-  assert.deepEqual([r.status, r.text], [200, String(rounds)], `the end through re-attach: ${r.status} ${r.text.slice(0, 300)}`)
-  // (the turn, measured from outside, outlasted two bounds: the premise of every "still running" above, so a short turn
-  // fails by name here and never passes as a turn with nothing to answer still running about)
-  assert.ok(r.at - submitted >= 2 * ATTACH_BOUND, `the turn ended ${r.at - submitted} ms after the submit, not past two ATTACH_BOUNDs (${2 * ATTACH_BOUND} ms): a round measured ${perRound.toFixed(1)} ms`)
+  assert.ok(Number.isFinite(Number(r.text)) && Number(r.text) >= FIRST_STEP, `the end through re-attach: ${r.status} ${r.text.slice(0, 300)}`)
+  // (the call, measured from outside, outlasted two bounds: the premise of every "still running" above)
+  assert.ok(r.at - submitted >= 2 * ATTACH_BOUND, `the call ended ${r.at - submitted} ms after the submit, not past two ATTACH_BOUNDs (${2 * ATTACH_BOUND} ms)`)
   assert.ok(r.ms <= ATTACH_BOUND + ANSWER_SLACK, `the last attach took ${r.ms} ms, past its bound`)
-  const again = await post(attachPath, undefined, 120_000)
-  say(`a later attach, the turn over: ${again.status} in ${again.ms} ms`)
-  assert.deepEqual([again.status, again.text], [200, String(rounds)], `the later attach: ${again.status} ${again.text.slice(0, 300)}`)
+  assert.deepEqual([again.status, again.text], [200, r.text], `the later attach: ${again.status} ${again.text.slice(0, 300)}`)
+})
+
+/** The other half (ticket 392): a turn that never awaits, past the bound, is taken as gone. Its spin is sized past
+ *  the bound plus one attach and its slack, so the loss is answered before the turn ends: the first answer not
+ *  "still running" is Unavailable naming the bound, by GONE_BY of the turn's start (the bound, then the attach under
+ *  way when it passed, which answers at its ATTACH_BOUND, plus ANSWER_SLACK), never a hang. */
+// (the turn, `longturn.spinTo`, ends by the clock at twice GONE_BY from its submit: its length fixed by construction,
+// under any load; a turn sized by calibrated rounds ended 121 s into a 168 s target, e383a)
+const GONE_BY = MID_CALL_BOUND + ATTACH_BOUND + ANSWER_SLACK, GONE_TURN = 2 * GONE_BY
+await check(`turn-past-bound: an attach whose actor is in a turn that never awaits, past the mid-call bound (${MID_CALL_BOUND} ms), answers Unavailable naming the bound by ${GONE_BY} ms of the turn's start, never a hang`, async () => {
+  const gone = `/longturn/${keyed("turn-past-bound")}`
+  const made = await post(`${gone}/next`, undefined, 120_000)
+  assert.deepEqual([made.status, made.text], [200, "1"], `longturn.next: ${made.status} ${made.text.slice(0, 300)}`)
+  // (one turn ended by the clock: `until` is absolute, so the turn's length is fixed by construction, under any load)
+  const until = Date.now() + GONE_TURN
+  say(`turn-past-bound: the turn spins until ${new Date(until).toISOString()}, ${GONE_TURN} ms from its submit`)
+  const sub = await post(`${gone}/spinTo/receipts`, { until }, 120_000)
+  const began = Date.now()
+  assert.equal(sub.status, 202, `the spin's submit: ${sub.status} ${sub.text.slice(0, 300)}`)
+  const attachPath = `${gone}/spinTo/receipts/${encodeURIComponent(JSON.parse(sub.text).handle)}`
+  let r, n = 0
+  for (;; n++) {
+    r = await post(attachPath, undefined, REQUEST_CUT)
+    say(`turn-past-bound: attach ${n}: ${r.status} in ${r.ms} ms, ${r.at - began} ms into the turn: ${r.text.slice(0, 300)}`)
+    assert.notEqual(r.status, 0, `attach ${n} had no answer within ${REQUEST_CUT} ms: a hang`)
+    if (r.status !== 202) break
+    assert.ok(r.at - began <= GONE_BY, `attach ${n} answered still running ${r.at - began} ms into a turn that never awaits, past ${GONE_BY} ms: the bound not kept`)
+  }
+  // (its result before GONE_BY: past the bound, the bound not kept; before it, the check's own turn too short)
+  if (r.status === 200) assert.fail(r.at - began >= MID_CALL_BOUND
+    ? `the turn answered its result ${r.at - began} ms in, past the mid-call bound (${MID_CALL_BOUND} ms) without being taken as gone: the bound not kept`
+    : `the check's own turn ended ${r.at - began} ms in, before the mid-call bound (${MID_CALL_BOUND} ms): no verdict, its sizing short`)
+  assert.equal(r.status, 500, `the first answer not still running, ${r.at - began} ms in: ${r.status} ${r.text.slice(0, 300)}`)
+  assert.match(r.text, /Unavailable: the actor longturn \(its actor's agent gave no sign of life for \d+ s, past the mid-call bound \(\d+ s\)/, `the loss's words`)
+  assert.ok(r.at - began <= GONE_BY, `the loss answered ${r.at - began} ms into the turn, past ${GONE_BY} ms`)
 })
 
 const PAIR_MILLIS = 2 * ATTACH_BOUND + 20_000

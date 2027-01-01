@@ -239,6 +239,11 @@
 //   `Unconfirmed` (attach-past-budget.mjs: an attach during a long turn ends 500, not "still running" at its bound);
 // - `firstlook-unbounded`: a receipt's first look not bounded at ATTACH_BOUND (attach-past-budget.mjs: one request
 //   waits out the turn, never "still running", decision 517);
+// - `bound-ignored` (ticket 392): a call's writer is never taken as lost, the mid-call bound ignored (attach-past-budget's
+//   turn-past-bound: a turn that never awaits answers still running past the bound and an attach, the bound not kept);
+// - `bound-restarted` (ticket 392): an attach's bound counted from the end of its first look, not from its request
+//   (attach-past-budget: during a call of turns, a first look answered between turns gives the attach a whole bound
+//   more, "not at its bound");
 // - `left-router-gone`: the actor's watch takes a router that left at its bound for a caller gone
 //   (attach-past-budget.mjs's attach-past-bound-running: the invocation interrupted, the end through re-attach not
 //   "done");
@@ -353,6 +358,8 @@ const MUTANTS = {
   "deleted-pool-call-hangs": ["        if (got.stale === true || got.unconfirmed !== undefined) return { elements: [] as ReadonlyArray<string>, end: staleEnd(", "        if ((false as boolean) && got.stale === true || got.unconfirmed !== undefined) return { elements: [] as ReadonlyArray<string>, end: staleEnd("],
   "firstlook-unconfirmed-on-wait": ["        const firstTimed = yield* Effect.timeoutOption(Effect.exit(firstLook(actor, id, h, m, 0)), ATTACH_BOUND)\n", "        const firstTimed = Option.some(yield* Effect.exit(Effect.timeoutOrElse(firstLook(actor, id, h, m, 0), { duration: REQUEST_BUDGET, orElse: () => Effect.die(new Error(`its first look was not answered within ${REQUEST_BUDGET} ms`)) })))\n"],
   "firstlook-unbounded": ["        const firstTimed = yield* Effect.timeoutOption(Effect.exit(firstLook(actor, id, h, m, 0)), ATTACH_BOUND)\n", "        const firstTimed = Option.some(yield* Effect.exit(firstLook(actor, id, h, m, 0)))\n"],
+  "bound-ignored": ["    || (x.end !== undefined && x.end !== null) || x.heldEnd !== undefined || now - x.writerSeen < MID_CALL_BOUND) return x\n", "    || (x.end !== undefined && x.end !== null) || x.heldEnd !== undefined || now - x.writerSeen < Infinity) return x\n"],
+  "bound-restarted": ["          since: asked,\n", "          since: undefined,\n"],
   "left-router-gone": ["              if (a?.left !== true) gone = true\n", "              if ((true as boolean) || a?.left !== true) gone = true\n"],
   "snapshot-saves-holder": ["    ...(spec.snapshotting !== undefined && impl.snapshot === undefined ? { snapshot: Snapshot.ref() } : {}),\n", "    snapshot: undefined,\n"],
   "waker-per-wakeup": ["        const i = free >= 0 ? free : busy.length\n", "        const i = busy.length\n"],
@@ -532,6 +539,8 @@ const JUDGED = {
   "deleted-pool-call-hangs": { check: "pool-inbox-deleted", expect: ["'s request did not end within"], exact: ["pool-inbox-deleted"], recorded: "/Users/john/.tmp/t32-env/t20-mut-deleted-pool-call-hangs.log" },
   "firstlook-unconfirmed-on-wait": { check: "attach-past-budget", expect: ["not still running at its bound"], exact: null },
   "firstlook-unbounded": { check: "attach-past-budget", expect: ["not still running at its bound"], exact: null },
+  "bound-ignored": { check: "turn-past-bound", expect: ["the bound not kept"], exact: ["turn-past-bound"], recorded: "/Users/john/.tmp/agent-a823-logs/t383/e383b/mut/bound-ignored.out" },
+  "bound-restarted": { check: "attach-past-budget", expect: ["not at its bound"], exact: ["attach-past-budget"], recorded: "/Users/john/.tmp/agent-a823-logs/t383/e392c/mut/bound-restarted.out" },
   "left-router-gone": { check: "attach-past-bound-running", expect: ["the end through re-attach", ": 409 "], exact: null },
   "snapshot-saves-holder": { check: "snapshot-restart-actor", expect: ["no snapshot of", "the latest snapshot does not hold the actor's state", "next after the restart", "failed after the restart"], exact: null },
   "waker-per-wakeup": { check: "soak", expect: ["over the bound of 2 per lane actor"], exact: null },

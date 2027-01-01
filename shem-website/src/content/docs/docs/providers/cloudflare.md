@@ -498,6 +498,14 @@ most 15 minutes, the time an end is kept for a caller away
 const hosted = host({ actors: [counter], midCallBound: "2 minutes" })
 ```
 
+A turn that never awaits is limited on Cloudflare by the platform, not
+by Shem: a Durable Object has 30 s of CPU time per request or message
+by default, which `limits.cpu_ms` in the Wrangler configuration raises
+to at most 5 minutes, and one that uses more is more likely to be
+evicted and reset. Shem does not emulate the limit. An object evicted
+for it is a lost object, and its callers are bounded by the mid-call
+bound as above.
+
 Each request a caller makes to open its call waits at most the
 first-call bound (`START_BOUND`, 60 s) for the object's answer: twice
 the 30 s an object may hold off its requests while it starts, after

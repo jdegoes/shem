@@ -329,10 +329,11 @@ phase = "submitting the receipts its re-attaches use (60 s each)"
 // first look is its router's awaited call into the actor's agent, deploy-router-await-bounded)
 const receipts = []
 for (let k = 0; k < 2; k++) {
-  const r = await fetch(`${base}/longturn/${encodeURIComponent(`arg:{"run":${probe * 10 + k}}`)}/next/receipts`, { method: "POST", headers: { "receipt-retention": "600000" }, signal: AbortSignal.timeout(60_000) })
+  const key = `arg:${JSON.stringify({ run: `${probe}-deploy-check-${k}` })}`
+  const r = await fetch(`${base}/longturn/${encodeURIComponent(key)}/next/receipts`, { method: "POST", headers: { "receipt-retention": "600000" }, signal: AbortSignal.timeout(60_000) })
   const body = await r.text()
   if (r.status !== 202) { console.log(`not ok - deploy-router-await-bounded: a receipt not submitted: ${r.status} ${body.slice(0, 200)}`); process.exit(1) }
-  receipts.push({ key: `arg:{"run":${probe * 10 + k}}`, handle: JSON.parse(body).handle })
+  receipts.push({ key, handle: JSON.parse(body).handle })
 }
 const reattach = (i, t = Date.now()) => {
   const r = receipts[i % receipts.length]

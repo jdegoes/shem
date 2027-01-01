@@ -416,8 +416,10 @@ The router answers as `Http.handler` does:
   the bound. A live call longer than that is never cut, because its
   watch reads the lease at least every 8 s. The bound is fixed and does
   not cover:
-  - a run, or an actor turn, that blocks its own event loop for 68 s
-    or more, which is taken as lost;
+  - a run, or an actor turn, that never awaits for 68 s or more, which
+    is taken as lost: the law for long turns on
+    [Providers](/docs/providers/); a call whose turns each end within
+    the bound is live however long it runs;
   - a call whose agents Golem cannot create at all (G34), where the
     client's own timeout ends the wait.
 

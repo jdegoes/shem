@@ -6259,10 +6259,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
        *  invocation running on) and answers "still running", 202 `{"running": ...}`, or that as its stream's last line,
        *  with the elements it wrote and `received()`, those its caller sent that reached the invocation. */
       readonly bound?: number
+      /** When the request began (ms): `bound` counts from it, not from this wait's start (ticket 392: counted from here,
+       *  a first look answered between turns, 45 s in, gave the attach a whole bound more, 95 s in all) */
+      readonly since?: number
       readonly received?: () => number
     }, mark: Mark = noMark) => Effect.gen(function* () {
       const r = reading()
-      const t0 = Date.now()
+      const t0 = o.since ?? Date.now()
       const pastBound = () => o.bound !== undefined && Date.now() - t0 >= o.bound
       // (its polls come from two fibers, the reading loop and the touch below: its close, the inbox's or record's
       // closing gate's half, is sent only once none is under way, so it is queued after every one of them, the
@@ -7217,6 +7220,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         // end for a caller gone) and answers "still running",
         // nothing received yet; the look under way may still admit it, and is let go with it)
         const leaveFirst = Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, h), (c: any) => c.leave.trigger({ holder: reader }))).pipe(Effect.catchCause((cause) => closingFailed(agentIdText(helper.inbox, h), "leave", cause))) as Effect.Effect<void>
+        // (the attach's one bound, from here: its first look and its wait after it together, ticket 392)
+        const asked = Date.now()
         const firstTimed = yield* Effect.timeoutOption(Effect.exit(firstLook(actor, id, h, m, 0)), ATTACH_BOUND)
         if (Option.isNone(firstTimed)) {
           yield* leaveFirst
@@ -7275,6 +7280,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           streams: streams || receives,
           lost: () => ({ error: { _tag: "ReceiptNotFound", actor: { actor, key: id }, method: m, handle: h } }),
           bound: ATTACH_BOUND,
+          since: asked,
           received: () => received
         })
       }

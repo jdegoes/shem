@@ -1524,6 +1524,23 @@ for ever. A cycle through a function run waits on every provider.
   poll's send, ends it when it passes, at once if it has, not when the
   poll then in flight gives up, up to 15 s later (ticket 386,
   `test/ticket386.ts`, every poll held so the start is never heard).
+- A turn that never awaits holds its runner's event loop, so the runner
+  answers nothing meanwhile, its callers' polls included. Past the
+  caller's mid-call bound the caller takes it for gone, as it would a
+  runner gone, and hears `Unavailable` naming the bound (ticket 392's
+  law, Shem's guide). `test/spin-past-bound.ts` (SPB2) checks it: a
+  spin of 70 s ended by the clock (a spin sized by calibrated rounds
+  ran short under load), the caller's bound set to 15 s, ends `Unavailable`
+  (`Unconfirmed`, `ran: true`) by 55 s of the turn's start, 16.3 s
+  measured. Its bound is the later of two paths. With the start heard,
+  it is the 10 s a poll waits for news plus the bound. With the start
+  not heard, it is the first-call bound and the mid-call bound from the
+  first poll's send (ticket 386, above). Two gaps are open:
+  - a call of turns each well within the bound, run back to back, is
+    taken for gone too (ticket 384; SPB1 in the same file, marked
+    known for 384 by its exact words, so its fix flips it);
+  - a bound under the 10 s a poll waits for news takes a quiet live
+    call for lost (ticket 385).
 - A method that receives, over HTTP, streams its request's body while
   the answer streams back: a client needs a `fetch` that sends a body as
   it is made (Node's does; a browser's does not over HTTP/1.1).

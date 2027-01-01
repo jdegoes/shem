@@ -925,9 +925,11 @@ part pool-deleted && { checked pool-inbox-deleted 5 node scripts/pool-inbox-dele
 # a router's polls bounded and typed: one that fails, and one its inbox does not answer within POLL_BOUND, each end
 # their call Unconfirmed (scripts/router-poll-bounded.mjs), on a server of its own, as it holds a pool inbox
 part poll-bounded && { checked router-poll-bounded 5 node scripts/router-poll-bounded.mjs "$run" || fail=1; }
-# an attach whose actor is in a turn of 5 minutes answers still running at ATTACH_BOUND, and attached again its end;
+# an attach whose actor is in a call of 5 minutes of turns, each within the mid-call bound, answers still running at
+# ATTACH_BOUND, and attached again its end; a turn that never awaits, past the mid-call bound, answers Unavailable
+# naming it, never a hang (turn-past-bound, ticket 392's law);
 # a stream past two bounds, its actor free, the same, its invocation running on (scripts/attach-past-budget.mjs,
-# decision 517), on a server of its own: the turn keeps a core busy throughout. Its progress bound is a silence bound
+# decision 517), on a server of its own: the turns keep a core busy throughout. Its progress bound is a silence bound
 # (scripts/progress.mjs: no ok, not ok or # line for that long), not the part's run time, so added work adds nothing
 # to it unless it adds silence. Before decision 517 its longest silence was the one attach through the turn: 302,006
 # ms measured (t20, 12-19, its 504 at Golem's 300 s cut), under the 10 min kept. Now each attach says its answer, so the

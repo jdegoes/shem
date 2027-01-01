@@ -633,6 +633,17 @@ says which.
   })
   ```
 
+- A turn that never awaits holds its runner's event loop, so the runner
+  answers no poll, and past the caller's mid-call bound the caller takes
+  it for gone: `Unavailable` (`Unconfirmed`, `ran: true`) naming the
+  bound (`test/spin-past-bound.ts`: a 70 s spin, the bound set to 15 s,
+  heard 16.3 s in). A caller that had not yet heard the call start waits
+  out the first-call bound first. Open gaps: a call of turns each within
+  the bound, run back to back, is taken for gone too (ticket 384); a
+  bound under the 10 s a poll waits for news takes a quiet live call for
+  lost (ticket 385); and the loss can come up to 15 s after the
+  first-call bound (ticket 386).
+
 - A function call cut off by its runner's end runs again from the start,
   with the same idempotency key (at least once). A function that
   receives, run again, gets its whole input again from the first

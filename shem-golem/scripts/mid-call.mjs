@@ -138,7 +138,9 @@ const actorPost = async (actor, key, method, body, wait = within(ACTOR_START, PR
   const r = await answerOf(`${base}/${actor}/${encodeURIComponent(`arg:${JSON.stringify(key)}`)}/${method}`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }), signal: AbortSignal.timeout(wait) })
   return { status: r.status, text: r.text, ms: Date.now() - t }
 }
-const spinKey = { run: Number(String(Date.now()).slice(-9)) }
+// (its longturn actors keyed by this check's name, the run and the time, each by its own use: never one key plus one)
+const stamp = String(Date.now()).slice(-9)
+const spinKey = { run: `mc-${run}-${stamp}-spin` }
 // (the agent made first, by a `next`, as attach-long-turn.mjs does: a calibration that also made the agent took its
 // making, 9 s and more under load, for spinning, and sized the turn eleven times too short, ticket 144's run mc-g1)
 const made = await actorPost("longturn", spinKey, "next")
@@ -165,7 +167,7 @@ const attachTo = async (actor, key, method, handle, t0, wait) => {
   const r = await answerOf(`${base}/${actor}/${encodeURIComponent(`arg:${JSON.stringify(key)}`)}/${method}/receipts/${encodeURIComponent(handle)}`, { method: "POST", signal: AbortSignal.timeout(Math.max(SLACK, wait - (t - t0))) })
   return { status: r.status, text: r.text, ms: Date.now() - t, at: t - t0 }
 }
-const submitKey = { run: Number(String(Date.now() + 1).slice(-9)) }
+const submitKey = { run: `mc-${run}-${stamp}-submit` }
 // (MC-10: a turn of two sends, each held TURN_HOLD ms, longer together than the bound: each `FIRST_START`, the edge)
 const TURN_HOLD = 60_000
 const turnKey = { run: Number(String(Date.now() + 2).slice(-9)) }

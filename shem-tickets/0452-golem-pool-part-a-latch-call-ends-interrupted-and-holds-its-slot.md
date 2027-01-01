@@ -35,7 +35,7 @@ Evidence: `/Users/john/.tmp/agent-a823-logs/t425/l294/golem-parts.log`;
 the hang guard's kept folder
 `/private/tmp/shem-golem-failed/2026-12-31T15-49-39-506Z-96875`.
 
-The same day ticket 453 found calls ending 409 interrupted in the
+The same day ticket 467 found calls ending 409 interrupted in the
 `latency` part's shared server, passing alone. This may be one cause
 seen twice; this ticket is the pool's side of it: an interrupted call
 that leaves its slot, and so a worker, held.
@@ -55,6 +55,8 @@ wait does not keep such a slot held for good when its end never comes.
 - 2026-12-31: filed from ticket 294's landing (agent a823, the
   coordinator: the pool finding its own ticket, named in 294's commit).
 - 2026-12-31: corrected (the coordinator): the run predates ticket 425,
-  so its owner wait is not the cause. Ranked high, with ticket 453,
+  so its owner wait is not the cause. Ranked high, with ticket 467,
   ahead of 171, 384 and 385: both are hangs or lost calls in the live
   system, likely one cause.
+- 2026-12-31: the shared-server ticket is 467, not 453 (453 was taken
+  before it was filed).
