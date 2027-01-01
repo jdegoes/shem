@@ -6,7 +6,12 @@
 //   end within");
 // - `refusal-skips-then`: a wait refused at ask past the deadline no longer runs its `then`, so a borrower waiting to be
 //   given the connection back never gives the lender its own back, and the lender hangs in its pause, uninterruptibly
-//   (found while making the deadline; CB1's close bound: "the close did not end within");
+//   (found while making the deadline). The claim it breaks is that a lender gets back the connection it lent: a
+//   refusal that skips its continuation leaves the lender hanging, whoever the lender is. Its words were "the close
+//   did not end within" while the lender was a statement of the close. CB1's lender is now its own plain write in the
+//   runner's context, made before the deadline is set so a borrower is there whatever the load (ticket 457), and a
+//   statement there ends within the close's bound, so the words name the lender (CB1: "a lender of the connection did
+//   not end within");
 // - `release-per-shard-past-deadline`: past the deadline, each shard's release asks its statement again, to be refused,
 //   and each costs a fixed 30 ms of the event loop's time (a busy wait as its statement is made), standing in for the
 //   full suite's load: f123g's 300 refusals, about 31 ms each of building and printing an error, held its close 9.3 s
@@ -38,7 +43,7 @@ const mutants = [
     ["    cell.ms = ms;", "    cell.ms = ms; cell.floor = Number(Effect.runFork(Effect.void).id);"]],
     expect: "the close did not end within" },
   { name: "refusal-skips-then", target: "CB1", file: SRC, edits: [["if (closePast(h.cell, h.fiber)) {\n            then();\n", "if (closePast(h.cell, h.fiber)) {\n"]],
-    expect: "the close did not end within" },
+    expect: "a lender of the connection did not end within" },
   { name: "release-per-shard-past-deadline", target: "CB1", file: SRC, edits: [
     ["            if (yield* pastDeadline) {\n                sayPast(\"its shards\");\n                return;\n            }\n", ""],
     ["        if (releases === batch)\n            releases = undefined;\n        return sql.unsafe(`delete from cluster_locks where address = ? and shard_id in", "        if (releases === batch)\n            releases = undefined;\n        { const t = performance.now() + 30; while (performance.now() < t) {} }\n        return sql.unsafe(`delete from cluster_locks where address = ? and shard_id in"]],

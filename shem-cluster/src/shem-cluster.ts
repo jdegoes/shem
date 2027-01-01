@@ -4657,10 +4657,13 @@ const connectionLock = () => {
       if (held === undefined) return sleep
       if (lent !== undefined) {
         const h = lent
-        return Effect.andThen(sleep, Effect.suspend(() => {
+        // (the test hook's hold on a borrower's pause, ticket 457: none outside a test)
+        const hold = leaseTesting()?.borrowerPause?.()
+        return Effect.andThen(hold === undefined ? sleep : Effect.andThen(sleep, hold), Effect.suspend(() => {
           if (given === undefined || lent !== h) return Effect.void
           // (waiting first, so the lender, letting the connection go at once, gives it to this borrower next)
           h.borrowed = undefined
+          if (closePast(h.cell, h.fiber)) leaseTesting()?.trace?.("borrower gives back past the deadline")
           return wait(h, h.urgent ? urgent : normal, true, giveBack)
         }))
       }
@@ -5086,15 +5089,26 @@ export class CloseGaveUp extends Error {
  * refusal per shard, each cheap, cost seconds over a runner's 300 under load. So the close ends within the deadline,
  * at most one statement in flight, which `node:sqlite` waits for synchronously (`BUSY_TIMEOUT`), and bookkeeping.
  */
-interface CloseCell { at: number | undefined; ms: number; readonly expire: Set<() => void> }
+interface CloseCell { at: number | undefined; ms: number; readonly expire: Set<() => void>; passed?: boolean }
 const newCloseCell = (): CloseCell => ({ at: undefined, ms: 0, expire: new Set() })
 /** The runner's close cell, in the runner's layer: none outside one (a client or store made alone has no deadline). */
 const RunnerClose = Context.Reference<CloseCell | undefined>("shem/cluster/runner-close", { defaultValue: () => undefined })
 /** Whether a fiber's work heeds the runner's close deadline: every fiber's, wherever it was forked. */
 const heeds = (_cell: CloseCell, _fiber: Fiber.Fiber<unknown, unknown>): boolean => true
-/** Whether `cell`'s deadline is past, for work of `fiber`. */
-const closePast = (cell: CloseCell | undefined, fiber: Fiber.Fiber<unknown, unknown>): boolean =>
-  cell !== undefined && cell.at !== undefined && performance.now() >= cell.at && heeds(cell, fiber)
+/** Whether `cell`'s deadline is past, for work of `fiber`. The first time it is found past, by this or by the
+ *  deadline's timer, whichever comes first, is said once (`deadlinePassed`). */
+const closePast = (cell: CloseCell | undefined, fiber: Fiber.Fiber<unknown, unknown>): boolean => {
+  if (cell === undefined || cell.at === undefined || performance.now() < cell.at) return false
+  deadlinePassed(cell)
+  return heeds(cell, fiber)
+}
+/** The test hook's step "deadline passed", said once per close, as the deadline is first found past: a timer that
+ *  fires late (a loaded event loop) says it no later than the first statement refused (ticket 457). */
+const deadlinePassed = (cell: CloseCell): void => {
+  if (cell.passed === true) return
+  cell.passed = true
+  leaseTesting()?.closeStep?.("deadline passed")
+}
 /** The close begun (by `by`): the deadline set, `closeWaitOf()` from now, unless set already; at it, every statement
  *  still waiting for the connection fails (`expire`). */
 const startClose = (cell: CloseCell | undefined, by: string): void => {
@@ -5103,12 +5117,14 @@ const startClose = (cell: CloseCell | undefined, by: string): void => {
   cell.ms = ms
   cell.at = performance.now() + ms
   leaseTesting()?.closeStep?.(`deadline set by the ${by}, ${ms} ms`)
-  const t = setTimeout(() => { for (const f of [...cell.expire]) f() }, ms + 1)
+  const t = setTimeout(() => { deadlinePassed(cell); for (const f of [...cell.expire]) f() }, ms + 1)
   ;(t as { unref?: () => void }).unref?.()
 }
 /** A layer whose close sets the runner's close deadline (`startClose`): built after the layers it is to close before. */
 const closeStarts = (by: string): Layer.Layer<never> =>
-  Layer.effectDiscard(Effect.flatMap(Effect.service(RunnerClose), (cell) => Effect.addFinalizer(() => Effect.sync(() => startClose(cell, by)))))
+  Layer.effectDiscard(Effect.flatMap(Effect.service(RunnerClose), (cell) => Effect.addFinalizer(() =>
+    // (the test hook's hold before the deadline is set, ticket 457: none outside a test)
+    Effect.andThen(Effect.suspend(() => leaseTesting()?.closeStartPause?.(by) ?? Effect.void), Effect.sync(() => startClose(cell, by))))))
 /** A statement refused past the close's deadline. */
 const closeRefused = (cell: CloseCell, sql: string): SqlError => {
   const e = new CloseGaveUp(`the statement ${sql.trim().slice(0, 60).replace(/\s+/g, " ")}`, cell.ms)
@@ -5319,6 +5335,15 @@ const leaseTesting = (): { blockLocks?: () => boolean; blockRenew?: () => boolea
    *  the poll held until it ends, or none (ticket 185: a caller held from polling, so that every poll it sent before
    *  is known, and answered, before it is stopped). */
   holdPoll?: (handle: string) => Effect.Effect<void> | undefined
+  /** Asked as work lent the connection begins a pause between its tries: an effect it waits on once its pause ends,
+   *  before it gives the connection back or waits to, or none (ticket 457: close-frozen's CB1 holds it until the
+   *  close's deadline has passed, so its wait to give the connection back is asked then, refused as it is asked, and
+   *  must still give the lender its own back; traced then as "borrower gives back past the deadline"). */
+  borrowerPause?: () => Effect.Effect<void> | undefined
+  /** Asked as a close is about to set its deadline (`by`: "host", "runner"): an effect the close waits on first, or
+   *  none (ticket 457: close-frozen's CB1 holds the host's until its own urgent write is lent the connection, so a
+   *  borrower is there before the deadline whatever the load). */
+  closeStartPause?: (by: string) => Effect.Effect<void> | undefined
   /** Each statement of the SQL client as it is answered: how it ran (`path`), its fiber's id, and whether it failed. */
   answered?: (path: string, sql: string, params: ReadonlyArray<unknown>, fiber: number, ok: boolean) => void
   /** Each `Store` write as it is answered: its entry, its value (none: removed), whether made in the client's own
@@ -5342,7 +5367,9 @@ const leaseTesting = (): { blockLocks?: () => boolean; blockRenew?: () => boolea
   acquired?: (runner: string, shards: ReadonlyArray<string>) => void
   /** Ticket 176's check: the close's deadline from its start (ms; none: a lease), and each thing a close left, as said. */
   closeWait?: () => number | undefined; closeLeft?: (said: string) => void
-  /** Each step of a runner's close as it begins and ends (`"leases begin"`, `"protocol end"`, ...), for a timeline. */
+  /** Each step of a runner's close as it begins and ends (`"leases begin"`, `"protocol end"`, ...), for a timeline;
+   *  `"deadline passed"` once, as its deadline is first found past (its timer, or a statement judged past it first),
+   *  before the statements still waiting are refused. */
   closeStep?: (step: string) => void
   /** Ticket 170's check: a store write of `entry` held pending, then refused once the promise it gives settles (none:
    *  written), as a write refused later is (`Stalled`), never made; a numbered run's send parked waiting for its count

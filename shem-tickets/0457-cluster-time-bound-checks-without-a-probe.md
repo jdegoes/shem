@@ -362,3 +362,80 @@ or not (a liveness failure).
   stamped end finds no record, its deadline ahead or not). The batch
   catches it, failing exactly T32-15 Cluster ("the retry within the
   retention").
+- 2027-01-01: close-frozen's CB1 fixed: its check was wrong, not the
+  code. The mutant `refusal-skips-then` breaks a path CB1 reached only
+  when a borrower's pause happened to end past the close's deadline, so
+  its catch depended on timing (ticket 393). CB1 now makes the path
+  certain with a handshake. Urgent work the check asks itself (a
+  runner health write that matches no row, in the runner's context) is
+  lent the connection as a statement of the close pauses for the
+  stopped holder's lock. Its pause is held, through the new test hook
+  `borrowerPause`, until the provider's own step "deadline passed"
+  (`closeStep`, as the deadline's timer fires). Its wait to give the
+  connection back is then asked past the deadline and refused, and must
+  still give the lender its own back. A control requires at least one
+  borrower to have given the connection back past the deadline (the
+  provider's trace "borrower gives back past the deadline"). Outside a
+  test the hooks are absent and the code path is as before.
+  - Fail-first (`/Users/john/.tmp/agent-459/cb1/evidence.log` and
+    `evidence-6000.log`): the built test as before and as fixed, against
+    a copy of the built provider with `refusal-skips-then` applied. At
+    the 2 s deadline the old test missed the mutant 1 of 5 times (the
+    path reached 0 times in that run), the new one caught it 5 of 5. At
+    a 6 s deadline, past a statement's 5 s busy limit, the old test
+    missed it 3 of 3 (the path never reached), the new one caught it 3
+    of 3.
+  - CB1 alone through the runner passed 3 of 3 at load 30 (1 borrower
+    and 1 urgent write each). `close-frozen-mutants.mjs` caught all five
+    mutants, each failing exactly its check.
+  - Closes ticket 393, the same miss.
+  - In its own Cluster suite (load 19) the first version's control
+    failed, a no-verdict: the deadline's timer fired 560 ms late, while
+    statements were already refused past the deadline by the clock
+    (`closePast`), so the held borrower resumed after the close had
+    ended, and the control counted before it resumed. The provider now
+    says "deadline passed" once, as the deadline is first found past,
+    by `closePast` or its timer, whichever comes first; and the control
+    awaits the check's own urgent writes before it counts. Rerun on that
+    tree (`cb1/evidence2.log`, `evidence2-6000.log`): the old test
+    caught the mutant 5 of 5 at 2 s and 0 of 3 at 6 s, the new one 5 of
+    5 and 3 of 3; CB1 alone 3 of 3; the batch exact.
+  - In its second Cluster suite (load 15 to 21) the control failed
+    again: "no borrower lent the connection gave it back past the
+    deadline (2 urgent write(s) of the check's asked)". The close kept
+    its claim (it ended at about 2.5 s); the path was not set up. The
+    host's steps took the whole 2 s deadline, so no plain grant came
+    before it, and the check's borrower was asked only after it (kept:
+    `/Users/john/.tmp/agent-459/cb1-miss2/close-frozen.log`). Fixed by
+    order: a new provider test hook, `closeStartPause(by)`, awaited by
+    the host's close before it sets its deadline. CB1 holds it, makes a
+    lender (a plain write in the runner's context, which waits on the
+    stopped holder's lock), asks its urgent write on the next plain
+    grant, and lets the close go on at the borrower's first pause,
+    lent. Each ask is logged with its time and outcome.
+  - Fail-first (`/Users/john/.tmp/agent-459/cb1b/ff.log`): the loop
+    stalled through the host's 2 s deadline, the suite's condition.
+    The old setup failed 3 of 3 in the suite's words, the new one
+    passed 3 of 3, each borrower lent before the deadline was set.
+  - `refusal-skips-then`'s words moved from "the close did not end
+    within" to "a lender of the connection did not end within". The
+    claim the mutant breaks is that a lender gets back the connection
+    it lent: a refusal that skips its continuation leaves the lender
+    hanging, whoever the lender is. The lender had been a statement of
+    the close, so the close hung; it is now CB1's own write, a statement
+    in the runner's context that must end within the close's bound
+    like the close's own, and CB1 judges it there. All five mutants are
+    caught, each failing exactly its check.
+- 2027-01-01: agent-459: a new item, from CB1's final Cluster suite
+  (load about 38): frozen-writer FW1 failed its fixed renewal bound,
+  `BOUND = 1_000 + 3_000` ms after the holder lets the lock go. Its
+  message, built once the wait gave up, says every shard was by then
+  renewed by both runners ("0 of 300 shard(s) not renewed ()"), so the
+  renewals came, later than the wall bound. CB1's change does not reach
+  it. frozen-writer sets neither `borrowerPause` nor `closeStartPause`,
+  and no close deadline was set during the window: p's close set it at
+  15:51:14.698, after the wait ended. So the borrower's path ran as
+  before. Alone, it passed. To do: judge FW1's renewal by progress (each
+  runner's renewals against the gates' probe), not a 4 s wall. The kept
+  folder that would have shown who held the connection had been deleted
+  by the runner (ticket 515).

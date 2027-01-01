@@ -1,15 +1,15 @@
 ---
 id: 393
 title: "Cluster: the close-frozen mutant refusal-skips-then went uncaught once on a busy machine"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2027-01-01
 decisions: [819, 874, 941]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-459
 ---
 
 ## Problem
@@ -95,3 +95,11 @@ longer open. Decision 941 records it.
   coordinator's ruling the latch fix is this ticket's work, ranked ahead of
   ticket 300. Ticket 315 lands under the exception above, and ticket 391
   was released unused.
+- 2027-01-01: fixed in ticket 457 by agent-459. CB1 now puts a borrower
+  in the path by a handshake: urgent work the check asks is lent the
+  connection, and its pause is held (the provider's `borrowerPause` hook)
+  until the close's deadline has passed (`closeStep` "deadline passed"),
+  so its wait to give the connection back is refused as it is asked. A
+  control requires the path reached. The fail-first and runs are in
+  ticket 457's log. With this ticket closed, decision 941's exception
+  for this miss no longer applies.

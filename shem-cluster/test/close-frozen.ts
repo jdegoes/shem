@@ -30,12 +30,22 @@
  *   and exits, so a close that hangs is failed at 12 s in those words; a close that ends later than that (the timer
  *   delayed) is failed in the same words. `REPORT_WITHIN`, the check's backstop for a check that never reports (its
  *   setup hung, say), prints "the check never reported" and exits.
+ *   The path `refusal-skips-then` breaks, a borrower's wait to give the connection back asked past the deadline, is
+ *   made certain by order, not left to timing (ticket 457): the host's close waits to set its deadline (the provider's
+ *   `closeStartPause` hook) until a borrower is lent the connection. The check makes a lender, a plain write that
+ *   takes the connection and pauses for the stopped holder's lock, and then urgent work, lent the connection at that
+ *   pause. The borrower's own pause is held (the provider's `borrowerPause` hook) until the provider says the
+ *   deadline has passed (its `closeStep` "deadline passed"). The
+ *   control: at least one borrower gave the connection back past the deadline (traced "borrower gives back past the
+ *   deadline"), else CB1 fails "the control: no borrower lent the connection gave it back past the deadline".
  *
  * Mutants (`close-frozen-mutants.mjs`), each caught by CB1 saying "the close did not end within": `close-unbounded`, the close
  * under no deadline again (as before ticket 176); `forked-before-close`, the deadline heeded only by fibers forked
  * after the close began, so Effect Cluster's loops, forked as the runner was built, wait on as before;
  * `refusal-skips-then`, a wait refused past the deadline as it is asked skipping its `then`, so a lender waiting for
- * the connection it lent never gets it back and hangs in its pause; `release-per-shard-past-deadline`, each shard's
+ * the connection it lent never gets it back and hangs in its pause: the check's own lender, a statement in the
+ * runner's context that must end within the close's bound as the close's own do, caught by "a lender of the
+ * connection did not end within"; `release-per-shard-past-deadline`, each shard's
  * release past the deadline asking its statement again, each refusal costing a fixed 30 ms of the event loop's time
  * (standing in for load), caught instead by the per-shard term's words, "a shard's release asked a statement past the
  * deadline".
@@ -47,7 +57,8 @@ import { openSync, readFileSync, writeFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type Context, Duration, Effect, Exit, Layer, Scope } from "effect"
+import { Context, Duration, Effect, Exit, Fiber, Layer, Option, Scope } from "effect"
+import { RunnerAddress, RunnerStorage } from "effect/cluster"
 import { Actor } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { Ledger, ledger } from "./fencing-app.js"
@@ -74,6 +85,34 @@ let deadline: number | undefined
 const pastReleases: Array<string> = []
 const pastShards = new Set<string>()
 let allPast = false
+// (the handshake that puts a borrower in the path `refusal-skips-then` breaks, ticket 457: work lent the connection
+// that pauses between its tries, as the close's statements wait for the stopped holder's lock, is held at the end of
+// its pause until the close's deadline has passed (the provider's own step as its deadline's timer fires, a latch, not
+// a time), so its wait to give the connection back is asked past the deadline, refused as it is asked, and must still
+// give the lender its own back. Before, it was reached only when a borrower's pause happened to end past the deadline,
+// and under the full suite's load it did not: the mutant went uncaught, CB1 passing. `gaveBack` counts the borrowers
+// that did, the control that the path was reached)
+let passed: () => void = () => {}
+const deadlinePassed = new Promise<void>((r) => { passed = r })
+let gaveBack = 0
+// (and a borrower there to be held, before the deadline is set: the host's close waits for it (`closeStartPause`).
+// The check's lender is a plain write of no row (the health of a runner that is none), its borrower the same write as
+// urgent work, both in the runner's context so they heed the close's deadline. The borrower is asked once a plain
+// statement is granted the connection (the lender, or one of the runner's own), so it waits, and is lent the
+// connection as that holder pauses for the stopped holder's lock; its first pause, lent, lets the close go on. Before,
+// the borrower was asked on a plain grant during the host's close, the deadline already set: under the suite's load
+// the host's steps took the whole 2 s and no grant came before it (CB1's control failed twice so, load 14 and 15 to
+// 21). Under the full suite's load the provider's own urgent work, its lease keeping, was not always lent the
+// connection in the close either: in two of five runs with the mutant, load 14, CB1's control said so)
+let urgentAsk: (() => void) | undefined
+let lenderAsk: (() => void) | undefined
+let lentSaid: () => void = () => {}
+const lentLatch = new Promise<void>((r) => { lentSaid = r })
+let holding = false, lentSeen = false
+// (each urgent write's fiber, awaited once the close has ended, before the control reads `gaveBack`: a borrower held
+// until the deadline passed gives the connection back as it resumes, which may come after the close's last step)
+const urgentFibers: Array<Fiber.Fiber<void>> = []
+let urgentInFlight = false, urgentAsked = 0
 // (the check's folder: its store and the holder's log; kept, and named, when the check fails)
 const dir = tempDir(join(tmpdir(), "shem-cluster-close-frozen-"))
 const kept = () => { keepTemp(dir); return `kept: ${dir}` }
@@ -86,13 +125,31 @@ const at = () => new Date().toISOString()
   closeStep: (step: string) => {
     const set = /^deadline set by the .*, (\d+) ms$/.exec(step)
     if (set) deadline = performance.now() + Number(set[1])
+    if (step === "deadline passed") passed()
     console.log(`# the close: ${step} ${at()}`)
   },
   // (each release as it is made, `<runner> release asked=[<shard>]`, and each release statement as it ends,
   // `<runner> release ended|failed <ms>ms asked=[<shards>]`: a statement for a shard whose release was made past the
   // deadline is counted; a batch made before the deadline may still be asked after it, behind the statement in
   // flight, and is not; `releaseAll` alike, its statement for every shard)
+  // (the host's close, about to set its deadline: the lender asked, then held until the borrower is lent)
+  closeStartPause: (by: string) => by !== "host" || lenderAsk === undefined ? undefined : Effect.suspend(() => {
+    holding = true
+    console.log(`# the close: held to set its deadline until the check's borrower is lent ${at()}`)
+    lenderAsk!()
+    return Effect.andThen(Effect.promise(() => lentLatch), Effect.sync(() => { console.log(`# the close: the borrower lent, the deadline to be set ${at()}`) }))
+  }),
+  // (the borrower's first pause, lent: the close goes on; every pause held until the deadline has passed)
+  borrowerPause: () => {
+    if (!holding) return undefined
+    if (!lentSeen) { lentSeen = true; console.log(`# urgent write lent the connection, pausing${deadline === undefined ? ", before the deadline was set" : performance.now() < deadline ? ", before the deadline" : ", past the deadline"} ${at()}`); lentSaid() }
+    return Effect.promise(() => deadlinePassed)
+  },
+  conn: (queue: string, lent: boolean) => {
+    if (holding && urgentAsk !== undefined && queue === "normal" && !lent && !urgentInFlight) { urgentInFlight = true; urgentAsked++; console.log(`# urgent write ${urgentAsked} asked ${at()}`); urgentAsk() }
+  },
   trace: (line: string) => {
+    if (line === "borrower gives back past the deadline") { gaveBack++; return }
     const made = /^\S+ (release|releaseAll) asked=\[([^\]]*)\]$/.exec(line)
     const past = deadline !== undefined && performance.now() >= deadline
     if (made) {
@@ -131,6 +188,13 @@ const body = Effect.gen(function* () {
   children.push(holder)
   yield* Effect.promise(() => until(() => hLog().includes("holding"), 60_000, () => `the control: the holder never took the file's write lock: ${hLog()}`))
   holder.kill("SIGSTOP")
+  // (the urgent writes, armed for the close: a runner's health set that matches no row, as urgent work in its context)
+  const rs = Context.get(ctx as unknown as Context.Context<RunnerStorage.RunnerStorage>, RunnerStorage.RunnerStorage)
+  const none = RunnerAddress.make("cb1-none.invalid", 1)
+  const urgentWrite = Effect.provide(ShemCluster.urgentForTesting(Effect.ignore(rs.setRunnerHealth(none, true))), ctx)
+  urgentAsk = () => { urgentFibers.push(Effect.runFork(Effect.ensuring(urgentWrite, Effect.sync(() => { urgentInFlight = false })))) }
+  const plainWrite = Effect.provide(Effect.ignore(rs.setRunnerHealth(none, true)), ctx)
+  lenderAsk = () => { urgentFibers.push(Effect.runFork(plainWrite)) }
   // (the close, nothing killed)
   const t = performance.now()
   console.log(`# the close begins ${at()}`)
@@ -145,6 +209,12 @@ const body = Effect.gen(function* () {
   const took = performance.now() - t
   if (took > CLOSED_WITHIN) wrong.push(`the close did not end within ${CLOSED_WITHIN} ms: it took ${Math.round(took)} ms`)
   wrong.push(...shardTerm())
+  urgentAsk = undefined; lenderAsk = undefined
+  // (the check's lender and borrower, statements in the runner's context, end within the close's bound as the close's
+  // own statements do: a lender that never gets back the connection it lent hangs in its pause)
+  const ended = yield* Effect.timeoutOption(Effect.forEach(urgentFibers, (f) => Fiber.await(f)), Math.max(0, CLOSED_WITHIN - (performance.now() - t)))
+  if (Option.isNone(ended)) wrong.push(`a lender of the connection did not end within the close's ${CLOSED_WITHIN} ms: the check's plain write, in the runner's context, never got back the connection it lent`)
+  if (gaveBack === 0) wrong.push(`the control: no borrower lent the connection gave it back past the deadline, the path refusal-skips-then breaks (${urgentAsked} urgent write(s) of the check's asked)`)
   if (!left.some((l) => l.includes("protocol mark"))) wrong.push(`the close said nothing of its protocol mark left: ${left.join(" | ") || "nothing said"}`)
   // (the holder resumed: it lets go, and the file is whole)
   writeFileSync(release, "")
@@ -158,6 +228,6 @@ const body = Effect.gen(function* () {
 const exit = await Effect.runPromise(Effect.exit(body as unknown as Effect.Effect<{ wrong: Array<string>; took: number }>))
 clearTimeout(reported)
 const wrong = Exit.isSuccess(exit) ? exit.value.wrong : [`the case failed: ${String(exit.cause).split("\n").slice(0, 6).join(" ")}`]
-if (wrong.length === 0) console.log(`ok - ${name} (closed in ${Math.round(Exit.isSuccess(exit) ? exit.value.took : 0)} ms; left ${left.length})`)
+if (wrong.length === 0) console.log(`ok - ${name} (closed in ${Math.round(Exit.isSuccess(exit) ? exit.value.took : 0)} ms; left ${left.length}; ${gaveBack} borrower(s) gave the connection back past the deadline, ${urgentAsked} urgent write(s) of the check's asked)`)
 else console.log(`not ok - ${name}\n  ${wrong.join("\n  ")}\n  ${kept()}`)
 process.exit(wrong.length === 0 ? 0 : 1)
