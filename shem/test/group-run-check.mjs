@@ -11,6 +11,9 @@
 // the runner, each mutated, and each must fail its cases: `group-not-killed` (the group never killed: GR-1 and GR-2)
 // and `survivors-ignored` (no survivor named or killed: GR-3). Any grandchild a run leaves is killed by pid after it,
 // its command checked first. (`group-not-killed` is the runner as it was: only the process it started killed.)
+// Each mutant is declared a harness error by design (`outcome: HARNESS_ERROR`, ticket 482): it fails no check, so it has
+// no exact set, and runBatch passes it only as a harness error. A batch that writes no verdicts (refused at its start)
+// fails GR-0 with what runBatch said.
 //   node test/group-run-check.mjs [--mutants]
 import { execFileSync } from "node:child_process"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -58,16 +61,20 @@ const batch = async (runnerDir, label) => {
     mkdirSync(join(root, "test"), { recursive: true }); mkdirSync(dir)
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "group-run-toy", type: "module" }))
     writeFileSync(join(root, "test", "toy.mjs"), toy)
-    const { runBatch } = await import(join(runnerDir, "mutant-run.mjs"))
-    const mutant = (name) => ({ name, target: "toy", file: "test/toy.mjs", edits: [['const mode = "none"', `const mode = "${name}"`]], expect: "(never: each is a harness error)" })
-    // (its lines kept in its verdicts file, not said here: a toy's `not ok` is no verdict of this check)
-    const log = console.log
-    console.log = () => {}
+    const { runBatch, HARNESS_ERROR } = await import(join(runnerDir, "mutant-run.mjs"))
+    // (each a harness error by design, declared so: no exact set, since it fails no check, ticket 482)
+    const mutant = (name) => ({ name, target: "toy", file: "test/toy.mjs", edits: [['const mode = "none"', `const mode = "${name}"`]], expect: "(never: each is a harness error)", outcome: HARNESS_ERROR })
+    // (its lines kept in its verdicts file, not said here: a toy's `not ok` is no verdict of this check. Kept, not
+    // dropped: a batch that writes no verdicts, refused at its start, says why in them, ticket 482)
+    const log = console.log, said = []
+    console.log = (l) => { said.push(String(l)) }
     let code
     try { code = runBatch({ title: "group-run toy", root, logDir, folders: ["test"], timeout: TOY_TIMEOUT,
       targets: { toy: { test: "test/toy.mjs", check: "TOY1", style: "tap", env: { TOY_DIR: dir, GROUP_RUN_LOOKS: join(work, "looks") } } },
       mutants: ["term", "stop", "escape"].map(mutant) }) } finally { console.log = log }
-    const verdicts = readFileSync(join(logDir, "verdicts.txt"), "utf8")
+    const written = existsSync(join(logDir, "verdicts.txt"))
+    const verdicts = written ? readFileSync(join(logDir, "verdicts.txt"), "utf8") : ""
+    const unwritten = written ? undefined : `the toy batch wrote no verdicts (exit ${code}); runBatch said: ${said.join(" | ") || "nothing"}`
     const left = {}
     for (const m of ["term", "stop", "escape"]) {
       const f = join(dir, `${m}.pid`)
@@ -76,15 +83,16 @@ const batch = async (runnerDir, label) => {
       // (whatever the verdict, nothing of the toy is left: killed by pid, its command checked)
       if (left[m].alive !== undefined) { try { process.kill(pid, "SIGKILL") } catch {} }
     }
-    return { code, verdicts, left }
+    return { code, verdicts, left, unwritten }
   } finally { rmSync(work, { recursive: true, force: true }) }
 }
 /** What is wrong with a batch's case `m`, as the fix has it. */
-const judge = ({ verdicts, left }, m, words) => {
+const judge = ({ verdicts, left, unwritten }, m, words) => {
+  if (unwritten !== undefined) return [`HARNESS: ${unwritten}`]
   const wrong = [], line = verdicts.split("\n").find((l) => l.includes(` mutant ${m}:`)) ?? ""
   if (left[m].pid === undefined) wrong.push(`HARNESS: the toy started no grandchild`)
   if (left[m].alive !== undefined) wrong.push(`its grandchild ${left[m].pid} is still running after the batch: ${left[m].alive}`)
-  if (!line.startsWith("not ok - ") || !line.includes("HARNESS ERROR") || !line.includes(words)) wrong.push(`the batch did not say "${words}" as a harness error: ${line || "(no line)"}`)
+  if (!line.startsWith("ok - ") || !line.includes("a harness error, as its outcome says") || !line.includes(words)) wrong.push(`the batch did not say "${words}" as the harness error its outcome says: ${line || "(no line)"}`)
   if (m === "escape" && left[m].pid !== undefined && !line.includes(`${left[m].pid} `)) wrong.push(`the survivor is not named by its pid ${left[m].pid}: ${line}`)
   return wrong
 }
@@ -93,7 +101,7 @@ let failed = false
 const say = (name, wrong) => { if (wrong.length === 0) console.log(`ok - ${name}`); else { failed = true; console.log(`not ok - ${name}: ${wrong.join("; ")}`) } }
 
 const real = await batch(here, "real")
-say("GR-0 the toy batch's control passes", real.verdicts.includes("ok - group-run toy control: TOY1 passes unmutated") ? [] : [`no passing control: ${real.verdicts.slice(0, 400)}`])
+say("GR-0 the toy batch's control passes", real.unwritten !== undefined ? [real.unwritten] : real.verdicts.includes("ok - group-run toy control: TOY1 passes unmutated") ? [] : [`no passing control: ${real.verdicts.slice(0, 400)}`])
 for (const [id, m, words] of CASES) say(`${id} the ${m} mutant's grandchild is gone after its batch, which says "${words}"`, judge(real, m, words))
 
 if (process.argv[2] === "--mutants") {

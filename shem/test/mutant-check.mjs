@@ -164,6 +164,48 @@ try {
   } finally { rmSync(M, { recursive: true, force: true }) }
 }
 
+// ---- a harness error by design (ticket 482): a mutant marked `outcome: HARNESS_ERROR` needs no exact set (it fails no
+// check), so its batch is not refused; its run passes only as a harness error. A toy batch: `crash` (the target file
+// throws, no verdict line) passes so; `words` (the check fails in its words) fails the batch. Mutant "outcome
+// unjudged" (any run of such a mutant passed) lets `words` pass.
+{
+  const here = dirname(fileURLToPath(import.meta.url))
+  const toy = async (runnerDir) => {
+    const p = mkdtempSync(join(tmpdir(), "shem-mutant-check-harness-"))
+    const { runBatch: rb, HARNESS_ERROR: H } = await import(pathToFileURL(join(runnerDir, "mutant-run.mjs")).href)
+    const lines = [], log = console.log
+    try {
+      mkdirSync(join(p, "src")); mkdirSync(join(p, "test"))
+      writeFileSync(join(p, "package.json"), JSON.stringify({ type: "module" }))
+      writeFileSync(join(p, "src", "a.mjs"), "export const v = 1\n")
+      writeFileSync(join(p, "test", "t.mjs"), 'import { v } from "../src/a.mjs"\nconsole.log(v === 1 ? "ok - T1 values" : `not ok - T1 values: v is ${v}`)\n')
+      const mutants = [
+        { name: "crash", target: "t", file: "src/a.mjs", edits: [["export const v = 1", 'export const v = 1; throw new Error("toy crash")']], expect: "-", outcome: H },
+        { name: "words", target: "t", file: "src/a.mjs", edits: [["export const v = 1", "export const v = 2"]], expect: "-", outcome: H }
+      ]
+      console.log = (l) => { lines.push(String(l)) }
+      const code = rb({ title: "toy-harness", root: p, logDir: join(p, "logs"), folders: ["src", "test"], timeout: 60_000, targets: { t: { test: "test/t.mjs", check: "T1 values", style: "tap" } }, mutants })
+      return { code, lines }
+    } finally { console.log = log; rmSync(p, { recursive: true, force: true }) }
+  }
+  const judged = (r) => r.code === 1 && !r.lines.some((l) => l.includes("has no exact set"))
+    && r.lines.some((l) => l.startsWith("ok - toy-harness mutant crash: a harness error, as its outcome says"))
+    && r.lines.some((l) => l.startsWith("not ok - toy-harness mutant words: its outcome is a harness error, but T1 values failed in its words"))
+  const r = await toy(here)
+  check("a mutant whose outcome is a harness error has no set and is not refused; it passes as a harness error, and fails the batch otherwise", judged(r), `exit ${r.code}: ${r.lines.join(" | ")}`)
+  const M = mkdtempSync(join(tmpdir(), "shem-mutant-harness-runner-"))
+  try {
+    const made = applied(readFileSync(join(here, "mutant-run.mjs"), "utf8"), [['      if (r.status === "harness") say(`ok - ${title} mutant ${m.name}: a harness error, as its outcome says: ${r.what}`)', '      if (true) say(`ok - ${title} mutant ${m.name}: a harness error, as its outcome says: ${r.what}`)']])
+    if (made.why !== undefined) check("mutant outcome-unjudged applies", false, made.why)
+    else {
+      writeFileSync(join(M, "mutant-run.mjs"), made.text)
+      writeFileSync(join(M, "group-run.mjs"), readFileSync(join(here, "group-run.mjs"), "utf8"))
+      const mut = await toy(M)
+      check("mutant outcome-unjudged caught: a mutant declared a harness error passes though its check failed in its words", !judged(mut), `exit ${mut.code}: ${mut.lines.join(" | ")}`)
+    }
+  } finally { rmSync(M, { recursive: true, force: true }) }
+}
+
 // ---- two batches side by side in one package (ticket 329): a runBatch batch that finishes first must not touch the
 // copy of a batch with a runner of its own still running beside it. In a scratch package, B (its own runner, by
 // `privateCopy`) starts its run and waits; A (runBatch) runs its control and a mutant, each waiting for B's start, and

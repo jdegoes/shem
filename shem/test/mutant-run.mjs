@@ -49,6 +49,11 @@
 //   `--check-sets` checks that rule alone, nothing copied or run. A batch with a runner of its own keeps the same rule
 //   through `exactSetsOrExit` at its start and `judge`, `end` in its run (ticket 480), so every batch in `code/` is
 //   judged by exact sets; Golem's three, which judge sets of their own, are exempt only until ticket 481 records theirs.
+// - A harness error by design (ticket 482): a mutant marked `outcome: HARNESS_ERROR` ("harness error") is one whose run
+//   must be a harness error (a hang past the timeout, a survivor outside its group: test/group-run-check.mjs's toys).
+//   It fails no check, so it has no set, and the rule above does not ask for one. Its run passes only as a harness
+//   error, said `ok - <batch> mutant <name>: a harness error, as its outcome says: <what>`; a run that passes or fails
+//   in its check's words fails the batch.
 // - Each run in a process group of its own (test/group-run.mjs, ticket 178): at its timeout and at its end the whole
 //   group is killed with `SIGKILL`, so nothing it started outlives it (before, a timeout killed only the process
 //   started, and a mutant's child runner and its stopped lock holder ran on, orphaned). A descendant that left the
@@ -192,10 +197,12 @@ const pasteLine = (name, set, logDir, title) => `# ${title === undefined ? "" : 
  * its words: `{ wrong, note, paste? }`, `note` to follow the caught line (", failing exactly ..."), `wrong` when its run
  * failed other than its set, `paste` the line to paste where its set is not as on record.
  */
+/** A mutant's `outcome` when its run must be a harness error, by design (ticket 482): it has no exact set. */
+export const HARNESS_ERROR = "harness error"
 export const exactSets = ({ title, mutants, exact }) => {
   const recording = process.argv.includes("--record-sets")
   const setOf = (m) => m.exact ?? exact?.[m.name]
-  const unrecorded = mutants.filter((m) => !m.selfTest && !Array.isArray(setOf(m))).map((m) => m.name)
+  const unrecorded = mutants.filter((m) => !m.selfTest && m.outcome !== HARNESS_ERROR && !Array.isArray(setOf(m))).map((m) => m.name)
   const refused = unrecorded.length > 0 && !recording
   if (refused) for (const name of unrecorded) console.log(`not ok - ${title}: HARNESS ERROR, mutant ${name} has no exact set on record (ticket 479): run the batch with --record-sets and paste the set it prints`)
   const only = !refused && process.argv.includes("--check-sets")
@@ -281,7 +288,7 @@ const marked = (text, rel, markFile, byLog) => {
  *   targets: { <id>: { test (path in the package, e.g. "dist/test/end-parity.js"), check (e.g. "EP1"), style
  *   ("tap" | "seq"), env?, markByLog? (the edited files run where no file is written: each marked by a line
  *   `shem-mutant-mark <file>` the target prints, ticket 173) } }, mutants: [{ name, target (an id), file (path in the package), edits ([[from, to], ...]),
- *   expect, selfTest?, exact? }], exact? ({ <mutant>: [check, ...] }: the exact sets, ticket 171) }
+ *   expect, selfTest?, exact?, outcome? (HARNESS_ERROR: a harness error by design, ticket 482) }], exact? ({ <mutant>: [check, ...] }: the exact sets, ticket 171) }
  */
 export const runBatch = (options) => {
   const { title, root, logDir, folders, targets, mutants } = options
@@ -395,6 +402,12 @@ export const runBatch = (options) => {
     const t = targets[m.target]
     const r = runOn(m.name, t, filesOf(m), editsOf(m))
     if (r.status === "does-not-apply") { code = 1; say(`not ok - ${title} mutant ${m.name}: does not apply (${r.what})`); continue }
+    // (a mutant whose outcome is a harness error, by design: passed only as one, anything else fails the batch)
+    if (m.outcome === HARNESS_ERROR) {
+      if (r.status === "harness") say(`ok - ${title} mutant ${m.name}: a harness error, as its outcome says: ${r.what}`)
+      else { code = 1; say(`not ok - ${title} mutant ${m.name}: its outcome is a harness error, but ${t.check} ${r.status === "ok" ? "passed" : `failed in its words: ${r.cause.slice(0, 300)}`}`) }
+      continue
+    }
     if (r.status === "harness") { code = 1; say(`not ok - ${title} mutant ${m.name}: HARNESS ERROR, no verdict: ${r.what}`); continue }
     if (m.selfTest) {
       if (r.status === "ok") say(`ok - ${title} self-test ${m.name}: ${t.check} passed, reported not caught, as it must be`)

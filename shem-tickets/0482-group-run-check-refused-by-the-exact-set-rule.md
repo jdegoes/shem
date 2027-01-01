@@ -1,15 +1,15 @@
 ---
 id: 482
 title: "Harness: group-run-check's toy batch is refused by the exact-set rule, and hides why"
-state: open
+state: closed
 kind: bug
 area: [harness, tests]
 assignee: agent-459
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1077]
+resolution: fixed
+closed_by: agent-459
 ---
 
 ## Problem
@@ -52,3 +52,14 @@ loosened. A batch that writes no verdicts says why.
 
 - 2027-01-01: filed by agent-459 at the coordinator's ruling, at the top
   of the queue.
+- 2027-01-01: fixed (decision 1077). `runBatch` takes `outcome:
+  HARNESS_ERROR`: such a mutant needs no set, passes only as a harness
+  error and fails the batch otherwise; the refusal is unchanged for the
+  rest. group-run-check declares `term`, `stop` and `escape` so, keeps
+  `runBatch`'s lines, and fails GR-0 with them when no verdicts were
+  written. Fail-first: on main the check crashed with ENOENT and said
+  nothing of the refusal. mutant-check's new toy (`crash` passes as its
+  outcome, `words` fails the batch) and its mutant `outcome-unjudged`
+  pass and are caught. `group-run-check --mutants`: GR-0 to GR-3 pass,
+  `group-not-killed` fails exactly GR-1, GR-2, `survivors-ignored`
+  exactly GR-3.
