@@ -63,7 +63,7 @@ describe("the walk helper", () => {
   it("overflowOf names the element that runs past the window, not one its box clips: planted boxes at 800px", async () => {
     // (an 820 px box on the body widens the page; a 900 px one inside a box that clips it does not, and is not named)
     const plant = whenDrawn(`() => {
-      const d = document.createElement("div"); d.className = "planted-wide"; d.style.cssText = "position: absolute; left: 0; top: 0; width: 820px; height: 1px"; document.body.append(d)
+      const d = document.createElement("div"); d.className = "planted-wide"; d.textContent = "planted wide"; d.style.cssText = "position: absolute; left: 0; top: 0; width: 820px; height: 1px"; document.body.append(d)
       const clip = document.createElement("div"); clip.style.cssText = "position: absolute; left: 0; top: 0; width: 100px; height: 1px; overflow: hidden"
       const c = document.createElement("div"); c.className = "planted-clipped"; c.style.cssText = "width: 900px; height: 1px"; clip.append(c); document.body.append(clip)
     }`)
@@ -75,6 +75,8 @@ describe("the walk helper", () => {
       const over = await overflowOf(walk.page)
       assert.isAbove(over.scrollWidth, 800, "the planted box widens the page")
       assert.match(over.widest, /^div\.planted-wide right 820/, "and is the one named, not the clipped one")
+      // (with its box and its text, so a red on CI says what it is without a screenshot)
+      assert.include(over.widest, '(x 0, y 0, width 820, height 1) text "planted wide"')
     } finally { await walk.close() }
   }, 120_000)
 

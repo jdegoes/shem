@@ -210,3 +210,33 @@ on every runner, and a failure names the widest element.
   a deterministic regression from a landing. dialog-frame's 275 s for
   3 tests fits the slowness reading: its local case came close to its
   limit there.
+- 2027-01-01: timezone and locale are ruled out: the 800 widths probe
+  under `TZ=UTC` with `en-US` and with `de-DE`, in Firefox and in
+  Chromium: scrollWidth 800 at every reading, "none past the viewport".
+- 2027-01-01: where dialog-frame's local case spends its time, on
+  Firefox: 27 states, `dead()` 19588 ms of it over 70 probes, 55 of them
+  the create dialog's unreached controls probed again after every key;
+  everything else under 400 ms. Chromium: `dead()` 10612 ms over the
+  same 70 probes. The next commit bounds that.
+- 2027-01-01: the walks now explain themselves. `overflowOf` names the
+  widest element's selector, rect and text (`div.planted right 820 (x 0,
+  y 0, width 820, height 1) text "planted wide"`). Under CI (or
+  `$SHEM_CONSOLE_WALK_ARTIFACTS=1`) a failed walk leaves `failed.png`
+  and `trace.zip` in `test-results/walks/<file>-<case>/`, and the
+  console workflow uploads that folder from a failed job as
+  `walks-<suite>-<os>` (kept 7 days; unexercised until the first red
+  that uses it). Every walk is traced: the Firefox tier took 249 s with
+  no trace and 264 s with every walk traced (6%), and Intel Firefox's
+  green 2972 s plus 6% is about 53 min against the job's 100 min, so
+  tracing all costs less than guessing which walk will be the next to
+  go red. `$SHEM_CONSOLE_WALK_TRACE` overrides it: `none`, or a comma
+  list of walk files. Planted failures (an `assert.fail`, a case
+  timeout, and a step stuck past 548's bound) each left a screenshot
+  (about 82 KB) and a trace (about 2.1 MB); a green run leaves nothing
+  there. A walk started in `beforeAll` (key-hints, status-settled) has
+  no case to name, so it keeps nothing: the first cut left their
+  pending traces behind (8.3 MB and 3.3 MB).
+- 2027-01-01: the diagnostics' runs on main 70768d47f: `--changed
+  origin/main` exit 0 (integration, web, parity), and `CI=1
+  --properties --tiers "web on Firefox"` exit 0 in 275 s with every walk
+  traced, after which `test-results` held no file.

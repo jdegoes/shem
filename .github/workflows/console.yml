@@ -125,3 +125,13 @@ jobs:
         if: matrix.suite != 'test'
         working-directory: shem-console
         run: npm run properties -- --tiers "${{ matrix.tiers }}"
+      # (ticket 549: a failed walk leaves its screenshot and Playwright trace, every walk traced under CI,
+      #  under test-results/walks; uploaded from every job that walks, named by its suite and its runner)
+      - name: The failed walks' screenshots and traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: walks-${{ matrix.suite }}-${{ matrix.os }}
+          path: shem-console/test-results/walks/
+          if-no-files-found: ignore
+          retention-days: 7

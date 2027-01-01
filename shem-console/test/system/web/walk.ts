@@ -8,8 +8,11 @@
 // request. The probe clicks each control not yet proven live in a second page of the same session, opened at the
 // walk's address, so the walk's own page is never disturbed.
 import AxeBuilder from "@axe-core/playwright"
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { basename, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { type Browser, type BrowserContext, chromium, firefox, type Page, webkit } from "playwright"
-import { expect } from "vitest"
+import { expect, onTestFailed, onTestFinished } from "vitest"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Dev, type StartOptions, startDev } from "../../fixture/shem-dev.ts"
 import { judge, type PageState } from "./walk-judge.ts"
@@ -86,8 +89,8 @@ export interface Servers { readonly dev: Dev; readonly web: WebConsole; readonly
 
 /** The fixture and the console's backend over it; `stop` ends both (their PIDs and descendants). */
 /** The page's sideways overflow: its `scrollWidth`, and of the elements whose right edge runs past the viewport, the
- *  one that runs furthest (the last in the document's order among equals, so the deepest), by its tag, classes and
- *  right edge, or "none past the viewport". An element a box clips (overflow other than visible, below the root) adds
+ *  one that runs furthest (the last in the document's order among equals, so the deepest), by its tag, classes, right
+ *  edge, box and text (cut to 80 characters), or "none past the viewport". An element a box clips (overflow other than visible, below the root) adds
  *  nothing to the page's width, so it is never named. A box clips what lies in its flow, and an absolutely positioned
  *  element only where that box is its containing block or holds it; a fixed one only under a transform, filter or
  *  contain (ticket 549). */
@@ -114,7 +117,13 @@ export const overflowOf = (page: Page): Promise<{ readonly scrollWidth: number; 
   let widest = "none past the viewport", right = edge
   for (const n of Array.from(document.querySelectorAll("body *"))) {
     const r = n.getBoundingClientRect()
-    if (r.width > 0 && r.right > edge && r.right >= right && !clipped(n)) { right = r.right; widest = `${n.tagName.toLowerCase()}${n.className && typeof n.className === "string" ? `.${n.className.trim().split(/\s+/).join(".")}` : ""} right ${Math.round(r.right * 10) / 10}` }
+    if (r.width > 0 && r.right > edge && r.right >= right && !clipped(n)) {
+      right = r.right
+      const px = (v: number) => Math.round(v * 10) / 10
+      const text = (n.textContent ?? "").replace(/\s+/g, " ").trim()
+      widest = `${n.tagName.toLowerCase()}${n.className && typeof n.className === "string" ? `.${n.className.trim().split(/\s+/).join(".")}` : ""} right ${px(r.right)}` +
+        ` (x ${px(r.x)}, y ${px(r.y)}, width ${px(r.width)}, height ${px(r.height)}) text "${text.length > 80 ? `${text.slice(0, 79)}…` : text}"`
+    }
   }
   return { scrollWidth: document.documentElement.scrollWidth, widest }
 })
@@ -325,10 +334,33 @@ export interface WalkOptions {
 }
 
 /** Starts the servers (unless given), opens the console's printed URL, and returns the walk. */
+/** Where a failed walk leaves its screenshot and trace (ticket 549): `test-results/walks/<file>-<case>/`, under CI or
+ *  `$SHEM_CONSOLE_WALK_ARTIFACTS=1`; off otherwise, so local runs pay nothing. Every walk keeps a Playwright trace
+ *  then (it cost 6% of the Firefox tier, 249 s against 264 s); `$SHEM_CONSOLE_WALK_TRACE` overrides it: `none`, or
+ *  the walk files to trace, comma separated. */
+export const ARTIFACTS = join(fileURLToPath(new URL("../../../", import.meta.url)), "test-results", "walks")
+const artifactsOn = () => process.env.SHEM_CONSOLE_WALK_ARTIFACTS === "1" || (process.env.CI !== undefined && process.env.CI !== "" && process.env.SHEM_CONSOLE_WALK_ARTIFACTS !== "0")
+const traced = (file: string) => {
+  const names = process.env.SHEM_CONSOLE_WALK_TRACE
+  return names === undefined || names === "all" || names.split(",").map((n) => n.trim()).includes(file)
+}
+/** The test running now, as a folder name: its file and its name, each kept to letters, digits and dashes. */
+const caseFolder = () => {
+  const st = expect.getState()
+  const slug = (v: string) => v.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80)
+  return { file: basename(st.testPath ?? "walk"), dir: join(ARTIFACTS, `${slug(basename(st.testPath ?? "walk"))}-${slug(st.currentTestName ?? "case")}`) }
+}
+
 export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
   const servers = options.servers ?? await startServers(options.dev)
   const browser = await launch()
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  // (ticket 549: a failed walk leaves a screenshot at its failing read, and in the traced files a trace from its start)
+  // (a walk started in a hook, with no test running, keeps nothing: no test of its own can be seen to fail)
+  const artifacts = artifactsOn() && expect.getState().currentTestName !== undefined
+    ? { ...caseFolder(), shot: undefined as Buffer | undefined, trace: undefined as string | undefined, open: true } : undefined
+  const tracing = artifacts !== undefined && traced(artifacts.file)
+  if (tracing) await context.tracing.start({ screenshots: true, snapshots: true })
   await context.addInitScript(TRACK)
   if (options.initScript !== undefined) await context.addInitScript(options.initScript)
   if (options.fixedTime !== undefined) await context.clock.setFixedTime(options.fixedTime)
@@ -402,9 +434,34 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
     if (failures.length > 0) throw new Error(failures.join("\n"))
     await step("axe", axeIfNew, page, AXE_MS)
   }, page, 0)
+  if (artifacts !== undefined) {
+    // (a failure seen while the page is still open, as a timeout is, is drawn now; after close, from what close kept)
+    try { onTestFailed(async () => {
+      mkdirSync(artifacts.dir, { recursive: true })
+      if (artifacts.open) {
+        await page.screenshot({ path: join(artifacts.dir, "failed.png") }).catch(() => undefined)
+        if (tracing) await context.tracing.stop({ path: join(artifacts.dir, "trace.zip") }).catch(() => undefined)
+        return
+      }
+      if (artifacts.shot !== undefined) writeFileSync(join(artifacts.dir, "failed.png"), artifacts.shot)
+      if (artifacts.trace !== undefined) renameSync(artifacts.trace, join(artifacts.dir, "trace.zip"))
+    }); onTestFinished(({ task }) => { if (task.result?.state !== "fail" && artifacts.trace !== undefined) rmSync(artifacts.trace, { force: true }) }) } catch {}
+  }
   return {
     servers, browser, context, page, press, state, axe,
-    close: async () => { await browser.close(); if (options.servers === undefined) await servers.stop() }
+    close: async () => {
+      if (artifacts !== undefined) {
+        // (kept in case the test turns out failed: the screenshot in memory, the trace beside the case's folder)
+        artifacts.shot = await page.screenshot().catch(() => undefined)
+        if (tracing) {
+          mkdirSync(ARTIFACTS, { recursive: true })
+          artifacts.trace = `${artifacts.dir}.pending-trace.zip`
+          await context.tracing.stop({ path: artifacts.trace }).catch(() => { artifacts.trace = undefined })
+        }
+        artifacts.open = false
+      }
+      await browser.close(); if (options.servers === undefined) await servers.stop()
+    }
   }
 }
 
