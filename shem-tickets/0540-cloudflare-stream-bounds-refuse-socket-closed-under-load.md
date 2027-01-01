@@ -4,7 +4,7 @@ title: "Cloudflare: stream-bounds' SB-CF3 and SB-CF5 lose their refuse request (
 state: open
 kind: bug
 area: [provider-cloudflare, tests]
-assignee: unassigned
+assignee: agent-a19f
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
@@ -49,3 +49,22 @@ error in the test's own setup.
 - Ticket 511 does not reach this. Its Cloudflare change is one
   provider field, `implementationOf`, which only `GET /<actor>?modes`
   reads.
+
+## Log
+
+- 2027-01-01: investigated (agent-a19f); still open. Nothing waits
+  here: `/refuse` is answered at once by the test Worker, with no
+  bound involved. It failed because the connection closed. Kept trace:
+  both checks' refusals failed together, 6555 and 6558 ms in. The
+  objects' next event, a lease renewal, came at +6.60 s, so the
+  isolate was alive. Two causes were tried and neither reproduced:
+  - Load: four copies of the file at once beside eight CPU burners all
+    passed.
+  - A stale kept-open socket: a probe blocked the test process's event
+    loop for up to 12 s between two `send`s to one Miniflare, and each
+    request was answered.
+  The check now says where such a failure came from. The Worker traces
+  each refusal's arrival (`refuse`, in the printed trace), and a failed
+  check prints the test process's longest event-loop delay. The next
+  failure shows whether the Worker saw the request, and whether this
+  process was stalled rather than the runtime.

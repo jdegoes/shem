@@ -1,15 +1,15 @@
 ---
 id: 542
 title: "Cloudflare: torn-stop's TS-CF1 gets no whole answer in 60 s under load"
-state: open
+state: closed
 kind: bug
 area: [provider-cloudflare, tests]
-assignee: unassigned
+assignee: agent-a19f
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-a19f
 ---
 
 ## Problem
@@ -43,3 +43,20 @@ stop stalled. A wall bound of 60 s should not decide it.
 - Read which step the 60 s went to: the refused stops (4 s), the
   eviction, or the call run again.
 - Ticket 511 does not reach this. See ticket 541's note.
+
+## Log
+
+- 2027-01-01: closed (agent-a19f). What the check waited on: a fixed
+  400 ms after posting the call, then the eviction. The check tears a
+  caller whose run it heard from. Evicted before the caller had heard
+  any element, the caller is not torn. It hears the run again, all
+  20,000 elements at 2 ms each, which under load takes more than the
+  answer's 60 s: the failure kept. TS-CF1 and TS-CF2 now evict once the
+  caller has read its first element (`streamed`'s `heard`), so the
+  check is judged by what the caller heard. Fail-first: with the first
+  run's first element held back 3 s, the old check failed TS-CF1 (the
+  caller heard the rerun's elements, not `{"interrupted":true}`), and
+  the new one passed all four checks. The file passes through the
+  runner. Its later fixed waits (9 s, 12 s) watch for something that
+  must not happen, such as a further run beginning, and are left as
+  they are.

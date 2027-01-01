@@ -138,6 +138,33 @@ const post = async (path, body = "", ms = 10000) => {
   })()
   try { return await Promise.race([answer, late]) } finally { clearTimeout(timer) }
 }
+/** A streamed call: `heard`, settled once the caller has read its first element (the run it hears from has begun and
+ *  reached it), and `answer`, the whole answer as `post` gives it. A check that tears a caller waits on `heard`, not a
+ *  time: evicted before it heard anything, a caller is not torn, and hears the run again to its end (ticket 542, where
+ *  a fixed 400 ms was not enough under load and the caller, hearing all 20,000 elements again, had no answer in 60 s). */
+const streamed = (path, body = "", ms = 10000) => {
+  let heardIt
+  const heard = new Promise((r) => { heardIt = r })
+  let timer
+  const late = new Promise((r) => { timer = setTimeout(() => r({ status: 0, text: `no whole answer in ${ms / 1000} s` }), ms) })
+  const reading = (async () => {
+    let text = ""
+    try {
+      const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body, signal: AbortSignal.timeout(ms) })
+      const reader = r.body.getReader(), decoder = new TextDecoder()
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) break
+        text += decoder.decode(value, { stream: true })
+        if (text.includes('{"element"')) heardIt()
+      }
+      return { status: r.status, text }
+    } catch (e) { return { status: 0, text: `no answer in ${ms / 1000} s: ${e?.message ?? e} (heard: ${text.slice(0, 200)})` } }
+    finally { heardIt() }
+  })()
+  const answer = (async () => { try { return await Promise.race([reading, late]) } finally { clearTimeout(timer) } })()
+  return { heard, answer }
+}
 const runs = async (id) => JSON.parse((await post("/runs")).text).filter((r) => r.id === id)
 const plan = async (p) => JSON.parse((await post("/plan", JSON.stringify(p))).text)
 const fnKeys = async (id) => JSON.parse((await post(`/fnkeys/${id}`)).text)
@@ -147,8 +174,8 @@ try {
   console.error = () => {}
   const name = "TS-CF1 a caller torn (the run it heard from lost to an eviction, the call run again) whose stops the object refuses for 4 s, without the request-signal flag: the Worker sends the stop until it is taken, the later run stops, the call is forgotten, and evicted again, no further run begins"
   try {
-    const answer = post("/fn/manyts", JSON.stringify({ id: "torn", count: 20000 }), 60000)
-    await sleep(400)
+    const { heard, answer } = streamed("/fn/manyts", JSON.stringify({ id: "torn", count: 20000 }), 60000)
+    await heard
     await plan({ stopsFor: 4000 })
     assert.equal((await post("/evictfn/torn")).text, "evicted")
     const got = await answer
@@ -173,8 +200,8 @@ try {
   } catch (e) { report(name, e) }
   const kept = "TS-CF2 a caller torn whose stop the object takes but cannot store (the storage refuses to forget the call for 4 s), its object then evicted: the stop is kept (cstop:), the later run stops at once, and no further run begins; the call is forgotten once the storage takes it"
   try {
-    const answer = post("/fn/manyts", JSON.stringify({ id: "kept", count: 20000 }), 60000)
-    await sleep(400)
+    const { heard, answer } = streamed("/fn/manyts", JSON.stringify({ id: "kept", count: 20000 }), 60000)
+    await heard
     await plan({ forgetFor: 4000 })
     const before = (await plan({})).forgets
     assert.equal((await post("/evictfn/kept")).text, "evicted")

@@ -17,6 +17,7 @@ import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { monitorEventLoopDelay } from "node:perf_hooks"
 import { build } from "esbuild"
 import { Miniflare } from "./miniflare-temp.mjs"
 import { dispatch, newPoll, pollWith } from "./long-poll.mjs"
@@ -121,7 +122,7 @@ export default withLongPoll({
     if (url.pathname === "/runs") return new Response(JSON.stringify(globalThis.__runsSb ?? []))
     if (url.pathname === "/trace") return new Response(JSON.stringify({ trace, handles: [...handles] }))
     if (url.pathname.startsWith("/skew/")) { clock.skew = Number(url.pathname.slice("/skew/".length)); return new Response("skewed") }
-    if (url.pathname.startsWith("/refuse/")) { const [id, ms] = url.pathname.slice("/refuse/".length).split("/"); refused.set(id, Date.now() + Number(ms)); return new Response("refused") }
+    if (url.pathname.startsWith("/refuse/")) { const [id, ms] = url.pathname.slice("/refuse/".length).split("/"); refused.set(id, Date.now() + Number(ms)); note({ ev: "refuse", handle: [...handles].find(([, i]) => i === id)?.[0] }); return new Response("refused") }
     if (url.pathname.startsWith("/evictfn/")) { try { await toObject(env, url.pathname.slice("/evictfn/".length), "/evict") } catch {} return new Response("evicted") }
     if (url.pathname.startsWith("/held/")) { const id = url.pathname.slice("/held/".length); return objects.has(id) ? toObject(env, id, "/held") : Response.json({ count: 0, chars: 0 }) }
     if (url.pathname.startsWith("/fnkeys/")) return toObject(env, url.pathname.slice("/fnkeys/".length), "/keys")
@@ -141,6 +142,8 @@ const mf = new Miniflare({
   modules: true, scriptPath: out, modulesRoot: dir, compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat", "enable_request_signal"],
   durableObjects: { SHEM: "ShemActor" }
 })
+const loopDelay = monitorEventLoopDelay({ resolution: 20 })
+loopDelay.enable()
 let failed = false
 const report = (name, e) => {
   if (e === undefined) console.log(`ok - ${name}`)
@@ -264,6 +267,9 @@ try {
       report(name, e)
       const id = /^SB-CF3/.test(name) ? "cap" : /^SB-CF5/.test(name) ? "alone" : undefined
       if (id !== undefined) console.log(`  (what the objects did about its call, from its opening:)\n${await traceOf(id).catch((x) => `  (no trace: ${x})`)}`)
+      // (whether this process stalled, ticket 540: a request that fails some seconds in may have waited on this
+      // process's own event loop, not on the runtime)
+      console.log(`  (this process's longest event-loop delay so far: ${Math.round(loopDelay.max / 1e6)} ms)`)
     }
   }))
   // (alone, after the rest: it moves the clock)

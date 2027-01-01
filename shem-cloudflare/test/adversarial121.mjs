@@ -85,17 +85,19 @@ const mo = Actor.implement(Mo)({
     }),
     fan: Method.implement(Mo.methods.fan)({
       state: Schema.Struct({ run: Schema.Number, log: Schema.Array(Schema.String) }),
-      calls: { many: Call.many(Hold.methods.wait), t: Call.one(Timer.Sleep) },
+      calls: { many: Call.many(Hold.methods.wait) },
+      // (it ends once the seven short requests have answered, interrupting the one still open: by their progress, not
+      // a timer racing them, which a loaded machine lost here with all eight still open, ticket 541)
       on: {
         start: ({ argument, request }) => ({ state: { run: argument.run, log: [] }, do: [
-          ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => request.many({ ms: i === 3 ? 60000 : 50 + i * 20 }, Actor.idFor(Hold)({ run: argument.run * 10 + i }), { key: \`k\${i}\` })),
-          request.t({ millis: 1000 })
+          ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => request.many({ ms: i === 3 ? 60000 : 50 + i * 20 }, Actor.idFor(Hold)({ run: argument.run * 10 + i }), { key: \`k\${i}\` }))
         ] }),
         response: {
-          many: ({ state, response, key }) => ({ state: { ...state, log: [...state.log, \`\${key}:\${outcome(response)}\`] } }),
-          t: ({ state, calls, interrupt, succeed }) => {
+          many: ({ state, response, key, calls, interrupt, succeed }) => {
+            const log = [...state.log, \`\${key}:\${outcome(response)}\`]
+            if (log.length < 7) return { state: { ...state, log } }
             const open = Object.values(calls.many).flatMap((h) => h === undefined ? [] : [h])
-            return [...open.map((h) => interrupt(h)), succeed(\`\${[...state.log].sort().join(",")} open=\${open.length}\`)]
+            return { state: { ...state, log }, do: [...open.map((h) => interrupt(h)), succeed(\`\${[...log].sort().join(",")} open=\${open.length}\`)] }
           }
         }
       }
