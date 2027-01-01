@@ -368,8 +368,11 @@ export const PROBE_SHARE = 0.1
  *   \`EARLY / s\` of a core. So \`s ≥ EARLY / PROBE_SHARE\`.
  * The probe's own share of the lock, and what it moved E by, are said with the verdict (\`own\`), so a run where the
  * probe weighed on the file says so.
+ *
+ * \`synchronous\` is its connection's, \`full\` as the runners' are (decision 479): \`off\` only for a check of its steering
+ * on a file no runner writes, whose own commits should not wait on the disk (GD8, ticket 457).
  */
-export const probe = (sqlite: string, slot = 200, early = 3, densify = true) => {
+export const probe = (sqlite: string, slot = 200, early = 3, densify = true, synchronous: "full" | "off" = "full") => {
   // (a densifying probe starts at its floor, its spin over its share: its cost is bounded by its share whatever its
   // slot, and samples at \`slot\` before densifying weigh up to \`slot / floor\` floor ones, shrinking the effective
   // number; r313d, load 10 to 13: ticket27 gave no verdict 3 of 3, slots down to 30 ms)
@@ -390,7 +393,7 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true) => 
     const isBusy = (e) => /locked|busy/i.test(String(e))
     const retried = (sql) => { for (;;) { const pause = 2; try { db.exec(sql); return } catch (e) { if (!isBusy(e)) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause) } } }
     retried("pragma journal_mode = wal")
-    db.exec("pragma synchronous = full")
+    db.exec("pragma synchronous = ${synchronous}")
     retried("create table if not exists t_probe (k integer primary key, at real not null)")
     const put = db.prepare("insert or replace into t_probe (k, at) values (1, ?)")
     // (waiting, it says so beside the file as the provider's writes do, so a process that just let the lock go leaves

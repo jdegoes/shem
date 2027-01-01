@@ -194,3 +194,35 @@ or not (a liveness failure).
   - `test/gates-derive-mutants.mjs`: mutant `sample-mid-slot` (each
     sample at its slot's middle) is caught ("the probe's samples are not
     uniform in their slots"), failing exactly GD6, run alone.
+- 2027-01-01: gates-derive GD8 fixed, decision 1079: the probe was
+  right and the check could not apply under load. Its floor, its own
+  hold and its spin each over its 10% share, rises with load by design.
+  At `synchronous = full`, another suite's disk load held its commits
+  67 ms each (the kept run: a floor of 667 ms, the first-look
+  precondition failing). At load 15 to 20 the spin, following the
+  timers' lateness, mixed its slots from 30 to a few hundred ms: 157 to
+  295 samples, 61 to 71 effective, against 494 to 599 needed, and no
+  verdict by 55 s. GD8 checks the steering, not the disk, so its probe
+  (a new `probe` option) and its contender commit at `synchronous =
+  off`. It judges whenever its samples suffice, up to the deadline.
+  Only at the deadline, still sparse, is it a no-verdict, and only when
+  the samples it had and the samples its floors let it take as they
+  passed both fall short of the need at ρ's band top then, with those
+  numbers printed. Otherwise it fails.
+  - Fail-first (`/Users/john/.tmp/agent-459/gd8/evidence.log`, no
+    machine load): copies of the built test with the probe's floor
+    forced. With 600 ms from the start (case A), the old check failed at
+    its first look as a fault ("the probe cannot densify here"); the new
+    one waited to the deadline and gave no verdict ("93 effective
+    samples of the 305 a verdict needs ... its floors ... let it take at
+    most 93"). With 300 ms after the first look (case B), both reached a
+    verdict (the old at 53 s, the new at 51 s).
+  - Quiet, at load 15 (no quieter machine today): GD8 reached a verdict
+    in 3 of 3 runs, in 4.3 to 6.7 s, and in the whole file through the
+    runner. The batch caught `densify-never` and `stops-early` in their
+    words, each failing exactly GD8.
+  - Unverified, seen once: one run of the first version failed "the
+    other held the file 0.003 of the time", the contender apparently
+    not holding; not seen in the runs since (three alone, two copies,
+    the whole file, the batch). The message now gives the holds said, ρ
+    and the time, for a next sighting.

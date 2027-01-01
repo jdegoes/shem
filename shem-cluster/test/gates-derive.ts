@@ -363,7 +363,7 @@ await check("GD8 a densifying probe starts at its own cost over its share, and o
   // (each hold said, as GD3's holder says them, epoch ms: the file's held fraction measured, not assumed)
   const holder = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, ["-e", `
     const { DatabaseSync } = require("node:sqlite")
-    const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 0")
+    const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 0"); db.exec("pragma synchronous = off")
     const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
     const at = () => performance.timeOrigin + performance.now()
     for (;;) {
@@ -381,7 +381,10 @@ await check("GD8 a densifying probe starts at its own cost over its share, and o
   // of them under load: 119 ms of 200 ms slots at l313's rows, 2026-12-31, and a floor of 410 ms, h 41 ms, in r313f
   // run 3; at 200 ms the check could not apply there, and failed on its precondition)
   const slot = 1000
-  const gauge = probe(file, slot)
+  // (the probe's commits and the contender's at \`synchronous = off\`: GD8 checks the steering, not the disk, which GD2
+  // and GD3 measure. At \`full\`, under another suite's disk load, the probe's own commits held the lock 67 ms each and
+  // its floor, their cost over its share, was 667 ms of its 1 s slots, ticket 457)
+  const gauge = probe(file, slot, 3, true, "off")
   const t0 = performance.now(), from = performance.timeOrigin + t0
   // (the samples a verdict needs at the ρ read so far: the fewest n whose 2σ band, as \`derive\` reads it, is narrow
   // enough, n equal samples a fraction ρ of them held)
@@ -393,13 +396,6 @@ await check("GD8 a densifying probe starts at its own cost over its share, and o
   // r313c: ρ 0.75 to 0.77)
   const w0 = gauge.weights(), e0 = w0.sq > 0 ? w0.sum * w0.sum / w0.sq : 0
   const rho0 = Math.min(0.95, gauge.rho() + 2 * Math.sqrt(gauge.rho() * (1 - gauge.rho()) / Math.max(1, e0))), n0 = needed(rho0)
-  // (the probe's floor, its own hold and its spin each over its share, as it steers by it)
-  const floor = gauge.floor()
-  assert.ok(floor < slot / 2, `the probe cannot densify here: its floor, its own cost over its share (${100 * PROBE_SHARE}%), is ${Math.round(floor)} ms of its ${slot} ms slots (${gauge.own()})`)
-  // (and it densified: it starts at its floor and steers down while sparse, so after the first look its slots are
-  // below its 1 s. A probe kept at them (\`densify-never\`) can still reach a verdict late, at a lower ρ, so the
-  // verdict alone does not show densifying: r313-r1's unlocked batch, a verdict at 35 s on 174 samples)
-  assert.ok(gauge.densest() < slot, `after the first look the probe's slots never went below its ${slot} ms (${gauge.own()}): nothing densified`)
   // (the deadline: the time its 1 s slots would take, from the probe's start, to give the n0 samples a verdict needs
   // at ρ's band top, at equal weights, held under the check's 60 s (55 s with its setup). A verdict before it is one its
   // slots could not have given, the claim itself, so the check waits for the verdict, not for a count planned from the
@@ -407,9 +403,31 @@ await check("GD8 a densifying probe starts at its own cost over its share, and o
   // late samples were dropped, 365 samples in 21.5 s, 196 effective, 336 needed), and for \`densify-never\` the plan
   // itself did not fit, so the mutant failed on the plan, not on the verdict it lacks)
   const deadline = Math.min(n0 * slot, 55_000)
-  while (gauge.sparse() && performance.now() - t0 < deadline) yield* Effect.sleep("100 millis")
+  // (judged whenever the samples suffice, up to the deadline; the probe's floor, its own hold and its spin each over its
+  // share, as it steers by it, read each 100 ms. The samples those floors let it take, at equal weights, are 100 / floor
+  // each 100 ms, counted as they pass, not forecast)
+  let allowed = e0
+  const floors: Array<number> = [gauge.floor()]
+  while (gauge.sparse() && performance.now() - t0 < deadline) {
+    yield* Effect.sleep("100 millis")
+    const f = Math.max(1, gauge.floor()); floors.push(f); allowed += 100 / f
+  }
   const took = performance.now() - t0
-  assert.ok(!gauge.sparse(), `after ${Math.round(took)} ms (its ${slot} ms slots' ${Math.round(deadline)} ms for ${n0} samples) the probe gave no verdict: ${gauge.why()}; ${gauge.own()}; ${(() => { const w = gauge.weights(); return `${Math.round(w.sum * w.sum / w.sq)} effective samples, ${n0} needed at ρ ${rho0.toFixed(2)}` })()}`)
+  const sorted = [...floors].sort((a, b) => a - b)
+  const floorsSaid = `median ${Math.round(sorted[Math.floor(sorted.length / 2)]!)} ms, lowest ${Math.round(sorted[0]!)} ms, highest ${Math.round(sorted[sorted.length - 1]!)} ms`
+  // (no verdict, never a pass, decision 1170, only at the deadline and only from what was measured, decision 1079: the
+  // probe keeps to its share as it must, and under load its floor rises (the timers' lateness it spins, its own
+  // commits' holds), so the samples its floors let it take by then fell short of what a verdict needs at ρ's band top
+  // now. A probe whose floors let it take enough and that still gave none failed: \`stops-early\`)
+  const wNow = gauge.weights(), eNow = wNow.sq > 0 ? wNow.sum * wNow.sum / wNow.sq : 0
+  const rhoTop = Math.min(0.95, gauge.rho() + 2 * Math.sqrt(gauge.rho() * (1 - gauge.rho()) / Math.max(1, eNow))), nNow = needed(rhoTop)
+  if (gauge.sparse() && allowed < nNow) assert.fail(`no verdict: by the deadline, ${Math.round(took)} ms, the probe had ${Math.round(eNow)} effective samples of the ${nNow} a verdict needs at ρ ${rhoTop.toFixed(2)}, and its floors, its own cost over its share (${100 * PROBE_SHARE}%: ${floorsSaid}), let it take at most ${Math.round(allowed)} (${gauge.own()})`)
+  // (and it densified: it starts at its floor and steers down while sparse, below its 1 s. A probe kept at them
+  // (\`densify-never\`) can still reach a verdict late, at a lower ρ, so the verdict alone does not show densifying:
+  // r313-r1's unlocked batch, a verdict at 35 s on 174 samples. No verdict where its floor never fell below its slots)
+  if (gauge.densest() >= slot && sorted[0]! >= slot) assert.fail(`no verdict: the probe's floor, its own cost over its share, never fell below its ${slot} ms slots (${floorsSaid}; ${gauge.own()})`)
+  assert.ok(gauge.densest() < slot, `after the first look the probe's slots never went below its ${slot} ms (${gauge.own()}): nothing densified`)
+  assert.ok(!gauge.sparse(), `after ${Math.round(took)} ms (its ${slot} ms slots' ${Math.round(deadline)} ms for ${n0} samples) the probe gave no verdict: ${gauge.why()}; ${gauge.own()}; ${Math.round(eNow)} effective samples, ${nNow} needed at ρ ${rhoTop.toFixed(2)}, its floors letting it take ${Math.round(allowed)}`)
   // (and the verdict is one its slots could not have given by then: in that time its 1 s slots give at most
   // took / slot + 1 samples (one a slot from its start, after t0), all of equal weight, fewer than the effective
   // number it gave its verdict on)
@@ -424,7 +442,7 @@ await check("GD8 a densifying probe starts at its own cost over its share, and o
   const rho = gauge.rho()
   const w = gauge.weights(), eff = w.sum * w.sum / w.sq
   const sigma = Math.sqrt(held * (1 - held) / eff)
-  assert.ok(held > 0.7 && held < 0.9, `the other held the file ${held.toFixed(3)} of the time, not about 0.8`)
+  assert.ok(held > 0.7 && held < 0.9, `the other held the file ${held.toFixed(3)} of the time, not about 0.8 (${holds.length} holds said, ρ ${rho.toFixed(2)}, ${Math.round(took)} ms)`)
   assert.ok(Math.abs(rho - held) <= 4 * sigma, `on a file held ${held.toFixed(3)} of the time the probe measured ρ ${rho.toFixed(2)} over ${Math.round(eff)} effective samples, ${((rho - held) / sigma).toFixed(1)} σ off`)
   return `held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} (${((rho - held) / sigma).toFixed(1)} σ), ${gauge.n()} samples (${Math.round(w.sum * w.sum / w.sq)} effective), ${n0} needed at ρ ${rho0.toFixed(2)}, a verdict in ${Math.round(took)} ms of its slots' ${Math.round(deadline)} ms; ${gauge.own()}`
 }).pipe(Effect.scoped))
