@@ -36,6 +36,7 @@ requires the provider, and an implementation behind each definition.
 | `GET /<actor>?limit=&after=` | lists the type's live actors ([inspection](#inspection-routes)) |
 | `GET /<actor>?methods` | lists the type's methods and their Schemas ([inspection](#an-actor-types-methods)) |
 | `GET /<actor>?modes` | lists the hosted implementation's modes and transitions ([inspection](#an-actor-types-modes)) |
+| `GET /<actor>?permissions` | lists what the hosted implementation may call and create ([inspection](#an-actor-types-static-graph)) |
 | `GET /<actor>/<key>` | shows one actor ([inspection](#one-actor)) |
 | `GET /?calls&...` | lists the calls kept for later ([inspection](#kept-calls)) |
 | `GET /?events&...` | follows calls as they are delivered ([inspection](#following-events)) |
@@ -630,6 +631,39 @@ order, nested as declared; each `next` is the implementation's rule,
 and a mode without a rule has none; and reading it wakes, makes and
 changes no actor.
 
+### An actor type's static graph
+
+`GET /<actor>?permissions` answers 200, with `Cache-Control: no-store`,
+what the implementation the router's provider hosts may reach:
+`Actor.permissions` of it, as it is. For the order above, which
+creates a shipment and sleeps from its own `calls`:
+
+```json
+{ "actor": "order", "functions": ["card"], "calls": ["payment"],
+  "creates": ["shipment"], "core": ["shem.sleep"] }
+```
+
+`functions` are the functions it may call, `calls` the actor types
+whose methods it may call, `creates` the actor types it may create,
+and `core` the capabilities Shem itself provides that it uses (a
+sleep, `shem.sleep`). Each list is sorted, with each name once,
+gathered from every place a request is declared: the actor's own
+`calls`, a method machine's, and its modes at every depth (the order
+calls `card` from `review`'s `checking`). It is the static graph:
+which actor of a type a call reaches is chosen at run time, so no key
+is listed. A type that calls nothing answers empty lists.
+
+The query's other parameters are not read (beside `methods` or
+`modes`, the route is theirs); an unknown type is 404, and a router
+whose provider does not host the type 501, as for the modes. The
+router asks its provider for the hosted implementation and nothing
+else, so no actor is woken, and every provider answers it alike.
+
+The laws: the body is `{ actor, ...Actor.permissions(impl) }` for the
+hosted implementation; each name is there once, sorted, wherever and
+however often it is requested; and reading it wakes, makes and
+changes no actor.
+
 ### One actor
 
 `GET /<actor>/<key>`, the key as a call's path gives it, answers 200,
@@ -664,6 +698,10 @@ with `Cache-Control: no-store`:
 - `readable` says whether the code now running can read the snapshot.
   When it cannot (a deploy changed a Schema it was written with), the
   stored tree is `state`, undivided, and `reason` says why.
+- `spend`, for a loop harness only, is what its running prompts have
+  spent against its limit: `unit` `steps`, `limit` its `maxSteps`, and
+  each prompt it serves, by the handle `serving` lists, with the model
+  steps it has taken (see [Harnesses](/docs/guides/harnesses/#spend)).
 
 A key its constructor refuses is 400; an unknown type 404; a key never
 created 404 `{"error":"no actor \"counter\" with key

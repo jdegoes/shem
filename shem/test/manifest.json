@@ -48,6 +48,8 @@
     "openapi": {"oks": 7, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
     "methods": {"oks": 5, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
     "type-modes": {"oks": 6, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
+    "type-permissions": {"oks": 4, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
+    "harness-spend": {"oks": 4, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
     "cli-try": {"oks": 16, "wall": 3, "cpu": 2.7, "kind": "cpu", "deadline": 204},
     "cli-init": {"oks": 8, "wall": 30, "cpu": 15, "kind": "timer", "deadline": 255},
     "cli-check": {"oks": 13, "wall": 4, "cpu": 4, "kind": "cpu", "deadline": 204},
@@ -259,7 +261,9 @@
     "properties/deploys": {"oks": 2, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
     "properties/runtime-definitions": {"oks": 8, "wall": 0.8, "cpu": 0.5, "kind": "cpu", "deadline": 204},
     "properties/methods:fast": {"oks": 3, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
-    "properties/type-modes:fast": {"oks": 3, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204}
+    "properties/type-modes:fast": {"oks": 3, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
+    "properties/type-permissions:fast": {"oks": 3, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
+    "properties/harness-spend:fast": {"oks": 3, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204}
   },
   "properties": {
     "properties/schemas": {"oks": 11, "wall": 2.3, "cpu": 2.5, "kind": "cpu", "deadline": 204},
@@ -304,6 +308,8 @@
     "properties/twin-definitions": {"oks": 2, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204},
     "properties/build-context": {"oks": 2, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204},
     "properties/methods": {"oks": 3, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 204},
-    "properties/type-modes": {"oks": 3, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 204}
+    "properties/type-modes": {"oks": 3, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 204},
+    "properties/type-permissions": {"oks": 3, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 204},
+    "properties/harness-spend": {"oks": 3, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204}
   }
 }

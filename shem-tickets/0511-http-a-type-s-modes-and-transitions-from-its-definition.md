@@ -1,15 +1,15 @@
 ---
 id: 511
 title: "HTTP: a type's modes and transitions, from its definition"
-state: open
+state: closed
 kind: feature
 area: [core, http, cli, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: agent-a19f
 created: 2027-01-01
 updated: 2027-01-01
 decisions: [496, 784, 1094, 1095]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-a19f
 ---
 
 ## Problem
@@ -71,3 +71,14 @@ degraded state).
   app's new actor `modey`. Fail-first: Cluster's and Cloudflare's
   checks fail with `implementationOf` taken away. The Shem side is
   done; the Modes tab that draws it is ticket 207's.
+- 2027-01-01: closed (agent-a19f). Golem's `scripts/modes.mjs` and
+  `scripts/methods.mjs` on a throwaway server under the suite lock, at
+  the branch before its rebase (its live rows stand, decision 1070):
+  route, gate, reads-only and CLI, 8 ok, exit 0. The server log is kept
+  at `/Users/john/.tmp/agent-a19-logs/evidence/511-golem-server.log.gz`
+  and the run's output beside it. Cluster's `npm test` on the rebased
+  commit failed only in code this change does not reach: LP1 in
+  `liveness-phase-check.mjs`, which fails on main since 9747927ef
+  (ticket 457's, open), and load-bound files under a loaded disk
+  (gates-derive GD8, ticket30, ticket31, commit-off-loop CO-2,
+  ticket425 T425-C1; tickets 526 and 527).

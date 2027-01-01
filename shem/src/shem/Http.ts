@@ -39,6 +39,7 @@
  *     GET /<actor>?limit=&after=               the type's live actors, a page in key order (ticket 65)
  *     GET /<actor>?methods                     the type's methods, each with its Schemas as JSON Schema (ticket 459)
  *     GET /<actor>?modes                       the type's modes and the moves its next tables declare (ticket 511)
+ *     GET /<actor>?permissions                 the functions and types it may call and create, Actor.permissions (ticket 512)
  *     GET /<actor>/<key>                       one actor, read-only: its state, mode, open calls, timers (ticket 66)
  *     GET /?calls&actor=&key=&fn=&state=&kind=&idempotency-key=&limit=&after=
  *                                              the calls the provider keeps: receipts', triggers, timed (ticket 67)
@@ -95,7 +96,7 @@ const unavailableJson = (j: unknown): boolean =>
 import { methodOf } from "./internal/host.js"
 import { keyOfSegment, keySegment } from "./internal/path.js"
 import { methodsBody, openApi as openApiOf, type OpenApiDocument, type OpenApiOptions } from "./internal/openapi.js"
-import { modesBody, notHosted } from "./internal/statics.js"
+import { modesBody, notHosted, permissionsBody } from "./internal/statics.js"
 import { fresh, IdempotencyKey } from "./Idempotency.js"
 import { SHEM_KEY } from "./internal/given.js"
 import { callKey, routerKeyed } from "./internal/keyed.js"
@@ -231,6 +232,13 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
         const impl = provider.implementationOf?.(d.name)
         if (impl === undefined) return unsupportedResponse(notHosted(provider.platform, d.name, "modes"))
         return new Response(JSON.stringify(modesBody(impl as never)), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } })
+      }
+      // ---- GET /<actor>?permissions: the type's static graph, Actor.permissions of the implementation the provider
+      // hosts (ticket 512): read from it alone, as the modes are
+      if (path._tag === "Permissions") {
+        const impl = provider.implementationOf?.(d.name)
+        if (impl === undefined) return unsupportedResponse(notHosted(provider.platform, d.name, "permissions"))
+        return new Response(JSON.stringify(permissionsBody(impl as never)), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } })
       }
       // ---- GET /<actor>:the type's live actors, a page at a time (ticket 65)
       const page = pageOf(url)

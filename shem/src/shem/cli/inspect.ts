@@ -13,8 +13,8 @@ import { printJson } from "./output.js"
 import { root } from "./shared.js"
 import { connect, whereOf, type Where } from "./transport.js"
 
-/** The text form: the id and turn, then a line for each part (`none` for an empty one). */
-const textOf = (d: Inspected): ReadonlyArray<string> => {
+/** The text form: the id and turn, then a line for each part (`none` for an empty one); a harness's spend last. */
+export const textOf = (d: Inspected): ReadonlyArray<string> => {
   const compact = (v: unknown) => JSON.stringify(v) ?? "null"
   const modeText = (m: InspectedMode | null): string => m === null ? "none" : `${m.name}${m.state === null ? "" : ` ${compact(m.state)}`}${m.mode === null ? "" : ` > ${modeText(m.mode)}`}`
   const part = (label: string, lines: ReadonlyArray<string>) => (lines.length === 0 ? ["none"] : lines).map((l, i) => `${i === 0 ? label.padEnd(9) : " ".repeat(9)}${l}`)
@@ -26,7 +26,10 @@ const textOf = (d: Inspected): ReadonlyArray<string> => {
     ...part("calls", d.calls.map((c) => `${c.slot}${c.key === "" ? "" : ` ${c.key}`} -> ${c.target}  ${c.handle}`)),
     ...part("serving", d.serving.map((s) => `${s.method} from ${s.caller}  ${s.handle}`)),
     ...part("timers", d.timers.map((t) => `${t.at} ${t.method ?? t.wire}`)),
-    ...part("outbox", d.outbox.map((o) => `${o.wire} -> ${o.to}`))
+    ...part("outbox", d.outbox.map((o) => `${o.wire} -> ${o.to}`)),
+    // (a loop harness's spend, ticket 513: each running prompt's steps of its limit)
+    ...(d.spend === undefined ? [] : part("spend", d.spend.prompts.length === 0 ? [`no prompt running, ${d.spend.limit} ${d.spend.unit} each`]
+      : d.spend.prompts.map((p) => `${p.steps} of ${d.spend!.limit} ${d.spend!.unit}  ${p.handle}`)))
   ]
 }
 const isInspected = (x: unknown): x is Inspected => {

@@ -1084,6 +1084,9 @@
             ],
             "additionalProperties": true
           }
+        },
+        "spend": {
+          "$ref": "#/$defs/Spend"
         }
       },
       "required": [
@@ -2430,6 +2433,70 @@
       ],
       "additionalProperties": true,
       "description": "a method or function: its name and its Schemas (argument, result; emits a stream's elements, receives what it is sent, error its typed error)"
+    },
+    "Spend": {
+      "type": "object",
+      "properties": {
+        "unit": {
+          "type": "string",
+          "enum": [
+            "steps"
+          ]
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "Infinity",
+                "-Infinity",
+                "NaN"
+              ]
+            }
+          ]
+        },
+        "prompts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "handle": {
+                "type": "string"
+              },
+              "steps": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "handle",
+              "steps"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "unit",
+        "limit",
+        "prompts"
+      ],
+      "additionalProperties": true,
+      "description": "a loop harness's spend, in inspect --json (ticket 513): unit steps (model steps), limit its maxSteps (how many one prompt may take), and each running prompt's handle, as serving lists it, with the steps it has taken"
     },
     "StreamResult": {
       "type": "object",

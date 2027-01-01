@@ -1,6 +1,7 @@
 /**
  * What an actor type's implementation states, served read-only by the inspection routes without waking an actor:
- * its modes and the transitions it declares (ticket 511, `GET /<actor>?modes`). Read from the implementation the
+ * its modes and the transitions it declares (ticket 511, `GET /<actor>?modes`), and the functions and actor types it
+ * may call and create (ticket 512, `GET /<actor>?permissions`). Read from the implementation the
  * router's provider hosts (`Provider.implementationOf`), which the definition alone does not carry: a definition has
  * methods, and its implementation the modes.
  *
@@ -8,6 +9,7 @@
  */
 import type { ActorDefinitionBase } from "./actor.js"
 import { nextOf } from "./implement.js"
+import { permissions, type Permissions } from "./launch.js"
 import { isInlineMode, MODES, type AnyDef, type Slots } from "./node.js"
 
 /** What a mode that is a call calls: a function (a creation is `create:<actor>`, a core capability `shem.<name>`), or
@@ -68,3 +70,12 @@ export const notHosted = (platform: string, actor: string, what: string) => ({
   unsupported: what,
   instead: `the router of the server that hosts ${actor}`
 })
+
+/** An implementation's static graph, as `GET /<actor>?permissions` answers it (ticket 512): the actor type's name and
+ *  `Actor.permissions` of the implementation, as it is: the functions it may call, the actor types whose methods it
+ *  may call, the actor types it may create and the core capabilities it uses, each sorted and once, from every place
+ *  a request is declared (its methods, its method machines, its modes at every depth). Only what is declared: which
+ *  actor of a type a call reaches is chosen at run time, so no key is served. */
+export interface PermissionsBody extends Permissions { readonly actor: string }
+export const permissionsBody = (impl: AnyDef & { readonly definition: ActorDefinitionBase<any, any, any> }): PermissionsBody =>
+  ({ actor: impl.definition.name as string, ...permissions(impl as never) })

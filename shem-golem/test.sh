@@ -668,6 +668,13 @@ echo "$me"
 # as Http.handler answers it, 401 without the token, no agent asked, and shem modes --url
 mo=$(checked modes 2 node scripts/modes.mjs "$run" 2>&1) || fail=1
 echo "$mo"
+# the router serves the static graph of the implementation it hosts behind its inspection gate (ticket 512): GET
+# /graphy?permissions as Http.handler answers it, 401 without the token, no agent asked
+pe=$(checked permissions 2 node scripts/permissions.mjs "$run" 2>&1) || fail=1
+echo "$pe"
+# a harness's GET /harness/<key> carries its spend (ticket 513): the declared reader reaches Golem's hosted harness
+sp=$(checked spend 2 node scripts/spend.mjs "$run" 2>&1) || fail=1
+echo "$sp"
 # the router shows one actor, read-only, behind its inspection gate (ticket 66): GET /counter/<key>, 404 for a key never
 # created (no agent made), 401 without the token, and shem inspect --url
 ins=$(checked inspect 2 node scripts/inspect.mjs "$run" "${comp:-none}" 2>&1) || fail=1

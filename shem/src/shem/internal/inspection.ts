@@ -33,6 +33,10 @@ export type InspectionPath =
    *  router's provider hosts (ticket 511: `modesBody`); the query's other parameters are not read (`?methods&modes` is
    *  the method list). */
   | { readonly _tag: "Modes"; readonly actor: string }
+  /** `GET /<actor>?permissions`: the functions and actor types the implementation the router's provider hosts may
+   *  call and create, and the core capabilities it uses (ticket 512: `permissionsBody`, `Actor.permissions`); the
+   *  query's other parameters are not read (with `methods` or `modes` beside it, it is theirs). */
+  | { readonly _tag: "Permissions"; readonly actor: string }
   /** `GET /<actor>/<key>`: one actor, read-only (ticket 66); the key as a call's path gives it (`keyOfSegment`). Not
    *  `/fn/<name>`: a function has no instances (405, as before). */
   | { readonly _tag: "Inspect"; readonly actor: string; readonly key: string }
@@ -53,7 +57,8 @@ export const inspectionPath = (method: string, url: URL): InspectionPath | undef
   try { parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent) } catch { return undefined }
   if (parts.length === 0) return url.searchParams.has("calls") ? { _tag: "Calls" } : url.searchParams.has("events") ? { _tag: "Events" } : undefined
   if (parts.length === 1) return url.searchParams.has("methods") ? { _tag: "Methods", actor: parts[0]! }
-    : url.searchParams.has("modes") ? { _tag: "Modes", actor: parts[0]! } : { _tag: "Actors", actor: parts[0]! }
+    : url.searchParams.has("modes") ? { _tag: "Modes", actor: parts[0]! }
+    : url.searchParams.has("permissions") ? { _tag: "Permissions", actor: parts[0]! } : { _tag: "Actors", actor: parts[0]! }
   if (parts.length === 2 && parts[0] !== "fn") { try { return { _tag: "Inspect", actor: parts[0]!, key: keyOfSegment(parts[1]!) } } catch { return undefined } }
   if (parts.length === 3 && parts[0] !== "fn" && parts[2] === "history") { try { return { _tag: "History", actor: parts[0]!, key: keyOfSegment(parts[1]!) } } catch { return undefined } }
   return undefined

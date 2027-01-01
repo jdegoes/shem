@@ -631,6 +631,23 @@ A snapshot the running code cannot read (after a deploy that changed
 its Schema) is shown all the same, undivided, with an `unread` line
 giving the reason (`readable: false` and `reason` in `--json`).
 
+A loop harness (`Harness.loop`) also shows its spend: a `spend` line
+for each prompt it is running, the model steps it has taken of its
+`maxSteps` and its handle, as `serving` lists it, or
+`no prompt running, 16 steps each`. In `--json` it is `spend`, a
+`Spend`: `{"unit":"steps","limit":16,"prompts":[{"handle","steps"}]}`.
+Other actors have no `spend` key, and neither has a snapshot the
+running code cannot read. It counts steps, the one limit a harness
+keeps for itself. A `Budget` is shared by every prompt of the process,
+so its spend is not any one harness's, and is not shown:
+
+```sh
+shem inspect harness '{"instructions":"Review.","workspace":null}'
+# ...
+# serving  prompt from external  p-41c0...
+# spend    3 of 16 steps  p-41c0...
+```
+
 Inspecting creates and changes nothing: a key never created (an `arg:`
 key never called, an unknown `create:` id) is a 404, exit 2, and stays
 one. `fn/<name>` is refused (functions have no instances), and with the
@@ -3807,7 +3824,8 @@ adding optional fields.
 `Cancelled`'s `end` is a `ResultEnd` (`{"result": ...}`) or an `End`.
 A `KeptCall` of a timed call carries its `TimerRef` as `timer`.
 `Inspected`'s `mode` is an `InspectedMode`, `{"name", "state", "mode"}`,
-nested for a mode with modes of its own. `History`'s turns are each a
+nested for a mode with modes of its own, and a harness's `spend` a
+`Spend`, `{"unit", "limit", "prompts"}`. `History`'s turns are each a
 `HistoryTurn`, their input and the wires they sent each a
 `HistoryWire`.
 

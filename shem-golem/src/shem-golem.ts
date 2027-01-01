@@ -142,7 +142,7 @@ import { refuseUnknownKeys } from "shem/internal/function"
 import { agentGone as isAgentGone, bodied, pageRest, type PageEntry } from "./oplog-page.js"
 import { claimStep } from "./claim-step.js"
 import { beginTurn, makeTurn, missed, misses, turnScoped } from "./turn-scoped.js"
-import { actorsBody, inspectionGate, inspectionPath, inspectionVerifierOf, isKey, methodsBody, modesBody, notHosted, pageFrom, pageOf } from "shem/provider"
+import { actorsBody, inspectionGate, inspectionPath, inspectionVerifierOf, isKey, methodsBody, modesBody, notHosted, pageFrom, pageOf, permissionsBody } from "shem/provider"
 import type { ListedActor, ListedCall } from "shem/provider"
 import { actorTimedCalls, callPageFrom, callsOf, keeperTimedCalls, keptCall, openCalls, submittedCall } from "shem/provider"
 import { inspectedOf } from "shem/provider"
@@ -6738,6 +6738,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       if (impl === undefined) return HttpServerResponse.setHeaders(respond(501, notHosted("golem", d.name, "modes")) as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
       return HttpServerResponse.setHeaders(answerEnd({ result: modesBody(impl as never) }) as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
     }
+    /** `GET /<actor>?permissions`: the type's static graph (ticket 512), `Actor.permissions` of the implementation this
+     *  component hosts, as Http.handler answers it (`permissionsBody`): no agent is asked or made; 501 as for modes. */
+    const permissionsOne = (d: ActorDefinitionBase<any, any, any>) => {
+      const impl = options.actors.find((a) => a.definition.name === d.name)
+      if (impl === undefined) return HttpServerResponse.setHeaders(respond(501, notHosted("golem", d.name, "permissions")) as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
+      return HttpServerResponse.setHeaders(answerEnd({ result: permissionsBody(impl as never) }) as HttpServerResponse.HttpServerResponse, { "cache-control": "no-store" })
+    }
     /**
      * `GET /<actor>/<key>`: one actor, read-only (ticket 66), by its agent's `inspect`, asked only once Golem's metadata
      * says the agent is there (`isThere`, which makes nothing): an id never created, or an argument key never called,
@@ -7118,6 +7125,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       if (path._tag === "Methods") return methodsOne(d)
       // (its modes, from the implementation hosted here, as Http.handler answers them: ticket 511)
       if (path._tag === "Modes") return modesOne(d)
+      if (path._tag === "Permissions") return permissionsOne(d)
       const page = pageOf(url)
       if (typeof page === "string") return respond(400, { error: page })
       if (options.cleanup?.() === undefined)

@@ -3,11 +3,11 @@ id: 512
 title: "HTTP: a type's static graph, the actors and functions it may call"
 state: open
 kind: feature
-area: [core, http]
-assignee: unassigned
+area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
+assignee: agent-a19f
 created: 2027-01-01
 updated: 2027-01-01
-decisions: [496, 784]
+decisions: [496, 784, 1181]
 resolution: null
 closed_by: null
 ---
@@ -42,3 +42,23 @@ the type's static graph is not served (ticket 207's degraded state).
   guide and the website document it.
 - Ticket 207's Graph tab draws the static graph (its `describe("static
   graph")` lands).
+
+## Log
+
+- 2027-01-01: built (agent-a19f). `GET /<actor>?permissions` serves
+  `{actor, ...Actor.permissions(impl)}` of the hosted implementation,
+  read through `implementationOf` as ticket 511's modes are (decision
+  1181): the functions and actor types it may call and create and the
+  core capabilities it uses, each sorted and once. It is the static
+  graph, with no keys. Tests: `test/type-permissions.ts` (memory: a
+  hand-written oracle, planted twins refused, a recording provider
+  asked only `implementationOf`, the refusals),
+  `test/properties/type-permissions.ts` (the full product of counts,
+  the core capability, four places a request sits, repeats and order,
+  864 shapes with coverage), `test/type-permissions-mutants.mjs` (five
+  mutants and a self-test; the mutants are the fail-first evidence),
+  the gate's route class in `test/inspection-gate.ts` and Golem's
+  `scripts/inspection-gate.mjs`, Cluster's `test/ticket512.ts`,
+  Cloudflare's `test/ticket512-permissions.mjs` and Golem's
+  `scripts/permissions.mjs` against the app's new actor `graphy`. The
+  Shem side is done; the Graph tab that draws it is ticket 207's.

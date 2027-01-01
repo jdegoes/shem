@@ -38,7 +38,22 @@ export interface Inspected {
   readonly timers: ReadonlyArray<{ readonly at: string; readonly wire: string; readonly method?: string; readonly timer?: string }>
   /** Sends it made that the provider stores and has not delivered. */
   readonly outbox: ReadonlyArray<{ readonly to: string; readonly wire: string }>
+  /** What it has spent against its limit, for an implementation that declares how to read it (a loop harness, ticket
+   *  513: `declaringSpend`); left out for every other, and for a snapshot the running code cannot read. */
+  readonly spend?: InspectedSpend
 }
+/** A harness's spend (ticket 513): `unit` what is counted (`steps`, model steps), `limit` how many one prompt may
+ *  take (its `maxSteps`), and each running prompt's handle (as `serving` lists it) and what it has taken so far. */
+export interface InspectedSpend {
+  readonly unit: "steps"
+  readonly limit: number
+  readonly prompts: ReadonlyArray<{ readonly handle: string; readonly steps: number }>
+}
+/** How an implementation's spend is read from its snapshot as stored: its node, and the invocations it serves. */
+export type SpendReader = (node: NodeState, incoming: Readonly<Record<string, { readonly path: ReadonlyArray<string> }>>) => InspectedSpend
+const spendReaders = new WeakMap<object, SpendReader>()
+/** Declare how `inspect` reads an implementation's spend (the implementation, unchanged). */
+export const declaringSpend = <I extends object>(impl: I, reader: SpendReader): I => { spendReaders.set(impl, reader); return impl }
 
 /** An address as `inspect` prints it: an actor's id, `fn/<name>`, or `external` (an HTTP caller, a receipt). */
 export const addressText = (a: Address): string =>
@@ -104,6 +119,7 @@ export const inspectedOf = (impl: Impl, id: ActorId<string>, snapshot: HostSnaps
     serving: Object.entries(snapshot.incoming ?? {}).map(([handle, i]) => ({ handle, method: i.path[0] ?? "", caller: addressText(i.caller) })),
     timers: [...timers].sort((a, b) => a.at - b.at).map((t) => ({ at: new Date(t.at).toISOString(), wire: t.wire.t, ...(t.wire.t === "invoke" ? { method: t.wire.method } : {}),
       ...(t.timer !== undefined && t.wire.t === "invoke" ? { timer: t.timer } : {}) })),
-    outbox: outbox.map((o) => ({ to: addressText(o.to), wire: o.wire.t }))
+    outbox: outbox.map((o) => ({ to: addressText(o.to), wire: o.wire.t })),
+    ...(readable && spendReaders.has(impl) ? { spend: spendReaders.get(impl)!(node, snapshot.incoming ?? {}) } : {})
   }
 }

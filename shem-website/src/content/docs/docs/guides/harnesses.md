@@ -123,6 +123,30 @@ Actor.create(Harness.Harness)({ instructions, workspace,
 
 See [Tools](/docs/guides/tools/) for building tool lists.
 
+## Spend
+
+What each running prompt has spent of `maxSteps` can be read without
+running a turn. `GET /<harness>/<key>` (what `shem inspect` prints)
+carries it as `spend`, behind the inspection gate:
+
+```json
+{ "spend": { "unit": "steps", "limit": 16,
+    "prompts": [{ "handle": "p-41c0...", "steps": 3 }] } }
+```
+
+Each prompt is listed by the handle `serving` gives it, with the model
+steps it has taken, the step under way counted. A prompt that ends
+leaves the list, and an idle harness has `"prompts": []`. Only a loop
+harness has the key.
+
+The laws: reading the spend runs no turn and changes nothing; a prompt's
+`steps` never exceeds `limit` (the next step fails the prompt with
+`"step limit"`); and every provider answers the same for the same
+prompts. The spend counts steps because steps are the limit a harness
+keeps for itself. A `Budget` (`Model.withBudget`) is a service of the
+process that every prompt reaching it shares, so no one harness's share
+of it is known, and it is not shown.
+
 ## Several harnesses
 
 `Harness.named(name)` gives the harness definition under another actor

@@ -351,6 +351,20 @@ export const modey = Actor.implement(Modey)({
   methods: { go: ({ enter, succeed }) => [enter("busy"), succeed()], where: ({ mode, succeed }) => [succeed(JSON.stringify(mode ?? null))] },
   on: { start: ({ enter }) => [enter("idle", {})] }
 })
+/** An actor whose static graph has every part: it creates a counter and sleeps (its own calls), calls counter's next
+ *  from a mode, and the function price from a mode's mode (ticket 512's `GET /graphy?permissions`,
+ *  scripts/permissions.mjs). */
+export const Graphy = Actor.define("graphy", { make: { run: Schema.Number }, methods: { go: {} } })
+export const graphy = Actor.implement(Graphy)({
+  calls: { make: Call.one(Actor.create(Counter)), nap: Call.one(Timer.Sleep) },
+  modes: {
+    idle: Schema.Number,
+    asking: Counter.methods.next,
+    pricing: Mode.make({ modes: { quiet: Schema.Number, quoting: Price }, on: { start: ({ enter }) => [enter("quiet", 0)] } })
+  },
+  methods: { go: ({ enter, succeed }) => [enter("pricing"), succeed()] },
+  on: { start: ({ enter }) => [enter("idle", 0)] }
+})
 /** A request to an actor whose key is too long for a Golem agent id (its agent is keyed by the key's hash): it is
  *  answered, and its caller goes on working (adversarial pass 83: the caller's agent trapped for good). */
 export const Target83 = Actor.define("target83", { make: { name: Schema.String }, methods: { ping: { result: Schema.String } } })

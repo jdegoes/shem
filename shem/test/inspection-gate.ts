@@ -1,5 +1,5 @@
 // The inspection gate (decision 496; tickets 65 to 69), sent a request without credentials on every route class:
-// the listing, the method list (ticket 459), the modes (ticket 511), one actor (inspect), the calls, the events stream and the history, each where the route would answer
+// the listing, the method list (ticket 459), the modes (ticket 511), the static graph (ticket 512), one actor (inspect), the calls, the events stream and the history, each where the route would answer
 // 200, 400, 404 or 501 once let through. Every one answers 401 (a verifier refuses, fails or dies) or 403 (no
 // verifier) before anything of the route is read, through `Http.handler` (the router of memory, SQLite, `shem serve`,
 // and Cluster's and Cloudflare's, which run it) on memory and on SQLite. The shared `inspectionGate` and
@@ -48,6 +48,7 @@ const ROUTES: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   ["listing", ["/counter", "/counter?limit=0", "/nosuch"]],
   ["methods", ["/counter?methods", "/nosuch?methods"]],
   ["modes", ["/counter?modes", "/nosuch?modes"]],
+  ["permissions", ["/counter?permissions", "/nosuch?permissions"]],
   ["inspect", [`/counter/${arg({ start: 1 })}`, "/counter/create%3Anever", `/counter/${arg("x")}`, `/nosuch/${arg({ start: 1 })}`]],
   ["calls", ["/?calls", "/?calls&state=x", "/?calls&actor=nosuch"]],
   ["events", ["/?events", "/?events&actor=nosuch"]],
@@ -91,8 +92,8 @@ const main = async () => {
     }
     // (let through, each answers as its route does: the gate does not answer for it)
     const authed = { authorization: "Bearer s3cret" }
-    const statuses = await Promise.all(["/counter", "/counter?methods", "/counter?modes", `/counter/${arg({ start: 1 })}`, "/?calls", `/counter/${arg({ start: 1 })}/history`, "/nosuch"].map(async (p) => (await on(new Request(`http://x${p}`, { headers: authed }))).status))
-    assert.deepEqual(statuses, [200, 200, 200, 200, 200, 501, 404], `${provider}: let through`)
+    const statuses = await Promise.all(["/counter", "/counter?methods", "/counter?modes", "/counter?permissions", `/counter/${arg({ start: 1 })}`, "/?calls", `/counter/${arg({ start: 1 })}/history`, "/nosuch"].map(async (p) => (await on(new Request(`http://x${p}`, { headers: authed }))).status))
+    assert.deepEqual(statuses, [200, 200, 200, 200, 200, 200, 501, 404], `${provider}: let through`)
     // (call routes are not inspection routes: a POST passes no gate, the cancels among them)
     assert.equal(await (await on(new Request(`http://x/counter/${arg({ start: 1 })}/next`, { method: "POST" }))).text(), "3")
     for (const p of [`/counter/${arg({ start: 1 })}/next/receipts/rc-never/cancel`, `/counter/${arg({ start: 1 })}/next/timers/never/cancel`]) {
@@ -100,7 +101,7 @@ const main = async () => {
       assert.ok(r.status !== 401 && r.status !== 403, `POST ${p}: ${r.status}, a call route`)
     }
   }
-  ok("GATE1 Http.handler on memory and SQLite answers every inspection route class (listing, methods, modes, inspect, calls, events, history), where it would answer 200, 400, 404 or 501, 403 without a verifier and 401 without credentials, with another token or scheme, or a verifier that refuses, fails, dies or throws, before the route is read; let through, each answers as its route; POST routes, the cancels among them, pass no gate")
+  ok("GATE1 Http.handler on memory and SQLite answers every inspection route class (listing, methods, modes, permissions, inspect, calls, events, history), where it would answer 200, 400, 404 or 501, 403 without a verifier and 401 without credentials, with another token or scheme, or a verifier that refuses, fails, dies or throws, before the route is read; let through, each answers as its route; POST routes, the cancels among them, pass no gate")
 
   // ---------------------------------------------------------------- GATE2 inspectionGate and inspectionVerifierOf
   const request = (headers: Record<string, string> = {}) => new Request("http://x/counter", { headers })
@@ -134,7 +135,7 @@ const main = async () => {
   const site = "return gated(request);"
   assert.equal(text.split(site).length, 2, `${compiled} gates its inspection routes at one site`)
   const absolute = text.replace(/(from |import\()"(\.{1,2}\/[^"]+)"/g, (_m, lead: string, rel: string) => `${lead}"${pathToFileURL(resolve(dirname(compiled), rel)).href}"`)
-  const tags: Record<string, string> = { listing: "Actors", methods: "Methods", modes: "Modes", inspect: "Inspect", calls: "Calls", events: "Events", history: "History" }
+  const tags: Record<string, string> = { listing: "Actors", methods: "Methods", modes: "Modes", permissions: "Permissions", inspect: "Inspect", calls: "Calls", events: "Events", history: "History" }
   for (const [name, routes] of ROUTES) {
     const file = join(dir, `Http.gate-mutant-${name}.js`)
     writeFileSync(file, absolute.replace(site, `return path._tag === ${JSON.stringify(tags[name])} ? inspect(request) : gated(request);`))
@@ -144,7 +145,7 @@ const main = async () => {
     assert.notDeepEqual(await refusals(on, routes, 401), [], `the mutant skipping the gate for ${name} passed`)
     for (const [other, its] of ROUTES) if (other !== name) assert.deepEqual(await refusals(on, its, 401), [], `the mutant for ${name}: ${other} still gated`)
   }
-  ok("GATE3 a mutant of Http.handler skipping the gate for one route class (listing, methods, modes, inspect, calls, events, history) fails that class's check, and only its")
+  ok("GATE3 a mutant of Http.handler skipping the gate for one route class (listing, methods, modes, permissions, inspect, calls, events, history) fails that class's check, and only its")
 }
 
 await main()

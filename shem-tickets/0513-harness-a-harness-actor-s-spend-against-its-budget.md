@@ -4,10 +4,10 @@ title: "Harness: a harness actor's spend against its budget, where a reader can 
 state: open
 kind: feature
 area: [harness, http]
-assignee: unassigned
+assignee: agent-a19f
 created: 2027-01-01
 updated: 2027-01-01
-decisions: [496, 784]
+decisions: [496, 784, 1182]
 resolution: null
 closed_by: null
 ---
@@ -41,3 +41,23 @@ served.
   website document it.
 - Ticket 207's Agent tab draws the budget bar, and its Interrupt dialog
   names the spend (its `describe("spend")` lands).
+
+## Log
+
+- 2027-01-01: built (agent-a19f). A loop harness's `GET
+  /<harness>/<key>` document has `spend`, `{"unit": "steps", "limit",
+  "prompts": [{"handle", "steps"}]}`: each running prompt's model steps
+  against its `maxSteps`, read from the snapshot by the reader
+  `Harness.loop` declares, in `inspectedOf`, which every provider
+  calls. `shem inspect` prints a `spend` line. The `Budget` service is
+  shared across the process, so no harness's share of it is shown
+  (decision 1182, provisional). Tests: `test/harness-spend.ts` (memory:
+  prompts held at known steps by a latched model, the limit of a
+  harness with its own `maxSteps`, the text line, a counter without
+  the key), `test/properties/harness-spend.ts` (216 shapes with
+  coverage), `test/harness-spend-mutants.mjs` (five mutants and a
+  self-test; the mutants are the fail-first evidence), Cluster's
+  `test/ticket513.ts` and Cloudflare's `test/ticket513-spend.mjs`
+  (prompts held there and compared with memory; the Cloudflare check
+  fails with the spend taken away), and Golem's `scripts/spend.mjs`.
+  The Shem side is done; the budget bar that draws it is ticket 207's.

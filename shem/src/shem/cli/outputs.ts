@@ -50,13 +50,16 @@ const Actors = Schema.Struct({ actor: Schema.String, actors: Schema.Array(Listed
 const InspectedModeSchema: Schema.Codec<unknown> = Schema.Struct({
   name: Schema.String, state: AnyJson, mode: Schema.NullOr(Schema.suspend((): Schema.Codec<unknown> => InspectedModeSchema))
 }).annotate({ identifier: "InspectedMode", description: "an actor's active mode: its name, its state as stored (null for a mode that is a call), and the mode active within it (a Mode.make with modes of its own), or null" }) as never
+const Spend = Schema.Struct({ unit: Schema.Literal("steps"), limit: Schema.Number, prompts: Schema.Array(Schema.Struct({ handle: Schema.String, steps: Schema.Number })) })
+  .annotate({ identifier: "Spend", description: "a loop harness's spend, in inspect --json (ticket 513): unit steps (model steps), limit its maxSteps (how many one prompt may take), and each running prompt's handle, as serving lists it, with the steps it has taken" })
 const Inspected = Schema.Struct({
   actor: Schema.String, key: Schema.String, turn: Schema.Number, readable: Schema.Boolean, reason: Schema.optionalKey(Schema.String),
   state: AnyJson, mode: Schema.NullOr(InspectedModeSchema),
   calls: Schema.Array(Schema.Struct({ slot: Schema.String, key: Schema.String, target: Schema.String, handle: Schema.String })),
   serving: Schema.Array(Schema.Struct({ handle: Schema.String, method: Schema.String, caller: Schema.String })),
   timers: Schema.Array(Schema.Struct({ at: Schema.String, wire: Schema.String, method: Schema.optionalKey(Schema.String), timer: Schema.optionalKey(Schema.String) })),
-  outbox: Schema.Array(Schema.Struct({ to: Schema.String, wire: Schema.String }))
+  outbox: Schema.Array(Schema.Struct({ to: Schema.String, wire: Schema.String })),
+  spend: Schema.optionalKey(Spend)
 }).annotate({ identifier: "Inspected", description: "inspect --json (and GET /<actor>/<key>): one actor, read-only: its key, turn, whether the running code can read its snapshot (reason, if not), its state as its state Schema encodes it (unreadable: the stored tree, undivided), its active mode, its open calls (slot, key, target, handle), the invocations it serves (handle, method, caller: an actor's id, fn/<name> or external), its timers (at, wire, method for a triggered call, and its timer id while it can be cancelled) and its outbox (sends stored and not yet delivered)" })
 const Receipt = Schema.Struct({ actor: Schema.Struct({ actor: Schema.String, key: Schema.String }), method: Schema.String, handle: Schema.String })
   .annotate({ identifier: "Receipt", description: "submit's receipt: the actor (its name and key), the method, and the call's handle; attach takes it" })

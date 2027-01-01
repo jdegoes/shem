@@ -620,6 +620,9 @@ methods). A prompt streams
 `Harness.Event`s and ends with a `Harness.Reply`; it fails with
 `"model failed"`, `"step limit"` (`maxSteps`) or `"budget exceeded"`
 (`Harness.structured` adds `SchemaError` if the result does not decode).
+What each running prompt has spent of its `maxSteps` is readable
+without a turn, in `shem inspect` and `GET /<harness>/<key>`'s `spend`
+(see the inspection routes).
 `interrupt` interrupts open prompts: their callers see an interruption, and
 an interrupted prompt adds nothing to the history (work its tools did stays
 done). Tests script the model with `Model.scripted`: a function from the
@@ -2553,6 +2556,29 @@ for that mode, and a mode without one has none; the modes
 reading it wakes, makes and changes no actor, the same on every
 provider.
 
+`GET /<actor>?permissions` serves the type's static graph behind the
+same gate: `{"actor", "functions", "calls", "creates", "core"}`,
+`Actor.permissions` of the implementation the router's provider hosts,
+as it is (decision 1181). `functions` are the functions it may call,
+`calls` the actor types whose methods it may call, `creates` the
+actor types it may create, `core` Shem's own capabilities it uses
+(`shem.sleep`). Each list is sorted, with each name once, from every
+place a request is declared: the actor's `calls`, a method machine's,
+its modes at every depth. Which actor of a type a call reaches is
+chosen at run time, so no key is listed. The query's other parameters
+are not read (beside `methods` or `modes`, the route is theirs); an
+unknown type is 404, a provider that does not host the type 501, and
+no actor is woken:
+
+```sh
+$ curl -s 'http://127.0.0.1:8787/order?permissions'
+{"actor":"order","functions":["card"],"calls":["payment"],"creates":["shipment"],"core":["shem.sleep"]}
+```
+
+Laws: the body is `{actor, ...Actor.permissions(impl)}` for the hosted
+implementation; each name is there once, sorted, however often it is
+requested; reading it changes nothing, the same on every provider.
+
 `GET /<actor>/<key>` shows one actor (`shem inspect`, below), read
 from where its provider keeps it, behind the same gate: `{"actor",
 "key", "turn", "readable", "reason"?, "state", "mode", "calls",
@@ -2581,6 +2607,17 @@ timers, stored sends, waking it); Golem the agent's own `inspect`
 method, asked only once Golem's metadata says the agent is there, so no
 agent is made for a key never created (each inspect is an invocation,
 an entry in its oplog).
+
+A loop harness's document also has `spend` (ticket 513, decision
+1182): `{"unit": "steps", "limit", "prompts": [{"handle", "steps"}]}`,
+`limit` its `maxSteps` and each prompt it is running, by the handle
+`serving` lists, with the model steps it has taken (the step under way
+counted). No other actor has the key, nor does an unreadable snapshot.
+Steps are what a harness limits by itself; a `Budget` is a service of
+the process, shared by every prompt that reaches it, so no harness's
+spend is read from it and none is shown. Each provider reads it from the
+snapshot as it reads the rest, in the same code, so it answers the same
+on all of them (decision 391).
 
 `GET /?calls` lists the calls the provider keeps for later (`shem
 calls`, below), behind the same gate: submitted calls (receipts, running
@@ -3175,8 +3212,10 @@ shem skill --path                              # the skill for coding agents' fo
   its state (as its Schema encodes it), mode (`counting 21`, a nested
   one after `>`), open calls (`slot key -> target  handle`), the
   invocations it serves (`method from caller  handle`), timers and
-  outbox, `none` for an empty part; an unreadable snapshot first says
-  so, with the reason. `--json` prints the route's document, `--state`
+  outbox, `none` for an empty part, and for a loop harness its spend
+  (`3 of 16 steps  <handle>` per running prompt, or `no prompt running,
+  16 steps each`); an unreadable snapshot first says so, with the
+  reason. `--json` prints the route's document, `--state`
   only the state's JSON (for `jq`); both together are exit 2. The key is
   given as `call` takes it (`'{"start":0}'`, `create:...`, `null` for a
   singleton). It creates and changes nothing; a key never created is

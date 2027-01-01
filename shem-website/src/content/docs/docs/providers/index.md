@@ -492,6 +492,15 @@ Cloudflare Worker and Golem's router each keep theirs), asking the
 platform nothing: the body is the same on every provider, and reading
 it wakes no actor. A router that does not host the type answers 501.
 
+## An actor type's static graph
+
+[`GET /<actor>?permissions`](/docs/guides/http/#an-actor-types-static-graph)
+lists what the implementation a server hosts may reach,
+`Actor.permissions` of it: the functions and actor types it may call
+and create, and the core capabilities it uses. It sits behind the same
+`inspection` verifier and is answered as the modes are, from the
+hosted implementation, alike on every provider and waking no actor.
+
 ## Inspecting one actor
 
 [`shem inspect`](/docs/guides/cli/#one-actor-shem-inspect) and its

@@ -95,8 +95,8 @@ export type { ActorPage, GateRefusal, InspectionPath, InspectionVerifier, Listed
 export { methodsBody } from "./internal/openapi.js"
 // an actor type's modes (ticket 511): the body every router's `GET /<actor>?modes` answers, from the implementation it
 // hosts, and the 501 of a router that does not host the type
-export { modesBody, notHosted } from "./internal/statics.js"
-export type { ModeShape, ModesBody, ModeTarget } from "./internal/statics.js"
+export { modesBody, notHosted, permissionsBody } from "./internal/statics.js"
+export type { ModeShape, ModesBody, ModeTarget, PermissionsBody } from "./internal/statics.js"
 // an actor's history (ticket 69): the route's page, the document, and Golem's oplog mapped to it (its host API's entries)
 export { HISTORY_DEFAULT, HISTORY_MAX, historyPageFrom, historyQueryOf } from "./internal/inspection.js"
 export type { History, HistoryPage, HistoryTurn, HistoryWire } from "./internal/inspection.js"

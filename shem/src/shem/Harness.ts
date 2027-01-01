@@ -37,6 +37,7 @@ import { implement as implementActor, method } from "./internal/implement.js"
 import type { ActorImpl } from "./internal/implement.js"
 import type { Client, ClientRequirements } from "./internal/launch.js"
 import { fingerprint } from "./internal/launch.js"
+import { declaringSpend, type SpendReader } from "./internal/inspect.js"
 import { many, one } from "./internal/node.js"
 import type { Many, Norm, One } from "./internal/node.js"
 import type { AnyTool, KnownAtRuntime, MethodsMissing, MethodTool, NamedTwice, StreamingTool } from "./internal/tools.js"
@@ -413,6 +414,20 @@ export const answerOf = (tools: ReadonlyMap<string, ToolRoute>, name: string, re
   return { result: result as Schema.Json, failed: !Exit.isSuccess(response) }
 }
 
+/** A loop harness's spend as `inspect` reads it from its snapshot (ticket 513): each prompt it serves, by its handle,
+ *  and the model steps its state has counted (`steps`, which `maxSteps` bounds), against `maxSteps`. A prompt still
+ *  reading its context files has taken none. Internal. */
+export const spendOf = (maxSteps: number): SpendReader => (node, incoming) => ({
+  unit: "steps",
+  limit: maxSteps,
+  prompts: Object.entries(incoming).filter(([, i]) => i.path[0] === "prompt").map(([handle, i]) => {
+    const kids = node.children !== null && typeof node.children === "object" && Object.hasOwn(node.children, "prompt") ? node.children["prompt"]! : {}
+    const child = Object.hasOwn(kids, i.path[1] ?? "") ? kids[i.path[1]!] : undefined
+    const steps = (child?.state as { steps?: unknown } | undefined)?.steps
+    return { handle, steps: typeof steps === "number" ? steps : 0 }
+  })
+})
+
 /** The loop harness: the agent loop as a Shem actor. It requires `Model.Step`
  *  and its function tools available; workspace methods go to the workspace
  *  named in the constructor. */
@@ -549,7 +564,8 @@ export function loop(options: LoopOptions<ReadonlyArray<AnyTool>, HarnessDefinit
     }
   } as never)
 
-  return implementActor(definition)({
+  // (what inspect shows of its spend: each running prompt's model steps, against maxSteps, ticket 513)
+  return declaringSpend(implementActor(definition)({
     state: RootState,
     // what prompts read: the state, and how many prompts are open (a prompt that starts while others
     // run starts after the steering given so far: theirs, which they may have taken)
@@ -578,5 +594,5 @@ export function loop(options: LoopOptions<ReadonlyArray<AnyTool>, HarnessDefinit
           ({ state: endedCompact(state, outcomeOf(key, outcome), serving) })
       }
     }
-  } as never) as never
+  } as never) as object, spendOf(maxSteps)) as never
 }
