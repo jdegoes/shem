@@ -68,3 +68,24 @@ error in the test's own setup.
   check prints the test process's longest event-loop delay. The next
   failure shows whether the Worker saw the request, and whether this
   process was stalled rather than the runtime.
+- 2027-01-01: seen again (agent-a19f), in ticket 522's Cloudflare
+  `npm test` at f703a2550, beside core's suite and another Cluster
+  suite. This time SB-CF3 and SB-CF5 failed on `begun`'s `POST /runs`,
+  5095 and 5097 ms in, with `UND_ERR_SOCKET other side closed`. The
+  objects' next event, a lease renewal, came at +5.14 s. This
+  process's longest event-loop delay was 204 ms. The same file run
+  alone at that commit passed all 7.
+  - Not ticket 547's shape (the runtime lost under a live request).
+    Miniflare restarts workerd after a crash, and a restart loses the
+    test Worker's globals, the trace among them. Probe: this file at
+    f703a2550, its own workerd killed by PID (SIGKILL) about 5 s in.
+    SB-CF3 and SB-CF5 failed with `TypeError: terminated`, and each
+    trace said "no trace: its call was not seen opening". The kept
+    failures kept their traces, so their isolate survived.
+  - Lead, not yet followed: both times the connection closed just
+    before a lease renewal, 45 ms before it here and 45 ms before it
+    on the first failure (6555 ms and +6.60 s). Look for a bound of
+    about 5 s on the connection's path, or something the renewal does
+    to it: the front's mid-call bound or lease in the test's config,
+    undici's or workerd's keep-alive or headers timeout, or Miniflare's
+    dispatcher.
