@@ -7,10 +7,14 @@ area: [cluster]
 assignee: unassigned
 created: 2027-01-01
 updated: 2027-01-01
-decisions: [775, 1180]
+decisions: [775, 779, 1180]
 resolution: null
 closed_by: null
 ---
+
+Parked: this is the work decision 779 (John's) parked with ticket 113's
+worker-thread store, on branch `t113-B2` (ece76ec4), until John decides it
+is worth several days. Not taken until he does.
 
 ## Problem
 
