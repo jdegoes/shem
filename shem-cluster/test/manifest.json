@@ -66,6 +66,7 @@
     "ticket31": {"oks": 2, "wall": 38.3, "cpu": 3.7, "kind": "timer", "deadline": 204, "phase": "liveness"},
     "held-bound": {"oks": 6, "wall": 2.5, "cpu": 3.3, "kind": "cpu", "deadline": 204},
     "held-bound-http": {"oks": 1, "wall": 8.3, "cpu": 2.3, "kind": "timer", "deadline": 204},
+    "self-retake": {"oks": 1, "wall": 26, "cpu": 3, "kind": "timer", "deadline": 204},
     "input-bound": {"oks": 4, "wall": 4.2, "cpu": 4.2, "kind": "cpu", "deadline": 204},
     "turn-one-commit": {"oks": 2, "wall": 26.4, "cpu": 2, "kind": "timer", "deadline": 204},
     "frozen-writer": {"oks": 1, "wall": 41, "cpu": 2.5, "kind": "timer", "deadline": 204},

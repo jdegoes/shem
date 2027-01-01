@@ -1,14 +1,14 @@
 ---
 id: 86
 title: "A Cluster call may not recover after its runner fences itself"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster]
-assignee: unassigned
+assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-17
-updated: 2026-12-19
-decisions: [391]
-resolution: null
+updated: 2027-01-01
+decisions: [391, 1098]
+resolution: fixed
 closed_by: null
 ---
 
@@ -144,3 +144,39 @@ Shem do?
 - Keep one copy of emitted elements (the outbox and the call's element rows
   share it), or bound the call record's writes per commit, or move them off the
   loop.
+
+## Log
+
+- 2027-01-01: the self-fence this ticket found no longer happens where
+  it was found. In the seven full Cluster runs kept from 2026-12-30 to
+  2026-12-31 (`/Users/john/.tmp/t127/rows/l456` to `l488`), held-bound-http
+  logs no fence. The fences in those runs come from store-busy, lock-ops,
+  ticket32 and start-bound, which force their takeovers. Three changes
+  took its causes away: on one node a live runner keeps its shards,
+  judged by its process and not by its renewals' times (ticket 123); its
+  commits are made off the event loop (ticket 443); and a large statement
+  no longer writes the WAL on the loop (ticket 473).
+- 2027-01-01: the hypothesis is refuted by a deterministic check, and
+  the recovery it doubted is now guarded (decision 1098). SR1
+  (`code/shem-cluster/test/self-retake.ts`) makes the one case left on
+  one node. A runner with no identity is registered beside the host, so
+  every runner keeps the time rule (`runner-life.ts` RL4). HB-CH1's
+  actor then holds its turn back, and the host's lock operations are held
+  back (`blockLocks`) until its lock has lapsed and it has let the shard
+  go. Once it takes the shard back and the client reads, the turn is
+  applied once (the tally's total is 41, asked at the end) and the
+  client hears each of the 41 elements once, in order. Each stage is
+  printed. A call stopped for 60 s with no progress fails it ("did not go
+  on"), as a guard only.
+- 2027-01-01: its mutant `parked-forgotten`
+  (`code/shem-cluster/test/self-retake-mutants.mjs`) restores the actor
+  without the turn it kept waiting (its snapshot's `parked`). The
+  client then hears the 40 large elements, the tally stays at 40, the
+  call never goes on, and its call entity is fenced 24 times. This is
+  the ticket's symptom, caught exactly by SR1. Unmutated, nothing is
+  fenced. The handler count SR1 first asserted (10 runs for 2 turns) was
+  the contract's recomputation, 5 per turn with no shard lost, filed as
+  ticket 522.
+- 2027-01-01: not done here: HB-CH1's 20 of 20 under the full suite's
+  load is the full run on main's to show (decision 1049). Ticket 308
+  closed HB-CH1's own timeout.

@@ -1088,7 +1088,16 @@ dead runner applied after its death is in the ledger. The test watches
 without reading the file, since the runner it times shares its event
 loop: the other runner's takes come from the provider's test hook
 (`acquired`), the child's releases from its own lock operations on its
-output. `test/lock-ops.ts` checks the lock operations on a file
+output. `test/self-retake.ts` (SR1, ticket 86) keeps a call going on
+while its runner loses its shard and takes it back. A runner with no
+identity registered beside it makes it keep the time rule (RL4). Its
+actor holds a turn back while the client reads nothing (HB-CH1's
+setup), and the runner's lock operations are held back until its lock
+has lapsed and it has let the shard go. Once it takes the shard back,
+the turn is applied once and the client hears every element once, in
+order. Its mutant `parked-forgotten` restores the actor without the
+turn it kept waiting, and the call stops (`test/self-retake-mutants.mjs`).
+`test/lock-ops.ts` checks the lock operations on a file
 another process holds: a late acquire answered by the next, the fencing
 generation moved on after it as after one in time (LO1); a shard
 released while its acquire is in flight ends released (LO2); a release
