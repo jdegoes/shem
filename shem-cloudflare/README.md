@@ -32,7 +32,10 @@ with its snapshot, in one write: its timers, and its sends to other
 objects, numbered, so an object evicted before they went sends them again
 and the receiver applies each once. While sends are stored, the object's
 alarm is due within a second (`OUTBOX_WATCH`), so an evicted object sends
-them from it, not only when a wire next wakes it (ticket 8). A receiver
+them from it, not only when a wire next wakes it (ticket 8). A restart
+with a call in the outbox, or with its run under way, is recovered the
+same way, the object left to its alarm (`test/restart-outbox.mjs`, whose
+watch `test/restart-outbox-mutants.mjs` checks; ticket 516). A receiver
 drops a sender's wire numbered at or below the last it applied from that
 sender, except an element toward its caller, which carries its index in
 its stream: the actor's host hears each index once, in order, and holds

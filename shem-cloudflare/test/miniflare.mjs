@@ -4,7 +4,10 @@
 import assert from "node:assert/strict"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { createHash } from "node:crypto"
+import { build } from "esbuild"
 import { Miniflare } from "./miniflare-temp.mjs"
+import { look, settle } from "./store-peek.mjs"
 import { Effect, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Http, ShemProvider } from "shem"
@@ -79,22 +82,37 @@ try {
 
 // CF5. Recovery: the process dies while a job's function call runs; a new
 // process over the same storage re-runs the call when the job is next used.
+// Judged by progress, not a time (ticket 516): the new runtime waits while what the job or its function object has stored
+// moves (test/store-peek.mjs's `settle`: its outbox sent, its alarm fired, the call stored and run, its answer applied),
+// and fails only once nothing of either has moved for `settle`'s quiet looks (10, each answered at a change or after
+// 1 s) without the job holding `worked`. Before, it polled 80 times 50 ms apart, about 4 s, which the suite's load
+// outran once. (Its Worker is the example's, src/worker.ts, with the store peek beside it.)
+const peekOut = join(tempDir(join(tmpdir(), "shem-cf-cf5-")), "worker.mjs")
+await build({
+  stdin: { contents: 'import worker, { ShemActor as Base } from "./worker.ts"\nimport { peekable, withStorePeek } from "../test/store-peek-worker.mjs"\nexport const ShemActor = peekable(Base)\nexport default withStorePeek(worker)\n', resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
+  bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022", outfile: peekOut, external: ["cloudflare:*"], logLevel: "error"
+})
+const makePeek = (persist) => new Miniflare({
+  modules: true, scriptPath: peekOut, modulesRoot: join(peekOut, ".."), compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat"],
+  durableObjects: { SHEM: "ShemActor" }, durableObjectsPersist: persist
+})
 const dir = tempDir(join(tmpdir(), "shem-cf-"))
 const callOn = async (m, actor, key, method, argument) =>
   (await m.dispatchFetch("http://shem/call", { method: "POST", body: JSON.stringify({ actor, key, method, argument }) })).json()
-const first = make(dir)
+const JOB = "job/arg:"
+// (the function object of the job's calls: `shem.fn/<digest of the caller's name>`)
+const FN = `shem.fn/${createHash("sha256").update(JOB).digest("hex")}`
+const first = makePeek(dir)
 await callOn(first, "job", "arg:", "result")          // the job exists and is warm
 void callOn(first, "job", "arg:", "run", { millis: 1000 }).catch(() => undefined)
 await new Promise((resolve) => setTimeout(resolve, 200))
 await first.dispose()                                   // the work never answered
-const second = make(dir)
+const second = makePeek(dir)
 try {
   assert.deepEqual(await callOn(second, "job", "arg:", "result"), { _tag: "Success", value: "none" })
-  let result = "none"
-  for (let i = 0; i < 80 && result === "none"; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    result = (await callOn(second, "job", "arg:", "result")).value
-  }
-  assert.equal(result, "worked")
+  // (what the job holds, read without waking it; done once it holds `worked`)
+  const seen = await settle(second, [JOB, FN], async () => { const l = await look(second, JOB, ["worked"]); return { value: l.found?.worked === true, done: l.found?.worked === true } }, { find: ["worked"] })
+  assert.ok(seen, `the call cut off by the restart was not answered, and nothing of ${JOB} or ${FN} moved for settle's quiet looks: ${JSON.stringify({ job: await look(second, JOB), fn: await look(second, FN) })}`)
+  assert.deepEqual(await callOn(second, "job", "arg:", "result"), { _tag: "Success", value: "worked" })
   console.log("ok - CF5 a function call cut off by a restart runs again (recovery)")
 } finally { await second.dispose() }
