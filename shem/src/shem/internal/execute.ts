@@ -13,6 +13,7 @@ import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
 import * as Pull from "effect/Pull"
 import { implementationKeyed } from "./keyed.js"
+import type { OwnRun } from "./given.js"
 import type { Exit as WireExit } from "./function.js"
 import type { Wire } from "./host.js"
 import { mapExit } from "./host.js"
@@ -110,6 +111,10 @@ export const executeCall = (
   // reports one run in its caller's process: before ticket 173 it was the Cause's bare text, the function unnamed)
   const crashed = (m: string) => defect(defectReport(wire.name, m))
   const sc = f.definition.schemas
+  // (a run its provider's table holds by key for Effect code, `scope` "": the run its own calls see, live until its
+  // implementation ends, so one it makes with its own key ends `CallCycle` rather than wait on itself, ticket 283)
+  const own: OwnRun | undefined = wire.scope === "" ? { name: wire.name, key: wire.key, live: { on: true } } : undefined
+  const over = () => { if (own !== undefined) own.live.on = false }
   return Effect.gen(function* () {
     // (an argument that does not decode under this function's Schema, one sent by other code, say a call kept across a
     // deploy: the call ends `Unavailable`, ticket 13)
@@ -128,7 +133,8 @@ export const executeCall = (
     }
     const raw = (f.run ?? f.call)(argument)
     if (Effect.isEffect(raw)) {
-      const exit = yield* Effect.exit(implementationKeyed(raw, wire.key))
+      const exit = yield* Effect.exit(implementationKeyed(raw, wire.key, own))
+      over()
       return yield* end(encoded(wireExitOf(exit, crashed)))
     }
     // A streaming function: feed what the caller sends; answer each element as it is yielded.
@@ -145,7 +151,7 @@ export const executeCall = (
     })
     // (each element the run takes told to its provider, which tells its sender: `CallInput.took`, `bounds.ts`)
     const taking = input === undefined ? Ch.fromQueue(inbox as never) : Ch.map(Ch.fromQueue(inbox as never), (v: unknown) => { input.took(); return v })
-    const channel = Ch.pipeTo(taking, implementationKeyed(raw as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, wire.key))
+    const channel = Ch.pipeTo(taking, implementationKeyed(raw as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, wire.key, own))
     const exit = yield* Effect.exit(Effect.scoped(Effect.gen(function* () {
       const pull = yield* Ch.toPull(channel)
       while (true) {
@@ -160,8 +166,9 @@ export const executeCall = (
         return yield* (Exit.isSuccess(done) ? Effect.succeed(done.value) : Effect.failCause(done.cause))
       }
     })))
+    over()
     return yield* end(encoded(wireExitOf(exit, crashed)))
-  }).pipe(Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) || answerFailed ? Effect.failCause(cause) : Effect.suspend(() => { crashed(Cause.pretty(cause)); return end({ _tag: "Interrupt" }) })))
+  }).pipe(Effect.ensuring(Effect.sync(over)), Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) || answerFailed ? Effect.failCause(cause) : Effect.suspend(() => { crashed(Cause.pretty(cause)); return end({ _tag: "Interrupt" }) })))
 }
 
 /** A function called with JSON on both sides: its implementation's

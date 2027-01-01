@@ -82,7 +82,13 @@ export const UnavailableReason = Schema.Union([
    *  still runs, or its end was lost, and nothing is freed on the assumption that it ended (`detail`: that run, by its
    *  call's handle, and how long since it was asked to stop). Nothing of this call ran: `ran: false`, so making it
    *  again later is safe. */
-  tagged("RunUnended", { detail: Schema.String })
+  tagged("RunUnended", { detail: Schema.String }),
+  /** A call one per key made inside its own run, while it runs, to that run's own function, scope and key (ticket
+   *  283): it would attach to the run it is part of and wait on itself for ever. The provider ends it at once instead
+   *  of attaching it; the run goes on. `chain`: the run, then back to it. A cycle through other parties (a run calling
+   *  another function or an actor that calls it back with its key) is not detected (the guide's law says why). Always
+   *  `ran: true`: the run it names is under way. */
+  tagged("CallCycle", { chain: Schema.Array(Schema.String) })
 ])
 export type UnavailableReason = typeof UnavailableReason.Type
 /** The seconds a 503 answering `Exhausted` asks its caller to wait (`Retry-After`, decision 591): a slot or worker
@@ -151,6 +157,7 @@ export const reasonText = (r: UnavailableReason): string => {
     case "ProtocolRefused": return r.detail
     case "Exhausted": return `every one of its provider's ${r.limit} ${r.resource === "inbox" ? "inboxes" : "function workers"} is in use; try again later`
     case "BackpressureCycle": return `a cycle of parties each waiting for room on the next one's stream: ${r.chain.join(" -> ")}`
+    case "CallCycle": return `a call made inside its own run, with that run's key, would wait on itself: ${r.chain.join(" -> ")}`
     case "Deploying": return `its provider is deploying a change of Shem's protocol; try again in ${Math.max(1, Math.ceil(r.retryAfter))} s`
     case "RunUnended": return r.detail
   }

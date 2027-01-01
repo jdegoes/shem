@@ -110,6 +110,8 @@
     "run-count": {"oks": 1, "wall": 5, "cpu": 0.8, "kind": "timer", "deadline": 204},
     "function-table": {"oks": 11, "wall": 74.6, "cpu": 3.3, "kind": "timer", "deadline": 204},
     "ticket425": {"oks": 2, "wall": 6, "cpu": 1, "kind": "timer", "deadline": 204},
+    "self-attach": {"oks": 2, "wall": 8, "cpu": 3, "kind": "timer", "deadline": 204},
+    "kept-services": {"oks": 1, "wall": 8, "cpu": 3, "kind": "timer", "deadline": 204},
     "outbox-gave-up": {"oks": 1, "wall": 3, "cpu": 0.6, "kind": "timer", "deadline": 204},
     "adversarial116": {"oks": 1, "wall": 7.6, "cpu": 0.5, "kind": "timer", "deadline": 204},
     "adversarial120": {"oks": 1, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204},

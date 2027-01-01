@@ -42,7 +42,7 @@ export { EXHAUSTED_RETRY_AFTER, retryAfterOf, Unavailable, UnavailableFields, Un
 export type { FreeReason, LawfulFields, UnavailableExit } from "./internal/unavailable.js"
 export { mayBeLeftOut, takesNothingOf } from "./internal/tools.js"
 export type { Address, HostSnapshot, Transport, Wire } from "./internal/host.js"
-export { fnKey, otherFunctions, permissions } from "./internal/launch.js"
+export { fnKey, keptRun, otherFunctions, permissions } from "./internal/launch.js"
 export { callInput, callJson, executeCall, wireExitOf } from "./internal/execute.js"
 export { fingerprint, sleepUntil, ReceiptNotFound, ReceiptRetention, CallTableBounds, checkTableBounds, receiptNotFound, receiptRetentionMillis, receiptRetentionOption, maxReceiptRetentionOption, retentionFor, checkRetentions, MaxReceiptRetention } from "./internal/launch.js"
 export { makeRegistry } from "./internal/registry.js"

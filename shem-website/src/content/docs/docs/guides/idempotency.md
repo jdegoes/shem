@@ -157,10 +157,47 @@ yield* charge({ order: "o-7" }).pipe(k)     // runs
 yield* charge({ order: "o-7" }).pipe(k)     // the kept end
 ```
 
+A run that calls itself with its own key is ended, not left waiting:
+
+```ts
+const Again = Fn.define("again", {
+  argument: { n: Schema.Number },
+  result: Schema.String
+})
+const again = Fn.implement(Again)(({ n }) => Effect.gen(function* () {
+  const own = yield* Idempotency.IdempotencyKey
+  // Unavailable, CallCycle: chain ['function again (key "o-8")', the same]
+  const inner = yield* Effect.exit(Fn.client(Again)({ n }).pipe(
+    Idempotency.withIdempotencyKey(own!)))
+  return Exit.isSuccess(inner) ? "ran" : "cycle"
+}))
+```
+
 The laws, per shard:
 
 - **During the run:** the same key attaches to the running call, and
   hears what it has emitted so far, then the rest and its end.
+- **Its services are its host's:** the run is shared (callers attach
+  to it, it outlives its first, and after a crash it may run again
+  with no caller), so it runs with its host's services, never a
+  caller's: its implementation's build context, a client of every
+  function its host hosts, its own and its siblings' included, and
+  every actor its host hosts, registered or not. A service only its
+  caller provides is not there; give the function what it needs in
+  its Layer. A call without a key runs in its caller's fiber and keeps
+  its caller's services.
+- **Its own key, from inside:** a call the run makes itself, while it
+  runs, with its own function and key (from its own code or a fiber it
+  forked; directly, or through `ShemProvider.remote`, which reaches the
+  same table on every provider), would attach to itself and wait for
+  ever. It ends at once
+  instead: `Unavailable` with reason `CallCycle`, `ran: true`, its
+  `chain` naming the run and back to it. The run goes on. A run that
+  another run called is its own run here. A cycle through other parties
+  (a run calling another function or an actor that calls it back with
+  its key) is not detected on any provider, and waits: no call carries
+  the runs it is made inside, and Shem detects only what every provider
+  can see exactly.
 - **After the end:** within the window, the same key hears the kept
   elements and end, and nothing runs. An end over `endBytes` is kept as
   "ran", and answered `Unavailable` with reason `Unconfirmed`.

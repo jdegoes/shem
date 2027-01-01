@@ -24,7 +24,7 @@ import * as Cli from "shem/cli"
 | `shem/workspace-local` | The local-directory workspace adapter, on disk |
 | `shem/workspace-remote` | A sandbox over HTTP |
 | `shem/meta` | Provider metadata, extended by declaration merging |
-| `shem/provider` | The provider SPI, including `executeCall` |
+| `shem/provider` | The provider SPI: `executeCall`, `keptRun` |
 | `shem/cli` | `Cli.app`, `Cli.run` and `Cli.main`: the `shem` command |
 | `shem/internal/*` | Exported only so declarations can name types; not API |
 

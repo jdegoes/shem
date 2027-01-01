@@ -583,7 +583,16 @@ makes every caller hear `Unconfirmed`. A run every caller left records
 nothing. `test/function-table.ts`, CFT1 to CFT12 (CFT8, a run again
 sending under a count refused, is RC1), and its mutants
 `test/function-table-mutants.mjs` (the installed core's
-`executeCall` report among them).
+`executeCall` report among them). A run's own call one per key with its
+own key, directly or through `ShemProvider.remote`, ends `CallCycle` as
+on memory (ticket 283): `test/self-attach.ts`, SA-CL1 and SA-CL2, with
+core's four edits in `test/self-attach-mutants.mjs`. A run one per key
+runs with its host's services, never its caller's, registered or not
+(ticket 297): `test/kept-services.ts`, KS-CL1, with mutants
+`caller-context-restored` and `host-actors-dropped` (core's edits, in the
+installed core) and `registered-without-host` in
+`test/kept-services-mutants.mjs`. Its kept run also calls an actor
+hosted beside it.
 
 `host`'s types check the program is whole, as Golem's and Cloudflare's do:
 `functions` must implement every function the actors call (and need nothing

@@ -116,7 +116,7 @@ import { emptyTable, FN_END_REFUSED, fnShardOf, fnStartRefused, fnUnconfirmedWhy
 import { inspectedOf, type Inspected } from "shem/provider"
 import { keptCall, submittedCall, type ListedCall } from "shem/provider"
 import { cancelledOf, endJsonOf, NOT_SUBMITTED, type Cancelled } from "shem/provider"
-import { freshTimerId, TIMER_CANCELLED, TIMER_NOT_PENDING, type TimerCancelled } from "shem/provider"
+import { freshTimerId, keptRun, TIMER_CANCELLED, TIMER_NOT_PENDING, type TimerCancelled } from "shem/provider"
 import type { Leave } from "shem/provider"
 import { ActorHost, SnapshotUndecodable, runUnendedWords, unavailableExit, unavailableOf, unconfirmedExit, notStartedExit, CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, callInput, callJson, executeCall, fingerprint, fromJson, hasInputRoom, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, refusedTurnWaitOf, runAhead, sizeOf, sleepUntil, toJson, AttachFound, AttachLeave, ReceiptNotFound, receiptRetentionMillis, retentionFor, checkRetentions } from "shem/provider"
 import type {
@@ -1109,6 +1109,10 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   // from Effect code in this process was made through, by handle: what a kept call runs, ticket 14, as on memory)
   const implementations = new Map<string, FunctionService>()
   const triggeredWith = new Map<string, FunctionService>()
+  /** Every function this host hosts, registered first: a kept run's clients (`keptRun`, ticket 297). */
+  const hostFunctions = (): Array<FunctionService> => [...registered.values(), ...implementations.values(), ...[...hosted.values()].flatMap((h) => [...h.functions.values()])]
+  /** Every actor this host hosts: a kept run's evidence of them (`keptRun`, ticket 297). */
+  const hostActors = () => [...hosted.values()].map((h) => h.impl.definition)
   /** Completed when an implementation of a function becomes known here: a kept call waiting for one looks again. */
   let functionsChanged = Deferred.makeUnsafe<void>()
   const changed = () => { const d = functionsChanged; functionsChanged = Deferred.makeUnsafe<void>(); Deferred.doneUnsafe(d, Effect.void) }
@@ -1764,7 +1768,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   const implementationFor = (wire: Extract<Wire, { t: "call" }>, warned = false): Effect.Effect<FunctionService> => Effect.suspend(() => {
     if (stopped) return Effect.never
     const f = triggeredImplementation(wire)
-    if (f) return Effect.succeed(f)
+    // (a kept one, scope "": with its host's services, ticket 297)
+    if (f) return Effect.succeed(wire.scope === "" ? keptRun(f, hostFunctions(), hostActors()) : f)
     const next = functionsChanged
     if (!warned) run(Effect.andThen(realSleep(1000), Effect.suspend(() => stopped || triggeredImplementation(wire) ? Effect.void
       : Effect.logWarning(`function ${wire.name} has no implementation here (Fn.implement, ShemProvider.register): its triggered calls are held until it has`))))
@@ -2206,7 +2211,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         const wire = JSON.parse(payload.wire) as Extract<Wire, { t: "call" }>
         const type = wire.by ?? (wire.replyTo.kind === "actor" ? wire.replyTo.actor : "")
         // (a call from Effect code, `callOnce`'s: the implementation its caller saw, else one here, as a triggered call's)
-        const f = core.get(wire.name) ?? hosted.get(type)?.functions.get(wire.name) ?? registered.get(wire.name) ?? (type === "" ? triggeredImplementation(wire) : undefined)
+        const found = core.get(wire.name) ?? hosted.get(type)?.functions.get(wire.name) ?? registered.get(wire.name) ?? (type === "" ? triggeredImplementation(wire) : undefined)
+        // (a kept run from Effect code, scope "": with its host's services, registered or not, never its caller's: ticket 297)
+        const f = found !== undefined && type === "" && wire.scope === "" ? keptRun(found, hostFunctions(), hostActors()) : found
         if (type === "") triggeredWith.delete(wire.handle)
         // (a call one per key: through its function's table, decision 868)
         if (wire.scope !== undefined) return Rpc.fork(keyedCall(wire, f, () => {}, true, settled))
@@ -3048,6 +3055,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     }) as never,
     register: (f) => Effect.sync(() => { registered.set(f.definition.name, f); changed() }),
     implemented: (f) => { implementations.set(f.definition.name, f); changed() },
+    hostFunctions,
+    hostActors,
     // A function call at a time from Effect code: kept in the message storage, a persisted `RunAt` to its own `ShemFn`
     // entity delivered at its time and answered once the call has ended (ticket 14: run in the caller's process, a
     // restart before its time lost it). It answers once that message is saved, as an actor's `triggerAt` does; at its

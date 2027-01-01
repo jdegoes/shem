@@ -49,7 +49,7 @@ import type { Registry } from "./registry.js"
 import { makeRegistry } from "./registry.js"
 import { IdempotencyKey, fresh } from "../Idempotency.js"
 import { callKey, implementationKeyed, routerKeyed } from "./keyed.js"
-import { KeyGiven } from "./given.js"
+import { KeyGiven, OwnRun } from "./given.js"
 import * as Policy from "../Policy.js"
 import { Sleep } from "../Timer.js"
 
@@ -193,9 +193,15 @@ const throughTable = (ctx: Context.Context<never>, svc: FunctionService, argumen
   const once = Option.isSome(p) ? p.value.callOnce : undefined
   // (run here, it runs under its key as its own only: its calls pass the key on, and each runs, decision 714)
   const here = () => { const c = direct(argument); return Effect.isEffect(c) ? Effect.provideService(c, KeyGiven, undefined) : Ch.provideService(c, KeyGiven, undefined) }
-  // (through the table, the run is the provider's: it runs with its caller's services, as one run here does, less the
-  // caller's key, the run's own being its invocation's)
-  const pick = Effect.flatMap(Effect.context<never>(), (caller) => Effect.map(callKey, ({ keyed }) => keyed && once !== undefined ? once(withServices(svc, Context.omit(IdempotencyKey, KeyGiven)(caller) as Context.Context<never>), argument) : here()))
+  // (through the table, the run is the provider's and shared: many callers attach to it, it outlives its first, and it
+  // may rerun with none, so it runs with its host's services, never a caller's: `keptRun`, ticket 297; its own key is
+  // its invocation's)
+  // (made inside its own run, while it runs, with its own function and key: it would attach to that run and wait on
+  // itself, so it ends `CallCycle` at once, ticket 283; the run's own is not its callee's, so it is omitted too)
+  const pick = Effect.map(Effect.all([callKey, Effect.service(OwnRun)]), ([{ key, keyed }, own]) =>
+    !keyed || once === undefined ? here()
+    : own !== undefined && own.live.on && own.name === svc.definition.name && own.key === key ? selfAttached(svc, own)
+    : once(keptRun(svc, p.pipe(Option.match({ onNone: () => [], onSome: (q) => q.hostFunctions?.() ?? [] })), p.pipe(Option.match({ onNone: () => [], onSome: (q) => q.hostActors?.() ?? [] }))), argument))
   // (a stream's channel built in the scope its caller runs it in: under `Ch.unwrap`, a run waiting for room was never
   // interrupted once its caller went away, held-bound's HB-12, measured 2026-12-26)
   return streams(svc.definition)
@@ -203,6 +209,31 @@ const throughTable = (ctx: Context.Context<never>, svc: FunctionService, argumen
     : Effect.flatten(pick as Effect.Effect<Effect.Effect<unknown, unknown>>)
 }
 
+/** A call one per key made inside its own run (`own`), while it runs, with that run's function and key (ticket 283):
+ *  it would attach to the run it is part of and wait on itself for ever, so it ends at once, `Unavailable`
+ *  (`CallCycle`, its chain the run and back, `ran: true`: the run is under way), and the run goes on. */
+const selfAttached = (svc: FunctionService, own: OwnRun) => {
+  const party = `function ${own.name} (key ${JSON.stringify(own.key)})`
+  const ended = Effect.andThen(Effect.logWarning(`shem: a call made inside its own run, with its key, ended CallCycle: ${party} -> ${party}`),
+    Effect.die(new Unavailable({ kind: "function", name: own.name, reason: { _tag: "CallCycle", chain: [party, party] }, ran: true })))
+  return streams(svc.definition) ? Ch.fromEffect(ended) : ended
+}
+/**
+ * A run one per key (a kept run: through its provider's table, ticket 297) of `svc`, with its host's services: its
+ * implementation's build context (in `svc.run`), and a client of every function in `hosted` (what its host hosts,
+ * `Provider.hostFunctions`), its own included, and the evidence of every actor in `actors` (what its host hosts,
+ * `Provider.hostActors`: `Actor.Available`, so it calls them as a caller there does). Never a caller's: the run is shared (callers attach to it, it
+ * outlives its first, and after a crash it reruns with none), so a caller's services would be whichever caller came
+ * first. Every provider's table runs its kept runs through it, a function registered or not.
+ */
+export const keptRun = (svc: FunctionService, hosted: Iterable<FunctionService>, actors: Iterable<ActorDefinitionBase<any, any, any>> = []): FunctionService => {
+  const byName = new Map<string, FunctionService>()
+  for (const h of hosted) if (!byName.has(String(h.definition.name))) byName.set(String(h.definition.name), h)
+  let services = Context.empty() as Context.Context<never>
+  for (const [name, h] of byName) services = Context.add(services, fnKey(name), h) as Context.Context<never>
+  for (const d of actors) services = Context.add(services, actorKey(d.name), { definition: d }) as Context.Context<never>
+  return withServices(svc, services)
+}
 /** `svc` whose runs have the services of `services` beside their own (theirs first). */
 const withServices = (svc: FunctionService, services: Context.Context<never>): FunctionService => svc.run === undefined ? svc : ({
   ...svc,
@@ -389,6 +420,12 @@ export interface Provider {
   /** A function implemented in this process (an implementation Layer built over the provider): what a function call kept
    *  by `triggerFunction` runs after a restart, if nothing registered or hosted implements its name. */
   readonly implemented?: (f: FunctionService) => void
+  /** Every function this host hosts (registered, implemented over it, or hosted with an actor): a kept run's clients
+   *  (`keptRun`, ticket 297). None, a kept run has its implementation's build context only. */
+  readonly hostFunctions?: () => Iterable<FunctionService>
+  /** Every actor this host hosts: a kept run's evidence of them, `Actor.Available` (`keptRun`, ticket 297). None, a
+   *  kept run has the evidence its implementation's build context gives only. */
+  readonly hostActors?: () => Iterable<ActorDefinitionBase<any, any, any>>
   /** Where this host reports a defect (decision 636: a function implementation's crash called in this process, as
    *  `executeCall` reports one); none, the caller's `Effect.logError`. */
   readonly defect?: (message: string) => void
@@ -795,13 +832,19 @@ const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTIO
     for (const h of hosted.values()) { const g = h.functions.get(wire.name); if (g) return g }
     return undefined
   }
+  /** Every function this host hosts, registered first: a kept run's clients (`keptRun`, ticket 297). */
+  const hostFunctions = (): Array<FunctionService> => [...registered.values(), ...implementations.values(), ...[...hosted.values()].flatMap((h) => [...h.functions.values()])]
+  /** Every actor this host hosts: a kept run's evidence of them (`keptRun`, ticket 297). */
+  const hostActors = (): Array<ActorDefinitionBase<any, any, any>> => [...hosted.values()].map((h) => h.impl.definition as ActorDefinitionBase<any, any, any>)
   sys.canCall = (wire) => implementationOf(wire) !== undefined
   // (a function unsafe to repeat, by its implementation's definition: its start is recorded before it runs, 815)
   sys.unsafe = (wire) => unsafeToRepeat(implementationOf(wire)?.definition as never)
   // Function calls run here, through the implementations their actor was hosted with.
   sys.executor = (wire, answer) => {
     // (none here: the call is still answered, interrupted, as every other provider's `executeCall` answers it)
-    const f = implementationOf(wire)
+    // (a kept run, from Effect code, scope "": with its host's services, registered or not, its caller's or none: ticket 297)
+    const found = implementationOf(wire)
+    const f = found !== undefined && wire.scope === "" ? keptRun(found, hostFunctions(), hostActors()) : found
     calledWith.delete(wire.handle)
     const fromEffect = triggeredWith.delete(wire.handle)
     const input = callInput()
@@ -855,6 +898,8 @@ const makeProvider = (store?: StoreService, retention: number = RECEIPT_RETENTIO
     }),
     register: (f) => Effect.sync(() => { registered.set(f.definition.name, f); sys.functionsChanged() }),
     implemented: (f) => { implementations.set(f.definition.name, f); sys.functionsChanged() },
+    hostFunctions,
+    hostActors,
     defect: (message) => { sys.defect(message) },
     // kept in the store as a timer whose wire is the call, until the call has ended (with a store, it survives a restart)
     // (`keyed`: one per key in the function's table, decision 815)

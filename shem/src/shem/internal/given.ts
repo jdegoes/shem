@@ -17,3 +17,9 @@ export const keyedBy = (key: string | undefined, given: string | undefined): boo
  *  implementation's, or one made for the call): the invocation's key, as `Idempotency-Key` is, but no dedupe key
  *  (decision 714). Every Shem router reads it when no `Idempotency-Key` is given. */
 export const SHEM_KEY = "shem-key"
+
+/** The run one per key the current code runs inside (internal, not API, ticket 283): set by `implementationKeyed` for
+ *  a run its provider's table holds by key from Effect code (`scope` ""), cleared for any other run; `live` until the
+ *  run ends. A call one per key naming this run's function and key, made while it is live, would attach to itself. */
+export interface OwnRun { readonly name: string; readonly key: string; readonly live: { on: boolean } }
+export const OwnRun = Context.Reference<OwnRun | undefined>("shem/internal/OwnRun", { defaultValue: () => undefined })

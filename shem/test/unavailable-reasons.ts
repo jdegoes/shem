@@ -55,7 +55,8 @@ const samples: ReadonlyArray<UnavailableReason> = [
   { _tag: "Exhausted", resource: "inbox", limit: 1024 },
   { _tag: "Deploying", retryAfter: 30 },
   { _tag: "BackpressureCycle", chain: ["actor urpump/a (call h1)", "actor urecho/b (call h1)", "actor urpump/a (call h1)"] },
-  { _tag: "RunUnended", detail: "shem: function urfn's call h1, asked to stop 5 s ago, has not ended (still running, or its end lost): its key stays held" }
+  { _tag: "RunUnended", detail: "shem: function urfn's call h1, asked to stop 5 s ago, has not ended (still running, or its end lost): its key stays held" },
+  { _tag: "CallCycle", chain: ["function urfn (key \"k1\")", "function urfn (key \"k1\")"] }
 ]
 /** A reason's lawful fields: `ran` as the reason fixes it, else `ran`. */
 const fieldsOf = (r: UnavailableReason, ran: boolean, kind: UnavailableKind = "actor", name = "urdesk"): LawfulFields =>

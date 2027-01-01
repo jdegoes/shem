@@ -26,6 +26,8 @@
 //   finds them still stored.
 // - callonce-bypassed: the provider has no `callOnce`, so a function's call of another with a key it gave runs in its
 //   own object, as any other: CF-FT13's two calls with one key run twice.
+// - kept-run-build-only: a kept run (scope "") runs with its build context only, not through `keptRun` with a client of
+//   every function its object built (decision 1063): CF-FT14's run does not find its own client.
 // - execute-bare-report: `executeCall` (the installed core's dist/src/shem/internal/execute.js) reports a result its
 //   Schema refuses in the encode failure's own words, not `defectReport`'s: CF-FT10's report. In process every call
 //   runs `direct`, so no core check reaches that path (ticket 118's checks).
@@ -47,7 +49,7 @@ const HOST = "src/shem-cloudflare.ts"
 const EXECUTE = "node_modules/shem/dist/src/shem/internal/execute.js"
 // (each target run alone, `SHEM_FT_ONLY`: the file's other checks are no part of its verdict)
 const tap = (check) => ({ test: "test/function-table.mjs", check, style: "tap", env: { SHEM_FT_ONLY: `${check} ` }, markByLog: true })
-const targets = Object.fromEntries(["CF-FT1", "CF-FT2", "CF-FT3", "CF-FT4", "CF-FT6", "CF-FT9", "CF-FT10", "CF-FT11", "CF-FT12", "CF-FT13"].map((c) => [c, tap(c)]))
+const targets = Object.fromEntries(["CF-FT1", "CF-FT2", "CF-FT3", "CF-FT4", "CF-FT6", "CF-FT9", "CF-FT10", "CF-FT11", "CF-FT12", "CF-FT13", "CF-FT14"].map((c) => [c, tap(c)]))
 const NO_WATERMARK = [["lookup(s.table, k.rk, k.sent ?? Number.POSITIVE_INFINITY)", "lookup(s.table, k.rk, Number.POSITIVE_INFINITY)"]]
 const RECORD = "const table = record(s.table, tableBounds, k.rk, k.at, k0.tag"
 const mutants = [
@@ -83,6 +85,8 @@ const mutants = [
     expect: "the first caller gone: its lease and away mark deleted", exact: ["CF-FT12 a run whose first caller goes away while a call is attached goes on for it"] },
   { name: "callonce-bypassed", target: "CF-FT13", file: HOST, edits: [["callOnce: (f, argument) => served(f).call(argument),", "// (no callOnce)"]],
     expect: "a function's two calls of another with one key it gave: one run", exact: ["CF-FT13 Effect code's call of a function with a key it gave goes through its table"] },
+  { name: "kept-run-build-only", target: "CF-FT14", file: HOST, edits: [['const run = Option.isSome(svc) && wire.scope === "" ? keptRun(svc.value, this.implementations.values()) : Option.getOrUndefined(svc)', "const run = Option.getOrUndefined(svc)"]],
+    expect: "kept: its run calls its own client", exact: ["CF-FT14 a kept run has its host's services, its own and its siblings' clients and the actors its Layer names, never its caller's"] },
   { name: "execute-bare-report", target: "CF-FT10", file: EXECUTE, edits: [["defect(defectReport(wire.name, `its ${w._tag", "defect(((n, d) => d)(wire.name, `its ${w._tag"]],
     expect: "in defectReport's wording", exact: ["CF-FT10 a result its Schema refuses is a crash"] },
   { name: "self-test-wrong-target", target: "CF-FT1", file: HOST, edits: NO_WATERMARK, expect: "the duplicate attached", selfTest: true, exact: null }

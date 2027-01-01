@@ -36,6 +36,10 @@
 // - CF-FT13 Effect code's call of a function with a key it gave goes through the function's table (the provider's
 //   `callOnce`): `ftouter`, called twice with no key, each run in a function object of its own, calls `ftsafe` with one
 //   key it gives; `ftsafe` runs once, and the second call hears the kept end.
+// - CF-FT14 a kept run's services (decision 1063): called with a key, from a client or from Effect code in a function
+//   object, `ftks`'s run sees its build service, calls its own client, a sibling's (`ftksleaf`, merged beside it) and
+//   an actor the Worker hosts (`ftksactor`, its evidence in `ftks`'s Layer: a function object hosts no actor), and does
+//   not see `CallerOnly`, which only `ftksouter`, its caller, provides.
 // (FT8, a numbered resend's count of runs, is ticket 170's on Cluster; Cloudflare numbers a call's runs in storage
 // before each begins, `fnRunKey`, so it has no counterpart here.)
 //
@@ -64,9 +68,9 @@ const WAIT = 30_000
 const src = process.env.SHEM_FT_SRC ?? new URL("../src", import.meta.url).pathname
 const only = process.env.SHEM_FT_ONLY ?? ""
 const source = (options) => `
-import { Effect, Layer, Schema } from "effect"
+import { Cause, Context, Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Fn, Idempotency } from "shem"
+import { Actor, Fn, Idempotency, ShemProvider } from "shem"
 import { host } from "./shem-cloudflare.js"
 // (what the functions did and the provider's hook told, read at /t/state)
 const g = (globalThis.__ft ??= { runs: 0, hold: undefined, keyed: [], recordedHeld: 0, holdRecorded: false, refuseTableWrite: 0, tableWrites: 0, errors: [] })
@@ -98,9 +102,30 @@ const stream = ({ x, n }) => Ch.suspend(() => {
 const safe = Fn.implement(FtSafe)(one)
 // (Effect code in a function object calling a function with a key it gives: CF-FT13)
 const outer = Fn.implement(FtOuter)(({ x }) => Idempotency.withIdempotencyKey(Fn.client(FtSafe)({ x }), "in" + x)).pipe(Layer.provide(safe))
+// (a kept run's services, decision 1063: CF-FT14. \`ftks\` is built with a service of its own Layer, \`BuildOnly\`; its
+// sibling \`ftksleaf\` is merged beside it; \`ftksactor\` is hosted by the Worker, its evidence in \`ftks\`'s Layer, as a
+// function object hosts no actor; \`ftksouter\` provides \`CallerOnly\` and calls \`ftks\` with a key it gives.)
+class BuildOnly extends Context.Service()("ft/BuildOnly") {}
+class CallerOnly extends Context.Service()("ft/CallerOnly") {}
+const KsMode = Schema.Literals(["leaf", "own", "sibling", "actor", "build", "caller"])
+const FtKs = Fn.define("ftks", { argument: { mode: KsMode }, result: Schema.String })
+const FtKsLeaf = Fn.define("ftksleaf", { result: Schema.String })
+const FtKsOuter = Fn.define("ftksouter", { argument: { mode: KsMode, key: Schema.String }, result: Schema.String })
+const KsActor = Actor.define("ftksactor", { make: { id: Schema.String }, methods: { get: { result: Schema.Number } } })
+const ksActor = Actor.implement(KsActor)({ state: Schema.Number, on: { start: () => ({ state: 0 }) }, methods: { get: ({ state, succeed }) => [succeed(state)] } })
+const heardKs = (exit) => Exit.isSuccess(exit) ? "v:" + String(exit.value) : "e:" + Cause.pretty(exit.cause).split("\\n")[0]
+const ks = Fn.implement(FtKs)(({ mode }) => Effect.gen(function* () {
+  if (mode === "leaf") return "leaf"
+  if (mode === "own") return "own " + heardKs(yield* Effect.exit(Fn.client(FtKs)({ mode: "leaf" })))
+  if (mode === "sibling") return "sibling " + heardKs(yield* Effect.exit(Fn.client(FtKsLeaf)()))
+  if (mode === "actor") return "actor " + heardKs(yield* Effect.exit(Effect.timeout(Actor.client(KsActor)({ id: "ks" }).get(), "20 seconds")))
+  if (mode === "build") return (yield* Effect.serviceOption(BuildOnly))._tag === "Some" ? "build seen" : "build not seen"
+  return (yield* Effect.serviceOption(CallerOnly))._tag === "Some" ? "caller seen" : "caller not seen"
+})).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(BuildOnly, { from: "build" }), ShemProvider.remote({ actors: [KsActor] }))))
+const ksOuter = Fn.implement(FtKsOuter)(({ mode, key }) => Effect.provideService(Idempotency.withIdempotencyKey(Fn.client(FtKs)({ mode }), key), CallerOnly, { from: "caller" })).pipe(Layer.provide(ks))
 const functions = Layer.mergeAll(safe, Fn.implement(FtUnsafe)(one), Fn.implement(FtStream)(stream),
-  Fn.implement(FtLoose)(({ x }) => Effect.sync(() => { g.runs++; return x })), outer)
-const hosted = host({ actors: [], functions${options === undefined ? "" : `, ...${JSON.stringify(options)}`} })
+  Fn.implement(FtLoose)(({ x }) => Effect.sync(() => { g.runs++; return x })), outer, ks, Fn.implement(FtKsLeaf)(() => Effect.succeed("leaf")), ksOuter)
+const hosted = host({ actors: [ksActor], functions${options === undefined ? "" : `, ...${JSON.stringify(options)}`} })
 // (the storage refuses the \`refuseTableWrite\`-th write of a function's table from now, counting from 1)
 const guarded = (storage) => new Proxy(storage, { get: (t, k) => {
   const v = Reflect.get(t, k, t)
@@ -182,6 +207,9 @@ const FtUnsafe = Fn.define("ftunsafe", { argument: Arg, result: Schema.String, r
 const FtStream = Fn.define("ftstream", { argument: Arg, emits: Schema.String, result: Schema.String })
 const FtLoose = Fn.define("ftloose", { argument: Arg, result: Schema.String })
 const FtOuter = Fn.define("ftouter", { argument: Arg, result: Schema.String })
+const KsMode = Schema.Literals(["leaf", "own", "sibling", "actor", "build", "caller"])
+const FtKs = Fn.define("ftks", { argument: { mode: KsMode }, result: Schema.String })
+const FtKsOuter = Fn.define("ftksouter", { argument: { mode: KsMode, key: Schema.String }, result: Schema.String })
 /** What a caller heard of a call's end: `v:<value>`, `u:<reason>` for an `Unavailable` (`u:Unconfirmed` one that may
  *  have run), `i` interrupted, `f:<error>` a failure. */
 const describe = (exit) => {
@@ -193,7 +221,7 @@ const describe = (exit) => {
   const f = exit.cause.reasons.find((r) => Cause.isFailReason(r))
   return f !== undefined ? `f:${String(f.error)}` : `d:${String(defect)}`
 }
-const client = (mf) => ShemProvider.remote({ functions: [FtSafe, FtUnsafe, FtStream, FtLoose, FtOuter] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (i, init) => send(mf, i, init) })), Layer.provide(Logger.layer([])))
+const client = (mf) => ShemProvider.remote({ functions: [FtSafe, FtUnsafe, FtStream, FtLoose, FtOuter, FtKs, FtKsOuter] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (i, init) => send(mf, i, init) })), Layer.provide(Logger.layer([])))
 const clients = new Map([plain, one, ran].map((mf) => [mf, client(mf)]))
 const keyed = (key) => (e) => Idempotency.withIdempotencyKey(e, key)
 /** A call of `f` with key `key`, through `Http.provider`, as a fiber: what its caller heard of its end. */
@@ -440,6 +468,18 @@ try {
     assert.deepEqual(heard, ["v:15:1", "v:15:1"], `a function's two calls of another with one key it gave: one run (${s.keyed.join(", ")})`)
     assert.equal(s.runs, 1, "a function's two calls of another with one key it gave: one run")
     assert.deepEqual([count(s, "new"), count(s, "kept")], [1, 1], `the second answered from the table (${s.keyed.join(", ")})`)
+  })
+  await check("CF-FT14 a kept run has its host's services, its own and its siblings' clients and the actors its Layer names, never its caller's (decision 1063)", async () => {
+    let n = 0
+    const ks = (argument, key) => Effect.runPromise(Effect.map(Effect.exit(Effect.provide(key === undefined ? Fn.client(FtKs)(argument) : keyed(key)(Fn.client(FtKs)(argument)), clients.get(plain))), describe))
+    const outer = (mode) => Effect.runPromise(Effect.map(Effect.exit(Effect.provide(Fn.client(FtKsOuter)({ mode, key: `ks-in-${n++}` }), clients.get(plain))), describe))
+    assert.equal(await ks({ mode: "build" }, `ks-${n++}`), "v:build seen", "kept: its run sees its build service")
+    assert.equal(await ks({ mode: "own" }, `ks-${n++}`), "v:own v:leaf", "kept: its run calls its own client")
+    assert.equal(await ks({ mode: "sibling" }, `ks-${n++}`), "v:sibling v:leaf", "kept: its run calls a sibling's client, merged beside it")
+    assert.equal(await ks({ mode: "actor" }, `ks-${n++}`), "v:actor v:0", "kept: its run calls an actor the Worker hosts, named in its Layer")
+    assert.equal(await outer("caller"), "v:caller not seen", "kept, from Effect code in a function object: its run does not see a service only its caller provides")
+    assert.equal(await outer("sibling"), "v:sibling v:leaf", "kept, from Effect code in a function object: its run calls a sibling's client")
+    assert.equal(await ks({ mode: "build" }), "v:build seen", "plain: the call sees its build service")
   })
 } finally {
   console.error = saved

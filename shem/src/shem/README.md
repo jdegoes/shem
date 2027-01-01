@@ -771,6 +771,29 @@ law, per shard:
 
 - the same key while the call runs attaches to it, and hears what it
   has emitted, then the rest and its end;
+- the run is shared (callers attach to it, it outlives its first, and
+  after a crash it may run again with none), so it runs with its
+  host's services, never a caller's: its implementation's build
+  context, a client of every function its host hosts, its own and its
+  siblings' included, and the evidence of every actor its host hosts
+  (`Actor.Available`), whether the function is registered or not. A
+  service only its caller provides is not there. A call without a key
+  runs in its caller's fiber and keeps its caller's services (ticket
+  297, decision 1063);
+- a call one per key that the run makes itself, while it runs, with
+  its own function and key (from its own code, or a fiber it forked;
+  directly, or through `ShemProvider.remote`, which goes through the
+  same table on every provider), would attach to itself and wait for
+  ever: it ends at once instead, `Unavailable` with reason `CallCycle`,
+  `ran: true`, its `chain` naming the run and back to it, and the run
+  goes on (ticket 283). A run that another run called is its own run
+  here, not its caller's. A cycle
+  through other parties (a run calling another function, or an actor,
+  that calls it back with its key) is not detected, on any provider,
+  and waits. No call carries the runs it is made inside, and carrying
+  them on every provider's wire is a cost decision 800 weighs against;
+  detecting it only where one provider sees the whole chain would make
+  providers differ, which decision 391 counts as a bug;
 - within the window, the same key after the end hears the kept elements
   and end, and nothing runs again; an end over `endBytes` is kept as
   "ran", and hears `Unavailable` with reason `Unconfirmed`;
@@ -812,7 +835,7 @@ save, nothing is sent, and the request waits for the next restart, so
 two runs never share a number (ticket 170). Without a key you give, a
 function call runs every time, as before; so does a call an
 implementation makes under its own key. A call through the table runs
-on its provider, with its caller's services beside its own.
+on its provider, with its host's services, never its caller's (above).
 
 `TestRuntime` keeps the law too: a key given to `invoke`, or by Effect
 code through `messageClient` (`Idempotency.withIdempotencyKey`), makes
@@ -1470,6 +1493,8 @@ tagged union, `UnavailableReason`:
 | `Exhausted` | the provider's pool is all in use (`resource`, `limit`) |
 | `Deploying` | a deploy across Shem's protocol (`retryAfter`, seconds) |
 | `RunUnended` | a run asked to stop still holds what it needs (`detail`) |
+| `BackpressureCycle` | a cycle of waits for room on streams (`chain`) |
+| `CallCycle` | a run's call one per key with its own key (`chain`) |
 
 Its `ran` says whether the call had begun. It is `false` only where the
 code proves the callee did nothing of the call, because it was refused
@@ -1772,7 +1797,12 @@ ends as interrupted, in one report on every provider: `<function>: a
 defect; its call ends interrupted: <defect>`, or `<actor>/<key>
 <method>: ...` for an actor (decision 636). A provider's own sink hears
 that report as `executeCall` gives it, and adds nothing to it (ticket
-173). What a streaming call's caller holds unread is bounded the same
+173). A provider with a table of calls by key runs each kept run from
+Effect code through `keptRun(f, hosted, actors)` from `shem/provider`,
+`hosted` every function it hosts (its `hostFunctions`) and `actors` every
+actor it hosts (its `hostActors`), so the run has its host's services and
+never a caller's (ticket 297). What a streaming call's
+caller holds unread is bounded the same
 way on memory, SQLite, Cloudflare, Effect Cluster and Golem
 (`internal/bounds.ts`, see Clients). A timer or a triggered call never
 ends before its time on any provider: a fractional time is rounded up to

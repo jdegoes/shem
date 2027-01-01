@@ -2795,6 +2795,28 @@
                 "detail"
               ],
               "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "CallCycle"
+                  ]
+                },
+                "chain": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "_tag",
+                "chain"
+              ],
+              "additionalProperties": true
             }
           ]
         },

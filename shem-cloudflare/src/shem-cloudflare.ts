@@ -53,7 +53,7 @@ import type { InOrder } from "shem/internal/heard"
 import type { InvocationPort } from "shem/internal/forms"
 import type { ActorDefinitionBase, ActorId, ActorImpl, AnyActorImpl, Address, CallInput, FunctionService, HostSnapshot, WireExit, ActorsRequired, ActorTypesCalled, DeclaredRequirements, Relabelled, HostedTogether, TwiceHosted, HostOptions, Transport, Wire } from "shem/provider"
 import type { Provider } from "shem/internal/launch"
-import { isKey, listed, pageFrom } from "shem/provider"
+import { isKey, keptRun, listed, pageFrom } from "shem/provider"
 import { SHEM_KEY } from "shem/provider"
 import { inspectedOf } from "shem/provider"
 import { endOf, eventLine, eventLog, EVENT_WIRES } from "shem/provider"
@@ -2360,8 +2360,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         // (its own caller gone, the run going on for the calls attached to it)
         if (!keyRun.firstGone) await entry.answer!(w)
       }
+      // (a kept run, from Effect code, scope "": with its host's services, never a caller's, decision 1063: its build
+      // context and a client of every function this object built, \`implementations\`; an object hosts no actor, so a
+      // function reaches one through its own Layer, \`ShemProvider.remote\`. Before, its build context only: its own and
+      // its siblings' clients were not found, CF-FT14)
+      const run = Option.isSome(svc) && wire.scope === "" ? keptRun(svc.value, this.implementations.values()) : Option.getOrUndefined(svc)
       entry.fiber = Effect.runFork(Effect.flatMap(
-        Effect.exit(Effect.provideService(executeCall(Option.getOrUndefined(svc), wire, (w) => Effect.promise(() => answer(w)), (m) => { console.error(m) }, entry.feed), CurrentRun, { lost })),
+        Effect.exit(Effect.provideService(executeCall(run, wire, (w) => Effect.promise(() => answer(w)), (m) => { console.error(m) }, entry.feed), CurrentRun, { lost })),
         // its end delivered: forgotten (not when its answer could not be delivered: kept, it runs again from the alarm)
         (exit) => Effect.promise(async () => {
           if (!current()) return

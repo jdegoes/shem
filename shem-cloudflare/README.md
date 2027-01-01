@@ -575,8 +575,13 @@ forgotten), goes one at a time, each a write. Runs go on side by side
 between those steps (`serial` is a chain of steps, and a run is a fiber
 outside it), but share the object's one thread, memory and request
 rate. Calls without a key keep an object each, and an actor's calls go
-to its own function object.
-`test/function-table.mjs`, CF-FT1 to CF-FT13 (no CF-FT8: a call's runs
+to its own function object. A kept run (scope "") runs through core's
+`keptRun` with a client of every function its object built
+(`implementations`), so it has its host's services, never its caller's
+(decision 1063); an object hosts no actor, so a function reaches one
+through its own Layer. Before, it had its build context only, and its
+own client was not found.
+`test/function-table.mjs`, CF-FT1 to CF-FT14 (no CF-FT8: a call's runs
 are numbered in storage before each begins), and its mutants
 `test/function-table-mutants.mjs` (the installed core's `executeCall`
 report among them).
