@@ -45,3 +45,14 @@ phase. The table is in ticket 113's log.
 No statement of a Cluster file's writing connection waits on the main
 thread, checked as above, with Cluster's npm test and properties
 passing.
+
+## Log
+
+- 2027-01-01: takes over from ticket 113 (closed) the known-fail
+  entries "Error: database is locked" of ticket27, ticket27-end,
+  ticket28 and ticket31 (`/Users/john/.tmp/t141-tools/cluster-known-fail.txt`,
+  decision 867), by their words only. A statement asked synchronously of
+  the worker while a commit of this process is in flight is refused at
+  once with those words (`inFlight` in `src/shem-cluster.ts`), which
+  statements made async would not be: inference, not traced for these
+  files.

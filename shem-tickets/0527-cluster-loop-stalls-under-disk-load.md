@@ -38,3 +38,16 @@ cause of failures seen only under the suite's load.
 ## Done when
 
 The call is named with its profile, and fixed or filed with its owner.
+
+## Log
+
+- 2027-01-01: takes over from ticket 113 (closed) the known-fail
+  entries for the event loop's stalls
+  (`/Users/john/.tmp/t141-tools/cluster-known-fail.txt`, decision 867),
+  by their words only: lock-ops's LO7 ("shard N answered gone N ms into
+  the queued work"), sqlite-one-writer's SQ1, SQ2 and SQ4, and
+  store-busy's SB-3 and SB-4. That their cause is this ticket's stall is
+  inference, not measured: ticket 310's Cluster npm test had SB-4's
+  "the write of no shard was refused 6166 ms after the lock was taken,
+  not at the lease (6000 ms)", 166 ms late, as a stalled loop makes a
+  timer late. This ticket's profile is to say.
