@@ -6,7 +6,8 @@ import { assert, describe, it } from "@effect/vitest"
 import { execFileSync } from "node:child_process"
 import { Schema } from "effect"
 import { copy } from "../../src/core/copy.ts"
-import { answerSchemaOf, confirmWordOf, Dialog, dialogFor, targetOf, Write } from "../../src/core/dialogs.ts"
+import { frameOf } from "../../src/core/dialog-frame.ts"
+import { answerSchemaOf, confirmWordOf, Dialog, dialogFor, interruptDialogFor, targetOf, Write } from "../../src/core/dialogs.ts"
 import type { ActorDetail, ConnectionInfo } from "../../src/core/domain.ts"
 import { connections, coverage, details, enumerate, writes } from "./generators.ts"
 
@@ -137,6 +138,24 @@ describe("dialogs as data: each write's dialog, chosen by the core", () => {
       assert.strictEqual(d.answer, copy.dialogs.answer[kind])
       for (const r of d.rows) assert.include(Object.values(copy.dialogs.rows), r.label)
       assert.isDefined(answerSchemaOf(write))
+    }
+  })
+
+  it("a dialog says it cannot be undone exactly where its undoable field is false, and the frame draws both (#517)", () => {
+    // (decision 1262: the copy and the first-focus rule read one field, so what a dialog says and where it puts the
+    //  focus cannot drift apart)
+    const says = (d: Dialog) => [d.title, ...d.rows.map((r) => `${r.label} ${r.value}`), ...d.notes].some((t) => /cannot be undone/i.test(t))
+    const interrupts = [...new Set(all.map((c) => c.connection))].map((connection) =>
+      interruptDialogFor({ type: "support", key: "s-1", prompts: ["p-1"], tools: [], spend: "not served" }, { connection }))
+    const dialogs = [...all.map(({ write, connection, actor }) => dialogFor(write, { connection, actor })), ...interrupts]
+    const wrong = dialogs.filter((d) => says(d) === d.undoable).map((d) => `${d.title}: says ${says(d) ? "" : "not "}that it cannot be undone, undoable ${d.undoable}`)
+    assert.deepStrictEqual(wrong, [])
+    assert.isTrue(dialogs.some((d) => !d.undoable) && dialogs.some((d) => d.undoable), "both kinds are drawn")
+    for (const d of interrupts) {
+      assert.isFalse(d.undoable, "Interrupt stops what is in flight")
+      const frame = frameOf({ write: d.write, connection: all[0]!.connection, readAt: null, now: 0, names: d.names })
+      assert.isFalse(frame.dialog.undoable, "the frame keeps the named dialog's field")
+      assert.isTrue(says(frame.dialog), "and its sentence")
     }
   })
 })

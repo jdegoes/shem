@@ -47,9 +47,12 @@ export const Dialog = Schema.Struct({
   command: Schema.String,
   /** What the write answers, as its command prints it. */
   answer: Schema.String,
-  /** What a dialog names beyond its write (ticket 207's Interrupt: its prompts, spend and tool calls): the frame
-   *  draws this title, these rows and notes in place of its write's own. */
-  names: Schema.optional(Schema.Struct({ title: Schema.String, rows: Schema.Array(DialogRow), notes: Schema.Array(Schema.String) }))
+  /** Whether what the write does can be undone (decision 1262). Where it cannot, the notes say so
+   *  (`copy.dialogs.notes.cannotUndo`), and the dialog never opens with the focus on its Run. */
+  undoable: Schema.Boolean,
+  /** What a dialog names beyond its write (ticket 207's Interrupt: its prompts, spend and tool calls, and that it
+   *  cannot be undone): the frame draws this title, these rows and notes in place of its write's own. */
+  names: Schema.optional(Schema.Struct({ title: Schema.String, rows: Schema.Array(DialogRow), notes: Schema.Array(Schema.String), undoable: Schema.Boolean }))
 })
 export type Dialog = typeof Dialog.Type
 
@@ -156,11 +159,14 @@ export const dialogFor = (write: Write, context: DialogContext): Dialog => {
     { label: D.buttons.close, action: "close" as const, focused: guard !== null || confirm !== null },
     ...(guard === null ? [{ label: D.buttons[kind], action: "run" as const, focused: confirm === null }] : [])
   ]
+  // (a cancel stops a call or drops a timed one: neither can be undone, decision 1262)
+  const undoable = Write.match(write, { Create: () => true, Call: () => true, Submit: () => true, Cancel: () => false, CancelTimer: () => false })
   return {
     write,
     title,
     rows,
-    notes: [D.notes[kind], ...(production ? [D.notes.production(context.connection.name)] : [])],
+    notes: [D.notes[kind], ...(undoable ? [] : [D.notes.cannotUndo]), ...(production ? [D.notes.production(context.connection.name)] : [])],
+    undoable,
     guard,
     confirm,
     buttons,
@@ -194,7 +200,8 @@ export const interruptDialogFor = (p: PromptInterrupt, context: DialogContext): 
     { label: copy.tabs207.dialog.spend, value: p.spend },
     ...(p.tools.length === 0 ? [{ label: copy.tabs207.dialog.tool, value: copy.tabs207.dialog.none }] : p.tools.map((t) => ({ label: copy.tabs207.dialog.tool, value: t })))
   ]
-  const names = { title: copy.tabs207.dialog.title(p.type, p.key), rows, notes: [copy.tabs207.dialog.note, ...base.notes.slice(1)] }
+  // (stopping the prompts in flight cannot be undone: decision 1262)
+  const names = { title: copy.tabs207.dialog.title(p.type, p.key), rows, notes: [copy.tabs207.dialog.note, copy.dialogs.notes.cannotUndo, ...base.notes.slice(1)], undoable: false }
   return { ...base, ...names, names }
 }
 

@@ -1,0 +1,21 @@
+[run] changed since origin/main (merge base 26a56c4e4): 7 files
+[run] changed: 3 files of the console changed: src/web/dialog-view.ts, test/system/web/dialog-reason.walk.ts, test/unit/decision-numbers.test.ts
+[run] changed: the web console's process changed: every test that spawns it (test/fixture/console.ts) is related too
+[run] changed: runs unit: vitest relates 27 unit files (test/unit/actor-detail.test.ts, test/unit/actors-list.test.ts, test/unit/connect.test.ts, test/unit/cost-notice.test.ts, test/unit/decision-numbers.test.ts, test/unit/deploys-web.test.ts, test/unit/events.test.ts, test/unit/first-slice-detail.test.ts, test/unit/first-slice-list.test.ts, test/unit/first-slice-tail.test.ts, test/unit/generators.test.ts, test/unit/harness.test.ts, test/unit/invocations.test.ts, test/unit/invoke-web.test.ts, test/unit/key-hints.test.ts, test/unit/live-data.test.ts, test/unit/tui/actor-detail-fallback.play.ts, test/unit/tui/actors.play.ts, test/unit/tui/components.play.ts, test/unit/tui/first-slice.play.ts, test/unit/tui/frame.play.ts, test/unit/tui/harness.play.ts, test/unit/tui/host.play.ts, test/unit/tui/invoke.play.ts, test/unit/tui/keys.play.ts, test/unit/tui/overview.play.ts, test/unit/tui/untrusted.play.ts)
+[run] changed: runs integration: vitest relates 16 integration files (test/integration/actor-detail.test.ts, test/integration/actors-list.test.ts, test/integration/deploys.test.ts, test/integration/events.test.ts, test/integration/first-slice.test.ts, test/integration/frame.test.ts, test/integration/harness.test.ts, test/integration/invocations.test.ts, test/integration/invoke-cloudflare.test.ts, test/integration/invoke.test.ts, test/integration/live-data.test.ts, test/integration/loading.test.ts, test/integration/overview.test.ts, test/integration/planted-leak.test.ts, test/integration/query.test.ts, test/integration/walk-start.test.ts)
+[run] changed: runs web: vitest relates 29 web files (test/system/web/actor-detail.walk.ts, test/system/web/actors-counts-shop.walk.ts, test/system/web/actors-list.walk.ts, test/system/web/backend.walk.ts, test/system/web/connect.walk.ts, test/system/web/core-live-data.walk.ts, test/system/web/core-query.walk.ts, test/system/web/core-routes.walk.ts, test/system/web/deploys.walk.ts, test/system/web/detail-fit.walk.ts, test/system/web/dialog-frame.walk.ts, test/system/web/dialog-reason.walk.ts, test/system/web/events-shop.walk.ts, test/system/web/events.walk.ts, test/system/web/first-slice.walk.ts, test/system/web/fixture.walk.ts, test/system/web/frame.walk.ts, test/system/web/harness.walk.ts, test/system/web/invocations-layout.walk.ts, test/system/web/invocations.walk.ts, test/system/web/invoke.walk.ts, test/system/web/key-hints.walk.ts, test/system/web/loading.walk.ts, test/system/web/overview.walk.ts, test/system/web/reach.walk.ts, test/system/web/shop.walk.ts, test/system/web/status-settled.walk.ts, test/system/web/table-heads-shop.walk.ts, test/system/web/walk.walk.ts)
+[run] changed: runs parity: src/web/dialog-view.ts is what parity compares
+[run] changed: skips tui: no tui test reaches the change
+[run] changed: skips acceptance: no acceptance test reaches the change
+[run] waiting for the test lock: pid 8496 holds it (properties of shem-console), queued first come, first served
+[run] build: started (pid 87595)
+[run] build: passed in 11 s
+[run] unit: started (pid 89582)
+[run] unit: passed in 3 s
+[run] integration: started (pid 89991)
+[run] integration: passed in 30 s
+[run] web: started (pid 96818)
+[run] web: passed in 180 s
+[run] parity: started (pid 40178)
+[run] parity: passed in 57 s
+[run] every tier chosen passed: unit, integration, web, parity

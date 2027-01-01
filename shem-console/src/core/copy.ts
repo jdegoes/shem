@@ -168,7 +168,7 @@ export const copy = {
     dialog: {
       title: (type: string, key: string) => `Interrupt the prompts running on ${type} ${key}`,
       prompt: "Prompt", spend: "Spend", tool: "Running tool call", none: "none",
-      note: "Every prompt running on it stops: each ends with what it has so far. It cannot be undone."
+      note: "Every prompt running on it stops: each ends with what it has so far."
     }
   },
   live: { live: mark("live"), paused: mark("tailPaused") },
@@ -403,6 +403,8 @@ export const copy = {
       submit: "Sends the call and answers its receipt at once, without waiting for it to end.",
       cancel: "Interrupts the call if it is still running; a call that has ended is left as it ended.",
       cancelTimer: "Drops the timed call before it fires; one that has fired is left alone.",
+      /** A write that cannot be undone (`Dialog.undoable` false, decision 1262). */
+      cannotUndo: "It cannot be undone.",
       production: (name: string) => `${name} is production.`
     },
     answer: {
