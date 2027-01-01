@@ -59,7 +59,8 @@ Invocations tab (ticket 497) on main 289f26425 at 1280 and 760.
 7. A selected toggle reads as selected: filled, or dark text, never
    paler than the unselected one.
 8. A card's caption goes under its title when the two do not fit on
-   one line, and the title does not wrap beside it.
+   one line. The title may wrap; the caption never sits beside a
+   wrapped title.
 
 ## Done when
 
@@ -73,7 +74,9 @@ Invocations tab (ticket 497) on main 289f26425 at 1280 and 760.
   - the answer line holds no actor key;
   - the selected toggle's text contrast is at least the unselected
     one's;
-  - at 760 the Sequence card's title is one line.
+  - at 760, where a card's title wraps, its caption's box starts below
+    the title's box, not beside it (the title is never truncated to
+    fit).
 - Each check fails first, on main, before the fix.
 - The web tier, unit and parity pass (decision 1126: src/web).
 
@@ -85,3 +88,6 @@ Invocations tab (ticket 497) on main 289f26425 at 1280 and 760.
   coordinator's drive of 461 on main 49f8d7d5d. None blocks 461.
 - 2027-01-01: items 7 and 8 added by the console lead from the
   coordinator's drive of 497 on main 289f26425. Neither blocks 497.
+- 2027-01-01: item 8's check corrected by the coordinator: it checks
+  the caption's place, not that the title is one line, so no fix
+  truncates a long title.
