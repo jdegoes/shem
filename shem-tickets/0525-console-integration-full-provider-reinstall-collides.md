@@ -148,3 +148,10 @@ installing the same provider.
   147 s, tui 104 s, parity 36 s, acceptance 0 s. The properties runs
   stand, since 347 reaches none of the Cluster or Cloudflare fixtures.
   `rerun-347.log.gz`.
+- 2027-01-01: CI, added by the console lead (decision 1203): the first
+  green console run after this landing is run 53188815595 on Shem
+  84fd0a3 (main c4a0a0436, which has this landing), with all 8 jobs
+  green, Intel properties included. It was held while the two red Intel
+  Firefox runs (7c2c76a, 938d2ec) were looked into. Those reds came on
+  code that this run later passed, so they are intermittent and tracked
+  in ticket 549, not caused by this landing.

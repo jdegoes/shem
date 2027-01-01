@@ -154,3 +154,10 @@ Invocations tab (ticket 497) on main 289f26425 at 1280 and 760.
 
   `evidence/ticket-458/changed.runner.txt` and
   `properties.runner.txt`. Closed.
+- 2027-01-01: CI, added by the console lead (decision 1203): the first
+  green console run after this landing is run 53188815595 on Shem
+  84fd0a3 (main c4a0a0436, which has this landing), with all 8 jobs
+  green, Intel properties included. It was held while the two red Intel
+  Firefox runs (7c2c76a, 938d2ec) were looked into. Those reds came on
+  code that this run later passed, so they are intermittent and tracked
+  in ticket 549, not caused by this landing.

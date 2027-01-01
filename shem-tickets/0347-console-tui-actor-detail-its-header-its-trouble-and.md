@@ -139,3 +139,10 @@ opens actors the same way".
   `--properties --changed origin/main` (pid 62887) exit 0: unit (full
   budgets), web timing, web on Firefox and WebKit, tui timing,
   integration (full), golem actor detail and web on Cluster passed.
+- 2027-01-01: CI, added by the console lead (decision 1203): the first
+  green console run after this landing is run 53188815595 on Shem
+  84fd0a3 (main c4a0a0436, which has this landing), with all 8 jobs
+  green, Intel properties included. It was held while the two red Intel
+  Firefox runs (7c2c76a, 938d2ec) were looked into. Those reds came on
+  code that this run later passed, so they are intermittent and tracked
+  in ticket 549, not caused by this landing.
