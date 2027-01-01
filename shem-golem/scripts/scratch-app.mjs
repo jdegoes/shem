@@ -23,10 +23,12 @@ const PACKAGE = treeDir.replace(/\/+$/, "")
 /** Whether `dir` is in a git work tree: the tree under test, never a copy (each made in a temp folder, no git). */
 const inTree = (dir) => spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: dir, encoding: "utf8" }).stdout?.trim() === "true"
 /** The folder a deploy run in `cwd` deploys from: a fresh copy of this package when the run has a scratch folder and
- *  `cwd` is this package in the tree under test, else `cwd` itself (a user's `npm run deploy`, or a copy already: a
- *  deploy check's, scripts/tree-copy.mjs, or a parallel run's clone). */
+ *  `cwd` is this package, in a git work tree or not (a mutant's private copy, core's runOnCopy, has no .git, and its
+ *  run is judged by its own tree: deployed in place, Golem's check wrote its managed files there, and tree-unwritten
+ *  named them, ticket 493), else `cwd` itself (a user's `npm run deploy`, or a copy already: a deploy check's,
+ *  scripts/tree-copy.mjs). A parallel run's clone, this package for its scripts, deploys from a copy too. */
 export const deployPlace = (cwd, env = process.env) => {
-  if (env[SCRATCH_ENV] === undefined || realpathSync(cwd) !== realpathSync(PACKAGE) || !inTree(cwd)) return cwd
+  if (env[SCRATCH_ENV] === undefined || realpathSync(cwd) !== realpathSync(PACKAGE)) return cwd
   mkdirSync(env[SCRATCH_ENV], { recursive: true })
   const copy = treeCopy(PACKAGE, undefined, env[SCRATCH_ENV])
   // (the package's build made current for the copy's path, so its deploy builds nothing again: Golem's build markers

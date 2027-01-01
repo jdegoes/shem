@@ -1320,7 +1320,12 @@ directory), and `scripts/deploy.mjs`, which every part's deploy goes
 through, deploys from a fresh copy of this package made there
 (`scripts/scratch-app.mjs`, with `scripts/tree-copy.mjs`'s copy and
 the build markers rewritten for its path, so it builds nothing again)
-whenever it runs in the tree under test. A copy whose `package.json`
+whenever it runs in this package, in a git work tree or not. A
+mutant's private copy (core's `runOnCopy`) has no `.git`; before
+ticket 493 its deploy ran in the copy itself, Golem's check wrote its
+managed files there, and every mutated part failed `tree-unwritten`
+as well (the gate's D5, with its mutant `copy-deploys-in-place`, now
+checks where such a copy deploys). A copy whose `package.json`
 or `package-lock.json` the deploy rewrote fails it.
 `golem generate-bridge` runs the check too. In a tree without the
 files it asks to write them and, non-interactive, fails (f318b,

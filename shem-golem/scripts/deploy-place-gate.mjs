@@ -20,8 +20,14 @@
 // folder again), `scratch-unset` (golem-server.mjs without the scratch folder), `place-gone` (a PLACES premise gone),
 // `bridge-in-package` (stream-paths.mjs generating its bridge in this package again), and `current-build-in-package`
 // (test.sh's old phase building the current code here again, ticket 487: D4).
+// - D5 (behaviour, not text; ticket 493): `deployPlace` run in a copy of this package with no .git (as core's
+//   runOnCopy makes for a mutant) and a scratch folder answers a fresh copy in that folder, never the package itself.
+//   Its mutant `copy-deploys-in-place` is the rule before ticket 493, a package outside a git work tree deployed in
+//   place, which D5 must refuse.
 //   node scripts/deploy-place-gate.mjs [--mutants]
-import { readdirSync, readFileSync, statSync } from "node:fs"
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -86,11 +92,29 @@ export const findings = (src) => {
   return wrong
 }
 
+/** D5: where `deployPlace` deploys a copy of this package that has no .git, its scratch-app.mjs as given (`scratchApp`,
+ *  this package's by default): why that is the package itself, or undefined. The copy holds this package's scripts/
+ *  alone, in `<tmp>/code/shem-golem`, with its siblings' folder beside it empty; removed after. */
+const d5 = (scratchApp = readFileSync(join(ROOT, "scripts", "scratch-app.mjs"), "utf8")) => {
+  const root = mkdtempSync(join(tmpdir(), "deploy-place-d5-"))
+  try {
+    const pkg = join(root, "code", "shem-golem"), scratch = join(root, "scratch")
+    mkdirSync(pkg, { recursive: true })
+    cpSync(join(ROOT, "scripts"), join(pkg, "scripts"), { recursive: true })
+    writeFileSync(join(pkg, "scripts", "scratch-app.mjs"), scratchApp)
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", `import { deployPlace } from ${JSON.stringify(join(pkg, "scripts", "scratch-app.mjs"))}; console.log(deployPlace(${JSON.stringify(pkg)}, { SHEM_GOLEM_SCRATCH_APP: ${JSON.stringify(scratch)} }))`], { cwd: pkg, encoding: "utf8", timeout: 60_000 })
+    if (r.status !== 0) return `deployPlace exited ${r.status}: ${String(r.stderr).slice(0, 300)}`
+    const place = (r.stdout.trim().split("\n").at(-1) ?? "").replace(/\/+$/, "")
+    return place.startsWith(`${scratch}/`) ? undefined : `a copy with no .git deploys from ${place}, not a fresh copy in its scratch folder (ticket 493)`
+  } finally { rmSync(root, { recursive: true, force: true }) }
+}
+
 const src = sources()
 const wrong = findings(src)
+{ const w = d5(); if (w !== undefined) wrong.push(`D5 ${w}`) }
 let failed = wrong.length > 0
 for (const w of wrong) console.log(`not ok - deploy-place-gate: ${w}`)
-if (!failed) console.log(`ok - deploy-place-gate: no script runs Golem's check in this package (${src.size} files; ${PLACES.length} places elsewhere, each with its premise)`)
+if (!failed) console.log(`ok - deploy-place-gate: no script runs Golem's check in this package (${src.size} files; ${PLACES.length} places elsewhere, each with its premise), and a copy with no .git deploys from a scratch copy (D5)`)
 if (process.argv.includes("--mutants")) {
   const edit = (file, f) => { const m = new Map(src); m.set(file, f(src.get(file))); return m }
   const q = "\""
@@ -111,5 +135,13 @@ if (process.argv.includes("--mutants")) {
     if (!same && w.some((x) => x.startsWith(want))) console.log(`ok - deploy-place-gate mutant ${name} caught: ${w.find((x) => x.startsWith(want)).slice(0, 140)}`)
     else { failed = true; console.log(`not ok - deploy-place-gate mutant ${name}: ${same ? "not applied" : `not caught (${w[0] ?? "no finding"})`}`) }
   }
+}
+if (process.argv.includes("--mutants")) {
+  // (D5's mutant: the rule before ticket 493, a package outside a git work tree deployed in place)
+  const text = readFileSync(join(ROOT, "scripts", "scratch-app.mjs"), "utf8")
+  const from = "realpathSync(cwd) !== realpathSync(PACKAGE)) return cwd"
+  const w = text.includes(from) ? d5(text.replace(from, "realpathSync(cwd) !== realpathSync(PACKAGE) || !inTree(cwd)) return cwd")) : "not applied"
+  if (w !== undefined && w !== "not applied") console.log(`ok - deploy-place-gate mutant copy-deploys-in-place caught: D5 ${w.slice(0, 140)}`)
+  else { failed = true; console.log(`not ok - deploy-place-gate mutant copy-deploys-in-place: ${w ?? "not caught"}`) }
 }
 process.exit(failed ? 1 : 0)
