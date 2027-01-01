@@ -4,8 +4,7 @@
 // starts it. The probe sees the method list; Invoke over the real client lists the counter's methods in their order;
 // the form's call answers as Shem keeps it, checked against the result schema; and `fail`, whose typed error is
 // `"nope"`, answers Shem's 422, which Invoke checks against the error schema. The package's copy of Shem is
-// reinstalled first, under its own lock.
-import { spawnSync } from "node:child_process"
+// reinstalled, and the package built, once in the run (test/fixture/providers.ts, ticket 525).
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -21,6 +20,7 @@ import { coreLayer } from "../../src/core/services.ts"
 import { Settings } from "../../src/core/settings.ts"
 import { WebInvoke } from "../../src/web/invoke-view.ts"
 import { overIo, settledIo } from "../fixture/settled.ts"
+import { providerReady } from "../fixture/providers.ts"
 import { PACKAGE, spawnTethered } from "../fixture/shem-dev.ts"
 import { settingsOf } from "../unit/harness.ts"
 
@@ -28,16 +28,11 @@ const FULL = process.env.SHEM_CONSOLE_FULL === "1"
 const CF = join(PACKAGE, "..", "shem-cloudflare")
 const APP = join(CF, "test", "cli-app.ts")
 const sleep = (ms: number) => new Promise((go) => setTimeout(go, ms))
-const npm = (script: string) => {
-  const r = spawnSync("npm", ["run", script, "--silent"], { cwd: CF, encoding: "utf8", env: process.env, maxBuffer: 64 * 1024 * 1024 })
-  if (r.status !== 0) throw new Error(`npm run ${script} in ${CF} exited ${r.status}:\n${r.stdout}\n${r.stderr}`)
-}
 
 describe.runIf(FULL)("Invoke on Cloudflare local (Miniflare, #461)", () => {
   let dir: string, url: string, key: string, server: ReturnType<typeof spawnTethered> | undefined, log = ""
   beforeAll(async () => {
-    npm("reinstall")
-    npm("build")
+    await providerReady("cloudflare", { built: true })
     dir = mkdtempSync(join(tmpdir(), "shem-console-invoke-cloudflare-"))
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "p", shem: { app: APP } }))
     const ports = join(dir, "ports.json")

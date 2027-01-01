@@ -13,6 +13,7 @@ import { startStub, type Stub, tableOf } from "../../fixture/capability-stub.ts"
 import { type ClusterApp, startCluster } from "../../fixture/cluster.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Firehose, startFirehose } from "../../fixture/firehose.ts"
+import { hookMs } from "../../fixture/providers.ts"
 import { startDev, type Dev } from "../../fixture/shem-dev.ts"
 import { startWalk, type Walk } from "./walk.ts"
 
@@ -32,7 +33,7 @@ beforeAll(async () => {
       ])
     }
   })
-}, 180_000)
+}, CLUSTER ? hookMs(180_000) : 180_000)
 afterAll(async () => { await web?.stop(); await cluster?.stop(); await golem?.close(); await hose?.close(); await dev?.stop() }, 60_000)
 
 const servers = () => ({ dev, web, stop: async () => {} })

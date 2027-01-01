@@ -22,6 +22,7 @@ import { settingsLayerAt } from "../../src/web/settings-client.ts"
 import { WebActorList } from "../../src/web/views.ts"
 import { startStub, type Stub, tableOf } from "../fixture/capability-stub.ts"
 import { type MiniflareApp, startMiniflare } from "../fixture/miniflare.ts"
+import { hookMs } from "../fixture/providers.ts"
 import { type Dev, startDev } from "../fixture/shem-dev.ts"
 import { overIo, settledIo } from "../fixture/settled.ts"
 import { readFull } from "../harness/read.ts"
@@ -193,7 +194,7 @@ describe.runIf(FULL)("the cost notice on Miniflare (code/shem-cloudflare's harne
   beforeAll(async () => {
     cf = await startMiniflare()
     behind = await start({ url: cf.url, types: cf.types, headers: { ...cf.headers }, port: 0, provider: "cloudflare", name: "miniflare" })
-  }, 180_000)
+  }, hookMs(180_000))
   afterAll(async () => { await behind?.close(); await cf?.stop() }, 60_000)
 
   it.live("the list asks before it reads, then lists the objects with one request a type", () =>

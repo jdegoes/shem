@@ -5,8 +5,7 @@
 // --provider cloudflare-local` of the package's CLI test app (inspection open on loopback, #413), and the sample
 // Worker with its inspection behind a token (code/shem-cloudflare/test/serve-inspected.mjs), on Miniflare. Golem is
 // test/golem/capabilities.test.ts, under #198's `npm run golem` and its guards. Each package's copy of Shem is
-// reinstalled first, under its own lock.
-import { spawnSync } from "node:child_process"
+// reinstalled, and the package built, once in the run (test/fixture/providers.ts, ticket 525).
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
@@ -15,17 +14,13 @@ import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import { Effect } from "effect"
 import { probe, stateOf } from "../../src/core/capabilities.ts"
 import { matches } from "../fixture/capability-map.ts"
+import { providerReady } from "../fixture/providers.ts"
 import { PACKAGE, spawnTethered } from "../fixture/shem-dev.ts"
 
 const FULL = process.env.SHEM_CONSOLE_FULL === "1"
 const CODE = join(PACKAGE, "..")
 const sleep = (ms: number) => new Promise((go) => setTimeout(go, ms))
 
-/** `npm run <script>` in a provider package, failing the setup with its output when it fails. */
-const npm = (dir: string, script: string) => {
-  const r = spawnSync("npm", ["run", script, "--silent"], { cwd: dir, encoding: "utf8", env: process.env, maxBuffer: 64 * 1024 * 1024 })
-  if (r.status !== 0) throw new Error(`npm run ${script} in ${dir} exited ${r.status}:\n${r.stdout}\n${r.stderr}`)
-}
 const freePort = () => new Promise<number>((go) => {
   const s = createServer()
   s.listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => go(p)) })
@@ -37,8 +32,7 @@ describe.runIf(FULL)("the capability map on Effect Cluster", () => {
   const token = `cluster-${process.pid}-${Date.now()}`
   let dir: string, url: string, server: ReturnType<typeof spawnTethered> | undefined, log = ""
   beforeAll(async () => {
-    npm(CLUSTER, "reinstall")
-    npm(CLUSTER, "build")
+    await providerReady("cluster", { built: true })
     dir = mkdtempSync(join(tmpdir(), "shem-console-cluster-"))
     const [port, http] = [await freePort(), await freePort()]
     url = `http://127.0.0.1:${http}`
@@ -77,8 +71,7 @@ describe.runIf(FULL)("the capability map on Cloudflare local (Miniflare)", () =>
   const APP = join(CF, "test", "cli-app.ts")
   let dir: string, url: string, server: ReturnType<typeof spawnTethered> | undefined, log = ""
   beforeAll(async () => {
-    npm(CF, "reinstall")
-    npm(CF, "build")
+    await providerReady("cloudflare", { built: true })
     dir = mkdtempSync(join(tmpdir(), "shem-console-cloudflare-"))
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "p", shem: { app: APP } }))
     const ports = join(dir, "ports.json")
@@ -111,7 +104,7 @@ describe.runIf(FULL)("the capability map on Cloudflare local, inspection on (Min
   const token = `cloudflare-${process.pid}-${Date.now()}`
   let url: string, server: ReturnType<typeof spawnTethered> | undefined, log = ""
   beforeAll(async () => {
-    npm(CF, "reinstall")
+    await providerReady("cloudflare")
     server = spawnTethered([join(CF, "test", "serve-inspected.mjs")], { cwd: CF, env: { ...process.env, SHEM_INSPECT_TOKEN: token } })
     server.child.stdout!.on("data", (b) => { log += b })
     server.child.stderr!.on("data", (b) => { log += b })

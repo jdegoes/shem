@@ -6,11 +6,11 @@
 // (spawnTethered, decision 944), so it dies with its owner; `stop` ends its process tree and removes the bundle.
 // Nothing leaves the machine. Cluster serves no events stream (`GET /?events` answers 501): what the Events screen's
 // polling fallback runs against.
-import { execFileSync } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { build } from "esbuild"
+import { providerReady } from "./providers.ts"
 import { PACKAGE, spawnTethered } from "./shem-dev.ts"
 
 export const CLUSTER = resolve(PACKAGE, "..", "shem-cluster")
@@ -26,8 +26,8 @@ export interface ClusterApp {
 }
 
 export const startCluster = async (counters = 3): Promise<ClusterApp> => {
-  // (shem-cluster's copy of ../shem made current, as its own tests run it; ../shem is built by the build tier)
-  execFileSync("npm", ["run", "reinstall", "--silent"], { cwd: CLUSTER, stdio: "pipe" })
+  // (shem-cluster's copy of ../shem made current, as its own tests run it, once in the run: ticket 525)
+  await providerReady("cluster")
   const dir = mkdtempSync(join(tmpdir(), "shem-console-cluster-"))
   const out = join(dir, "console-runner.mjs")
   // (a bundle of ESM that `require`s Node's builtins: give it a require)

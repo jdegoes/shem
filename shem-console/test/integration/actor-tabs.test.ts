@@ -27,6 +27,7 @@ import { settingsLayerAt } from "../../src/web/settings-client.ts"
 import { WebActorDetail } from "../../src/web/views.ts"
 import { startStub, type Stub, type Table, tableOf } from "../fixture/capability-stub.ts"
 import { type ClusterApp, startCluster } from "../fixture/cluster.ts"
+import { hookMs } from "../fixture/providers.ts"
 import { type Dev, orderKey, SHOP, startDev } from "../fixture/shem-dev.ts"
 import { overIo, settledIo } from "../fixture/settled.ts"
 import { printLogOnFailure } from "../fixture/vitest-log.ts"
@@ -178,7 +179,7 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs over shem dev
           const play = (yield* tabOf("timers", app.types[0]!, app.keys[0]!, "effect-cluster", app.url)) as unknown as Play
           yield* until(() => textOf(play.root), (t) => t.includes(T.timers.cluster), "the Cluster note")
         }).pipe(Effect.provide(layerThrough(on)))
-      }).pipe(Effect.scoped), 180_000)
+      }).pipe(Effect.scoped), hookMs(180_000))
   })
 
   describe("timer cancel", () => {

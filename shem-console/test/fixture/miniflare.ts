@@ -4,7 +4,6 @@
 // actor is a Durable Object; `GET /<actor>` lists the namespace's objects through the account API and asks every one
 // which actor it holds, behind the inspection gate (a bearer token here): the cost the console's notice counts
 // (src/core/cost.ts). A loopback HTTP server hands each request to the Worker, so the console reaches it by URL.
-import { execFileSync } from "node:child_process"
 import { mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { createServer, type IncomingMessage } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -13,6 +12,7 @@ import { join, resolve } from "node:path"
 import { Readable } from "node:stream"
 import { pathToFileURL } from "node:url"
 import { build } from "esbuild"
+import { providerReady } from "./providers.ts"
 import { PACKAGE } from "./shem-dev.ts"
 
 export const CLOUDFLARE = resolve(PACKAGE, "..", "shem-cloudflare")
@@ -46,8 +46,8 @@ const bodyOf = (req: IncomingMessage) => new Promise<Buffer>((done) => {
 })
 
 export const startMiniflare = async (counters = 3): Promise<MiniflareApp> => {
-  // (shem-cloudflare's copy of ../shem made current, as its own tests run it; ../shem is built by the build tier)
-  execFileSync("npm", ["run", "reinstall", "--silent"], { cwd: CLOUDFLARE, stdio: "pipe" })
+  // (shem-cloudflare's copy of ../shem made current, as its own tests run it, once in the run: ticket 525)
+  await providerReady("cloudflare")
   const { Miniflare } = await import(pathToFileURL(join(CLOUDFLARE, "test", "miniflare-temp.mjs")).href) as { Miniflare: new (o: unknown) => any }
   const dir = mkdtempSync(join(tmpdir(), "shem-console-mf-"))
   const out = join(dir, "worker.mjs")

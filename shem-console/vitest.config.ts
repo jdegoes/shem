@@ -22,18 +22,21 @@ const full = process.env.SHEM_CONSOLE_FULL === "1"
 const workers = (n: number) =>
   process.env.SHEM_CONSOLE_WORKERS !== undefined ? Number(process.env.SHEM_CONSOLE_WORKERS) : Math.max(1, Math.min(n, Math.floor(availableParallelism() / 2)))
 const setupFiles = ["test/fixture/no-keep-alive.ts"]
+// One install of each provider's copy of Shem per run (ticket 525): the run's folder of claims, for the projects whose
+// files start provider servers (test/fixture/providers.ts)
+const globalSetup = ["test/fixture/providers-setup.ts"]
 
 export default defineConfig({
   test: {
     projects: [
       { test: { name: "unit", include: ["test/unit/**/*.test.ts", "test/unit/tui/**/*.play.ts"], testTimeout: full ? 600_000 : 60_000 } },
-      { test: { name: "integration", include: ["test/integration/**/*.test.ts"], testTimeout: 120_000, hookTimeout: 120_000, maxWorkers: workers(8), setupFiles } },
+      { test: { name: "integration", include: ["test/integration/**/*.test.ts"], testTimeout: 120_000, hookTimeout: 120_000, maxWorkers: workers(8), setupFiles, globalSetup } },
       {
         test: {
           name: "web",
           include: ["test/system/web/**/*.walk.ts"],
           exclude: full ? [] : ["test/system/web/**/*-timing.walk.ts"],
-          testTimeout: 180_000, hookTimeout: 120_000, setupFiles,
+          testTimeout: 180_000, hookTimeout: 120_000, setupFiles, globalSetup,
           ...(full ? { fileParallelism: false } : { maxWorkers: workers(6) })
         }
       },
