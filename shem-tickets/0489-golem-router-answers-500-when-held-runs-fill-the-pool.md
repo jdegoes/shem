@@ -101,3 +101,18 @@ never answers 500.
   This is a third path to a router 500, separate from the Failed agent
   (part 1) and the element send. It is read from the server log before
   anything is decided about it.
+- 2027-01-01: the trap read (F4's tree at 9981069f6, control and
+  `unsafe-start-unrecorded`, one take of the suite lock, 08:06 to
+  08:14) answers the question of whose trap it is: Golem's. In the
+  control, GFT14 deleted `ShemFunction("w-3-5-0")` at 13:09:28.957Z.
+  At 13:09:29.011 the note actor `ShemHbnote(...-14-go)` failed in its
+  `deliver`, completing that worker's promise. Its `lastError` is a
+  trap in the `complete_promise` host call (the guest's
+  `js_complete_promise` binding) with "Worker not found" for the
+  deleted owner. The note actor stays Failed. That is a host call that
+  traps, the case set aside as Golem's. The report is G43 in John's
+  package (extended with this case) and the TODO is ticket 502. So
+  there is no guest entry-point catch part: no catch in the guest is
+  below the host call. This ticket's remaining parts are the ones
+  already planned: the Failed-agent guard (part 1) and the element
+  path's mutant.
