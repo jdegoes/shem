@@ -9,7 +9,12 @@
  *
  * Handshakes, not times: the handler has taken all it will take once what its caller has read (`~read/`) no longer
  * changes while every fiber and the event loop run; a turn waits once the provider keeps a wire waiting for room
- * (`testing.parked`), or is applied once the tally its turns add to says so.
+ * (`testing.parked`), or is applied once the tally's handler computes its new total (`latest`). The check makes no
+ * call while it waits, and has no bound of its own: it is judged by progress. Each stage, and each change in what the
+ * handler read, what waits and the tally, is printed (`# HB-CH1 ...`), so the runner's hang deadline, on silence, is
+ * the bound on a stage that makes no progress. Until ticket 308 it asked the tally's `total` in a loop, and each call,
+ * made from the HTTP call's own process, went to the wire ahead of the element the client sent; one after another on a
+ * loaded machine they held the element back past the check's fixed 2 minutes, in every full run.
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -27,16 +32,18 @@ import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
-  const exit = yield* Effect.exit(Effect.timeout(body, "120 seconds"))
+  const exit = yield* Effect.exit(body)
   if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
 })
 
+let latest = 0
 const Tally = Actor.define("hbtallych", { methods: { add: { argument: { by: Schema.Number } }, total: { result: Schema.Number } } })
 const tally = Actor.implement(Tally)({
   state: Schema.Number,
   on: { start: () => ({ state: 0 }) },
-  methods: { add: ({ state, argument }) => ({ state: state + argument.by }), total: ({ state, succeed }) => [succeed(state)] }
+  // (each turn's new total, told as it is computed: the check waits on it, making no call, ticket 308)
+  methods: { add: ({ state, argument }) => { latest = state + argument.by; return { state: latest } }, total: ({ state, succeed }) => [succeed(state)] }
 })
 /** `pour`: `first` elements of `size` characters at its start, then `count` more of one for each `{ count }` it
  *  receives; each turn adds what it answered to the tally. */
@@ -74,7 +81,19 @@ await Effect.runPromise(Effect.gen(function* () {
         if (read() === was) return
       }
     })
-    const applied = (n: number) => Effect.gen(function* () { for (;;) { const t = yield* total; if (t === n) return; yield* Effect.yieldNow } })
+    const t0 = performance.now()
+    const note = (stage: string) => Effect.sync(() => console.log(`# HB-CH1 ${stage} at ${Math.round(performance.now() - t0)} ms: the handler read ${read()}, parked ${parked()}`))
+    // (a turn applied, by the total its handler computed: no call of `total` while the check waits. Its calls, the
+    // HTTP call's own process's, went to the wire ahead of the element the client sent, and, one after another under
+    // load, delayed it past the check's 2 minutes, ticket 308)
+    // (each change in what the handler read, what waits and the tally, printed: the progress the runner hears)
+    let was = ""
+    const step = Effect.gen(function* () {
+      const now = `the handler read ${read()}, parked ${parked()}, the tally ${latest}`
+      if (now !== was) { was = now; console.log(`# HB-CH1 ${Math.round(performance.now() - t0)} ms: ${now}`) }
+      yield* Effect.promise(() => new Promise((r) => setImmediate(r)))
+    })
+    const applied = (n: number) => Effect.gen(function* () { while (latest !== n) yield* step })
     // the call: its request's body streams the elements sent; its answer is not read (paused) until told
     let response: IncomingMessage | undefined
     const req = httpRequest({ host: "127.0.0.1", port: base + 1, method: "POST", path: "/hbtapch/arg%3A/pour", headers: { "content-type": "application/x-ndjson" } })
@@ -82,14 +101,20 @@ await Effect.runPromise(Effect.gen(function* () {
     const answered = new Promise<IncomingMessage>((resolve, reject) => { req.on("response", (r) => { r.pause(); response = r; resolve(r) }); req.on("error", reject) })
     req.write(JSON.stringify({ argument: { first: FIRST, size: SIZE } }) + "\n")
     yield* Effect.promise(() => answered)
+    yield* note("answered")
     yield* applied(FIRST)   // (a turn of 40,000,000 characters, admitted whole where nothing is held)
+    yield* note(`the first turn applied`)
     yield* quiet
+    yield* note("quiet")
     req.write(JSON.stringify({ element: { count: 1 } }) + "\n")
     // (either it waits, or it is applied)
-    for (;;) { if (parked() > 0 || (yield* total) === FIRST + 1) break; yield* Effect.promise(() => new Promise((r) => setImmediate(r))) }
+    while (parked() === 0 && latest !== FIRST + 1) yield* step
     assert.equal(parked(), 1, `the turn waits while the client reads nothing (the handler read ${read()} of ${FIRST})`)
+    yield* note("the turn waits")
     response!.resume()   // (the client reads everything)
     yield* applied(FIRST + 1)
+    yield* note("the turn applied")
+    assert.equal(yield* total, FIRST + 1, "the tally's total, asked once the turn was applied")
   })))
 }))
 rmSync(dir, { recursive: true, force: true })

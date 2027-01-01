@@ -1286,7 +1286,11 @@ caller that goes away letting the actor go at once (HB-C3 to HB-C6, each
 of which timed out before). `test/held-bound-http.ts` (HB-CH1): a client
 of the HTTP port that does not read holds an actor's turn back, and
 lets it go on as it reads; it failed while the port wrote each chunk at
-once.
+once. It waits on the tally's handler and the provider's own account of
+what waits, making no call, and is judged by progress, each change
+printed, not by a fixed bound: asking the tally in a loop, its calls
+went to the wire ahead of the client's element and held it back past 2
+minutes in every full run (ticket 308, decision 1096).
 
 ## What a callee holds of its input
 
