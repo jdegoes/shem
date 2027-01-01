@@ -1,0 +1,29 @@
+[run] waiting for the test lock: pid 59608 holds it (properties of shem-console), queued first come, first served
+[run] build: started (pid 69311)
+[shem-build] /private/tmp/claude-501/s/742072574082/scratchpad/console-web-detail/code/shem: dist/ is current
+
+> shem-console@0.1.0 reinstall
+> node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf "${npm_config_local_prefix:?}/node_modules/shem" && npm install --silent'
+
+[run] build: passed in 25 s
+[run] integration: started (pid 72443)
+[run] integration 1 of 10: passed in 186 s, /private/tmp/claude-501/s/742072574082/scratchpad/t486-load-old/integration/run-1.log
+[run] integration: started (pid 4603)
+[run] integration 2 of 10: passed in 183 s, /private/tmp/claude-501/s/742072574082/scratchpad/t486-load-old/integration/run-2.log
+[run] integration: started (pid 37290)
+[run] integration 3 of 10: passed in 194 s, /private/tmp/claude-501/s/742072574082/scratchpad/t486-load-old/integration/run-3.log
+[run] integration: started (pid 75718)
+[run] integration 4 of 10: passed in 232 s, /private/tmp/claude-501/s/742072574082/scratchpad/t486-load-old/integration/run-4.log
+[run] integration: started (pid 20857)
+[run] integration 5 of 10: passed in 185 s, /private/tmp/claude-501/s/742072574082/scratchpad/t486-load-old/integration/run-5.log
+[run] integration: started (pid 56826)
+[run] integration 6 of 10: passed in 195 s, /private/tmp/claude-501/s/742072574082/scratchpad/t486-load-old/integration/run-6.log
+[run] integration: started (pid 94883)
+[run] integration 7 of 10: passed in 200 s, /private/tmp/claude-501/s/742072574082/scratchpad/t486-load-old/integration/run-7.log
+[run] integration: started (pid 39300)
+[run] integration 8 of 10: passed in 231 s, /private/tmp/claude-501/s/742072574082/scratchpad/t486-load-old/integration/run-8.log
+[run] integration: started (pid 86332)
+[run] integration 9 of 10: passed in 202 s, /private/tmp/claude-501/s/742072574082/scratchpad/t486-load-old/integration/run-9.log
+[run] integration: started (pid 31221)
+[run] integration 10 of 10: failed (1) in 199 s, /private/tmp/claude-501/s/742072574082/scratchpad/t486-load-old/integration/run-10.log
+[run] repeat: 9 of 10 passed; failed: /private/tmp/claude-501/s/742072574082/scratchpad/t486-load-old/integration/run-10.log

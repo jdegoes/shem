@@ -4,7 +4,7 @@ title: "Console: the Events stream's resume after a drop drew none of the calls 
 state: open
 kind: test
 area: [console, tests]
-assignee: unassigned
+assignee: console-events-resume
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
@@ -64,3 +64,35 @@ drawn.
 - 2027-01-01: filed by ticket 438's agent from its integration repeat
   batch (run 7 of 10, 8 files at a time), run log
   `t438-repeat2/integration/run-7.log` in that agent's scratchpad.
+- 2027-01-01: taken by console-events-resume from main 46cb9848a.
+- 2027-01-01: the diagnostic, landed alone (console-events-diagnostic).
+  The wait names the half that did not hold: "no reconnect: N
+  connection(s), M before the drop", or "reconnected: …", with the
+  invokes drawn against those expected and the rows drawn. It leaves out
+  the stream's last event id, since the case asserts Last-Event-ID
+  separately once the wait ends.
+- 2027-01-01: a likely cause, shown but not yet caught in a real run.
+  The Events view mounts only the rows its viewport shows (`windowOf`,
+  `src/core/layout.ts`), newest first. The case counted the order's
+  invokes drawn and needed 3 more. Once the tail outgrows the window,
+  each new row pushes an old one out, so the drawn count holds still
+  even as the calls arrive. Under load, the first wires' loop makes many
+  calls before the first draw, which could fill the window. Run 7's
+  drawn rows were all the order's own. A planted full window (a
+  20-row viewport and 20 more calls) failed the old count with run 7's
+  shape: "reconnected: 1 new connection(s); invokes drawn: 6, expected
+  at least 9 (6 before the drop, 3 made while down), 12 rows drawn".
+  The fix counts the calls made while down by handle: invokes of the
+  order whose handle was not drawn before the drop. Each call's handle
+  is its own: `fresh()` (`code/shem/src/shem/Idempotency.ts`) derives
+  it from the time, a random number and a counter incremented per call.
+  With the fix, `events.test.ts` passed 5 of 5. It stays unlanded on
+  console-events-resume (30f872141) until a run catches the old
+  failure with the diagnostic in.
+- 2027-01-01: not reproduced under load. An unthrottled batch of 10
+  at 8 files passed 10 of 10 (`t486-repro/integration`). So did a
+  batch of 10 at 8 files under `taskpolicy -c background`, with the
+  old case and the diagnostic in; its runs took 183 to 232 s
+  (`t486-load-old/integration`). That batch's run 10 failed two other
+  cases: the fixture-leak sweep race that ticket 438 fixes, and ticket
+  498. The ticket stays open.

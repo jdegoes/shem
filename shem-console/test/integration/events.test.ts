@@ -62,12 +62,12 @@ const textsOf = (play: Play, l: Locator.Locator) => play.root.all(l).map((n) => 
 
 /** Calls `call` every half second, settling between, until `done` reads true of what is drawn (a call made before
  *  the stream listens is not one it delivers, so no fixed wait), dying after `n` calls. */
-const until = <P extends Play>(play: P, call: () => Promise<unknown>, done: () => boolean, what: string, n = 60) =>
+const until = <P extends Play>(play: P, call: () => Promise<unknown>, done: () => boolean, what: string, n = 60, why: () => string = () => "") =>
   Effect.gen(function*() {
     for (let i = 0; ; i++) {
       yield* settledIo()
       if (done()) return
-      if (i === n) return yield* Effect.die(new Error(`${what}: not after ${n} calls; drawn: ${JSON.stringify(rowsOf(play).slice(0, 5))}`))
+      if (i === n) return yield* Effect.die(new Error(`${what}: not after ${n} calls${why() === "" ? "" : ` (${why()})`}; drawn: ${JSON.stringify(rowsOf(play).slice(0, 5))}`))
       yield* Effect.promise(call)
       yield* sleep(500)
     }
@@ -118,7 +118,13 @@ describe("Events over shem dev with the sample shop, through the backend", () =>
         for (let i = 0; i < 3; i++) yield* Effect.promise(add)
         const invokes = () => rowsOf(play).filter((r) => r.actor === `order ${order}` && r.wire === "invoke").length
         const had = invokes()
-        yield* until(play, async () => {}, () => NodeEventSource.connections.length > before && invokes() >= had + 3, "the calls made while down", 30)
+        const back = () => NodeEventSource.connections.length > before
+        // (which half did not hold, ticket 486: the stream did not come back, or the calls made while down are not drawn)
+        const why = () => [
+          back() ? `reconnected: ${NodeEventSource.connections.length - before} new connection(s)` : `no reconnect: ${NodeEventSource.connections.length} connection(s), ${before} before the drop`,
+          `invokes drawn: ${invokes()}, expected at least ${had + 3} (${had} before the drop, 3 made while down), ${rowsOf(play).length} rows drawn`
+        ].join("; ")
+        yield* until(play, async () => {}, () => back() && invokes() >= had + 3, "the calls made while down", 30, why)
       } finally { NodeEventSource.retryMs = 100 }
       const back = NodeEventSource.connections.slice(before)
       assert.isTrue(back.some((c) => c.lastEventId !== null), "it came back with Last-Event-ID")
