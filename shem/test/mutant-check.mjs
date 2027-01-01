@@ -13,7 +13,9 @@
 //   - each of the core's batches, run with `--check`, says each of its mutants' edits applies once.
 //   - a toy runBatch batch with a mutant without an exact set is refused under a run, `--check` and `--check-expect`,
 //     naming the batch and the mutant; `--record-sets` runs it and fails; mutant "drops the refusal" is caught; every
-//     runBatch batch in `code/` passes `--check-expect`, each mutant's set on record (ticket 479).
+//     runBatch batch in `code/` passes `--check-expect`, each mutant's set on record (ticket 479). A batch whose import
+//     fails for a file its package has not built or installed gives NO VERDICT, naming the package (self-test
+//     missing-dist).
 //   - two batches side by side in one package (ticket 329): a runBatch batch that ends first leaves a batch beside it
 //     (its own runner, `privateCopy`) its copy; mutant "finish removes the shared root" (the pre-329 runner) is caught.
 //   - a copy keeps its place among its siblings: `../../shem/...` resolves from it, its node_modules its own folder of
@@ -22,7 +24,7 @@
 //     file never edited; mutant "edits in place" is caught.
 // Prints `ok - <name>` or `not ok - <name>`; exits 1 on any failure.
 import { spawn, spawnSync } from "node:child_process"
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs"
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -437,14 +439,42 @@ check("the exemption is Golem's three batches alone, each in code/ (ticket 481)"
 check("the scan flags a batch that counts an edit itself", findings("runBatch(x)\nif (text.split(from).length !== 2) bad()\n").length === 1)
 
 // ---- every batch in code/ has an exact set on record for each mutant but its self-tests (tickets 479 and 480): its
-// --check-sets, which copies and runs nothing, passes (Golem's three exempt until ticket 481)
-const unrecordedIn = batches.filter((b) => !EXEMPT_481.includes(b)).map((b) => {
-  const r = spawnSync(process.execPath, [join(code, b), "--check-sets"], { cwd: join(code, b.split("/")[0]), encoding: "utf8" })
+// --check-sets, which copies and runs nothing, passes (Golem's three exempt until ticket 481). A batch whose import
+// fails for a file its package builds (`dist/`) or installs (`node_modules/`) gives no verdict, naming the package
+// to build: the tree is not set up, which says nothing of the batch's sets (four plain failures so, 2027-01-01)
+/** Why a batch's output says its package in `code` is not built or installed (an import of a missing file under its
+ *  `dist/` or `node_modules/`), or undefined. */
+const unbuilt = (out, where) => {
+  const root = realpathSync(where)
+  if (!/ERR_MODULE_NOT_FOUND|Cannot find (module|package)/.test(out)) return undefined
+  for (const m of out.matchAll(/(?:file:\/\/)?(\/[^\s'"]+)/g)) {
+    const rel = m[1].startsWith(`${root}/`) ? m[1].slice(root.length + 1) : undefined
+    const at = rel?.match(/^([^/]+)\/(dist|node_modules)\//)
+    if (at) return `${at[1]} is not ${at[2] === "dist" ? "built" : "installed"} (${rel} missing): npm run ${at[2] === "dist" ? "build" : "reinstall"} in code/${at[1]}, then run this again`
+  }
+  return undefined
+}
+const setsOf = (b, root = code) => {
+  const r = spawnSync(process.execPath, [join(root, b), "--check-sets"], { cwd: join(root, b.split("/")[0]), encoding: "utf8" })
   const out = `${r.stdout}${r.stderr}`
-  return [b, r.status === 0 && /^ok - .*: each of its mutants but its self-tests has its exact set on record$/m.test(out) ? 0 : r.status ?? -1, out.split("\n").filter((l) => l.startsWith("not ok")).join(" | ")]
-}).filter(([, status]) => status !== 0)
+  const ok = r.status === 0 && /^ok - .*: each of its mutants but its self-tests has its exact set on record$/m.test(out)
+  return { b, ok, status: r.status ?? -1, why: ok ? undefined : unbuilt(out, root), lines: out.split("\n").filter((l) => l.startsWith("not ok")).join(" | ") }
+}
+{
+  // (self-test missing-dist: a scratch package whose batch imports a dist file never built gives no verdict, naming it)
+  // (its real path: node names the file it could not find from the batch's real path, /private/var on macOS)
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "mutant-check-unbuilt-")))
+  mkdirSync(join(root, "pkg", "test"), { recursive: true })
+  writeFileSync(join(root, "pkg", "test", "x-mutants.mjs"), 'import "../dist/test/gone.js"\n')
+  const r = setsOf("pkg/test/x-mutants.mjs", root)
+  rmSync(root, { recursive: true, force: true })
+  check("self-test missing-dist: a batch whose import of its package's unbuilt dist fails gives no verdict, naming the package to build", !r.ok && r.why === "pkg is not built (pkg/dist/test/gone.js missing): npm run build in code/pkg, then run this again", JSON.stringify(r))
+}
+const sets = batches.filter((b) => !EXEMPT_481.includes(b)).map((b) => setsOf(b)).filter((r) => !r.ok)
+for (const r of sets.filter((r) => r.why !== undefined)) { bad = true; console.log(`not ok - ${r.b} --check-sets: NO VERDICT, ${r.why}`) }
+const unrecordedIn = sets.filter((r) => r.why === undefined)
 check(`every mutant batch in code/ but Golem's three (ticket 481) has an exact set on record for each of its mutants (--check-sets)`, unrecordedIn.length === 0,
-  unrecordedIn.map(([b, s, o]) => `${b}: exit ${s}: ${o}`).join("\n  "))
+  unrecordedIn.map((r) => `${r.b}: exit ${r.status}: ${r.lines}`).join("\n  "))
 
 // ---- each of the core's batches, with --check
 for (const b of batches.filter((b) => b.startsWith(`shem${"/"}test/`))) {
