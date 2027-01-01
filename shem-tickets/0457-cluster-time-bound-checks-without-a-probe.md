@@ -502,3 +502,13 @@ or not (a liveness failure).
     held, keeps its mark, so no refresh is made again: "not renewed
     within the lease"). With `lapse-by-time`, each fails exactly FW1,
     and the self-test stays not caught.
+- 2027-01-01: agent-459: two new items, from 505's Cluster suite (load
+  26 to 35). Each passed alone on 505's tree after the suite, and
+  neither is in the path 505 changes:
+  - commit-off-loop CO-2: "the event loop stopped for 1521 ms while the
+    commit was held", against a fixed 1 s gap.
+  - store-busy SB-4, its Stalled half: "the write of no shard was
+    refused 6399 ms after the lock was taken, not at the lease (6000
+    ms)", against a fixed lease + 100 ms. 505's tree predates the SB-4
+    fix (5a343fae3), but that fix changed the control and the Fenced
+    half, not this bound, which main still has (`store-busy.ts`).
