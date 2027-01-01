@@ -84,14 +84,36 @@ const audited = (browser: Browser): Browser => {
 export interface Servers { readonly dev: Dev; readonly web: WebConsole; readonly stop: () => Promise<void> }
 
 /** The fixture and the console's backend over it; `stop` ends both (their PIDs and descendants). */
-/** The page's sideways overflow: its `scrollWidth`, and the element whose right edge runs furthest (the last in the
- *  document's order among equals, so the deepest), by its tag, classes and right edge, so a walk that finds the page
- *  wider than its window names what widened it (ticket 549). */
+/** The page's sideways overflow: its `scrollWidth`, and of the elements whose right edge runs past the viewport, the
+ *  one that runs furthest (the last in the document's order among equals, so the deepest), by its tag, classes and
+ *  right edge, or "none past the viewport". An element a box clips (overflow other than visible, below the root) adds
+ *  nothing to the page's width, so it is never named. A box clips what lies in its flow, and an absolutely positioned
+ *  element only where that box is its containing block or holds it; a fixed one only under a transform, filter or
+ *  contain (ticket 549). */
 export const overflowOf = (page: Page): Promise<{ readonly scrollWidth: number; readonly widest: string }> => page.evaluate(() => {
-  let widest = "none", right = -Infinity
+  const root = (a: Element | null) => a === null || a === document.body || a === document.documentElement
+  const contains = (s: CSSStyleDeclaration) => s.transform !== "none" || s.filter !== "none" || /paint|layout|strict|content/.test(s.contain)
+  /** The box whose overflow can clip `n`: its parent in the flow; for an absolute element, its containing block; for
+   *  a fixed one, the nearest ancestor with a transform, filter or contain, else none. */
+  const holder = (n: Element): Element | null => {
+    const position = getComputedStyle(n).position
+    if (position !== "absolute" && position !== "fixed") return n.parentElement
+    for (let a = n.parentElement; !root(a); a = a!.parentElement) {
+      const s = getComputedStyle(a!)
+      if (contains(s) || (position === "absolute" && s.position !== "static")) return a
+    }
+    return null
+  }
+  const clipped = (n: Element): boolean => {
+    const a = holder(n)
+    if (root(a)) return false
+    return getComputedStyle(a!).overflowX !== "visible" || clipped(a!)
+  }
+  const edge = document.documentElement.clientWidth
+  let widest = "none past the viewport", right = edge
   for (const n of Array.from(document.querySelectorAll("body *"))) {
     const r = n.getBoundingClientRect()
-    if (r.width > 0 && r.right >= right) { right = r.right; widest = `${n.tagName.toLowerCase()}${n.className && typeof n.className === "string" ? `.${n.className.trim().split(/\s+/).join(".")}` : ""} right ${Math.round(r.right * 10) / 10}` }
+    if (r.width > 0 && r.right > edge && r.right >= right && !clipped(n)) { right = r.right; widest = `${n.tagName.toLowerCase()}${n.className && typeof n.className === "string" ? `.${n.className.trim().split(/\s+/).join(".")}` : ""} right ${Math.round(r.right * 10) / 10}` }
   }
   return { scrollWidth: document.documentElement.scrollWidth, widest }
 })

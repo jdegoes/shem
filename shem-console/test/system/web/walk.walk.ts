@@ -60,15 +60,55 @@ describe("the walk helper", () => {
     assert.match(await failureOf(plant, []) ?? "", /axe: image-alt/)
   }, 120_000)
 
-  it("overflowOf names the element that runs past the window: a planted wide box at 800px", async () => {
-    const walk = await startWalk({ servers, initScript: whenDrawn(`() => { const d = document.createElement("div"); d.className = "planted-wide"; d.style.cssText = "position: absolute; left: 0; top: 0; width: 820px; height: 1px"; document.body.append(d) }`) })
+  it("overflowOf names the element that runs past the window, not one its box clips: planted boxes at 800px", async () => {
+    // (an 820 px box on the body widens the page; a 900 px one inside a box that clips it does not, and is not named)
+    const plant = whenDrawn(`() => {
+      const d = document.createElement("div"); d.className = "planted-wide"; d.style.cssText = "position: absolute; left: 0; top: 0; width: 820px; height: 1px"; document.body.append(d)
+      const clip = document.createElement("div"); clip.style.cssText = "position: absolute; left: 0; top: 0; width: 100px; height: 1px; overflow: hidden"
+      const c = document.createElement("div"); c.className = "planted-clipped"; c.style.cssText = "width: 900px; height: 1px"; clip.append(c); document.body.append(clip)
+    }`)
+    const walk = await startWalk({ servers, initScript: plant })
     try {
       await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
       await walk.page.setViewportSize({ width: 800, height: 800 })
       await walk.page.locator(".frame.narrow").waitFor()
       const over = await overflowOf(walk.page)
       assert.isAbove(over.scrollWidth, 800, "the planted box widens the page")
-      assert.match(over.widest, /^div\.planted-wide right \d+/, "and is the one named")
+      assert.match(over.widest, /^div\.planted-wide right 820/, "and is the one named, not the clipped one")
+    } finally { await walk.close() }
+  }, 120_000)
+
+  for (const [name, positioned, named] of [["escapes a clipping box that is not its containing block", false, true], ["is clipped by a clipping box that is its containing block", true, false]] as const) {
+    it(`overflowOf: a 900px absolute box ${name}: ${named ? "named" : "not named"}`, async () => {
+      // (a positioned wrapper holds a box that clips, ${positioned ? "positioned itself" : "not positioned"}, holding the
+      //  absolute 900 px box; only where the clipping box is its containing block does it clip it)
+      const plant = whenDrawn(`() => {
+        const wrap = document.createElement("div"); wrap.style.cssText = "position: absolute; left: 0; top: 0; width: 100px; height: 1px"
+        const clip = document.createElement("div"); clip.style.cssText = "width: 100px; height: 1px; overflow: hidden${positioned ? "; position: relative" : ""}"
+        const c = document.createElement("div"); c.className = "planted-abs"; c.style.cssText = "position: absolute; left: 0; top: 0; width: 900px; height: 1px"
+        clip.append(c); wrap.append(clip); document.body.append(wrap)
+      }`)
+      const walk = await startWalk({ servers, initScript: plant })
+      try {
+        await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
+        await walk.page.setViewportSize({ width: 800, height: 800 })
+        await walk.page.locator(".frame.narrow").waitFor()
+        const over = await overflowOf(walk.page)
+        if (named) {
+          assert.isAbove(over.scrollWidth, 800, "the absolute box widens the page")
+          assert.match(over.widest, /^div\.planted-abs right 900/, "and is named")
+        } else assert.deepStrictEqual(over, { scrollWidth: 800, widest: "none past the viewport" })
+      } finally { await walk.close() }
+    }, 120_000)
+  }
+
+  it("overflowOf says none past the viewport where nothing is", async () => {
+    const walk = await startWalk({ servers })
+    try {
+      await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
+      await walk.page.setViewportSize({ width: 800, height: 800 })
+      await walk.page.locator(".frame.narrow").waitFor()
+      assert.deepStrictEqual(await overflowOf(walk.page), { scrollWidth: 800, widest: "none past the viewport" })
     } finally { await walk.close() }
   }, 120_000)
 

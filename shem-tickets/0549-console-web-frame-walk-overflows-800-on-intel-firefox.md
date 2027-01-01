@@ -159,3 +159,54 @@ on every runner, and a failure names the widest element.
     adds to the page's scrollWidth. That is a flaw: on CI it could name
     a clipped element and miss the one widening the page. Part 2 fixes
     it first.
+- 2027-01-01: part 2's first commit. `overflowOf` skips any element
+  inside a box that clips it (overflow other than visible, below the
+  root), and names only an element whose right edge passes the
+  viewport, else "none past the viewport". Fail-first on the old
+  helper: "expected 'div.planted-clipped right 900' to match
+  /^div\.planted-wide right 820/", and the clean page at 800 not
+  reading "none past the viewport". After: `walk.walk.ts` 8/8 on
+  Chromium and on Firefox. Unverified: an absolutely positioned
+  element escapes a clipping ancestor that is not positioned, and this
+  skips it all the same.
+- 2027-01-01: `overflowOf` follows each element's containing block. A
+  box clips what lies in its flow; an absolutely positioned element
+  only where the clipping box is its containing block (the nearest
+  positioned ancestor, or one with a transform, filter or contain) or
+  holds it; a fixed one only under a transform, filter or contain. It
+  matters here: the agent panel's overlay is `position: absolute`.
+  Fail-first on the helper before it: "and is named: expected 'none past
+  the viewport' to match /^div\.planted-abs right 900/" (a 900 px
+  absolute box in an overflow-hidden box that is not positioned, in a
+  positioned wrapper). After: `walk.walk.ts` 10/10 on Chromium and on
+  Firefox, with its twin (the clipping box positioned) not named.
+- 2027-01-01: the long workspace path is skipped: ff347's package path
+  is 73 characters, CI's (`/Users/runner/work/shem/shem/shem-console`)
+  41. TMPDIR goes the other way (CI's `/var/folders/…/T/` about 49
+  characters, here `/Users/john/.tmp`, 16), so that half is tried.
+- 2027-01-01: the agent panel is ruled out. On the 800 path (⋯ Enter,
+  Esc, `a`), an Escape keydown dispatched in the page, with the widths
+  read in the same task, after one frame and after two: the panel is
+  still drawn in the same task (`display: block`, right edge 800) and
+  gone after one frame; scrollWidth 800 at every reading, and
+  `overflowOf` "none past the viewport" after. Three rounds each in
+  Firefox and in Chromium with CPU throttling at 1, 10 and 20.
+- 2027-01-01: TMPDIR is ruled out: the 800 widths probe in Firefox with
+  `TMPDIR` a 51-character folder, 2 rounds: scrollWidth 800 at every
+  800 reading, "none past the viewport".
+- 2027-01-01: part 2a's runs on main 35f02ad2c: `--changed origin/main`
+  exit 0 (integration, web, parity) and `--properties --changed
+  origin/main` exit 0 (web timing, Firefox, WebKit, integration full,
+  web on Cluster). Rebased onto 2d00ce4e0 with no rerun: its new commits
+  (ticket 510) change the runner, its tiers, its tests and the CI
+  workflow, and none of the walks or `walk.ts` (the lead's ruling).
+- 2027-01-01: new CI evidence, from the lead. Console run 53188815595
+  (Shem 84fd0a3, main c4a0a0436) went green on every job, Intel
+  properties included: Intel Firefox passed in 2972 s (frame.walk 747 s,
+  dialog-frame 275 s, reach 110 s), WebKit in 2686 s. c4a0a0436 holds
+  207, 458, 497, 508 and 347, the same code as the two red Intel runs on
+  those files. So both Intel Firefox reds, the 820 px overflow and
+  dialog-frame's 180 s timeout, are intermittent on unchanged code, not
+  a deterministic regression from a landing. dialog-frame's 275 s for
+  3 tests fits the slowness reading: its local case came close to its
+  limit there.
