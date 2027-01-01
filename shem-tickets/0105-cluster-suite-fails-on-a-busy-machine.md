@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-18
-updated: 2026-12-31
+updated: 2027-01-01
 decisions: []
 resolution: null
 closed_by: null
@@ -404,3 +404,27 @@ alone, quiet, on 2026-12-20 at 22:09 and 22:10. Logs:
   Its mutants are `unguarded`, the runner as it was (fails HR-1 and
   HR-2), and `clear-dropped` (fails HR-2). pre-read's wrong hang
   judgement stays with ticket 457. The rest of this ticket stays open.
+- 2027-01-01: ADV66-1's cause is stated (agent-459): a test fault, not
+  a Shem bug. Each of its raw requests waited a fixed 3 s for an answer
+  that is a call through the runner's SQLite storage. Every recorded
+  failure in `~/.shem-test-failures` since 2026-12-16 says 0 bytes, and
+  the later ones (which print the wait) show its 3 s timer firing 4.6 to
+  9.1 s after the request: the event loop itself was held past the
+  bound. The runner's fix (decision 249) is sound. The wait now has no
+  timer: it ends when the peer closes (each request says `Connection:
+  close`), errs, or the runner throws its first uncaught exception; a
+  request never answered is ended by the check's own 90 s limit.
+  - Evidence (`/Users/john/.tmp/agent-459/a66/evidence.log`): copies of
+    the built test with the loop blocked 4 s after each request is
+    written. The old wait failed as recorded ("timeout after 3000 ms, 0
+    bytes in 4005 ms"), and the new one passed.
+  - `test/adversarial66-mutants.mjs`, in Cluster's steps: mutant
+    `url-from-host` (the runner's URL built from the Host header outside
+    any `try`, as before decision 249) is caught in its words
+    ("absolute-form: uncaught"), failing exactly ADV66-1. ADV66-1 runs
+    alone through `ADV66_ONLY`, so the batch is not judged on ADV66-2's
+    timing.
+  - held-bound-http's HB-CH1, the other cause this ticket names, is
+    ticket 308's (open). The suite's other timing failures are ticket
+    457's, the disk's saturation ticket 455's (closed). This ticket stays
+    open for its three passing runs at the default width.

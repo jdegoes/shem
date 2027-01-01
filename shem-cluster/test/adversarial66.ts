@@ -36,32 +36,40 @@ const base = await portBlock(20)
 // there, outside any promise or `try`, so it is an uncaught exception: the process exits (NodeRuntime installs no
 // handler), with every actor and function call it was running. `Http.handler` behind any other server answers.
 const uncaught: Array<string> = []
-process.on("uncaughtException", (e) => { uncaught.push(String(e)) })
+// (each raw request waiting, ended at the first uncaught exception: the request it crashed is then never answered)
+const waiting = new Set<() => void>()
+process.on("uncaughtException", (e) => { uncaught.push(String(e)); for (const end of [...waiting]) end() })
 const Box = Actor.define("adv66box", { methods: { get: { result: Schema.Number } } })
 const box = Actor.implement(Box)({ state: Schema.Number, methods: { get: ({ state, succeed }: any) => [succeed(state)] },
   on: { start: () => ({ state: 7 }) } } as never)
 /** What a raw request got: how it ended (`answered`: bytes, then the peer closed; `closed`: closed with none; `error`:
- *  the socket's error; `timeout after 3000 ms`: neither within the wait, whatever came), the bytes and the first 200 of
- *  them (escaped), how long it took, and the reply's status line and body. A check that fails says it whole (`shown`),
- *  so a failure under load can be told from a routing one. */
-interface Outcome { readonly kind: "answered" | "closed" | `error ${string}` | "timeout after 3000 ms"; readonly bytes: number; readonly head: string; readonly ms: number; readonly line: string; readonly body: string }
+ *  the socket's error; `uncaught`: the process threw an uncaught exception as it waited), the bytes and the first 200 of them (escaped), how long it took, and the reply's status line
+ *  and body. A check that fails says it whole (`shown`), so a failure under load can be told from a routing one. */
+interface Outcome { readonly kind: "answered" | "closed" | "uncaught" | `error ${string}`; readonly bytes: number; readonly head: string; readonly ms: number; readonly line: string; readonly body: string }
 const shown = (o: Outcome) => `${o.kind}, ${o.bytes} bytes in ${o.ms} ms: ${o.head}`
-/** A raw request: what it got (`Outcome`). */
-const raw = (port: number, text: string) => Effect.promise(() => new Promise<Outcome>((resolve) => {
+/** A raw request: what it got (`Outcome`), once the peer closes (each request says `Connection: close`) or errs. It has
+ *  no timer of its own: the answer is a call through the runner's SQLite storage, and a fixed 3 s wait (before ticket
+ *  105) failed whenever load stretched it, its timer itself firing 5 to 9 s late, with 0 bytes come
+ *  (`~/.shem-test-failures`, 2026-12-16 to 2026-12-31). A request never answered is the check's own limit's to end;
+ *  the socket is destroyed when the wait is interrupted. */
+const raw = (port: number, text: string) => Effect.callback<Outcome>((resume) => {
   const started = Date.now()
   const s = connect(port, "127.0.0.1", () => s.write(text))
   let out = "", done = false
   const end = (kind: Outcome["kind"]) => {
     if (done) return
     done = true
+    waiting.delete(crashed)
     const [head = "", body = ""] = out.split("\r\n\r\n")
-    resolve({ kind, bytes: Buffer.byteLength(out), head: JSON.stringify(out.slice(0, 200)), ms: Date.now() - started, line: head.split("\r\n")[0] ?? "", body: body.trim() })
+    resume(Effect.succeed({ kind, bytes: Buffer.byteLength(out), head: JSON.stringify(out.slice(0, 200)), ms: Date.now() - started, line: head.split("\r\n")[0] ?? "", body: body.trim() }))
   }
   s.on("data", (d) => { out += String(d) })
   s.on("close", () => end(out === "" ? "closed" : "answered"))
   s.on("error", (e) => end(`error ${e.message}`))
-  setTimeout(() => { end("timeout after 3000 ms"); s.destroy() }, 3000)
-}))
+  const crashed = () => { end("uncaught"); s.destroy() }
+  waiting.add(crashed)
+  return Effect.sync(() => { done = true; waiting.delete(crashed); s.destroy() })
+})
 const adv1 = check("ADV66-1 a request target the Node adapter cannot parse is answered, and does not crash the runner", Effect.scoped(Effect.gen(function* () {
   const http = base + 1
   yield* Layer.build(ShemCluster.host({ actors: [box as never], sqlite: join(dir, "adv1.db"), runner: { port: base }, http: { port: http } }) as never)
@@ -160,8 +168,8 @@ const adv3 = check("ADV66-3 a call re-attached by receipt whose caller stops ear
   assert.deepEqual({ memory, cluster }, { memory: { stream: 1, effect: 2 }, cluster: { stream: 1, effect: 2 } })
 }) as never)
 
+// (`ADV66_ONLY=ADV66-1`: that check alone, so a mutant batch's run is not judged on the others' load, ticket 105)
+const only = process.env.ADV66_ONLY
 Effect.runPromise(Effect.gen(function* () {
-  yield* adv1
-  yield* adv2
-  yield* adv3
+  for (const [id, c] of [["ADV66-1", adv1], ["ADV66-2", adv2], ["ADV66-3", adv3]] as const) if (only === undefined || only === id) yield* c
 }) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })
