@@ -21,6 +21,9 @@
  * With `T27_KILL_AFTER_END=1` it kills itself right after the commit that saves the end of a function call's run: the
  * caller hears the end, and the call's `Run`, unanswered, is delivered again (`run-after-end.ts`, ticket 477).
  *
+ * With `T27_LOG_KEYED=1` it logs how each claim of a call one per key is answered (`keyed <how> <entity>`, the
+ * provider's `fnKeyed` hook, `run-after-end-keyed.ts`, ticket 500).
+ *
  * With `T27_KILL_BEFORE_END=1` it refuses to save a function call's run's end, and kills itself 1.5 s after the first
  * refusal: the run's fiber has ended, and its end is never saved (`audit4-end-kill.ts`).
  */
@@ -121,13 +124,25 @@ if (process.env.T27_KILL_AFTER_END === "1") {
   hooks.statement = (c) => {
     const also = before?.(c)
     if (c.kind !== "exec" && /^\s*insert\b[^(]*\binto\b/i.test(c.sql) && /_messages/.test(c.sql)
-      && c.params.some((p) => typeof p === "string" && /#r\d+#\d+"/.test(p) && p.includes(String.raw`\"t\":\"end\"`))) saved = String(c.params.find((p) => typeof p === "string" && p.includes("#r")))
+      && c.params.some((p) => typeof p === "string" && /#r\d+#\d+"/.test(p) && p.includes(String.raw`\"t\":\"end\"`))) {
+      // (and the run whose end it is, its result: `(run <runner>:<id>)`)
+      const end = c.params.find((p) => typeof p === "string" && p.includes(String.raw`\"t\":\"end\"`)) as string
+      const ran = /(r\d+:[0-9a-f]{8})(?![:0-9a-f])/.exec(end)?.[1]
+      saved = `${String(c.params.find((p) => typeof p === "string" && p.includes("#r")))}${ran === undefined ? "" : ` (run ${ran})`}`
+    }
     if (c.kind === "exec" && saved !== undefined && /^\s*commit\b/i.test(c.sql)) {
       const what = saved
-      return () => { also?.(); console.log(`killed after saving a run's end: ${what.slice(0, 200)}`); process.kill(process.pid, "SIGKILL") }
+      return () => { also?.(); console.log(`killed after saving a run's end: ${what.slice(0, 240)}`); process.kill(process.pid, "SIGKILL") }
     }
     return also
   }
+}
+
+if (process.env.T27_LOG_KEYED === "1") {
+  // (how each claim of a call one per key's key is answered, logged as it is: `run-after-end-keyed.ts`, ticket 500)
+  const hooks = ((globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] ??= {}) as { fnKeyed?: (entity: string, how: string) => void }
+  const before = hooks.fnKeyed
+  hooks.fnKeyed = (entity, how) => { before?.(entity, how); console.log(`keyed ${how} ${entity}`) }
 }
 
 const [sqlite, port] = process.argv.slice(2)
