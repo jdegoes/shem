@@ -79,3 +79,25 @@ never answers 500.
   in the same seconds. Why its invocation trapped is not yet read. The
   plan's first step stands (hold the pool, then call), and the trap is
   read from the server log before any fix.
+- 2027-01-01 (agent a823, at the coordinator's request): a second
+  router 500, from ticket 490's lg1. This was a fresh Golem 1.6.5 server
+  held at its memory limit (RSS about 137 GB, 128 GiB usable for
+  agents, from 12:37Z on), making counters through the router 16 at a
+  time. Ephemeral routers trapped "Out of memory" (G60), which gave
+  1,931 502s from Golem's gateway. Around counter 6870 the router itself
+  answered 3 requests 500, 12 503 and 4 409. Golem logged counter
+  6870's request (`/shem/counter/arg:{"start":9006870}/next`, router
+  `ShemHttp()[973af2f2-...]`) as "API request succeeded" after
+  57,044 ms, so the 500 was the router's own. It leased
+  `ShemInbox("pool-3-10")`, then ensured `ShemSender("pool-2-11")` at
+  13:02:33.9, 13:02:35.6 and 13:03:16.4 (41 s apart), invoked the inbox
+  at 13:03:22, and answered at 13:03:30. The body was not recorded, so
+  which Unavailable it was is unknown. End parity answers Unconfirmed
+  with 500, which fits but is not shown. Evidence:
+  `/Users/john/.tmp/agent-a823-logs/t490/lg1.log`, the server log
+  `lg1-server.log.gz` beside it (the trace near line 27,369,000), and
+  RSS and load in
+  `/Users/john/.tmp/shem-golem-failed/2027-01-01T13-06-54-126Z-84318/`.
+  This is a third path to a router 500, separate from the Failed agent
+  (part 1) and the element send. It is read from the server log before
+  anything is decided about it.
