@@ -47,21 +47,29 @@ new walk.
 
 ## Plan
 
-- Read the Intel properties job's tier times in the first run that
-  finishes at or after 82f5881 (438). If it finishes well inside 150
-  minutes, record the times here and close this ticket.
-- If it does not, split the job (for example Firefox and WebKit as
-  jobs of their own, each with its own timeout), or raise the
-  workers for that runner. Either is a decision; log it.
+- The trend decides, not one run: Firefox grew 1459 s in one span,
+  with 206's and 461's walks, and each new screen adds walks.
+- Record the Intel properties job's per-tier times from the next two
+  runs that finish at or after 82f5881 (438).
+- Close this ticket only if, in both, Firefox plus WebKit stay under
+  about 60% of the 150 minutes (5400 s).
+- Otherwise split the browser tiers into jobs of their own, each with
+  its own timeout, before the next console feature lands. Log it as a
+  decision.
 
 ## Done when
 
-- One run at or after 82f5881 with the Intel properties job green, its
-  tier times in this Log, and the margin to the timeout stated.
-- If the workflow changes, two green runs after the change.
+- The two runs' per-tier times are in this Log, with Firefox plus
+  WebKit against the 5400 s line.
+- Either both are under it, or the split has landed with two green
+  runs after it.
 
 ## Log
 
 - 2027-01-01: filed by the console lead from run 53140151626's job log
   (job 164561417959), which the CI watch had mislabelled as superseded.
   The watch now marks a cancelled job whose steps had run as red.
+- 2027-01-01: plan set by the coordinator: two finished runs, a 60%
+  line for the browser tiers, else split them before the next feature.
+  The coordinator's count of the last 25 runs found this the only
+  cancelled job whose steps had run.
