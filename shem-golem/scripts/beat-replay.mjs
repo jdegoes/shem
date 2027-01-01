@@ -69,6 +69,34 @@ const via = (tag, ms) => {
   return fetch(`${base}/actvia/${key}/via`, { method: "POST", body: JSON.stringify({ fn: "sleep", ms, run: tag }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(HANG_GUARD) })
     .then(async (r) => ({ status: r.status, text: await r.text(), ms: Date.now() - t }), (e) => ({ status: 0, text: `no answer within ${HANG_GUARD} ms: ${e?.name ?? ""} ${e?.message ?? e}`, ms: Date.now() - t }))
 }
+/** Whether an answer is a 503 NotStarted whose call never ran (`ran: false`), as every router answers it (decision
+ *  635), deletion-replay.mjs's `notStartedUnrun`. */
+const notStartedUnrun = (a) => {
+  if (a.status !== 503) return false
+  try { const b = JSON.parse(a.text); return b?.unavailable?.ran === false && b?.unavailable?.reason?._tag === "NotStarted" } catch { return false }
+}
+/** `via(tag)` sent, and the worker its run started in, from its TriggerLog; or why not. The call is heard as well as
+ *  its worker looked for (ticket 485): one answered before its worker is named fails at once, naming its answer,
+ *  rather than waiting out HANG_GUARD for a worker that never comes. A 503 NotStarted with `ran: false` (its actor not
+ *  made within the sender's `CREATE_VISIBLE` under load: nothing of it ran) is "not yet", and the call is sent again,
+ *  within HANG_GUARD of the first, as deletion-replay's DR-10 does. */
+const started = async (tag) => {
+  for (const by = Date.now() + HANG_GUARD; ;) {
+    let answer
+    const call = via(tag, MILLIS).then((a) => { answer = a; return a })
+    const found = await until(HANG_GUARD, async () => workerOf(tag) ?? (answer !== undefined ? { answered: true } : undefined))
+    if (typeof found === "string") return { call, worker: found }
+    if (found === undefined) return { why: `${tag}'s worker never named in its TriggerLog within ${HANG_GUARD} ms, its call unanswered` }
+    const late = workerOf(tag)
+    if (late !== undefined) return { call, worker: late }
+    if (notStartedUnrun(answer) && Date.now() < by) {
+      console.log(`# beat-replay: ${tag}: not started (503 NotStarted, ran false, after ${answer.ms} ms): sent again`)
+      await sleep(1_000)
+      continue
+    }
+    return { why: `${tag} answered ${answer.status} after ${answer.ms} ms before its worker was named in its TriggerLog: ${answer.text.slice(0, 200)}` }
+  }
+}
 const said = (a) => { try { return String(JSON.parse(a.text)) } catch { return a.text } }
 const answeredOk = (a, ms) => a.status === 200 && said(a).startsWith(`ok ${ms}`)
 /** The worker `fnsleep`'s run under `tag` reported it started in (its agent's name), or undefined. */
@@ -168,7 +196,13 @@ const nextOn = (worker) => {
 }
 /** A first call run to its end on its worker, its `Cancelled` there: the worker. */
 const settledWorker = async (tag) => {
-  const a = await via(tag, MILLIS), w = workerOf(tag)
+  // (a 503 NotStarted with `ran: false` sent again, as `started` does)
+  let a = await via(tag, MILLIS)
+  for (const by = Date.now() + HANG_GUARD; notStartedUnrun(a) && Date.now() < by; a = await via(tag, MILLIS)) {
+    console.log(`# beat-replay: ${tag}: not started (503 NotStarted, ran false, after ${a.ms} ms): sent again`)
+    await sleep(1_000)
+  }
+  const w = workerOf(tag)
   if (!answeredOk(a, MILLIS)) return { why: `${tag} answered ${a.status} after ${a.ms} ms: ${said(a).slice(0, 200)}` }
   if (w === undefined) return { why: `${tag}'s worker not named in its TriggerLog` }
   return { worker: w }
@@ -176,9 +210,9 @@ const settledWorker = async (tag) => {
 
 for (const [n, point, crash] of [[1, "after-cancel", false], [2, "after-join", false], [4, "after-cancel", true]]) {
   const wrong = [], tag = `br${n}-${run} x-shem-test-beat-hold: ${point};`
-  const call = via(tag, MILLIS)
-  const worker = await until(HANG_GUARD, async () => workerOf(tag))
-  if (worker === undefined) { report(`BR-${n} ${point}`, [`${tag}'s worker never named in its TriggerLog`]); continue }
+  const s = await started(tag)
+  if (s.why !== undefined) { report(`BR-${n} ${point}`, [s.why]); continue }
+  const { call, worker } = s
   const from = Math.max(0, ...(await oplog(worker)).filter((e) => typeOf(e) === "AgentInvocationStarted").map((e) => e.oplogIndex))
   const why = await (crash ? crashAt : interruptAt)(worker, (log) => pointIn(log, from, point))
   if (why !== undefined) wrong.push(why)

@@ -4385,7 +4385,11 @@ calling `fnsleep` over one beat:
 Each check requires that the replay happened (an `Interrupted` entry,
 or a `Replay state` record in the server log after the crash), that the
 call answered within `HANG_GUARD`, and that the worker's next
-invocation answered. A hang is a failure.
+invocation answered. A hang is a failure. Each call is heard while its
+worker is looked for. A 503 `NotStarted` with `ran: false` (its actor
+not seen within the sender's `CREATE_VISIBLE` under load) is sent
+again, and any other answer before the worker is named fails at once
+(ticket 485, decision 1088).
 
 `scripts/beat-cost.mjs` (a measurement, outside the suite) prints the
 figures above: each beat's entries and bytes in the claim agent and the
