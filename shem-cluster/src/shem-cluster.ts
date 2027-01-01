@@ -1093,7 +1093,10 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    * an earlier run is dropped (a lost run's answer arriving late); one of a later run means the run it was hearing is
    * lost and another has begun: the receiver hears interruption instead, once, and the later run is stopped (an `Input`
    * end to the call, sent by the receiver once its interruption is saved: in the actor's outbox, or before the record's
-   * head is saved), so nothing of it runs on unheard. (Ticket 27's marks under `~run/`, written apart from the
+   * head is saved), so nothing of it runs on unheard. An actor's element of a run for a request it no longer waits on
+   * (it heard the call's end, or lost the run it heard) stops that run too, before its turn is saved: a runner that died
+   * right after saving a run's end, its `Run` not yet answered, leaves the call to run again after its caller heard the
+   * end, and that run would otherwise go on unheard until its runner stopped (ticket 477). (Ticket 27's marks under `~run/`, written apart from the
    * receiver's state, could be left for good, written by a late element after the receiver was done with the call, and
    * a store shared across processes could set the one sequence of run numbers back. They are not read: state saved by
    * an earlier version is not supported.)
@@ -2671,6 +2674,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         const handed = new Set<string>()
         /** What the wire being applied sends: saved with its snapshot, then sent. */
         let collecting: Array<Out> | undefined
+        /** Whether the wire being applied is an element of a function call's run for a request this actor no longer
+         *  waits on (ticket 477): set by `turn`, the run then stopped by `deliver`. */
+        let strayRun = false
         const emit = (o: Out) => { if (collecting) collecting.push(o); else dispatch(o, self, undefined, false, false, undefined, gate) }
         const transport: Transport = {
           send: (to, wire) => emit({ id: Idempotency.fresh(), to, wire }),
@@ -2756,8 +2762,17 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
             const parsed = JSON.parse(json0) as Wire
             if ((parsed.t === "element" || parsed.t === "end") && parsed.toCaller && parsed.run === undefined) json = JSON.stringify({ ...parsed, run: r.run })
           }
+          strayRun = false
           const made = turn(did, json, timer, wake)
-          if (made === undefined) return Effect.void
+          // (an element of a run for a request this actor no longer waits on: the run is stopped at its callee, as a
+          // caller record stops a later run, an `Input` end to the call, handed over before this turn is saved, so a
+          // runner ending between the two stops it again as the element comes again; a run already over ignores it.
+          // Before, a run again after its caller heard the end ran on unheard until its runner stopped, ticket 477)
+          const stop: Effect.Effect<void> = strayRun && r !== undefined
+            ? handover(`f:${r.fn}`, fnClient(r.fn).Input(new Envelope({ p: PROTOCOL, id: `stop:${r.fn}#r${r.run}`, wire: JSON.stringify({ t: "end", handle: (JSON.parse(json) as { handle: string }).handle, toCaller: false } satisfies Wire) }), { discard: true }) as Effect.Effect<void, unknown>, gate)
+            : Effect.void
+          strayRun = false
+          if (made === undefined) return stop
           // (what it sends goes once its snapshot, which keeps it in the outbox, is written: `gate`)
           // (and its writes only once what it read is: a turn that read a value still waiting to be written waits for it,
           // and is refused, writing nothing, if it is refused, `depend`)
@@ -2766,12 +2781,12 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           // runner ending between the save and the hand-over left them until a message next reached it: ticket 6. The
           // turn's sends are guarded first by a persisted `Wake` of this actor, answered only once its outbox is handed
           // over, so the cluster delivers it again, to whichever runner holds the actor next, until they are sent.)
-          if (commit.sent.length === 0 || store.ids) return commit.save
+          if (commit.sent.length === 0 || store.ids) return Effect.andThen(stop, commit.save)
           const c = clients.get(name)
-          if (!c) return commit.save
+          if (!c) return Effect.andThen(stop, commit.save)
           const guard = c(id.key).Wake(new Envelope({ p: PROTOCOL, id: `wake:${self}:${commit.sent[0]!.id}`, wire: "{}" }) as never, { discard: true } as never) as Effect.Effect<void, unknown>
           // (a provider stopping before the guard is saved leaves the wire unanswered, for the runner that holds the actor next)
-          return Effect.andThen(Effect.catchCause(retrying(guard), () => Effect.never), commit.save)
+          return Effect.andThen(stop, Effect.andThen(Effect.catchCause(retrying(guard), () => Effect.never), commit.save))
         })
         /** Apply one wire (or, `wake`, only restore): the snapshot to save, and what to send once saved; nothing if there is
          *  no turn to save. */
@@ -2899,6 +2914,10 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
               // (an answer of a later run of a function call ends the request interrupted, the run heard lost, and the host
               // ends the later run at its callee, an end in this turn's outbox, saved with its snapshot, so a runner
               // ending after the save sends it again: the call's entity interrupts the run, fourth audit.)
+              // (an element of a function call's run for a request it no longer waits on: it heard the call's end, or lost
+              // the run it heard, and a run again goes on unheard, its `Run` delivered again after its runner died past
+              // the end's save; `deliver` stops it, ticket 477)
+              strayRun = w.t === "element" && w.toCaller && w.run !== undefined && calledOf === undefined
               host.receive(w)
               if (caller?.kind === "client" && store.load(`~callee/${caller.id}`) !== undefined)
                 transport.send(caller, { t: "end", handle: (w as { handle: string }).handle, exit: { _tag: "Interrupt" }, toCaller: true })

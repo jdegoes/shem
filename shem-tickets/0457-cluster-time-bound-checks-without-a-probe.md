@@ -286,3 +286,6 @@ or not (a liveness failure).
   clears them in `Effect.ensuring`. The gate passes, RL1 passes alone,
   and `store-law-mutants.mjs` and `runner-life-mutants.mjs` still catch
   their mutants.
+- 2027-01-01: ticket31's misses, on this ticket's first list, were a
+  code fault, not a missing gate: a run again after its caller heard the
+  end was never stopped. Fixed in ticket 477.

@@ -18,6 +18,9 @@
  * (Ticket 31's window, between a run mark's removal and that save, is gone: the run heard is kept in the turn's own
  * snapshot.)
  *
+ * With `T27_KILL_AFTER_END=1` it kills itself right after the commit that saves the end of a function call's run: the
+ * caller hears the end, and the call's `Run`, unanswered, is delivered again (`run-after-end.ts`, ticket 477).
+ *
  * With `T27_KILL_BEFORE_END=1` it refuses to save a function call's run's end, and kills itself 1.5 s after the first
  * refusal: the run's fiber has ended, and its end is never saved (`audit4-end-kill.ts`).
  */
@@ -103,6 +106,25 @@ if (process.env.T27_KILL_AFTER_LOST === "1") {
     if (c.kind === "exec" && saved !== undefined && /^\s*commit\b/i.test(c.sql)) {
       const what = saved
       return () => { also?.(); console.log(`killed after saving a turn that stops a later run: ${what.slice(0, 160)}`); process.kill(process.pid, "SIGKILL") }
+    }
+    return also
+  }
+}
+
+if (process.env.T27_KILL_AFTER_END === "1") {
+  // (the end of a function call's run is saved, and the runner dies right after that transaction's commit lands: its
+  // caller hears the end, and the call's `Run`, not yet answered, is delivered again to the runner that takes its
+  // shard, `run-after-end.ts`, ticket 477)
+  let saved: string | undefined
+  const hooks = ((globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] ??= {}) as { statement?: (c: { kind: string; sql: string; params: ReadonlyArray<unknown> }) => void | (() => void) }
+  const before = hooks.statement
+  hooks.statement = (c) => {
+    const also = before?.(c)
+    if (c.kind !== "exec" && /^\s*insert\b[^(]*\binto\b/i.test(c.sql) && /_messages/.test(c.sql)
+      && c.params.some((p) => typeof p === "string" && /#r\d+#\d+"/.test(p) && p.includes(String.raw`\"t\":\"end\"`))) saved = String(c.params.find((p) => typeof p === "string" && p.includes("#r")))
+    if (c.kind === "exec" && saved !== undefined && /^\s*commit\b/i.test(c.sql)) {
+      const what = saved
+      return () => { also?.(); console.log(`killed after saving a run's end: ${what.slice(0, 200)}`); process.kill(process.pid, "SIGKILL") }
     }
     return also
   }
