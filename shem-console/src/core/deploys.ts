@@ -109,8 +109,9 @@ export const DeploysMessage = UiSchema.TaggedEnum({
   Answered: {},
   /** The props named another connection: its cursor starts again. */
   ChangedConnection: { connection: Schema.String },
-  /** The web's card, as the browser measured it (ticket 441): its width, or the cells' `ch`, in CSS pixels. */
-  MeasuredCard: { width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number) }
+  /** The web's card, as the browser measured it (ticket 441): its width, the cells' `ch`, or the headers' (ticket
+   *  439), in CSS pixels. */
+  MeasuredCard: { width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number), head: Schema.optional(Schema.Number) }
 })
 export type DeploysMessage = typeof DeploysMessage.Type
 
@@ -124,7 +125,7 @@ export const DeploysEvents = UiSchema.TaggedEnum({
 export const DeploysModel = Schema.Struct({
   connection: Schema.String, generation: Schema.Number, cursor: Schema.Number,
   /** The web's card as measured (ticket 441), what `fitCard` fits the columns to; absent in the terminal. */
-  card: Schema.optional(Schema.Struct({ width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number) }))
+  card: Schema.optional(Schema.Struct({ width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number), head: Schema.optional(Schema.Number) }))
 })
 export type DeploysModel = typeof DeploysModel.Type
 

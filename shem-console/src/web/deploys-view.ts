@@ -12,7 +12,7 @@ import { copy } from "../core/copy.ts"
 import { DeploysLogic, DeploysMessage, deploysScreen } from "../core/deploys.ts"
 import { deploysKeys, keyTable } from "../core/keys.ts"
 import { fitCard, hiddenNote } from "../core/screens.ts"
-import { cardWidth, cellProbe, webKeys } from "./views.ts"
+import { cardWidth, cellProbe, headProbe, webKeys } from "./views.ts"
 
 const CursorRow = Html.ref("DeploysCursor", "tr")
 const WebDeploysMessage = UiSchema.TaggedEnum({ MovedCursor: {}, Done: {} })
@@ -55,10 +55,12 @@ export const WebDeploys = Html.component(DeploysLogic, { message: WebDeploysMess
         rollback)
     }
     const heads = fitCard(s.heads, model.card, h.props.width ?? 120)
-    const keep = heads.map((hd) => s.heads.indexOf(hd))
+    // (ticket 439: a head widened to its header is a new head, so each is found by its id)
+    const keep = heads.map((hd) => s.heads.findIndex((x) => x.id === hd.id))
     const hiddenCols = s.rows.length === 0 ? null : hiddenNote(s.heads, heads)
     return h.section.attrs({ "aria-label": T, ...busy }).class("deploys").onMount(cardWidth(DeploysMessage.MeasuredCard)).children(head,
       cellProbe(h, DeploysMessage.MeasuredCard),
+      headProbe(h, DeploysMessage.MeasuredCard),
       said, instead,
       hiddenCols === null ? null : h.p.attrs({ role: "note" }).class("hiddencols").children(hiddenCols),
       s.rows.length === 0 ? null : h.table.attrs({ role: "grid", "aria-label": T, "aria-rowcount": String(s.rows.length) }).class("grid").children(

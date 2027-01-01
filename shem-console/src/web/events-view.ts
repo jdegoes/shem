@@ -11,7 +11,7 @@ import { copy } from "../core/copy.ts"
 import { EventsLogic, EventsMessage, eventsScreen } from "../core/events.ts"
 import { keyTable, tailKeys } from "../core/keys.ts"
 import { fitCard, hiddenNote } from "../core/screens.ts"
-import { cardWidth, cellProbe, webKeys } from "./views.ts"
+import { cardWidth, cellProbe, headProbe, webKeys } from "./views.ts"
 
 const FilterField = Html.ref("EventsFilter", "input")
 const CursorRow = Html.ref("EventsCursor", "tr")
@@ -46,13 +46,15 @@ export const WebEvents = Html.component(EventsLogic, { message: WebEventsMessage
     const t = s.table
     // (ticket 432: the columns that fit the card, by 422's `fitHeads`; each row's cells follow them, and the note names
     //  what went; the actor's and the handle's full text in their title, where they are cut with …)
-    //  (ticket 441: to the card and the `ch` the browser measured)
+    //  (ticket 441: to the card and the `ch` the browser measured; ticket 439: each column as wide as the wider of its
+    //  header and its cells, so no header is cut)
     const heads = fitCard(s.heads, model.card, h.props.width)
-    const keep = heads.map((hd) => s.heads.indexOf(hd))
+    const keep = heads.map((hd) => s.heads.findIndex((x) => x.id === hd.id))
     const hiddenCols = hiddenNote(s.heads, heads)
     const titled = (id: string) => id === "actor" || id === "handle"
     return h.section.attrs({ "aria-label": copy.screens.events }).class("events").onMount(cardWidth(EventsMessage.MeasuredCard)).children(head,
       cellProbe(h, EventsMessage.MeasuredCard),
+      headProbe(h, EventsMessage.MeasuredCard),
       h.div.class("qbar").children(
         h.form.attrs({ role: "search" }).class("qbox", s.filterError !== null && "err").on("submit", WebEventsMessage.LeftField()).children(
           h.label.class("slash").children(h.kbd("/"), h.span.class("sr").children(copy.web.events.filter)),

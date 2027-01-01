@@ -97,8 +97,9 @@ export const EventsMessage = UiSchema.TaggedEnum({
   MovedToEdge: { edge: Schema.Literals(["first", "last"]) },
   RequestedOpen: {},
   ChangedViewport: { rows: Schema.Number },
-  /** The web's card, as the browser measured it (ticket 441): its width, or the cells' `ch`, in CSS pixels. */
-  MeasuredCard: { width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number) },
+  /** The web's card, as the browser measured it (ticket 441): its width, the cells' `ch`, or the headers' (ticket
+   *  439), in CSS pixels. */
+  MeasuredCard: { width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number), head: Schema.optional(Schema.Number) },
   // (the screen's)
   ChangedFilter: { text: Schema.String },
   Followed: { follow: Follow },
@@ -128,7 +129,7 @@ export const EventsModel = Schema.Struct({
   /** Changes a poll saw, newest first. */
   changes: Schema.Array(Change),
   /** The web's card as measured (ticket 441), what `fitCard` fits the columns to; absent in the terminal. */
-  card: Schema.optional(Schema.Struct({ width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number) }))
+  card: Schema.optional(Schema.Struct({ width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number), head: Schema.optional(Schema.Number) }))
 })
 export type EventsModel = typeof EventsModel.Type
 

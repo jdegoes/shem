@@ -1128,8 +1128,9 @@ polls their `inspect`, at most 60 reads a minute. Each change of turn a
 poll sees becomes a row, `turn 3 → 5`.
 
 In a narrow window the table stays inside its card. Each column is as
-wide as its widest cell, a long method or handle is cut with … (hover
-for the full text), and the actor takes the rest. Where the columns
+wide as its header or its widest cell, whichever is wider, so a header
+is never cut. A long method or handle is cut with … (hover for the
+full text), and the actor takes the rest. Where the columns
 still do not fit, the handle goes first, then the method, then the end,
 and a note names them: `1 column hidden at this width: handle`. TIME,
 ACTOR and WIRE always stay. While Events streams, or the Actors list
@@ -1163,8 +1164,10 @@ receipts read "not served" until Shem serves them. Beside an open
 actor, the list keeps the mark, type, key, turn and state columns, and
 the column it is sorted by.
 
-In a narrow window the list never scrolls sideways. It drops columns
-until the rest fit: open receipts, version, mode, last activity and
+In a narrow window the list never scrolls sideways. Each column is as
+wide as its header (with its sort arrow, and a state column's remove
+button) or its cells, whichever is wider, so no header is cut. It
+drops columns until the rest fit: open receipts, version, mode, last activity and
 turn first, then the state columns you added, the last one first.
 Status, type, key and the column the list is sorted by always stay,
 and a note by the count names what went, such as "3 columns hidden at

@@ -7,7 +7,7 @@
 import { assert, describe, it } from "vitest"
 import { ActorListMessage, actorListInit, measured, reduce } from "../../src/core/actor-list.ts"
 import { EventsMessage, eventsInit, reduce as reduceEvents } from "../../src/core/events.ts"
-import { CARD_BORDER_PX, COLUMN_PAD_PX, fitCard, fitHeads, type Head } from "../../src/core/screens.ts"
+import { CARD_BORDER_PX, COLUMN_PAD_PX, fitCard, fitHeads, HEAD_PAD, type Head, webHeads } from "../../src/core/screens.ts"
 
 const head = (id: string, want: number, drop: number | null): Head =>
   ({ id, label: id.toUpperCase(), sort: null, order: "none", path: null, want, drop })
@@ -73,7 +73,7 @@ describe("the columns that fit a measured card (ticket 441)", () => {
 
   it("unmeasured (no card, a width or a ch of 0), the host's estimate stands", () => {
     for (const heads of shapes().slice(0, 40)) for (const room of [0, 20, 60, 200]) {
-      const est = ids(fitHeads(heads, room))
+      const est = ids(fitHeads(heads, room, HEAD_PAD, webHeads(undefined, 0)))
       for (const card of [undefined, null, {}, { width: 0, ch: 8 }, { width: 400 }, { ch: 8 }, { width: 400, ch: 0 }])
         assert.deepStrictEqual(ids(fitCard(heads, card, room)), est, JSON.stringify(card))
     }

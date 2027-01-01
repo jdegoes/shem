@@ -55,8 +55,9 @@ export const ActorListMessage = UiSchema.TaggedEnum({
   RequestedShowNew: {},
   RequestedOpen: {},
   ChangedViewport: { rows: Schema.Number },
-  /** The web's card, as the browser measured it (ticket 441): its width, or the cells' `ch`, in CSS pixels. */
-  MeasuredCard: { width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number) },
+  /** The web's card, as the browser measured it (ticket 441): its width, the cells' `ch`, or the headers' (ticket
+   *  439), in CSS pixels. */
+  MeasuredCard: { width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number), head: Schema.optional(Schema.Number) },
   // (ticket 200)
   ChangedQuery: { text: Schema.String },
   SortedBy: { by: SortColumn },
@@ -128,7 +129,7 @@ export const ActorListModel = Schema.Struct({
   /** The list's last word (a key that could not act, a view saved), cleared by the next key that acts. */
   note: Schema.optional(Schema.NullOr(Schema.String)),
   /** The web's card as measured (ticket 441), what `fitCard` fits the columns to; absent in the terminal. */
-  card: Schema.optional(Schema.Struct({ width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number) }))
+  card: Schema.optional(Schema.Struct({ width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number), head: Schema.optional(Schema.Number) }))
 })
 export type ActorListModel = typeof ActorListModel.Type
 
@@ -335,10 +336,11 @@ const toggled = (marked: ReadonlyArray<ActorId>, a: ActorId): ReadonlyArray<Acto
   marked.some((m) => same(m, a)) ? marked.filter((m) => !same(m, a)) : [...marked, { type: a.type, key: a.key }]
 
 /** A card's measures with a new one (ticket 441): a size of 0 (a hidden card) keeps the last. */
-export const measured = (card: { readonly width?: number | undefined; readonly ch?: number | undefined } | undefined, m: { readonly width?: number | undefined; readonly ch?: number | undefined }) => ({
+export const measured = (card: { readonly width?: number | undefined; readonly ch?: number | undefined; readonly head?: number | undefined } | undefined, m: { readonly width?: number | undefined; readonly ch?: number | undefined; readonly head?: number | undefined }) => ({
   ...card,
   ...(m.width !== undefined && m.width > 0 ? { width: m.width } : {}),
-  ...(m.ch !== undefined && m.ch > 0 ? { ch: m.ch } : {})
+  ...(m.ch !== undefined && m.ch > 0 ? { ch: m.ch } : {}),
+  ...(m.head !== undefined && m.head > 0 ? { head: m.head } : {})
 })
 
 /** The list's rules, host-free: the same transitions on the web and in the terminal. */

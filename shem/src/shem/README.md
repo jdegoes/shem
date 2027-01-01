@@ -3453,7 +3453,9 @@ shem skill --path                              # the skill for coding agents' fo
   (`r x b H e f`), which act on the marked rows. `*` is "all matching",
   which reads `load all to act` until Shem filters a listing. `n` shows
   the rows that arrived while the cursor was away from the top (`1 new
-  · show`). The columns drop in the web's order when narrow (open,
+  · show`). Each column is as wide as its header (its sort arrow and a
+  state column's remove button too) or its cells, whichever is wider,
+  so no header is cut. The columns drop in the web's order when narrow (open,
   version, mode, last activity, turn, then the state columns, the last
   added first), never the status, type, key or sort column. A note
   names the columns hidden. `d` on two marked rows of one type compares
@@ -3493,8 +3495,9 @@ shem skill --path                              # the skill for coding agents' fo
   an older Shem, "This Shem has no events route" and its answer). An
   actor created after the screen opened is not polled. When narrow
   (ticket 432) the table keeps its columns inside the card, as the
-  Actors list does: each column is as wide as its widest cell drawn
-  (a long method or handle is cut with …, its full text in the title),
+  Actors list does: each column is as wide as its header or its widest
+  cell drawn, whichever is wider, so no header is cut (ticket 439; a
+  long method or handle is cut with …, its full text in the title),
   the actor takes the rest, and where they still do not fit the handle
   goes first, then the method, then the end, named by a note
   (`1 column hidden at this width: handle`). TIME, ACTOR and WIRE always stay. While

@@ -31,7 +31,8 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   // (432, the Events table when narrow, the sidebar counts and the rate's gap, came to this block's agent: decision 1124)
   { from: 1130, to: 1139, branch: "console-web-events", tickets: [221, 432] },
   { from: 1140, to: 1149, branch: "console-web-deploys", tickets: [225, 428] },
-  { from: 1150, to: 1159, branch: "console-web-dialogs", tickets: [208] },
+  // (439, the narrow tables' headers, came to this block's agent after 208: decision 1157)
+  { from: 1150, to: 1159, branch: "console-web-dialogs", tickets: [208, 439] },
   { from: 1160, to: 1169, branch: "console-run-changed", tickets: [437] },
   // (decision 1201: 1170 to 1189 are the Shem builds', 1171 renumbering into 1172 and up; the console resumes at 1190)
   { from: 1190, to: 1199, branch: "console-status-events", tickets: [451] },
@@ -115,7 +116,7 @@ describe("decision numbers (decision 951)", () => {
       ["decision 1142: in console-web-deploys's block (1140 to 1149) but names none of its tickets (225, 428)"])
     assert.deepStrictEqual(decisionProblems(entry(1151, "ticket 208's dialog shell.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1152, "ticket 225's list.")),
-      ["decision 1152: in console-web-dialogs's block (1150 to 1159) but names none of its tickets (208)"])
+      ["decision 1152: in console-web-dialogs's block (1150 to 1159) but names none of its tickets (208, 439)"])
     assert.deepStrictEqual(decisionProblems(entry(1161, "ticket 437's spawners.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1162, "ticket 208's frame.")),
       ["decision 1162: in console-run-changed's block (1160 to 1169) but names none of its tickets (437)"])

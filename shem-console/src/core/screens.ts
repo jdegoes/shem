@@ -123,16 +123,44 @@ export const HEAD_PAD = 3
  * Laws: what it keeps fits `room`, or is the columns that always stay; a wider room keeps every column a narrower one
  * kept; the sort column is always kept.
  */
-export const fitHeads = (heads: ReadonlyArray<Head>, room: number, pad: number = HEAD_PAD): ReadonlyArray<Head> => {
+export const fitHeads = (heads: ReadonlyArray<Head>, room: number, pad: number = HEAD_PAD, face: HeadFace = TERMINAL_HEADS): ReadonlyArray<Head> => {
+  const wide = headsWithin(heads, face)
   const width = (hs: ReadonlyArray<Head>) => hs.reduce((a, h) => a + h.want + pad, 0)
-  const order = heads.filter((h) => h.drop !== null).sort((a, b) => a.drop! - b.drop!)
+  const order = wide.filter((h) => h.drop !== null).sort((a, b) => a.drop! - b.drop!)
   const dropped = new Set<string>()
   for (const h of order) {
-    if (width(heads.filter((x) => !dropped.has(x.id))) <= room) break
+    if (width(wide.filter((x) => !dropped.has(x.id))) <= room) break
     dropped.add(h.id)
   }
-  return heads.filter((h) => !dropped.has(h.id))
+  return wide.filter((h) => !dropped.has(h.id))
 }
+
+/**
+ * How a host draws a table's headers (ticket 439), in the cells' own units: `scale`, the cells one character of a
+ * header takes (the web's label face is smaller than the cells' and tracked, so its character is not a cell); and
+ * `remove`, the cells a state column's remove button takes beside its path (none in the terminal, which draws none).
+ */
+export interface HeadFace {
+  readonly scale: number
+  readonly remove: number
+}
+/** The terminal's headers: in the cells' own face, a character a cell, no remove button. */
+export const TERMINAL_HEADS: HeadFace = { scale: 1, remove: 0 }
+/** The text a header draws (ticket 439): its label, and a sort's arrow after it (" ↑" or " ↓"); the mark's header is
+ *  for a screen reader alone (in the terminal, the gutter), so it draws none. */
+export const headText = (h: Head): string =>
+  h.id === "mark" ? "" : `${h.label}${h.order === "none" ? "" : h.order === "descending" ? " ↓" : " ↑"}`
+/** The cells a header takes in `face` (ticket 439): its text's characters at the face's scale, and a state column's
+ *  remove button, rounded up to whole cells. */
+export const headCells = (h: Head, face: HeadFace = TERMINAL_HEADS): number =>
+  h.id === "mark" ? 0 : Math.ceil([...headText(h)].length * face.scale + (h.path === null ? 0 : face.remove))
+/**
+ * The heads each as wide as the wider of its header and its cells (ticket 439, decision 1016's readable headers):
+ * the one rule both tables (the Actors list and Events) and both hosts fit by, so a header is never cut; a column that
+ * cannot fit its header is dropped, by `drop`, and named in the note. A head that needs no more room is the same head.
+ */
+export const headsWithin = (heads: ReadonlyArray<Head>, face: HeadFace = TERMINAL_HEADS): ReadonlyArray<Head> =>
+  heads.map((h) => { const w = headCells(h, face); return w > h.want ? { ...h, want: w } : h })
 
 /** A table's card as the browser measured it (ticket 441): its content width and the cells' `ch`, in CSS pixels. */
 export interface Card {
@@ -151,9 +179,25 @@ export const COLUMN_PAD_PX = 2 * space[6]
  * Laws: what it keeps beyond the columns that always stay spans at most the card (`want * ch + COLUMN_PAD_PX` a
  * column); a wider card keeps every column a narrower one kept.
  */
-export const fitCard = (heads: ReadonlyArray<Head>, card: { readonly width?: number | undefined; readonly ch?: number | undefined } | null | undefined, room: number): ReadonlyArray<Head> => {
+export const fitCard = (heads: ReadonlyArray<Head>, card: { readonly width?: number | undefined; readonly ch?: number | undefined; readonly head?: number | undefined } | null | undefined, room: number): ReadonlyArray<Head> => {
   const ch = card?.ch ?? 0, width = card?.width ?? 0
-  return ch > 0 && width > 0 ? fitHeads(heads, (width - CARD_BORDER_PX) / ch, COLUMN_PAD_PX / ch) : fitHeads(heads, room)
+  return ch > 0 && width > 0 ? fitHeads(heads, (width - CARD_BORDER_PX) / ch, COLUMN_PAD_PX / ch, webHeads(card?.head, ch)) : fitHeads(heads, room, HEAD_PAD, webHeads(undefined, 0))
+}
+
+/** A web state column's remove button beside its path, in CSS pixels (`style.ts`: the gap, the button's padding and
+ *  its `×`, about a header character). */
+export const REMOVE_PX = space[2] + 2 * space[1]
+/** The web's label face (`typeScale.label`, uppercase and tracked) over the cells': the most one of its characters
+ *  takes in cells, until the header's `ch` is measured; past the measures of the faces the platforms draw. */
+export const WEB_HEAD_SCALE = 1.1
+/**
+ * The web's headers in the cells' units (ticket 439): the header's measured `ch` over the cells' (`head` and `ch`, in
+ * CSS pixels), and the remove button's pixels plus one header character over the cells' `ch`; unmeasured, the most
+ * a header's character takes.
+ */
+export const webHeads = (head: number | undefined, ch: number): HeadFace => {
+  const scale = head !== undefined && head > 0 && ch > 0 ? head / ch : WEB_HEAD_SCALE
+  return { scale, remove: (ch > 0 ? REMOVE_PX / ch : 1) + scale }
 }
 
 /** Beside an actor's detail the list keeps its compact columns (decision 1014): these go, but the sort column. */
@@ -164,7 +208,7 @@ export const besideHeads = (heads: ReadonlyArray<Head>): ReadonlyArray<Head> =>
 
 /** What a narrow list says of the columns `fitHeads` dropped, by name in the list's order; `null` when none were. */
 export const hiddenNote = (heads: ReadonlyArray<Head>, kept: ReadonlyArray<Head>): string | null => {
-  const gone = heads.filter((h) => !kept.includes(h))
+  const gone = heads.filter((h) => !kept.some((k) => k.id === h.id))
   return gone.length === 0 ? null : copy.list.hiddenColumns(gone.map((h) => h.path ?? h.label.toLowerCase()))
 }
 
@@ -224,6 +268,9 @@ export const STATE_WANT = 12
 export const TYPE_WANT_MAX = 24
 /** The widest `want` any column but the key has: a host that sets widths by `want` covers 1 to this. */
 export const WANT_MAX = TYPE_WANT_MAX
+/** The widest column a web table sets, in cells (ticket 439): a state column as wide as its path's header, up to
+ *  more than a card at the 1440 px frame holds; only a path's header longer than that is cut with …. */
+export const COL_MOST = 160
 /** TYPE's width in cells (ticket 424): its longest value among the rows read, or its head's, before the key takes
  *  the spare room; the built-in width while no rows are read, so the columns do not move as a page loads. */
 export const typeWant = (rows: ReadonlyArray<{ readonly type: string }>, fallback: number): number =>

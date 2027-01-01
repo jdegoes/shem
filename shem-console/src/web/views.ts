@@ -32,7 +32,7 @@ import { actorKeys, askKeys, chromeKeys, compareKeys, frameKeys, keyTable, listK
 import { WebConnect } from "./connect-view.ts"
 import { webKeys } from "./keys.ts"
 import { frame } from "../core/tokens.ts"
-import { actorsScreen, besideHeads, connectionWord, fitCard, hiddenNote, noteLines, type Table, tailScreen, WANT_MAX } from "../core/screens.ts"
+import { actorsScreen, besideHeads, COL_MOST, connectionWord, fitCard, hiddenNote, noteLines, type Table, tailScreen } from "../core/screens.ts"
 
 // (the browser's names for the core's keys: keys.ts, shared with Connect's view)
 export { webKeys }
@@ -63,6 +63,11 @@ export const PROBE_CHARS = 10
 export const cellProbe = <M>(h: Html.H<any>, message: (m: { readonly ch: number }) => M) =>
   h.span.attrs({ "aria-hidden": "true", "data-probe": "0".repeat(PROBE_CHARS) }).class("cellprobe")
     .onMount(HtmlMount.Size().pipe(Mount.map(({ width }: { readonly width: number }) => message({ ch: width / PROBE_CHARS }))))
+/** The headers' `ch`, measured (ticket 439): the same unseen run in the headers' label face, uppercase and tracked
+ *  (`.headprobe`), so the fit counts a header's characters as the browser draws them. */
+export const headProbe = <M>(h: Html.H<any>, message: (m: { readonly head: number }) => M) =>
+  h.span.attrs({ "aria-hidden": "true", "data-probe": "0".repeat(PROBE_CHARS) }).class("headprobe")
+    .onMount(HtmlMount.Size().pipe(Mount.map(({ width }: { readonly width: number }) => message({ head: width / PROBE_CHARS }))))
 
 /** The Actors screen (ticket 200): its query bar, its columns, marks and bulk bar, the cost notice and saved views,
  *  all from the core's `actorsScreen`. */
@@ -102,14 +107,15 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
             btn(ActorListMessage.DeclinedCost()).class("btn").children(s.ask.decline))))
     // (ticket 422: the columns that fit the card, by the core's `fitHeads`; each row's cells follow them; beside the
     //  detail, its compact columns fitted the same way (decision 1016); ticket 441: to the card and the `ch` the
-    //  browser measured, `cardMeasures`, not to an assumed 8px a cell)
+    //  browser measured, `cardMeasures`, not to an assumed 8px a cell; ticket 439: each column as wide as the wider
+    //  of its header and its cells, so no header is cut)
     const heads = fitCard(h.props.beside === true ? besideHeads(s.heads) : s.heads, model.card, h.props.width)
-    const keep = heads.map((hd) => s.heads.indexOf(hd))
+    const keep = heads.map((hd) => s.heads.findIndex((x) => x.id === hd.id))
     const hiddenCols = hiddenNote(s.heads, heads)
     const cls = (i: number) => [`c-${heads[i]!.path === null ? heads[i]!.id : "state"}`, heads[i]!.order !== "none" && "sorted"] as const
     const grid = h.table.attrs({ role: "grid", "aria-label": label, "aria-rowcount": String(s.table.total), "aria-multiselectable": "true" }).class("grid", "actgrid").children(
       // (each column at its `want` in the cells' own face, the key taking the rest: beside the detail too, ticket 424)
-      h.colgroup(heads.map((hd) => h.col.key(hd.id).class(hd.id === "key" ? "c-key" : `w-${Math.min(WANT_MAX, hd.want)}`))),
+      h.colgroup(heads.map((hd) => h.col.key(hd.id).class(hd.id === "key" ? "c-key" : `w-${Math.min(COL_MOST, hd.want)}`))),
       h.thead(h.tr(heads.map((hd, i) => h.th.key(hd.id).attrs({ scope: "col", ...(hd.sort === null ? {} : { "aria-sort": hd.order }) }).class(...cls(i)).children(
         hd.sort !== null ? btn(ActorListMessage.SortedBy({ by: hd.sort })).attrs({ title: L.sortBy(hd.label.toLowerCase()) }).class("sorter").children(hd.label, hd.order === "none" ? "" : hd.order === "descending" ? " ↓" : " ↑")
           : hd.path !== null ? h.span.class("statecol").children(hd.label, " ", btn(ActorListMessage.RemovedColumn({ path: hd.path })).attrs({ "aria-label": L.removeColumn(hd.path), title: L.removeColumn(hd.path) }).class("x").children("×"))
@@ -126,6 +132,7 @@ export const WebActorList = Html.component(ActorListLogic, { message: WebListMes
     const busy = model.loaded ? {} : { "aria-busy": "true" as const }
     return h.section.attrs({ "aria-label": label, ...busy, ...hidden }).class("actors").onMount(cardWidth(ActorListMessage.MeasuredCard)).children(
       cellProbe(h, ActorListMessage.MeasuredCard),
+      headProbe(h, ActorListMessage.MeasuredCard),
       h.div.class("qbar").children(
         h.form.attrs({ role: "search" }).class("qbox", q.error !== null && "err").on("submit", WebListMessage.LeftField()).children(
           h.label.class("slash").children(h.kbd("/"), h.span.class("sr").children(L.queryField)),

@@ -7,7 +7,7 @@
  * views add only class names (`Element.class`).
  */
 import { EVENT_WANT_MAX } from "../core/events.ts"
-import { WANT_MAX } from "../core/screens.ts"
+import { COL_MOST } from "../core/screens.ts"
 import { type Colour, colours, dialogWidth, faceOf, focus, fonts, frame, keyCap, palette, radius, space, statuses, type Theme, typeScale } from "../core/tokens.ts"
 
 /** The bundled font files, each beside its licence in `src/web/fonts/`. */
@@ -140,6 +140,9 @@ main > section { display: flex; flex-direction: column; gap: var(--space-5); min
 /* (ticket 441: the cells' face, measured: an unseen run of zeros, out of the flow, in the table's font) */
 .cellprobe { position: absolute; visibility: hidden; pointer-events: none; white-space: pre; font: 400 12.5px/1 var(--mono); }
 .cellprobe::before { content: attr(data-probe); }
+/* (ticket 439: the headers' face, as table.grid th draws it, so the fit counts a header's characters in it) */
+.headprobe { position: absolute; visibility: hidden; pointer-events: none; white-space: pre; ${type("label")} text-transform: uppercase; }
+.headprobe::before { content: attr(data-probe); }
 table.grid { width: 100%; border-collapse: separate; border-spacing: 0; background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); overflow: hidden; font: 400 12.5px/1 var(--mono); }
 table.grid th { text-align: left; ${type("label")} text-transform: uppercase; color: ${v("muted")}; padding: 11px var(--space-6); border-bottom: 1px solid ${v("line2")}; white-space: nowrap; }
 table.grid td { padding: 0 var(--space-6); height: var(--row-h); border-bottom: 1px solid ${v("line1")}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40ch; color: ${v("text")}; }
@@ -293,8 +296,9 @@ table.actgrid { table-layout: fixed; }
 table.actgrid th, table.actgrid td { overflow: hidden; text-overflow: ellipsis; max-width: none; }
 /* (ticket 424: the widths are set on the table's columns, whose ch is the cells' monospace one, not the headers'
    label face, so a column of n cells holds n characters; and beside the detail the same widths hold, TYPE at its
-   longest value, the key taking the rest: one rule, the core's) */
-${Array.from({ length: WANT_MAX }, (_, i) => i + 1).map((n) => `table.actgrid col.w-${n} { width: calc(${n}ch + 2 * var(--space-6)); }`).join("\n")}
+   longest value, the key taking the rest: one rule, the core's; ticket 439: a state column as wide as its path's
+   header, up to COL_MOST) */
+${Array.from({ length: COL_MOST }, (_, i) => i + 1).map((n) => `table.actgrid col.w-${n} { width: calc(${n}ch + 2 * var(--space-6)); }`).join("\n")}
 table.actgrid col.c-key { width: auto; }
 /* (ticket 432: the Events table as the Actors list's, the columns the core's fitHeads kept for the card's room, each
    at the width it was counted at, set on its col by the view, the actor taking the rest, cut with …; and the rate
