@@ -58,3 +58,10 @@ batches refuse `exact: null` as ticket 480's rule does for the others.
   chunk reruns with it. Its control failed WP-1 (the latency part's
   held-wake stream) under another tree's saturated storage, named beside
   the sets when they land.
+- 2027-01-01 (the coordinator's rule): a chunk counts only when its
+  control passes, and the control's failures are never taken from the
+  mutants'; a failed control gives no verdict. Chunk 1's rerun (c1c)
+  ran with the fix: its control failed BR-2 (beat-replay), filed as
+  ticket 485 (load suspected, unverified). The latency part's mutants go
+  last, after tickets 467 and 485 have a verdict; the other parts' go
+  first, starting with the old part.
