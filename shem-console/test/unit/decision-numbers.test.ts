@@ -36,6 +36,7 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   { from: 1190, to: 1199, branch: "console-status-events", tickets: [451] },
   // (decision 1201: 1200 and up are the console lead's, who hands out each new console block from them; a block given
   //  out is listed here before this row, and BLOCKS.find takes the first match)
+  { from: 1210, to: 1219, branch: "console-changed-evidence", tickets: [453] },
   { from: 1200, to: Number.POSITIVE_INFINITY, branch: "the console's lead", tickets: null }
 ]
 
@@ -120,6 +121,11 @@ describe("decision numbers (decision 951)", () => {
     assert.deepStrictEqual(decisionProblems(entry(1192, "ticket 453's evidence.")),
       ["decision 1192: in console-status-events's block (1190 to 1199) but names none of its tickets (451)"])
     assert.deepStrictEqual(decisionProblems(entry(1200, "ticket 459's method list.")), [], "the lead's open block takes any ticket")
+    // (ticket 453's block, given out of the open one: listed before it, so it holds its entries to 453)
+    assert.deepStrictEqual(decisionProblems(entry(1210, "ticket 453's provider evidence.")), [])
+    assert.deepStrictEqual(decisionProblems(entry(1211, "ticket 459's method list.")),
+      ["decision 1211: in console-changed-evidence's block (1210 to 1219) but names none of its tickets (453)"])
+    assert.deepStrictEqual(decisionProblems(entry(1220, "ticket 459's method list.")), [], "past 1219, the open block again")
     assert.deepStrictEqual(decisionProblems(entry(1999, "no ticket at all.")), [])
     assert.deepStrictEqual(decisionProblems(entry(1180, "Cluster's ticket 443.")), [], "1170 to 1189, the Shem builds': duplicates only")
     assert.deepStrictEqual(decisionProblems([entry(1200, "a."), entry(1200, "b.")].join("\n")),

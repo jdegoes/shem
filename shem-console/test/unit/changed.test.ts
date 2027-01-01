@@ -6,7 +6,7 @@ import { readdirSync } from "node:fs"
 import { join } from "node:path"
 import { assert, describe, it } from "vitest"
 // @ts-expect-error (a plain .mjs module, no types)
-import { choose, describeChoice, relatedInputs, SPAWN_REACH, SPAWNER } from "../changed.mjs"
+import { choose, describeChoice, EVIDENCE, relatedInputs, RUNS_ON, SPAWN_REACH, SPAWNER } from "../changed.mjs"
 // @ts-expect-error (a plain .mjs module, no types)
 import { relatedFiles } from "../related.mjs"
 // @ts-expect-error (a plain .mjs module, no types)
@@ -33,6 +33,8 @@ const srcDirs = (): ReadonlyArray<string> =>
 const names = (ts: ReadonlyArray<Tier>) => ts.map((t) => t.name)
 const ran = (c: Choice) => c.run.map((r) => r.name)
 /** A src/core file's reach, as vitest's `related` would give it: a file in each vitest project. */
+/** An evidence file in each package the console runs on (ticket 453): no console tier reads one. */
+const PROVIDER_EVIDENCE = ["code/shem/", "code/shem-golem/", "code/shem-cluster/", "code/shem-cloudflare/"].map((p) => `${p}evidence/ticket-436/server.log.gz`)
 const CORE_REACH = { unit: ["test/unit/a.test.ts"], integration: ["test/integration/b.test.ts"], web: ["test/system/web/c.walk.ts"], parity: ["test/system/parity.test.ts"] }
 
 /** Each rule as a law over a `choose`: what it breaks, named; empty when every rule holds. */
@@ -45,11 +47,14 @@ const problems = (pick: Choose): ReadonlyArray<string> => {
       law(`a change to ${trigger} runs every tier, whole`, c.mode === "everything" && ran(c).join() === names(tiers).join() && c.run.every((r) => r.files === null))
     }
   }
-  for (const code of ["code/shem/src/shem/actor.ts", "code/shem-golem/src/index.ts"]) {
+  // (a provider's scripts are code too: the golem actor detail tier starts its server through shem-golem's, ticket 453)
+  for (const code of ["code/shem/src/shem/actor.ts", "code/shem-golem/src/index.ts", "code/shem-golem/scripts/server.mjs"]) {
     const c = pick({ changed: [code], related: {}, tiers: TEST })
     law(`a change to ${code}, code the console runs on, runs every tier`, c.mode === "everything" && ran(c).join() === names(TEST).join())
   }
-  for (const docs of [["README.md"], ["code/shem-tickets/0437-x.md", "DECISIONS.md"], [`${P}evidence/ticket-1/run.log.gz`], ["code/shem/src/shem/README.md"], ["slides/ai-era.md", "research/x.md"], ["code/shem-website/src/pages/index.astro"]]) {
+  for (const docs of [["README.md"], ["code/shem-tickets/0437-x.md", "DECISIONS.md"], [`${P}evidence/ticket-1/run.log.gz`], ["code/shem/src/shem/README.md"], ["slides/ai-era.md", "research/x.md"], ["code/shem-website/src/pages/index.astro"],
+    // (a provider package's evidence, as the console's own: ticket 453)
+    ...PROVIDER_EVIDENCE.map((e) => [e])]) {
     const c = pick({ changed: docs, related: {}, tiers: TEST })
     law(`only ${docs.join(", ")}: no tier, and it says so`, c.mode === "none" && c.run.length === 0 && c.why.some((w) => /no tier runs/.test(w)))
   }
@@ -149,6 +154,18 @@ describe("--changed: the tiers a change reaches (ticket 437)", () => {
       return input.changed.some((p) => p.endsWith("test/run.mjs")) ? { ...c, run: c.run.filter((r) => r.name !== "acceptance") } : c
     }
     assert.include(problems(skips), "a change to test/run.mjs runs every tier, whole")
+  })
+
+  it("planted twin: a provider package's evidence that runs every tier fails the laws (ticket 453)", () => {
+    const evidenceRuns: Choose = (input) =>
+      input.changed.some((p) => /^code\/shem-golem\/evidence\//.test(p))
+        ? { mode: "everything", why: ["planted"], run: input.tiers.map((t) => ({ name: t.name, command: t.command, files: null, why: "every tier" })), skipped: [] }
+        : choose(input) as Choice
+    assert.include(problems(evidenceRuns), "only code/shem-golem/evidence/ticket-436/server.log.gz: no tier, and it says so")
+  })
+
+  it("every package the console runs on has its evidence classed as docs (RUNS_ON and EVIDENCE agree)", () => {
+    for (const p of RUNS_ON as ReadonlyArray<string>) assert.include(EVIDENCE as ReadonlyArray<string>, `${p}evidence/`, p)
   })
 
   it("the 433 case on vitest's own related: src/core/actor-list.ts reaches the walks that spawn the console", async () => {

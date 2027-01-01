@@ -5,7 +5,8 @@
 // The rules:
 // - a change to the runner, the tiers, the vitest config, a package file or the build, or to code the console runs on
 //   (code/shem, its providers' packages), outside their docs, runs everything;
-// - a change to docs, tickets, DECISIONS or evidence only, or to nothing of the console's, runs no tier;
+// - a change to docs, tickets, DECISIONS or evidence only (the console's, or a provider package's: ticket 453), or to
+//   nothing of the console's, runs no tier;
 // - the vitest projects (unit, integration, web, acceptance) run the test files vitest's `related` gives, which take
 //   the changed test files too; a change under src/core, src/shared or src/web also reaches every test that spawns the real
 //   console (test/fixture/console.ts), which the import graph cannot see (decision 1160);
@@ -24,9 +25,13 @@ export const EVERYTHING = [
 /** What the spawners reach: a test of this file's graph starts the real console, whose process the graph omits. */
 export const SPAWNER = "test/fixture/console.ts"
 
-/** Whether `path` (from the repository's root) is docs: Markdown, a ticket, DECISIONS or the console's evidence. */
+/** The folders of evidence (runs' logs, kept for a ticket): the console's and each package it runs on (ticket 453),
+ *  which no console tier reads. */
+export const EVIDENCE = [PACKAGE_PREFIX, ...RUNS_ON].map((p) => `${p}evidence/`)
+
+/** Whether `path` (from the repository's root) is docs: Markdown, a ticket, DECISIONS or evidence. */
 export const isDocs = (path) =>
-  path.endsWith(".md") || path.startsWith("code/shem-tickets/") || path === "DECISIONS.md" || path.startsWith(`${PACKAGE_PREFIX}evidence/`)
+  path.endsWith(".md") || path.startsWith("code/shem-tickets/") || path === "DECISIONS.md" || EVIDENCE.some((e) => path.startsWith(e))
 
 /** A changed path's class: `docs`, `everything` (a trigger), `outside` (nothing of the console's), or `package`. */
 export const classify = (path) =>
