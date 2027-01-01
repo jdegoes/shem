@@ -6,7 +6,7 @@ kind: bug
 area: [console-web]
 assignee: null
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 decisions: []
 resolution: null
 closed_by: null
@@ -23,6 +23,17 @@ app at 1440 and at 760 px wide:
 3. The list note: "sorted by last activity, newest or largest first"
    sits right-aligned on its own line under "N columns hidden…",
    detached from it, at both widths.
+4. The Invoke review frame's sections have no space between them.
+   REASON's label touches the amber warning above it, and COMMAND's
+   touches the "not sent" line.
+5. The Reason field takes typing, but its caption says "not sent: Shem
+   records no reason for this write". It invites input that goes
+   nowhere.
+6. The answer reads "create:91dbb…fd26: ✓ ok: 4": the key, a colon,
+   then the check mark, though the title already names the actor.
+
+Items 4 to 6 the coordinator found later, driving Invoke (ticket 461)
+on main 49f8d7d5d at 1440 and 760.
 
 ## Expected
 
@@ -33,13 +44,23 @@ app at 1440 and at 760 px wide:
    "More" never wraps by itself.
 3. The sort note reads with the hidden-columns count: on one line with
    it, or left-aligned under it.
+4. Each section of the review frame has the same space above its
+   label as the frame's other sections.
+5. Reason is read-only or disabled, or left out, until Shem records
+   reasons, as the key-hint law (decision 1230) does for actions that
+   cannot happen.
+6. The answer leaves out the key, for example "✓ ok · 4".
 
 ## Done when
 
 - A web walk at 1440 and at 760 checks each of the three by layout:
   - the icon's box shares the title's line;
   - "More" shares the buttons' row;
-  - the note is on the count's line or starts at its left edge.
+  - the note is on the count's line or starts at its left edge;
+  - each review-frame label has space above it, with no box touching
+    the one above;
+  - Reason takes no typing, or is absent;
+  - the answer line holds no actor key.
 - Each check fails first, on main, before the fix.
 - The web tier, unit and parity pass (decision 1126: src/web).
 
@@ -47,3 +68,5 @@ app at 1440 and at 760 px wide:
 
 - 2026-12-31: filed by the console lead from the coordinator's drive
   of 208 on main.
+- 2027-01-01: items 4 to 6 added by the console lead from the
+  coordinator's drive of 461 on main 49f8d7d5d. None blocks 461.
