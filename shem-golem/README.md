@@ -1401,6 +1401,10 @@ in a package under `node_modules`. The protocol its step 4 speaks to the
 reapers comes from the package's built JavaScript,
 `dist/wire-bodies.js` (`npm run build`, `tsconfig.build.json`, committed
 with the source), through `wire-envelope.mjs`.
+`npm run build` also type-checks all of `src/` and `other/src/`
+(`tsc -p . --noEmit`, then `tsc -p other --noEmit`, about 3 s each), so
+a type error anywhere in them fails the build that every landing and
+evidence script runs, not only the setup part's typecheck (ticket 506).
 `scripts/old-revision/apply-skew.sh` skews that build as it skews the
 source. `scripts/pack-check.mjs` (setup part) checks that every file
 `tsconfig.build.json` builds into `dist/` is its source's as it is now

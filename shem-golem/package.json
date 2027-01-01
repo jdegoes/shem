@@ -41,7 +41,7 @@
   },
   "scripts": {
     "reinstall": "node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf \"${npm_config_local_prefix:?}/node_modules/shem\" && npm install --silent --no-audit --no-fund'",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && tsc -p . --noEmit && tsc -p other --noEmit",
     "deploy": "node scripts/deploy.mjs",
     "test": "node scripts/per-part.mjs",
     "test:parallel": "node scripts/parallel.mjs",

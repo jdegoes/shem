@@ -1,15 +1,15 @@
 ---
 id: 506
 title: "Golem: npm run build type-checks three files, so a type error in src/ passes it and only the setup part's typecheck refuses it"
-state: open
+state: closed
 kind: bug
 area: [provider-golem, tests]
-assignee: unassigned
+assignee: agent-a823b6689371f217e
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1091]
+resolution: fixed
+closed_by: decision 1091
 ---
 
 ## Problem
@@ -66,3 +66,20 @@ In either case, a fail-first check: a type error put in
 
 - 2027-01-01: filed by the coordinator's ruling, from 2b's setup run
   (`/Users/john/.tmp/t126-logs/t489d/rows/setup.log`).
+- 2027-01-01: taken and fixed (agent a823, at the coordinator's
+  request). The first option: `npm run build` is now
+  `tsc -p tsconfig.build.json && tsc -p . --noEmit && tsc -p other
+  --noEmit`, so the build every landing and evidence script runs
+  refuses a type error anywhere in `src/` or `other/src/`. Each
+  typecheck takes about 3 s. The setup part keeps its own typecheck.
+  Fail-first (`/Users/john/.tmp/agent-a823-logs/t506/failfirst.sh`),
+  with `const __t506Plant: number = "not a number"` appended:
+  - before the fix, the build passed with the plant in
+    `src/shem-golem.ts` and in `other/src/main.ts` (exit 0);
+  - after it, both fail (exit 2, `error TS2322: Type 'string' is not
+    assignable to type 'number'`), and the tree without the plant
+    builds (exit 0).
+  The Golem README's build paragraph says so.
+  Rows: the build (both typechecks), the fail-first above, and the
+  setup part on the committed tree (`SHEM_GOLEM_PARTS=setup bash
+  test.sh`: 650 ok, exit 0), its typecheck included.
