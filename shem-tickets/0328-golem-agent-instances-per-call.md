@@ -4,9 +4,9 @@ title: "Golem: how many agent instances, and how much memory, one Shem call cost
 state: open
 kind: feature
 area: [provider-golem]
-assignee: null
+assignee: agent-a823b6689371f217e
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2027-01-01
 decisions: []
 resolution: null
 closed_by: null
@@ -66,6 +66,60 @@ ShemLog, ShemKeyer, ShemReaper and ShemOtherReaper.
    each choice can be weighed by what it saves.
 3. Decide, and log it, before changing anything.
 
+## Plan step 1: what each type does for a call (2027-01-01)
+
+Read from `src/shem-golem.ts`, `src/app.ts` and the decisions at
+origin/main 525323ef4 (agent a823, with a research agent's survey,
+its key citations checked). "Inference" marks what was not read
+directly.
+
+- **The count is of new actors, not of calls.** `ShemHbnote` is the
+  check's own test actor (`src/app.ts:448`), not provider cost. Each
+  of the check's 64 `fnlatch` calls sets two new notes,
+  `<note>-callee` and `<note>-latch`: 128 new actor agents. That
+  matches the 128 creators and 128 hbnotes (inference).
+- **ShemCreator** (ephemeral, one per new agent made): a sender
+  triggers one only to make an actor agent or an inbox not yet known
+  to exist (`ensureMade`), never awaited. Decision 500: "`create`
+  is per new actor (proportional to live state)". A call to an
+  existing actor costs none. The code's own measurement: 307 ms at the
+  median with the current creator, 296 ms with no creator, and 317 ms
+  with a durable pooled one (`src/shem-golem.ts`, near line 3388).
+- **ShemWaker** (durable, per actor agent's timer slot, made on its
+  first timer and kept): each new hbnote arms its watch, so about one
+  waker per new note (inference). Not per call.
+- **ShemHttp** (ephemeral, one per HTTP request): required by Golem,
+  per decision 414: "Every HTTP request still creates an ephemeral
+  router, because Golem refuses durable HTTP routers". The check's
+  own polls (`noteOf` every 250 ms) are requests too, so they add
+  routers beyond the calls (inference).
+- **ShemFunction, ShemInbox, senders** (durable pools): 64 workers
+  (decision 598), 16 inbox pool agents plus 8 worker-claim agents
+  (24), 16 senders per component. These are fixed pools, not per
+  call. The 64 senders in the later runs are unexplained (one pool of
+  16 per component gives 32).
+- **ShemLog, ShemKeyer, ShemReapers**: per log name, a test actor per
+  key, and deploy tooling. None is made per call.
+
+So one call to an existing actor costs one router (Golem's
+requirement) and pooled agents that already exist. A call that makes a
+new actor adds that actor, a creator and, once it arms a timer, a
+waker. The ticket's "about 4 instances and 400 MiB a call" is for this
+check's shape, where every call makes two new actors.
+
+Open, for step 2 and step 3:
+
+- Whether a sender could create the agent itself, with no creator.
+  Decision 500 requires the agent that makes actor agents to read no
+  variables, and senders read only their id. No recorded reason rules
+  it out.
+- Whether a new actor's waker could be made lazily or shared across
+  actors.
+- Step 2 should measure RSS per kind of cost, one at a time on a fresh
+  server: a call to an existing actor (a router only), a call that
+  makes a new actor (plus the actor, a creator and a waker), and a
+  pooled function call.
+
 ## Rank
 
 After the open fault tickets. This is design, not a fault, and is not
@@ -75,3 +129,6 @@ worked until those are done.
 
 - 2026-12-30: filed from ticket 327's repro, by the coordinator's
   direction, with the numbers above.
+- 2027-01-01: step 1 done (agent a823): the per-call count above was
+  of new actors; see "Plan step 1". Steps 2 and 3 are next, after
+  ticket 507 (the coordinator's order).
