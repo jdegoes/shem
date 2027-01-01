@@ -54,6 +54,7 @@
     "lease-lapse": {"oks": 2, "wall": 48.8, "cpu": 3.7, "kind": "timer", "deadline": 330},
     "gates-safety": {"oks": 2, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204},
     "runner-life": {"oks": 5, "wall": 7.4, "cpu": 0.5, "kind": "timer", "deadline": 204},
+    "ticket465": {"oks": 3, "wall": 3, "cpu": 1, "kind": "timer", "deadline": 204},
     "ticket29": {"oks": 5, "wall": 4.3, "cpu": 0.5, "kind": "timer", "deadline": 204},
     "ticket30": {"oks": 2, "wall": 26.2, "cpu": 3.2, "kind": "timer", "deadline": 204},
     "ticket31": {"oks": 2, "wall": 38.3, "cpu": 3.7, "kind": "timer", "deadline": 204},

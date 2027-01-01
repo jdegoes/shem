@@ -1,15 +1,15 @@
 ---
 id: 465
 title: "Cluster: deploys-rolling's control finds every actor on the runner in this process under load"
-state: open
+state: closed
 kind: test
 area: [provider-cluster, tests]
-assignee: unassigned
+assignee: agent-459
 created: 2026-12-31
 updated: 2026-12-31
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1068, 1069]
+resolution: fixed
+closed_by: agent-459
 ---
 
 ## Problem
@@ -78,3 +78,32 @@ the assignment and checks where each one ran.
     shards it holds and the heartbeats' ages, from the file's start,
     at each change. The next failure names which path it was. This
     ticket stays open for that failure, then the fix and its mutant.
+- 2026-12-31: both paths forced and fixed (agent-459), at the
+  coordinator's ruling not to wait for the next failure. The law
+  checked: a runner whose process is alive is never dropped from the
+  runners the shards are shared among. `test/ticket465.ts` forces each
+  path through test hooks (`identityHeld`, `healthReadFails`,
+  `pingFails`), and both checks failed on main:
+  - **T465-1:** a runner registered with its identity row held back,
+    its heartbeat then past the lease, was dropped from the other
+    runner's `getRunners`. Fixed by decision 1068: a runner registers
+    only once its identity is written.
+  - **T465-2:** with the health read failing and the ping failing, a
+    live runner was judged dead. Fixed by decision 1069: a failed read
+    judges by the identity last read of that runner, still by its
+    process: T465-2b kills a runner's process while reads fail, and it
+    is judged dead at once, by the pid and start time its identity
+    names.
+  - **Mutants:** `test/ticket465-mutants.mjs` (in `npm test`):
+    `register-before-identity` caught by T465-1, `ping-on-failed-read`
+    by T465-2, `known-assumed-alive` (the identity taken as alive) by
+    T465-2b, each failing exactly its check; the self-test is not
+    caught.
+  - Either path gives full443-f1's symptom; which one ran there is not
+    known. The timeline stays, so a recurrence names its path.
+  - **Landed on:** Cluster's `npm run properties` (30 passed) and
+    `npm test` under Cluster's lock. `npm test` was saturated (ρ 0.99,
+    no verdict, ticket 455), so its nine failed files were rerun alone
+    under the lock, core and Cluster rebuilt first: eight passed, and
+    ticket30's liveness gave no verdict (probe too sparse), then passed
+    alone (ρ 0.61).

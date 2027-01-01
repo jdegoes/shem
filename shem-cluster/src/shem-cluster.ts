@@ -5145,6 +5145,12 @@ const leaseTesting = (): { blockLocks?: () => boolean; blockRenew?: () => boolea
   /** A runner's life as a prober would judge it, overridden (`"dead"`: judged dead whatever its process says), and
    *  each process start time read of another process (`ps`), with its pid: the rare path (ticket 123). */
   life?: (address: string) => "dead" | undefined; started?: (pid: number) => void
+  /** Ticket 465's faults: while `identityHeld(runner)` is true, that runner's identity row is not written (as a file
+   *  too busy to take it); while `healthReadFails(address)` is true, the health check's read of the file about that
+   *  runner fails; `pingFails(address)`, true, answers its ping as one that never came back. */
+  identityHeld?: (runner: string) => boolean; healthReadFails?: (address: string) => boolean; pingFails?: (address: string) => boolean
+  /** A runner's registration waiting on its identity row (ticket 465), with the runner. */
+  registerWaiting?: (runner: string) => void
   /** Each acquire's take as its transaction commits: the runner and the shards it took (`test/lease-lapse.ts`, timed
    *  against a death with no read of the file). */
   acquired?: (runner: string, shards: ReadonlyArray<string>) => void
@@ -5265,10 +5271,17 @@ const leased = (runner: string, lease: number, interval: number, life = true): L
     const seconds = Math.ceil(lease / 1000)
     // (this runner's identity, recorded before it registers, in the background until the file lets it: until then it
     // judges, and is judged, by time; with none to record, a row an earlier process at its address left is removed)
-    yield* Effect.forkIn(Effect.retry(Effect.andThen(sql.unsafe(RUNNER_TABLE), self === undefined
+    // (and it registers only once that is written, `identified`: registered with none, a live runner is judged by its
+    // heartbeat's time by every runner, and a late heartbeat drops it from every runner's assignment, its own too, its
+    // shards handed on, ticket 465, decision 1068)
+    const identified = Deferred.makeUnsafe<void>()
+    const identityHeld = Effect.suspend(() => leaseTesting()?.identityHeld?.(runner) === true ? Effect.fail(new Error("held (a test's fault)")) : Effect.void)
+    yield* Effect.forkIn(Effect.andThen(Effect.retry(Effect.andThen(Effect.andThen(identityHeld, sql.unsafe(RUNNER_TABLE)), self === undefined
       ? sql.unsafe("delete from shem_runner where address = ?", [runner])
       : Effect.andThen(sql.unsafe("insert into shem_runner (address, pid, started, ns) values (?, ?, ?, ?) on conflict(address) do update set pid = excluded.pid, started = excluded.started, ns = excluded.ns", [runner, self.pid, self.started, self.ns]),
-        Effect.sync(() => { (leases as { life: boolean }).life = true }))), Schedule.spaced(1000)), scope, { startImmediately: true })
+        Effect.sync(() => { (leases as { life: boolean }).life = true }))), Schedule.spaced(1000)), Deferred.done(identified, Exit.void)), scope, { startImmediately: true })
+    const whenIdentified = Effect.suspend(() => Deferred.isDoneUnsafe(identified) ? Effect.void
+      : Effect.andThen(Effect.sync(() => leaseTesting()?.registerWaiting?.(runner)), Deferred.await(identified)))
     // (whether the time rule binds this runner: it cannot judge by process, or some registered runner of the file
     // cannot be judged so, which may take its shards by time; read with each refresh and heartbeat)
     const timedNow: Effect.Effect<boolean, unknown> = Effect.suspend(() => !leases.life ? Effect.succeed(true) : Effect.map(
@@ -5455,7 +5468,7 @@ const leased = (runner: string, lease: number, interval: number, life = true): L
       register: (r, healthy) => Effect.suspend(() => {
         const start = performance.now()
         firstAsked = Math.min(firstAsked, start)
-        return Effect.tap(unblocked(inner.register(r, healthy)), () => Effect.sync(() => { beat = Math.max(beat, start) }))
+        return Effect.andThen(whenIdentified, Effect.tap(unblocked(inner.register(r, healthy)), () => Effect.sync(() => { beat = Math.max(beat, start) })))
       }),
       // (the runners present: each registered runner alive by its process, or, where it cannot be judged so, by its
       // heartbeat's time as `SqlRunnerStorage` reads it; a slow runner judged gone by time would drop out of every
@@ -5557,21 +5570,33 @@ const leased = (runner: string, lease: number, interval: number, life = true): L
  *  that cannot be judged so is pinged, as `RunnerHealth.layerPing` pings every runner (ticket 123). */
 const lifeHealth = (runner: string, lease: number): Layer.Layer<RunnerHealth.RunnerHealth, never, Runners.Runners | SqlClient.SqlClient> =>
   Layer.effect(RunnerHealth.RunnerHealth, Effect.gen(function* () {
-    const ping = yield* RunnerHealth.makePing
+    const pinger = yield* RunnerHealth.makePing
+    const ping = { isAlive: (address: RunnerAddress.RunnerAddress) => leaseTesting()?.pingFails?.(`${address.host}:${address.port}`) === true ? Effect.succeed(false) : pinger.isAlive(address) }
     const sql = yield* SqlClient.SqlClient
     const seconds = Math.ceil(lease / 1000)
+    // (each runner's identity as last read: a read of the file that fails says nothing of a runner's life, so it is
+    // judged by the identity it last had, by its process, never by a ping alone, which a busy runner may miss: judged
+    // dead, a live runner is marked unhealthy and dropped from every runner's assignment, ticket 465, decision 1069)
+    const known = new Map<string, Identity>()
     return RunnerHealth.RunnerHealth.of({
       isAlive: (address) => Effect.suspend(() => {
         const key = `${address.host}:${address.port}`
         if (runnerLeases.get(runner)?.life !== true) return ping.isAlive(address)
         return Effect.gen(function* () {
+          if (leaseTesting()?.healthReadFails?.(key) === true) return yield* Effect.fail(new Error("the file's read failed (a test's fault)"))
           const ages = yield* sql.unsafe<{ readonly age: number | bigint }>(`select strftime('%s', CURRENT_TIMESTAMP) - strftime('%s', last_heartbeat) as age from cluster_runners where address = ?`, [key])
           const rows = yield* identitiesOf(sql, [key])
-          return yield* lifeOf(identityHere(), key, rows.get(key), Number(ages[0]?.age ?? Infinity) > seconds)
-        }).pipe(Effect.catchCause(() => Effect.succeed<Life>("unknown")), Effect.flatMap((l) => l === "unknown" ? ping.isAlive(address) : Effect.succeed(l === "alive")))
+          const row = rows.get(key)
+          if (row !== undefined) known.set(key, row)
+          return yield* lifeOf(identityHere(), key, row, Number(ages[0]?.age ?? Infinity) > seconds)
+        }).pipe(Effect.catchCause(() => { const row = known.get(key); return row === undefined ? Effect.succeed<Life>("unknown") : lifeOf(identityHere(), key, row, true) }),
+          Effect.flatMap((l) => l === "unknown" ? ping.isAlive(address) : Effect.succeed(l === "alive")))
       })
     })
   }))
+/** For tests: Effect Cluster's runner health as `runner` judges it (`lifeHealth`), over the file's SQL client and
+ *  Effect Cluster's `Runners` (ticket 465). */
+export const lifeHealthForTesting = lifeHealth
 /** The tests' handle on the lease keeping (not API): `leased(runner, lease, interval)`, over a `SqlRunnerStorage` and
  *  the file's SQL client (`test/lock-ops.ts`). */
 /** For tests: this process's identity as a runner records it, and a process's start time as a prober reads it. */
