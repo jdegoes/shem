@@ -448,6 +448,10 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true) => 
     const fire = (due) => {
       for (;;) {
         const onTime = performance.now() - due <= LATE
+        // (with fixed slots, each sample counted says where in its slot it fell, a fraction of the slot: GD6 checks
+        // them uniform, the aliasing ticket 313 guards against, ticket 457; a densifying probe's child says nothing
+        // more than before)
+        ${densify ? "" : `if (onTime) process.stdout.write("o " + (due - edge) / w + "\\n")`}
         if (inFlight && due >= flightStart) { if (!onTime) asking.push([due, w]); else process.stdout.write(take() ? "k " + w + "\\n" : "b " + w + "\\n") }
         else if (due >= flightStart && due <= flightEnd) held(due, w)
         else if (onTime) { flightW = w; once() }
@@ -507,6 +511,7 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true) => 
   process.on("exit", () => { if (child.exitCode === null) child.kill("SIGKILL") })
   let buffered = ""
   let slotsFrom: number | undefined, late = 0
+  const offsets: Array<number> = []
   child.stdout!.on("data", (d: Buffer) => {
     buffered += d.toString()
     const lines = buffered.split("\n")
@@ -515,6 +520,7 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true) => 
       if (l === "s") since = performance.now()
       else if (l.startsWith("t ")) slotsFrom = Number(l.slice(2))
       else if (l === "l") late++
+      else if (l.startsWith("o ")) offsets.push(Number(l.slice(2)))
       else if (l.startsWith("b ")) probes.push({ busy: 1, w: Number(l.slice(2)) })
       else if (l.startsWith("k ")) probes.push({ busy: 0, w: Number(l.slice(2)) })
       else if (l.startsWith("e ")) {
@@ -589,6 +595,9 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true) => 
     weights: () => probes.reduce((a, s) => ({ sum: a.sum + (s.w ?? 1), sq: a.sq + (s.w ?? 1) ** 2 }), { sum: 0, sq: 0 }),
     /** When the probe's first slot began (epoch ms), once it has said so: its slots are `slot` ms each from then. */
     slotsFrom: () => slotsFrom,
+    /** Where in its slot each counted sample fell so far, a fraction of the slot from 0 to 1, in order: said by a
+     *  probe with fixed slots only (`densify` false), empty for a densifying one. */
+    offsets: (): ReadonlyArray<number> => offsets,
     /** How many samples were not counted, the lock's state at their time not known: their timer fired too late, or
      *  they fell between the probe's last ask that found the lock held and its taking it. */
     late: () => late,

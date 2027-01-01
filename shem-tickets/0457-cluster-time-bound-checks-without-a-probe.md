@@ -169,3 +169,28 @@ or not (a liveness failure).
     keeps the old generation) is caught ("after a release and a new
     acquire the take answered generation 5, not 6"), failing exactly
     LO20, run alone through `SHEM_LOCK_OPS_ONLY`.
+- 2027-01-01: gates-derive GD6 fixed: its control was wrong, not the
+  probe. It asked for the holder to hold the file about half the time
+  (0.3 to 0.7), a control of the holder's timing: Atomics.wait woke 5
+  to 10 ms late on a quiet machine (median 4.8 ms, `gd6h/late.cjs`) and
+  more under load, stretching the holds to 0.76 to 0.89, and at load 15
+  they slipped off the slots' middles however the holder waited. GD6
+  now checks what it guards against, the probe's aliasing, on the probe
+  itself: a probe with fixed slots says where in its slot each counted
+  sample fell, and those places must be uniform (Kolmogorov-Smirnov's D
+  within 2.28/√m, the tail 4 σ leave). ρ is still judged against the
+  holds the holder measured, within 4 σ. How strongly a run tests ρ in
+  phase, the share of slot middles the holds covered, is reported, not
+  judged. The holder's next slot also counted from slot starts, so a
+  commit woken past its slot's end skipped a slot still ahead (34 of
+  120 when it held to seven eighths, quiet); it now counts from the
+  quarter mark. A densifying probe's child is as before.
+  - Fail-first (`/Users/john/.tmp/agent-459/gd6/evidence.log`, no
+    machine load): copies of the built test, their holders the same but
+    asking from 1/16 of each slot to 13/16. The old control failed "the
+    other held the file 0.824 of the time, not about half", as in the
+    kept runs. The new check passed at 0.820 (D 0.058 of 0.149). The whole file
+    passed through the runner.
+  - `test/gates-derive-mutants.mjs`: mutant `sample-mid-slot` (each
+    sample at its slot's middle) is caught ("the probe's samples are not
+    uniform in their slots"), failing exactly GD6, run alone.

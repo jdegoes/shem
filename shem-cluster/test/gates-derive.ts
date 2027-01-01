@@ -266,7 +266,9 @@ await check("GD6 on a file another process holds for the middle half of each of 
       // (held from a quarter of slot k to three quarters: its middle half; each hold in epoch ms)
       wait(E + k * S + S / 4 - at()); db.exec("begin immediate"); const a = at(); db.exec("insert into w values (1)")
       wait(E + k * S + 3 * S / 4 - at()); db.exec("commit"); console.log(a + " " + at())
-      k = Math.max(k + 1, Math.ceil((at() - E) / S))
+      // (the next slot whose quarter mark is still ahead: a commit woken late, past its slot's end, skipped the next
+      // slot when this counted from slot starts, ticket 457)
+      k = Math.max(k + 1, Math.ceil((at() - E - S / 4) / S))
     }`], { stdio: ["ignore", "pipe", "inherit"] })),
     (p) => Effect.sync(() => { p.kill("SIGKILL") }))
   const holds: Array<readonly [number, number]> = []
@@ -277,7 +279,7 @@ await check("GD6 on a file another process holds for the middle half of each of 
   })
   // (the window from the holder's start: the probe's samples and holds before it are subtracted)
   const from = performance.timeOrigin + performance.now()
-  const n0 = gauge.n(), busy0 = gauge.rho() * n0, own0 = gauge.ownHeld(), late0 = gauge.late()
+  const n0 = gauge.n(), busy0 = gauge.rho() * n0, own0 = gauge.ownHeld(), late0 = gauge.late(), o0 = gauge.offsets().length
   yield* Effect.sleep("12 seconds")
   const to = performance.timeOrigin + performance.now()
   const n = gauge.n() - n0
@@ -285,10 +287,24 @@ await check("GD6 on a file another process holds for the middle half of each of 
   const other = holds.reduce((s, [a, b]) => s + Math.max(0, Math.min(b, to) - Math.max(a, from)), 0)
   const held = (other + gauge.ownHeld() - own0) / (to - from)
   const sigma = Math.sqrt(held * (1 - held) / n)
+  // (what the probe is checked for, the aliasing ticket 313 guards against: its counted samples fall uniformly in
+  // their slots, whatever the holder does. Kolmogorov-Smirnov's D over their places in their slots, against the
+  // critical value at the tail 4 binomial σ leave, 6e-5: 2.28/√m. Before ticket 457 the check asked instead for the
+  // holder to hold about half the time, 0.3 to 0.7; its waits, woken late under load, stretched that to 0.76 to 0.89,
+  // and at load 15 its holds slipped off the slots' middles however it waited: a control of the holder's timing, when
+  // the holds it measured are what ρ is judged against)
+  const places = [...gauge.offsets().slice(o0)].sort((a, b) => a - b), m = places.length
+  const D = places.reduce((d, x, i) => Math.max(d, (i + 1) / m - x, x - i / m), 0), Dmax = 2.28 / Math.sqrt(Math.max(1, m))
+  // (and how strongly this run tests ρ in phase, reported, not judged: the share of the slots' middles the holds
+  // covered, what a sampler at each slot's middle would read)
+  const middles: Array<number> = []
+  for (let k = Math.ceil((from - from0) / slot - 0.5); from0 + (k + 0.5) * slot <= to; k++) middles.push(from0 + (k + 0.5) * slot)
+  const mid = middles.filter((t) => holds.some(([a, b]) => a <= t && t <= b)).length / Math.max(1, middles.length)
   assert.ok(n >= 120, `the probe took ${n} samples in 12 s`)
-  assert.ok(held > 0.3 && held < 0.7, `the other held the file ${held.toFixed(3)} of the time, not about half`)
+  assert.ok(m >= 120, `the probe said where ${m} of its samples fell in their slots in 12 s`)
+  assert.ok(D <= Dmax,`the probe's samples are not uniform in their slots: D ${D.toFixed(3)} over ${m} samples, over ${Dmax.toFixed(3)}`)
   assert.ok(Math.abs(rho - held) <= 4 * sigma, `on a file held ${held.toFixed(3)} of the time, in phase with the slots, the probe measured ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ off`)
-  return `held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ, ${gauge.late() - late0} not counted (state not known)`
+  return `held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ, D ${D.toFixed(3)} of ${Dmax.toFixed(3)} (a middle sampler would read ${mid.toFixed(3)}), ${gauge.late() - late0} not counted (state not known)`
 }).pipe(Effect.scoped))
 
 await check("GD7 a probe whose samples are too few for its σ gives no verdict on liveness, met gates or missed, and says so; enough samples, a free machine, a saturated or hung storage still give one", Effect.sync(() => {
