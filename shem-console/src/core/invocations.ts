@@ -22,6 +22,8 @@ import { ShemClient } from "./client.ts"
 import { copy } from "./copy.ts"
 import { CallPage, type ListedCall, ShemError } from "./domain.ts"
 import { offered, same, Shown } from "./hints.ts"
+import { fitCard, type Head, hiddenNote } from "./screens.ts"
+import { space } from "./tokens.ts"
 
 /** How many calls the tab reads: a page of `GET /?calls`, the listing's own default bound. */
 export const CALLS_LIMIT = 100
@@ -149,7 +151,9 @@ export const InvocationsMessage = UiSchema.TaggedEnum({
   /** A step clicked: as Enter on it. */
   PickedStep: { index: Schema.Number },
   /** The calls were read (the query's `onChange`). */
-  Answered: {}
+  Answered: {},
+  /** The web's tab, as the browser measured it (ticket 497): its width, the cells' `ch` and the headers'. */
+  MeasuredCard: { width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number), head: Schema.optional(Schema.Number) }
 })
 export type InvocationsMessage = typeof InvocationsMessage.Type
 
@@ -169,7 +173,9 @@ export const InvocationsModel = Schema.Struct({
   view: View,
   note: Schema.NullOr(Schema.String),
   /** What the frame was last told (`tells`). */
-  told: Schema.optional(Shown)
+  told: Schema.optional(Shown),
+  /** The web's tab as measured (ticket 497), what its tables are fitted to; absent in the terminal. */
+  card: Schema.optional(Schema.Struct({ width: Schema.optional(Schema.Number), ch: Schema.optional(Schema.Number), head: Schema.optional(Schema.Number) }))
 })
 export type InvocationsModel = typeof InvocationsModel.Type
 
@@ -231,6 +237,12 @@ export const reduce = (model: InvocationsModel, message: InvocationsMessage, con
       return content.shown === undefined ? base : { ...base, note: content.shown.running ? I.interruptOff : I.nothingToInterrupt }
     case "Answered":
       return { ...model, cursor: clamp(model.cursor, content.all.length), step: clamp(model.step, content.steps.length) }
+    case "MeasuredCard": {
+      const { _tag: _, ...m } = message
+      const card: { width?: number | undefined; ch?: number | undefined; head?: number | undefined } = { ...model.card }
+      for (const k of ["width", "ch", "head"] as const) if (m[k] !== undefined && m[k] > 0) card[k] = m[k]
+      return { ...model, card }
+    }
   }
 }
 
@@ -296,12 +308,69 @@ export const OFF_HINTS: Readonly<Record<string, { readonly short: string; readon
 // ---------------------------------------------------------------- the screen, as data
 
 export interface InvocationRow { readonly id: string; readonly index: number; readonly cells: ReadonlyArray<string>; readonly focused: boolean; readonly picked: boolean; readonly rose: boolean }
+
+// ---------------------------------------------------------------- the tables' fit (ticket 497)
+
+/** A column of one of the tab's tables: its id, header, the order it is dropped in when the card is narrow (lowest
+ *  first; `null`: always kept), whether its cells wrap (an identifier: a handle, an actor), and a fixed width. */
+export interface Column { readonly id: string; readonly label: string; readonly drop: number | null; readonly wraps?: boolean; readonly want?: number }
+/** The most cells a wrapping column asks for: past it, its cell wraps (whole, never cut). */
+export const WRAP_MOST = 24
+/** The cells a row's Interrupt button takes (its label, its key and the button's padding), in the cells' face. */
+export const INTERRUPT_CELLS = 16
+/** A table's card inside the tab: its border and padding, both sides, in CSS pixels (`style.ts`'s `.frame-card`). */
+export const CARD_INSET_PX = 2 * space[6] + 2
+/** The room, in cells, a table is fitted to before the tab is measured. */
+export const UNMEASURED_ROOM = 160
+/** A fitted table: the columns kept, each row's cells for them, the ids whose cells wrap, and what the note says
+ *  was dropped (`null`: none). */
+export interface Fitted<R> { readonly heads: ReadonlyArray<Head>; readonly rows: ReadonlyArray<R>; readonly wraps: ReadonlyArray<string>; readonly hidden: string | null }
+
+/**
+ * A table's columns as heads, fitted to the measured card (ticket 497, decision 1252): each column as wide as its
+ * header or its widest cell (a wrapping one at most `WRAP_MOST` cells, past which its cells wrap, never cut), then
+ * 441's `fitCard`, which drops columns by `drop` until the rest fit and names what went (`hiddenNote`).
+ * Laws (test/unit/invocations.test.ts): what it keeps beyond the columns always kept spans at most the card; a wider
+ * card keeps every column a narrower one kept; every row keeps one cell a column kept.
+ */
+export const fitTable = <R extends { readonly cells: ReadonlyArray<string> }>(columns: ReadonlyArray<Column>, rows: ReadonlyArray<R>, card: InvocationsModel["card"]): Fitted<R> => {
+  const heads: ReadonlyArray<Head> = columns.map((c, i) => {
+    const widest = Math.max(1, ...rows.map((r) => [...(r.cells[i] ?? "")].length))
+    return { id: c.id, label: c.label, sort: null, order: "none", path: null, want: c.want ?? (c.wraps === true ? Math.min(widest, WRAP_MOST) : widest), drop: c.drop }
+  })
+  const inner = card?.width === undefined ? undefined : { ...card, width: card.width - CARD_INSET_PX }
+  const kept = fitCard(heads, inner, UNMEASURED_ROOM)
+  const at = kept.map((k) => heads.findIndex((h) => h.id === k.id))
+  return {
+    heads: kept,
+    rows: rows.map((r) => ({ ...r, cells: at.map((i) => r.cells[i] ?? "") })),
+    wraps: columns.filter((c) => c.wraps === true).map((c) => c.id),
+    hidden: rows.length === 0 ? null : hiddenNote(heads, kept)
+  }
+}
+const columnsOf = (labels: ReadonlyArray<string>, spec: ReadonlyArray<readonly [id: string, drop: number | null, wraps?: boolean]>): ReadonlyArray<Column> =>
+  spec.map(([id, drop, wraps], i) => ({ id, label: labels[i] ?? "", drop, ...(wraps === true ? { wraps } : {}) }))
+/** Serving's columns (the handle, the method and the button always kept), and the rest. */
+const SERVING = (L: ReadonlyArray<string>): ReadonlyArray<Column> =>
+  [...columnsOf(L, [["handle", null, true], ["method", null], ["caller", 2, true], ["opened", 1]]), { id: "x", label: "", drop: null, want: INTERRUPT_CELLS }]
+const RECEIPTS = (L: ReadonlyArray<string>) => columnsOf(L, [["handle", null, true], ["method", null], ["from", 3, true], ["opened", 1], ["end", null], ["time", 2]])
+const HELD = (L: ReadonlyArray<string>) => columnsOf(L, [["target", null, true], ["slot", 1], ["handle", 2, true], ["status", null]])
+const SEQUENCE = (L: ReadonlyArray<string>) => columnsOf(L, [["from", null, true], ["to", null, true], ["step", null, true], ["at", 1]])
+const TIMES = (L: ReadonlyArray<string>): ReadonlyArray<Column> =>
+  columnsOf(L, [["step", null, true], ["start", 2]]).concat([{ id: "bar", label: L[2] ?? "", drop: 1, want: BAR_CELLS }, { id: "time", label: L[3] ?? "", drop: null }])
+/** The widest column a host draws, in cells (the web's `.invocations col.w-N`). */
+export const WANT_MOST = 48
+/** The cells a times bar takes (`.bartrack`'s least width, 160 px, at 7.5 px a cell). */
+export const BAR_CELLS = 22
+
 export interface InvocationsScreen {
   readonly placeholder: string | null
   readonly degraded: ReadonlyArray<string>
-  readonly serving: { readonly caption: string; readonly sub: string; readonly columns: ReadonlyArray<string>; readonly empty: string; readonly rows: ReadonlyArray<InvocationRow> }
-  readonly receipts: { readonly caption: string; readonly sub: string; readonly columns: ReadonlyArray<string>; readonly empty: string; readonly rows: ReadonlyArray<InvocationRow> }
-  readonly held: { readonly caption: string; readonly columns: ReadonlyArray<string>; readonly empty: string; readonly rows: ReadonlyArray<{ readonly id: string; readonly cells: ReadonlyArray<string> }> }
+  /** Each table fitted to the tab's card (ticket 497): its kept columns, its rows' cells for them, and the note of
+   *  what went. Serving's `x` column is its Interrupt button. */
+  readonly serving: { readonly caption: string; readonly sub: string; readonly empty: string; readonly table: Fitted<InvocationRow> }
+  readonly receipts: { readonly caption: string; readonly sub: string; readonly empty: string; readonly table: Fitted<InvocationRow> }
+  readonly held: { readonly caption: string; readonly empty: string; readonly table: Fitted<{ readonly id: string; readonly cells: ReadonlyArray<string> }> }
   /** The Interrupt button on a running row: disabled, with its reason, until #247. */
   readonly interrupt: { readonly label: string; readonly key: string; readonly off: string }
   /** The invocation shown: its sequence, or its times. */
@@ -309,11 +378,12 @@ export interface InvocationsScreen {
     readonly title: string; readonly sub: string; readonly view: "sequence" | "times"
     readonly toggle: { readonly sequence: string; readonly times: string; readonly key: string }
     readonly lanes: ReadonlyArray<string>
-    readonly sequenceColumns: ReadonlyArray<string>
-    readonly timesColumns: ReadonlyArray<string>
-    readonly steps: ReadonlyArray<Step & { readonly focused: boolean; readonly time: string }>
+    /** The steps, fitted (ticket 497): each step's cells are its sender, `→` its receiver, its label and its time. */
+    readonly steps: Fitted<Step & { readonly focused: boolean; readonly time: string; readonly cells: ReadonlyArray<string> }>
     readonly end: string | null
-    readonly times: { readonly kind: Times["kind"]; readonly rows: ReadonlyArray<Timing & { readonly time: string; readonly msText: string }> }
+    /** The times, fitted: each row's cells are its label, its start, its bar (drawn from `offset` and `width`) and
+     *  its time. */
+    readonly times: { readonly kind: Times["kind"]; readonly table: Fitted<Timing & { readonly time: string; readonly msText: string; readonly cells: ReadonlyArray<string> }> }
   } | null
   readonly empty: string | null
   readonly note: string | null
@@ -327,18 +397,19 @@ export const invocationsScreenOf = (props: Pick<InvocationsProps, "type" | "key"
   const degraded = [I.degraded.steps, I.degraded.durations, I.degraded.turn]
   const interrupt = { label: I.interrupt, key: A.interrupt, off: I.interruptOff }
   const focusedRow = (i: number) => model.pane === "rows" && model.cursor === i
+  const card = model.card
   const serving = {
-    caption: I.serving, sub: I.servingSub, columns: I.servingColumns, empty: I.noServing,
-    rows: content.serving.map((inv, i) => ({ id: inv.handle, index: i, cells: [inv.handle, inv.method, laneOf(inv.caller), clock(inv.opened)], focused: focusedRow(i), picked: content.shown === inv, rose: false }))
+    caption: I.serving, sub: I.servingSub, empty: I.noServing,
+    table: fitTable(SERVING(I.servingColumns), content.serving.map((inv, i) => ({ id: inv.handle, index: i, cells: [inv.handle, inv.method, laneOf(inv.caller), clock(inv.opened), ""], focused: focusedRow(i), picked: content.shown === inv, rose: false })), card)
   }
   const receipts = {
-    caption: I.receipts, sub: I.receiptsSub, columns: I.receiptColumns, empty: I.noReceipts,
-    rows: content.receipts.map((inv, j) => {
+    caption: I.receipts, sub: I.receiptsSub, empty: I.noReceipts,
+    table: fitTable(RECEIPTS(I.receiptColumns), content.receipts.map((inv, j) => {
       const i = content.serving.length + j
       return { id: inv.handle, index: i, cells: [inv.handle, inv.method, laneOf(inv.caller), clock(inv.opened), I.end(inv.end ?? "ended"), took(inv)], focused: focusedRow(i), picked: content.shown === inv, rose: inv.end !== "result" }
-    })
+    }), card)
   }
-  const held = { caption: I.held, columns: I.heldColumns, empty: I.noHeld, rows: props.held.map((h) => ({ id: h.handle, cells: [laneOf(h.target), h.slot, h.handle, I.heldOpen] })) }
+  const held = { caption: I.held, empty: I.noHeld, table: fitTable(HELD(I.heldColumns), props.held.map((h) => ({ id: h.handle, cells: [laneOf(h.target), h.slot, h.handle, I.heldOpen] })), card) }
   const base = { degraded, serving, receipts, held, interrupt, note: model.note }
   if (result === undefined || result._tag === "Initial") return { ...base, placeholder: I.loading, shown: null, empty: null }
   if (result._tag === "Failure") {
@@ -358,10 +429,16 @@ export const invocationsScreenOf = (props: Pick<InvocationsProps, "type" | "key"
       sub: model.view === "sequence" ? I.sequenceSub : times.kind === "waterfall" ? I.waterfallSub : I.durationsSub,
       view: model.view,
       toggle: { sequence: I.sequence, times: times.kind === "waterfall" ? I.waterfall : I.durations, key: A.times },
-      lanes, sequenceColumns: I.sequenceColumns, timesColumns: I.timesColumns,
-      steps: content.steps.map((s, i) => ({ ...s, focused: model.pane === "steps" && model.step === i, time: clock(s.at) })),
+      lanes,
+      steps: fitTable(SEQUENCE(I.sequenceColumns), content.steps.map((s, i) => ({ ...s, focused: model.pane === "steps" && model.step === i, time: clock(s.at), cells: [s.from, `→ ${s.to}`, s.label, clock(s.at)] })), card),
       end: inv.running ? I.noEnd : null,
-      times: { ...times, rows: times.rows.map((r) => ({ ...r, time: clock(r.start), msText: r.ms === null ? I.running : I.ms(r.ms) })) }
+      times: {
+        kind: times.kind,
+        table: fitTable(TIMES(I.timesColumns), times.rows.map((r) => {
+          const msText = r.ms === null ? I.running : I.ms(r.ms)
+          return { ...r, time: clock(r.start), msText, cells: [r.label, clock(r.start), "", msText] }
+        }), card)
+      }
     }
   }
 }

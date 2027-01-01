@@ -1107,7 +1107,15 @@ Pick an invocation to see its sequence: the call from its caller, the
 calls the actor holds while it runs, and its end back to the caller.
 Press `v` for its times. Steps within a minute are drawn as a
 waterfall, each bar offset by its start. Steps further apart are drawn
-as Durations, each bar from zero beside its start time.
+as Durations, each bar from zero beside its start time. Opening an
+invocation scrolls its steps into view and focuses the first.
+
+The cards stack, and each table fits the width it has. A long handle
+wraps rather than being cut. A column that can't fit is left out, and a
+note above the table names it.
+
+On this tab `x` belongs to the tab, so the header's Cancel shows no key
+here: click it instead.
 
 | Key | Does (Invocations) |
 | --- | --- |

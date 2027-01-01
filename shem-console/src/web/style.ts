@@ -7,6 +7,7 @@
  * views add only class names (`Element.class`).
  */
 import { EVENT_WANT_MAX } from "../core/events.ts"
+import { WANT_MOST } from "../core/invocations.ts"
 import { COL_MOST } from "../core/screens.ts"
 import { type Colour, colours, dialogWidth, faceOf, focus, fonts, frame, keyCap, palette, radius, space, statuses, type Theme, typeScale } from "../core/tokens.ts"
 
@@ -372,7 +373,16 @@ dialog.dlg::backdrop { background: rgb(0 0 0 / 55%); }
 /* the Invocations tab (ticket 206): its cards, the sequence's lanes, the times' bars (a class per 2 %, no inline style) */
 .invocations { display: flex; flex-direction: column; gap: var(--space-6); }
 .invocations .degraded { margin: 0; padding-left: var(--space-7); display: flex; flex-direction: column; gap: var(--space-2); }
-.invocations .cols2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-6); }
+/* (ticket 497: the cards stack, each as wide as the tab; its tables are fitted to it, so none is cut: an identifier's
+   cells wrap whole, a column that cannot fit is dropped and named) */
+.invocations .cards { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
+.invocations .frame-card { min-width: 0; }
+.invocations table.grid { table-layout: fixed; }
+.invocations table.grid td { max-width: none; }
+.invocations table.grid td.wrap { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; padding-top: var(--space-3); padding-bottom: var(--space-3); height: auto; }
+.invocations table.grid td.right .btn { white-space: nowrap; }
+.invocations tr[tabindex]:focus-visible { outline: 2px solid ${v("clay")}; outline-offset: -2px; }
+${Array.from({ length: WANT_MOST }, (_, i) => i + 1).map((n) => `.invocations col.w-${n} { width: calc(${n}ch + 2 * var(--space-6)); }`).join("\n")}
 .invocations .frame-card { border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); padding: var(--space-5) var(--space-6); background: ${v("surface")}; display: flex; flex-direction: column; gap: var(--space-4); }
 .invocations .frame-head { display: flex; align-items: center; gap: var(--space-5); }
 .invocations .frame-head .grow { flex: 1; }

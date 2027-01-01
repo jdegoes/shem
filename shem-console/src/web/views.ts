@@ -7,7 +7,7 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { Mount, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlCommand, HtmlMount, HtmlSubscription } from "effect/ui/html"
 import { ActorDetailLogic, ActorDetailMessage, type DetailAction, tabOf } from "../core/actor-detail.ts"
-import { actorScreenOf, detailHints } from "../core/actor-screen.ts"
+import { actorScreenOf, detailHints, tabOwns } from "../core/actor-screen.ts"
 import { tabOfScreen } from "../core/screen.ts"
 import type { AnyTab } from "../core/trouble.ts"
 import { ActorListLogic, ActorListMessage } from "../core/actor-list.ts"
@@ -248,8 +248,8 @@ export const WebEventTail = Html.component(EventTailLogic).make({
 export const WebActorDetail = Html.component(ActorDetailLogic).make({
   subscriptions: ({ props, model }) => [
     props.active && HtmlSubscription.shortcuts(keyTable(model.gate === "ask" ? askKeys : tabOf(model) === "state" ? [...actorKeys, ...stateKeys]
-      // (ticket 206: on Invocations, `x` interrupts the invocation shown, the tab's own key)
-      : tabOf(model) === "invocations" ? actorKeys.filter((r) => r.key !== "x") : actorKeys, webKeys))
+      // (tickets 206, 497: a key the tab binds itself is the tab's, as Invocations' `x`)
+      : actorKeys.filter((r) => !tabOwns(tabOf(model), r.key)), webKeys))
   ],
   view: (h, model) => {
     const s = actorScreenOf({ ...h.props, px: h.props.width * 8 }, model, h.queries.detail, Date.now())
@@ -272,7 +272,7 @@ export const WebActorDetail = Html.component(ActorDetailLogic).make({
     const isCancel = (a: (typeof s.actions)[number]) => a.action === "cancel"
     const verb = (a: (typeof s.actions)[number]) =>
       h.button.key(a.action).attrs({ type: "button", "data-action": a.action }).class("btn", "sm", isCancel(a) && "danger")
-        .on("click", ActorDetailMessage.RequestedWrite({ action: a.action })).children(a.label, " ", h.kbd(a.key))
+        .on("click", ActorDetailMessage.RequestedWrite({ action: a.action })).children(a.label, a.key === null ? null : " ", a.key === null ? null : h.kbd(a.key))
     const body = s.body
     return section.children(
       h.div.class("detail-head").children(

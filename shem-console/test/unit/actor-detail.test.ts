@@ -10,13 +10,13 @@ import { Arbitrary, Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Story } from "effect/ui/testing"
 import { ActorDetailLogic, ActorDetailMessage, type ActorDetailModel, tabOf } from "../../src/core/actor-detail.ts"
-import { actorScreenOf, bandOf, statusOf } from "../../src/core/actor-screen.ts"
+import { actorScreenOf, bandOf, statusOf, tabOwns } from "../../src/core/actor-screen.ts"
 import { copy } from "../../src/core/copy.ts"
 import type { ActorDetail } from "../../src/core/domain.ts"
 import { linkOf, readLink } from "../../src/core/routes.ts"
 import { actorScreen, Screen, tabOfScreen } from "../../src/core/screen.ts"
 import {
-  type ActorStatus, AnyTab, attemptLabel, attemptShown, OPENS_AT, OVERDUE_MARGIN, opensAt, TROUBLE_ORDER, troubleOf, troublesOf, type TroubleKind
+  type ActorStatus, AnyTab, attemptLabel, attemptShown, GUIDE_TABS, OPENS_AT, OVERDUE_MARGIN, opensAt, TROUBLE_ORDER, troubleOf, troublesOf, type TroubleKind
 } from "../../src/core/trouble.ts"
 import { detail } from "./harness.ts"
 
@@ -54,6 +54,21 @@ describe("the actor detail: the header (guide §4)", () => {
       assert.strictEqual(h.tab, "state", "no trouble: it opens at State")
       assert.deepStrictEqual(h.actions.map((a) => a.key), ["c", "r", "b", "e", "f", "H", "x"])
       assert.deepStrictEqual(h.tabs.map((t) => t.label), ["1 State", "2 History", "3 Modes", "4 Invocations", "5 Timers", "6 Outbox", "7 Graph", "8 Agent", "9 Events"])
+    }))
+
+  it.effect("one owner a key (ticket 497): on a tab that binds a key itself, the header's verb keeps its button, not the key", () =>
+    Effect.gen(function*() {
+      const s = yield* opened()
+      const d = order()
+      s.send(ActorDetailMessage.ReadDetail({ detail: d, now: NOW }))
+      // (each tab as the model names it: the header is a function of the tab shown)
+      const on = (tab: AnyTab) => ({ ...s.model, at: tab }) as ActorDetailModel
+      for (const tab of GUIDE_TABS) {
+        const h = screenOf(on(tab), d)
+        for (const a of h.actions) if (a.key !== null) assert.isFalse(tabOwns(tab, a.key), `${tab}: the header offers ${a.key}, which the tab binds`)
+        assert.strictEqual(h.actions.length, 7, `${tab}: every verb keeps its button`)
+      }
+      assert.deepStrictEqual(screenOf(on("invocations"), d).actions.map((a) => a.key), ["c", "r", "b", "e", "f", "H", null])
     }))
 
   it("serving an invocation reads as active; an unreadable snapshot as unreadable; a served status as served", () => {

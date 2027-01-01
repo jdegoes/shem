@@ -1,14 +1,14 @@
 ---
 id: 497
 title: "Console web: the Invocations tab's tables are cut to one letter, its cards overlap at 760, x has two owners, and the sequence opens off screen"
-state: open
+state: closed
 kind: bug
 area: [console-web]
-assignee: unassigned
+assignee: agent (branch console-invocations-layout)
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
+decisions: [1252, 1253]
+resolution: fixed
 closed_by: null
 ---
 
@@ -73,3 +73,47 @@ The screenshots are in the scratchpad's `v206-keep/` (`1-tab`, `2-x`,
 
 - 2027-01-01: filed by the console lead from the coordinator's drive of
   206 on main e2b78ad8f.
+- 2027-01-01: fail-first. The new walk alone
+  (`test/system/web/invocations-layout.walk.ts`, no fix) on 8db0ee80f,
+  through the runner: `node test/run.mjs --changed origin/main`, exit 1,
+  web 2 failed (2). It gathers every check before it asserts. Its lines:
+  - cut: `at 1280: cut: th "HANDLE": scroll 69 > client 44; ...
+    td "h-running": scroll 92 > client 44`, and `at 760, the sequence
+    open: cut: td "c-0ff7ed8e-9b67-5c0c-a9f8-cee2cd38af64": scroll 309 >
+    client 300`;
+  - cards: `at 1280: runs outside its card: button "Interrupt x" runs
+    outside its card (956.2..1050.5 in 753.0..1002.5)`, and `at 760:
+    runs outside its card: table "HANDLEMETHODCALLEROPENED..." runs
+    outside its card (209.0..688.1 in 196.0..464.0)` (the boxes
+    themselves do not intersect; their content spills over the next
+    card, as in the shots);
+  - two owners: `at 1280: a key with two owners: x: cancel | interrupt;
+    v: waterfall | times` (the sequence's Waterfall button also showed
+    `v`, beside the footer's `v times`);
+  - off screen: `at 1280: the sequence off screen: its first step at
+    998..1034, the footer at 772` and `at 760: ... at 891..927, the
+    footer at 872`; `the first step not focused` at both.
+- 2027-01-01: the fix (decisions 1252, 1253). The cards stack; each
+  table is fitted to the tab as measured (`fitTable` over 441's
+  `fitCard`, an identifier's cells wrapping at 24 cells, a column that
+  cannot fit dropped and named); `TAB_OWNS` gives Invocations `x`, so
+  the header's Cancel shows no key there; the Waterfall button drops
+  its `v`; Enter scrolls the step at the cursor to the centre and
+  focuses it. The walk's checks are in `layout-checks.ts` for 207's
+  tabs to reuse. Unit: `fitTable`'s fit, drop, note and laws, and the
+  key-owner law (`invocations.test.ts`, `actor-detail.test.ts`).
+- 2027-01-01: checks. After the fix, on main 9f6443a96:
+  `node test/run.mjs --changed origin/main` exited 0 (unit,
+  integration, web, tui, parity). Its Firefox and WebKit properties, the
+  new walk (`SHEM_CONSOLE_CHANGED` naming it, `--properties --changed
+  origin/main`), exited 0: 2 passed on each. Ticket 461 then landed and
+  shared `src/web/views.ts`, so after rebasing onto d9e2ca95c
+  `--changed origin/main` ran again on the merged tree and exited 0:
+  unit 270 passed; integration 128 passed, 5 skipped, 21 todo; web 119
+  passed, 1 skipped, 4 todo; tui and parity (29 passed, 1 skipped).
+  Ticket 438 then landed (e454b387e: the parallel tiers and the
+  `shem-dev.ts` fixture the walk starts), so after rebasing onto
+  c7dfa71dd `--changed origin/main` ran once more and exited 0: unit
+  270 passed; integration 128 passed, 5 skipped, 21 todo; web 119
+  passed, 1 skipped, 4 todo; tui and parity (29 passed, 1 skipped).
+  The properties stand. Closed.

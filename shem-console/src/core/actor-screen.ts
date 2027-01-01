@@ -68,7 +68,8 @@ export interface ActorScreen {
   /** Why the header is "as inspected", said once beside it. */
   readonly inspectedNote: string | null
   readonly band: { readonly kind: TroubleKind; readonly text: string; readonly tone: "rose" | "gold" } | null
-  readonly actions: ReadonlyArray<{ readonly action: DetailAction; readonly label: string; readonly key: string }>
+  /** The header's verbs, each with its key; `null` on a tab that binds the key itself (`TAB_OWNS`, ticket 497). */
+  readonly actions: ReadonlyArray<{ readonly action: DetailAction; readonly label: string; readonly key: string | null }>
   readonly more: { readonly label: string; readonly items: ReadonlyArray<{ readonly id: string; readonly label: string; readonly key: string | null; readonly off: string | null }> }
   /** Narrow: the folded facts and verbs go behind `⋯` and More. */
   readonly fold: boolean
@@ -81,6 +82,15 @@ export interface ActorScreen {
 }
 
 const KEYS: { readonly [A in DetailAction]: string } = { invoke: "c", retry: "r", rewind: "b", edit: "e", fork: "f", hold: "H", cancel: "x" }
+/**
+ * The keys a tab binds itself (ticket 497, decision 1252): one owner per key shown. On such a tab the header's verb of
+ * that key keeps its button but not the key, and the detail's shortcut of it gives way to the tab's (Invocations' `x`
+ * interrupts the invocation shown, so the header's Cancel is clicked there, not keyed).
+ * Law: no key a tab owns is a key the header offers on it (test/unit/actor-detail.test.ts).
+ */
+export const TAB_OWNS: Partial<Readonly<Record<AnyTab, ReadonlyArray<string>>>> = { invocations: [copy.keyActs.interrupt] }
+/** Whether `tab` binds `key` itself (`TAB_OWNS`). */
+export const tabOwns = (tab: AnyTab, key: string): boolean => TAB_OWNS[tab]?.includes(key) === true
 
 /** The status a header shows: the served one where there is one, else what `inspect` says (unreadable, else active
  *  while it serves an invocation, else idle). */
@@ -158,7 +168,7 @@ export const actorScreenOf = (
   const tab = tabOf(model)
   const tabs = GUIDE_TABS.map((t, i) => ({ tab: t, label: `${i + 1} ${copy.tabs[t]}`, selected: t === tab, count: null as string | null }))
   const fold = (props.px ?? FOLD_PX) < FOLD_PX
-  const actions = Actions.literals.map((action) => ({ action, label: A.actions[action], key: KEYS[action] }))
+  const actions = Actions.literals.map((action) => ({ action, label: A.actions[action], key: tabOwns(tab, KEYS[action]) ? null : KEYS[action] }))
   const more = {
     label: A.more, items: [
       { id: "whatIf", label: A.moreItems.whatIf, key: null, off: A.notYet },
