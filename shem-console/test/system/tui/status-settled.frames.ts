@@ -22,6 +22,7 @@ const SCREENS: Record<Screen["_tag"], { readonly start: () => Screen; readonly d
   Actor: { start: () => Screen.Actor({ type: "cart", key: cart }), drawn: /turn \d+[\s\S]*owner-/ },
   Events: { start: () => Screen.Events(), drawn: /Waiting for the first event/ },
   Connect: { start: () => Screen.Connect(), drawn: /Connections are on the web console/ },
+  Deploys: { start: () => Screen.Deploys({}), drawn: /Deploys is on the web console/ },
   Overview: { start: () => Screen.Overview(), drawn: /5 actors on local/ }
 }
 

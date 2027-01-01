@@ -18,6 +18,7 @@
  * The console reads every type it shows, a page of `PAGE` at a time: a listing is at least one request per type.
  */
 import { copy } from "./copy.ts"
+import { KEEPS, type Keeps } from "./keeping.ts"
 import { BUDGET, type Budget, pollPlan, type Provider } from "./live.ts"
 
 /** The scans a connection runs, each continuous but the list's first read. */
@@ -76,12 +77,17 @@ export interface Traits {
   readonly inspectWakes: boolean
   /** An `inspect` applies queued work (Golem's update, decision 514), so it is asked first and never polled. */
   readonly inspectAsks: boolean
+  /** What it keeps of its code, deployed and on loopback (Deploys, ticket 225, decision 1141): keeping.ts's row. */
+  readonly deploys: Keeps
 }
-const STORE: Traits = { listWakesEach: false, listingCap: null, inspectWakes: false, inspectAsks: false }
+const STORE = { listWakesEach: false, listingCap: null, inspectWakes: false, inspectAsks: false } as const
 export const TRAITS: Readonly<Record<Provider, Traits>> = {
-  memory: STORE, sqlite: STORE, "effect-cluster": STORE, unknown: STORE,
-  cloudflare: { listWakesEach: true, listingCap: null, inspectWakes: true, inspectAsks: false },
-  golem: { listWakesEach: false, listingCap: GOLEM_LISTING_CAP, inspectWakes: true, inspectAsks: true }
+  memory: { ...STORE, deploys: KEEPS.memory },
+  sqlite: { ...STORE, deploys: KEEPS.sqlite },
+  "effect-cluster": { ...STORE, deploys: KEEPS["effect-cluster"] },
+  unknown: { ...STORE, deploys: KEEPS.unknown },
+  cloudflare: { listWakesEach: true, listingCap: null, inspectWakes: true, inspectAsks: false, deploys: KEEPS.cloudflare },
+  golem: { listWakesEach: false, listingCap: GOLEM_LISTING_CAP, inspectWakes: true, inspectAsks: true, deploys: KEEPS.golem }
 }
 /** The traits of `provider` (unnamed: a store that wakes nothing, decision 1013). */
 export const traitsOf = (provider: Provider | undefined): Traits => TRAITS[provider ?? "unknown"]

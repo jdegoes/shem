@@ -346,7 +346,7 @@ export const connections: Gen<typeof CONNECTION_CLASSES[number], ConnectionInfo>
   classOf: (c) => c.production ? "production" : c.types.length === 0 ? "no-types" : /[/?#% ]/.test(c.name) ? "reserved-name" : c.name === "local" ? "local" : "named"
 }
 
-export const ROUTE_CLASSES = ["list", "type-list", "events", "overview", "connect", "actor-state", "actor-events", "reserved-key", "reserved-connection"] as const
+export const ROUTE_CLASSES = ["list", "type-list", "events", "overview", "connect", "deploys", "deploy", "actor-state", "actor-events", "reserved-key", "reserved-connection"] as const
 export const routes: Gen<typeof ROUTE_CLASSES[number], Route> = {
   name: "routes",
   classes: ROUTE_CLASSES,
@@ -361,6 +361,9 @@ export const routes: Gen<typeof ROUTE_CLASSES[number], Route> = {
       case "events": return { connection, screen: Screen.Events() }
       case "connect": return { connection, screen: Screen.Connect() }
       case "overview": return { connection, screen: Screen.Overview() }
+      // (ticket 225: Deploys, and a version's detail, a version with reserved characters among them)
+      case "deploys": return { connection, screen: Screen.Deploys({}) }
+      case "deploy": return { connection, screen: Screen.Deploys({ version: seed % 2 === 0 ? `5c1e2a90-${seed}` : `v ?#%/${seed}` }) }
       case "actor-state": return { connection, screen: Screen.Actor({ type, key: plainKey }) }
       case "actor-events": return { connection, screen: Screen.Actor({ type, key: plainKey, tab: "events" }) }
       case "reserved-key": return { connection, screen: Screen.Actor({ type, key: actorRefs.of(seed % 2 === 0 ? "reserved" : "wide", seed).key, ...(seed % 3 === 0 ? { tab: "events" as const } : {}) }) }
@@ -371,6 +374,7 @@ export const routes: Gen<typeof ROUTE_CLASSES[number], Route> = {
     /[/?#% ]/.test(r.connection) ? "reserved-connection"
       : r.screen._tag === "Actors" ? "list" : r.screen._tag === "ActorsOfType" ? "type-list" : r.screen._tag === "Events" ? "events" : r.screen._tag === "Overview" ? "overview"
       : r.screen._tag === "Connect" ? "connect"
+      : r.screen._tag === "Deploys" ? (r.screen.version === undefined ? "deploys" : "deploy")
       : /[^\u0000-\u007f]|[/?#% ']/.test(r.screen.key) ? "reserved-key"
       : r.screen.tab === "events" ? "actor-events" : "actor-state"
 }

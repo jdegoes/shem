@@ -3462,6 +3462,26 @@ shem skill --path                              # the skill for coding agents' fo
   Where a provider's listing wakes every object or has a cap, the
   stream reads no counts: the sidebar says their age under Actors
   (`counted 40 s ago`).
+  Deploys (ticket 225, C20; `/deploys`, `:deploys`, the sidebar's
+  entry) is the versions the actors ran on, newest first: version,
+  deployed, by, commit, change, the actors last on it and the defects
+  since, fitted to the card. `j` and `k` move, Enter opens a version's
+  detail (`/deploys/<version>`), and `R` reads them again. What a
+  connection says follows `shem deployments`: SQLite, memory, Cluster
+  and a local Worker (Miniflare, a Cloudflare connection on loopback)
+  keep no code versions, so they show "no deployments" and ask
+  nothing. A deployed Worker and any Golem server keep them, but Shem
+  lists them only from the command line (`shem deployments
+  cloudflare`, `shem deployments golem`, `-L` on a local Golem
+  server), so Deploys says "not served yet" and names that command,
+  until Shem serves them over HTTP (ticket 429). The changed handlers,
+  the actors a version cannot read and the defects since are marked
+  unknown until Shem reports them (#250, #258). Beside the list is the
+  provider's rollback note in its own words (Cloudflare: code only;
+  Golem: by the deploy's move; SQLite, memory and Cluster: not
+  there). Deploys offers no rollback yet (ticket 428), and none of its
+  keys writes. The terminal says Deploys is on the web console for
+  now (ticket 369).
   The web console's server (ticket 191) also:
   - **holds more connections**, from `$SHEM_CONSOLE_CONNECTIONS`, a
     JSON list of `{"name", "url", "types", "production", "headers",

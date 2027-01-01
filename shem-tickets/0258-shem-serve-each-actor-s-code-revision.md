@@ -6,7 +6,7 @@ kind: feature
 area: [core, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-27
-updated: 2026-12-30
+updated: 2026-12-31
 decisions: [784, 915, 916]
 resolution: null
 closed_by: null
@@ -75,7 +75,8 @@ label, recorded with each stored turn, and a host-level running revision.
   `code/shem-console/test/system/web/deploys.walk.ts` (Playwright over `shem
   console --web`) and in #369's
   `code/shem-console/test/system/tui/deploys.frames.ts` (Bun under a pty),
-  landing with this ticket or with the console ticket, whichever comes second.
+  landing with this ticket or with the console ticket, whichever comes second;
+  and a `describe("revision")` in #225's `test/unit/deploys.test.ts`.
 - **Docs:** the Shem guide (`code/shem/src/shem/README.md`) documents it, with
   its route, CLI and MCP tool and its laws; the website (`code/shem-website`)
   has its example and its laws, and the website's `npm test` (build and link

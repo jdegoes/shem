@@ -17,6 +17,8 @@ import { agentPanelOf, connectionChipOf, foldOf, layoutOf, liveOf, PANE, type Si
 import { historyOp, linkOf } from "../core/routes.ts"
 import { copy } from "../core/copy.ts"
 import { EventTailLogic } from "../core/event-tail.ts"
+import { deploysHints } from "../core/deploys.ts"
+import { WebDeploys } from "./deploys-view.ts"
 import { WebEvents } from "./events-view.ts"
 import { WebDialogFrame } from "./dialog-view.ts"
 import { overviewHints, OverviewLogic, OverviewMessage, overviewScreen } from "../core/overview.ts"
@@ -463,7 +465,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
       jobs: model.jobs,
       current: screen._tag === "Actors" ? { view: "actors" } : screen._tag === "ActorsOfType" ? { view: "actors", type: screen.type }
         : screen._tag === "Actor" ? { view: "actor", type: screen.type } : screen._tag === "Overview" ? { view: "overview" }
-        : screen._tag === "Connect" ? { view: "connect" } : { view: "events" },
+        : screen._tag === "Connect" ? { view: "connect" } : screen._tag === "Deploys" ? { view: "deploys" } : { view: "events" },
       // (decision 1136: while Events is shown where the provider's listing is costly, the stream reads no counts,
       //  so the sidebar says how old they are)
       countsAge: (() => {
@@ -474,7 +476,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
 
     const split = screen._tag === "Actor" && layoutOf({ width: model.width, full: model.full }) === "split"
     const keys = screen._tag === "Actor" ? detailHints(true) : screen._tag === "Events" ? copy.keys.tail : screen._tag === "Overview" ? overviewHints
-      : screen._tag === "Connect" ? copy.keys.connect : copy.keys.list
+      : screen._tag === "Connect" ? copy.keys.connect : screen._tag === "Deploys" ? deploysHints : copy.keys.list
     const shareClass = `pane-${Math.round(model.pane * 100)}`
 
     return h.div.class("frame", fold.narrow && "narrow", !model.sidebar && "nosidebar", model.agent && "agent-open").children(
@@ -523,7 +525,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
           //  when split, hidden under it at full width)
           // (the list of every type stays mounted whichever list is the floor, so coming back to it finds its cursor)
           ...[undefined, ...(listed === undefined ? [] : [listed])].map((type) => {
-            const floorShown = type === listed && screen._tag !== "Events" && screen._tag !== "Connect" && !(screen._tag === "Actor" && !split)
+            const floorShown = type === listed && screen._tag !== "Events" && screen._tag !== "Connect" && screen._tag !== "Deploys" && !(screen._tag === "Actor" && !split)
             // (the floor's view goes to the list that is the floor: its address names it)
             const view = type === listed ? listViewOf(floor) : undefined
             return WebActorList(h, {
@@ -579,6 +581,15 @@ export const WebConsole = Html.component(ConsoleLogic, {
               key: "connect", props: { current: model.connection, active: model.palette === null, rows, width: model.width },
               onEmit: { Switched: ({ name }: { readonly name: string }) => ConsoleMessage.SwitchedConnection({ name }) }
             })
+            : null,
+          screen._tag === "Deploys"
+            // (ticket 225: the versions, or one's detail; it writes nothing)
+            ? WebDeploys(h, {
+              key: `deploys:${model.connection}:${screen.version ?? ""}`,
+              props: { connection: model.connection, url: info.url, ...(info.provider === undefined ? {} : { provider: info.provider }),
+                ...(screen.version === undefined ? {} : { version: screen.version }), active: model.palette === null, width: listRoom(model, fold) },
+              onEmit: { OpenedVersion: ({ version }: { readonly version: string }) => ConsoleMessage.OpenedVersion({ version }) }
+            })
             : null
         ),
         model.agent
@@ -622,8 +633,10 @@ const entry = (h: Html.H<any>, e: SidebarEntry, to: (s: Screen) => string) => {
   if (note !== null) body.push(note)
   if (e.target === null)
     return h.li.key(e.id).attr("data-entry", e.id).children(h.span.attrs({ "aria-disabled": "true", title: e.note ?? "" }).class("nav", "off").children(...body))
-  const screen: Screen = e.target.view === "overview" ? Screen.Overview() : e.target.view === "events" ? Screen.Events() : e.target.type === undefined ? Screen.Actors({}) : Screen.ActorsOfType({ type: e.target.type })
+  const screen: Screen = e.target.view === "overview" ? Screen.Overview() : e.target.view === "events" ? Screen.Events() : e.target.view === "deploys" ? Screen.Deploys({})
+    : e.target.type === undefined ? Screen.Actors({}) : Screen.ActorsOfType({ type: e.target.type })
   const message = e.target.view === "overview" ? ConsoleMessage.RequestedView({ view: "overview" }) : e.target.view === "events" ? ConsoleMessage.RequestedView({ view: "events" })
+    : e.target.view === "deploys" ? ConsoleMessage.RequestedView({ view: "deploys" })
     : e.target.type === undefined ? ConsoleMessage.RequestedView({ view: "actors" }) : ConsoleMessage.RequestedView({ view: "actors", type: e.target.type })
   // (the entry of the screen shown is marked, and no link: following it would change nothing)
   if (e.current) return h.li.key(e.id).attr("data-entry", e.id).class(e.sub && "sub").children(h.span.attr("aria-current", "page").class("nav", "on").children(...body))
@@ -640,6 +653,7 @@ const crumbTargets = (screen: Screen): ReadonlyArray<Screen | null> => {
     case "Events": return [all, null]
     case "Connect": return [all, null]
     case "Overview": return [all, null]
+    case "Deploys": return screen.version === undefined ? [all, null] : [all, Screen.Deploys({}), null]
   }
 }
 

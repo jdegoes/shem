@@ -224,7 +224,7 @@ export const countWord = (counts: Counts | "loading" | "failed", type: string | 
 // ---------------------------------------------------------------- the sidebar
 
 /** The sidebar's sections, in order: each a screen the console has, or one marked not served. */
-export type Section = "overview" | "actors" | "events" | "checks" | "jobs"
+export type Section = "overview" | "actors" | "events" | "deploys" | "checks" | "jobs"
 
 export interface SidebarEntry {
   readonly id: string
@@ -238,7 +238,7 @@ export interface SidebarEntry {
   /** Why it is not served here (its tooltip), for one that is not a link. */
   readonly note: string | null
   /** Where it leads, or `null` for one not served here (shown, marked, not a link). */
-  readonly target: { readonly view: "overview" | "actors" | "events"; readonly type?: string } | null
+  readonly target: { readonly view: "overview" | "actors" | "events" | "deploys"; readonly type?: string } | null
   readonly current: boolean
 }
 
@@ -250,7 +250,7 @@ export const sidebarOf = (input: {
   readonly counts: Counts | "loading" | "failed"
   readonly jobs: JobsState
   /** (`connect`: Connect, which is no entry of the sidebar, so none is marked) */
-  readonly current: { readonly view: "overview" | "actors" | "events" | "actor" | "connect"; readonly type?: string | undefined }
+  readonly current: { readonly view: "overview" | "actors" | "events" | "actor" | "connect" | "deploys"; readonly type?: string | undefined }
   /** The counts' age in ms, where no stream keeps them current while Events is shown (decision 1136): said
    *  under Actors. */
   readonly countsAge?: number | null | undefined
@@ -267,6 +267,8 @@ export const sidebarOf = (input: {
       target: { view: "actors", type }, current: cur.view === "actors" && cur.type === type
     })),
     { id: "events", section: "events", label: S.events, badge: null, tone: null, sub: false, note: null, target: { view: "events" }, current: cur.view === "events" },
+    // (ticket 225: Deploys, the versions the actors ran on)
+    { id: "deploys", section: "deploys", label: S.deploys, badge: null, tone: null, sub: false, note: null, target: { view: "deploys" }, current: cur.view === "deploys" },
     { id: "checks", section: "checks", label: S.checks, badge: S.notServed, tone: "muted", sub: false, note: copy.frame.notServed.checks, target: null, current: false },
     {
       id: "jobs", section: "jobs", label: S.jobs,

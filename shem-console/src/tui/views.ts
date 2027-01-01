@@ -364,9 +364,9 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
       h.box.key("body").style({ flexDirection: frame.agent !== null && width >= SPLIT_COLUMNS ? "row" : "column", width, height: frame.body.height }).children(
         h.box.key("main").style({ flexDirection: "row", flexGrow: 1 }).children(
           panel(h, "list", frame.list, focus === "list").children(
-            h.box.prop("visible", screen._tag !== "Events" && screen._tag !== "Overview" && screen._tag !== "Connect").style({ flexDirection: "column", flexGrow: 1 }).children(
+            h.box.prop("visible", screen._tag !== "Events" && screen._tag !== "Overview" && screen._tag !== "Connect" && screen._tag !== "Deploys").style({ flexDirection: "column", flexGrow: 1 }).children(
               TuiActorList(h, { key: listed === undefined ? "actors" : `actors:${listed}`, props: {
-                active: !typing && focus === "list" && screen._tag !== "Events" && screen._tag !== "Overview" && screen._tag !== "Connect",
+                active: !typing && focus === "list" && screen._tag !== "Events" && screen._tag !== "Overview" && screen._tag !== "Connect" && screen._tag !== "Deploys",
                 // (ticket 345: the panel's lines, the list's view from the stack's floor, which a link or a saved view sets)
                 rows: Math.max(3, list.height - 2), width: list.width, ...(listed === undefined ? {} : { type: listed }),
                 ...(viewOfScreen(floor) === undefined ? {} : { view: viewOfScreen(floor)! }),
@@ -385,6 +385,9 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
               // (Connect in the terminal is #343's, over the same core Logic)
               : screen._tag === "Connect"
               ? [plainText(h, cell(` ${copy.tui.connectLater}`, list.width))]
+              // (Deploys in the terminal is #369's, over the same core Logic, ticket 225)
+              : screen._tag === "Deploys"
+              ? [plainText(h, cell(` ${copy.tui.deploysLater}`, list.width))]
               : screen._tag === "Overview"
               ? [TuiOverview(h, { key: `overview:${model.connection}`, props: { connection: model.connection, url: model.info.url, types: model.info.types,
                   active: !typing && focus === "list", rows: Math.max(3, list.height - 2), width: inner(list.width),

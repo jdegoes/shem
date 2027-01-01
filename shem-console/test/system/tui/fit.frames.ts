@@ -31,7 +31,9 @@ const SCREENS: Record<Screen["_tag"], { readonly start: () => Screen; readonly d
   Events: { start: () => Screen.Events(), drawn: /Waiting for the first event/ },
   Connect: { start: () => Screen.Connect(), drawn: /Connections are on the web console/ },
   // (the terminal's Overview, ticket 344: its headline once the counts are read)
-  Overview: { start: () => Screen.Overview(), drawn: /5 actors on local/ }
+  Overview: { start: () => Screen.Overview(), drawn: /5 actors on local/ },
+  // (Deploys is the web's until #369, ticket 225: the terminal points there)
+  Deploys: { start: () => Screen.Deploys({}), drawn: /Deploys is on the web console/ }
 }
 
 /** The layout without its data: keys, owners, times, dates and the state's values masked, each mask as wide as what it hides. Counts and

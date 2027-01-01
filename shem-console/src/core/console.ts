@@ -30,7 +30,7 @@ import { WriteAction as ListWriteAction } from "./actor-list.ts"
 
 export { isFloor, Screen } from "./screen.ts"
 
-export const View = Schema.Literals(["actors", "events", "overview", "connect"])
+export const View = Schema.Literals(["actors", "events", "overview", "connect", "deploys"])
 export type View = typeof View.Type
 
 export const Menu = Schema.Literals(["user", "more"])
@@ -61,6 +61,8 @@ export const ConsoleMessage = UiSchema.TaggedEnum({
   /** `F6`: the latest toast takes the focus (the web's; toasts are #342's and the web's, and until then it does nothing). */
   FocusedToast: {},
   OpenedActor: { type: Schema.String, key: Schema.String },
+  /** A version opened on Deploys (ticket 225): its detail. */
+  OpenedVersion: { version: Schema.String },
   /** `-`: back to the stack shown before the last change of screen (and `-` again returns). */
   RequestedPrevious: {},
   /** The keys given to a panel (`Tab`, in the terminal). */
@@ -166,7 +168,8 @@ export const screenLabelOf = (screen: Screen): string =>
     Actor: ({ type, key, compare }) => compare === undefined ? `${type} ${key}` : copy.compare.title(type, key, compare),
     Events: () => copy.screens.events,
     Connect: () => copy.screens.connect,
-    Overview: () => copy.screens.overview
+    Overview: () => copy.screens.overview,
+    Deploys: ({ version }) => version === undefined ? copy.screens.deploys : copy.screens.deploy(version)
   })
 
 /** The breadcrumb's parts for the screen shown. */
@@ -177,7 +180,8 @@ export const crumbsOf = (model: ConsoleModel, tab?: string): ReadonlyArray<strin
     Actor: ({ type, key, compare }) => [model.connection, type, key, ...(compare === undefined ? [] : [copy.compare.with(compare)]), ...(tab === undefined ? [] : [tab])],
     Events: () => [model.connection, copy.screens.events],
     Connect: () => [model.connection, copy.screens.connect],
-    Overview: () => [model.connection, copy.screens.overview]
+    Overview: () => [model.connection, copy.screens.overview],
+    Deploys: ({ version }) => [model.connection, copy.screens.deploys, ...(version === undefined ? [] : [version])]
   })
 
 /** The breadcrumb of the screen shown, cut to `width`. */
@@ -211,7 +215,8 @@ export const writeOf = (model: ConsoleModel, action: WriteAction, n?: number): {
   const shown = top(model)
   if (n !== undefined && n > 0) return { reason: W.noMethodsOn(n) }
   if (shown._tag === "Actor") return { reason: W.noMethods(shown.type) }
-  if (shown._tag === "Events" || shown._tag === "Overview") return { reason: W.noActor }
+  // (Deploys writes nothing, ticket 225: its rollback is ticket 428's)
+  if (shown._tag === "Events" || shown._tag === "Overview" || shown._tag === "Deploys") return { reason: W.noActor }
   const type = shown._tag === "ActorsOfType" ? shown.type : model.info.types.length === 1 ? model.info.types[0]! : undefined
   return type === undefined ? { reason: W.noType } : { write: Write.Create({ type, argument: {} }) }
 }
@@ -255,6 +260,8 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
       return model
     case "OpenedActor":
       return push(model, Screen.Actor({ type: message.type, key: message.key }))
+    case "OpenedVersion":
+      return push(model, Screen.Deploys({ version: message.version }))
     case "RequestedPrevious":
       return model.previous === null || model.palette !== null ? model : moved(model, model.previous, "push")
     case "Focused":
@@ -267,7 +274,8 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
         if (same && model.stack.length === 1) return { ...model, palette: null, note: null, menu: null }
         return moved(model, [same ? model.stack[0]! : floor], "push")
       }
-      const screen = message.view === "connect" ? Screen.Connect() : message.view === "overview" ? Screen.Overview() : Screen.Events()
+      const screen = message.view === "connect" ? Screen.Connect() : message.view === "overview" ? Screen.Overview()
+        : message.view === "deploys" ? Screen.Deploys({}) : Screen.Events()
       return top(model)._tag === screen._tag ? { ...model, palette: null, note: null, menu: null } : push(model, screen)
     }
     case "RequestedBack":
@@ -286,9 +294,9 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
     case "SubmittedPalette": {
       if (model.palette === null) return model
       const [word = "", type, ...rest] = model.palette.trim().replace(/^:/, "").split(/\s+/)
-      if ((word === "events" || word === "overview" || word === "connect") && type === undefined) return reduce(model, ConsoleMessage.RequestedView({ view: word }))
+      if ((word === "events" || word === "overview" || word === "connect" || word === "deploys") && type === undefined) return reduce(model, ConsoleMessage.RequestedView({ view: word }))
       if (word === "actors" && rest.length === 0) return reduce(model, ConsoleMessage.RequestedView(type === undefined ? { view: word } : { view: word, type }))
-      if (word === "actors" || word === "events" || word === "overview" || word === "connect") return { ...model, palette: null, note: copy.palette.unknown(model.palette.trim()) }
+      if (word === "actors" || word === "events" || word === "overview" || word === "connect" || word === "deploys") return { ...model, palette: null, note: copy.palette.unknown(model.palette.trim()) }
       return { ...model, palette: null, note: copy.palette.unknown(word) }
     }
     case "Resized":

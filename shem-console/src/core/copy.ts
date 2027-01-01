@@ -14,7 +14,11 @@ const grouped = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ")
 
 export const copy = {
   product: "shem console",
-  screens: { actors: "Actors", events: "Events", overview: "Overview", ofType: (type: string) => `Actors: ${type}`, connect: "Connections" },
+  screens: {
+    actors: "Actors", events: "Events", overview: "Overview", ofType: (type: string) => `Actors: ${type}`, connect: "Connections",
+    // (ticket 225)
+    deploys: "Deploys", deploy: (version: string) => `Deploy ${version}`
+  },
   tabs: {
     state: "State", events: "Events",
     // (ticket 202: the guide's other tabs)
@@ -136,7 +140,8 @@ export const copy = {
     tail: [["p", "pause"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const,
     tailPaused: [["p", "resume"], ["j k", "move"], ["enter", "open actor"], ["g G", "first, last"], ["esc", "back"]] as const,
     connect: [["j k", "move"], ["enter", "map, then open"], ["n", "new connection"], ["R", "ask again"], ["esc", "back"]] as const,
-    overview: [["j k", "move"], ["enter", "open defect"], ["R", "refresh"], ["esc", "back"]] as const
+    overview: [["j k", "move"], ["enter", "open defect"], ["R", "refresh"], ["esc", "back"]] as const,
+    deploys: [["j k", "move"], ["enter", "open version"], ["R", "refresh"], ["esc", "back"]] as const
   },
   overview: {
     headline: (total: string, connection: string) => `${total} actors on ${connection}`,
@@ -204,7 +209,7 @@ export const copy = {
       },
       on: (connection: string) => `on ${connection}`
     },
-    sidebar: { overview: "Overview", actors: "Actors", events: "Events", checks: "Checks", jobs: "Jobs", notServed: "not served" },
+    sidebar: { overview: "Overview", actors: "Actors", events: "Events", deploys: "Deploys", checks: "Checks", jobs: "Jobs", notServed: "not served" },
     notServed: {
       checks: "Checks are not served here: no checks engine runs on this connection yet.",
       jobs: "Jobs are not served here: no job service runs on this connection yet.",
@@ -759,6 +764,8 @@ export const copy = {
   tui: {
     /** Connect in the terminal is #343's: until then it points at the web's. */
     connectLater: "Connections are on the web console for now (shem console --web). Esc goes back.",
+    /** Deploys in the terminal is #369's: until then it points at the web's (ticket 225). */
+    deploysLater: "Deploys is on the web console for now (shem console --web). Esc goes back.",
     tooSmall: "The terminal is smaller than 80×24: make it bigger.",
     quit: ["q", "quit"] as const,
     /** The terminal's Actors list (ticket 345): its keys, its query bar's, the bulk bar's and the cost notice's. */
@@ -819,6 +826,39 @@ export const copy = {
       restartConfirmKey: "enter restart now · j k cancel",
       /** The row under the view's last shown line while more of it is below (ticket 426). */
       moreBelow: "↓ more below"
+    }
+  },
+  /** Deploys (C20, ticket 225): the list, a version's detail, and each place's own words (decision 1141). */
+  deploys: {
+    title: "Deploys",
+    lede: (app: string) => `Versions of ${app}, newest first, and the actors that last ran on each.`,
+    columns: ["Version", "Deployed", "By", "Commit", "Change", "Actors last on it", "Defects since", ""],
+    loading: "Reading the deployments.",
+    failed: (why: string) => `The deployments could not be read: ${why}`,
+    none: (label: string) => `No deployments: ${label} keeps no code versions, so there are none to list.`,
+    notServed: (label: string) => `Not served yet: ${label} keeps deployments, but Shem lists them only from the command line.`,
+    unknown: "Whether this connection keeps deployments is not known: it does not name its provider.",
+    empty: "No deployments yet.",
+    current: "current",
+    notGiven: "not given",
+    /** The mark on what Shem serves no answer for yet (S17, #250, #258). */
+    unknownMark: "unknown",
+    unknownWhy: "not served: Shem reports no code revision per actor or handler changes yet (#250, #258, S17)",
+    rollback: "Rollback",
+    detail: {
+      heads: { deployed: "Deployed", by: "By", commit: "Commit", message: "Change", handlers: "Handlers changed", cannotRead: "Actors it cannot read", defects: "Defects since" },
+      missing: (id: string) => `No version ${id} on this connection.`
+    },
+    /** Each place's name and rollback, as its deploy page says it (never another provider's words). */
+    places: {
+      sqlite: { label: "SQLite", rollback: { lead: "Not on SQLite.", text: "SQLite keeps no code versions, so the console cannot roll back. Ship a fix and retry the defects on it." } },
+      memory: { label: "the memory provider", rollback: { lead: "Not on Memory.", text: "The memory provider keeps no code versions: restart shem dev on another build to change code. Nothing it holds survives the restart." } },
+      cluster: { label: "Cluster", rollback: { lead: "Not on Cluster.", text: "Cluster keeps no code versions: each runner runs the build it started with. Ship a fix and restart the runners on it." } },
+      cloudflare: { label: "Cloudflare", rollback: { lead: "Code only.", text: "Cloudflare keeps Worker versions: shem rollback cloudflare makes an earlier one current. State is not rolled back: an actor whose state the earlier code cannot read answers Unavailable." } },
+      worker: { label: "a local Worker (Miniflare)", rollback: { lead: "Not on a local Worker.", text: "Miniflare keeps no code versions: it runs the build shem serve or dev started. Restart it on another build to change code." } },
+      golem: { label: "Golem", rollback: { lead: "By the deploy’s move.", text: "Golem keeps component revisions: shem rollback golem makes an earlier deployment current and moves its agents back with the deploy’s own move." } },
+      golemLocal: { label: "the local Golem server", rollback: { lead: "By the deploy’s move.", text: "Golem keeps component revisions: shem rollback golem makes an earlier deployment current and moves its agents back with the deploy’s own move." } },
+      unknown: { label: "this connection", rollback: { lead: "Not known here.", text: "This connection does not name its provider, so whether it can roll back is not known." } }
     }
   }
 } as const

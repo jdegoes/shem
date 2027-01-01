@@ -41,7 +41,9 @@ export const Screen = UiSchema.TaggedEnum({
   /** Connect (guide §1): the connections, the capability map, the form. */
   Connect: {},
   /** The connection at a glance (C4, ticket 198). */
-  Overview: {}
+  Overview: {},
+  /** The versions the actors ran on (C20, ticket 225); with `version`, that version's detail. */
+  Deploys: { version: Schema.optional(Schema.String) }
 })
 export type Screen = typeof Screen.Type
 

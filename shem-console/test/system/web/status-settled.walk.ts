@@ -23,6 +23,7 @@ const SCREENS: Record<Screen["_tag"], () => Screen> = {
   Actor: () => Screen.Actor({ type: "cart", key: cart }),
   Events: () => Screen.Events(),
   Connect: () => Screen.Connect(),
+  Deploys: () => Screen.Deploys({}),
   Overview: () => Screen.Overview()
 }
 const ASKING = new RegExp(`\\b(?:events|journal|writes) ${copy.frame.unknown}`)

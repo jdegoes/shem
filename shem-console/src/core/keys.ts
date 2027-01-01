@@ -9,6 +9,7 @@ import { CompareMessage } from "./compare.ts"
 import { GalleryMessage, TableMessage, TreeMessage } from "./components.ts"
 import { ConnectMessage } from "./connect.ts"
 import { ConsoleMessage } from "./console.ts"
+import { DeploysMessage } from "./deploys.ts"
 import { FrameMessage } from "./dialog-frame.ts"
 import { EventTailMessage } from "./event-tail.ts"
 import { LiveViewMessage } from "./live-view.ts"
@@ -103,6 +104,17 @@ export const overviewKeys: ReadonlyArray<Row<OverviewMessage>> = [
   { key: "k", message: OverviewMessage.MovedCursor({ by: -1 }) },
   { key: "enter", message: OverviewMessage.RequestedOpen() },
   { key: "R", message: OverviewMessage.RequestedRefresh() }
+]
+
+/** Deploys' keys (ticket 225): move over the versions, open one, read them again. None writes (ticket 340's rule):
+ *  its rollback is ticket 428's. */
+export const deploysKeys: ReadonlyArray<Row<DeploysMessage>> = [
+  { key: "down", message: DeploysMessage.MovedCursor({ by: 1 }) },
+  { key: "j", message: DeploysMessage.MovedCursor({ by: 1 }) },
+  { key: "up", message: DeploysMessage.MovedCursor({ by: -1 }) },
+  { key: "k", message: DeploysMessage.MovedCursor({ by: -1 }) },
+  { key: "enter", message: DeploysMessage.RequestedOpen() },
+  { key: "R", message: DeploysMessage.RequestedRefresh() }
 ]
 
 /** The State tab's own keys (the Events tab's are the tail's). */

@@ -8,6 +8,7 @@
  */
 import type { Connection } from "./client.ts"
 import type { Screen } from "./console.ts"
+import { keepingOf } from "./keeping.ts"
 import { escapeUntrusted } from "./untrusted.ts"
 
 /** `value` as one shell word: bare when it holds only safe characters, else single-quoted. */
@@ -37,6 +38,11 @@ export const commandsFor = (screen: Screen, connection: Connection): ReadonlyArr
     case "Connect": return [commandLine(["shem", "console", "--web", ...url])]
     // (Overview's counts are `shem actors`' for each type)
     case "Overview": return connection.types.map((type) => commandLine(["shem", "actors", type, ...url]))
+    // (Deploys: the command that lists the deployments where the connection keeps them, decision 1141; none elsewhere)
+    case "Deploys": {
+      const listed = keepingOf(connection.provider, connection.url).command
+      return listed === null ? [] : [listed]
+    }
   }
 }
 

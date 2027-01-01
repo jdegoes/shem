@@ -983,6 +983,28 @@ say they are not served yet. On a connection on loopback, where
 `shem serve` and `shem dev` run, **Restart** asks first, then does what
 `shem restart --url <url>` does.
 
+Deploys (`/deploys`, `:deploys`, or the sidebar's entry) lists the
+versions the actors ran on, newest first, with when and by whom each
+was deployed, its commit, what it changed, the actors last on it and
+the defects since. `j` and `k` move and Enter opens a version's detail
+(`/deploys/<version>`). What it shows follows `shem deployments`:
+
+| Connection | Deploys says |
+| --- | --- |
+| SQLite, memory, Cluster | no deployments: they keep no code versions |
+| A local Worker (Miniflare, on loopback) | no deployments |
+| A deployed Worker | not served: `shem deployments cloudflare` |
+| Golem, local or deployed | not served: `shem deployments golem` |
+
+Shem lists deployments only from the command line for now, so Deploys
+says "not served yet" and names the command instead of listing them
+(on a local Golem server, `shem deployments golem -L`). The changed handlers, the
+actors a version cannot read and the defects since say `unknown` until
+Shem reports them. Beside the list is the provider's rollback note, in
+its own words. Deploys offers no rollback yet, and none of its keys
+writes. The terminal console points you to the web console for
+Deploys.
+
 Opening a view adds a browser history entry. Esc, the browser's back
 and forward, and a dialog over a view replace it, so back returns to
 the view you left, with its cursor where it was. At 1 120 px or wider

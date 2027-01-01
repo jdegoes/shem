@@ -54,7 +54,8 @@ rollback, and it adds nothing to an actor's journal or oplog.
   starts, under `npm run properties`). Also a check that the route is
   GET-only and writes nothing.
 - The console's Deploys reads it in place of "not served yet", and
-  ticket 225's case for two deployments on Miniflare lands with it.
+  ticket 225's case for two deployments on Miniflare lands with it,
+  with the version detail its `deploys.walk.ts` holds as an `it.todo`.
 - The Shem guide (`code/shem/src/shem/README.md`) and the website
   document the route, per AGENTS.md.
 
