@@ -31,9 +31,15 @@ app at 1440 and at 760 px wide:
    nowhere.
 6. The answer reads "create:91dbb…fd26: ✓ ok: 4": the key, a colon,
    then the check mark, though the title already names the actor.
+7. On the Invocations tab, the selected "Sequence" toggle has pale
+   grey text inside an orange ring, so it reads as disabled, while the
+   unselected "Waterfall" looks active.
+8. At 760 the card title "Sequence, put h-running" wraps onto two
+   lines beside its caption.
 
 Items 4 to 6 the coordinator found later, driving Invoke (ticket 461)
-on main 49f8d7d5d at 1440 and 760.
+on main 49f8d7d5d at 1440 and 760. Items 7 and 8 it found driving the
+Invocations tab (ticket 497) on main 289f26425 at 1280 and 760.
 
 ## Expected
 
@@ -50,6 +56,10 @@ on main 49f8d7d5d at 1440 and 760.
    reasons, as the key-hint law (decision 1230) does for actions that
    cannot happen.
 6. The answer leaves out the key, for example "✓ ok · 4".
+7. A selected toggle reads as selected: filled, or dark text, never
+   paler than the unselected one.
+8. A card's caption goes under its title when the two do not fit on
+   one line, and the title does not wrap beside it.
 
 ## Done when
 
@@ -60,7 +70,10 @@ on main 49f8d7d5d at 1440 and 760.
   - each review-frame label has space above it, with no box touching
     the one above;
   - Reason takes no typing, or is absent;
-  - the answer line holds no actor key.
+  - the answer line holds no actor key;
+  - the selected toggle's text contrast is at least the unselected
+    one's;
+  - at 760 the Sequence card's title is one line.
 - Each check fails first, on main, before the fix.
 - The web tier, unit and parity pass (decision 1126: src/web).
 
@@ -70,3 +83,5 @@ on main 49f8d7d5d at 1440 and 760.
   of 208 on main.
 - 2027-01-01: items 4 to 6 added by the console lead from the
   coordinator's drive of 461 on main 49f8d7d5d. None blocks 461.
+- 2027-01-01: items 7 and 8 added by the console lead from the
+  coordinator's drive of 497 on main 289f26425. Neither blocks 497.
