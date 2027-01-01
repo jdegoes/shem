@@ -304,7 +304,11 @@ first in the pool part (decision 609), checks:
   call, so a call that makes one fails at once by count (mutant
   `claim-own-agent`); a count that differs names each agent added,
   removed or listed more than once (`scripts/listing-diff.mjs`, in the
-  setup part, mutants `diff-by-set` and `added-only`). Its 60 pairs of
+  setup part, mutants `diff-by-set` and `added-only`). Its 64 warming
+  latches are released when it fails too, so a failure there does not
+  fill the pool for the checks after it. Its note poll asks again
+  after a 409 interrupted, the router's budget end, as after a 503
+  (ticket 452, decision 1087). Its 60 pairs of
   calls take about 8 min, most of it the agent listing after each call
   (about 3 s), so it says each pair's times as it goes, and only a pair
   that is itself stuck can trip golem-server's progress deadline

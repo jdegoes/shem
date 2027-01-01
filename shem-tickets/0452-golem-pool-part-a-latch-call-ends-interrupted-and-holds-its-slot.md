@@ -1,15 +1,15 @@
 ---
 id: 452
 title: "Golem: in the pool part, a latch call ends 409 interrupted and its slot stays held, filling the pool"
-state: open
+state: closed
 kind: bug
 area: [provider-golem, tests]
-assignee: null
+assignee: agent-a823b6689371f217e
 created: 2026-12-31
-updated: 2026-12-31
-decisions: []
-resolution: null
-closed_by: null
+updated: 2027-01-01
+decisions: [1087]
+resolution: fixed
+closed_by: decision 1087
 ---
 
 ## Problem
@@ -60,3 +60,90 @@ wait does not keep such a slot held for good when its end never comes.
   system, likely one cause.
 - 2026-12-31: the shared-server ticket is 467, not 453 (453 was taken
   before it was filed).
+- 2027-01-01: read from the kept server log (agent a823). The coordinator
+  ruled that an interrupted answer at the router's budget is the
+  designed end for a call that ran out of budget. The questions left
+  were why host calls came seconds apart and why slots stayed held.
+- 2027-01-01: closed by agent a823, decision 1087 (results below).
+
+## Found: the router's budget, and the check's own latches
+
+### The 409
+
+Note 62's read began at 15:27:45.530 and was answered at 15:28:30.537
+(45,006 ms). The router was created in 484 ms and invoked at
+15:27:46.993. It called the note actor through `ShemInbox("pool-3-4")`
+and `ShemSender("pool-2-10")`. Its request's deadline, `REQUEST_BUDGET`
+(40 s from the route's start), ran out mid-call. The call ended
+interrupted, as designed, and `Http` answers an interrupted end 409
+`{"interrupted":true}`. The same read elsewhere in the run took 581 ms.
+
+### Why every step was slow: unexplained, Golem's (G78)
+
+Nothing marked the server out:
+
+- Its RSS was 43 GB of 128 GiB usable.
+- There was no `MemoryPressure` or `OutOfMemory` record.
+- It logged 14,112 records in the 55 s window, about 260 a second.
+
+Yet 112 of the router's gaps between records were over 100 ms, and they
+make up 44 of its 47 s. For example, the router took 351 ms from
+`wasm-rpc::activate` to "Ensuring local target worker exists", and the
+note actor 2.1 s for the same pair of records.
+
+This is G78's third observation seen again: everything inside an
+invocation is slow. We have not told guest time from Golem's time
+apart, and we took no CPU samples. The machine's load average was 26
+to 39 on 32 cores, with other suites running, so load is not ruled out.
+The record is in G78, with
+`evidence/G78/slow-host-calls-pool-2026-12-31.txt`. It is Golem's to
+diagnose, and there is no workaround.
+
+### The held slots and workers: the check's own latches
+
+`inbox-per-call` warms the pool with 64 `fnlatch` calls. Each holds a
+pooled worker, and a call slot, until its latch is released. The check
+polls each note, then releases every latch.
+
+Note 62's poll threw on the 409, so none of the 64 latches was
+released. They are durable: they stayed held through the part's
+restart. Every check after that met a pool its predecessor had filled:
+
+- `slot-stale`, `slot-exhausted` and `slot-leak` failed on "2 slots
+  still held".
+- `pool-workers-held` failed on "every one of its provider's 64
+  function workers is in use".
+- `timers-pending` found no worker free and hung.
+
+None of these is a Shem leak. Each slot and worker was held by a call
+still running, as the slot rules say it must be.
+
+## Fix (decision 1087)
+
+- **The poll asks again.** `inbox-pool.mjs`'s note poll treats a 409
+  `{"interrupted":true}`, the router's budget end, as no answer yet,
+  as it does a 503. It says so and asks again within its own bound
+  (`LATCHED_BOUND`), because a read that ran out of budget did not
+  read the note.
+- **Latches are released on failure.** `inbox-per-call` releases every
+  latch it made in a `finally`, when it fails too, and says how many it
+  released. A failure there no longer fills the pool for the checks
+  after it.
+- **Live rows, under the suite lock.** Three runs of `inbox-pool.mjs`:
+  - control: main's file, with a throw planted where the latches are
+    released;
+  - the fixed file, with the same throw;
+  - the fixed file as it is.
+
+### Results (2027-01-01, one server each, under the suite lock)
+
+- **Control** (main's file, the throw planted): exit 1. `inbox-per-call`
+  failed on the plant, and `slot-stale`, `slot-exhausted` and
+  `slot-leak` failed on "64 slots still held 60000 ms on", as in
+  ticket 294's run. 2 ok.
+- **Fix** (the fixed file, the same throw): exit 1, on the plant alone.
+  It said "64 released after it", and every check after it passed.
+  5 ok.
+- **Run** (the fixed file as it is): exit 0, 6 ok.
+- Server logs: `ctl-server.log.gz` and `fix-server.log.gz` in the
+  agent's log folder (`t452/live`).

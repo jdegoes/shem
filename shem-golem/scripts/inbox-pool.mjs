@@ -111,16 +111,21 @@ const until = async (what, ms, f) => {
     if (Date.now() > by) throw new Error(`${what}: not within ${ms} ms`)
   }
 }
+// (a note's read, asked again by `until` while it has no answer: a 503, or a 409 `{"interrupted":true}`, the
+// router's designed end for a call that ran out of its request's budget (REQUEST_BUDGET), which is no read of the
+// note. Ticket 452: on a slow server one read took 45 s, was answered 409, and failed inbox-per-call, where asking
+// again within the poll's own bound is what the poll is for)
 const noteOf = async (name) => {
   const r = await post(`/hbnote/${encodeURIComponent(`arg:{"name":${JSON.stringify(name)}}`)}/get`, undefined, {}, 60_000)
   if (r.status === 503) return undefined
+  if (r.status === 409 && r.text.includes('"interrupted":true')) { say(`hbnote get ${name}: 409 interrupted after ${r.ms} ms (its router's budget), asked again`); return undefined }
   assert.equal(r.status, 200, `hbnote get ${name}: ${r.status} ${r.text.slice(0, 200)}`)
   const v = JSON.parse(r.text)
   return v === "" ? undefined : v
 }
 /** A latch's promise completed through Golem's REST API (worker-pool.mjs's `releaseFromOutside`). */
 const releaseLatch = async (note) => {
-  const o = JSON.parse(await noteOf(`${note}-latch`))
+  const o = JSON.parse(await until(`${note} on its latch`, LATCHED_BOUND, () => noteOf(`${note}-latch`)))
   const r = await fetch(`${api}/v1/components/${component}/workers/${encodeURIComponent(o.agent)}/complete`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ oplogIdx: Number(o.at), data: [] }), signal: AbortSignal.timeout(30_000) })
   assert.equal(r.status, 200, `the REST complete of ${note}'s latch: ${(await r.text()).slice(0, 300)}`)
 }
@@ -204,10 +209,23 @@ await check(`inbox-per-call: ${2 * CALLS} calls once the pool is warm make no in
   await calls(1, "first")
   // (every pooled worker made: 64 calls holding their latches at once, then released through Golem's REST API)
   const notes = Array.from({ length: WORKERS }, (_, k) => `ipw-${run}-${k}`)
+  // (every latch released, on a failure too: a latch left held keeps its pooled worker, and its call's slot, for good,
+  // durable through the part's restart, so every check after this one fails on a full pool. Ticket 452: one note's
+  // read failed here, the 64 latches were never released, and slot-stale, slot-exhausted, slot-leak,
+  // pool-workers-held and timers-pending failed on them. A release that fails is said, the first failure kept)
   const latched = notes.map((note) => post("/fn/fnlatch", { note }, {}, LATCHED_BOUND + 120_000))
-  for (const note of notes) await until(`${note} on its latch`, LATCHED_BOUND, () => noteOf(`${note}-latch`))
-  for (const note of notes) await releaseLatch(note)
-  for (const [k, r] of (await Promise.all(latched)).entries()) assert.equal(r.status, 200, `${notes[k]}: ${r.status} ${r.text.slice(0, 300)}`)
+  const released = new Set()
+  try {
+    for (const note of notes) await until(`${note} on its latch`, LATCHED_BOUND, () => noteOf(`${note}-latch`))
+    for (const note of notes) { await releaseLatch(note); released.add(note) }
+    for (const [k, r] of (await Promise.all(latched)).entries()) assert.equal(r.status, 200, `${notes[k]}: ${r.status} ${r.text.slice(0, 300)}`)
+  } finally {
+    const held = notes.filter((note) => !released.has(note))
+    if (held.length > 0) {
+      const left = (await Promise.all(held.map((note) => releaseLatch(note).then(() => undefined, (e) => `${note}: ${String(e?.message ?? e).split("\n")[0]}`)))).filter((x) => x !== undefined)
+      say(`inbox-per-call failed with ${held.length} latches held: ${held.length - left.length} released after it${left.length > 0 ? `; not released: ${left.slice(0, 4).join("; ")}` : ""}`)
+    }
+  }
   await calls(WARM, "warm")
   const beforeIds = await agents()
   await calls(CALLS, "counted")
