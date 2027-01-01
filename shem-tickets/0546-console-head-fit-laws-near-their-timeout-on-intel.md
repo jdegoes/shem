@@ -1,0 +1,65 @@
+---
+id: 546
+title: "Console tests: head-fit's exhaustive law timed out at 60 s on the Intel runner"
+state: open
+kind: test
+area: [console, tests, ci]
+assignee: unassigned
+created: 2027-01-01
+updated: 2027-01-01
+decisions: []
+resolution: null
+closed_by: null
+---
+
+## Problem
+
+On jdegoes/shem, run 53176609175 (938d2ec) failed `test (macos-15-intel)`
+in its unit tier:
+
+```text
+FAIL unit test/unit/head-fit.test.ts > a column is as wide as the wider
+of its header and its cells (ticket 439) > law: what is kept fits the
+room, or is the columns that always stay; a wider room keeps all a
+narrower
+TestTimeoutError: Test timed out in 60000ms.
+```
+
+The law is deterministic and exhaustive. It walks every generated
+table, every face and every room, and inside that walk it calls
+`assert.include` once per column kept before. Neither the law nor its
+code under test (`src/core/screens.ts`) has changed since ticket 439
+(main 133e17879). On that runner the whole unit tier took 145 s,
+against about 8 s on the development machine, so this law was near its
+limit there already.
+
+Inference, not verified: the runner's speed varies from run to run, and
+this law crossed 60 s on a slow one. It is not a regression in the fit.
+
+## Expected
+
+The law's cost is measured and bounded. It checks the same cases and
+finishes well inside its limit on the slowest CI runner.
+
+## Plan
+
+- Measure the law's time on this machine, and read it from the Intel
+  runs' logs where it passed.
+- Make it cheap without dropping a case: build `tables()` once, compare
+  kept ids through a Set, not `assert.include` in the inner loop, and
+  assert once per room with a message naming the first failure.
+- If it is still slow, give it an explicit timeout from the measurement
+  (the Intel factor times a margin), not the default.
+
+## Done when
+
+- The law checks the same cases (the generator's coverage test
+  unchanged), and its planted twin still fails.
+- Its local time is in this Log, before and after.
+- Unit passes through the runner, and the next two Intel `test` jobs
+  pass the file.
+
+## Log
+
+- 2027-01-01: filed by the console lead from run 53176609175's Intel
+  `test` job log.
