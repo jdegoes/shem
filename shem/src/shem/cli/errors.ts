@@ -10,14 +10,29 @@ export class Done extends Data.TaggedError("ShemCliDone")<{ readonly code: numbe
  * building, reloaded); `cut-off` a call cut off, with the idempotency key to retry it; `unreachable` no answer from a
  * deployment; `not-started` an application or provider that did not start; `not-shem` an answer that is not Shem's;
  * `unsupported` not supported here (exit 5); `failed` the command's own work failed (exit 1, or 4 not signed in);
- * `unexpected` a defect of shem's.
+ * `unexpected` a defect of shem's; `warning` a warning of Node's own (`process.emitWarning`), with `--json` only, its
+ * `name` and `code` beside the text (ticket 289: without it, Node printed it as no shape).
  */
-export const KINDS = ["mistake", "hint", "note", "step", "cut-off", "unreachable", "not-started", "not-shem", "unsupported", "failed", "unexpected"] as const
+export const KINDS = ["mistake", "hint", "note", "step", "cut-off", "unreachable", "not-started", "not-shem", "unsupported", "failed", "unexpected", "warning"] as const
 export type Kind = typeof KINDS[number]
 /** Whether Shem's own stderr lines are JSON (`--json` given): `run` sets it from the command line. */
 export const JsonMessages = Context.Reference<boolean>("shem/cli/JsonMessages", { defaultValue: () => false })
 /** One of Shem's own stderr lines, as written: `shem: <text>`, or with `--json` `{"shem":"<text>","kind":"<kind>"}`. */
 export const lineOf = (json: boolean, kind: Kind, text: string): string => json ? JSON.stringify({ shem: text, kind }) : `shem: ${text}`
+/** A warning of Node's own (`process.emitWarning`, or Node's), as one of Shem's own stderr lines with `--json`: a
+ *  `Message` of kind `warning`, `<name>: <message>` its text, with its `name` and `code` (ticket 289). */
+export const warningLine = (w: Error & { readonly code?: unknown }): string =>
+  JSON.stringify({ shem: `${w.name}: ${w.message}`, kind: "warning", name: w.name, ...(typeof w.code === "string" ? { code: w.code } : {}) })
+/**
+ * With `--json`, every stderr line has a shape, so Node's own warnings do too (ticket 289): Node's printing of them
+ * (its own `warning` listener, `(node:<pid>) <name>: <message>`, which no shape describes) is removed, and each is
+ * written as `warningLine` says, with `console.error`, the writer `stderrLogger` writes with. Without `--json`, Node's
+ * printing stays. Called by `main`, before any module of the application is read.
+ */
+export const warningsAsMessages = (): void => {
+  process.removeAllListeners("warning")
+  process.on("warning", (w) => { console.error(warningLine(w)) })
+}
 /** Shem's own line `text`, of `kind`, on stderr. */
 export const say = (kind: Kind, text: string) => Effect.flatMap(JsonMessages, (json) => Console.error(lineOf(json, kind, text)))
 /** The text of one of Shem's own lines in either form (`shem: <text>`, or JSON with `shem`), or undefined. */

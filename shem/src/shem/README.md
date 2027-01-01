@@ -2731,8 +2731,10 @@ shem skill --path                              # the skill for coding agents' fo
   Shem's own stderr lines into one JSON line, `{"shem": <the same
   text>, "kind": ...}`, the kind one of `mistake` (exit 2), `hint`,
   `note`, `step`, `cut-off`, `unreachable`, `not-started`,
-  `not-shem` (exit 3), `unsupported` (exit 5), `failed` and
-  `unexpected`; stdout, the wire's bodies and the exit codes do not
+  `not-shem` (exit 3), `unsupported` (exit 5), `failed`,
+  `unexpected` and `warning` (a warning of Node's own, its `name`
+  and `code` beside the text: with `--json` every stderr line has a
+  shape, ticket 289); stdout, the wire's bodies and the exit codes do not
   change. `shem output-schema` prints one JSON Schema 2020-12 document
   of every command's stdout and stderr lines (the shapes shared under
   `$defs`: `Receipt`, `End`, `Error`, `Issue`, `Unavailable`,

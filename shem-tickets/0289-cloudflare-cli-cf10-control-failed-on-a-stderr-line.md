@@ -1,14 +1,14 @@
 ---
 id: 289
 title: "Cloudflare: CLI-CF10's control failed once on a stderr line no output shape describes, on memory"
-state: open
+state: closed
 kind: bug
-area: [provider-cloudflare, tests]
-assignee: unassigned
+area: [core, provider-cloudflare, tests]
+assignee: agent-aaa7914e7a311b36e
 created: 2026-12-28
 updated: 2026-12-31
-decisions: [391]
-resolution: null
+decisions: [391, 1062]
+resolution: fixed
 closed_by: null
 ---
 
@@ -46,21 +46,49 @@ describe, every time.
 
 - With ticket 288, the next failure prints the line. Find what writes
   it, and fix it there.
+- Meanwhile (the coordinator's ruling): close the one class of stderr
+  line nothing handled, Node's own warnings, which with `--json` had no
+  shape.
 
 ## Done when
 
-- The writer of the line is found and fixed, with a check that fails
-  without the fix.
+- With `--json`, a warning of Node's own is a `Message` of kind
+  `warning`; a check forces one and finds every stderr line shaped,
+  with mutants that drop the listener or keep Node's own printing.
 
 ## Log
 
-- 2026-12-31: not reproduced. CLI-CF10's memory command (`calls`,
-  `throws` and `misencodes` in turn) ran 550 times on main 47676f943,
-  12 and then 40 at once, beside a Cloudflare `npm test`, with every
-  stderr line checked against shem output-schema as `cli-local.mjs`
-  checks it: no line failed. The three earlier kept failures with this
-  message (2026-12-17 and 2026-12-18) are other lines: workerd's
-  NOSENTRY warning on cloudflare-local, fixed by CLI-CF8, and `try`'s
-  confirmation prompt, not this command's. Since ticket 288 the message
-  carries the line, so the next failure names it; the ticket stays open
-  until then.
+- 2026-12-28: the narrowing, from the code (the failing line was not
+  recorded). With `--json`, try's stderr shape is an `Error` or a
+  `Message`. On `shem try --provider memory --json`:
+  - every log goes through `stderrLogger` (`cli/root.ts`), a `Message`
+    whatever its text. Effect's default logger, for a fiber outside
+    that context, writes to stdout (`console.log`), which would fail
+    otherwise;
+  - try's own lines are `Message`s or `Error`s, but for a 401 or 403
+    body written as it is, which memory never answers;
+  - the other raw stderr writers in core (`versions.ts`, `events.ts`,
+    `history.ts`, `dev.ts`, an `Http.ts` fallback) are not on this
+    path, and a successful run exits naturally, its writes drained;
+  - Node's own warnings (`(node:<pid>) <name>: ...`) were the one class
+    nothing handled: no `warning` listener was installed. Which warning
+    it was is not known: core's and Effect's timers clamp their delays
+    (no `TimeoutNegativeWarning`), and no listener is added per call.
+- 2026-12-28: fixed (decision 1062): with `--json`, `main` removes
+  Node's own printing of warnings and writes each as a `Message` of
+  kind `warning`, with its `name` and `code`. Checks
+  `test/cli-warnings.ts` (WARN1, WARN2) and its mutants
+  `warnings-unhandled` and `node-printing-kept`, which fail WARN1 in
+  the words CLI-CF10's control failed in ("a stderr line matches no
+  shape of its entry"). This closes the only unhandled class. If
+  CLI-CF10's control prints a whole line (ticket 288) that is not a
+  Node warning, this ticket reopens.
+- 2026-12-31: landed on main, its decision renumbered 1062. Before
+  landing, CLI-CF10's memory command (`calls`, `throws` and
+  `misencodes` in turn) ran 550 times on main 47676f943, 12 and then 40
+  at once, beside a Cloudflare `npm test`, with every stderr line
+  checked as `cli-local.mjs` checks it: no line failed, so the line was
+  not seen again. The three earlier kept failures with this message
+  (2026-12-17 and 2026-12-18) were other lines: workerd's NOSENTRY
+  warning on cloudflare-local, fixed by CLI-CF8, and `try`'s
+  confirmation prompt.

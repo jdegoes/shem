@@ -56,6 +56,7 @@
     "cli-doctor": {"oks": 11, "wall": 5, "cpu": 5, "kind": "cpu", "deadline": 204},
     "cli-console": {"oks": 2, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 60},
     "cli-output": {"oks": 8, "wall": 3, "cpu": 3, "kind": "cpu", "deadline": 204},
+    "cli-warnings": {"oks": 2, "wall": 2, "cpu": 1.5, "kind": "cpu", "deadline": 204},
     "cli-skill": {"oks": 5, "wall": 10, "cpu": 6, "kind": "cpu", "deadline": 204},
     "cli-defect-log": {"oks": 3, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 204},
     "cli-actors": {"oks": 13, "wall": 12, "cpu": 6, "kind": "timer", "deadline": 204},

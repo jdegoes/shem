@@ -3631,6 +3631,7 @@ application's by it.
 | `unsupported` | not supported here (exit 5) |
 | `failed` | the command's own work failed (exit 1; 4 when not signed in) |
 | `unexpected` | a defect of `shem`'s own (exit 1) |
+| `warning` | Node's own warning (`--json` only), with `name`, `code` |
 
 ```sh
 shem call counter alice next --json

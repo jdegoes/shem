@@ -66,7 +66,7 @@ import { deployments } from "./deployments.js"
 import { describe } from "./describe.js"
 import { doctor } from "./doctor.js"
 import { dev } from "./dev.js"
-import { asksJson, Done, JsonMessages, prettyCause, say, stderrLogger } from "./errors.js"
+import { asksJson, Done, JsonMessages, prettyCause, say, stderrLogger, warningsAsMessages } from "./errors.js"
 import { config, helpArgs } from "./help.js"
 import { init } from "./init.js"
 import { list } from "./list.js"
@@ -149,7 +149,12 @@ export const run = (args: ReadonlyArray<string>, options?: { readonly app?: App;
  *  drains first (a signal, Ctrl-C, exits at once: 130; but 0 for `serve`, whose normal end a signal is). `shem
  *  __complete` exits once stdout drains: a module it loaded (or is still loading, past the limit) may hold the process
  *  open. */
-export const main = (): void => NodeRuntime.runMain(
+export const main = (): void => {
+  // (with --json, Node's own warnings as Messages: every stderr line has a shape, ticket 289)
+  if (asksJson(process.argv.slice(2)) || process.env[JSON_MESSAGES] === "1") warningsAsMessages()
+  mainRun()
+}
+const mainRun = (): void => NodeRuntime.runMain(
   Effect.flatMap(Effect.service(Stdio.Stdio), (s) => Effect.flatMap(s.args, (args) => run(args, { json: process.env[JSON_MESSAGES] === "1" }))).pipe(Effect.provide(layer)),
   { disableErrorReporting: false, teardown: (exit, onExit) => {
     if (Exit.isSuccess(exit) && process.argv[2] === "__complete") { process.stdout.write("", () => process.exit(0)); return }
