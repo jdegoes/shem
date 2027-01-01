@@ -167,7 +167,8 @@ once left that agent Idle for good. With the TypeScript compiler's
 parser and binder, it finds each client of an agent type (`X.client.get(`, `inboxOf(…)`,
 `agentOf(…)`, a reflective reaper) and follows it to the methods called
 on it (`c.m(`, `c.m.trigger(`, `c.method("m")`, through wrappers such as
-`inboxCall(f)`), refusing any client it cannot follow. A holder reaches
+`inboxCall(f)`, or kept once made, `c ??= yield* client`, as a run's
+loops keep theirs, ticket 146), refusing any client it cannot follow. A holder reaches
 what its root region (the actor host's `implement`, the sender's or
 the creator's definition) references, closed transitively over the
 provider's named functions. Two refinements cut that over-approximation,
@@ -178,10 +179,11 @@ streams, runs, for an actor without that capability (read from the
 application, `npm run cards -- --capabilities`). One exemption, with its
 reason and the source text it rests on: the creator's `read` of its own
 component's inbox, which `inboxMade` never asks it to make. It checks
-1,462 (holder, type, method) pairs, and its mutants (`--mutants`) must
+1,756 (holder, type, method) pairs, and its mutants (`--mutants`) must
 each be refused: ShemDesk's `inRelease` grant on its input slot removed,
 a `settle` on a function's worker added where every actor reaches it
 (directly, and through a new function), a client handed on as a value,
+a kept client's `settle` and the kept client handed on as a value,
 the flag set, a gate's anchor lost, a capability an actor lacks, and
 the exemption's premise gone.
 
@@ -656,15 +658,18 @@ completes the promise too (`releaseOwn`), so its invocation finishes
 (G52). Golem has no way to end a running invocation with a result (G56,
 a feature request): this promise is Shem's. `scripts/fn-cancel.mjs`
 checks it (`fn-cancel-no-input`, `fn-cancel-prompt`,
-`fn-cancel-suspended`, `fn-cancel-early`; mutants `input-made`,
-`cancel-unawaited`, `cancel-wanted-dropped`). `fn-cancel-suspended`'s
-bound is the control's latency plus one run's replay (decision 711): a
-pooled worker snapshots after every run (decision 698), so it requires a
-`Snapshot` between the previous run's end and the cancelled run's start,
-reads the entries from it to the suspension (`span`), and allows four
-times a resume's own cost (90 ms) plus 0.85 ms an entry. It prints that
-reading every time, and when late, Golem's replay lines naming the
-worker between the cancel and the interrupt (decision 683). Workers
+`fn-cancel-resident`, `fn-cancel-early`; mutants `input-made`,
+`cancel-unawaited`, `cancel-wanted-dropped`, `beat-after-cancel`). `fn-cancel-resident`
+(ticket 146, decision 958; it was `fn-cancel-suspended`, decision 711)
+is an actor's call in one long sleep: its call is watched, so its worker
+beats and stays resident, never `Suspended` over 20 s (before 146 Golem
+suspended it within 0.8 s), and its cancel interrupts it within the
+control's bound. Then it is let go: once the cancel has ended the run
+and nothing watches it, the worker is no longer `Running` within
+Golem's `suspend_after` (10 s) plus the slack of watching it (one
+250 ms poll and the slowest status read), so residency does not leak
+past a cancel. Its mutant `beat-after-cancel` (the beater never told
+the run is over) keeps the worker Running. Workers
 are pooled, so each check follows its call, not its worker: the call's
 handle from its claim slot while it runs, and its end from the worker's
 oplog (that run's invocation completed) and its claim slot freed. On a
@@ -1212,6 +1217,7 @@ begins after it (`old-agent-queued-after-update`).
 awaited call of one Shem agent's of another in `src/shem-golem.ts` with
 how a refusal it meets is handled, and fails on one unlisted (mutants
 `new-awaited-call`, `new-client-name`, `helper-client-name`,
+`kept-client-name`, a client kept once made under an unlisted name,
 `stale-entry`). `scripts/refusal-hooks-gate.mjs`, in the setup part too,
 checks that each one-way input refused across a protocol change is
 recovered by the agent holding its state (decision 669): an actor's
@@ -4033,6 +4039,47 @@ Decision 719 amends it: it can, and the call's inbox bounds it.
   writes to (`heartbeat`, decision 781), so a live agent busy with wires, its
   watch's timer queued behind them, is not taken for lost. Its caller
   hears `Unavailable` (`Unconfirmed`, `ran: true`) for the actor.
+- An actor's call of a function is bounded the same way (ticket 146,
+  decision 776's rule for a caller with no inbox; decision 391's one
+  law). Whoever calls a function, a worker that stops showing life is
+  cut at the same bound. The call's end goes to the actor by wire, so
+  no inbox notes its worker's signs of life; its worker slot does. The
+  slot's begin (`wBegin`) is the first sign. While the run goes on,
+  its worker gives the slot a beat (`wBeat`) every `WORKER_BEAT`
+  (5 s: `IN_RUN_CAP` less one `WATCH_PACE`, so that two beats, each
+  landing within `FIRST_START`, land at most 65 s apart). The claim
+  agent's watch, which looks every `WATCH_PACE` (3 s) while a slot is
+  held, ends a begun call silent for `MID_CALL_BOUND` by name
+  (`endWorkerCall`): the actor hears `Unavailable` (`Unconfirmed`,
+  `ran: true`) for the function, its detail naming the gap and the
+  bound. The slot's generation rises, so the frozen worker's late end,
+  if it ever comes, is stale.
+- What the beat costs (`scripts/beat-cost.mjs`, run bc12, as the REST
+  API serves the entries as JSON; Golem stores them more compactly, so
+  these figures are an upper bound). Each beat is 5.0 entries, 21.7 KB,
+  in the claim agent. Of that, about 19 KB is Golem's own record of the
+  `wBeat` invocation: its `AgentInvocationStarted` (9.9 KB of
+  invocation data) and its `PendingAgentInvocation` (9.3 KB). Shem's
+  input to a beat, `{i, gen}`, is a few bytes. In the worker, the
+  beater's own part is 7.1 entries, 49.7 KB a beat: the `wBeat` call
+  and its timer. The beater makes its client once per run. The run's
+  end wakes the beater by clearing its timer, which Golem records as
+  one `Cancelled` per run, so a run leaves no tail. A worker with no
+  call in flight writes nothing for the beat.
+- What a running call costs its worker, per 5 s, whoever calls it (the
+  same run). The run's loops make their clients once per run: the poll
+  of its input, the watch of its lease, the release and a caller's
+  touch. A touching router's worker (`fnvia`, a router's call that
+  touches every `CALLER_RENEW`) writes 288 entries, about 0.8 MB, every
+  5 s while a call runs. Before the loops made their clients once
+  (ticket 146) it wrote 340 entries, 2.8 MB. Most of what is left is
+  the 250 ms steps of the poll and the watch (`RUN_STEP`, decision 697:
+  about 44 `wait-for` and 44 `now` host calls each 5 s, with their
+  ends), the touch
+  each second, and the poll's starter look each second. Its function's
+  worker, called from that worker, writes 118 entries, 376 KB, every
+  5 s (589 KB before). An actor's call of a function's worker, the
+  beater included, writes 18.5 entries, 185 KB, every 5 s.
 - A submission's record is bounded too (decision 776). Its actor's
   agent reads the record's lease as its writer at the invocation's
   begin, at each look of its watch (armed while a submitted invocation
@@ -4178,6 +4225,56 @@ every other client allowed with its call stepped) and that an actor's
 wire methods run under its beat, with mutants `metadata-raw`,
 `definition-raw`, `tell-unstepped`, `envelope-unstepped`,
 `member-unstepped`, `deliver-unturned` and `beat-recursive`.
+
+MC-12 (ticket 146) is a router's call of `actvia.via` (`src/app.ts`),
+whose turn calls `fnfreeze`, its worker busy from its first instant
+for 108 s. The worker's slot hears no beat after its begin, and its
+watch ends the call at the bound. The actor answers `failed:` with
+`Unavailable` (`Unconfirmed`), whose detail says the worker gave no
+sign of life for 68 s to 73.5 s (the bound, one look of the watch and
+SLACK), before the freeze ends. Once the freeze is over, a short call
+of the same actor answers `ok`: the stale late end did it no harm.
+MC-13, alongside, is `actvia.via` calling `fnsleep` for 80 s, its
+worker live, and it answers `ok`. The live mutant `actor-fn-unwatched`
+(the watch judges no actor's call's silence) makes MC-12 answer only
+once the freeze is over, "the frozen call was not taken as lost", and
+`worker-beat-dropped` (no beat) cuts MC-13 at the bound.
+
+`scripts/beat-replay.mjs` (latency part, ticket 146) checks that a
+worker whose oplog holds its beater's `Cancelled` replays cleanly. G69,
+a Golem replay bug, is on that same record. Each check runs `actvia.via`
+calling `fnsleep` over one beat:
+
+- BR-1: the worker is interrupted just after its beater's timer is
+  cleared (the run's end held there by a traced-only header).
+- BR-2: it is interrupted after the beater is joined, before the
+  invocation ends.
+- BR-3: after a call has run to its end, a later invocation of the same
+  worker (a router's `fnsleep`, its handle chosen so that it lands
+  there) is interrupted while it runs. Golem drops the interrupt, and
+  the simulated crash, of an idle worker (G08), so the worker must be
+  busy. A pooled worker snapshots at the end of every invocation
+  (decision 698), so its resume restores that snapshot and replays only
+  the later invocation: it never replays the earlier `Cancelled`. A
+  `Replay state` record in the server log after the interrupt must skip
+  a region that covers that `Cancelled` (br15: the replay at index 501,
+  indexes 2 to 499 skipped, the `Cancelled` at 483). The one path that
+  would replay an earlier `Cancelled` is not tested: a resume that
+  cannot use its snapshot falls back to a full replay. Golem does this
+  when a snapshot's replay diverges (G28, read in v1.6.4's source; seen
+  again on 1.6.5 in G48), and forcing it takes a guest whose replay
+  diverges.
+- BR-4: as BR-1, then Golem's simulated crash.
+
+Each check requires that the replay happened (an `Interrupted` entry,
+or a `Replay state` record in the server log after the crash), that the
+call answered within `HANG_GUARD`, and that the worker's next
+invocation answered. A hang is a failure.
+
+`scripts/beat-cost.mjs` (a measurement, outside the suite) prints the
+figures above: each beat's entries and bytes in the claim agent and the
+worker, and each worker's whole invocation per beat interval for a
+router's, a worker's and an actor's call.
 
 `scripts/tsconfig-files-check.mjs` (setup part) checks that every file
 a component's entry imports, followed transitively, is in that

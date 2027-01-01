@@ -733,6 +733,10 @@ part latency && { checked await-watch 2 node scripts/await-watch.mjs "$run" || f
 # (ticket 81, decision 719; scripts/mid-call.mjs, live mutant `mid-call-unbounded`); its slack is for a server running
 # nothing else, as leases.mjs's is
 part latency && { checked mid-call 4 node scripts/mid-call.mjs "$run" || fail=1; }
+# a worker whose oplog holds its beater's `Cancelled` (the run's end ends the beat's timer, ticket 146) is interrupted
+# and resumed at three points, after the cancel, after the beater's join, and crashed idle before a later invocation, and crashed (Golem's simulated crash) after the cancel: each replays and answers
+# its call and its next, never hanging (G69's record, decision 697; scripts/beat-replay.mjs)
+part latency && { checked beat-replay 4 node scripts/beat-replay.mjs "$run" || fail=1; }
 # a router holding a call waits on nothing but its polls: its wakes of a producer that waited for room forked and sent
 # through the sender, a wake that fails offered again until the producer writes, a failure it meets written once the
 # call is over (ticket 145; scripts/wake-paths.mjs, live mutants `wake-inline`, `room-offered-once`, `fork-failed-held`)

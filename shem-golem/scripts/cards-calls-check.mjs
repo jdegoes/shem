@@ -11,10 +11,12 @@
 // prefix and the helper's suffix, ShemInbox or ShemOtherInbox), `inboxOf(<other>)` (any component's inbox),
 // `agentOf(<actor>)` (an actor type), or a reflective type (`Reflection.getAllAgentTypes`, named by the methods its
 // predicate tests: a component's reaper). It is followed where it goes: `Effect.flatMap(client, (c) =>` (or
-// `andThen`), `const c = yield* client`, `(yield* client).m`, a function whose result is a client (`inboxClient`), or
+// `andThen`), `const c = yield* client`, `(yield* client).m`, a client kept once made (`let c = undefined`, then
+// `c ??= yield* client`: a loop's, made once for its run, ticket 146), a function whose result is a client (`inboxClient`), or
 // a wrapper that hands its parameter on as that callback (`inboxCall(f)`, `throughSender(..., ask)`), to each of its
-// calls. Each use of `c` must be a method, `c.<m>` (`c.m(`, `c.m.trigger(`, `c.m.schedule(`) or `c.method("<m>")`: a
-// client used any other way, or one of a type it cannot name, is refused (`cannot follow`), never let through.
+// calls. Each use of `c` must be a method, `c.<m>` (`c.m(`, `c.m.trigger(`, `c.m.schedule(`) or `c.method("<m>")` (a
+// kept client's also its keeping, `c ??= yield* <a client of the same type>`): a client used any other way, or one of a
+// type it cannot name, is refused (`cannot follow`), never let through.
 //
 // Reachability, per holder: its root region (an actor's agent: the actor host's `actorAgent(...).implement(...)`; the
 // sender's and the creator's whole definitions), closed transitively over the identifiers it references, each resolved
@@ -41,9 +43,10 @@
 // `card-drops-release` (ShemDesk's grant of ShemInbox `inRelease` taken out of golem.yaml in memory, a pair the
 // check proves needed), `call-added` (a `c.settle.trigger` on ShemFunction added to `deliverTo`, which every
 // actor reaches, in a copy of the source), `reached-through-graph` (that call in a new function only `deliverTo`
-// calls), `client-escapes` (a client handed on as a value), `flag-set` (the actor's flush passing `viaSender`: the
-// sender's `deliver`), `gate-lost` (a gate's anchor changed), `capability-gated` (an actor given a capability it lacks
-// is refused that capability's calls) and `creator-own-inbox` (the exemption's premise gone). Prints
+// calls), `client-escapes` (a client handed on as a value), `kept-client-call` and `kept-client-escapes` (a kept
+// client's method added to `deliverTo`, which no card grants; the kept client handed on as a value), `flag-set` (the
+// actor's flush passing `viaSender`: the sender's `deliver`), `gate-lost` (a gate's anchor changed),
+// `capability-gated` (an actor given a capability it lacks is refused that capability's calls) and `creator-own-inbox` (the exemption's premise gone). Prints
 // `ok - cards-calls-mutant-<name>` for each.
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
@@ -216,8 +219,10 @@ const analyse = (text) => {
   const fnOf = (n) => { while (n && !(ts.isArrowFunction(n) || ts.isFunctionExpression(n) || ts.isFunctionDeclaration(n))) n = n.parent; return n }
   const sites = [] // { node, target, method }
   const boundDone = new Set()
-  /** Every use of a client binding: a method. */
-  const bind = (id, target) => {
+  const sameTarget = (a, b) => a !== undefined && b !== undefined && a.kind === b.kind && a.suffix === b.suffix
+  /** Every use of a client binding: a method; a kept client's (`kept`) also each keeping of it, `c ??= yield* <client>`,
+   *  that client's target the same. */
+  const bind = (id, target, kept = false) => {
     if (!ts.isIdentifier(id)) { unfollowed.push(`line ${lineOf(id)}: a client bound to a pattern`); return }
     const sym = symOf(id)
     if (boundDone.has(sym)) return
@@ -226,6 +231,8 @@ const analyse = (text) => {
     walk(scope, (r) => {
       if (r === id || !ts.isIdentifier(r) || symOf(r) !== sym) return
       const p = r.parent
+      if (kept && ts.isBinaryExpression(p) && p.left === r && p.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken &&
+        ts.isYieldExpression(p.right) && p.right.asteriskToken && p.right.expression && sameTarget(clientOf(p.right.expression), target)) return
       if (ts.isPropertyAccessExpression(p) && p.expression === r) {
         if (p.name.text === "method") {
           const c = p.parent
@@ -257,6 +264,12 @@ const analyse = (text) => {
     if (ts.isYieldExpression(p) && p.asteriskToken) {
       const q = p.parent
       if (ts.isVariableDeclaration(q)) return bind(q.name, target)
+      // (a kept client: `c ??= yield* client`, `c` a `let` first undefined, ticket 146)
+      if (ts.isBinaryExpression(q) && q.right === p && q.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken && ts.isIdentifier(q.left)) {
+        const d = declOf(q.left)
+        const init = d && ts.isVariableDeclaration(d) ? d.initializer : undefined
+        if (d && ts.isVariableDeclaration(d) && ts.isVariableDeclarationList(d.parent) && (d.parent.flags & ts.NodeFlags.Let) && (init === undefined || init.getText(sf) === "undefined")) return bind(d.name, target, true)
+      }
       if (ts.isParenthesizedExpression(q) && ts.isPropertyAccessExpression(q.parent)) return void sites.push({ node: q.parent, target, method: q.parent.name.text })
     }
     // a function whose result is the client (`inboxClient`): its calls are clients
@@ -468,6 +481,14 @@ if (process.argv.includes("--mutants")) {
   {
     const r = check(yaml, intoDeliverTo(source, "yield* Effect.succeed(ShemFunction.client.get({ handle: given }))"), caps).refusals
     mutant("client-escapes", r.some((x) => x.startsWith("cannot follow:")), shown(r))
+  }
+  // a kept client (ticket 146): its method is a call like any other's, and handed on as a value it cannot be followed
+  {
+    const keep = "let kept: any = undefined\n    kept ??= yield* ShemFunction.client.get({ handle: given })\n    "
+    const r = check(yaml, intoDeliverTo(source, `${keep}yield* kept.settle.trigger({})`), caps).refusals
+    mutant("kept-client-call", fnAt >= 0 && refusedBy(r, "ShemDesk calls ShemFunction.settle without a grant", "ShemCounter calls ShemFunction.settle without a grant"), shown(r))
+    const r2 = check(yaml, intoDeliverTo(source, `${keep}yield* Effect.succeed(kept)`), caps).refusals
+    mutant("kept-client-escapes", r2.some((x) => x.startsWith("cannot follow:")), shown(r2))
   }
   // a flag's cut branch taken: the actor's flush passes `viaSender`, so its wires go through the sender's deliver
   {

@@ -382,7 +382,21 @@ The router answers as `Http.handler` does:
   lease read of the worker's watch, and each element or end it writes.
   A call from another function's worker has no begin fence, so the
   worker reads its lease before it starts the run, and the bound holds
-  from the call's begin there too. An actor call's writer is its
+  from the call's begin there too. An actor's call of a function has
+  no inbox, since its end comes to the actor as a wire: the worker's
+  slot notes its begin and a beat every 5 s while the run goes on, and
+  the slot's watch ends a call silent for 68 s, so the actor hears
+  `Unavailable` (`Unconfirmed`) for the function. Whoever calls a
+  function, a router, a worker or an actor, a worker that stops showing
+  life is cut at the same bound. Each beat adds about 22 KB to the claim
+  agent's oplog, about 19 KB of it Golem's own record of the
+  invocation, and nothing is written when no call is in flight. A
+  running call grows its worker's oplog too: about 0.8 MB every 5 s for
+  a router's call whose caller touches it each second, 376 KB for a
+  call from another worker, and 185 KB for an actor's call, beat
+  included. These are JSON sizes as the REST API serves them, an upper
+  bound. Most of it is the 250 ms steps of the worker's own loops.
+  An actor call's writer is its
   actor's agent: its begin of the invocation, its watch's lease reads,
   any wire it runs, and a sign of life before each host call a turn
   awaits, at most once each 4 s. A handler is synchronous, so a turn
@@ -416,7 +430,9 @@ The router answers as `Http.handler` does:
       "detail":"... past the mid-call bound (68 s) ..."}}}
   ```
 
-  `scripts/mid-call.mjs` checks it live, with a mutant.
+  `scripts/mid-call.mjs` checks it live, with a mutant for each path:
+  MC-12 is an actor's call of a frozen worker, answered at the bound,
+  and MC-13 an actor's 80 s call of a live one, never cut.
 - A slot has two holders: its reader (the router, or a caller in a
   function's worker) and its writer (the actor or worker answering the
   call). The reader closes it once it has the end; the writer lets it

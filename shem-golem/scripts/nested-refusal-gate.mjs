@@ -15,14 +15,16 @@
 //   unreachable  never across protocols, with why: a trap there is allowed only so, never a reachable one
 //   test-only    traced only
 // Mutants (`--mutants`): `new-awaited-call` (an awaited call added, unlisted), `new-client-name` and `helper-client-name`
-// (a client held, or handed to a helper's callback, under an unlisted name), `stale-entry` (an entry whose call is gone); the gate must refuse each.
+// (a client held, or handed to a helper's callback, under an unlisted name), `kept-client-name` (a client kept once
+// made, `??= yield*`, under an unlisted name), `stale-entry` (an entry whose call is gone); the gate must refuse each.
 //   node scripts/nested-refusal-gate.mjs [--mutants]
 import { readFileSync } from "node:fs"
 
 const ROOT = new URL("..", import.meta.url)
 const { BODIES } = await import(new URL("src/wire-bodies.ts", ROOT).href)
 const ENVELOPED = new Set(Object.values(BODIES).flatMap((ms) => Object.keys(ms)))
-const CLIENTS = ["c", "a", "target", "worker", "inbox", "input", "record", "me", "waker"]
+// (`inClient`, `leaseClient`, `claim`: a run's loops' clients, each kept once made, `??= yield*`, ticket 146)
+const CLIENTS = ["c", "a", "target", "worker", "inbox", "input", "record", "me", "waker", "inClient", "leaseClient", "claim"]
 const CATEGORIES = new Set(["answered", "typed", "router", "caught", "value", "exit", "ends-run", "unreachable", "test-only"])
 /** Each awaited call: its method, a text of its line (`premise`), how its refusal is handled, and why. */
 const CALLS = [
@@ -32,7 +34,9 @@ const CALLS = [
   { method: "timedLook", premise: "(c: any) => c.timedLook({})", category: "router", reason: "restCalls, under the calls listing: `refusalIn`, old-agent-skew-listing-refused" },
   { method: "attached", premise: "(c: any) => c.attached({ holder:", category: "caught", reason: "attachedRead: logged at warning, undefined (the look is made again later)" },
   { method: "look", premise: "(a: any) => a.look({ handle, from, method: m, reader })", category: "typed", reason: "firstLook: `refusalsTyped`, old-agent-skew-receipt-refused" },
-  { method: "lease", premise: "(c: any) => c.lease({ holder:", category: "caught", reason: "leaseRead: logged at warning, undefined (the next look reads it again)" },
+  { method: "lease", premise: "(c: any) => c.lease({ holder, ...(writer", category: "caught", reason: "leaseRead, through leaseOf: logged at warning, undefined (the next look reads it again)" },
+  { method: "lease", premise: "leaseOf(inboxType, inbox, (holder) => leaseClient.lease({ holder }))", category: "caught", reason: "the release watch's kept client (ticket 146), through leaseOf: logged at warning, undefined (the next look reads it again)" },
+  { method: "lease", premise: "leaseOf(replyInbox.inboxType, replyInbox.inbox, (holder) => leaseClient.lease({ holder }))", category: "caught", reason: "the run watch's kept client (ticket 146), through leaseOf: logged at warning, undefined (the next look reads it again)" },
   { method: "touch", premise: "(target: any) => target.touch({})", category: "unreachable", reason: "the Creator's create: the Creator, ephemeral, is made at the latest revision, and is asked only for an agent not there (Invariant R), which the touch makes at that revision too" },
   { method: "read", premise: "(inbox: any) => inbox.read({ from: 0 })", category: "unreachable", reason: "the Creator's makeInbox: an inbox not made yet, made by this read at the latest revision, the Creator's" },
   { method: "complete", premise: "(c: any) => c.complete({ promise, value: JSON.stringify(read) })", category: "value", reason: "wakeProducer, ticket 145: the sender answers a failure string, said; the inbox answers room again, WAKE_AGAIN" },
@@ -44,11 +48,12 @@ const CALLS = [
   { method: "wBegin", premise: "c.wBegin({ inc: wk.inc, i: wk.i, gen: wk.gen, winc, handle: call.handle })", category: "exit", reason: "a pooled run's begin, decision 598: a failure is a run that does not begin, its caller told `NotStarted`" },
   { method: "create", premise: "(c) => c.create({ actor, key: agentKey(actor, key),", category: "value", reason: "throughSender: the sender answers a failure string" },
   { method: "take", premise: "c.take({ ...args, ...watch, holder })", category: "typed", reason: "the provider's port: `refusalsTyped`; unchecked, as inboxFirst" },
+  { method: "take", premise: "c.take({ from: 0, read: 0, readChars: 0, touch: true, ...watch, holder })", category: "typed", reason: "the touch loop's client, made once for it (ticket 146): `tookOf`'s `refusalsTyped`, as `take`" },
   { method: "attach", premise: "(c: any) => c.attach({ from, holder: JSON.stringify(h) })", category: "typed", reason: "the provider's attach, its later looks: `refusalsTyped` (its first look is firstLook's)" },
   { method: "fence", premise: "Effect.exit(startedDurable(\"function\", call.name, Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, fenceAt)", category: "exit", reason: "the run's fence: a failure is a run that does not begin" },
   { method: "waitRoom", premise: "c.waitRoom({ call: undefined, holder: me,", category: "caught", reason: "toCallerInbox: ignored at its use, the caller's poll makes room all the same" },
   { method: "inTaken", premise: "(c: any) => c.inTaken({ holder })", category: "caught", reason: "takenBy, the input bound's look at what a run has taken (ticket 111): logged, the look ends; its sender waits on, as for an input slot it cannot reach" },
-  { method: "inRead", premise: "(c: any) => c.inRead({ from, taken, holder: me })", category: "ends-run", reason: "the run's input poller, of its input slot (decision 591): `forkFailed`, the run ends, input-read-failed" },
+  { method: "inRead", premise: "inClient.inRead({ from, taken, holder: me })", category: "ends-run", reason: "the run's input poller, of its input slot (decision 591): `forkFailed`, the run ends, input-read-failed" },
   { method: "cancelTimed", premise: "(c: any) => c.cancelTimed({ name: target.fn, handle })", category: "typed", reason: "cancelKept: the provider's `at`, and the cancel route's `refusalIn`" },
   { method: "cancelTimer", premise: "(c: any) => c.cancelTimer({ timer, method: target.method })", category: "typed", reason: "cancelKept: the provider's `at`, and the cancel route's `refusalIn`, old-agent-skew-nested-refused" },
   { method: "arm", premise: "yield* worker.arm({ at: when, wire })", category: "typed", reason: "keepTimed: triggerFunction's `refusalsTyped`, a router's timed call its guard; unchecked: a new worker is made at the latest revision, so only an older caller meets a refusal here" },
@@ -79,6 +84,8 @@ const findings = (text) => {
     // (a client held under a name the gate does not read is refused: every client's calls are read)
     for (const x of line.matchAll(/client\.get\([^)]*\)\)?,\s*\((\w+): any\)\s*=>/g)) if (!CLIENTS.includes(x[1])) wrong.push(`src/shem-golem.ts:${i + 1}: a client held as \`${x[1]}\`, a name the gate does not read: add it to CLIENTS`)
     for (const x of line.matchAll(/const (\w+) = yield\* [\w!]+(?:\([^)]*\))?\.client\.get\(/g)) if (!CLIENTS.includes(x[1])) wrong.push(`src/shem-golem.ts:${i + 1}: a client held as \`${x[1]}\`, a name the gate does not read: add it to CLIENTS`)
+    // (a client kept once made, `x ??= yield* inboxAt(...)` or `... .client.get(`, ticket 146)
+    for (const x of line.matchAll(/\b(\w+) \?\?= yield\* (?:inboxAt\(|[\w!.()]*\.client\.get\()/g)) if (!CLIENTS.includes(x[1])) wrong.push(`src/shem-golem.ts:${i + 1}: a client held as \`${x[1]}\`, a name the gate does not read: add it to CLIENTS`)
     // (and a client a helper hands its callback, `inbox((box) => box.read(...))`, under any other name)
     for (const x of line.matchAll(/\((\w+)(?::\s*any)?\)\s*=>\s*(?:[^;]*?\s)?\1\.([A-Za-z]+)\(/g)) if (!CLIENTS.includes(x[1]) && ENVELOPED.has(x[2])) wrong.push(`src/shem-golem.ts:${i + 1}: a client held as \`${x[1]}\`, a name the gate does not read: add it to CLIENTS`)
     for (const x of line.matchAll(/\b(\w+)\.([A-Za-z]+)(\.(?:trigger|schedule))?\(/g)) {
@@ -110,6 +117,7 @@ if (process.argv.includes("--mutants")) {
     "new-awaited-call": text.replace(at, "  const extraForGate = Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle: \"x\" }), (c: any) => c.peek({ holder: \"\" })))\n" + at),
     "new-client-name": text.replace(at, "  const otherForGate = Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle: \"x\" }), (box: any) => box.peek({ holder: \"\" })))\n" + at),
     "helper-client-name": text.replace(at, "  const helperForGate = inboxCall((box) => box.take({}))\n" + at),
+    "kept-client-name": text.replace(at, "  const keptForGate = Effect.gen(function* () { let box: any = undefined; box ??= yield* inboxAt(helper.inbox, \"x\"); return yield* box.peek({ holder: \"\" }) })\n" + at),
     "stale-entry": text.replace("    yield* worker.arm({ at: when, wire })\n", "")
   }
   for (const [name, t] of Object.entries(mutants)) {

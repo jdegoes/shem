@@ -1030,6 +1030,25 @@ export const sleeper = Actor.implement(Sleeper)({
     })
   }
 })
+/** An actor's call of a function (`scripts/mid-call.mjs`'s MC-11 and MC-12, ticket 146): its turn calls `fnfreeze`
+ *  (`fn` "freeze", its worker busy from its first instant for `ms`) or `fnsleep` (`fn` "sleep", a live run of `ms`) and
+ *  answers how that call ended, "ok <its result>" or "failed: <its failure>". A handler reads no clock: the router's
+ *  caller times it. */
+export const ActVia = Actor.define("actvia", { make: { run: Schema.String }, methods: { via: { argument: { fn: Schema.String, ms: Schema.Number, run: Schema.String }, result: Schema.String } } })
+export const actVia = Actor.implement(ActVia)({
+  methods: {
+    via: Method.implement(ActVia.methods.via)({
+      calls: { freeze: Call.one(FnFreeze), sleep: Call.one(FnSleep) },
+      on: {
+        start: ({ argument, request }) => [argument.fn === "freeze" ? request.freeze({ ms: argument.ms }) : request.sleep({ run: argument.run, millis: argument.ms, step: 0 })],
+        response: {
+          freeze: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? `ok ${response.value}` : `failed: ${Cause.pretty(response.cause).split("\n")[0]}`)],
+          sleep: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? `ok ${response.value}` : `failed: ${Cause.pretty(response.cause).split("\n")[0]}`)]
+        }
+      }
+    })
+  }
+})
 
 /** Ticket 71's `triggerAt` made inside an agent (scripts/timers.mjs): `intimer`, run in a worker, makes a timed call
  *  of `marker.mark` (kept among the marker's own timers, decision 504) or of `stamp` (kept by its own worker), and

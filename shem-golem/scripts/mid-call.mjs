@@ -44,6 +44,16 @@
 //   Live mutant `turn-beat-dropped` (a turn's sign of life only at its start, as 144 (b) had it): "answered 500".
 // - MC-11 (ticket 163): a router's slow poll reaches its log when its client leaves before the call ends (below; live
 //   mutant `poll-slow-kept-for-later`).
+// - MC-12 (ticket 146, decision 776's semantics for an actor's call, decision 391's parity): a router's call of
+//   `actvia.via` (src/app.ts), whose turn calls `fnfreeze`, its worker busy from its first instant for FREEZE ms: the
+//   worker's claim slot, from its begin, hears no beat (`wBeat`), and its watch, looking every `WATCH_PACE`, ends the
+//   call by name at the bound, so the actor hears `Unavailable` `Unconfirmed` whose detail says how long the worker was
+//   silent, BOUND to BOUND + WATCH_PACE + SLACK, before the freeze ends. Then, the freeze over and its late end stale (at
+//   a risen generation), a short call of the same actor answers: the late end did it no harm. Live mutant
+//   `actor-fn-unwatched` (the watch judges no actor's call's silence): answered only once the freeze is over, "the
+//   frozen call was not taken as lost".
+// - MC-13: the control, at the same time: `actvia.via` calls `fnsleep` for SLEEP ms, its worker live (a beat every
+//   `WORKER_BEAT`): "ok", never cut. Live mutant `worker-beat-dropped` (the run gives its slot no beat): cut at the bound.
 // Live mutant `mid-call-unbounded` (scripts/receipt-retention-mutants.mjs: `writerLost` never fires): MC-1 answers
 // only once the freeze ends, 200, "the frozen call was not taken as lost". The offline rule's own cases and mutants
 // are scripts/mid-call-check.mjs's (setup part).
@@ -73,6 +83,9 @@ const SLACK = 2_500
 const ROUTER_BEGIN = bound("REQUEST_BUDGET")
 const POOLED_BEGIN = bound("FIRST_START") + bound("WORKER_BEGIN") + bound("WATCH_PACE")
 const ACTOR_START = bound("FIRST_START")
+/** How often a worker's claim agent looks at its held slots (MC-12: the end by name comes at its first look past the
+ *  bound). */
+const PACE = bound("WATCH_PACE")
 const within = (...ms) => ms.reduce((a, b) => a + b, 0) + SLACK
 sayWhileQuiet("mid-call")
 let failed = false
@@ -174,10 +187,13 @@ const liveSubmission = (async () => {
   await after(BOUND + 4_000 - (Date.now() - t0))
   return { live: await attachTo("sleeper", { run: `mc-${run}-sub` }, "nap", handle, t0, within(ACTOR_START, POOLED_BEGIN, SLEEP)) }
 })()
-const [frozen, slept, viaFrozen, viaSlept, actorFrozen, actorSlept, submittedFrozen, submittedLive, turnSends] = await Promise.all([post("fnfreeze", { ms: FREEZE }, together[0], within(ROUTER_BEGIN, FREEZE)).then(inboxAtAnswer), post("fnsleep", { run: `mc-${run}`, millis: SLEEP, step: 0 }, together[1], within(ROUTER_BEGIN, SLEEP)),
+const viaKey = { run: `mc-${run}-avf` }
+const [frozen, slept, viaFrozen, viaSlept, actorFrozen, actorSlept, submittedFrozen, submittedLive, turnSends, actorViaFrozen, actorViaSlept] = await Promise.all([post("fnfreeze", { ms: FREEZE }, together[0], within(ROUTER_BEGIN, FREEZE)).then(inboxAtAnswer), post("fnsleep", { run: `mc-${run}`, millis: SLEEP, step: 0 }, together[1], within(ROUTER_BEGIN, SLEEP)),
   post("fnvia", { fn: "freeze", ms: FREEZE, run: `mc-${run}-via` }, `mc-${run}-via-0`, within(ROUTER_BEGIN, POOLED_BEGIN, FREEZE)), post("fnvia", { fn: "sleep", ms: SLEEP, run: `mc-${run}-via` }, `mc-${run}-via-1`, within(ROUTER_BEGIN, POOLED_BEGIN, SLEEP)),
   actorPost("longturn", spinKey, "spin", { rounds: spinRounds }, within(ACTOR_START, FREEZE)), actorPost("sleeper", { run: `mc-${run}-nap` }, "nap", { run: `mc-${run}-nap`, millis: SLEEP, step: 0 }, within(ACTOR_START, POOLED_BEGIN, SLEEP)),
-  frozenSubmission, liveSubmission, actorPost("idcaller", turnKey, "pair", { key: heldSend("a"), other: heldSend("b") }, within(ACTOR_START, 2 * TURN_HOLD))])
+  frozenSubmission, liveSubmission, actorPost("idcaller", turnKey, "pair", { key: heldSend("a"), other: heldSend("b") }, within(ACTOR_START, 2 * TURN_HOLD)),
+  actorPost("actvia", viaKey, "via", { fn: "freeze", ms: FREEZE, run: `mc-${run}-avf` }, within(ACTOR_START, POOLED_BEGIN, FREEZE)),
+  actorPost("actvia", { run: `mc-${run}-avs` }, "via", { fn: "sleep", ms: SLEEP, run: `mc-${run}-avs` }, within(ACTOR_START, POOLED_BEGIN, SLEEP))])
 {
   const wrong = [], b = json(frozen.text), u = b?.unavailable
   if (frozen.status === 200) wrong.push(`the frozen call was not taken as lost: answered 200 after ${frozen.ms} ms (${frozen.text.slice(0, 100)})`)
@@ -261,6 +277,28 @@ const [frozen, slept, viaFrozen, viaSlept, actorFrozen, actorSlept, submittedFro
   else if (turnSends.ms < 2 * TURN_HOLD) wrong.push(`HARNESS: answered after ${turnSends.ms} ms, before both holds (${2 * TURN_HOLD} ms) were over: the check proves nothing`)
   else console.log(`# mid-call: the turn of two held sends answered ${shown(said)} after ${turnSends.ms} ms`)
   say(`MC-10 a router's actor call whose one turn sends two wires, each held ${TURN_HOLD / 1000} s, live, is never cut`, wrong)
+}
+{
+  const wrong = [], said = shown(json(actorViaFrozen.text) ?? actorViaFrozen.text)
+  const silent = Number(/gave no sign of life for (\d+) s/.exec(said)?.[1])
+  if (actorViaFrozen.status !== 200) wrong.push(`HARNESS: actvia answered ${actorViaFrozen.status} after ${actorViaFrozen.ms} ms: ${actorViaFrozen.text.slice(0, 300)}`)
+  else if (said.startsWith("ok")) wrong.push(`the frozen call was not taken as lost: ${said} after ${actorViaFrozen.ms} ms`)
+  else if (!said.startsWith("failed: fnfreeze: Unavailable:") || !said.includes("mid-call bound") || !said.includes("cannot confirm the call's outcome")) wrong.push(`not Unavailable Unconfirmed at the mid-call bound: ${said.slice(0, 300)}`)
+  else if (!(silent >= BOUND / 1000 && silent <= (BOUND + PACE + SLACK) / 1000)) wrong.push(`taken for lost after ${silent} s of silence, not ${BOUND / 1000} to ${Math.floor((BOUND + PACE + SLACK) / 1000)}: ${said.slice(0, 300)}`)
+  else if (actorViaFrozen.ms >= FREEZE) wrong.push(`answered after ${actorViaFrozen.ms} ms, once the freeze (${FREEZE} ms) was over`)
+  else {
+    // (the freeze over by now, every call above having taken FREEZE: the worker's late end, stale, harmed nothing)
+    const after = await actorPost("actvia", viaKey, "via", { fn: "sleep", ms: 1_000, run: `mc-${run}-avf` }, within(ACTOR_START, POOLED_BEGIN, 1_000))
+    const later = shown(json(after.text) ?? after.text)
+    if (after.status !== 200 || !later.startsWith("ok 1000")) wrong.push(`once the freeze was over, the same actor's short call answered ${after.status} after ${after.ms} ms: ${later.slice(0, 300)}`)
+    else console.log(`# mid-call: the actor's call of a frozen worker lost after ${silent} s of silence, answered after ${actorViaFrozen.ms} ms; then its next call: ${later}`)
+  }
+  say(`MC-12 an actor's call of a function whose worker freezes from its first instant is answered Unavailable Unconfirmed at the mid-call bound (${BOUND / 1000} s)`, wrong)
+}
+{
+  const wrong = [], said = shown(json(actorViaSlept.text) ?? actorViaSlept.text)
+  if (actorViaSlept.status !== 200 || !said.startsWith(`ok ${SLEEP}`)) wrong.push(`answered ${actorViaSlept.status} after ${actorViaSlept.ms} ms: ${said.slice(0, 300)}`)
+  say(`MC-13 an actor's call of a function that sleeps ${SLEEP / 1000} s, live, is never cut`, wrong)
 }
 // MC-3 (tickets 139 and 163, decision 774 as amended): a router writes nothing for a slow poll; it hands each to its
 // sender as it answers, which writes it. In run r2 each router, its poll slow, made the ShemLog it keeps slow polls in:

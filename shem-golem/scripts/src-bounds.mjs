@@ -1,11 +1,13 @@
 // The provider's bounds as src/shem-golem.ts has them, read from its source (decision 705), so a check's copy never
 // drifts from the code: a `const` whose value is a number or an expression of other such constants (`EPHEMERAL_WAIT -
-// EPHEMERAL_MARGIN`), in src/shem-golem.ts or core's internal/bounds.ts (`export const`).
+// EPHEMERAL_MARGIN`), in src/shem-golem.ts, core's internal/bounds.ts or src/watch-pace.ts (`export const`).
 //   import { bound, boundsOf } from "./src-bounds.mjs"
 import { readFileSync } from "node:fs"
 
 const read = (u) => readFileSync(new URL(u, import.meta.url), "utf8")
-const SOURCES = () => [read("../src/shem-golem.ts"), read("../../shem/src/shem/internal/bounds.ts")]
+// (and src/watch-pace.ts, the watchers' pace, whose `IN_RUN_CAP` the mid-call bound and `WORKER_BEAT` are made of: last,
+// so a caller's mutated provider text stays first)
+const SOURCES = () => [read("../src/shem-golem.ts"), read("../../shem/src/shem/internal/bounds.ts"), read("../src/watch-pace.ts")]
 /** `name`'s value in `sources` (src/shem-golem.ts's text first; given to read a mutated text), or undefined. */
 export const boundsOf = (sources) => {
   const memo = new Map()

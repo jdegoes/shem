@@ -12,13 +12,15 @@
 //   control) is interrupted within BOUND of the cancel's send, and its run's invocation finishes (the pooled worker's
 //   oplog) and frees its claim slot (decision 598; the worker's status says nothing of one call: it is reused at once).
 //   Mutant `cancel-unawaited` (the promise never awaited: the call sleeps on to its end).
-// - fn-cancel-suspended: the same for a call sleeping in one long sleep, cancelled once Golem has suspended its worker
-//   (its status `Suspended`): the promise's completion wakes it, interrupted within the control's latency plus one
-//   run's replay (decision 711), its invocation finished; both latencies printed. A pooled worker snapshots after every
-//   run (decision 698), so its worker's oplog must hold a `Snapshot` after its previous run's end and before this run
-//   began (else it fails by name: the resume would replay from further back), and the resume replays only the entries
-//   from that snapshot to the suspension, `span`, read from the oplog. The bound is the control's latency plus
-//   REPLAY_LOAD times (RESUME_MS + span x REPLAY_MS).
+// - fn-cancel-resident (ticket 146, decision 958's parity: it was fn-cancel-suspended): the same for a call sleeping in
+//   one long sleep. Its call is watched, its worker beating its claim slot every `WORKER_BEAT`, so the worker stays
+//   resident and Golem never suspends it, as a router's call's worker, watched by its run, never was: its status is
+//   never `Suspended` over RESIDENT_WAIT, though before 146 Golem suspended it 763 to 777 ms after its run began. Then
+//   it is cancelled and interrupted within BOUND, as the control is, its invocation finished. Then it is let go: once
+//   the cancel has ended the run, nothing watches it, and its worker is no longer `Running` within Golem's
+//   suspend_after (10 s) plus the slack of watching it (`letGo`), so residency does not leak past a cancel. (Mutant
+//   `worker-beat-dropped`, no beat, judged by mid-call.mjs's MC-12, would let Golem suspend it again; mutant
+//   `beat-after-cancel`, the beater never told the run is over, keeps it Running: caught by "was not let go".)
 // - fn-cancel-early: a nap cancelled at once, before the call's worker can have told its promise: the actor keeps the
 //   cancel, and completes the promise when it comes; the call is interrupted (or never started) within BOUND, its run's
 //   invocation ended and its claim slot no longer holding it. Mutant `cancel-wanted-dropped` (the actor drops a cancel
@@ -28,31 +30,24 @@
 //   actor's and the worker's oplogs); `fnsleep` reports that interrupt too, as its start's report is inside it.
 // Bounds: BOUND is the cancel's send to the run's interrupt (a sender's trigger to the actor, the actor's turn, its
 // completion, the worker's wake-up and its log write), for a server running nothing else. Measured 2026-12-17 on four
-// throwaway servers, each alone, at load 4.0 to 7.9: the control 92 to 95 ms, the suspended worker (suspended 763 to
-// 769 ms after its run began) 177 to 188 ms, the early cancel 168 to 179 ms; each latency printed. Each mutant caught:
+// throwaway servers, each alone, at load 4.0 to 7.9: the control 92 to 95 ms, the then-suspended worker (suspended 763 to
+// 769 ms after its run began, before ticket 146) 177 to 188 ms, the early cancel 168 to 179 ms; each latency printed. Each mutant caught:
 // `input-made` (fn-cancel-no-input; its worker, polling its input, never suspended either), `cancel-unawaited`
 // (fn-cancel-prompt and fn-cancel-early), `cancel-wanted-dropped` (fn-cancel-early only).
 // Run by test.sh: node scripts/fn-cancel.mjs <run> <component id>. Prints `ok - <name>` or `not ok - <name>: ...`;
 // exits non-zero on a failure. Every request and process bounded (scripts/inspection-checks.mjs).
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
-import { closeSync, openSync, readSync, statSync } from "node:fs"
 import { need } from "./env.mjs"
 import { check, checks, command, request, sleep } from "./inspection-checks.mjs"
 import { heldIn, runEnded, workerSlot } from "./pool-slots.mjs"
-import { items } from "./oplog-items.mjs"
 
-const BOUND = 5000, SUSPEND_WAIT = 90_000
+const BOUND = 5000
+// (fn-cancel-resident: how long its worker's status is watched for `Suspended`: Golem suspended a worker in one long
+// sleep 763 to 777 ms after its run began before ticket 146, so 20 s, over twenty-five times that and four beats, shows
+// that it does not)
+const RESIDENT_WAIT = 20_000
 // (how long a check waits for its call's end before failing by name: past every bound it then asserts)
 const END_WAIT = BOUND + 13_000
-// (one run's replay, decision 711: RESUME_MS is a resume's own cost over the control's wake-up, measured 2026-12-17 on
-// servers running fn-cancel alone (the suspended worker 177 to 188 ms, the control 92 to 95: about 90 ms, its oplog
-// then a few dozen entries); REPLAY_MS an entry's replay, measured in final-full-2 (a resume that replayed all 4232
-// entries from creation, no snapshot, 3.6 s after the cancel: about 0.85 ms each); REPLAY_LOAD the factor this file
-// takes for the shared part's load, as INPUT_BOUND does. One run is 114 to 163 entries (decision 698's function-run
-// measure), so the slack is about 4 x (90 + 140) ms, under a second, where it was 3 s for a replay from creation)
-const RESUME_MS = 90, REPLAY_MS = 0.85, REPLAY_LOAD = 4
-const replaySlack = (span) => Math.ceil(REPLAY_LOAD * (RESUME_MS + span * REPLAY_MS))
 // (input-read-failed's: the slot freed to the response's end (measured with the input agent's delete, before decision
 // 591), the poller's next read (at most 1 s, its back-off cap) and its refusal, the run's interrupt and its end through the router. Measured on a server running fn-cancel alone
 // (ticket 32, decision 586's ruling 3): 204, 210 and 96 ms (a probe, about 100 ms), so the worst case is the poll's
@@ -108,7 +103,28 @@ const cancel = async (tag, handle) => {
  *  from the cancel's send to the run's interrupt, and that its run's invocation then finished (the worker's oplog: an
  *  `INVOKE COMPLETED` after that run, the run found by its tag) and freed its claim slot (the slot no longer holds the
  *  call: its worker is pooled, reused at once, so its status says nothing of this call, decision 598). */
-const cancelled = async (tag, millis, step, ready) => {
+/** Golem's `suspend.suspend_after`, its default (10 s, src/watch-pace.ts): a worker nothing keeps running is let go
+ *  (Idle, or Suspended) once its last activity is this old. */
+const SUSPEND_AFTER = 10_000
+/** fn-cancel-resident's let-go leg (the coordinator, 2026-12-29: residency must not leak past a cancel): once the cancel
+ *  has ended the run and nothing watches it, its worker is no longer `Running` within SUSPEND_AFTER plus the slack of
+ *  watching it: one status poll (250 ms) and the longest status read of the wait. Never Running past that, its
+ *  statuses said. Mutant `beat-after-cancel` (the beater never told the run is over: it beats on, and the run waits on
+ *  it) keeps it Running. */
+const letGo = async (agent, from) => {
+  const seen = []
+  let slowest = 0
+  for (;;) {
+    const t = Date.now(), st = await statusOf(agent)
+    slowest = Math.max(slowest, Date.now() - t)
+    seen.push(st)
+    if (st !== "Running") return { status: st, ms: Date.now() - from, seen: [...new Set(seen)] }
+    const bound = SUSPEND_AFTER + 250 + slowest
+    if (Date.now() - from > bound) throw new Error(`its worker ${agent} was not let go: still Running ${Date.now() - from} ms after the cancel ended its run, past ${bound} ms (suspend_after ${SUSPEND_AFTER} ms, a poll's 250 ms and the slowest read, ${slowest} ms; seen: ${[...new Set(seen)].join(", ")})`)
+    await sleep(250)
+  }
+}
+const cancelled = async (tag, millis, step, ready, after = async () => undefined) => {
   const handle = await submit(tag, millis, step)
   const started = await until("the call did not start", 30_000, async () => (await log(tag)).find((e) => e.started))
   // (a start reported with no worker is said at once, naming the log: never a lookup of "undefined")
@@ -118,59 +134,10 @@ const cancelled = async (tag, millis, step, ready) => {
   const at = await cancel(tag, handle)
   const end = await until(`the call was not interrupted within ${END_WAIT} ms`, END_WAIT, async () => (await log(tag)).find((e) => e.interrupted || e.done))
   assert.ok(end.interrupted, `the call ran to its end: ${JSON.stringify(end)}`)
+  const released = await after(started.agent, end.at)
   const finished = await until("its run's invocation did not finish, or its claim slot was not freed", 20_000, async () =>
     (await runEnded(started.agent, tag)) === true && (await workerSlot(started.agent))?.call?.handle !== call ? "finished, its slot freed" : undefined)
-  return { latency: end.at - at, agent: started.agent, finished, at, interruptedAt: end.at }
-}
-/** What a suspended pooled worker's resume replays (decision 711), from its oplog: the run cancelled (its last
- *  `AgentInvocationStarted` before the cancel at `at`), the previous run's end (the last `AgentInvocationFinished`
- *  before it), the snapshot between them, the suspension, and `span`, the entries from that snapshot to the
- *  suspension; `why` when the oplog could not be read or holds no such snapshot. */
-const replayOf = async (agent, at) => {
-  const entries = []
-  for (let from = 0; ;) {
-    const r = await fetch(`${api}/v1/components/${component}/workers/${encodeURIComponent(agent)}/oplog?from=${from}&count=500`, { headers: auth, signal: AbortSignal.timeout(60_000) })
-    if (r.status !== 200) return { why: `its oplog: HTTP ${r.status}` }
-    const j = await r.json()
-    const page = items(j.entries).map((e) => ({ i: e.oplogIndex, type: String((e.entry ?? e).type ?? e.entryType), t: Date.parse((e.entry ?? e).timestamp) }))
-    entries.push(...page)
-    if (!j.next || page.length === 0) break
-    from = j.next.nextOplogIndex
-  }
-  const started = entries.filter((e) => e.type === "AgentInvocationStarted" && e.t <= at).at(-1)
-  const prevEnd = started === undefined ? undefined : entries.filter((e) => e.type === "AgentInvocationFinished" && e.i < started.i).at(-1)
-  const snap = prevEnd === undefined ? undefined : entries.find((e) => e.type === "Snapshot" && e.i > prevEnd.i && e.i < started.i)
-  const suspended = entries.filter((e) => /suspend/i.test(e.type) && e.t <= at).at(-1)
-  const said = `${agent}'s oplog: ${entries.length} entries; the cancelled run began at ${started?.i ?? "none"}, the previous run ended at ${prevEnd?.i ?? "none"}, a snapshot between them ${snap === undefined ? "none" : `at ${snap.i}`}; its suspension ${suspended === undefined ? "not in its oplog" : `at ${suspended.i}`}`
-  if (started === undefined || prevEnd === undefined) return { why: `${said}: no previous run to snapshot after` }
-  if (snap === undefined) return { why: `${said}: no snapshot after the previous run's end, so the resume replays from further back (decision 698)` }
-  if (suspended === undefined) return { why: `${said}: no suspension` }
-  return { span: entries.filter((e) => e.i > snap.i && e.i <= suspended.i).length, said }
-}
-/** On fn-cancel-suspended's failure only: Golem's replay lines naming the worker between the cancel and the interrupt
- *  (its server log: SHEM_GOLEM_SERVER_LOG, or the file the REST API's process writes its output to, as
- *  interrupt-prompt.mjs finds it), said as found, or why not. */
-const resumeSaid = async (agent, at, interruptedAt) => {
-  const say = (l) => console.log(`# fn-cancel-suspended: ${l}`)
-  try {
-    const path = process.env.SHEM_GOLEM_SERVER_LOG ?? (() => {
-      const pid = execFileSync("lsof", ["-nP", `-iTCP:${new URL(api).port || "80"}`, "-sTCP:LISTEN", "-t"], { encoding: "utf8" }).trim().split("\n")[0]
-      return /^n(\/.+)$/m.exec(execFileSync("lsof", ["-nP", "-a", "-p", pid, "-d", "1", "-Fn"], { encoding: "utf8" }))?.[1]
-    })()
-    if (path === undefined) { say("Golem's server log not found"); return }
-    const inner = /\("([^"]+)"\)/.exec(agent)?.[1] ?? agent
-    const times = []
-    // (its last 64 MB only: the cancel was seconds ago, and a whole part's log may pass a string's limit)
-    const size = statSync(path).size, n = Math.min(size, 64 * 1024 * 1024), fd = openSync(path, "r"), buf = Buffer.alloc(n)
-    readSync(fd, buf, 0, n, size - n)
-    closeSync(fd)
-    for (const line of buf.toString("utf8").replace(/\x1b\[[0-9;]*m/g, "").split("\n")) {
-      if (!/Replay state|Replaying/.test(line) || !line.includes(inner)) continue
-      const t = Date.parse(/(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z)/.exec(line)?.[1] ?? "")
-      if (t >= at - 1_000 && t <= interruptedAt + 1_000) times.push(t)
-    }
-    say(`Golem's replay lines naming ${inner} from 1 s before the cancel to 1 s after the interrupt: ${times.length}${times.length === 0 ? "" : `, +${times[0] - at} ms to +${times.at(-1) - at} ms from the cancel`}`)
-  } catch (e) { say(`Golem's server log not read: ${String(e?.message ?? e)}`) }
+  return { latency: end.at - at, agent: started.agent, finished, at, interruptedAt: end.at, released }
 }
 
 let control
@@ -201,21 +168,19 @@ await check("fn-cancel-prompt", async () => {
   console.log(`# fn-cancel-prompt: control interrupted ${control.latency} ms after the cancel was sent; its worker ${control.finished}`)
   assert.ok(control.latency <= BOUND, `interrupted ${control.latency} ms after the cancel, over ${BOUND} ms`)
 })
-await check("fn-cancel-suspended", async () => {
-  if (control === undefined) throw new Error("no control measured")
-  let waited = 0
-  const s = await cancelled(`${run}-fc-sus`, 600_000, 0, async (agent) => {
-    const t = Date.now()
-    await until(`its worker was not suspended within ${SUSPEND_WAIT} ms (status ${await statusOf(agent)})`, SUSPEND_WAIT, async () => (await statusOf(agent)) === "Suspended")
-    waited = Date.now() - t
-  })
-  const replay = await replayOf(s.agent, s.at)
-  console.log(`# fn-cancel-suspended: suspended after ${waited} ms; interrupted ${s.latency} ms after the cancel was sent (control ${control.latency} ms); its worker ${s.finished}; ${replay.said ?? replay.why}`)
-  if (replay.why !== undefined) throw new Error(replay.why)
-  const slack = replaySlack(replay.span)
-  console.log(`# fn-cancel-suspended: its resume replays ${replay.span} entries, so its bound is the control's ${control.latency} ms + ${slack} ms`)
-  if (s.latency > control.latency + slack) await resumeSaid(s.agent, s.at, s.interruptedAt)
-  assert.ok(s.latency <= control.latency + slack, `a suspended worker interrupted ${s.latency} ms after the cancel, over the control's ${control.latency} ms + one run's replay, ${slack} ms (${replay.span} entries)`)
+await check("fn-cancel-resident", async () => {
+  // (its own bounds, BOUND and the let-go leg's, never fn-cancel-prompt's control: that check failing leaves this one to
+  // judge in its own words, a mutant caught by the leg it exists for; the control's latency only said beside it)
+  const states = new Set()
+  const s = await cancelled(`${run}-fc-res`, 600_000, 0, async (agent) => {
+    for (const by = Date.now() + RESIDENT_WAIT; Date.now() < by; await sleep(250)) {
+      const st = await statusOf(agent)
+      states.add(st)
+      assert.notEqual(st, "Suspended", `its worker ${agent} was suspended while its call was watched (seen: ${[...states].join(", ")})`)
+    }
+  }, letGo)
+  console.log(`# fn-cancel-resident: its worker's status over ${RESIDENT_WAIT} ms: ${[...states].join(", ")}; interrupted ${s.latency} ms after the cancel was sent (control ${control?.latency === undefined ? "not measured" : `${control.latency} ms`}); let go (${s.released.status}) ${s.released.ms} ms after its run's interrupt (statuses ${s.released.seen.join(", ")}); its worker ${s.finished}`)
+  assert.ok(s.latency <= BOUND, `interrupted ${s.latency} ms after the cancel, over ${BOUND} ms`)
 })
 // (input-read-failed, decision 584's ruling 3, on slots (decision 591): a running call's input slot freed under it
 // (the pool inbox's traced test method `drop`; its pool inbox deleted by hand is pool-inbox-deleted's) answers the

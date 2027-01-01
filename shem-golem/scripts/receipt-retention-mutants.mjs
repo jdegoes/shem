@@ -67,6 +67,12 @@
 // - `actor-watch-not-life`: the actor's watch's lease reads no sign of life (MC-7: "answered 500");
 // - `worker-call-unarmed`: a call from a worker armed only by its watch's first lease read, as before ticket 144
 //   (mid-call.mjs's MC-4: "the frozen call was not taken as lost");
+// - `actor-fn-unwatched`: a worker's claim agent judges no actor's call's silence, as before ticket 146 (mid-call.mjs's
+//   MC-12: "the frozen call was not taken as lost");
+// - `worker-beat-dropped`: a worker running an actor's call gives its claim slot no beat (MC-13: the live call cut at
+//   the bound, "failed: fnsleep: Unavailable");
+// - `beat-after-cancel`: the beater never told its run is over, so it beats on after a cancel and the run waits on it
+//   (fn-cancel.mjs's fn-cancel-resident: its worker "was not let go", still Running past suspend_after and its slack);
 // - `poll-slow-kept-for-later`: a router keeps each slow poll and writes it itself once its call's end is in, as
 //   before ticket 163 (mid-call.mjs's MC-11: "the slow poll was lost when its client left");
 // - `mid-call-unbounded`: a started function call's inbox never takes its writer for lost, as before ticket 81
@@ -305,7 +311,7 @@ const MUTANTS = {
   "deleted-router-kept": ["const routerEnded = (meta: { readonly status: string } | undefined) => meta === undefined || [\"interrupted\", \"failed\", \"exited\", \"idle\"].includes(meta.status)", "const routerEnded = (meta: { readonly status: string } | undefined) => [\"interrupted\", \"failed\", \"exited\", \"idle\"].includes(meta!.status)"],
   "actor-listing-reads-fn-timers": ["timers: scope.actor === undefined && asked.state !== \"ended\"", "timers: asked.state !== \"ended\""],
   "helper-named-actor": ["const shemPart = (role: string, type: string, key: string, method?: string): Who => ({ kind: \"shem\", name: `${role} ${type}(${JSON.stringify(key)})`,", "const shemPart = (role: string, type: string, key: string, method?: string): Who => ({ kind: \"actor\", name: type || role || key,"],
-  "input-failure-swallowed": ["}).pipe(Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.gen(function* () {\n          readFailed = cause\n          yield* forkFailed(`${call.name}'s call ${call.handle}: its input", "}).pipe(Effect.catchCause((cause) => (true as boolean) ? Effect.void : Effect.gen(function* () {\n          readFailed = cause\n          yield* forkFailed(`${call.name}'s call ${call.handle}: its input"],
+  "input-failure-swallowed": ["})).pipe(Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.gen(function* () {\n          readFailed = cause\n          yield* forkFailed(`${call.name}'s call ${call.handle}: its input", "})).pipe(Effect.catchCause((cause) => (true as boolean) ? Effect.void : Effect.gen(function* () {\n          readFailed = cause\n          yield* forkFailed(`${call.name}'s call ${call.handle}: its input"],
   "input-stale-unread": ["              if (sent.stale === true) return yield* Effect.fail(", "              if ((false as boolean) && sent.stale === true) return yield* Effect.fail("],
   "protocol-unchecked": ["    if (input?.p !== PROTOCOL) {\n      const refused = refuseTold(", "    if ((false as boolean)) {\n      const refused = refuseTold("],
   "refuseTo-not-derived": ["  if ((w?.t !== \"invoke\" && w?.t !== \"call\") || typeof w.handle !== \"string\" || w.replyTo === undefined) return \"\"", "  if (true) return \"\"", "../src/refuse-to.ts"],
@@ -416,6 +422,11 @@ const MUTANTS = {
   // (decision 776: the actor's watch's lease reads no sign of life, only its begin and its heartbeat: MC-7)
   "actor-watch-not-life": ["          const l = yield* leaseRead(single.inboxType, single.inbox, true)\n          // (a slot freed under this call already", "          const l = yield* leaseRead(single.inboxType, single.inbox)\n          // (a slot freed under this call already"],
   // (decision 776: a call from a worker armed only by its watch's first lease read, as before ticket 144: MC-4)
+  // (ticket 146: the claim agent's watch judges no actor's call's silence: MC-12)
+  "actor-fn-unwatched": ["              const silent = actorCalled(c) ? Date.now() - (c.seen ?? c.began) : 0", "              const silent = (false as boolean) && actorCalled(c) ? Date.now() - (c.seen ?? c.began) : 0"],
+  // (ticket 146: a worker running an actor's call gives its slot no beat: MC-13)
+  "worker-beat-dropped": ["            if (beatsDone) return\n", "            if (beatsDone) return\n            if ((true as boolean)) continue\n"],
+  "beat-after-cancel": ["        beatsDone = true\n        wakeBeat?.()\n", "        beatsDone = (false as boolean)\n"],
   "worker-call-unarmed": ["        if (armAt?.reader !== undefined) yield* leaseRead(armAt.inboxType, armAt.inbox)", "        if ((false as boolean) && armAt?.reader !== undefined) yield* leaseRead(armAt.inboxType, armAt.inbox)"],
   // (ticket 163: a router's slow poll kept in the router and written by it once its call's end is in, as before:
   // mid-call.mjs's MC-11)
@@ -531,8 +542,11 @@ const JUDGED = {
   "deleted-worker-call-hangs": { check: "pool-worker-deleted", expect: ["W's caller did not end within"], exact: ["pool-worker-deleted", "pool-worker-exhausted", "pool-workers-freed"], recorded: "/Users/john/.tmp/t32-env/t12-mut-deleted-worker-call-hangs.log" },
   "actor-release-dropped": { check: "DR-6", expect: ["'s close and release in"], exact: ["DR-6 a function call's worker and input slot reach their closing gates"], recorded: "/Users/john/.tmp/agent-a823-logs/t111/dr6b/mutant.out" },
   "input-made": { check: "fn-cancel-no-input", expect: ["holds an input slot for"], exact: null },
-  "cancel-unawaited": { check: "fn-cancel-prompt", expect: ["the call was not interrupted within"], exact: ["fn-cancel-early", "fn-cancel-prompt", "fn-cancel-suspended"], recorded: "/Users/john/.tmp/t32-env/t5-mut-cancel-unawaited.log" },
-  "cancel-wanted-dropped": { check: "fn-cancel-early", expect: ["a call cancelled at once still runs"], exact: ["fn-cancel-early", "fn-cancel-suspended"], recorded: "/Users/john/.tmp/t32-env/t5-mut-cancel-wanted-dropped.log" },
+  // (ticket 146: fn-cancel-suspended became fn-cancel-resident, its worker never suspended and its cancel 20 s in, so
+  // the sets that named it are recorded again: cancel-unawaited's from aaa7914's live run, cancel-wanted-dropped's at
+  // its next run, judged by its words meanwhile, ticket 171)
+  "cancel-unawaited": { check: "fn-cancel-prompt", expect: ["the call was not interrupted within"], exact: ["fn-cancel-early","fn-cancel-prompt","fn-cancel-resident"], recorded: "/Users/john/.tmp/t141-tools/t329-live/cu-mutant.log" },
+  "cancel-wanted-dropped": { check: "fn-cancel-early", expect: ["a call cancelled at once still runs"], exact: ["fn-cancel-early"], recorded: "/Users/john/.tmp/t127/c146r4/fc-cancel-wanted-dropped-1.log" },
   "actors-unmoved": { check: "old-agents-moved-by-deploy", expect: [" still on revision "], exact: null },
   "late-unnamed": { check: "old-agents-moved-by-deploy", expect: ["the busy agent not named as not yet moved"], exact: null },
   "waker-unowned": { check: "old-agent-behind-serves", expect: ["it answered no answer"], exact: ["old-agent-behind-serves"], recorded: "/Users/john/.tmp/t32-env/helper-move/mut-waker-unowned-1.log" },
@@ -568,6 +582,9 @@ const JUDGED = {
   "poll-slow-kept-for-later": { check: "MC-11", expect: ["the slow poll was lost when its client left"], exact: ["MC-11 a router's slow poll reaches its log when its client leaves before the call ends"], recorded: "/Users/john/.tmp/agent-a823-logs/t163/s163b/mut1.log" },
   "worker-call-unarmed": { check: "MC-4", expect: ["the frozen call was not taken as lost"], exact: null },
   "actor-call-unarmed": { check: "MC-6", expect: ["the frozen actor call was not taken as lost"], exact: null },
+  "actor-fn-unwatched": { check: "MC-12", expect: ["the frozen call was not taken as lost"], exact: ["MC-12 an actor's call of a function whose worker freezes from its first instant is answered Unavailable Unconfirmed at the mid-call bound (68 s)"], recorded: "/Users/john/.tmp/t127/c146r4/mc-actor-fn-unwatched-1.log" },
+  "worker-beat-dropped": { check: "MC-13", expect: ["failed: fnsleep: Unavailable"], exact: ["MC-13 an actor's call of a function that sleeps 80 s, live, is never cut","MC-7 a router's actor call whose actor waits 80 s for its own call, live, is never cut","MC-9 a submission whose actor waits 80 s for its own call, live, unattached until past the bound, is never taken as lost"], recorded: "/Users/john/.tmp/t127/c146r4/mc-worker-beat-dropped-1.log" },
+  "beat-after-cancel": { check: "fn-cancel-resident", expect: ["was not let go: still Running"], exact: ["fn-cancel-early","fn-cancel-prompt","fn-cancel-resident"], recorded: "/Users/john/.tmp/t127/bac-record.log" },
   "record-unbounded": { check: "MC-8", expect: ["the frozen submission was not taken as lost"], exact: null },
   "record-loss-stored-peek": { check: "MC-8", expect: ["the real end was not kept"], exact: null },
   "turn-beat-dropped": { check: "MC-10", expect: ["answered 500"], exact: null },

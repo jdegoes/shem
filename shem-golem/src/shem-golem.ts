@@ -664,12 +664,14 @@ const inboxAgent = (typeName: string) => helperAgent("inbox", {
     open: method({ input: B.inbox.open, success: Schema.Void, description: "The call's reader (its caller's agent id) makes this inbox before it sends the call, and holds it until it closes it (Invariant Q)" }),
     claim: method({ input: B.inbox.claim, success: Schema.Struct({ inc: Schema.optional(Schema.String), i: Schema.optional(Schema.Number), gen: Schema.optional(Schema.Number) }), description: "A free slot of this pool inbox for a call, its reader the caller (decision 591): this inbox's incarnation, the slot's index and generation, the one already held for the handle if any; none when every slot is held" }),
     // (a worker pool's claim agent, decision 598: a worker slot claimed for a call, its run's begin, its end (`wDone`),
-    // its starter's word that the run was not sent (`wUnsent`), a worker's word of its incarnation (`wSeen`), its watch)
+    // its starter's word that the run was not sent (`wUnsent`), a worker's word of its incarnation (`wSeen`), its sign of
+    // life while it runs an actor's call (`wBeat`, ticket 146), its watch)
     wClaim: method({ input: B.inbox.wClaim, success: Schema.Struct({ inc: Schema.optional(Schema.String), i: Schema.optional(Schema.Number), gen: Schema.optional(Schema.Number), winc: Schema.optional(Schema.String), r: Schema.optional(Schema.Number), last: Schema.optional(Schema.Boolean) }), description: "A free worker slot of this claim agent for a function call (decision 598): its incarnation, index, generation and its worker's incarnation as last heard; none if every one is held" }),
     wBegin: method({ input: B.inbox.wBegin, success: Schema.Struct({ ok: Schema.Boolean, why: Schema.optional(Schema.String) }), description: "A worker's ask before it runs a call: whether the slot is held by that call at that generation, its run recorded begun" }),
     wDone: method({ input: B.inbox.wDone, success: Schema.Void, description: "A worker's last word for a run: its slot freed, its generation risen" }),
     wUnsent: method({ input: B.inbox.wUnsent, success: Schema.Void, description: "A starter's word that the run it claimed a slot for was not sent, or not confirmed: freed unless begun" }),
     wSeen: method({ input: B.inbox.wSeen, success: Schema.Void, description: "A worker's incarnation, told when it refused a run addressed to another" }),
+    wBeat: method({ input: B.inbox.wBeat, success: Schema.Void, description: "A worker's sign of life while it runs an actor's call (ticket 146): the slot's mid-call bound counts from it" }),
     wWatch: method({ input: B.inbox.wWatch, success: Schema.Void, description: "The claim agent's watch on its held worker slots, scheduled by itself" }),
     // (for tests: the worker slots, as JSON)
     workers: method({ input: {}, success: Schema.String, description: "This claim agent's worker slots and how many releases it has still to send, as JSON: for tests, and for a deploy's drain" }),
@@ -1074,7 +1076,8 @@ interface InboxState {
 }
 /** A worker slot (decision 598): its generation, its worker's incarnation as last heard, and the run that holds it now:
  *  its call (`handle`, of `name`), where its end goes (`replyTo`, JSON), when it was claimed, the worker incarnation
- *  its address carried (`winc`, "" for none known), and once begun, when and by which incarnation (`began`, `by`). */
+ *  its address carried (`winc`, "" for none known), and once begun, when and by which incarnation (`began`, `by`), and
+ *  for an actor's call its worker's last sign of life (`seen`, its `wBeat`, ticket 146). */
 interface WorkerSlot {
   readonly gen: number
   readonly winc?: string
@@ -1084,7 +1087,7 @@ interface WorkerSlot {
   /** When its last call ended (its run's last word, `wDone`, or ended by name, `endWorkerCall`) while its worker may
    *  still be in that call's invocation: not claimed again until Golem says the worker is idle (`WORKER_CLOSE`). */
   readonly closing?: number
-  readonly call?: { readonly handle: string; readonly name: string; readonly kind: "actor" | "function"; readonly replyTo: string; readonly claimedAt: number; readonly winc: string; readonly began?: number; readonly by?: string }
+  readonly call?: { readonly handle: string; readonly name: string; readonly kind: "actor" | "function"; readonly replyTo: string; readonly claimedAt: number; readonly winc: string; readonly began?: number; readonly by?: string; readonly seen?: number }
 }
 /** A helper's holder, as its state keeps it (Invariant Q; `Holder`, `selfHolder`). */
 const HolderSchema = Schema.Struct({ id: Schema.String, component: Schema.String, name: Schema.String, durable: Schema.Boolean, reads: Schema.Boolean })
@@ -1123,7 +1126,7 @@ const InboxStateSchema = Schema.Struct({
   staleSeen: Schema.optional(Schema.Array(Schema.String)), claimedAt: Schema.optional(Schema.Number),
   incarnation: Schema.optional(Schema.String),
   workers: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ gen: Schema.Number, winc: Schema.optional(Schema.String), r: Schema.optional(Schema.Number), runs: Schema.optional(Schema.Number), closing: Schema.optional(Schema.Number),
-    call: Schema.optional(Schema.Struct({ handle: Schema.String, name: Schema.String, kind: Schema.Literals(["actor", "function"]), replyTo: Schema.String, claimedAt: Schema.Number, winc: Schema.String, began: Schema.optional(Schema.Number), by: Schema.optional(Schema.String) })) }))),
+    call: Schema.optional(Schema.Struct({ handle: Schema.String, name: Schema.String, kind: Schema.Literals(["actor", "function"]), replyTo: Schema.String, claimedAt: Schema.Number, winc: Schema.String, began: Schema.optional(Schema.Number), by: Schema.optional(Schema.String), seen: Schema.optional(Schema.Number) })) }))),
   workersDue: Schema.optional(Schema.Number),
   releasing: Schema.optional(Schema.Array(Schema.Struct({ inboxType: Schema.String, inbox: Schema.String, reader: Schema.String }))),
   input: Schema.optional(Schema.Struct({ elements: Schema.Array(Schema.String), base: Schema.optional(Schema.Number), taken: Schema.optional(Schema.Number), closed: Schema.optional(Schema.Struct({ starter: Schema.String })), released: Schema.optional(Schema.Boolean) }))
@@ -1313,6 +1316,10 @@ const ROUTER_SWEEP = 500
  *  joins its loops within one step rather than interrupting a sleep (an interrupted durable sleep is a `Cancelled`
  *  entry, whose order against the run's other completions the scheduler decides: G69's fourth sighting). */
 const RUN_STEP = 250
+/** For tests, traced only: how long a run's end is held at a beat-hold point (`x-shem-test-beat-hold`, ticket 146's
+ *  beat-replay.mjs), long enough for the script to see the point in the worker's oplog and interrupt it there, a few
+ *  polls of 250 ms; under the slot's `MID_CALL_BOUND`, so the held run is never cut for its silence. */
+export const BEAT_HOLD = 15_000
 /** How many of the writer's looks (`ROUTER_SWEEP`) go by between two reads of its reader's lease (`lease`, a call of
  *  the inbox): `WATCH_PACE / 2`, the pace at which a single call's inbox looked at its lease before (`check`), whose
  *  fences scripts/leases.mjs's `SLACK` measured (LS-1, LS-3, LS-4). */
@@ -1378,6 +1385,12 @@ const MID_CALL_BOUND = FIRST_START + IN_RUN_CAP
 /** How often, at most, an actor's agent busy with wires gives each call it writes to a sign of life (`heartbeat`,
  *  decision 776): half `IN_RUN_CAP`, so that one is never more than `IN_RUN_CAP` apart while the agent runs anything. */
 const BEAT = IN_RUN_CAP / 2
+/** How often a worker running an actor's call gives its claim slot a beat (`wBeat`, ticket 146). The slot's watch, looking
+ *  every `WATCH_PACE`, takes the call for lost at `MID_CALL_BOUND` of silence from the last beat to land. A beat is a
+ *  trigger, which lands within `FIRST_START` (the bound on its agent's start, as for every call of a live turn), so two
+ *  beats land at most this plus `FIRST_START` apart: `IN_RUN_CAP - WATCH_PACE` (5 s) keeps that gap, 65 s, one
+ *  `WATCH_PACE` under the bound, the longest period that does. Each beat grows the claim agent's oplog, so no shorter. */
+const WORKER_BEAT = IN_RUN_CAP - WATCH_PACE
 /**
  * How long a sender looks for an agent it had its creator make (`Sender`'s `create` and `makeInbox`, which trigger the
  * creator and never await it) to be there, in Golem's metadata, before it answers that it is not: the caller's call
@@ -3239,25 +3252,33 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   type Lease = { readonly closed: boolean; readonly fenced: boolean; readonly ended: boolean; readonly keptUntil: number | null; readonly stale?: boolean }
   // (`writer`: read by the call's writer, an actor's agent, whose read is its sign of life (`lease`), decision 776; a
   // worker's is known by its name; a claim agent's, after its worker is gone, is none)
-  const leaseRead = (inboxType: string, inbox: string, writer = false): Effect.Effect<Lease | undefined> => Effect.flatMap(selfHolder, (h) =>
-    owned(agentIdText(inboxType, inbox), Effect.scoped(Effect.flatMap(inboxAt(inboxType, inbox), (c: any) => c.lease({ holder: JSON.stringify(h), ...(writer ? { writer: true } : {}) }))))).pipe(
+  // (`leaseOf`: the read given its holder's text, `read`, on a client a loop made once for its run, ticket 146;
+  // `leaseRead`: on a client made for this read)
+  const leaseOf = (inboxType: string, inbox: string, read: (holder: string) => Effect.Effect<unknown, unknown, any>): Effect.Effect<Lease | undefined> => Effect.flatMap(selfHolder, (h) =>
+    owned(agentIdText(inboxType, inbox), read(JSON.stringify(h)))).pipe(
     Effect.catchCause((cause) => Effect.as(Effect.logWarning(`shem-golem: the lease of ${inbox} could not be read: ${Cause.pretty(cause).split("\n")[0]}`), undefined))) as Effect.Effect<Lease | undefined>
+  const leaseRead = (inboxType: string, inbox: string, writer = false): Effect.Effect<Lease | undefined> =>
+    leaseOf(inboxType, inbox, (holder) => Effect.scoped(Effect.flatMap(inboxAt(inboxType, inbox), (c: any) => c.lease({ holder, ...(writer ? { writer: true } : {}) }))))
   /**
    * A writer's watch on a call's reader once it has written the call's end (Invariant Q, the coordinator's ruling,
    * 2026-12-16, point 1), in a worker's run: every `ROUTER_SWEEP`, the reader's agent and its lease, until the reader
    * has closed the inbox (then `letGo`), or is gone (its agent ended, or its fenced call kept `END_KEPT` past its time:
    * then `letGo` with `gone`). An actor's agent watches so from its own timers (`~watch`).
    */
-  const releaseWhenRead = (inboxType: string, inbox: string, reader: Holder, gone: boolean): Effect.Effect<void> => Effect.gen(function* () {
+  const releaseWhenRead = (inboxType: string, inbox: string, reader: Holder, gone: boolean): Effect.Effect<void> => Effect.scoped(Effect.gen(function* () {
     // (it decides only when the inbox may be deleted or its slot freed: with `deleteHelpers` off, at once for an inbox
     // of its own; a slot of a pool inbox is always released, decision 591)
     // (within this invocation: whether this watch has told a lasting failure to read its reader, `endedBy`)
     let told = false
+    // (its client of the inbox made once for the watch, at its first lease read: made for each look, as the beat's
+    // was, ticket 146)
+    let leaseClient: any = undefined
     for (let gap = ROUTER_SWEEP; !gone; gap = nextGap(gap, IN_RUN_CAP)) {
       const seen: { readonly ended: boolean; readonly told: boolean } = yield* readerEnded(reader, `the release watch of ${inbox}`, told)
       told = seen.told
       if (seen.ended) { gone = true; break }
-      const l = yield* leaseRead(inboxType, inbox)
+      leaseClient ??= yield* inboxAt(inboxType, inbox)
+      const l = yield* leaseOf(inboxType, inbox, (holder) => leaseClient.lease({ holder }))
       // (a slot freed under this call already, decision 591: nothing to let go)
       if (l?.stale === true) return
       if (l?.closed === true) break
@@ -3267,7 +3288,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       yield* Effect.sleep(gap)
     }
     yield* letGoInbox(inboxType, inbox, gone)
-  })
+  })) as Effect.Effect<void>
   /** Delete these agents (Golem agent ids) once their last invocation has returned (`delay` from now: by default
    *  `REAP_DELAY`, longer on each retry). Since Invariant Q's step 2f its only use is a router's own agent, at its
    *  request's end (`routed`'s finalizer), left for the coordinator's ruling on routers; every other helper deletes
@@ -3918,20 +3939,30 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // some of them, `Order`, decision 462); `fenced`: the call was fenced as running, its caller's lease lapsed, the
       // end its caller hears, interrupted, as a router's poll does; nothing completes the promise then, LS-6)
       type Took = { readonly elements: ReadonlyArray<string>; readonly room?: typeof Room.Type; readonly waits?: boolean; readonly more?: boolean; readonly ended?: boolean; readonly fenced?: string; readonly gone?: boolean; readonly applied?: AppliedSeen }
-      const take = (args: { readonly from: number; readonly read: number; readonly readChars: number; readonly touch: boolean }): Effect.Effect<Took | null | undefined, never, any> =>
-        Effect.match(refusalsTyped(inboxCall((c) => c.take({ ...args, ...watch, holder })), callee), {
+      // (`tookOf`: what a take answered, `asked`, on a client made for it (`take`) or the touch loop's, made once for
+      // it, ticket 146)
+      const tookOf = (asked: Effect.Effect<unknown, unknown, any>): Effect.Effect<Took | null | undefined, never, any> =>
+        Effect.match(refusalsTyped(asked, callee), {
           onFailure: () => undefined,
           // (what the actor has applied of its sender's elements, told to the port, the input bound: ticket 111)
           onSuccess: (r) => { heard?.((r as Took).applied); return (r as Took).gone === true ? null : r as Took }
         })
+      const take = (args: { readonly from: number; readonly read: number; readonly readChars: number; readonly touch: boolean }): Effect.Effect<Took | null | undefined, never, any> =>
+        tookOf(inboxCall((c) => c.take({ ...args, ...watch, holder })))
       const gone: Polled = { elements: [], end: toJson({ t: "end", handle, exit: INTERRUPTED, toCaller: true }), waits: false }
       // (the end, by the promise, given once the inbox has given every element it counts, and looked at before the inbox
       // is: the end goes to the inbox before the promise is completed, so a take after the promise sees it; a call that
       // does not stream has no elements, so its end is awaited, or the fence's)
-      const touching: Effect.Effect<Polled, never, any> = Effect.flatMap(take({ from: 0, read: 0, readChars: 0, touch: true }), (r) =>
-        r === null ? Effect.succeed(gone)
-          : r !== undefined && r.fenced !== undefined ? Effect.succeed({ elements: [], end: r.fenced, waits: false } as Polled)
-          : Effect.andThen(Effect.sleep(CALLER_RENEW), Effect.suspend(() => touching)))
+      // (its touches, every `CALLER_RENEW` while the call goes on, on one client of the inbox made once for the loop, in
+      // its scope: made for each touch, as the beat's was, it wrote a client's making every second, ticket 146)
+      const touching = Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, name), (c: any) => Effect.gen(function* () {
+        while (true) {
+          const r = yield* tookOf(owned(inboxId, c.take({ from: 0, read: 0, readChars: 0, touch: true, ...watch, holder })))
+          if (r === null) return gone
+          if (r !== undefined && r.fenced !== undefined) return { elements: [], end: r.fenced, waits: false } as Polled
+          yield* Effect.sleep(CALLER_RENEW)
+        }
+      }))) as Effect.Effect<Polled, never, any>
       return (from: number, as: PollAs = {}): Effect.Effect<Polled, unknown, any> => streams ? Effect.gen(function* () {
         const done = yield* Deferred.isDone(ended)
         const read = as.read ?? { n: 0, chars: 0 }
@@ -4436,15 +4467,19 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const watched = starter !== undefined && !starter.durable && !triggered
         // (its input read only from a slot: a triggered or timed call has none, nothing sending to it)
         const reads = inbound && inputAt !== undefined
-        const poll = Effect.gen(function* () {
+        // (its client of the input slot made once for the run, in the poll's scope: made for each read, as the beat's
+        // was, it wrote a client's making, `new`, `activate`, `get_agent_type`, `get-environment`, every read, ticket 146)
+        const poll = Effect.scoped(Effect.gen(function* () {
           let from = 0, taken = 0, told = 0
           let wait = reads ? 50 : CALLER_RENEW
           let looked = Date.now()
+          let inClient: any = undefined
           while (true) {
             if (!(yield* stepped(wait))) return
             let got = 0
             if (reads) {
-              const sent = (yield* owned(agentIdText(helper.inbox, inputAt!), Effect.scoped(Effect.flatMap(inboxAt(helper.inbox, inputAt!), (c: any) => c.inRead({ from, taken, holder: me }))))) as { elements: ReadonlyArray<string>; readonly stale?: boolean }
+              inClient ??= yield* inboxAt(helper.inbox, inputAt!)
+              const sent = (yield* owned(agentIdText(helper.inbox, inputAt!), inClient.inRead({ from, taken, holder: me }))) as { elements: ReadonlyArray<string>; readonly stale?: boolean }
               // (its slot freed under it, decision 591: what it was sent is gone, so the run ends, input-read-failed)
               if (sent.stale === true) return yield* Effect.fail(new Error(`${call.name}'s call ${call.handle}: its input slot ${inputAt} was freed under its run`))
               // (each taken by the run counted, said at the next read: its starter's input bound, `inTaken`, ticket 111)
@@ -4461,12 +4496,44 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
             if (reads) wait = got > 0 || taken > told ? 50 : Math.min(1000, wait * 2)
             told = taken
           }
-        }).pipe(Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.gen(function* () {
+        })).pipe(Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.gen(function* () {
           readFailed = cause
           yield* forkFailed(`${call.name}'s call ${call.handle}: its input could not be read, so the run ends`, cause)
           yield* stopRun
         })))
         const poller = reads || watched ? yield* Effect.forkChild(poll) : undefined
+        // (an actor's call, ticket 146: its worker's sign of life to its claim slot every `WORKER_BEAT` while the run goes on,
+        // as the writer's lease reads are a client's call's (decision 776); the slot's watch ends the call, by name, once
+        // they stop for `MID_CALL_BOUND`. A beat that fails is said and the next one tried: never the run's end)
+        // (each beat one sleep of `WORKER_BEAT` and one trigger, on a client of its claim agent made once for the run: a
+        // beat stepped at `RUN_STEP` with its client made each time wrote 142 entries, 614 KB as served, in the worker,
+        // run bc6, ticket 146's redesign. Never interrupted (decision 697): the run's end wakes it, `wakeBeat`, which
+        // ends its sleep's timer itself, so the end is not held by a beat's sleep; Golem records that timer's wait as
+        // one `Cancelled`, its record of a dropped call (a guest's race's loser, replayed at the same point), once a run)
+        let beatsDone = false
+        let wakeBeat: (() => void) | undefined
+        // (for tests, traced only: an argument that says `x-shem-test-beat-hold: <point>;` has its run's end held for
+        // `BEAT_HOLD` just after the beater's timer is ended (`after-cancel`) or just after it is joined (`after-join`),
+        // so beat-replay.mjs interrupts the worker there, the `Cancelled` in the invocation it replays)
+        const beatHold = traced() ? /x-shem-test-beat-hold: ([\w-]+);/.exec(JSON.stringify(call.argument ?? null))?.[1] : undefined
+        const beatSleep = Effect.callback<void>((resume) => {
+          if (beatsDone) return resume(Effect.void)
+          const timer = setTimeout(() => { wakeBeat = undefined; resume(Effect.void) }, WORKER_BEAT)
+          wakeBeat = () => { wakeBeat = undefined; clearTimeout(timer); resume(Effect.void) }
+        })
+        const beater = wk === undefined || call.replyTo.kind !== "actor" ? undefined : yield* Effect.forkChild(Effect.scoped(Effect.gen(function* () {
+          let claim: any = undefined
+          while (true) {
+            yield* beatSleep
+            if (beatsDone) return
+            // (its client of the slot made once, at its first beat, kept for the run; one not made is tried again at the next)
+            yield* Effect.catchCause(Effect.gen(function* () {
+              claim ??= yield* inboxOf(helper.inbox).client.get({ handle: wk.agent })
+              yield* claim.wBeat.trigger({ i: wk.i, gen: wk.gen })
+            }) as Effect.Effect<void, unknown>,
+              (cause) => Effect.logError(`shem-golem: the run of ${call.handle} could not give its worker slot its beat: ${Cause.pretty(cause)}`))
+          }
+        })))
         // (the cancel: its promise completed by its starter's cancel, through its record of it, interrupts the run as
         // soon as it lands; completed by this worker's own end, `releaseOwn`, it lands after the run and does nothing)
         // (a cancel that cannot be awaited (the promise's host call failed) ends the run too, said, `forkFailed`: never a
@@ -4486,25 +4553,35 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         let readerGoneSeen = false
         // (within this run: whether its watch has told a lasting failure to read its reader, `endedBy`)
         let watchTold = false
-        const watcher = replyInbox?.reader === undefined ? undefined : yield* Effect.forkChild(Effect.gen(function* () {
+        const watcher = replyInbox?.reader === undefined ? undefined : yield* Effect.forkChild(Effect.scoped(Effect.gen(function* () {
           // (backed off as an actor's watch is, src/watch-pace.ts: `ROUTER_SWEEP` doubled to `WATCH_CAP`, the lease read
           // every look once the gaps pass `WATCH_PACE / 2`, so a long run is looked at O(log N + N / cap) times)
+          // (its client of the reply inbox made once for the run, at its first lease read, in the watch's scope: made
+          // for each read, as the beat's was, ticket 146)
+          let leaseClient: any = undefined
           for (let looks = 1, gap = ROUTER_SWEEP; ; looks++, gap = nextGap(gap, IN_RUN_CAP)) {
             if (!(yield* stepped(gap))) return
             const seen = yield* readerEnded(replyInbox.reader!, `the run watch of ${call.handle}`, watchTold)
             watchTold = seen.told
             if (seen.ended) { readerGoneSeen = true; return yield* stopRun }
             if (gap < WATCH_PACE / 2 && looks % LEASE_EVERY !== 0) continue
-            const l = yield* leaseRead(replyInbox.inboxType, replyInbox.inbox)
+            leaseClient ??= yield* inboxAt(replyInbox.inboxType, replyInbox.inbox)
+            const l = yield* leaseOf(replyInbox.inboxType, replyInbox.inbox, (holder) => leaseClient.lease({ holder }))
             if (l?.fenced === true) { fencedCaller = true; return yield* stopRun }
           }
-        }))
+        })))
         const exit = yield* Fiber.await(running)
         // (the run's own loops ended at their next step and joined, never interrupted: no sleep or read of theirs is cut,
         // decision 697; scripts-check.mjs's run-loops rule)
         loopsDone = true
         if (poller !== undefined) yield* Fiber.await(poller)
         if (watcher !== undefined) yield* Fiber.await(watcher)
+        // (the beater woken now, its timer ended, and joined: no beat after the run, and no wait on its sleep)
+        beatsDone = true
+        wakeBeat?.()
+        if (beatHold === "after-cancel") yield* Effect.sleep(BEAT_HOLD)
+        if (beater !== undefined) yield* Fiber.await(beater)
+        if (beatHold === "after-join") yield* Effect.sleep(BEAT_HOLD)
         // (the cancel await ended by its promise completed, and its fiber joined: never interrupted, decision 692)
         if (canceller !== undefined && cancelOf !== undefined) yield* Effect.andThen(releaseOne(own, cancelOf), Fiber.await(canceller))
         yield* drain
@@ -4640,6 +4717,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       })
       /** A held worker slot's call ended by name (`exit`, to its reply-to; for a reply inbox, let go as its writer, the
        *  worker being gone), its slot freed, its generation risen, its worker's incarnation `winc` (none: not known). */
+      /** Whether a slot's call is an actor's (its end goes to the actor by wire): its worker's signs of life are its
+       *  beats to the slot (`wBeat`, ticket 146), its mid-call bound the slot's watch's to keep. */
+      const actorCalled = (c: { readonly replyTo: string }) => { try { return (fromJson(c.replyTo) as Address).kind === "actor" } catch { return false } }
       const endWorkerCall = (i: number, exit: unknown, winc: string | undefined) => Effect.gen(function* () {
         const x = yield* Ref.get(st)
         const w = x.workers?.[String(i)]
@@ -5193,6 +5273,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         }),
         wDone: ({ inc, i, gen, handle }: { inc: string; i: number; gen: number; handle: string }) => freeWorker("wDone", inc, i, gen, handle, false),
         wUnsent: ({ inc, i, gen, handle }: { inc: string; i: number; gen: number; handle: string }) => freeWorker("wUnsent", inc, i, gen, handle, true),
+        // (a worker's sign of life while it runs an actor's call (ticket 146, decision 776's for a call whose caller is an
+        // actor, which has no inbox to hold it): kept on its slot if the slot still holds that run, begun, at that
+        // generation; else nothing, a beat of a run its slot has ended)
+        wBeat: ({ i, gen }: { i: number; gen: number }) => Effect.gen(function* () {
+          const whole = yield* incarnate
+          poolName = whole.handle
+          const w = whole.workers?.[String(i)]
+          if (w?.call === undefined || w.gen !== gen || w.call.began === undefined) return
+          yield* Ref.update(st, (x) => ({ ...x, workers: { ...x.workers, [String(i)]: { ...w, call: { ...w.call!, seen: Date.now() } } } }))
+        }),
         // (a worker remade since its slot heard of it (deleted by hand): the run its slot holds was addressed to, or run
         // by, the worker that is gone, so it is ended by name; the slot keeps the incarnation now there)
         wSeen: ({ i, winc }: { i: number; winc: string }) => Effect.gen(function* () {
@@ -5223,7 +5313,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
             const worker = workerIdOf(claimIndex(), i, w.r ?? 0)
             if (c.began !== undefined) {
               const there = yield* Effect.orElseSucceed(isThere(undefined, agentIdText(helper.fn, worker)), () => true)
+              const silent = actorCalled(c) ? Date.now() - (c.seen ?? c.began) : 0
               if (!there) yield* endWorkerCall(i, unconfirmedExit("function", c.name, `its worker, ${worker}, was deleted during its run`), undefined)
+              // (an actor's call, ticket 146: its worker silent past the mid-call bound, from its begin or its last beat,
+              // is taken for lost, as `writerLost` takes a client's call's writer; its late end, at a risen generation, is
+              // stale)
+              else if (silent >= MID_CALL_BOUND) yield* endWorkerCall(i, unconfirmedExit("function", c.name, `its worker, ${worker}, gave no sign of life for ${Math.round(silent / 1000)} s, past the mid-call bound (${MID_CALL_BOUND / 1000} s): frozen in its run, or stopped and not back`), undefined)
             } else if (Date.now() - c.claimedAt > WORKER_BEGIN)
               yield* endWorkerCall(i, notStartedExit("function", c.name, `its worker, ${worker}, did not begin the run within ${WORKER_BEGIN} ms`), w.winc)
           }

@@ -1590,6 +1590,22 @@ agent, for lost once it has shown no sign of life for 68 s
 (`Unconfirmed`, `ran: true`) as above. A sign of life is the call's
 begin, the writer's watch reading its lease, or an element or end it
 writes, so the bound holds from the call's begin, whoever its caller.
+An actor's call of a function has no inbox: its end comes to the actor
+as a wire. There the worker's slot notes its signs of life, its begin
+and a beat every 5 s while the run goes on, and the slot's watch ends a
+call silent for 68 s for its actor, `Unavailable` (`Unconfirmed`,
+`ran: true`), as an inbox would. So whoever calls a function, a router,
+a worker or an actor, a worker that stops showing life is cut at the
+same bound (ticket 146). A beat costs the claim agent about 22 KB of
+oplog, almost all of it Golem's own record of the invocation, and costs
+nothing when no call is in flight. While a call runs, its worker's
+oplog grows too: about 0.8 MB every 5 s for a router's call whose
+caller touches it, 185 KB for an actor's call (the Golem provider's
+README has the figures). One limit: a beat names its call by the slot
+and the slot's generation only. If a claim agent is deleted by hand and
+made again, a beat from a worker of the old one can match a new call
+that reaches the same slot at the same generation, and keep that call
+alive while its own worker is frozen.
 An actor's handler is synchronous: anything an actor waits for (an HTTP
 call or an LLM call in a function, a timer) is a call whose answer comes
 as a later turn, and a live actor waiting so is never taken as lost. A

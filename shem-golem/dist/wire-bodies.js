@@ -32,12 +32,13 @@ export const TEST_ONLY_PROTOCOL_SKEW = 0;
  * 807), and 10 ticket 145's wake of a function's worker through the sender (`complete`); 11 a function's
  * table: an actor's function call carries its `scope` and first send too (decision 815); and 12 ticket 111's input
  * bound: a sender's `~inwait` to an actor, an inbox's `applied`, an input slot's `inTaken` and `inRead`'s `taken`;
- * and 13 ticket 163's slow polls: a router hands each to its sender at once (`keepSlow`), never keeping it.
+ * and 13 ticket 163's slow polls: a router hands each to its sender at once (`keepSlow`), never keeping it;
+ * and 14 ticket 146's mid-call bound for an actor's call of a function: a worker's `wBeat` to its claim slot.
  * The wires a helper sends an actor inside
  * `deliver` (a waker's `~tick`, an inbox's `~room`, a wire due later, `~later`, a cancel's `~cancelBy`) carry it too
  * (decision 409's extension 9, as Cluster's `PROTOCOL`).
  */
-export const PROTOCOL = 13 - TEST_ONLY_PROTOCOL_SKEW;
+export const PROTOCOL = 14 - TEST_ONLY_PROTOCOL_SKEW;
 /**
  * The input every enveloped method declares to Golem (decision 569, the coordinator's ruling): the protocol, the body,
  * and `refuseTo`, where a refusal of a call that someone waits for is told ("" for none): the call's origin, the agent
@@ -123,6 +124,9 @@ export const BODIES = {
         wDone: { inc: Schema.String, i: Schema.Number, gen: Schema.Number, handle: Schema.String },
         wUnsent: { inc: Schema.String, i: Schema.Number, gen: Schema.Number, handle: Schema.String },
         wSeen: { i: Schema.Number, winc: Schema.String },
+        // (a worker's sign of life while it runs an actor's call, ticket 146: its slot and the slot's generation only, the
+        // least that names the call there; the claim judges its freshness by its own clock)
+        wBeat: { i: Schema.Number, gen: Schema.Number },
         wWatch: {}
     },
     reaper: {

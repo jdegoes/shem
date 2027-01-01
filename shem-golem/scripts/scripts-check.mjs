@@ -194,14 +194,21 @@ const ownMarker = (srcs) => {
 const runLoops = (src) => {
   const out = []
   const body = (from, to) => { const i = src.indexOf(from), j = i < 0 ? -1 : src.indexOf(to, i); return i < 0 || j < 0 ? undefined : src.slice(i, j) }
-  const poll = body("        const poll = Effect.gen(function* () {", "        const poller = ")
+  const poll = body("        const poll = Effect.scoped(Effect.gen(function* () {", "        const poller = ")
   const watch = body("        const watcher = replyInbox?.reader === undefined ? undefined", "        const exit = yield* Fiber.await(running)")
   if (poll === undefined || watch === undefined) return ["src/shem-golem.ts's poll or watch loop not found"]
   for (const [name, b] of [["poll", poll], ["watch", watch]]) {
     if (/Effect\.sleep\(/.test(b)) out.push(`the run's ${name} loop sleeps other than through stepped`)
     if (!/yield\* stepped\(/.test(b)) out.push(`the run's ${name} loop does not sleep through stepped`)
+    // (ticket 146: each loop's client made once for its run, kept in the loop's scope: a client made in a pass
+    // (`inboxAt(` or `.client.get(` other than in a `??=` that keeps it) wrote a client's making every pass)
+    for (const l of b.split("\n")) if (/inboxAt\(|\.client\.get\(/.test(l) && !/\?\?= yield\* inboxAt\(/.test(l)) out.push(`the run's ${name} loop makes a client in a pass, not once for its run: ${l.trim().slice(0, 120)}`)
+    // (`leaseRead` makes a client for its read: a loop reads on its kept one, `leaseOf`)
+    for (const m of b.matchAll(/leaseRead\(([^)]*)\)/g)) out.push(`the run's ${name} loop reads a lease on a client made for the read: leaseRead(${m[1]})`)
   }
-  if (/Fiber\.interrupt\((poller|watcher)\)/.test(src)) out.push("the run's poll or watch loop is interrupted (end it by loopsDone and join it)")
+  if (/Fiber\.interrupt\((poller|watcher|beater)\)/.test(src)) out.push("the run's poll, watch or beat loop is interrupted (end it by loopsDone or beatsDone and join it)")
+  if (!/beatsDone = true\n\s*wakeBeat\?\.\(\)\n(\s*if \(beatHold === "after-cancel"\) yield\* Effect\.sleep\(BEAT_HOLD\)\n)?\s*if \(beater !== undefined\) yield\* Fiber\.await\(beater\)/.test(src)) out.push("the run's end does not wake its beat loop and join it (ticket 146: woken, its timer ended, never interrupted)")
+  if (/Effect\.sleep\(WORKER_BEAT\)|stepped\(WORKER_BEAT\)/.test(src)) out.push("the run's beat loop sleeps other than through beatSleep, which its end wakes (ticket 146)")
   if (!/loopsDone = true\n\s*if \(poller !== undefined\) yield\* Fiber\.await\(poller\)\n\s*if \(watcher !== undefined\) yield\* Fiber\.await\(watcher\)/.test(src)) out.push("the run's end does not set loopsDone and join its poll and watch loops")
   return out
 }
@@ -341,7 +348,9 @@ if (process.argv.includes("--mutants")) {
       "poller-interrupted": ["        if (poller !== undefined) yield* Fiber.await(poller)\n", "        if (poller !== undefined) yield* Fiber.interrupt(poller)\n"],
       "watcher-interrupted": ["        if (watcher !== undefined) yield* Fiber.await(watcher)\n", "        if (watcher !== undefined) yield* Fiber.interrupt(watcher)\n"],
       "watch-sleeps-raw": ["            if (!(yield* stepped(gap))) return\n", "            yield* Effect.sleep(gap)\n"],
-      "poll-sleeps-raw": ["            if (!(yield* stepped(wait))) return\n", "            yield* Effect.sleep(wait)\n"]
+      "poll-sleeps-raw": ["            if (!(yield* stepped(wait))) return\n", "            yield* Effect.sleep(wait)\n"],
+      "poll-client-each-read": ["inClient.inRead({ from, taken, holder: me })", "Effect.flatMap(inboxAt(helper.inbox, inputAt!), (c: any) => c.inRead({ from, taken, holder: me }))"],
+      "watch-client-each-read": ["            const l = yield* leaseOf(replyInbox.inboxType, replyInbox.inbox, (holder) => leaseClient.lease({ holder }))\n", "            const l = yield* leaseRead(replyInbox.inboxType, replyInbox.inbox)\n"]
     }
     for (const [name, [from, to]] of Object.entries(loopMutants)) {
       const m = src.replace(from, to)
