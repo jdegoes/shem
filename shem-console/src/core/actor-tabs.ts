@@ -15,7 +15,9 @@
  *   actor neighbour. The static graph of its type (`Actor.permissions`) is not served (#512), said on the tab.
  * - **Agent**: for a harness actor (its state holds `instructions` and `history`), the transcript of its ended
  *   prompts, each tool call expandable (Enter), the prompts running and the calls they hold; `x` opens the Interrupt
- *   dialog naming them. Its spend is not served (#513), said on the tab and in the dialog.
+ *   dialog naming them. A loop harness's budget (ticket 551): a bar per running prompt, its model steps of its
+ *   `maxSteps` as inspect's `spend` has them, in the dialog's SPEND row too; an actor with no `spend` has no step
+ *   budget, said on the tab and in the dialog.
  *
  * Each table is fitted to the tab as measured (ticket 497's `fitTable`). The tab tells the frame what it shows
  * (`Shown`, decision 1230), so the footer offers only the keys that act.
@@ -23,6 +25,7 @@
 import { Effect, Schema } from "effect"
 import { Component, Query, UiSchema } from "effect/ui"
 import { copy } from "./copy.ts"
+import { ShemClient } from "./client.ts"
 import { ActorDetail, ShemError } from "./domain.ts"
 import { offered, same, Shown } from "./hints.ts"
 import { traitsOf } from "./cost.ts"
@@ -58,7 +61,7 @@ export type ActorTabsMessage = typeof ActorTabsMessage.Type
 export const ActorTabsEvents = UiSchema.TaggedEnum({
   /** A neighbour opened, on Graph. */
   OpenedActor: { type: Schema.String, key: Schema.String },
-  /** `x` on Agent with a prompt running: the Interrupt dialog, naming them. */
+  /** `x` on Agent with a prompt running: the Interrupt dialog, naming them and their spend (`spendText`). */
   RequestedInterrupt: { prompts: Schema.Array(Schema.String), tools: Schema.Array(Schema.String), spend: Schema.String },
   /** What the tab shows, for the frame's key hints (only with `tells`). */
   Shown: Shown.fields
@@ -92,13 +95,14 @@ export type ActorTabsProps = typeof ActorTabsProps.Type
 
 /**
  * What a reader answers while Shem serves no route for it: the ticket that adds one. Each degraded part of the tabs
- * reads through its own reader (`LoadModes`, `LoadGraph`, `LoadSpend`), so the follow-up that lands a route swaps
- * that reader's layer (and widens its answer) and nothing else.
+ * reads through its own reader (`LoadModes`, `LoadGraph`, and `LoadSpend` until ticket 551 swapped its layer), so the
+ * follow-up that lands a route swaps that reader's layer (and widens its answer) and nothing else.
  */
 export const Unserved = Schema.TaggedStruct("Unserved", { ticket: Schema.Number })
 export type Unserved = typeof Unserved.Type
-/** The tickets adding the routes: a type's modes and transitions, its static graph, a harness's spend. */
-export const ROUTE_TICKETS = { modes: 511, graph: 512, spend: 513 } as const
+/** The tickets adding the routes: a type's modes and transitions, its static graph. (A harness's spend, #513, is
+ *  served: `LoadSpend` reads it, ticket 551.) */
+export const ROUTE_TICKETS = { modes: 511, graph: 512 } as const
 
 /** A type's modes and transitions, from its definition: not served yet (#511). */
 export class LoadModes extends Query.Service<LoadModes>()("shem-console/LoadModes", { args: { type: Schema.String }, success: Unserved, error: ShemError, staleTime: "1 hour" }) {
@@ -108,16 +112,51 @@ export class LoadModes extends Query.Service<LoadModes>()("shem-console/LoadMode
 export class LoadGraph extends Query.Service<LoadGraph>()("shem-console/LoadGraph", { args: { type: Schema.String }, success: Unserved, error: ShemError, staleTime: "1 hour" }) {
   static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Unserved.make({ ticket: ROUTE_TICKETS.graph }))))
 }
-/** A harness actor's spend against its budget: not served yet (#513). */
-export class LoadSpend extends Query.Service<LoadSpend>()("shem-console/LoadSpend", { args: { type: Schema.String, key: Schema.String }, success: Unserved, error: ShemError, staleTime: "1 hour" }) {
-  static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Unserved.make({ ticket: ROUTE_TICKETS.spend }))))
+/**
+ * A harness actor's spend (ticket 551, from Shem's 513): its inspect's `spend`, read through the core client. A loop
+ * harness answers its model steps against its `maxSteps`, one entry per running prompt (none while it is idle); an
+ * actor with no `spend` key is no loop harness, so it has no step budget. Its args carry the detail's turn, so it
+ * reads again as the detail does (a step is a turn).
+ */
+export const SpendReading = Schema.Union([
+  Schema.TaggedStruct("Steps", { limit: Schema.Number, prompts: Schema.Array(Schema.Struct({ handle: Schema.String, steps: Schema.Number })) }),
+  Schema.TaggedStruct("NoBudget", {})
+])
+export type SpendReading = typeof SpendReading.Type
+/** What an inspect says of the actor's spend. */
+export const spendOf = (d: Pick<ActorDetail, "spend">): SpendReading =>
+  d.spend === undefined ? { _tag: "NoBudget" } : { _tag: "Steps", limit: d.spend.limit, prompts: d.spend.prompts }
+export class LoadSpend extends Query.Service<LoadSpend>()("shem-console/LoadSpend", { args: { type: Schema.String, key: Schema.String, turn: Schema.Number }, success: SpendReading, error: ShemError, staleTime: "1 second" }) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const client = yield* ShemClient
+    return ({ type, key }) => Effect.map(client.inspect(type, key), spendOf)
+  }))
 }
-/** The ticket a reader's answer names, once it has answered. */
-export type Readings = { readonly modes?: Unserved | undefined; readonly graph?: Unserved | undefined; readonly spend?: Unserved | undefined }
+/** What each reader has answered, once it has. */
+export type Readings = { readonly modes?: Unserved | undefined; readonly graph?: Unserved | undefined; readonly spend?: SpendReading | undefined }
 type Result = { readonly _tag: string; readonly value?: unknown } | undefined
-const answered = (r: Result): Unserved | undefined => r !== undefined && r._tag === "Success" ? r.value as Unserved : undefined
+const answered = <A>(r: Result): A | undefined => r !== undefined && r._tag === "Success" ? r.value as A : undefined
 export const readingsOf = (q: { readonly modes?: Result; readonly graph?: Result; readonly spend?: Result }): Readings =>
-  ({ modes: answered(q.modes), graph: answered(q.graph), spend: answered(q.spend) })
+  ({ modes: answered<Unserved>(q.modes), graph: answered<Unserved>(q.graph), spend: answered<SpendReading>(q.spend) })
+
+/** A prompt's steps of the limit, as `shem inspect` prints them (`3 of 16 steps`). */
+const stepsOf = (steps: number, limit: number) => T.agent.steps(steps, limit)
+/** The spend as one line, for the Interrupt dialog's SPEND row: until the reader answers, that it is reading; no
+ *  step budget for an actor that is no loop harness; the one running prompt's steps, or each one's by its handle. */
+export const spendText = (spend: SpendReading | undefined): string => {
+  if (spend === undefined) return T.agent.reading
+  if (spend._tag === "NoBudget") return T.agent.noBudget
+  if (spend.prompts.length === 0) return T.agent.idle(spend.limit)
+  if (spend.prompts.length === 1) return stepsOf(spend.prompts[0]!.steps, spend.limit)
+  return spend.prompts.map((p) => `${p.handle}: ${stepsOf(p.steps, spend.limit)}`).join(" · ")
+}
+/** The Agent tab's budget bars: one per running prompt, named by its handle, its steps of the limit. */
+export interface BudgetBar { readonly handle: string; readonly steps: number; readonly limit: number; readonly text: string; readonly percent: number }
+export const budgetBarsOf = (spend: SpendReading | undefined): ReadonlyArray<BudgetBar> =>
+  spend === undefined || spend._tag === "NoBudget" ? [] : spend.prompts.map((p) => ({
+    handle: p.handle, steps: p.steps, limit: spend.limit, text: stepsOf(p.steps, spend.limit),
+    percent: spend.limit <= 0 ? 100 : Math.min(100, Math.max(0, Math.round((p.steps / spend.limit) * 100)))
+  }))
 
 // ---------------------------------------------------------------- the content
 
@@ -261,7 +300,7 @@ export const ActorTabsLogic = Component.define({
   queries: {
     modes: { query: LoadModes, args: ({ props }) => ({ type: props.type }) },
     graph: { query: LoadGraph, args: ({ props }) => ({ type: props.type }) },
-    spend: { query: LoadSpend, args: ({ props }) => ({ type: props.type, key: props.key }) }
+    spend: { query: LoadSpend, args: ({ props }) => ({ type: props.type, key: props.key, turn: props.detail.turn }) }
   }
 }).logic({
   init: ($) => actorTabsInit($.props),
@@ -276,7 +315,7 @@ export const ActorTabsLogic = Component.define({
     if (step.opened !== undefined) out = out.emit(ActorTabsEvents.OpenedActor(step.opened))
     if (step.interrupt !== undefined) {
       const spend = readingsOf($.queries as never).spend
-      out = out.emit(ActorTabsEvents.RequestedInterrupt({ ...step.interrupt, spend: spend === undefined ? T.agent.reading : T.agent.spendNotServed(spend.ticket) }))
+      out = out.emit(ActorTabsEvents.RequestedInterrupt({ ...step.interrupt, spend: spendText(spend) }))
     }
     if (tell) out = out.emit(ActorTabsEvents.Shown(shown))
     return out
@@ -330,7 +369,7 @@ export type TabScreen =
   | { readonly _tag: "Agent"; readonly degraded: ReadonlyArray<string>; readonly harness: boolean; readonly caption: string; readonly sub: string
       readonly entries: ReadonlyArray<Entry & { readonly index: number; readonly focused: boolean; readonly expanded: boolean; readonly who: string; readonly callLabels: ReadonlyArray<string> }>
       readonly running: string | null; readonly tools: { readonly caption: string; readonly items: ReadonlyArray<string> }
-      readonly budget: { readonly caption: string; readonly text: string }; readonly interrupt: { readonly label: string; readonly key: string; readonly live: boolean }
+      readonly budget: { readonly caption: string; readonly text: string | null; readonly why: string | null; readonly bars: ReadonlyArray<BudgetBar> }; readonly interrupt: { readonly label: string; readonly key: string; readonly live: boolean }
       readonly empty: string | null }
 
 /** What the list of a tab's degraded parts is labelled (the same on every tab). */
@@ -384,13 +423,18 @@ export const tabScreenOf = (p: Pick<ActorTabsProps, "tab" | "type" | "key" | "de
     case "agent": {
       const harness = isHarness(d), entries = transcriptOf(d), r = runningOf(d)
       return {
-        _tag: "Agent", note, harness, degraded: harness ? [T.agent.spendOff(missing(readings.spend, ROUTE_TICKETS.spend)), T.agent.runningNote] : [],
+        _tag: "Agent", note, harness, degraded: harness ? [T.agent.runningNote] : [],
         caption: T.agent.transcript, sub: T.agent.entries(entries.length),
         entries: entries.map((e, i) => ({ ...e, index: i, focused: model.cursor === i, expanded: model.open === e.id, who: e.tool === null ? T.agent.roles[e.role] : `${T.agent.roles.tool} ${e.tool.name}${e.tool.failed ? ` · ${T.agent.failed}` : ""}`,
           callLabels: e.calls.map((c) => T.agent.toolCall(c.name)) })),
         running: r.prompts.length === 0 ? null : T.agent.running(r.prompts.length),
         tools: { caption: T.agent.tools, items: r.tools.length === 0 ? [T.agent.noTools] : r.tools },
-        budget: { caption: T.agent.budget, text: readings.spend === undefined ? T.agent.reading : T.agent.spendNotServed(readings.spend.ticket) },
+        // (a bar per running prompt; else one line: reading, idle, or no step budget with why)
+        budget: {
+          caption: T.agent.budget, bars: budgetBarsOf(readings.spend),
+          text: readings.spend?._tag === "Steps" && readings.spend.prompts.length > 0 ? null : spendText(readings.spend),
+          why: readings.spend?._tag === "NoBudget" ? T.agent.noBudgetWhy : null
+        },
         interrupt: { label: T.agent.interrupt, key: A.interrupt, live: r.prompts.length > 0 },
         empty: !harness ? T.agent.notHarness : entries.length === 0 ? T.agent.empty : null
       }

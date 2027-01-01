@@ -1,14 +1,14 @@
 ---
 id: 551
 title: "Console: the Agent tab and the Interrupt dialog read a loop harness's step spend from inspect (ticket 513)"
-state: open
+state: closed
 kind: feature
 area: [console, console-web, console-tui]
-assignee: unassigned
+assignee: console-spend-551
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
+decisions: [1182, 1290]
+resolution: fixed
 closed_by: null
 ---
 
@@ -66,3 +66,49 @@ not shown (decision 1182, provisional).
   runs against a live Golem loop harness through the package's
   throwaway server, if the sample apps have one, not only the stub. The
   stub stays, for the idle, two-prompt and no-`spend` cases.
+- 2027-01-01: taken on branch `console-spend-551`. `LoadSpend` reads
+  `spend` from the actor's `inspect` through the core client and
+  answers `Steps` or `NoBudget`, keyed to the detail's turn
+  (decision 1290). `ActorDetail` decodes `spend`. The Agent tab draws
+  a meter per running prompt, and the Interrupt dialog's Spend row
+  shows the steps (`3 of 16 steps`, or each prompt's by its handle).
+  An idle harness says `no prompt running, 16 steps each`, and no
+  `spend` key says `no step budget`. Ticket 351 is not built, so the
+  reader is handed to it in its Log.
+- 2027-01-01: the sample apps' loop harness is shem-golem's `harness`
+  (`Harness.loop`, maxSteps 16). Its model answers at once, so the
+  live case reads it idle (`test/golem/actor-detail.test.ts`, the
+  "golem actor detail" tier). The running, two-prompt and no-`spend`
+  cases are the stub's (`test/unit/harness-spend.test.ts`,
+  `test/integration/actor-tabs.test.ts`,
+  `test/system/web/actor-tabs.walk.ts`).
+- 2027-01-01: no live mid-run read. shem-golem's harness model is
+  `Model.scripted` (`src/main.ts`): no LLM and no provider key, but
+  it answers at once, so a prompt holds no step long enough to read.
+  Holding one needs a latched model in shem-golem's app, a change
+  outside this ticket. So the running cases stay stubbed.
+- 2027-01-01: fail-first. The changed tests alone, with no code, on
+  origin/main 7e0055404 in a separate worktree, through the runner:
+  - `--changed origin/main`, exit 1, stopped at unit: 10 failed. For
+    example, `LoadSpend` answered `{ _tag: 'Unserved', ticket: 513 }`,
+    and the Spend row read `not served (#undefined)` where
+    `no step budget` was expected.
+  - `--changed origin/main --tiers integration,web`, exit 1, stopped
+    at integration: `never the budget bar: []`.
+  - `--changed origin/main --tiers web`, exit 1: both Agent cases of
+    actor-tabs.walk (1280 and 760) failed at `the budget bars drawn`.
+  - `--properties --changed origin/main --tiers "golem actor
+    detail"`, exit 1: the loop harness read `not served (#513)` where
+    `no prompt running, 16 steps each` was expected. The server log
+    is kept at `/Users/john/.tmp/shem-console-golem/` (69478).
+- 2027-01-01: on the fix, rebased on 7e0055404 (d7c0446ff):
+  `--changed origin/main`, exit 0: unit 633, integration 165/11/31,
+  web 131/1/4, tui, and parity 30/1. Then `--properties --changed
+  origin/main`, exit 0: unit (full budgets), web timing, Firefox and
+  WebKit (131/1/4 each), tui timing, integration (full) 175/1/31, golem
+  actor detail (2, with the loop harness; its log is kept at
+  `/Users/john/.tmp/shem-console-golem/`, 27339), and web on Cluster.
+  The website's `npm test` gave exit 0.
+- 2027-01-01: main moved to fe81f4c72 before the squash. Its commits
+  change only tickets and README.md, so the runs stand (decision
+  1203). Closed.

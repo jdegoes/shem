@@ -3870,15 +3870,21 @@ shem skill --path                              # the skill for coding agents' fo
     callers it serves and its outbox targets. Enter opens an actor one.
   - **Agent** shows a harness actor's transcript (its state's
     `history`), each tool call expanded with Enter, the prompts running
-    and the calls they hold. `x` opens the Interrupt dialog: a call of
-    the harness's `interrupt`, which names each prompt, its spend and
-    the running tool calls.
+    and the calls they hold. Its budget is a loop harness's `spend`
+    from `inspect` (ticket 551): a bar for each running prompt, named
+    by its handle, with its model steps out of the limit (`3 of 16
+    steps`). An idle loop harness says `no prompt running, 16 steps
+    each`. An actor with no `spend` key is not a loop harness, so it
+    says `no step budget`. `x` opens the Interrupt dialog: a call of
+    the harness's `interrupt`, which names each prompt, the running
+    tool calls, and a Spend row with the same steps.
 
   Each tab says what it cannot show yet, and reads it through its own
   reader (`LoadModes`, `LoadGraph`, `LoadSpend`), so each route swaps
-  one reader in when it lands. Shem serves no type's modes and
-  transitions (ticket 511), no static graph from `Actor.permissions`
-  (ticket 512) and no harness's spend (ticket 513). The modes path
+  one reader in when it lands. `LoadSpend` reads `inspect`'s `spend`
+  through the core client. Shem serves no type's modes and
+  transitions (ticket 511) and no static graph from
+  `Actor.permissions` (ticket 512). The modes path
   needs the turn journal (ticket 240). Cluster's `inspect` lists no
   timers (ticket 263), and its Timers tab says so.
 

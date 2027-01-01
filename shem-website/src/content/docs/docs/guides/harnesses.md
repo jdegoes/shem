@@ -147,6 +147,11 @@ keeps for itself. A `Budget` (`Model.withBudget`) is a service of the
 process that every prompt reaching it shares, so no one harness's share
 of it is known, and it is not shown.
 
+Shem Console's Agent tab draws the same spend as a bar for each
+running prompt, named by its handle (`3 of 16 steps`), and its
+Interrupt dialog names it in a Spend row. See the
+[CLI guide's detail tabs](/docs/guides/cli/#the-modes-timers-outbox-graph-and-agent-tabs).
+
 ## Several harnesses
 
 `Harness.named(name)` gives the harness definition under another actor

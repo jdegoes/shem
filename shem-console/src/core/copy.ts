@@ -158,8 +158,11 @@ export const copy = {
       tools: "Running tool calls",
       noTools: "none",
       budget: "Budget",
-      spendOff: (ticket: number) => `Its spend against its budget is not served yet (#${ticket}).`,
-      spendNotServed: (ticket: number) => `not served (#${ticket})`,
+      /** A loop harness's spend (ticket 551), worded as `shem inspect` prints it. */
+      steps: (steps: number, limit: number) => `${steps} of ${limit} ${limit === 1 ? "step" : "steps"}`,
+      idle: (limit: number) => `no prompt running, ${limit} ${limit === 1 ? "step" : "steps"} each`,
+      noBudget: "no step budget",
+      noBudgetWhy: "Only a loop harness (Harness.loop) has a step budget: its maxSteps, which each prompt spends.",
       reading: "reading…",
       interrupt: "Interrupt",
       nothing: "nothing to interrupt: no prompt is running"

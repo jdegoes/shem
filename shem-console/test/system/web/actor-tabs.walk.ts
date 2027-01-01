@@ -7,8 +7,9 @@
 // Through every tab (3, 5, 6, 7, 8): at 1280x800 with the actor list open and at 760x900, each tab passes ticket 497's
 // layout checks (nothing cut, no card over another or spilling out, one owner a key shown). Timers' Cancel is
 // disabled with its reason (#216), its footer `x` too; `v` on Modes shows the path as a list, read through the
-// accessibility tree as a screen reader would; Enter on Graph opens the neighbour; on Agent, `x` opens the Interrupt
-// dialog naming the prompt, its spend (not served, #513) and the running tool call.
+// accessibility tree as a screen reader would; Enter on Graph opens the neighbour; on Agent, the budget draws a bar
+// per running prompt (ticket 551), and `x` opens the Interrupt dialog naming the prompts, their spend in its SPEND row
+// and the running tool call, the dialog passing the same checks.
 //
 // Use cases 24, 25, 27, 37, 55 and 56 are run end to end by #269; parity with the terminal's (#351) by #334.
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
@@ -18,7 +19,7 @@ import { actorScreen } from "../../../src/core/screen.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { startStub, type Stub, type Table, tableOf } from "../../fixture/capability-stub.ts"
 import { layoutOf } from "./layout-checks.ts"
-import { type Servers, startServers, startWalk, type Walk } from "./walk.ts"
+import { type Servers, startServers, startWalk, step, type Walk } from "./walk.ts"
 
 const T = copy.tabs207
 let servers: Servers, stub: Stub, web: WebConsole, played: Servers, target: string, turn: number
@@ -53,7 +54,9 @@ beforeAll(async () => {
           ]
         },
         calls: [{ slot: "tool", key: "c2", target: "fn/escalate", handle: "r-9" }],
-        serving: [{ handle: "p-running", method: "prompt", caller: "external" }]
+        serving: [{ handle: "p-running", method: "prompt", caller: "external" }, { handle: "p-second", method: "prompt", caller: "external" }],
+        // (ticket 551: a loop harness's spend, two prompts, one at its limit)
+        spend: { unit: "steps", limit: 16, prompts: [{ handle: "p-running", steps: 3 }, { handle: "p-second", steps: 16 }] }
       } as never } },
       ...base.routes
     ]
@@ -143,14 +146,31 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs, keyboard onl
       await walk.page.goto(`${web.origin}${linkOf({ connection: "stub", screen: actorScreen("support", SUPPORT, "agent") })}`)
       await walk.page.locator(`${TAB}.t-agent [data-entry]`).first().waitFor({ timeout: 20_000 })
         .catch(async (e) => { throw new Error(`${String(e)}; at ${walk.page.url()}, the page read: ${(await walk.page.locator("main").textContent())?.slice(0, 1500)}`) })
+      // (ticket 551: the budget, a bar per running prompt by its handle, read as a screen reader reads a meter)
+      const meters = walk.page.locator(`${TAB}.t-agent`).getByRole("meter")
+      await step("the budget bars drawn", () => meters.nth(1).waitFor({ timeout: 20_000 }), walk.page)
+      assert.deepStrictEqual(await meters.evaluateAll((ms) => ms.map((m) => [m.getAttribute("aria-label"), m.getAttribute("aria-valuetext")])),
+        [["p-running", "3 of 16 steps"], ["p-second", "16 of 16 steps"]])
       await settle(walk)
       const failed = await failuresOf(walk, `at ${size.width}, agent`)
       assert.deepStrictEqual(failed, [], failed.join("\n"))
       await walk.press("x")
       const dialog = walk.page.getByRole("dialog", { name: T.dialog.title("support", SUPPORT) })
       await dialog.waitFor({ timeout: 10_000 })
+      // (the dialog's SPEND row: each running prompt's steps of the limit, by its handle)
+      const spendRow = "p-running: 3 of 16 steps · p-second: 16 of 16 steps"
       const text = (await dialog.textContent()) ?? ""
-      for (const said of ["p-running", T.agent.spendNotServed(513), "fn/escalate"]) assert.include(text, said)
+      for (const said of ["p-running", "p-second", spendRow, "fn/escalate"]) assert.include(text, said)
+      // (the SPEND row fits the dialog: nothing of it drawn outside, nor scrolled within itself)
+      const spilled = await dialog.evaluate((d, said) => {
+        const c = d.getBoundingClientRect()
+        return [...d.querySelectorAll("*")].filter((el) => el.children.length === 0 && (el.textContent ?? "").includes(said)).flatMap((el) => {
+          const r = el.getBoundingClientRect()
+          return r.left < c.left - 0.5 || r.right > c.right + 0.5 || el.scrollWidth > el.clientWidth + 0.5 ? [`${el.tagName} ${r.left.toFixed(1)}..${r.right.toFixed(1)} in ${c.left.toFixed(1)}..${c.right.toFixed(1)}, scroll ${el.scrollWidth} > ${el.clientWidth}`] : []
+        })
+      }, spendRow)
+      assert.deepStrictEqual(spilled, [], `at ${size.width}, the Interrupt dialog's SPEND row: ${spilled.join("; ")}`)
+      assert.isAbove(await dialog.getByText(spendRow, { exact: true }).count(), 0, "the SPEND row drawn as one value")
       await walk.press("Escape")
       await dialog.waitFor({ state: "detached", timeout: 10_000 })
     } finally { await walk.close() }

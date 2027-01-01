@@ -1217,8 +1217,13 @@ shem calls order 'arg:{"id":"o-48213"}' --kind timed --json
 - **Graph** (`7`) lists its neighbours: the calls it holds, the callers
   it serves and where its outbox sends. Enter opens an actor.
 - **Agent** (`8`) shows a harness actor's transcript. Enter expands a
-  tool call. `x` opens the Interrupt dialog, which names each running
-  prompt, its spend and the tool calls running.
+  tool call. A loop harness's budget shows a bar for each running
+  prompt, named by its handle: its steps out of the limit, as the
+  `spend` line of `shem inspect` has them (`3 of 16 steps`). An idle
+  one says `no prompt running, 16 steps each`. An actor that is not a
+  loop harness says `no step budget`. `x` opens the Interrupt dialog,
+  which names each running prompt, its spend and the tool calls
+  running.
 
 | Key | Does |
 | --- | --- |
@@ -1232,7 +1237,6 @@ Some of these wait on Shem, and the tabs say so:
 - Modes shows only the mode the actor is in until Shem serves a type's
   modes and transitions, and its path waits on a journal of turns.
 - Graph shows neighbours only until Shem serves a type's static graph.
-- Agent can't show the spend against the budget until Shem serves it.
 - On Cluster, `shem inspect` lists no timers yet, so Timers says so.
 
 ### Events, the live tail

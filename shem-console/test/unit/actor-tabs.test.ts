@@ -3,13 +3,13 @@
 // shows, the path as a list (`v`); a `Timer.Sleep` without Cancel and a triggered call's Cancel disabled with its
 // reason (#216); Cluster's missing timers said (#263); the outbox's wires; the graph's neighbours, an actor one opened
 // with Enter; a harness's transcript, a tool call expanded, and `x` asking for the Interrupt dialog, which names the
-// prompt, its spend (not served, #513) and the running tool call. Then the readers of what Shem does not serve
-// (#511, #512, #513), each tab's key hints (decision 1230) and one owner a key (ticket 497).
+// prompt, its spend (ticket 551's harness-spend.test.ts has its answers) and the running tool call. Then the readers
+// of what Shem does not serve (#511, #512), each tab's key hints (decision 1230) and one owner a key (ticket 497).
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Story } from "effect/ui/testing"
 import {
-  ActorTabsEvents, ActorTabsLogic, ActorTabsMessage, isHarness, neighboursOf, ROUTE_TICKETS, TAB_OFF_HINTS, tabHints, tabScreenOf, Unserved
+  ActorTabsEvents, ActorTabsLogic, ActorTabsMessage, isHarness, neighboursOf, ROUTE_TICKETS, TAB_OFF_HINTS, tabHints, tabScreenOf
 } from "../../src/core/actor-tabs.ts"
 import { TAB_OWNS, tabOwns } from "../../src/core/actor-screen.ts"
 import { ConnectionInfo, type ActorDetail } from "../../src/core/domain.ts"
@@ -145,6 +145,7 @@ describe("Agent (guide §4.15, C19)", () => {
     serving: running ? [{ handle: "p-3", method: "prompt", caller: "external" }] : [],
     calls: running ? [{ slot: "tool", key: "c2", target: "fn/escalate", handle: "r-9" }] : []
   })
+  const INFO = ConnectionInfo.make({ name: "shop", url: "http://127.0.0.1:7400", types: ["support"], production: false })
   it.effect("its transcript, a tool call expanded with Enter; x asks for the Interrupt dialog naming prompt and tool call", () =>
     Effect.gen(function*() {
       const { s, p } = yield* open(props("agent", support(true)))
@@ -153,32 +154,23 @@ describe("Agent (guide §4.15, C19)", () => {
       assert.isTrue(a.harness)
       assert.deepStrictEqual(a.entries.map((e) => [e.role, e.who]), [["user", "user"], ["assistant", "assistant"], ["tool", "tool lookupOrder"], ["assistant", "assistant"]])
       assert.deepStrictEqual([a.running, a.tools.items, a.interrupt.live], [T.agent.running(1), ["fn/escalate"], true])
-      assert.deepStrictEqual(a.degraded, [T.agent.spendOff(ROUTE_TICKETS.spend), T.agent.runningNote])
+      // (its spend is served now, ticket 551: nothing of it is said missing)
+      assert.deepStrictEqual(a.degraded, [T.agent.runningNote])
       press(s, "agent", "j")
       press(s, "agent", "enter")
       assert.strictEqual(s.model.open, "e1", "the assistant's tool call expanded")
       press(s, "agent", "x")
       s.emitted(ActorTabsEvents.RequestedInterrupt({ prompts: ["p-3"], tools: ["fn/escalate"], spend: T.agent.reading }))
     }))
-  it.effect("the spend reader answers not served (#513), and the dialog names it", () =>
-    Effect.gen(function*() {
-      const { s, p } = yield* open(props("agent", support(true)))
-      s.loaded("spend", Unserved.make({ ticket: 513 }))
-      const a = tabScreenOf(p, s.model, { spend: Unserved.make({ ticket: 513 }) })
-      assert.strictEqual(a._tag === "Agent" && a.budget.text, T.agent.spendNotServed(513))
-      press(s, "agent", "x")
-      s.emitted(ActorTabsEvents.RequestedInterrupt({ prompts: ["p-3"], tools: ["fn/escalate"], spend: T.agent.spendNotServed(513) }))
-    }))
   it("the Interrupt dialog names the prompt, its spend and the running tool call, and calls interrupt", () => {
-    const info = ConnectionInfo.make({ name: "shop", url: "http://127.0.0.1:7400", types: ["support"], production: false })
-    const d = interruptDialogFor({ type: "support", key: "s-1", prompts: ["p-3"], tools: ["fn/escalate"], spend: T.agent.spendNotServed(513) }, { connection: info })
+    const d = interruptDialogFor({ type: "support", key: "s-1", prompts: ["p-3"], tools: ["fn/escalate"], spend: "3 of 16 steps" }, { connection: INFO })
     assert.strictEqual(d.title, T.dialog.title("support", "s-1"))
     const rows = d.rows.map((r) => [r.label, r.value])
-    for (const r of [[T.dialog.prompt, "p-3"], [T.dialog.spend, T.agent.spendNotServed(513)], [T.dialog.tool, "fn/escalate"], [copy.dialogs.rows.method, "interrupt"]]) assert.deepInclude(rows, r)
+    for (const r of [[T.dialog.prompt, "p-3"], [T.dialog.spend, "3 of 16 steps"], [T.dialog.tool, "fn/escalate"], [copy.dialogs.rows.method, "interrupt"]]) assert.deepInclude(rows, r)
     assert.strictEqual(d.write._tag === "Call" && d.write.method, "interrupt")
     assert.strictEqual(d.notes[0], T.dialog.note)
     // (the web draws it in the dialog frame, ticket 208: the frame keeps what it names, not its write's own)
-    const frame = frameOf({ connection: info, write: d.write, readAt: null, now: NOW, names: d.names })
+    const frame = frameOf({ connection: INFO, write: d.write, readAt: null, now: NOW, names: d.names })
     assert.deepStrictEqual([frame.dialog.title, frame.dialog.rows], [d.title, d.rows])
   })
   it.effect("no prompt running: no Interrupt, and x says there is nothing to interrupt", () =>

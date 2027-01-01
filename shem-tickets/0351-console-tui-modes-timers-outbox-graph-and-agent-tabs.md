@@ -6,7 +6,7 @@ kind: feature
 area: [console-tui]
 assignee: unassigned
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2027-01-01
 decisions: [784, 915, 916]
 resolution: null
 closed_by: null
@@ -71,3 +71,12 @@ timers in `inspect` are a gap).
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document the
   terminal's Modes, Timers, Outbox, Graph and Agent tabs, per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2027-01-01: handed the spend reader by ticket 551. The terminal's
+  Agent tab reads the budget through the same core reader,
+  `LoadSpend` in `src/core/actor-tabs.ts`, and draws `tabScreenOf`'s
+  `budget` (its `bars`, one per running prompt, or its `text` and
+  `why`). `x` passes `spendText` in the Interrupt dialog's Spend row,
+  as the web does (decision 1290).

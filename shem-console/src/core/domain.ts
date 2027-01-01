@@ -62,6 +62,16 @@ export type ServedMethod = typeof ServedMethod.Type
 export const MethodList = Schema.Struct({ actor: Schema.String, methods: Schema.Array(ServedMethod) })
 export type MethodList = typeof MethodList.Type
 
+/** A loop harness's spend, as its inspect carries it (Shem's ticket 513, decision 1182): its model steps against
+ *  `limit`, its `maxSteps`, one entry per running prompt under its serving handle, and `prompts: []` while none runs.
+ *  Other actors have no `spend` key. */
+export const Spend = Schema.Struct({
+  unit: Schema.Literal("steps"),
+  limit: Schema.Number,
+  prompts: Schema.Array(Schema.Struct({ handle: Schema.String, steps: Schema.Number }))
+})
+export type Spend = typeof Spend.Type
+
 export const ActorDetail = Schema.Struct({
   actor: Schema.String,
   key: Schema.String,
@@ -73,7 +83,9 @@ export const ActorDetail = Schema.Struct({
   calls: Schema.Array(Schema.Json),
   serving: Schema.Array(Schema.Json),
   timers: Schema.Array(Schema.Json),
-  outbox: Schema.Array(Schema.Json)
+  outbox: Schema.Array(Schema.Json),
+  /** A loop harness's spend (ticket 551); absent for every other actor. */
+  spend: Schema.optional(Spend)
 })
 export type ActorDetail = typeof ActorDetail.Type
 

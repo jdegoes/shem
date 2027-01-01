@@ -11,8 +11,8 @@
 // server of code/shem-cluster's harness (test/fixture/cluster.ts).
 //
 // Gains: `describe("timer cancel")` lands with #216, `describe("modes path")` with #240, `describe("cluster
-// timers")` with #263, and the readers' (#511 modes from the definition, #512 static graph, #513 spend) each with
-// its route.
+// timers")` with #263, and the readers' (#511 modes from the definition, #512 static graph) each with its route.
+// `describe("spend")` landed with #551: the stub's support inspect carries a loop harness's `spend`.
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { AtomRegistry } from "effect/reactivity"
@@ -34,7 +34,7 @@ import { printLogOnFailure } from "../fixture/vitest-log.ts"
 
 const T = copy.tabs207
 const ID = SHOP.fresh[1]!, KEY = orderKey(ID)
-const SUPPORT = "s-1", PROMPT = "p-running"
+const SUPPORT = "s-1", PROMPT = "p-running", PLAIN = "s-plain"
 const FULL = process.env.SHEM_CONSOLE_FULL === "1"
 let dev: Dev, web: Running, stub: Stub, stubWeb: Running, clusterStub: Stub, clusterWeb: Running
 /** What `shem inspect order <key> --json` showed once the timer was set, and its reference. */
@@ -67,7 +67,14 @@ beforeAll(async () => {
       { name: "inspect", method: "GET", match: `^/support/${SUPPORT}$`, answer: { status: 200, body: {
         actor: "support", key: SUPPORT, turn: 7, readable: true, state: HARNESS, mode: null,
         calls: [{ slot: "tool", key: "c2", target: "fn/escalate", handle: "r-9" }],
-        serving: [{ handle: PROMPT, method: "prompt", caller: "external" }], timers: [], outbox: []
+        serving: [{ handle: PROMPT, method: "prompt", caller: "external" }], timers: [], outbox: [],
+        // (ticket 551: a loop harness's spend, as Shem's 513 serves it)
+        spend: { unit: "steps", limit: 16, prompts: [{ handle: PROMPT, steps: 3 }] }
+      } as never } },
+      // (ticket 551: a harness with no `spend` key, as a harness that is no loop harness inspects)
+      { name: "inspect", method: "GET", match: `^/support/${PLAIN}$`, answer: { status: 200, body: {
+        actor: "support", key: PLAIN, turn: 2, readable: true, state: HARNESS, mode: null, calls: [],
+        serving: [{ handle: "p-plain", method: "prompt", caller: "external" }], timers: [], outbox: []
       } as never } },
       ...base.routes
     ]
@@ -150,13 +157,13 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs over shem dev
       assert.include(textOf(graph.root), T.graph.degraded(512), "the static graph said missing (#512)")
     }).pipe(Effect.provide(layerThrough(web)), Effect.scoped))
 
-  it.live("Agent draws a harness's transcript, the prompt running and the tool call it holds, and its spend said missing (#513)", () =>
+  it.live("Agent draws a harness's transcript, the prompt running and the tool call it holds", () =>
     Effect.gen(function*() {
       const play = (yield* tabOf("agent", "support", SUPPORT, "sqlite", stub.url)) as unknown as Play
       const entries = yield* until(() => play.root.all(Locator.attr("data-entry")).map((e) => String(e.attrs["data-role"])), (r) => r.length === 4, "the transcript")
       assert.deepStrictEqual(entries, ["user", "assistant", "tool", "assistant"])
       const text = textOf(play.root)
-      for (const said of [T.agent.running(1), "fn/escalate", T.agent.spendOff(513)]) assert.include(text, said)
+      for (const said of [T.agent.running(1), "fn/escalate"]) assert.include(text, said)
       assert.lengthOf(play.root.all(Locator.attr("data-action", "interrupt-prompt")), 1, "Interrupt, a prompt running")
       const order = (yield* tabOf("agent")) as unknown as Play
       yield* until(() => textOf(order.root), (t) => t.includes(T.agent.notHarness), "an order: not a harness")
@@ -197,7 +204,20 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs over shem dev
   describe("static graph", () => {
     it.todo("Graph's static view draws the types its type may call (lands with #512)")
   })
+  // (ticket 551: the reader over the real client and the web backend, against the stub's inspect; the same on a real
+  //  Golem loop harness is test/golem/actor-detail.test.ts, under npm run properties)
   describe("spend", () => {
-    it.todo("Agent's budget bar shows its spend against its limit, and the Interrupt dialog names it (lands with #513)")
+    it.live("Agent's budget bar shows each running prompt's steps of the limit, by its handle; no spend key says no step budget", () =>
+      Effect.gen(function*() {
+        const play = (yield* tabOf("agent", "support", SUPPORT, "sqlite", stub.url)) as unknown as Play
+        const meters = yield* until(() => play.root.all(Locator.attr("role", "meter")).map((e) => [e.attrs["aria-label"], e.attrs["aria-valuenow"], e.attrs["aria-valuemax"]]),
+          (m) => m.length > 0, "the budget bar")
+        assert.deepStrictEqual(meters, [[PROMPT, "3", "16"]])
+        assert.include(textOf(play.root), "3 of 16 steps")
+        assert.notInclude(textOf(play.root), "#513")
+        const plain = (yield* tabOf("agent", "support", PLAIN, "sqlite", stub.url)) as unknown as Play
+        yield* until(() => textOf(plain.root), (t) => t.includes("no step budget"), "no step budget")
+        assert.lengthOf(plain.root.all(Locator.attr("role", "meter")), 0)
+      }).pipe(Effect.provide(layerThrough(stubWeb)), Effect.scoped))
   })
 })
