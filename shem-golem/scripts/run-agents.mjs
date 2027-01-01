@@ -20,6 +20,14 @@
 // (shemgolem:effect-main and shemgolem:effect-other, or those SHEM_GOLEM_COMPONENTS names) are listed. A look fails,
 // rather than seeing nothing, if a component cannot be resolved or a page is refused; an agent a page boundary
 // repeats is counted once.
+// The listing is judged by its progress: pages answered and the cursor advancing (ticket 490), not a wall bound on a
+// page. Golem's time for a page is its own and unexplained at the sizes a run reaches: about 10 s for a page of 500 at
+// Golem's memory limit, and 24 to 89 s for the last one (G60's 2027-01-01 observation). 30 s, the page's bound
+// before, failed the pool part's look on main. Each page answered says so on stderr, as a progress line
+// (`# run-agents: <component>: page <n> answered, <k> agents so far, in <s> s`), and nothing else speaks while a page
+// is awaited. A page with no answer stays silent, and the caller's deadline for silence (scripts/progress.mjs, at
+// test.sh's HANG_GUARD) stops the look and fails it as hung. So a server that answers nothing fails, and a slow page
+// that is answered passes. A page that answers its own cursor as the next fails at once: the listing cannot end.
 // Each component's senders (`Shem…Sender("pool-2-<n>")`, 16 of each sender type: every wire to an actor goes through
 // one) are made once and reused: a look that finds more than 16 of a type fails.
 // SHEM_GOLEM_API_URL: the server's REST API (set by scripts/golem-server.mjs; it fails without it, never listing the main server's).
@@ -58,19 +66,25 @@ const components = new Set(ids.values())
 async function agents() {
   const found = new Set()
   for (const c of components) {
-    let cursor
-    for (let n = 0; ; n++) {
-      if (n === 1000) fail(`the listing of ${c} did not end within 1000 pages`)
-      const r = await fetch(`${api}/v1/components/${c}/workers/find`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ count: 500, precise: true, ...(cursor ? { cursor } : {}) }), signal: AbortSignal.timeout(30_000) })
-        .catch((e) => fail(`the listing of ${c} got no answer: ${e?.name}: ${e?.message}${e?.cause ? ` (${e.cause.code ?? ""} ${e.cause.message ?? e.cause})` : ""}`))
-      if (!r.ok) fail(`the listing of ${c} was refused: ${r.status} ${(await r.text()).slice(0, 200)}`)
+    let cursor, listed = 0
+    for (let n = 1; ; n++) {
+      if (n > 1000) fail(`the listing of ${c} did not end within 1000 pages`)
+      const t = Date.now()
+      // (no wall bound: the page is judged by the caller's deadline for silence, above)
+      const r = await fetch(`${api}/v1/components/${c}/workers/find`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ count: 500, precise: true, ...(cursor ? { cursor } : {}) }) })
+        .catch((e) => fail(`the listing of ${c} got no answer at page ${n}: ${e?.name}: ${e?.message}${e?.cause ? ` (${e.cause.code ?? ""} ${e.cause.message ?? e.cause})` : ""}`))
+      if (!r.ok) fail(`the listing of ${c} was refused at page ${n}: ${r.status} ${(await r.text()).slice(0, 200)}`)
       const page = await r.json()
       for (const w of page.workers ?? []) {
         const name = w.agentId?.agentId
         if (typeof name !== "string") fail(`the listing of ${c} gave an agent without its id: ${JSON.stringify(w).slice(0, 200)}`)
         found.add(`${c}:${name}`)
       }
+      listed += (page.workers ?? []).length
+      console.error(`# run-agents: ${c}: page ${n} answered, ${listed} agents so far, in ${((Date.now() - t) / 1000).toFixed(1)} s`)
       if (!page.cursor) break
+      // (a cursor that does not advance would list the same page for good)
+      if (JSON.stringify(page.cursor) === JSON.stringify(cursor)) fail(`the listing of ${c} answered page ${n}'s own cursor (${JSON.stringify(cursor)}) as the next: it cannot end`)
       cursor = page.cursor
     }
   }

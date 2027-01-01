@@ -2934,7 +2934,24 @@ Golem's own scan does (`scripts/oplog-read.mjs`, still checked in the
 setup part); Golem's on-disk layout is its own and can change without a
 word, so the look no longer depends on it. A look that cannot see the
 agents fails rather than finding nothing: both components must resolve,
-and every page must be answered. The look fails
+and every page must be answered. A page has no wall bound: the look is
+judged by its progress (ticket 490, decision 1085). It prints a line on
+stderr for each page answered (`# run-agents: <component>: page <n>
+answered, <k> agents so far, in <s> s`) and nothing while a page is
+awaited. Each look runs under `scripts/progress.mjs` at the hang guard,
+in `test.sh` and in `scripts/seen.sh`.
+
+- A page never answered leaves the look silent, so it fails as hung at
+  the deadline.
+- A slow page that is answered passes. At Golem's memory limit a page
+  of 500 took about 10 s and the last page 24 to 89 s, unexplained
+  (G60). The 30 s bound a page had before failed the pool part's look
+  on main.
+- A page that answers its own cursor as the next fails at once.
+
+`scripts/run-agents-check.mjs --mutants` (setup part) checks this
+against a fake listing, with mutants `page-bound`, `silent-pages`,
+`heartbeat` and `cursor-unchecked`. The look fails
 unless it finds agents the run made, among them those `test.sh` names
 as made by the run (a counter of this component and a relay of the
 other); before, a look that saw nothing read as "deleted: 0; left: 0"

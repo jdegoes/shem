@@ -195,6 +195,9 @@ if part setup; then
   # a check's bound net of Golem's creation of its own agents only, never of others' (ticket 467, scripts/creations.mjs;
   # mutants count-all, no-net, since-last, sum-not-union, say-any, never-shows-waits)
   node scripts/creations-check.mjs --mutants || exit 1
+  # the run's look at its agents judged by progress, a line per page answered under the hang guard, never by a bound
+  # on a page (ticket 490, scripts/run-agents.mjs; mutants page-bound, silent-pages, heartbeat, cursor-unchecked)
+  node scripts/run-agents-check.mjs --mutants || exit 1
   # an own await of a promise whose release has begun never starts, a failed completion included (decision 707)
   node scripts/own-release-check.mjs --mutants || exit 1
   # a started function call's inbox takes its writer for lost exactly at the mid-call bound, never unarmed or sooner
@@ -302,8 +305,10 @@ run=$(date +%s)
 # decision 566): deploy it, make agents on it, then build and deploy the current code; scripts/old-agents.mjs checks
 # them at the end
 # the agents this run makes are looked at at its end (scripts/run-agents.mjs), never deleted: the server is this run's
-# own, thrown away with its data by golem-server.mjs (ticket 322: a sweep of 632 deletes ran silent past the hang guard)
-node scripts/run-agents.mjs snapshot "$D/golem-temp/agents-before.json"
+# own, thrown away with its data by golem-server.mjs (ticket 322: a sweep of 632 deletes ran silent past the hang guard).
+# Each look is judged by its progress, a line per page answered, under the hang guard, not by a bound on a page (ticket
+# 490: Golem's page time at a run's size is its own and unexplained)
+checked run-agents-snapshot "$HANG_GUARD" node scripts/run-agents.mjs snapshot "$D/golem-temp/agents-before.json"
 # (a build of this app, rewritten by `apply` in a copy of its own, or taken from `prebuilt`, built there already by
 # scripts/parallel.mjs, deployed with its code loaded; `skip`: the agents there left on their revision)
 earlier_deploy() { # prebuilt dir or "", apply script (- for none: the current code), the deploy's output file, deploy flags...
@@ -964,7 +969,7 @@ part soak && { checked soak 5 node scripts/soak.mjs "$run" || fail=1; }
 named=(); part shared && named=("shemgolem:effect-main/ShemCounter(\"arg:{\\\"start\\\":$run}\")" "shemgolem:effect-other/ShemRelay(\"arg:{\\\"run\\\":$run}\")")
 # no agent the run made is of a helper type decision 509 removed (scripts/agent-types.mjs), read from the data
 # directory; and the look sees the run's agents, those named among them, and no sender leaked (run-agents-seen)
-node scripts/run-agents.mjs types "$D/golem-temp/agents-before.json" || fail=1
-if sw=$(node scripts/run-agents.mjs seen "$D/golem-temp/agents-before.json" ${named[@]+"${named[@]}"}); then echo "ok - run-agents-seen: ${sw#\# }"
+checked run-agents-types "$HANG_GUARD" node scripts/run-agents.mjs types "$D/golem-temp/agents-before.json" || fail=1
+if sw=$(checked run-agents-seen "$HANG_GUARD" node scripts/run-agents.mjs seen "$D/golem-temp/agents-before.json" ${named[@]+"${named[@]}"}); then echo "ok - run-agents-seen: ${sw#\# }"
 else echo "not ok - run-agents-seen: ${sw#\# }"; fail=1; fi
 exit $fail

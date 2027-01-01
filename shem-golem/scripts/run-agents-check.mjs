@@ -1,0 +1,148 @@
+// scripts/run-agents.mjs's listing, judged by progress (ticket 490), offline, against a fake of Golem's REST listing
+// (`POST /v1/components/<id>/workers/find`) and a fake `golem` CLI that resolves the component:
+//   - slow-page-answers: a page answered after 31 s, past the 30 s bound a page had before, is listed, and the look
+//     passes: a page's wait has no wall bound of its own;
+//   - page-progress: each page answered says so (`# run-agents: <component>: page <n> answered, <k> agents so far`),
+//     so under scripts/progress.mjs's deadline for silence a listing of many slow pages, each answered within the
+//     deadline, passes, though the whole takes longer than the deadline;
+//   - unanswered-fails: a page never answered fails the look under that deadline, hung, at the deadline and not after:
+//     a server that answers nothing is a failure, never waited on;
+//   - cursor-stuck: a page that answers its own cursor as the next fails at once, naming it;
+//   - refused: a page answered 500 fails, naming the page.
+// Mutants (--mutants), each must fail: page-bound (a 30 s bound on a page again), silent-pages (no line per page),
+// heartbeat (a line said while a page is awaited, which would hide a hang), cursor-unchecked (a cursor that does not
+// advance, listed on).
+//   node scripts/run-agents-check.mjs [--mutants]
+import { spawn } from "node:child_process"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+const SRC = readFileSync(new URL("./run-agents.mjs", import.meta.url), "utf8")
+const PROGRESS = new URL("./progress.mjs", import.meta.url).pathname
+const here = (f) => JSON.stringify(new URL(f, import.meta.url).href)
+const COMPONENT = "c-490"
+// (HANG: not a bound on the look, whose laws these cases check, but each case's own end: a look still running then
+// never ends, as with the heartbeat mutant, and the case says so rather than hang)
+const HANG = 60_000
+// (the deadline for silence the cases run under, in minutes: 6 s, a page's delay here half of it, or never)
+const SILENCE_MIN = 0.1
+
+/** A fake listing: `pages[i]` is `{ delay, n, cursor }` (ms before it answers, agents on it, the cursor it answers, or
+ *  `"own"` for the one it was asked with), `{ never: true }`, or `{ status }`. Resolves to `{ url, close, asked }`. */
+const fake = (pages) => new Promise((resolve) => {
+  const asked = []
+  let first = 0
+  const server = createServer((req, res) => {
+    let body = ""
+    req.on("data", (c) => { body += c })
+    req.on("end", () => {
+      const cursor = JSON.parse(body || "{}").cursor
+      const i = cursor === undefined ? 0 : Number(cursor.page)
+      asked.push(i)
+      const p = pages[Math.min(i, pages.length - 1)]
+      if (p.never) return
+      setTimeout(() => {
+        if (p.status !== undefined) { res.writeHead(p.status); res.end("refused"); return }
+        const workers = Array.from({ length: p.n }, () => ({ agentId: { agentId: `ShemCounter("a-${first++}")` } }))
+        const next = p.cursor === "own" ? cursor : p.cursor === undefined ? undefined : { page: p.cursor }
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ workers, ...(next === undefined ? {} : { cursor: next }) }))
+      }, p.delay ?? 0)
+    })
+  })
+  server.listen(0, "127.0.0.1", () => resolve({ url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections?.(); server.close() }, asked }))
+})
+
+/** Runs the look (`src`) in snapshot mode against `pages`, under the deadline for silence if `silence`; resolves to
+ *  `{ code, out, err, ms, asked }`, or `{ hung: true }` if it has not ended by HANG. */
+const look = async (src, pages, silence) => {
+  const dir = mkdtempSync(join(tmpdir(), "run-agents-check-"))
+  const f = await fake(pages)
+  try {
+    const script = join(dir, "run-agents.mjs")
+    writeFileSync(script, src.replace('"./env.mjs"', here("./env.mjs")).replace('"./agent-types.mjs"', here("./agent-types.mjs")))
+    const golem = join(dir, "golem")
+    writeFileSync(golem, `#!/bin/sh\necho "Selected app: fake"\necho '{"componentId":"${COMPONENT}"}'\n`)
+    chmodSync(golem, 0o755)
+    const cmd = silence ? [PROGRESS, "run-agents-snapshot", String(SILENCE_MIN), "--", process.execPath, script] : [script]
+    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, SHEM_GOLEM_API_URL: f.url, SHEM_GOLEM_COMPONENTS: "fake:main" }
+    delete env.SHEM_GOLEM_PROGRESS
+    delete env.SHEM_GOLEM_HTTP
+    const t = Date.now()
+    const child = spawn(process.execPath, [...cmd, "snapshot", join(dir, "before.json")], { env, stdio: ["ignore", "pipe", "pipe"], detached: true })
+    let out = "", err = ""
+    child.stdout.on("data", (c) => { out += c })
+    child.stderr.on("data", (c) => { err += c })
+    let hang
+    const r = await Promise.race([
+      new Promise((res) => child.on("close", (code) => res({ code, out, err, ms: Date.now() - t, asked: f.asked }))),
+      new Promise((res) => { hang = setTimeout(() => res({ hung: true, out, err }), HANG) }),
+    ])
+    clearTimeout(hang)
+    if (r.hung) try { process.kill(-child.pid, "SIGKILL") } catch {}
+    return r
+  } finally { f.close(); rmSync(dir, { recursive: true, force: true }) }
+}
+
+const pageLines = (err) => err.split("\n").filter((l) => /^# run-agents: c-490: page \d+ answered, \d+ agents so far, in \d+\.\d s$/.test(l))
+const said = (r) => `exit ${r.code}${r.hung ? " (still running)" : ""}; stdout ${JSON.stringify(r.out.slice(-300))}; stderr ${JSON.stringify(r.err.slice(-300))}`
+
+const check = async (src) => {
+  const cases = {
+    "slow-page-answers": async () => {
+      const r = await look(src, [{ n: 500, cursor: 1 }, { n: 500, cursor: 2 }, { delay: 31_000, n: 7 }])
+      if (r.hung || r.code !== 0 || !r.out.includes("# agents before the run: 1007")) return `a page answered after 31 s: ${said(r)}`
+      if (pageLines(r.err).length !== 3) return `a page answered after 31 s: ${pageLines(r.err).length} page lines, not 3: ${said(r)}`
+    },
+    "page-progress": async () => {
+      // (the first page at once, so that the look's own start is all that precedes its line, then 4 pages of 3 s each:
+      // 12 s in all, past the 6 s deadline for silence, each page within it)
+      const pages = [{ n: 100, cursor: 1 }, ...[2, 3, 4].map((c) => ({ delay: 3_000, n: 100, cursor: c })), { delay: 3_000, n: 100 }]
+      const r = await look(src, pages, true)
+      if (r.hung || r.code !== 0) return `a page at once, then 4 of 3 s, under a 6 s deadline for silence: ${said(r)}`
+      const lines = pageLines(r.err)
+      if (lines.length !== 5 || !lines[4].includes("page 5 answered, 500 agents so far")) return `5 pages said as ${JSON.stringify(lines)}`
+    },
+    "unanswered-fails": async () => {
+      const r = await look(src, [{ n: 100, cursor: 1 }, { never: true }], true)
+      if (r.hung) return `a page never answered, under a 6 s deadline for silence: still running after ${HANG / 1000} s: ${said(r)}`
+      if (r.code !== 124 || !r.out.includes("not ok - run-agents-snapshot: no progress for 0.1 min")) return `a page never answered: ${said(r)}`
+    },
+    "cursor-stuck": async () => {
+      const r = await look(src, [{ n: 100, cursor: 1 }, { n: 100, cursor: "own" }])
+      if (r.hung || r.code !== 1 || !r.out.includes("answered page 2's own cursor")) return `a page answering its own cursor: ${said(r)}`
+    },
+    "refused": async () => {
+      const r = await look(src, [{ n: 100, cursor: 1 }, { status: 500 }])
+      if (r.hung || r.code !== 1 || !r.out.includes("was refused at page 2: 500")) return `a page refused: ${said(r)}`
+    },
+  }
+  const results = await Promise.all(Object.entries(cases).map(async ([name, f]) => [name, await f()]))
+  return results.filter(([, why]) => why !== undefined).map(([name, why]) => `${name}: ${why}`)
+}
+
+const MUTANTS = {
+  "page-bound": ["body: JSON.stringify({ count: 500, precise: true, ...(cursor ? { cursor } : {}) }) })", "body: JSON.stringify({ count: 500, precise: true, ...(cursor ? { cursor } : {}) }), signal: AbortSignal.timeout(30_000) })"],
+  "silent-pages": ["console.error(`# run-agents: ${c}: page", "void (`# run-agents: ${c}: page"],
+  "heartbeat": ["const t = Date.now()\n      // (no wall bound", "const t = Date.now(); setInterval(() => console.error(\"# run-agents: waiting\"), 500).unref()\n      // (no wall bound"],
+  "cursor-unchecked": ["if (JSON.stringify(page.cursor) === JSON.stringify(cursor)) fail(", "if (false) fail("],
+}
+
+let bad = 0
+const failures = await check(SRC)
+if (failures.length === 0) console.log("ok - run-agents-check: slow-page-answers, page-progress, unanswered-fails, cursor-stuck, refused")
+else { bad++; for (const f of failures) console.log(`not ok - run-agents-check: ${f}`) }
+if (process.argv.includes("--mutants")) {
+  const runs = await Promise.all(Object.entries(MUTANTS).map(async ([name, [from, to]]) => {
+    if (!SRC.includes(from)) return [name, undefined]
+    return [name, await check(SRC.replace(from, to))]
+  }))
+  for (const [name, f] of runs) {
+    if (f === undefined) { bad++; console.log(`not ok - run-agents-check mutant ${name}: its text is not in scripts/run-agents.mjs`) }
+    else if (f.length === 0) { bad++; console.log(`not ok - run-agents-check mutant ${name}: not caught`) }
+    else console.log(`ok - run-agents-check mutant ${name}: caught (${f.map((x) => x.slice(0, 120)).join(" | ")})`)
+  }
+}
+process.exit(bad === 0 ? 0 : 1)
