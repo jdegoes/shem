@@ -4,9 +4,9 @@ title: "Cluster: eight test files judge time bounds with no storage probe, so a 
 state: open
 kind: test
 area: [provider-cluster, tests]
-assignee: unassigned
+assignee: agent-459
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 decisions: [430]
 resolution: null
 closed_by: null
@@ -96,3 +96,18 @@ or not (a liveness failure).
   only when a borrower is waiting as the close's deadline passes; under
   the suite's load that timing is not met. CB1 needs a handshake that
   puts a borrower in that wait, not a time.
+- 2027-01-01: taken by agent-459. ADV67-1 fixed, as ADV66-1 was in
+  ticket 105: a test fault, the check sound otherwise. Its raw requests
+  waited a fixed 3 s for an answer that is a call through SQLite; every
+  recorded failure in `~/.shem-test-failures` is "plain: timeout after
+  3000 ms, 0 bytes", some with the timer firing 5 to 8 s late. The wait
+  now ends at the peer's close or an error, with no timer, inside the
+  check's own 90 s limit.
+  - Fail-first (`/Users/john/.tmp/agent-459/a67/evidence.log`): copies
+    of the built test with the loop blocked 4 s after each request. The
+    old wait failed as recorded ("plain: timeout after 3000 ms, 0 bytes
+    in 4009 ms"), the new one passed.
+  - `test/adversarial67-mutants.mjs`, in Cluster's steps: mutant
+    `url-resolved` (the path resolved against an origin, as before
+    decision 250) is caught ("doubled: answered"), failing exactly
+    ADV67-1, run alone through `ADV67_ONLY`.

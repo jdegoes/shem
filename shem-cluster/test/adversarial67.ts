@@ -28,13 +28,15 @@ process.on("exit", () => rmSync(dir, { recursive: true, force: true }))
 const base = await portBlock(20)
 
 /** What a raw request got: how it ended (`answered`: bytes, then the peer closed; `closed`: closed with none; `error`:
- *  the socket's error; `timeout after 3000 ms`: neither within the wait, whatever came), the bytes and the first 200 of
- *  them (escaped), how long it took, and the reply's status line and body. A check that fails says it whole (`shown`),
- *  so a failure under load can be told from a routing one. */
-interface Outcome { readonly kind: "answered" | "closed" | `error ${string}` | "timeout after 3000 ms"; readonly bytes: number; readonly head: string; readonly ms: number; readonly line: string; readonly body: string }
+ *  the socket's error), the bytes and the first 200 of them (escaped), how long it took, and the reply's status line
+ *  and body. A check that fails says it whole (`shown`), so a failure under load can be told from a routing one. */
+interface Outcome { readonly kind: "answered" | "closed" | `error ${string}`; readonly bytes: number; readonly head: string; readonly ms: number; readonly line: string; readonly body: string }
 const shown = (o: Outcome) => `${o.kind}, ${o.bytes} bytes in ${o.ms} ms: ${o.head}`
-/** A raw request: what it got (`Outcome`). */
-const raw = (port: number, text: string) => Effect.promise(() => new Promise<Outcome>((resolve) => {
+/** A raw request: what it got (`Outcome`), once the peer closes (each request says `Connection: close`) or errs. It has
+ *  no timer of its own: the answer is a call through the runner's SQLite storage, and a fixed 3 s wait (before ticket
+ *  457) failed whenever load stretched it, 0 bytes come, as ADV66-1's did (ticket 105). A request never answered is
+ *  the check's own limit's to end; the socket is destroyed when the wait is interrupted. */
+const raw = (port: number, text: string) => Effect.callback<Outcome>((resume) => {
   const started = Date.now()
   const s = connect(port, "127.0.0.1", () => s.write(text))
   let out = "", done = false
@@ -42,13 +44,13 @@ const raw = (port: number, text: string) => Effect.promise(() => new Promise<Out
     if (done) return
     done = true
     const [head = "", body = ""] = out.split("\r\n\r\n")
-    resolve({ kind, bytes: Buffer.byteLength(out), head: JSON.stringify(out.slice(0, 200)), ms: Date.now() - started, line: head.split("\r\n")[0] ?? "", body: body.trim() })
+    resume(Effect.succeed({ kind, bytes: Buffer.byteLength(out), head: JSON.stringify(out.slice(0, 200)), ms: Date.now() - started, line: head.split("\r\n")[0] ?? "", body: body.trim() }))
   }
   s.on("data", (d) => { out += String(d) })
   s.on("close", () => end(out === "" ? "closed" : "answered"))
   s.on("error", (e) => end(`error ${e.message}`))
-  setTimeout(() => { end("timeout after 3000 ms"); s.destroy() }, 3000)
-}))
+  return Effect.sync(() => { done = true; s.destroy() })
+})
 const post = (port: number, target: string) => raw(port, `POST ${target} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
 
 // ---------------------------------------------------------------- ADV67-1
@@ -103,7 +105,8 @@ const adv2 = check("ADV67-2 elements piped into a call re-attached by receipt re
   assert.deepEqual({ memory, cluster }, { memory: 3, cluster: 3 })
 }) as never)
 
+// (`ADV67_ONLY=ADV67-1`: that check alone, so a mutant batch's run is not judged on the other's load, ticket 457)
+const only = process.env.ADV67_ONLY
 Effect.runPromise(Effect.gen(function* () {
-  yield* adv1
-  yield* adv2
+  for (const [id, c] of [["ADV67-1", adv1], ["ADV67-2", adv2]] as const) if (only === undefined || only === id) yield* c
 }) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })
