@@ -328,3 +328,19 @@ or not (a liveness failure).
   same row, set past the lease, is taken. The new mutant
   `take-before-lapse` (the time clause made `< 0`) fails exactly LO26
   ("within its lease"). lock-ops' manifest count is now 26.
+- 2027-01-01: store-busy SB-4 fixed: its control was wrong, not the
+  code. Its first acquire's answer had to be the shard, but an acquire
+  answers what its commit took within half an interval, and the rest
+  at the next acquire. full443-f2's `[]` was a commit that the loaded
+  process stretched past that. The control now asks until the runner
+  holds the shard (`heldBy`, as lock-ops' `heldByR`). In the
+  fail-first, another process held the file's write lock for 1.5 s as
+  the control's first acquire ran. The old control failed 3 of 3 in the
+  suite's words (`[]` for `default:1`), and the new one passed 3 of 3.
+  SB-4 had no mutant. New `store-busy-mutants.mjs` has one,
+  `write-never-lapses` (a waiting write never lapses). It first failed
+  SB-4 on the control about the write of no shard, which landed once
+  the lock was let go, so the claim is now judged first. The mutant
+  then fails exactly SB-4 on the claim it breaks, the wait's bound
+  ("past the lease and one back-off": the fenced writes were refused
+  9 s after the lock was taken, only as they landed).

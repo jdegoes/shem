@@ -133,6 +133,19 @@ const sb2 = check("SB-2 a fenced write that waited behind another process's lock
 })))
 
 const LEASE = 6_000
+/** `shard`'s lock holder in `file`, as another process reads it; none if no row. */
+const lockOf = (file: string, shard: string) => { const db = new DatabaseSync(file); try { db.exec("pragma busy_timeout = 5000"); return (db.prepare("select address from cluster_locks where shard_id = ?").get(shard) as { address?: string } | undefined)?.address } finally { db.close() } }
+/** `rs` asked for `shard` as `runner` until the runner holds it: an answer that took it, or its lock row. An acquire
+ *  answers what its commit took within half an interval, the rest at the next acquire, as Effect Cluster asks each
+ *  interval, so one answer alone missed a commit a loaded process stretched past it (SB-4's control, ticket 457, as
+ *  lock-ops's `heldByR`). Each acquire waits on its own commit, no sleep between; the check's limit ends a wait that
+ *  never succeeds. */
+const heldBy = (rs: RunnerStorage.RunnerStorage["Service"], file: string, shard: ShardId.ShardId, runner: string) => Effect.gen(function* () {
+  for (;;) {
+    const took = (yield* rs.acquire({ host: "localhost", port: 1 } as never, [shard])).map(String)
+    if (took.includes(String(shard)) || lockOf(file, String(shard)) === runner) return
+  }
+})
 type FencingOf = { readonly take: (shard: string, runner: string, dead: boolean) => Effect.Effect<number | undefined>; readonly store: (entity: string, shard: string, token: number, runner: string) => ShemProvider.Store["Service"] }
 const sb4 = check("SB-4 a fenced write behind another process's lock held past the lease fails Fenced within the lease, and a write of no shard Stalled at the lease, landing nothing", Effect.scoped(Effect.gen(function* () {
   const file = join(dir, "sb4.db")
@@ -147,7 +160,8 @@ const sb4 = check("SB-4 a fenced write behind another process's lock held past t
   const rs = Context.get(ctx, RunnerStorage.RunnerStorage)
   const store = Context.get(ctx, ShemProvider.Store)
   const fencing = (store as unknown as { readonly [k: symbol]: FencingOf })[Symbol.for("shem/cluster/fence")]!
-  assert.deepEqual((yield* rs.acquire({ host: "localhost", port: 1 } as never, [ShardId.make("default", 1)])).map(String), ["default:1"])
+  // (the control: R holds the shard, as its acquires answered it or its lock row shows)
+  yield* heldBy(rs, file, ShardId.make("default", 1), R)
   const gen = yield* fencing.take("default:1", R, false)
   assert.ok(typeof gen === "number" && gen > 0)
   const fenced = fencing.store("sb4/e", "default:1", gen, R)
@@ -162,9 +176,12 @@ const sb4 = check("SB-4 a fenced write behind another process's lock held past t
   assert.equal(store.load("sb4/x"), undefined, "the control: the store reads its waiting writes")
   const exits = yield* Fiber.awaitAll(writes)
   const refusedAt = performance.now() - held
-  assert.equal(plain.pollUnsafe(), undefined, "the control: the lock was still held when the fenced writes were refused")
+  // (the claim first, the wait's bound: a fenced write that waited on past the lease, refused only as it landed once
+  // the lock was let go, is judged by it, where the control after it, on the write of no shard, named only that
+  // write's landing, ticket 457)
   for (const exit of exits) assert.ok(Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof ShemCluster.Fenced, `a write waiting past the lease ended ${String(exit)}, not refused as fenced`)
   assert.ok(refusedAt <= LEASE + 50, `the fenced writes were refused ${Math.round(refusedAt)} ms after the lock was taken, past the lease and one back-off`)
+  assert.equal(plain.pollUnsafe(), undefined, "the control: the lock was still held when the fenced writes were refused")
   // (the store reads what it holds again: the refused writes are gone from what it will hold)
   assert.equal(store.load("sb4/x"), "1")
   assert.equal(store.load("sb4/y"), undefined)
