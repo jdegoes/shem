@@ -1,15 +1,15 @@
 ---
 id: 499
 title: "Cluster: ticket27 sometimes ends a call interrupted whose run was on a runner still alive"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster, tests]
-assignee: unassigned
+assignee: agent-459
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1084]
+resolution: fixed (the check)
+closed_by: agent-459
 ---
 
 ## Problem
@@ -47,3 +47,32 @@ why interruption is a correct answer there.
 ## Log
 
 - 2027-01-01: filed by agent-459 from ticket 477.
+- 2027-01-01: the check was wrong, not the code. Effect Cluster's
+  assignment (`HashRing.getShards`) caps each runner's share at the
+  shards over the runners, so when r1 or r2 of three leaves, the cap
+  rises and a few shards move between the two that stay. Over 40
+  kills of port blocks from 20000, 0 to 11 of the survivors' 200
+  shards moved, 5.5 on average. In the traced run, `a4`'s actor was on
+  r0 and its function's run 0 on r0 (elements 1 to 3 heard). The
+  function entity then took the actor's end on r1, where its run 1
+  ran, whose elements the actor heard as a later run: interruption,
+  as decision 462 gives for a runner's death.
+  - Fix (decision 1084): ticket27 reads the shards of each call's
+    messages at the kill (`shardsNaming`, `ticket27-diagnose.ts`) and
+    the shards that move between the runners that stay (`movedAmong`,
+    `shards.ts`, the same ring `shardsShared` waits on). It accepts
+    interruption of a call not on the killed runner only where one of
+    its shards moved, and says so. Any other end fails in the old
+    words, with the call's shards and the moves named.
+  - Mutant (`test/ticket27-mutants.mjs`, new, in `test:steps`):
+    `run-again-every-element`, a run numbering each element as a later
+    run, fails exactly ticket 27's liveness ("ended interrupted (its
+    shards").
+  - Fail-first (`/Users/john/.tmp/agent-459/t499/batch-ff.out`, each
+    run's output beside it): ticket27 run 20 times under Cluster's
+    lock, each run judged by the new control and by the old one from
+    the same output. The old control failed 3 of 20 (`Fwd a1.relay`
+    twice, `Fwd a5.relay` once, each interrupted); the new one failed
+    none. Each of the 3 had a shard that moved between the runners that
+    stayed as the killed one left (for example `default:165` from r0 to
+    r1 as r2 left), the interruption the new control accepts.

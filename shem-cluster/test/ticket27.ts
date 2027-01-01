@@ -32,9 +32,9 @@ import * as Ch from "effect/Channel"
 import { Actor, Fn } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { COUNT, Fwd, fwd, Stream, stream } from "./ticket27-app.js"
-import { DEADLINE, diagnose, type Heard, watch } from "./ticket27-diagnose.js"
+import { DEADLINE, diagnose, type Heard, shardsNaming, watch } from "./ticket27-diagnose.js"
 import { portBlock } from "./ports.js"
-import { shardsShared } from "./shards.js"
+import { movedAmong, shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
 import { atKill, type AtKill, logAnswers } from "./ticket27-answers.js"
 import { forwardedSafety } from "./forwarded-safety.js"
@@ -67,8 +67,11 @@ const body = Effect.gen(function* () {
   const ctx = yield* Layer.buildWithScope((stream as Layer.Layer<any, never, any>).pipe(Layer.provideMerge(Layer.succeedContext(hosted as never))) as never, scope)
   yield* shardsShared(sqlite, [0, 1, 2].map((i) => `localhost:${base + i}`), () => gauge.gate(90_000, K_SHARE))   // (the three runners share the shards)
   const fibers: Array<Fiber.Fiber<void>> = []
+  // (what names each call in the file's messages)
+  const naming = new Map<string, ReadonlyArray<string>>()
   const listen = (what: string, needles: ReadonlyArray<string>, call: Ch.Channel<string, unknown, string, unknown, unknown, unknown, any>) => {
     const h: Heard = { what, elements: [] }
+    naming.set(what, needles)
     heard.push(h)
     watch(h, needles, sqlite, children, () => gauge.gate(DEADLINE, K_CALL))
     fibers.push(Effect.runFork(Effect.provide(Effect.flatMap(Effect.exit(within(Ch.runForEach(call as never, (e: string) => Effect.sync(() => { h.elements.push(e) })), () => gauge.gate(120_000, K_CALL))),
@@ -106,6 +109,15 @@ const body = Effect.gen(function* () {
   yield* Effect.promise(() => new Promise<void>((r) => { if (dead.exitCode !== null || dead.signalCode !== null) r(); else dead.once("exit", () => r()) }))
   account = atKill(sqlite, victim.name, killedAt)
   console.log(`# ${account.summary}`)
+  // (the shards each call's actor and function live on, read while every call runs: a run again keeps its entity, so
+  // its shard; and the shards that move between the runners that stay, as the runner killed leaves the assignment,
+  // ticket 499: a call whose shard moves is stopped where it ran and runs again, and its caller, having heard the
+  // first run, hears interruption, as for a runner's death)
+  const runners = [0, 1, 2].map((i) => `localhost:${base + i}`)
+  const victimAddress = `localhost:${base + 1 + children.indexOf(victim)}`
+  const moves = movedAmong(runners, victimAddress)
+  const shardsOf = new Map([...naming].map(([what, needles]) => [what, shardsNaming(sqlite, needles)]))
+  const movedOf = (what: string) => [...shardsOf.get(what) ?? []].filter((s) => moves.has(s))
   for (const f of fibers) yield* Fiber.await(f)
   // (too sparse for a verdict: more of the same calls, no kill, while it is and under its cap, ticket 313)
   yield* extendWhileSparse(gauge, (n) => Effect.gen(function* () { const from = fibers.length; issue(`xc${n}-`, `xa${n}-`); for (const f of fibers.slice(from)) yield* Fiber.await(f) }))
@@ -118,8 +130,14 @@ const body = Effect.gen(function* () {
   // (safety, over what was heard, is checked after the run, whatever it did: `runsSafety`; here, its liveness)
   for (const h of heard) if (unanswered(h.end)) wrong.push(`${h.what} was not answered: ${h.end ?? "no end"}`)
   assert.deepEqual(wrong, [], wrong.join("\n"))
-  // (the control: the calls the killed runner was running were run again, or heard interruption; the rest ended well)
-  for (const h of heard) if (!cut.includes(h.what)) assert.ok(h.end?.startsWith("result "), `${h.what}, not on ${victim.name}, ended ${h.end}`)
+  // (the control: the calls the killed runner was running were run again, or heard interruption; the rest ended well,
+  // or heard interruption where a shard of theirs moved between the runners that stayed, ticket 499)
+  const named = (s: string) => { const m = moves.get(s)!; return `${s} from ${m.from} to ${m.to}` }
+  for (const h of heard) if (!cut.includes(h.what) && !h.end?.startsWith("result ")) {
+    const moved = movedOf(h.what)
+    if (h.end === "interrupted" && moved.length > 0) { console.log(`# ${h.what}, not on ${victim.name}, heard interruption: its shard ${moved.map(named).join(", ")} moved as ${victim.name} left`); continue }
+    assert.fail(`${h.what}, not on ${victim.name}, ended ${h.end} (its shards ${[...shardsOf.get(h.what) ?? []].join(", ") || "none read"}; ${moves.size} shard(s) moved between the runners that stayed${moved.length > 0 ? `, ${moved.map(named).join(", ")} of them` : ", none of them"})`)
+  }
 }) as unknown as Effect.Effect<void, unknown, never>
 
 const exit = await Effect.runPromise(Effect.exit(within(body, () => gauge.gate(180_000, K_ALL))))

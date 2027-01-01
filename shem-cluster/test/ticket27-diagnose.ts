@@ -34,6 +34,23 @@ const connects = new Map<string, { tried: number; failed: number; opened: number
 
 const cut = (s: unknown, n = 400) => { const t = String(s); return t.length > n ? `${t.slice(0, n)}...` : t }
 
+/** The shards of the messages naming a call (`needles`, as `diagnose` matches them: its actor's, its function
+ *  entity's), read from the file: where its actor and its function's runs live (ticket 499). */
+export const shardsNaming = (sqlite: string, needles: ReadonlyArray<string>): ReadonlySet<string> => {
+  const db = new DatabaseSync(sqlite, { readOnly: true })
+  try {
+    db.exec("pragma busy_timeout = 5000")
+    const s = db.prepare("select shard_id, entity_id, message_id, payload from cluster_messages")
+    s.setReadBigInts(true)
+    const out = new Set<string>()
+    for (const m of s.all() as Array<Record<string, unknown>>) {
+      const text = `${m.entity_id} ${m.message_id} ${m.payload}`
+      if (needles.some((n) => text.includes(n) || text.includes(JSON.stringify(n).slice(1, -1)))) out.add(String(m.shard_id))
+    }
+    return out
+  } finally { db.close() }
+}
+
 /** `needles`: strings naming the call (an actor's `arg:{"k":"e0"}`, a call's handle). */
 export const diagnose = (sqlite: string, needles: ReadonlyArray<string>, logs: ReadonlyArray<{ readonly name: string; readonly log: string }>): string => {
   const out: Array<string> = []

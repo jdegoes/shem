@@ -57,6 +57,18 @@ const assignment = (runners: ReadonlyArray<string>, shards: number): Map<string,
   return new Map(to.map((a, i) => [`default:${i + 1}`, `${a.host}:${a.port}`]))
 }
 
+/** The shards (`default:<n>`) that move between runners that stay when `gone` leaves `runners`: each held by one of
+ *  them before and given to another after, by the assignment each runner computes (Effect Cluster's hash ring, whose
+ *  cap on each runner's share rises as a runner leaves, so a few shards move between the rest, ticket 499), with where
+ *  each moves from and to. */
+export const movedAmong = (runners: ReadonlyArray<string>, gone: string, shards = 300): Map<string, { readonly from: string; readonly to: string }> => {
+  const before = assignment(runners, shards)
+  const after = assignment(runners.filter((r) => r !== gone), shards)
+  const moved = new Map<string, { readonly from: string; readonly to: string }>()
+  for (const [s, from] of before) { const to = after.get(s)!; if (from !== gone && to !== from) moved.set(s, { from, to }) }
+  return moved
+}
+
 /** Once every one of the `shards` (300, Effect Cluster's default) is held by the runner among `runners` the
  *  assignment gives it; fails, naming what each holds and, for each holding none, why (`runnerState`), after `ms` (a number, or read as time goes on: the tests derive
  *  it from their storage's latency, `gates.ts`). */
