@@ -41,11 +41,13 @@ this machine, whatever the load Shem puts on it: every HTTP call pays
 one agent creation. The cap alone does not explain ticket 289's shared
 part: it made only two or three agents a minute while each took 12 to
 17 s, so there each creation was slow, not queued behind hundreds.
-Measured: on a busier disk the cap fell to 15 a second and a lone
-request's p95 to 672 ms. In 289's run the server held about 2,500
-databases open while other suites slowed its syncs. Inference, not
-verified: each creation's setup waited behind those databases' I/O on
-the same locks.
+289's single 12 to 17 s creations are unexplained. The measured
+counterpoint: held databases alone do not slow a creation, since a
+lone one stayed at 77 ms with 16,820 SQLite files open, more than
+289's server held. That the busy disk slowed each creation (other
+suites shared it; on a busier disk the cap fell to 15 a second) is a
+hypothesis, not tested. Diagnosing it is Golem's: Shem runs no load
+experiment to settle it.
 
 Golem's own fault: the router must be an ephemeral agent per request
 (decision 414), and the time and the held files are in Golem's agent

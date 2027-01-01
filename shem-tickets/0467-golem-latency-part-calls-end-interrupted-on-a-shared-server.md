@@ -138,11 +138,11 @@ So the cause is Golem's: it creates agents as if through one queue, near
 one agent creation under decision 414, so Shem-on-Golem's HTTP
 throughput is capped near 40 calls a second by this bug. The cap is not
 by itself 289's 12 to 17 s creates: that run made two or three agents a
-minute, each slow, not queued. The same locks are the link (inference):
-on a busy disk the cap fell to 15 a second, and 289's server held about
-2,500 databases open while other suites slowed its syncs, so each
-creation waited behind their I/O. G78 is updated with both findings (not
-sent), and ticket 492 is the TODO, with no emulation.
+minute, each slow, not queued, and they are unexplained. cg1 is the
+counterpoint to blaming the open databases: a lone creation stayed at 77
+ms with 16,820 SQLite files open. That the busy disk slowed each one is
+a hypothesis, not tested, and Golem's to diagnose. G78 is updated with
+both findings (not sent), and ticket 492 is the TODO, with no emulation.
 
 What remains here is the test side: whether the shared and latency
 parts' checks judge by wall bounds that this cap cannot meet. Where
@@ -168,3 +168,8 @@ they do, they are to judge by progress, as gates-derive's GD3 does
   by itself give 289's 12 to 17 s creates, which came two or three a
   minute, each slow; the link through SQLite's locks and the busy disk
   is inference. Ticket 492 and G78 corrected the same way.
+- 2027-01-01: at the coordinator's ruling, 289's single 12 to 17 s
+  creations are stated as unexplained, cg1 as the counterpoint to the
+  open-databases inference, and the disk-load hypothesis as untested,
+  here, in ticket 492 and in G78. No load experiment: that is Golem's
+  to diagnose.
