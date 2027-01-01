@@ -228,6 +228,9 @@ export interface WalkOptions {
   readonly dev?: StartOptions
   /** Runs before the console's page loads, in every page of the walk's session (a test plants a fault here). */
   readonly initScript?: string
+  /** Holds the page's clock (Date.now, new Date) at this time from before it loads, with Playwright's clock; timers
+   *  keep running. A test moves it with `page.clock.setFixedTime`, so an age the page shows is exact (ticket 467). */
+  readonly fixedTime?: number
   readonly servers?: Servers
 }
 
@@ -238,6 +241,7 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   await context.addInitScript(TRACK)
   if (options.initScript !== undefined) await context.addInitScript(options.initScript)
+  if (options.fixedTime !== undefined) await context.clock.setFixedTime(options.fixedTime)
   const page = await context.newPage()
   const errors: Array<string> = [], writes: Array<string> = []
   page.on("pageerror", (e) => errors.push(e.message))

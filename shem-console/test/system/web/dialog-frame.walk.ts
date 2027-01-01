@@ -2,8 +2,8 @@
 // assertions (walk.ts) and axe on the open dialog. Today's write the web opens is New actor (`c` on a type's list), an
 // invoke: on a local connection it is confirmed by its button, on production by its type typed (decision 1152). It is
 // sent once, and Shem's answer said in the frame (its argument is `{}` until #359's field).
-// The focus trap: the modal dialog keeps Tab inside it. The stale refresh: a clock moved 31 s on (an init script)
-// puts `⚠ as of 31 s ago` on the frame, and `R` reads again, ending it and keeping what was typed. A 501: behind
+// The focus trap: the modal dialog keeps Tab inside it. The stale refresh: the page's clock, held, moved 31 s on puts
+// exactly `⚠ as of 31 s ago` on the frame (ticket 467), and `R` reads again, ending it and keeping what was typed. A 501: behind
 // #331's capability stub the create answers 501 with its instead, said as unsupported, not refused, and the action
 // stays off on that connection when the dialog opens again. Copy as command (`y`): the clipboard holds the printed
 // command. The typed count and the typed version have no write the web opens yet (bulk, rollback): the unit suite
@@ -28,9 +28,6 @@ beforeAll(async () => {
   stubbed = await startWebConsole({ url: stub.url, token: servers.dev.token })
 }, 180_000)
 afterAll(async () => { await stubbed?.stop(); await stub?.close(); await prod?.stop(); await servers?.stop() }, 60_000)
-
-/** The clock moved on by `window.__skew` ms: what the frame's age and the read again both read. */
-const SKEW = `(() => { const real = Date.now.bind(Date); Date.now = () => real() + (window.__skew ?? 0) })()`
 
 /** Shem's answer to a create, as the frame says it: done, or its error (the argument `{}` until #359). */
 const ANSWERED = /^(✓ ok: \{"key":"create:|✗ error: )/
@@ -114,7 +111,9 @@ describe("the dialog frame, keyboard only", () => {
   }, 180_000)
 
   it("production: the type typed confirms; nothing is sent before it matches; the stale note, and R keeps what was typed", async () => {
-    const w = await startWalk({ servers: on(prod), initScript: SKEW })
+    // (the page's clock is held at t0 from before it loads, so the view reads at t0: its age is the clock's move alone)
+    const t0 = Date.now()
+    const w = await startWalk({ servers: on(prod), fixedTime: t0 })
     try {
       await openCreate(w, "cart")
       await w.axe("the dialog frame, production")
@@ -125,9 +124,9 @@ describe("the dialog frame, keyboard only", () => {
       await w.press("Enter")
       assert.deepStrictEqual(await posts(w), [], "a word not yet typed sends nothing")
       // (the clock 31 s on: the view is stale; R, from the run button, reads again and keeps the word typed so far)
-      await w.page.evaluate(() => { (window as unknown as { __skew: number }).__skew = 31_000 })
+      await w.page.clock.setFixedTime(t0 + 31_000)
       await part(w.page, "stale").waitFor()
-      assert.match(await part(w.page, "stale").innerText(), /⚠ as of 3\d s ago/)
+      assert.include(await part(w.page, "stale").innerText(), copy.dialogFrame.stale(copy.dialogFrame.age(31_000)))
       await w.page.locator('dialog.dlg button:has-text("Close")').focus()
       await w.press("R")
       await part(w.page, "stale").waitFor({ state: "detached" })
