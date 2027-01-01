@@ -1,14 +1,14 @@
 ---
 id: 167
 title: "Cluster: pre-read's PR4 is silent past its 3 s deadline when commits are slow, so the suite reports it hung"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster, tests]
-assignee: unassigned
+assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-26
-updated: 2026-12-28
-decisions: [867]
-resolution: null
+updated: 2027-01-01
+decisions: [867, 1097]
+resolution: fixed
 closed_by: null
 ---
 
@@ -77,3 +77,23 @@ Keep its mutant `file-stale-state` caught in its own words.
 - 2026-12-28: listed on Cluster's known-fail list until this ticket is
   fixed, by their words only (decision 867): pre-read's hang. Any other
   failure of those files holds a verdict.
+- 2027-01-01: the kept output of the agent's full runs (12-30 to 12-31,
+  `t127/rows/l456` to `l488`) shows the same way each time: PR1 to PR3
+  pass, then "HUNG: pre-read printed nothing for 6 s" (up to 9 s,
+  deadline 3 s), its longest silence 9.8 to 12.0 s, in PR4. It is not
+  blocked: with every statement on the provider's connection slowed
+  20 ms from PR4 on (a test hook), main's PR4 passes after a silence of
+  9.8 s, past the 3 s deadline, as in the suite.
+- 2027-01-01: fixed (decision 1097), by the plan's first option. PR4
+  says each step as it makes it: the file opened and migrated, the
+  second connection opened, and for each of its 21 states its write,
+  the plain read, Effect Cluster's read, its write again and the
+  storage's read (`# PR4 state k of 21: ...`), each with its time, and
+  at its end the median and longest step. Slowed 20 ms a statement, its
+  longest silence is 768 ms (from 9.8 s). Alone, 107 steps, median 0 ms,
+  longest 209 ms. The mutant `file-stale-state` is re-anchored on the
+  new code and still caught in its own words, exactly PR4. The commit
+  rate on a contended disk is now in every run's output (its steps'
+  times); the full run on main records it. The known-fail list's
+  pre-read entry (`/Users/john/.tmp/t141-tools/cluster-known-fail.txt`)
+  is another agent's tool, left to its owner to drop.

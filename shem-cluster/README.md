@@ -1135,7 +1135,10 @@ puts them on a file and PR3 catches it). On a file, as the provider
 runs it (WAL, synced commits), both reads see the rows another
 connection committed, as another process's would be, and agree, over
 21 states, each one transaction (PR4; the mutant `file-stale-state`
-asks the storage after no rows were committed and PR4 catches it). The
+asks the storage after no rows were committed and PR4 catches it). PR4
+says each step as it makes it, each a commit or a read, with its time,
+so its silence is one commit's stall, not its 21 states' length on a
+slow disk (ticket 167, decision 1097). The
 file store itself, its WAL, syncs, lock and turn, is checked by
 `sqlite-one-writer`, `synchronous`, `lock-ops`, `lock-turn`,
 `store-busy` and `group-commit`. After an

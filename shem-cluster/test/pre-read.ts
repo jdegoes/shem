@@ -15,7 +15,10 @@
  * - PR3 no disk bounds it: the tables are in memory, written and read through the client's one connection;
  * - PR4 on a file, as the provider runs it (WAL, synced commits), both reads see rows another connection committed, as
  *   another process's would be, and agree: 21 states only, each written in one transaction (about three syncs a
- *   state), so the disk's load cannot make it long.
+ *   state). It says each step it has made, each a commit or a read (`# PR4 ...`, with its time), so its silence is one
+ *   commit's stall, never the length of its 21 states on a slow disk (ticket 167: it printed nothing until its end,
+ *   some 80 commits, and a suite on a contended disk, its commits 214 to 353 ms, heard its silence as a hang past the
+ *   file's 3 s deadline).
  *
  * (Ticket 150: on a file, each state cost about five synced commits of the test's own writes, and the provider's file
  * syncs with `fullfsync`, decision 479; some 10,000 syncs, 15 s alone, ran past the runner's 204 s silence deadline
@@ -129,12 +132,23 @@ const fileStates: Array<State> = [states[0]!, ...classes.filter((_, i) => i % 12
   ...[0, 13, 26, 39].map((i) => ({ messages: [classes[i]!, classes[(i * 37 + 1) % 192]!], shared: true }))]
 const onFile = Effect.gen(function* () {
   const path = join(tempDir(join(tmpdir(), "shem-cluster-pre-read-")), "pre-read.db")
+  // (each step said as it is made, with its time: a silence is one step's stall)
+  let last = performance.now()
+  const times: Array<number> = []
+  const said = (what: string) => Effect.sync(() => {
+    const now = performance.now(), ms = Math.round(now - last)
+    last = now
+    times.push(ms)
+    console.log(`# PR4 ${what} (${ms} ms)`)
+  })
   const ctx = yield* Layer.buildWithScope(Layer.provideMerge(SqlMessageStorage.layerMigrations({}), ShemCluster.sqliteClient(path)), yield* Effect.scope)
+  yield* said("the file opened and migrated")
   const sql = Context.get(ctx, SqlClient.SqlClient)
   const encoded = yield* Effect.provide(SqlMessageStorage.makeEncodedStorage(), Layer.merge(Layer.succeedContext(ctx), NodeCrypto.layerDigest))
   const pre = ShemCluster.preReadForTesting.preReading(encoded, sql)
   const mode = (yield* sql.unsafe<{ readonly journal_mode: string }>("pragma journal_mode"))[0]?.journal_mode
   const db = ShemCluster.writerForTesting(path)
+  yield* said("the second connection opened")
   const now = Date.now()
   // (each state one transaction of the second connection: its rows committed together, as another process commits,
   // begun once the file's lock is free, as the store's own writers wait for it, `whenFreeForTesting`)
@@ -153,18 +167,27 @@ const onFile = Effect.gen(function* () {
   const ids = (rows: ReadonlyArray<{ readonly envelope: unknown }>) => rows.map((r) => JSON.stringify(r)).join(",")
   let found = 0, missed = 0
   const wrong: Array<string> = []
-  for (const st of fileStates) {
+  for (const [k, st] of fileStates.entries()) {
     const label = `${st.shared ? "shared " : ""}[${st.messages.map(name).join(" + ")}]`
+    const at = `state ${k + 1} of ${fileStates.length}`
     yield* put(st)
+    yield* said(`${at}: written`)
     const any = yield* ShemCluster.preReadForTesting.anyUnprocessed(sql, SHARDS, now)
+    yield* said(`${at}: the plain read`)
     const theirs = yield* encoded.unprocessedMessages(SHARDS, now)
+    yield* said(`${at}: Effect Cluster's read`)
     if (any !== (theirs.length > 0)) wrong.push(`${label}: the plain read ${any ? "found" : "missed"}, Effect Cluster's read ${theirs.length}`)
     if (any) found++; else missed++
     yield* put(st)
+    yield* said(`${at}: written again`)
     const ours = yield* pre.unprocessedMessages(SHARDS, now)
+    yield* said(`${at}: the storage's read`)
     if (ids(ours) !== ids(theirs)) wrong.push(`${label}: ours [${ids(ours)}], Effect Cluster's [${ids(theirs)}]`)
   }
   db.close()
+  // (what its steps cost: the commit rate it ran at)
+  const sorted = [...times].sort((a, b) => a - b)
+  console.log(`# PR4 ${times.length} steps: median ${sorted[Math.floor(sorted.length / 2)]} ms, longest ${sorted[sorted.length - 1]} ms`)
   // coverage
   assert.ok(found > 0 && missed > 0, `the control: on the file, ${found} states found, ${missed} not`)
   return { states: fileStates.length, found, missed, wrong, mode }
