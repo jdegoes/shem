@@ -68,14 +68,6 @@ export const copy = {
     },
     body: {
       history: "History is not served here yet: no provider keeps a journal of an actor's turns (S1). Ticket 205 builds this tab.",
-      graph: "The graph of this actor's calls lands with ticket 207.",
-      agent: "The Agent tab is for harness actors, and lands with ticket 207.",
-      timerColumns: ["DUE", "WIRE", "METHOD", "TIMER", "LATE"] as const,
-      noTimers: "No timers are set.",
-      noMode: "It is in no mode.",
-      outboxColumns: ["TO", "WIRE"] as const,
-      noOutbox: "Its outbox holds nothing.",
-      asInspected: "as inspected: each one's times land with ticket 207"
     }
   },
   /** The Invocations tab (ticket 206, guide §4.4): what the actor serves, its receipts, the calls it holds, and one
@@ -115,6 +107,67 @@ export const copy = {
     interruptOffShort: "off · #247",
     nothingToInterrupt: "nothing to interrupt: the invocation shown has ended",
     notAnActor: (who: string) => `${who} is not an actor: there is no History to open`
+  },
+  /** The detail's Modes, Timers, Outbox, Graph and Agent tabs (ticket 207, guide §4.3, §4.5, §4.15). */
+  tabs207: {
+    asInspected: "As inspected: what the actor holds now, read from shem inspect.",
+    modes: {
+      degraded: {
+        definition: (ticket: number) => `Only the mode it is in now, as inspected: Shem serves no type's modes and transitions yet (#${ticket}).`,
+        path: "Its path through past modes comes with the turn journal (#240): only the mode it is in now is known."
+      },
+      chart: "Chart", list: "Path as list",
+      listCaption: (n: number) => `Its path: ${n} ${n === 1 ? "mode" : "modes"} known`,
+      now: (turn: number) => `turn ${turn}, now`,
+      none: "It is in no mode: its type defines none, or it has not entered one.",
+      nested: "within"
+    },
+    timers: {
+      columns: ["DUE", "METHOD", "TIMER", "LATE", ""] as const,
+      none: "No timers are set. A call triggered at a time (shem trigger --at) is listed here until it fires.",
+      cancel: "Cancel",
+      cancelOff: "off: cancelling a timer from the console lands with #216 (shem timers cancel does it now)",
+      cancelOffShort: "off · #216",
+      cannot: "no Cancel",
+      cannotWhy: "A Timer.Sleep, or a wire it schedules itself, has no timer to cancel: only a call triggered at a time does.",
+      cluster: "Cluster's inspect carries no timers yet (#263): this list is empty there whatever is set. shem calls --kind timed lists them."
+    },
+    outbox: {
+      columns: ["TO", "WIRE"] as const,
+      none: "Every wire it sent is delivered: its outbox holds nothing."
+    },
+    graph: {
+      columns: ["NEIGHBOUR", "HOW", "HANDLE"] as const,
+      calls: "calls", serves: "serves", sends: "sends",
+      none: "It holds no call, serves none and has nothing undelivered: no neighbour now.",
+      degraded: (ticket: number) => `Its neighbours now, as inspected: the static graph of its type (Actor.permissions) is not served yet (#${ticket}).`,
+      notAnActor: (who: string) => `${who} is not an actor: there is no detail to open`
+    },
+    agent: {
+      notHarness: "Not a harness actor: the Agent tab shows a harness's transcript (Harness, or Harness.named).",
+      transcript: "Transcript",
+      entries: (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`,
+      roles: { user: "user", assistant: "assistant", tool: "tool", summary: "summary" } as const,
+      toolCall: (name: string) => `tool call ${name}`,
+      failed: "failed",
+      empty: "No exchange has ended yet: an ended prompt's entries are listed here.",
+      running: (n: number) => `${n} ${n === 1 ? "prompt" : "prompts"} running`,
+      runningNote: "A running prompt's entries join the transcript when it ends: its stream comes with richer events (#249).",
+      tools: "Running tool calls",
+      noTools: "none",
+      budget: "Budget",
+      spendOff: (ticket: number) => `Its spend against its budget is not served yet (#${ticket}).`,
+      spendNotServed: (ticket: number) => `not served (#${ticket})`,
+      reading: "reading…",
+      interrupt: "Interrupt",
+      nothing: "nothing to interrupt: no prompt is running"
+    },
+    /** The Interrupt dialog over a running prompt (guide §4.13, §4.15). */
+    dialog: {
+      title: (type: string, key: string) => `Interrupt the prompts running on ${type} ${key}`,
+      prompt: "Prompt", spend: "Spend", tool: "Running tool call", none: "none",
+      note: "Every prompt running on it stops: each ends with what it has so far. It cannot be undone."
+    }
   },
   live: { live: mark("live"), paused: mark("tailPaused") },
   connection: { connecting: mark("connecting"), connected: mark("connected"), lost: mark("lost") },
@@ -177,12 +230,19 @@ export const copy = {
     /** The Invocations tab's (ticket 206): over its invocations, and over the steps of the one shown. */
     invocations: [["j k", "move"], ["enter", "sequence"], ["v", "times"], ["x", "interrupt"]] as const,
     steps: [["j k", "move"], ["enter", "open turn"], ["v", "times"], ["h", "invocations"], ["x", "interrupt"]] as const,
+    /** The detail's tabs of ticket 207. */
+    modes: [["v", "path as list"]] as const,
+    modesList: [["v", "chart"]] as const,
+    timers: [["j k", "move"], ["x", "cancel"]] as const,
+    outbox: [["j k", "move"]] as const,
+    graph: [["j k", "move"], ["enter", "open"]] as const,
+    agent: [["j k", "move"], ["enter", "expand"], ["x", "interrupt"]] as const,
     /** A screen whose only key is back: a version's detail, and a terminal screen that points to the web. */
     back: [["esc", "back"]] as const
   },
   /** The keys of the tables above that act on what a list shows (hints.ts, ticket 475): where that is absent, the
    *  hint is left out. */
-  keyActs: { move: "j k", edges: "g G", open: "enter", mark: "space", compare: "d", showNew: "n", times: "v", interrupt: "x", rows: "h" },
+  keyActs: { move: "j k", edges: "g G", open: "enter", mark: "space", compare: "d", showNew: "n", times: "v", interrupt: "x", rows: "h", cancel: "x" },
   overview: {
     headline: (total: string, connection: string) => `${total} actors on ${connection}`,
     empty: (type: string) => `No actors yet. Call one: shem call ${type} '<argument>' <method>`,

@@ -27,7 +27,7 @@ import { Atom, AtomRegistry, Reactivity } from "effect/reactivity"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { ShemClient } from "./client.ts"
 import { copy } from "./copy.ts"
-import { type Dialog, dialogFor, type DialogContext, targetOf, Write } from "./dialogs.ts"
+import { Dialog, dialogFor, type DialogContext, targetOf, Write } from "./dialogs.ts"
 import { ActorDetail, ConnectionInfo, Refusal, type ShemError } from "./domain.ts"
 import { keysOf, liveWrite } from "./live.ts"
 import { CopyText } from "./saved-views.ts"
@@ -149,6 +149,8 @@ export interface FrameInput extends DialogContext {
   readonly held?: boolean | undefined
   /** The actions this connection's provider answered 501 to. */
   readonly unsupported?: ReadonlyArray<Action> | undefined
+  /** What the dialog names beyond its write (`Dialog.names`), drawn in place of its write's own. */
+  readonly names?: Dialog["names"]
 }
 
 /** A write's dialog in the frame, as data. */
@@ -200,7 +202,8 @@ export const withReason = (write: Write, reason: string): Write => {
 
 /** The frame of `input`'s write. */
 export const frameOf = (input: FrameInput): Frame => {
-  const dialog = dialogFor(input.write, input)
+  const own = dialogFor(input.write, input)
+  const dialog = input.names === undefined ? own : { ...own, ...input.names, names: input.names }
   const action = actionOf(input.write)
   const { type, key } = targetOf(input.write)
   const actor: ActorDetail | undefined = input.actor !== undefined && input.actor.actor === type && input.actor.key === key ? input.actor : undefined
@@ -392,7 +395,9 @@ export const FrameProps = Schema.Struct({
   now: Schema.Number,
   job: Schema.optional(Schema.NullOr(Schema.String)),
   held: Schema.optional(Schema.Boolean),
-  staleAfterMs: Schema.optional(Schema.Number)
+  staleAfterMs: Schema.optional(Schema.Number),
+  /** What the dialog names beyond its write (ticket 207's Interrupt), drawn in place of its write's own. */
+  names: Schema.optional(Dialog.fields.names)
 })
 export type FrameProps = typeof FrameProps.Type
 
@@ -406,7 +411,8 @@ export const inputOf = (props: FrameProps, model: FrameModel): FrameInput => ({
   staleAfterMs: props.staleAfterMs,
   job: props.job ?? null,
   held: props.held === true,
-  unsupported: model.unsupported
+  unsupported: model.unsupported,
+  names: props.names
 })
 
 /** The 501'd actions of `connection`, and each change of them. */

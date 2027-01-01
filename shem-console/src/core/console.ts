@@ -16,7 +16,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Connection } from "./atoms.ts"
 import { conn } from "./connections.ts"
 import { copy } from "./copy.ts"
-import { Dialog, dialogFor, Write } from "./dialogs.ts"
+import { Dialog, dialogFor, interruptDialogFor, Write } from "./dialogs.ts"
 import { ActorId, ConnectionInfo } from "./domain.ts"
 import { Invoked } from "./invoke.ts"
 import { ActorCounts, jobsAtom, JobsState, PANE, paneOf } from "./frame.ts"
@@ -116,7 +116,9 @@ export const ConsoleMessage = UiSchema.TaggedEnum({
   /** A refusal's Open turn N, in the dialog frame (ticket 208): the dialog closed, the actor opened on its History,
    *  where turn N is listed. A step of an invocation opens its receiving actor the same way (ticket 206), with no turn
    *  until the turn journal names the one that took it (#241). */
-  OpenedTurn: { type: Schema.String, key: Schema.String, turn: Schema.optional(Schema.Number) }
+  OpenedTurn: { type: Schema.String, key: Schema.String, turn: Schema.optional(Schema.Number) },
+  /** The Agent tab's `x` (ticket 207): the Interrupt dialog over the harness's running prompts. */
+  RequestedInterruptPrompt: { type: Schema.String, key: Schema.String, prompts: Schema.Array(Schema.String), tools: Schema.Array(Schema.String), spend: Schema.String }
 })
 export type ConsoleMessage = typeof ConsoleMessage.Type
 
@@ -264,7 +266,7 @@ export const sentBy = (model: ConsoleModel, message: ConsoleMessage): Write | nu
 /** The messages a key sends that an open dialog keeps from the frame (it traps the focus: guide, Focus and Esc). */
 const TRAPPED: ReadonlySet<ConsoleMessage["_tag"]> = new Set([
   "OpenedActor", "RequestedPrevious", "Focused", "RequestedView", "OpenedPalette", "ChangedPalette", "SubmittedPalette",
-  "ToggledSidebar", "ToggledAgent", "ToggledFull", "ResizedPane", "ToggledPause", "ToggledMenu", "PressedWrite", "RequestedWrite", "ChangedTab", "FocusedToast", "RequestedNextPanel", "RequestedCopy"
+  "ToggledSidebar", "ToggledAgent", "ToggledFull", "ResizedPane", "ToggledPause", "ToggledMenu", "PressedWrite", "RequestedWrite", "ChangedTab", "FocusedToast", "RequestedNextPanel", "RequestedCopy", "RequestedInterruptPrompt"
 ])
 
 export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleModel => {
@@ -390,6 +392,10 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
       return { ...model, views: message.views }
     case "OpenedTurn":
       return push({ ...model, dialog: null }, actorScreen(message.type, message.key, "history"))
+    case "RequestedInterruptPrompt": {
+      const { _tag: _, ...p } = message
+      return { ...model, dialog: interruptDialogFor(p, { connection: model.info }), note: null, menu: null }
+    }
   }
 }
 

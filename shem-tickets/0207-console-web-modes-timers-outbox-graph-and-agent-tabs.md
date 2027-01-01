@@ -1,14 +1,14 @@
 ---
 id: 207
 title: "Console web: Modes, Timers, Outbox, Graph and Agent tabs (C9, C16, C18, C19)"
-state: open
+state: closed
 kind: feature
 area: [console-web]
-assignee: unassigned
+assignee: agent (branch console-web-detail-tabs)
 created: 2026-12-27
-updated: 2026-12-30
-decisions: [784, 915, 916]
-resolution: null
+updated: 2027-01-01
+decisions: [784, 915, 916, 1270, 1271, 1272, 1273]
+resolution: fixed
 closed_by: null
 ---
 
@@ -77,3 +77,68 @@ its spend and any running tool call. Mock: `tabModes`, `tabTimers`, `tabOutbox`,
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2027-01-01: taken on branch `console-web-detail-tabs`. Each part Shem
+  does not serve is filed as its own ticket and read through one
+  reader: 511 (a type's modes and transitions, `LoadModes`), 512 (the
+  static graph, `LoadGraph`) and 513 (a harness's spend, `LoadSpend`).
+  Decisions 1270 to 1273.
+- 2027-01-01: the sample shop gets no `support` harness actor. The
+  Agent tab's integration test and walk play one through #331's
+  capability stub (an inspect with a harness's state, a prompt running
+  and a tool call held). The lead approved this (decision 1273). So the
+  integration test's "each tab matches `shem inspect`" holds for the
+  order's Modes, Timers, Outbox and Graph over `shem dev`, and for
+  Agent over the stub's inspect.
+- 2027-01-01: the modes "from the definition" and the path from history
+  are degraded states the tab says on screen (#511 and #240). The unit
+  test checks the mode chain inspect shows, lit, and `v` listing it.
+- 2027-01-01: fail-first. The three new tests alone, no code, on
+  origin/main 289f26425 in a separate worktree, through the runner:
+  `node test/run.mjs --changed origin/main`, exit 1, stopped at the
+  build tier (exit 2) with 18 type errors, among them:
+  - `test/unit/actor-tabs.test.ts(13,8): error TS2307: Cannot find
+    module '../../src/core/actor-tabs.ts'`;
+  - `test/unit/actor-tabs.test.ts(17,10): error TS2305: Module
+    '"../../src/core/dialogs.ts"' has no exported member
+    'interruptDialogFor'`;
+  - `test/unit/actor-tabs.test.ts(18,21): error TS2724:
+    '"../../src/core/keys.ts"' has no exported member named
+    'actorTabKeys'`;
+  - `test/integration/actor-tabs.test.ts(34,16)` and
+    `test/system/web/actor-tabs.walk.ts(23,16): error TS2339: Property
+    'tabs207' does not exist`.
+- 2027-01-01: `--changed origin/main` on 82fba95bf (PID 92165), exit 1.
+  Build, unit (616) and integration (161 passed, 11 skipped, 29 todo)
+  passed, and web failed 3 of 128:
+  - actor-detail.walk: the focused late timer showed no `t-late`,
+    because the fit dropped the TIMER column;
+  - actor-tabs.walk, at 1280 and at 760: `x` on Agent opened no dialog
+    with the Interrupt title, because the web's dialog frame rebuilt
+    the dialog from its write.
+
+  Fixes: the TIMER column no longer drops, and `Dialog.names` carries
+  what the Interrupt dialog names into the frame. The two files rerun
+  through the runner (PID 70224) gave exit 1, with 4 of 5 passing: at
+  1280 with the list open, the Timers table ran outside its card. So
+  the Cancel column is now 12 cells wide, and a `Timer.Sleep` reads
+  "no Cancel" with its reason as the title.
+- 2027-01-01: `--changed origin/main` on the fixed tree (PID 51643),
+  exit 0: unit 616, integration 161/11/29, web 123/1/4, tui, and
+  parity 29/1.
+- 2027-01-01: rebased onto d7f1094df (with 458). The rebase
+  conflicted only in README.md, DECISIONS.md and BLOCKS; both sides
+  were kept.
+- 2027-01-01: `--changed origin/main` on the rebased tree (PID 6842),
+  exit 0: unit 616, integration 161/11/29, web 125/1/4, tui, and
+  parity 29/1. Then `--properties --changed origin/main` (PID 8496),
+  exit 0: unit (full budgets), web timing, Firefox and WebKit (125/1/4
+  each, with actor-tabs.walk and actor-detail.walk), tui timing,
+  integration (full) 171/1/29 (with the real Cluster server case),
+  golem actor detail, and web on Cluster. The website's `npm test`
+  gave exit 0.
+- 2027-01-01: rebased onto 9747927ef. Main's new commits touch only
+  Cloudflare, Cluster and Shem tests and docs, none that 207's tests
+  reach, so the runs stand (decision 1051). Closed.

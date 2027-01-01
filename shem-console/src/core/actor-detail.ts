@@ -74,7 +74,12 @@ export const ActorDetailMessage = UiSchema.TaggedEnum({
   /** A step of an invocation opened: the receiving actor's History. */
   OpenedStep: { type: Schema.String, key: Schema.String },
   /** What the Invocations tab shows, for the frame's key hints. */
-  ShowedInvocations: Shown.fields
+  ShowedInvocations: Shown.fields,
+  // (ticket 207: what its Modes, Timers, Outbox, Graph and Agent tabs tell it, passed on to the frame)
+  /** A neighbour opened from Graph. */
+  OpenedNeighbour: { type: Schema.String, key: Schema.String },
+  /** `x` on Agent with prompts running: the Interrupt dialog, naming them and the calls they hold. */
+  RequestedInterruptPrompt: { prompts: Schema.Array(Schema.String), tools: Schema.Array(Schema.String), spend: Schema.String }
 })
 export type ActorDetailMessage = typeof ActorDetailMessage.Type
 
@@ -84,7 +89,10 @@ export const ActorDetailEvents = UiSchema.TaggedEnum({
   ChangedTab: { tab: AnyTab }, RequestedWrite: { action: DetailAction }, Declined: {},
   // (ticket 206) a step's receiving actor, opened on its History; what the Invocations tab shows (only with `tells`)
   OpenedTurn: { type: Schema.String, key: Schema.String },
-  Shown: Shown.fields
+  Shown: Shown.fields,
+  // (ticket 207) a Graph neighbour opened; the Agent tab's Interrupt asked for
+  OpenedActor: { type: Schema.String, key: Schema.String },
+  RequestedInterrupt: { prompts: Schema.Array(Schema.String), tools: Schema.Array(Schema.String), spend: Schema.String }
 })
 
 /** Whether the detail has read the actor, or asks first (Golem, where an inspect may apply a queued update). */
@@ -154,6 +162,8 @@ export const reduce = (model: ActorDetailModel, message: ActorDetailMessage, ope
       return { ...model, note: null }
     case "OpenedStep":
     case "ShowedInvocations":
+    case "OpenedNeighbour":
+    case "RequestedInterruptPrompt":
       return model
     case "Copied":
       return { ...model, note: copy.actor.copied }
@@ -243,6 +253,10 @@ export const ActorDetailLogic = Component.define({
         return $.set(next).emit(ActorDetailEvents.RequestedWrite({ action: message.action }))
       case "OpenedStep":
         return $.set(next).emit(ActorDetailEvents.OpenedTurn({ type: message.type, key: message.key }))
+      case "OpenedNeighbour":
+        return $.set(next).emit(ActorDetailEvents.OpenedActor({ type: message.type, key: message.key }))
+      case "RequestedInterruptPrompt":
+        return $.set(next).emit(ActorDetailEvents.RequestedInterrupt({ prompts: message.prompts, tools: message.tools, spend: message.spend }))
       case "ShowedInvocations": {
         const { _tag: _, ...shown } = message
         return $.props.tells === true ? $.set(next).emit(ActorDetailEvents.Shown(shown)) : next

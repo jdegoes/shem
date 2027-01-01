@@ -79,15 +79,17 @@ export interface Traits {
   readonly inspectAsks: boolean
   /** What it keeps of its code, deployed and on loopback (Deploys, ticket 225, decision 1141): keeping.ts's row. */
   readonly deploys: Keeps
+  /** Its `inspect` lists the actor's timers (Cluster's does not yet, #263: the Timers tab says so, ticket 207). */
+  readonly inspectsTimers: boolean
 }
-const STORE = { listWakesEach: false, listingCap: null, inspectWakes: false, inspectAsks: false } as const
+const STORE = { listWakesEach: false, listingCap: null, inspectWakes: false, inspectAsks: false, inspectsTimers: true } as const
 export const TRAITS: Readonly<Record<Provider, Traits>> = {
   memory: { ...STORE, deploys: KEEPS.memory },
   sqlite: { ...STORE, deploys: KEEPS.sqlite },
-  "effect-cluster": { ...STORE, deploys: KEEPS["effect-cluster"] },
+  "effect-cluster": { ...STORE, deploys: KEEPS["effect-cluster"], inspectsTimers: false },
   unknown: { ...STORE, deploys: KEEPS.unknown },
-  cloudflare: { listWakesEach: true, listingCap: null, inspectWakes: true, inspectAsks: false, deploys: KEEPS.cloudflare },
-  golem: { listWakesEach: false, listingCap: GOLEM_LISTING_CAP, inspectWakes: true, inspectAsks: true, deploys: KEEPS.golem }
+  cloudflare: { listWakesEach: true, listingCap: null, inspectWakes: true, inspectAsks: false, deploys: KEEPS.cloudflare, inspectsTimers: true },
+  golem: { listWakesEach: false, listingCap: GOLEM_LISTING_CAP, inspectWakes: true, inspectAsks: true, deploys: KEEPS.golem, inspectsTimers: true }
 }
 /** The traits of `provider` (unnamed: a store that wakes nothing, decision 1013). */
 export const traitsOf = (provider: Provider | undefined): Traits => TRAITS[provider ?? "unknown"]

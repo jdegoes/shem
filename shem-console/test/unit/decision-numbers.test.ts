@@ -45,6 +45,7 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   { from: 1250, to: 1259, branch: "console-web-invocations", tickets: [206] },
   { from: 1240, to: 1249, branch: "console-changed-after-lock", tickets: [471] },
   { from: 1260, to: 1269, branch: "console-no-keepalive, then console-web-fit-458", tickets: [508, 458] },
+  { from: 1270, to: 1279, branch: "console-web-detail-tabs", tickets: [207] },
   { from: 1200, to: Number.POSITIVE_INFINITY, branch: "the console's lead", tickets: null }
 ]
 

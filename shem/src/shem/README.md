@@ -3740,6 +3740,32 @@ shem skill --path                              # the skill for coding agents' fo
   events (ticket 249). A step opens History, not the turn that took it,
   until the turn journal (ticket 241).
 
+  The web's Modes, Timers, Outbox, Graph and Agent tabs (ticket 207,
+  `src/core/actor-tabs.ts`) draw what `inspect` holds:
+  - **Modes** shows the mode the actor is in, lit, with any mode within
+    it. `v` shows the same as a list, for a screen reader.
+  - **Timers** lists the actor's scheduled wires by due time, a late
+    one flagged. A call triggered at a time (`shem trigger --at`) has a
+    Cancel, disabled with its reason until ticket 216 (`shem timers
+    cancel` does it now). A `Timer.Sleep` has no timer to cancel, so it
+    has no Cancel.
+  - **Outbox** lists the sends stored and not delivered.
+  - **Graph** lists the actor's neighbours now: the calls it holds, the
+    callers it serves and its outbox targets. Enter opens an actor one.
+  - **Agent** shows a harness actor's transcript (its state's
+    `history`), each tool call expanded with Enter, the prompts running
+    and the calls they hold. `x` opens the Interrupt dialog: a call of
+    the harness's `interrupt`, which names each prompt, its spend and
+    the running tool calls.
+
+  Each tab says what it cannot show yet, and reads it through its own
+  reader (`LoadModes`, `LoadGraph`, `LoadSpend`), so each route swaps
+  one reader in when it lands. Shem serves no type's modes and
+  transitions (ticket 511), no static graph from `Actor.permissions`
+  (ticket 512) and no harness's spend (ticket 513). The modes path
+  needs the turn journal (ticket 240). Cluster's `inspect` lists no
+  timers (ticket 263), and its Timers tab says so.
+
   The cost notice (C11): before a scan that wakes many actors, the
   console says what it costs. On Cloudflare each listing request wakes
   every Durable Object of the namespace, so the list asks first ("List

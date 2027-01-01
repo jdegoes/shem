@@ -21,6 +21,7 @@ import type { ActorDetail, ShemError } from "./domain.ts"
 import { stateLines } from "./layout.ts"
 import type { Provider } from "./live.ts"
 import { statuses, type Status } from "./tokens.ts"
+import type { Tab207 } from "./actor-tabs.ts"
 import { type AnyTab, attemptLabel, attemptShown, GUIDE_TABS, OVERDUE_MARGIN, outboxOf, requestsOf, servingOf, timerItem, timersOf, type Trouble, troubleOf, troublesOf, type TroubleKind } from "./trouble.ts"
 
 /** The width, in pixels, below which the header folds (guide §4: 1200 px on the web, 120 columns in the terminal). */
@@ -47,9 +48,9 @@ export type Body =
   | { readonly _tag: "State"; readonly caption: string; readonly lines: ReadonlyArray<string> }
   | { readonly _tag: "Events" }
   | { readonly _tag: "Invocations"; readonly serving: ReadonlyArray<Served>; readonly held: ReadonlyArray<Held>; readonly focus: string | undefined }
-  | { readonly _tag: "Tables"; readonly note: string; readonly tables: ReadonlyArray<TableBody> }
-  | { readonly _tag: "Lines"; readonly lines: ReadonlyArray<string>; readonly empty: string }
   | { readonly _tag: "NotHere"; readonly text: string }
+  /** A tab of ticket 207's (Modes, Timers, Outbox, Graph, Agent), drawn by its own Logic (actor-tabs.ts). */
+  | { readonly _tag: "Tab"; readonly tab: Tab207; readonly detail: ActorDetail; readonly focus: string | undefined; readonly now: number }
 
 export interface ActorScreen {
   readonly title: string
@@ -88,7 +89,9 @@ const KEYS: { readonly [A in DetailAction]: string } = { invoke: "c", retry: "r"
  * interrupts the invocation shown, so the header's Cancel is clicked there, not keyed).
  * Law: no key a tab owns is a key the header offers on it (test/unit/actor-detail.test.ts).
  */
-export const TAB_OWNS: Partial<Readonly<Record<AnyTab, ReadonlyArray<string>>>> = { invocations: [copy.keyActs.interrupt] }
+export const TAB_OWNS: Partial<Readonly<Record<AnyTab, ReadonlyArray<string>>>> = {
+  invocations: [copy.keyActs.interrupt], timers: [copy.keyActs.cancel], agent: [copy.keyActs.interrupt]
+}
 /** Whether `tab` binds `key` itself (`TAB_OWNS`). */
 export const tabOwns = (tab: AnyTab, key: string): boolean => TAB_OWNS[tab]?.includes(key) === true
 
@@ -129,31 +132,11 @@ const bodyOf = (d: ActorDetail, tab: AnyTab, model: ActorDetailModel, now: numbe
     }
     case "events": return { _tag: "Events" }
     case "history": return { _tag: "NotHere", text: C.history }
-    case "graph": return { _tag: "NotHere", text: C.graph }
-    case "agent": return { _tag: "NotHere", text: C.agent }
     // (ticket 206: its own Logic, invocations.ts, over what inspect shows it serves and holds)
     case "invocations": return { _tag: "Invocations", serving: servingOf(d), held: requestsOf(d), focus: model.focus }
-    case "timers": return {
-      _tag: "Tables", note: C.asInspected, tables: [{
-        caption: copy.tabs.timers, columns: C.timerColumns, empty: C.noTimers,
-        rows: timersOf(d).map((t) => {
-          const lateMs = now - Date.parse(t.at)
-          const late = Number.isFinite(lateMs) && lateMs > OVERDUE_MARGIN
-          return { id: timerItem(t), cells: [t.at, t.wire, t.method ?? "", t.timer ?? "", late ? copy.actor.late(lateMs) : ""], focused: model.focus === timerItem(t), late }
-        })
-      }]
-    }
-    case "modes": {
-      const lines: Array<string> = []
-      for (let m: ActorDetail["mode"] | undefined = d.mode, depth = 0; m !== null && m !== undefined; m = m.mode, depth++) lines.push(`${"  ".repeat(depth)}${m.name}`)
-      return { _tag: "Lines", lines, empty: C.noMode }
-    }
-    case "outbox": return {
-      _tag: "Tables", note: C.asInspected, tables: [{
-        caption: copy.tabs.outbox, columns: C.outboxColumns, empty: C.noOutbox,
-        rows: outboxOf(d).map((o, i) => ({ id: String(i), cells: [o.to, o.wire], focused: false, late: false }))
-      }]
-    }
+    // (ticket 207: each its own Logic, actor-tabs.ts, over what inspect read)
+    case "modes": case "timers": case "outbox": case "graph": case "agent":
+      return { _tag: "Tab", tab, detail: d, focus: model.focus, now }
   }
 }
 

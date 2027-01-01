@@ -15,6 +15,7 @@ import { EventTailMessage } from "./event-tail.ts"
 import { LiveViewMessage } from "./live-view.ts"
 import { OverviewMessage } from "./overview.ts"
 import { QueryBarMessage } from "./query-bar.ts"
+import { ActorTabsMessage, type Tab207 } from "./actor-tabs.ts"
 import { InvocationsMessage } from "./invocations.ts"
 import { GUIDE_TABS } from "./trouble.ts"
 
@@ -109,6 +110,20 @@ export const invocationKeys: ReadonlyArray<Row<InvocationsMessage>> = [
   { key: "h", message: InvocationsMessage.RequestedRows() },
   { key: "x", message: InvocationsMessage.RequestedInterrupt() }
 ]
+
+/** The keys of ticket 207's tabs: each its own, over the rows it shows (`j k`), its view (`v`, Modes), opening a
+ *  neighbour or a tool call (Enter, Graph and Agent), and `x` (Timers' cancel, Agent's interrupt). */
+const moves: ReadonlyArray<Row<ActorTabsMessage>> = [
+  { key: "down", message: ActorTabsMessage.MovedCursor({ by: 1 }) }, { key: "j", message: ActorTabsMessage.MovedCursor({ by: 1 }) },
+  { key: "up", message: ActorTabsMessage.MovedCursor({ by: -1 }) }, { key: "k", message: ActorTabsMessage.MovedCursor({ by: -1 }) }
+]
+export const actorTabKeys: Readonly<Record<Tab207, ReadonlyArray<Row<ActorTabsMessage>>>> = {
+  modes: [{ key: "v", message: ActorTabsMessage.ToggledView() }],
+  timers: [...moves, { key: "x", message: ActorTabsMessage.RequestedX() }],
+  outbox: moves,
+  graph: [...moves, { key: "enter", message: ActorTabsMessage.RequestedOpen() }],
+  agent: [...moves, { key: "enter", message: ActorTabsMessage.RequestedOpen() }, { key: "x", message: ActorTabsMessage.RequestedX() }]
+}
 
 /** The Golem ask's key: Enter opens the agent (Esc is the frame's, back). */
 export const askKeys: ReadonlyArray<Row<ActorDetailMessage>> = [{ key: "enter", message: ActorDetailMessage.AcceptedOpen() }]
@@ -311,7 +326,7 @@ export const liveKeys: ReadonlyArray<Row<LiveViewMessage>> = [{ key: "R", messag
  */
 export const consoleKeys = {
   frame: frameKeys, chrome: chromeKeys, pause: pauseKeys, write: writeKeys, dialog: dialogKeys, host: hostKeys,
-  list: listKeys, compare: compareKeys, overview: overviewKeys, detail: detailKeys, state: stateKeys, invocations: invocationKeys, tail: tailKeys, live: liveKeys,
+  list: listKeys, compare: compareKeys, overview: overviewKeys, detail: detailKeys, state: stateKeys, invocations: invocationKeys, modes: actorTabKeys.modes, timers: actorTabKeys.timers, outbox: actorTabKeys.outbox, graph: actorTabKeys.graph, agent: actorTabKeys.agent, tail: tailKeys, live: liveKeys,
   query: queryKeys, table: tableKeys, tree: treeKeys, gallery: galleryKeys
 } as const
 export type KeyView = keyof typeof consoleKeys

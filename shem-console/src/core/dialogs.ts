@@ -46,7 +46,10 @@ export const Dialog = Schema.Struct({
   /** The `shem` command line that does the same write. */
   command: Schema.String,
   /** What the write answers, as its command prints it. */
-  answer: Schema.String
+  answer: Schema.String,
+  /** What a dialog names beyond its write (ticket 207's Interrupt: its prompts, spend and tool calls): the frame
+   *  draws this title, these rows and notes in place of its write's own. */
+  names: Schema.optional(Schema.Struct({ title: Schema.String, rows: Schema.Array(DialogRow), notes: Schema.Array(Schema.String) }))
 })
 export type Dialog = typeof Dialog.Type
 
@@ -167,6 +170,34 @@ export const dialogFor = (write: Write, context: DialogContext): Dialog => {
 }
 
 /** `write` sent through the client: the request its printed command sends. */
+/** What the Interrupt dialog over a harness's running prompts names (ticket 207, guide §4.13, §4.15). */
+export interface PromptInterrupt {
+  readonly type: string
+  readonly key: string
+  /** The running prompts' handles. */
+  readonly prompts: ReadonlyArray<string>
+  /** The calls they hold now: tool calls, model steps. */
+  readonly tools: ReadonlyArray<string>
+  /** Their spend so far, or why it is not known (ticket 513). */
+  readonly spend: string
+}
+/**
+ * The Interrupt dialog over a harness actor's running prompts: a call of its `interrupt` method (Harness.interrupt,
+ * "stop the exchanges in flight"), which stops every one; the dialog names each prompt, its spend and the tool calls
+ * running, and is a write like every other (its command, its confirmation on production).
+ */
+export const interruptDialogFor = (p: PromptInterrupt, context: DialogContext): Dialog => {
+  const base = dialogFor(Write.Call({ type: p.type, key: p.key, method: "interrupt", argument: null }), context)
+  const rows = [
+    ...base.rows.filter((r) => r.label !== copy.dialogs.rows.argument),
+    ...p.prompts.map((h) => ({ label: copy.tabs207.dialog.prompt, value: h })),
+    { label: copy.tabs207.dialog.spend, value: p.spend },
+    ...(p.tools.length === 0 ? [{ label: copy.tabs207.dialog.tool, value: copy.tabs207.dialog.none }] : p.tools.map((t) => ({ label: copy.tabs207.dialog.tool, value: t })))
+  ]
+  const names = { title: copy.tabs207.dialog.title(p.type, p.key), rows, notes: [copy.tabs207.dialog.note, ...base.notes.slice(1)] }
+  return { ...base, ...names, names }
+}
+
 export const runWrite = (write: Write): Effect.Effect<unknown, ShemError, ShemClient> =>
   Effect.gen(function*() {
     const client = yield* ShemClient

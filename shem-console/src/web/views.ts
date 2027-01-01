@@ -23,6 +23,8 @@ import { WebDeploys } from "./deploys-view.ts"
 import { WebEvents } from "./events-view.ts"
 import { WebInvocations } from "./invocations-view.ts"
 import { invocationHints, OFF_HINTS } from "../core/invocations.ts"
+import { isTab207, TAB_OFF_HINTS, type Tab207, tabHints } from "../core/actor-tabs.ts"
+import { WebActorTabs } from "./actor-tabs-view.ts"
 import { WebDialogFrame } from "./dialog-view.ts"
 import { WebInvoke } from "./invoke-view.ts"
 import { overviewHints, OverviewLogic, OverviewMessage, overviewScreen } from "../core/overview.ts"
@@ -323,14 +325,19 @@ export const WebActorDetail = Html.component(ActorDetailLogic).make({
             }
           })
           : body._tag === "NotHere" ? h.p.attr("role", "status").class("placeholder").children(body.text)
-          : body._tag === "Lines" ? (body.lines.length === 0 ? h.p.class("placeholder").children(body.empty) : h.pre.class("state").children(body.lines.join("\n")))
-          : h.div.children(h.p.class("caption").children(body.note), ...body.tables.map((t) => h.div.key(t.caption).children(
-            h.h3.class("navlabel").children(t.caption),
-            t.rows.length === 0 ? h.p.class("placeholder").children(t.empty)
-              : h.table.attrs({ "aria-label": t.caption }).class("grid").children(
-                h.thead(h.tr(t.columns.map((c) => h.th.attr("scope", "col").children(c)))),
-                h.tbody(t.rows.map((r) => h.tr.key(r.id).attrs({ "data-row": r.id, ...(r.focused ? { "aria-current": "true" } : {}) })
-                  .class(r.focused && "cursor", r.late && "t-gold").children(r.cells.map((c) => h.td(c))))))))))
+          // (ticket 207: Modes, Timers, Outbox, Graph and Agent, each its tab of ActorTabsLogic)
+          : WebActorTabs(h, {
+            key: `tab:${body.tab}`,
+            props: { tab: body.tab, type: h.props.type, key: h.props.key, active: h.props.active, detail: body.detail, now: body.now,
+              ...(h.props.provider === undefined ? {} : { provider: h.props.provider }), ...(body.focus === undefined ? {} : { focus: body.focus }),
+              ...(h.props.tells === true ? { tells: true } : {}) },
+            onEmit: {
+              OpenedActor: ({ type, key }: { readonly type: string; readonly key: string }) => ActorDetailMessage.OpenedNeighbour({ type, key }),
+              RequestedInterrupt: ({ prompts, tools, spend }: { readonly prompts: ReadonlyArray<string>; readonly tools: ReadonlyArray<string>; readonly spend: string }) =>
+                ActorDetailMessage.RequestedInterruptPrompt({ prompts, tools, spend }),
+              Shown: (shown: Shown) => ActorDetailMessage.ShowedInvocations(shown)
+            }
+          }))
     )
   }
 })
@@ -520,7 +527,11 @@ export const WebConsole = Html.component(ConsoleLogic, {
     //  connection row beside the connections, so each of its keys can)
     const keys = screen._tag === "Actor"
       // (ticket 206: on Invocations, the tab's keys for what it shows, then the detail's)
-      ? (screen.compare === undefined && tabOfScreen(screen) === "invocations" ? invocationHints(shownOf(model, mountKeys.invocations(screen.type, screen.key)), detailHints(true)) : detailHints(true))
+      ? (screen.compare !== undefined ? detailHints(true)
+        : tabOfScreen(screen) === "invocations" ? invocationHints(shownOf(model, mountKeys.invocations(screen.type, screen.key)), detailHints(true))
+        // (ticket 207: each tab tells the frame what it shows on the same mount key)
+        : isTab207(tabOfScreen(screen)) ? tabHints(tabOfScreen(screen) as Tab207, shownOf(model, mountKeys.invocations(screen.type, screen.key)), detailHints(true))
+        : detailHints(true))
       : screen._tag === "Events" ? offered(copy.keys.tail, shownOf(model, mountKeys.events(model.connection)))
       : screen._tag === "Overview" ? offered(overviewHints, shownOf(model, mountKeys.overview(model.connection)))
       : screen._tag === "Connect" ? copy.keys.connect
@@ -615,6 +626,10 @@ export const WebConsole = Html.component(ConsoleLogic, {
                 Declined: () => ConsoleMessage.RequestedBack(),
                 // (ticket 206: a step's receiving actor on its History; what the Invocations tab shows, for the hints)
                 OpenedTurn: ({ type, key }: { readonly type: string; readonly key: string }) => ConsoleMessage.OpenedTurn({ type, key }),
+                // (ticket 207: a Graph neighbour opened; the Agent tab's Interrupt dialog)
+                OpenedActor: ({ type, key }: { readonly type: string; readonly key: string }) => ConsoleMessage.OpenedActor({ type, key }),
+                RequestedInterrupt: ({ prompts, tools, spend }: { readonly prompts: ReadonlyArray<string>; readonly tools: ReadonlyArray<string>; readonly spend: string }) =>
+                  ConsoleMessage.RequestedInterruptPrompt({ type: screen.type, key: screen.key, prompts, tools, spend }),
                 ...told(mountKeys.invocations(screen.type, screen.key))
               }
             }))
@@ -660,7 +675,8 @@ export const WebConsole = Html.component(ConsoleLogic, {
             h.ul.attrs({ "aria-label": F.keyHints }).class("keys", "hints").children(
               keys.map(([k, label]) => {
                 // (decision 1230: a key that cannot act yet, with its reason: Invocations' `x` until #247)
-                const off = screen._tag === "Actor" ? OFF_HINTS[k] : undefined
+                const tab = screen._tag === "Actor" ? tabOfScreen(screen) : undefined
+                const off = tab === undefined ? undefined : isTab207(tab) ? TAB_OFF_HINTS[tab][k] : tab === "invocations" ? OFF_HINTS[k] : undefined
                 return off === undefined ? h.li.key(k).class("kh").children(h.kbd(k), label)
                   : h.li.key(k).attrs({ "aria-disabled": "true", title: off.why, "data-off": k }).class("kh", "off").children(h.kbd(k), label, h.span.class("why").children(` ${off.short}`))
               })),
@@ -673,7 +689,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
       // (ticket 208: the open write's dialog, in the dialog frame; its view's age from when Shem last answered)
       model.dialog === null ? null : WebDialogFrame(h, {
         key: `dialog:${JSON.stringify(model.dialog.write)}`,
-        props: { connection: info, write: model.dialog.write, readAt: h.reads.connection.at ?? null, now: model.now },
+        props: { connection: info, write: model.dialog.write, readAt: h.reads.connection.at ?? null, now: model.now, ...(model.dialog.names === undefined ? {} : { names: model.dialog.names }) },
         onEmit: {
           Closed: () => ConsoleMessage.RequestedBack(),
           OpenedTurn: ({ type, key, turn }: { readonly type: string; readonly key: string; readonly turn: number }) => ConsoleMessage.OpenedTurn({ type, key, turn })

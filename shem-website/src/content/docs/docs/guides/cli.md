@@ -1134,6 +1134,43 @@ Some of the tab waits on Shem, and the tab says so:
 - A step opens History, not the turn that took it, until Shem keeps a
   journal of turns.
 
+### The Modes, Timers, Outbox, Graph and Agent tabs
+
+The web detail's other tabs show what `shem inspect` holds for the
+actor:
+
+```sh
+shem inspect order 'arg:{"id":"o-48213"}' --json
+shem calls order 'arg:{"id":"o-48213"}' --kind timed --json
+```
+
+- **Modes** (`3`) shows the mode the actor is in, and any mode within
+  it. Press `v` to read it as a list.
+- **Timers** (`5`) lists its timers by due time. A call triggered at a
+  time has a Cancel, disabled for now with the reason; `shem timers
+  cancel` cancels it. A `Timer.Sleep` can't be cancelled.
+- **Outbox** (`6`) lists the sends not yet delivered.
+- **Graph** (`7`) lists its neighbours: the calls it holds, the callers
+  it serves and where its outbox sends. Enter opens an actor.
+- **Agent** (`8`) shows a harness actor's transcript. Enter expands a
+  tool call. `x` opens the Interrupt dialog, which names each running
+  prompt, its spend and the tool calls running.
+
+| Key | Does |
+| --- | --- |
+| `j`, `k` | move over the rows (Timers, Outbox, Graph, Agent) |
+| `v` | Modes: the chart, or the path as a list |
+| Enter | Graph: open the neighbour; Agent: expand the tool call |
+| `x` | Timers: cancel (disabled for now); Agent: interrupt the prompts |
+
+Some of these wait on Shem, and the tabs say so:
+
+- Modes shows only the mode the actor is in until Shem serves a type's
+  modes and transitions, and its path waits on a journal of turns.
+- Graph shows neighbours only until Shem serves a type's static graph.
+- Agent can't show the spend against the budget until Shem serves it.
+- On Cluster, `shem inspect` lists no timers yet, so Timers says so.
+
 ### Events, the live tail
 
 Events (`/events`, or `:events` in the palette) shows every call as it

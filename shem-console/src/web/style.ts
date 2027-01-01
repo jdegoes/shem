@@ -391,6 +391,33 @@ dialog.dlg::backdrop { background: rgb(0 0 0 / 55%); }
 .invocations table.grid td.right .btn { white-space: nowrap; }
 .invocations tr[tabindex]:focus-visible { outline: 2px solid ${v("clay")}; outline-offset: -2px; }
 ${Array.from({ length: WANT_MOST }, (_, i) => i + 1).map((n) => `.invocations col.w-${n} { width: calc(${n}ch + 2 * var(--space-6)); }`).join("\n")}
+/* (ticket 207: the Modes, Timers, Outbox, Graph and Agent tabs, laid out as Invocations is: stacked cards, fitted tables) */
+.detailtab { display: flex; flex-direction: column; gap: var(--space-6); }
+.detailtab .degraded { margin: 0; padding-left: var(--space-7); display: flex; flex-direction: column; gap: var(--space-2); }
+.detailtab .cards { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
+.detailtab .frame-card { border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); padding: var(--space-5) var(--space-6); background: ${v("surface")}; display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.detailtab .frame-head { display: flex; align-items: center; gap: var(--space-5); flex-wrap: wrap; }
+.detailtab .frame-head .grow { flex: 1; }
+.detailtab .seg { display: inline-flex; gap: var(--space-2); }
+.detailtab .seg .on { border-color: ${v("clay")}; }
+.detailtab table.grid { table-layout: fixed; }
+.detailtab table.grid td { max-width: none; }
+.detailtab table.grid td.wrap { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; padding-top: var(--space-3); padding-bottom: var(--space-3); height: auto; }
+.detailtab table.grid td.right .btn { white-space: nowrap; }
+.detailtab tr.rowlink { cursor: pointer; }
+${Array.from({ length: WANT_MOST }, (_, i) => i + 1).map((n) => `.detailtab col.w-${n} { width: calc(${n}ch + 2 * var(--space-6)); }`).join("\n")}
+.detailtab .modechart, .detailtab .modepath { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.detailtab .modechart .mode { ${type("chip")} padding: var(--space-3) var(--space-5); border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); align-self: flex-start; overflow-wrap: anywhere; max-width: 100%; }
+.detailtab .modechart .mode.on { border-color: ${v("clay")}; background: ${v("clayFill")}; }
+${[1, 2, 3, 4].map((d) => `.detailtab .modechart .d-${d} { margin-left: calc(${d} * var(--space-8)); }`).join("\n")}
+.detailtab .transcript { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.detailtab .msg { border-left: 2px solid ${v("line2")}; padding: var(--space-2) var(--space-5); cursor: pointer; min-width: 0; }
+.detailtab .msg.cursor { border-left-color: ${v("clay")}; background: ${v("clayFill")}; }
+.detailtab .msg .who { ${type("label")} text-transform: uppercase; color: ${v("muted")}; }
+.detailtab .msg .body { margin: var(--space-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.detailtab .toolcalls { list-style: none; margin: var(--space-2) 0 0; padding: 0; }
+.detailtab .targ { margin: var(--space-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 12px/1.4 var(--mono); }
+.detailtab ul.plain { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
 .invocations .frame-card { border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); padding: var(--space-5) var(--space-6); background: ${v("surface")}; display: flex; flex-direction: column; gap: var(--space-4); }
 /* (ticket 458: a head wraps whole, so a title too long for its line takes the line, and its caption goes under it) */
 .invocations .frame-head { display: flex; align-items: center; gap: var(--space-2) var(--space-5); flex-wrap: wrap; }
