@@ -33,7 +33,10 @@
  * - RR16 parity (decision 391): an attach issued while its actor is in a long turn (computing, no host call) answers
  *   within `ATTACH_PAST_TURN` of that turn's end, the same bound on every provider (Golem: scripts/attach-long-turn.mjs).
  *   Mutant `attach-behind-queue` (`SHEM_RR_MUTANT`: the attach waits behind a later turn of twice the bound, as a look
- *   queued behind the actor's own turns would): refused.
+ *   queued behind the actor's own turns would): refused. The long turn is `spinTo`, ended by the clock at a deadline
+ *   (ticket 405; `shem/test-clock`), and checked to have lasted `LONG_TURN`: the mutant `calibrated`
+ *   (`SHEM_CLOCK_MUTANT`, the old sizing by calibrated rounds) under a planted slow machine (`SHEM_PLANT_STALL=rr16:<ms>`,
+ *   the machine stopped while it calibrates) comes out short, and is refused.
  * - RR17 parity (decision 391) over HTTP: a re-attached stream whose record goes under it after it began ends with the
  *   404's body as its end line, tagged `ReceiptNotFound`, and `Http.provider` fails the call with it after its elements.
  *
@@ -53,6 +56,7 @@ import type { Receipt } from "../src/shem/internal/launch.js"
 import { AttachBound } from "../src/shem/internal/forms.js"
 import type { LocalSystem, SystemStore } from "../src/shem/internal/local.js"
 import { tempDir } from "./temp.js"
+import { calibrated, calibration, deadlineIn, stall } from "./by-the-clock.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -70,9 +74,17 @@ const Desk = Actor.define("rrdesk", {
     count: { argument: Schema.Struct({ to: Schema.Number }), emits: Schema.Number, result: Schema.String },
     once: { argument: Schema.Struct({ millis: Schema.Number }), result: Schema.Number },
     spin: { argument: Schema.Struct({ rounds: Schema.Number }), result: Schema.Number },
+    spinTo: { argument: Schema.Struct({ until: Schema.Number }), result: Schema.Number },
     drip: { argument: Schema.Struct({ gap: Schema.Number }), emits: Schema.Number, result: Schema.String },
     tally: { receives: Schema.Number, result: Schema.Number }
   }
+})
+/** A million steps of arithmetic, pure: a round of `spin`. */
+const spinRound = (): number => { let x = 0; for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003; return x }
+/** `rrdesk.spinTo`: rounds until the clock reads `until` (absolute, so every evaluation of the turn ends then), the
+ *  time it stopped; its own constant, so handler-purity.mjs's exemption names this handler alone (ticket 405). */
+const deskSpinTo = Method.implement(Desk.methods.spinTo)({
+  on: { start: ({ argument, succeed }) => { let now = Date.now(); while (now < argument.until) { if (spinRound() < 0) break; now = Date.now() } return [succeed(now)] } }
 })
 const desk = Actor.implement(Desk)({
   state: Schema.Number,
@@ -95,6 +107,7 @@ const desk = Actor.implement(Desk)({
     // (a long turn: `rounds` rounds of pure arithmetic, no clock, no host call (a handler is pure, and may be
     // evaluated more than once for a turn); RR16 times it from outside)
     spin: ({ argument, succeed }) => { let x = 0; for (let n = 0; n < argument.rounds; n++) for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003; return [succeed(x < 0 ? -1 : argument.rounds)] },
+    spinTo: deskSpinTo,
     // (three elements `gap` ms apart, then its end: RR18's stream past the attach's bound)
     drip: Method.implement(Desk.methods.drip)({
       state: Schema.Struct({ n: Schema.Number, gap: Schema.Number }),
@@ -596,8 +609,8 @@ const rr15 = Effect.scoped(Effect.gen(function* () {
  *  answered with the last), so each check has one turn under way and none queued. On Miniflare a turn that computes
  *  for about 2.5 s had the attach's connection closed (a request to an object that busy), so the turn is short. */
 export const ATTACH_PAST_TURN = 1_000
-/** RR16's long turn (ms, as a caller sees it), and its calibrating spin's rounds. */
-const LONG_TURN = 200, CALIBRATION = 50
+/** RR16's long turn (ms): it ends by the clock at its deadline (ticket 405). */
+const LONG_TURN = 200
 const rr16 = Effect.scoped(Effect.gen(function* () {
   const s = recording()
   const ctx = yield* Layer.build(over(s.store, 60_000))
@@ -605,19 +618,22 @@ const rr16 = Effect.scoped(Effect.gen(function* () {
     const c = Actor.client(Desk)()
     const r = yield* c.next.submit()
     assert.ok(Exit.isSuccess(yield* attach(r)))
-    // (a round of `spin`'s pure arithmetic timed from outside, every evaluation of its handler included: a handler
-    // reads no clock, scripts/handler-purity.mjs; the long turn sized from it)
-    const t0 = Date.now()
-    yield* c.spin({ rounds: CALIBRATION })
-    const rounds = (ms: number) => Math.ceil(ms / Math.max((Date.now() - t0) / CALIBRATION, 0.01))
+    // (a turn of `ms`: `spinTo`, ended by the clock at its deadline; under the mutant `calibrated`, as before, rounds of
+    // `spin` sized from a calibrating spin timed from outside, the planted slow machine stopping it there)
+    const cal = calibrated() ? calibration(50) : undefined
+    if (cal) { cal.begin(); stall("rr16"); yield* c.spin({ rounds: cal.rounds }); cal.end() } else stall("rr16")
+    const longTurn = (ms: number) => cal ? c.spin({ rounds: cal.for(ms) }) : c.spinTo({ until: deadlineIn(ms) })
     // (the turn under way when the attach is issued: its call's end says when it ended)
-    const turn = yield* Effect.forkChild(Effect.map(c.spin({ rounds: rounds(LONG_TURN) }), () => Date.now()))
+    const began = Date.now()
+    const turn = yield* Effect.forkChild(Effect.map(longTurn(LONG_TURN), () => Date.now()))
     yield* Effect.sleep(Duration.millis(LONG_TURN / 10))
     // (the mutant: the attach waits behind a later turn too, as a look queued behind the actor's own turns would)
-    const x = yield* (process.env.SHEM_RR_MUTANT === "attach-behind-queue" ? Effect.andThen(c.spin({ rounds: rounds(2 * ATTACH_PAST_TURN) }), attach(r)) : attach(r))
+    const x = yield* (process.env.SHEM_RR_MUTANT === "attach-behind-queue" ? Effect.andThen(longTurn(2 * ATTACH_PAST_TURN), attach(r)) : attach(r))
     const answered = Date.now()
     const ended = yield* Fiber.join(turn)
     assert.ok(Exit.isSuccess(x) && x.value === 1, String(x))
+    // (its premise: the turn was long, as long as it was asked to be)
+    assert.ok(ended - began >= LONG_TURN, `the long turn lasted ${ended - began} ms, not ${LONG_TURN}${cal ? ` (calibrated: a round ${cal.perRound().toFixed(1)} ms)` : ""}`)
     console.log(`# an attach during a long turn: answered ${answered - ended} ms after the turn's end`)
     assert.ok(answered <= ended + ATTACH_PAST_TURN, `the attach answered ${answered - ended} ms after the long turn ended (bound ${ATTACH_PAST_TURN} ms)`)
   }).pipe(Effect.provide(ctx))

@@ -25,6 +25,7 @@ import { Effect, Exit, Layer, Option, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Http, Invocation, ShemProvider } from "shem"
 import { ATTACH_BOUND } from "shem/provider"
+import { calibrated, calibration, deadlineIn, stall } from "shem/test-clock"
 import { tempDir } from "./temp.mjs"
 import { send } from "./send.mjs"
 import { look, until } from "./store-peek.mjs"
@@ -40,6 +41,7 @@ export const Desk = Actor.define("rrdesk", {
     count: { argument: { to: Schema.Number }, emits: Schema.Number, result: Schema.String },
     once: { argument: { millis: Schema.Number }, result: Schema.Number },
     spin: { argument: { rounds: Schema.Number }, result: Schema.Number },
+    spinTo: { argument: { until: Schema.Number }, result: Schema.Number },
     drip: { argument: { millis: Schema.Number }, emits: Schema.Number, result: Schema.String }
   }
 })
@@ -69,6 +71,12 @@ const desk = Actor.implement(Desk)({
     // (a long turn: \`rounds\` rounds of pure arithmetic, no clock, no host call (a handler is pure, and may be
     // evaluated more than once for a turn); CF11 times it from outside)
     spin: ({ argument, succeed }) => { let x = 0; for (let n = 0; n < argument.rounds; n++) for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003; return [succeed(x < 0 ? -1 : argument.rounds)] },
+    // (a long turn ended by the clock at its deadline, \`until\` (absolute, so every evaluation of the turn ends then),
+    // one clock read a round: CF11's, ticket 405. The worker's source is a string here, which handler-purity.mjs does
+    // not read, so this handler needs no exemption there)
+    spinTo: Method.implement(Desk.methods.spinTo)({
+      on: { start: ({ argument, succeed }) => { let now = Date.now(), x = 0; while (now < argument.until) { for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003; if (x < 0) break; now = Date.now() } return [succeed(now)] } }
+    }),
     // (1, then 2 and the end once its timer fires: CF13's stream past the attach's bound)
     drip: Method.implement(Desk.methods.drip)({
       calls: { t: Call.one(Timer.Sleep) },
@@ -88,6 +96,7 @@ const Desk = Actor.define("rrdesk", {
     count: { argument: { to: Schema.Number }, emits: Schema.Number, result: Schema.String },
     once: { argument: { millis: Schema.Number }, result: Schema.Number },
     spin: { argument: { rounds: Schema.Number }, result: Schema.Number },
+    spinTo: { argument: { until: Schema.Number }, result: Schema.Number },
     drip: { argument: { millis: Schema.Number }, emits: Schema.Number, result: Schema.String }
   }
 })
@@ -275,22 +284,26 @@ try {
     assert.equal(n, 1, "one run for a call and its retries around its record's deletion")
   })))
   // Parity (decision 391): an attach issued while its actor is in a long turn answers within ATTACH_PAST_TURN of the
-  // turn's end, the bound shem/test/receipt-retention.ts measures, the same on every provider.
-  const ATTACH_PAST_TURN = 1_000, LONG_TURN = 200, CALIBRATION = 50
+  // turn's end, the bound shem/test/receipt-retention.ts measures, the same on every provider. The long turn ends by the
+  // clock at its deadline (ticket 405: the mutant `calibrated`, SHEM_CLOCK_MUTANT, sizes it as before, and under
+  // SHEM_PLANT_STALL=cf11:<ms> comes out short and is refused).
+  const ATTACH_PAST_TURN = 1_000, LONG_TURN = 200
   await check("T32-CF11 an attach issued during its actor's long turn answers within ATTACH_PAST_TURN of the turn's end", () => run(Effect.gen(function* () {
     const c = Actor.client(Desk)()
     const r = yield* Invocation.withRetention(c.next.submit(), "1 minute")
     assert.ok(Exit.isSuccess(yield* attach(r)))
-    // (a round of `spin`'s pure arithmetic timed from outside, every evaluation of its handler included: a handler
-    // reads no clock, scripts/handler-purity.mjs; the long turn sized from it)
-    const t0 = Date.now()
-    yield* c.spin({ rounds: CALIBRATION })
-    const rounds = (ms) => Math.ceil(ms / Math.max((Date.now() - t0) / CALIBRATION, 0.01))
+    // (the long turn: `spinTo`, ended by the clock at its deadline; under the mutant `calibrated`, as before, rounds of
+    // `spin` sized from a calibrating spin timed from outside, the planted slow machine stopping it there)
+    const cal = calibrated() ? calibration(50) : undefined
+    if (cal) { cal.begin(); stall("cf11"); yield* c.spin({ rounds: cal.rounds }); cal.end() } else stall("cf11")
+    const began = Date.now()
     const [ended, [x, answered]] = yield* Effect.all([
-      Effect.map(c.spin({ rounds: rounds(LONG_TURN) }), () => Date.now()),
+      Effect.map(cal ? c.spin({ rounds: cal.for(LONG_TURN) }) : c.spinTo({ until: deadlineIn(LONG_TURN) }), () => Date.now()),
       Effect.andThen(Effect.sleep(LONG_TURN / 10), Effect.map(attach(r), (x) => [x, Date.now()]))
     ], { concurrency: "unbounded" })
     assert.ok(Exit.isSuccess(x), String(x))
+    // (its premise: the turn was long, as long as it was asked to be)
+    assert.ok(ended - began >= LONG_TURN, `the long turn lasted ${ended - began} ms, not ${LONG_TURN}${cal ? ` (calibrated: a round ${cal.perRound().toFixed(1)} ms)` : ""}`)
     console.log(`# an attach during a long turn: answered ${answered - ended} ms after the turn's end`)
     assert.ok(answered <= ended + ATTACH_PAST_TURN, `the attach answered ${answered - ended} ms after the long turn ended (bound ${ATTACH_PAST_TURN} ms)`)
   })))

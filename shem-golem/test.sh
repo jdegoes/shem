@@ -107,6 +107,9 @@ if part setup; then
   # evaluating a handler more than once for a turn would repeat; ticket 32's clock repro; the lint's own mutants first)
   node scripts/handler-purity.mjs --mutants || exit 1
   node scripts/handler-purity.mjs || exit 1
+  # (a wait cut by no progress, not by a total time: bounded.mjs --quiet, which spin-stop waits under, ticket 420;
+  # its three cases on a progress file, no server)
+  node scripts/bounded-quiet-check.mjs || exit 1
   # (that lock, checked: a reinstall or an ordering copy's build during a build of Shem, or of a Shem without dist/, fails
   # loudly and copies nothing)
   node scripts/lock-check.mjs
@@ -357,12 +360,16 @@ other=$(golem component get -L shemgolem:effect-other --format json 2>/dev/null 
 INVOKE_SECONDS=$((3 * 34))
 # (an actor's agent id, as Golem's CLI names it: `Shem<Actor>("<key>")`; `-`, none to read, for a hashed key)
 agent_of() { node -e 'const [a, k] = process.argv.slice(1); const id = "Shem" + a.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join("") + "(" + JSON.stringify(k) + ")"; console.log(Buffer.byteLength(id) > 512 ? "-" : id)' "$1" "$2"; }
-bounded() { local agent=$1; shift; node scripts/bounded.mjs "$INVOKE_SECONDS" "$agent" -- "$@"; }
+# (with CHECK_QUIET set, for a call that waits behind its actor's own work, the wait is cut only once the actor has
+# made no progress, its oplog no entry, for INVOKE_SECONDS, however long the whole takes: bounded.mjs --quiet, ticket
+# 420; it reads the main component's oplog)
+bounded() { local agent=$1; shift; node scripts/bounded.mjs ${CHECK_QUIET:+--quiet} "$INVOKE_SECONDS" "$agent" -- "$@"; }
+export SHEM_GOLEM_MAIN_COMPONENT="${comp:-}"
 check() { # name, expected, actor, key, method, argument[, waiter type]
   local name=$1 expected=$2 waiter=${7:-ShemCall}
   local all out
   all=$(bounded "$(agent_of "$3" "$4")" golem agent invoke -L "$waiter(\"$run-$name\")" invoke "$3" "$4" "$5" "$6" 2>&1) || true   # a failed invoke is reported, not fatal
-  if [[ "$all" == *"bounded: no answer"* ]]; then echo "not ok - $name: $all"; fail=1; return; fi
+  if [[ "$all" == *"bounded: no answer"* || "$all" == *"bounded: no progress"* ]]; then echo "not ok - $name: $all"; fail=1; return; fi
   out=$(tail -1 <<<"$all")
   if [[ "$out" == *"$expected"* ]]; then echo "ok - $name"; else echo "not ok - $name: $out"; fail=1; fi
 }
@@ -425,7 +432,11 @@ check forged-later "\\\"value\\\":$((run + 51))" counter "$k2" next ''
 # an actor driving itself leaves room for other callers: a stop sent meanwhile lands before its cap (decision 246)
 sk="arg:{\"cap\":150000,\"run\":$run}"
 check spin-kick "Success" spin "$sk" kick ''
-check spin-stop "Success" spin "$sk" stop ''
+# (the stop waits behind the actor's own turns, which a loaded machine slows: its wait is cut by no progress of the
+# actor, not by a total time, ticket 420; the planted stalled actor, SHEM_PLANT_STALL=spin-stop:<ms>, the server
+# stopped that long as the stop is sent, is cut so)
+[[ "${SHEM_PLANT_STALL:-}" =~ (^|,)spin-stop:([0-9]+) ]] && { pg=$(cat "${SHEM_GOLEM_SERVER_PID_FILE:-/nonexistent}" 2>/dev/null) && [ -n "$pg" ] && echo "# planted stalled actor: the server stopped ${BASH_REMATCH[2]} ms as spin-stop is sent" && kill -STOP -- "-$pg" && (sleep $((BASH_REMATCH[2] / 1000)); kill -CONT -- "-$pg") & }
+CHECK_QUIET=1 check spin-stop "Success" spin "$sk" stop ''
 c=$(bounded - golem agent invoke -L "ShemCall(\"$run-spin-count\")" invoke spin "$sk" count '' 2>&1 | tail -1)
 if [[ "$c" =~ value\\\":([0-9]+) ]] && (( ${BASH_REMATCH[1]} < 150000 )); then echo "ok - spin-stop-lands"; else echo "not ok - spin-stop-lands: $c"; fail=1; fi
 check over-budget "over budget" meter 'arg:' charge '{"amount":1000}'      # a Golem quota rejects

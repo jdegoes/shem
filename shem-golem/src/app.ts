@@ -251,7 +251,19 @@ export const pcrash = Actor.implement(PCrash)({
  *  the clock ran its loop once per evaluation; in window7c, 2026-12-21, a 120 s clock-bounded `work` ran about three
  *  times 120 s). No timer, so Golem never sees the agent idle or suspended meanwhile: an update asked of it waits for
  *  the call's end (scripts/old-agents.mjs times it from outside). It answers the rounds and the arithmetic's result. */
-export const AlarmRun = Actor.define("alarmrun", { description: `An alarm that rings (this app's ${APP_BUILD} build)`, make: { run: Schema.Number }, methods: { ring: { argument: { millis: Schema.Number }, result: Schema.String }, work: { argument: { rounds: Schema.Number }, result: Schema.String } } })
+export const AlarmRun = Actor.define("alarmrun", { description: `An alarm that rings (this app's ${APP_BUILD} build)`, make: { run: Schema.Number }, methods: { ring: { argument: { millis: Schema.Number }, result: Schema.String }, work: { argument: { rounds: Schema.Number }, result: Schema.String }, workTo: { argument: { until: Schema.Number }, result: Schema.String } } })
+/** `alarmrun.workTo`: `work`'s rounds until the clock reads `until` (absolute, so every evaluation of the turn ends
+ *  then: ticket 405, old-agents.mjs's busy call), one clock read a round; its answer the time it stopped. Its own
+ *  constant, so handler-purity.mjs's exemption names this handler alone. */
+const alarmRunWorkTo = Method.implement(AlarmRun.methods.workTo)({
+  on: {
+    start: ({ argument, succeed }) => {
+      let x = 0, now = Date.now()
+      while (now < argument.until) { for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003; if (x < 0) break; now = Date.now() }
+      return [succeed(`stopped ${now}`)]
+    }
+  }
+})
 export const alarmrun = Actor.implement(AlarmRun)({
   methods: {
     ring: Method.implement(AlarmRun.methods.ring)({
@@ -270,7 +282,8 @@ export const alarmrun = Actor.implement(AlarmRun)({
           return [succeed(`${argument.rounds} rounds, ${x}`)]
         }
       }
-    })
+    }),
+    workTo: alarmRunWorkTo
   }
 })
 
@@ -1157,7 +1170,9 @@ export const HbTap = Actor.define("hbtap", { make: { run: Schema.Number }, metho
   pour: { argument: { name: Schema.String, first: Schema.Number, size: Schema.Number }, receives: Schema.Struct({ count: Schema.Number, size: Schema.Number }), emits: Schema.String, result: Schema.Number },
   ping: { result: Schema.String },
   // (`burst`: `n` elements of `size` characters in one turn, the `i`th starting `i:`, then `n`: scripts/throughput.mjs)
-  burst: { argument: { n: Schema.Number, size: Schema.Number }, emits: Schema.String, result: Schema.Number } } })
+  burst: { argument: { n: Schema.Number, size: Schema.Number }, emits: Schema.String, result: Schema.Number },
+  // (`whole`: the same characters as `burst`'s elements, in one result: throughput.mjs's reference, measured beside it)
+  whole: { argument: { n: Schema.Number, size: Schema.Number }, result: Schema.String } } })
 export const hbtap = Actor.implement(HbTap)({
   methods: {
     pour: Method.implement(HbTap.methods.pour)({
@@ -1172,7 +1187,8 @@ export const hbtap = Actor.implement(HbTap)({
     ping: ({ succeed }) => [succeed("pong")],
     burst: Method.implement(HbTap.methods.burst)({
       on: { start: ({ argument, emit, succeed }) => [...Array.from({ length: argument.n }, (_, i) => emit(`${i}:`.padEnd(argument.size, "x"))), succeed(argument.n)] }
-    })
+    }),
+    whole: ({ argument, succeed }) => [succeed(Array.from({ length: argument.n }, (_, i) => `${i}:`.padEnd(argument.size, "x")).join(""))]
   }
 })
 /** A note, by name: the text last set (HB-C1 and HB-C2: the worker a run of `hbgen` runs in). */

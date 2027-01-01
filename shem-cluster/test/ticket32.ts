@@ -80,6 +80,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Actor, Call, Fn, Http, Invocation, Method, ShemProvider } from "shem"
 import { AttachBound } from "shem/provider"
+import { calibrated, calibration, deadlineIn, stall } from "shem/test-clock"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { portBlock } from "./ports.js"
 import { tempDir } from "./temp.js"
@@ -901,8 +902,10 @@ const t16 = (where: Where) => Effect.gen(function* () {
 })
 
 /** T32-17's bound past a long turn's end (ms), the same on every provider (shem/test/receipt-retention.ts's
- *  `ATTACH_PAST_TURN`, where it is measured), and its long turn. */
-const ATTACH_PAST_TURN = 1_000, LONG_TURN = 200, CALIBRATION = 50
+ *  `ATTACH_PAST_TURN`, where it is measured), and its long turn, ended by the clock at its deadline (ticket 405: the
+ *  mutant `calibrated`, `SHEM_CLOCK_MUTANT`, sizes it as before, and under `SHEM_PLANT_STALL=t32-17:<ms>` comes out
+ *  short and is refused). */
+const ATTACH_PAST_TURN = 1_000, LONG_TURN = 200
 const t17 = (where: Where) => Effect.gen(function* () {
   const env = yield* up(where)
   yield* Effect.gen(function* () {
@@ -910,17 +913,19 @@ const t17 = (where: Where) => Effect.gen(function* () {
     // (kept a minute: the long turn, its handler run more than once, outlasts the retention here)
     const r = yield* Invocation.withRetention(c.next.submit(), "1 minute")
     assert.ok(Exit.isSuccess(yield* attach(r)))
-    // (a round of `spin`'s pure arithmetic timed from outside, every evaluation of its handler included: a handler
-    // reads no clock, scripts/handler-purity.mjs; the long turn sized from it)
-    const t0 = Date.now()
-    yield* c.spin({ rounds: CALIBRATION })
-    const rounds = (ms: number) => Math.ceil(ms / Math.max((Date.now() - t0) / CALIBRATION, 0.01))
-    const turn = yield* Effect.forkChild(Effect.map(c.spin({ rounds: rounds(LONG_TURN) }), () => Date.now()))
+    // (the long turn: `spinTo`, ended by the clock at its deadline; under the mutant `calibrated`, as before, rounds of
+    // `spin` sized from a calibrating spin timed from outside, the planted slow machine stopping it there)
+    const cal = calibrated() ? calibration(50) : undefined
+    if (cal) { cal.begin(); stall("t32-17"); yield* c.spin({ rounds: cal.rounds }); cal.end() } else stall("t32-17")
+    const began = Date.now()
+    const turn = yield* Effect.forkChild(Effect.map(cal ? c.spin({ rounds: cal.for(LONG_TURN) }) : c.spinTo({ until: deadlineIn(LONG_TURN) }), () => Date.now()))
     yield* Effect.sleep(Duration.millis(LONG_TURN / 10))
     const x = yield* attach(r)
     const answered = Date.now()
     const ended = yield* Fiber.join(turn)
     assert.ok(Exit.isSuccess(x), String(x))
+    // (its premise: the turn was long, as long as it was asked to be)
+    assert.ok(ended - began >= LONG_TURN, `the long turn lasted ${ended - began} ms, not ${LONG_TURN}${cal ? ` (calibrated: a round ${cal.perRound().toFixed(1)} ms)` : ""}`)
     console.log(`# an attach during a long turn: answered ${answered - ended} ms after the turn's end`)
     assert.ok(answered <= ended + ATTACH_PAST_TURN, `the attach answered ${answered - ended} ms after the long turn ended (bound ${ATTACH_PAST_TURN} ms)`)
   }).pipe(Effect.provide(env.ctx))

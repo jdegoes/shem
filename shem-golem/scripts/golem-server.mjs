@@ -612,6 +612,9 @@ const main = async () => {
     SHEM_GOLEM_RSS_LOG: rssLog,
     // (where a check writes the evidence of what it judged, kept with a failed run: scripts/evidence.mjs)
     SHEM_GOLEM_EVIDENCE: evidence,
+    // (the server's pid, its process group's leader, read fresh (a restart starts another): the planted slow machine of
+    // ticket 405's mutants stops that group, shem/test-clock's `stall`)
+    SHEM_GOLEM_SERVER_PID_FILE: join(dir, "server.pid"),
     // (the test harness: scripts/deploy-server.mjs and test.sh require every server variable above under it)
     SHEM_GOLEM_HARNESS: "1",
     // (every deploy of the run, through scripts/deploy.mjs, goes from a scratch copy of this app in the run's directory,

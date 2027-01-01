@@ -2,6 +2,8 @@
 // starts (npm test, npm run properties, npm run test:parallel). A script run without one fails at once instead of
 // falling back to the main local server's ports (9881, 9006) or macOS's default data directory: a check that reached
 // the developer's server would make agents there, and a sweep would delete them.
+import { readFileSync } from "node:fs"
+
 export const need = (name) => {
   const v = process.env[name]
   if (v === undefined || v === "") {
@@ -14,6 +16,14 @@ export const need = (name) => {
 /** The Golem this repository is written and tested for (decision 515): scripts/golem-version.mjs runs
  *  ~/.tmp/shem-golem-<this>/bin/golem (or GOLEM_BIN) and refuses a binary that says another version. */
 export const GOLEM_VERSION = "1.6.5"
+
+/** The server's process group (its pid, read fresh from SHEM_GOLEM_SERVER_PID_FILE, which golem-server.mjs sets), or
+ *  undefined: what ticket 405's planted slow machine stops (shem/test-clock's `stall(point, serverGroup())`). */
+export const serverGroup = () => {
+  const f = process.env.SHEM_GOLEM_SERVER_PID_FILE
+  if (!f) return undefined
+  try { const n = Number(readFileSync(f, "utf8").trim()); return n > 0 ? n : undefined } catch { return undefined }
+}
 
 /** The main local server's ports (Golem's defaults, the developer's own server): never a check's. */
 export const DEFAULT_PORTS = [9881, 9006, 9007]

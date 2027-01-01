@@ -572,6 +572,7 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true) => 
     /** How long the probe itself held the lock so far, its commits' holds summed (ms). */
     ownHeld: () => probes.reduce((a, s) => a + (s.hold ?? 0), 0),
     /** The time per commit of the file, by every process, since the probe began (ms): `h` is `ρ` times it. */
+    // no-calibration: the file's observed time per commit, compared with the lock's service time; it sizes no turn
     perCommit: () => { const c = wal(); return c > 0 ? (performance.now() - began) / c : Infinity },
     /** When the probe began (performance.now()): its window's start. */
     began: () => began,

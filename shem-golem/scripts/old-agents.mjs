@@ -33,12 +33,13 @@
 //   old-agents-moved-by-deploy: the deploy's move (update-agents.mjs, run here as step 5 runs it) moves both to their
 //     component's current revision, leaves none behind, and each answers there (mutant `actors-unmoved`,
 //     receipt-retention-mutants.mjs, applied to scripts/update-agents.mjs: no actor type found, nothing moved). A third
-//     agent of the earlier build is kept busy through the move in a call of its own (`alarmrun.work`, rounds of pure
-//     arithmetic sized by a calibrating run to outlast the move, no clock, no timer, submitted through the current router just before): Golem has it Running, so its update
+//     agent of the earlier build is kept busy through the move in a call of its own (`alarmrun.workTo`, rounds of pure
+//     arithmetic ended by the clock at a deadline BUSY_FOR from its submit, past the move, no timer, submitted through
+//     the current router just before; ticket 405): Golem has it Running, so its update
 //     waits for the call's end, and the move names it alone as not yet on revision, `(Running)`, within its bound
 //     (ticket 102's Done when);
-//   old-agent-busy-moved-after-its-call: that agent's call ends (it leaves Running, within twice its calibrated time, timed from
-//     here, its answer its rounds), its update
+//   old-agent-busy-moved-after-its-call: that agent's call ends (it leaves Running, by its deadline plus CALL_BOUND, its
+//     answer the time it stopped, at or past the deadline), its update
 //     then applies within MOVE_BOUND, and it answers there; its status, revision, updates and its call's end are said
 //     whatever the outcome;
 //   old-agent-queued-after-update: a ring sent to the busy agent after its manual update was asked for (`millis`
@@ -50,7 +51,8 @@
 //   node scripts/old-agents.mjs create <run>   makes the agents (create-skew: the skew build's, with it deployed)
 //   node scripts/old-agents.mjs check <run> <main component id> <other component id>   checks them
 // Prints `ok - <name>` or `not ok - <name>: ...` for each check; exits non-zero on any failure.
-import { need } from "./env.mjs"
+import { need, serverGroup } from "./env.mjs"
+import { calibrated, calibration, deadlineIn, stall } from "shem/test-clock"
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -84,16 +86,19 @@ const CALL_BOUND = 90_000, MOVE_BOUND = 180_000
  *  call that does not start (src/shem-golem.ts's `FIRST_START`, 60 s), within the call's own bound. */
 const REFUSED_BOUND = 60_000
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-// (the busy agent's call, `work`: rounds of pure arithmetic, reading no clock, which the engine evaluates three times
-// for the turn (decide, evolve, outputs: shem/src/shem/internal/implement.ts). So it is sized from outside, as
-// attach-past-budget.mjs sizes its turn: a `work` of CALIBRATION rounds on the busy agent itself, awaited and timed from
-// the caller, every evaluation included, then the rounds for BUSY_FOR. A fixed size measured once (2000 rounds at 60 ms)
-// ran past 720 s on a slower pace (old-2, 2026-12-21). BUSY_FOR: past the move's listing and its 60 s wait, with the
-// 30 s the check waits for Running before it. callEndBound: that pace twice over; the update's apply after the call's
-// end is then bounded on its own, MOVE_BOUND)
-const CALIBRATION = 50, BUSY_FOR = 150_000
-let workRounds, perRound
-const callEndBound = () => 2 * workRounds * perRound
+// (the busy agent's call, `workTo`: rounds of pure arithmetic until the clock reads its deadline, BUSY_FOR from its
+// submit (ticket 405). The engine evaluates the turn three times (decide, evolve, outputs:
+// shem/src/shem/internal/implement.ts); each ends at the same absolute deadline, so the count does not stretch it. Sized
+// before by a calibrating `work` timed from the caller, it was a guess at the pace later: a fixed size measured once
+// (2000 rounds at 60 ms) ran past 720 s on a slower pace (old-2, 2026-12-21). BUSY_FOR: past the move's listing and its
+// 60 s wait, with the 30 s the check waits for Running before it. Its end: by the deadline plus CALL_BOUND, a call's
+// answer here, for the turn's last round, its other evaluations and Golem's end of the invocation; the update's apply
+// after the call's end is then bounded on its own, MOVE_BOUND. The mutant `calibrated` (SHEM_CLOCK_MUTANT,
+// shem/test-clock) sizes it as before, from 50 rounds timed from here; with the server stopped while it calibrates
+// (SHEM_PLANT_STALL=old:<ms>) its call comes out short of the move, and the check fails)
+const BUSY_FOR = 150_000
+let busyUntil, busyCal
+const callEnd = () => busyCal ? busySent + 2 * busyCal.for(BUSY_FOR) * busyCal.perRound() : busyUntil + CALL_BOUND
 const busyKey = `arg:{"run":${run + 4}}`
 const busy = `ShemAlarmrun("arg:{\\"run\\":${run + 4}}")`
 const ringBusy = () => fetch(`${base}/alarmrun/${encodeURIComponent(busyKey)}/ring`, { method: "POST", body: JSON.stringify({ millis: 100 }), signal: AbortSignal.timeout(CALL_BOUND) })
@@ -453,7 +458,7 @@ const QUEUED_MILLIS = 4321
  *  the check's outcome. */
 const busyNow = async () => {
   const a = await agent(main, busy)
-  const end = busyReceipt === undefined ? "no receipt" : await fetch(`${base}/alarmrun/${encodeURIComponent(busyKey)}/work/receipts/${encodeURIComponent(busyReceipt)}`, { method: "POST", signal: AbortSignal.timeout(5_000) })
+  const end = busyReceipt === undefined ? "no receipt" : await fetch(`${base}/alarmrun/${encodeURIComponent(busyKey)}/${busyCal ? "work" : "workTo"}/receipts/${encodeURIComponent(busyReceipt)}`, { method: "POST", signal: AbortSignal.timeout(5_000) })
     .then(async (x) => `${x.status} ${(await x.text()).slice(0, 200)}`, (e) => `no end within 5 s (${e.name})`)
   return `status ${a.status}, revision ${a.componentRevision} of ${a.current}, updates ${JSON.stringify(a.updates ?? []).slice(0, 300)}; its call: ${end}`
 }
@@ -462,13 +467,19 @@ await check("old-agents-moved-by-deploy", async () => {
   // before the move lists it. A `Prefer: respond-async` request is a trigger, answered 202 with no body)
   const before = await agent(main, busy)
   assert.ok(before.componentRevision < before.current, `the busy agent is not behind: ${before.componentRevision} of ${before.current}`)
-  const c0 = Date.now()
-  const cal = await answer(`/alarmrun/${encodeURIComponent(busyKey)}/work`, { body: JSON.stringify({ rounds: CALIBRATION }) })
-  assert.match(cal, new RegExp(`^200 "${CALIBRATION} rounds, \\d+"`), `the calibrating work: ${cal.slice(0, 300)}`)
-  perRound = Math.max((Date.now() - c0) / CALIBRATION, 1)
-  workRounds = Math.ceil(BUSY_FOR / perRound)
-  console.log(`# old-agents-moved-by-deploy: a work round ${perRound.toFixed(1)} ms as a caller sees it (${CALIBRATION} rounds); the busy call ${workRounds} rounds, ${BUSY_FOR} ms`)
-  const sent = await answer(`/alarmrun/${encodeURIComponent(busyKey)}/work/receipts`, { body: JSON.stringify({ rounds: workRounds }) })
+  // (under the mutant `calibrated`, as before: a `work` of 50 rounds timed from here, the planted slow machine stopping
+  // the server there, then the rounds for BUSY_FOR)
+  busyCal = calibrated() ? calibration(50, 1) : undefined
+  if (busyCal) {
+    busyCal.begin(); stall("old", serverGroup())
+    const cal = await answer(`/alarmrun/${encodeURIComponent(busyKey)}/work`, { body: JSON.stringify({ rounds: busyCal.rounds }) })
+    busyCal.end()
+    assert.match(cal, /^200 "50 rounds, \d+"/, `the calibrating work: ${cal.slice(0, 300)}`)
+    console.log(`# old-agents-moved-by-deploy: calibrated: a work round ${busyCal.perRound().toFixed(1)} ms as a caller sees it; the busy call ${busyCal.for(BUSY_FOR)} rounds`)
+  } else stall("old", serverGroup())
+  busyUntil = deadlineIn(BUSY_FOR)
+  const sent = busyCal ? await answer(`/alarmrun/${encodeURIComponent(busyKey)}/work/receipts`, { body: JSON.stringify({ rounds: busyCal.for(BUSY_FOR) }) })
+    : await answer(`/alarmrun/${encodeURIComponent(busyKey)}/workTo/receipts`, { body: JSON.stringify({ until: busyUntil }) })
   assert.ok(sent.startsWith("202 "), `the busy agent's work was not taken: ${sent.slice(0, 300)}`)
   busySent = Date.now()
   busyReceipt = JSON.parse(sent.slice(4)).handle
@@ -519,7 +530,7 @@ await check("old-agent-busy-moved-after-its-call", async () => {
   // (while it waits, the agent's status said once a minute: its metadata only, never an attach of its receipt, whose
   // caller going away would interrupt the call)
   let a, ended, said = Date.now()
-  for (const deadline = busySent + callEndBound(); Date.now() < deadline; await sleep(1000)) {
+  for (const deadline = callEnd(); Date.now() < deadline; await sleep(1000)) {
     a = await agent(main, busy)
     if (a.status !== "Running" || a.componentRevision === a.current) { ended = Date.now(); break }
     if (Date.now() - said >= 60_000) { said = Date.now(); console.log(`# old-agent-busy-moved-after-its-call: waiting for its call's end, at ${Date.now() - busySent} ms: status ${a.status}, revision ${a.componentRevision} of ${a.current}`) }
@@ -531,13 +542,17 @@ await check("old-agent-busy-moved-after-its-call", async () => {
     const entries = await oplogOf(main, busy)
     for (const e of entries.slice(-40)) console.log(`# old-agent-busy-moved-after-its-call: oplog ${e.type} ${e.timestamp ?? ""} ${JSON.stringify(e).slice(0, 400)}`)
     for (const w of await agentsOf(main)) if (Number(w.componentRevision) < Number(a?.current ?? Infinity) || w.status !== "Idle") console.log(`# old-agent-busy-moved-after-its-call: agent ${w.agentId.agentId}: ${w.status}, revision ${w.componentRevision}, ${JSON.stringify(w.updates ?? []).slice(0, 300)}`)
-    assert.fail(`its call did not end within ${callEndBound().toFixed(0)} ms (twice its calibrated ${(workRounds * perRound).toFixed(0)} ms): ${now}`)
+    assert.fail(`its call did not end by ${callEnd() - busySent} ms after it was sent (${busyCal ? `twice its calibrated ${(busyCal.for(BUSY_FOR) * busyCal.perRound()).toFixed(0)} ms` : `its deadline, ${busyUntil - busySent} ms, and CALL_BOUND`}): ${now}`)
   }
   // (its answer read at its end: the rounds it ran; its duration is the check's own clock, submitted to ended)
-  const answered = await fetch(`${base}/alarmrun/${encodeURIComponent(busyKey)}/work/receipts/${encodeURIComponent(busyReceipt)}`, { method: "POST", signal: AbortSignal.timeout(CALL_BOUND) })
+  const answered = await fetch(`${base}/alarmrun/${encodeURIComponent(busyKey)}/${busyCal ? "work" : "workTo"}/receipts/${encodeURIComponent(busyReceipt)}`, { method: "POST", signal: AbortSignal.timeout(CALL_BOUND) })
     .then(async (x) => `${x.status} ${(await x.text()).slice(0, 300)}`, (e) => `no answer: ${e.name}`)
-  console.log(`# old-agent-busy-moved-after-its-call: its call ended ${ended - busySent} ms after it was sent (${((ended - busySent) / workRounds).toFixed(1)} ms a round, calibrated ${perRound.toFixed(1)}) and answered ${answered}`)
-  assert.match(answered, new RegExp(`^200 "${workRounds} rounds, \\d+"`), `its call did not answer its rounds: ${answered}; ${await busyNow()}`)
+  console.log(`# old-agent-busy-moved-after-its-call: its call ended ${ended - busySent} ms after it was sent (its deadline ${busyUntil - busySent} ms) and answered ${answered}`)
+  if (busyCal) assert.match(answered, new RegExp(`^200 "${busyCal.for(BUSY_FOR)} rounds, \\d+"`), `its call did not answer its rounds: ${answered}; ${await busyNow()}`)
+  else {
+    const m = /^200 "stopped (\d+)"/.exec(answered)
+    assert.ok(m !== null && Number(m[1]) >= busyUntil, `its call did not answer a stop at or past its deadline (${busyUntil}): ${answered}; ${await busyNow()}`)
+  }
   for (const deadline = ended + MOVE_BOUND; Date.now() < deadline && a.componentRevision !== a.current; await sleep(1000)) a = await agent(main, busy)
   const now = await busyNow()
   console.log(`# old-agent-busy-moved-after-its-call: its call ended by ${ended - busySent} ms, moved ${a.componentRevision === a.current ? `by ${Date.now() - busySent} ms` : "not"}: ${now}`)

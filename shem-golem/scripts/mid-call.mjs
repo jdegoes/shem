@@ -17,20 +17,22 @@
 //   caller in a worker that is not streamed to touches its inbox every second). Live mutant `worker-call-unarmed` (no
 //   read before the run): the call is never armed, and answers once the freeze is over, "not taken as lost".
 // - MC-5: the control, at the same time: `fnvia` calls `fnsleep` for SLEEP ms, its worker live: "ok".
-// - MC-6 (ticket 144, decision 776): a router's actor call, `longturn.spin`, whose one turn blocks its actor's event loop
-//   for FREEZE ms (pure arithmetic sized in rounds, timed first by a calibrating spin of CALIBRATION rounds, as
-//   attach-long-turn.mjs does: a handler reads no clock): armed at the invocation's begin, the actor's agent's lease
+// - MC-6 (ticket 144, decision 776): a router's actor call, `longturn.spinTo`, whose one turn blocks its actor's event
+//   loop for FREEZE ms (pure arithmetic ended by the clock at an absolute deadline, so every evaluation of the turn ends
+//   then: ticket 405, as attach-long-turn.mjs does; the mutant `calibrated`, SHEM_CLOCK_MUTANT, sizes it as before from a
+//   calibrating spin, and with the server stopped while it calibrates, SHEM_PLANT_STALL=mc:<ms>, its turn comes out
+//   short of the bound and the check fails): armed at the invocation's begin, the actor's agent's lease
 //   read before its turn, it answers 500 `Unavailable` `Unconfirmed` for the actor, ran: true, its detail saying the
 //   actor's agent gave no sign of life for 68 s to 70 s, before the turn ends. Live mutant `actor-call-unarmed` (an
 //   actor's lease read no sign of life): answered only after the turn, "the frozen actor call was not taken as lost".
 // - MC-7: the control, at the same time: a router's call of `sleeper.nap`, whose actor waits SLEEP ms for its call of
 //   `fnsleep`, live (its watch reads the call's lease at least every `IN_RUN_CAP`): 200 with its result. Live mutant
 //   `actor-watch-not-life` (the watch's reads no sign of life, the begin's still one): cut at the bound.
-// - MC-8 (ticket 144, decision 776): a submission of `longturn.spin` whose turn blocks its actor's event loop for
+// - MC-8 (ticket 144, decision 776): a submission of `longturn.spinTo` whose turn blocks its actor's event loop for
 //   SUBMIT_FREEZE ms, attached once the bound has passed (BOUND + 3 s in): the attach's first look, through the frozen
 //   actor's agent, waits its `ATTACH_BOUND` (50 s), and the router then peeks the record, which answers the loss: 500
 //   `Unavailable` `Unconfirmed` for the actor, ran: true, within ATTACH_BOUND + SLACK, before the turn ends. Once the
-//   turn is over, an attach hears its real end, 200 with the rounds: the loss was never stored as the record's end.
+//   turn is over, an attach hears its real end, 200 with the time it stopped, past its deadline: the loss was never stored as the record's end.
 //   Live mutants `record-unbounded` (no look judges the writer: "running" at the bound, "not taken as lost") and
 //   `record-loss-stored` (the loss stored: "the real end was not kept").
 // - MC-9: the control, at the same time: a submission of `sleeper.nap` that waits SLEEP ms for its call, attached by
@@ -58,7 +60,8 @@
 // only once the freeze ends, 200, "the frozen call was not taken as lost". The offline rule's own cases and mutants
 // are scripts/mid-call-check.mjs's (setup part).
 //   node scripts/mid-call.mjs <run>
-import { need } from "./env.mjs"
+import { need, serverGroup } from "./env.mjs"
+import { calibrated, calibration, deadlineIn, stall } from "shem/test-clock"
 import { bound } from "./src-bounds.mjs"
 import { sayWhileQuiet } from "./said-progress.mjs"
 import { execFile } from "node:child_process"
@@ -128,9 +131,7 @@ console.log(`# mid-call: both calls in pool inbox pool-3-${bucket(together[0])} 
 // (MC-1's inbox read as soon as its call answers, before its slot is let go: not once every call here is in, which
 // may be after the freeze is over and the call's slot gone, as in ticket 144's mutant run)
 const inboxAtAnswer = async (r) => { const at = traced(r.headers); return { ...r, at, inbox: at === undefined ? undefined : await held(at.inbox, at.call) } }
-// (MC-6's spin sized: a round's time as a caller sees it, every evaluation of the turn's handler included)
-const CALIBRATION = 16
-/** A turn that does nothing long (`next`, the calibrating spin's few rounds): its own time, at most. */
+/** A turn that does nothing long (`next`): its own time, at most. */
 const PROMPT_TURN = 30_000
 /** A router's call of an actor's method, answered within `wait` (by default its agent's start and a short turn). */
 const actorPost = async (actor, key, method, body, wait = within(ACTOR_START, PROMPT_TURN)) => {
@@ -145,13 +146,19 @@ const spinKey = { run: `mc-${run}-${stamp}-spin` }
 // making, 9 s and more under load, for spinning, and sized the turn eleven times too short, ticket 144's run mc-g1)
 const made = await actorPost("longturn", spinKey, "next")
 if (made.status !== 200) { console.log(`not ok - MC-6 making its actor: answered ${made.status}: ${made.text.slice(0, 300)}`); process.exit(1) }
-// (a call's own time, warm, taken off the calibrating spin's: with 4 rounds, 1 s of it made a round look 538 ms, not
-// the 308 ms the long turn took, ticket 144's run mc-g4)
-const warm = await actorPost("longturn", spinKey, "next")
-const calibrated = await actorPost("longturn", spinKey, "spin", { rounds: CALIBRATION })
-if (calibrated.status !== 200) { console.log(`not ok - MC-6 calibration: answered ${calibrated.status}: ${calibrated.text.slice(0, 300)}`); process.exit(1) }
-const perRound = Math.max((calibrated.ms - warm.ms) / CALIBRATION, 1), spinRounds = Math.ceil(FREEZE / perRound)
-console.log(`# mid-call: a spin's round ${perRound.toFixed(1)} ms as a caller sees it; MC-6's turn ${spinRounds} rounds`)
+// (the frozen turns, MC-6's and MC-8's: `spinTo`, each ended by the clock at its deadline, FREEZE or SUBMIT_FREEZE from
+// its call. Under the mutant `calibrated`, as before: rounds of `spin` sized from a calibrating spin of 16 rounds timed
+// from outside, the planted slow machine stopping the server there)
+const cal = calibrated() ? calibration(16, 1) : undefined
+if (cal) {
+  cal.begin(); stall("mc", serverGroup())
+  const c = await actorPost("longturn", spinKey, "spin", { rounds: cal.rounds })
+  cal.end()
+  if (c.status !== 200) { console.log(`not ok - MC-6 calibration: answered ${c.status}: ${c.text.slice(0, 300)}`); process.exit(1) }
+  console.log(`# mid-call: calibrated: a spin's round ${cal.perRound().toFixed(1)} ms as a caller sees it; MC-6's turn ${cal.for(FREEZE)} rounds`)
+} else stall("mc", serverGroup())
+/** A frozen turn of `ms` from now: the method and its argument. */
+const frozenTurn = (ms) => cal ? { method: "spin", body: { rounds: cal.for(ms) } } : { method: "spinTo", body: { until: deadlineIn(ms) } }
 // (MC-8, MC-9: a submission, and its attaches; each answer with its time from the submission)
 const SUBMIT_FREEZE = BOUND + 50_000 + 40_000, ATTACH_BOUND = 50_000
 const after = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -173,15 +180,17 @@ const TURN_HOLD = 60_000
 const turnKey = { run: Number(String(Date.now() + 2).slice(-9)) }
 const heldSend = (tag) => `create:x-shem-test-send-hold-${TURN_HOLD}-mc10${tag}-${run}`
 const frozenSubmission = (async () => {
-  const t0 = Date.now(), handle = await receiptOf("longturn", submitKey, "spin", { rounds: Math.ceil(SUBMIT_FREEZE / perRound) })
+  const turn = frozenTurn(SUBMIT_FREEZE)
+  const t0 = Date.now(), handle = await receiptOf("longturn", submitKey, turn.method, turn.body)
   if (handle.startsWith("HARNESS")) return { error: handle }
   await after(BOUND + 3_000 - (Date.now() - t0))
-  const lost = await attachTo("longturn", submitKey, "spin", handle, t0, within(ACTOR_START, SUBMIT_FREEZE))
+  const lost = await attachTo("longturn", submitKey, turn.method, handle, t0, within(ACTOR_START, SUBMIT_FREEZE))
   // (the real end, once the turn is over: attached again until it answers other than "running", at most 4 times)
   await after(Math.max(0, SUBMIT_FREEZE + 2_000 - (Date.now() - t0)))
   let real
-  for (let i = 0; i < 4; i++) { real = await attachTo("longturn", submitKey, "spin", handle, t0, within(ACTOR_START, SUBMIT_FREEZE)); if (real.status !== 202) break }
-  return { lost, real, rounds: Math.ceil(SUBMIT_FREEZE / perRound) }
+  for (let i = 0; i < 4; i++) { real = await attachTo("longturn", submitKey, turn.method, handle, t0, within(ACTOR_START, SUBMIT_FREEZE)); if (real.status !== 202) break }
+  // (its real end: `spinTo`'s, the time it stopped, at or past its deadline; `spin`'s, its rounds)
+  return { lost, real, ended: (v) => cal ? v === turn.body.rounds : typeof v === "number" && v >= turn.body.until }
 })()
 const liveSubmission = (async () => {
   const t0 = Date.now(), handle = await receiptOf("sleeper", { run: `mc-${run}-sub` }, "nap", { run: `mc-${run}-sub`, millis: SLEEP, step: 0 })
@@ -192,7 +201,7 @@ const liveSubmission = (async () => {
 const viaKey = { run: `mc-${run}-avf` }
 const [frozen, slept, viaFrozen, viaSlept, actorFrozen, actorSlept, submittedFrozen, submittedLive, turnSends, actorViaFrozen, actorViaSlept] = await Promise.all([post("fnfreeze", { ms: FREEZE }, together[0], within(ROUTER_BEGIN, FREEZE)).then(inboxAtAnswer), post("fnsleep", { run: `mc-${run}`, millis: SLEEP, step: 0 }, together[1], within(ROUTER_BEGIN, SLEEP)),
   post("fnvia", { fn: "freeze", ms: FREEZE, run: `mc-${run}-via` }, `mc-${run}-via-0`, within(ROUTER_BEGIN, POOLED_BEGIN, FREEZE)), post("fnvia", { fn: "sleep", ms: SLEEP, run: `mc-${run}-via` }, `mc-${run}-via-1`, within(ROUTER_BEGIN, POOLED_BEGIN, SLEEP)),
-  actorPost("longturn", spinKey, "spin", { rounds: spinRounds }, within(ACTOR_START, FREEZE)), actorPost("sleeper", { run: `mc-${run}-nap` }, "nap", { run: `mc-${run}-nap`, millis: SLEEP, step: 0 }, within(ACTOR_START, POOLED_BEGIN, SLEEP)),
+  (() => { const turn = frozenTurn(FREEZE); return actorPost("longturn", spinKey, turn.method, turn.body, within(ACTOR_START, FREEZE)) })(), actorPost("sleeper", { run: `mc-${run}-nap` }, "nap", { run: `mc-${run}-nap`, millis: SLEEP, step: 0 }, within(ACTOR_START, POOLED_BEGIN, SLEEP)),
   frozenSubmission, liveSubmission, actorPost("idcaller", turnKey, "pair", { key: heldSend("a"), other: heldSend("b") }, within(ACTOR_START, 2 * TURN_HOLD)),
   actorPost("actvia", viaKey, "via", { fn: "freeze", ms: FREEZE, run: `mc-${run}-avf` }, within(ACTOR_START, POOLED_BEGIN, FREEZE)),
   actorPost("actvia", { run: `mc-${run}-avs` }, "via", { fn: "sleep", ms: SLEEP, run: `mc-${run}-avs` }, within(ACTOR_START, POOLED_BEGIN, SLEEP))])
@@ -256,13 +265,13 @@ const [frozen, slept, viaFrozen, viaSlept, actorFrozen, actorSlept, submittedFro
   say(`MC-7 a router's actor call whose actor waits ${SLEEP / 1000} s for its own call, live, is never cut`, wrong)
 }
 {
-  const wrong = [], { lost, real, rounds, error } = submittedFrozen, u = json(lost?.text ?? "")?.unavailable
+  const wrong = [], { lost, real, ended, error } = submittedFrozen, u = json(lost?.text ?? "")?.unavailable
   if (error !== undefined) wrong.push(error)
   else if (lost.status === 202 || lost.status === 200) wrong.push(`the frozen submission was not taken as lost: its attach at ${lost.at} ms answered ${lost.status} after ${lost.ms} ms (${lost.text.slice(0, 100)})`)
   else if (lost.status !== 500 || u?.kind !== "actor" || u?.name !== "longturn" || u?.reason?._tag !== "Unconfirmed" || u?.ran !== true || !String(u?.reason?.detail).includes("mid-call bound")) wrong.push(`not 500 Unavailable Unconfirmed for the actor longturn, ran true, at the mid-call bound: ${lost.status} ${lost.text.slice(0, 300)}`)
   else if (lost.ms > ATTACH_BOUND + SLACK) wrong.push(`its attach at ${lost.at} ms answered after ${lost.ms} ms, past ATTACH_BOUND + SLACK (${ATTACH_BOUND + SLACK} ms)`)
   else if (lost.at + lost.ms >= SUBMIT_FREEZE) wrong.push(`answered ${lost.at + lost.ms} ms in, once the turn (${SUBMIT_FREEZE} ms) was over`)
-  else if (real.status !== 200 || json(real.text) !== rounds) wrong.push(`the real end was not kept: once the turn was over, an attach at ${real.at} ms answered ${real.status}: ${real.text.slice(0, 300)}`)
+  else if (real.status !== 200 || !ended(json(real.text))) wrong.push(`the real end was not kept: once the turn was over, an attach at ${real.at} ms answered ${real.status}: ${real.text.slice(0, 300)}`)
   else console.log(`# mid-call: the frozen submission's attach at ${lost.at} ms answered the loss after ${lost.ms} ms (${u.reason.detail.slice(0, 80)}); at ${real.at} ms its real end, ${real.text}`)
   say(`MC-8 a submission whose turn blocks its actor's event loop for ${SUBMIT_FREEZE / 1000} s: an attach past the bound hears Unavailable Unconfirmed, and a later one its real end`, wrong)
 }

@@ -14,8 +14,16 @@ export const Desk = Actor.define("t32desk", {
     drip: { argument: Schema.Struct({ millis: Schema.Number }), emits: Schema.Number, result: Schema.String },
     trickle: { argument: Schema.Struct({ millis: Schema.Number }), emits: Schema.Number, result: Schema.String },
     once: { argument: Schema.Struct({ millis: Schema.Number }), result: Schema.Number },
-    spin: { argument: Schema.Struct({ rounds: Schema.Number }), result: Schema.Number }
+    spin: { argument: Schema.Struct({ rounds: Schema.Number }), result: Schema.Number },
+    spinTo: { argument: Schema.Struct({ until: Schema.Number }), result: Schema.Number }
   }
+})
+/** A million steps of arithmetic, pure: a round of `spin`. */
+const spinRound = (): number => { let x = 0; for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003; return x }
+/** `t32desk.spinTo`: rounds until the clock reads `until` (absolute, so every evaluation of the turn ends then), the
+ *  time it stopped; its own constant, so handler-purity.mjs's exemption names this handler alone (ticket 405). */
+const deskSpinTo = Method.implement(Desk.methods.spinTo)({
+  on: { start: ({ argument, succeed }) => { let now = Date.now(); while (now < argument.until) { if (spinRound() < 0) break; now = Date.now() } return [succeed(now)] } }
 })
 export const desk = Actor.implement(Desk)({
   state: Schema.Number,
@@ -48,6 +56,8 @@ export const desk = Actor.implement(Desk)({
     }),
     // (a long turn: `rounds` rounds of pure arithmetic, no clock, no host call (a handler is pure, and may be
     // evaluated more than once for a turn); T32-17 times it from outside)
-    spin: ({ argument, succeed }) => { let x = 0; for (let n = 0; n < argument.rounds; n++) for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003; return [succeed(x < 0 ? -1 : argument.rounds)] }
+    spin: ({ argument, succeed }) => { let x = 0; for (let n = 0; n < argument.rounds; n++) for (let i = 0; i < 1_000_000; i++) x = (x * 31 + i) % 1_000_003; return [succeed(x < 0 ? -1 : argument.rounds)] },
+    // (a long turn ended by the clock at its deadline: T32-17's, ticket 405)
+    spinTo: deskSpinTo
   }
 })

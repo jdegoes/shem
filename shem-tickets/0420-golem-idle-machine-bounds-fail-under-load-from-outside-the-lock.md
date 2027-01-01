@@ -7,7 +7,7 @@ area: [provider-golem, tests]
 assignee: unassigned
 created: 2026-12-31
 updated: 2026-12-31
-decisions: [246, 1030]
+decisions: [246, 1030, 1060]
 resolution: null
 closed_by: null
 ---
@@ -88,3 +88,31 @@ Raising either bound is not an option.
   recorded mean load is above the machine's 32 cores (decision 1030,
   provisional). On f146p's log, spin-stop was accepted (mean load 52.4)
   and throughput was held (mean load 23.4).
+- 2026-12-31: under way with ticket 405 (agent a823, branch `t405`,
+  stage 2, proofs pending).
+  - `throughput` is judged against a reference measured in the same
+    run (`againstReference`), not against an idle machine's floor. The
+    reference is `hbtap.whole`, the same characters in one answer,
+    alternated with the stream runs.
+  - Its bounds are the stream's median share of the reference at idle
+    (large 0.989, small 0.252, from tp-measure2's runs), times the old
+    floor's idle share. That gives large 0.672 and small 0.136, with no
+    margin of their own, the derivation in the script's header (the
+    coordinator accepted it).
+  - Its mutant `stream-2x` has the actor emit twice the elements,
+    counting only the shape's own characters, so the router and Golem
+    do twice the work per character.
+  - Results:
+    - idle: passes (1.001 and 0.212);
+    - with the server stopped 50 ms of every 100: passes (0.938 and
+      0.265), its absolute rates under the old floors;
+    - stream-2x: fails on both shapes (0.465 and 0.072).
+    - stream-2x with the server stopped 25 ms of every 100: fails
+      (0.483 and 0.117, probe g405a).
+  - It prints a line per run, so a slow measure is not cut as silent.
+  - `spin-stop` waits under `bounded.mjs --quiet`. Its wait is cut when
+    the actor's oplog makes no progress for a time (`untilQuiet`), not
+    by a total time. `bounded-quiet-check.mjs` checks the cut in
+    test.sh's setup (3 of 3).
+  - Its proof, the server stopped for 150 s (cut as "no progress"), is
+    in ticket 405's evidence batch.

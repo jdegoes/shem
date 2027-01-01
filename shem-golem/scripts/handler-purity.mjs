@@ -42,7 +42,14 @@ export const EXCLUDED = {
 export const ALLOWED = {
   "shem-golem/src/app.ts": {
     "Method.implement(LongTurn.methods.steps)": "its turns end by an absolute deadline (one clock read a round), so a second evaluation of a turn ends at the same time and the evaluation count does not stretch it; a step counted in iterations stretched under load (ticket 392)",
+    "Method.implement(AlarmRun.methods.workTo)": "old-agents.mjs's busy call, ended by an absolute deadline (ticket 405): its call sized by calibrated rounds could end before the move it must outlast, or long after",
     "Method.implement(LongTurn.methods.spinTo)": "turn-past-bound's one turn, ended by an absolute deadline as `steps`' are: a turn sized by calibrated rounds ended 121 s into a 168 s target (e383a, ticket 392)"
+  },
+  "shem/test/receipt-retention.ts": {
+    "Method.implement(Desk.methods.spinTo)": "RR16's long turn, ended by an absolute deadline (ticket 405): a turn sized by calibrated rounds is a guess at the machine's pace later, short or long under load"
+  },
+  "shem-cluster/test/ticket32-app.ts": {
+    "Method.implement(Desk.methods.spinTo)": "T32-17's long turn, ended by an absolute deadline as RR16's is (ticket 405)"
   },
   "shem-cluster/test/start-bound-app.ts": {
     "Method.implement(Run.methods.steps)": "the same call on Cluster (ticket 392's spin-past-bound.ts)",
