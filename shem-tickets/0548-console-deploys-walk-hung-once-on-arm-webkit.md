@@ -48,23 +48,29 @@ time or is a bug filed with its repro.
 
 ## Plan
 
-- Give each wait in deploys.walk.ts its own timeout, well under 120 s,
-  with a message naming the step. Check the shared walk helpers
+- First, give each wait in deploys.walk.ts its own timeout, well under
+  120 s, with a message naming the step. Check the shared walk helpers
   (`quiet`, `region`, `walk.press`) for waits with no bound, and bound
-  them the same way.
-- Repeat the web on WebKit tier for this file under the test lock until
-  it either fails, naming its step, or passes 50 times. On a failure,
-  fix it fail-first.
-- If it never fails locally, land the bounded waits so that the next CI
-  failure names its step, and keep the ticket open until a CI run names
-  it or 10 green ARM properties runs have passed.
+  them the same way. This pays off on every runner, so it comes first.
+- The hang was on `ubuntu-24.04-arm`, under Playwright's Linux WebKit
+  build, not the macOS build this machine runs, so a local repeat may
+  never reproduce it. Repeat the file's web on WebKit tier in an arm64
+  Linux container with Playwright's WebKit, under the test lock, the
+  way ticket 436 ran a Golem server under Docker. Go until it either
+  fails, naming its step, or passes 50 times. On a failure, fix it
+  fail-first.
+- If Docker is unavailable, the bounded waits and the next CI runs are
+  the evidence, and this ticket's Log says so.
+- If it never fails in the container, land the bounded waits so that
+  the next CI failure names its step. Keep the ticket open until a CI
+  run names the step or 10 green ARM properties runs have passed.
 
 ## Done when
 
 - Every wait in the walk has a bound and a step name, and a planted
   stuck wait fails the walk at its step, naming it.
-- The repeat batch's counts are in this Log, with a fix landed if one
-  failed.
+- The container repeat batch's counts (or why there was none) are in
+  this Log, with a fix landed if one failed.
 - The web tiers pass through the runner.
 
 ## Log
@@ -79,3 +85,7 @@ time or is a bug filed with its repro.
   | 53169164258 | 7c2c76a | macos-15 | 15.4 s | 12.2 s |
   | 53169164258 | 7c2c76a | ubuntu-24.04 | 17.9 s | 13.4 s |
   | 53176609175 | 938d2ec | ubuntu-24.04-arm | 13.1 s | 122.2 s, failed |
+
+- 2027-01-01: the coordinator added the arm64 Linux container repeat,
+  since the hang was under Linux WebKit. Docker is on this machine
+  (aarch64).
