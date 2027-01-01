@@ -56,3 +56,26 @@ passing.
   once with those words (`inFlight` in `src/shem-cluster.ts`), which
   statements made async would not be: inference, not traced for these
   files.
+- 2027-01-01: the entry above is wrong, traced since, and these four
+  known-fail entries do not belong here.
+  - On main, a statement of this process is not refused while its own
+    commit is in flight. It waits behind the connection's lock, ordered
+    after the commit. Shown by order, not timing
+    (`/Users/john/.tmp/t127/m527/own-commit.mjs`): the writing
+    connection's next COMMIT held in the worker 1500 ms and 7000 ms (past
+    the 5 s busy timeout), a second call to another actor asked once the
+    held COMMIT was asked. No statement was asked while it was held, none
+    failed, and both calls answered, the second once the commit ended
+    (1727 ms, 7217 ms).
+  - Of the kept failures of ticket27, ticket27-end, ticket28 and
+    ticket31 with "database is locked" (`~/.shem-test-failures`, from
+    2026-12-31 17:00Z on), only one run's were `inFlight`'s ("this
+    process's commit is being made"): ticket 443's branch, 17:38Z, before
+    its last commits landed. None since.
+  - Every other one is SQLite's own busy, another process's lock, in a
+    runner's storage read loop ("Could not read messages from storage",
+    a WARN, read again at its next loop), in the runners' logs the test
+    prints after its failure. The failures themselves were other ways:
+    ticket31's of 2027-01-01 03:16Z was "liveness (storage saturated: ρ
+    0.99 ...)", ticket27-end's of 2026-12-31 18:57Z "the control: r1 did
+    not die at a run's end".
