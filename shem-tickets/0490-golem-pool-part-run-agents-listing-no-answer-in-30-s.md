@@ -4,7 +4,7 @@ title: "Golem: the pool part's run-agents-seen failed on main, a page of the age
 state: open
 kind: bug
 area: [provider-golem, tests]
-assignee: null
+assignee: agent-a823b6689371f217e
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
