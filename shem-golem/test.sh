@@ -226,6 +226,9 @@ if part setup; then
   # no script runs Golem's check (golem deploy, or golem build without --skip-check) in this package: every deploy goes
   # through scripts/deploy.mjs, from a scratch copy outside code/ (ticket 318), with mutants
   node scripts/deploy-place-gate.mjs --mutants || exit 1
+  # a check's own post through the router settles on every way a request ends, a response cut before its end
+  # included (ticket 501: attach-past-budget.mjs exited with its await unsettled), offline, with its mutant
+  node scripts/router-post-check.mjs --mutants || exit 1
   # deploy-nothing-held-after's bound, between the unheld requests' spread and the deploy's own load, on s303d's
   # recorded run, with a request held for that load caught in its own words (ticket 318)
   node scripts/held-after-check.mjs || exit 1

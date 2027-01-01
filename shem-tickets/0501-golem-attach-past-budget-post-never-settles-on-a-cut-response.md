@@ -1,14 +1,14 @@
 ---
 id: 501
 title: "Golem: attach-past-budget's post never settles on a response cut mid-body, so the check exits with no result line"
-state: open
+state: closed
 kind: bug
 area: [provider-golem, tests]
 assignee: agent-aaa7914e7a311b36e
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
-resolution: null
+resolution: fixed
 closed_by: null
 ---
 
@@ -65,3 +65,29 @@ is the post that was cut.
 - 2027-01-01: filed from chunk l1b, with the evidence above. The cut
   response itself, under the mutant, is what the check must report, not
   a fault of its own.
+- 2027-01-01: the probe
+  `/Users/john/.tmp/t141-tools/t501-probe.mjs` reproduced the cause
+  offline. The post as on main, against a server that sends headers and
+  a first line and then destroys the socket, leaves the await
+  unsettled, and node exits 13. The fix is `scripts/router-post.mjs`,
+  which attach-past-budget.mjs now uses. It settles on the request's
+  `close` too, which comes after the response's end or in its place:
+  when a response came but did not end, the answer is status 0, "the
+  response was cut before its end", with the status and the body that
+  came. A status-0 assertion in the check names a cut in its own words,
+  with its old words otherwise. `scripts/router-post-check.mjs` (setup
+  part, offline) checks P1-P4 (a whole answer, a cut, no answer, a
+  refusal). Its mutant `cut-unsettled`, the post before the fix, is
+  caught by P2 (no settle within 5 s).
+- 2027-01-01: take lt1 (`/Users/john/.tmp/t126-logs/t501/lt1/`, under
+  the suite lock 09:06 to 09:26). The long-turn control passed. Under
+  `leave-after-end`, the post settled: attach-past-bound-running
+  failed with "pair attach 0: the response was cut before its end
+  (status 200, after 68 characters)", after its elements and its
+  first running line. The check now ends with a result line, which is
+  this ticket's fix. The mutant was not caught by its recorded words
+  ("the end through re-attach", ": 409 "), which were written before
+  the cut could be reported, so no set is recorded. Its set is null on
+  main, so this lands now, and the words go to the claim the mutant
+  removes (the end after the leave) in ticket 481's next take (the
+  coordinator, 2027-01-01). Closed.

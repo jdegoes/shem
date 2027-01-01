@@ -107,3 +107,9 @@ batches refuse `exact: null` as ticket 480's rule does for the others.
   second attach. 61 sets
   remain null. leave-after-end breaks the same order (LEAVE-ORDER), and
   its check is judged the same way once ticket 501 lets it report.
+- 2027-01-01: leave-after-end, take lt1 (ticket 501): the control passed;
+  the mutant failed attach-past-bound-running at its first attach, "the
+  response was cut before its end", not by its words ("the end through
+  re-attach", ": 409 "). Its set stays null. Its next take names the
+  claim it removes, the end after the leave (LEAVE-ORDER), as "cut
+  before its end" (the coordinator, 2027-01-01).

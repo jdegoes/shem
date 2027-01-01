@@ -4713,8 +4713,16 @@ the reply-to so that the actor watches it as it watches a router:
   `attach-past-bound-running` attaches to a stream past two bounds
   whose actor is free, so the router is admitted
   and watched: each answer is "still running" at the bound and the last
-  its end, the invocation never interrupted (mutants `left-router-gone`
-  and `leave-after-end`). That rests on an order, LEAVE-ORDER in
+  its end, the invocation never interrupted (mutant `leave-after-end`;
+  `left-router-gone` is caught first by `attach-past-budget`, whose
+  re-attached end it breaks). Its posts go through
+  `scripts/router-post.mjs`, which settles on every way a request ends:
+  an answer, an error, no answer in time, or a response cut before its
+  end (status 0, "cut before its end"). Ticket 501: before it, a cut
+  response left the post unsettled and the check exited with no line.
+  `scripts/router-post-check.mjs` (setup, offline) checks each case
+  against a local server, with the mutant `cut-unsettled`. That rests
+  on an order, LEAVE-ORDER in
   `src/shem-golem.ts`: a trigger succeeds only once Golem has committed
   it as pending at its target, and an agent runs its pending invocations
   one at a time, the first first (Golem 1.6.5's worker executor), so the

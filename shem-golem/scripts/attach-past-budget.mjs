@@ -36,8 +36,8 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { request } from "node:http"
 import { need } from "./env.mjs"
+import { routerPost } from "./router-post.mjs"
 
 const run = Number(process.argv[2] ?? Date.now())
 const http = need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")
@@ -70,20 +70,11 @@ const say = (s) => console.log(`# attach-past-budget: ${s}`)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const golem = (args, ms = 60_000) => new Promise((done) => execFile("golem", args, { encoding: "utf8", timeout: ms, maxBuffer: 64 * 1024 * 1024 }, (e, out, err) => done({ ok: !e, out: out ?? "", err: `${err ?? ""}${e?.message ?? ""}` })))
 const component = await (async () => { const r = await golem(["component", "get", "-L", "shemgolem:effect-main", "--format", "json"]); return JSON.parse(r.out.slice(r.out.indexOf("{"))).componentId })()
-/** A POST through the router with node:http (no timeout but `ms`): its status, body and time taken. */
-const post = (path, body, ms) => new Promise((done) => {
-  const t = Date.now(), url = new URL(`${http}/shem${path}`), text = body === undefined ? "" : JSON.stringify(body)
-  const req = request({ hostname: "127.0.0.1", port: url.port, path: url.pathname, method: "POST", headers: { host: url.host, "content-type": "application/json", "content-length": Buffer.byteLength(text) } }, (res) => {
-    let got = ""
-    res.setEncoding("utf8")
-    res.on("data", (c) => { got += c })
-    res.on("end", () => done({ status: res.statusCode, text: got, ms: Date.now() - t, at: Date.now() }))
-  })
-  const timer = setTimeout(() => req.destroy(new Error(`no answer within ${ms} ms`)), ms)
-  req.on("error", (e) => { clearTimeout(timer); done({ status: 0, text: String(e), ms: Date.now() - t, at: Date.now() }) })
-  req.on("close", () => clearTimeout(timer))
-  req.end(text)
-})
+/** A POST through the router with node:http (no timeout but `ms`): its status, body and time taken; status 0 with why
+ * when none came, or when it was cut before its end (scripts/router-post.mjs, ticket 501). */
+const post = routerPost(http)
+/** Why a post gave no status: cut before its end (in its own words), or else `none`, no answer within its time. */
+const unanswered = (r, none) => r.text.includes("cut before its end") ? `${none.split(" had no answer")[0]}: ${r.text}` : none
 /** The main component's agents of a type, by Golem's `workers/find` listing (tests only). */
 const agentsOf = async (type) => {
   const out = []
@@ -151,7 +142,7 @@ await check(`attach-past-budget: an attach whose actor is in a call of ${TURN} m
   for (;; n++) {
     r = await post(attachPath, undefined, REQUEST_CUT)
     say(`attach ${n} during the call: ${r.status} in ${r.ms} ms: ${r.text.slice(0, 300)}`)
-    assert.notEqual(r.status, 0, `attach ${n} had no answer within ${REQUEST_CUT} ms, not still running at its bound: ${r.text.slice(0, 300)}`)
+    assert.notEqual(r.status, 0, unanswered(r, `attach ${n} had no answer within ${REQUEST_CUT} ms, not still running at its bound: ${r.text.slice(0, 300)}`))
     if (r.status !== 202) break
     assert.equal(r.text, running, `attach ${n}'s 202`)
     assert.ok(r.ms >= ATTACH_BOUND && r.ms <= ATTACH_BOUND + ANSWER_SLACK, `attach ${n} answered still running in ${r.ms} ms, not at its bound (${ATTACH_BOUND} ms, slack ${ANSWER_SLACK} ms)`)
@@ -194,7 +185,7 @@ await check(`turn-past-bound: an attach whose actor is in a turn that never awai
   for (;; n++) {
     r = await post(attachPath, undefined, REQUEST_CUT)
     say(`turn-past-bound: attach ${n}: ${r.status} in ${r.ms} ms, ${r.at - began} ms into the turn: ${r.text.slice(0, 300)}`)
-    assert.notEqual(r.status, 0, `attach ${n} had no answer within ${REQUEST_CUT} ms: a hang`)
+    assert.notEqual(r.status, 0, unanswered(r, `attach ${n} had no answer within ${REQUEST_CUT} ms: a hang`))
     if (r.status !== 202) break
     assert.ok(r.at - began <= GONE_BY, `attach ${n} answered still running ${r.at - began} ms into a turn that never awaits, past ${GONE_BY} ms: the bound not kept`)
   }
@@ -218,7 +209,7 @@ await check(`attach-past-bound-running: a stream running past two bounds (${PAIR
   for (;; n++) {
     const r = await post(attachPath, undefined, REQUEST_CUT)
     say(`pair attach ${n}: ${r.status} in ${r.ms} ms: ${r.text.slice(0, 300)}`)
-    assert.notEqual(r.status, 0, `pair attach ${n} had no answer within ${REQUEST_CUT} ms`)
+    assert.notEqual(r.status, 0, unanswered(r, `pair attach ${n} had no answer within ${REQUEST_CUT} ms`))
     assert.equal(r.status, 200, `pair attach ${n}: ${r.status} ${r.text.slice(0, 300)}`)
     lines = r.text.trim().split("\n").map((l) => JSON.parse(l))
     const last = lines.at(-1)
