@@ -145,6 +145,20 @@ const holder = (file: string, ms: number) => Effect.gen(function* () {
 const read = <A>(file: string, f: (db: DatabaseSync) => A): A => { const db = new DatabaseSync(file); try { db.exec("pragma busy_timeout = 5000"); return f(db) } finally { db.close() } }
 const lockOf = (file: string, shard: string) => read(file, (db) => (db.prepare("select address from cluster_locks where shard_id = ?").get(shard) as { address?: string } | undefined)?.address)
 const shard = (n: number) => ShardId.make("default", n)
+const R_ADDRESS = { host: "localhost", port: 1 } as never
+/** `rs` asked for `shards` (as `runner`, at `address`; R by default) until the runner holds each: an answer that took
+ *  it, or its lock row. An acquire answers what its commit took within half an interval, the rest at the next acquire,
+ *  as Effect Cluster asks each interval; one answer alone missed a commit a loaded process stretched past it (LO20's
+ *  control, then LO3's, ticket 457). Each acquire waits on its own commit, no sleep between; the check's limit ends a
+ *  wait that never succeeds. Answers the shards held. */
+const heldByR = (rs: { readonly acquire: (address: never, shards: ReadonlyArray<ShardId.ShardId>) => Effect.Effect<ReadonlyArray<ShardId.ShardId>, unknown> }, file: string, shards: ReadonlyArray<ShardId.ShardId>, address: never = R_ADDRESS, runner: string = R) => Effect.gen(function* () {
+  const got = new Set<string>()
+  for (;;) {
+    for (const s of yield* rs.acquire(address, shards)) got.add(String(s))
+    for (const s of shards) if (lockOf(file, String(s)) === runner) got.add(String(s))
+    if (shards.every((s) => got.has(String(s)))) return [...got].sort()
+  }
+})
 const ms = <A, E>(e: Effect.Effect<A, E>) => Effect.gen(function* () { const t = performance.now(); const a = yield* e; return [performance.now() - t, a] as const })
 
 let failed = false
@@ -186,7 +200,7 @@ await check("LO2 a shard released while its acquire is in flight ends released, 
   const { rs } = yield* storage(file, R, yield* Effect.scope)
   const address = { host: "localhost", port: 1 } as never
   // (shard 9 taken in time, then released while the file is held: its delete waits, made before the acquire)
-  assert.deepEqual((yield* rs.acquire(address, [shard(9)])).map(String), ["default:9"], "the control: shard 9 not taken")
+  assert.deepEqual(yield* heldByR(rs as never, file, [shard(9)], address), ["default:9"], "the control: shard 9 not taken")
   const freed = yield* holder(file, 1500)
   yield* rs.release(address, shard(9))
   // the acquire of 3 and 4, in flight while the file is held, then 3 released
@@ -207,7 +221,7 @@ await check("LO3 a release whose delete fails is answered, and its row, renewed 
   const scope = yield* Effect.scope
   const { rs } = yield* storage(file, R, scope)
   const address = { host: "localhost", port: 1 } as never
-  assert.deepEqual((yield* rs.acquire(address, [shard(5)])).map(String), ["default:5"], "the control: shard 5 not taken")
+  assert.deepEqual(yield* heldByR(rs as never, file, [shard(5)], address), ["default:5"], "the control: shard 5 not taken")
   const taken = Date.now()
   // the file held past the busy timeout (5 s): the delete fails
   const freed = yield* holder(file, 6500)
@@ -251,7 +265,7 @@ await check("LO5 on a free file, where a statement ends as it is made, refreshes
   const file = join(dir, "lo5.db")
   const { rs } = yield* storage(file, R, yield* Effect.scope)
   const address = { host: "localhost", port: 1 } as never
-  assert.deepEqual((yield* rs.acquire(address, [shard(7)])).map(String), ["default:7"], "the control: shard 7 not taken")
+  assert.deepEqual(yield* heldByR(rs as never, file, [shard(7)], address), ["default:7"], "the control: shard 7 not taken")
   // (each second for twice the lease: a refresh that never ran again would let it lapse at the lease less 3 s, 3 s)
   for (let i = 0; i < (2 * LEASE) / INTERVAL; i++) {
     const held = (yield* rs.refresh(address, [shard(7)])).map(String)
@@ -262,7 +276,7 @@ await check("LO5 on a free file, where a statement ends as it is made, refreshes
   for (let i = 0; i < 3; i++) assert.ok(Exit.isSuccess(yield* Effect.exit(rs.refresh(address, []))), "a probe on a free file failed")
   yield* rs.release(address, shard(7))
   assert.equal(lockOf(file, "default:7"), undefined, "a release on a free file left its row")
-  assert.deepEqual((yield* rs.acquire(address, [shard(7)])).map(String), ["default:7"], "shard 7 not taken again")
+  assert.deepEqual(yield* heldByR(rs as never, file, [shard(7)], address), ["default:7"], "shard 7 not taken again")
   yield* rs.release(address, shard(7))
   assert.equal(lockOf(file, "default:7"), undefined, "a second release on a free file left its row")
 }))
@@ -274,7 +288,7 @@ await check("LO6 releases asked while an acquire is in flight join the batch mad
   const { rs } = yield* storage(file, R, yield* Effect.scope, (sql) => { if (sql.startsWith("delete from cluster_locks") && sql.includes("'default:1'")) deletes++ })
   const address = { host: "localhost", port: 1 } as never
   const shards = [1, 2, 3, 4, 5, 6].map(shard)
-  assert.deepEqual((yield* rs.acquire(address, shards)).map(String).sort(), shards.map(String).sort(), "the control: shards 1 to 6 not taken")
+  assert.deepEqual(yield* heldByR(rs as never, file, shards, address), shards.map(String).sort(), "the control: shards 1 to 6 not taken")
   // the file held: a release in flight (shard 6's), a release behind it (its batch made), an acquire behind that, then
   // four more (a release, not a refresh, in flight first: a refresh runs ahead of the lock operations, LO7)
   const freed = yield* holder(file, 4000)
@@ -294,7 +308,7 @@ await check("LO7 a refresh never waits behind the work queued for the file's con
   const file = join(dir, "lo7.db")
   const { rs, sql } = yield* storage(file, R, yield* Effect.scope)
   const address = { host: "localhost", port: 1 } as never
-  assert.deepEqual((yield* rs.acquire(address, [shard(8)])).map(String), ["default:8"], "the control: shard 8 not taken")
+  assert.deepEqual(yield* heldByR(rs as never, file, [shard(8)], address), ["default:8"], "the control: shard 8 not taken")
   // (a heartbeat on the free file first, as a runner's registration writes one: the probe is answered at once, from
   // the heartbeats that have ended)
   assert.ok(Exit.isSuccess(yield* Effect.exit(rs.refresh(address, []))), "the control: the probe failed on the free file")
@@ -440,25 +454,12 @@ const stall = (after: number, ms: number) => Effect.callback<number>((resume) =>
  *  retried 5 times 50 ms apart, within the refresh interval; an overrun there marks lock storage unhealthy, which
  *  releases every shard the runner holds. */
 const asSharding = <A, E>(refresh: Effect.Effect<A, E>) => refresh.pipe(Effect.retry({ times: 5, schedule: Schedule.spaced(50) }), Effect.timeout(INTERVAL))
-const R_ADDRESS = { host: "localhost", port: 1 } as never
-/** `rs` asked for `shards` (as `R`) until R holds each: an answer that took it, or its lock row. An acquire answers what
- *  its commit took within half an interval, the rest at the next acquire, as Effect Cluster asks each interval; one
- *  answer alone missed a commit a loaded process stretched past it (LO20's control, ticket 457). Each acquire waits on
- *  its own commit, no sleep between; the check's limit ends a wait that never succeeds. Answers the shards held. */
-const heldByR = (rs: { readonly acquire: (address: never, shards: ReadonlyArray<ShardId.ShardId>) => Effect.Effect<ReadonlyArray<ShardId.ShardId>, unknown> }, file: string, shards: ReadonlyArray<ShardId.ShardId>) => Effect.gen(function* () {
-  const got = new Set<string>()
-  for (;;) {
-    for (const s of yield* rs.acquire(R_ADDRESS, shards)) got.add(String(s))
-    for (const s of shards) if (lockOf(file, String(s)) === R) got.add(String(s))
-    if (shards.every((s) => got.has(String(s)))) return [...got].sort()
-  }
-})
 
 await check("LO11 a refresh is answered at once: an event loop stalled 1.5 s while the file is held overruns no deadline of Effect Cluster's, for a refresh or the probe", Effect.gen(function* () {
   const file = join(dir, "lo11.db")
   const { rs } = yield* storage(file, R, yield* Effect.scope)
-  const took = yield* rs.acquire(R_ADDRESS, [shard(1)])
-  assert.deepEqual(took.map(String), ["default:1"], `the control: the acquire took ${took.map(String)}`)
+  const took = yield* heldByR(rs as never, file, [shard(1)])
+  assert.deepEqual(took, ["default:1"], `the control: the acquire took ${took}`)
   yield* asSharding(rs.refresh(R_ADDRESS, [shard(1)]))
   // (the file held 4 s by another process: no refresh's statement can end; the loop stalled 1.5 s, 100 ms into each)
   const freed = yield* holder(file, 4000)
@@ -493,8 +494,8 @@ await check("LO12 a refresh never answers a shard held past its lease less the m
     while (performance.now() < end) { /* the commit, slow */ }
     wrote()
   })
-  const took = yield* rs.acquire(R_ADDRESS, [shard(1)])
-  assert.deepEqual(took.map(String), ["default:1"], `the control: the acquire took ${took.map(String)}`)
+  const took = yield* heldByR(rs as never, file, [shard(1)])
+  assert.deepEqual(took, ["default:1"], `the control: the acquire took ${took}`)
   arm = true
   const renewed = yield* asSharding(rs.refresh(R_ADDRESS, [shard(1)]))
   // (the refresh answered at once, from what was confirmed; the renewal it started is waited for here: its commit is
@@ -532,8 +533,8 @@ await check("LO12 a refresh never answers a shard held past its lease less the m
 await check("LO13 an acquire that waited its turn past the lease less the margin, behind a delete waiting for the file, is answered with what it took: it is confirmed from when its transaction began", Effect.gen(function* () {
   const file = join(dir, "lo13.db")
   const { rs } = yield* storage(file, R, yield* Effect.scope)
-  const first = yield* rs.acquire(R_ADDRESS, [shard(9)])
-  assert.deepEqual(first.map(String), ["default:9"], `the control: the first acquire took ${first.map(String)}`)
+  const first = yield* heldByR(rs as never, file, [shard(9)])
+  assert.deepEqual(first, ["default:9"], `the control: the first acquire took ${first}`)
   // (the file held 4 s: a release's delete waits for it, and an acquire asked after waits its turn behind the delete)
   const freed = yield* holder(file, 4000)
   const asked = performance.now()
@@ -554,8 +555,8 @@ await check("LO14 a refresh that waited for the file past the lease less the mar
   const file = join(dir, "lo14.db")
   const { rs } = yield* storage(file, R, yield* Effect.scope)
   const t0 = performance.now()
-  const took = yield* rs.acquire(R_ADDRESS, [shard(1)])
-  assert.deepEqual(took.map(String), ["default:1"], `the control: the acquire took ${took.map(String)}`)
+  const took = yield* heldByR(rs as never, file, [shard(1)])
+  assert.deepEqual(took, ["default:1"], `the control: the acquire took ${took}`)
   // (the file held 4 s: a refresh asked now renews the lock once it is free, past the 3 s the acquire confirmed)
   const freed = yield* holder(file, 4000)
   const first = yield* asSharding(rs.refresh(R_ADDRESS, [shard(1)]))
@@ -580,7 +581,7 @@ const fenced = (fence: unknown) => fence as FenceHandle
 await check("LO15 an activation on a shard its runner still holds, its generation not dead, takes the generation with no write: with the file held by another process, ten takes answer at once", Effect.gen(function* () {
   const file = join(dir, "lo15.db")
   const { rs, fence } = yield* storage(file, R, yield* Effect.scope)
-  assert.deepEqual((yield* rs.acquire(R_ADDRESS, [shard(1)])).map(String), ["default:1"], "the control: shard 1 not taken")
+  assert.deepEqual(yield* heldByR(rs as never, file, [shard(1)]), ["default:1"], "the control: shard 1 not taken")
   const g = yield* fence.take("default:1", R, false)
   assert.ok(typeof g === "number" && g > 0, `the control: the first take answered ${g}`)
   // (another process holds the file 2 s: a take that wrote would wait for it)
@@ -601,15 +602,15 @@ await check("LO16 a shard that moved to another runner and back: the old holder 
   const scope = yield* Effect.scope
   const a = yield* storage(file, R, scope)
   const b = yield* storage(file, R2, scope)
-  assert.deepEqual((yield* a.rs.acquire(R_ADDRESS, [shard(1)])).map(String), ["default:1"], "the control: R did not take shard 1")
+  assert.deepEqual(yield* heldByR(a.rs as never, file, [shard(1)]), ["default:1"], "the control: R did not take shard 1")
   const gA = (yield* a.fence.take("default:1", R, false))!
   // (R stalls past its lease, refreshing nothing; R2 takes the shard over, then releases it, and R takes it back)
   yield* Effect.sleep("8 seconds")
-  assert.deepEqual((yield* b.rs.acquire(R2_ADDRESS, [shard(1)])).map(String), ["default:1"], "the control: R2 did not take shard 1 once R's lock expired")
+  assert.deepEqual(yield* heldByR(b.rs as never, file, [shard(1)], R2_ADDRESS, R2), ["default:1"], "the control: R2 did not take shard 1 once R's lock expired")
   const gB = (yield* b.fence.take("default:1", R2, false))!
   assert.ok(gB > gA, `the control: R2's take answered ${gB}, after R's ${gA}`)
   yield* b.rs.release(R2_ADDRESS, shard(1))
-  assert.deepEqual((yield* a.rs.acquire(R_ADDRESS, [shard(1)])).map(String), ["default:1"], "the control: R did not take shard 1 back")
+  assert.deepEqual(yield* heldByR(a.rs as never, file, [shard(1)]), ["default:1"], "the control: R did not take shard 1 back")
   const gA2 = (yield* a.fence.take("default:1", R, false))!
   assert.ok(gA2 > gB, `R took shard 1 back and its take answered generation ${gA2}, not after R2's ${gB} (R's old one was ${gA})`)
   const old = yield* Effect.exit(fenced(a.fence).store("t/lo16", "default:1", gA, R).save("lo16-old", "old"))
@@ -812,7 +813,7 @@ await check("LO23 a runner's lease keeping has at most one refresh, one heartbea
   yield* Effect.addFinalizer(() => Effect.sync(() => { hooks[Symbol.for("shem/cluster/testing")] = before }))
   const { rs } = yield* storage(file, R, yield* Effect.scope, (sql) => { made.push(sql) })
   const address = { host: "localhost", port: 1 } as never
-  assert.deepEqual((yield* rs.acquire(address, [shard(3)])).map(String), ["default:3"], "the control: shard 3 not taken")
+  assert.deepEqual(yield* heldByR(rs as never, file, [shard(3)], address), ["default:3"], "the control: shard 3 not taken")
   made.length = 0
   // (another process holds the file 3 s; meanwhile a refresh and the probe each 50 ms, and acquires one after another)
   const freed = yield* holder(file, 3000)
@@ -847,7 +848,7 @@ await check("LO24 a fenced write is judged against its own shard's lapse: one re
   const { rs, fence } = yield* storage(file, R, yield* Effect.scope)
   // (no Sharding here: nothing refreshes but what the check asks)
   const t0 = performance.now()
-  assert.deepEqual((yield* rs.acquire(R_ADDRESS, [shard(1), shard(2)])).map(String).sort(), ["default:1", "default:2"], "the control: shards 1 and 2 not taken")
+  assert.deepEqual(yield* heldByR(rs as never, file, [shard(1), shard(2)]), ["default:1", "default:2"], "the control: shards 1 and 2 not taken")
   const g1 = (yield* fence.take("default:1", R, false))!
   const g2 = (yield* fence.take("default:2", R, false))!
   const save = (s: number, g: number, id: string) => Effect.exit(fenced(fence).store(`t/lo24-${s}`, `default:${s}`, g, R).save(id, id))

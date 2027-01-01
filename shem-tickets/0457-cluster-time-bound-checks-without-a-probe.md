@@ -246,3 +246,20 @@ or not (a liveness failure).
   - The fail-first is the kept miss above. With the fix, the batch
     catches `registry-ignored` in its words, failing exactly RL1, and
     `time-rule-only` as before; RL1 to RL5 passed alone 3 of 3.
+- 2027-01-01: lock-ops's other one-answer controls fixed as LO20's
+  were. In T425-C1's Cluster suite (load 17) LO3 failed "the control:
+  shard 5 not taken", its first acquire answering `[]` (kept in
+  `/Users/john/.tmp/agent-459/l457d/cluster-test.log`). Every control
+  that read one acquire's answer for a free shard (LO2, LO3, LO5 and
+  its take again, LO6, LO7, LO11, LO12, LO13, LO14, LO15, LO16's three,
+  LO23 and LO24) now asks through `heldByR` until the runner holds it,
+  the helper taking any runner and moved above the first check. The
+  acquires whose answer is the property (LO1, LO2's held file, and the
+  ones that time the acquire) are left as they are. The checks were
+  wrong, not the code.
+  - Fail-first (`/Users/john/.tmp/agent-459/lo3/hold.log`): copies of
+    the built test with `blockLocks` holding back the lock writes from
+    LO3's first acquire 1.5 s. The old control failed "the control:
+    shard 5 not taken", the new one passed. The whole file passed
+    through the runner, and `lock-ops-mutants.mjs` still catches
+    `release-keeps-generation`, failing exactly LO20.
