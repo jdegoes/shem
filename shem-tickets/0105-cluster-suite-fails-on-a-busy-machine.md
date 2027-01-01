@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-18
-updated: 2026-12-29
+updated: 2026-12-31
 decisions: []
 resolution: null
 closed_by: null
@@ -382,3 +382,25 @@ alone, quiet, on 2026-12-20 at 22:09 and 22:10. Logs:
   form is. The first: s142p's audit4-end-kill, a miss at ρ 0.31 with the
   shard lock storage unhealthy from 0.8 s into the run. A miss with no
   stall still holds.
+- 2026-12-31: the runner's EBADF death is fixed (agent-459, at the
+  coordinator's ruling). It was a race in `code/shem/test/run-file.mjs`
+  and not the load's doing. Once a file is judged hung, a 100 ms wait
+  for its hang report read the file's output before it looked at
+  whether the file had exited. A hung file that ended on its own between
+  two of those looks had its output closed by `finish` on the runner's
+  250 ms tick. The wait's next look then read the closed descriptor:
+  EBADF killed the runner, every other file's verdict was lost, or a
+  reused descriptor read another file's output without an error. It
+  recurred in ticket 455's confirmation on 2026-12-31: pre-read, judged
+  hung at 14.5 s, finished PR4 and exited
+  (`/Users/john/.tmp/agent-459/t455/confirm.log`). `finish` now stops
+  the wait, and `read` does nothing once the output is closed.
+  `test/hang-race-check.mjs` forces the order with the runner's
+  `SHEM_RUN_HOLD_WAIT_FOR_TESTING` hook:
+  - HR-1: the file is reported hung, and its output is never read once
+    closed;
+  - HR-2: the wait takes no look after the file is finished.
+
+  Its mutants are `unguarded`, the runner as it was (fails HR-1 and
+  HR-2), and `clear-dropped` (fails HR-2). pre-read's wrong hang
+  judgement stays with ticket 457. The rest of this ticket stays open.

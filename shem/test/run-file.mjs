@@ -58,7 +58,7 @@
 //   SHEM_TEST_SHARD_SECONDS=<s> the wall time a shard aims at (default 120)
 //   SHEM_TEST_DROP_SHARD=<k>    do not run shard k of a sharded file (to show the merge fails a missing shard)
 import { spawn, spawnSync } from "node:child_process"
-import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, statSync,
+import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, statSync,
   unlinkSync, writeFileSync } from "node:fs"
 import { availableParallelism, homedir, loadavg, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -70,6 +70,9 @@ import { acquire } from "./lock.mjs"
 const mergeShards = async (records, cases) => (await import(new URL("../dist/test/properties/shards.js", import.meta.url).href)).merge(records, cases)
 
 const hangReport = new URL("./hang-report.mjs", import.meta.url).href
+/** A test hook, never set in a real run (test/hang-race-check.mjs): a file's path. A hung file's wait for its report
+ *  then takes no look until the file has ended and been finished, and says each look it takes after in that file. */
+const holdWaitForTesting = process.env.SHEM_RUN_HOLD_WAIT_FOR_TESTING || undefined
 const TAIL = 30
 const PORTS = { first: 20000, last: 39999, size: 20 }
 /** The liveness phase's budget (cores): the nine probed files of shem-cluster together at widths 2 and 4 gave an
@@ -175,8 +178,16 @@ const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports, cache }
   let offset = 0, partial = "", lines = [], output = "", others = 0
   const started = Date.now()
   let heard = started, longest = 0, exited = null, hung = false, starved = 0
+  // (the file's output, closed once it has ended: nothing reads it after, and the wait for a hung file's report ends
+  // with it. Before, a hung file that ended on its own between the wait's looks had its output closed by `finish`, and
+  // the wait's next look read the closed descriptor: the runner died with EBADF, every other file's verdict lost, or
+  // read another file's output from a reused one: ticket 105)
+  let closed = false, wait
   const read = () => {
+    if (closed) return
     let n, any = false
+    // (the hook says a read of the closed output: its descriptor may be another file's by then, read without error)
+    if (closed && holdWaitForTesting !== undefined) appendFileSync(holdWaitForTesting, "a read of the file's closed output\n")
     while ((n = readSync(into, buffer, 0, buffer.length, offset)) > 0) {
       offset += n; any = true
       const text = buffer.subarray(0, n).toString()
@@ -198,7 +209,9 @@ const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports, cache }
   const say = (text) => { if (live) process.stdout.write(text); else output += text }
   const finish = (result) => {
     clearInterval(tick)
+    clearInterval(wait)
     read()
+    closed = true
     closeSync(into)
     const seconds = (Date.now() - started) / 1000
     const silent = Math.max(longest, Date.now() - heard) / 1000
@@ -240,7 +253,10 @@ const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports, cache }
     // (asked what keeps it alive; its answer is a line it prints, read within 3 s, or none: its loop is blocked)
     try { process.kill(child.pid, "SIGUSR2") } catch {}
     const askedAt = Date.now()
-    const wait = setInterval(() => {
+    wait = setInterval(() => {
+      // (SHEM_RUN_HOLD_WAIT_FOR_TESTING: no look while the file's output is open, so its first comes after the file
+      // has ended and been finished, the order a file ending between two looks gives: test/hang-race-check.mjs)
+      if (holdWaitForTesting !== undefined) { if (!closed) return; appendFileSync(holdWaitForTesting, "a look after the file was finished\n") }
       read()
       const answer = lines.find((l) => l.startsWith("[hang-report]"))
       if (!answer && !exited && Date.now() - askedAt < 3000) return
