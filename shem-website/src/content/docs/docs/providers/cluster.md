@@ -478,6 +478,17 @@ A new Shem Cluster protocol is a boundary
   answered once its commit lands. The store's reads use a read-only
   connection of their own, and its overlay holds the writes not yet
   committed, so a read sees the store's own writes.
+  **Bundling.** An app that hosts Cluster bundles like any other Node
+  app, into one file if you like. The worker starts from its source
+  inside Cluster's code, not from a file beside it, so a bundler needs
+  no extra entry or copy:
+
+  ```sh
+  esbuild app.ts --bundle --platform=node --format=esm --outfile=dist/app.mjs
+  ```
+
+  A worker that cannot start fails the store's open at once, with an
+  error naming it, never a hang.
   A write of an actor
   or call waits no longer than its runner's lease of the shard: once that
   lapses it is refused (`Fenced`) and the entity stops there. A write

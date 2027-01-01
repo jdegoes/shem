@@ -12,8 +12,12 @@
  *
  * The main thread never asks for a synchronous op while an asynchronous one is unanswered (it is refused there as a
  * busy file), so a synchronous answer is always the next message on the port.
+ *
+ * The worker is started from its source, `(${sqliteWorker})()` evaluated (`eval: true`), not from a file of its own:
+ * a bundled application has no file beside Cluster's code, and a worker started from one there could not start
+ * (ticket 464: the console's bundle). So `sqliteWorker` is self-contained: it refers to nothing outside its body but
+ * Node's builtins, which it takes from `process.getBuiltinModule`, and the types below, which compile to nothing.
  */
-import { parentPort, workerData } from "node:worker_threads"
 import type { MessagePort } from "node:worker_threads"
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite"
 
@@ -32,48 +36,52 @@ export type Op =
  *  whether a transaction is open on the connection after it. */
 export type Answer = { readonly ok: true; readonly value: unknown; readonly tx: boolean } | { readonly ok: false; readonly error: { readonly message: string; readonly errcode?: number; readonly code?: string; readonly errstr?: string }; readonly tx: boolean }
 
-const { port, flag } = workerData as { readonly port: MessagePort; readonly flag: Int32Array }
-let db: DatabaseSync | undefined
-const statements = new Map<number, StatementSync>()
-let hold = 0
-const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+/** The worker's body, run in the worker thread (self-contained: see above). */
+export function sqliteWorker(): void {
+  const { parentPort, workerData } = process.getBuiltinModule("node:worker_threads") as typeof import("node:worker_threads")
+  const { port, flag } = workerData as { readonly port: MessagePort; readonly flag: Int32Array }
+  let db: DatabaseSync | undefined
+  const statements = new Map<number, StatementSync>()
+  let hold = 0
+  const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
-const run = (op: Op): unknown => {
-  switch (op.t) {
-    case "open": {
-      const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
-      db = new DatabaseSync(op.path)
-      // (tests only: what a build default or a preload would make a new connection start with, `test/synchronous.ts`)
-      if (op.init !== undefined) db.exec(op.init)
-      db.exec(`pragma busy_timeout = ${op.busy}`)
-      return undefined
-    }
-    case "exec":
-      if (hold > 0 && /^\s*commit\b/i.test(op.sql)) { const ms = hold; hold = 0; sleep(ms) }
-      db!.exec(op.sql); return undefined
-    case "prepare": statements.set(op.id, db!.prepare(op.sql)); return undefined
-    case "finalize": statements.delete(op.id); return undefined
-    case "columns": return statements.get(op.id)!.columns()
-    case "hold": hold = op.ms; return undefined
-    case "close": statements.clear(); if (db?.isOpen) db.close(); return undefined
-    default: {
-      const s = statements.get(op.id)!
-      s.setReadBigInts(op.bigints)
-      if (op.t !== "run") s.setReturnArrays(op.arrays)
-      const args = op.args as Array<SQLInputValue>
-      if (op.t === "run") { const r = s.run(...args); return { changes: r.changes, lastInsertRowid: r.lastInsertRowid } }
-      return op.t === "all" ? s.all(...args) : s.get(...args)
+  const run = (op: Op): unknown => {
+    switch (op.t) {
+      case "open": {
+        const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
+        db = new DatabaseSync(op.path)
+        // (tests only: what a build default or a preload would make a new connection start with, `test/synchronous.ts`)
+        if (op.init !== undefined) db.exec(op.init)
+        db.exec(`pragma busy_timeout = ${op.busy}`)
+        return undefined
+      }
+      case "exec":
+        if (hold > 0 && /^\s*commit\b/i.test(op.sql)) { const ms = hold; hold = 0; sleep(ms) }
+        db!.exec(op.sql); return undefined
+      case "prepare": statements.set(op.id, db!.prepare(op.sql)); return undefined
+      case "finalize": statements.delete(op.id); return undefined
+      case "columns": return statements.get(op.id)!.columns()
+      case "hold": hold = op.ms; return undefined
+      case "close": statements.clear(); if (db?.isOpen) db.close(); return undefined
+      default: {
+        const s = statements.get(op.id)!
+        s.setReadBigInts(op.bigints)
+        if (op.t !== "run") s.setReturnArrays(op.arrays)
+        const args = op.args as Array<SQLInputValue>
+        if (op.t === "run") { const r = s.run(...args); return { changes: r.changes, lastInsertRowid: r.lastInsertRowid } }
+        return op.t === "all" ? s.all(...args) : s.get(...args)
+      }
     }
   }
+
+  port.on("message", (m: { readonly op: Op; readonly sync: boolean }) => {
+    let answer: Answer
+    try { answer = { ok: true, value: run(m.op), tx: db?.isOpen === true && db.isTransaction } } catch (e) {
+      const x = e as { message?: string; errcode?: number; code?: string; errstr?: string }
+      answer = { ok: false, error: { message: String(x?.message ?? e), ...(x?.errcode !== undefined ? { errcode: x.errcode } : {}), ...(x?.code !== undefined ? { code: x.code } : {}), ...(x?.errstr !== undefined ? { errstr: x.errstr } : {}) }, tx: db?.isOpen === true && db.isTransaction }
+    }
+    port.postMessage(answer)
+    if (m.sync) { Atomics.store(flag, 0, 1); Atomics.notify(flag, 0) }
+    if (m.op.t === "close") { port.close(); parentPort?.close() }
+  })
 }
-
-port.on("message", (m: { readonly op: Op; readonly sync: boolean }) => {
-  let answer: Answer
-  try { answer = { ok: true, value: run(m.op), tx: db?.isOpen === true && db.isTransaction } } catch (e) {
-    const x = e as { message?: string; errcode?: number; code?: string; errstr?: string }
-    answer = { ok: false, error: { message: String(x?.message ?? e), ...(x?.errcode !== undefined ? { errcode: x.errcode } : {}), ...(x?.code !== undefined ? { code: x.code } : {}), ...(x?.errstr !== undefined ? { errstr: x.errstr } : {}) }, tx: db?.isOpen === true && db.isTransaction }
-  }
-  port.postMessage(answer)
-  if (m.sync) { Atomics.store(flag, 0, 1); Atomics.notify(flag, 0) }
-  if (m.op.t === "close") { port.close(); parentPort?.close() }
-})

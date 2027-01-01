@@ -1,14 +1,14 @@
 ---
 id: 464
 title: "Cluster: the SQLite worker needs a file beside the code, and without it the store can hang"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster]
 assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-31
 updated: 2026-12-31
-decisions: [1054]
-resolution: null
+decisions: [1054, 1066]
+resolution: fixed
 closed_by: null
 ---
 
@@ -60,3 +60,31 @@ connection into a worker thread, started as
 
 - 2026-12-31: filed from the console's CI run 53044610930 (the
   coordinator), ranked top.
+- 2026-12-31: reproduced on main: the console fixture's esbuild bundle
+  of `test/console-runner.ts`, alone in a folder, exited 13 in 9 runs
+  of 30 and 1 ("Cannot find module .../sqlite-worker.js") in 21.
+- 2026-12-31: fixed (decision 1066).
+  - `src/sqlite-worker.ts` exports one self-contained function, and the
+    store starts it from its source with `eval: true`.
+  - The worker stays referenced until its `open` is answered. An error
+    or exit before then fails the open with "the SQLite worker of FILE
+    failed to start: ..." or "exited before it was ready (code n)".
+  - esbuild's `keepNames` wraps names in a `__name` helper defined
+    outside the function. The worker failed at once with "__name is not
+    defined", so its source defines `__name` as the identity.
+
+  `test/worker-start.ts`:
+  - WS-1: a worker that loads a missing module, throws, or exits fails
+    the open naming the worker, and the child process ends on its own.
+    Each mode runs 10 times; the longest child took 381 ms.
+  - WS-2: the host bundled plain, minified, and with `keepNames`, alone
+    in its folder, starts and answers its calls.
+
+  Mutants (`test/worker-start-mutants.mjs`), each caught exactly:
+  `unref-at-start`, `exit-unheard` and `error-swallowed` by WS-1;
+  `worker-from-file` and `names-unshimmed` by WS-2.
+- 2026-12-31: every bundler of Cluster's code in `code/` checked. Only
+  the console's fixture bundles it (ticket 463); the Cloudflare tests'
+  esbuild bundles name Cluster only in comments, and the website builds
+  none of it. The guide and the website's Cluster page say how to
+  bundle.

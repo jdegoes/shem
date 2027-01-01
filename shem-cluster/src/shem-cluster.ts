@@ -104,6 +104,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import * as Semaphore from "effect/Semaphore"
 import * as SqlClient from "effect/sql/SqlClient"
+import { sqliteWorker } from "./sqlite-worker.js"
 import { classifySqliteError, SqlError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
 import * as Stream from "effect/Stream"
@@ -3851,9 +3852,17 @@ const workerConn = (path: string, busy: number): Promise<Conn> => {
   const flag = new Int32Array(new SharedArrayBuffer(4))
   const { port1, port2 } = new MessageChannel()
   // (no flags of the process's own: one run with `--input-type` and `-e`, as a test's other process is, fails a
-  // worker started with them; the worker needs none)
-  const worker = new Worker(new URL("./sqlite-worker.js", import.meta.url), { workerData: { port: port2, flag }, transferList: [port2], execArgv: [] })
-  worker.unref()
+  // worker started with them; the worker needs none. Started from its source, not from a file beside this one: a
+  // bundled application has no such file, and the worker could not start there, ticket 464; the test hook
+  // `workerSource` stands in for it, `workerSourceForTesting`)
+  // (`__name`: a bundler that keeps function names, as esbuild's `keepNames` does, wraps them inside the function in a
+  // helper of its own, `__name(f, "name")`, defined outside it: here it only names, so the identity stands in)
+  const source = `var __name = (f) => f; (${String(sqliteWorker)})()`
+  const worker = new Worker(leaseTesting()?.workerSource?.(source) ?? source, { eval: true, workerData: { port: port2, flag }, transferList: [port2], execArgv: [] })
+  // (referenced until it has opened the file, so that its death before then is heard: unreferenced from the start, a
+  // worker that died as it loaded closed its port, and the loop could drain before its exit was told, the store's open
+  // never settling, ticket 464, 9 runs of 30 exiting 13 on an unsettled await)
+  let ready = false
   let tx = false, open = true, ids = 0
   // (the `later` ops unanswered, in order: the port is referenced while any is, so the process waits for its commit)
   const pending: Array<{ readonly resolve: (a: Answer) => void }> = []
@@ -3869,8 +3878,9 @@ const workerConn = (path: string, busy: number): Promise<Conn> => {
   })
   port1.unref()
   let gone: Error | undefined
-  worker.on("error", (e) => { gone = e })
-  worker.on("exit", () => { gone ??= new Error(`the SQLite worker of ${path} exited`); open = false; for (const p of pending.splice(0)) p.resolve({ ok: false, error: { message: gone.message }, tx: false }); for (const i of idlers.splice(0)) i() })
+  // (before it is ready, its error or exit fails the open, naming it: a worker that cannot start fails at once)
+  worker.on("error", (e) => { gone = new Error(`the SQLite worker of ${path} ${ready ? "failed" : "failed to start"}: ${e.message}`, { cause: e }) })
+  worker.on("exit", (code) => { gone ??= new Error(`the SQLite worker of ${path} ${ready ? "exited" : "exited before it was ready"} (code ${code})`); open = false; for (const p of pending.splice(0)) p.resolve({ ok: false, error: { message: gone.message }, tx: false }); for (const i of idlers.splice(0)) i() })
   // (each prepared statement's text, for the test hook)
   const sqls = new Map<number, string>()
   const tell = (op: import("./sqlite-worker.js").Op): void | (() => void) => {
@@ -3927,7 +3937,12 @@ const workerConn = (path: string, busy: number): Promise<Conn> => {
     holdCommit: (ms) => { void async({ t: "hold", ms }) }
   }
   const init = leaseTesting()?.connectionStart
-  return async({ t: "open", path, busy, ...(init !== undefined ? { init } : {}) }).then((a) => { if (!a.ok) { void conn.close(); throw sqliteError(a.error) } return conn })
+  return async({ t: "open", path, busy, ...(init !== undefined ? { init } : {}) }).then((a) => {
+    if (!a.ok) { void conn.close(); worker.unref(); throw sqliteError(a.error) }
+    ready = true
+    worker.unref()
+    return conn
+  })
 }
 /** A connection on the loop, for a database in memory (no file, so no IO: `later` is made at once). A commit held
  *  (`holdCommit`, tests only) waits on the loop, as a commit on a busy disk did here before ticket 443. */
@@ -5126,6 +5141,9 @@ const leaseTesting = (): { blockLocks?: () => boolean; blockRenew?: () => boolea
    *  patched `node:sqlite`'s prototypes for before the connection moved into a worker (ticket 443). A throw fails the
    *  call, as `node:sqlite`'s own would; a function returned is called once the call has been made, if it was. */
   statement?: (call: SqlCall) => void | (() => void)
+  /** The source each writing connection's worker is started from, given the provider's own (ticket 464): a test makes
+   *  it fail to start, or crash, as a worker that cannot be loaded does. */
+  workerSource?: (source: string) => string
   /** A script each new writing connection runs as the worker opens it, before the provider's pragmas: what a build
    *  default or a preload would make a connection start with (`test/synchronous.ts` SY5). */
   connectionStart?: string
@@ -5615,6 +5633,12 @@ export const leasedForTesting = (runner: string, lease: number, interval: number
 export const busyTimeoutForTesting = BUSY_TIMEOUT
 /** For tests: while `missed()` is true, Effect Cluster's reset of the reads of each shard this process's runners take
  *  never ends, so its timeout drops it, as a file too busy for it does (ticket 456). Never set outside a test. */
+/** Tests only: each writing connection's worker started from `source(theProvider's)` (ticket 464). */
+export const workerSourceForTesting = (source: ((source: string) => string) | undefined): void => {
+  const hooks = ((globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] ??= {}) as { workerSource?: (source: string) => string }
+  if (source === undefined) delete hooks.workerSource
+  else hooks.workerSource = source
+}
 export const resetMissedForTesting = (missed: () => boolean): void => {
   const hooks = ((globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] ??= {}) as { resetMissed?: () => boolean }
   hooks.resetMissed = missed

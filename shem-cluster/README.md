@@ -319,6 +319,11 @@ delivers it to the runner that holds the actor's shard.
   whose connections start at `NORMAL`. Each case also checks that the
   connection reports `fullfsync = 1`, which is off by default, so
   leaving it out fails every case.
+  The worker starts from its source, `(sqliteWorker)()` evaluated, not
+  from a file beside the code: a bundled app has none, and a worker
+  that cannot start fails the store's open at once, naming it. Before,
+  the console's bundle of a host exited 13 on an unsettled await, its
+  open never settling (ticket 464, decision 1066, `test/worker-start.ts`).
   The file's writing connection runs in a worker thread of the process
   (`src/sqlite-worker.ts`, ticket 443), so a commit's WAL write and
   flush never stop the event loop. `node:sqlite` is synchronous, and on

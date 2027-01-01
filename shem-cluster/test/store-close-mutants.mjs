@@ -2,7 +2,8 @@
 // the package (../../shem/test/mutant-run.mjs), each caught only in its own words:
 // - `close-skipped`: a store's file, its last user gone, is never closed (`openFile`'s release leaves the worker's
 //   connection open): SC-1 finds a connection to the file still open ("left open by the store's close").
-// - `close-skipped-worker-held`: the same, with the worker thread referenced, as a Worker is unless unreferenced: the
+// - `close-skipped-worker-held`: the same, with the worker thread left referenced once its file is open (the unref
+//   on the open's success dropped; a worker is referenced unless unreferenced, ticket 464): the
 //   child of SC-2 never ends ("something of the store kept it alive"), and SC-1 finds the file open.
 // A control runs the target unmutated first; a crash, a timeout or no verdict is a harness error. `--check`: only that
 // each edit applies once. Run after `npm run build`: node test/store-close-mutants.mjs [--check] [log dir].
@@ -19,7 +20,7 @@ const closeSkipped = ["    await f.db.close();\n", "    void f;\n"]
 const mutants = [
   { name: "close-skipped", target: "sc1", file: "dist/src/shem-cluster.js", edits: [closeSkipped], expect: "left open by the store's close" },
   { name: "close-skipped-worker-held", target: "sc2", file: "dist/src/shem-cluster.js",
-    edits: [["    worker.unref();\n", "    void worker;\n"], closeSkipped], expect: "something of the store kept it alive" }
+    edits: [["        ready = true;\n        worker.unref();\n", "        ready = true;\n"], closeSkipped], expect: "something of the store kept it alive" }
 ]
 const args = process.argv.slice(2)
 // (`--check`: runBatch checks each mutant's edits as a run applies them, ticket 315)
