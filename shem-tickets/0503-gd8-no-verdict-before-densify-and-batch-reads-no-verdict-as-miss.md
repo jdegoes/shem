@@ -1,15 +1,15 @@
 ---
 id: 503
 title: "Cluster: GD8 gives no verdict under densify-never before judging its densifying, and runBatch reads a no-verdict as a miss"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster, tests]
 assignee: agent-459
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-459
 ---
 
 ## Problem
@@ -81,3 +81,25 @@ Not routine, but a suite step that can skip judging its mutant.
 
 - 2027-01-01: filed by agent-459 from CB1's Cluster suite (ticket
   457), at the coordinator's request.
+- 2027-01-01: both fixed.
+  - GD8 (`test/gates-derive.ts`) judges densifying before the
+    shortfall: a probe whose floors let it go below its slots and whose
+    slots never did fails "never went below its 1000 ms (", whatever
+    the samples. The floors' own no-verdict (they never fell below the
+    slots) still comes first, and the shortfall's no-verdict after.
+    Fail-first (`/Users/john/.tmp/agent-459/t503/ff.log`): GD8 under
+    `densify-never` with its deadline cut to 3 s, so the samples fall
+    short as in CB1's suite. The old order gave the shortfall's
+    no-verdict 3 of 3, the new one the mutant's words 3 of 3. The
+    unmutated probe under the same cut (`ff-control.log`) densified
+    and gave the shortfall's no-verdict 3 of 3, as it should.
+  - runBatch (`code/shem/test/mutant-run.mjs`) says a mutant whose
+    check fails with a measured no-verdict ("no verdict:" or "no
+    verdict,"), not in its expected words, `NO VERDICT, <check> gave
+    none`, neither caught nor missed, and fails the batch. Self-test in
+    `test/mutant-check.mjs`: a toy check that prints a no-verdict is
+    said so, and the mutant `no-verdict-unsaid` (the branch gone),
+    which says it "not caught", is caught.
+  - Rows: core's mutant-check and group-run-check, gates-derive
+    through the runner and its batch (all eight mutants exact), both
+    static gates, the gen-try gate in core and Cluster.

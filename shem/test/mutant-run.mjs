@@ -49,6 +49,10 @@
 //   `--check-sets` checks that rule alone, nothing copied or run. A batch with a runner of its own keeps the same rule
 //   through `exactSetsOrExit` at its start and `judge`, `end` in its run (ticket 480), so every batch in `code/` is
 //   judged by exact sets; Golem's three, which judge sets of their own, are exempt only until ticket 481 records theirs.
+// - No verdict (ticket 503): a mutant whose check fails not in its expected words but with a measured no-verdict
+//   ("no verdict:" or "no verdict,", the gates' words, decision 1170) is neither caught nor missed: said
+//   `not ok - <batch> mutant <name>: NO VERDICT, <check> gave none: <its words>`, and the batch fails. Before, it was
+//   said "not caught ..., failed otherwise", which read as a miss (GD8's `densify-never` in a suite's load).
 // - A harness error by design (ticket 482): a mutant marked `outcome: HARNESS_ERROR` ("harness error") is one whose run
 //   must be a harness error (a hang past the timeout, a survivor outside its group: test/group-run-check.mjs's toys).
 //   It fails no check, so it has no set, and the rule above does not ask for one. Its run passes only as a harness
@@ -199,6 +203,8 @@ const pasteLine = (name, set, logDir, title) => `# ${title === undefined ? "" : 
  */
 /** A mutant's `outcome` when its run must be a harness error, by design (ticket 482): it has no exact set. */
 export const HARNESS_ERROR = "harness error"
+/** A check's failure that is a measured no-verdict, in the gates' words (decision 1170, ticket 503). */
+const NO_VERDICT = /\bno verdict[:,]/
 export const exactSets = ({ title, mutants, exact }) => {
   const recording = process.argv.includes("--record-sets")
   const setOf = (m) => m.exact ?? exact?.[m.name]
@@ -426,6 +432,8 @@ export const runBatch = (options) => {
       if (j.paste !== undefined) say(j.paste)
       continue
     }
+    // (a measured no-verdict, not in its expected words: neither caught nor missed, ticket 503)
+    if (NO_VERDICT.test(r.cause)) { code = 1; say(`not ok - ${title} mutant ${m.name}: NO VERDICT, ${t.check} gave none: ${r.cause.slice(0, 400)}`); continue }
     code = 1; say(`not ok - ${title} mutant ${m.name}: not caught by "${m.expect}", ${t.check} failed otherwise: ${r.cause.slice(0, 400)}`)
   }
   // (--record-sets: the sets printed are to paste; the run judged words alone for those mutants, so it does not pass)

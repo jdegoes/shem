@@ -206,6 +206,44 @@ try {
   } finally { rmSync(M, { recursive: true, force: true }) }
 }
 
+// ---- a no-verdict is neither caught nor missed (ticket 503): a mutant whose check fails with a measured no-verdict,
+// not in its expected words, is said `NO VERDICT`, and the batch fails. A toy batch: `silent` makes the check print
+// "no verdict: ..." in its failure. Mutant "no-verdict-unsaid" (the branch gone) says it "not caught ..., failed
+// otherwise", as before the ticket, a miss.
+{
+  const here = dirname(fileURLToPath(import.meta.url))
+  const toy = async (runnerDir) => {
+    const p = mkdtempSync(join(tmpdir(), "shem-mutant-check-noverdict-"))
+    const { runBatch: rb } = await import(pathToFileURL(join(runnerDir, "mutant-run.mjs")).href)
+    const lines = [], log = console.log
+    try {
+      mkdirSync(join(p, "src")); mkdirSync(join(p, "test"))
+      writeFileSync(join(p, "package.json"), JSON.stringify({ type: "module" }))
+      writeFileSync(join(p, "src", "a.mjs"), "export const v = 1\n")
+      writeFileSync(join(p, "test", "t.mjs"), 'import { v } from "../src/a.mjs"\nconsole.log(v === 1 ? "ok - T1 values" : "not ok - T1 values\\n  no verdict: by the deadline, the samples fell short")\n')
+      const mutants = [{ name: "silent", target: "t", file: "src/a.mjs", edits: [["export const v = 1", "export const v = 2"]], expect: "v is wrong" }]
+      console.log = (l) => { lines.push(String(l)) }
+      const code = rb({ title: "toy-noverdict", root: p, logDir: join(p, "logs"), folders: ["src", "test"], timeout: 60_000, targets: { t: { test: "test/t.mjs", check: "T1 values", style: "tap" } }, mutants, exact: { silent: ["T1 values"] } })
+      return { code, lines }
+    } finally { console.log = log; rmSync(p, { recursive: true, force: true }) }
+  }
+  const judged = (r) => r.code === 1 && r.lines.some((l) => l.startsWith("not ok - toy-noverdict mutant silent: NO VERDICT, T1 values gave none"))
+    && !r.lines.some((l) => l.includes("not caught"))
+  const r = await toy(here)
+  check("a mutant whose check gives a no-verdict is said NO VERDICT, neither caught nor missed, and fails the batch", judged(r), `exit ${r.code}: ${r.lines.join(" | ")}`)
+  const M = mkdtempSync(join(tmpdir(), "shem-mutant-noverdict-runner-"))
+  try {
+    const made = applied(readFileSync(join(here, "mutant-run.mjs"), "utf8"), [["    if (NO_VERDICT.test(r.cause)) {", "    if (false) {"]])
+    if (made.why !== undefined) check("mutant no-verdict-unsaid applies", false, made.why)
+    else {
+      writeFileSync(join(M, "mutant-run.mjs"), made.text)
+      writeFileSync(join(M, "group-run.mjs"), readFileSync(join(here, "group-run.mjs"), "utf8"))
+      const mut = await toy(M)
+      check("mutant no-verdict-unsaid caught: a no-verdict is said a miss, not caught", !judged(mut), `exit ${mut.code}: ${mut.lines.join(" | ")}`)
+    }
+  } finally { rmSync(M, { recursive: true, force: true }) }
+}
+
 // ---- two batches side by side in one package (ticket 329): a runBatch batch that finishes first must not touch the
 // copy of a batch with a runner of its own still running beside it. In a scratch package, B (its own runner, by
 // `privateCopy`) starts its run and waits; A (runBatch) runs its control and a mutant, each waiting for B's start, and

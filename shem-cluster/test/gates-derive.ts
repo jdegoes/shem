@@ -421,12 +421,16 @@ await check("GD8 a densifying probe starts at its own cost over its share, and o
   // now. A probe whose floors let it take enough and that still gave none failed: \`stops-early\`)
   const wNow = gauge.weights(), eNow = wNow.sq > 0 ? wNow.sum * wNow.sum / wNow.sq : 0
   const rhoTop = Math.min(0.95, gauge.rho() + 2 * Math.sqrt(gauge.rho() * (1 - gauge.rho()) / Math.max(1, eNow))), nNow = needed(rhoTop)
-  if (gauge.sparse() && allowed < nNow) assert.fail(`no verdict: by the deadline, ${Math.round(took)} ms, the probe had ${Math.round(eNow)} effective samples of the ${nNow} a verdict needs at ρ ${rhoTop.toFixed(2)}, and its floors, its own cost over its share (${100 * PROBE_SHARE}%: ${floorsSaid}), let it take at most ${Math.round(allowed)} (${gauge.own()})`)
   // (and it densified: it starts at its floor and steers down while sparse, below its 1 s. A probe kept at them
   // (\`densify-never\`) can still reach a verdict late, at a lower ρ, so the verdict alone does not show densifying:
   // r313-r1's unlocked batch, a verdict at 35 s on 174 samples. No verdict where its floor never fell below its slots)
+  // (densifying is judged first, ticket 503: a probe whose floors let it go below its slots and whose slots never did
+  // is `densify-never`, in its own words, whatever the samples; it gives about one sample a second, so the shortfall
+  // below would otherwise hide it as a no-verdict once ρ rose after the first look: CB1's suite, 9 effective samples
+  // of 798 by the 10 s deadline, floors at 30 ms)
   if (gauge.densest() >= slot && sorted[0]! >= slot) assert.fail(`no verdict: the probe's floor, its own cost over its share, never fell below its ${slot} ms slots (${floorsSaid}; ${gauge.own()})`)
   assert.ok(gauge.densest() < slot, `after the first look the probe's slots never went below its ${slot} ms (${gauge.own()}): nothing densified`)
+  if (gauge.sparse() && allowed < nNow) assert.fail(`no verdict: by the deadline, ${Math.round(took)} ms, the probe had ${Math.round(eNow)} effective samples of the ${nNow} a verdict needs at ρ ${rhoTop.toFixed(2)}, and its floors, its own cost over its share (${100 * PROBE_SHARE}%: ${floorsSaid}), let it take at most ${Math.round(allowed)} (${gauge.own()})`)
   assert.ok(!gauge.sparse(), `after ${Math.round(took)} ms (its ${slot} ms slots' ${Math.round(deadline)} ms for ${n0} samples) the probe gave no verdict: ${gauge.why()}; ${gauge.own()}; ${Math.round(eNow)} effective samples, ${nNow} needed at ρ ${rhoTop.toFixed(2)}, its floors letting it take ${Math.round(allowed)}`)
   // (and the verdict is one its slots could not have given by then: in that time its 1 s slots give at most
   // took / slot + 1 samples (one a slot from its start, after t0), all of equal weight, fewer than the effective
