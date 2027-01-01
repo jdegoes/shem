@@ -2,12 +2,14 @@
 // No key hint is shown whose action cannot happen on the screen as it is. Every screen the router has, by its address,
 // in the real `shem console --web` (Chromium) over a `shem dev` app with no actors, where each list shows nothing:
 // the footer offers only what can happen there, and on an empty Deploys only `R` and `esc`. The terminal's twin is
-// test/system/tui/key-hints.frames.ts; the unit cases are test/unit/key-hints.test.ts.
+// test/system/tui/key-hints.frames.ts; the unit cases are test/unit/key-hints.test.ts. The detail's Invocations tab
+// (ticket 206) is covered here too, the web's only until #350.
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import { detailHints } from "../../../src/core/actor-screen.ts"
 import { Screen } from "../../../src/core/console.ts"
+import { actorScreen } from "../../../src/core/screen.ts"
 import { copy } from "../../../src/core/copy.ts"
-import { pathOf } from "../../../src/core/routes.ts"
+import { linkOf, pathOf } from "../../../src/core/routes.ts"
 import { type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
 let servers: Servers, walk: Walk
@@ -32,6 +34,12 @@ const SCREENS: Record<Screen["_tag"], { readonly screen: Screen; readonly keys: 
   Deploys: { screen: Screen.Deploys({}), keys: ["R", "esc"] }
 }
 
+/** The actor detail's tabs with keys of their own, the web's (ticket 206): the Invocations tab's, on an actor that is
+ *  not there, offer none of its own (nothing to move over, open, time or interrupt), only the detail's. */
+const TABS = {
+  "Actor, Invocations": { screen: actorScreen("cart", "create:none", "invocations"), keys: keysOf(detailHints(true)) }
+}
+
 /** The footer's hints once the screen has settled: each one's key. */
 const hintsOf = async (w: Walk) => {
   await w.page.locator(`footer.statusbar ul[aria-label="${copy.web.frame.keyHints}"]`).waitFor()
@@ -51,9 +59,10 @@ const hintsOf = async (w: Walk) => {
 describe("the web footer offers only what can happen", () => {
   it("the screens covered are the router's", () => assert.deepStrictEqual(Object.keys(SCREENS).sort(), Object.keys(Screen.cases).sort()))
 
-  for (const [name, { screen, keys }] of Object.entries(SCREENS))
+  for (const [name, { screen, keys }] of [...Object.entries(SCREENS), ...Object.entries(TABS)])
     it(`${name}, nothing shown: ${keys.join(", ")}`, async () => {
-      await walk.page.goto(`${servers.web.origin}${pathOf(screen)}?connection=local`)
+      // (a link keeps the tab a path drops)
+      await walk.page.goto(`${servers.web.origin}${name in TABS ? linkOf({ connection: "local", screen }) : `${pathOf(screen)}?connection=local`}`)
       assert.deepStrictEqual(await hintsOf(walk), keys)
     }, 60_000)
 })

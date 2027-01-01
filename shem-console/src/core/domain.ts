@@ -4,7 +4,8 @@
  *
  * - `GET /<actor>?limit&after` is an `ActorPage`;
  * - `GET /<actor>/<key>` is an `ActorDetail`;
- * - `GET /?events` is NDJSON, one `ShemEvent` a line.
+ * - `GET /?events` is NDJSON, one `ShemEvent` a line;
+ * - `GET /?calls&actor&key&state` is a `CallPage` (ticket 206).
  *
  * No DOM or terminal import here, nor in any file of `src/core/` (test/unit/package-boundary.test.ts).
  */
@@ -151,6 +152,37 @@ export type Receipt = typeof Receipt.Type
 /** What `shem trigger --at` prints: a timed call's reference, for `shem timers cancel`. */
 export const TimerRef = Schema.Struct({ actor: Target, method: Schema.String, timer: Schema.String })
 export type TimerRef = typeof TimerRef.Type
+
+/** What a kept call is to (`GET /?calls`, ticket 206): an actor's method, a function, or the platform's agent of a call
+ *  its reader does not read. */
+export const CallTarget = Schema.Union([
+  Schema.Struct({ actor: Schema.String, key: Schema.String, method: Schema.String }),
+  Schema.Struct({ fn: Schema.String }),
+  Schema.Struct({ agent: Schema.String, actor: Schema.String, key: Schema.optional(Schema.String) })
+])
+export type CallTarget = typeof CallTarget.Type
+
+/** One kept call, as `shem calls --json` lists it (code/shem's `ListedCall`): its kind, target and handle, its status,
+ *  an ended one's end tag, and the times a provider keeps (`submitted`, `ended`, ISO 8601). */
+export const ListedCall = Schema.Struct({
+  kind: Schema.Literals(["submitted", "triggered", "timed", "open", "unread"]),
+  target: CallTarget,
+  handle: Schema.String,
+  status: Schema.Literals(["running", "pending", "ended"]),
+  end: Schema.optional(Schema.Literals(["result", "error", "interrupted", "defect"])),
+  at: Schema.optional(Schema.String),
+  receipt: Schema.optional(Receipt),
+  idempotencyKey: Schema.optional(Schema.String),
+  submitted: Schema.optional(Schema.String),
+  ended: Schema.optional(Schema.String),
+  timer: Schema.optional(TimerRef),
+  unread: Schema.optional(Schema.String)
+})
+export type ListedCall = typeof ListedCall.Type
+
+/** A page of `GET /?calls`: its calls and the cursor of the next, `null` on the last. */
+export const CallPage = Schema.Struct({ calls: Schema.Array(ListedCall), next: Schema.NullOr(Schema.String), actorTimers: Schema.optional(Schema.String) })
+export type CallPage = typeof CallPage.Type
 
 /** `POST /<actor>` (`shem create`): the new actor's key. */
 export const Created = Schema.Struct({ key: Schema.String })

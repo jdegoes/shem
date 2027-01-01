@@ -4,8 +4,9 @@
  * (`shem console --web`), which holds the token and adds it on the way to Shem. Both are `ShemClient.http`, over
  * `fetch`, given another base URL and other headers.
  *
- * It reads three inspection routes (decision 496) and decodes each answer through the domain's Schemas:
- * `GET /<actor>` (a page of live actors), `GET /<actor>/<key>` (one actor) and `GET /?events` (NDJSON, followed).
+ * It reads four inspection routes (decision 496) and decodes each answer through the domain's Schemas:
+ * `GET /<actor>` (a page of live actors), `GET /<actor>/<key>` (one actor), `GET /?events` (NDJSON, followed) and
+ * `GET /?calls` (the calls one actor's provider keeps, as `shem calls <actor> <key>` lists them, ticket 206).
  * Its writes are the application's own client routes (Shem's guide, HTTP), each the request the matching `shem`
  * command sends: `POST /<actor>` (create), `POST /<actor>/<key>/<method>` (call), `.../receipts` (submit),
  * `.../receipts/<handle>/cancel` (cancel) and `.../timers/<id>/cancel` (a timer's cancel).
@@ -14,7 +15,7 @@ import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { connectionAtom, type ConnectionState } from "./atoms.ts"
 import { copy } from "./copy.ts"
-import { ActorDetail, ActorPage, Cancelled, Created, type EventScope, Receipt, Refusal, RESTART_HEADER, RESTART_PATH, Restarted, ShemError, ShemEvent, TimerCancelled, type TimerRef } from "./domain.ts"
+import { ActorDetail, ActorPage, CallPage, Cancelled, Created, type EventScope, Receipt, Refusal, RESTART_HEADER, RESTART_PATH, Restarted, ShemError, ShemEvent, TimerCancelled, type TimerRef } from "./domain.ts"
 import type { Provider } from "./live.ts"
 
 /** Where the client is connected, as the frame names it. */
@@ -40,6 +41,9 @@ export interface ShemClientShape {
   readonly actors: (type: string, page: { readonly limit: number; readonly after: string | null }) => Effect.Effect<ActorPage, ShemError>
   /** One actor, from where its provider keeps it. */
   readonly inspect: (type: string, key: string) => Effect.Effect<ActorDetail, ShemError>
+  /** The calls kept for one actor, as `shem calls <actor> <key> --state <state>` lists them: its receipts (running or
+   *  ended), its triggered and timed calls, and the invocations it serves now (ticket 206). */
+  readonly calls: (type: string, key: string, page: { readonly state: "pending" | "ended" | "all"; readonly limit: number }) => Effect.Effect<CallPage, ShemError>
   /** The wires delivered from now on, in order; ends when the connection does. */
   readonly events: (scope: EventScope) => Stream.Stream<ShemEvent, ShemError>
   /** A new actor of `type`, made with `argument` (its constructor's): its key. */
@@ -157,6 +161,10 @@ export const make = (options: HttpOptions): ShemClientShape => {
       return json(ActorPage, `/${segment(type)}?${query}`)
     },
     inspect: (type, key) => json(ActorDetail, `/${segment(type)}/${segment(key)}`),
+    calls: (type, key, page) => {
+      const query = new URLSearchParams([["calls", ""], ["actor", type], ["key", key], ["state", page.state], ["limit", String(page.limit)]])
+      return json(CallPage, `/?${query}`)
+    },
     events: (scope) => {
       const query = new URLSearchParams({ events: "" })
       if (scope.actor !== undefined) query.set("actor", scope.actor)
@@ -233,6 +241,7 @@ export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegi
     connection: client.connection,
     actors: (type, page) => client.actors(type, page).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     inspect: (type, key) => client.inspect(type, key).pipe(Effect.tap(() => ok), Effect.tapError(met)),
+    calls: (type, key, page) => client.calls(type, key, page).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     // (each stream counted while it is open, so the status bar can tell "still asking" from "not asked here": ticket 451)
     events: (scope) => client.events(scope).pipe(
       Stream.onStart(asked(1)),

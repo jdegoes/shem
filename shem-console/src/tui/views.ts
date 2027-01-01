@@ -333,7 +333,7 @@ export const TuiConsole = OpenTui.component(ConsoleLogic, { message: TuiMessage,
     // (a view's keys reach it only while no field and no dialog has them)
     const typing = model.palette !== null || model.dialog !== null
     const onOpen = { Opened: ({ type, key }: { readonly type: string; readonly key: string }) => ConsoleMessage.OpenedActor({ type, key }) }
-    const told = (key: string) => ({ Shown: ({ rows, fresh }: Shown) => ConsoleMessage.Showed({ key, rows, ...(fresh === undefined ? {} : { fresh }) }) })
+    const told = (key: string) => ({ Shown: ({ _tag: _, ...shown }: Shown & { readonly _tag?: string }) => ConsoleMessage.Showed({ key, ...shown }) })
     const floor = model.stack[0]!
     const listed = floor._tag === "ActorsOfType" ? floor.type : undefined
     const info = h.props.connection

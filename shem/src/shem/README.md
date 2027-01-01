@@ -3702,6 +3702,23 @@ shem skill --path                              # the skill for coding agents' fo
   The header's verbs and the More menu name their write and send
   nothing until their dialogs land (tickets 208 to 217).
 
+  The web's Invocations tab (ticket 206, C17) reads the calls Shem keeps
+  for the actor, as `shem calls <actor> <key> --state all` lists them
+  (`GET /?calls`). It shows what the actor serves, its ended receipts
+  (newest first) and the calls it holds. Enter on an invocation shows
+  its sequence: the call from its caller, the calls held while it runs,
+  and its end. The keys then move over its steps, and Enter on a step
+  opens the receiving actor's History. `v` shows the steps' times
+  instead: a waterfall, offset by start, within a minute, or Durations
+  past it. `h` gives the keys back to the invocations.
+
+  The tab says what it cannot show yet. Shem interrupts no invocation
+  from outside (ticket 247), so `x` and each running row's Interrupt
+  are disabled, with that reason, and the footer shows `x` greyed with
+  it. The times are the receipt's, submitted to ended, until richer
+  events (ticket 249). A step opens History, not the turn that took it,
+  until the turn journal (ticket 241).
+
   The cost notice (C11): before a scan that wakes many actors, the
   console says what it costs. On Cloudflare each listing request wakes
   every Durable Object of the namespace, so the list asks first ("List

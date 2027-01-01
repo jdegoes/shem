@@ -40,6 +40,7 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   // (decision 1201: 1200 and up are the console lead's, who hands out each new console block from them; a block given
   //  out is listed here before this row, and BLOCKS.find takes the first match)
   { from: 1210, to: 1219, branch: "console-changed-evidence", tickets: [453] },
+  { from: 1250, to: 1259, branch: "console-web-invocations", tickets: [206] },
   { from: 1200, to: Number.POSITIVE_INFINITY, branch: "the console's lead", tickets: null }
 ]
 

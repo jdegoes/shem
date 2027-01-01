@@ -8,8 +8,10 @@ import { Schema } from "effect"
 import { Component } from "effect/ui"
 import { copy } from "./copy.ts"
 
-/** What a list shows now: its rows, and the arrivals waiting for `n` (the Actors list's only). */
-export const Shown = Schema.Struct({ rows: Schema.Number, fresh: Schema.optional(Schema.Number) })
+/** What a list shows now: its rows, and the arrivals waiting for `n` (the Actors list's only). The Invocations tab's
+ *  (ticket 206) adds whether the invocation shown is running (`x` interrupts it) and, while its steps have the keys,
+ *  how many it has. */
+export const Shown = Schema.Struct({ rows: Schema.Number, fresh: Schema.optional(Schema.Number), running: Schema.optional(Schema.Boolean), steps: Schema.optional(Schema.Number) })
 export type Shown = typeof Shown.Type
 
 /** Before a list has told the frame anything, it shows nothing: it is still loading. */
@@ -29,7 +31,7 @@ export const ON_LIST: Needs = [...ON_ROWS, [A.showNew, (s) => (s.fresh ?? 0) > 0
 export const offered = <K extends readonly [string, string]>(keys: ReadonlyArray<K>, shown: Shown, needs: Needs = ON_ROWS): ReadonlyArray<K> =>
   keys.filter(([key]) => needs.find(([k]) => k === key)?.[1](shown) ?? true)
 
-const same = (a: Shown, b: Shown) => a.rows === b.rows && (a.fresh ?? 0) === (b.fresh ?? 0)
+export const same = (a: Shown, b: Shown) => a.rows === b.rows && (a.fresh ?? 0) === (b.fresh ?? 0) && (a.running ?? false) === (b.running ?? false) && a.steps === b.steps
 
 /** `step`, what a list's `update` returned, with `Shown` told to the frame when what it shows changed: only where
  *  the host asked for it (the list's `tells` prop), so a Story over the Logic alone sees no extra event. */

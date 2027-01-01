@@ -13,7 +13,7 @@ import { CAPABILITY_NAMES, type CapabilityMap, ProbeResult } from "../../src/cor
 import { ShemClient, type ShemClientShape } from "../../src/core/client.ts"
 import type { Listing } from "../../src/core/project.ts"
 import { Settings, type SettingsShape } from "../../src/core/settings.ts"
-import type { ActorDetail, ActorRow, ShemEvent } from "../../src/core/domain.ts"
+import type { ActorDetail, ActorRow, ListedCall, ShemEvent } from "../../src/core/domain.ts"
 import { ShemError } from "../../src/core/domain.ts"
 import { entryOf, type LogicName } from "../harness/logics.ts"
 import { bareWeb } from "../harness/web.ts"
@@ -27,11 +27,14 @@ export type Call =
   | { readonly op: "actors"; readonly type: string; readonly limit: number; readonly after: string | null }
   | { readonly op: "inspect"; readonly type: string; readonly key: string }
   | { readonly op: "events"; readonly actor: string | undefined; readonly key: string | undefined }
+  | { readonly op: "calls"; readonly type: string; readonly key: string; readonly state: string }
 
 export interface World {
   readonly types: ReadonlyArray<string>
   readonly rows?: ReadonlyArray<ActorRow>
   readonly details?: ReadonlyArray<ActorDetail>
+  /** The calls each actor's provider keeps (`calls`, ticket 206), by `<type> <key>`: none where absent. */
+  readonly kept?: Readonly<Record<string, ReadonlyArray<ListedCall>>>
   /** The events stream: what `events` serves (a test's queue, or a stream). */
   readonly events?: Stream.Stream<ShemEvent>
   /** Each call's outcome (default: success). */
@@ -100,6 +103,9 @@ export const clientOf = (world: World): ShemClientShape => ({
       ? Effect.fail(new ShemError({ kind: "not-found", status: 404, message: `no actor "${type}" with key "${key}"` }))
       : Effect.succeed(d)
   })),
+  calls: (type, key, { state }) => answered(world, { op: "calls", type, key, state }, Effect.sync(() => ({
+    calls: (world.kept?.[`${type} ${key}`] ?? []).filter((c) => state === "all" || (state === "ended") === (c.status === "ended")), next: null
+  }))),
   events: (scope) => Stream.unwrap(answered(world, { op: "events", actor: scope.actor, key: scope.key }, Effect.succeed(
     (world.events ?? Stream.never).pipe(
       Stream.filter((e) => (scope.actor === undefined || e.actor === scope.actor) && (scope.key === undefined || e.key === scope.key))

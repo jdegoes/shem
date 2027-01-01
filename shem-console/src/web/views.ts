@@ -21,6 +21,8 @@ import { EventTailLogic } from "../core/event-tail.ts"
 import { deploysHints } from "../core/deploys.ts"
 import { WebDeploys } from "./deploys-view.ts"
 import { WebEvents } from "./events-view.ts"
+import { WebInvocations } from "./invocations-view.ts"
+import { invocationHints, OFF_HINTS } from "../core/invocations.ts"
 import { WebDialogFrame } from "./dialog-view.ts"
 import { overviewHints, OverviewLogic, OverviewMessage, overviewScreen } from "../core/overview.ts"
 import { CompareLogic, compareScreen } from "../core/compare.ts"
@@ -244,7 +246,9 @@ export const WebEventTail = Html.component(EventTailLogic).make({
  */
 export const WebActorDetail = Html.component(ActorDetailLogic).make({
   subscriptions: ({ props, model }) => [
-    props.active && HtmlSubscription.shortcuts(keyTable(model.gate === "ask" ? askKeys : tabOf(model) === "state" ? [...actorKeys, ...stateKeys] : actorKeys, webKeys))
+    props.active && HtmlSubscription.shortcuts(keyTable(model.gate === "ask" ? askKeys : tabOf(model) === "state" ? [...actorKeys, ...stateKeys]
+      // (ticket 206: on Invocations, `x` interrupts the invocation shown, the tab's own key)
+      : tabOf(model) === "invocations" ? actorKeys.filter((r) => r.key !== "x") : actorKeys, webKeys))
   ],
   view: (h, model) => {
     const s = actorScreenOf({ ...h.props, px: h.props.width * 8 }, model, h.queries.detail, Date.now())
@@ -303,6 +307,15 @@ export const WebActorDetail = Html.component(ActorDetailLogic).make({
         s.placeholder !== null || body === null ? h.p.attr("role", "status").class("placeholder").children(s.placeholder ?? "")
           : body._tag === "State" ? h.div(h.p.class("caption").children(body.caption), h.pre.attr("aria-label", copy.tabs.state).class("state").children(body.lines.join("\n")))
           : body._tag === "Events" ? WebEventTail(h, { key: "tail", props: { scope: { actor: h.props.type, key: h.props.key }, active: h.props.active, rows: h.props.rows, width: h.props.width } })
+          : body._tag === "Invocations" ? WebInvocations(h, {
+            key: "invocations",
+            props: { type: h.props.type, key: h.props.key, active: h.props.active, serving: body.serving, held: body.held, generation: model.generation,
+              ...(body.focus === undefined ? {} : { focus: body.focus }), ...(h.props.tells === true ? { tells: true } : {}) },
+            onEmit: {
+              OpenedTurn: ({ type, key }: { readonly type: string; readonly key: string }) => ActorDetailMessage.OpenedStep({ type, key }),
+              Shown: (shown: Shown) => ActorDetailMessage.ShowedInvocations(shown)
+            }
+          })
           : body._tag === "NotHere" ? h.p.attr("role", "status").class("placeholder").children(body.text)
           : body._tag === "Lines" ? (body.lines.length === 0 ? h.p.class("placeholder").children(body.empty) : h.pre.class("state").children(body.lines.join("\n")))
           : h.div.children(h.p.class("caption").children(body.note), ...body.tables.map((t) => h.div.key(t.caption).children(
@@ -443,7 +456,7 @@ export const WebConsole = Html.component(ConsoleLogic, {
     }
     const onPause = { Paused: ({ paused }: { readonly paused: boolean }) => ConsoleMessage.ChangedPause({ paused }) }
     // (ticket 475: each list tells the frame what it shows, by its mount key, and the key hints follow)
-    const told = (key: string) => ({ Shown: ({ rows, fresh }: Shown) => ConsoleMessage.Showed({ key, rows, ...(fresh === undefined ? {} : { fresh }) }) })
+    const told = (key: string) => ({ Shown: ({ _tag: _, ...shown }: Shown & { readonly _tag?: string }) => ConsoleMessage.Showed({ key, ...shown }) })
     const to = (s: Screen) => linkOf({ connection: model.connection, screen: s })
     const F = copy.web.frame
 
@@ -487,7 +500,9 @@ export const WebConsole = Html.component(ConsoleLogic, {
     const split = screen._tag === "Actor" && layoutOf({ width: model.width, full: model.full }) === "split"
     // (ticket 475, decision 1230: only the keys that can happen on the screen as it is; Connect always lists the New
     //  connection row beside the connections, so each of its keys can)
-    const keys = screen._tag === "Actor" ? detailHints(true)
+    const keys = screen._tag === "Actor"
+      // (ticket 206: on Invocations, the tab's keys for what it shows, then the detail's)
+      ? (screen.compare === undefined && tabOfScreen(screen) === "invocations" ? invocationHints(shownOf(model, mountKeys.invocations(screen.type, screen.key)), detailHints(true)) : detailHints(true))
       : screen._tag === "Events" ? offered(copy.keys.tail, shownOf(model, mountKeys.events(model.connection)))
       : screen._tag === "Overview" ? offered(overviewHints, shownOf(model, mountKeys.overview(model.connection)))
       : screen._tag === "Connect" ? copy.keys.connect
@@ -573,13 +588,16 @@ export const WebConsole = Html.component(ConsoleLogic, {
               key: `actor:${screen.type}:${screen.key}`,
               props: {
                 type: screen.type, key: screen.key, ...(screen.tab === undefined ? {} : { tab: screen.tab }), ...(screen.at === undefined ? {} : { at: screen.at }),
-                active: model.palette === null, rows, width: model.width, opensAtTrouble: true, url: info.url,
+                active: model.palette === null, rows, width: model.width, opensAtTrouble: true, url: info.url, tells: true,
                 ...(info.provider === undefined ? {} : { provider: info.provider })
               },
               onEmit: {
                 ChangedTab: ({ tab }: { readonly tab: AnyTab }) => ConsoleMessage.ChangedTab({ tab }),
                 RequestedWrite: ({ action }: { readonly action: DetailAction }) => ConsoleMessage.RequestedWrite({ action, n: 1 }),
-                Declined: () => ConsoleMessage.RequestedBack()
+                Declined: () => ConsoleMessage.RequestedBack(),
+                // (ticket 206: a step's receiving actor on its History; what the Invocations tab shows, for the hints)
+                OpenedTurn: ({ type, key }: { readonly type: string; readonly key: string }) => ConsoleMessage.OpenedTurn({ type, key }),
+                ...told(mountKeys.invocations(screen.type, screen.key))
               }
             }))
             : null,
@@ -622,7 +640,12 @@ export const WebConsole = Html.component(ConsoleLogic, {
             h.span.class("updated", bar.stale && "t-gold").children(bar.updated),
             model.note === null ? null : h.p.attr("title", model.note).class("note").children(model.note),
             h.ul.attrs({ "aria-label": F.keyHints }).class("keys", "hints").children(
-              keys.map(([k, label]) => h.li.key(k).class("kh").children(h.kbd(k), label))),
+              keys.map(([k, label]) => {
+                // (decision 1230: a key that cannot act yet, with its reason: Invocations' `x` until #247)
+                const off = screen._tag === "Actor" ? OFF_HINTS[k] : undefined
+                return off === undefined ? h.li.key(k).class("kh").children(h.kbd(k), label)
+                  : h.li.key(k).attrs({ "aria-disabled": "true", title: off.why, "data-off": k }).class("kh", "off").children(h.kbd(k), label, h.span.class("why").children(` ${off.short}`))
+              })),
             h.span.class("kq").children(bar.more))
           : h.form.on("submit", ConsoleMessage.SubmittedPalette()).children(
             h.label(copy.palette.prompt,

@@ -15,6 +15,7 @@ import { EventTailMessage } from "./event-tail.ts"
 import { LiveViewMessage } from "./live-view.ts"
 import { OverviewMessage } from "./overview.ts"
 import { QueryBarMessage } from "./query-bar.ts"
+import { InvocationsMessage } from "./invocations.ts"
 import { GUIDE_TABS } from "./trouble.ts"
 
 /** The core's key names. `G` is Shift-g, `H` Shift-h, `ctrlK` Control-k. */
@@ -22,6 +23,8 @@ export type Key = "down" | "up" | "j" | "k" | "g" | "G" | "enter" | "escape" | "
   | "space" | "h" | "l" | "]" | "[" | "y" | "-"
   // (ticket 200: the Actors screen's; ticket 340: the writes', `u` among them, the palette's Ctrl-K and the web's F6)
   | "d" | "r" | "b" | "e" | "f" | "H" | "x" | "c" | "/" | "*" | "u" | "ctrlK" | "F6"
+  // (ticket 206: the Invocations tab's times)
+  | "v"
   | LaterKey
 
 /** Keys a host may not name yet (ticket 202: the detail's digits past `2`, the web's until #347): a table row on one
@@ -91,6 +94,20 @@ export const actorKeys: ReadonlyArray<Row<ActorDetailMessage>> = [
   { key: "H", message: ActorDetailMessage.RequestedWrite({ action: "hold" }) },
   { key: "x", message: ActorDetailMessage.RequestedWrite({ action: "cancel" }) },
   { key: "y", message: ActorDetailMessage.RequestedCopy() }
+]
+
+/** The Invocations tab's keys (ticket 206): move over its invocations or the shown one's steps, Enter its sequence or
+ *  a step's History, `v` its times, `h` back to the invocations, `x` interrupt (disabled with its reason until #247).
+ *  On this tab the detail leaves `x` to it. */
+export const invocationKeys: ReadonlyArray<Row<InvocationsMessage>> = [
+  { key: "down", message: InvocationsMessage.MovedCursor({ by: 1 }) },
+  { key: "j", message: InvocationsMessage.MovedCursor({ by: 1 }) },
+  { key: "up", message: InvocationsMessage.MovedCursor({ by: -1 }) },
+  { key: "k", message: InvocationsMessage.MovedCursor({ by: -1 }) },
+  { key: "enter", message: InvocationsMessage.RequestedOpen() },
+  { key: "v", message: InvocationsMessage.ToggledTimes() },
+  { key: "h", message: InvocationsMessage.RequestedRows() },
+  { key: "x", message: InvocationsMessage.RequestedInterrupt() }
 ]
 
 /** The Golem ask's key: Enter opens the agent (Esc is the frame's, back). */
@@ -294,7 +311,7 @@ export const liveKeys: ReadonlyArray<Row<LiveViewMessage>> = [{ key: "R", messag
  */
 export const consoleKeys = {
   frame: frameKeys, chrome: chromeKeys, pause: pauseKeys, write: writeKeys, dialog: dialogKeys, host: hostKeys,
-  list: listKeys, compare: compareKeys, overview: overviewKeys, detail: detailKeys, state: stateKeys, tail: tailKeys, live: liveKeys,
+  list: listKeys, compare: compareKeys, overview: overviewKeys, detail: detailKeys, state: stateKeys, invocations: invocationKeys, tail: tailKeys, live: liveKeys,
   query: queryKeys, table: tableKeys, tree: treeKeys, gallery: galleryKeys
 } as const
 export type KeyView = keyof typeof consoleKeys

@@ -110,8 +110,9 @@ export const ConsoleMessage = UiSchema.TaggedEnum({
   /** The saved views, as the store holds them. */
   HeardViews: { views: SavedViews },
   /** A refusal's Open turn N, in the dialog frame (ticket 208): the dialog closed, the actor opened on its History,
-   *  where turn N is listed. */
-  OpenedTurn: { type: Schema.String, key: Schema.String, turn: Schema.Number }
+   *  where turn N is listed. A step of an invocation opens its receiving actor the same way (ticket 206), with no turn
+   *  until the turn journal names the one that took it (#241). */
+  OpenedTurn: { type: Schema.String, key: Schema.String, turn: Schema.optional(Schema.Number) }
 })
 export type ConsoleMessage = typeof ConsoleMessage.Type
 
@@ -170,7 +171,9 @@ export const mountKeys = {
   list: (type: string | undefined) => type === undefined ? "actors" : `actors:${type}`,
   events: (connection: string) => `events:${connection}`,
   overview: (connection: string) => `overview:${connection}`,
-  deploys: (connection: string, version: string | undefined) => `deploys:${connection}:${version ?? ""}`
+  deploys: (connection: string, version: string | undefined) => `deploys:${connection}:${version ?? ""}`,
+  /** An actor's Invocations tab (ticket 206). */
+  invocations: (type: string, key: string) => `invocations:${type}:${key}`
 }
 
 /** What the list mounted as `key` shows, as it last told the frame; nothing before it has (ticket 475). */
@@ -279,7 +282,7 @@ export const reduce = (model: ConsoleModel, message: ConsoleMessage): ConsoleMod
     case "OpenedVersion":
       return push(model, Screen.Deploys({ version: message.version }))
     case "Showed":
-      return { ...model, lists: { ...model.lists, [message.key]: message.fresh === undefined ? { rows: message.rows } : { rows: message.rows, fresh: message.fresh } } }
+      { const { _tag: _, key, ...shown } = message; return { ...model, lists: { ...model.lists, [key]: shown } } }
     case "RequestedPrevious":
       return model.previous === null || model.palette !== null ? model : moved(model, model.previous, "push")
     case "Focused":

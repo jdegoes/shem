@@ -1092,6 +1092,39 @@ On Golem, inspecting an agent applies any queued update first. So the
 console asks before it opens an agent: Enter opens it, Esc goes back.
 It sends nothing to the agent until you choose.
 
+### The Invocations tab: sequence and waterfall
+
+The web detail's Invocations tab (`4`) shows what the actor serves
+now, its ended receipts (newest first) and the calls it holds. It
+reads the same listing as `shem calls`:
+
+```sh
+shem calls order 'arg:{"id":"o-48213"}' --state all --json
+```
+
+Pick an invocation to see its sequence: the call from its caller, the
+calls the actor holds while it runs, and its end back to the caller.
+Press `v` for its times. Steps within a minute are drawn as a
+waterfall, each bar offset by its start. Steps further apart are drawn
+as Durations, each bar from zero beside its start time.
+
+| Key | Does (Invocations) |
+| --- | --- |
+| `j`, `k` | move over the invocations, or the steps of the one shown |
+| Enter | show its sequence; on a step, open the receiving actor's History |
+| `v` | the sequence, or its times |
+| `h` | back from the steps to the invocations |
+| `x` | interrupt the invocation shown (disabled for now, with the reason) |
+
+Some of the tab waits on Shem, and the tab says so:
+
+- Shem can't yet interrupt an invocation from outside, so `x` and each
+  running row's Interrupt are disabled, with the reason.
+- The times come from the receipt, from submitted to ended, until Shem
+  reports each step's own time.
+- A step opens History, not the turn that took it, until Shem keeps a
+  journal of turns.
+
 ### Events, the live tail
 
 Events (`/events`, or `:events` in the palette) shows every call as it
@@ -1355,6 +1388,8 @@ can do something on the screen as it is.
 | An empty Deploys | all but `R refresh` and `esc back` |
 | A version's detail on Deploys | all but `esc back` |
 | Connect and Deploys in the terminal | all but `esc back` |
+| Invocations, with nothing served or kept | moving, opening, `v` and `x` |
+| Invocations, nothing running shown | `x`, which otherwise shows disabled |
 
 ### Keys, focus and Esc in the terminal
 

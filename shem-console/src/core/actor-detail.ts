@@ -28,6 +28,7 @@ import { LoadSaved } from "./settings.ts"
 import { traitsOf } from "./cost.ts"
 import { CopyText } from "./saved-views.ts"
 import { copy } from "./copy.ts"
+import { Shown } from "./hints.ts"
 import { ActorStatus, AnyTab, DetailTab, opensAt, Tab, tabPair, troubleOf, troublesOf } from "./trouble.ts"
 
 export class InspectActor extends Query.Service<InspectActor>()("shem-console/InspectActor", {
@@ -68,13 +69,23 @@ export const ActorDetailMessage = UiSchema.TaggedEnum({
   RequestedWrite: { action: DetailAction },
   RequestedCopy: {},
   Copied: {},
-  FailedCopy: { message: Schema.String }
+  FailedCopy: { message: Schema.String },
+  // (ticket 206: what its Invocations tab tells it, passed on to the frame)
+  /** A step of an invocation opened: the receiving actor's History. */
+  OpenedStep: { type: Schema.String, key: Schema.String },
+  /** What the Invocations tab shows, for the frame's key hints. */
+  ShowedInvocations: Shown.fields
 })
 export type ActorDetailMessage = typeof ActorDetailMessage.Type
 
 /** What the detail tells its parent: the tab shown changed (so the frame's link names it, ticket 195); a write verb
  *  (the frame opens its dialog, ticket 202). */
-export const ActorDetailEvents = UiSchema.TaggedEnum({ ChangedTab: { tab: AnyTab }, RequestedWrite: { action: DetailAction }, Declined: {} })
+export const ActorDetailEvents = UiSchema.TaggedEnum({
+  ChangedTab: { tab: AnyTab }, RequestedWrite: { action: DetailAction }, Declined: {},
+  // (ticket 206) a step's receiving actor, opened on its History; what the Invocations tab shows (only with `tells`)
+  OpenedTurn: { type: Schema.String, key: Schema.String },
+  Shown: Shown.fields
+})
 
 /** Whether the detail has read the actor, or asks first (Golem, where an inspect may apply a queued update). */
 export const Gate = Schema.Literals(["ask", "open"])
@@ -141,6 +152,9 @@ export const reduce = (model: ActorDetailModel, message: ActorDetailMessage, ope
     case "RequestedWrite":
     case "RequestedCopy":
       return { ...model, note: null }
+    case "OpenedStep":
+    case "ShowedInvocations":
+      return model
     case "Copied":
       return { ...model, note: copy.actor.copied }
     case "FailedCopy":
@@ -177,7 +191,9 @@ export const ActorDetailLogic = Component.define({
     /** The connection's provider: on Golem the detail asks before its first inspect. */
     provider: Schema.optional(Provider),
     /** The connection's URL, for the command `y` copies. */
-    url: Schema.optional(Schema.String)
+    url: Schema.optional(Schema.String),
+    /** Whether the host draws key hints from what the Invocations tab shows: it is told `Shown` (ticket 206). */
+    tells: Schema.optional(Schema.Boolean)
   }),
   model: ActorDetailModel,
   message: ActorDetailMessage,
@@ -222,6 +238,12 @@ export const ActorDetailLogic = Component.define({
         return $.set(next).emit(ActorDetailEvents.Declined())
       case "RequestedWrite":
         return $.set(next).emit(ActorDetailEvents.RequestedWrite({ action: message.action }))
+      case "OpenedStep":
+        return $.set(next).emit(ActorDetailEvents.OpenedTurn({ type: message.type, key: message.key }))
+      case "ShowedInvocations": {
+        const { _tag: _, ...shown } = message
+        return $.props.tells === true ? $.set(next).emit(ActorDetailEvents.Shown(shown)) : next
+      }
       case "RequestedCopy":
         return $.set(next).run(Command.map(CopyText.make({ text: inspectCommand($.props.type, $.props.key, $.props.url) }), (r) =>
           r._tag === "Copied" ? ActorDetailMessage.Copied() : ActorDetailMessage.FailedCopy({ message: r.message })))

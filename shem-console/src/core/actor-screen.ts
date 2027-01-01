@@ -16,6 +16,7 @@
 import type { AsyncResult } from "effect/reactivity"
 import { type ActorDetailModel, type DetailAction, DetailAction as Actions, inspectCommand, tabOf } from "./actor-detail.ts"
 import { copy } from "./copy.ts"
+import type { Held, Served } from "./invocations.ts"
 import type { ActorDetail, ShemError } from "./domain.ts"
 import { stateLines } from "./layout.ts"
 import type { Provider } from "./live.ts"
@@ -45,6 +46,7 @@ export interface TableBody {
 export type Body =
   | { readonly _tag: "State"; readonly caption: string; readonly lines: ReadonlyArray<string> }
   | { readonly _tag: "Events" }
+  | { readonly _tag: "Invocations"; readonly serving: ReadonlyArray<Served>; readonly held: ReadonlyArray<Held>; readonly focus: string | undefined }
   | { readonly _tag: "Tables"; readonly note: string; readonly tables: ReadonlyArray<TableBody> }
   | { readonly _tag: "Lines"; readonly lines: ReadonlyArray<string>; readonly empty: string }
   | { readonly _tag: "NotHere"; readonly text: string }
@@ -119,14 +121,8 @@ const bodyOf = (d: ActorDetail, tab: AnyTab, model: ActorDetailModel, now: numbe
     case "history": return { _tag: "NotHere", text: C.history }
     case "graph": return { _tag: "NotHere", text: C.graph }
     case "agent": return { _tag: "NotHere", text: C.agent }
-    case "invocations": return {
-      _tag: "Tables", note: C.asInspected, tables: [
-        { caption: C.serving, columns: C.servingColumns, empty: C.noServing,
-          rows: servingOf(d).map((s, i) => ({ id: `${i}:${s.handle}`, cells: [s.handle, s.method, s.caller], focused: model.focus === s.handle, late: false })) },
-        { caption: C.calls, columns: C.callsColumns, empty: C.noCalls,
-          rows: requestsOf(d).map((r, i) => ({ id: `${i}:${r.handle}`, cells: [r.slot, r.target, r.handle], focused: model.focus === r.handle, late: false })) }
-      ]
-    }
+    // (ticket 206: its own Logic, invocations.ts, over what inspect shows it serves and holds)
+    case "invocations": return { _tag: "Invocations", serving: servingOf(d), held: requestsOf(d), focus: model.focus }
     case "timers": return {
       _tag: "Tables", note: C.asInspected, tables: [{
         caption: copy.tabs.timers, columns: C.timerColumns, empty: C.noTimers,

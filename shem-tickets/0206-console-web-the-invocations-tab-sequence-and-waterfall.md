@@ -1,14 +1,14 @@
 ---
 id: 206
 title: "Console web: the Invocations tab, sequence and waterfall (C8, C17)"
-state: open
+state: closed
 kind: feature
 area: [console-web]
-assignee: unassigned
+assignee: agent (branch console-web-invocations)
 created: 2026-12-27
-updated: 2026-12-30
-decisions: [784, 915, 916]
-resolution: null
+updated: 2027-01-01
+decisions: [784, 915, 916, 1230, 1250, 1251]
+resolution: fixed
 closed_by: null
 ---
 
@@ -67,3 +67,66 @@ and a waterfall over one invocation (C17); a step opens its turn; `x` interrupts
 - The Shem guide (`code/shem/src/shem/README.md`) and the website document it,
   per AGENTS.md.
 - All under `npm test` in `code/shem-console`.
+
+## Log
+
+- 2026-12-31: taken (branch console-web-invocations, decisions 1250 to
+  1259). The frame case in `test/unit/invocations.test.ts` fails first
+  on main: on Invocations with a running invocation the footer offers
+  `1-8`, `9`, `R`, `y` and `esc`, and no `x` shown disabled.
+- 2026-12-31: built. `InvocationsLogic` (`src/core/invocations.ts`)
+  reads `GET /?calls` through the client's new `calls`, as `shem calls
+  <actor> <key> --state all` lists them, beside inspect's serving and
+  held calls. Enter shows one invocation's sequence and puts the keys
+  on its steps; Enter on a step opens the receiving actor's History;
+  `v` its times, a waterfall within a minute, Durations past it
+  (decision 1250). `x` shows disabled with its reason until #247; the
+  times are the receipt's until #249; a step opens History, not its
+  turn, until #241; the tab says all three (decision 1251). The web's
+  key-hints and status-settled walks cover the tab. A running
+  invocation is played by the capability stub in the integration test
+  and the walk, since the shop's and the gated app's methods end within
+  their turn.
+- 2027-01-01: fail first, each new test against main 892c5194b in a
+  detached worktree, from `code/shem-console`:
+  - `npx vitest run --project unit test/unit/invocations.test.ts`:
+    `Cannot find module '../../src/core/invocations.ts'`; the frame
+    case alone (as a probe without that import) fails with `expected
+    [["1-8",false],["9",false],["R",false],["y",false],["esc",false]]
+    to deep include ['x', true]`.
+  - `npx vitest run --project integration
+    test/integration/invocations.test.ts`: 3 failed, 4 todo, with
+    `never the invocations drawn: []`, `never the receipts drawn: []`
+    and `never the running invocation drawn: ["0:h-running"]`.
+  - `npx vitest run --project web test/system/web/invocations.walk.ts`:
+    `TimeoutError: locator.waitFor: Timeout 20000ms exceeded`, waiting
+    for `[data-row="h-running"]`.
+- 2027-01-01: the tiers, by decision 1126: the change reaches
+  `src/core` and `src/web`, so all run. On main 892c5194b, `node
+  test/run.mjs --changed origin/main` chose unit, integration, web, tui
+  and parity (no acceptance test reaches the change) and exited 0:
+  unit 560 passed; integration 152 passed, 7 skipped, 23 todo; web 108
+  passed, 1 skipped, 4 todo; tui and parity (28 passed, 1 skipped)
+  passed. `--properties --changed origin/main` chose every tier and
+  exited 0: unit (full budgets) 750 passed, 1 skipped; web timing;
+  Firefox and WebKit 108 passed, 2 skipped, 4 todo each; tui timing;
+  integration (full) 185 passed, 2 skipped, 23 todo; golem actor
+  detail; web on Cluster, 3 passed.
+- 2027-01-01: rebased onto main 9fd98ad46. Main and 206 both changed
+  `src/core/copy.ts`, `src/web/style.ts`,
+  `test/unit/decision-numbers.test.ts` and `test/unit/harness.ts`
+  (decision 1051). `copy.ts` is in `src/core`, so `--changed
+  origin/main` ran once more on the merged tree and exited 0: unit 566
+  passed; integration 152 passed, 7 skipped, 23 todo; web 108 passed,
+  1 skipped, 4 todo; tui and parity (28 passed, 1 skipped) passed. By
+  the console lead's reading of 1051, properties was not run again:
+  the run above is the browser, Cluster and full-budget evidence for
+  206's own code, and main's side of the shared files passed its own
+  properties when it landed.
+- 2027-01-01: rebased onto main 133e17879, where ticket 439 had
+  changed `src/web/style.ts` and `src/web/views.ts`, both 206's too:
+  `--changed origin/main` ran on the merged tree (decision 1203) and
+  exited 0: unit 573 passed; integration 152 passed, 7 skipped, 23
+  todo; web 114 passed, 1 skipped, 4 todo; tui and parity (28 passed,
+  1 skipped) passed. Main's later commits share only `DECISIONS.md`
+  and `README.md` with 206. Closed.

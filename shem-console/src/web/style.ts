@@ -369,5 +369,24 @@ dialog.dlg::backdrop { background: rgb(0 0 0 / 55%); }
 .dlg-acts .keys { gap: var(--space-6); ${type("chip")} }
 .btn[disabled] { color: ${v("muted")}; cursor: default; opacity: 0.7; }
 .btn.primary.danger { background: ${v("rose")}; border-color: ${v("rose")}; color: ${v("bg")}; }
+/* the Invocations tab (ticket 206): its cards, the sequence's lanes, the times' bars (a class per 2 %, no inline style) */
+.invocations { display: flex; flex-direction: column; gap: var(--space-6); }
+.invocations .degraded { margin: 0; padding-left: var(--space-7); display: flex; flex-direction: column; gap: var(--space-2); }
+.invocations .cols2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-6); }
+.invocations .frame-card { border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); padding: var(--space-5) var(--space-6); background: ${v("surface")}; display: flex; flex-direction: column; gap: var(--space-4); }
+.invocations .frame-head { display: flex; align-items: center; gap: var(--space-5); }
+.invocations .frame-head .grow { flex: 1; }
+.invocations .seg { display: inline-flex; gap: var(--space-2); }
+.invocations .seg .on { border-color: ${v("clay")}; }
+.invocations tr.rowlink { cursor: pointer; }
+.invocations tr.picked td { color: ${v("text")}; }
+.invocations tr.dashed td { border-top: 1px dashed ${v("line2")}; }
+.invocations .lanes { display: flex; gap: var(--space-5); list-style: none; margin: 0; padding: 0; }
+.invocations .lane { ${type("chip")} padding: var(--space-2) var(--space-5); border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); }
+.invocations .bartrack { position: relative; height: 10px; background: ${v("line2")}; border-radius: 3px; min-width: 160px; }
+.invocations .bar { position: absolute; top: 0; height: 100%; border-radius: 3px; background: ${v("clay")}; }
+${Array.from({ length: 51 }, (_, i) => i * 2).map((p) => `.invocations .bl-${p} { left: ${p}%; } .invocations .bw-${p} { width: ${p === 0 ? "2px" : `${p}%`}; }`).join("\n")}
+.statusbar .hints .kh.off { color: ${v("muted")}; }
+.statusbar .hints .kh.off .why { ${type("chip")} }
 .statusbar input { flex: 1; height: 20px; font: 500 12px/1 var(--mono); color: ${v("text")}; background: ${v("surface")}; border: 1px solid ${v("line2")}; border-radius: var(--radius-key); padding: 0 var(--space-4); }
 `

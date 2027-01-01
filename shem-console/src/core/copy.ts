@@ -70,19 +70,51 @@ export const copy = {
       history: "History is not served here yet: no provider keeps a journal of an actor's turns (S1). Ticket 205 builds this tab.",
       graph: "The graph of this actor's calls lands with ticket 207.",
       agent: "The Agent tab is for harness actors, and lands with ticket 207.",
-      serving: "Invocations it serves",
-      calls: "Requests it made",
-      servingColumns: ["HANDLE", "METHOD", "CALLER"] as const,
-      callsColumns: ["SLOT", "TARGET", "HANDLE"] as const,
-      noServing: "It serves no invocation now.",
-      noCalls: "It made no request that is still open.",
       timerColumns: ["DUE", "WIRE", "METHOD", "TIMER", "LATE"] as const,
       noTimers: "No timers are set.",
       noMode: "It is in no mode.",
       outboxColumns: ["TO", "WIRE"] as const,
       noOutbox: "Its outbox holds nothing.",
-      asInspected: "as inspected: the sequence, the waterfall and each one's times land with tickets 206 and 207"
+      asInspected: "as inspected: each one's times land with ticket 207"
     }
+  },
+  /** The Invocations tab (ticket 206, guide §4.4): what the actor serves, its receipts, the calls it holds, and one
+   *  invocation's sequence and times. */
+  invocations: {
+    loading: "Reading the calls it keeps…",
+    failed: (why: string) => `The calls it keeps could not be read: ${why}`,
+    serving: "Serving", servingSub: "open invocations",
+    servingColumns: ["HANDLE", "METHOD", "CALLER", "OPENED"] as const,
+    noServing: "It serves no invocation now.",
+    receipts: "Receipts", receiptsSub: "its submitted calls that ended, newest first",
+    receiptColumns: ["HANDLE", "METHOD", "FROM", "OPENED", "END", "TIME"] as const,
+    noReceipts: "No ended receipt is kept for it: a call submitted to it (shem submit) is listed here once it ends.",
+    held: "Calls held", heldColumns: ["TARGET", "SLOT", "HANDLE", "STATUS"] as const, heldOpen: "open",
+    noHeld: "It holds no call now.",
+    external: "external", running: "running",
+    end: (end: string) => end === "result" ? "✓ result" : `✗ ${end}`,
+    ms: (ms: number) => `${ms} ms`,
+    sequence: "Sequence", waterfall: "Waterfall", durations: "Durations",
+    title: (view: string, method: string, handle: string) => `${view}, ${method} ${handle}`,
+    sequenceSub: "calls and ends across actors",
+    waterfallSub: "each bar offset by its start",
+    durationsSub: "its steps are more than a minute apart: each bar from zero, beside its start time",
+    sequenceColumns: ["FROM", "TO", "STEP", "AT"] as const,
+    timesColumns: ["STEP", "START", "BAR", "TIME"] as const,
+    noEnd: "running: no end yet",
+    none: "It serves no invocation and keeps no receipt, so there is no sequence to show.",
+    /** What the tab cannot show yet, said on it (ticket 206's degraded state). */
+    degraded: {
+      steps: "From its receipt and inspect only: each step's emits, and which calls this invocation made, come with richer events (#249).",
+      durations: "Times come from receipts only, submitted to ended: each step's own time comes with richer events (#249).",
+      turn: "Enter on a step opens the receiving actor's History; the turn that took it comes with the turn journal (#241)."
+    },
+    interrupt: "Interrupt",
+    /** `x` on a running invocation, until Shem interrupts one from outside (#247); cancel and restart with #216. */
+    interruptOff: "off: interrupting an invocation from outside lands with #247",
+    interruptOffShort: "off · #247",
+    nothingToInterrupt: "nothing to interrupt: the invocation shown has ended",
+    notAnActor: (who: string) => `${who} is not an actor: there is no History to open`
   },
   live: { live: mark("live"), paused: mark("tailPaused") },
   connection: { connecting: mark("connecting"), connected: mark("connected"), lost: mark("lost") },
@@ -142,12 +174,15 @@ export const copy = {
     connect: [["j k", "move"], ["enter", "map, then open"], ["n", "new connection"], ["R", "ask again"], ["esc", "back"]] as const,
     overview: [["j k", "move"], ["enter", "open defect"], ["R", "refresh"], ["esc", "back"]] as const,
     deploys: [["j k", "move"], ["enter", "open version"], ["R", "refresh"], ["esc", "back"]] as const,
+    /** The Invocations tab's (ticket 206): over its invocations, and over the steps of the one shown. */
+    invocations: [["j k", "move"], ["enter", "sequence"], ["v", "times"], ["x", "interrupt"]] as const,
+    steps: [["j k", "move"], ["enter", "open turn"], ["v", "times"], ["h", "invocations"], ["x", "interrupt"]] as const,
     /** A screen whose only key is back: a version's detail, and a terminal screen that points to the web. */
     back: [["esc", "back"]] as const
   },
   /** The keys of the tables above that act on what a list shows (hints.ts, ticket 475): where that is absent, the
    *  hint is left out. */
-  keyActs: { move: "j k", edges: "g G", open: "enter", mark: "space", compare: "d", showNew: "n" },
+  keyActs: { move: "j k", edges: "g G", open: "enter", mark: "space", compare: "d", showNew: "n", times: "v", interrupt: "x", rows: "h" },
   overview: {
     headline: (total: string, connection: string) => `${total} actors on ${connection}`,
     empty: (type: string) => `No actors yet. Call one: shem call ${type} '<argument>' <method>`,
