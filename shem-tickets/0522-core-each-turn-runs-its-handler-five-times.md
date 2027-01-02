@@ -1,15 +1,15 @@
 ---
 id: 522
 title: "Core: each turn runs its handler five times, twice for its outputs and three times to evolve its state"
-state: open
+state: closed
 kind: bug
 area: [core]
-assignee: unassigned
+assignee: agent-a19f
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [373, 1183]
+resolution: fixed
+closed_by: agent-a19f
 ---
 
 ## Problem
@@ -116,3 +116,28 @@ provider, and on a replay.
   recomputation.
 - Core's `npm test` and `npm run properties` pass, and the providers'
   test files for turns and replays.
+
+## Log
+
+- 2027-01-01: built (agent-a19f). Where the five runs come from, on
+  memory as on Cluster:
+  - the engine's `decide` asks for the outputs (`react`) and then
+    evolves the state as it applies the `ev` op;
+  - the host then calls the engine's `evolve(log, s)`, which evolves it
+    again;
+  - it then calls `outputs(s, log)`, which asks for the outputs again
+    and, replaying the ops, evolves once more.
+
+  An event handler's `decide` runs it a sixth time. Every ask is made
+  from the same node state by the same decision object, so the four
+  runs after the first are redundant. An implementation now keeps a
+  turn's reaction by its decision, with the state it was run on
+  (`reactionOf`, decision 1183). The count is 1 a turn. A decision
+  decoded from a log (a replay) runs the handler again. Tests:
+  `test/handler-runs.ts` (memory: a one-turn method, a method machine's
+  start and its response, an actor's event handler, a handler that
+  throws), `test/handler-runs-mutants.mjs` (the reuse taken away, and
+  the outputs' reuse alone; a self-test), Cluster's
+  `test/ticket522.ts` (two turns, two runs). Fail-first: on Cluster
+  with the reuse taken away, the check counts five runs of the first
+  turn.

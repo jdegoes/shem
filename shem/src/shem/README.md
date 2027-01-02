@@ -4785,8 +4785,10 @@ callers of several methods keeps each method's handles apart). A machine
 may end, or interrupt, a handle its ancestors hold.
 
 Handlers are pure: the engine may run one more than once for a turn (to
-replay, to compute outputs), so side effects belong in functions, which
-run outside the turn and are not replayed (a request is delivered at
+replay after a restart; a turn as it happens runs it once, its one
+reaction giving both the outputs and the new state, ticket 522), so side
+effects belong in functions, which run outside the turn and are not
+replayed (a request is delivered at
 least once, so a function with side effects uses its idempotency key).
 Calls to other actors by id are not requirements (an actor
 may live in another process or component); an actor type that is never

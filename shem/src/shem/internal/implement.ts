@@ -499,6 +499,19 @@ const compile = (role: Spec["role"], cfg: Record<string, any>, argument: Schema.
     return r
   }
   const runChecked = (ctx: Record<string, unknown>, handlerRun: HandlerRun): Reaction<unknown> => reacted(run(ctx, handlerRun), handlerRun)
+  // a turn's reaction, worked out once (ticket 522): the engine asks for it to decide, to evolve the state (while
+  // deciding, then applying the turn's log) and for the outputs (while deciding, then reading the log), each time from
+  // the same node state by the same decision object, so the handler ran five times a turn. Handlers are pure (decision
+  // 373), so one run serves them all: kept by the decision, for the state it was run on. A decision read back from a
+  // log (a replay) is a new object, and runs the handler again; one asked on another state runs it again too.
+  const reactions = new WeakMap<HandlerRun, { readonly state: unknown; readonly reaction: Reaction<unknown> }>()
+  const reactionOf = (ctx: Record<string, unknown>, handlerRun: HandlerRun): Reaction<unknown> => {
+    const kept = reactions.get(handlerRun)
+    if (kept !== undefined && kept.state === ctx["state"]) return kept.reaction
+    const reaction = runChecked(ctx, handlerRun)
+    reactions.set(handlerRun, { state: ctx["state"], reaction })
+    return reaction
+  }
   // an actor's first state is its `on.start`'s, worked out when the actor is created (as its creation is refused if
   // that throws or does not encode, decision 212): it has no ancestors, no open calls and serves nothing yet; its
   // Start turn runs `on.start` again for its outputs (handlers are pure, decision 373)
@@ -520,14 +533,14 @@ const compile = (role: Spec["role"], cfg: Record<string, any>, argument: Schema.
       const handlerRun: HandlerRun = { on, ...(key === undefined ? {} : { key }), input: ctx.input }
       // a one-turn method always takes its turn, so the invocation ends (void ends by itself)
       if (on === "methods") return turnHandlers[key!] ? handlerRun : undefined
-      return runChecked(ctx, handlerRun) === undefined ? undefined : handlerRun
+      return reactionOf(ctx, handlerRun) === undefined ? undefined : handlerRun
     },
     evolve: (st: unknown, handlerRun: HandlerRun, ctx: Record<string, unknown>) => {
-      const r = runChecked(ctx, handlerRun)
+      const r = reactionOf(ctx, handlerRun)
       return r !== undefined && !Array.isArray(r) && "state" in (r as object) ? (r as { state: unknown }).state : st
     },
     outputs: (ctx: Record<string, unknown> & { decision: HandlerRun }) => {
-      const r = runChecked(ctx, ctx.decision)
+      const r = reactionOf(ctx, ctx.decision)
       return r === undefined ? [] : Array.isArray(r) ? r : ((r as { do?: ReadonlyArray<Out> }).do ?? [])
     }
   } as unknown as AnyDef)

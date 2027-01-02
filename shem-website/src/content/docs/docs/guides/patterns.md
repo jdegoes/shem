@@ -147,9 +147,11 @@ it does not widen to another signature, so a list of callers of several
 methods keeps each method's handles apart.
 
 :::note[Handlers are pure]
-The engine may run a handler more than once for a turn, to replay or to
-compute effects. Put side effects in functions, which run outside the
-turn; they may be called more than once, so use the idempotency key.
+The engine may run a handler more than once for a turn, to replay it
+after a restart. A turn as it happens runs its handler once, and that
+one reaction gives both the turn's effects and its new state. Put side
+effects in functions, which run outside the turn; they may be called
+more than once, so use the idempotency key.
 :::
 
 ## Order
