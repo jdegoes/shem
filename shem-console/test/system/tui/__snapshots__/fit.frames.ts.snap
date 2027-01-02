@@ -64,7 +64,7 @@ exports[`Actor at 80×24 in 256 colours 1`] = `
 │· idle · as inspected   cart ###########################################      │
 │turn 2   no mode   not served (as inspected)   ⋯ 2                       More │
 │status and revision as inspected: Shem serves no actor status or code revisio…│
-│[1 Sta] 2 His  3 Mod  4 Inv  5 Tim  6 Out  7 Gra  8 Age  9 Eve                │
+│[1 State] 2  3  4  5  6  7  8  9                                              │
 │State after turn 2 · raw                                                      │
 │{                                                                             │
 │  "owner": ~~~~~~~~~,                                                         │
@@ -236,7 +236,7 @@ exports[`Actor at 140×40 in 256 colours 1`] = `
 │/                                                                   ││· idle · as inspected   cart #######################################│
 │5 actors           sorted by last activity, newest or largest first ││turn 2   no mode   not served (as inspected)   ⋯ 2             More │
 │  STATUS    TYPE    KEY                           LAST ACTIVITY ↓   ││status and revision as inspected: Shem serves no actor status or co…│
-│ ▸—         cart    ############################# ~~~~~~~~          ││[1 Sta] 2 His  3 Mod  4 Inv  5 Tim  6 Out  7 Gra  8 Age  9 Eve      │
+│ ▸—         cart    ############################# ~~~~~~~~          ││[1 State] 2  3  4  5  6  7  8  9                                    │
 │  —         cart    ############################# ~~~~~~~~          ││State after turn 2 · raw                                            │
 │  —         counter ############################# ~~~~~~~~          ││{                                                                   │
 │  —         counter ############################# ~~~~~~~~          ││  "owner": ~~~~~~~~~,                                               │

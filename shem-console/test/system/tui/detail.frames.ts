@@ -43,6 +43,12 @@ for (const [width, height] of [[80, 24], [120, 30], [140, 40]] as const) {
     assert.ok(head.includes("⋯ 2") && head.includes(copy.actor.more), `folded below 120 columns inside the border:\n${frames.state}`)
     const strip = lines(frames.state).find((l) => /\[1/.test(l)) ?? ""
     for (let d = 1; d <= 9; d++) assert.ok(strip.includes(String(d)), `digit ${d} in the strip: ${strip}`)
+    // (ticket 528: State's name whole, and each other label its whole name or its digit alone, never a word cut)
+    assert.ok(strip.includes(`[1 ${copy.tabs.state}]`), `State whole in the strip at ${width}: ${strip}`)
+    for (const [, d, name] of strip.matchAll(/(\d)(?: ([A-Za-z]+))?/g)) {
+      const whole = copy.tabs[GUIDE_TABS[Number(d) - 1]!]
+      assert.ok(name === undefined || name === whole, `at ${width}: "${name}" is ${whole} cut, in ${strip}`)
+    }
     for (const [tab, frame] of frames.tabs) {
       const later = TERMINAL_LATER[tab]
       if (later !== undefined) assert.ok(frame.includes(`ticket ${later}`), `${tab} names ticket ${later}:\n${frame}`)

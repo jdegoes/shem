@@ -1168,8 +1168,12 @@ brings the terminal's version, and the web console draws it today.
 ```text
 · idle · as inspected   order o-48213
 turn 41   awaiting-payment   not served (as inspected)   ⋯ 2   More
-[1 State]  2 Histo  3 Modes  4 Invoc  5 Timer  6 Outbo  7 Graph  8 Agent  9 Event
+[1 State] 2  3  4  5  6  7  8  9
 ```
+
+The strip never cuts a word. When the labels don't fit, as at 80
+columns, the tab shown keeps its whole name and the others show their
+digits. Press a digit to open its tab.
 
 ### The Invocations tab: sequence and waterfall
 

@@ -1,15 +1,15 @@
 ---
 id: 528
 title: "Console TUI: at 80 columns the actor detail's tab strip cuts its labels mid-word"
-state: open
+state: closed
 kind: feature
 area: [console-tui]
-assignee: unassigned
+assignee: console-tui-tab-labels-528
 created: 2027-01-01
 updated: 2027-01-01
-decisions: [1276]
-resolution: null
-closed_by: null
+decisions: [1276, 1269]
+resolution: fixed
+closed_by: console-tui-tab-labels-528
 ---
 
 ## Problem
@@ -62,3 +62,50 @@ way, the selected tab's name can be read in full.
 - `npm test` in `code/shem-console` (`--changed origin/main`) passes,
   and the guide, the website and the decision log say which form was
   chosen.
+
+## Log
+
+- 2027-01-01: fail-first on main 79c4cbadf, through the runner, both
+  steps of pid 51704.
+  - Unit (`--changed origin/main --tiers unit`, exit 1): the new law in
+    `detail-layout.test.ts` found 2601 words cut and 557 places where
+    the shown tab was not whole, for instance `state at 63: "Sta" is
+    State cut, in "[1 Sta] 2 His  3 Mod ..."`.
+  - Tui (`--tiers tui`, exit 1): `detail.frames.ts` and
+    `first-slice.frames.ts` both failed at 80×24, and at 140×40 beside
+    the list, on `[1 Sta] 2 His  3 Mod  4 Inv ...`.
+  - An earlier launch (pid 4604, exit 1) stopped at its first failing
+    check, so the law now gathers every failure of both kinds.
+
+  `evidence/ticket-528/fail-first.txt`.
+- 2027-01-01: the fix (decision 1269). The strip's forms, widest
+  first: whole labels two spaces apart, then one space; then the shown
+  tab whole and the others their digits; then digits alone. The
+  five- and three-letter cuts are gone. Tests:
+  - `detail.play.ts` asserts each shown tab whole;
+  - the five-letter assert in `detail-layout.test.ts` is gone;
+  - `fit.frames.ts.snap`'s two Actor strips now read `[1 State] 2  3
+    ...`, changed by hand with Edit, not by the runner.
+
+  Docs: the guide's terminal paragraph and the website's `cli.md`
+  frame, which drew `2 Histo  4 Invoc`.
+- 2027-01-01: gate runs on main e71cf3fd2. Under decision 1208's
+  interim rule, `--changed origin/main` is followed by the whole unit
+  tier (`--tiers unit`).
+  - Run 1 (pid 78124): `--changed` stopped at unit, exit 1, because
+    `detail.play.ts` gave `Locator.text` a string, which matches only
+    an element's whole text. It now gives an escaped pattern. Its
+    queued unit step was stopped by its own PID tree.
+  - `detail.play.ts` and `detail-layout.test.ts`, run directly: 10 of
+    10 passed.
+  - Run 2 (pid 78406) was stopped while it was queued, before it took
+    the lock, when the console lead held the lock for console-gap-key.
+  - Run 3, on main 9b5c743d6 after gap-key, rebuilt and reinstalled
+    (pid 17438):
+    - `--changed origin/main`, exit 0: unit, integration, tui (the
+      frame tests at 80×24 and 140×40) and parity passed.
+    - Then `--tiers unit`, the whole tier, exit 0.
+  - The website's `npm test` passed.
+
+  `evidence/ticket-528/{fail-first,changed.runner,unit.runner}.txt`.
+  Closed.

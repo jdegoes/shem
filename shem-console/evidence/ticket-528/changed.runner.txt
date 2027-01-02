@@ -1,0 +1,20 @@
+[run] changed since origin/main (merge base 9b5c743d6): 13 files
+[run] changed: 7 files of the console changed: src/tui/layout.ts, test/system/tui/__snapshots__/fit.frames.ts.snap, test/system/tui/detail.frames.ts, test/system/tui/first-slice.frames.ts and 3 more
+[run] changed: runs unit: vitest relates 20 unit files (test/unit/decision-numbers.test.ts, test/unit/tui/actors-layout.test.ts, test/unit/tui/actors.play.ts, test/unit/tui/components.play.ts, test/unit/tui/detail-layout.test.ts, test/unit/tui/detail.play.ts, test/unit/tui/first-slice.play.ts, test/unit/tui/frame-facts.test.ts, test/unit/tui/frame.play.ts, test/unit/tui/harness.play.ts, test/unit/tui/host.play.ts, test/unit/tui/invoke.play.ts, test/unit/tui/keys.play.ts, test/unit/tui/keys.test.ts, test/unit/tui/layout-base.test.ts, test/unit/tui/layout.test.ts, test/unit/tui/overview-window.test.ts, test/unit/tui/overview.play.ts, test/unit/tui/untrusted.play.ts, test/unit/tui/untrusted.test.ts)
+[run] changed: runs integration: vitest relates 13 integration files (test/integration/harness.test.ts, test/integration/loading.test.ts, test/integration/settled.test.ts, test/integration/tui/actors.test.ts, test/integration/tui/components.test.ts, test/integration/tui/detail.test.ts, test/integration/tui/first-slice.test.ts, test/integration/tui/frame.test.ts, test/integration/tui/frames-start.test.ts, test/integration/tui/host.test.ts, test/integration/tui/keys.test.ts, test/integration/tui/overview.test.ts, test/integration/tui/untrusted.test.ts)
+[run] changed: runs tui: src/tui/layout.ts, test/system/tui/__snapshots__/fit.frames.ts.snap is the TUI's reach
+[run] changed: runs parity: src/tui/layout.ts, test/system/tui/__snapshots__/fit.frames.ts.snap is what parity compares
+[run] changed: skips web: no web test reaches the change
+[run] changed: skips acceptance: no acceptance test reaches the change
+[run] waiting for the test lock: pid 903 holds it (test of shem-console), queued first come, first served
+[run] build: started (pid 24410)
+[run] build: passed in 10 s
+[run] unit: started (pid 25893)
+[run] unit: passed in 2 s
+[run] integration: started (pid 26236)
+[run] integration: passed in 14 s
+[run] tui: started (pid 30496)
+[run] tui: passed in 109 s
+[run] parity: started (pid 47396)
+[run] parity: passed in 97 s
+[run] every tier chosen passed: unit, integration, tui, parity

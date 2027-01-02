@@ -3844,9 +3844,11 @@ shem skill --path                              # the skill for coding agents' fo
   the right (on a line of their own where they do not fit). It folds
   where the detail has fewer than 120 columns inside its border: turn,
   mode and version stay, the rest go behind `⋯ 2`, and the keys go
-  behind More. The tab strip keeps every digit, and cuts its labels to
-  five letters where they do not fit. The terminal draws State, History
-  and Events (`TERMINAL_TABS`). Each other tab names the ticket that
+  behind More. The tab strip keeps every digit and never cuts a word
+  (ticket 528). Where the labels don't fit, the shown tab keeps its
+  whole name and the others show their digits, as at 80 columns. Where
+  even that doesn't fit, every tab shows its digit. The terminal draws
+  State, History and Events (`TERMINAL_TABS`). Each other tab names the ticket that
   brings it (350 for Invocations, 351 for the rest), and owns no key
   until then, so the header keeps `x cancel` there. The write keys and
   `y` are the frame's on every tab. On Golem it asks before it

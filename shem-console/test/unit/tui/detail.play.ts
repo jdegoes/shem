@@ -36,6 +36,8 @@ const lines = (play: Play): ReadonlyArray<string> => play.root.all(Locator.tag("
 const LINES = { head: (l: string) => /^turn \d/.test(l), title: (l: string) => / order o-\d/.test(` ${l}`) && l.includes(copy.actor.asInspected), tabs: (l: string) => /\[\d [A-Z]/.test(l), band: (l: string) => /was due at/.test(l) }
 const line = (play: Play, which: keyof typeof LINES): string => lines(play).find(LINES[which]) ?? ""
 const modelOf = (play: Play) => play.root.model() as ConsoleModel
+/** The strip's text holding the `i`th tab shown, its label whole in brackets (ticket 528). */
+const whole = (i: number, tab: (typeof GUIDE_TABS)[number]) => new RegExp(`\\[${i + 1} ${copy.tabs[tab]}\\]`)
 const open = (key: string, width = 100, provider?: string) =>
   OpenTuiPlay.make(TuiConsole, { start: [Screen.Actors({}), Screen.Actor({ type: "order", key })], width, height: 30, connection: local(provider) as never })
 
@@ -47,8 +49,8 @@ describe("the terminal's actor detail (#347)", () => {
       assert.include(line(play, "tabs"), "[1 State]")
       for (const [i, tab] of GUIDE_TABS.entries()) {
         yield* play.pressKey(String(i + 1))
-        // (at 100 columns the strip cuts each label to five letters: tabStrip)
-        yield* play.expect(Locator.text(new RegExp(`\\[${i + 1} ${copy.tabs[tab].slice(0, 5)}`))).toExist()
+        // (the shown tab's label whole at any width it fits, never cut mid-word: tabStrip, ticket 528)
+        yield* play.expect(Locator.text(whole(i, tab))).toExist()
         const screen = top(modelOf(play))
         assert.strictEqual(screen._tag === "Actor" && (screen.at ?? screen.tab ?? "state"), tab, `${tab}: the link names it`)
         const later = TERMINAL_LATER[tab]
@@ -64,7 +66,7 @@ describe("the terminal's actor detail (#347)", () => {
       yield* play.expect(Locator.text(/State after turn 3/)).toExist()
       for (const [i, tab] of GUIDE_TABS.entries()) {
         yield* play.pressKey(String(i + 1))
-        yield* play.expect(Locator.text(new RegExp(`\\[${i + 1} ${copy.tabs[tab].slice(0, 5)}`))).toExist()
+        yield* play.expect(Locator.text(whole(i, tab))).toExist()
         assert.match(lines(play).join("\n"), /c invoke .* x cancel/, `${tab}: the header's keys`)
         for (const k of ["r", "b", "x"]) {
           yield* play.pressKey(k)

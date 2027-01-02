@@ -1,0 +1,6 @@
+[run] waiting for the test lock: pid 84061 holds it (test of shem-console), queued first come, first served
+[run] build: started (pid 67271)
+[run] build: passed in 12 s
+[run] unit: started (pid 69901)
+[run] unit: passed in 10 s
+[run] every tier passed: unit

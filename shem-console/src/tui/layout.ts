@@ -195,10 +195,12 @@ export const fitColumns = (heads: ReadonlyArray<Head>, width: number): { readonl
 
 /**
  * The actor detail's tab strip in `width` columns (ticket 347): each tab's digit and label, the shown one in
- * brackets, its count after it. Where the labels do not fit with two spaces between, one space; then each label cut
- * to its first five letters (`4 Invoc`, as the guide's narrow frame draws it); the digits always stay.
+ * brackets, its count after it. Where the labels do not fit with two spaces between, one space; then the shown tab's
+ * label whole and every other tab its digit (ticket 528, decision 1269); then the digits alone. No label is ever cut
+ * mid-word, and the digits always stay.
  * Laws (test/unit/tui/detail-layout.test.ts): the strip fits `width` wherever its digits alone do; a wider strip is
- * never shorter in its labels than a narrower.
+ * never shorter in its labels than a narrower; at every width each label is whole or its digit alone, and the shown
+ * tab's is whole wherever it fits beside the other digits.
  */
 export const tabStrip = (tabs: ReadonlyArray<{ readonly label: string; readonly selected: boolean; readonly count: string | null }>, width: number): string => {
   const one = (t: (typeof tabs)[number], cut: number | null) => {
@@ -208,9 +210,11 @@ export const tabStrip = (tabs: ReadonlyArray<{ readonly label: string; readonly 
     const label = `${digit}${shown === "" ? "" : ` ${shown}`}${t.count === null ? "" : ` ${t.count}`}`
     return t.selected ? `[${label}]` : ` ${label} `
   }
-  const tries = [{ cut: null, gap: "  " }, { cut: null, gap: " " }, { cut: 5, gap: " " }, { cut: 3, gap: "" }, { cut: 0, gap: "" }] as const
+  // (ticket 528, decision 1269: never a word cut. Each label whole, two spaces apart, then one; then the selected tab
+  //  whole and the others their digits; then every tab its digit. A wider strip never has shorter labels.)
+  const tries = [{ cut: "none", gap: "  " }, { cut: "none", gap: " " }, { cut: "others", gap: "" }, { cut: "all", gap: "" }] as const
   for (const { cut, gap } of tries) {
-    const line = tabs.map((t) => one(t, cut)).join(gap)
+    const line = tabs.map((t) => one(t, cut === "none" || (cut === "others" && t.selected) ? null : 0)).join(gap)
     if (displayWidth(line) <= width) return line
   }
   return truncate(tabs.map((t) => one(t, 0)).join(""), width)

@@ -1,0 +1,30 @@
+# unit: node test/run.mjs --changed origin/main --tiers unit (pid 51704's first step), exit 1
+[run] changed since origin/main (merge base 79c4cbadf): 3 files
+[run] changed: 3 files of the console changed: test/system/tui/detail.frames.ts, test/system/tui/first-slice.frames.ts, test/unit/tui/detail-layout.test.ts
+[run] changed: runs unit: vitest relates 1 unit file (test/unit/tui/detail-layout.test.ts)
+[run] waiting for the test lock: pid 36348 holds it (properties of shem-console), queued first come, first served
+[run] build: started (pid 6495)
+[run] build: passed in 9 s
+[run] unit: started (pid 8264)
+     × no label is cut mid-word at any width, for each tab selected; the selected one's name is whole where it fits 14ms
+AssertionError: words cut, the first: state at 63: "Sta" is State cut, in "[1 Sta] 2 His  3 Mod  4 Inv  5 Tim  6 Out  7 Gra  8 Age  9 Eve "; state at 63: "His" is History cut, in "[1 Sta] 2 His  3 Mod  4 Inv  5 Tim  6 Out  7 Gra  8 Age  9 Eve "; state at 63: "Mod" is Modes cut, in "[1 Sta] 2 His  3 Mod  4 Inv  5 Tim  6 Out  7 Gra  8 Age  9 Eve "
+selected not whole, the first: state at 33: the selected tab not whole, in "[1] 2  3  4  5  6  7  8  9 "; state at 34: the selected tab not whole, in "[1] 2  3  4  5  6  7  8  9 "; state at 35: the selected tab not whole, in "[1] 2  3  4  5  6  7  8  9 ": expected { cut: 2601, notWhole: 557 } to deeply equal { cut: +0, notWhole: +0 }
+[run] stopped at the unit tier: it failed (1) after 1 s
+
+# tui: node test/run.mjs --changed origin/main --tiers tui (pid 51704's second step), exit 1
+[run] changed since origin/main (merge base 79c4cbadf): 3 files
+[run] changed: 3 files of the console changed: test/system/tui/detail.frames.ts, test/system/tui/first-slice.frames.ts, test/unit/tui/detail-layout.test.ts
+[run] changed: runs tui: test/system/tui/detail.frames.ts, test/system/tui/first-slice.frames.ts is the TUI's reach
+[run] waiting for the test lock: pid ? holds it (?), queued first come, first served
+[run] build: started (pid 11397)
+[run] build: passed in 9 s
+[run] tui: started (pid 13134)
+AssertionError: State whole in the strip at 80: │[1 Sta] 2 His  3 Mod  4 Inv  5 Tim  6 Out  7 Gra  8 Age  9 Eve                │
+(fail) at 80×24: the header as inspected, folded, the strip, and each tab by its digit [886.76ms]
+AssertionError: State whole in the strip at 140: │ ▸—         cart    create:186673f3-bede-5c95-2c… just now          ││[1 Sta] 2 His  3 Mod  4 Inv  5 Tim  6 Out  7 Gra  8 Age  9 Eve      │
+(fail) at 140×40: the header as inspected, folded, the strip, and each tab by its digit [828.53ms]
+AssertionError: State whole in the strip at 80:
+(fail) frames at 80×24: list, open, State, Events, back, every line within 80 columns [1266.67ms]
+AssertionError: State whole in the strip at 140:
+(fail) frames at 140×40: list, open, State, Events, back, every line within 140 columns [1217.53ms]
+[run] stopped at the tui tier: it failed (1) after 103 s

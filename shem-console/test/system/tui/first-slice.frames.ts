@@ -69,8 +69,13 @@ afterAll(async () => { await dev?.stop() }, 30_000)
     assert.ok(cursor(yield* app.render).includes(carts()[0]!.slice(0, 16)), `${width}: the cursor on the cart`)
     yield* app.pressEnter
     const detail = yield* until((f) => /turn \d+/.test(f) && f.includes("owner-"), "the detail's State tab")
-    // (the State tab selected, its label cut where the strip is narrow, ticket 347)
-    assert.match(detail, /\[1 Sta/)
+    // (the State tab selected, its name whole however narrow the strip, the others their whole names or digits:
+    //  ticket 528, where ticket 347 had cut it to `[1 Sta`)
+    assert.ok(detail.includes(`[1 ${copy.tabs.state}]`), `State whole in the strip at ${width}:\n${detail}`)
+    const strip = detail.split("\n").find((l) => l.includes(`[1 ${copy.tabs.state}]`)) ?? ""
+    for (const [, d, name] of strip.matchAll(/(\d)(?: ([A-Za-z]+))?/g)) {
+      assert.ok(name === undefined || Object.values(copy.tabs).includes(name as never), `at ${width}: "${name}" is a word cut, in ${strip}`)
+    }
     // (the actor's live tail is `9` since the guide's tabs, ticket 347)
     yield* app.pressKey("9")
     yield* until((f) => f.includes("Waiting for the first event") || /invoke|end/.test(f), "the Events tab")

@@ -54,6 +54,31 @@ describe("the tab strip (#347)", () => {
     const letters = (s: string) => s.replace(/[^A-Za-z]/g, "").length
     for (let width = 30; width < 160; width++) assert.isAtLeast(letters(tabStrip(tabs, width + 1)), letters(tabStrip(tabs, width)), `${width}`)
     assert.include(tabStrip(tabs, 160), "[1 State]")
-    assert.include(tabStrip(tabs, 98), "4 Invoc", "narrow: each label cut to five letters, as the guide's frame draws it")
+  })
+  // (ticket 528: every width from the digits alone to the whole labels, each tab selected in turn: each label is its
+  //  whole name or its digit alone, never a word cut; the selected tab's name is whole wherever it fits beside the
+  //  other digits, 80 columns among them)
+  it("no label is cut mid-word at any width, for each tab selected; the selected one's name is whole where it fits", () => {
+    const names = new Map(tabs.map((t) => { const [d, ...w] = t.label.split(" "); return [d!, w.join(" ")] as const }))
+    // (every failure gathered, each kind named: a word cut, or the selected tab not whole where it fits)
+    const cut: Array<string> = [], notWhole: Array<string> = []
+    for (const at of tabs.map((t) => t.tab)) {
+      const shown = tabs.map((t) => ({ ...t, selected: t.tab === at }))
+      const selected = shown.find((t) => t.selected)!
+      const [digit] = selected.label.split(" ")
+      const digits = shown.map((t) => t.selected ? `[${t.label.split(" ")[0]}]` : ` ${t.label.split(" ")[0]} `).join("")
+      const whole = displayWidth(tabStrip(shown, 400))
+      const room = displayWidth(digits) + names.get(digit!)!.length + 1
+      for (let width = displayWidth(digits); width <= whole; width++) {
+        const line = tabStrip(shown, width)
+        for (const [, d, name] of line.matchAll(/(\d)(?: ([A-Za-z]+))?/g)) {
+          if (name !== undefined && name !== names.get(d!)) cut.push(`${at} at ${width}: "${name}" is ${names.get(d!)} cut, in "${line}"`)
+        }
+        if (width >= room && !line.includes(`[${selected.label}]`)) notWhole.push(`${at} at ${width}: the selected tab not whole, in "${line}"`)
+      }
+      if (!tabStrip(shown, 78).includes(`[${selected.label}]`)) notWhole.push(`${at} at 78 (80 columns): the selected tab not whole`)
+    }
+    assert.deepStrictEqual({ cut: cut.length, notWhole: notWhole.length }, { cut: 0, notWhole: 0 },
+      `words cut, the first: ${cut.slice(0, 3).join("; ")}\nselected not whole, the first: ${notWhole.slice(0, 3).join("; ")}`)
   })
 })
