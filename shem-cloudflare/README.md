@@ -711,7 +711,8 @@ connections kept open (`test/send.mjs`): Miniflare's `dispatchFetch`
 closes its connection after each request, leaving a port in TIME_WAIT
 for 30 s, and 16 such tests run at once used up the machine's ephemeral
 ports, so every request failed to connect. A wait for a state to change
-asks by long poll (`test/long-poll.mjs`): the Worker asks again itself
+asks by long poll (`test/long-poll.mjs`, a GET, which `send` may
+resend): the Worker asks again itself
 and answers once the answer changes, or after 1 s. Run alone, no test
 file leaves more than about 200 ports in TIME_WAIT at once, most a few
 dozen (the property files that start a Miniflare for each case still

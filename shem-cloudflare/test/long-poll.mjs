@@ -30,7 +30,9 @@ export const dispatch = async (mf, url, init = {}) => {
   const after = heard?.seen.get(key)
   const r = after === undefined
     ? await send(mf, url, init)
-    : await send(mf, new URL("/__poll", url).href, { method: "POST", body: JSON.stringify({ url: String(url), method, body, after }), ...(init.signal !== undefined ? { signal: init.signal } : {}) })
+    // (a GET, what it asks in its query: a poll is a read, the Worker making its request again and again until the
+    // answer changes, so `send` sends it again if workerd closed its kept-open connection unread, ticket 576)
+    : await send(mf, `${new URL("/__poll", url).href}?look=${encodeURIComponent(JSON.stringify({ url: String(url), method, body, after }))}`, init.signal !== undefined ? { signal: init.signal } : {})
   const text = await r.text()
   if (heard !== undefined) { heard.seen.set(key, await digest(r.status, text)); heard.requests++ }
   return new Response([101, 204, 205, 304].includes(r.status) ? null : text, { status: r.status, headers: r.headers })

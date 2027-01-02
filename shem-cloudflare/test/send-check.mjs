@@ -15,9 +15,16 @@
 //   and a write made twice would hide what the tests look for.
 // - SC-4: the same POST carrying its own idempotency key is sent again and answered (the provider's dedupe answers a
 //   second delivery once).
+// - SC-5 (ticket 576): a wait's long poll (`/__poll`, test/long-poll.mjs), written on a kept-open connection that
+//   workerd, stopped past its idle close, closes unread, is sent again and answered. A poll is a read: the Worker makes
+//   its request again and again until the answer changes. (Sent as a POST, as before the ticket, it failed, "other side
+//   closed".)
 import assert from "node:assert/strict"
 import { execSync } from "node:child_process"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { Miniflare } from "./miniflare-temp.mjs"
+import { dispatch, newPoll, pollWith } from "./long-poll.mjs"
 import * as sending from "./send.mjs"
 
 const { send } = sending
@@ -101,5 +108,30 @@ await check("SC-4 a POST carrying its own idempotency key, on a kept-open connec
   const { heard, resent } = await closedUnread({ method: "POST", body: "{}", headers: { "idempotency-key": "send-check-sc4" } })
   assert.deepEqual(heard, { text: "pong /write" }, "the keyed POST")
   assert.equal(resent, 1, "sent again once")
+})
+await check("SC-5 a wait's long poll written on a kept-open connection that workerd, stopped past its idle close, closes unread is sent again and answered", async () => {
+  // (a Worker wrapped in `withLongPoll`, its module beside this file's, answering `/n` with what it has counted)
+  const here = dirname(fileURLToPath(import.meta.url))
+  const mf = new Miniflare({ compatibilityDate: "2026-08-01", modulesRoot: here, modules: [
+    { type: "ESModule", path: join(here, "send-check-poll.mjs"), contents: `import { withLongPoll } from "./long-poll-worker.mjs"
+export default withLongPoll({ fetch: () => new Response("0") })` },
+    { type: "ESModule", path: join(here, "long-poll-worker.mjs") }
+  ] })
+  try {
+    const heard = newPoll()
+    // (the wait's first look, a plain request, over the connection then kept open; its next, a long poll)
+    assert.equal(await (await pollWith(heard, () => dispatch(mf, "http://shem/n"))).text(), "0")
+    const pids = workerds()
+    assert.ok(pids.length > 0, "workerd's process found")
+    const before = resends()
+    signal(pids, "SIGSTOP")
+    let answer
+    try {
+      answer = pollWith(heard, () => dispatch(mf, "http://shem/n")).then(async (r) => ({ text: await r.text() }), (e) => ({ failed: String(e?.message ?? e) }))
+      await new Promise((r) => setTimeout(r, IDLE_CLOSE))
+    } finally { signal(pids, "SIGCONT") }
+    assert.deepEqual(await answer, { text: "0" }, "the long poll written while workerd was stopped")
+    assert.equal(resends() - before, 1, "sent again once, over another connection")
+  } finally { await mf.dispose() }
 })
 process.exit(failed ? 1 : 0)

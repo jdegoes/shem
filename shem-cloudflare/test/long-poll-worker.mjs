@@ -14,14 +14,16 @@ export const digest = async (status, text) =>
 const WAIT = 1_000
 const LOOK = 5
 
-/** A Worker's handler that also answers `/__poll`: the request it names (`url`, `method`, `body`) made again in the
+/** A Worker's handler that also answers `GET /__poll?look=`: the request it names (`url`, `method`, `body`) made again in the
  *  Worker every `LOOK` ms until its answer's digest differs from `after` (or at once, with none), or `WAIT` ms have
  *  passed; answered with that answer. */
 export const withLongPoll = (handler) => ({
   ...handler,
   async fetch(request, env, ctx) {
-    if (new URL(request.url).pathname !== "/__poll") return handler.fetch(request, env, ctx)
-    const { url, method, body, after } = await request.json()
+    const asked = new URL(request.url)
+    if (asked.pathname !== "/__poll") return handler.fetch(request, env, ctx)
+    // (a GET, what it asks in its query: test/long-poll.mjs, ticket 576)
+    const { url, method, body, after } = JSON.parse(asked.searchParams.get("look"))
     const until = Date.now() + WAIT
     for (;;) {
       const r = await handler.fetch(new Request(url, { method, ...(method === "GET" || method === "HEAD" ? {} : { body: body ?? "" }) }), env, ctx)

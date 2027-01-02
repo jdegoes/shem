@@ -8,7 +8,7 @@
     "cli-deploy.mjs": {"oks": 9, "wall": 25, "cpu": 40, "kind": "cpu", "deadline": 255},
     "cli-rollback.mjs": {"oks": 4, "wall": 5, "cpu": 5, "kind": "cpu", "deadline": 255},
     "miniflare-temp-check.mjs": {"oks": 1, "wall": 0.9, "cpu": 0.3, "kind": "cpu", "deadline": 204},
-    "send-check.mjs": {"oks": 4, "wall": 16.0, "cpu": 0.5, "kind": "timer", "deadline": 204},
+    "send-check.mjs": {"oks": 5, "wall": 22.5, "cpu": 0.5, "kind": "timer", "deadline": 204},
     "miniflare.mjs": {"oks": 10, "wall": 5.3, "cpu": 3.1, "kind": "cpu", "deadline": 204},
     "stream-bounds-mutants.mjs": {"oks": 2, "wall": 105.2, "cpu": 0.8, "kind": "timer", "deadline": 204},
     "restart-outbox-mutants.mjs": {"oks": 4, "wall": 94.7, "cpu": 1.2, "kind": "timer", "deadline": 204},
