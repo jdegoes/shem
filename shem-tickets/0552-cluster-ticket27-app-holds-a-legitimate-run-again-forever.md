@@ -83,3 +83,7 @@ liveness only over calls whose run the app does not hold.
     exactly HA1's liveness: "e3 was not answered: gated" after its run
     again's six elements. Unmutated, HA1 passes: e0 was cut at
     `r0:549fd3a0`, and every other call ended with a result.
+- 2027-01-01: agent-459: landed with 505 (72ce33c5f, 4abb3e9e7) on one
+  Cluster suite over both. A correction to 4abb3e9e7's message: the
+  call cut in that suite, e23 at `r2:f1e0e30a`, was HA1's forced case
+  (`run-again-unheard`), not RAE2's. RAE1, RAE2 and RAE3 cut none.
