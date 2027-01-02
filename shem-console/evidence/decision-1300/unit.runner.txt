@@ -1,0 +1,20 @@
+[run] waiting for the test lock: pid 96453 holds it (properties of shem-console), queued first come, first served
+[run] build: started (pid 8181)
+[shem-build] /private/tmp/claude-501/s/742072574082/scratchpad/lead-blocks/code/shem: dist/ is current
+
+> shem-console@0.1.0 reinstall
+> node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf "${npm_config_local_prefix:?}/node_modules/shem" && npm install --silent'
+
+[run] build: passed in 10 s
+[run] unit: started (pid 9936)
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/lead-blocks/code/shem-console
+
+
+ Test Files  77 passed | 1 skipped (78)
+      Tests  856 passed | 1 skipped (857)
+   Start at  22:43:48
+   Duration  5.44s (import 50%, tests 29%, transform 20%)
+
+[run] unit: passed in 6 s
+[run] every tier passed: unit

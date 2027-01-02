@@ -52,6 +52,9 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   { from: 1290, to: 1299, branch: "console-spend-551, ticket 328's decision 1291, then console-toggle-521 and console-budget-557", tickets: [551, 328, 521, 557] },
   // (decision 1204: 1400 to 1449 are main-18's, the Shem builds', whose own blocks ran out; its decisions name any ticket)
   { from: 1400, to: 1449, branch: "main-18 (the Shem builds)", tickets: null },
+  // (decision 1300: 1310 to 1319 are the branch's after the 1260s, from ticket 594; the lead's 1300 to 1309 are the
+  //  last row's, the lead's from 1200 up, so they need no row of their own)
+  { from: 1310, to: 1319, branch: "console-tui-tab-strip-594 (ticket 594's agent)", tickets: [594] },
   { from: 1200, to: Number.POSITIVE_INFINITY, branch: "the console's lead", tickets: null }
 ]
 
