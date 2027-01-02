@@ -5,6 +5,12 @@
 // - own-creation: one answered past its bound, but within it net of its own router's creation (a `create_worker`
 //   record for its path), passes.
 // - others-creation: the same, with the creation another path's, is cut.
+// The creation record is fed by the request's own progress, not by a timer (ticket 627, decision 1416's shape): the
+// test server writes it when the curl's request reaches it, a creation from then until 10 s on, past the answer.
+// own-curl follows the log before its curl can send, so the record comes after its watch began. A cut fails
+// own-creation only if the record was written within the bound from the run's start, so that own-curl had read it
+// before its bound could pass; a later write was the feed's stall (the curl started late under load), and the case
+// goes on with its next run, said, with no count (a feed that never writes is stopped as hung by the silence guard).
 // Mutants (--mutants), each must fail a case: wall (a plain timer, no creations), exit-curls (the cut answered with
 // the killed curl's code), no-kill (the curl left running past its bound).
 //   node scripts/own-curl-check.mjs [--mutants]
@@ -18,9 +24,12 @@ import { fileURLToPath } from "node:url"
 const here = dirname(fileURLToPath(import.meta.url))
 const SRC = readFileSync(join(here, "own-curl.mjs"), "utf8")
 const dir = mkdtempSync(join(tmpdir(), "own-curl-check-"))
-// (answers /shem/slow/<ms>/<method> after <ms>; /shem/never/... never)
+// (answers /shem/slow/<ms>/<method> after <ms>; /shem/never/... never. A run's creation feed, `feeds`, keyed by its
+// request's path, is written when that request arrives)
+const feeds = new Map()
 const server = createServer((req, res) => {
   const [, , what, ms] = req.url.split("/")
+  feeds.get(req.url)?.()
   if (what === "never") return
   setTimeout(() => { res.end(`answered ${req.url}`) }, Number(ms))
 })
@@ -33,8 +42,9 @@ const routerRecord = (endMs, duration, uri) => [
   `    in golem_worker_service::custom_api::poem_endpoint::HTTP execute with api: "execute", api_type: "http", otel.kind: "server", method: POST, uri: ${uri}`,
 ].join("\n") + "\n"
 let n = 0
-/** own-curl (text `src`) on `url` with a bound of `seconds`; `creation` (path) written to its log 300 ms in, as a
- *  router creation from 300 ms to 2300 ms. Resolves { code, out, ms }. */
+/** own-curl (text `src`) on `url` with a bound of `seconds`; `creation` (path) written to its log when the request
+ *  arrives, as a router creation from then to 10 s on. Resolves { code, out, ms, wroteIn } (`wroteIn`: ms from the
+ *  run's start to the record's write, none if it was not written). */
 const runOne = (src, seconds, url, creation) => new Promise((resolve) => {
   const k = n++, file = join(here, `.own-curl-check-${process.pid}-${k}.mjs`), log = join(dir, `server-${k}.log`)
   writeFileSync(file, src)
@@ -46,18 +56,34 @@ const runOne = (src, seconds, url, creation) => new Promise((resolve) => {
   const guard = setTimeout(() => { hung = true; try { process.kill(-child.pid, "SIGKILL") } catch { /* gone */ } }, 10_000)
   let out = ""
   child.stdout.on("data", (d) => { out += d })
-  if (creation !== undefined) setTimeout(() => appendFileSync(log, routerRecord(began + 2300, 2000, creation) + `  ${stamp(began + 300)}  INFO golem_worker_service::check: next\n`), 300)
-  child.on("close", (code) => { clearTimeout(guard); rmSync(file, { force: true }); resolve({ code: hung ? "hung" : code, out, ms: Date.now() - began }) })
+  let wroteIn
+  const path = new URL(url).pathname
+  if (creation !== undefined) feeds.set(path, () => {
+    feeds.delete(path)
+    const at = Date.now()
+    appendFileSync(log, routerRecord(at + 10_000, 10_000, creation) + `  ${stamp(at)}  INFO golem_worker_service::check: next\n`)
+    wroteIn = at - began
+  })
+  child.on("close", (code) => { clearTimeout(guard); feeds.delete(path); rmSync(file, { force: true }); resolve({ code: hung ? "hung" : code, out, ms: Date.now() - began, wroteIn }) })
 })
 const CASES = [
   { name: "answers", seconds: 2, path: "/shem/slow/300/go", want: (r) => r.code === 0 && r.out === "answered /shem/slow/300/go" },
   { name: "cut", seconds: 1, path: "/shem/never/1/go", want: (r) => r.code === 28 && r.ms < 3000 },
   { name: "own-creation", seconds: 2, path: "/shem/slow/3000/go", creation: "/shem/slow/3000/go", want: (r) => r.code === 0 && r.out.startsWith("answered") },
-  { name: "others-creation", seconds: 2, path: "/shem/slow/3000/go", creation: "/shem/slow/9/other", want: (r) => r.code === 28 },
+  { name: "others-creation", seconds: 2, path: "/shem/slow/3000/other-go", creation: "/shem/slow/9/other", want: (r) => r.code === 28 },
 ]
+/** A run of own-creation whose creation was written too late for own-curl to have read it before its bound: the feed's
+ *  stall, no verdict on that run. */
+const stalled = (c, r) => c.name === "own-creation" && r.code === 28 && !(r.wroteIn !== undefined && r.wroteIn <= c.seconds * 1000)
 const check = async (src) => {
   const results = await Promise.all(CASES.map((c) => runOne(src, c.seconds, `${H}${c.path}`, c.creation)))
-  return CASES.map((c, i) => [c, results[i]]).filter(([c, r]) => !c.want(r)).map(([c, r]) => `${c.name}: exit ${r.code} after ${r.ms} ms, ${JSON.stringify(r.out.slice(0, 60))}`)
+  for (const [i, c] of CASES.entries()) {
+    while (stalled(c, results[i])) {
+      console.log(`# own-curl-check: ${c.name}: cut at ${results[i].ms} ms, its creation written ${results[i].wroteIn ?? "never"} ms in, past its ${c.seconds * 1000} ms bound: the feed's stall, not the code's; going on with its next run`)
+      results[i] = await runOne(src, c.seconds, `${H}${c.path}`, c.creation)
+    }
+  }
+  return CASES.map((c, i) => [c, results[i]]).filter(([c, r]) => !c.want(r)).map(([c, r]) => `${c.name}: exit ${r.code} after ${r.ms} ms, ${JSON.stringify(r.out.slice(0, 60))}${r.wroteIn !== undefined ? ` (its creation written ${r.wroteIn} ms in)` : ""}`)
 }
 const MUTANTS = {
   wall: ["const cancel = ownDeadline(bound, routeOwn(url), (net) => {", "const cancel = ((b, o, f) => { const t = setTimeout(() => f(0), b); return () => clearTimeout(t) })(bound, routeOwn(url), (net) => {"],

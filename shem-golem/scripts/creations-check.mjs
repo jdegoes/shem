@@ -182,7 +182,9 @@ const check = async (src) => {
         await new Promise((r) => setTimeout(r, 300))
         const others = lines.length
         writeFileSync(log, [...router(Date.now() - T0, 120, OWN_URI, "ShemHttp()[m]"), ...router(Date.now() - T0, 5, "/shem/next", "ShemHttp()[n]")].join("\n") + "\n", { flag: "a" })
-        for (let i = 0; i < 100 && lines.length === others; i++) await new Promise((r) => setTimeout(r, 100))
+        // (its line waited for with no count, ticket 627: one that never comes is stopped as hung, named here)
+        if (lines.length === others) log0("# creations: said: waiting for sayOwnCreations's line of its own creation")
+        while (lines.length === others) await new Promise((r) => setTimeout(r, 100))
         console.log = log0
         if (others !== 0) out.push(`said: another request's creation said as the check's own: ${lines[0]}`)
         else if (lines.length !== 1 || !/^# c: 1 creation\(s\) of its own agents answered, the last in 120 ms$/.test(lines[0])) out.push(`said: ${JSON.stringify(lines)}, not its one own creation`)

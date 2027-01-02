@@ -1,15 +1,15 @@
 ---
 id: 627
 title: "Golem: own-curl-check's own-creation writes its creation from a 300 ms timer and judges as if it came then; under load it came late"
-state: open
+state: closed
 kind: bug
 area: [provider-golem, tests]
 assignee: agent-aaa7914e7a311b36e
 created: 2027-01-02
 updated: 2027-01-02
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1416]
+resolution: "fixed: own-curl-check's creation record is written on the request's arrival, and own-creation is judged by when it was written; creations-check's said waits with no count"
+closed_by: agent-aaa7914e7a311b36e
 ---
 
 ## Problem
@@ -68,3 +68,28 @@ feed's progress, with no retry and no count.
 
 - 2027-01-02: filed by agent-aaa7914e7a311b36e, from tickets 578 and
   579's take6, which held in setup (no take run, no sets).
+- 2027-01-02: fixed in decision 1416's shape, with no retry and no
+  count.
+  - `own-curl-check`: the creation record is fed by the request's own
+    progress. The test server writes it when the curl's request
+    arrives, as a creation from then until 10 s on, past the answer, so
+    a late answer timer stays covered. own-curl follows the log before
+    its curl can send, so the record always comes after its watch
+    began. A cut fails `own-creation` only if the record was written
+    within the bound from the run's start, so own-curl had read it
+    before its bound could pass. A later write was the feed's stall:
+    the case goes on with its next run, said, with no count.
+    `others-creation` asks on a path of its own, so each run's feed is
+    its own.
+  - `creations-check`'s `said` waits for its line with no count, and
+    says what it waits for, so a line that never comes is stopped as
+    hung and named.
+  - Mutants: `own-curl-check`'s `wall` (a plain timer, the fixed
+    block's own) caught on own-creation, with its creation written 75
+    ms in; `exit-curls` and `no-kill` caught. `creations-check`'s 14,
+    `say-any` among them, caught. A mutant that never says would only
+    hang, which the silence guard judges, so none was added for
+    `said`.
+  - Rows: both checks with `--mutants`, core's exit-output and
+    conflict gates with `--mutants`, Golem's gen-try gate, markdownlint
+    and check-landing.

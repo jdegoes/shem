@@ -2606,7 +2606,13 @@ at its bound net of its URL's own agents' creations and exits 28, as
 curl's own `-m` does. One keeps curl's `-m 3`: the `whom` check's
 `wait`, a call that never ends, which the check cuts itself once it has
 read the handle. `scripts/own-curl-check.mjs --mutants` (setup part)
-checks it against a local server and a log in Golem's format.
+checks it against a local server and a log in Golem's format. Its
+creation record is fed by the request's own progress: the server writes
+it when the curl's request arrives, not from a timer (ticket 627,
+decision 1416's shape). A cut fails `own-creation` only if the record
+was written within the bound from the run's start; a later write was
+the feed's stall, and the case goes on with its next run, with no
+count. Its mutants `wall`, `exit-curls` and `no-kill` are caught.
 A wait on a call that a pooled worker runs (part c) learns its worker
 from the first record that carries the call and names the worker, the
 call's own log entry at its start (`workerOwn()`, then `learn(name)`).
