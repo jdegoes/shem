@@ -14,7 +14,9 @@
  * limits while its own has none). A request with a bound of its own (`doctor`'s probes, `deploy`'s answer check) keeps
  * plain `fetch` and that bound.
  *
- * This module is Node's alone: the CLI and `shem dev` import it, and `shem/node` exports `longFetch` for a Node
+ * Under Bun, whose `fetch` reads no dispatcher, it sends `timeout: false` instead (`runtime`, below; ticket 581).
+ *
+ * This module is Node's alone (and Bun's, which runs Node's programs): the CLI and `shem dev` import it, and `shem/node` exports `longFetch` for a Node
  * program's `Http.provider`. Nothing a Worker, a browser or Golem's QuickJS loads names it, so their bundles carry no
  * undici (shem-cloudflare's test/no-undici.mjs bundles for both targets; ticket 563).
  */
@@ -28,6 +30,26 @@ let made: Agent | undefined
 /** The one dispatcher of Shem's long-lived requests, made on the first. */
 const dispatcher = (): Agent => made ??= new Agent({ ...LIMITS })
 
-/** `fetch`, with no limit of its own on an answer's headers or between a body's bytes: the caller's bounds alone end it. */
+/**
+ * The runtimes `longFetch` tells apart, by what each says it is (ticket 581), not by its user agent:
+ * - `bun`: `process.versions.bun` is set. Bun also sets `process.versions.node`, but its `fetch` reads no dispatcher and
+ *   ends a silent body at 300 s (`TimeoutError`) unless a request says `timeout: false` (Bun 1.3.14, measured by the
+ *   console's lead: code/shem-console/evidence/ticket-559/bun-idle-stream*.out).
+ * - `node`: `process.versions.node` is set and no other runtime claims it: Node's `fetch` reads a dispatcher.
+ * - `other`: anything else (Deno, say), which sends with its plain `fetch`.
+ */
+export type Runtime = "node" | "bun" | "other"
+const versions = (typeof process === "undefined" ? {} : process.versions ?? {}) as Record<string, string | undefined>
+export const runtime: Runtime = typeof versions.bun === "string" ? "bun"
+  : typeof versions.node === "string" && typeof versions.deno !== "string" ? "node" : "other"
+
+/** `longFetch` over a given `fetch` for one runtime (the transport seam: tests inject the `fetch` it sends with). */
+export const longFetchOver = (send: Fetch, on: Runtime): Fetch => ((input: Parameters<Fetch>[0], init?: Parameters<Fetch>[1]) =>
+  on === "node" ? send(input, { ...init, dispatcher: dispatcher() } as RequestInit)
+    : on === "bun" ? send(input, { ...init, timeout: false } as RequestInit)
+    : send(input, init)) as Fetch
+
+/** `fetch`, with no limit of its own on an answer's headers or between a body's bytes: the caller's bounds alone end it.
+ *  It sends with the global `fetch` as it is at each call. */
 export const longFetch: Fetch = ((input: Parameters<Fetch>[0], init?: Parameters<Fetch>[1]) =>
-  fetch(input, { ...init, dispatcher: dispatcher() } as RequestInit)) as Fetch
+  longFetchOver(fetch, runtime)(input, init)) as Fetch

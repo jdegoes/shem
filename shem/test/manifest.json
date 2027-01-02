@@ -51,6 +51,7 @@
     "type-permissions": {"oks": 4, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
     "harness-spend": {"oks": 4, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
     "long-fetch": {"oks": 11, "wall": 20, "cpu": 2, "kind": "timer", "deadline": 204},
+    "long-fetch-bun": {"oks": 3, "wall": 2, "cpu": 1, "kind": "cpu", "deadline": 204},
     "cli-try": {"oks": 16, "wall": 3, "cpu": 2.7, "kind": "cpu", "deadline": 204},
     "cli-init": {"oks": 8, "wall": 30, "cpu": 15, "kind": "timer", "deadline": 255},
     "cli-check": {"oks": 13, "wall": 4, "cpu": 4, "kind": "cpu", "deadline": 204},
@@ -312,6 +313,7 @@
     "properties/methods": {"oks": 3, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 204},
     "properties/type-modes": {"oks": 3, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 204},
     "properties/type-permissions": {"oks": 3, "wall": 2, "cpu": 2, "kind": "cpu", "deadline": 204},
-    "properties/harness-spend": {"oks": 3, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204}
+    "properties/harness-spend": {"oks": 3, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
+    "properties/long-fetch-bun": {"oks": 1, "wall": 311, "cpu": 1, "kind": "timer", "deadline": 420}
   }
 }

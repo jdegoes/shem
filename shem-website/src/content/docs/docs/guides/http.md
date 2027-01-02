@@ -421,7 +421,9 @@ Http.provider("https://shem.example.com", { fetch: longFetch })
 ```
 
 `shem/node` is the only module that loads undici, so a Worker's or a
-page's bundle never carries it.
+page's bundle never carries it. It works under Bun too. Bun's `fetch`
+also ends a silent body at 300 s, and there `longFetch` turns Bun's
+timeout off for each request.
 
 Options: `fetch` (the transport) and `headers`, fixed or computed from
 each request's body (for a body that streams, from its first line).

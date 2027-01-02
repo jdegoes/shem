@@ -25,7 +25,7 @@ const targets = { lf1: { test, check: "LF1", style: "seq" }, lf3: { test, check:
 const FETCH = "dist/src/shem/internal/fetch.js"
 const VERSIONS = "dist/src/shem/cli/versions.js"
 const mutants = [
-  { name: "global-dispatcher", target: "lf1", file: FETCH, edits: [["fetch(input, { ...init, dispatcher: dispatcher() })", "fetch(input, init)"]], expect: "longFetch /late was cut: UND_ERR_HEADERS_TIMEOUT" },
+  { name: "global-dispatcher", target: "lf1", file: FETCH, edits: [["send(input, { ...init, dispatcher: dispatcher() })", "send(input, init)"]], expect: "longFetch /late was cut: UND_ERR_HEADERS_TIMEOUT" },
   { name: "limits-kept", target: "lf1", file: FETCH, edits: [["export const LIMITS = { headersTimeout: 0, bodyTimeout: 0 };", "export const LIMITS = { headersTimeout: 300000, bodyTimeout: 0 };"]], expect: "longFetch's dispatcher has no limit of its own" },
   { name: "front-plain-fetch", target: "lf3", file: VERSIONS, edits: [["const response = await longFetch(`${v.url}", "const response = await fetch(`${v.url}"]], expect: "through the front, was cut" },
   { name: "cli-plain-fetch", target: "lf5", file: "dist/src/shem/cli/transport.js", edits: [["try: (signal) => longFetch(`${base}${path}`", "try: (signal) => fetch(`${base}${path}`"]], expect: "shem call --url, answered 2500 ms late" },

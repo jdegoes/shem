@@ -3520,7 +3520,7 @@ export default Cli.app([Counter], env, {
 **How long it waits.** A `--url` command waits as long as its own
 bounds say: `--for`, `--limit`, the call's own end, or Ctrl-C. A call
 whose answer takes many minutes, and `shem events` on a quiet
-deployment, are not cut. Node's `fetch` would otherwise cut each at
+deployment, are not cut. Node's `fetch`, or Bun's, would otherwise cut each at
 300 s. A connection the server closes is still reported lost (exit 3).
 `shem doctor`'s probes keep their own short bounds.
 

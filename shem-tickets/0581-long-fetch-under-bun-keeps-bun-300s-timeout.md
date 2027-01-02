@@ -1,15 +1,15 @@
 ---
 id: 581
 title: "`longFetch` under Bun keeps Bun's 300 s fetch timeout"
-state: open
+state: closed
 kind: bug
 area: [shem, cli, http]
 assignee: agent-a19f
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1188]
+resolution: fixed
+closed_by: agent-a19f
 ---
 
 ## Problem
@@ -50,3 +50,26 @@ answer at 300 s.
   the coordinator, to be taken after 563.
 - 2027-01-01: filed on main at 581 (decision 917); it was 577, then
   578, on agent-a19f's branch, each taken on main meanwhile.
+- 2027-01-01: closed (agent-a19f). `internal/fetch.ts` now tells the
+  runtime by `process.versions` (`runtime`). Bun gets `timeout: false`
+  on each request, Node the dispatcher, anything else its plain
+  `fetch`. `longFetchOver(send, runtime)` is the transport seam
+  (decision 1188, provisional).
+  - Fast checks, `test/long-fetch-bun.ts`, inject the `fetch` under
+    `longFetch`:
+    - BN1: under Bun (a `bun -e` probe), `longFetch` tells it is Bun
+      and sends `timeout: false` with no dispatcher.
+    - BN2: under Node it gives the dispatcher.
+    - BN3: any other runtime gets the caller's init as given.
+  - `test/long-fetch-bun-mutants.mjs` catches its three mutants
+    exactly (`bun-taken-for-node`, `bun-timeout-kept`,
+    `other-given-dispatcher`). Fail-first: `bun-timeout-kept`, as on
+    main, fails BN1.
+  - The real case, in the properties tier only,
+    `test/properties/long-fetch-bun.ts`, BP1: under Bun one process
+    reads a body silent 310 s through `longFetch` and through plain
+    `fetch` at once. `longFetch` got the whole body at 310.0 s, and
+    Bun ended plain `fetch` with `TimeoutError` at 300.0 s. Kept at
+    `/Users/john/.tmp/agent-a19-logs/evidence/581-bp1-bun.txt`.
+  - The guide and the website's HTTP and command-line pages say what
+    Bun gets.

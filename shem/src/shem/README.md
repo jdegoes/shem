@@ -1885,8 +1885,11 @@ a stream silent for 300 s. So in Node, give it `longFetch` from
 `shem/node`, one shared undici dispatcher with neither limit (ticket
 563, decisions 1185 and 1187). A call then waits as long as its
 caller's own bounds say (an Effect timeout, interruption), and a
-connection closed unanswered is still `Unavailable`. Only `shem/node`
-imports undici, so no other runtime's bundle carries it:
+connection closed unanswered is still `Unavailable`. Under Bun, whose
+`fetch` reads no dispatcher and ends a silent body at 300 s,
+`longFetch` sends each request with `timeout: false` instead (ticket
+581, decision 1188); it tells Bun by `process.versions.bun`. Only
+`shem/node` imports undici, so no other runtime's bundle carries it:
 
 ```ts
 import { longFetch } from "shem/node"
@@ -3059,8 +3062,9 @@ shem skill --path                              # the skill for coding agents' fo
   `headers` (`Http.signHmacSha256`), sent first. A `--url` command
   waits as long as its own bounds say (`--for`, `--limit`, the call's
   end, Ctrl-C). A slow answer or a quiet `shem events` is not cut at
-  Node `fetch`'s 300 s (ticket 562, `longFetch`), and a connection the
-  server closes is still lost (exit 3).
+  Node `fetch`'s 300 s, nor Bun's (tickets 562 and 581,
+  `longFetch`), and a connection the server closes is still lost
+  (exit 3).
 - **Named targets.** `--target <name>` (default `$SHEM_TARGET`; no
   default target otherwise) on every command takes a deployment's
   `url`, `headers` and `app` from `shem.json`'s `"targets"`, or from
