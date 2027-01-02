@@ -1272,14 +1272,18 @@ table lists one no source has (`wire-shapes-control-wires`; mutants
 `shem events` show no such wake-up, as on Cluster and Cloudflare
 (decision 580). `scripts/envelope-gate.mjs`, in the setup part too,
 fails when a script or `test.sh` invokes an enveloped method by name
-without going through `scripts/envelope.mjs`. It reads each call's whole
+without going through `scripts/envelope.mjs`. It recognises an
+invocation by its form, not its words (ticket 586): the CLI's `invoke`,
+Golem's REST invoke-agent (its path, or a body naming `agentTypeName`
+and `methodName`), or a script's own helper named for invoke. A modelled
+oplog entry that names a method is not a call. It reads each call's whole
 argument list, up to 15 lines, so a method name on a line below the
 invoke is caught too. A method name kept in a variable, or built at run
 time, is not read. Its exceptions are listed, each with its reason, and
 an exception that matches no call fails the gate too. The fake golem CLI
 in `scripts/deploy-lib.mjs` answers `inspect` and `revision` asks with
-`type: "agent.invoke"` records; those answers are exceptions, and a raw
-call added beside them is still caught. So is
+`type: "agent.invoke"` records; those answers are in no invocation's
+form, and a raw call added beside them is still caught. So is
 `scripts/complete-trap.mjs`'s probe of the test app's CompleteProbe
 agent's own `complete`, excepted for that file and that call only, never
 for the name: a raw call of the ShemSender's `complete` added beside it

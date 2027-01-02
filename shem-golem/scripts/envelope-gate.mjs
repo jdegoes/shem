@@ -4,9 +4,14 @@
 // body's own fields is refused by Golem's type checker, or by the callee, only when the run reaches it. Twice a script
 // did so (deploy.mjs's `revision` through envelope.mjs's two arguments, old part run 3; receipt-retention.mjs's
 // `attach` and `leave`, full run 2), found tens of minutes into a run. Here, in seconds:
-// - envelope-gate: every call in scripts/*.mjs and test.sh that invokes something (a line that names `invoke`,
-//   `invoke-agent` or `methodName`, read with the rest of its call: on until its parentheses close, at most `WINDOW`
-//   lines, so a method name on a later line of its arguments is read too) and names an enveloped method in a string
+// - envelope-gate: every call in scripts/*.mjs and test.sh that invokes something, by one of the forms an invocation
+//   takes (`invocationForm`, ticket 586): the CLI's (an argv's `"invoke"`, or `agent invoke` in shell text), Golem's
+//   REST invoke-agent (its path, or a body naming both `agentTypeName` and `methodName`, the key read within
+//   `BODY` lines of it), or a helper of a script's own (a call of a function named for invoke); read with the rest of
+//   its call (on until its parentheses close, at most `WINDOW` lines, so a method name on a later line of its
+//   arguments is read too). A line's words alone are not a call: a modelled oplog entry,
+//   `{ invocation: { methodName: "deliver" } }` (turn-running-check.mjs), names a method and invokes nothing. One
+//   that names an enveloped method in a string
 //   literal goes through the envelope within that call (`envelope(`, `enveloped(`, test.sh's `$ENV`), or is on
 //   `EXCEPTIONS`, each with its reason; comments, JSON keys (`"run":`) and a value's
 //   kind (`kind: "record"`) are not calls. An exception that matches no
@@ -15,8 +20,10 @@
 // Mutants (`--mutants`): `raw-attach`, receipt-retention.mjs's `attach` called with the body's own fields again, as
 // before 67d6231f; `raw-attach-split`, the same with its method on a line below the invoke; and
 // `raw-inspect-beside-fake`, a raw `inspect` call added to deploy-lib.mjs, beside its fake golem's excepted answers;
-// and `raw-complete-beside-probe`, a raw `complete` of the ShemSender's added to complete-trap.mjs, beside its excepted probe of
-// CompleteProbe's own `complete` (ticket 145); the gate must name each.
+// `words-not-forms`, the gate's trigger a line's words again (`invoke` or `methodName` anywhere, as before ticket
+// 586), which its modelled-entry case must refuse; and `raw-complete-beside-probe`, a raw `complete` of the ShemSender's added to complete-trap.mjs, beside its excepted probe of
+// CompleteProbe's own `complete` (ticket 145); the gate must name each. Its own cases (`CASES`, run every time): a modelled oplog entry passes, and each form of
+// a raw invocation of an enveloped method is named.
 //   node scripts/envelope-gate.mjs [--mutants]
 import { readdirSync, readFileSync } from "node:fs"
 
@@ -24,19 +31,14 @@ const ROOT = new URL("..", import.meta.url)
 const { BODIES } = await import(new URL("src/wire-bodies.ts", ROOT).href)
 const ENVELOPED = new Set(Object.values(BODIES).flatMap((ms) => Object.keys(ms)))
 
-/** Lines that name an enveloped method's name and invoke something, but call no enveloped method. */
+/** Calls in an invocation's form that name an enveloped method's name but call no enveloped method of Shem's. (Six
+ *  that matched only a line's words, oplog reads and a fake CLI's output, went with ticket 586: no form, no call.) */
 const EXCEPTIONS = [
-  { file: "scripts/cards-calls-check.mjs", name: "deliver", premise: "[...h.invoke].map((g) => g.split(\"/\"))", reason: "reads a card's invoke grants, calls nothing" },
-  { file: "scripts/deploy-lib.mjs", name: "inspect", premise: "fake === \"inspect-refused\"", reason: "the fake golem CLI's answer to an inspect it was sent (`type: \"agent.invoke\"` is its output's record type): prints, calls nothing" },
-  { file: "scripts/deploy-lib.mjs", name: "inspect", premise: "method === \"revision\" ? \"3\" : method === \"inspect\"", reason: "the fake golem CLI's answer to an inspect it was sent (its output's record type): prints, calls nothing" },
-  { file: "scripts/deploy-lib.mjs", name: "revision", premise: "method === \"revision\" ? \"3\"", reason: "the fake golem CLI's answer to a revision ask it was sent (its output's record type): prints, calls nothing" },
   { file: "scripts/complete-trap.mjs", name: "complete", premise: "agent(name), \"complete\"", reason: "the test app's CompleteProbe agent's own method (ticket 138's probe: that file's `agent` names CompleteProbe), not the ShemSender's enveloped `complete` (ticket 145); scoped to this file and this call, `raw-complete-beside-probe` checks a raw call of the ShemSender's beside it is still named" },
   { file: "scripts/deletion-replay.mjs", name: "inClose", premise: "(await invoked(pool, \"inClose\", input, since))", reason: "reads the pool inbox's oplog for the invocations its input slot had, calls nothing" },
   { file: "scripts/deletion-replay.mjs", name: "inRelease", premise: "(await invoked(pool, \"inRelease\", input, since))", reason: "reads the pool inbox's oplog for the invocations its input slot had, calls nothing" },
   { file: "scripts/router-checks.mjs", name: "read", premise: "\"invoke\", \"region\"", reason: "ShemCall's invoke of the test app's region actor's own method `read` (a user method, not Shem's)" },
   { file: "scripts/rpc-redo.mjs", name: "open", premise: "invoke(\"RedoGate\"", reason: "the test app's RedoGate agent, not a Shem agent" },
-  { file: "scripts/resend-ended.mjs", name: "deliver", premise: "methodOf(e) !== \"deliver\"", reason: "reads the actor's oplog for the deliver that brought the call's invoke, calls nothing" },
-  { file: "scripts/scripts-check.mjs", name: "letGo", premise: "'methodOf(e) === \"letGo\"'", reason: "a mutant's text for an oplog read, calls nothing" }
 ]
 
 /** The lines of the call that starts on line `i`: on until its parentheses close (or, past `WINDOW` lines, there),
@@ -51,14 +53,22 @@ const callAt = (lines, i) => {
   }
   return lines.slice(i, i + WINDOW).map((l, k) => [i + k, l])
 }
+/** Whether line `i` begins an invocation, by its form (ticket 586), not by naming `invoke` or `methodName`. */
+const BODY = 3
+const invocationForm = (lines, i) => {
+  const l = lines[i]
+  if (/(["'`])invoke\1/.test(l) || /\bagent\s+invoke\b/.test(l) || /invoke-agent/.test(l) || /\b\w*[iI]nvoke\w*\s*\(/.test(l)) return true
+  // (a REST body: `methodName` beside `agentTypeName`, within `BODY` lines either side)
+  return /\bmethodName\b/.test(l) && lines.slice(Math.max(0, i - BODY), i + BODY + 1).some((x) => /\bagentTypeName\b/.test(x))
+}
 const comment = (l) => { const t = l.trim(); return t.startsWith("//") || t.startsWith("#") || t.startsWith("*") }
 /** The gate's findings over `sources` (file → text). */
-const findings = (sources) => {
+const findings = (sources, form = invocationForm) => {
   const wrong = new Map(), used = new Set()
   for (const [file, text] of sources) {
     const lines = text.split("\n")
     lines.forEach((line, i) => {
-      if (comment(line) || !/invoke|methodName/.test(line)) return
+      if (comment(line) || !form(lines, i)) return
       const call = callAt(lines, i).filter(([, l]) => !comment(l))
       const whole = call.map(([, l]) => l).join("\n")
       if (/envelope\(|enveloped\(|\$ENV\b/.test(whole)) return
@@ -76,10 +86,24 @@ const findings = (sources) => {
   EXCEPTIONS.forEach((e, i) => { if (!used.has(i)) out.push(`EXCEPTIONS: ${e.file}'s \`${e.name}\` (${e.reason}) matches no line: remove it`) })
   return out
 }
+// (its own cases: a file each, the gate's findings over it alone, with no exception in play)
+const CASES = [
+  { name: "modelled-entry", want: false, text: 'const started = (i) => at(i, "AgentInvocationStarted", { invocation: { methodName: "deliver" } })\nconst done = at(5, "AgentInvocationFinished", { methodName: "deliver" })' },
+  { name: "cli-argv", want: true, text: 'golem(["agent", "invoke", "-L", id, "attach", "{}"])' },
+  { name: "cli-shell", want: true, text: 'golem agent invoke -L "$id" "attach" \'{}\'' },
+  { name: "rest-body", want: true, text: 'rest("agents/invoke-agent", { appName: "shemgolem", envName, agentTypeName: "ShemInbox", mode: "await", methodName: "attach", parameters })' },
+  { name: "rest-body-split", want: true, text: 'const body = {\n  appName: "shemgolem", envName, agentTypeName: "ShemInbox",\n  mode: "await",\n  methodName: "attach",\n  parameters }' },
+  { name: "own-helper", want: true, text: 'await invoke(handle, "attach", [{ kind: "f64", value: 0 }], "await")' },
+  { name: "own-helper-enveloped", want: false, text: 'await invoke(handle, "attach", enveloped({ from: 0 }), "await")' }
+]
+const caseFindings = (text, form) => findings(new Map([["case.mjs", text]]), form).filter((w) => w.startsWith("case.mjs:"))
+const wrongCases = CASES.filter((c) => (caseFindings(c.text).length > 0) !== c.want)
 // (this file aside: it names the methods to describe them)
 const files = [...readdirSync(new URL("scripts/", ROOT)).filter((f) => f.endsWith(".mjs") && f !== "envelope-gate.mjs").sort().map((f) => `scripts/${f}`), "test.sh"]
 const sources = new Map(files.map((f) => [f, readFileSync(new URL(f, ROOT), "utf8")]))
 let failed = false
+for (const c of wrongCases) { failed = true; console.log(`not ok - envelope-gate case ${c.name}: ${c.want ? "a raw invocation not named" : `named: ${caseFindings(c.text)[0]?.slice(0, 160)}`}`) }
+if (wrongCases.length === 0) console.log(`ok - envelope-gate cases: a modelled oplog entry and an enveloped call pass; each raw form named (${CASES.map((c) => c.name).join(", ")})`)
 const wrong = findings(sources)
 for (const w of wrong) console.log(`not ok - envelope-gate: ${w}`)
 if (wrong.length > 0) failed = true
@@ -112,5 +136,12 @@ if (process.argv.includes("--mutants")) {
   const senderCaught = findings(new Map([...sources, [ct, sources.get(ct) + rawSender]])).find((w) => w.startsWith(`${ct}:`) && w.includes("`complete`") && w.includes("rawSender"))
   if (senderCaught !== undefined) console.log(`ok - envelope-gate mutant raw-complete-beside-probe caught: ${senderCaught.slice(0, 160)}`)
   else { failed = true; console.log("not ok - envelope-gate mutant raw-complete-beside-probe: not caught") }
+}
+if (process.argv.includes("--mutants")) {
+  // (`words-not-forms`: ticket 586's cause, the trigger by words)
+  const words = (lines, i) => /invoke|methodName/.test(lines[i])
+  const wrongUnder = CASES.filter((c) => (caseFindings(c.text, words).length > 0) !== c.want).map((c) => c.name)
+  if (wrongUnder.includes("modelled-entry")) console.log(`ok - envelope-gate mutant words-not-forms caught by its cases: ${wrongUnder.join(", ")}`)
+  else { failed = true; console.log("not ok - envelope-gate mutant words-not-forms: not caught") }
 }
 process.exit(failed ? 1 : 0)

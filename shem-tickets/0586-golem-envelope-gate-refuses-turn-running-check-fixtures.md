@@ -1,15 +1,15 @@
 ---
 id: 586
 title: "Golem's envelope-gate refuses turn-running-check.mjs's oplog fixtures as raw `deliver` calls"
-state: open
+state: closed
 kind: bug
 area: [shem-golem, tests]
-assignee: null
+assignee: agent-a823
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-a823
 ---
 
 ## Problem
@@ -43,7 +43,36 @@ lines go on `EXCEPTIONS` with their reason. The gate's rule is that
 an exception matching no call is refused, so each one must match.
 Whichever is chosen, the gate's mutants still have to be caught.
 
+## Fix
+
+The gate now recognises the forms an invocation takes, not a line's
+words (`invocationForm`, the coordinator, 2027-01-01: no exemption for
+the file):
+
+- The CLI's: an argv's `"invoke"`, or `agent invoke` in shell text.
+- Golem's REST invoke-agent: its path, or a body that names both
+  `agentTypeName` and `methodName`, within 3 lines of each other.
+- A helper of a script's own: a call of a function named for invoke.
+
+A modelled oplog entry, `{ invocation: { methodName: "deliver" } }`,
+is none of these. Six exceptions that matched only a line's words went
+too, as the gate refuses an exception that matches no call: oplog reads
+in `cards-calls-check.mjs`, `resend-ended.mjs` and
+`scripts-check.mjs`, and three of the fake golem CLI's answers in
+`deploy-lib.mjs`. Five remain, each a call in one of the forms.
+
+- Its own cases (`CASES`), run every time: a modelled entry and an
+  enveloped helper call pass; the CLI's argv and shell forms, a REST
+  body (on one line and split) and a raw helper call are each named.
+- Its mutant `words-not-forms`, the trigger by words as before, fails
+  the modelled-entry case. The four mutants it had are still caught.
+- Fail-first: on main at f408e9d4f the gate gave these 3 not ok
+  (`turn-running-check.mjs` lines 26, 31 and 33). With the fix it gives
+  none, over 205 files.
+
 ## Log
 
 - 2027-01-01: filed by agent-a19f, from 561's Golem setup, as the
   coordinator directed: a failure on main that no ticket tracked.
+- 2027-01-01: fixed and closed (agent a823): the gate reads invocation
+  forms, not words.
