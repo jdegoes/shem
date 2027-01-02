@@ -47,9 +47,23 @@ A dead verdict stands only when it is shown, not timed out:
   with no click. If it changes by itself, the verdict is "not judged"
   (reported in the step-time output), not live and not dead.
 - Dead is only: quiet with no click, and quiet after the click.
+- Regions that update by themselves (the Events tail, live counts,
+  the header's status, timers) are marked, and their mutations are
+  ignored in both the no-click watch and the click windows, the way
+  axe excludes. The marking reuses the page's own semantics where they
+  match (`aria-live`, `role="log"`, `role="status"`). Where they
+  don't, it uses a `data-live-region` attribute, so the two can't
+  drift apart. A control whose effect is inside such a region still
+  counts as live through a request or a navigation.
+- "Not judged" fails the walk unless the case opts in by name, with
+  the reason. The count of "not judged" per case is in the step-time
+  output. Then a screen that loses the dead check's coverage shows, not
+  passes.
 
 Live controls cost nothing more. Only the rare unproven-in-400 ms
-control pays the longer look.
+control pays the longer look. Without the marked regions, every
+slow-to-react control on the busiest screens would end "not judged",
+and the check would quietly stop covering exactly them.
 
 ## Done when
 
@@ -57,7 +71,10 @@ control pays the longer look.
   - a planted control whose effect comes 1 s after its click is live;
   - a planted control that changes nothing is still dead;
   - a page that changes on its own during the second look gives "not
-    judged", not live.
+    judged", not live, and fails the case unless the case opts in;
+  - a page that changes on its own only inside a marked region, where
+    a control's effect comes 1 s after its click outside it, is live,
+    and a dead control there is still dead.
   The first fails on main.
 - The step-time output counts second looks and "not judged" verdicts,
   so CI shows how often they happen.
@@ -70,3 +87,8 @@ control pays the longer look.
   from ticket 572. The 400 ms rule was read from `walk.ts`'s `isLive`.
   No false dead verdict has been seen yet. `walk.ts` is ticket 572's
   file, so this waits for 572 and 588 to land.
+- 2027-01-02: the coordinator's two additions: ignore the mutations of
+  regions marked as updating by themselves, and make "not judged" a
+  failure unless a case opts in by name, with its count per case.
+  Expected and Done when now include both. The lead added reusing
+  `aria-live`, `role="log"` and `role="status"` where they match.
