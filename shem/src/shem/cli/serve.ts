@@ -32,6 +32,7 @@ import { inspectionPath, notEnabled } from "../internal/inspection.js"
 import type { Verifier } from "../Http.js"
 import { EVICT_PATH, front, RESTART_HEADER, RESTART_PATH, started as startedVersion } from "./versions.js"
 import { guardKeepAlive } from "../internal/keep-alive.js"
+import { endToEndHeaders, endToEndRequestHeaders } from "../internal/hop-by-hop.js"
 
 /** Whether `serve` stopped as asked (a signal), its scope closed: `main` then exits 0, not 130. */
 let stoppedOnRequest = false
@@ -102,8 +103,8 @@ export const listening = (handle: (request: Request) => Promise<Response>, port:
       const path = (req.url ?? "/").replace(/^[a-z]+:\/\/[^/]*/i, "") || "/"
       let url: URL
       try { if (!path.startsWith("/")) throw new Error("not a path"); url = new URL(`http://localhost${path}`) } catch { res.writeHead(400).end(); return }
-      const headers = new Headers()
-      for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") headers.set(k, v); else if (Array.isArray(v)) for (const x of v) headers.append(k, x)
+      // (without the connection's own headers, both ways, RFC 9110 7.6.1: `hop-by-hop.ts`, ticket 509)
+      const headers = endToEndRequestHeaders(req.headers)
       const abort = new AbortController()
       res.on("close", () => { if (!res.writableFinished && !stopping()) abort.abort() })
       const hasBody = req.method !== "GET" && req.method !== "HEAD"
@@ -111,7 +112,7 @@ export const listening = (handle: (request: Request) => Promise<Response>, port:
       try { request = new Request(url, { method: req.method ?? "GET", headers, signal: abort.signal, ...(hasBody ? { body: Readable.toWeb(req) as ReadableStream, duplex: "half" } : {}) } as RequestInit) }
       catch { res.writeHead(400).end(); return }
       handle(request).then(async (response) => {
-        res.writeHead(response.status, Object.fromEntries(response.headers))
+        res.writeHead(response.status, endToEndHeaders(response.headers))
         // (the headers sent at once, before any of the body: a stream with nothing to say yet, `GET /?events`, is answered)
         res.flushHeaders()
         // (written as the client takes it, so a slow client holds a stream back)

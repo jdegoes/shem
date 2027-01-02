@@ -88,6 +88,7 @@ import { refuseUnknownKeys } from "shem/internal/function"
 import { callKey } from "shem/provider"
 import { refuseNonObject, shown } from "shem/internal/options"
 import { guardKeepAlive } from "shem/internal/keep-alive"
+import { endToEndHeaders, endToEndRequestHeaders } from "shem/internal/hop-by-hop"
 import { Cause, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PrimaryKey, Schedule, Schema, Scope } from "effect"
 import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
@@ -6456,8 +6457,8 @@ const listen = (handle: (request: Request) => Promise<Response>, options: HttpOp
     // (appended to an origin, not resolved against one: a path starting `//` is a path, not a host, decision 250)
     const path = (req.url ?? "/").replace(/^[a-z]+:\/\/[^/]*/i, "") || "/"
     try { if (!path.startsWith("/")) throw new Error("not a path"); url = new URL(`http://localhost${path}`) } catch { res.writeHead(400).end(); return }
-    const headers = new Headers()
-    for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") headers.set(k, v); else if (Array.isArray(v)) for (const x of v) headers.append(k, x)
+    // (without the connection's own headers, both ways, RFC 9110 7.6.1: shem's `hop-by-hop`, ticket 509)
+    const headers = endToEndRequestHeaders(req.headers)
     const abort = new AbortController()
     res.on("close", () => { if (!res.writableFinished) abort.abort() })
     const hasBody = req.method !== "GET" && req.method !== "HEAD"
@@ -6465,7 +6466,7 @@ const listen = (handle: (request: Request) => Promise<Response>, options: HttpOp
     try { request = new Request(url, { method: req.method ?? "GET", headers, signal: abort.signal, ...(hasBody ? { body: Readable.toWeb(req) as ReadableStream, duplex: "half" } : {}) } as RequestInit) }
     catch { res.writeHead(400).end(); return }
     handle(request).then(async (response) => {
-      res.writeHead(response.status, Object.fromEntries(response.headers))
+      res.writeHead(response.status, endToEndHeaders(response.headers))
       // (written as the client takes it: the next chunk is read from the body only once the socket has drained, so a
       // slow client holds the stream back, as `Http.handler` takes an element only as its body is read; written at once,
       // Node buffered without bound what the client had not taken, and the call's producer never waited)

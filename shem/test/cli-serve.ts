@@ -15,6 +15,7 @@ import application from "./cli-app.js"
 import { runWithChildren, type Spawn, spawnChild } from "./children.js"
 import { capturedPromise as run, type Captured, shownText } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
+import { probe as hopProbe, wrongIn as hopWrong } from "./hop-probe.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const root = resolve(".")
@@ -125,6 +126,10 @@ const main = async (spawn: Spawn) => {
   for (const host of [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`])
     assert.deepEqual(await withHost(a.url, "/counter/arg%3A%7B%22start%22%3A100%7D/next", host, "null"), { status: 200, body: String(++n) }, `Host ${host} is served`)
   ok("SERVE4 bound to loopback, a request whose Host is evil.example is refused (403); localhost, 127.0.0.1 and [::1] are served")
+  // (ticket 509: hop-by-hop headers dropped both ways, `hop-by-hop.ts`)
+  const hops = hopWrong(await hopProbe(a.url, ["/counter?methods", "/counter?methods", "/counter?methods"]))
+  assert.deepEqual(hops, [], hops.join("\n"))
+  ok("SERVE-HB1 serve answers a connection: close read with connection: close and no other hop's header: three at once, twice, each 200, no socket reused")
 
   // ---------------------------------------------------------------- SERVE5 a stop: exit 0, a call in flight cut, pending work kept
   const later = Date.now() + 4000

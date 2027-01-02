@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url"
 import { runWithChildren, type Spawn, spawnChild } from "./children.js"
 import { capturedPromise as run, type Captured, shownText } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
+import { probe as hopProbe, wrongIn as hopWrong } from "./hop-probe.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const root = resolve(".")
@@ -155,6 +156,10 @@ const main = async (spawn: Spawn) => {
   assert.match(d.err(), /\nshem: reloaded in \d+\.\d s \(build \d+\.\d s\)\n$/, "the reload line, with the build's time")
   await called(d.url, ["counter", key, "next"], ["16"], "after the edit: the new code (adds 10), over the kept state (6)")
   ok("DEV1 dev with a build serves on sqlite; an edit to a method rebuilds and reloads: the next --url call answers with the new code, and an actor created before keeps its state")
+  // (ticket 509: its front answers with a fetched response, whose hop-by-hop headers, the version's, it drops)
+  const hops = hopWrong(await hopProbe(d.url, ["/counter?methods", "/counter?methods", "/counter?methods"]))
+  assert.deepEqual(hops, [], hops.join("\n"))
+  ok("DEV-HB1 dev's front answers a connection: close read with connection: close and none of its version's hop-by-hop headers: three at once, twice, each 200, no socket reused")
 
   // ---------------------------------------------------------------- DEV2 with a build, the built module's folder alone reloads nothing
   const before = buildCount()
