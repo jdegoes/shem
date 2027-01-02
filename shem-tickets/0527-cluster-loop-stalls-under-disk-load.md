@@ -104,3 +104,29 @@ The call is named with its profile, and fixed or filed with its owner.
     `load` as they are.
   - Not built: the measurement was the task. Whether to build it is
     the coordinator's or John's call.
+- 2027-01-01: the copy of committed snapshots is not built. The
+  coordinator ruled to build it only if it is exact by argument, and it
+  is not exact for the reads that stall. Each of the 9 stalls was
+  matched to its caller in the profile (dist lines of the measured
+  build):
+  - 5 (463.5, 145.1, 115.1, 58.4 and 55.9 ms) are `protocolGuard`'s
+    renewal reading `~protocol`. Every runner on the file writes that
+    record by swap, so a copy in one process misses the others'
+    writes.
+  - 2 (212.8 and 59.4 ms) are `watchLease` reading another process's
+    lease (`~owner/<o>`). Only that other process writes it, so this
+    process never has it in a copy.
+  - 2 (136.2 and 62.7 ms) are the `ShemCall` entity's gated store
+    reading a call's record. The entity writes it under its fence, but
+    a submitted call's record is saved first by its caller, in another
+    process. Its exactness would need an argument for each key, and it
+    would remove at most these 2 stalls.
+  - So a copy of this process's own writes cannot serve 7 of the 9,
+    because those reads exist to see other processes' writes.
+  - An alternative for the coordinator (not built): the 7 are Cluster's
+    own runtime reads, in its own fibers (the protocol renewal, the
+    lease watch), not `Store.load` calls from core. They could read
+    committed state off the loop, asynchronously, from a read
+    connection in a worker. They would be exact as now, with one
+    provider and no contract change. The core reads 156 lists would
+    stay as they are.
