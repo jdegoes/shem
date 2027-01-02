@@ -6,6 +6,7 @@
 // `ok - <name>`.
 import assert from "node:assert/strict"
 import { createServer } from "node:http"
+import { connect, createServer as createTcpServer, type Server, type Socket } from "node:net"
 import type { AddressInfo } from "node:net"
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -33,8 +34,43 @@ interface Line { at: string; actor: string; key: string; wire: string; method?: 
 
 const expect = (got: Captured, want: { code: number; out?: ReadonlyArray<string>; err?: RegExp }, what: string) => {
   assert.equal(got.code, want.code, `${what}: exit ${got.code} (stdout ${JSON.stringify(got.out)}, stderr ${JSON.stringify(got.err)})`)
-  if (want.out !== undefined) assert.deepEqual(got.out, want.out, `${what}: stdout`)
-  if (want.err !== undefined) assert.match(got.err.join("\n"), want.err, `${what}: stderr`)
+  if (want.out !== undefined) assert.deepEqual(got.out, want.out, `${what}: stdout (stderr ${JSON.stringify(got.err)})`)
+  if (want.err !== undefined) assert.match(got.err.join("\n"), want.err, `${what}: stderr ${JSON.stringify(got.err)}`)
+}
+/** The proxies opened (`watched`), closed at the end. */
+const proxies: Array<{ readonly server: Server; readonly sockets: Set<Socket> }> = []
+/**
+ * A proxy to the server at `target` (ticket 595): the URL to give the command instead, and `open`, settled once the
+ * server has answered a `GET /?events` through it with 200, its head passed on: the stream is open, by the server's
+ * own answer, not after a wait (a fixed 1,500 ms let EV5 kill the server before a loaded machine's command had asked).
+ * Every byte passes through as it comes, both ways, and one side's end or close ends the other's.
+ */
+const watched = async (target: string) => {
+  const t = new URL(target)
+  let opened!: () => void
+  const open = new Promise<void>((go) => { opened = go })
+  const sockets = new Set<Socket>()
+  const server = createTcpServer((c) => {
+    const u = connect(Number(t.port), t.hostname)
+    sockets.add(c); sockets.add(u)
+    let asked = "", answered: string | undefined = ""
+    c.on("data", (b: Buffer) => { if (asked.length < 4096) asked += b.toString("latin1"); u.write(b) })
+    u.on("data", (b: Buffer) => {
+      c.write(b)
+      if (answered === undefined) return
+      answered += b.toString("latin1")
+      // (the answer's head whole: open if its request asked for the events, and the server said 200)
+      if (!answered.includes("\r\n\r\n")) return
+      if (/^GET [^ ]*[?&]events[ &=]/.test(asked) && /^HTTP\/1\.[01] 200 /.test(answered)) opened()
+      answered = undefined
+    })
+    c.on("end", () => u.end()); u.on("end", () => c.end())
+    c.on("error", () => u.destroy()); u.on("error", () => c.destroy())
+    c.on("close", () => { sockets.delete(c); u.destroy() }); u.on("close", () => { sockets.delete(u); c.destroy() })
+  })
+  await new Promise<void>((go) => server.listen(0, "127.0.0.1", go))
+  proxies.push({ server, sockets })
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, open }
 }
 const env = (more: Record<string, string> = {}) => ({ PATH: process.env.PATH ?? "", ...more })
 
@@ -48,16 +84,20 @@ const main = async (spawn: Spawn) => {
     child.stdin!.end()
     child.on("close", (code) => done(checked(args, { code: code ?? -1, out: lines(out), err: lines(err) })))
   })
-  /** `shem events ...` running: its lines as they come, until it ends. */
-  const following = async (args: ReadonlyArray<string>, more: Record<string, string> = {}) => {
+  /** `shem events ...` running: its lines as they come, until it ends; returned once its stream is open (its `--url`
+   *  through a proxy that sees the server answer the events request: `watched`), or once it has ended. */
+  const following = async (given: ReadonlyArray<string>, more: Record<string, string> = {}) => {
+    const at = given.indexOf("--url")
+    const proxy = await watched(given[at + 1]!)
+    const args = given.map((a, i) => i === at + 1 ? proxy.url : a)
     const child: ChildProcess = spawn(process.execPath, [bin, "events", ...args], { cwd: root, env: env(more) })
     let out = "", err = ""
     child.stdout!.on("data", (b) => { out += b })
     child.stderr!.on("data", (b) => { err += b })
     const ended = new Promise<Captured>((done) => child.on("close", (code, signal) => done(checked(["events", ...args], { code: code ?? (signal === "SIGINT" ? 130 : -1), out: lines(out), err: lines(err) }))))
-    // (following once the route has answered: the command subscribes before it prints anything; a short wait covers
-    // the request's way to the server)
-    await sleep(1500)
+    // (following once the route has answered 200: the server subscribes the stream before it answers, so nothing after
+    // is missed; or the command ended first, for its caller to judge)
+    await Promise.race([proxy.open, ended])
     const got = () => lines(out).map((l) => JSON.parse(l) as Line)
     const until = async (n: number) => { for (const t = Date.now() + 15_000; got().length < n; await sleep(20)) if (Date.now() > t) assert.fail(`${n} lines never came: ${out} ${err}`); return got() }
     return { child, got, until, ended }
@@ -124,12 +164,14 @@ const main = async (spawn: Spawn) => {
     expect(await shem(["events", "--url", url, "--for", "1s"]), { code: 0, out: [], err: /^$/ }, "--for 1s with nothing")
     const took = Date.now() - started
     assert.ok(took >= 1000 && took < 10_000, `--for 1s took ${took} ms`)
-    const head = spawn("bash", ["-c", `set -o pipefail; node ${JSON.stringify(bin)} events --url ${url} | head -1`], { cwd: root, env: env() })
+    const proxy = await watched(url)
+    const head = spawn("bash", ["-c", `set -o pipefail; node ${JSON.stringify(bin)} events --url ${proxy.url} | head -1`], { cwd: root, env: env() })
     let out = "", err = ""
     head.stdout!.on("data", (b) => { out += b })
     head.stderr!.on("data", (b) => { err += b })
     const done = new Promise<number>((go) => head.on("close", (code) => go(code ?? -1)))
-    await sleep(800)
+    // (once the stream is open: the server's 200 through the proxy)
+    await Promise.race([proxy.open, done])
     let code: number | undefined
     void done.then((c) => { code = c })
     for (const until = Date.now() + 15_000; code === undefined && Date.now() < until; await sleep(100)) await shem(["call", "counter", c0, "next", "--url", url])
@@ -335,3 +377,5 @@ case "$*" in *--from*) cat ${JSON.stringify(join(dir, "oplog-all.txt"))};; *) ca
   served.stop()
 }
 await runWithChildren(main)
+// (the proxies' sockets and listeners, closed: their processes are gone)
+for (const p of proxies) { for (const so of p.sockets) so.destroy(); p.server.close() }

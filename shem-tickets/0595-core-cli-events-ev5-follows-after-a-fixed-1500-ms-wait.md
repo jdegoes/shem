@@ -1,13 +1,15 @@
 ---
 id: 595
 title: "Core's cli-events EV5 kills the server after a fixed 1.5 s wait, not once the stream is open"
-state: open
+state: closed
 kind: test
 area: [shem, cli, tests]
-assignee: null
+assignee: agent-459
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
+resolution: fixed
+closed_by: agent-459
 resolution: null
 closed_by: null
 ---
@@ -59,3 +61,19 @@ load average of about 32 to 45.
   ticket tracked. 581 changes how `longFetch` chooses its transport by
   runtime. Under Node it sends exactly as before, so the CLI's request
   is unchanged.
+- 2027-01-01: agent-459: fixed in the check, with no wait and no change
+  to src. `following`, and EV4's `| head -1`, now give the command the
+  URL of a small proxy (`watched`) in place of the server's. Every byte
+  passes through as it comes, and one side's end or close ends the
+  other's. The helper returns once the server has answered the
+  command's `GET /?events` with 200 through that proxy (or once the
+  command has ended first). The server subscribes before it answers,
+  so nothing after that point is missed, and EV5's kill comes only
+  after the stream is open. This is the server's own sign, taken by
+  order. `expect` now prints stderr and stdout when its match fails.
+  - Fail-first (`/Users/john/.tmp/agent-459/t595/ff/`, with
+    `bin/shem.mjs` patched for that run only to wait 3 s before
+    `events`, as a slow start on a loaded machine): the old file failed
+    at EV1, "2 lines never came". Its fixed 1,500 ms returned before
+    the stream was open, the fault EV5 met. The new file passed all 12
+    checks, with the same delay.
