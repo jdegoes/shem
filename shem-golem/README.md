@@ -1561,6 +1561,14 @@ the next run, with the lighter reads, passed). Until Golem can stage a
 deployment without making it current, a request in the few milliseconds
 of the window can still wait for the load.
 
+Each of `deploy-check.mjs`'s streams (router, probe, re-attach) keeps
+at most `STREAM_CAP` of its requests out, 157, enough to keep sending
+through Golem's longest creation hold (`scripts/paced.mjs`, ticket 610).
+Each request is a router agent that Golem keeps while the request is
+held. Sent on a clock alone at a load near 250, the streams held 1,395
+routers at once, at about ticket 571's 77.6 MiB each, and took the
+server from 6.5 GiB to 138 GiB, past its limit.
+
 A component without a Shem log on both revisions (an earlier
 provider's), a first
 deploy, or no access to the REST API (`SHEM_GOLEM_API_URL` and

@@ -195,6 +195,9 @@ if part setup; then
   # the writer's watch backs off: a call watched N minutes gets O(log N + N / cap) looks (src/watch-pace.ts; `no-backoff`),
 # and a look armed, due or overdue, is armed (decision 701; `watch-armed-overdue`)
   node scripts/watch-pace-check.mjs --mutants || exit 1
+  # a check's streams keep at most their cap of requests out, each an agent Golem keeps while the request is held
+  # (scripts/paced.mjs, ticket 610; mutants unbounded, stop-ignored, router-unpaced)
+  node scripts/paced-check.mjs --mutants || exit 1
   # a check's bound net of Golem's creation of its own agents only, never of others' (ticket 467, scripts/creations.mjs;
   # mutants count-all, no-net, since-last, sum-not-union, say-any, never-shows-waits); a wait's, from its own agents'
   # last record (ticket 496; progress-count-all, progress-since-start, progress-never-shows-waits, routers-unlearned)

@@ -1,0 +1,16 @@
+routers created 3452 stopped 2005
+  2027-01-02T06:17 created 11 stopped 10 live after 1
+  2027-01-02T06:18 created 3 stopped 3 live after 1
+  2027-01-02T06:19 created 2 stopped 2 live after 1
+  2027-01-02T06:20 created 197 stopped 190 live after 8
+  2027-01-02T06:21 created 493 stopped 376 live after 125
+  2027-01-02T06:22 created 572 stopped 203 live after 494
+  2027-01-02T06:23 created 336 stopped 252 live after 578
+  2027-01-02T06:24 created 694 stopped 43 live after 1229
+  2027-01-02T06:25 created 546 stopped 439 live after 1336
+  2027-01-02T06:26 created 546 stopped 487 live after 1395
+  2027-01-02T06:37 created 52 stopped 0 live after 1447
+never stopped 1447 [('reattach', 634), ('count', 406), ('ring', 383), ('hang', 15), ('?', 9)]
+stopped, by kind [('reattach', 1029), ('ring', 468), ('count', 435), ('hang', 52), ('/shem/gate/arg%3A%7B%22run%22%', 3), ('/shem/desk/arg%3A/quote', 2), ('/shem/echoer/arg%3A%7B%22run%2', 2), ('/shem/longturn/arg%3A%7B%22run', 2), ('/shem/~log/poll-slow-1s', 1), ('/shem/~log/poll-slow-2s', 1), ('/shem/~log/poll-slow-4s', 1), ('/shem/~log/poll-slow-8s', 1), ('/shem/~log/poll-slow-16s', 1), ('/shem/~log/poll-slow-32s', 1), ('/shem/~log/poll-slow-64s', 1), ('/shem/~log/poll-slow-128s', 1), ('/shem/~log/poll-slow-256s', 1), ('/shem/~log/poll-slow-512s', 1), ('/shem/hangs/arg%3A%7B%22run%22', 1), ('?', 1)]
+  lived, created 2027-01-02T06:1x n 16 median 0.2 max 56.3
+  lived, created 2027-01-02T06:2x n 1989 median 23.1 max 207.5

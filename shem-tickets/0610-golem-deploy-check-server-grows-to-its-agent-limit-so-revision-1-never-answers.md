@@ -1,15 +1,15 @@
 ---
 id: 610
 title: "Golem: in deploy-check the server grew from 6.5 GiB to 138 GiB in six minutes, so effect-main's revision 1 never answered and deploy-loads failed"
-state: open
+state: closed
 kind: bug
 area: [provider-golem, tests]
-assignee: unassigned
+assignee: agent-459
 created: 2027-01-02
 updated: 2027-01-02
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1413]
+resolution: "fixed: deploy-check's streams keep at most STREAM_CAP requests out each (scripts/paced.mjs); the growth was the routers the check's own requests held, not Golem's"
+closed_by: agent-459
 ---
 
 ## Problem
@@ -100,6 +100,75 @@ pushed the server to.
 - A deploy part's deploy-check stays within Golem's limit for agents
   under load, or the Golem bug is packaged for John with a TODO ticket.
 
+## Found (2027-01-02)
+
+From the server log (`deploy-server.log.gz`), with the scripts and
+their output kept in `code/shem-golem/evidence/ticket-610/`:
+
+- **Which agents.** The executor answered 3,328 `CreateWorker` calls,
+  each for a new agent: 3,326 `ShemHttp()` routers, one `ShemLog` and
+  one `ShemOtherLog` (`creates-by-route.out`). Each router was created
+  for one HTTP request, by path:
+  - `alarmrun/.../ring`, 818, and `otick/.../count`, 809: the router
+    stream, every `EVERY` (200 ms), one actor or the other;
+  - `longturn/.../next/receipts/<handle>`, 812 and 811: the re-attach
+    stream, every `EVERY`, on its two receipts;
+  - `hangs/.../hang`, 56: the dropped callers, once a second.
+- **Ours, once each.** That is deploy-check's design: 5 + 5 + 1
+  requests a second, each its own router (the script's header says
+  so). The log shows 200 to 694 creations a minute, at most 11.6 a
+  second. Every agent was created once. There was no retry, ours or
+  Golem's.
+- **Why it grew.** The streams sent on a clock alone, whatever was
+  still unanswered. At a load near 250 the routers lived a median of
+  23.1 s (up to 207 s), against 0.2 s before the streams
+  (`routers-live.out`: a router's creation to its instance's stop).
+  So the live routers piled up: 125 at 06:21, 494 at 06:22, 1,229 at
+  06:24, and 1,395 at 06:26.
+- **Not past what the agents cost.** The RSS over the live routers was
+  82 MiB each at 06:22 (39.4 GiB over 494), 61 MiB at 06:24 and
+  97 MiB at 06:26. Ticket 571 measured 77.6 MiB for one agent
+  instance, so Golem's memory did not grow past what those agents
+  cost. There is no Golem report. Another agent's run on the same day
+  (Golem 1.6.5, 1,726 idle ShemLog agents) also reached 128 GiB, about
+  110 MB an agent
+  (`/Users/john/.tmp/shem-golem-failed/2027-01-02T07-00-24-343Z-72233/`).
+- **The hold.** With the server at its limit, a new request fails or
+  is held rather than evicting an idle agent (G60). So effect-main's
+  revision 1 load never answered.
+
+## Fix
+
+deploy-check's router, probe and re-attach streams now go through
+`scripts/paced.mjs`. Each still sends every `EVERY`, but with at most
+`STREAM_CAP` of its requests out. A send due at the cap waits until one
+of them ends, or the streams stop. `STREAM_CAP` is
+`ceil(31.1 s / EVERY) + 1`, 157: enough to keep sending through
+Golem's longest creation hold measured (README, Deploy). So the three
+streams hold at most about 36 GiB of routers, and deploy-check says
+how often each stream waited at its cap.
+
+`scripts/paced-check.mjs --mutants` (test.sh's setup part) judges it by
+order:
+
+- with every request held, the stream sends its cap and then waits;
+- one answered, it sends exactly one more;
+- stopped at the cap, it returns at once;
+- and deploy-check's three streams are paced at `STREAM_CAP`.
+
+Mutants `unbounded` (the old clock-only streams), `stop-ignored` and
+`router-unpaced` are each caught by their own check. Fail-first: the
+check run against main's deploy-check before the fix fails
+`paced-deploy-check`, its router stream "not paced".
+
+Not run live here. The deploy part's next run, 544's live row, is the
+one that shows the server within its limit under load.
+
 ## Log
 
 - 2027-01-02: filed from ticket 544's live row (agent-a19f).
+- 2027-01-02: closed by agent-459 (decision 1413). The growth was
+  deploy-check's own routers: one a request, 11 a second by design,
+  held a median of 23 s under load and so 1,395 live at once. They cost
+  about what ticket 571 measured for an agent, so there is no Golem
+  report. The streams are now paced at `STREAM_CAP` requests out.

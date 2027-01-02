@@ -1,6 +1,7 @@
 // A deploy through scripts/deploy.mjs (`npm run deploy`), with both components given a new revision without a new
 // build (a probe variable in golem.yaml's component env, put back after the deploy). Three streams run from before the
-// deploy until `TAIL` after it returns, each sending every `EVERY`:
+// deploy until `TAIL` after it returns, each sending every `EVERY` with at most `STREAM_CAP` of its requests out
+// (scripts/paced.mjs, ticket 610):
 //   - router: a call through Shem's router to one of eight actors of one component or the other, made before the deploy
 //     (so moved to the new revision after it, as a user's agents are). Every request through the router creates one
 //     agent, its own ephemeral one, and its call's own inbox (`ShemInbox("http-<uuid>")`), which the router makes
@@ -100,6 +101,7 @@ import { gapAt } from "../src/watch-pace.ts"
 import { sayEvery } from "./said-progress.mjs"
 import { treeCopy, treeDir } from "./tree-copy.mjs"
 import { heldAfter } from "./held-after.mjs"
+import { paced } from "./paced.mjs"
 import { join } from "node:path"
 
 // (run in a copy of the package made now, scripts/tree-copy.mjs: golem.yaml is patched there while the deploy runs,
@@ -199,6 +201,11 @@ const where = (process.env.SHEM_GOLEM_DEPLOY_ARGS ?? "-L").split(" ").filter(Boo
 // deleted a look of its writer's after its reader's close (`ROUTER_SWEEP`, 0.5 s), then once its holders have said their
 // last word (`selfDelete`, from `MOVE_POLL` on); 40 s, as test.sh's helpers-deleted allows.
 const SHEM = 5000, EXISTING = 1500, EVERY = 200, FREE = 3000, TAIL = 4000, DROPPED = 1500, PROMPT = 1000, LAG_FACTOR = 2, INBOXES_GONE = 40_000, ROUTER_SWEEP = 500
+// STREAM_CAP: the most requests of one stream (router, probe, re-attach) out at once (`paced`, ticket 610): enough to
+// keep sending every EVERY through Golem's longest hold of creations measured, 31.1 s (README, Deploy), and no more.
+// Each request out is an agent Golem keeps, about 77.6 MiB (ticket 571), so the three streams hold at most about
+// 36 GiB, within the 128 GiB Golem has for agents. Sent on a clock alone, they held 1,400 routers and 138 GiB.
+const GOLEM_HOLD = 31_100, STREAM_CAP = Math.ceil(GOLEM_HOLD / EVERY) + 1
 // ROUTER_AWAIT_HOLD: how long a router's awaited call into an actor's agent may take during a deploy (decision 391's
 // parity, ticket 32): a re-attach's first look, `look` on the actor's agent, awaited by the router, while the deploy
 // moves that agent and Golem holds creations. NOT MEASURED YET: the first server run of this check measures it (its
@@ -344,18 +351,23 @@ const reattach = (i, t = Date.now()) => {
 phase = "starting its streams"
 
 // (the streams, from before the deploy until TAIL after it)
+// (each stream with at most STREAM_CAP of its requests out, `paced`: each request makes an agent that Golem keeps while
+// the request is held, so a stream sent on a clock alone grew the server past its limit under load, ticket 610)
 const results = []
-let streaming = true
+let streaming = true, stopStreams
+const streamsStop = new Promise((r) => { stopStreams = r })
+const capped = {}
+const stream = (name, send) => paced({ every: EVERY, cap: STREAM_CAP, going: () => streaming, stop: streamsStop, send, onCap: () => { capped[name] = (capped[name] ?? 0) + 1 } })
 const streams = [
-  (async () => { for (let i = 0; streaming; i++) { const t = Date.now(); results.push(request(i, t), twin("router", i, t)); await new Promise((r) => setTimeout(r, EVERY)) } })(),
-  (async () => { for (let i = 0; streaming; i++) { const t = Date.now(); results.push(probeRequest(i, t), twin("probe", i, t)); await new Promise((r) => setTimeout(r, EVERY)) } })()
+  stream("router", (i) => { const t = Date.now(), x = request(i, t); results.push(x, twin("router", i, t)); return x }),
+  stream("probe", (i) => { const t = Date.now(), x = probeRequest(i, t); results.push(x, twin("probe", i, t)); return x })
 ]
 // (the pool made before the deploy: the first 2 * POOL router requests; then the loops of `exists`)
 await new Promise((r) => setTimeout(r, (2 * POOL + 2) * EVERY))
 for (const agent of own.map((a) => a.agent))
   streams.push((async () => { for (let i = 0; streaming; i++) { const x = existing(i, agent); results.push(x); await x; await new Promise((r) => setTimeout(r, EVERY)) } })())
 streams.push((async () => { for (let i = 0; streaming; i++) { const x = created(i); results.push(x); await x; await new Promise((r) => setTimeout(r, 5 * EVERY)) } })())
-streams.push((async () => { for (let i = 0; streaming; i++) { results.push(reattach(i)); await new Promise((r) => setTimeout(r, EVERY)) } })())
+streams.push(stream("reattach", (i) => { const x = reattach(i); results.push(x); return x }))
 // (callers that go away: once a second, a router request to `hangs.hang`, which never answers, its caller gone after
 // DROPPED; its actor's watch on its router must interrupt it: deploy-disconnect-interrupted, deploy-disconnect-prompt)
 phase = "reading Golem's components and current deployment"
@@ -436,6 +448,9 @@ console.log(`# deploy-check: the deploy exited ${code} after ${deployEnded - dep
 phase = "after the deploy, ending its streams and checking what they saw"
 await new Promise((r) => setTimeout(r, TAIL))
 streaming = false
+stopStreams()
+// (how often a stream waited at its cap: Golem held that many of its requests at once)
+for (const [name, n] of Object.entries(capped)) console.log(`# deploy-check: the ${name} stream waited at its cap (${STREAM_CAP} requests out) ${n} times`)
 await Promise.all(streams)
 const streamsEnded = Date.now()
 const all = await Promise.all(results)

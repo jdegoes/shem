@@ -1,0 +1,14 @@
+executor creates 3328 distinct agents 3328
+by type: [('ShemHttp', 3326), ('ShemLog', 1), ('ShemOtherLog', 1)]
+distinct by type: [('ShemHttp', 3326), ('ShemLog', 1), ('ShemOtherLog', 1)]
+  ('2027-01-02T06:20', 'ShemHttp') 197
+  ('2027-01-02T06:21', 'ShemHttp') 493
+  ('2027-01-02T06:22', 'ShemHttp') 572
+  ('2027-01-02T06:23', 'ShemHttp') 336
+  ('2027-01-02T06:24', 'ShemHttp') 693
+  ('2027-01-02T06:25', 'ShemHttp') 522
+  ('2027-01-02T06:26', 'ShemHttp') 445
+  ('2027-01-02T06:37', 'ShemHttp') 52
+service-side creates 3328
+by uri: [('service /shem/alarmrun/arg%NA%NB%Nrun%N%NAN%ND/ring', 818), ('service /shem/longturn/arg%NA%NB%Nrun%N%NA%N-deploy-check-N%N%ND/next/receipts/rc-NfNc-bN-Nde-bNee-NfNaN', 812), ('service /shem/longturn/arg%NA%NB%Nrun%N%NA%N-deploy-check-N%N%ND/next/receipts/rc-NfNaN-Naba-NeNa-fN-aNeNaNcN', 811), ('service /shem/otick/arg%NA%NB%Nrun%N%NA%NdN-N%N%ND/count', 809), ('service /shem/hangs/arg%NA%NB%Nrun%N%NAN%ND/hang', 56), ('service /shem/~log/poll-slow-Ns', 10), ('service /shem/desk/arg%NA/quote', 2), ('service /shem/gate/arg%NA%NB%Nrun%N%NAN%ND/parked', 2), ('service /shem/echoer/arg%NA%NB%Nrun%N%NAN%ND/talk', 2), ('service /shem/longturn/arg%NA%NB%Nrun%N%NA%N-deploy-check-N%N%ND/next/receipts', 2), ('service ?', 2), ('service /shem/gate/arg%NA%NB%Nrun%N%NAN%ND/hold', 1), ('service /shem/hangs/arg%NA%NB%Nrun%N%NAN%ND/open', 1)]
+most created agents: [('01a2d50b-7035-7593-84f3-a51e8d1b908f/ShemHttp()[a326547d-1b7b-50b0-988f-d1399a1f1921]', 1), ('01a2d50b-7035-7593-84f3-a51e8d1b908f/ShemHttp()[8fa2ee35-a257-52b2-8f1f-f14d650c96f7]', 1), ('01a2d50b-7035-7593-84f3-a51e8d1b908f/ShemHttp()[ff4a0915-19b4-54f2-acea-6c99b7aa749b]', 1), ('01a2d50b-7035-7593-84f3-a51e8d1b908f/ShemHttp()[c8231c99-7d07-510b-924d-708e615b7c48]', 1), ('01a2d50b-7035-7593-84f3-a51e8d1b908f/ShemHttp()[1748445c-c10d-5f9d-a6c2-e20b44dc0652]', 1)]
