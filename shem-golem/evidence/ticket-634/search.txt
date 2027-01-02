@@ -1,0 +1,38 @@
+# Ticket 634's search for a failure of a listed bound (agent-459, 2027-01-02, main at e25fd62fd).
+# Sources: ~/.shem-test-failures (every folder), code/*/evidence (plain and gzipped), the open tickets,
+# and the 3,509 .log, .out and .log.gz files under ~/.tmp written on 2027-01-02. Each site's own failure
+# words, read at the census's commit (ea9aeafc2), by two passes (the scripts t634-search.sh and
+# t634-search2.sh).
+
+## pass 1: the failure words
+no answer within 60 s of its release
+ms of it
+a fenced call's promise left pending
+the busy agent was not Running within 30 s
+a later call took
+ephemeral invocations still growing 10 s
+the hang is served
+no caller agent was made
+the call did not start
+ms after the deletion, over
+its replay took
+input-read-failed
+
+## pass 2: the failure lines (not ok - <check>) and the rest of the words
+not ok - DR-1
+nor within
+not ok - deploy-existing-unheld
+the running call's worker was not found before the deploy
+the run did not end within
+its replay took
+not ok - timers-pending
+not ok - golem-cancel-running
+not ok - input-read-failed
+not ok - DG10
+not ok - DG7
+not ok - LS-6
+
+## pass 2's hits, all (none a failure of a listed bound)
+/Users/john/.tmp/agent-459/wt-600/code/shem-golem/evidence/clock-405/os-plant.txt.gz:176:not ok - DR-10 a worker stopped with a read of its call's inbox under way, the call fenced and its time up meanwhile, hears interruption: The operation was aborted due to timeout; the call's lines in its pool in
+/Users/john/.tmp/agent-459/wt-600/code/shem-golem/evidence/clock-405/os-plant.txt.gz:177:not ok - DR-12 a caller's slot is freed only once both its reader and its writer have released it, and is not held again: The operation was aborted due to timeout
+/Users/john/.tmp/agent-459/wt-600/code/shem-golem/evidence/ticket-628/census.txt:225:scripts/rerun-once.mjs:157 | SUSPECT | unsure, DEADLINE. After the end is read, the worker's invocation must finish within FINISH_WITHIN = 5 s (normally about 24 ms). Under load, Golem finishing the invocation can t

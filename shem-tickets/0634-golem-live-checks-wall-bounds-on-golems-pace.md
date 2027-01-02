@@ -50,7 +50,32 @@ agents' progress (`untilOwn`, `ownSignal`), or make it a hang guard
 where the claim is not about speed. One seen failing before then gets
 its part at once.
 
+## No failure seen (2027-01-02)
+
+None of the bounds listed above has failed in what was searched, so
+none is fixed yet, by decision 1426. The ticket stays open as the list.
+
+- **Where:** every folder of `~/.shem-test-failures`, every evidence
+  folder in the repository (plain and gzipped), the open tickets, and
+  the 3,509 logs written under `~/.tmp` on 2027-01-02.
+- **What:** each site's own failure words, read at the census's commit
+  (ea9aeafc2), and its check's `not ok` line. The patterns and hits
+  are in `code/shem-golem/evidence/ticket-634/search.txt`.
+- **Hits:** every hit was elsewhere. `not ok - DR-1` matched only DR-10
+  and DR-12, in clock-405's planted-mutant runs. The one nearby live
+  failure, `deploy-disconnect-prompt` (`evidence/final/`), is deploy-
+  check's `PROMPT` bound (1,000 ms), not the `EXISTING` bound (1,500 ms)
+  listed here. No `deploy-existing-unheld`, rerun-once "nor within",
+  LS-6, old-agents, router-checks, cancel, DG7, DG10, http-receipts,
+  pool-inbox-deleted, timers-pending or input-read-failed failure was
+  found.
+
+When one fails, it gets its part here, as the plan says, judged by its
+agents' progress or as a bound net of creation (ticket 494).
+
 ## Log
 
 - 2027-01-02: filed by agent-aaa7914e7a311b36e from ticket 628's
   census.
+- 2027-01-02: agent-459: searched for a failure of each listed bound;
+  none found, so none fixed. The ticket stays open as the list.
