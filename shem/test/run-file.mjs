@@ -219,6 +219,9 @@ const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports, cache }
     read()
     closed = true
     closeSync(into)
+    // (the hook says the file was finished, the latch test/hang-race-check.mjs's other file holds on, so the runner
+    // is still running when a wait left running would look: ticket 583)
+    if (holdWaitForTesting !== undefined) appendFileSync(holdWaitForTesting, `finished ${name}\n`)
     const seconds = (Date.now() - started) / 1000
     const silent = Math.max(longest, Date.now() - heard) / 1000
     let own = 0

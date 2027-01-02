@@ -3,10 +3,14 @@
 // died with `EBADF: bad file descriptor, read` and every other file's verdict was lost (Cluster's npm test, 2026-12-25
 // on main's base and 2026-12-31 in ticket 455's confirmation, pre-read judged hung at 14.5 s), or, the descriptor
 // reused, it read another file's output without an error. A toy suite: one file, silent past a 500 ms deadline, that
-// ends on the runner's SIGUSR2 with no report (its hang-report listener removed), and one that runs on 2 s, so the
-// runner stays. The runner's hook `SHEM_RUN_HOLD_WAIT_FOR_TESTING` holds the wait's looks until the file has been
-// finished, so the order the race needs is forced, not hoped for, and says each look after and each read of a closed
-// output (which a reused descriptor can make silent):
+// ends on the runner's SIGUSR2 with no report (its hang-report listener removed), and one that runs on until the toy
+// has been finished, so the runner stays. The runner's hook `SHEM_RUN_HOLD_WAIT_FOR_TESTING` holds the wait's looks
+// until the file has been finished, says when a file is, and says each look after and each read of a closed output
+// (which a reused descriptor can make silent). So the order the race needs is forced, not hoped for: the other file
+// ends only once the toy's finish is said, and then past one period of the wait's looks, so a wait left running has
+// looked before the runner sees the other file end (Node runs due timers in the order they fall due). Before ticket
+// 583 the other file ran a fixed 2 s: a hang judged after it (the deadline stretched by load) came with the runner
+// ending, no look after, and `unguarded` went uncaught:
 // - HR-1 the file is reported hung in the run's own words, the runner surviving, and its output is never read once
 //   closed;
 // - HR-2 the wait ends with the file: it takes no look after the file was finished.
@@ -27,9 +31,17 @@ console.log("# toy: silent from here")
 setInterval(() => {}, 1000)
 `
 // (a second file, running on after the toy ends, as a suite's other files do: the runner stays, and a wait left
-// running looks again. It speaks every 100 ms, under the 500 ms deadline, and passes after 2 s)
-const other = `const t = setInterval(() => console.log("# other: on"), 100)
-setTimeout(() => { clearInterval(t); console.log("ok - OTHER the other file passes") }, 2000)
+// running looks again. It speaks every 100 ms, under the 500 ms deadline; once the hook says the toy was finished, it
+// passes a wait's period later and a millisecond, so the runner's next look of a wait left running falls due before
+// the runner's tick that can see it end: ticket 583)
+const WAIT_PERIOD = 100
+const other = (looks) => `import { existsSync, readFileSync } from "node:fs"
+const t = setInterval(() => console.log("# other: on"), 100)
+const latch = setInterval(() => {
+  if (!existsSync(${JSON.stringify(looks)}) || !readFileSync(${JSON.stringify(looks)}, "utf8").split("\\n").includes("finished toy")) return
+  clearInterval(latch)
+  setTimeout(() => { clearInterval(t); console.log("ok - OTHER the other file passes") }, ${WAIT_PERIOD + 1})
+}, 10)
 `
 
 /** The toy suite run by the runner in `runnerDir`: its exit, its output, and the looks its wait took after finish. */
@@ -41,7 +53,7 @@ const run = async (runnerDir) => {
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "hang-race-toy", type: "module" }))
     writeFileSync(join(root, "test", "manifest.json"), JSON.stringify({ test: { toy: { oks: 1, wall: 1, cpu: 0.1, kind: "timer", deadline: 60 }, other: { oks: 1, wall: 2, cpu: 0.1, kind: "timer", deadline: 60 } } }))
     writeFileSync(join(root, "test", "toy.mjs"), toy)
-    writeFileSync(join(root, "test", "other.mjs"), other)
+    writeFileSync(join(root, "test", "other.mjs"), other(looks))
     writeFileSync(join(root, "test", "run.mjs"), `import { runSuite } from ${JSON.stringify(join(runnerDir, "run-file.mjs"))}
 await runSuite({ root: ${JSON.stringify(root)}, suite: "test", steps: [{ name: "toy", file: "test/toy.mjs" }, { name: "other", file: "test/other.mjs" }] })
 `)
@@ -77,6 +89,9 @@ for (const { id, what, wrong } of await cases(here)) say(`${id} ${what}`, wrong)
 
 if (process.argv[2] === "--mutants") {
   const CLEAR = "    clearInterval(tick)\n    clearInterval(wait)\n", GUARD = "    if (closed) return\n"
+  // (the other file's latch waits out one period of the wait's looks: a runner whose wait looks at another period is a
+  // harness error here, not a mutant let through)
+  if (!readFileSync(join(here, "run-file.mjs"), "utf8").includes(`    }, ${WAIT_PERIOD})\n  }, 250)\n`)) { say("mutants", [`HARNESS: the runner's wait no longer looks every ${WAIT_PERIOD} ms`]); process.exit(2) }
   const MUTANTS = {
     "clear-dropped": { edits: [[CLEAR, "    clearInterval(tick)\n"]], fails: ["HR-2"] },
     "unguarded": { edits: [[CLEAR, "    clearInterval(tick)\n"], [GUARD, ""]], fails: ["HR-1", "HR-2"] },
