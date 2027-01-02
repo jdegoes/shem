@@ -517,3 +517,22 @@ or not (a liveness failure).
   probe but was not in the manifest's liveness phase, and SQ4's rows
   did not include `liveness-phase-check.mjs`. It is now marked, and
   LP1 and its two mutants pass.
+- 2027-01-01: agent-459: store-busy SB-4's Stalled half is fixed: the
+  check was wrong. It judged the refusal of the write of no shard by
+  the wall clock, at most the lease plus 100 ms from the lock being
+  taken. The store looks again every `BUSY_PAUSE` (2 ms) and refuses
+  the write at its first look past the lease, so a later refusal is
+  the process's turns coming late, not the write waiting on. The claim
+  is now judged by the event loop: not before the lease, by the clock
+  (kept), and no longer, by at most two of a 10 ms interval's turns
+  running past the lease while the write still waited. A write waiting
+  on past its lease lets turn after turn run.
+  - Fail-first (`/Users/john/.tmp/agent-459/t457sb/ff2/`): the test
+    process was stopped once, for 600 ms from 150 ms before the lease
+    (SIGSTOP, SIGCONT). The old check failed 3 of 3 in the suite's
+    words ("refused 6266 ms after the lock was taken, not at the
+    lease", 6274, 6125); the new one passed 3 of 3. A duty cycle of 90
+    ms in each 100 passed both, under the old 100 ms.
+  - New mutant `stall-late` (`store-busy-mutants.mjs`): the write of no
+    shard refused 300 ms past its lease. It fails exactly SB-4 ("turns
+    of the event loop ran past the lease").

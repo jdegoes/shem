@@ -170,8 +170,16 @@ const sb4 = check("SB-4 a fenced write behind another process's lock held past t
   const released = yield* holder(file, LEASE + 3_000)
   const held = performance.now()
   const loop = ticking()
-  // (a write of no shard first, so the fenced writes wait behind it, never tried while the lock is held)
-  const plain = Effect.runFork(store.save("sb4/plain", "p"))
+  // (the event loop's turns, each timed: how many ran past the write of no shard's lease while it still waited, ticket
+  // 457, where a wall bound of the lease and 100 ms failed a starved process whose turns came late, not many)
+  const turns: Array<number> = []
+  const turning = setInterval(() => { turns.push(performance.now()) }, 10)
+  // (a write of no shard first, so the fenced writes wait behind it, never tried while the lock is held; the time it was
+  // answered kept)
+  let answeredAt = Infinity
+  const plain = Effect.runFork(store.save("sb4/plain", "p").pipe(Effect.onExit(() => Effect.sync(() => { answeredAt = performance.now() }))))
+  // (it was asked by now: its lease is counted from then or before)
+  const askedBy = performance.now()
   const writes = [fenced.save("sb4/x", "2"), fenced.remove!("sb4/x"), fenced.save("sb4/y", "3")].map((w) => Effect.runFork(w))
   assert.equal(store.load("sb4/x"), undefined, "the control: the store reads its waiting writes")
   const exits = yield* Fiber.awaitAll(writes)
@@ -190,7 +198,13 @@ const sb4 = check("SB-4 a fenced write behind another process's lock held past t
   const stalled = yield* Fiber.await(plain)
   const stalledAt = performance.now() - held
   assert.ok(Exit.isFailure(stalled) && Cause.squash(stalled.cause) instanceof ShemCluster.Stalled, `a write of no shard waiting past the lease ended ${String(stalled)}, not refused as stalled`)
-  assert.ok(stalledAt >= LEASE - 50 && stalledAt <= LEASE + 100, `the write of no shard was refused ${Math.round(stalledAt)} ms after the lock was taken, not at the lease (${LEASE} ms)`)
+  clearInterval(turning)
+  // (not before the lease, by the clock; no longer, by the event loop: the store looks again every BUSY_PAUSE (2 ms), so
+  // its first look past the lease refuses the write before a second 10 ms turn runs, however late a loaded process's
+  // turns come. A write waiting on past its lease lets turn after turn run)
+  const past = turns.filter((t) => t >= askedBy + LEASE && t < answeredAt).length
+  assert.ok(stalledAt >= LEASE - 50, `the write of no shard was refused ${Math.round(stalledAt)} ms after the lock was taken, before the lease (${LEASE} ms)`)
+  assert.ok(past <= 2, `the write of no shard was refused ${Math.round(answeredAt - held)} ms after the lock was taken, not at the lease (${LEASE} ms): ${past} turns of the event loop ran past the lease while it waited`)
   assert.equal(store.load("sb4/plain"), undefined, "the store reads a refused write")
   const gap = loop.stop()
   yield* released
