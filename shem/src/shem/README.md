@@ -3865,10 +3865,12 @@ shem skill --path                              # the skill for coding agents' fo
   - **Modes** shows the mode the actor is in, lit, with any mode within
     it. `v` shows the same as a list, for a screen reader.
   - **Timers** lists the actor's scheduled wires by due time, a late
-    one flagged. A call triggered at a time (`shem trigger --at`) has a
-    Cancel, disabled with its reason until ticket 216 (`shem timers
-    cancel` does it now). A `Timer.Sleep` has no timer to cancel, so it
-    has no Cancel.
+    one flagged. DUE is the time of day for today, else the date and
+    minute, with the full timestamp as its title (ticket 521). A call
+    triggered at a time (`shem trigger --at`) has a Cancel, disabled
+    with its reason until ticket 216 (`shem timers cancel` does it
+    now). A `Timer.Sleep` has no timer to cancel, so it reads
+    "can't cancel", with the reason as its title.
   - **Outbox** lists the sends stored and not delivered.
   - **Graph** lists the actor's neighbours now: the calls it holds, the
     callers it serves and its outbox targets. Enter opens an actor one.

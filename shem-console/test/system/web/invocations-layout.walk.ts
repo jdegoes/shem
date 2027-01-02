@@ -76,6 +76,7 @@ describe("the Invocations tab's layout (ticket 497)", () => {
         if (at.overlap.length > 0) failed.push(`${when}: cards overlap: ${at.overlap.join("; ")}`)
         if (at.overflow.length > 0) failed.push(`${when}: runs outside its card: ${at.overflow.slice(0, 5).join("; ")}`)
         if (at.clash.length > 0) failed.push(`${when}: a key with two owners: ${at.clash.join("; ")}`)
+        if (at.toggles.length > 0) failed.push(`${when}: a toggle reads as disabled: ${at.toggles.join("; ")}`)
       }
       gather(`at ${size.width}`, await layoutOf(walk, TAB))
       // (Enter opens the invocation at the cursor: its first step is in view, above the footer, and focused)

@@ -130,7 +130,7 @@ export const copy = {
       cancel: "Cancel",
       cancelOff: "off: cancelling a timer from the console lands with #216 (shem timers cancel does it now)",
       cancelOffShort: "off · #216",
-      cannot: "no Cancel",
+      cannot: "can't cancel",
       cannotWhy: "A Timer.Sleep, or a wire it schedules itself, has no timer to cancel: only a call triggered at a time does.",
       cluster: "Cluster's inspect carries no timers yet (#263): this list is empty there whatever is set. shem calls --kind timed lists them."
     },

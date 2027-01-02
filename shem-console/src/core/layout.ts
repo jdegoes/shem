@@ -72,6 +72,15 @@ export const timeOf = (at: string): string => {
   return Number.isNaN(d.getTime()) ? at : d.toISOString().slice(11, 23)
 }
 
+/** A time that may be far off (a timer's due time, ticket 521): its time of day (`timeOf`) on the day of `now`, else
+ *  its date and minute, `YYYY-MM-DD HH:MM`, in UTC. A host shows the full timestamp beside it (a title). */
+export const whenOf = (at: string, now: number): string => {
+  const d = new Date(at)
+  if (Number.isNaN(d.getTime())) return at
+  const iso = d.toISOString()
+  return iso.slice(0, 10) === new Date(now).toISOString().slice(0, 10) ? timeOf(at) : `${iso.slice(0, 10)} ${iso.slice(11, 16)}`
+}
+
 /** The natural widths of the tail's columns: TIME, ACTOR, WIRE, METHOD, HANDLE, END. */
 export const EVENT_WANTS = [12, 34, 7, 14, 14, 14] as const
 export const eventCells = (e: ShemEvent): ReadonlyArray<string> =>

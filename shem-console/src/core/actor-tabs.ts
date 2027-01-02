@@ -31,6 +31,7 @@ import { ActorDetail, PERMISSION_KINDS, type PermissionKind, Permissions, ShemEr
 import { offered, same, Shown } from "./hints.ts"
 import { traitsOf } from "./cost.ts"
 import { actorOf, type Column, fitTable, type Fitted } from "./invocations.ts"
+import { whenOf } from "./layout.ts"
 import { Provider } from "./live.ts"
 import { OVERDUE_MARGIN, outboxOf, requestsOf, servingOf, timerItem, timersOf } from "./trouble.ts"
 
@@ -372,7 +373,7 @@ const TIMER_COLUMNS = (L: ReadonlyArray<string>): ReadonlyArray<Column> => [
   { id: "timer", label: L[2] ?? "", drop: null, wraps: true }, { id: "late", label: L[3] ?? "", drop: 1 },
   { id: "cancel", label: L[4] ?? "", drop: null, want: CANCEL_CELLS }
 ]
-/** The cells a timer's Cancel button, or its "no Cancel", takes. */
+/** The cells a timer's Cancel button, or its "can't cancel", takes. */
 export const CANCEL_CELLS = 12
 const OUTBOX_COLUMNS = (L: ReadonlyArray<string>): ReadonlyArray<Column> => [{ id: "to", label: L[0] ?? "", drop: null, wraps: true }, { id: "wire", label: L[1] ?? "", drop: null }]
 const GRAPH_COLUMNS = (L: ReadonlyArray<string>): ReadonlyArray<Column> =>
@@ -414,7 +415,7 @@ export const staticGraphOf = (type: string, reading: GraphReading | undefined): 
 export type TabScreen =
   | { readonly _tag: "Modes"; readonly degraded: ReadonlyArray<string>; readonly view: "chart" | "list"; readonly toggle: { readonly chart: string; readonly list: string }
       readonly nodes: ReadonlyArray<ModeNode & { readonly focused: boolean }>; readonly path: { readonly caption: string; readonly rows: ReadonlyArray<{ readonly mode: string; readonly when: string }> }; readonly empty: string | null }
-  | { readonly _tag: "Timers"; readonly degraded: ReadonlyArray<string>; readonly table: Fitted<Row & { readonly cancel: "off" | "none"; readonly late: boolean }>
+  | { readonly _tag: "Timers"; readonly degraded: ReadonlyArray<string>; readonly table: Fitted<Row & { readonly cancel: "off" | "none"; readonly late: boolean; readonly due: string }>
       readonly cancel: { readonly label: string; readonly off: string; readonly cannot: string; readonly cannotWhy: string }; readonly empty: string | null }
   | { readonly _tag: "Outbox"; readonly degraded: ReadonlyArray<string>; readonly table: Fitted<Row>; readonly empty: string | null }
   | { readonly _tag: "Graph"; readonly degraded: ReadonlyArray<string>; readonly self: string; readonly table: Fitted<Row & { readonly opens: boolean }>; readonly empty: string | null
@@ -449,7 +450,7 @@ export const tabScreenOf = (p: Pick<ActorTabsProps, "tab" | "type" | "key" | "de
       return {
         _tag: "Timers", note, degraded: traitsOf(p.provider).inspectsTimers ? [] : [T.timers.cluster],
         table: fitTable(TIMER_COLUMNS(T.timers.columns), rows.map((t, i) => ({
-          id: t.id, index: i, cells: [t.due, t.what, t.timer ?? "", t.lateMs === null ? "" : copy.actor.late(t.lateMs), ""], focused: model.cursor === i,
+          id: t.id, index: i, cells: [whenOf(t.due, p.now), t.what, t.timer ?? "", t.lateMs === null ? "" : copy.actor.late(t.lateMs), ""], due: t.due, focused: model.cursor === i,
           cancel: t.timer === null ? "none" as const : "off" as const, late: t.lateMs !== null
         })), model.card),
         cancel: { label: T.timers.cancel, off: T.timers.cancelOff, cannot: T.timers.cannot, cannotWhy: T.timers.cannotWhy },

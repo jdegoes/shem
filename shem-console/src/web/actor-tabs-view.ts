@@ -48,7 +48,8 @@ export const WebActorTabs = Html.component(ActorTabsLogic, { message: WebTabsMes
     switch (s._tag) {
       case "Modes": {
         const seg = (on: boolean, list: boolean) => {
-          const b = h.button.attrs({ type: "button", "aria-pressed": on ? "true" : "false", ...(on ? { disabled: "" } : {}) }).class(on && "on")
+          // (ticket 521: the shared toggle, `.btn` as Invocations' is, its selected one drawn by the shared style)
+          const b = h.button.attrs({ type: "button", "aria-pressed": on ? "true" : "false", ...(on ? { disabled: "" } : {}) }).class("btn", "sm", on && "on")
           return (on ? b : b.on("click", ActorTabsMessage.ToggledView())).children(list ? s.toggle.list : s.toggle.chart)
         }
         const body = s.empty !== null ? empty(s.empty)
@@ -68,7 +69,9 @@ export const WebActorTabs = Html.component(ActorTabsLogic, { message: WebTabsMes
         return section.children(...probes, degraded, note, h.div.class("cards").children(h.div.key("timers").class("frame-card").children(headOf(copy.tabs.timers),
           s.empty !== null ? empty(s.empty) : hidden(t),
           s.empty !== null ? null : h.table.attrs({ "aria-label": copy.tabs.timers }).class("grid").children(cols(t), heads(t),
-            h.tbody(t.rows.map((r) => row(r).class(r.late && "t-gold").children(r.cells.map((c, j) => t.heads[j]!.id !== "cancel" ? cell(t, j, c)
+            // (ticket 521: DUE formatted, its full timestamp the cell's title)
+            h.tbody(t.rows.map((r) => row(r).class(r.late && "t-gold").children(r.cells.map((c, j) => t.heads[j]!.id === "due" ? cell(t, j, c).attr("title", r.due)
+              : t.heads[j]!.id !== "cancel" ? cell(t, j, c)
               : h.td.key("cancel").class("right").children(r.cancel === "off"
                 ? h.button.attrs({ type: "button", disabled: "", "aria-disabled": "true", title: s.cancel.off, "data-action": "cancel-timer" }).class("btn", "sm", "danger").children(s.cancel.label, " ", h.kbd(copy.keyActs.cancel))
                 : h.span.attr("title", s.cancel.cannotWhy).class("muted").children(s.cancel.cannot))))))))))

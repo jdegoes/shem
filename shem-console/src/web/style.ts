@@ -377,6 +377,9 @@ dialog.dlg::backdrop { background: rgb(0 0 0 / 55%); }
 .dlg-acts { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
 .dlg-acts .keys { gap: var(--space-6); ${type("chip")} }
 .btn[disabled] { color: ${v("muted")}; cursor: default; opacity: 0.7; }
+/* (ticket 521, the shared toggle style: a selected toggle, pressed and so often disabled, reads as chosen, filled and
+   in the text's own colour, wherever it is; ticket 458 did this for Invocations' alone) */
+button[aria-pressed=true], button[aria-pressed=true][disabled], .btn[aria-pressed=true][disabled] { border-color: ${v("clay")}; background: ${v("clayFill")}; color: ${v("text")}; opacity: 1; }
 .btn.primary.danger { background: ${v("rose")}; border-color: ${v("rose")}; color: ${v("bg")}; }
 /* the Invocations tab (ticket 206): its cards, the sequence's lanes, the times' bars (a class per 2 %, no inline style) */
 .invocations { display: flex; flex-direction: column; gap: var(--space-6); }
@@ -403,7 +406,6 @@ ${Array.from({ length: WANT_MOST }, (_, i) => i + 1).map((n) => `.invocations co
 .detailtab .placeholder.t-gold { color: ${v("gold")}; } .detailtab .placeholder.t-rose { color: ${v("rose")}; }
 .detailtab .frame-head .grow { flex: 1; }
 .detailtab .seg { display: inline-flex; gap: var(--space-2); }
-.detailtab .seg .on { border-color: ${v("clay")}; }
 .detailtab table.grid { table-layout: fixed; }
 .detailtab table.grid td { max-width: none; }
 .detailtab table.grid td.wrap { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; padding-top: var(--space-3); padding-bottom: var(--space-3); height: auto; }
@@ -435,8 +437,6 @@ ${Array.from({ length: 51 }, (_, i) => i * 2).map((p) => `.detailtab .sp-${p} { 
 .invocations .frame-head { display: flex; align-items: center; gap: var(--space-2) var(--space-5); flex-wrap: wrap; }
 .invocations .frame-head .grow { flex: 1; }
 .invocations .seg { display: inline-flex; gap: var(--space-2); }
-/* (the one shown is pressed, so disabled, yet reads as chosen: filled, in the text's own colour, ticket 458) */
-.invocations .seg .btn.on, .invocations .seg .btn.on[disabled] { border-color: ${v("clay")}; background: ${v("clayFill")}; color: ${v("text")}; opacity: 1; }
 .invocations tr.rowlink { cursor: pointer; }
 .invocations tr.picked td { color: ${v("text")}; }
 .invocations tr.dashed td { border-top: 1px dashed ${v("line2")}; }

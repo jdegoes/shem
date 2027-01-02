@@ -5,8 +5,10 @@ import type { Walk } from "./walk.ts"
 /** What the section `sel` draws cut, overlapping or overflowing, and the keys shown on screen with more than one owner
  *  (ticket 497): a header or cell of its tables, or a button in them, whose content runs past it, or a header whose
  *  text runs past its box (439's measure); two of its `.frame-card`s that overlap, or anything in one drawn outside
- *  it; and a key (a `kbd` in a button, a link or a footer hint) that does two different things. */
-export const layoutOf = (walk: Walk, sel: string) => walk.page.evaluate((sel) => {
+ *  it; a key (a `kbd` in a button, a link or a footer hint) that does two different things; and (ticket 521) a selected
+ *  toggle that reads as disabled (`toggleFitOf`). */
+export const layoutOf = async (walk: Walk, sel: string) => ({ ...await boxesOf(walk, sel), toggles: await toggleFitOf(walk, sel, false) })
+const boxesOf = (walk: Walk, sel: string) => walk.page.evaluate((sel) => {
   const section = document.querySelector(sel)!
   const drawn = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden" }
   const say = (el: Element) => `${el.tagName.toLowerCase()} "${(el.textContent ?? "").trim().slice(0, 40)}"`
@@ -109,10 +111,19 @@ export const answerFitOf = (walk: Walk, key: string) => walk.page.evaluate((key)
   return lines.filter((l) => l.includes(key)).map((l) => `the answer holds the key: "${l}"`)
 }, key)
 
-/** Item 7: the selected toggle's text contrast against what is under it at least the unselected one's. */
-export const toggleFitOf = (walk: Walk, sel: string) => walk.page.evaluate((sel) => {
-  const on = document.querySelector(`${sel} .seg button[aria-pressed="true"]`), off = document.querySelector(`${sel} .seg button[aria-pressed="false"]`)
-  if (on === null || off === null) return [`no pressed and unpressed toggle in ${sel}`]
+/** The least text contrast a selected toggle keeps (WCAG AA for normal text), ticket 521. */
+export const TOGGLE_CONTRAST = 4.5
+/**
+ * Item 7, for every toggle (ticket 521): each selected toggle (`button[aria-pressed="true"]`) in `sel` has text
+ * contrast against what is under it at least the unselected toggle's beside it (in the same parent), and at least
+ * `TOGGLE_CONTRAST`, so none reads as disabled. `need`: whether `sel` must have a toggle pair to judge (item 7's
+ * Sequence toggle); without it, a section with no toggle passes.
+ */
+export const toggleFitOf = (walk: Walk, sel: string, need = true) => walk.page.evaluate(([sel, need, least]) => {
+  const drawn = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden" }
+  const pressed = [...document.querySelectorAll(`${sel} button[aria-pressed="true"]`)].filter(drawn)
+  const pairs = pressed.map((on) => [on, [...(on.parentElement?.children ?? [])].find((b) => b.matches('button[aria-pressed="false"]') && drawn(b)) ?? null] as const)
+  if (need && !pairs.some(([, off]) => off !== null)) return [`no pressed and unpressed toggle in ${sel}`]
   const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!
   const rgba = (css: string) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = "#000"; ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0]!, d[1]!, d[2]!, d[3]! / 255] as const }
   const over = (top: readonly [number, number, number, number], under: readonly [number, number, number]) =>
@@ -134,9 +145,15 @@ export const toggleFitOf = (walk: Walk, sel: string) => walk.page.evaluate((sel)
     const [a, b] = [lum(text), lum(bg)].sort((x, y) => y - x)
     return (a! + 0.05) / (b! + 0.05)
   }
-  const c1 = contrast(on), c0 = contrast(off)
-  return c1 + 0.01 >= c0 ? [] : [`the selected toggle "${on.textContent}" reads paler than "${off.textContent}": contrast ${c1.toFixed(2)} against ${c0.toFixed(2)}`]
-}, sel)
+  return pairs.flatMap(([on, off]) => {
+    const c1 = contrast(on), c0 = off === null ? 0 : contrast(off)
+    const name = (on.textContent ?? "").trim()
+    return [
+      ...(off !== null && c1 + 0.01 < c0 ? [`the selected toggle "${name}" reads paler than "${(off.textContent ?? "").trim()}": contrast ${c1.toFixed(2)} against ${c0.toFixed(2)}`] : []),
+      ...(c1 + 0.01 < least ? [`the selected toggle "${name}" reads as disabled: contrast ${c1.toFixed(2)}, under ${least}`] : [])
+    ]
+  })
+}, [sel, need, TOGGLE_CONTRAST] as const)
 
 /** Item 8: in each card head of `sel` whose title wraps, the caption starts below the title, and no title is cut. */
 export const captionFitOf = (walk: Walk, sel: string) => walk.page.evaluate((sel) => {

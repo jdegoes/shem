@@ -1210,9 +1210,11 @@ shem calls order 'arg:{"id":"o-48213"}' --kind timed --json
 
 - **Modes** (`3`) shows the mode the actor is in, and any mode within
   it. Press `v` to read it as a list.
-- **Timers** (`5`) lists its timers by due time. A call triggered at a
-  time has a Cancel, disabled for now with the reason; `shem timers
-  cancel` cancels it. A `Timer.Sleep` can't be cancelled.
+- **Timers** (`5`) lists its timers by due time: the time of day for
+  one due today, else the date and minute. Hover a due time for the
+  full timestamp. A call triggered at a time has a Cancel, disabled
+  for now with the reason; `shem timers cancel` cancels it. A
+  `Timer.Sleep` reads "can't cancel".
 - **Outbox** (`6`) lists the sends not yet delivered.
 - **Graph** (`7`) lists its neighbours: the calls it holds, the callers
   it serves and where its outbox sends. Enter opens an actor. Beside

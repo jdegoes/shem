@@ -5,7 +5,9 @@
 // Timer.Sleep's, a send undelivered, a call held and one served; and a `support` harness with a prompt running.
 //
 // Through every tab (3, 5, 6, 7, 8): at 1280x800 with the actor list open and at 760x900, each tab passes ticket 497's
-// layout checks (nothing cut, no card over another or spilling out, one owner a key shown). Timers' Cancel is
+// layout checks (nothing cut, no card over another or spilling out, one owner a key shown, no selected toggle reading
+// as disabled: ticket 521, with a planted pale toggle caught). Timers' DUE is formatted with the full timestamp in
+// its title, a Timer.Sleep reads "can't cancel" (ticket 521), and its Cancel is
 // disabled with its reason (#216), its footer `x` too; `v` on Modes shows the path as a list, read through the
 // accessibility tree as a screen reader would; Enter on Graph opens the neighbour; on Agent, the budget draws a bar
 // per running prompt (ticket 551), and `x` opens the Interrupt dialog naming the prompts, their spend in its SPEND row
@@ -93,7 +95,8 @@ const failuresOf = async (walk: Walk, when: string) => {
     ...(at.cut.length > 0 ? [`${when}: cut: ${at.cut.join("; ")}`] : []),
     ...(at.overlap.length > 0 ? [`${when}: cards overlap: ${at.overlap.join("; ")}`] : []),
     ...(at.overflow.length > 0 ? [`${when}: runs outside its card: ${at.overflow.slice(0, 5).join("; ")}`] : []),
-    ...(at.clash.length > 0 ? [`${when}: a key with two owners: ${at.clash.join("; ")}`] : [])
+    ...(at.clash.length > 0 ? [`${when}: a key with two owners: ${at.clash.join("; ")}`] : []),
+    ...(at.toggles.length > 0 ? [`${when}: a toggle reads as disabled: ${at.toggles.join("; ")}`] : [])
   ]
 }
 
@@ -119,6 +122,15 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs, keyboard onl
           assert.isTrue(await cancel.isDisabled())
           assert.strictEqual(await cancel.getAttribute("title"), T.timers.cancelOff)
           assert.strictEqual(await walk.page.locator(`${TAB} [title="${T.timers.cannotWhy}"]`).count(), 1, "the Timer.Sleep says it cannot be cancelled")
+          // (ticket 521: no cell shows a raw ISO timestamp, DUE holds the full one in its title, and the Sleep reads
+          //  "can't cancel"; gathered with the layout's failures, so one run says each)
+          const cells = await walk.page.locator(`${TAB} table td`).allTextContents()
+          const raw = cells.filter((c) => /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(c))
+          if (raw.length > 0) failed.push(`at ${size.width}, timers: a raw ISO timestamp shown: ${raw.join("; ")}`)
+          const titled = await walk.page.locator(`${TAB} td[title="${LATER}"]`).count()
+          if (titled !== 2) failed.push(`at ${size.width}, timers: ${titled} of 2 DUE cells have the full timestamp as their title`)
+          const sleep = (await walk.page.locator(`${TAB} [title="${T.timers.cannotWhy}"]`).textContent())?.trim()
+          if (sleep !== "can't cancel") failed.push(`at ${size.width}, timers: the Timer.Sleep reads "${sleep}", not "can't cancel"`)
           const off = walk.page.locator('footer.statusbar [data-off="x"]')
           assert.strictEqual(await off.getAttribute("title"), T.timers.cancelOff)
           await walk.press("x")
@@ -146,6 +158,11 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs, keyboard onl
           assert.deepStrictEqual(items.map((i) => i.replace(/\s+/g, " ").trim()), [`checking-out ${T.modes.now(turn)}`, `${T.modes.nested} checking-out: awaiting-payment ${T.modes.now(turn)}`])
           failed.push(...await failuresOf(walk, `at ${size.width}, the modes list`))
           await walk.press("v")
+          // (ticket 521, planted: a selected toggle styled pale must fail the toggle check, so it is no vacuous pass)
+          await walk.page.addStyleTag({ content: `${TAB} button[aria-pressed="true"] { color: rgb(128 128 128 / 40%) !important; }` })
+          const planted = (await layoutOf(walk, TAB)).toggles
+          assert.isAbove(planted.length, 0, "a pale selected toggle is caught")
+          await walk.page.evaluate(() => document.querySelectorAll("head style").forEach((st) => { if (st.textContent?.includes("40%) !important")) st.remove() }))
         }
       }
       // (Enter on Graph's first neighbour, the counter it calls, opens it)

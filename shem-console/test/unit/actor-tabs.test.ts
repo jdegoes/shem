@@ -89,6 +89,16 @@ describe("Timers (guide §4.5, C9)", () => {
     const t = tabScreenOf(props("timers", order(), { provider: "effect-cluster" }), { cursor: 0, view: "chart", open: null, note: null })
     assert.deepStrictEqual(t._tag === "Timers" && [t.degraded, t.empty], [[T.timers.cluster], T.timers.none])
   })
+  // (ticket 521: DUE through the formatter, never raw ISO, the full timestamp kept for the title; "can't cancel")
+  it("DUE is formatted: its time of day today, its date and minute on another day; the full timestamp kept", () => {
+    const far = order({ timers: [{ at: "2099-01-01T00:00:00.000Z", wire: "invoke", method: "put", timer: "t-far" }, ...d.timers] })
+    const t = tabScreenOf(props("timers", far), { cursor: 0, view: "chart", open: null, note: null })
+    if (t._tag !== "Timers") return assert.fail(t._tag)
+    assert.deepStrictEqual(t.table.rows.map((r) => r.cells[0]), ["2099-01-01 00:00", "09:50:00.000", "10:01:00.000"])
+    assert.deepStrictEqual(t.table.rows.map((r) => (r as { due?: string }).due), ["2099-01-01T00:00:00.000Z", iso(NOW - 10 * 60_000), iso(NOW + 60_000)])
+    assert.isFalse(t.table.rows.some((r) => r.cells.some((c) => /\d{4}-\d{2}-\d{2}T/.test(c))), "no raw ISO in a cell")
+    assert.strictEqual(t.cancel.cannot, "can't cancel")
+  })
   it("the footer: x shown disabled with its reason, #216", () => {
     assert.deepStrictEqual(tabHints("timers", { rows: 2 }, []), [["j k", "move"], ["x", "cancel"]])
     assert.deepStrictEqual(TAB_OFF_HINTS.timers.x, { short: T.timers.cancelOffShort, why: T.timers.cancelOff })
