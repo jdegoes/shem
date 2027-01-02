@@ -160,6 +160,14 @@ export const ownSignal = (bound, own) => {
   c.signal.addEventListener("abort", cancel, { once: true })
   return c.signal
 }
+/** `answer` (a promise of an answer), or `{ status: 0, text }` saying none came once `own`'s agents have logged
+ *  nothing for `bound` ms (`ownDeadline`, decision 1089): a wait for an answer judged by the progress of the agents
+ *  that make it, not by the wall (ticket 566: DR-10's waiter, replayed under load, answered 14 s after its resume,
+ *  logging all along, past a fixed 5 s). */
+export const answerOwn = (answer, bound, own) => new Promise((resolve) => {
+  const cancel = ownDeadline(bound, own, (said) => resolve({ status: 0, text: `no answer within ${bound} ms of the last progress of its own agents (${said})` }))
+  answer.then((a) => { cancel(); resolve(a) }, (e) => { cancel(); resolve({ status: 0, text: String(e) }) })
+})
 /** A line `# <check>: <n> creations of its own agents answered, the last in <ms> ms` each time Golem answers one more
  *  of `own`'s creations (polled every `every` ms), so that a check waiting on many of its own agents is told from a
  *  hung one by progress.mjs's deadline for silence: it stays silent, and is stopped as hung, only while none of its own

@@ -1,13 +1,15 @@
 ---
 id: 566
 title: "Golem: DR-10's wait for the reader's answer after its resume is a fixed 5 s, not judged by progress"
-state: open
+state: closed
 kind: test
 area: [provider-golem, tests]
-assignee: unassigned
+assignee: agent-a823
 created: 2027-01-01
-updated: 2027-01-01
+updated: 2027-01-02
 decisions: []
+resolution: fixed
+closed_by: agent-a823
 ---
 
 ## Problem
@@ -37,6 +39,28 @@ Evidence: `/Users/john/.tmp/agent-a823-logs/t494/live-c/`
 - Fail-first: the wait as it is fails a replay made slower than 5 s that
   keeps logging, and the new one passes it.
 
+## Fix
+
+- `scripts/creations.mjs` gains `answerOwn(answer, bound, own)`: the
+  answer, or "no answer" once `own`'s agents have logged nothing for
+  `bound` ms (`ownDeadline`, decision 1089).
+- DR-10 waits for the waiter's answer with it, `READER_HEARS` (5 s)
+  from the last record of the waiter, its call's pool inbox or the
+  call's router, not from the resume.
+- `scripts/creations-check.mjs`'s answer-progress case: an answer
+  1.2 s in, its own agents logging every 100 ms, is taken with a 300 ms
+  bound, and with none of their records "no answer" comes at the bound,
+  not before. Its mutant `answer-fixed`, the wait as DR-10's was (a
+  fixed race with its bound), fails it: "an answer 1.2 s in, its own
+  agents logging every 100 ms, not taken: no answer within 300 ms".
+- Its live row: `deletion-replay.mjs` alone on a fresh server, under
+  the suite lock at load 29 (2027-01-02 00:04): exit 0, 12 ok. DR-10's
+  waiter answered 1976 ms after its resume. Server log kept in
+  `/Users/john/.tmp/agent-a823-logs/t566/live/`.
+
 ## Log
 
 - 2027-01-01: filed by agent a823 from ticket 494's live row.
+- 2027-01-01: fixed offline (agent a823): `answerOwn` and its
+  answer-progress case, the fixed form caught. Its live row is queued.
+- 2027-01-02: closed by agent a823: the live row passed.

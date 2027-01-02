@@ -8,10 +8,13 @@
 //   - union: two own creations at once count once;
 //   - named: an agent the check names by id counts, one it does not name does not;
 //   - signal: `ownSignal` over a log with none of the request's creations aborts, and not before its bound;
-//   - said: `sayOwnCreations` says each of the check's own creations answered, and none of another request's.
+//   - said: `sayOwnCreations` says each of the check's own creations answered, and none of another request's;
+//   - answer-progress (ticket 566): `answerOwn` takes an answer that comes after its bound while its own agents log
+//     all along, and says none came once they stop, not before its bound.
 // Mutants (--mutants), each must fail: count-all (every creation counted as own), no-net (the bound never net),
 // since-last (the wait runs while any creation is answered, from the last one's end), sum-not-union (overlapping
-// creations summed), never-shows-waits (a wait with no own creation never over), say-any (every creation said).
+// creations summed), never-shows-waits (a wait with no own creation never over), say-any (every creation said), answer-fixed (`answerOwn` a
+// fixed race with its bound, as DR-10's wait was before ticket 566).
 //   node scripts/creations-check.mjs [--mutants]
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -183,6 +186,21 @@ const check = async (src) => {
         else if (!later) out.push(`signal-progress: not aborted ${HANG / 1000} s after its own records stopped`)
         else if (Date.now() - t1 < 1_200 + 300) out.push(`signal-progress: aborted ${Date.now() - t1} ms in, under 300 ms after its own records stopped`)
       }
+      // (answer-progress, ticket 566: an answer 1.2 s in, its own agents logging every 100 ms meanwhile, is taken with a
+      // 300 ms bound; with none of their records, none came, at the bound and not before)
+      {
+        const feed = setInterval(() => writeFileSync(log, instance(Date.now() - T0, Date.now() - T0 + 1, "ShemHttp()[m]").join("\n") + "\n" + router(Date.now() - T0, 5, OWN_URI, "ShemHttp()[m]").join("\n") + "\n", { flag: "a" }), 100)
+        const late = await fresh.answerOwn(new Promise((r) => setTimeout(() => r({ status: 200, text: "late" }), 1_200)), 300, own)
+        clearInterval(feed)
+        if (late.status !== 200) out.push(`answer-progress: an answer 1.2 s in, its own agents logging every 100 ms, not taken: ${late.text}`)
+        const t2 = Date.now()
+        let hang3
+        const none = await Promise.race([fresh.answerOwn(new Promise(() => {}), 300, own), new Promise((r) => { hang3 = setTimeout(() => r(undefined), HANG) })])
+        clearTimeout(hang3)
+        if (none === undefined) out.push(`answer-progress: no answer said ${HANG / 1000} s on, its own agents silent, with a 300 ms bound`)
+        else if (Date.now() - t2 < 300) out.push(`answer-progress: none said ${Date.now() - t2} ms in, before its 300 ms bound`)
+        else if (!/no answer within 300 ms of the last progress/.test(none.text)) out.push(`answer-progress: said ${none.text}`)
+      }
       if (!aborted) out.push(`signal: not aborted ${HANG / 1000} s on, with a 300 ms bound and none of its own creations logged`)
       else if (ms < 300) out.push(`signal: aborted after ${ms} ms, before its 300 ms bound`)
       else if (!/no answer within 300 ms/.test(String(signal.reason?.message))) out.push(`signal: aborted with ${signal.reason}`)
@@ -211,11 +229,14 @@ const MUTANTS = {
   "progress-never-shows-waits": ["export const stalledAt = (bound, start, last, now) => now - Math.max(start, last) > bound",
     "export const stalledAt = (bound, start, last, now) => last !== -Infinity && now - Math.max(start, last) > bound"],
   "routers-unlearned": ["  if (byUri && agent !== undefined) routers.add(agent)\n", ""],
+  // (ticket 566's: the wait as DR-10's was, a fixed race with its bound)
+  "answer-fixed": ["  const cancel = ownDeadline(bound, own, (said) => resolve({ status: 0, text: `no answer within ${bound} ms of the last progress of its own agents (${said})` }))",
+    "  const t = setTimeout(() => resolve({ status: 0, text: `no answer within ${bound} ms` }), bound), cancel = () => clearTimeout(t)"],
 }
 
 const plain = await check(SRC)
 if (plain.length > 0) { console.log(`not ok - creations: ${plain.join("; ")}`); process.exit(1) }
-console.log("ok - creations: a bound net of its own creations only, and a wait judged by its own progress (read, own-net, own-stall-amid-others, never-shows, union, named, progress-own, since-last, signal, signal-progress, said)")
+console.log("ok - creations: a bound net of its own creations only, and a wait judged by its own progress (read, own-net, own-stall-amid-others, never-shows, union, named, progress-own, since-last, signal, signal-progress, said, answer-progress)")
 if (process.argv.includes("--mutants")) {
   let bad = 0
   for (const [name, [from, to]] of Object.entries(MUTANTS)) {

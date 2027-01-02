@@ -45,7 +45,7 @@ import { deleting, WAITS_ON_DELETION } from "./deletion.mjs"
 import { heldAt, heldIn, workerSlot } from "./pool-slots.mjs"
 import { apartCall, otherCallsOf, releaseLineOf, steadyRunOf } from "./call-judges.mjs"
 import { writeEvidence } from "./evidence.mjs"
-import { followLog, ownOf, ownSignal, untilOwn } from "./creations.mjs"
+import { answerOwn, followLog, ownOf, ownSignal, untilOwn } from "./creations.mjs"
 import assert from "node:assert/strict"
 import { execFile, execFileSync } from "node:child_process"
 import { agentOwn, routeOwn } from "./route-own.mjs"
@@ -613,8 +613,11 @@ await check("DR-9 a caller's inbox whose reader has gone is not released until i
  *  take, at most `CALLER_RENEW` (1 s, shem/internal/bounds.ts) after its last, answers `gone`; plus Golem's replay of
  *  the reader and the answer's way back, measured at 485 ms (DR-10, after a resume) and 676 ms (DR-11, now gone, after a
  *  deletion) on a quiet machine, 2026-12-16, allowed 4 s under a full suite's load (research/shem-golem-deletion-
- *  safety.md, "Reader ownership"). */
+ *  safety.md, "Reader ownership"). Judged by progress (ticket 566, decision 1089): from the last record of the waiter,
+ *  its call's pool inbox or the call's router, as under a full suite's load the waiter's replay took 14 s, logging all
+ *  along. */
 const READER_HEARS = 1_000 + 4_000
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 await check("DR-10 a worker stopped with a read of its call's inbox under way, the call fenced and its time up meanwhile, hears interruption", async () => {
   // (a caller in an agent reads its call's inbox by calls of its own, its reader (Invariant R, reader ownership):
@@ -690,7 +693,10 @@ await check("DR-10 a worker stopped with a read of its call's inbox under way, t
     // running already: it is resumed only if it is still stopped)
     const before = await resumeStopped(waiter)
     const resumed = Date.now()
-    const heard = await Promise.race([answered, new Promise((r) => setTimeout(() => r({ status: 0, text: `no answer within ${READER_HEARS} ms of the resume` }), READER_HEARS))])
+    // (the waiter's answer, from its resume: judged by its own progress, the waiter's, its inbox's and its call's
+    // router's records, ticket 566)
+    const hears = { uris: routeOwn(`${mainBase}/fn/fnwaiter`).uris, agents: new RegExp(`^(?:${escapeRe(waiter)}|${escapeRe(inbox)})$`) }
+    const heard = await answerOwn(answered, READER_HEARS, hears)
     if (heard.status !== 200) {
       const m = await statusOf(waiter)
       const later = await answered
