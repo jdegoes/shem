@@ -125,3 +125,10 @@ adds at start is found and named, not absorbed into a wider budget.
   passed. `[timing] tui start: spawn to the list's first frame 1858,
   1809, 2256, 1711, 1909 ms (median 1858)`, under the 2 500 ms budget.
   Phases: first byte median 1598, header 1856, first row 1858 ms.
+- 2027-01-02: Intel median 2 of 3: run 53240096095 (jdegoes/shem
+  fde4edd), properties-rest on macos-15-intel (job 164878095580). Its
+  tui timing tier passed: `[timing] tui start: spawn to the list's
+  first frame 2234, 2108, 2656, 2266, 1983 ms (median 2234)`, under
+  the 2 500 ms budget. Phases: first byte median 1871, header 2228,
+  first row 2234 ms. The job was red later, in integration (ticket
+  597), not in this tier.
