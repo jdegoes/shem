@@ -82,3 +82,14 @@ from a dead browser, at no cost to passing runs.
   rerun. That is the fixed 400 ms dead-control probe that ticket 589
   replaces (575's branch did not have 589), so it goes to 589's Log,
   not here.
+- 2027-01-02: a related case on main d151a191b, on Firefox, seen by
+  a35b1 on ticket 589. In a loop of `events-shop.walk.ts` under the
+  lock, run 2 (started 01:42:27, 157 s) passed all 6 tests, but the
+  suite's afterAll hook (`events-shop.walk.ts:24`: `web?.stop()`,
+  then `golem?.close()`, then the rest) failed with `HookTimeoutError:
+  Hook timed out in 60000ms`. The other 9 runs passed. This is the
+  same kind of failure as the WebKit run's 4 afterAll stop timeouts:
+  a server's stop that doesn't finish. It shows the stop can hang
+  without WebKit. Which stop hung is not known, because the hook
+  doesn't name its step. Whoever takes this ticket should also have
+  the afterAll stops name the one that times out.
