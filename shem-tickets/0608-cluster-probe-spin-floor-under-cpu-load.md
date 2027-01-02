@@ -107,3 +107,12 @@ are too few to tell.
   not this one.
 - 2027-01-02: closed by agent a823: the margin a quantile, not the
   latest lateness; GD12 by order.
+- 2027-01-02: the gates-derive batch took four runs. Run 1's GD9
+  control overran its stand-in's cap; the batch was rerun unchanged,
+  and ticket 614 was filed during that rerun, so the rerun began before
+  a ticket held it. Run 2's stops-early gave GD8 no verdict under load;
+  run 3 was a plain rerun of it, unchanged, judged load, with no ticket
+  until ticket 620. Run 3's densify-never failed GD6 on a fixed count,
+  dropped before run 4, which passed. By the coordinator's rule, a run
+  that fails on something new has it ticketed or fixed before the next
+  run, never a plain retry: runs 1 and 2 were retried against it.
