@@ -27,7 +27,10 @@
  * which fill a stream's 8,000,000): with a store, a sender keeps what it sent with its snapshot until its receiver's
  * holds it, so each turn of a sender saves what its stream holds, and 10,000 in flight make the check slow, not wrong.
  * Handshakes, not times: "stopped" is the counter unchanged once every fiber and the event loop have had their turns
- * (`settled`), after it reached the bound.
+ * (`settled`), after it reached the bound. A check is judged by its progress, not by a wall (ticket 590: IB1 and IB2
+ * hit a fixed 60 s under the suite's load, saying neither how far they had got nor whether they had stopped): it fails
+ * once what it is heard by (what the caller took from its input, and what it read of the output) has not changed for
+ * `STALLED`, saying both, so a slow run passes and a stopped one says where it stopped.
  *
  * Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -41,8 +44,26 @@ import { Actor, Call, Fn, Http, Method, ShemProvider } from "../src/shem/index.j
 import { tempDir } from "./temp.js"
 
 let failed = false
+/** No change for this long (ms) in what a check is heard by is a stopped check: a guard on progress only. */
+const STALLED = 60_000
+/** What the running check is heard by: how many elements its caller took from its input, and read of the output. */
+const heard = { took: 0, read: 0 }
+/** `body`, failed once `heard` has not changed for `STALLED` (looked at each second): none while it goes on. */
+const progressing = (body: Effect.Effect<string, unknown, never>): Effect.Effect<string, unknown, never> => {
+  const watch: Effect.Effect<never, Error> = Effect.gen(function* () {
+    let was = "", since = performance.now()
+    for (;;) {
+      const now = `the caller took ${heard.took} from its input and read ${heard.read} of the output`
+      if (now !== was) { was = now; since = performance.now() }
+      if (performance.now() - since >= STALLED) return yield* Effect.fail(new Error(`made no progress for ${STALLED / 1000} s: ${now}`))
+      yield* Effect.sleep("1 second")
+    }
+  })
+  return Effect.raceFirst(body, watch)
+}
 const check = (name: string, body: Effect.Effect<string, unknown, never>) => Effect.gen(function* () {
-  const exit = yield* Effect.exit(Effect.timeout(Effect.suspend(() => body), "60 seconds"))
+  heard.took = 0; heard.read = 0
+  const exit = yield* Effect.exit(progressing(Effect.suspend(() => body)))
   if (Exit.isSuccess(exit)) console.log(`ok - ${name} (${exit.value})`)
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
 })
@@ -105,9 +126,9 @@ const indexOf = (v: string) => Number(v.slice(0, 6))
  *  background, so its caller then holds what the call answers after the first. */
 const fed = (call: unknown, scope: Scope.Scope, size: number) => Effect.gen(function* () {
   const counter = { pulled: 0 }
-  const input = Effect.sync(() => item(counter.pulled++, size)) as Pull.Pull<string, never, void>
+  const input = Effect.sync(() => { heard.took = counter.pulled + 1; return item(counter.pulled++, size) }) as Pull.Pull<string, never, void>
   const pull0 = (yield* Ch.toTransform(call as import("effect").Channel.Channel<string, unknown, number, string, never, void>)(input as never, scope)) as Effect.Effect<string, unknown>
-  const pull = Effect.map(pull0, indexOf)
+  const pull = Effect.map(pull0, (v) => { heard.read++; return indexOf(v) })
   const first = yield* Effect.forkIn(pull, scope)
   let joined = false
   const next = Effect.suspend(() => { if (joined) return pull; joined = true; return Fiber.join(first) })
@@ -178,7 +199,7 @@ const ib8 = overHttp((handle) => Effect.gen(function* () {
   const counter = { pulled: 0 }
   const enc = new TextEncoder()
   // (a line each time the handler pulls, none ahead: highWaterMark 0)
-  const body = new ReadableStream<Uint8Array>({ pull: (c) => { c.enqueue(enc.encode(JSON.stringify({ element: item(counter.pulled++, 8) }) + "\n")) } }, { highWaterMark: 0 })
+  const body = new ReadableStream<Uint8Array>({ pull: (c) => { heard.took = counter.pulled + 1; c.enqueue(enc.encode(JSON.stringify({ element: item(counter.pulled++, 8) }) + "\n")) } }, { highWaterMark: 0 })
   const response = yield* Effect.promise(() => handle(new Request("http://shem/ibecho/" + encodeURIComponent(`arg:${JSON.stringify({ name: "h8" })}`) + "/echo", { method: "POST", body, duplex: "half" } as RequestInit)))
   assert.equal(response.status, 200)
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
