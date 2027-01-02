@@ -1,0 +1,15 @@
+== mutant control: 0 not ok, exit 0
+head: illegal line count -- 0
+== mutant impl-timeout-ignored: 1 not ok, exit 1
+not ok - policies: the outcome is the schedule's, each attempt's key derived, each key's effect applied once (a restart's re-sends included), a fault interrupts the attempt in flight (every declared shape)
+      why: the case itself failed: TimeoutError: Operation timed out after '20s'
+      why: the case itself failed: TimeoutError: Operation timed out after '20s'
+      why: the outcome is (no outcome after a restart), not interrupted
+head: illegal line count -- 0
+== mutant retry-short: 1 not ok, exit 1
+not ok - policies: the outcome is the schedule's, each attempt's key derived, each key's effect applied once (a restart's re-sends included), a fault interrupts the attempt in flight (every declared shape)
+      why: the outcome is error, not ok 2; 2 distinct keys reached the callee (2 attempts), not 3: a function deduplicating by key would apply 2 effects
+      why: 2 distinct keys reached the callee (2 attempts), not 3: a function deduplicating by key would apply 2 effects
+      why: 2 distinct keys reached the callee (2 attempts), not 3: a function deduplicating by key would apply 2 effects
+head: illegal line count -- 0
+mut done

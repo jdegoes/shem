@@ -10,7 +10,9 @@
  * - `policy`: none, a retry (`Schedule.recurs(2)`), a retry with a delay
  *   between attempts, a timeout, a retry with a timeout;
  * - `callee`: answers, fails once then answers, fails twice then answers,
- *   always fails, dies, is slow (longer than the timeout);
+ *   always fails, dies, is slow (held until the timeout interrupts it, where
+ *   there is one; a case's timeout is short only where the model says it ends
+ *   the call, and cannot fire elsewhere, ticket 632);
  * - `key`: the call's key given (`Idempotency.withIdempotencyKey`), or none;
  * - `provider`: memory, SQLite, `Http.provider` over `Http.handler`;
  * - `fault`: none, an interruption during the first attempt, a restart of
@@ -78,6 +80,18 @@ interface Case { readonly site: Site; readonly policy: PolicyShape; readonly cal
 const showCase = (c: Case) => `${c.site}: policy ${c.policy}, callee ${c.callee}, key ${c.key}, ${c.provider}, fault ${c.fault}`
 
 const ATTEMPT_MS = 10, SLOW_MS = 600, HOLD_MS = 400, TIMEOUT_MS = 250, DELAY_MS = 60
+/** A timeout that never fires: past the case's own limit (20 s), which fails the case, never passes it. */
+const UNREACHED_MS = 60_000
+/**
+ * A case's timeout, fixed by order, not raced against the machine's speed (ticket 632): short only where the model's
+ * outcome is the timeout's, a slow callee's with no interruption (its slow attempt then held until the timeout
+ * interrupts it, never answering); anywhere else it cannot fire, so the schedule's attempts, or the interruption, end
+ * the call whatever the load. (Before, attempts of 10 ms under a 250 ms timeout: a loaded machine's timeout ended a
+ * call of an always-failing callee after its second attempt, and "error after three" became "timed out".)
+ */
+const timeoutOf = (c: Case) => c.callee === "slow" && c.fault !== "interrupt" ? TIMEOUT_MS : UNREACHED_MS
+/** Whether a slow attempt is held until it is interrupted (the timeout's to end), not answered after `SLOW_MS`. */
+const heldSlow = (c: Case) => timed(c.policy) && timeoutOf(c) === TIMEOUT_MS
 /** Whether the fault lands in the delay between attempts (a delayed retry whose first attempt fails), not during the
  *  first attempt: a restart between attempts, or an interruption while the schedule waits. */
 const inDelay = (c: Case) => c.policy === "retry with delay" && c.fault !== "none" && (c.fault === "restart" || behaviour(c.callee, 0) === "fail")
@@ -137,14 +151,14 @@ const calleeLayer = (c: Case) => Fn.implement(F)(() => Effect.gen(function* () {
   const hold = first && i === 0 && st.c.fault !== "none" && !inDelay(st.c)
   if (hold) st.signal()
   const b = behaviour(st.c.callee, i)
-  yield* Effect.onInterrupt(Effect.sleep(hold ? HOLD_MS : b === "slow" ? SLOW_MS : ATTEMPT_MS), () => Effect.sync(() => { st.interrupted.push(k) }))
+  yield* Effect.onInterrupt(hold ? Effect.sleep(HOLD_MS) : b === "slow" && heldSlow(st.c) ? Effect.never : Effect.sleep(b === "slow" ? SLOW_MS : ATTEMPT_MS), () => Effect.sync(() => { st.interrupted.push(k) }))
   // (a fault between attempts: signalled once the first attempt has failed, the schedule's delay then running)
   if (inDelay(st.c) && first && i === 0) st.signal()
   if (b === "fail") return yield* Effect.fail(`failed ${i}`)
   if (b === "die") return yield* Effect.die(new Error(`died ${i}`))
   return i
 }), c.site === "call" || c.policy === "none" ? undefined as never : {
-  ...(retries(c.policy) ? { retry: scheduleOf(c.policy) } : {}), ...(timed(c.policy) ? { timeout: `${TIMEOUT_MS} millis` as const } : {})
+  ...(retries(c.policy) ? { retry: scheduleOf(c.policy) } : {}), ...(timed(c.policy) ? { timeout: `${timeoutOf(c)} millis` as const } : {})
 } as never)
 
 const A = Actor.define("ppa", { methods: { go: { result: Schema.String }, read: { result: Schema.String } } })
@@ -244,7 +258,7 @@ const runCase = (c: Case): Effect.Effect<Failure | undefined> => Effect.scoped(E
       : Effect.suspend(() => {
         let e: Effect.Effect<unknown, unknown, any> = Fn.client(F)(1)
         if (c.site === "call" && retries(c.policy)) e = e.pipe(Policy.retry(scheduleOf(c.policy)))
-        if (c.site === "call" && timed(c.policy)) e = Effect.timeout(e, TIMEOUT_MS)
+        if (c.site === "call" && timed(c.policy)) e = Effect.timeout(e, timeoutOf(c))
         return withKey(e)
       })
     const fiber = yield* Effect.forkChild(env.run(call), { startImmediately: true })
