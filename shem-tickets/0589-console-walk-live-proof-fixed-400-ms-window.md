@@ -48,13 +48,21 @@ A dead verdict stands only when it is shown, not timed out:
   (reported in the step-time output), not live and not dead.
 - Dead is only: quiet with no click, and quiet after the click.
 - Regions that update by themselves (the Events tail, live counts,
-  the header's status, timers) are marked, and their mutations are
-  ignored in both the no-click watch and the click windows, the way
-  axe excludes. The marking reuses the page's own semantics where they
-  match (`aria-live`, `role="log"`, `role="status"`). Where they
-  don't, it uses a `data-live-region` attribute, so the two can't
-  drift apart. A control whose effect is inside such a region still
-  counts as live through a request or a navigation.
+  the header's status, timers) are marked. The marking reuses the
+  page's own semantics where they match (`aria-live`, `role="log"`,
+  `role="status"`). Where they don't, it uses a `data-live-region`
+  attribute, so the two can't drift apart.
+- The no-click watch ignores live regions' mutations in deciding
+  whether the page is quiet, and records which live regions changed.
+  In the click window, judged per region:
+  - a change outside every live region is live;
+  - a change in a live region that the watch saw quiet is live, since
+    some controls' only effect is a message there: Copy link, or
+    "Copy as command" announcing "copied" in a `role="status"`, with
+    no request and no navigation;
+  - a change only in live regions that the watch saw change is "not
+    judged", unless the click also sent a request or navigated, which
+    is live.
 - "Not judged" fails the walk unless the case opts in by name, with
   the reason. The count of "not judged" per case is in the step-time
   output. Then a screen that loses the dead check's coverage shows, not
@@ -74,7 +82,9 @@ and the check would quietly stop covering exactly them.
     judged", not live, and fails the case unless the case opts in;
   - a page that changes on its own only inside a marked region, where
     a control's effect comes 1 s after its click outside it, is live,
-    and a dead control there is still dead.
+    and a dead control there is still dead;
+  - a control whose only effect is a `role="status"` message, with no
+    request and no navigation, is live.
   The first fails on main.
 - The step-time output counts second looks and "not judged" verdicts,
   so CI shows how often they happen.
@@ -92,3 +102,9 @@ and the check would quietly stop covering exactly them.
   failure unless a case opts in by name, with its count per case.
   Expected and Done when now include both. The lead added reusing
   `aria-live`, `role="log"` and `role="status"` where they match.
+- 2027-01-02: corrected on the coordinator's review. Ignoring live
+  regions in the click window too would judge a control whose only
+  effect is a live-region message (Copy link, "Copy as command") dead.
+  Live regions are now ignored only in the no-click watch, and judged
+  per region in the click window. A fail-first case for the status
+  message was added.
