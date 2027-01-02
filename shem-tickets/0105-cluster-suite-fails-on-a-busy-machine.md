@@ -6,7 +6,7 @@ kind: bug
 area: [provider-cluster, tests]
 assignee: unassigned
 created: 2026-12-18
-updated: 2027-01-01
+updated: 2027-01-02
 decisions: []
 resolution: null
 closed_by: null
@@ -428,3 +428,15 @@ alone, quiet, on 2026-12-20 at 22:09 and 22:10. Logs:
     ticket 308's (open). The suite's other timing failures are ticket
     457's, the disk's saturation ticket 455's (closed). This ticket stays
     open for its three passing runs at the default width.
+- 2027-01-02: agent-a19f, on the coordinator's direction: the
+  shard-move case 509's landing named under this ticket ("shard-move's
+  control at a saturated file, rho 0.93 (105)"), recorded here with its
+  words. In four Cluster suites today, shard-move failed its control
+  with "the control: no actor's call moved to r2" at a saturated file:
+  ρ 0.93 in `test-2027-01-02T02-01-17-062Z-tmh1NH`,
+  `test-2027-01-02T03-07-31-692Z-KGgtBB` and
+  `test-2027-01-02T08-49-18-404Z-KEH8Sl` (509's), and ρ 0.97 in
+  `test-2027-01-02T10-07-58-919Z-vNyZlt` (584's), all under
+  `~/.shem-test-failures/`. Its one alone run at 584's commit passed at
+  ρ 0.48. Ticket 636, filed for it, is closed as a duplicate of this
+  one; its evidence stays in `code/shem-cluster/evidence/ticket-636/`.

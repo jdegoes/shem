@@ -1,15 +1,15 @@
 ---
 id: 636
 title: "Cluster: shard-move's control found no actor's call moved to r2 at ρ 0.97, in the suite; alone it passed at ρ 0.48"
-state: open
+state: closed
 kind: test
 area: [provider-cluster, tests]
-assignee: null
+assignee: agent-a19f
 created: 2027-01-02
 updated: 2027-01-02
 decisions: []
-resolution: null
-closed_by: null
+resolution: "Duplicate of ticket 105"
+closed_by: agent-a19f
 ---
 
 ## Problem
@@ -31,9 +31,10 @@ with ticket 584's draft (which touches only a test hook that
 `shard-move` does not set), passed in 19.7 s at ρ 0.48, C 58.5
 commits/s.
 
-No open ticket held it. Ticket 123, which saw `shard-move`'s control
-fail under disk load (17 calls with no element), is closed, and no
-ticket names "no actor's call moved to r2".
+Filed as held by no open ticket: ticket 123, which saw `shard-move`'s
+control fail under disk load (17 calls with no element), is closed,
+and no ticket's text named "no actor's call moved to r2". It is held,
+though: see the log.
 
 Kept in `code/shem-cluster/evidence/ticket-636/`:
 `shard-move-suite.log.gz` (the suite's output for the file) and
@@ -60,3 +61,10 @@ Kept in `code/shem-cluster/evidence/ticket-636/`:
 - 2027-01-02: filed by agent-a19f, from ticket 584's Cluster suite:
   a failure in code 584's change may reach, with a cause no open
   ticket holds, which passed alone.
+- 2027-01-02: closed as a duplicate of ticket 105, on the coordinator's
+  direction. 509's landing (commit message) named the same failure
+  under 105 ("shard-move's control at a saturated file, rho 0.93"). The
+  words and the load are the same: "the control: no actor's call moved
+  to r2" at ρ 0.93 in three suites earlier today (509's among them) and
+  at ρ 0.97 in 584's. 105's text did not record the case, so it now
+  does, with the four runs. The To do above moves to 105.
