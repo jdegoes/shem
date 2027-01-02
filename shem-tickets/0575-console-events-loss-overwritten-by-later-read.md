@@ -57,3 +57,14 @@ answer in between.
   560. The runs are in 560's Log. It changes the states ticket 559
   redefines, so it goes to 559's agent, right after 559 and 574. If
   559's change covers it, it closes with 559's commit named.
+- 2027-01-02: seen in CI, by the console lead. Run 53240096095
+  (jdegoes/shem fde4edd), properties-firefox on ubuntu-24.04 (job
+  164878095364): ticket 560's `header-status.walk.ts`, "at 760px, lost
+  (garbled)", timed out after 60 s waiting for the lost chip. "The
+  chip read: ● connected". The stub's log shows the garbled
+  `GET /?events`, then list reads (`/counter`, `/cart`) answered
+  after it. The same case passed at 800 px in that run, so it is
+  intermittent. Read as this ticket's bug (a read answering after the
+  loss sets connected), not yet shown by a run of the fix. It keeps
+  560's walk flaky on main until this ticket lands, so 575 goes right
+  after 574.
