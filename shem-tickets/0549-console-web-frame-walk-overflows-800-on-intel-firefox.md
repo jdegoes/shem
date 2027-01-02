@@ -6,7 +6,7 @@ kind: bug
 area: [console, web, tests, ci]
 assignee: a2565
 created: 2027-01-01
-updated: 2027-01-01
+updated: 2027-01-02
 decisions: []
 resolution: null
 closed_by: null
@@ -303,3 +303,15 @@ on every runner, and a failure names the widest element.
   `test-results` empty. Rebased onto 79c55dbd2 (ticket 550's console
   changes, which the walks reach): `--changed origin/main` exit 0
   (integration, web, parity).
+- 2027-01-02: the first full CI run with this ticket's cache
+  (cdcbc0e88): run 53228409723, jdegoes/shem fe980b9, properties-firefox
+  on macos-15-intel (job 164846093064), red. The closing condition is
+  not met: dialog-frame.walk.ts passed, 4 tests in 240 s, against the
+  90 s it must be under. The file times in that job: frame.walk 884 s
+  (13 tests, passed), dialog-frame 240 s (passed), dialog-reason 267 s
+  (its one case timed out at 240 s), reach 139 s (its "Actors, then an
+  actor by Enter" case timed out at 120 s). The same walks on 3fc11ec,
+  before the cache: frame 617 s, dialog-frame 218 s. That is one run
+  each, so it does not show whether the cache changed Intel Firefox's
+  times. The per-key probe cost these walks pay is ticket 572's, and
+  the timeouts' ENOENT errors are ticket 588's.

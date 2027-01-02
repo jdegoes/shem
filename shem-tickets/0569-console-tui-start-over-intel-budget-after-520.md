@@ -120,3 +120,8 @@ adds at start is found and named, not absorbed into a wider budget.
   (53222955450, 53225716156, 53226441628 and 53226642003) were
   cancelled, and 53227006149 (c7d786b) is still running. The ticket
   stays in progress until three runs' Intel medians are in this Log.
+- 2027-01-02: Intel median 1 of 3: run 53228409723 (jdegoes/shem
+  fe980b9), properties-rest on macos-15-intel (job 164846093081),
+  passed. `[timing] tui start: spawn to the list's first frame 1858,
+  1809, 2256, 1711, 1909 ms (median 1858)`, under the 2 500 ms budget.
+  Phases: first byte median 1598, header 1856, first row 1858 ms.
