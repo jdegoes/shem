@@ -35,12 +35,27 @@ A console call waits as long as the console's own bounds say. It ends
 when the user stops it, the browser goes, or the connection closes. No
 limit of Node's ends it. Requests with a bound of their own keep it.
 
+## Plan
+
+- It starts on ticket 559's helper (`src/shared/streams.ts`: an undici
+  dispatcher with no limits under Node, `timeout: false` under Bun).
+  It doesn't wait for Shem's `longFetch` (ticket 564,
+  `shem/internal/fetch`), which has no Bun branch yet. The terminal
+  host runs on Bun, so `longFetch` today would still cut its calls at
+  300 s. main-18 has been asked to cover Bun.
+- Once `longFetch` covers Bun, both this ticket's requests and 559's
+  stream move to it, so Shem has one long-fetch policy. Whoever is
+  working on the console then does that move as a follow-up, and the
+  Log names it.
+
 ## Done when
 
-- Fail-first, on main: through the web server's relay and through the
-  core client, a call whose answer starts late outlives undici's
-  limits, with the limits shortened through the same seam as 559.
-  Each fails on main.
+- Fail-first, on main, under Node and under Bun: through the web
+  server's relay (Node) and through the core client (Node, and Bun as
+  the terminal runs it), a call whose answer starts late outlives the
+  runtime's limits. Under Node they're shortened through the same seam
+  as 559. Bun has no short seam (559's evidence), so its case waits
+  the real 300 s, in a properties tier only. Each fails on main.
 - Both pass after the fix, and a closed connection is still reported.
 - Unit, integration, web, tui and parity pass through the runner
   (`--changed origin/main`), then `--properties --changed origin/main`.
@@ -50,3 +65,7 @@ limit of Node's ends it. Requests with a bound of their own keep it.
 - 2027-01-01: filed by the console lead from ticket 559's check of the
   other Node readers, at the coordinator's request. It shares 559's
   seam, so it's best taken right after 559.
+- 2027-01-02: Plan added by the console lead at the coordinator's
+  request. Ticket 564 (Shem, main-18) landed `longFetch` at
+  f9f4f2af7. It has no Bun branch, so this ticket starts on 559's
+  helper, and its fail-first runs under Bun as well as Node.
