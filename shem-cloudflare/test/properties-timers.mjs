@@ -301,9 +301,18 @@ const onWorker = async (c) => {
   const key = encodeURIComponent(`arg:`)
   const actor = `tmrs`
   const troubles = []
+  // (`status` and `log` only read: sent with a key of their own, so `send` sends them again when workerd closed its
+  // kept-open connection unread; `kick` and `stopAll` writes, unkeyed, never sent again: ticket 624. A loop over
+  // `status` is a poll for a state not there yet; a read with no answer at all is not asked again, it fails the case)
+  let reads = 0
   const post = async (method, body, to = actor, ms = 10000) => {
-    try { const r = await send(mf, `http://shem/${to}/${key}/${method}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(ms) }); return { status: r.status, body: await r.text() } }
-    catch (e) { return { status: 0, body: String(e).slice(0, 200) } }
+    const read = method === "status" || method === "log"
+    const headers = read ? { "idempotency-key": `read-${process.pid}-${++reads}` } : {}
+    let r
+    try { const a = await send(mf, `http://shem/${to}/${key}/${method}`, { method: "POST", /* write */ headers, body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(ms) }); r = { status: a.status, body: await a.text() } }
+    catch (e) { r = { status: 0, body: String(e).slice(0, 200) } }
+    if (read && r.status === 0) throw new Error(`${to}'s ${method}, a read, had no answer: ${r.body}`)
+    return r
   }
   const runIds = new Map()
   const tag = `c${++caseNo}`

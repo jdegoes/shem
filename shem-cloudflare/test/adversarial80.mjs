@@ -76,14 +76,18 @@ const check = async (name, f) => {
   try { await f(); console.log(`ok - ${name}`) }
   catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.message ?? e).split("\n").join("\n  ")}`) }
 }
-const post = async (mf, path, ms = 5000) => {
+// (`post`: a write, unkeyed, never sent again; `read`: a Shem method that only reads, sent with a key of its own,
+// so `send` sends it again when workerd closed its kept-open connection unread, ticket 624)
+const post = async (mf, path, ms = 5000, headers = {}) => {
   const ac = new AbortController()
   const t = setTimeout(() => ac.abort(), ms)
   try {
-    const r = await send(mf, `http://shem${path}`, { method: "POST", signal: ac.signal })
+    const r = await send(mf, `http://shem${path}`, { method: "POST", /* write */ headers, signal: ac.signal })
     return `${r.status} ${await r.text()}`
   } catch (e) { return "waiting" } finally { clearTimeout(t) }
 }
+let reads = 0
+const read = (mf, path) => post(mf, path, 5000, { "idempotency-key": `read-${process.pid}-${++reads}` })
 
 await check("ADV80-CF1 a restored object woken only by a numbered wire it already applied sends its stored outbox", async () => {
   const dir = tempDir(join(tmpdir(), "shem-cf-adv80-store-"))
@@ -109,7 +113,7 @@ await check("ADV80-CF1 a restored object woken only by a numbered wire it alread
   try {
     await numbered(second, 1)                     // the same wire again: the only one that wakes the bumper
     // (until the bump has arrived, or neither the tally's count nor what the bumper has stored changes for 10 s)
-    const count = async () => { const value = await post(second, `/tally80cf/${key}/count`); return { value, done: value === "200 1" } }
+    const count = async () => { const value = await read(second, `/tally80cf/${key}/count`); return { value, done: value === "200 1" } }
     assert.equal(await settle(second, [name], count), "200 1", "the bumper's stored outbox was not sent when a wire woke it")
   } finally { await second.dispose() }
 })

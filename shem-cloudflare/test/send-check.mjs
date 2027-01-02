@@ -19,12 +19,17 @@
 //   workerd, stopped past its idle close, closes unread, is sent again and answered. A poll is a read: the Worker makes
 //   its request again and again until the answer changes. (Sent as a POST, as before the ticket, it failed, "other side
 //   closed".)
+// - SC-6 (ticket 624): a look at what an object has stored (`/store-peek`, test/store-peek.mjs), written on a kept-open
+//   connection that workerd, stopped past its idle close, closes unread, is sent again and answered. A look is a read,
+//   and goes as a GET. (Sent as an unkeyed POST, as before the ticket, it failed, "other side closed": ADV84-CF1 in
+//   main's full Cloudflare suite, its isolate busy with 2000 timers.)
 import assert from "node:assert/strict"
 import { execSync } from "node:child_process"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Miniflare } from "./miniflare-temp.mjs"
 import { dispatch, newPoll, pollWith } from "./long-poll.mjs"
+import { watch } from "./store-peek.mjs"
 import * as sending from "./send.mjs"
 
 const { send } = sending
@@ -131,6 +136,34 @@ export default withLongPoll({ fetch: () => new Response("0") })` },
       await new Promise((r) => setTimeout(r, IDLE_CLOSE))
     } finally { signal(pids, "SIGCONT") }
     assert.deepEqual(await answer, { text: "0" }, "the long poll written while workerd was stopped")
+    assert.equal(resends() - before, 1, "sent again once, over another connection")
+  } finally { await mf.dispose() }
+})
+await check("SC-6 a look at what an object has stored, written on a kept-open connection that workerd, stopped past its idle close, closes unread, is sent again and answered", async () => {
+  // (an object wrapped in `peekable`, its module beside this file's, and the Worker in `withStorePeek`)
+  const here = dirname(fileURLToPath(import.meta.url))
+  const mf = new Miniflare({ compatibilityDate: "2026-08-01", modulesRoot: here, durableObjects: { SHEM: "Peeked" }, modules: [
+    { type: "ESModule", path: join(here, "send-check-peek.mjs"), contents: `import { peekable, withStorePeek } from "./store-peek-worker.mjs"
+class Plain { constructor(state) { this.state = state } async fetch() { return new Response("plain") } }
+export class Peeked extends peekable(Plain) {}
+export default withStorePeek({ fetch: () => new Response("0") })` },
+    { type: "ESModule", path: join(here, "store-peek-worker.mjs") }
+  ] })
+  try {
+    const look = watch(mf, "sc6/arg:")
+    // (the first look, answered at once, over the connection then kept open; the next waits for a change, up to 1 s)
+    const first = await look()
+    assert.equal(typeof first.stamp, "string", "the first look answered")
+    const pids = workerds()
+    assert.ok(pids.length > 0, "workerd's process found")
+    const before = resends()
+    signal(pids, "SIGSTOP")
+    let answer
+    try {
+      answer = look().then((s) => ({ stamp: s.stamp }), (e) => ({ failed: String(e?.message ?? e) }))
+      await new Promise((r) => setTimeout(r, IDLE_CLOSE))
+    } finally { signal(pids, "SIGCONT") }
+    assert.deepEqual(await answer, { stamp: first.stamp }, "the look written while workerd was stopped")
     assert.equal(resends() - before, 1, "sent again once, over another connection")
   } finally { await mf.dispose() }
 })

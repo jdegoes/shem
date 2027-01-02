@@ -160,7 +160,7 @@ const onWorker = async (c) => {
   try {
     // (the handler sender started fire and forget, awaited until the Worker answers 202: the object has it, durably)
     const key = encodeURIComponent(`arg:${JSON.stringify({ r: rid })}`)
-    const g = await send(mf, `http://shem/ordsend/${key}/go`, { method: "POST", headers: { prefer: "respond-async" }, body: JSON.stringify({ plan: c.plan }) }).then(async (x) => `${x.status} ${await x.text()}`, (e) => String(e))
+    const g = await send(mf, `http://shem/ordsend/${key}/go`, { method: "POST", /* write */ headers: { prefer: "respond-async" }, body: JSON.stringify({ plan: c.plan }) }).then(async (x) => `${x.status} ${await x.text()}`, (e) => String(e))
     if (!g.startsWith("202")) troubles.push(`go: ${g.slice(0, 200)}`)
     const fx = []
     let steps = 0
@@ -214,7 +214,7 @@ const atPoint = async (point, sender, receiver, restarted, start, read, done) =>
     return { x, troubles }
   } finally { await Effect.runPromise(Scope.close(scope, Exit.void)); await mf.dispose(); rmSync(persist, { recursive: true, force: true }) }
 }
-const post = (mf, actor, rid, method, body) => send(mf, `http://shem/${actor}/${encodeURIComponent(`arg:${JSON.stringify({ r: rid })}`)}/${method}`, { method: "POST", headers: { prefer: "respond-async" }, body: JSON.stringify(body) }).then(async (x) => `${x.status} ${await x.text()}`, (e) => String(e))
+const post = (mf, actor, rid, method, body) => send(mf, `http://shem/${actor}/${encodeURIComponent(`arg:${JSON.stringify({ r: rid })}`)}/${method}`, { method: "POST", /* write */ headers: { prefer: "respond-async" }, body: JSON.stringify(body) }).then(async (x) => `${x.status} ${await x.text()}`, (e) => String(e))
 
 // delivery across a restart point: the handler sender's sends
 const rpDims = [dimension("restart point", POINTS), dimension("after the eviction", ["recovered in place", "Miniflare restarted"]),

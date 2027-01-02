@@ -100,8 +100,11 @@ const session = async () => {
   return first.headers.get("set-cookie")!.split(";")[0]!
 }
 const get = (path: string, cookie: string) => fetch(`${web.origin}${path}`, { headers: { cookie } })
+// (each POST on a connection of its own, closed after it, as the fixture's (ticket 398): the web server closes a
+// pooled connection idle past its keep-alive, and a POST written as it closes is lost and not sent again; its reads
+// (`/console/settings/test`, `/console/whatif`) are POSTs by the console's API, ticket 624)
 const post = (path: string, cookie: string, body: unknown) =>
-  fetch(`${web.origin}${path}`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body) })
+  fetch(`${web.origin}${path}`, { method: "POST", headers: { cookie, "content-type": "application/json", connection: "close" }, body: JSON.stringify(body) })
 const decodeProbe = Schema.decodeUnknownSync(ProbeResult)
 
 describe("Connect through the web backend", () => {

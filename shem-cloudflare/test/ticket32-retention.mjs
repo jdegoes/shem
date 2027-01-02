@@ -117,8 +117,12 @@ const check = async (name, f) => {
   try { await f(); console.log(`ok - ${name}`) }
   catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.stack ?? e?.message ?? e).split("\n").slice(0, 12).join("\n  ")}`) }
 }
+// (an attach, a read, harmless twice (ticket 134): sent with a key of its own, so `send` sends it again when workerd
+// closed its kept-open connection unread, ticket 624)
+let attaches = 0
+const attachKey = () => `attach-${process.pid}-${++attaches}`
 const post = async (path, body) => {
-  const r = await send(mf, `http://shem${path}`, { method: "POST", signal: AbortSignal.timeout(30000), ...(body === undefined ? {} : { body }) })
+  const r = await send(mf, `http://shem${path}`, { method: "POST", headers: { "idempotency-key": attachKey() }, signal: AbortSignal.timeout(30000), ...(body === undefined ? {} : { body }) })
   return { status: r.status, text: await r.text() }
 }
 const client = ShemProvider.remote({ actors: [Desk] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (url, init) => send(mf, url, init) })))
@@ -213,7 +217,7 @@ try {
   await check("T32-CF5 an attach at or past the stamped deadline fails with ReceiptNotFound while the record is still stored (its deletion held)", () => run(Effect.gen(function* () {
     const c = Actor.client(Desk)()
     const key = Actor.idOf(c).key
-    const hold = (held) => Effect.promise(() => send(mf, `http://shem/store-hold/${encodeURIComponent(named(key))}`, { method: "POST", body: JSON.stringify({ held }) }).then((r) => r.text()))
+    const hold = (held) => Effect.promise(() => send(mf, `http://shem/store-hold/${encodeURIComponent(named(key))}`, { method: "POST", /* write */ body: JSON.stringify({ held }) }).then((r) => r.text()))
     yield* c.next()
     yield* hold(true)
     const r = yield* c.next.submit()
@@ -238,7 +242,7 @@ try {
     if (Date.now() - t0 < 8 * R) assert.ok(Exit.isSuccess(x), `its own retention not past: ${String(x)}`)
     yield* Effect.promise(() => gone(Actor.idOf(c).key, "both records deleted"))
     const bad = yield* Effect.promise(async () => {
-      const r = await send(mf, `http://shem/rrdesk/${encodeURIComponent("arg:")}/next/receipts`, { method: "POST", headers: { "receipt-retention": "1.5" } })
+      const r = await send(mf, `http://shem/rrdesk/${encodeURIComponent("arg:")}/next/receipts`, { method: "POST", /* write: a submission */ headers: { "receipt-retention": "1.5" } })
       return { status: r.status, text: await r.text() }
     })
     assert.equal(bad.status, 400, bad.text)
@@ -312,7 +316,7 @@ try {
     const c = Actor.client(Desk)()
     const key = Actor.idOf(c).key
     // (its object lost after the first element, and its record past its deadline when reached again: store-lapse)
-    const lapse = (handle) => Effect.promise(() => send(mf, `http://shem/store-lapse/${encodeURIComponent(named(key))}`, { method: "POST", body: JSON.stringify({ handle }) }))
+    const lapse = (handle) => Effect.promise(() => send(mf, `http://shem/store-lapse/${encodeURIComponent(named(key))}`, { method: "POST", /* write */ body: JSON.stringify({ handle }) }))
     const r = yield* c.count.submit({ to: 3 })
     yield* lapse(r.handle)
     const raw = yield* Effect.promise(() => post(`/rrdesk/${encodeURIComponent(key)}/count/receipts/${encodeURIComponent(r.handle)}`))
@@ -337,7 +341,7 @@ try {
     // (kept 30 s past their ends: read again after the attaches through Http.provider end)
     const r = yield* Invocation.withRetention(c.slow.submit({ millis: LONG }), "30 seconds"), rs = yield* Invocation.withRetention(c.drip.submit({ millis: LONG }), "30 seconds")
     const r2 = yield* c.slow.submit({ millis: LONG }), rs2 = yield* c.drip.submit({ millis: LONG })
-    const long = async (path) => { const t0 = Date.now(); const res = await send(mf, `http://shem${path}`, { method: "POST", signal: AbortSignal.timeout(3 * ATTACH_BOUND) }); return { status: res.status, text: await res.text(), ms: Date.now() - t0 } }
+    const long = async (path) => { const t0 = Date.now(); const res = await send(mf, `http://shem${path}`, { method: "POST", headers: { "idempotency-key": attachKey() }, signal: AbortSignal.timeout(3 * ATTACH_BOUND) }); return { status: res.status, text: await res.text(), ms: Date.now() - t0 } }
     const [first, streamed, x, xs] = yield* Effect.all([
       Effect.promise(() => long(`/rrdesk/${k}/slow/receipts/${encodeURIComponent(r.handle)}`)),
       Effect.promise(() => long(`/rrdesk/${k}/drip/receipts/${encodeURIComponent(rs.handle)}`)),
@@ -361,7 +365,7 @@ try {
   await check("T32-CF7 the alarm reads only the records due, never every record kept: rows read count what is due", () => run(Effect.gen(function* () {
     const c = Actor.client(Desk)()
     const key = Actor.idOf(c).key
-    const reads = () => Effect.promise(() => send(mf, `http://shem/store-reads/${encodeURIComponent(named(key))}`, { method: "POST", body: "{}" }).then((r) => r.json()))
+    const reads = () => Effect.promise(() => send(mf, `http://shem/store-reads/${encodeURIComponent(named(key))}`, { method: "POST", /* write: it starts the count again */ body: "{}" }).then((r) => r.json()))
     const KEPT = 100, DUE = 5
     for (let i = 0; i < KEPT; i++) yield* Invocation.withRetention(c.next.submit(), "1 hour")
     yield* Effect.promise(() => until(mf, named(key), (l) => (l.keys.rexp ?? 0) === KEPT, "the kept ones ended"))

@@ -69,14 +69,18 @@ const check = async (name, f) => {
   try { await f(); console.log(`ok - ${name}`) }
   catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.message ?? e).split("\n").join("\n  ")}`) }
 }
-const post = async (mf, path, body, ms = 5000) => {
+// (`post`: a write, unkeyed, never sent again; `read`: a Shem method that only reads, sent with a key of its own,
+// so `send` sends it again when workerd closed its kept-open connection unread, ticket 624)
+const post = async (mf, path, body, ms = 5000, headers = {}) => {
   const ac = new AbortController()
   const t = setTimeout(() => ac.abort(), ms)
   try {
-    const r = await send(mf, `http://shem${path}`, { method: "POST", body, signal: ac.signal })
+    const r = await send(mf, `http://shem${path}`, { method: "POST", /* write */ headers, body, signal: ac.signal })
     return `${r.status} ${await r.text()}`
   } catch (e) { return "waiting" } finally { clearTimeout(t) }
 }
+let reads = 0
+const read = (mf, path) => post(mf, path, "", 5000, { "idempotency-key": `read-${process.pid}-${++reads}` })
 
 await check("ADV84-CF1 an alarm run again after being cut off mid-send sends the outbox its first run stored", async () => {
   const key = encodeURIComponent("arg:")
@@ -101,10 +105,10 @@ await check("ADV84-CF1 an alarm run again after being cut off mid-send sends the
       // row, 10 s, as the 10 s it was given. While the alarm goes on sending, however slowly on a loaded machine, it is
       // not stalled: the bumps go out after its own deliveries, so the tally stays where it was until they are made,
       // and on a machine running 16 of these that took longer than 10 s)
-      const count = async () => { const value = await post(second, `/tally84/${key}/count`); return { value, done: value === `200 ${N}` } }
+      const count = async () => { const value = await read(second, `/tally84/${key}/count`); return { value, done: value === `200 ${N}` } }
       const stalled = await settle(second, ["many84/arg:"], count)
       // a wire to many84 sends what it stored (shown for the report)
-      await post(second, `/many84/${key}/ping`)
+      await read(second, `/many84/${key}/ping`)
       const after = await settle(second, ["many84/arg:"], count)
       assert.equal(stalled, `200 ${N}`, `cut off ${cut}: after the restart the tally stayed at ${stalled} until a wire woke many84 (then ${after})`)
     } finally { await second.dispose() }

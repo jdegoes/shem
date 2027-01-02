@@ -98,14 +98,18 @@ const check = async (name, f) => {
   try { await f(); console.log(`ok - ${name}`) }
   catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.message ?? e).split("\n").join("\n  ")}`) }
 }
-const post = async (mf, path, body, ms = 5000) => {
+// (`post`: a write, unkeyed, never sent again; `read`: a Shem method that only reads, sent with a key of its own,
+// so `send` sends it again when workerd closed its kept-open connection unread, ticket 624)
+const post = async (mf, path, body, ms = 5000, headers = {}) => {
   const ac = new AbortController()
   const t = setTimeout(() => ac.abort(), ms)
   try {
-    const r = await send(mf, `http://shem${path}`, { method: "POST", body, signal: ac.signal })
+    const r = await send(mf, `http://shem${path}`, { method: "POST", /* write */ headers, body, signal: ac.signal })
     return `${r.status} ${await r.text()}`
   } catch (e) { return "waiting" } finally { clearTimeout(t) }
 }
+let reads = 0
+const read = (mf, path) => post(mf, path, "", 5000, { "idempotency-key": `read-${process.pid}-${++reads}` })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 await check("ADV86-CF1 an alarm cut off mid-send, a wire it delivered having set a later timer, still sends its moved timers when run again", async () => {
@@ -120,7 +124,7 @@ await check("ADV86-CF1 an alarm cut off mid-send, a wire it delivered having set
     const started = Date.now()
     assert.equal(await post(first, `/start86/${key}/kick`, JSON.stringify({ n: N, t: TIE, late: LATE }), 60000), "200 null")
     // (the handshake: the alarm is mid-send; bounded by the later timer, before which it must be)
-    while ((await post(first, "/stalled", "")) !== "200 true") {
+    while ((await send(first, "http://shem/stalled", { signal: AbortSignal.timeout(5000) }).then(async (r) => `${r.status} ${await r.text()}`, () => "waiting")) !== "200 true") {
       assert.ok(Date.now() < started + TIE + LATE, `cut at write ${at}: the alarm never reached its ${at}th write`)
       await sleep(20)
     }
@@ -131,7 +135,7 @@ await check("ADV86-CF1 an alarm cut off mid-send, a wire it delivered having set
     try {
       // only the tally is asked (asking many86 would wake it by a wire): its alarm alone must finish the sends
       let seen = ""
-      while (seen !== `200 ${N}` && Date.now() < lateDue) { await sleep(100); seen = await post(second, `/tally86/${key}/count`) }
+      while (seen !== `200 ${N}` && Date.now() < lateDue) { await sleep(100); seen = await read(second, `/tally86/${key}/count`) }
       assert.equal(seen, `200 ${N}`, `cut at write ${at}: when the 40 s sleep fell due the tally was at ${seen}: the 1.5 s sleeps waited for the 40 s one`)
     } finally { await second.dispose() }
   }

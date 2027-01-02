@@ -98,8 +98,10 @@ export const peekable = (Base) => class extends Base {
         }), { status: answer.status, headers: answer.headers })
       }
     }
-    if (new URL(request.url).pathname !== "/store-peek") return super.fetch(request)
-    const { after, find = [] } = await request.json()
+    const at = new URL(request.url)
+    if (at.pathname !== "/store-peek") return super.fetch(request)
+    // (what the look asks, in its query: a GET, ticket 624)
+    const { after, find = [] } = JSON.parse(at.searchParams.get("look") ?? "{}")
     const until = Date.now() + WAIT
     let now = await lookAt(this.peekStorage, find)
     while (after !== undefined && now === after && Date.now() < until) {
@@ -126,7 +128,7 @@ export const withStorePeek = (handler) => ({
     // (a look the object fails, or the runtime refuses, answered 503 with what was thrown, so the test says why:
     // `store-peek.mjs` reports it; a Durable Object reset or overloaded throws here)
     const began = Date.now()
-    return env.SHEM.get(env.SHEM.idFromName(name)).fetch("https://shem/store-peek", { method: "POST", body: request.body })
+    return env.SHEM.get(env.SHEM.idFromName(name)).fetch(`https://shem/store-peek${url.search}`)
       .catch((e) => new Response(JSON.stringify({ peekFailed: String(e?.stack ?? e), overloaded: e?.overloaded === true, retryable: e?.retryable === true, ms: Date.now() - began }), { status: 503 }))
   }
 })

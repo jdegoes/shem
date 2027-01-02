@@ -408,11 +408,27 @@ const stats = { cases: 0, cuts: 0, cutsInTimers: 0, optional: 0, writes: 0 }
 /** One run on a fresh Miniflare: `limit` the writes before the cut (null: none). */
 const onWorker = async (c, limit) => {
   const mf = new Miniflare({ modules: true, scriptPath: workerOutOf(c.variant), modulesRoot: dir, compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat"], durableObjects: { SHEM: "ShemActor" } })
-  const post = async (path, body, ms = 10000) => {
-    try { const r = await send(mf, `http://shem${path}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(ms) }); return { status: r.status, body: await r.text() } }
+  const post = async (path, body, ms = 10000, headers = {}) => {
+    // (`/count`, the test Worker's read, a GET, sent again when workerd closed its kept-open connection unread; every
+    // other request a write, unkeyed, never sent again: ticket 624)
+    const init = path === "/count" ? { signal: AbortSignal.timeout(ms) } : { method: "POST", /* write */ headers, body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(ms) }
+    try { const r = await send(mf, `http://shem${path}`, init); return { status: r.status, body: await r.text() } }
     catch (e) { return { status: 0, body: String(e).slice(0, 200) } }
   }
-  const call = (actor, method, body, ms) => post(`/${actor}/${encodeURIComponent("arg:")}/${method}`, body, ms)
+  // (a Shem method's call: `kick` and `stopAll` writes, unkeyed, never sent again; `status` and `log` only read, sent
+  // with a key of their own, so `send` sends one again when workerd closed its kept-open connection unread, ticket 624.
+  // A loop over them is a poll: for a state not there yet (settled, no run open), or for an object not yet answering
+  // 200 after a cut; a read with no answer at all (its request failed, or timed out) is not asked again, it fails the
+  // case. What a keyed read writes, its call kept in the actor's table by its key (decision 714), is counted with the
+  // rest: the cut point is drawn over the clean run's writes until it settles, its polls' included, as it was for
+  // what the unkeyed polls wrote, so a cut may fall in a read's write)
+  let reads = 0
+  const call = async (actor, method, body, ms) => {
+    const read = method === "status" || method === "log"
+    const r = await post(`/${actor}/${encodeURIComponent("arg:")}/${method}`, body, ms, read ? { "idempotency-key": `read-${process.pid}-${++reads}` } : {})
+    if (read && r.status === 0) throw new Error(`${actor}'s ${method}, a read, had no answer: ${r.body}`)
+    return r
+  }
   try {
     await post("/plan", { limit, kind: c.kind, once: c.how === "refused once" })
     // (a refusal until lifted is lifted 300 ms after it first falls)

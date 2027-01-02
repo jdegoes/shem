@@ -88,8 +88,11 @@ const session = async () => {
   return { first, cookie: first.headers.get("set-cookie")!.split(";")[0]! }
 }
 const get = async (path: string, cookie: string, more: Record<string, string> = {}) => fetch(`${web.origin}${path}`, { headers: { cookie, ...more } })
+// (each POST on a connection of its own, closed after it, as the fixture's (ticket 398): the web server closes a
+// pooled connection idle past its keep-alive, and a POST written as it closes is lost and not sent again; its reads
+// (`/console/settings/test`, `/console/whatif`) are POSTs by the console's API, ticket 624)
 const post = async (path: string, cookie: string, body: unknown) =>
-  fetch(`${web.origin}${path}`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body) })
+  fetch(`${web.origin}${path}`, { method: "POST", headers: { cookie, "content-type": "application/json", connection: "close" }, body: JSON.stringify(body) })
 /** `shem actors`' keys, without blocking the event loop: this file's fetches pool their connections (ticket 498). */
 const keysOf = async (dev: Dev, type: string) => (JSON.parse(await dev.shemAsync(["actors", type, "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((x) => x.key)
 

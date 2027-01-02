@@ -112,14 +112,18 @@ const check = async (name, f) => {
   try { await f(); console.log(`ok - ${name}`) }
   catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.message ?? e).split("\n").join("\n  ")}`) }
 }
-const post = async (mf, path, ms = 5000) => {
+// (`post`: a write, unkeyed, never sent again; `read`: a Shem method that only reads, sent with a key of its own,
+// so `send` sends it again when workerd closed its kept-open connection unread, ticket 624)
+const post = async (mf, path, ms = 5000, headers = {}) => {
   const ac = new AbortController()
   const t = setTimeout(() => ac.abort(), ms)
   try {
-    const r = await send(mf, `http://shem${path}`, { method: "POST", signal: ac.signal })
+    const r = await send(mf, `http://shem${path}`, { method: "POST", /* write */ headers, signal: ac.signal })
     return `${r.status} ${await r.text()}`
   } catch (e) { return "waiting" } finally { clearTimeout(t) }
 }
+let reads = 0
+const read = (mf, path) => post(mf, path, 5000, { "idempotency-key": `read-${process.pid}-${++reads}` })
 // (started by start79cf's trigger, which then leaves start79cf's outbox; cut once \`ready\` holds for what \`name\` has
 // stored, its function call held in its outbox)
 const cutOnce = async (mf, method, name, ready, what) => {
@@ -137,10 +141,10 @@ await check("ADV79-CF1 a sleep started in a turn whose function call's Layer is 
   await first.dispose()
   const second = make(dir)
   try {
-    await post(second, `/napper79cf/${key}/peek`)   // the object is restored (it re-runs the function call)
+    await read(second, `/napper79cf/${key}/peek`)   // the object is restored (it re-runs the function call)
     // (until its state holds "slept", or neither it nor anything napper has stored changes for 10 s)
     await settle(second, ["napper79cf/arg:"], async () => { const s = await look(second, "napper79cf/arg:", ["slept"]); return { value: s.stamp, done: s.found.slept === true } })
-    assert.equal(await post(second, `/napper79cf/${key}/peek`), `200 "[\\"slept\\"]"`, "the invocation's sleep never ended after the eviction")
+    assert.equal(await read(second, `/napper79cf/${key}/peek`), `200 "[\\"slept\\"]"`, "the invocation's sleep never ended after the eviction")
   } finally { await second.dispose() }
 })
 await check("ADV79-CF2 a loop of zero-length sleeps ends (each timer set as the alarm before it ends)", async () => {
@@ -165,10 +169,10 @@ await check("ADV79-CF3 a request to another actor made in a turn whose function 
   await first.dispose()
   const second = make(dir)
   try {
-    await post(second, `/bumper79cf/${key}/peek`)   // the object is restored (it sends again what had not gone)
+    await read(second, `/bumper79cf/${key}/peek`)   // the object is restored (it sends again what had not gone)
     // (until the bump has arrived, or nothing has moved for 10 s; then until nothing moves for 3 s, a second arrival
     // given its time)
-    const count = async () => { const value = await post(second, `/tally79cf/${key}/count`); return { value, done: value === "200 1" } }
+    const count = async () => { const value = await read(second, `/tally79cf/${key}/count`); return { value, done: value === "200 1" } }
     const arrived = await settle(second, ["bumper79cf/arg:"], count)
     assert.equal(arrived, "200 1", "the bump was lost")
     const after = await settle(second, ["bumper79cf/arg:"], async () => ({ ...(await count()), done: false }), { still: 3 })
@@ -186,7 +190,7 @@ await check("ADV79-CF4 a numbered wire sent again (a restored sender's outbox) i
     await deliver("h1-again", 1)   // the same send again (its handle aside): dropped
     await deliver("h2", 2)
     await deliver("h1-late", 1)    // an earlier one, after a later one: dropped
-    assert.equal(await post(mf, `/tally79cf/${encodeURIComponent("arg:")}/count`), "200 2")
+    assert.equal(await read(mf, `/tally79cf/${encodeURIComponent("arg:")}/count`), "200 2")
   } finally { await mf.dispose() }
 })
 process.exit(failed ? 1 : 0)

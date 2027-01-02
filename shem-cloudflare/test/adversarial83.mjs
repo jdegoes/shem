@@ -59,14 +59,18 @@ const check = async (name, f) => {
   try { await f(); console.log(`ok - ${name}`) }
   catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.message ?? e).split("\n").join("\n  ")}`) }
 }
-const post = async (mf, path, body, ms = 5000) => {
+// (`post`: a write, unkeyed, never sent again; `read`: a Shem method that only reads, sent with a key of its own,
+// so `send` sends it again when workerd closed its kept-open connection unread, ticket 624)
+const post = async (mf, path, body, ms = 5000, headers = {}) => {
   const ac = new AbortController()
   const t = setTimeout(() => ac.abort(), ms)
   try {
-    const r = await send(mf, `http://shem${path}`, { method: "POST", body, signal: ac.signal })
+    const r = await send(mf, `http://shem${path}`, { method: "POST", /* write */ headers, body, signal: ac.signal })
     return `${r.status} ${await r.text()}`
   } catch (e) { return "waiting" } finally { clearTimeout(t) }
 }
+let reads = 0
+const read = (mf, path) => post(mf, path, "", 5000, { "idempotency-key": `read-${process.pid}-${++reads}` })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 await check("ADV83-CF1 timers an alarm cut off mid-send had taken out of storage still fire after a restart", async () => {
@@ -77,7 +81,7 @@ await check("ADV83-CF1 timers an alarm cut off mid-send had taken out of storage
   assert.equal(await post(first, `/start83cf/${key}/kick`, JSON.stringify({ n: N, t: 1500 }), 60000), "200 null")
   // cut off once the alarm has begun sending (the first sleep has ended)
   let seen = "200 0"
-  for (let i = 0; i < 400 && seen === "200 0"; i++) { await sleep(10); seen = await post(first, `/many83cf/${key}/count`) }
+  for (let i = 0; i < 400 && seen === "200 0"; i++) { await sleep(10); seen = await read(first, `/many83cf/${key}/count`) }
   assert.notEqual(seen, "200 0", "the control: the alarm sent nothing in 4 s, so the cut would not fall mid-send")
   await first.dispose()
   const second = make(dir)
@@ -85,7 +89,7 @@ await check("ADV83-CF1 timers an alarm cut off mid-send had taken out of storage
     // a new sleep sets the alarm again: every timer still stored fires with it
     assert.equal(await post(second, `/many83cf/${key}/go`, JSON.stringify({ n: 1, t: 100 }), 30000), "200 1")
     await sleep(3000)
-    assert.equal(await post(second, `/many83cf/${key}/count`), `200 ${N + 1}`, `cut off at ${seen}: timers the alarm had taken out were lost`)
+    assert.equal(await read(second, `/many83cf/${key}/count`), `200 ${N + 1}`, `cut off at ${seen}: timers the alarm had taken out were lost`)
   } finally { await second.dispose() }
 })
 process.exit(failed ? 1 : 0)

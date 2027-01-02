@@ -5,10 +5,13 @@ import { send } from "./send.mjs"
 
 /** Looks at the object `name` (its full name, `actor/key`), each answered once what it says changes (or after 1 s);
  *  `find`: strings to look for in its stored values. */
+// (a look is a read, so it goes as a GET, what it asks in its query: `send` sends a GET again when workerd closed its
+// kept-open connection unread, as a stall of its thread lets it, and an unkeyed POST it does not, ticket 624, as for a
+// wait's long poll, ticket 576)
 export const watch = (mf, name, find = []) => {
   let heard
   return async () => {
-    const r = await send(mf, `http://shem/store-peek/${encodeURIComponent(name)}`, { method: "POST", body: JSON.stringify({ after: heard, find }) })
+    const r = await send(mf, `http://shem/store-peek/${encodeURIComponent(name)}?look=${encodeURIComponent(JSON.stringify({ after: heard, find }))}`)
     const text = await r.text()
     if (r.status !== 200) throw new Error(`the look at ${name} failed: ${r.status} ${text.slice(0, 2000)}`)
     heard = text

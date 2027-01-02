@@ -152,16 +152,19 @@ const check = async (name, f) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const qs = (o) => new URLSearchParams(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)]))).toString()
 // (over connections kept open: test/send.mjs)
+// (a write, POST, unkeyed: never sent again; a read, `/stats`, a GET, sent again when workerd closed its kept-open
+// connection unread, ticket 624)
 const post = async (path, query, body = "") => {
-  const r = await send(mf, `http://shem${path}?${qs(query)}`, { method: "POST", body, signal: AbortSignal.timeout(30000) })
+  const r = await send(mf, `http://shem${path}?${qs(query)}`, { method: "POST", /* write */ body, signal: AbortSignal.timeout(30000) })
   return { status: r.status, text: await r.text() }
 }
-const stats = async (name, handle) => JSON.parse((await post("/stats", { name, handle })).text)
+const stats = async (name, handle) => JSON.parse(await (await send(mf, `http://shem/stats?${qs({ name, handle })}`, { signal: AbortSignal.timeout(30000) })).text())
 const skew = (ms) => post("/skew", { by: ms })
 const plan = (p) => post("/plan", {}, JSON.stringify(p))
 /** A stream from the object (`/call` or `/reattach`): its lines as they come, parsed; `until(k)` waits for k of them. */
 const listen = async (path, query) => {
-  const r = await send(mf, `http://shem${path}?${qs(query)}`, { method: "POST", body: "" })
+  // (`/call` a write; `/reattach` a read, a GET: ticket 624)
+  const r = await send(mf, `http://shem${path}?${qs(query)}`, path === "/reattach" ? {} : { method: "POST", /* write */ body: "" })
   const lines = []
   let ended = false, error
   const reading = (async () => {

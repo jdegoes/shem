@@ -71,14 +71,18 @@ const check = async (name, f) => {
   try { await f(); console.log(`ok - ${name}`) }
   catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.message ?? e).split("\n").join("\n  ")}`) }
 }
-const post = async (mf, path, body, ms = 5000) => {
+// (`post`: a write, unkeyed, never sent again; `read`: a Shem method that only reads, sent with a key of its own,
+// so `send` sends it again when workerd closed its kept-open connection unread, ticket 624)
+const post = async (mf, path, body, ms = 5000, headers = {}) => {
   const ac = new AbortController()
   const t = setTimeout(() => ac.abort(), ms)
   try {
-    const r = await send(mf, `http://shem${path}`, { method: "POST", body, signal: ac.signal })
+    const r = await send(mf, `http://shem${path}`, { method: "POST", /* write */ headers, body, signal: ac.signal })
     return `${r.status} ${await r.text()}`
   } catch (e) { return "waiting" } finally { clearTimeout(t) }
 }
+let reads = 0
+const read = (mf, path) => post(mf, path, "", 5000, { "idempotency-key": `read-${process.pid}-${++reads}` })
 
 await check("ADV85-CF1 an alarm cut off mid-send, with a later timer pending, still sends its moved timers when run again", async () => {
   const key = encodeURIComponent("arg:")
@@ -98,7 +102,7 @@ await check("ADV85-CF1 an alarm cut off mid-send, with a later timer pending, st
     try {
       // only the tally is asked (asking many85 would wake it by a wire): its alarm alone must finish the sends (until
       // the tally has all N, or neither it nor what many85 has stored changes for 10 s)
-      const count = async () => { const value = await post(second, `/tally85/${key}/count`); return { value, done: value === `200 ${N}` } }
+      const count = async () => { const value = await read(second, `/tally85/${key}/count`); return { value, done: value === `200 ${N}` } }
       const seen = await settle(second, ["many85/arg:"], count)
       assert.equal(seen, `200 ${N}`, `cut off ${cut}: after the restart the tally stopped at ${seen}: the 1.5 s sleeps wait for the 600 s one`)
     } finally { await second.dispose() }

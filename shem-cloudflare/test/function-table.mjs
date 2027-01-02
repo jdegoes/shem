@@ -248,8 +248,11 @@ const callUnkeyed = (mf, f, x) => Effect.runPromise(Effect.map(Effect.exit(Effec
 const forkStream = (mf, x, key, heard = []) => Effect.runFork(Effect.map(Effect.exit(Effect.provide(Ch.runForEach(keyed(key)(Fn.client(FtStream)({ x })), (e) => Effect.sync(() => { heard.push(e) })), clients.get(mf))), (exit) => [...heard, describe(exit)].join(" ")))
 const callStream = (mf, x, key) => Effect.runPromise(Fiber.join(forkStream(mf, x, key)))
 const join_ = (fiber, what) => Effect.runPromise(Effect.timeoutOrElse(Fiber.join(fiber), { duration: WAIT, orElse: () => Effect.die(new Error(`${what}: not within ${WAIT} ms`)) }))
+// (the test routes that only read, `state` and `keys`, a GET, sent again when workerd closed its kept-open connection
+// unread; every other a write, unkeyed, never sent again: ticket 624)
+const READS = new Set(["state", "keys"])
 const t = async (mf, path, query = {}) => {
-  const r = await send(mf, `http://shem/t/${path}?${new URLSearchParams(Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])))}`, { method: "POST", signal: AbortSignal.timeout(WAIT) })
+  const r = await send(mf, `http://shem/t/${path}?${new URLSearchParams(Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])))}`, READS.has(path) ? { signal: AbortSignal.timeout(WAIT) } : { method: "POST", /* write */ signal: AbortSignal.timeout(WAIT) })
   const text = await r.text()
   if (r.status !== 200) throw new Error(`/t/${path}: ${r.status} ${text}`)
   return text

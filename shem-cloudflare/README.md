@@ -724,6 +724,12 @@ connection, which then ends unanswered. `send` sends such a request
 again when it is idempotent: a GET or HEAD, or one carrying its own
 idempotency key. An unkeyed write, or a request on a connection never
 answered on, is not sent again (`test/send-check.mjs`, ticket 540).
+A test's looks at what an object has stored go as GETs, what they ask
+in their query, so one cut so is sent again (SC-6, ticket 624; its
+mutant `peek-as-post`, `test/send-check-mutants.mjs`). Every read a
+test sends through `send` is a GET, or carries its own key. An unkeyed
+POST is marked `/* write */` in its call, and `test/post-gate.mjs`, in
+`npm test`, flags one that is neither (decision 1421).
 
 The tests that cut a runtime off and start another over its storage do
 so on what an object has stored, not at fixed times
