@@ -399,9 +399,11 @@ await check("GD6 on a file another process holds for the middle half of each of 
   const close = (ts: ReadonlyArray<number>) => ts.filter((t) => afterSample(t) < 1).length
   const p = 1 / slot, nf = inWindow.length, allowed = nf * p + 4 * Math.sqrt(nf * p * (1 - p)) + 1
   const placed = close(inWindow.map((f) => f.asked))
-  assert.ok(nf >= 20, `the probe made ${nf} commits in 12 s`)
   assert.ok(placed <= allowed, `${placed} of the probe's ${nf} commits began within 1 ms after a sample, over the ${allowed.toFixed(1)} commits timed apart from the samples meet by chance: its commits are placed by its samples`)
-  assert.ok(close(dues.slice(0, nf).map((d) => d + 0.05)) > allowed, "the control: commits begun at their samples were not found placed by them")
+  // (the control is what gives the check its power: as many commits, each begun at its sample, are found placed, past
+  // what chance allows, so too few commits to tell fails here by name. A fixed 20 in 12 s failed a correct probe under
+  // load, load 33: the committer's slot follows its hold, and it made 9, ticket 608)
+  assert.ok(close(dues.slice(0, nf).map((d) => d + 0.05)) > allowed, `the control: ${nf} commits begun at their samples were not found placed by them, ${allowed.toFixed(1)} allowed by chance`)
   return `held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ, D ${D.toFixed(3)} of ${Dmax.toFixed(3)} (a middle sampler would read ${mid.toFixed(3)}), ${gauge.late() - late0} not counted (state not known); ${placed} of ${nf} commits within 1 ms after a sample, ${allowed.toFixed(1)} allowed`
 }).pipe(Effect.scoped))
 
@@ -456,7 +458,8 @@ await check("GD7 a probe whose samples are too few for its σ says so, and its r
   return short.why.split(" (")[0]!
 }))
 
-await check("GD8 a densifying probe starts at its own cost over its share, and on a file held 80% of the time gives a verdict where its 1 s slots could not", Effect.gen(function* () {
+// (GD8's body, and GD12's: the same check with the sampler stalled once, by order, ticket 608)
+const dense = (name: string, stall: number) => check(name, Effect.gen(function* () {
   const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
   const file = join(dir, "dense.db")
   { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
@@ -494,7 +497,7 @@ await check("GD8 a densifying probe starts at its own cost over its share, and o
   // (the probe's commits and the contender's at \`synchronous = off\`: GD8 checks the steering, not the disk, which GD2
   // and GD3 measure. At \`full\`, under another suite's disk load, the probe's own commits held the lock 67 ms each and
   // its floor, their cost over its share, was 667 ms of its 1 s slots, ticket 457)
-  const gauge = probe(file, slot, 3, true, "off")
+  const gauge = probe(file, slot, 3, true, "off", 0, stall)
   const t0 = performance.now(), from = performance.timeOrigin + t0
   // (the samples a verdict needs at the ρ read so far: the fewest n whose 2σ band, as \`derive\` reads it, is narrow
   // enough, n equal samples a fraction ρ of them held)
@@ -558,8 +561,16 @@ await check("GD8 a densifying probe starts at its own cost over its share, and o
   const sigma = Math.sqrt(held * (1 - held) / eff)
   setup(held > 0.7 && held < 0.9, `GD8's holder held the file ${held.toFixed(3)} of the probe's window, not about 0.8 (${holds.length} holds said, ρ ${rho.toFixed(2)}, ${Math.round(took)} ms)`)
   assert.ok(Math.abs(rho - held) <= 4 * sigma, `on a file held ${held.toFixed(3)} of the time the probe measured ρ ${rho.toFixed(2)} over ${Math.round(eff)} effective samples, ${((rho - held) / sigma).toFixed(1)} σ off`)
+  // (its spin within its share of a core, as its floor keeps it: the spin it counts is what it spends, GD12)
+  assert.ok(gauge.spinShare() <= PROBE_SHARE, `the probe's spin took ${(100 * gauge.spinShare()).toFixed(1)}% of a core, over its share (${gauge.own()})`)
   return `held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} (${((rho - held) / sigma).toFixed(1)} σ), ${gauge.n()} samples (${Math.round(w.sum * w.sum / w.sq)} effective), ${n0} needed at ρ ${rho0.toFixed(2)}, a verdict in ${Math.round(took)} ms of its slots' ${Math.round(deadline)} ms; ${gauge.own()}`
 }).pipe(Effect.scoped))
+await dense("GD8 a densifying probe starts at its own cost over its share, and on a file held 80% of the time gives a verdict where its 1 s slots could not", 0)
+// (GD12: one stall of the sampler's thread, 400 ms, as a pause under load gives, by order, ticket 608. Its margin, the
+// latest of the last 100 firings' lateness, then held its spin at a quarter of its slots for the next 100 firings, its
+// floor, that spin over its share, at its slots, and its slots at 1 s: on an idle machine one 373 ms pause held its
+// spin at 250 ms a sample, 25% of a core, for the rest of the run, and gave no verdict)
+await dense("GD12 GD8's probe with its sampler stalled 400 ms once, as a pause under load stalls it, still densifies and gives a verdict, its spin within its share", 400)
 
 await check("GD9 a crash test too sparse for a verdict extends its span with its own calls until the probe gives one, never past its cap: the samples still needed at the top of ρ's band over the probe's rate, twice", Effect.gen(function* () {
   // (a stand-in gauge: sparse while \`left\` rounds remain, its samples \`e\` effective at ρ \`rho\`, its slot \`slot\` ms)

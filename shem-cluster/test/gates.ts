@@ -388,10 +388,11 @@ export const PROBE_SHARE = 0.1
  * The probe's own share of the lock, and what it moved E by, are said with the verdict (\`own\`), so a run where the
  * probe weighed on the file says so.
  *
- * \`synchronous\` is its connection's, \`full\` as the runners' are (decision 479): \`off\` only for a check of its steering
+ * \`stall\`: the sampler's thread stopped that long once, after its 10th firing, as a pause under load stops it, by order
+ * (GD12, ticket 608). \`synchronous\` is its connection's, \`full\` as the runners' are (decision 479): \`off\` only for a check of its steering
  * on a file no runner writes, whose own commits should not wait on the disk (GD8, ticket 457).
  */
-export const probe = (sqlite: string, slot = 200, early = 3, densify = true, synchronous: "full" | "off" = "full", commitHold = 0) => {
+export const probe = (sqlite: string, slot = 200, early = 3, densify = true, synchronous: "full" | "off" = "full", commitHold = 0, stall = 0) => {
   // (a densifying probe starts at its floor, its spin over its share: its cost is bounded by its share whatever its
   // slot, and samples at \`slot\` before densifying weigh up to \`slot / floor\` floor ones, shrinking the effective
   // number; r313d, load 10 to 13: ticket27 gave no verdict 3 of 3, slots down to 30 ms)
@@ -443,20 +444,30 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
     // sampled began, \`w\` its length: each sample says its slot's length, its weight)
     let cur = ${first}, edge = start, w = ${first}
     process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) { const m = /^d ([0-9.]+)$/.exec(l); if (m) cur = Number(m[1]) } })
-    // (the margin from the timers' lateness measured: the latest of the last 100 firings past their set time, and 1 ms
-    // more, at least ${early} ms and at most a quarter of a slot; said as \`p <ms>\` when it changes, the spin the floor
-    // counts)
+    // (the margin from the timers' lateness measured: the 1 − PROBE_SHARE quantile of the last 100 firings' lateness past
+    // their set time, and 1 ms more, at least ${early} ms, so at most the probe's share of its samples come late and are
+    // not counted; said as \`p <ms>\` when it changes, the spin the floor counts, over the share. Its spin is at most the
+    // share of its slot, whatever the margin, until the test lengthens the slot to the floor. The latest lateness, as
+    // before, let one pause set it for the next 100 firings: its floor rose with it, and its slots, so the pause stayed
+    // among the last 100 for about 100 s, and the cap, a quarter of a slot, rose with the slots. One 373 ms pause on an
+    // idle machine held its spin at 250 ms of each 1 s slot, 25% of a core, and gave no verdict: GD12, ticket 608)
     const lateness = [], LATE = 0.05
     let EARLY = ${early}, said = -1
     const margin = (ms) => {
       lateness.push(ms); if (lateness.length > 100) lateness.shift()
-      EARLY = Math.min(cur / 4, Math.max(${early}, Math.max(...lateness) + 1))
-      if (Math.abs(EARLY - said) >= 0.1) { said = EARLY; process.stdout.write("p " + EARLY + "\\n") }
+      const sorted = [...lateness].sort((a, b) => a - b)
+      const m = Math.max(${early}, sorted[Math.ceil(${1 - PROBE_SHARE} * sorted.length) - 1] + 1)
+      EARLY = Math.min(${PROBE_SHARE} * cur, m)
+      if (Math.abs(m - said) >= 0.1) { said = m; process.stdout.write("p " + m + "\\n") }
     }
-    const until = (due) => { while (performance.now() < due) { /* (to the sample's own time) */ } }
+    // (the time it spins, summed, said each second as \`c <ms>\`: its CPU share, checked against its share, GD12)
+    let spun = 0
+    setInterval(() => process.stdout.write("c " + spun + "\\n"), 1000)
+    const until = (due) => { const s0 = performance.now(); while (performance.now() < due) { /* (to the sample's own time) */ } spun += performance.now() - s0 }
+    let fired = 0
     const at = (due) => {
       const set = Math.max(due - EARLY, performance.now())
-      setTimeout(() => { margin(performance.now() - set); until(due); fire(due) }, set - performance.now())
+      setTimeout(() => { margin(performance.now() - set); until(due); fire(due)${stall > 0 ? `; if (++fired === 10) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${stall})` : ""} }, set - performance.now())
     }
     const fire = (due) => {
       for (;;) {
@@ -565,6 +576,7 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
     if (l.startsWith("t ")) slotsFrom = Number(l.slice(2))
     else if (l === "l") late++
     else if (l.startsWith("p ")) spin = Number(l.slice(2))
+    else if (l.startsWith("c ")) spun = Number(l.slice(2))
     else if (l.startsWith("o ")) { const [o, due] = l.slice(2).split(" ").map(Number); offsets.push(o!); dues.push(due!) }
     else if (l.startsWith("b ")) { if (!starved) probes.push({ busy: 1, w: Number(l.slice(2)) }) }
     else if (l.startsWith("k ")) { const [w, a] = l.slice(2).split(" ").map(Number); asked += a ?? 0; if (!starved) probes.push({ busy: 0, w: w! }) }
@@ -587,7 +599,7 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
   const began = performance.now()
   // (the slot steered: halved while too sparse, down to the probe's own cost over its share, doubled back once not,
   // up to \`slot\`; checked once a \`slot\`, ticket 313)
-  let cur = first, densest = first, spin = early
+  let cur = first, densest = first, spin = early, spun = 0
   let extension: { ms: number; rounds: number } | undefined
   // (the probe's own hold from its last 32 commits, so its floor rises as its holds grow under load: from all of them it
   // lagged, and ticket27's probe moved E 17.8%, over its share, r313d)
@@ -618,12 +630,14 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
   steer.unref()
   /** The probe's own weight on what it measures: its share of the lock's time, and how far that moved E (\`H / s\` at
    *  the slots it used, at most \`PROBE_SHARE\` by its floor), and its shortest slot. */
+  // (the sampler's spin, its share of a core so far)
+  const spinShare = () => { const t = performance.now() - began; return t > 0 ? spun / t : 0 }
   const own = () => {
     const window = performance.now() - began
     const mine = window > 0 ? made.reduce((a, x) => a + (x.hold ?? 0), 0) / window : 0
     const rho = now().rho
     const moved = rho < 1 ? mine / (1 - rho) : 0
-    return `the probe's own holds ${(100 * mine).toFixed(1)}% of the lock's time, moving E ${(100 * moved).toFixed(1)}% (its share ${100 * PROBE_SHARE}%), its slots down to ${Math.round(densest)} ms${extension === undefined ? "" : `; its span extended ${Math.round(extension.ms)} ms by ${extension.rounds} round(s) of the test's calls while too sparse`}`
+    return `the probe's own holds ${(100 * mine).toFixed(1)}% of the lock's time, moving E ${(100 * moved).toFixed(1)}%, its spin ${(100 * spinShare()).toFixed(1)}% of a core (its share ${100 * PROBE_SHARE}%), its slots down to ${Math.round(densest)} ms${extension === undefined ? "" : `; its span extended ${Math.round(extension.ms)} ms by ${extension.rounds} round(s) of the test's calls while too sparse`}`
   }
   const loops = loopReads(sqlite + LOOPS_SUFFIX)
   const now = () => { loops(); return derive([...probes, ...made], inFlight(), { commits: wal(), ms: performance.now() - began }, behindQueue(loops.waits)) }
@@ -636,6 +650,8 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
     densest: () => densest,
     /** The sampler's shortest slot now: its spin over \`PROBE_SHARE\`, at most \`slot\` (\`flightSlot\` is the commits'). */
     floor,
+    /** The sampler's spin so far, its share of a core (GD12). */
+    spinShare,
     /** The per-commit bound so far, `L` (ms). */
     worst: () => now().l,
     /** What the probes say of the lock so far (ρ, h, C, E), and why a gate missed now was missed. */

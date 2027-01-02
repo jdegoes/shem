@@ -931,9 +931,17 @@ state at its time is not known is not counted; the probe says how
 many.
 
 - Each sample's timer is set early, by a margin taken from the
-  timers' measured lateness (the latest of the last 100 firings, plus
-  1 ms, at least 3 ms and at most a quarter of a slot), and the probe
-  waits out the rest on the clock. A timer set for the
+  timers' measured lateness (the 0.9 quantile of the last 100
+  firings, `1 − PROBE_SHARE`, plus 1 ms, at least 3 ms), and the
+  probe waits out the rest on the clock, spinning at most the share of
+  its slot. So at most a tenth of the samples come late, as the spin
+  takes at most a tenth of a core. The latest lateness, as before,
+  let one pause set the margin for the next 100 firings: the floor
+  rose with it, and the slots, so the pause stayed among the last 100
+  for about 100 s, and the cap, then a quarter of a slot, rose with
+  the slots. On an idle machine one 373 ms pause held the spin at
+  250 ms of each 1 s slot, 25% of a core, and gave no verdict (ticket
+  608, decision 1414). A timer set for the
   time itself fired 1.2 ms late at the median, and the system fires
   timers due close together at once. So on a file held from another
   process's timers, asks bunched at that process's wakeups, and ρ read
@@ -962,8 +970,8 @@ ticket 593 a sparse run gave no verdict and failed, and ticket27-end
 failed that way alone at ρ 0.88. Load pushes ρ towards 1, which needs
 more samples. Before ticket 603 load also raised the probe's shortest
 slot, its own holds over its share, so a loaded run could stay sparse
-however long it ran. Under CPU load the sampler's spin can still set
-it (ticket 608).
+however long it ran. Before ticket 608 one pause of the sampler's
+could set it for the rest of the run, as above.
 
 A check that reads a gate as its control waits for the probe's samples
 to give a verdict first, judged by their arrival, not by a window
@@ -985,7 +993,8 @@ The probe's own cost is measured as it runs and bounded, so the probe
 cannot move what it measures by more than `PROBE_SHARE`, a tenth (a
 tenth of the factor of 2 the verdict needs). The sampler spins its
 last `EARLY` ms to each sample's time, a share `EARLY / s` of a core
-at slots of `s`, so `s ≥ EARLY / PROBE_SHARE`. Its ask holds the lock
+at slots of `s`, so `s ≥ EARLY / PROBE_SHARE`; it says its spin, and
+the verdict says its share of a core. Its ask holds the lock
 for a rollback of nothing. The committer's commits, one in each of its
 slots of `F`, hold the lock `H / F` of the time, `H` its own hold,
 which raises a commit's expected wait by `H / (F (1 − ρ))`. So
@@ -1078,7 +1087,12 @@ time in each slot reads 0.99 there on a file held half the time, and
 fails. GD2's bound, E, is checked against what the holder's account
 implies: E at the top of the held fraction's 4σ band, from the file's
 time per commit. A fixed 1 s failed a correct probe under disk load,
-E 1.3 to 1.9 s at ρ 0.86. GD11 is GD2's file with the probe's own
+E 1.3 to 1.9 s at ρ 0.86. GD12 is GD8 with the sampler's thread
+stopped once for 400 ms, by order, as a pause under load stops it: it
+must still densify and give a verdict, its spin within its share
+(`margin-max`, the latest lateness as the margin, fails it with no
+verdict, its floors at 1000 ms and its spin 24% of a core).
+GD11 is GD2's file with the probe's own
 commits held 60 ms each, by order, and 20 s of 25 ms slots: ρ is the
 held fraction, the other's and the probe's own (at least 0.02 of the
 window), within 4σ. Made on the samples, as before ticket 603, those
