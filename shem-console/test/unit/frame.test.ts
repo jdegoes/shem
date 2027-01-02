@@ -218,7 +218,7 @@ describe("frame: the user menu names the connection's identity", () => {
     const chip = connectionChipWordOf({ state: "connected", message: null, gap })
     assert.deepStrictEqual(chip, {
       word: copy.connection.connected, why: ` · ${copy.connection.gap(clockOf(gap.from), clockOf(gap.to))}`,
-      title: copy.web.frame.gapSaid(clockOf(gap.from), clockOf(gap.to))
+      title: copy.connection.gapSaid(clockOf(gap.from), clockOf(gap.to))
     })
     assert.strictEqual(`${chip.word}${chip.why}`, connectionWord({ state: "connected", message: null, gap }), "the chip's text is the status")
   })

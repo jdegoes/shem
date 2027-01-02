@@ -192,7 +192,9 @@ export const copy = {
     connecting: mark("connecting"), connected: mark("connected"), reconnecting: mark("reconnecting"), lost: mark("lost"),
     /** After an events stream was heard again (ticket 559): Shem's `?events` keeps no history, so what it delivered
      *  between the loss and the reconnect is not shown, and the status says when that was. */
-    gap: (from: string, to: string) => `not shown ${from}–${to} UTC`
+    gap: (from: string, to: string) => `not shown ${from}–${to} UTC`,
+    /** The gap in full (ticket 559): the web chip's title, drawn by the core's status (ticket 560). */
+    gapSaid: (from: string, to: string) => `The wires delivered between ${from} and ${to} UTC, while the events stream was reconnecting, are not shown: Shem's events stream keeps no history.`
   },
   list: {
     columns: ["TYPE", "KEY", "TURN", "LAST ACTIVITY"] as const,
@@ -841,8 +843,6 @@ export const copy = {
       close: "Close"
     },
     frame: {
-      /** The connection chip's title after a gap (ticket 559): what its `not shown` means, in full. */
-      gapSaid: (from: string, to: string) => `The wires delivered between ${from} and ${to} UTC, while the events stream was reconnecting, are not shown: Shem's events stream keeps no history.`,
       breadcrumb: "breadcrumb",
       paletteField: "view",
       search: "Search or run a command",

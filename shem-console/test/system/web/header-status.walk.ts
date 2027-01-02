@@ -88,7 +88,7 @@ describe("the header with a long connection status", () => {
         const [, from, to] = /(\d\d:\d\d:\d\d)–(\d\d:\d\d:\d\d)/.exec(m.text) ?? []
         assert.isDefined(from, `the gap's times: ${m.text}`)
         assert.strictEqual(m.text, `${C.connected} · ${C.gap(from!, to!)}`)
-        assert.strictEqual(m.title, copy.web.frame.gapSaid(from!, to!), "the gap's sentence, in the chip's title")
+        assert.strictEqual(m.title, copy.connection.gapSaid(from!, to!), "the gap's sentence, in the chip's title")
       }
       // (and whatever the chip reads by now, nothing anywhere runs past the viewport)
       const over = await overflowOf(walk.page)

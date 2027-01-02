@@ -440,7 +440,7 @@ export const connectionChipWordOf = (c: ConnectionState): { readonly word: strin
     case "connecting": return { word: copy.connection.connecting, why: null, title: full }
     case "reconnecting": return { word: copy.connection.reconnecting, why: null, title: full }
     case "connected": return c.gap === undefined ? { word: copy.connection.connected, why: null, title: full }
-      : { word: copy.connection.connected, why: ` · ${copy.connection.gap(clockOf(c.gap.from), clockOf(c.gap.to))}`, title: copy.web.frame.gapSaid(clockOf(c.gap.from), clockOf(c.gap.to)) }
+      : { word: copy.connection.connected, why: ` · ${copy.connection.gap(clockOf(c.gap.from), clockOf(c.gap.to))}`, title: copy.connection.gapSaid(clockOf(c.gap.from), clockOf(c.gap.to)) }
     case "lost": return { word: copy.connection.lost, why: c.message === null ? null : `: ${c.message}`, title: full }
   }
 }
