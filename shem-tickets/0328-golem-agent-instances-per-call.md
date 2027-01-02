@@ -120,6 +120,49 @@ Open, for step 2 and step 3:
   makes a new actor (plus the actor, a creator and a waker), and a
   pooled function call.
 
+## Plan step 2: RSS per kind of call (2027-01-01)
+
+Measured by agent a823 at main 671293d74, on a fresh Golem 1.6.5 server
+of its own, under the Golem lock (`rss-kinds.mjs`, with the run's
+output and server log in
+`/Users/john/.tmp/agent-a823-logs/t328/`). Each kind is 20 calls made
+one after another, after a warm-up. The server's RSS is read once it
+has settled, before and after each kind. The new agent instances are
+counted by type from the server's log (types without their `Shem`
+prefix in the table). Round 2 (round 1 included what
+the warm-up left behind):
+
+| Kind | What a call makes | Per call | New instances | Median |
+| --- | --- | --- | --- | --- |
+| existing | a router | 2.6 MiB | none | 292 ms |
+| fn | a router; pooled run | 9.6 MiB | Function 1 | 536 ms |
+| new | a new counter | 194.6 MiB | Counter 20, Waker 20 | 610 ms |
+| timer | a new alarm, rung | 289.7 MiB | Alarmrun 20, Waker 40 | 892 ms |
+
+What the numbers say:
+
+- The cost is in durable instances that stay live. A router, which
+  ends with its request, costs 2.6 MiB. Each kind's peak was its
+  settled end, so nothing of `new` or `timer` was released within
+  the 10 s settle.
+- A new counter made one counter agent and one waker, about 195 MiB,
+  so about 97 MiB an instance (inference: an even split). A timer
+  added one more waker, about 95 MiB, which agrees.
+- No ShemCreator was logged for `new`. The creator is ephemeral, so
+  it may log nothing by name, or ended before the count (unverified).
+- The ticket's figure of 67 to 85 MiB an instance, from ticket 327's
+  runs, is in the same range.
+
+Open, for step 3:
+
+- Why a new counter, with no timer of its own, makes a waker. The
+  actor's own wakers are made on its first timer (`wake`,
+  `src/shem-golem.ts`). A call's record has a waker of its own for its
+  deadline (`expireAt`, keyed `rc:` and the record's handle), but the
+  `existing` kind made none, so that is not obviously it (unread).
+- Whether wakers could be shared across actors, or records. At about
+  95 MiB each, they are half of a new actor's cost.
+
 ## Rank
 
 After the open fault tickets. This is design, not a fault, and is not
@@ -132,3 +175,6 @@ worked until those are done.
 - 2027-01-01: step 1 done (agent a823): the per-call count above was
   of new actors; see "Plan step 1". Steps 2 and 3 are next, after
   ticket 507 (the coordinator's order).
+- 2027-01-01: step 2 done (agent a823): RSS per kind, above. Step 3 is
+  next: find which waker a new counter makes, then decide and log it
+  before changing anything.
