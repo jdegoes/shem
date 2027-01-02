@@ -57,6 +57,10 @@ Relative times ("5 min ago", "in 3 s") are unchanged.
   zone, so the suite passes under any `TZ`.
 - Unit, integration, web, tui and parity pass through the runner
   (`--changed origin/main`), then `--properties --changed origin/main`.
+- The gap chip reads "connected · not shown …" as drawn, with a space
+  on each side of the "·". Today it reads "connected· not shown …"
+  (see the Log). A web walk asserts the chip's `innerText`, not its
+  `textContent`, and fails first on main.
 - The Shem guide and the website's console guide say that times are
   local, with their zone.
 
@@ -70,3 +74,16 @@ Relative times ("5 min ago", "in 3 s") are unchanged.
   `src/core/screens.ts` draws a clock. 559's gap chip ("not shown
   HH:MM:SS–HH:MM:SS UTC") uses `timeOf` and says "UTC" until this
   ticket's formatter exists. Both move to the shared formatter here.
+- 2027-01-02: folded in from the coordinator's browser check of ticket
+  560 (main c006439c9): the gap chip reads "connected· not shown
+  02:52:32–…", with no space before the "·". The cause, read from the
+  code and not yet run: `connectionChipWordOf` (`src/core/screens.ts`)
+  gives the gap's `why` as " · not shown …", drawn in its own span
+  inside `.connection`, a flex row (`src/web/style.ts`). A flex item's
+  leading white space is dropped from what is drawn, but `textContent`
+  keeps it, so 560's walk, which compares against
+  `${C.connected} · …`, passed. The lost chip's ": reason" has no
+  leading space and is unaffected. This ticket rewrites the gap's
+  times, so the spacing is fixed here, for example with the
+  separator's space kept outside a flex item's edge, or with a `gap`
+  on `.connection`.
