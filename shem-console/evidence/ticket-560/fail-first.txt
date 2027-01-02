@@ -1,0 +1,22 @@
+[run] changed since origin/main (merge base 6b920a99e): 2 files
+[run] changed: 2 files of the console changed: test/fixture/capability-stub.ts, test/system/web/header-status.walk.ts
+[run] changed: runs web: vitest relates 14 web files (test/system/web/actor-detail.walk.ts, test/system/web/actor-tabs.walk.ts, test/system/web/actors-list.walk.ts, test/system/web/detail-fit.walk.ts, test/system/web/dialog-frame.walk.ts, test/system/web/dialog-reason.walk.ts, test/system/web/events-shop.walk.ts, test/system/web/events.walk.ts, test/system/web/fixture.walk.ts, test/system/web/header-status.walk.ts, test/system/web/invocations-layout.walk.ts, test/system/web/invocations.walk.ts, test/system/web/invoke.walk.ts, test/system/web/overview.walk.ts)
+[run] waiting for the test lock: pid 20984 holds it (559 events-stream main), queued first come, first served
+[run] build: started (pid 22419)
+[run] build: passed in 11 s
+[run] web: started (pid 23782)
+     × at 800px, the events stream lost (garbled): none past the viewport, the chip's mark and word whole, the full status in its title 5040ms
+     × at 760px, the events stream lost (garbled): none past the viewport, the chip's mark and word whole, the full status in its title 5809ms
+     × at 800px, the events stream lost (cut): none past the viewport, the chip's mark and word whole, the full status in its title 6428ms
+     × at 760px, the events stream lost (cut): none past the viewport, the chip's mark and word whole, the full status in its title 6992ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  |web| test/system/web/header-status.walk.ts > the header with a long connection status > at 800px, the events stream lost (garbled): none past the viewport, the chip's mark and word whole, the full status in its title
+AssertionError: the page's width at 800px; the furthest right: button.avatar right 1455 (x 1425, y 8.5, width 30, height 30) text "J": expected 1455 to be at most 800
+ FAIL  |web| test/system/web/header-status.walk.ts > the header with a long connection status > at 760px, the events stream lost (garbled): none past the viewport, the chip's mark and word whole, the full status in its title
+AssertionError: the page's width at 760px; the furthest right: button.avatar right 1455 (x 1425, y 8.5, width 30, height 30) text "J": expected 1455 to be at most 760
+ FAIL  |web| test/system/web/header-status.walk.ts > the header with a long connection status > at 800px, the events stream lost (cut): none past the viewport, the chip's mark and word whole, the full status in its title
+AssertionError: the page's width at 800px; the furthest right: button.avatar right 900.6 (x 870.6, y 8.5, width 30, height 30) text "J": expected 901 to be at most 800
+ FAIL  |web| test/system/web/header-status.walk.ts > the header with a long connection status > at 760px, the events stream lost (cut): none past the viewport, the chip's mark and word whole, the full status in its title
+AssertionError: the page's width at 760px; the furthest right: button.avatar right 900.6 (x 870.6, y 8.5, width 30, height 30) text "J": expected 901 to be at most 760
+      Tests  4 failed | 44 passed | 1 skipped | 1 todo (50)
+[run] stopped at the web tier: it failed (1) after 129 s

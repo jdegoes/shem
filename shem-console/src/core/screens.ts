@@ -430,3 +430,17 @@ export const connectionWord = (c: ConnectionState): string =>
 /** A time of day as the Events tail writes it (UTC, which the copy names), to the second. (Decision 1205 makes the
  *  console's absolute times local, with their zone, through one shared formatter: ticket 573 moves this one to it.) */
 export const clockOf = (ms: number): string => timeOf(new Date(ms).toISOString()).slice(0, 8)
+
+/** The web header's connection chip, in parts (ticket 560): its mark and word, always drawn whole; what follows them
+ *  (a lost connection's reason, or ticket 559's gap, `· not shown …`), cut to the room the header has; and its title,
+ *  the whole status (`connectionWord`'s), or for a gap the sentence saying what `not shown` means (ticket 559). */
+export const connectionChipWordOf = (c: ConnectionState): { readonly word: string; readonly why: string | null; readonly title: string } => {
+  const full = connectionWord(c)
+  switch (c.state) {
+    case "connecting": return { word: copy.connection.connecting, why: null, title: full }
+    case "reconnecting": return { word: copy.connection.reconnecting, why: null, title: full }
+    case "connected": return c.gap === undefined ? { word: copy.connection.connected, why: null, title: full }
+      : { word: copy.connection.connected, why: ` · ${copy.connection.gap(clockOf(c.gap.from), clockOf(c.gap.to))}`, title: copy.web.frame.gapSaid(clockOf(c.gap.from), clockOf(c.gap.to)) }
+    case "lost": return { word: copy.connection.lost, why: c.message === null ? null : `: ${c.message}`, title: full }
+  }
+}

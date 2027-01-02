@@ -73,7 +73,9 @@ ${statusClasses}
 .conn.production .band { background: ${v("rose")}; }
 .conn .prod { color: ${v("rose")}; } .conn .lock { color: ${v("gold")}; }
 .switcher a.other { ${type("chip")} color: ${v("muted")}; }
-.connection { ${type("chip")} padding: var(--space-2) var(--space-4); border: 1px solid ${v("line2")}; border-radius: var(--radius-pill); background: ${v("surface")}; }
+.connection { ${type("chip")} padding: var(--space-2) var(--space-4); border: 1px solid ${v("line2")}; border-radius: var(--radius-pill); background: ${v("surface")}; display: inline-flex; min-width: 0; flex: 0 1 auto; overflow: hidden; }
+.connection .word { flex: none; }
+.connection .why { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crumbs { font: 500 12.5px/1 var(--mono); color: ${v("muted")}; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .crumbs ol { display: flex; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
 .crumbs li + li::before { content: "›"; margin-right: var(--space-3); color: ${v("muted")}; }

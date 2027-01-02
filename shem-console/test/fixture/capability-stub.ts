@@ -20,11 +20,19 @@ import { Readable } from "node:stream"
 import { Schema } from "effect"
 import { PROBE_HEADER } from "../../src/core/capabilities.ts"
 
+/** `forward`, a recorded answer, or (ticket 560) a connection lost on that route: `cut` answers 200 as NDJSON with one
+ *  line, then closes the socket `CUT_AFTER_MS` later, as a stream lost after it opened (Node's fetch says `TypeError:
+ *  terminated`, as in CI run 53210128615; since ticket 559 the console asks it again, so it is reconnecting, then
+ *  heard again with a gap, for a while each); `garbled` writes bytes that are not HTTP, so Node's fetch fails before any answer, with an
+ *  `HTTPParserError` of some 90 characters (the capability map's probe is forwarded, so the route reads as served). */
 export const Answer = Schema.Union([
-  Schema.Literal("forward"),
+  Schema.Literals(["forward", "cut", "garbled"]),
   Schema.Struct({ status: Schema.Number, body: Schema.Json })
 ])
 export type Answer = typeof Answer.Type
+/** How long a `cut` stream stays open before its socket is closed: long enough that the chip it is heard again with
+ *  (ticket 559's gap) is on screen for a test to read. */
+export const CUT_AFTER_MS = 2000
 
 export const Route = Schema.Struct({
   /** A route's name, as tests and the console's capabilities name it. */
@@ -149,6 +157,17 @@ export const startStub = async (table: Table, upstream: string, headers: Readonl
     const { route, answer } = answerOf(table, req.method ?? "GET", path)
     requests.push({ route, method: req.method ?? "GET", path, at: Date.now(), probe: req.headers[PROBE_HEADER] !== undefined })
     if (answer === "forward") return void forward(req, res, path)
+    // (the capability map's own probe is forwarded, so the route reads as served and the stream is asked; only the
+    //  stream's own request gets the bytes)
+    if (answer === "garbled") {
+      if (req.headers[PROBE_HEADER] !== undefined) return void forward(req, res, path)
+      return void setTimeout(() => req.socket.end("NOT-HTTP the stub answered no HTTP at all\r\n\r\n"), 50)
+    }
+    if (answer === "cut") {
+      res.writeHead(200, { "content-type": "application/x-ndjson", "x-shem-stub": table.id })
+      res.write("\n")
+      return void setTimeout(() => req.socket.destroy(), CUT_AFTER_MS)
+    }
     send(res, answer.status, answer.body)
   })
   await new Promise<void>((go) => server.listen(0, "127.0.0.1", () => go()))

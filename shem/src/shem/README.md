@@ -3565,7 +3565,11 @@ shem skill --path                              # the skill for coding agents' fo
   hints whole, the last first, rather than cut one. `o`
   toggles full width, `a` the agent panel (not served yet), Ctrl-`\`
   the sidebar, and `p` pauses the list. Below 1 200 px the header folds
-  behind `⋯` and the agent panel overlays the content.
+  behind `⋯` and the agent panel overlays the content. The connection's
+  status chip never widens the header past the window (ticket 560). Its
+  mark and word (`✗ lost`, `● connected`) stay whole. What follows
+  them, a reason or a `· not shown …` gap, is cut with `…` to the room
+  left, and the chip's tooltip holds all of it.
   Overview (ticket 198, C4; `/overview`, `:overview`, the sidebar's
   first entry) shows the connection at a glance, each card from its own
   source and failing alone: the actors by type (the counts `shem actors`

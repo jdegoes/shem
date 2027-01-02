@@ -16,7 +16,7 @@ import {
   sidebarOf, statusBarOf, userMenuOf
 } from "../../src/core/frame.ts"
 import { coverage, enumerate, JOBS_CLASSES, jobsStates, statuses } from "./generators.ts"
-import { clockOf, connectionWord } from "../../src/core/screens.ts"
+import { clockOf, connectionChipWordOf, connectionWord } from "../../src/core/screens.ts"
 import { statuses as tokens } from "../../src/core/tokens.ts"
 
 const FULL = process.env.SHEM_CONSOLE_FULL === "1"
@@ -201,6 +201,26 @@ describe("frame: the user menu names the connection's identity", () => {
     assert.deepStrictEqual(connectionChipOf({ name: "prod", production: true }), { name: "prod", production: "production", lock: null })
     assert.deepStrictEqual(connectionChipOf({ name: "local", production: false, writes: false }), { name: "local", production: null, lock: "writes off" })
     assert.strictEqual(agentPanelOf().note, copy.frame.notServed.agent)
+  })
+
+  // (ticket 560: the header's status chip in parts, the mark and word kept whole, the reason cut by the web)
+  it("the connection status chip: its word, what follows apart, and its title (the whole status, or the gap's sentence)", () => {
+    const why = "the events stream was lost: TypeError: terminated"
+    assert.deepStrictEqual(connectionChipWordOf({ state: "lost", message: why }),
+      { word: copy.connection.lost, why: `: ${why}`, title: connectionWord({ state: "lost", message: why }) })
+    assert.strictEqual(connectionChipWordOf({ state: "lost", message: why }).title, `${copy.connection.lost}: ${why}`)
+    assert.deepStrictEqual(connectionChipWordOf({ state: "lost", message: null }), { word: copy.connection.lost, why: null, title: copy.connection.lost })
+    assert.deepStrictEqual(connectionChipWordOf({ state: "connected", message: null }), { word: copy.connection.connected, why: null, title: copy.connection.connected })
+    assert.deepStrictEqual(connectionChipWordOf({ state: "connecting", message: null }), { word: copy.connection.connecting, why: null, title: copy.connection.connecting })
+    assert.deepStrictEqual(connectionChipWordOf({ state: "reconnecting", message: null }), { word: copy.connection.reconnecting, why: null, title: copy.connection.reconnecting })
+    // (ticket 559's gap: the word whole, `· not shown …` the part that is cut, the title its sentence)
+    const gap = { from: Date.UTC(2027, 0, 1, 12, 0, 0), to: Date.UTC(2027, 0, 1, 12, 0, 31) }
+    const chip = connectionChipWordOf({ state: "connected", message: null, gap })
+    assert.deepStrictEqual(chip, {
+      word: copy.connection.connected, why: ` · ${copy.connection.gap(clockOf(gap.from), clockOf(gap.to))}`,
+      title: copy.web.frame.gapSaid(clockOf(gap.from), clockOf(gap.to))
+    })
+    assert.strictEqual(`${chip.word}${chip.why}`, connectionWord({ state: "connected", message: null, gap }), "the chip's text is the status")
   })
 })
 

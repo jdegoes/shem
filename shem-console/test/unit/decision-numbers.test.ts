@@ -44,7 +44,7 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   { from: 1220, to: 1229, branch: "console-invoke-methods", tickets: [461] },
   { from: 1250, to: 1259, branch: "console-web-invocations", tickets: [206] },
   { from: 1240, to: 1249, branch: "console-changed-after-lock", tickets: [471] },
-  { from: 1260, to: 1269, branch: "console-no-keepalive, then console-web-fit-458, console-dialog-reason-517, console-reinstall-wait, console-ci-split-510, console-deploys-walk-548, console-actor-list-per-type-520 and console-graph-permissions-550", tickets: [508, 458, 517, 525, 510, 548, 520, 550] },
+  { from: 1260, to: 1269, branch: "console-no-keepalive, then console-web-fit-458, console-dialog-reason-517, console-reinstall-wait, console-ci-split-510, console-deploys-walk-548, console-actor-list-per-type-520, console-graph-permissions-550 and console-header-overflow-560", tickets: [508, 458, 517, 525, 510, 548, 520, 550, 560] },
   { from: 1270, to: 1279, branch: "console-web-detail-tabs, then console-tui-detail-347", tickets: [207, 347] },
   { from: 1280, to: 1289, branch: "console-idle-stream-559, then 565, 574 and 575", tickets: [559, 565, 574, 575] },
   // (decision 1291 is ticket 328's, a Golem decision logged in this console block; it stands, and the block names it;
