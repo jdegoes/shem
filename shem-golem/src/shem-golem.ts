@@ -133,7 +133,7 @@ import { pollWithin as pollAsked, type PollAnswer } from "./poll-within.js"
 import { refuseToOf as refuseToOfWire } from "./refuse-to.js"
 import { GATE_RECHECK, gateOf, type GateRead, type GateReader } from "./deploy-gate.js"
 import { actorTag } from "./actor-tag.js"
-import { BODIES as B, Envelope, FIXED, PROTOCOL, Refused, RefusedNotice, RefuseTo, SlotAt, TYPED } from "./wire-bodies.js"
+import { BODIES as B, defectText, Envelope, FIXED, PROTOCOL, readRefused, Refused, RefusedNotice, refusedText, RefuseTo, SlotAt, TYPED } from "./wire-bodies.js"
 import { begun as callBegun, ended as callEnded, mayRelease, type InFlight } from "./owned-gate.js"
 import { mayFree, settled as slotSettled, word as slotWord } from "./pool-slot.js"
 import { IN_RUN_CAP, nextGap, tellAfter, watchArmed as armedIn } from "./watch-pace.js"
@@ -221,6 +221,12 @@ let probeBumps = 0
  * `ON_DEFECT` (the actor's: its wire received again by core's host as crashed, `receiveCrashed`). The method then
  * answers, and the agent is not failed. Methods other agents await are 2b's (a typed `Defect` their caller hears).
  */
+/** A crashed turn dropped, as host.ts `crashed` drops one: reported, and the agent's state set back to `prior`, what
+ *  it held when the turn began (`crashedTurn` and `awaitedTurn`). */
+const dropTurn = (handler: string, cause: Cause.Cause<unknown>, ref: Ref.Ref<unknown> | undefined, prior: unknown, told: string): Effect.Effect<void> => Effect.gen(function* () {
+  yield* Effect.logError(`shem-golem: a turn of ${handler} crashed, dropped as a crashed turn is${told} (ticket 489): ${Cause.pretty(cause).slice(0, 2_000)}`)
+  if (ref !== undefined) yield* Ref.set(ref, prior)
+})
 const crashedTurn = (handler: string, f: (...x: any[]) => unknown, ref: Ref.Ref<unknown> | undefined, onDefect: ((method: string, args: ReadonlyArray<unknown>, defect: unknown) => Effect.Effect<void, unknown, unknown>) | undefined) => (...x: any[]): unknown => {
   beginTurn(TURN)
   return steadily(Effect.ensuring(Effect.gen(function* () {
@@ -228,11 +234,32 @@ const crashedTurn = (handler: string, f: (...x: any[]) => unknown, ref: Ref.Ref<
     return yield* Effect.catchCause(Effect.suspend(() => f(...x) as Effect.Effect<unknown, unknown, unknown>), (cause) => {
       if (!Cause.hasDies(cause)) return Effect.failCause(cause)
       return Effect.gen(function* () {
-        yield* Effect.logError(`shem-golem: a turn of ${handler} crashed, dropped as a crashed turn is (ticket 489): ${Cause.pretty(cause).slice(0, 2_000)}`)
-        if (ref !== undefined) yield* Ref.set(ref, prior)
+        yield* dropTurn(handler, cause, ref, prior, "")
         if (onDefect !== undefined) yield* Effect.catchCause(onDefect(handler, x, Cause.squash(cause)), (again) =>
           Effect.logError(`shem-golem: the crashed turn of ${handler} could not end its call: ${Cause.pretty(again).slice(0, 1_000)}`))
       })
+    })
+  }), turnEnd(handler)))
+}
+/**
+ * The same for a method other agents await (ticket 489 part 2b): its crashed turn dropped as `crashedTurn` drops one
+ * (its state set back, the defect reported), then raised as a `ShemCalleeDefect`, which an enveloped method answers
+ * its caller typed (`calleeDefect`, `unwrapped`), so the agent is not failed. Outside it: a method whose result is a
+ * stream (only `ShemCall.stream`) and `ShemCall.invoke`, both of an ephemeral agent, a fresh instance each invocation,
+ * so a defect there fails that invocation alone and its outside caller hears it, never an agent failed for good; and
+ * the tests' own methods (`TYPED`, `AbsentLog`), which are not enveloped. Those keep the defect as it was, raised.
+ */
+const awaitedTurn = (handler: string, f: (...x: any[]) => unknown, ref: Ref.Ref<unknown> | undefined) => (...x: any[]): unknown => {
+  beginTurn(TURN)
+  const prior = ref === undefined ? undefined : Effect.runSync(Ref.get(ref))
+  const r = (() => { try { return f(...x) } catch (e) { return Effect.die(e) } })()
+  if (!Effect.isEffect(r)) return steadyResult(handler, r)
+  return steadily(Effect.ensuring(Effect.catchCause(r as Effect.Effect<unknown, unknown, unknown>, (cause) => {
+    if (!Cause.hasDies(cause)) return Effect.failCause(cause)
+    const nested = cause.reasons.find((q) => Cause.isDieReason(q) && q.defect instanceof ShemCalleeDefect)
+    return Effect.gen(function* () {
+      yield* dropTurn(handler, cause, ref, prior, ", its caller told")
+      return yield* Effect.die(new ShemCalleeDefect(nested !== undefined ? (nested as { defect: ShemCalleeDefect }).defect.message : `${handler}: ${Cause.pretty(cause).slice(0, 1_500)}`))
     })
   }), turnEnd(handler)))
 }
@@ -246,7 +273,7 @@ const steady = <I extends { readonly init: (...a: any[]) => unknown; readonly me
     // (the agent's state, when its methods are given a `Ref`: by its type id, as effect has no `isRef`)
     const ref = typeof a[0] === "object" && a[0] !== null && "~effect/Ref" in a[0] ? a[0] as Ref.Ref<unknown> : undefined
     const out: Record<string | symbol, unknown> = Object.fromEntries(Object.entries(ms).map(([k, f]) => [k, typeof f !== "function" ? f
-      : caught?.caught.includes(k) ? crashedTurn(k, f as (...x: any[]) => unknown, ref, caught.end) : inTurn(k, f as (...x: any[]) => unknown)]))
+      : caught?.caught.includes(k) ? crashedTurn(k, f as (...x: any[]) => unknown, ref, caught.end) : awaitedTurn(k, f as (...x: any[]) => unknown, ref)]))
     // (its recovery from a refused input, a turn of its own: `ON_REFUSED`)
     if (typeof ms[ON_REFUSED] === "function") out[ON_REFUSED] = caught?.caught.includes("refused-protocol") ? crashedTurn("refused-protocol", ms[ON_REFUSED] as (...x: any[]) => unknown, ref, undefined) : inTurn("refused", ms[ON_REFUSED] as (...x: any[]) => unknown)
     return out
@@ -322,6 +349,13 @@ export { PROTOCOL } from "./wire-bodies.js"
 // (an Error of its own, as ShemCluster's ProtocolMismatch is, not a Data.TaggedError: exported, the latter's inferred
 // type names effect's internal Types, which an application's declaration build of this file cannot name, TS2742,
 // cli-init.mjs's CLI-INIT-GL build)
+/** A turn that crashed in a Shem agent's method that other agents await (ticket 489 part 2b, decision 1082), dropped
+ *  by `steady` as a crashed turn is, and answered its caller as its declared `Refused`, marked (`calleeDefect`); at a caller,
+ *  the callee's crashed turn, a defect of its own handler. */
+export class ShemCalleeDefect extends Error {
+  readonly _tag = "ShemCalleeDefect" as const
+  constructor(message: string) { super(message); this.name = "ShemCalleeDefect" }
+}
 export class ShemProtocolRefused extends Error {
   readonly _tag = "ShemProtocolRefused" as const
   readonly agent: string
@@ -371,7 +405,10 @@ const bodyOf = (role: Role, name: string): Schema.Struct<Schema.Struct.Fields> |
 /** A callee's refusal: said in its log at warning level, where an operator sees it (decision 570), and answered as its
  *  declared error (a trigger's caller never sees that: its origin is told, `refuseTold`, or there is none). */
 const refuse = (reason: string): Effect.Effect<never, { readonly refused: string }> =>
-  Effect.andThen(Effect.logWarning(`shem-golem: refused: ${reason}`), Effect.fail({ refused: reason }))
+  Effect.andThen(Effect.logWarning(`shem-golem: refused: ${reason}`), Effect.fail({ refused: refusedText(reason) }))
+/** A crashed turn's answer to its caller (ticket 489 part 2b): the declared `Refused`, its text the defect, marked
+ *  (`defectText`). With `refuse`, the only builders of a `Refused` (scripts/refusal-text-gate.mjs). */
+const calleeDefect = (defect: string): Effect.Effect<never, { readonly refused: string }> => Effect.fail({ refused: defectText(defect) })
 /** A refusal, its call's origin told first (`refuseTo`, decision 569), so the call fails there, by name. */
 const refuseTold = (refuseTo: unknown, reason: string): Effect.Effect<never, { readonly refused: string }> =>
   typeof refuseTo === "string" && refuseTo !== "" ? Effect.andThen(tellRefused(refuseTo, reason), refuse(`${reason}; its origin told`))
@@ -500,7 +537,11 @@ const unwrapped = (role: Role, agent: string, name: string, f: (x: any) => unkno
     if (Exit.isFailure(x)) return refuseTold(input?.refuseTo, `${agent}.${name} was called with a body that does not decode at protocol ${PROTOCOL} (a bug): ${Cause.pretty(x.cause).split("\n").slice(0, 4).join(" ")}`)
     // (a refusal a handler's own awaited call meets is handled at that call, never here: every handler ends in
     // `orDie`, so a conversion here would see none; decision 584, scripts/nested-refusal-gate.mjs)
-    return f(x.value) as Effect.Effect<unknown, unknown, unknown>
+    // (a turn that crashed, dropped by `steady` (`ShemCalleeDefect`, ticket 489 part 2b): its caller hears the defect,
+    // its declared `Refused` marked, `calleeDefect`, and this agent is not failed; only ever after the check of `p`
+    // above, so only to a caller at this protocol, scripts/refusal-text-gate.mjs)
+    const r = f(x.value)
+    return Effect.isEffect(r) ? Effect.catchDefect(r as Effect.Effect<unknown, unknown, unknown>, (d) => d instanceof ShemCalleeDefect ? calleeDefect(d.message) : Effect.die(d)) : r as Effect.Effect<unknown, unknown, unknown>
   })
 }
 /** A remote method's call, its body put in the envelope, and a callee's refusal made a `ShemProtocolRefused`. */
@@ -514,8 +555,13 @@ const enveloped = (role: Role, agent: string, name: string, m: any) => {
     return Exit.isSuccess(x) ? Effect.succeed({ p: PROTOCOL, body: JSON.stringify(x.value), refuseTo })
       : Effect.fail(new ShemProtocolRefused({ agent, method: name, reason: `the call's body does not encode (a bug): ${Cause.pretty(x.cause).split("\n").slice(0, 4).join(" ")}` }))
   })
-  const named = (e: unknown) => e !== null && typeof e === "object" && !("_tag" in e) && typeof (e as { refused?: unknown }).refused === "string"
-    ? new ShemProtocolRefused({ agent, method: name, reason: (e as { refused: string }).refused }) : e
+  // (a callee's refusal, or its crashed turn, ticket 489 part 2b, its `Refused` marked (`readRefused`): a defect of
+  // this call, which the caller's own handler meets as any defect, its `orDie`, so that its own turn is dropped in turn)
+  const named = (e: unknown) => {
+    if (e === null || typeof e !== "object" || "_tag" in e || typeof (e as { refused?: unknown }).refused !== "string") return e
+    const r = readRefused((e as { refused: string }).refused)
+    return "defect" in r ? new ShemCalleeDefect(`${agent}.${name}'s turn crashed: ${r.defect}`) : new ShemProtocolRefused({ agent, method: name, reason: r.refused })
+  }
   // (each one a `hostStep`: after an actor turn's sign of life, if one is under way, src/turn-beat.ts)
   const call: any = (input: unknown) => Effect.flatMap(enc(input), (x) => hostStep(Effect.mapError(m(x), named)))
   call.trigger = (input: unknown) => Effect.flatMap(enc(input), (x) => hostStep(m.trigger(x)))
@@ -2744,6 +2790,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         // to it while the record is held here; none for a handle this actor holds no record of (never submitted to it,
         // or submitted before records were held so) or past its deadline (then let go, or about to be))
         look: ({ handle, from, method: m, reader }: { handle: string; from: number; method: string; reader: string }) => Effect.gen(function* () {
+          // (for tests, traced only: an actor whose key says `x-shem-test-fail-look;` crashes in its `look`, a method its
+          // readers await; the turn is dropped and the reader hears the defect, typed, the agent not failed
+          // (`awaitedTurn`, ticket 489 part 2b: router-awaited-crash))
+          if (traced() && (yield* Ref.get(state)).key.includes("x-shem-test-fail-look;")) return yield* Effect.die(new Error("x-shem-test-fail-look: this turn crashes, as asked"))
           const none = (past: boolean) => ({ kept: null, elements: [] as ReadonlyArray<string>, end: null, until: null, past })
           const r = (yield* Ref.get(state)).receipts?.[handle]
           if (r === undefined) return none(false)

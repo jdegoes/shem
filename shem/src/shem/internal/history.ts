@@ -70,7 +70,8 @@ export const GOLEM_WIRE_FIELDS: Readonly<Record<number, Readonly<Record<string, 
   11: { deliver: "wire", run: "wire", finish: "value" },
   12: { deliver: "wire", run: "wire", finish: "value" },
   13: { deliver: "wire", run: "wire", finish: "value" },
-  14: { deliver: "wire", run: "wire", finish: "value" }
+  14: { deliver: "wire", run: "wire", finish: "value" },
+  15: { deliver: "wire", run: "wire", finish: "value" }
 }
 /**
  * The control wires of each protocol of shem-golem's bodies this reader knows: the `deliver`s an agent sends itself
@@ -95,7 +96,8 @@ export const GOLEM_CONTROL_WIRES: Readonly<Record<number, ReadonlyArray<string>>
   11: ["~cancelBy", "~closed", "~later", "~receipts", "~room", "~tick", "~watch"],
   12: ["~cancelBy", "~closed", "~inwait", "~later", "~receipts", "~room", "~tick", "~watch"],
   13: ["~cancelBy", "~closed", "~inwait", "~later", "~receipts", "~room", "~tick", "~watch"],
-  14: ["~cancelBy", "~closed", "~inwait", "~later", "~receipts", "~room", "~tick", "~watch"]
+  14: ["~cancelBy", "~closed", "~inwait", "~later", "~receipts", "~room", "~tick", "~watch"],
+  15: ["~cancelBy", "~closed", "~inwait", "~later", "~receipts", "~room", "~tick", "~watch"]
 }
 /** A Golem typed value (`{ kind, value }`, as an oplog shows a method's input or a host call's request) as plain JSON:
  *  a record or tuple its fields in order, a list its elements, a variant its payload, a scalar its value. */

@@ -33,12 +33,14 @@ export const TEST_ONLY_PROTOCOL_SKEW = 0;
  * table: an actor's function call carries its `scope` and first send too (decision 815); and 12 ticket 111's input
  * bound: a sender's `~inwait` to an actor, an inbox's `applied`, an input slot's `inTaken` and `inRead`'s `taken`;
  * and 13 ticket 163's slow polls: a router hands each to its sender at once (`keepSlow`), never keeping it;
- * and 14 ticket 146's mid-call bound for an actor's call of a function: a worker's `wBeat` to its claim slot.
+ * and 14 ticket 146's mid-call bound for an actor's call of a function: a worker's `wBeat` to its claim slot;
+ * and 15 ticket 489's callee defect: a callee whose turn crashed answers its declared error, `Refused`, its text the
+ * defect marked (`DEFECT_MARKER`), which its caller hears typed, the callee not failed.
  * The wires a helper sends an actor inside
  * `deliver` (a waker's `~tick`, an inbox's `~room`, a wire due later, `~later`, a cancel's `~cancelBy`) carry it too
  * (decision 409's extension 9, as Cluster's `PROTOCOL`).
  */
-export const PROTOCOL = 14 - TEST_ONLY_PROTOCOL_SKEW;
+export const PROTOCOL = 15 - TEST_ONLY_PROTOCOL_SKEW;
 /**
  * The input every enveloped method declares to Golem (decision 569, the coordinator's ruling): the protocol, the body,
  * and `refuseTo`, where a refusal of a call that someone waits for is told ("" for none): the call's origin, the agent
@@ -66,6 +68,22 @@ export const frozenShapes = () => ({
 });
 /** What a callee answers when it refuses a call, its declared error: why, naming the protocols or the body. FROZEN. */
 export const Refused = Schema.Struct({ refused: Schema.String });
+/**
+ * What a callee answers when its turn crashed (ticket 489 part 2b, decision 1082; protocol 15): its declared error
+ * still `Refused`, frozen, so the method's type is unchanged (a union of the two is refused by Golem's codec, and any
+ * other type would change the frozen one), the text this marker, then the defect. Read back by `readRefused`.
+ * Never a refusal's: every reason `refuse` is given begins with an agent type's name, an identifier, which no "!"
+ * begins (scripts/refusal-text-gate.mjs), and `refusedText` prefixes one that would. Never heard by a caller of
+ * another protocol, for whom a refusal is `ran: false`, safe to make again (core's retry law): a callee checks the
+ * caller's `p` before its handler runs (`unwrapped`), so a defect is only ever answered to a caller at its own.
+ */
+export const DEFECT_MARKER = "!shem-callee-defect: ";
+/** A refusal's text as answered: a reason that begins with `DEFECT_MARKER` is prefixed, so it is read as a refusal. */
+export const refusedText = (reason) => reason.startsWith(DEFECT_MARKER) ? `(a refusal) ${reason}` : reason;
+/** A crashed turn's text as answered: the defect, marked. */
+export const defectText = (defect) => `${DEFECT_MARKER}${defect}`;
+/** What a `Refused`'s text says: a refusal, or a callee's crashed turn (`DEFECT_MARKER`). */
+export const readRefused = (text) => text.startsWith(DEFECT_MARKER) ? { defect: text.slice(DEFECT_MARKER.length) } : { refused: text };
 /** A call's slot in a pool inbox (decision 591): its index, its generation, and the call's handle. A method given one
  *  acts on that slot only if its generation and handle are the slot's now, and is refused by name otherwise; one given
  *  none acts on the agent's own state (a record's). */

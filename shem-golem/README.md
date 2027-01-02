@@ -2681,8 +2681,28 @@ has an hbnote's `set` die after its write: that call ends 409
 interrupted, a `get` answers the note as it was before, the agent is
 not Failed, and a later `set` and `get` answer as any do. Its mutants
 are `steady-no-catch`, `state-not-restored` and
-`carried-call-not-ended`. An awaited method's crashed turn (part 2b)
-is still to land.
+`carried-call-not-ended`.
+
+A crashed turn of a method other agents await (part 2b, decision 1402,
+protocol 15) is dropped the same way (`awaitedTurn`), and its caller
+hears it typed instead of the agent being failed for good. The method's
+declared error stays `Refused`, frozen: the callee answers it with its
+text `DEFECT_MARKER` and the defect, and the caller reads it back
+(`readRefused`) and dies `ShemCalleeDefect`, so its own turn is dropped
+in turn. (A union of `Refused` and a defect struct is refused by
+Golem's codec, and any type it accepts would change the frozen one.)
+No refusal reads as a defect: every `Refused` comes from `refuse` or
+`calleeDefect`, every reason begins with an agent type's name, and
+`refusedText` prefixes a reason that looks like the marker. No caller
+of another protocol hears a defect, for which a refusal means
+`ran: false` and safe to make again, because the callee checks the
+caller's `p` before its handler runs. `scripts/refusal-text-gate.mjs`
+(setup, RT1 to RT4) checks each, with the mutants `marker-unguarded`,
+`raw-refused-built`, `reason-from-callee` and `defect-before-gate`.
+`scripts/failed-agent.mjs`'s router-awaited-crash has an actor's `look`
+crash: the attach to a submitted `set` is answered within 120 s, never
+a hang, the agent is not Failed, and a `get` then answers the note the
+set wrote (mutant `defect-untyped`).
 
 `scripts/golem-server.mjs --restartable` also lets a command crash the
 server and start it again on the same data and ports: it writes the

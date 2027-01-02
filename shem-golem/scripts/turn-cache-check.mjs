@@ -161,9 +161,13 @@ const rule = (source) => {
   for (const key of Object.keys(ALLOW)) if (!found.some((f) => `${instanceScope(f)}:${f.name}` === key)) problems.push(`the allow-list names ${key}, which is not there: drop it`)
   // (the turn's start: every handler `steady` wraps, `init` too, and the router's request)
   const steady = /const steady = [^]*?\n\}\) as I/.exec(source)?.[0] ?? ""
-  if (!/init: inTurn\("init", impl\.init\)/.test(steady) || !/inTurn\(k, f/.test(steady)) problems.push("`steady` does not run each handler as a turn (`inTurn`)")
-  const inTurn = /const inTurn = [^]*?\n\}/.exec(source)?.[0] ?? ""
-  if (!/beginTurn\(TURN\)/.test(inTurn)) problems.push("`inTurn` does not begin a turn (`beginTurn(TURN)`)")
+  // (a method is a turn through `crashedTurn` when its crashed turn is dropped, else `awaitedTurn`, decision 1086; each
+  // begins the turn as `inTurn` does)
+  if (!/init: inTurn\("init", impl\.init\)/.test(steady) || !/crashedTurn\(k, f/.test(steady) || !/awaitedTurn\(k, f/.test(steady)) problems.push("`steady` does not run each handler as a turn (`inTurn`, `crashedTurn`, `awaitedTurn`)")
+  for (const w of ["inTurn", "crashedTurn", "awaitedTurn"]) {
+    const body = new RegExp(`const ${w} = [^]*?\\n\\}`).exec(source)?.[0] ?? ""
+    if (!/beginTurn\(TURN\)/.test(body)) problems.push(`\`${w}\` does not begin a turn (\`beginTurn(TURN)\`)`)
+  }
   const turnEffect = /const turnEffect = [^\n]*\n[^\n]*/.exec(source)?.[0] ?? ""
   if (!/beginTurn\(TURN\)/.test(turnEffect)) problems.push("`turnEffect` does not begin a turn (`beginTurn(TURN)`)")
   if (!/Routes\.add\("\*", "\/\*", turnEffect\(/.test(source)) problems.push("the router's request is not run as a turn (`turnEffect`)")

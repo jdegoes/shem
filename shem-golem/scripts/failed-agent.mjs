@@ -5,6 +5,11 @@
 //   wire says `x-shem-test-fail-invocation;` (traced only) dies after its turn's write: that call ends 409 interrupted,
 //   a `get` then answers the note set before it (the write dropped), the agent is not Failed, and a later `set` and
 //   `get` answer as any do.
+// - router-awaited-crash (part 2b): a defect in a method other agents await (the actor's `look`, a reader's first
+//   look at a submitted call's record) is dropped as a crashed turn is, and its caller hears it typed, the declared
+//   `Refused` marked as a defect (`awaitedTurn`, `calleeDefect`): an hbnote whose key says `x-shem-test-fail-look;` (traced only) has
+//   a `set` submitted; the attach to it is answered within 120 s, never a hang; the agent is not Failed; and a `get`
+//   then answers the note the submitted set wrote.
 // - router-failed-agent (part 1): Golem leaves an agent Failed once an invocation of it fails outside what Shem can
 //   catch, as its own trap in a host call does (G43, ticket 502), and runs none of its invocations after it, refusing
 //   each with "Previous invocation failed". The router answered a later call to such an actor 500, "the router
@@ -19,7 +24,8 @@
 //   untraced, is sent both knobs' words: it answers them as any call, then a second call, and its agent is not Failed.
 // Mutants, in scripts/receipt-retention-mutants.mjs: steady-no-catch (no crashed turn: the fail knob fails the agent),
 // state-not-restored (the dropped turn's write survives), carried-call-not-ended (its call is not ended), all caught
-// by router-crashed-turn; failed-agent-500 answers the later get as before; failed-agent-unwatched drops the router's
+// by router-crashed-turn; defect-untyped (a crashed awaited turn raised, untyped: the agent Failed) caught by
+// router-awaited-crash; failed-agent-500 answers the later get as before; failed-agent-unwatched drops the router's
 // look, so the trapping set is unanswered; fail-knob-untraced reads the knob with no trace, which the third must
 // refuse. Run by test.sh's guard part:
 //   node scripts/failed-agent.mjs <run>. Prints `ok - <name>` or `not ok - <name>: ...`; exits non-zero on any failure.
@@ -69,6 +75,25 @@ await check("router-crashed-turn", async () => {
   const last = await call(key, "get")
   if (again.status !== 200 || last.status !== 200 || json(last.text) !== "after") throw new Error(`the set and get after it: ${again.status}, ${last.status} ${last.text.slice(0, 300)}`)
   console.log(`# after the crashed turn: get ${got.status} in ${got.ms} ms, the agent ${status}, then set and get answered`)
+})
+await check("router-awaited-crash", async () => {
+  const key = `arg:${JSON.stringify({ name: `x-shem-test-fail-look;-${run}` })}`
+  const sub = await call(key, "set/receipts", { text: "submitted" })
+  if (sub.status !== 202) throw new Error(`the submit: ${sub.status} ${sub.text.slice(0, 300)}`)
+  const handle = json(sub.text)?.handle
+  let attach
+  try { attach = await call(key, `set/receipts/${encodeURIComponent(handle)}`) }
+  catch (e) { throw new Error(`the attach had no answer within 120 s: ${String(e?.message ?? e)}`) }
+  console.log(`# the attach, its look crashed: ${attach.status} ${attach.text.slice(0, 300)} in ${attach.ms} ms`)
+  const status = await statusOf("shemgolem:effect-main", `ShemHbnote(${JSON.stringify(key)})`)
+  if (status === undefined || status === "Failed") throw new Error(`the actor's agent is ${status ?? "unread"} after its look crashed`)
+  let got
+  for (const until = Date.now() + 60_000; ; await sleep(1_000)) {
+    got = await call(key, "get")
+    if (got.status === 200 && json(got.text) === "submitted") break
+    if (Date.now() > until) throw new Error(`the get after the crashed look: ${got.status} ${got.text.slice(0, 300)}, not 200 "submitted"`)
+  }
+  console.log(`# after the crashed look: the agent ${status}, get ${got.status} in ${got.ms} ms`)
 })
 await check("router-failed-agent", async () => {
   const key = `arg:${JSON.stringify({ name: `failed-agent-${run}` })}`

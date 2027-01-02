@@ -464,7 +464,9 @@ const MUTANTS = {
     [["        Effect.catchCause((cause) => closingFailed(agentIdText(helper.inbox, inbox), \"finish\", cause))) as unknown as Effect.Effect<void>\n", "        Effect.catchCause((cause) => closingFailed(agentIdText(helper.inbox, inbox), \"finish\", cause))) as unknown as Effect.Effect<void>)\n"]]],
   "fail-knob-untraced": ["          if (traced() && given.includes(\"x-shem-test-trap-invocation;\"))", "          if (given.includes(\"x-shem-test-trap-invocation;\"))"],
   "steady-no-catch": ["      : caught?.caught.includes(k) ? crashedTurn(", "      : (false as boolean) && caught?.caught.includes(k) ? crashedTurn("],
-  "state-not-restored": ["        if (ref !== undefined) yield* Ref.set(ref, prior)\n", "        if ((false as boolean) && ref !== undefined) yield* Ref.set(ref, prior)\n"],
+  "state-not-restored": ["  if (ref !== undefined) yield* Ref.set(ref, prior)\n", "  if ((false as boolean) && ref !== undefined) yield* Ref.set(ref, prior)\n"],
+  "router-defect-uncaught": ["      return refused !== undefined ? Effect.succeed(unavailableResponse(refused)) : failed500(\"the router failed\", \"the router failed\", cause)", "      return refused !== undefined ? Effect.succeed(unavailableResponse(refused)) : Effect.failCause(cause)"],
+  "defect-untyped": ["d instanceof ShemCalleeDefect ? calleeDefect(d.message) : Effect.die(d)", "Effect.die(d)"],
   "carried-call-not-ended": ["        [ON_DEFECT]: { caught: [\"deliver\", \"refused\", \"refused-protocol\"], end: crashEnd },", "        [ON_DEFECT]: { caught: [\"deliver\", \"refused\", \"refused-protocol\"], end: undefined },"],
   "timed-run-late": ["          yield* Ref.set(timedState, { ...x, pending: rest })\n          const { timed: _t, ...due } = call\n", "          const lateH = `${call.handle}-late`, lateWire = toJson({ ...call, handle: lateH, late: true }), lateFirst = (call as { readonly late?: boolean }).late !== true\n          yield* Ref.set(timedState, { ...x, pending: lateFirst ? { ...rest, [lateH]: { at: Date.now() + 60_000, wire: lateWire, kept: Date.now() } } : rest })\n          if (lateFirst) { const lid = process.env.GOLEM_AGENT_ID ?? \"\"; yield* rearmTimed(JSON.parse(lid.slice(lid.indexOf(\"(\") + 1, -1)) as string, [lateWire], Date.now() + 60_000) }\n          const { timed: _t, ...due } = call\n"],
 }
@@ -636,6 +638,8 @@ const JUDGED = {
   "steady-no-catch": { check: "router-crashed-turn", expect: ["the get after the crashed turn: 503"], exact: ["router-crashed-turn","router-failed-agent"], recorded: "/Users/john/.tmp/t126-logs/t489/c2b/steady-no-catch.out" },
   "state-not-restored": { check: "router-crashed-turn", expect: ["the crashed turn's write kept"], exact: ["router-crashed-turn"], recorded: "/Users/john/.tmp/t126-logs/t489/c2c/state-not-restored.out" },
   "carried-call-not-ended": { check: "router-crashed-turn", expect: ["not 409 interrupted"], exact: ["router-crashed-turn"], recorded: "/Users/john/.tmp/t126-logs/t489/c2c/carried-call-not-ended.out" },
+  "router-defect-uncaught": { check: "router-defect", expect: ["answered 502"], exact: null },
+  "defect-untyped": { check: "router-awaited-crash", expect: ["the actor's agent is Failed"], exact: ["router-awaited-crash"], recorded: "code/shem-golem/evidence/ticket-489/b3-defect-untyped.out.gz" },
   "timed-at-once": { check: "trigger-at-kept", expect: ["ran before its time"], exact: ["trigger-at-kept"], recorded: "/Users/john/.tmp/agent-a823-logs/t284/s284c/mut/timed-at-once.out" },
   "timed-run-late": { check: "trigger-at-kept", expect: ["still kept to run again"], exact: ["trigger-at-crash","trigger-at-kept"], recorded: "/Users/john/.tmp/agent-a823-logs/t284/s284c/mut/timed-run-late.out" },
 }

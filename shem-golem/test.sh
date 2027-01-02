@@ -231,6 +231,8 @@ if part setup; then
   node scripts/errexit-gate.mjs --mutants || exit 1
   # every awaited call of one Shem agent's of another says how a refusal it meets is handled (decision 585)
   node scripts/nested-refusal-gate.mjs --mutants || exit 1
+  # a crashed turn's answer, its Refused marked, is never a refusal's, nor heard by a caller of another protocol (ticket 489)
+  node scripts/refusal-text-gate.mjs --mutants || exit 1
   # every one-way input of another protocol refused is recovered by whoever holds its state (decision 669, R2): the
   # hooks, statically, with their mutants (`record-no-rearm` among them: a deletion-on DG13 waits on G32 and G38)
   node scripts/refusal-hooks-gate.mjs --mutants || exit 1

@@ -6,8 +6,8 @@ kind: bug
 area: [provider-golem]
 assignee: agent-aaa7914e7a311b36e
 created: 2027-01-01
-updated: 2027-01-01
-decisions: [1082, 1086]
+updated: 2027-01-02
+decisions: [1082, 1086, 1402]
 resolution: null
 closed_by: null
 ---
@@ -154,3 +154,29 @@ never answers 500.
   they are taken again with el1. Logs: `t126-logs/t489/c2b`, `c2c`.
   Still to land: the element mutant `end-unwritten-on-rpc-failure`
   (take el1) and part 2b.
+- 2027-01-01: part 2b's take b2 failed at deploy. Golem refused every
+  agent type: an enveloped method's declared error,
+  `Schema.Union([Refused, CalleeDefect])`, is "ambiguous union: multiple
+  object members without distinct `_tag` discriminators". Decision 1402
+  (option A, the coordinator's): the declared error stays `Refused`,
+  and a crashed turn answers it marked (`DEFECT_MARKER`), read back by
+  `readRefused`. Both conditions the coordinator set are shown with the
+  code lines, and `scripts/refusal-text-gate.mjs` checks them in setup,
+  its four mutants each caught.
+- 2027-01-02: part 2b live, at b3f1b481a under the suite lock. Take b3
+  (00:55 to 01:15): the control (guard) passed; `defect-untyped` failed
+  exactly router-awaited-crash ("the actor's agent is Failed"), its set
+  recorded (`evidence/ticket-489/b3-defect-untyped.out.gz`); the
+  router-checks file passed. The history files (calls, events,
+  create-init, history; 02:00 to 02:02) passed, 18 oks. Still to land:
+  the element mutant `end-unwritten-on-rpc-failure`, in ticket 578's
+  take. 2b takes Golem's protocol 16 at its rebase, after F4's 15.
+- 2027-01-02: the protocol order changed (the coordinator): with F4
+  held on ticket 616, numbers are taken at the landing rebase by the
+  ticket that lands first. Main is at protocol 14, so 2b lands with 15,
+  as its tree already says, and F4 renumbers to 16 at its rebase. 2b
+  lands now, rebased onto main: DECISIONS.md conflicted (resolved by
+  appending); `test.sh` and Golem's README changed on both sides, so
+  the setup part, markdownlint and check-landing ran again. The element
+  mutant `end-unwritten-on-rpc-failure` still waits for ticket 578's
+  take, so this ticket stays open.
