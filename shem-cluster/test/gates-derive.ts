@@ -458,8 +458,9 @@ await check("GD7 a probe whose samples are too few for its σ says so, and its r
   return short.why.split(" (")[0]!
 }))
 
-// (GD8's body, and GD12's: the same check with the sampler stalled once, by order, ticket 608)
-const dense = (name: string, stall: number) => check(name, Effect.gen(function* () {
+// (GD8's body, and GD12's: the same check with the sampler stalled once, by order, ticket 608; and GD13's, its verdict
+// lost as soon as it is given, by order, ticket 612)
+const dense = (name: string, stall: number, lose = false) => check(name, Effect.gen(function* () {
   const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
   const file = join(dir, "dense.db")
   { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
@@ -497,7 +498,13 @@ const dense = (name: string, stall: number) => check(name, Effect.gen(function* 
   // (the probe's commits and the contender's at \`synchronous = off\`: GD8 checks the steering, not the disk, which GD2
   // and GD3 measure. At \`full\`, under another suite's disk load, the probe's own commits held the lock 67 ms each and
   // its floor, their cost over its share, was 667 ms of its 1 s slots, ticket 457)
-  const gauge = probe(file, slot, 3, true, "off", 0, stall)
+  const real = probe(file, slot, 3, true, "off", 0, stall)
+  // (GD13: once the probe has given a verdict, its gauge says sparse again, as a reading at the band's edge can the
+  // next instant: `derive` reads the commits' rate from the log over the time elapsed, and the commit in flight, so a
+  // verdict at the edge comes and goes with a frame written or a few ms passed. Ticket 612: at load 250 GD8's loop
+  // ended on a verdict at 7274 ms, before any deadline it can set (10 s at the least), and its next read found none)
+  let given = false
+  const gauge: typeof real = lose ? { ...real, sparse: () => { if (given) return true; const sp = real.sparse(); if (!sp) given = true; return sp } } : real
   const t0 = performance.now(), from = performance.timeOrigin + t0
   // (the samples a verdict needs at the ρ read so far: the fewest n whose 2σ band, as \`derive\` reads it, is narrow
   // enough, n equal samples a fraction ρ of them held)
@@ -519,11 +526,16 @@ const dense = (name: string, stall: number) => check(name, Effect.gen(function* 
   // (judged whenever the samples suffice, up to the deadline; the probe's floor, its own hold and its spin each over its
   // share, as it steers by it, read each 100 ms. The samples those floors let it take, at equal weights, are 100 / floor
   // each 100 ms, counted as they pass, not forecast)
+  // (the verdict read once, each time round, and judged as read: read again after the loop, a verdict given at the
+  // band's edge can be gone, and the loop's end on it judged as a deadline reached, ticket 612: "no verdict: by the
+  // deadline, 7274 ms" where no deadline is under 10 s. GD13)
   let allowed = e0
   const floors: Array<number> = [gauge.floor()]
-  while (gauge.sparse() && performance.now() - t0 < deadline) {
+  let verdict = !gauge.sparse()
+  while (!verdict && performance.now() - t0 < deadline) {
     yield* Effect.sleep("100 millis")
     const f = Math.max(1, gauge.floor()); floors.push(f); allowed += 100 / f
+    verdict = !gauge.sparse()
   }
   const took = performance.now() - t0
   const sorted = [...floors].sort((a, b) => a - b)
@@ -543,8 +555,8 @@ const dense = (name: string, stall: number) => check(name, Effect.gen(function* 
   // of 798 by the 10 s deadline, floors at 30 ms)
   if (gauge.densest() >= slot && sorted[0]! >= slot) assert.fail(`no verdict: the probe's floor, its own cost over its share, never fell below its ${slot} ms slots (${floorsSaid}; ${gauge.own()})`)
   assert.ok(gauge.densest() < slot, `after the first look the probe's slots never went below its ${slot} ms (${gauge.own()}): nothing densified`)
-  if (gauge.sparse() && allowed < nNow) assert.fail(`no verdict: by the deadline, ${Math.round(took)} ms, the probe had ${Math.round(eNow)} effective samples of the ${nNow} a verdict needs at ρ ${rhoTop.toFixed(2)}, and its floors, its own cost over its share (${100 * PROBE_SHARE}%: ${floorsSaid}), let it take at most ${Math.round(allowed)} (${gauge.own()})`)
-  assert.ok(!gauge.sparse(), `after ${Math.round(took)} ms (its ${slot} ms slots' ${Math.round(deadline)} ms for ${n0} samples) the probe gave no verdict: ${gauge.why()}; ${gauge.own()}; ${Math.round(eNow)} effective samples, ${nNow} needed at ρ ${rhoTop.toFixed(2)}, its floors letting it take ${Math.round(allowed)}`)
+  if (!verdict && allowed < nNow) assert.fail(`no verdict: by the deadline, ${Math.round(deadline)} ms (${Math.round(took)} ms in), the probe had ${Math.round(eNow)} effective samples of the ${nNow} a verdict needs at ρ ${rhoTop.toFixed(2)}, and its floors, its own cost over its share (${100 * PROBE_SHARE}%: ${floorsSaid}), let it take at most ${Math.round(allowed)} (${gauge.own()})`)
+  assert.ok(verdict, `by the deadline, ${Math.round(took)} ms (its ${slot} ms slots' ${Math.round(deadline)} ms for ${n0} samples), the probe gave no verdict: ${gauge.why()}; ${gauge.own()}; ${Math.round(eNow)} effective samples, ${nNow} needed at ρ ${rhoTop.toFixed(2)}, its floors letting it take ${Math.round(allowed)}`)
   // (and the verdict is one its slots could not have given by then: in that time its 1 s slots give at most
   // took / slot + 1 samples (one a slot from its start, after t0), all of equal weight, fewer than the effective
   // number it gave its verdict on)
@@ -571,6 +583,7 @@ await dense("GD8 a densifying probe starts at its own cost over its share, and o
 // floor, that spin over its share, at its slots, and its slots at 1 s: on an idle machine one 373 ms pause held its
 // spin at 250 ms a sample, 25% of a core, for the rest of the run, and gave no verdict)
 await dense("GD12 GD8's probe with its sampler stalled 400 ms once, as a pause under load stalls it, still densifies and gives a verdict, its spin within its share", 400)
+await dense("GD13 GD8's probe whose verdict is lost as soon as it is given, as one at its band's edge can be, is judged on the verdict it gave", 0, true)
 
 await check("GD9 a crash test too sparse for a verdict extends its span with its own calls until the probe gives one, never past its cap: the samples still needed at the top of ρ's band over the probe's rate, twice", Effect.gen(function* () {
   // (a stand-in gauge: sparse while \`left\` rounds remain, its samples \`e\` effective at ρ \`rho\`, its slot \`slot\` ms)

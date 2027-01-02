@@ -1092,6 +1092,15 @@ stopped once for 400 ms, by order, as a pause under load stops it: it
 must still densify and give a verdict, its spin within its share
 (`margin-max`, the latest lateness as the margin, fails it with no
 verdict, its floors at 1000 ms and its spin 24% of a core).
+GD8 reads the probe's verdict once each time round its loop and judges
+that reading: a verdict at the band's edge can be gone the next
+instant, since `derive` reads the commits' rate over the time elapsed
+and the commit in flight. Read again after the loop, one such verdict
+at 7.3 s was judged a deadline reached, which is never under 10 s
+(ticket 612). GD13 is GD8 with its gauge losing the verdict as soon as
+it is given, by order: it must be judged on the verdict it gave
+(`verdict-reread`, the second read put back, fails it with no
+verdict).
 GD11 is GD2's file with the probe's own
 commits held 60 ms each, by order, and 20 s of 25 ms slots: ρ is the
 held fraction, the other's and the probe's own (at least 0.02 of the

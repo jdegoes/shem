@@ -1,15 +1,15 @@
 ---
 id: 612
 title: "Cluster: GD8's window, set from its first look, was 7.3 s where the samples its verdict needed could not fit, so it gave no verdict"
-state: open
+state: closed
 kind: test
 area: [provider-cluster, tests]
-assignee: null
+assignee: agent-a823
 created: 2027-01-02
 updated: 2027-01-02
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1417]
+resolution: fixed
+closed_by: agent-a823
 ---
 
 ## Problem
@@ -65,6 +65,49 @@ GD8 lines), and the batch's logs under
   as the caller's mistake. In both cases there is a check and its
   mutant.
 
+## Cause
+
+The window was not 7.3 s. At 8702747f5, as on main, `samplesNeeded`
+starts at 10 and the deadline is `Math.min(n0 * 1000, 55_000)`, so no
+deadline is under 10 s. GD8's loop runs while `gauge.sparse()` and
+the deadline has not passed, so a loop that ended at 7274 ms ended on
+a verdict. GD8 then asked `gauge.sparse()` again for its judgement,
+and that read found no verdict. The probe's verdict depends on time as
+well as samples: `derive` reads the commits' rate from the log over
+the time elapsed, and the commit in flight. At the band's edge (177
+effective samples, the floors letting it take 174) a frame written or
+a few ms of descheduling, at load 250, moves it. The message said "by
+the deadline" of a loop that had not reached it.
+
+The first look's reading is not on the run's lines, but the 10 s
+minimum rules out the `n0` of about 7 that a 7.3 s window would need.
+The frozen-window cause was an inference: this ticket's, marked as
+such, and the coordinator's, from it. A low first look planted by
+order (the holder letting the file go for the probe's first 2.5 s)
+gave a verdict at 2 s, 3 of 3: at ρ near 0, 10 samples suffice, and
+the band's top keeps the window long while the samples are few.
+Evidence: `code/shem-cluster/evidence/ticket-612/low-first-look.log.gz`.
+
+## Fix
+
+GD8 reads the verdict once each time round its loop and judges that
+reading, never asking the probe again (decision 1417). The no-verdict
+message names the deadline and the time in.
+
+By order, GD13: GD8's body with its gauge saying sparse again as soon
+as it has given a verdict. Unfixed, it gave 612's failure 3 of 3 ("no
+verdict: by the deadline, 6768 ms", 4436 ms), at load 52 to 76
+(`evidence/ticket-612/fail-first.log.gz`). Its mutant
+`verdict-reread` puts the second read back.
+
 ## Log
 
 - 2027-01-02: filed from ticket 584's Cluster suite (agent-a19f).
+- 2027-01-02: closed by agent a823 (decision 1417). The coordinator
+  dropped the window that follows ρ with the cause it rested on; no
+  ticket.
+- 2027-01-02: the frozen-window cause was agent a19f's marked
+  inference and the coordinator's, from it; the 10 s minimum deadline
+  ruled it out. The first batch after the fix failed two mutants
+  outside their sets, which 612 does not reach (tickets 621 and 622,
+  filed before the rerun).
